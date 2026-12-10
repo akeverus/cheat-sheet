@@ -949,6 +949,7 @@
 
 ## Полные MCQ за пределами закрытой партии
 
+- **Подготовка к собеседованию**. MCQ-чат передал полный JSON в ходе `01a2609c-772a-7b01-8b13-8aac65ee1ff0`. Входной JSON: первичная генерация, пример формата и глубины `design-url-shortener-interview.json` из `b28a1c807`. Markdown: `623227c131b098b5e9cd73548df311f1e452d9e9a1ce107d44653966336f9e80`. Результат из `work/interview-preparation-initial-full-generation/interview-preparation.json` перенесён в production целиком, без проверки.
 - **Hibernate**. MCQ-чат передал полный JSON в ходе `01a2608a-c57c-7bc2-b873-fe607aca9a3f`. Входной JSON: `b28a1c807`. Markdown: `777a498409fb936ec797515e68b7e758f090fff2fcbd386004ca711c95811970`. Результат из `work/hibernate-corpus-coverage-full-regeneration/hibernate-interview.json` перенесён в production целиком, без проверки.
 - **Spring Events**. MCQ-чат передал полный JSON в ходе `01a26084-cd09-7cb1-ae14-8e5a6be5df06`. Входной JSON: `b28a1c807`. Markdown: `0520eac809e07b91b53f9e0afdda4dea3154fc7a51cc58e7cb0e0ec6a52b9bd4`. Результат из `work/spring-events-corpus-coverage-full-regeneration/spring-events-interview.json` перенесён в production целиком, без проверки.
 - **Java CompletableFuture**. MCQ-чат передал полный JSON в ходе `01a21f3e-8f02-71d0-ba91-71bdc865d6bb`. Входной JSON: `b28a1c807`. Markdown: `9d926cebd8c433b9516c5afafda3c9e22491f3d76a05da4fd409316e7d2912da`. Результат из `work/java-completable-future-corpus-coverage-full-regeneration/java-completable-future-interview.json` перенесён в production целиком, без проверки.
