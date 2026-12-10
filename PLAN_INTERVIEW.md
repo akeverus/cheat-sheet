@@ -949,6 +949,7 @@
 
 ## Полные MCQ за пределами закрытой партии
 
+- **Spring Events**. MCQ-чат передал полный JSON в ходе `01a26084-cd09-7cb1-ae14-8e5a6be5df06`. Входной JSON: `b28a1c807`. Markdown: `0520eac809e07b91b53f9e0afdda4dea3154fc7a51cc58e7cb0e0ec6a52b9bd4`. Результат из `work/spring-events-corpus-coverage-full-regeneration/spring-events-interview.json` перенесён в production целиком, без проверки.
 - **Java CompletableFuture**. MCQ-чат передал полный JSON в ходе `01a21f3e-8f02-71d0-ba91-71bdc865d6bb`. Входной JSON: `b28a1c807`. Markdown: `9d926cebd8c433b9516c5afafda3c9e22491f3d76a05da4fd409316e7d2912da`. Результат из `work/java-completable-future-corpus-coverage-full-regeneration/java-completable-future-interview.json` перенесён в production целиком, без проверки.
 - **Python Typing**. MCQ-чат передал полный JSON в ходе `01a21f39-f140-7cc1-a80b-1b60442246a9`. Входной JSON: `b28a1c807`. Markdown: `871bac1d8235b420d43d12c3f5fd64aa8ee1cb676b1c7ddf85d881982936b2ce`. Результат из `work/python-typing-corpus-coverage-full-regeneration/python-typing-interview.json` перенесён в production целиком, без проверки.
 - **Python Core**. MCQ-чат передал полный JSON в ходе `01a21f32-ea1a-7b52-bd0d-b0e1e7627e28`. Входной JSON: `b28a1c807`. Markdown: `7988d248df0ceccdbba8371cd6e5abd2f3df93b71168e512d3c395fd00560ba1`. Результат из `work/python-corpus-coverage-full-regeneration/python-interview.json` перенесён в production целиком, без проверки.

@@ -100,9 +100,13 @@ EmailListener.onOrderCreated()    InventoryListener.onOrderCreated()
 
 Нужны две стороны: **публикатор** инжектит `ApplicationEventPublisher` и вызывает `publishEvent()`, **слушатель** помечает метод `@EventListener` — Spring сам связывает их по типу аргумента события.
 
+В примере используется простой объект события с идентификатором заказа.
+
 **Публикатор:**
 
 ```java
+record OrderCreatedEvent(Long orderId) { }
+
 @Service
 @RequiredArgsConstructor
 public class OrderService {
@@ -113,7 +117,7 @@ public class OrderService {
     @Transactional
     public Order createOrder(OrderRequest req) {
         Order order = repository.save(new Order(req));
-        eventPublisher.publishEvent(new OrderCreatedEvent(order));
+        eventPublisher.publishEvent(new OrderCreatedEvent(order.getId()));
         return order;
     }
 }
@@ -128,20 +132,20 @@ public class OrderNotificationListener {
 
     @EventListener
     public void onOrderCreated(OrderCreatedEvent event) {
-        log.info("Order created: {}", event.getOrderId());
+        log.info("Order created: {}", event.orderId());
         // обновить счётчик попыток создания заказа
     }
 }
 ```
 
-Связывание идёт по типу: метод слушателя принимает `OrderCreatedEvent`, и Spring вызовет его именно на этом событии. Аннотацию `@Component` на слушателе не забывайте — обработчики ищутся только среди бинов.
+Связывание идёт по типу: метод слушателя принимает `OrderCreatedEvent`, и Spring вызовет его именно на этом событии. Spring регистрирует метод `@EventListener` у управляемого бина. В примере бин обнаруживается при сканировании по `@Component`. Его также можно зарегистрировать через фабричный метод `@Bean`. [Spring Framework 6.2: слушатели с аннотациями](https://docs.spring.io/spring-framework/reference/6.2/core/beans/context-introduction.html#context-functionality-events-annotation)
 
 При стандартной синхронной доставке слушатель из примера вызывается до завершения транзакции создания заказа. Если действие нужно выполнять только после успешного commit, используйте фазу `AFTER_COMMIT` из Q6. [События Spring Framework](https://docs.spring.io/spring-framework/reference/6.2/core/beans/context-introduction.html#context-functionality-events)
 
 **Альтернатива — публиковать через `ApplicationContext`** (он тоже реализует `ApplicationEventPublisher`):
 
 ```java
-applicationContext.publishEvent(new OrderCreatedEvent(order));
+applicationContext.publishEvent(new OrderCreatedEvent(order.getId()));
 ```
 
 **Рекомендация:** инжектировать именно `ApplicationEventPublisher`, а не весь `ApplicationContext`. Контракт уже — только публикация событий, без доступа к остальным возможностям контекста; код проще читать и тестировать.
@@ -186,6 +190,24 @@ public class OrderCreatedEvent extends ApplicationEvent {
 public record OrderCreatedEvent(Long orderId, String customerId, Instant occurredAt) { }
 ```
 
+**События с параметром типа.** Допустим, один слушатель принимает `EntityCreatedEvent<Order>`, а другой — `EntityCreatedEvent<Customer>`. Чтобы Spring различал их при публикации, конкретный параметр типа должен быть доступен во время выполнения. Можно зафиксировать его в подклассе.
+
+```java
+class EntityCreatedEvent<T> extends ApplicationEvent {
+    EntityCreatedEvent(T entity) {
+        super(entity);
+    }
+}
+
+final class OrderRegisteredEvent extends EntityCreatedEvent<Order> {
+    OrderRegisteredEvent(Order order) {
+        super(order);
+    }
+}
+```
+
+При публикации `new OrderRegisteredEvent(order)` Spring видит `Order` в сигнатуре суперкласса. Такой экземпляр подходит слушателю `EntityCreatedEvent<Order>`. У экземпляра `new EntityCreatedEvent<Order>(order)` конкретный аргумент типа стёрт. В Spring Framework 6.2.19 адаптер аннотированного слушателя при неразрешимых параметрах типа может сопоставить такой экземпляр по сырому классу, поэтому оба слушателя могут получить событие. Если один класс должен обслуживать разные типы сущностей, он может реализовать `ResolvableTypeProvider` и явно сообщать параметр типа при публикации. [Spring Framework 6.2: Generic Events](https://docs.spring.io/spring-framework/reference/6.2/core/beans/context-introduction.html#context-functionality-events-generics) · [Сопоставление типов в Spring Framework 6.2.19](https://github.com/spring-projects/spring-framework/blob/v6.2.19/spring-context/src/main/java/org/springframework/context/event/ApplicationListenerMethodAdapter.java#L178-L197).
+
 ## Q4. Какие встроенные Spring-события (context events) существуют?
 
 Приложение на Spring Boot 3.5 должно закончить обязательный прогрев кеша до перехода readiness в `ACCEPTING_TRAFFIC`. В какой точке запуска выполнить прогрев и как она расположена относительно событий `ApplicationStartedEvent` и `ApplicationReadyEvent`?
@@ -208,7 +230,9 @@ Spring сам публикует события на ключевых этапа
 | `ApplicationReadyEvent` | После успешного завершения `ApplicationRunner` и `CommandLineRunner` (Spring Boot) |
 | `ApplicationStartedEvent` | После refresh контекста, до вызова обоих типов runners (Spring Boot) |
 | `ApplicationFailedEvent` | При ошибке старта (Spring Boot) |
-| `RequestHandledEvent` | После обработки HTTP-запроса (Spring MVC) |
+| `ServletRequestHandledEvent` (подтип `RequestHandledEvent`) | В конце прохода через `FrameworkServlet.processRequest()`, если публикация включена и у сервлета есть web-контекст |
+
+В Spring Framework 6.2 публикация `ServletRequestHandledEvent` включена по умолчанию. `FrameworkServlet` публикует событие из `finally`, поэтому оно возможно и при ошибке обработки. Например, если MVC запускает асинхронную обработку, первый проход может опубликовать событие, пока ответ ещё открыт. Повторный async-dispatch через тот же сервлет может дать ещё одно событие для того же HTTP-запроса. Счётчик этих событий измеряет проходы через сервлет при такой конфигурации. [Javadoc FrameworkServlet](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/web/servlet/FrameworkServlet.html#setPublishEvents(boolean)) · [Исходник Spring Framework 6.2.19](https://github.com/spring-projects/spring-framework/blob/v6.2.19/spring-webmvc/src/main/java/org/springframework/web/servlet/FrameworkServlet.java#L927-L1072)
 
 ```java
 @Bean
@@ -253,11 +277,12 @@ public class NotificationListener {
 }
 ```
 
-**Разбор.** Добавьте `@Async("eventsExecutor")` к методу `onOrderCreated`. Показанная конфигурация уже включает `@EnableAsync`. При успешной постановке задачи публикатор не ждёт завершения этого обработчика. Остальные обычные слушатели по-прежнему выполняются синхронно, и публикатор ждёт их выполнения. При отказе пула принять задачу ошибка отправки может дойти до публикатора. [Spring Framework: выполнение задач](https://docs.spring.io/spring-framework/reference/6.2/integration/scheduling.html#scheduling-annotation-support-async)
+**Разбор.** Добавьте `@Async("eventsExecutor")` к методу `onOrderCreated`. Показанная конфигурация уже включает `@EnableAsync`. При успешной постановке задачи публикатор не ждёт завершения этого обработчика. Остальные обычные слушатели по-прежнему выполняются синхронно, и публикатор ждёт их выполнения. При стандартной политике отказа переполненный пул выбрасывает `TaskRejectedException` при отправке задачи. Это исключение может выйти из `publishEvent()`, если обработчик ошибок multicaster его не перехватит. [Spring Framework: выполнение задач](https://docs.spring.io/spring-framework/reference/6.2/integration/scheduling.html#scheduling-annotation-support-async)
 
+**Пул под нагрузкой.** В показанной конфигурации, если очередь из 100 задач заполнена и все 20 потоков заняты, следующая отправка попадает под политику отказа. Если для работающего пула явно выбрана `CallerRunsPolicy`, вызывающий поток сам выполняет слушатель. В этом случае `publishEvent()` ждёт его завершения, несмотря на `@Async`. [Spring Framework 6.2: очередь и политика отказа](https://docs.spring.io/spring-framework/reference/6.2/integration/scheduling.html#scheduling-task-namespace-executor)
 
-**Подводные камни async-слушателей** (всё из-за того, что обработчик идёт в другом потоке):
-- **Исключение не доходит до публикатора** — оно остаётся в фоновом потоке. Обрабатывайте ошибки внутри слушателя или через `AsyncUncaughtExceptionHandler`, иначе они потеряются.
+**Подводные камни async-слушателей** (когда задача выполняется в потоке пула):
+- **Исключение не доходит до публикатора** — оно остаётся в фоновом потоке. Обрабатывайте ошибки внутри слушателя или через `AsyncUncaughtExceptionHandler`, по умолчанию Spring записывает такое исключение в лог.
 - **Транзакция публикатора не наследуется** — потоки разные, transaction context (как и `SecurityContext`, MDC) по умолчанию не передаётся. Если слушателю нужна транзакция, повесьте на него отдельный `@Transactional`.
 - **Связка с транзакцией публикатора разорвана** — событие выполняется независимо, перехватить откат публикатора через async-слушатель нельзя.
 
@@ -313,6 +338,8 @@ return transactionalOperator.transactional(
 
 **Подводный камень — операции с БД в `AFTER_COMMIT`.** Слушатель привязан к транзакции публикатора, но к фазе `AFTER_COMMIT` она уже закоммичена, хотя транзакционные ресурсы ещё могут быть доступны. Поэтому новые записи из такого слушателя могут использовать прежние ресурсы, но уже не будут закоммичены в исходной транзакции — если нужно что-то сохранить, открывайте новую транзакцию явно: `@Transactional(propagation = REQUIRES_NEW)`.
 
+**Синхронный слушатель и пул JDBC.** Допустим, десять запросов занимают все десять соединений одного пула. После commit каждый запрос входит в синхронный слушатель, пока менеджер транзакций ещё удерживает исходное соединение. Если слушатель через прокси открывает `REQUIRES_NEW` в той же БД и из того же пула, ему нужно ещё одно соединение. В этом сценарии все запросы могут ждать свободного соединения до таймаута пула. Заказы уже зафиксированы, а запись слушателя может не состояться. При расчёте ёмкости учитывайте оба соединения на время вложенной работы и конкуренцию с другими запросами. [Spring Framework 6.2: `PROPAGATION_REQUIRES_NEW`](https://docs.spring.io/spring-framework/reference/6.2/data-access/transaction/declarative/tx-propagation.html#tx-propagation-requires-new)
+
 ## Q7. Какие фазы транзакции поддерживает `@TransactionalEventListener`?
 
 В Spring Framework 6.2 событие опубликовано внутри активной транзакции. Менеджер дошёл до завершения, но передал синхронизациям статус `STATUS_UNKNOWN`. Какой из слушателей, привязанных к фазам завершения, вызовется?
@@ -354,6 +381,8 @@ public void onFailure(OrderCreatedEvent event) {
 }
 ```
 
+**Ошибка слушателя при завершении транзакции.** Допустим, внутренний сервис публикует событие в новой JDBC-транзакции под управлением `DataSourceTransactionManager`. Оба слушателя синхронны. Если слушатель `BEFORE_COMMIT` выбросит `IllegalStateException`, исключение дойдёт до вызывающего commit кода, а менеджер откатит транзакцию. Если такой же сбой произойдёт в слушателе `AFTER_COMMIT`, заказ уже сохранён. Эта фаза выполняется через `afterCompletion`, где Spring записывает исключение в лог и продолжает завершение транзакции. Вызывающий код может получить успешный результат сохранения, хотя отправка уведомления завершилась ошибкой. [Spring Framework 6.2: TransactionPhase](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/transaction/event/TransactionPhase.html#AFTER_COMMIT) · [TransactionSynchronization](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/transaction/support/TransactionSynchronization.html#afterCompletion(int))
+
 **Подводный камень:** `@TransactionalEventListener` завязан на наличие транзакции. Если событие опубликовано **вне транзакции**, слушатель по умолчанию молча не выполнится — частый источник «почему обработчик не сработал». С `fallbackExecution = true` при публикации вне транзакции адаптер запускает обработку события без ожидания указанной фазы. Такой запуск не подтверждает ни commit, ни rollback. [Адаптер слушателя, Spring Framework 6.2.19](https://github.com/spring-projects/spring-framework/blob/v6.2.19/spring-tx/src/main/java/org/springframework/transaction/event/TransactionalApplicationListenerMethodAdapter.java#L76-L94).
 
 ```java
@@ -363,7 +392,7 @@ public void handle(MyEvent event) { }
 
 ## Q8. Как управлять порядком обработчиков одного события?
 
-Все три слушателя обрабатывают одно событие синхронно. В каком порядке Spring вызовет их?
+Все три слушателя обрабатывают одно событие синхронно. В каком порядке Spring вызовет их? Что произойдёт, если `validateOrder` выбросит `IllegalStateException`, а синхронный `SimpleApplicationEventMulticaster` работает без `ErrorHandler`?
 
 ```java
 // В каком порядке Spring вызовет эти синхронные слушатели?
@@ -389,7 +418,9 @@ public class OrderLifecycleListeners {
 
 Порядком управляет аннотация `@Order` на методе-слушателе: меньшее число — выше приоритет, такой слушатель отработает раньше.
 
-В примере порядок такой: `validateOrder`, `auditOrder`, `notifyCustomer`.
+Если каждый вызов завершится успешно, Spring вызовет `validateOrder`, `auditOrder`, `notifyCustomer` в этом порядке.
+
+Если `validateOrder` выбросит `IllegalStateException`, синхронная рассылка без `ErrorHandler` прервётся. Вызов `publishEvent()` выбросит исключение, а `auditOrder` и `notifyCustomer` не будут вызваны для этой публикации. Если настроить обработчик ошибок, который запишет ошибку в лог и вернётся нормально, рассылка продолжится со следующего слушателя. [Spring Framework 6.2: SimpleApplicationEventMulticaster](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/context/event/SimpleApplicationEventMulticaster.html#setErrorHandler(org.springframework.util.ErrorHandler))
 
 
 Без `@Order` порядок вызова слушателей **не гарантирован** — не полагайтесь на него. Граничные значения: `Ordered.HIGHEST_PRECEDENCE = Integer.MIN_VALUE` (раньше всех), `Ordered.LOWEST_PRECEDENCE = Integer.MAX_VALUE` (позже всех).
@@ -448,8 +479,9 @@ public class OrderEventChain {
 }
 ```
 
-Да. Если метод-слушатель возвращает не-`null` объект, Spring трактует его как **новое событие** и публикует автоматически. Так можно выстраивать цепочки: одно событие порождает следующее, без явного вызова `publishEvent()`.
+Да. Синхронный `onOrderPaid()` возвращает `OrderShippedEvent`, и Spring автоматически публикует его как **новое событие**. При стандартном синхронном multicaster это вложенная публикация. Если после `onOrderPaid()` в очереди вызовов есть ещё один синхронный слушатель `OrderPaidEvent`, в обычном ходе выполнения он будет вызван после обработки `OrderShippedEvent`. Приоритеты из Q8 задают порядок слушателей каждой отдельной публикации. [Spring Framework 6.2.19: обработка результата слушателя](https://github.com/spring-projects/spring-framework/blob/v6.2.19/spring-context/src/main/java/org/springframework/context/event/ApplicationListenerMethodAdapter.java)
 
+Для метода с `@Async` используйте явный вызов `ApplicationEventPublisher.publishEvent(...)` из тела задачи, когда результат готов. Контракт `@EventListener` предусматривает автоматическую публикацию возвращённого события для синхронного примера выше. [Javadoc EventListener](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/context/event/EventListener.html)
 
 
 Если вернуть коллекцию или массив, **каждый элемент** публикуется как отдельное событие:
