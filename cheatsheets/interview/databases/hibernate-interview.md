@@ -115,7 +115,7 @@ updated: "2026-10-07"
 - [Q47. (!) Какие типичные ошибки производительности в `Hibernate`?](#q47--какие-типичные-ошибки-производительности-в-hibernate)
 - [Q48. Как тестировать `Hibernate`-код?](#q48-как-тестировать-hibernate-код)
 - [Q49. (!) Как маппить JSON-колонки в Hibernate 6 через `@JdbcTypeCode`?](#q49--как-маппить-json-колонки-в-hibernate-6-через-jdbctypecode)
-- [Q50. Что такое `@Struct` в Hibernate 6?](#q50-что-такое-struct-в-hibernate-6)
+- [Q50. Как сохранить DDL при замене record с `@Struct` в Hibernate ORM 7.4?](#q50-как-сохранить-ddl-при-замене-record-с-struct-в-hibernate-orm-74)
 
 ---
 
@@ -785,12 +785,15 @@ public class Order {
 Проблема **N+1** — ситуация, когда `Hibernate` выполняет **1 запрос** для получения списка из N сущностей, а затем отдельные запросы для загрузки связей каждой сущности. В простом случае получается ещё N SELECT; фактическое число зависит от кэша, общих связанных объектов и fetch-плана. Это возможно при обращении к `LAZY`-связи в цикле **и при `EAGER` to-one в JPQL/HQL без `JOIN FETCH`**: Hibernate может загрузить такую связь вторичными SELECT до возврата списка.
 
 ```java
-// 1 запрос: SELECT * FROM authors
+// Session открыта. Запрос выбирает N авторов.
+// Коллекции books ленивые и ещё не инициализированы.
+// Batch fetch, subselect fetch и попадания в кеш исключены.
+// Других связей, требующих загрузки, нет.
+// Сколько SELECT выполнят выборка и цикл вместе?
 List<Author> authors = session.createQuery("FROM Author", Author.class).list();
 
-// N запросов: для каждого автора — SELECT * FROM books WHERE author_id = ?
 for (Author author : authors) {
-    System.out.println(author.getBooks().size()); // отдельный SELECT при указанных ниже условиях
+    System.out.println(author.getBooks().size());
 }
 ```
 
@@ -1287,20 +1290,28 @@ List<?> rows = entityManager.createNativeQuery("""
 `Hibernate` **не обеспечивает автоматическую защиту** от SQL Injection. Всё зависит от того, как пишутся запросы:
 
 ```java
-// ❌ УЯЗВИМО — конкатенация строк
-String hql = "FROM User WHERE name = '" + userInput + "'";
-session.createQuery(hql); // SQL Injection возможен!
+// Обе реализации ищут пользователей по имени из HTTP-запроса.
+List<User> findA(Session session, String userInput) {
+    String hql = "FROM User WHERE name = '" + userInput + "'";
+    return session.createQuery(hql, User.class).getResultList();
+}
 
-// ✅ БЕЗОПАСНО — параметризованные запросы
-session.createQuery("FROM User WHERE name = :name")
-       .setParameter("name", userInput);
+List<User> findB(Session session, String userInput) {
+    return session.createQuery("FROM User WHERE name = :name", User.class)
+        .setParameter("name", userInput)
+        .getResultList();
+}
+```
 
-// ✅ БЕЗОПАСНО — Criteria API с явным параметром
+В первой реализации ввод становится частью текста HQL и может изменить смысл запроса. Во второй Hibernate связывает ввод со значением параметра. То же разделение можно сохранить в Criteria API и нативном SQL. [Hibernate ORM 7.4, параметры HQL](https://docs.hibernate.org/orm/7.4/querylanguage/html_single/#parameters).
+
+```java
+// Criteria API с явным параметром
 ParameterExpression<String> name = cb.parameter(String.class, "name");
 cq.where(cb.equal(root.get("name"), name));
 entityManager.createQuery(cq).setParameter(name, userInput);
 
-// ✅ БЕЗОПАСНО — нативный SQL с параметрами
+// Нативный SQL с параметром
 entityManager.createNativeQuery("SELECT * FROM users WHERE name = ?")
              .setParameter(1, userInput);
 ```
@@ -1666,10 +1677,45 @@ jakarta.persistence.database-minor-version=0
 
 Имя продукта берут из `DatabaseMetaData.getDatabaseProductName()`. В примере числа описывают целевой PostgreSQL 18.0. При другой версии укажите её значения, поскольку Hibernate использует версию при выборе возможностей платформы. Настройка отключает чтение JDBC-метаданных на старте Hibernate. Проверка или применение схемы и миграции, которым требуется соединение, настраиваются отдельно.
 
+**Практический сценарий.** В CI нужно получить DDL из маппингов для PostgreSQL 18, а экземпляра базы в этом задании нет. К настройкам платформы выше добавьте экспорт в файл:
+
+```properties
+jakarta.persistence.schema-generation.database.action=none
+jakarta.persistence.schema-generation.scripts.action=create
+jakarta.persistence.schema-generation.create-source=metadata
+jakarta.persistence.schema-generation.scripts.create-target=file:/tmp/hibernate-schema.sql
+```
+
+При запуске Hibernate запишет команды создания в файл, если каталог доступен для записи. `database.action=none` отключает действия со схемой на сервере. Такой экспорт позволяет проверить сгенерированный DDL. Чтобы проверить соответствие уже развёрнутой схемы маппингам, нужна отдельная проверка `validate` с подключением к этой базе. [Hibernate ORM 7.4 — настройки генерации схемы](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/cfg/SchemaToolingSettings.html).
+
 [Hibernate ORM 7.4 — Dialects](https://docs.hibernate.org/orm/7.4/dialect/), [JdbcSettings](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/cfg/JdbcSettings.html#DIALECT), [запуск без JDBC-метаданных](https://docs.hibernate.org/orm/7.4/introduction/html_single/).
 
 
 ## Q43. (!) Что такое `Open-in-View` антипаттерн и как его избежать?
+
+**Условие.** В Spring Boot 3.5 включён OSIV. Сервис читает имя пользователя в PostgreSQL и возвращает сущность с незагруженной коллекцией заказов. После выхода из сервисной транзакции другая транзакция меняет имя и добавляет заказ. После её commit сериализатор читает загруженное имя без refresh и впервые обращается к коллекции. Какие данные могут оказаться в одном HTTP-ответе?
+
+```mermaid
+sequenceDiagram
+    participant A as HTTP-запрос A
+    participant B as Транзакция B
+    Note over A,B: Spring Boot 3.5, OSIV включён, PostgreSQL
+    A->>A: Загрузить имя пользователя, оставив orders незагруженными
+    A->>A: Завершить сервисную транзакцию
+    B->>B: Изменить имя и добавить заказ, commit
+    A->>A: Прочитать загруженное поле name без refresh
+    A->>A: Впервые прочитать orders при сериализации
+```
+
+```text
+Spring Boot 3.5, PostgreSQL. OSIV включён.
+Запрос A загружает имя пользователя в сервисной транзакции. Коллекция orders ещё не загружена.
+После завершения этой транзакции отдельная транзакция B меняет имя,
+добавляет заказ и фиксирует изменения.
+Сериализатор A читает загруженное поле name без refresh и впервые читает orders.
+Какие данные могут оказаться в одном HTTP-ответе?
+```
+
 
 **Open-in-View** (`OSIV` — Open Session In View) оставляет `Hibernate Session` или JPA `EntityManager` открытым на время обработки web-запроса, включая слой представления. Это позволяет лениво загрузить связь после завершения сервисной транзакции. В Spring Boot 3.5 автоконфигурация JPA регистрирует `OpenEntityManagerInViewInterceptor` по умолчанию для Servlet-приложения со Spring MVC, если свойство `spring.jpa.open-in-view` не отключено и приложение не зарегистрировало собственный фильтр или интерцептор OSIV. В API запросы к БД тогда могут выполняться во время сериализации или маппинга ответа.
 
@@ -1710,7 +1756,9 @@ graph LR
 2. **Долгоживущий persistence context** — `EntityManager` остаётся открытым до завершения обработки запроса; JDBC-соединение при этом не обязательно удерживается всё время. Его получение и освобождение зависят от транзакций и режима управления соединением.
 3. **Непредсказуемое число запросов** — оно зависит от того, какие связи читает mapper, view или сериализатор.
 
-**Пример с PostgreSQL.** Сервис в транзакции читает пользователя, оставляя список заказов незагруженным. После фиксации этой транзакции другой запрос добавляет заказ. Если сериализатор впервые читает список после фиксации нового заказа, дополнительный `SELECT` может увидеть его. Открытый `EntityManager` сохраняет контекст объектов, но сам по себе не задаёт единый снимок БД для HTTP-ответа. Если нужен согласованный снимок, загрузите данные и соберите DTO внутри одной транзакции с подходящим уровнем изоляции. В PostgreSQL при `READ COMMITTED` даже два `SELECT` в одной транзакции могут видеть разные снимки. [PostgreSQL 18: уровни изоляции](https://www.postgresql.org/docs/18/transaction-iso.html).
+**Разбор.** Если имя сериализуется из уже загруженного поля без обновления сущности, в ответе может оказаться старое имя вместе с новым заказом. Коллекция в этом сценарии читается отдельным `SELECT` после commit запроса B. Открытый `EntityManager` сохраняет контекст объектов, но сам по себе не задаёт единый снимок БД для HTTP-ответа.
+
+Для согласованного снимка загрузите данные и соберите DTO внутри сервисной транзакции. В PostgreSQL при `READ COMMITTED` каждый обычный `SELECT` получает свой снимок, поэтому подойдёт один запрос, который читает весь нужный набор данных. Для нескольких чтений один снимок обеспечивает `REPEATABLE READ`, если они выполняются в одной транзакции. [PostgreSQL 18: уровни изоляции](https://www.postgresql.org/docs/18/transaction-iso.html).
 
 **Диагностика:**
 
@@ -1999,6 +2047,25 @@ try (StatelessSession session = sessionFactory.openStatelessSession()) {
 
 ## Q47. (!) Какие типичные ошибки производительности в `Hibernate`?
 
+**Условие.** В Hibernate ORM 7.4 у пользователя с ID 42 есть 40 заказов и 10 ролей. Обе связи отображены как `Set`. Запрос выполняется в пустом persistence context, без фильтров и пагинации. Сколько строк вернёт SQL и сколько объектов `User` окажется в списке результатов?
+
+```java
+// Hibernate ORM 7.4. У пользователя 42 есть 40 заказов и 10 ролей.
+// orders и roles отображены как Set. Контекст сохранения пуст.
+// Запрос выполняется без фильтров и пагинации.
+// Сколько строк вернёт SQL?
+// Сколько элементов будет в List<User>?
+@Query("""
+       SELECT u FROM User u
+       LEFT JOIN FETCH u.orders
+       LEFT JOIN FETCH u.roles
+       WHERE u.id = :id
+       """)
+List<User> findWithTwoCollections(@Param("id") Long id);
+
+userRepository.findWithTwoCollections(42L);
+```
+
 Сначала измерьте число SQL-запросов, объём результата, план выполнения и время обработки. Частые причины различаются: лишние обращения к БД, слишком широкий результат, неудачная загрузка связей и отсутствие пакетной записи.
 
 **1. N+1 при обходе связей.** Загрузка списка, а затем обращение к ленивой связи для каждого элемента может дать дополнительный запрос на элемент. Когда связь нужна всему списку, рассмотрите один `join fetch` для подходящей связи, entity graph или batch/subselect fetching. Сверьте SQL: выбор зависит от числа корневых строк и мощности коллекций. Подробнее — [Q20](#q20--что-такое-проблема-n1) и [Q21](#q21--как-решить-проблему-n1).
@@ -2012,14 +2079,7 @@ List<String> findAllUserNames();
 
 **3. Безусловный `EAGER` там, где связь нужна не всегда.** `@OneToMany` по умолчанию `LAZY`; явный `EAGER` расширяет загрузку. Для конкретного чтения задайте план выборки и проверьте SQL. Просто переключить всё на `LAZY` недостаточно: это может вернуть N+1.
 
-**4. Параллельная загрузка двух коллекций через `join fetch`.** Два независимых `LEFT JOIN FETCH` дают по строке на каждую комбинацию элементов. Например, для пользователя с 40 заказами и 10 ролями это 400 строк SQL. Если ролей нет, левое соединение всё равно вернёт 40 строк. Если запрос выполняется, Hibernate 6+ удаляет дубли корневой сущности в Java-результате после чтения строк. Поэтому размер списка пользователей не показывает, сколько строк вернула БД. Два bag-маппинга могут дополнительно вызвать `MultipleBagFetchException`. `@EntityGraph` с теми же двумя коллекциями сам по себе не устраняет эту проблему. Разделите загрузку или используйте batch/subselect fetching для одной связи и измерьте результат.
-
-```java
-@Query("SELECT u FROM User u " +
-       "LEFT JOIN FETCH u.orders " +
-       "LEFT JOIN FETCH u.roles")
-List<User> findWithTwoCollections(); // возможны раздувание строк или MultipleBagFetchException
-```
+**4. Параллельная загрузка двух коллекций через `join fetch`.** Два независимых `LEFT JOIN FETCH` дают по строке на каждую комбинацию элементов. Например, для пользователя с 40 заказами и 10 ролями это 400 строк SQL. Если ролей нет, левое соединение всё равно вернёт 40 строк. Если запрос выполняется, Hibernate 6+ удаляет дубли корневой сущности в Java-результате после чтения строк. В условии это одна сущность `User` в списке после чтения 400 строк SQL. Поэтому размер списка пользователей не показывает, сколько строк вернула БД. Два bag-маппинга могут дополнительно вызвать `MultipleBagFetchException`. `@EntityGraph` с теми же двумя коллекциями сам по себе не устраняет эту проблему. В этом примере можно выполнить два запроса с отдельными fetch join в одном persistence context. При тех же данных первый запрос вернёт 40 строк, второй — 10. Обе коллекции будут загружены у одной управляемой сущности. Если данные меняются конкурентно и обе выборки должны описывать один снимок БД, учитывайте уровень изоляции. Сравнивайте выигрыш по числу строк с затратами на дополнительное обращение. Для списка пользователей также рассмотрите batch/subselect fetching одной из связей. [Hibernate ORM 7.4 — Association fetching](https://docs.hibernate.org/orm/7.4/querylanguage/html_single/#association-fetching).
 
 **5. `flush()` после каждой записи.** Это может разрушить эффект JDBC batching. В обычной `Session` делайте `flush()`/`clear()` порциями и задайте разумный размер пачки; порцию определяйте по памяти и драйверу, а не по магическому числу. Для `StatelessSession` правила другие — см. [Q46](#q46-что-такое-statelesssession-и-когда-его-использовать).
 
@@ -2058,6 +2118,24 @@ private Long id;
 ## Q48. Как тестировать `Hibernate`-код?
 
 Разделяйте проверку логики приложения и поведения ORM. Unit-тест с подменённым репозиторием проверяет ветвление сервиса, но не доказывает корректность JPQL, маппинга, транзакций и SQL. Для этих свойств нужен интеграционный тест с БД. Встроенная БД подходит для быстрого базового теста, а поведение диалекта, миграции и план запроса проверяйте на той же СУБД и совместимой версии, что в рабочем окружении.
+
+```java
+// Стандартный JpaRepository.save() без переопределения.
+// Пользователь новый. Вызов завершается успешно до истечения таймаута.
+// Что произойдёт со строкой после штатного отката тестовой транзакции?
+@DataJpaTest
+class RepositoryTimeoutTest {
+    @Autowired UserRepository userRepository;
+
+    @Test
+    void savesUserWithinTimeout() {
+        User user = TestUserBuilder.aUser().withName("Ivan").build();
+        assertTimeoutPreemptively(Duration.ofSeconds(5), () -> {
+            userRepository.save(user);
+        });
+    }
+}
+```
 
 **1. Unit-тест сервиса:**
 
@@ -2121,6 +2199,8 @@ class UserRepositoryTest {
 `@DataJpaTest` поднимает JPA-срез и по умолчанию откатывает тестовую транзакцию. В Spring Boot 3.4+ политика `NON_TEST` по умолчанию сохраняет автоконфигурируемый `DataSource`, если подключение распознано как тестовое, включая JDBC URL контейнера, заданный через `@DynamicPropertySource`. Здесь `Replace.NONE` явно запрещает подмену `DataSource`. Данные содержат сотрудника из другого отдела, поэтому тест упадёт, если запрос вернёт всех пользователей. После `clear()` объект `dept` отсоединён, но его первичный ключ доступен для сравнения с сущностью в запросе. Запускайте реальные миграции схемы и готовьте данные так, чтобы тест проходил через нужный SQL-путь.
 
 **Проверка фиксации.** `flush()` отправляет накопленный SQL в текущей транзакции, а `clear()` отсоединяет сущности. Например, в PostgreSQL вставка с нарушением внешнего ключа в режиме `DEFERRED` может пройти `flush()`, а транзакция завершится ошибкой при `COMMIT`. Чтобы проверить этот сценарий в транзакционном тесте Spring, вызовите `TestTransaction.flagForCommit()`, затем проверяйте результат вызова `TestTransaction.end()`. При успешной фиксации данные переживают тестовый rollback, поэтому используйте изолированную БД или явно очищайте данные.
+
+**Транзакция теста привязана к потоку.** Допустим, в `@DataJpaTest` вызов `userRepository.save(user)` обёрнут в JUnit Jupiter `assertTimeoutPreemptively(...)`. Тело проверки выполняется в другом потоке. Стандартный `JpaRepository.save()` открывает в этом потоке собственную транзакцию. В показанном сценарии вызов завершается успешно и фиксирует строку. После отката тестовой транзакции строка остаётся в БД. Если достаточно проверить длительность после выполнения, `assertTimeout(...)` оставляет вызов в потоке теста. Если работа действительно должна идти в другом потоке, учитывайте её собственную транзакцию и очищайте зафиксированные данные. [Spring Framework 6.2, транзакции в тестах](https://docs.spring.io/spring-framework/reference/6.2/testing/testcontext-framework/tx.html#testcontext-tx-test-managed-tx). [Spring Data JPA 3.5, транзакции репозитория](https://docs.spring.io/spring-data/jpa/reference/3.5/jpa/transactions.html).
 
 **3. Проверка N+1 и кэша.** После подготовки данных очистите persistence context, затем измеряйте *конкретное действие*. Hibernate `Statistics` доступна при `hibernate.generate_statistics=true`; `stats.clear()` обнуляет накопленные счётчики. `getPrepareStatementCount()` считает подготовленные JDBC statements, а не только SELECT. Для точного числа SELECT используйте счётчик на уровне `DataSource` или SQL-логи с проверяемым сценарием. Для проверки L2-кэша включите его для тестируемой сущности. Подготовьте зафиксированные данные и начните с пустого региона. Загрузите сущность по ID в одной транзакции, завершите её и повторите чтение в другом persistence context. Проверьте прирост попаданий в L2 для нужного региона во время второго чтения. Разные контексты исключают повторное использование объекта из L1, но сами по себе ещё не доказывают попадание в L2. Снимайте разность счётчиков в изолированном прогоне, поскольку они общие для `SessionFactory`. Не фиксируйте «ровно один запрос» без учёта миграций, подготовки данных, ленивых связей и условий кэширования.
 
@@ -2186,16 +2266,23 @@ SELECT id FROM product WHERE attributes IS NULL;
 
 Источники: [Hibernate ORM 7.4 — JSON mapping](https://docs.hibernate.org/orm/7.4/userguide/html_single/), [PostgreSQL 18 — JSON types](https://www.postgresql.org/docs/18/datatype-json.html).
 
-## Q50. Что такое `@Struct` в Hibernate 6?
+## Q50. Как сохранить DDL при замене record с `@Struct` в Hibernate ORM 7.4?
 
-Начиная с Hibernate 6.2, `@Struct` маппит `@Embeddable` на именованный SQL object/composite type вместо набора колонок таблицы. Аннотацию можно разместить на классе embeddable или на поле сущности. Поддержка зависит от диалекта: в Hibernate 7.4 она указана, например, для PostgreSQL и Oracle, но не для MySQL и H2.
+**Условие.** В Hibernate ORM 7.4 адрес хранится в существующей колонке PostgreSQL типа `address_type`. Команда заменяет `record Address` обычным `@Embeddable`-классом с теми же полями и сохраняет аннотацию `@Struct`. Как оставить DDL без изменений и проверить, что после замены улица и город записываются в правильные поля?
 
 ```java
-// Address.java
+// Hibernate ORM 7.4, PostgreSQL 18. Существующая схема:
+// CREATE TYPE address_type AS (street varchar(255), city varchar(255), zip varchar(255));
+// Колонка customer.address использует address_type.
+// Нужно заменить record Address обычным @Embeddable-классом с теми же
+// полями и сохранить @Struct и существующий DDL.
+// Как настроить маппинг и проверить соответствие полей Java и SQL?
 @Embeddable
 @Struct(name = "address_type")
 public record Address(String street, String city, String zip) {}
 ```
+
+Начиная с Hibernate 6.2, `@Struct` маппит `@Embeddable` на именованный SQL object/composite type вместо набора колонок таблицы. Аннотацию можно разместить на классе embeddable или на поле сущности. Поддержка зависит от диалекта: в Hibernate 7.4 она указана, например, для PostgreSQL и Oracle, но не для MySQL и H2.
 
 ```java
 // Customer.java
@@ -2206,7 +2293,7 @@ public class Customer {
 }
 ```
 
-Для PostgreSQL схеме нужен совместимый тип, например `CREATE TYPE address_type AS (street varchar(255), city varchar(255), zip varchar(255))`, и колонка `address` этого типа. Порядок и SQL-типы атрибутов должны совпадать с ожидаемыми Hibernate. По умолчанию для `record` Hibernate использует порядок компонентов канонического конструктора, а для обычного класса — алфавитный порядок имён Java-атрибутов. Если заменить `Address` из примера обычным классом, Hibernate по умолчанию ожидает `city, street, zip`. Чтобы оставить приведённый DDL, задайте `@Struct(name = "address_type", attributes = {"street", "city", "zip"})`.
+Для PostgreSQL схеме нужен совместимый тип, например `CREATE TYPE address_type AS (street varchar(255), city varchar(255), zip varchar(255))`, и колонка `address` этого типа. Порядок и SQL-типы атрибутов должны совпадать с ожидаемыми Hibernate. По умолчанию для `record` Hibernate использует порядок компонентов канонического конструктора, а для обычного класса — алфавитный порядок имён Java-атрибутов. Если заменить `Address` из примера обычным классом, Hibernate по умолчанию ожидает `city, street, zip`. Чтобы оставить приведённый DDL, задайте `@Struct(name = "address_type", attributes = {"street", "city", "zip"})`. В `attributes` указываются имена persistent-атрибутов Java в физическом порядке полей SQL-типа. Если `@Column` переименовывает поле в схеме, в массиве всё равно используют имя Java-атрибута. [Hibernate ORM 7.4 — Struct.attributes](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/annotations/Struct.html#attributes()).
 
 При миграции проверьте обе стороны маппинга с разными значениями полей. Если поменять местами `street` и `city`, оба значения по-прежнему подходят по SQL-типу, поэтому ошибка порядка может остаться незаметной. Запишите через Hibernate клиента с ID 42 и адресом `new Address("Tverskaya", "Moscow", "125009")` и проверьте значения напрямую в PostgreSQL.
 
