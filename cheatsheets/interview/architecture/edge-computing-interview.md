@@ -58,7 +58,7 @@ updated: "2026-11-09"
 
 **Ограничения**
 - [Q14. (!) Какие ограничения у edge-runtime?](#q14--какие-ограничения-у-edge-runtime)
-- [Q15. Что с cold start на edge?](#q15-что-с-cold-start-на-edge)
+- [Q15. Как диагностировать медленный первый запрос на edge?](#q15-что-с-cold-start-на-edge)
 - [Q16. Дороже ли edge по сравнению с традиционным compute?](#q16-дороже-ли-edge-по-сравнению-с-традиционным-compute)
 
 **Production**
@@ -95,6 +95,11 @@ Edge выбирают, когда обработка на распределён
 
 Cloudflare Workers исполняются в изолятах V8 внутри процессов `workerd`. Изолят создаётся и переиспользуется платформой; код не должен считать его память постоянным глобальным хранилищем. Workers могут вызывать `fetch`, использовать веб-API, сервисные bindings и совместимые Node.js API.
 
+```text
+На api.example.com/* настроен Worker Route. За маршрутом есть HTTP-origin.
+Worker должен ответить на /health сам, а остальные запросы передать origin.
+```
+
 ```js
 export default {
   async fetch(request, env) {
@@ -105,15 +110,29 @@ export default {
 }
 ```
 
-KV, Durable Objects, D1, R2 и Queues — отдельные сервисы с разными гарантиями хранения и географией. Например, D1 имеет primary в выбранном регионе и может использовать read replicas; это не «SQLite в каждом POP». Возможности Node.js зависят от compatibility date и поддерживаемого API. CPU, память и размер тела запроса ограничены текущими квотами тарифа и типа вызова; фиксированные цифры без указания конфигурации не подходят.
+В этом примере `fetch(request)` из Worker на Route передаёт исходный запрос настроенному origin для того же хоста. Origin может быть обычным HTTP-сервером или другим Worker на Custom Domain. [Cloudflare: взаимодействие Routes и Custom Domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/#interaction-with-routes).
+
+KV, Durable Objects, D1, R2 и Queues предоставляют разные гарантии хранения и размещения. В D1 `location hint` задаёт предпочтение для размещения primary. Ограничение на территорию хранения и работы базы задаётся отдельно через `jurisdiction` при создании. При одновременной передаче параметров приоритет у `jurisdiction`. Включение репликации делает возможным чтение с реплик через Sessions API. Без Sessions API запросы продолжают выполняться на primary. [D1: размещение данных](https://developers.cloudflare.com/d1/configuration/data-location/) · [D1: репликация для чтения](https://developers.cloudflare.com/d1/best-practices/read-replication/).
+
+Возможности Node.js зависят от compatibility date и поддерживаемого API. Лимиты CPU, памяти и размера тела запроса зависят от тарифа и типа вызова.
 
 ## Q5. (!) Чем Lambda@Edge отличается от CloudFront Functions?
 
-Оба механизма вызываются событиями CloudFront, но подходят для разных задач. **CloudFront Functions** работают на viewer request/response, подходят для нормализации cache key, редиректа, изменения заголовков и некоторых проверок токена. У них нет сетевого и файлового доступа; доступен CloudFront KeyValueStore при соответствующем runtime.
+```text
+CloudFront обслуживает /catalog. Один запрос находит свежий ответ в кеше,
+другой требует обращения за ответом к origin. Автоматический редирект выключен.
+1. Нормализовать URL для обоих запросов до поиска в кеше.
+2. Изменить запрос только при отправке за ответом к origin.
+Какие события CloudFront и какие типы функций подходят для каждой задачи?
+```
 
-**Lambda@Edge** может работать также на origin request/response, обращаться к внешним сервисам и файлам и выполнять более тяжёлую логику. AWS поддерживает Node.js и Python. Для выбора важны стадия вызова, доступ к request body, сеть, длительность и квоты, а не только абстрактная «сложность» задачи.
+**CloudFront Functions** поддерживают `viewer request` и `viewer response`. Для первой задачи подходит `viewer request`: обработка URL происходит до поиска в кеше. Типичные задачи на viewer-событиях включают редиректы, нормализацию ключа кеша, обработку заголовков и проверку токена.
 
-[Сравнение AWS](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/edge-functions-choosing.html) и [ограничения Lambda@Edge](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/lambda-at-edge-function-restrictions.html) фиксируют текущие возможности. Provisioned Concurrency и Lambda layers для Lambda@Edge не поддерживаются.
+**Lambda@Edge** поддерживает те же viewer-события и события `origin request` и `origin response`. Для второй задачи подходит `origin request`: функция вызывается, когда CloudFront отправляет запрос к origin, например при промахе кеша. При попадании в свежий кеш обращение к origin и соответствующий триггер отсутствуют. `Viewer response` относится к выдаче ответа клиенту, в том числе из кеша, с исключениями, описанными AWS. [Сравнение AWS](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/edge-functions-choosing.html) · [События Lambda@Edge](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/lambda-cloudfront-trigger-events.html).
+
+CloudFront Functions на JavaScript runtime 2.0 при поддерживающем тарифе могут сделать один сетевой вызов за исполнение через `cf.fetch()` или `cf.beacon()`. Цель задаётся ID origin той же дистрибуции и путём. Такой вызов из viewer-функции сам по себе не добавляет ей триггер `origin request`. CloudFront Functions поддерживают KeyValueStore на runtime 2.0. Файлового API и доступа к телу входного viewer-запроса у них нет. [Сетевые вызовы](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/helper-functions-network-calls.html) · [Ограничения CloudFront Functions](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/cloudfront-function-restrictions.html).
+
+Lambda@Edge поддерживает Node.js и Python, сетевые вызовы, локальные файлы и доступ к телу запроса с настройкой Include Body и соответствующими лимитами. При выборе учитывают стадию обработки, сеть, длительность и квоты. Lambda layers и Provisioned Concurrency недоступны. [Ограничения Lambda@Edge](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/lambda-at-edge-function-restrictions.html).
 
 ## Q6. Чем V8-изоляты отличаются от контейнеров?
 
@@ -151,6 +170,13 @@ Managed image-сервис обычно проще, чем собственны�
 
 ## Q11. (!) Как работать с состоянием на edge?
 
+```text
+Флаг оформления страницы может отставать от обновления до 5 минут.
+Администратор получил подтверждение отзыва права на выгрузку.
+Следующий запрос на выгрузку начался уже после подтверждения.
+Какое состояние нужно прочитать в каждом случае, чтобы соблюсти требования?
+```
+
 Память обычного edge-изолята не является общим постоянным состоянием для всех точек. Для данных выбирают механизм по требуемой консистентности и расположению:
 
 - CDN cache ускоряет повторные чтения, но его копии и инвалидирование зависят от сети.
@@ -158,15 +184,15 @@ Managed image-сервис обычно проще, чем собственны�
 - Durable Object даёт единую точку координации по идентификатору объекта и транзакционное хранилище.
 - Региональная или мультирегиональная БД даёт собственные гарантии и добавляет сетевой путь из edge-функции.
 
-Нельзя безусловно помещать сессии в eventual-consistent KV: требования к отзыву и обновлению прав могут потребовать более сильной проверки.
+Для флага подходит кешируемое чтение, если его политика ограничивает фактическую давность пятью минутами. При выборе Workers KV учитывают задержку распространения записи и кеш чтения. Для выгрузки проверка должна видеть уже зафиксированный отзыв, даже если запрос пришёл в другой POP. Например, запись отзыва и проверку права направляют в хранилище с согласованным чтением, которое видит подтверждённую запись. При недоступности проверки запрос на выгрузку отклоняют. [Модель консистентности Workers KV](https://developers.cloudflare.com/kv/concepts/how-kv-works/).
 
 ## Q12. Что такое Cloudflare Durable Objects?
 
-Durable Object — адресуемый по идентификатору stateful-объект Cloudflare. В каждый момент у конкретного объекта один активный экземпляр, а прикреплённое хранилище транзакционно и строго консистентно для этого объекта. Разных объектов может быть много; один экземпляр не обслуживает всю сеть целиком.
+Durable Object представляет собой объект Cloudflare с уникальным идентификатором и собственным транзакционным, строго консистентным хранилищем. На каждый ID приходится не более одного активного экземпляра. В простое активных экземпляров может быть ноль. Разные ID обслуживаются независимо. [Модель Durable Objects](https://developers.cloudflare.com/durable-objects/concepts/what-are-durable-objects/).
 
-Объект создаётся при обращении, может уйти из памяти при простое и позже восстановиться. Поэтому важное состояние сохраняют в его storage, а не только в полях класса. Размещение объекта может сделать удалённые запросы медленнее; для соответствия требованиям к территории есть отдельные настройки юрисдикции. Полезные сценарии — чат-комната, совместное редактирование и счётчик с координацией по ключу.
+При поступлении запроса или события платформа создаёт экземпляр по необходимости. Когда объект переходит в hibernation, его поля в памяти теряются. Входящие соединения, принятые через WebSocket Hibernation API, могут остаться открытыми. При следующем событии конструктор срабатывает снова. Важное состояние хранят в storage, а сведения о соединении можно сохранить через WebSocket attachment. [Жизненный цикл Durable Object](https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/) · [WebSocket Hibernation API](https://developers.cloudflare.com/durable-objects/best-practices/websockets/#how-hibernation-works).
 
-[Документация Cloudflare](https://developers.cloudflare.com/durable-objects/concepts/what-are-durable-objects/) описывает жизненный цикл и границы консистентности.
+Размещение объекта влияет на задержку удалённых запросов. Для требований к территории есть отдельные настройки юрисдикции. Типичные сценарии включают чат-комнату, совместное редактирование и счётчик с координацией по ключу.
 
 ## Q13. Какие KV-хранилища есть на edge (Workers KV, DynamoDB Global)?
 
@@ -178,15 +204,26 @@ DynamoDB Global Tables — отдельный мультирегиональны
 
 ## Q14. (!) Какие ограничения у edge-runtime?
 
-Edge-runtime ограничивает ресурсы и доступные системные возможности, но единого списка запретов для всех платформ нет. CloudFront Functions не имеет сетевого или файлового доступа. Lambda@Edge поддерживает сеть и файловый доступ в пределах своих квот. Workers предоставляет веб-API, исходящие TCP-сокеты и, с подходящей совместимостью, виртуальную файловую систему `node:fs` в памяти.
+Лимиты CPU, памяти, длительности, числа соединений и размера запроса зависят от платформы, тарифа и типа вызова. Перед переносом библиотеки выясняют, какие системные API и ресурсы ей нужны.
 
-Workers не дают обычную постоянную файловую систему хоста или произвольные процессы ОС. CPU, память, число соединений, размер запроса и длительность зависят от платформы, тарифа, compatibility date и типа вызова. Перед переносом библиотеки проверяют реальные API и квоты: [Workers limits](https://developers.cloudflare.com/workers/platform/limits/), [Node.js compatibility](https://developers.cloudflare.com/workers/runtime-apis/nodejs/), [TCP sockets](https://developers.cloudflare.com/workers/runtime-apis/tcp-sockets/) и [AWS comparison](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/edge-functions-choosing.html).
+- **CloudFront Functions** выполняются на viewer-событиях. На JavaScript runtime 2.0 с поддерживающим тарифом разрешён один `cf.fetch()` или `cf.beacon()` за вызов к настроенному origin той же дистрибуции. Файлового API нет. [Сетевые вызовы](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/helper-functions-network-calls.html) · [Ограничения CloudFront Functions](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/cloudfront-function-restrictions.html).
+- **Lambda@Edge** поддерживает сеть и файловый доступ в пределах своих квот, включая временную запись в `/tmp` среды исполнения. Вызов на `origin request` происходит только при отправке запроса к origin за ответом. [Сравнение AWS](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/edge-functions-choosing.html) · [Временное хранилище Lambda](https://docs.aws.amazon.com/lambda/latest/dg/configuration-ephemeral-storage.html) · [События CloudFront](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/lambda-cloudfront-trigger-events.html).
+- **Cloudflare Workers** предоставляют веб-API и исходящие TCP-сокеты. При подходящей Node.js-совместимости `node:fs` работает с виртуальной ФС в памяти. Файлы `/bundle` доступны только для чтения. `/tmp` доступен для записи и изолирован на время одного запроса. Доступ к обычной ФС хоста и произвольным процессам ОС отсутствует. [Workers limits](https://developers.cloudflare.com/workers/platform/limits/) · [TCP sockets](https://developers.cloudflare.com/workers/runtime-apis/tcp-sockets/) · [Виртуальная файловая система Workers](https://developers.cloudflare.com/workers/runtime-apis/nodejs/fs/).
 
-## Q15. Что с cold start на edge?
+<a id="q15-что-с-cold-start-на-edge"></a>
 
-Холодный запуск зависит от платформы, кода, расположения и нагрузки. Workers используют лёгкие V8-изоляты и могут быстро начать работу, но компиляция, инициализация модулей и удалённые зависимости всё равно влияют на первый запрос. У Lambda@Edge тоже возможны задержки холодной инициализации; универсального числа миллисекунд или срока «тёплого» экземпляра нет.
+## Q15. Как диагностировать медленный первый запрос на edge?
 
-Для проверки измеряют latency и длительность инициализации на реальном трафике по регионам. Уменьшают размер и работу при старте, не полагаются на глобальную память между вызовами. У Lambda@Edge нельзя включить Provisioned Concurrency — это прямо указано в [ограничениях AWS](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/lambda-at-edge-function-restrictions.html).
+```text
+Один регион, одна версия функции и один маршрут.
+После простоя клиент получил ответ за 170 мс.
+Три повтора того же запроса заняли от 25 до 30 мс.
+Каких измерений не хватает, чтобы объяснить разницу?
+```
+
+Время на клиенте включает сетевой путь, ожидание и исполнение на edge. При запуске новой среды платформа выделяет изолят или среду Lambda, после чего приложение может загружать модули и инициализировать зависимости. Первый вызов также может встретить промах кеша, установить новое соединение или ждать удалённый сервис. Замер одной полной задержки не позволяет отличить эти причины.
+
+Сравните первый вызов и повторы по одному региону, версии, маршруту и статусу кеша. Запишите отдельно длительность запуска среды, если платформа её показывает, время своей инициализации, обработчика и исходящих запросов. Если задержка приходится на старт, проверьте размер пакета и объём работы при инициализации. Если медленным оказался origin, смотрите сетевой путь и время обработки на origin. Переиспользование среды возможно, а срок её жизни зависит от платформы и нагрузки. У Lambda@Edge Provisioned Concurrency недоступна. [Ограничения AWS](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/lambda-at-edge-function-restrictions.html).
 
 ## Q16. Дороже ли edge по сравнению с традиционным compute?
 
