@@ -275,7 +275,21 @@ spec:
 
 ## Q3. (!) Что такое Rolling Update и как он работает в Kubernetes?
 
-`Rolling Update` — это стратегия по умолчанию в Kubernetes: новая версия выкатывается постепенно, под за подом. Kubernetes создаёт под новой версии, ждёт, пока он пройдёт `readinessProbe` и начнёт получать трафик, затем gracefully завершает один под старой версии — и так по кругу, пока все поды не обновятся. В любой момент часть подов уже на новой версии, часть ещё на старой, а суммарная ёмкость не проседает. Задаётся в `Deployment` через `strategy.type: RollingUpdate`.
+```text
+Deployment: replicas=3, maxSurge=1, maxUnavailable=0, minReadySeconds=0. В начале все три пода v1 доступны. Планировщик разместил первый под v2, и его readiness пока не прошла. Можно ли убрать один доступный под v1? Что меняется после готовности пода v2?
+```
+
+```mermaid
+flowchart LR
+    Old["v1: 3 доступные реплики"]
+    New["v2: первый под NotReady"]
+    Config["Желаемых реплик: 3<br/>maxSurge: 1<br/>maxUnavailable: 0"]
+    Config --- Old
+    Config --- New
+```
+
+
+`RollingUpdate` постепенно заменяет реплики старого ReplicaSet новыми. Для примера ниже контроллер может создать ещё одну реплику. Пока она не станет доступной, удаление доступной старой реплики опустило бы число доступных ниже заданного минимума. Доступность для Deployment зависит от readiness и `minReadySeconds` (здесь 0).
 
 ```mermaid
 sequenceDiagram
@@ -301,7 +315,7 @@ sequenceDiagram
 Темп выкатки регулируют два параметра — они задают компромисс между скоростью и доступностью:
 
 - **`maxSurge`** — сколько подов разрешено создать *сверх* желаемого числа реплик. Чем больше, тем быстрее идёт обновление (можно поднимать новые поды, не дожидаясь удаления старых).
-- **`maxUnavailable`** — сколько подов разрешено держать недоступными во время выкатки. `maxUnavailable: 0` означает, что число доступных подов никогда не опускается ниже желаемого — это и даёт нулевой простой при достаточной ёмкости кластера.
+- **`maxUnavailable`** задаёт допустимый дефицит доступных реплик при выкатке. `maxUnavailable: 0` ограничивает плановое уменьшение доступных реплик контроллером. Сбои подов и узлов, ошибки readiness и задержка обновления маршрутов по-прежнему могут привести к потерям запросов.
 
 ```yaml
 apiVersion: apps/v1
@@ -313,8 +327,8 @@ spec:
   strategy:
     type: RollingUpdate
     rollingUpdate:
-      maxSurge: 1        # макс 4 пода (3 + 1)
-      maxUnavailable: 0   # всегда минимум 3 пода доступны
+      maxSurge: 1        # до 4 реплик с учётом surge; завершающиеся поды могут жить дольше
+      maxUnavailable: 0   # минимум 3 доступных при плановом уменьшении ReplicaSet
   selector:
     matchLabels:
       app: myapp
@@ -347,7 +361,9 @@ spec:
 
 **Минусы:** во время выкатки старая и новая версии работают одновременно — приложение и схема БД должны быть к этому готовы (обратная совместимость); откат — это не мгновенное переключение, а такой же постепенный rolling обратно к предыдущей версии.
 
-**Компромисс скорость/доступность:** при `maxUnavailable: 0` и `maxSurge: 1` обновление идёт медленнее, зато гарантирован нулевой простой. При значениях по умолчанию (`maxSurge: 25%`, `maxUnavailable: 25%`) выкатка быстрее, но часть подов может быть временно недоступна.
+**Компромисс скорость/доступность:** при `maxUnavailable: 0` и `maxSurge: 1` контроллер заменяет реплики с запасом в одну и может ждать её готовности. При значениях по умолчанию (`maxSurge: 25%`, `maxUnavailable: 25%`) выкатка быстрее, но часть подов может быть временно недоступна.
+
+[Kubernetes Deployment: стратегия RollingUpdate](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-update-deployment).
 
 ## Q4. Что такое Recreate стратегия и когда её применять?
 
@@ -385,7 +401,22 @@ spec:
 
 ## Q5. (!) Как обеспечить zero-downtime при деплое?
 
-Zero-downtime — это деплой, при котором ни один пользовательский запрос не падает с ошибкой. Любая стратегия обеспечивает его одинаковым принципом: **новый под начинает получать трафик только после подтверждённой готовности, а старый прекращает — только после того, как корректно дослужит текущие запросы.** Конкретные реализации:
+```text
+Перед RollingUpdate доступны три реплики v1. Параметры: maxSurge=1, maxUnavailable=0. К началу удаления пода v1 его замена уже доступна. При удалении t=0 стартует preStop, через 5 с приложение получает SIGTERM. Запросу в этот момент ещё нужно 28 с, общий бюджет завершения пода равен 30 с. Успеет ли запрос завершиться?
+```
+
+```mermaid
+timeline
+    title Завершение запроса при RollingUpdate
+    t=0 с : Первая реплика v2 уже доступна
+          : Удаление пода v1, старт preStop
+    t=5 с : preStop закончен, процесс получает SIGTERM
+          : Активному запросу нужны ещё 28 с
+    t=30 с : Истекает terminationGracePeriodSeconds
+```
+
+
+При деплое без простоя пользователи продолжают получать ответы. Новые поды получают трафик после проверки готовности. Выводимый под прекращает принимать новые запросы и завершает начатые в пределах доступного бюджета. Распространение маршрутов и остановку приложения проверяют отдельно.
 
 1. **`Rolling Update` с `maxUnavailable: 0`** и readiness probe — новые поды получают трафик только когда готовы, и старые не выводятся, пока нет замены.
 2. **`Blue-Green`** — трафик переключают только после того, как новое окружение полностью прогрето и проверено.
@@ -414,17 +445,17 @@ graph TD
     style CN fill:#e67e22,color:#fff
 ```
 
-Самой стратегии мало — без перечисленного ниже даже Rolling Update будет ронять запросы при каждом обновлении. Обязательные компоненты:
+За готовность новых подов, отвод трафика и завершение старых отвечают разные механизмы.
 
 - **readiness probe** — под не включается в `Service` (не получает трафик), пока не отрапортует о готовности; так клиенты не попадают на ещё не прогретый под.
 - **graceful shutdown** — при остановке под дослуживает уже начатые запросы и только потом завершается (`terminationGracePeriodSeconds`); иначе активные соединения оборвутся.
 - **connection draining** — балансировщик перестаёт слать новые запросы на выводимый под, но даёт завершиться текущим.
-- **preStop hook** — короткая задержка перед остановкой, чтобы под успел де-регистрироваться из `Service` и эндпоинты разошлись по кластеру; закрывает гонку между удалением пода и обновлением списка эндпоинтов.
+- **preStop hook** может дать балансировщику время обновить маршруты. Фиксированный `sleep` сам по себе не подтверждает, что обновились все потребители списка endpoints.
 
 ```yaml
-# Пример пода с graceful shutdown
+# Фрагмент шаблона пода с увеличенным бюджетом
 spec:
-  terminationGracePeriodSeconds: 30
+  terminationGracePeriodSeconds: 40
   containers:
     - name: myapp
       lifecycle:
@@ -451,7 +482,13 @@ spring:
     timeout-per-shutdown-phase: 30s
 ```
 
+На шкале приложению остаётся 25 с после `SIGTERM`, а запросу нужно 28 с. При завершении процесса по истечении бюджета запрос может оборваться. В исправленном примере у пода 40 с, из которых 5 с занимает hook. На одну фазу Spring Boot отводится до 30 с. Оставшиеся 5 с служат запасом в этой модели. Если приложение имеет другие фазы остановки, учитывайте их в общем бюджете. Отдельно измеряйте, когда прокси перестаёт отправлять новые запросы на выводимый под. [Kubernetes: завершение Pod](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-termination) · [Kubernetes: PreStop](https://kubernetes.io/docs/concepts/containers/container-lifecycle-hooks/) · [Spring Boot 3.5: Graceful Shutdown](https://docs.spring.io/spring-boot/3.5/reference/web/graceful-shutdown.html).
+
 ## Q6. Что такое rollback и как его выполнить в Kubernetes?
+
+```text
+Deployment myapp сейчас использует RollingUpdate. Текущая ревизия 4 содержит неудачный образ; шаблон пода ревизии 3 сохранён. База данных совместима с обоими образами. Нужно вернуть шаблон ревизии 3.
+```
 
 **Rollback** — это возврат приложения к предыдущей (или конкретно заданной) рабочей версии после неудачного деплоя. В Kubernetes для этого не нужно пересобирать или передеплоивать вручную: контроллер хранит историю ревизий `Deployment`, и откат — это переход на одну из них.
 
@@ -459,38 +496,45 @@ spring:
 # Посмотреть историю ревизий
 kubectl rollout history deployment/myapp
 
-# Откат к предыдущей ревизии
-kubectl rollout undo deployment/myapp
+# Откат к предыдущей сохранённой ревизии без явного номера:
+# kubectl rollout undo deployment/myapp
 
-# Откат к конкретной ревизии
+# В примере нужна конкретная ревизия 3
 kubectl rollout undo deployment/myapp --to-revision=3
 
 # Дождаться завершения
 kubectl rollout status deployment/myapp
 ```
 
-Сколько ревизий хранить, задаёт `revisionHistoryLimit` (по умолчанию 10). Важный нюанс: откат — это не отдельный механизм, а тот же `RollingUpdate`, только применённый к старому шаблону пода; значит, он наследует те же гарантии нулевого простоя.
+Сколько ревизий хранить, задаёт `revisionHistoryLimit` (по умолчанию 10). `rollout undo` восстанавливает шаблон пода. Контроллер применяет действующую стратегию Deployment. В этом примере замена постепенная, поскольку выбран `RollingUpdate`. При `Recreate` контроллер может сначала остановить старые поды и создать промежуток без доступных реплик.
 
-Главная ловушка — **откат кода не откатывает БД**. Если перед инцидентом вы выполнили миграцию схемы, то после `rollout undo` старая версия приложения встретит уже изменённую БД. Поэтому либо миграции делают обратно совместимыми (старая версия работает с новой схемой), либо откатывают и миграции тоже (`Flyway`/`Liquibase`).
+**База данных сохраняет схему и данные после отката шаблона пода.** Если перед инцидентом вы выполнили миграцию схемы, то после `rollout undo` старая версия приложения встретит уже изменённую БД. Поэтому либо миграции делают обратно совместимыми (старая версия работает с новой схемой), либо заранее готовят отдельную проверенную процедуру восстановления данных и схемы. Команда `rollout undo` её не запускает.
 
 **Практика:** `revisionHistoryLimit` держать достаточным (например, 10); образы предыдущих версий не удалять из registry до истечения политики хранения.
 
+[Kubernetes: rollback и ревизии Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-back-a-deployment).
+
 ## Q7. Что такое feature flags и как они связаны с деплоем?
+
+```text
+Один и тот же под обрабатывает два одинаковых запроса /checkout для одного пользователя. Обе ветки уже развёрнуты. SDK хранит актуальное локальное значение флага new-checkout: перед первым запросом false, перед вторым уже получил true. Образ и процесс между запросами не менялись.
+```
 
 **Feature flags** — это переключатели в коде или конфигурации, включающие и выключающие функциональность без нового деплоя. Их главная ценность для деплоя — они **разделяют деплой и релиз**: код можно вывести в прод с выключенной фичей (никто её не видит), а включить позже и независимо — одним щелчком флага. Это снижает риск: вы развёртываете код в спокойный момент, а «релизите» функцию контролируемо. И откат становится дешевле — вместо rollback всего деплоя достаточно выключить флаг.
 
+В учебном примере Spring внедряет обёртку над SDK и два обработчика. SDK получает обновления от провайдера и возвращает текущее локальное значение для контекста запроса.
+
 ```java
-// Spring Boot: feature flag через конфигурацию
 @RestController
 @RequiredArgsConstructor
 public class CheckoutController {
+    private final FeatureFlags featureFlags;
+    private final NewCheckoutService newCheckoutService;
+    private final LegacyCheckoutService legacyCheckoutService;
 
-    @Value("${feature.new-checkout:false}")
-    private boolean newCheckoutEnabled;
-
-    @GetMapping("/checkout")
+    @PostMapping("/checkout")
     public ResponseEntity<?> checkout(@RequestBody CheckoutRequest request) {
-        if (newCheckoutEnabled) {
+        if (featureFlags.enabled("new-checkout", request.userId())) {
             return newCheckoutService.process(request);
         }
         return legacyCheckoutService.process(request);
@@ -498,15 +542,11 @@ public class CheckoutController {
 }
 ```
 
-```yaml
-# application.yml — переключение через Config Server или env var
-feature:
-  new-checkout: false  # включить: true
-```
+Первый запрос проходит через старый обработчик, второй через новый. При `@Value` на обычном singleton поле заполняется при создании бина. Для варианта со Spring Cloud Config задайте `@RefreshScope` на нужном бине и доставляйте явное событие обновления; одно изменение значения в Config Server бин не пересоздаёт. [Spring Cloud: Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html#refresh-scope).
 
 **Типичный поток:** деплой новой версии с фичей за флагом (off) → smoke test → включение флага для части пользователей → мониторинг → полное включение либо откат флага. При инциденте флаг отключают, деплой при этом трогать не нужно.
 
-**Инструменты:** `LaunchDarkly`, `Unleash`, `Spring Cloud Config`, кастомные флаги в БД или конфиге. Для аварийного отключения важна скорость распространения флага: чтобы переключение срабатывало за секунды, используют внешний сервис с низкой задержкой или `Redis` с TTL 10–30 с.
+**Инструменты:** `LaunchDarkly`, `Unleash`, `Spring Cloud Config`, кастомные флаги в БД или конфиге. Для аварийного отключения важна скорость распространения флага: измеряйте интервал от смены значения до применения на всех репликах. При потере связи результат зависит от политики SDK, например от использования последнего известного значения.
 
 ## Q8. Что такое A/B деплой и когда его использовать?
 
@@ -731,39 +771,49 @@ sequenceDiagram
 
 ## Q14. Что такое smoke test и когда его запускать при деплое?
 
-**Smoke test** — это минимальный набор быстрых проверок сразу после деплоя: приложение отвечает, health-эндпоинт зелёный, один-два критичных API работают. Цель не в полном покрытии, а в том, чтобы за секунды поймать грубую поломку — приложение не стартовало, не подключилось к БД, отдаёт 500 на главном пути. Запускают его сразу после выкатки в окружение, и при падении срабатывает автоматический rollback или алерт.
+```text
+Деплой завершён. Smoke допускает пять попыток проверки /actuator/health и требует HTTP 200 от health и /api/v1/status. Health вернул 503 на всех пяти попытках. Независимая запись мониторинга показывает 200 от /api/v1/status.
+```
+
+**Smoke test** проверяет приложение сразу после выкатки. Быстро проверьте состояние процесса и один или два критичных запроса, чтобы заметить грубую поломку до продвижения. Результат получает pipeline или контроллер выкатки.
 
 Название из инженерной практики: «включить устройство и посмотреть, не пошёл ли дым». Smoke test проверяет «работает ли вообще», а не «работает ли правильно во всех сценариях».
 
 ```bash
-#!/bin/bash
-# smoke-test.sh — запуск после деплоя
-set -e
+#!/usr/bin/env bash
+set -eu
 
-APP_URL="${1:-http://myapp.example.com}"
-MAX_RETRIES=5
-RETRY_INTERVAL=10
+APP_URL="${1:?Укажите URL окружения}"
+http_code() {
+  curl --silent --show-error --connect-timeout 2 --max-time 3 \
+    --output /dev/null --write-out '%{http_code}' "$APP_URL$1"
+}
 
-for i in $(seq 1 $MAX_RETRIES); do
-  HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" "$APP_URL/actuator/health")
-  if [ "$HTTP_CODE" = "200" ]; then
-    echo "Health check passed"
+health_passed=false
+for attempt in 1 2 3 4 5; do
+  if code=$(http_code /actuator/health) && [ "$code" = 200 ]; then
+    health_passed=true
     break
   fi
-  echo "Attempt $i/$MAX_RETRIES: HTTP $HTTP_CODE, retrying in ${RETRY_INTERVAL}s..."
-  sleep $RETRY_INTERVAL
+  if [ "$attempt" -lt 5 ]; then
+    sleep 2
+  fi
 done
 
-# Проверка критичного API
-HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" "$APP_URL/api/v1/status")
-if [ "$HTTP_CODE" != "200" ]; then
-  echo "FAIL: /api/v1/status returned $HTTP_CODE"
-  kubectl rollout undo deployment/myapp
+if [ "$health_passed" != true ]; then
+  echo 'FAIL: /actuator/health did not return 200 after five attempts' >&2
   exit 1
 fi
 
-echo "All smoke tests passed"
+if ! code=$(http_code /api/v1/status) || [ "$code" != 200 ]; then
+  echo 'FAIL: /api/v1/status did not return 200' >&2
+  exit 1
+fi
+
+echo 'All smoke tests passed'
 ```
+
+После пяти ответов `503` проверка завершается с кодом 1. Дальнейшее действие задаёт pipeline: например, блокирует promotion и уведомляет дежурного. Автоматический откат применяют по отдельной политике с известной целью. [curl: таймауты и HTTP-статусы](https://curl.se/docs/manpage.html).
 
 **Что проверять:** health endpoint (200) и один-два критичных для бизнеса API. Время выполнения — секунды, не минуты. Важно не путать ответственность: smoke test не заменяет интеграционные и e2e-тесты — те более тяжёлые и гоняются *до* деплоя в prod (на staging), а smoke лишь подтверждает, что выкаченная версия жива.
 
@@ -931,7 +981,13 @@ graph TD
 
 ## Q21. Как настроить постепенный Canary в Kubernetes (Istio, Flagger)?
 
+```text
+Istio управляет долями запросов stable/canary. Flagger запускает pre-rollout smoke до увеличения доли canary. Проверка должна считать HTTP 500 ошибкой даже при успешном TCP-соединении. Кто выполняет проверку и кто решает, можно ли увеличивать долю?
+```
+
 Здесь два уровня. **Istio** даёт сам механизм — `VirtualService` распределяет трафик по версиям в заданных процентах. Но Istio только *исполняет* веса; решать, когда их менять, по умолчанию приходится человеку. **Flagger** добавляет автоматику поверх: это контроллер, который сам создаёт Canary-копию Deployment, на каждом шаге увеличивает её долю трафика, проверяет метрики и при росте ошибок откатывает выкатку — то есть превращает ручную процедуру в управляемую по метрикам.
+
+Для примера Flagger и интеграция с Istio уже установлены. Load tester установлен в `flagger-system`, а canary Service находится в `production`.
 
 **Настройка Flagger:**
 
@@ -966,12 +1022,14 @@ spec:
     webhooks:
       - name: smoke-test
         type: pre-rollout
-        url: http://flagger-loadtester/
+        url: http://flagger-loadtester.flagger-system/
         metadata:
-          cmd: "curl -s http://myapp-canary/health"
+          cmd: "curl --fail --silent --show-error --max-time 5 http://myapp-canary.production/health"
 ```
 
 **Практика:** шаги (10% → 20% → 50% → 100%) и интервалы между шагами; пороги (допустимый рост error rate, p99). При превышении порога Flagger откатывает трафик на старую версию автоматически.
+
+При HTTP `500` команда завершается с ненулевым кодом. Load tester возвращает ошибку вебхука Flagger. Flagger задерживает продвижение и учитывает сбой по своей политике анализа, а Istio применяет веса маршрута. [Flagger: pre-rollout webhooks](https://docs.flagger.app/usage/webhooks) · [curl: --fail](https://curl.se/docs/manpage.html#-f).
 
 ## Q22. Что такое deployment slots (Azure) и аналог в Kubernetes?
 
@@ -1075,14 +1133,18 @@ spec:
 
 ## Q27. Как организовать деплой с нулевым даунтаймом для stateful приложений?
 
-Сложность stateful-приложений в том, что они держат состояние локально (сессии, кэш в памяти, лидерство), а деплой убивает поды — вместе с этим состоянием. Поэтому главная стратегия — **сделать поды как можно более stateless, вынеся состояние наружу**, и тогда обычный Rolling Update снова работает. Подходы по убыванию важности:
+```text
+У клиента есть действующая HTTP-сессия, созданная на pod A. Во время RollingUpdate pod A завершается. Следующий запрос с тем же cookie попадает на pod B новой версии. Требование: пользователь остаётся в той же сессии, а активный запрос на pod A успевает завершиться.
+```
+
+При удалении пода пропадают его локальные HTTP-сессии. Для веб-слоя подходит Rolling Update с общим хранилищем сессий. В примере обе версии используют одинаковый Redis, namespace сессий, cookie и совместимое представление данных сессии.
 
 1. **Вынести состояние во внешнее хранилище** (`Redis`, БД) — после этого потеря пода не означает потерю данных, и поды становятся взаимозаменяемыми.
 2. **Graceful shutdown** — под перестаёт принимать новый трафик и дослуживает текущие запросы перед остановкой, чтобы не оборвать активные операции.
 3. **Rolling Update с достаточным числом реплик и readiness probe** — чтобы во время выкатки оставалась рабочая ёмкость.
 
 ```yaml
-# Deployment с graceful shutdown для stateful приложения
+# Образ Spring Boot 3.5 включает spring-session-data-redis и spring-boot-starter-data-redis
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -1094,27 +1156,32 @@ spec:
     rollingUpdate:
       maxSurge: 1
       maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: myapp
   template:
+    metadata:
+      labels:
+        app: myapp
     spec:
       terminationGracePeriodSeconds: 60
       containers:
         - name: myapp
           image: registry.example.com/myapp:1.0.0
           env:
-            - name: SPRING_SESSION_STORE_TYPE
-              value: redis  # сессии в Redis, не в памяти
-          lifecycle:
-            preStop:
-              exec:
-                command:
-                  - sh
-                  - -c
-                  - "sleep 5 && curl -X POST localhost:8080/actuator/shutdown"
+            - name: SPRING_DATA_REDIS_HOST
+              value: redis
+            - name: SERVER_SHUTDOWN
+              value: graceful
+            - name: SPRING_LIFECYCLE_TIMEOUT_PER_SHUTDOWN_PHASE
+              value: 30s
           readinessProbe:
             httpGet:
               path: /actuator/health/readiness
               port: 8080
 ```
+
+В namespace уже есть Service `redis`. Образ также включает Actuator и публикует readiness на указанном пути. Pod B загружает действующую сессию из Redis по ID из cookie. При завершении kubelet доставляет `SIGTERM` процессу приложения, который должен получать сигналы напрямую или через корректный entrypoint. Spring Boot дослуживает активные запросы в пределах настроенной фазы, а общий бюджет пода остаётся отдельной границей. [Kubernetes Deployment API](https://kubernetes.io/docs/reference/kubernetes-api/apps/deployment-v1/) · [Spring Boot 3.5: Spring Session](https://docs.spring.io/spring-boot/3.5/reference/web/spring-session.html) · [Spring Boot 3.5: Graceful Shutdown](https://docs.spring.io/spring-boot/3.5/reference/web/graceful-shutdown.html).
 
 Отдельные случаи требуют аккуратного завершения. При **leader election** уходящий под должен явно передать лидерство, иначе кластер потеряет время на перевыборы. Для **`Kafka` consumer group** под обязан корректно отработать `SIGTERM`: выйти из группы, закоммитить офсеты и только потом завершиться — иначе после ребаланса часть сообщений обработается повторно.
 
@@ -1205,6 +1272,17 @@ helm upgrade --install myapp ./charts/myapp \
 
 ## Q31. (!) Как настроить Canary-деплой через Argo Rollouts?
 
+```text
+Цель: 10%, затем 30% и 60% трафика на canary. Перед каждым переходом с 10% и 30% нужно проверить success rate именно myapp-canary через один AnalysisTemplate с обязательным аргументом service-name. Пустая выборка считается провалом проверки; повышать долю без измерения нельзя.
+```
+
+```mermaid
+flowchart LR
+    W10["Текущий вес: 10%"] --- W30["Планируемый вес: 30%"] --- W60["Планируемый вес: 60%"]
+    Metric["Порог success rate: 99%"] --- W10
+    Metric --- W30
+```
+
 **Argo Rollouts** — это Kubernetes-контроллер для прогрессивного деплоя. Идея в том, что встроенный `Deployment` умеет только Rolling Update и Recreate, а полноценные Canary и Blue-Green с автоматическим анализом метрик в нём не выразить. Argo Rollouts решает это, заменяя `Deployment` на свой CRD `Rollout`: в нём прямо в манифесте описываются шаги выкатки (`setWeight`, `pause`, `analysis`), а контроллер сам ведёт версию по этим шагам, сверяясь с метриками из Prometheus.
 
 ```yaml
@@ -1259,15 +1337,19 @@ spec:
         - analysis:
             templates:
               - templateName: success-rate
+            args:
+              - name: service-name
+                value: myapp-canary
         - setWeight: 60
         - pause: { duration: 5m }
         - setWeight: 100              # полное переключение
 ---
-# AnalysisTemplate — анализ метрик из Prometheus
+# AnalysisTemplate для метрик Prometheus
 apiVersion: argoproj.io/v1alpha1
 kind: AnalysisTemplate
 metadata:
   name: success-rate
+  namespace: production
 spec:
   args:
     - name: service-name
@@ -1275,19 +1357,21 @@ spec:
     - name: success-rate
       interval: 30s
       count: 3
-      successCondition: result[0] >= 0.99
-      failureLimit: 1
+      successCondition: len(result) > 0 && result[0] >= 0.99
+      failureCondition: len(result) == 0 || result[0] < 0.99
+      failureLimit: 0
       provider:
         prometheus:
           address: http://prometheus.monitoring:9090
           query: |
-            sum(rate(http_server_requests_seconds_count{
-              service="{{args.service-name}}",
-              status!~"5.*"
-            }[2m])) /
-            sum(rate(http_server_requests_seconds_count{
+            (
+              sum(rate(http_server_requests_seconds_count{
+                service="{{args.service-name}}", status!~"5.*"
+              }[2m])) or vector(0)
+            ) /
+            (sum(rate(http_server_requests_seconds_count{
               service="{{args.service-name}}"
-            }[2m]))
+            }[2m])) > 0)
 ```
 
 ```mermaid
@@ -1305,27 +1389,35 @@ graph LR
     style S4 fill:#2ecc71,color:#fff
 ```
 
-Управление:
+В `production` уже есть оба Service и Istio `VirtualService` `myapp-vsvc` с маршрутом `primary` к этим сервисам. Prometheus собирает указанный счётчик с меткой сервиса. Оба шага передают `service-name` и обращаются к шаблону в своём namespace. При отсутствии запросов знаменатель отфильтровывается. Пустой результат проваливает измерение, а `failureLimit: 0` приводит к провалу анализа и abort выкатки. Ошибка запроса к Prometheus также не разрешает продвижение. [Argo Rollouts: анализ и аргументы шаблона](https://argo-rollouts.readthedocs.io/en/stable/features/analysis/).
+
+Управление в namespace `production`:
 
 ```bash
 # Просмотр статуса
-kubectl argo rollouts get rollout myapp -w
+kubectl argo rollouts get rollout myapp -n production -w
 
 # Ручное продвижение (если pause без duration)
-kubectl argo rollouts promote myapp
+kubectl argo rollouts promote myapp -n production
 
 # Принудительный откат
-kubectl argo rollouts abort myapp
+kubectl argo rollouts abort myapp -n production
 
 # Повторная попытка после отката
-kubectl argo rollouts retry rollout myapp
+kubectl argo rollouts retry rollout myapp -n production
 ```
 
 ## Q32. (!) Как настроить Blue-Green деплой через Argo Rollouts?
 
+```text
+Rollout и два Service находятся в production. В начале v1 принимает пользовательские запросы, v2 готова на отдельном адресе для проверок. Требуются проверка v2 до переключения, ручное подтверждение и проверка пользовательских метрик после переключения. Для старого ReplicaSet задан scaleDownDelaySeconds: 300.
+```
+
 `Argo Rollouts` реализует Blue-Green через тот же CRD `Rollout`, но с двумя сервисами: `activeService` получает боевой трафик, `previewService` указывает на новую версию. При обновлении контроллер поднимает новые (preview) поды рядом со старыми, не переключая на них трафик; вы проверяете их через preview-сервис, и только потом — вручную (`promote`) или автоматически — `activeService` переключается на новую версию.
 
-Ценность поверх «ручного» Blue-Green из Q1 — встроенные хуки анализа: `prePromotionAnalysis` гоняет проверки на preview *до* переключения, `postPromotionAnalysis` следит за метриками *после*, а `scaleDownDelaySeconds` держит старые поды живыми ещё какое-то время, чтобы откат был мгновенным.
+`prePromotionAnalysis` проверяет preview до переключения, `postPromotionAnalysis` проверяет метрики после, а `scaleDownDelaySeconds` задаёт задержку уменьшения старого ReplicaSet после переключения маршрута. Она помогает пережить распространение обновления Service.
+
+В `production` заранее установлены два `AnalysisTemplate`. `smoke-tests` принимает `service-url`, а `success-rate` проверяет метрики `myapp-active` и не требует аргументов. В этой конфигурации post-promotion анализ рассчитан завершиться раньше заданных 300 с.
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -1359,7 +1451,7 @@ spec:
       previewService: myapp-preview    # Service для preview (новая версия)
       autoPromotionEnabled: false      # ручное подтверждение перед switch
       previewReplicaCount: 3           # число реплик preview
-      scaleDownDelaySeconds: 300       # 5 мин до удаления старых подов
+      scaleDownDelaySeconds: 300       # задержка уменьшения старого ReplicaSet
       prePromotionAnalysis:            # анализ ДО переключения
         templates:
           - templateName: smoke-tests
@@ -1374,6 +1466,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: myapp-active
+  namespace: production
 spec:
   selector:
     app: myapp  # Argo Rollouts автоматически управляет selector
@@ -1385,6 +1478,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: myapp-preview
+  namespace: production
 spec:
   selector:
     app: myapp
@@ -1393,7 +1487,7 @@ spec:
       targetPort: 8080
 ```
 
-Workflow: обновление образа → Argo Rollouts создаёт preview-поды → prePromotionAnalysis (smoke tests на preview Service) → ручное `kubectl argo rollouts promote myapp` → трафик переключается → postPromotionAnalysis → старые поды удаляются через `scaleDownDelaySeconds`.
+Сначала контроллер поднимает preview-поды и запускает smoke на `myapp-preview`. После успешной проверки оператор подтверждает переключение командой `kubectl argo rollouts promote myapp -n production`. Контроллер меняет selector `myapp-active` и запускает post-promotion анализ. Успешный анализ подтверждает новую стабильную версию. Задержка уменьшения старого ReplicaSet отсчитывается от переключения Service. При провале post-promotion анализа контроллер возвращает активный трафик на прежнюю стабильную версию. Если заданная задержка истекла раньше окончания анализа, контроллер может отменить незавершённый анализ перед уменьшением старого ReplicaSet. [Argo Rollouts: BlueGreen](https://argo-rollouts.readthedocs.io/en/stable/features/bluegreen/#postpromotionanalysis).
 
 ## Q33. (!) Как использовать Helm для управления деплоями?
 
@@ -1520,7 +1614,11 @@ helm upgrade --install myapp ./charts/myapp \
 
 ## Q34. Как настроить деплой через GitHub Actions в Kubernetes?
 
-Деплой в Kubernetes через **GitHub Actions** строят как многоэтапный workflow: один job собирает и пушит образ, отдельные jobs катят его в окружения по цепочке `build → deploy-staging → deploy-prod`. Ключевые приёмы здесь — переиспользование собранного образа между job-ами (через `outputs`), привязка job к `environment` для approval-гейта и smoke-тест с автоматическим `helm rollback` при провале. Пример workflow:
+```text
+Workflow запускается на pull_request к main и на push в защищённую main. PR проходит сборку и тесты без публикации образа. Публикация возвращает digest. Требование: тот же образ проходит staging и smoke, затем может попасть в production после проверки настроенного environment.
+```
+
+В GitHub Actions один job собирает и публикует образ. Следующие jobs по очереди проводят этот же digest через staging и production. В примере runner получает доступ к registry и нужному кластеру из настроенного окружения. Helm-чарт принимает `image.digest` и выводит ссылку `repository@digest`.
 
 ```yaml
 # .github/workflows/deploy.yml
@@ -1540,7 +1638,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     outputs:
-      image-tag: ${{ steps.meta.outputs.version }}
+      image-digest: ${{ steps.publish.outputs.digest }}
     steps:
       - uses: actions/checkout@v4
 
@@ -1564,14 +1662,24 @@ jobs:
             type=sha,prefix=
             type=semver,pattern={{version}}
 
+      - name: Log in to the registry
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ secrets.REGISTRY_USERNAME }}
+          password: ${{ secrets.REGISTRY_PASSWORD }}
+
       - name: Build and push Docker image
+        id: publish
         uses: docker/build-push-action@v5
         with:
           context: .
-          push: ${{ github.event_name == 'push' }}
+          push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           tags: ${{ steps.meta.outputs.tags }}
 
   deploy-staging:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     environment: staging
@@ -1582,7 +1690,7 @@ jobs:
         run: |
           helm upgrade --install myapp ./charts/myapp \
             -f values-staging.yaml \
-            --set image.tag=${{ needs.build.outputs.image-tag }} \
+            --set-string image.digest=${{ needs.build.outputs.image-digest }} \
             --namespace staging \
             --wait --timeout 5m
 
@@ -1592,9 +1700,10 @@ jobs:
           ./scripts/smoke-test.sh https://myapp-staging.example.com
 
   deploy-prod:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [build, deploy-staging]
     runs-on: ubuntu-latest
-    environment: production  # требует approval от reviewers
+    environment: production
     steps:
       - uses: actions/checkout@v4
 
@@ -1602,23 +1711,26 @@ jobs:
         run: |
           helm upgrade --install myapp ./charts/myapp \
             -f values-prod.yaml \
-            --set image.tag=${{ needs.build.outputs.image-tag }} \
+            --set-string image.digest=${{ needs.build.outputs.image-digest }} \
             --namespace production \
-            --wait --timeout 5m
+            --atomic --timeout 5m
 
       - name: Smoke test production
-        run: ./scripts/smoke-test.sh https://myapp.example.com
+        run: bash ./scripts/smoke-test.sh https://myapp.example.com
 
-      - name: Rollback on failure
-        if: failure()
-        run: helm rollback myapp 0 --namespace production
 ```
 
-**Практика:** environment `production` с required reviewers обеспечивает approval gate; `--wait` ждёт готовности всех подов; при падении smoke test — автоматический `helm rollback`.
+На `pull_request` оба deploy job пропускаются. На `push` в `main` оба получают один digest от шага публикации. Production ждёт успешного staging job вместе со smoke и отдельно ждёт required reviewers, заданных в настройках GitHub Environment `production`. Правила окружения должны разрешать деплой из защищённой `main`. Флаг Helm 3 `--atomic` покрывает сбой самого upgrade. Smoke после upgrade выполняется отдельно, и его провал требует отдельной политики с известной рабочей ревизией, как в Q35. [GitHub: условия jobs](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-jobs-with-conditions) · [GitHub: deployment approvals](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments) · [Docker: выход digest](https://github.com/docker/build-push-action#outputs) · [Helm 3: upgrade](https://helm.sh/docs/v3/helm/helm_upgrade/).
 
 ## Q35. Как настроить деплой через GitLab CI в Kubernetes?
 
-В **GitLab CI** деплой описывают через `stages`, где каждое окружение — отдельная стадия, а один и тот же образ (тег по `CI_COMMIT_SHORT_SHA`) промотируется по цепочке. Характерные для GitLab элементы: `environment` связывает job с окружением и даёт URL прямо в UI, `when: manual` ставит ручной approval-гейт перед prod, а `after_script` с проверкой `CI_JOB_STATUS` выполняет автоматический rollback при ошибке. Пример pipeline:
+```text
+После успешного staging pipeline должен обновить уже работающий production-релиз. Запуск разрешён группе эксплуатации, согласование выдаёт отдельная группа. Перед запуском рабочая ревизия Helm 17. Рассмотрите два сбоя: тот же запуск завершается ошибкой до изменения релиза или создаёт ревизию 18 и затем проваливает smoke.
+```
+
+В GitLab CI один образ по SHA проходит dev, staging и production. `when: manual` требует явного запуска job. Право запуска и обязательные approvals задаются в настройках protected environment `production`: группа эксплуатации входит в Allowed to deploy, а для отдельной группы настроено обязательное deployment approval. После согласования уполномоченный оператор запускает job.
+
+Пример предполагает, что защищённый runner уже имеет доступ к registry и нужному кластеру, а образ deploy jobs содержит Bash, Helm 3, jq и curl.
 
 ```yaml
 # .gitlab-ci.yml
@@ -1665,7 +1777,7 @@ docker:
 
 deploy-dev:
   stage: deploy-dev
-  image: alpine/helm:3.14
+  image: registry.example.com/ci/helm-tools:3.14
   script:
     - helm upgrade --install $IMAGE_NAME ./charts/myapp
         -f values-dev.yaml
@@ -1680,14 +1792,14 @@ deploy-dev:
 
 deploy-staging:
   stage: deploy-staging
-  image: alpine/helm:3.14
+  image: registry.example.com/ci/helm-tools:3.14
   script:
     - helm upgrade --install $IMAGE_NAME ./charts/myapp
         -f values-staging.yaml
         --set image.tag=$CI_COMMIT_SHORT_SHA
         --namespace staging
         --wait --timeout 5m
-    - ./scripts/smoke-test.sh https://myapp-staging.example.com
+    - bash ./scripts/smoke-test.sh https://myapp-staging.example.com
   environment:
     name: staging
     url: https://myapp-staging.example.com
@@ -1696,28 +1808,58 @@ deploy-staging:
 
 deploy-prod:
   stage: deploy-prod
-  image: alpine/helm:3.14
+  image: registry.example.com/ci/helm-tools:3.14
+  resource_group: myapp-production
   script:
-    - helm upgrade --install $IMAGE_NAME ./charts/myapp
-        -f values-prod.yaml
-        --set image.tag=$CI_COMMIT_SHORT_SHA
-        --namespace production
-        --wait --timeout 5m
-    - ./scripts/smoke-test.sh https://myapp.example.com
+    - bash ./scripts/deploy-prod.sh "$CI_JOB_ID" "image.tag=$CI_COMMIT_SHORT_SHA"
   environment:
     name: production
     url: https://myapp.example.com
-  when: manual  # ручной approval
+  when: manual
+  allow_failure: false
   only:
     - main
-  after_script:
-    - |
-      if [ "$CI_JOB_STATUS" == "failed" ]; then
-        helm rollback $IMAGE_NAME 0 --namespace production
-      fi
 ```
 
-**Практика:** один и тот же образ (тег по git SHA) промотируется по окружениям; `when: manual` для prod обеспечивает ручной approval; `after_script` с проверкой статуса позволяет автоматический rollback при ошибке.
+В учебном скрипте production-релиз уже существует и перед запуском проверен. Механизм сериализации должен охватывать всех писателей релиза. В этом примере единственный писатель проходит через `resource_group`. Скрипт сохраняет номер работающей ревизии и помечает upgrade уникальным идентификатором запуска. Автоматический rollback разрешён, когда Helm подтверждает, что последняя ревизия создана именно этим запуском и её номер больше сохранённого. При недоступной истории или владении другой ревизией job завершается ошибкой, состояние релиза проверяет оператор.
+
+```bash
+#!/usr/bin/env bash
+# scripts/deploy-prod.sh
+set -euo pipefail
+
+run_id="${1:?Укажите ID запуска}"
+image_value="${2:?Укажите image.tag или image.digest}"
+release=myapp
+namespace=production
+description="deploy $run_id"
+
+prior=$(helm status "$release" -n "$namespace" -o json |
+  jq -er 'select(.info.status == "deployed") | .version')
+
+if helm upgrade "$release" ./charts/myapp -n "$namespace" \
+    -f values-prod.yaml --set-string "$image_value" \
+    --description "$description" --wait --timeout 5m &&
+    bash ./scripts/smoke-test.sh https://myapp.example.com; then
+  exit 0
+fi
+
+if ! current=$(helm status "$release" -n "$namespace" -o json); then
+  echo 'Состояние релиза неизвестно; нужна сверка' >&2
+  exit 1
+fi
+
+if jq -e --arg description "$description" --argjson prior "$prior" \
+    '.version > $prior and .info.description == $description' \
+    <<< "$current" >/dev/null; then
+  helm rollback "$release" "$prior" -n "$namespace" --wait --timeout 5m
+else
+  echo 'Нет подтверждения изменения релиза этим запуском; проверьте историю' >&2
+fi
+exit 1
+```
+
+В Helm 3.14 описание из `--description` доступно для успешного upgrade. При некоторых ошибках Helm заменяет описание текстом сбоя, поэтому такой случай требует ручной сверки. Ошибка до появления новой ревизии оставляет 17 активной. Если upgrade создал и пометил 18, а smoke провалился, скрипт восстанавливает содержимое 17 через новую ревизию. Исходная job при этом остаётся неуспешной. [GitLab: deployment approvals](https://docs.gitlab.com/ci/environments/deployment_approvals/) · [GitLab: resource groups](https://docs.gitlab.com/ci/resource_groups/) · [Helm 3: upgrade](https://helm.sh/docs/v3/helm/helm_upgrade/) · [Helm 3: rollback](https://helm.sh/docs/v3/helm/helm_rollback/).
 
 ## Q36. (!) Как реализовать feature flags с помощью Unleash или LaunchDarkly?
 
@@ -1820,7 +1962,18 @@ public class LegacyCheckoutController { ... }
 
 ## Q37. Как работает GitOps-деплой через Argo CD на практике?
 
-**GitOps** на практике — это подход, где Git служит единственным источником истины о желаемом состоянии инфраструктуры, а Argo CD непрерывно следит за репозиторием и приводит кластер к описанному в нём состоянию. Принципиальный момент реализации — **разделение двух репозиториев**: app-репо с кодом, где работает CI (сборка, тесты, push образа), и config-репо с манифестами, за которым следит Argo CD. CI не катит в кластер напрямую — он лишь делает коммит с новым тегом образа в config-репо, а дальше выкатку выполняет Argo CD. Так доставка остаётся декларативной и проходит через PR-ревью.
+```mermaid
+flowchart LR
+    A["App CI собрал и опубликовал образ"] --- C["Config repo: main защищена, нужен review"]
+    C --- S["Application staging: apps/myapp/overlays/staging"]
+    C --- P["Application prod: apps/myapp/overlays/prod"]
+```
+
+```text
+Образ успешно опубликован. Сначала его нужно проверить в staging. Argo CD следит за main в config-репозитории, а runner CI не имеет доступа к Kubernetes. Как изменить желаемое состояние staging и затем продвинуть тот же образ в prod?
+```
+
+В GitOps репозиторий с манифестами хранит желаемое состояние кластера. В примере CI репозитория приложения тестирует код, публикует образ и открывает PR в репозиторий конфигурации. После ревью и merge Argo CD применяет изменения staging overlay. Для production открывают отдельный PR с тем же опубликованным образом после успешных проверок staging.
 
 **Архитектура GitOps-деплоя:**
 
@@ -1835,9 +1988,9 @@ sequenceDiagram
     Dev->>App: git push feature
     App->>App: CI: build + test
     App->>App: CI: docker build + push
-    App->>Conf: PR: обновить image.tag в values.yaml
+    App->>Conf: PR: обновить images в staging kustomization.yaml
     Conf->>Conf: Review + Merge
-    Argo->>Conf: Poll (30s) или Webhook
+    Argo->>Conf: Опрос или Webhook
     Argo->>K8s: Apply изменений (sync)
     K8s->>Argo: Статус ресурсов
     Argo-->>Dev: Уведомление о статусе
@@ -1854,11 +2007,11 @@ gitops-config/
 │   │   │   └── service.yaml
 │   │   └── overlays/
 │   │       ├── dev/
-│   │       │   └── kustomization.yaml  # image.tag: dev-abc123
+│   │       │   └── kustomization.yaml  # тег образа: dev-abc123
 │   │       ├── staging/
-│   │       │   └── kustomization.yaml  # image.tag: 1.5.0-rc1
+│   │       │   └── kustomization.yaml  # тег образа: 1.5.0-rc1
 │   │       └── prod/
-│   │           └── kustomization.yaml  # image.tag: 1.4.9
+│   │           └── kustomization.yaml  # тег образа: 1.4.9
 ```
 
 **Пример Application в Argo CD:**
@@ -1867,17 +2020,17 @@ gitops-config/
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  name: myapp-prod
+  name: myapp-staging
   namespace: argocd
 spec:
   project: default
   source:
     repoURL: https://github.com/org/gitops-config
     targetRevision: main
-    path: apps/myapp/overlays/prod
+    path: apps/myapp/overlays/staging
   destination:
     server: https://kubernetes.default.svc
-    namespace: production
+    namespace: staging
   syncPolicy:
     automated:          # Автосинхронизация
       prune: true       # Удалять ресурсы без манифеста
@@ -1886,21 +2039,31 @@ spec:
       - CreateNamespace=true
 ```
 
-**CI обновляет image tag в config-репо:**
+У production отдельный Application с `path: apps/myapp/overlays/prod` и `destination.namespace: production`.
+
+**CI готовит PR в staging:**
 
 ```bash
-# В CI pipeline (после docker push)
-NEW_TAG="${CI_COMMIT_SHORT_SHA}"
+# CI после публикации образа с неизменяемым тегом
+set -eu
+NEW_TAG="${CI_COMMIT_SHORT_SHA:?Укажите тег опубликованного образа}"
+BRANCH="ci/myapp-staging-${CI_PIPELINE_ID:?Укажите ID pipeline}"
 
-# Обновить kustomization.yaml в config-репо
 git clone https://github.com/org/gitops-config
 cd gitops-config
-kustomize edit set image myapp=registry.example.com/myapp:${NEW_TAG} \
-  --kustomization apps/myapp/overlays/staging/kustomization.yaml
-git add -A
-git commit -m "ci: update myapp staging to ${NEW_TAG}"
-git push
+git switch -c "$BRANCH" origin/main
+(
+  cd apps/myapp/overlays/staging
+  kustomize edit set image "myapp=registry.example.com/myapp:$NEW_TAG"
+)
+git add apps/myapp/overlays/staging/kustomization.yaml
+git commit -m "ci: stage myapp $NEW_TAG"
+git push origin "$BRANCH"
+gh pr create --repo org/gitops-config --base main --head "$BRANCH" \
+  --title "Stage myapp $NEW_TAG" --body "Обновление образа в staging."
 ```
+
+CI должен иметь доступ на запись в ветку и создание PR. Базовый манифест ссылается на образ с именем `myapp`. После merge staging Application синхронизирует свой overlay. Для promotion создают второй PR, перенося тот же неизменяемый тег в prod overlay. [Kustomize: команда set image](https://github.com/kubernetes-sigs/kustomize/blob/master/kustomize/commands/edit/set/setimage.go) · [Argo CD: automated sync](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
 
 **Преимущества GitOps:**
 - Полная история изменений состояния кластера в Git
@@ -1910,7 +2073,13 @@ git push
 
 ## Q38. Как настроить деплой через Jenkins Pipeline (Declarative)?
 
-**Jenkins Declarative Pipeline** описывает деплой как набор `stages` с предсказуемой структурой и встроенной обработкой результата. Для деплоя Spring Boot в Kubernetes здесь важны несколько элементов: `input` со `submitter` — ручной approval-гейт, который вправе нажать только указанные люди; блок `post { failure { ... } }` — автоматический `helm rollback` при сбое деплоя; `withKubeConfig` — подстановка нужного kubeconfig на каждое окружение. Пример:
+```text
+Jenkins Multibranch Pipeline запускается на main и feature-ветках. После успешного staging smoke только main должна запрашивать подтверждение production. В production уже есть рабочая ревизия Helm 17. Нужно различать отказ до изменения релиза и сбой после создания этим запуском новой ревизии.
+```
+
+Jenkins Declarative Pipeline делит доставку на этапы. `input` с `submitter` запрашивает подтверждение у указанных пользователей или групп. Администраторы Jenkins сохраняют право подтверждения. `beforeInput true` проверяет условие ветки до показа запроса, а `withKubeConfig` выдаёт доступ к нужному кластеру внутри блока.
+
+Пример использует тот же `scripts/deploy-prod.sh` из Q35. Агенту нужны Bash, Helm 3, jq и curl. Все записи в Helm-релиз сериализуются через один lock; другие способы записи должны использовать ту же блокировку или быть исключены настройками доступа.
 
 ```groovy
 pipeline {
@@ -1919,7 +2088,6 @@ pipeline {
     environment {
         REGISTRY = 'registry.example.com'
         IMAGE_NAME = 'myapp'
-        KUBE_CONFIG = credentials('kubeconfig-prod')
     }
 
     stages {
@@ -1946,7 +2114,6 @@ pipeline {
                     docker.withRegistry("https://${REGISTRY}", 'registry-creds') {
                         def img = docker.build("${REGISTRY}/${IMAGE_NAME}:${tag}")
                         img.push()
-                        img.push('latest')
                     }
                     env.IMAGE_TAG = tag
                 }
@@ -1974,25 +2141,19 @@ pipeline {
         }
 
         stage('Deploy to Production') {
-            when { branch 'main' }
+            when {
+                beforeInput true
+                branch 'main'
+            }
             input {
                 message 'Деплой в production?'
                 ok 'Да, деплоить'
                 submitter 'admin,teamlead'
             }
             steps {
-                withKubeConfig([credentialsId: 'kubeconfig-prod']) {
-                    sh """
-                        helm upgrade --install ${IMAGE_NAME} ./charts/${IMAGE_NAME} \\
-                          --set image.tag=${IMAGE_TAG} \\
-                          --namespace production --wait --timeout 10m
-                    """
-                }
-            }
-            post {
-                failure {
+                lock(resource: 'myapp-production') {
                     withKubeConfig([credentialsId: 'kubeconfig-prod']) {
-                        sh "helm rollback ${IMAGE_NAME} 0 --namespace production"
+                        sh 'bash ./scripts/deploy-prod.sh "$BUILD_TAG" "image.tag=$IMAGE_TAG"'
                     }
                 }
             }
@@ -2005,87 +2166,72 @@ pipeline {
         }
         success {
             slackSend(color: 'good',
-                message: "Деплой ${IMAGE_NAME}:${IMAGE_TAG} в prod — SUCCESS")
+                message: "Pipeline ${env.JOB_NAME} #${env.BUILD_NUMBER}: SUCCESS")
         }
         failure {
             slackSend(color: 'danger',
-                message: "Деплой ${IMAGE_NAME}:${IMAGE_TAG} — FAILED")
+                message: "Pipeline ${env.JOB_NAME} #${env.BUILD_NUMBER}: FAILED")
         }
     }
 }
 ```
 
-**Ключевые практики:**
-- `input` с `submitter` — только уполномоченные могут нажать деплой
-- `post { failure { } }` — автоматический rollback при ошибке
-- Тег по git SHA — трассируемость артефакта
-- `cleanWs()` — чистить workspace после каждого запуска
+На feature-ветке production stage пропускается до запроса подтверждения. На `main` она открывается после staging smoke. Скрипт после подтверждения запоминает рабочую ревизию. При сбое он откатывает на неё только подтверждённое изменение текущего запуска. Общий `post` сообщает результат pipeline и очищает workspace. [Jenkins: beforeInput](https://www.jenkins.io/doc/book/pipeline/syntax/#evaluating-when-before-the-input-directive) · [Jenkins: lock](https://www.jenkins.io/doc/pipeline/steps/lockable-resources/).
 
 ## Q39. Как реализовать DORA-метрики для оценки процесса деплоя?
 
-**DORA metrics** (DevOps Research and Assessment) — четыре метрики, которыми измеряют зрелость процесса доставки. Их сила в балансе: две измеряют **скорость** (как часто и как быстро вы доставляете), две — **стабильность** (как часто ломаете и как быстро чините). Их смотрят вместе, потому что скорость без стабильности — это «быстро ломаем», а стабильность без скорости — «не ломаем, потому что почти не катим». Хорошие команды улучшают и то, и другое одновременно.
+```mermaid
+flowchart LR
+    D103["ср 12:00 · d103 вышел в production"] --> I7["ср 12:00 · I7"]
+    I7 --> D104["ср 12:35 · d104 вышел в production"]
+    D104 --> R["ср 12:40 · сервис восстановлен"]
+```
 
-| Метрика | Elite | High | Medium | Low |
-|---------|-------|------|--------|-----|
-| **Deployment Frequency** | On demand (многократно в день) | 1 раз в день – неделю | 1 раз в неделю – месяц | Реже месяца |
-| **Lead Time for Changes** | < 1 часа | 1 день – неделя | 1 неделя – месяц | > 6 месяцев |
-| **Change Failure Rate** | 0–5% | 0–15% | — | 16–30% |
-| **Time to Restore Service** | < 1 часа | < 1 дня | < 1 недели | > 1 недели |
+```text
+Модель DORA из пяти метрик. Период: одна неделя UTC, с понедельника 00:00 до следующего понедельника 00:00. Ниже все попытки production за эту неделю. Успешный rollout означает, что версия вышла к пользователям. Время указано в UTC.
 
-**Как собирать метрики:**
+ID    Статус         Коммит          Версия в production   Причина
+d101  success       пн 08:00        пн 10:00              плановый релиз
+d102  failure       вт 09:00        не вышла              сборка остановлена до изменения production
+d103  success       ср 08:00        ср 12:00              плановый релиз
+d104  success       ср 12:10        ср 12:35              внеплановый hotfix инцидента I7
+d105  success       пт 08:00        пт 09:00              плановый релиз
+
+I7 возник сразу после d103 в ср 12:00; сервис восстановлен после d104 в ср 12:40. Прочие развёрнутые версии не требовали немедленного вмешательства. Для change lead time используйте медиану по вышедшим в production изменениям.
+Какие значения получатся для пяти метрик?
+```
+
+Современная модель DORA включает пять метрик. Для исторических отчётов встречается модель Four Keys с общим Time to Restore Service. Современная метрика восстановления относится к сбоям, вызванным деплоями. [DORA: пять метрик и история модели](https://dora.dev/guides/dora-metrics/).
+
+| Метрика | Как считать в этом примере |
+|---|---|
+| Deployment frequency | Четыре вышедших к пользователям деплоя за неделю. Попытка d102 остановлена до изменения production. |
+| Change lead time | От коммита до появления в production. Интервалы 120, 240, 25 и 60 минут, медиана 90 минут. |
+| Failed deployment recovery time | Время от сбоя, вызванного релизом, до восстановления сервиса. Для d103 это 40 минут, хотя hotfix выложен через 35 минут. |
+| Change fail rate | Доля вышедших деплоев, потребовавших немедленного вмешательства. Здесь d103, то есть 1/4 = 25%. |
+| Deployment rework rate | Доля внеплановых production-деплоев, сделанных из-за инцидента. Здесь d104, то есть 1/4 = 25%. |
 
 ```mermaid
 flowchart LR
-    Commit["git commit\n(начало lead time)"] --> PR["PR/MR создан"]
-    PR --> CI["CI pipeline"]
-    CI --> Deploy["Деплой в prod\n(конец lead time)"]
-    Deploy --> Monitor["Мониторинг\n(change failure rate)"]
-    Monitor -->|"Инцидент"| Incident["Time to Restore"]
-    Incident -->|"Восстановлено"| End["DORA snapshot"]
+    Commit["Коммит и его время"] --> Deploy["Появление версии в production"]
+    Deploy --> Monitor["Мониторинг воздействия"]
+    Monitor -->|"Деплой вызвал сбой"| Incident["Инцидент с deployment ID"]
+    Incident --> Restore["Время восстановления"]
+    Incident --> Hotfix["Связанный внеплановый деплой"]
 ```
 
-**Примеры инструментов сбора:**
-
-```yaml
-# GitHub Actions: автоматически собирать deployment frequency
-# через Deployment events API
-- name: Create GitHub Deployment
-  uses: actions/github-script@v7
-  with:
-    script: |
-      await github.rest.repos.createDeployment({
-        owner: context.repo.owner,
-        repo: context.repo.repo,
-        ref: context.sha,
-        environment: 'production',
-        auto_merge: false,
-        required_contexts: []
-      });
-```
+Диаграмма показывает, какие события связать при сборе метрик. `createDeployment` регистрирует попытку. Перед подсчётом нужно дождаться подтверждения от CD-системы и записать статус и время выхода версии. GitHub API позволяет публиковать переходы `in_progress`, `success` и `failure` для одного deployment ID. `success` отражает успешный rollout. Инцидент, который обнаружится позже, учитывается отдельно и связывается с ID причины. Для восстановления истории сохраняют время фактического изменения production и связи с инцидентами. Если rollout изменил production и затем провалился, одного фильтра по финальному `success` для оценки стабильности недостаточно. [GitHub: Deployment Statuses API](https://docs.github.com/en/rest/deployments/statuses).
 
 ```sql
--- Пример запроса для Deployment Frequency за последние 30 дней
--- (если деплои логируются в БД)
-SELECT
-  date_trunc('day', deployed_at) AS deploy_day,
-  COUNT(*) AS deployments_count
+-- Одна запись на deployment_id, live_at = время появления версии в production.
+SELECT COUNT(*) AS deployments_count
 FROM deployments
 WHERE environment = 'production'
-  AND deployed_at >= NOW() - INTERVAL '30 days'
-GROUP BY 1
-ORDER BY 1;
+  AND live_at >= :period_start
+  AND live_at < :period_end;
 ```
 
-**Связь DORA с практиками:**
-
-| DORA метрика | Что улучшает метрику |
-|---|---|
-| Deployment Frequency | Малые PR, trunk-based development, feature flags |
-| Lead Time | Автоматизация pipeline, параллельные этапы |
-| Change Failure Rate | Качество тестов, canary/blue-green деплой |
-| Time to Restore | Мониторинг, rollback автоматизация, on-call процесс |
-
-**Практика:** использовать инструменты вроде `Four Keys` (Google), `Faros CE`, `LinearB`, `Cortex` для автоматического сбора. Не использовать метрики как KPI для отдельных людей — только для процесса в целом.
+Для lead time храните связь версии с вошедшими коммитами. Для change fail rate фиксируйте деплой, потребовавший вмешательства. Для rework rate помечайте внеплановую выкатку и связывайте её с инцидентом. Согласуйте правило о повторных попытках, частичных выкатках и rollback и применяйте его ко всему ряду одного сервиса. Собирать события можно через Four Keys, Faros CE или другое хранилище событий. При использовании исторических дашбордов проверьте, какие определения метрик они реализуют. Используйте метрики для улучшения процесса команды.
 
 ---
 
