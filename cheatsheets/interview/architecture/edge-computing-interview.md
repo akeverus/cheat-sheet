@@ -70,7 +70,8 @@ updated: "2026-11-09"
 Edge computing означает выполнение логики ближе к источнику запроса или данных. В CDN-архитектуре код может исполняться на узле сети доставки; в IoT — на устройстве или шлюзе. Размещение само по себе не гарантирует выигрыш: если функция на каждый запрос ждёт удалённую БД или origin, этот сетевой путь остаётся.
 
 ```text
-Клиент → ближайший доступный edge → при необходимости origin или хранилище
+У сервиса есть один сервер в регионе Франкфурта и точки присутствия в Париже и Варшаве.
+В каждом городе журнал ближайшей точки фиксирует выполнение правила по URL и изменение заголовка ответа.
 ```
 
 Edge полезен для решения, которое можно принять по локальным данным запроса, доступному кешу или близко расположенному хранилищу. Маршрут до узла выбирает сеть провайдера; «ближайший» не обязательно означает географически ближайший.
@@ -96,8 +97,9 @@ Edge выбирают, когда обработка на распределён
 Cloudflare Workers исполняются в изолятах V8 внутри процессов `workerd`. Изолят создаётся и переиспользуется платформой; код не должен считать его память постоянным глобальным хранилищем. Workers могут вызывать `fetch`, использовать веб-API, сервисные bindings и совместимые Node.js API.
 
 ```text
-На api.example.com/* настроен Worker Route. За маршрутом есть HTTP-origin.
-Worker должен ответить на /health сам, а остальные запросы передать origin.
+На api.example.com/* настроен Worker Route с HTTP-origin для этого хоста.
+Worker должен сформировать ответ на GET /health сам. GET /catalog должен получить ответ HTTP-origin.
+Для показанного GET /catalog в цепочке кешей Cloudflare нет сохранённого ответа, пригодного для выдачи.
 ```
 
 ```js
@@ -110,7 +112,7 @@ export default {
 }
 ```
 
-В этом примере `fetch(request)` из Worker на Route передаёт исходный запрос настроенному origin для того же хоста. Origin может быть обычным HTTP-сервером или другим Worker на Custom Domain. [Cloudflare: взаимодействие Routes и Custom Domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/#interaction-with-routes).
+Для `GET /health` обработчик создаёт ответ в Worker. Ветка `GET /catalog` вызывает `fetch(request)`, который учитывает правила кеширования Cloudflare. В показанном случае происходит промах и запрос доходит до настроенного HTTP-origin того же хоста. При свежем попадании `fetch(request)` может вернуть кешированный ответ без обращения к серверу. В другой конфигурации origin для Route может быть Worker на Custom Domain. [Cloudflare: fetch и кеш](https://developers.cloudflare.com/workers/reference/how-the-cache-works/#fetch) · [Cloudflare: Routes и Custom Domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/#interaction-with-routes).
 
 KV, Durable Objects, D1, R2 и Queues предоставляют разные гарантии хранения и размещения. В D1 `location hint` задаёт предпочтение для размещения primary. Ограничение на территорию хранения и работы базы задаётся отдельно через `jurisdiction` при создании. При одновременной передаче параметров приоритет у `jurisdiction`. Включение репликации делает возможным чтение с реплик через Sessions API. Без Sessions API запросы продолжают выполняться на primary. [D1: размещение данных](https://developers.cloudflare.com/d1/configuration/data-location/) · [D1: репликация для чтения](https://developers.cloudflare.com/d1/best-practices/read-replication/).
 
@@ -164,7 +166,17 @@ Managed image-сервис обычно проще, чем собственны�
 
 ## Q10. Как делать A/B-тесты и персонализацию на edge?
 
-Для A/B-теста edge выбирает вариант по стабильному идентификатору пользователя или cookie и сохраняет назначение на последующие запросы. Вариант учитывают в cache key или собирают персональную часть из общего кэшируемого каркаса. Иначе один пользователь может получить чужой вариант из общего кеша.
+```text
+Edge назначает участника в группу A или B. При повторном визите группа должна сохраняться.
+Страница эксперимента одинакова по байтам и заголовкам для всех участников одной группы.
+На странице аккаунта внутри той же группы отличаются имя в HTML и заголовок Set-Cookie.
+Как организовать кеширование обоих ответов?
+```
+
+Для A/B-теста edge выбирает вариант по стабильному идентификатору пользователя или cookie и сохраняет назначение на последующие запросы.
+
+- Готовый HTML эксперимента можно хранить в общем кеше по варианту, если для всех запросов с одним ключом совпадают байты и заголовки, отсутствуют индивидуальные поля и ответ допускает общее кеширование. Ключ различает группу и другие параметры, влияющие на представление. Если нужно установить cookie назначения, добавьте индивидуальный `Set-Cookie` после чтения из общего кеша.
+- Для страницы аккаунта в общем кеше можно хранить каркас. Edge добавляет имя и индивидуальные заголовки после чтения каркаса. Готовый ответ не записывают в общий кеш. `Cache-Control: private` запрещает хранение в общем кеше, а `no-store` запрещает хранение также в частных кешах. Если хранение исключено в обоих случаях, можно вернуть `Cache-Control: private, no-store`. [RFC 9111, условия хранения и директивы](https://www.rfc-editor.org/rfc/rfc9111.html#section-3) · [RFC 9111, private и no-store](https://www.rfc-editor.org/rfc/rfc9111.html#section-5.2.2.5).
 
 Потоковая HTML-трансформация, например Cloudflare HTMLRewriter, позволяет изменить часть ответа без загрузки всего документа в память. Но даже она не отменяет необходимость правильно настроить `Cache-Control`, cookie, разделение вариантов и сбор метрик эксперимента. Если вариант выбирается случайно на каждом запросе, результат теста и пользовательский опыт искажаются.
 
@@ -204,11 +216,18 @@ DynamoDB Global Tables — отдельный мультирегиональны
 
 ## Q14. (!) Какие ограничения у edge-runtime?
 
+```text
+CloudFront Functions: viewer request, JavaScript runtime 2.0, flat-rate Pro.
+Функция опубликована, continuous deployment выключен. В дистрибуции настроен origin auth.
+Для сравнения: Lambda@Edge с Node.js и Cloudflare Workers с compatibility date 2026-08-04.
+Какие сетевые вызовы и файловые операции доступны в этих средах?
+```
+
 Лимиты CPU, памяти, длительности, числа соединений и размера запроса зависят от платформы, тарифа и типа вызова. Перед переносом библиотеки выясняют, какие системные API и ресурсы ей нужны.
 
-- **CloudFront Functions** выполняются на viewer-событиях. На JavaScript runtime 2.0 с поддерживающим тарифом разрешён один `cf.fetch()` или `cf.beacon()` за вызов к настроенному origin той же дистрибуции. Файлового API нет. [Сетевые вызовы](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/helper-functions-network-calls.html) · [Ограничения CloudFront Functions](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/cloudfront-function-restrictions.html).
+- **CloudFront Functions** выполняются на viewer-событиях. На JavaScript runtime 2.0 с подходящим тарифом (например, flat-rate Pro) можно сделать до одного сетевого вызова за исполнение обработчика. `cf.fetch()` и `cf.beacon()` используют общую квоту. Цель задаётся ID настроенного origin той же дистрибуции и путём. Например, `cf.fetch()` может прочитать ответ от `auth` по пути `/status`, если весь ответ получен в пределах 1 секунды и укладывается в квоты. Вторая попытка в том же исполнении превышает лимит. `TestFunction` и вкладка Test в консоли дают `TypeError` при сетевом вызове. Дистрибуции с continuous deployment не поддерживают эти вызовы. Файлового API нет. [Сетевые вызовы](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/helper-functions-network-calls.html) · [Квоты](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/cloudfront-limits.html#limits-cloudfront-functions-network-calls) · [Тарифы](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/flat-rate-pricing-plan.html).
 - **Lambda@Edge** поддерживает сеть и файловый доступ в пределах своих квот, включая временную запись в `/tmp` среды исполнения. Вызов на `origin request` происходит только при отправке запроса к origin за ответом. [Сравнение AWS](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/edge-functions-choosing.html) · [Временное хранилище Lambda](https://docs.aws.amazon.com/lambda/latest/dg/configuration-ephemeral-storage.html) · [События CloudFront](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/lambda-cloudfront-trigger-events.html).
-- **Cloudflare Workers** предоставляют веб-API и исходящие TCP-сокеты. При подходящей Node.js-совместимости `node:fs` работает с виртуальной ФС в памяти. Файлы `/bundle` доступны только для чтения. `/tmp` доступен для записи и изолирован на время одного запроса. Доступ к обычной ФС хоста и произвольным процессам ОС отсутствует. [Workers limits](https://developers.cloudflare.com/workers/platform/limits/) · [TCP sockets](https://developers.cloudflare.com/workers/runtime-apis/tcp-sockets/) · [Виртуальная файловая система Workers](https://developers.cloudflare.com/workers/runtime-apis/nodejs/fs/).
+- **Cloudflare Workers** предоставляют веб-API и исходящие TCP-сокеты. При включённой Node.js-совместимости `node:fs` работает с виртуальной ФС в памяти. Для compatibility date с `2026-08-04` Node.js-совместимость включена по умолчанию. Для дат с `2025-09-01` до этой границы достаточно включить `nodejs_compat`. Для более ранней даты дополнительно нужен `enable_nodejs_fs_module`. Флаг `disable_nodejs_fs_module` отключает модуль. Файлы `/bundle` доступны только для чтения. `/tmp` доступен для записи и изолирован на время одного запроса. Доступ к обычной ФС хоста и произвольным процессам ОС отсутствует. [Workers limits](https://developers.cloudflare.com/workers/platform/limits/) · [TCP sockets](https://developers.cloudflare.com/workers/runtime-apis/tcp-sockets/) · [Виртуальная файловая система Workers](https://developers.cloudflare.com/workers/runtime-apis/nodejs/fs/).
 
 <a id="q15-что-с-cold-start-на-edge"></a>
 
@@ -239,9 +258,18 @@ Workers поддерживают встроенные логи, tail для жи
 
 ## Q18. Какие стратегии деплоя на edge?
 
-Публикацию и распространение кода по сети надо отличать от выбора доли трафика. В Workers версия фиксирует код и конфигурацию, а deployment направляет трафик на одну или две версии; Cloudflare поддерживает gradual deployment, version affinity и rollback. Обычный `wrangler deploy` направляет 100% трафика на новую версию, если не выбран другой процесс. Пример с полем `percent` в списке `routes` не является действительной схемой настройки canary.
+```text
+Версия v1 обслуживает весь трафик Cloudflare Workers. У релиза v2 два сценария:
+1. Меняется только код. Классы Durable Objects сохраняются, интерфейсы и форматы данных совместимы в обе стороны. Цель: 95% на v1, 5% на v2.
+2. У релиза есть ожидающая миграция, которая переименовывает класс Durable Object.
+Как развернуть v2 в обоих сценариях и что произойдёт при попытке вернуться на v1?
+```
 
-Для Lambda@Edge публикуют версию и связывают её с событиями CloudFront; изменение дистрибуции распространяется не мгновенно. Перед релизом проверяют preview/staging, увеличивают долю трафика по метрикам и держат путь отката. Состояние KV, D1 и Durable Objects не откатывается автоматически вместе с версией кода, поэтому изменения схемы планируют совместимыми. [Версии и деплои Workers](https://developers.cloudflare.com/workers/versions-and-deployments/).
+Публикацию и распространение кода по сети надо отличать от выбора доли трафика. В Workers версия фиксирует код и конфигурацию, а deployment направляет трафик на одну или две версии; Cloudflare поддерживает gradual deployment, version affinity и rollback. Без изменения жизненного цикла классов Durable Objects можно загрузить v2 через `wrangler versions upload` и назначить доли 95% на v1 и 5% на v2 через `wrangler versions deploy`. В пределах одного deployment каждому ID Durable Object назначена одна версия. Worker v1 может обратиться к объекту с кодом v2, поэтому интерфейсы вызовов и формат данных должны работать в обе стороны. Доли задаются в deployment. Список `routes` задаёт маршруты. [Gradual deployments с Durable Objects](https://developers.cloudflare.com/workers/versions-and-deployments/gradual-deployments/with-durable-objects/).
+
+Ожидающее изменение жизненного цикла класса, например переименование через `migrations`, применяют отдельным `wrangler deploy` со 100% трафика. Релиз с таким изменением нельзя загрузить для gradual deployment. Это ограничение действует и для изменений жизненного цикла через декларативный `exports`. После применения Cloudflare блокирует rollback к версии до этого изменения. При обычном обновлении кода rollback переводит 100% трафика на допустимую версию, а данные и подключённые хранилища остаются в текущем состоянии. [Версии и деплои Workers](https://developers.cloudflare.com/workers/versions-and-deployments/) · [Ограничения rollback](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/#bindings).
+
+Для Lambda@Edge публикуют версию и связывают её с событиями CloudFront; изменение дистрибуции распространяется не мгновенно. Перед релизом проверяют preview/staging, увеличивают долю трафика по метрикам и держат путь отката. При проверке пути отката убедитесь, что старая версия может прочитать данные, записанные новой.
 
 ---
 
