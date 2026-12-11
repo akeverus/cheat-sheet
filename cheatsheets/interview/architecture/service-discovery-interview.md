@@ -663,16 +663,20 @@ etcdctl lease keep-alive "$lease_id"
 **Обычный watch** срабатывает один раз. После уведомления клиент заново читает список детей и ставит следующий watch. Так он получает текущий список, даже если между уведомлением и повторным чтением было несколько изменений.
 
 ```python
-# ZooKeeper 3.9.4. Родитель /services/payments уже существует.
-# owner и observer используют разные сессии.
+# ZooKeeper 3.9.4. Родитель /services/payments существует и изначально пуст.
+# owner и observer используют разные сессии. Других изменений детей нет.
 parent = "/services/payments"
 owner.create(f"{parent}/inst-1", b'{"host":"10.0.4.17"}', ephemeral=True)
+# Если чтение ещё не видит inst-1, повторяем чтение с установкой watch.
 children = observer.get_children(parent, watch=on_change)
-# Затем owner теряет связь дольше согласованного таймаута сессии.
+assert children == ["inst-1"]
+# Только после этого owner теряет связь дольше согласованного таймаута сессии.
 # observer остаётся подключён к работающему ансамблю.
 ```
 
-После истечения сессии `owner` ZooKeeper удалит `inst-1`. Уведомление об изменении детей получит `observer`. Его обработчик инициирует новый `observer.get_children(parent, watch=on_change)` и обновляет клиентский список по результату чтения. Так наблюдатель одновременно получает новый снимок и ставит следующий watch.
+Успешный `owner.create()` ещё не гарантирует, что другая сессия сразу увидит запись. Если `observer` прочитал `[]`, его watch может сначала сообщить о появлении `inst-1`. В опыте разрыв начинают только после чтения, которое вернуло `["inst-1"]` и установило watch.
+
+После истечения сессии `owner` ZooKeeper удалит `inst-1`. Наблюдатель получит уведомление об изменении списка детей. Он снова вызовет `observer.get_children(parent, watch=on_change)`, получит `[]` и поставит следующий watch. [ZooKeeper 3.9.4, гарантии между клиентами](https://zookeeper.apache.org/doc/r3.9.4/zookeeperProgrammers.html#ch_zkGuarantees)
 
 [ZooKeeper 3.9.4, сессии и watches](https://zookeeper.apache.org/doc/r3.9.4/zookeeperProgrammers.html#ch_zkSessions) · [Проверка пути](https://github.com/apache/zookeeper/blob/release-3.9.4/zookeeper-server/src/main/java/org/apache/zookeeper/common/PathUtils.java#L38)
 
@@ -710,7 +714,7 @@ children = observer.get_children(parent, watch=on_change)
 
 ## Q20. (!) Объекты discovery в Kubernetes: Service / Endpoints / EndpointSlices
 
-В Kubernetes discovery построен поверх трёх объектов: `Service` даёт стабильное имя и IP, `EndpointSlices` хранят реальные адреса живых pod-ов, а контроллеры держат это в синхроне. Pod-ы приходят и уходят, но Service остаётся неизменной точкой входа.
+Для показанного `ClusterIP` объект `Service` задаёт стабильное имя и виртуальный IP. Адреса backend и их состояние публикуются в объектах `EndpointSlice`. В legacy API эту роль выполнял один объект `Endpoints` на Service.
 
 **Service** — стабильный сетевой identity для набора pod-ов. Какие именно pod-ы входят в Service, определяет селектор по label-ам.
 
@@ -728,7 +732,7 @@ spec:
   type: ClusterIP       # стабильный IP внутри кластера
 ```
 
-**Endpoints** (legacy) / **EndpointSlices** (с k8s 1.21+, default) — actual IPs живых pod-ов.
+**Endpoints** (legacy) и **EndpointSlice** описывают адреса backend. В EndpointSlice адрес может оставаться в списке с `conditions.ready: false`, например когда Pod временно не проходит readiness probe.
 
 ```yaml
 # kubectl get endpointslices
@@ -744,7 +748,7 @@ endpoints:
     conditions: { ready: true }
     targetRef: { kind: Pod, name: payments-7f9c-x8h2k }
   - addresses: ["10.244.2.7"]
-    conditions: { ready: true }
+    conditions: { ready: false }
 ports:
   - port: 8080
 ```
@@ -755,9 +759,9 @@ ports:
 - **kube-proxy** наблюдает Service и EndpointSlice и настраивает правила пересылки трафика с ClusterIP на backend.
 - **CoreDNS** наблюдает Service и EndpointSlice. Для обычного Service он возвращает ClusterIP, а для headless Service с селектором использует адреса endpoints.
 
-**Зачем EndpointSlices пришли на смену Endpoints.** При 1000 pod-ах за одним Service единственный Endpoints-объект разрастается до огромного размера, и любое изменение (один pod стал ready) заставляет control plane разослать весь объект целиком всем подписчикам watch — дорого. EndpointSlices дробят список на куски по ~100 endpoints, поэтому при изменении пересылается только затронутый кусок, а не всё разом.
+**Зачем EndpointSlices пришли на смену Endpoints.** При изменении готовности одного Pod подписчик watch legacy API получает обновлённый объект `Endpoints` целиком. При числе backend свыше 1000 список в этом объекте усекается. Контроллер EndpointSlice по умолчанию размещает до 100 endpoints в одном срезе. Подписчик получает события об изменившихся срезах. Начальный `LIST` при этом возвращает все срезы по условиям запроса.
 
-[Схема EndpointSlice v1](https://kubernetes.io/docs/reference/kubernetes-api/discovery/endpoint-slice-v1/)
+[Схема EndpointSlice v1](https://kubernetes.io/docs/reference/kubernetes-api/discovery/endpoint-slice-v1/) · [Условия готовности и рассылка срезов](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/) · [Ограничение legacy Endpoints](https://kubernetes.io/docs/concepts/services-networking/service/#over-capacity-endpoints)
 
 ---
 
@@ -881,14 +885,14 @@ Linux. Сравните три независимые конфигурации �
 
 ```mermaid
 flowchart TD
-    A["Istio в sidecar-режиме. order-service вызывает payments по имени Service"]
+    A["Istio в sidecar-режиме. Оба сервиса в mesh. order-service вызывает payments по HTTP по имени Service"]
     A --> B["До обновления: в Kubernetes готовы payments-1 и payments-2"]
     B --> C["Во время трафика: payments-1 теряет готовность, payments-3 становится Ready"]
     C --> D["После обновления: новые вызовы доходят до payments-2 и payments-3. Конфигурация order-service та же"]
     D --> E["Кто передаёт новый список адресов и кто выбирает адрес для запроса?"]
 ```
 
-В показанном sidecar-режиме Istio приложение обращается к имени сервиса, а исходящий трафик перехватывает локальный Envoy. Istiod собирает состояние сервисов и распространяет конфигурацию. Исходящий Envoy по этой конфигурации выбирает endpoint для запроса.
+В показанном sidecar-режиме Istio оба сервиса входят в mesh. Исходящий Envoy перехватывает HTTP-запрос к имени сервиса. Istiod собирает состояние сервисов и распространяет конфигурацию. Исходящий Envoy по этой конфигурации выбирает endpoint для каждого HTTP-запроса. Для трафика, который прокси обрабатывает как TCP, цель выбирается при установлении соединения.
 
 **Архитектура Istio:**
 
@@ -913,12 +917,12 @@ flowchart LR
 
 - **Локальная балансировка в sidecar.** В этой схеме исходящий Envoy направляет запрос на IP выбранного endpoint. Задержка зависит в том числе от обработки в обоих прокси.
 - **L7 routing.** Веса `95/5` в `VirtualService` задают доли запросов между `v1` и `v2`. Отдельное правило может отправлять в `v2` закреплённую когорту по заголовку `x-user-cohort`. Если на эту когорту приходится 40% запросов, правило направит в `v2` около 40% трафика.
-- **mTLS** автоматически (SPIFFE identity).
-- **Observability** — все запросы проходят через Envoy → distributed tracing, metrics.
+- **mTLS между sidecar-прокси.** Для показанных участников mesh Auto mTLS выбирает исходящий mTLS, если включён и настройки TLS в `DestinationRule` явно не заданы. `DestinationRule` управляет исходящим TLS. `PeerAuthentication` определяет, принимает ли входящий sidecar открытый трафик или требует mTLS. Для аутентификации используются удостоверения workload (SPIFFE).
+- **Observability.** Для проходящих через Envoy запросов доступны метрики и, при соответствующей настройке, распределённая трассировка.
 
 **Цена:** +CPU/memory на каждый pod, сложность config.
 
-[Архитектура Istio](https://istio.io/latest/docs/ops/deployment/architecture/) · [VirtualService, условия и веса маршрутов](https://istio.io/latest/docs/reference/config/networking/virtual-service/) · [Istio, выдача сертификатов по SDS](https://istio.io/latest/docs/concepts/security/#pki)
+[Архитектура Istio](https://istio.io/latest/docs/ops/deployment/architecture/) · [VirtualService, условия и веса маршрутов](https://istio.io/latest/docs/reference/config/networking/virtual-service/) · [Istio, выдача сертификатов по SDS](https://istio.io/latest/docs/concepts/security/#pki) · [Маршрутизация HTTP и TCP](https://istio.io/latest/docs/ops/configuration/traffic-management/traffic-routing/) · [Политики TLS и Auto mTLS](https://istio.io/latest/docs/ops/configuration/traffic-management/tls-configuration/#auto-mtls)
 
 ---
 
@@ -1103,7 +1107,7 @@ Discovery лежит на критическом пути каждого меж�
 Какая часть Spring Cloud отвечает за каждую операцию?
 ```
 
-Spring Cloud прячет разные реестры за единым интерфейсом `DiscoveryClient` — код приложения один и тот же для Eureka, Consul, ZooKeeper или Kubernetes, меняется только стартер на classpath.
+Spring Cloud предоставляет единый интерфейс `DiscoveryClient` для получения списка инстансов. При смене реестра вызов `getInstances` сохраняется. В конфигурации окружения задают соответствующий стартер, адрес реестра или API, права и учётные данные для доступа, а также правила регистрации и проверки здоровья.
 
 ```java
 @RestController
@@ -1124,7 +1128,7 @@ public class PaymentsResolver {
 
 `ServiceInstance` даёт `getHost()`, `getPort()`, `getMetadata()`, `getUri()`.
 
-**Включение:** аннотация `@EnableDiscoveryClient` (опционально с Spring Boot 3 — auto-config работает по classpath).
+**Включение.** В Spring Cloud Commons `@EnableDiscoveryClient` опциональна уже в 2.2.9. Для обычной автоконфигурации нужна реализация discovery в classpath. Например, для Consul задают адрес агента, ACL-токен при включённых ACL и параметры health check. Для Eureka настраивают `eureka.client.serviceUrl.defaultZone`, доступ к серверу и при необходимости передачу состояния Actuator. [Spring Cloud Commons 2.2.9](https://docs.spring.io/spring-cloud-commons/docs/2.2.9.RELEASE/reference/html/#spring-cloud-discoveryclient) · [Spring Cloud Consul](https://docs.spring.io/spring-cloud-consul/reference/discovery.html) · [Spring Cloud Netflix](https://docs.spring.io/spring-cloud-netflix/reference/spring-cloud-netflix.html)
 
 **Реализации:**
 
@@ -1134,7 +1138,7 @@ public class PaymentsResolver {
 - `spring-cloud-starter-zookeeper-discovery`
 - `spring-cloud-starter-alibaba-nacos-discovery`
 
-**LoadBalancer интеграция:**
+**Интеграция с LoadBalancer.** Для этого примера в classpath должна быть реализация Spring Cloud LoadBalancer, например из `spring-cloud-starter-loadbalancer`. Приложение объявляет бин `RestTemplate` и использует именно его для вызова по имени сервиса.
 
 ```java
 @Bean
@@ -1143,11 +1147,11 @@ public RestTemplate restTemplate() {
     return new RestTemplate();
 }
 
-// Использование
-restTemplate.getForObject("http://payments-service/pay", ...);  // имя, а не IP
+// В вызывающем компоненте внедрён бин с @LoadBalanced.
+String response = restTemplate.getForObject("http://payments-service/pay", String.class);
 ```
 
-`@LoadBalanced` подключает интерсептор, который через `DiscoveryClient` резолвит `payments-service` → конкретный URL и применяет балансировку (Spring Cloud LoadBalancer, не Ribbon с 2020).
+Интерсептор `@LoadBalanced` передаёт имя `payments-service` в `BlockingLoadBalancerClient`. В обычной конфигурации список для выбора приходит из `DiscoveryClient`. LoadBalancer выбирает один инстанс, и запрос уходит на его адрес. [Spring Cloud Commons, балансировка RestTemplate](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/common-abstractions.html#rest-template-loadbalancer-client)
 
 ---
 
@@ -1156,11 +1160,11 @@ restTemplate.getForObject("http://payments-service/pay", ...);  // имя, а н
 <a id="q30-сравнительная-таблица-consul-vs-eureka-vs-etcd-vs-zookeeper-vs-k8s-dns"></a>
 
 ```text
-Сравните три действия при сетевом сбое:
-1. Регистрация с подтверждённой записью в реестре. Для Consul 2.1.0 отдельно рассмотрите коммит каталога и ответ локального API агента.
-2. Чтение списка адресов через API с заданным режимом свежести.
-3. DNS-запрос к уже синхронизированной реплике CoreDNS. Она получила EndpointSlice headless Service до разрыва связи с Kubernetes API.
-Какие гарантии у каждого действия и от чего зависит свежесть ответа?
+Сравните независимые сетевые сбои. Запросы корректны, доступ разрешён.
+1. Доступный клиенту узел Consul, etcd или ZooKeeper отрезан от кворума, другого пути к нему нет. Рабочий peer Eureka доступен клиенту, но изолирован от других peers.
+2. Сравните подтверждение записи в реестр и чтение списка. Для Consul 2.1.0 рассмотрите коммит каталога, PUT /v1/agent/service/register на локальном агенте того же сегмента и чтения consistent и stale на доступном сервере. Для etcd 3.6 сравните обычное KV-чтение и serializable. Для Eureka возьмите локальный API peer, для ZooKeeper 3.9.4 обычное чтение с настройками read-only по умолчанию.
+3. CoreDNS успел получить EndpointSlice headless Service с адресом 10.244.1.5. Затем реплика потеряла связь с Kubernetes API и осталась запущенной. В доступной части control plane удаление адреса подтверждено. Запрос направлен той же DNS-реплике после истечения кешированного DNS-ответа.
+Что может подтвердиться, какие чтения могут вернуть данные и от чего зависит свежесть DNS-ответа?
 ```
 
 Сравним запись в реестр, получение адресов, реакцию на падение инстанса и сложность эксплуатации. В Kubernetes запись объекта в API и DNS-запрос к CoreDNS идут разными путями.
@@ -1168,7 +1172,7 @@ restTemplate.getForObject("http://payments-service/pay", ...);  // имя, а н
 | Критерий | **Consul** | **Eureka** | **etcd** | **ZooKeeper** | **K8s DNS (CoreDNS + Service)** |
 |----------|-----------|-----------|---------|---------------|--------------------------------|
 | **Запись или строгое чтение** | Коммит каталога и HTTP-режим `consistent` через кворум. Ответ агента о локальной регистрации может предшествовать коммиту | Локальная регистрация, асинхронная репликация | Запись и линеаризуемое KV-чтение через живой кворум | Кворумные записи, обычные чтения с локальной реплики | Запись объекта через Kubernetes API зависит от кворума etcd |
-| **Получение списка адресов** | Гарантия зависит от режима чтения | Снимки peers могут расходиться | `serializable` может отставать | Чтение с обслуживающей реплики может отставать. Без кворума действуют условия read-only из Q27 | DNS-ответ из локального состояния CoreDNS, полученного через Kubernetes API |
+| **Получение списка адресов** | `consistent` проверяет лидерство с кворумом, `stale` допускает ответ отставшего сервера | Снимки peers могут расходиться | `serializable` может отставать | Чтение с обслуживающей реплики может отставать. Без кворума действуют условия read-only из Q27 | DNS-ответ из локального состояния CoreDNS, полученного через Kubernetes API |
 | **Репликация записей** | Raft | peer-to-peer async | Raft | ZAB | Raft в etcd для объектов Kubernetes |
 | **Interface** | HTTP API + DNS | HTTP REST | gRPC | custom TCP (Jute) | DNS + k8s API |
 | **Обновление данных discovery** | blocking query (long-poll) | delta + periodic fetch | streaming gRPC | watch | CoreDNS наблюдает Service и EndpointSlice через Kubernetes API |
@@ -1183,7 +1187,9 @@ restTemplate.getForObject("http://payments-service/pay", ...);  // имя, а н
 
 В одном межрегиональном кластере etcd запись подтверждает общий кворум. У независимых кластеров кворумы отдельные. В etcd 3.6.0 `etcdctl make-mirror` записывает ключ и значение в целевой кластер через `Put` без исходной аренды. Удаление передаётся отдельным событием. Если связь оборвётся до передачи удаления, копия адреса может остаться в целевом кластере после истечения аренды в исходном. [etcd 3.6, межрегиональный кластер](https://etcd.io/docs/v3.6/faq/#does-etcd-work-in-cross-region-or-cross-data-center-deployments) · [etcd 3.6.0, реализация make-mirror](https://github.com/etcd-io/etcd/blob/v3.6.0/etcdctl/ctlv3/command/make_mirror_command.go#L160-L209)
 
-После потери связи CoreDNS с API-сервером уже синхронизированная реплика может продолжить отвечать на запросы из своей копии. Например, она может вернуть прежний адрес для headless Service. При запуске без первичной синхронизации kubernetes-плагин после `startup_timeout` может вернуть `SERVFAIL` для ещё не синхронизированной записи. Свежесть DNS зависит от последнего состояния Service и EndpointSlice, полученного через API, и от кешей на пути ответа. DNS TTL задаёт время кеширования ответа, а возраст исходного снимка может быть больше. [Документация CoreDNS](https://coredns.io/plugins/kubernetes/#startup).
+В заданном меньшинстве Consul, etcd и ZooKeeper не могут подтвердить коммит. Локальный агент Consul может вернуть успех для `PUT /v1/agent/service/register`, хотя каталога изменение ещё не достигло. Чтение Consul `consistent` и линеаризуемое чтение etcd требуют связи с кворумом. Чтения `stale` и `serializable` могут вернуть локальный снимок доступного сервера. Peer Eureka может принять регистрацию локально и вернуть свой список. Обычное чтение ZooKeeper на изолированном сервере при заданных настройках недоступно. При работающем ансамбле чтение с обслуживающей реплики может отставать. [Consul 2.1.0, ответ агента](https://github.com/hashicorp/consul/blob/v2.1.0/agent/agent_endpoint.go#L1238-L1254) · [Режимы Consul](https://developer.hashicorp.com/consul/api-docs/features/consistency) · [Гарантии etcd 3.6](https://etcd.io/docs/v3.6/learning/api_guarantees/) · [ZooKeeper 3.9.4, read-only](https://zookeeper.apache.org/doc/r3.9.4/zookeeperAdmin.html)
+
+В примере CoreDNS может снова вернуть `10.244.1.5` после истечения DNS TTL. Реплика сформирует ответ из своего состояния EndpointSlice, в котором адрес ещё присутствует. При запуске без первичной синхронизации kubernetes-плагин после `startup_timeout` может вернуть `SERVFAIL` для ещё не синхронизированной записи. Свежесть DNS зависит от последнего состояния Service и EndpointSlice, полученного через API, и от кешей на пути ответа. DNS TTL задаёт время кеширования ответа, а возраст исходного снимка может быть больше. [Документация CoreDNS](https://coredns.io/plugins/kubernetes/#startup).
 
 **Эмпирическое правило выбора:**
 
