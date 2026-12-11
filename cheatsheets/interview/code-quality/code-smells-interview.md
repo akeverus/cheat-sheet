@@ -28,7 +28,7 @@ updated: "2026-04-25"
 - [Q1. Что такое code smell и чем он отличается от бага?](#q1-что-такое-code-smell-и-чем-он-отличается-от-бага)
 - [Q2. Откуда взялся термин «запах кода»? Кто ввёл классификацию?](#q2-откуда-взялся-термин-запах-кода-кто-ввёл-классификацию)
 - [Q3. Как code smells соотносятся с техническим долгом?](#q3-как-code-smells-соотносятся-с-техническим-долгом)
-- [Q4. Какие основные категории code smells выделяет Мартин Фаулер?](#q4-какие-основные-категории-code-smells-выделяет-мартин-фаулер)
+- [Q4. Какие основные категории code smells выделяет таксономия Мянтюли?](#q4-какие-основные-категории-code-smells-выделяет-мартин-фаулер)
 
 **Запахи уровня метода**
 - [Q5. Что такое Long Method и почему он вреден?](#q5-что-такое-long-method-и-почему-он-вреден)
@@ -82,41 +82,35 @@ updated: "2026-04-25"
 
 ## Q2. Откуда взялся термин «запах кода»? Кто ввёл классификацию?
 
-Авторство — за двумя людьми. Сам термин «code smell» предложил и популяризировал **Кент Бек** (Kent Beck), а развёрнутый каталог смеллов систематизировал **Мартин Фаулер** в книге «Refactoring: Improving the Design of Existing Code» (1-е изд. 1999, 2-е изд. 2018).
+**Кент Бек** ввёл термин «code smell», когда помогал Мартину Фаулеру с книгой [Refactoring](https://martinfowler.com/books/refactoring.html). **Фаулер и Бек** представили каталог запахов в главе *Bad Smells in Code*. [Фаулер об истории термина](https://martinfowler.com/bliki/CodeSmell.html)
 
-Почему это важно для собеседования: смеллы — не абстрактная теория, а практический инструмент.
+**Мика Мянтюля, Яри Ванханен и Каспер Лассениус** предложили таксономию, которая группирует запахи по общим свойствам. Пять основных групп показаны в Q4. [Статья 2003 года](https://research.aalto.fi/en/publications/a-taxonomy-and-an-initial-empirical-study-of-bad-smells-in-code/)
 
-- Каталог содержит около 22 базовых смеллов в 1-м издании и расширен во 2-м.
-- Главная идея Фаулера: **каждый смелл связан с конкретным рефакторингом**, который его устраняет. Распознал смелл — знаешь, какое лекарство применить.
-
-Поэтому смеллы и рефакторинги изучают в паре: одно без другого бесполезно.
+Каталог связывает наблюдаемые симптомы с возможными рефакторингами. Например, у длинного метода стоит искать связный фрагмент для Extract Method. Выбор зависит от того, что именно мешает понимать или менять код.
 
 ## Q3. Как code smells соотносятся с техническим долгом?
 
-Смелл — это симптом, технический долг — его цена. Одно описывает «что не так», другое — «сколько это будет стоить».
+**Code smell** указывает на возможную причину лишней работы при изменениях. Например, две копии одного правила расчёта скидки приходится находить, обновлять и проверять вместе.
 
-- **Code smell** — конкретный, видимый симптом плохого дизайна: длинный метод, дублирование, god class.
-- **Технический долг** — накопленная стоимость этих симптомов: дополнительное время, которое команда будет тратить на каждое изменение, пока долг не погашен.
+В метафоре Уорда Каннингема **проценты по техническому долгу** означают дополнительные трудозатраты из-за текущего устройства кода. Если на изменение уходит шесть дней, а при ясной структуре хватило бы четырёх, два дополнительных дня составляют проценты. Рефакторинг требует вложений сейчас и может снизить затраты на следующие изменения. [Фаулер о техническом долге](https://martinfowler.com/bliki/TechnicalDebt.html)
 
-Связь между ними удобно представить как цепочку:
+По одному запаху размер долга не оценить. Важно проверить, повторяются ли лишние затраты и какие изменения ожидаются в этом участке.
 
-> смелл (симптом) → накапливает технический долг (цена) → гасится рефакторингом (выплата)
+## Q4. Какие основные категории code smells выделяет таксономия Мянтюли?
 
-**Аналогия с финансами** (её и ввёл Уорд Каннингем): смеллы — это «проценты» по долгу. Чем дольше не рефакторишь, тем дороже обходится каждая новая фича в этом коде. Поэтому смеллы важно не просто фиксировать, а оценивать по тому, насколько дорого они обходятся при изменениях.
+<a id="q4-какие-основные-категории-code-smells-выделяет-мартин-фаулер"></a>
 
-## Q4. Какие основные категории code smells выделяет Мартин Фаулер?
+В опубликованной таблице Мянтюли пять групп. Они помогают объяснить, чем похожи разные запахи и где искать проблему. [Таксономия Мянтюли](https://mmantyla.github.io/BadCodeSmellsTaxonomy)
 
-Каталог смеллов принято группировать в пять категорий — это удобно тем, что у каждой группы своя причина и свой типичный набор рефакторингов. На собеседовании достаточно назвать категории и по одному-два примера.
+| Категория | Что проверять | Примеры |
+|-----------|---------------|---------|
+| **Bloaters** | разросшиеся методы, классы и списки параметров | Long Method, Large Class, Primitive Obsession, Long Parameter List, Data Clumps |
+| **Object-Orientation Abusers** | применение полиморфизма, наследования и интерфейсов | Switch Statements, Temporary Field, Refused Bequest, Alternative Classes with Different Interfaces |
+| **Change Preventers** | сколько причин изменения у класса и сколько классов затрагивает одна правка | Divergent Change, Shotgun Surgery, Parallel Inheritance Hierarchies |
+| **Dispensables** | дубли, неиспользуемый код и классы с недостаточным поведением | Lazy Class, Data Class, Duplicate Code, Dead Code, Speculative Generality |
+| **Couplers** | зависимость от чужих деталей и цену лишнего делегирования | Feature Envy, Inappropriate Intimacy, Message Chains, Middle Man |
 
-| Категория | В чём суть проблемы | Примеры |
-|-----------|---------|---------|
-| **Bloaters** (раздутый код) | сущности разрослись до неуправляемых размеров | Long Method, Large Class, Long Parameter List, Data Clumps, Primitive Obsession |
-| **Object-Orientation Abusers** | ООП применяется неполно или неправильно | Switch Statements, Refused Bequest, Temporary Field |
-| **Change Preventers** | одно изменение тянет за собой множество правок | Divergent Change, Shotgun Surgery, Parallel Inheritance Hierarchies |
-| **Dispensables** (лишнее) | код, который можно безболезненно убрать | Comments, Duplicate Code, Lazy Class, Dead Code, Speculative Generality |
-| **Couplers** (связность) | классы знают друг о друге слишком много | Feature Envy, Inappropriate Intimacy, Message Chains, Middle Man |
-
-**Зачем категории:** они подсказывают направление лечения. Bloaters лечат разбиением, Change Preventers — перегруппировкой ответственности, Couplers — снижением связности.
+Comments разбирается в каталоге Фаулера и Бека. В этой таблице Мянтюли отдельной позиции для него нет.
 
 ## Q5. Что такое Long Method и почему он вреден?
 
@@ -130,23 +124,38 @@ updated: "2026-04-25"
 
 **Рекомендация:** длина метода — обратная сторона хорошего именования. Каждый осмысленный фрагмент стоит вынести в метод с говорящим именем; тогда верхний метод читается как оглавление.
 
-**Рефакторинг: Extract Method**
+```java
+public void processOrder(Order order) {
+    if (order.items().isEmpty()) {
+        throw new IllegalArgumentException("Empty order");
+    }
+
+    BigDecimal total = BigDecimal.ZERO;
+    for (OrderItem item : order.items()) {
+        if (item.quantity() <= 0) {
+            throw new IllegalArgumentException("Invalid quantity");
+        }
+        total = total.add(item.price().multiply(BigDecimal.valueOf(item.quantity())));
+    }
+
+    if (order.customer().isLoyal()) {
+        total = total.multiply(new BigDecimal("0.90"));
+    }
+
+    Invoice invoice = new Invoice(order.id(), total);
+    invoices.save(invoice);
+    notifications.send(order.customer().email(), invoice);
+}
+```
+
+При Extract Method сначала сохраняют порядок и эффекты. Валидация должна закончиться до сохранения счёта, а уведомление отправляется после успешного сохранения. Верхний метод может выглядеть так.
 
 ```java
-// До: один метод на всё
-public void processOrder(Order order) {
-    // валидация — 20 строк
-    // расчёт скидки — 15 строк
-    // формирование счёта — 25 строк
-    // отправка уведомления — 10 строк
-}
-
-// После: каждый шаг — отдельный метод
 public void processOrder(Order order) {
     validateOrder(order);
-    applyDiscount(order);
-    generateInvoice(order);
-    sendNotification(order);
+    BigDecimal total = calculateTotal(order);
+    Invoice invoice = createAndSaveInvoice(order.id(), total);
+    notifyCustomer(order.customer(), invoice);
 }
 ```
 
@@ -165,18 +174,23 @@ public void processOrder(Order order) {
 - **Preserve Whole Object** — если параметры берутся из полей одного объекта, передавать сам объект, а не вытаскивать поля по отдельности.
 
 ```java
-// До
+// Форма регистрации передаёт имя, фамилию, контакты и почтовый адрес.
 void createUser(String firstName, String lastName, String email,
-                String phone, String city, String zipCode) { ... }
+                String phone, String city, String zipCode) { /* регистрация */ }
 
-// После: Parameter Object
+createUser(firstName, lastName, email, phone, city, zipCode);
+```
+
+В разборе Introduce Parameter Object сохраняет состав данных. Тип `Address` группирует город и индекс.
+
+```java
+record Address(String city, String zipCode) {}
 record UserRegistrationRequest(
     String firstName, String lastName,
-    String email, String phone,
-    Address address
+    String email, String phone, Address address
 ) {}
 
-void createUser(UserRegistrationRequest request) { ... }
+void createUser(UserRegistrationRequest request) { /* регистрация */ }
 ```
 
 ## Q7. Что такое Duplicate Code и какие техники рефакторинга применяются?
@@ -192,21 +206,26 @@ void createUser(UserRegistrationRequest request) { ... }
 **Эмпирическое правило:** «правило трёх» — два повтора терпимы, на третьем устраняй дублирование.
 
 ```java
-// До: дублирование в двух классах
+// Для отчётов о заказах и счетах действует одно правило заголовка.
+// Смена формата даты должна применяться к обоим отчётам.
 class OrderReport {
     String formatHeader() {
         return "=== Report ===\nDate: " + LocalDate.now();
     }
 }
+
 class InvoiceReport {
     String formatHeader() {
         return "=== Report ===\nDate: " + LocalDate.now();
     }
 }
+```
 
-// После: общий базовый класс или утилита
-abstract class BaseReport {
-    protected String formatHeader() {
+Оба отчёта могут использовать один форматтер. Если у классов уже есть общий родитель с подходящей ответственностью, подходит Pull Up Method.
+
+```java
+class ReportHeaderFormatter {
+    String formatHeader() {
         return "=== Report ===\nDate: " + LocalDate.now();
     }
 }
@@ -214,26 +233,26 @@ abstract class BaseReport {
 
 ## Q8. Что такое Dead Code и как его обнаружить?
 
-**Dead Code** — код, который никогда не выполняется или результат которого нигде не используется: неиспользуемые методы, переменные, недостижимые ветки условий, осиротевшие константы. Он создаёт иллюзию, будто что-то делает, и заставляет читателя тратить время на разбор бесполезных строк.
-
-**Как обнаружить** — от дешёвого к глубокому:
-
-- **IDE-предупреждения** — IntelliJ IDEA помечает неиспользуемое серым прямо при наборе. Самый быстрый путь.
-- **SonarQube** — правила `squid:S1172` (неиспользуемый параметр), `squid:S1481` (неиспользуемая локальная переменная).
-- **JaCoCo** — непокрытые строки в отчёте о покрытии часто и есть мёртвый код (его не достигают даже тесты).
+**Dead Code** включает недостижимый код и объявления, которые нигде не используются. Прежде чем удалять выражение с неиспользуемым результатом, проверьте, влияет ли его вычисление на наблюдаемое поведение.
 
 ```java
-// Примеры dead code
-private void unusedMethod() { ... }  // никто не вызывает
-
-if (false) {  // никогда не выполнится
-    doSomething();
+// Тесты вызвали run(false). Один production-клиент вызывает run(true).
+void run(boolean useFallback) {
+    if (useFallback) {
+        useBackup();
+    }
+    int result = compute();
 }
 
-int result = compute();  // результат не используется
+int compute() {
+    metrics.increment("compute.calls");
+    return 42;
+}
 ```
 
-Удаление dead code снижает когнитивную нагрузку и уменьшает поверхность для ошибок.
+В этом прогоне JaCoCo отметит ветку `useFallback` как непокрытую. Вызов `run(true)` достигает её, поэтому удаление сломает рабочий путь. Переменную `result` можно убрать, сохранив вызов `compute()` и его эффект в метрике. [Счётчики покрытия JaCoCo](https://www.jacoco.org/jacoco/trunk/doc/counters.html)
+
+IDE и статический анализ помогают находить неиспользуемые методы, параметры и переменные. Перед удалением проверьте точки входа, конфигурацию фреймворка и вызовы через reflection. Недостижимый блок вроде `if (false) { doSomething(); }` можно убрать, если условие действительно постоянно.
 
 ## Q9. Что такое God Class / Large Class?
 
@@ -250,53 +269,49 @@ int result = compute();  // результат не используется
 **Рефакторинг:** Extract Class — выделить группы связанных методов и полей в отдельные классы; Move Method / Move Field — растащить ответственности по этим классам.
 
 ```java
-// До: God Class
 class UserService {
-    // Аутентификация
-    boolean authenticate(String login, String password) { ... }
-    // Уведомления
-    void sendWelcomeEmail(User user) { ... }
-    // Отчёты
-    List<UserStats> generateReport(DateRange range) { ... }
-    // Платёжная логика
-    void processPayment(User user, Order order) { ... }
+    boolean authenticate(String login, String password) { /* правила входа */ }
+    void sendWelcomeEmail(User user) { /* шаблон и отправка письма */ }
+    List<UserStats> generateReport(DateRange range) { /* выборка и агрегация */ }
+    void processPayment(User user, Order order) { /* оплата заказа */ }
 }
-
-// После: разделение по ответственностям
-class AuthService { boolean authenticate(...) { ... } }
-class NotificationService { void sendWelcomeEmail(...) { ... } }
-class UserReportService { List<UserStats> generateReport(...) { ... } }
-class PaymentService { void processPayment(...) { ... } }
 ```
+
+Правила входа, отправка писем, отчётность и оплата меняются независимо. Их можно выделить в `AuthService`, `NotificationService`, `UserReportService` и `PaymentService`, перенося относящиеся к каждой ответственности данные и зависимости.
 
 ## Q10. Что такое Feature Envy?
 
-**Feature Envy** («завистливый метод») — метод в классе A обращается к данным класса B чаще, чем к собственным. Он как будто завидует чужому классу: дёргает его геттеры, считает что-то на основе его полей. Это верный сигнал, что метод оказался не в том классе.
-
-Логика лечения проста: **поведение должно жить рядом с данными, которыми оно оперирует**. Если метод работает в основном с полями Order — пусть он и будет методом Order. Это снижает связность между классами и заодно убирает цепочки геттеров.
+**Feature Envy** возникает, когда метод выполняет правило другого объекта и для этого извлекает у него данные. Частые вызовы геттеров дают повод проверить границу ответственности.
 
 ```java
-// Feature Envy: метод OrderPrinter работает только с Order
+// Сумма к оплате складывается из стоимости позиций за вычетом скидки
+// и стоимости доставки. Печать счёта и ответ API используют одну сумму.
 class OrderPrinter {
-    void print(Order order) {
-        System.out.println(order.getCustomer().getName());
-        System.out.println(order.getItems().size());
-        System.out.println(order.getTotalPrice());
-        // почти нет обращений к self
+    BigDecimal amountDue(Order order) {
+        return order.getSubtotal()
+            .subtract(order.getDiscount())
+            .add(order.getShippingFee());
     }
-}
 
-// После рефакторинга: метод переезжает в Order
-class Order {
-    void print() {
-        System.out.println(customer.getName());
-        System.out.println(items.size());
-        System.out.println(getTotalPrice());
+    void print(Order order) {
+        System.out.println(formatMoney(amountDue(order)));
     }
 }
 ```
 
-**Рефакторинг:** Move Method.
+**Move Method** переносит расчёт в `Order.amountDue()`. Это правило заказа, которым могут пользоваться оба потребителя. `OrderPrinter` по-прежнему форматирует и выводит сумму.
+
+```java
+// В Order
+BigDecimal amountDue() {
+    return subtotal.subtract(discount).add(shippingFee);
+}
+
+// В OrderPrinter
+void print(Order order) {
+    System.out.println(formatMoney(order.amountDue()));
+}
+```
 
 ## Q11. Что такое Data Clumps?
 
@@ -305,13 +320,22 @@ class Order {
 Как заметить: эмпирическое правило Фаулера — удали одно из значений и спроси, имеют ли остальные смысл по отдельности. Если нет — перед тобой clump, который просится в отдельный класс.
 
 ```java
-// До: city, street, zip везде ходят вместе
-void deliver(String city, String street, String zip) { ... }
-class Customer { String city; String street; String zip; }
+// Курьерская доставка принимает город, улицу и индекс.
+// Профиль хранит те же поля для адреса доставки.
+void deliver(String city, String street, String zip) { /* передача курьеру */ }
 
-// После: Address как отдельный класс
+class Customer {
+    String city;
+    String street;
+    String zip;
+}
+```
+
+После выделения типа данные адреса передаются как одно значение.
+
+```java
 record Address(String city, String street, String zip) {}
-void deliver(Address address) { ... }
+void deliver(Address address) { /* передача курьеру */ }
 class Customer { Address address; }
 ```
 
@@ -324,19 +348,42 @@ class Customer { Address address; }
 Почему это смелл: у примитива нет правил. Раз тип ничего не гарантирует, логика валидации и форматирования расползается по всему коду — и в каждой точке её легко забыть или сделать по-разному. Заводя **Value Object**, эти правила собирают в одном месте, а тип сам не даёт создать некорректное значение.
 
 ```java
-// До: Email как String
+// Регистрация и смена email должны одинаково отклонять пустой ввод
+// и строки без символа @.
 class User {
-    String email;  // валидация где-то снаружи, или нигде
-}
+    private String email;
 
-// После: Email как Value Object
-record Email(String value) {
-    Email {
-        if (!value.contains("@")) throw new IllegalArgumentException("Invalid email");
+    User(String email) {
+        this.email = email;
+    }
+
+    void changeEmail(String email) {
+        this.email = email;
     }
 }
+```
+
+Один тип может проверять это упрощённое правило приложения при создании значения. Оба пути должны проходить через его конструктор.
+
+```java
+record Email(String value) {
+    Email {
+        if (value == null || value.isBlank() || !value.contains("@")) {
+            throw new IllegalArgumentException("Invalid email");
+        }
+    }
+}
+
 class User {
-    Email email;
+    private Email email;
+
+    User(String email) {
+        this.email = new Email(email);
+    }
+
+    void changeEmail(String email) {
+        this.email = new Email(email);
+    }
 }
 ```
 
@@ -361,15 +408,23 @@ class User {
 **Оговорка:** не всякий объект без поведения — смелл. DTO, record-параметры, immutable value-объекты на границах системы вполне законны; смелл возникает, когда поведение есть, но живёт не там.
 
 ```java
-// Data Class — только данные, нет поведения
 class OrderItem {
     private int quantity;
     private BigDecimal price;
+
     public int getQuantity() { return quantity; }
     public BigDecimal getPrice() { return price; }
 }
 
-// Лучше: добавить поведение туда, где оно должно жить
+// Счёт и корзина вычисляют сумму позиции одним правилом.
+BigDecimal lineTotal(OrderItem item) {
+    return item.getPrice().multiply(BigDecimal.valueOf(item.getQuantity()));
+}
+```
+
+Правило расчёта можно держать у самой позиции. Тогда счёт и корзина получают результат через `subtotal()`.
+
+```java
 class OrderItem {
     private int quantity;
     private BigDecimal price;
@@ -421,12 +476,13 @@ class OrderItem {
 Чем это плохо: код привязывается к структуре связей между объектами. Поменялась любая ссылка в середине цепочки — и все вызывающие ломаются. Это нарушает **Закон Деметры** (Law of Demeter, «не разговаривай с незнакомцами»): объект должен общаться только с ближайшими соседями, а не дёргать соседей своих соседей.
 
 ```java
-// Message chain — хрупко к изменениям структуры
+// Внешний клиент заказа использует только имя города для накладной.
+// В следующей версии город будет храниться в адресе строкой.
 String city = order.getCustomer().getAddress().getCity().getName();
-
-// Лучше: делегирующий метод
-String city = order.getCustomerCity();  // скрывает структуру
+label.setCity(city);
 ```
+
+`order.getCustomerCity()` может скрыть путь от накладной до города. При изменении адреса достаточно адаптировать эту границу. Если навигация нужна многим клиентам для разных целей, проверьте, не превратится ли `Order` в набор пробрасывающих методов.
 
 **Рефакторинг:** Hide Delegate.
 
@@ -437,9 +493,15 @@ String city = order.getCustomerCity();  // скрывает структуру
 Откуда берётся: чаще всего это перегиб с **Hide Delegate** (Q18). Прячешь делегата за обёрткой, дальше прячешь ещё и ещё — и однажды обёртка не делает уже ничего, кроме проброса. Это зеркало Message Chains: там навигации слишком много, тут посредничества слишком много, и оба крайности.
 
 ```java
-// Middle Man — PersonFacade ничего не делает сам
+// Внутренние клиенты могут использовать Person напрямую.
+// У PersonFacade нет отдельного публичного контракта, преобразований и проверок.
 class PersonFacade {
-    private Person person;
+    private final Person person;
+
+    PersonFacade(Person person) {
+        this.person = person;
+    }
+
     String getName() { return person.getName(); }
     int getAge() { return person.getAge(); }
     String getAddress() { return person.getAddress(); }
@@ -447,6 +509,8 @@ class PersonFacade {
 ```
 
 **Рефакторинг:** Remove Middle Man — обращаться к Person напрямую.
+
+Фасад с отдельным контрактом может быть полезен даже при простом делегировании. Например, внешний API может скрывать внутренний тип `Person` и сохранять совместимость при его изменении.
 
 ## Q20. Что такое Parallel Inheritance Hierarchies?
 
@@ -458,12 +522,11 @@ class PersonFacade {
 
 ## Q21. Что такое Switch Statements как code smell?
 
-Смелл не в самом `switch`, а в **повторяющемся `switch`/`if-else` по типу объекта**. Если один и тот же разбор «что это за фигура / что за тип» встречается в нескольких методах, это сигнал, что просится полиморфизм.
-
-Почему повтор опасен: добавляешь новый тип — и надо не забыть дописать ветку в каждый такой `switch` по всему коду (это Shotgun Surgery в миниатюре). Полиморфизм переворачивает ситуацию: новый тип — это новый класс, реализующий интерфейс, и ни один существующий `switch` трогать не нужно (принцип открытости/закрытости, OCP).
+Повторяющийся `switch` по типу объекта может сделать добавление нового типа дорогим. В примере одна и та же классификация фигур используется в двух расчётах.
 
 ```java
-// До: switch по типу фигуры в нескольких методах
+// Новый тип фигуры должен поддерживать площадь и периметр.
+// TRIANGLE обозначает прямоугольный треугольник, base и height задают катеты.
 double area(Shape shape) {
     return switch (shape.type()) {
         case CIRCLE -> Math.PI * shape.radius() * shape.radius();
@@ -472,13 +535,41 @@ double area(Shape shape) {
     };
 }
 
-// После: полиморфизм
-interface Shape { double area(); }
-class Circle implements Shape { public double area() { return Math.PI * r * r; } }
-class Rectangle implements Shape { public double area() { return w * h; } }
+double perimeter(Shape shape) {
+    return switch (shape.type()) {
+        case CIRCLE -> 2 * Math.PI * shape.radius();
+        case RECTANGLE -> 2 * (shape.width() + shape.height());
+        case TRIANGLE -> shape.base() + shape.height()
+            + Math.hypot(shape.base(), shape.height());
+    };
+}
 ```
 
-**Рефакторинг:** Replace Conditional with Polymorphism, Replace Type Code with Subclasses.
+Добавление типа затрагивает обе ветвящиеся функции. **Replace Conditional with Polymorphism** переносит оба расчёта к реализациям общего интерфейса. Для новых фигур можно добавлять реализации с тем же контрактом, сохраняя вызывающий код. Место создания фигур может по-прежнему разбирать тип из входных данных.
+
+```java
+interface Shape {
+    double area();
+    double perimeter();
+}
+
+record Circle(double radius) implements Shape {
+    public double area() { return Math.PI * radius * radius; }
+    public double perimeter() { return 2 * Math.PI * radius; }
+}
+
+record Rectangle(double width, double height) implements Shape {
+    public double area() { return width * height; }
+    public double perimeter() { return 2 * (width + height); }
+}
+
+record RightTriangle(double base, double height) implements Shape {
+    public double area() { return 0.5 * base * height; }
+    public double perimeter() { return base + height + Math.hypot(base, height); }
+}
+```
+
+Для стабильного закрытого набора типов один исчерпывающий `switch` может остаться простым решением. `Replace Type Code with Subclasses` стоит рассмотреть, когда операции по типам повторяются и набор фигур расширяется.
 
 ## Q22. Что такое Speculative Generality?
 
@@ -495,66 +586,90 @@ class Rectangle implements Shape { public double area() { return w * h; } }
 
 ## Q23. Что такое Refused Bequest?
 
-**Refused Bequest** («отказ от наследства») — подкласс наследует от родителя, но игнорирует или переопределяет-в-пустоту большую часть унаследованных методов и полей. Он берёт фамилию, но отказывается от наследства.
-
-Почему это смелл: наследование объявляет отношение «является» (is-a). Если подкласс не хочет половину того, что предлагает родитель, значит, он на самом деле им не является — иерархия построена ради переиспользования кода, а не ради общего поведения. Это ломает принцип подстановки Лисков (LSP) и сбивает с толку: тип обещает контракт родителя, которого не выполняет.
-
-**Сигнал:** связь наследования выбрана неверно — чаще здесь нужна композиция, при которой класс берёт лишь то, что ему действительно нужно.
+**Refused Bequest** проявляется, когда подкласс игнорирует унаследованное поведение или переопределяет его так, что часть контракта родителя теряется. Для проверки LSP нужно взять вызов, допустимый по контракту родителя, и проверить его результат на подтипе.
 
 ```java
-// Refused Bequest: Stack наследует Vector, но не хочет большинство его методов
-class Stack<T> extends Vector<T> {  // проблема в стандартной Java
-    // push/pop используются, но add(index, element) нарушает инварианты стека
+class Document {
+    private final List<String> paragraphs = new ArrayList<>();
+
+    // Принимает любой непустой абзац и добавляет его в документ.
+    public void addParagraph(String paragraph) {
+        if (paragraph == null || paragraph.isBlank()) {
+            throw new IllegalArgumentException("Empty paragraph");
+        }
+        paragraphs.add(paragraph);
+    }
 }
+
+class ArchivedDocument extends Document {
+    @Override
+    public void addParagraph(String paragraph) {
+        throw new UnsupportedOperationException();
+    }
+}
+
+Document document = new ArchivedDocument();
+document.addParagraph("Итоги квартала");
 ```
 
-**Рефакторинг:** Replace Inheritance with Delegation.
+Клиент передаёт допустимый абзац и получает исключение вместо добавления. Архивному документу можно дать собственный контракт чтения, а хранение абзацев переиспользовать через композицию (**Replace Inheritance with Delegation**).
+
+У `java.util.Stack` другая проблема. Через наследование от `Vector` его API открывает операции вроде `add(index, element)` вдобавок к `push` и `pop`. Эти операции поддерживаются и сами по себе не доказывают нарушения контракта `Vector`. При выборе нового API для работы со стеком документация Java рекомендует `Deque` и его реализации. [Контракт Stack в Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Stack.html)
 
 ## Q24. Что такое Comments как code smell (по Фаулеру)?
 
-Комментарий сам по себе не зло. Смелл — это **комментарий-дезодорант**: им часто пытаются заглушить запах непонятного кода вместо того, чтобы переписать сам код. Если комментарий объясняет, **что** делает строка, — это сигнал, что код недостаточно выразителен, и комментарий стоило бы заменить хорошим именем или вынесенным методом.
-
-**Правило:** хороший комментарий объясняет **почему** (бизнес-причину, неочевидное решение, обход известного бага), а не «что» — потому что «что» должен говорить сам код. Когда тянет написать комментарий-«что», сперва попробуй сделать код понятным без него.
+Фаулер предлагает обратить внимание на комментарии, которыми приходится объяснять неясный код. Удачное имя может передать смысл расчёта, а комментарий полезен для ограничения, которое из выражения не видно.
 
 ```java
-// Плохо: объясняет «что» — код должен говорить сам
-// Умножаем цену на 1.2, потому что добавляем 20% наценку
-double finalPrice = price * 1.2;
+// В двух реализациях price имеет тип BigDecimal.
+// Стандартная наценка составляет 20%.
 
-// Хорошо: выразительный код без комментария
-double finalPrice = price.withMarkup(STANDARD_MARKUP);
+// Фрагмент A
+// Добавляем стандартную наценку 20%.
+BigDecimal finalPrice = price.multiply(new BigDecimal("1.20"));
 
-// Хорошо: комментарий объясняет «почему» (бизнес-ограничение)
-// Округляем вниз, т.к. банк не принимает дробные копейки
+// Фрагмент B
+final BigDecimal STANDARD_MARKUP_MULTIPLIER = new BigDecimal("1.20");
+BigDecimal finalPrice = price.multiply(STANDARD_MARKUP_MULTIPLIER);
+```
+
+Обе реализации вычисляют одну сумму. Во втором фрагменте имя множителя помогает понять правило без комментария. Если наценка меняется по решению бизнеса, место хранения значения выбирают с учётом того, кто и как его меняет.
+
+Причину нетипичного округления полезно сохранить рядом с кодом. В примере суммы неотрицательные, а договор с банком требует отбросить дробные доли копейки.
+
+```java
+// Банк требует отбрасывать дробные доли копейки.
 BigDecimal rounded = amount.setScale(2, RoundingMode.FLOOR);
 ```
 
 ## Q25. Как автоматически обнаруживать code smells в Java-проекте?
 
-Автоматика хорошо ловит измеримые смеллы (длина, сложность, дублирование, неиспользуемый код), но бессильна против структурных (Feature Envy, Shotgun Surgery) — их по-прежнему распознаёт человек на ревью. На практике инструменты дополняют друг друга.
-
-| Инструмент | Что находит |
-|------------|-------------|
-| **SonarQube** | God classes, long methods, cyclomatic complexity, duplicate code |
-| **PMD** | Long methods, data clumps, switch complexity, unused variables |
-| **SpotBugs** | Потенциальные баги, связанные с плохим дизайном |
-| **Checkstyle** | Нарушения стиля, которые часто коррелируют со смеллами |
-| **IntelliJ IDEA** | Code inspections: dead code, feature envy, duplicate fragments |
-| **JaCoCo** | Dead code через незакрытые ветки |
-
-Конфигурация PMD в Maven:
-```xml
-<plugin>
-    <groupId>org.apache.maven.plugins</groupId>
-    <artifactId>maven-pmd-plugin</artifactId>
-    <configuration>
-        <rulesets>
-            <ruleset>/rulesets/java/design.xml</ruleset>
-            <ruleset>/rulesets/java/codesize.xml</ruleset>
-        </rulesets>
-    </configuration>
-</plugin>
+```text
+Команда хочет находить в Java-проекте сложные методы, повторяющиеся фрагменты
+и места, где метод часто обращается к другому классу. Для веток есть отчёт
+о покрытии одного тестового прогона. Какие сигналы собрать автоматически
+и что нужно проверить по коду перед рефакторингом или удалением?
 ```
+
+Статический анализ помогает искать сложные методы, дубли и неиспользуемые объявления. Для структурных запахов тоже есть эвристики. Инспекция `FeatureEnvy` в IntelliJ IDEA учитывает повторные вызовы методов другого класса с рядом исключений. Сигнал указывает, где проверить ответственность. Например, форматирование счёта может законно читать данные заказа, тогда как расчёт суммы может относиться к самому заказу. [Inspectopedia, Feature Envy](https://www.jetbrains.com/help/inspectopedia/FeatureEnvy.html)
+
+| Инструмент | Что проверять |
+|------------|---------------|
+| **SonarQube** | сложность, дублирование и нарушения включённых правил Java |
+| **PMD** | сложность методов и классов, неиспользуемые переменные |
+| **PMD CPD** | повторяющиеся фрагменты исходного кода |
+| **SpotBugs** | подозрительные конструкции и потенциальные ошибки по байткоду |
+| **Checkstyle** | согласованный стиль и структурные ограничения |
+| **IntelliJ IDEA** | инспекции, в том числе неиспользуемые объявления и Feature Envy |
+| **JaCoCo** | ветки, выполненные или пропущенные в данном прогоне |
+
+Пример для **PMD 7.17.0**. Укажите правило из категории `design` для исходников модуля. Пути `rulesets/java/design.xml` и `rulesets/java/codesize.xml` из старых конфигураций в PMD 7 удалены. [PMD 7.17.0, запуск CLI](https://docs.pmd-code.org/pmd-doc-7.17.0/pmd_userdocs_installation.html#running-pmd-via-command-line) · [Правило CyclomaticComplexity](https://docs.pmd-code.org/pmd-doc-7.17.0/pmd_rules_java_design.html#cyclomaticcomplexity)
+
+```bash
+pmd check -f text -R category/java/design.xml/CyclomaticComplexity src/main/java
+```
+
+Непокрытая ветка показывает пробел в конкретном прогоне. Перед удалением проверьте реальные вызовы и допустимые входы, как в Q8.
 
 ## Q26. Какие метрики кода связаны с code smells?
 
