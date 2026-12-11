@@ -63,7 +63,7 @@ updated: "2026-11-09"
 - [Q19. (!) Стоит ли использовать `@Service` на Use Case или держать ядро чистым?](#q19--стоит-ли-использовать-service-на-use-case-или-держать-ядро-чистым)
 - [Q20. Где размещать транзакционные границы в гексагональной архитектуре?](#q20-где-размещать-транзакционные-границы-в-гексагональной-архитектуре)
 - [Q21. Как организовать DI / Composition Root в Spring?](#q21-как-организовать-di--composition-root-в-spring)
-- [Q22. Multi-module Gradle/Maven проект для гексагональной архитектуры](#q22-multi-module-gradlemaven-проект-для-гексагональной-архитектуры)
+- [Q22. Как зависимости модулей Gradle/Maven ограничивают импорты core при компиляции?](#q22-multi-module-gradlemaven-проект-для-гексагональной-архитектуры)
 
 **Интеграция с DDD**
 - [Q23. (!) Как гексагональная архитектура сочетается с DDD?](#q23--как-гексагональная-архитектура-сочетается-с-ddd)
@@ -81,7 +81,7 @@ updated: "2026-11-09"
 **Hexagonal vs Clean vs Onion**
 - [Q32. (!) Чем Hexagonal отличается от Clean Architecture?](#q32--чем-hexagonal-отличается-от-clean-architecture)
 - [Q33. Чем Hexagonal отличается от Onion Architecture?](#q33-чем-hexagonal-отличается-от-onion-architecture)
-- [Q34. Сравнительная таблица: Hexagonal, Clean, Onion, Layered](#q34-сравнительная-таблица-hexagonal-clean-onion-layered)
+- [Q34. Как Hexagonal, Clean, Onion и Layered описывают границы и зависимости между частями приложения?](#q34-сравнительная-таблица-hexagonal-clean-onion-layered)
 
 **Миграция со слоистой архитектуры**
 - [Q35. (!) Как эволюционно мигрировать из традиционной слоистой архитектуры?](#q35--как-эволюционно-мигрировать-из-традиционной-слоистой-архитектуры)
@@ -258,7 +258,7 @@ public final class PlaceOrderService implements PlaceOrderUseCase {
 
 `JpaRepository` является техническим интерфейсом адаптера, а не обязательным выходным портом core. Один адаптер может реализовать несколько портов, если это сохраняет понятную ответственность.
 
-В примере `readTx` настроен с `JpaTransactionManager` для того же persistence unit, который использует репозиторий. Шаблон охватывает и поиск, и маппинг. Маппер читает все нужные позиции внутри callback и создаёт доменный объект без JPA-прокси. Граф загрузки или fetch join для нужных связей также позволяет получить их до закрытия контекста. [Spring Data JPA, транзакции](https://docs.spring.io/spring-data/jpa/reference/jpa/transactions.html) · [Jakarta Persistence 3.2, ` 3.3.7](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2#a1982).
+В примере `readTx` настроен с `JpaTransactionManager` для того же persistence unit, который использует репозиторий. Шаблон охватывает и поиск, и маппинг. Маппер читает все нужные позиции внутри callback и создаёт доменный объект без JPA-прокси. Граф загрузки или fetch join для нужных связей также позволяет получить их до закрытия контекста. [Spring Data JPA, транзакции](https://docs.spring.io/spring-data/jpa/reference/jpa/transactions.html) · [Jakarta Persistence 3.2, § 3.3.7.2 о detached entities и ленивой загрузке](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2#detached-entities-and-lazy-loading).
 
 ```java
 // core
@@ -305,9 +305,17 @@ final class OrderJpaAdapter implements LoadOrderPort {
 
 ## Q21. Как организовать DI / Composition Root в Spring?
 
+```text
+Spring собирает приложение с PlaceOrderUseCase. Конструктор PlaceOrderService принимает SaveOrderPort.
+В каждом развёртывании нужно выбрать одну реализацию SaveOrderPort и указать, где собрать сценарий.
+В этом отдельном примере сценарий только сохраняет заказ. Записи в outbox и требования общего коммита с ней нет.
+```
+
 Composition root собирает реализации портов, сценарии и адаптеры при запуске приложения. В Spring это может быть сочетание component scan и нескольких `@Configuration`/`@Bean` классов во внешнем модуле.
 
-Смысл — оставить правила выбора конкретной БД или клиента вне core. Не требуется ровно один файл конфигурации; важен один понятный уровень сборки графа и отсутствие циклических зависимостей.
+Выбор конкретной реализации порта остаётся вне core. Конфигурацию можно разнести по нескольким классам. Spring разрешает параметр фабричного метода по бинам в контексте. В примере для развёртывания зарегистрирован один подходящий бин `SaveOrderPort`. [Spring Framework, зависимости фабричного метода `@Bean`](https://docs.spring.io/spring-framework/reference/core/beans/java/bean-annotation.html#beans-java-dependencies).
+
+Здесь фабрика возвращает сам сервис. Если один сценарий сохраняет заказ и пишет в outbox, граница из Q20 охватывает обе операции.
 
 ```java
 @Configuration
@@ -319,9 +327,11 @@ class OrderConfiguration {
 }
 ```
 
-## Q22. Multi-module Gradle/Maven проект для гексагональной архитектуры
+<a id="q22-multi-module-gradlemaven-проект-для-гексагональной-архитектуры"></a>
 
-Многомодульная сборка может физически запретить core видеть зависимости внешних адаптеров: core-модуль не объявляет Spring Web/JPA, адаптеры зависят от core, bootstrap собирает их вместе.
+## Q22. Как зависимости модулей Gradle/Maven ограничивают импорты core при компиляции?
+
+Адаптеры зависят от core, а bootstrap собирает их вместе. Если типов адаптеров, Spring Web и JPA нет в classpath компиляции core, компилятор отклонит их импорт из этого модуля. Ограничение касается доступности типов при компиляции. Правила зависимостей между пакетами внутри core проверяют отдельно. [Gradle Java Plugin, classpath компиляции](https://docs.gradle.org/current/userguide/java_plugin.html#sec:java_plugin_and_dependency_management).
 
 Это необязательный инструмент. Неправильные зависимости возможны и между модулями; дополнительные модули увеличивают стоимость сборки и навигации. Для небольшого проекта достаточно пакетов и точечных архитектурных проверок.
 
@@ -416,7 +426,9 @@ Onion Architecture Джеффри Палермо изображает центр
 
 Это близкие способы защищать бизнес-правила от инфраструктуры, а не набор взаимоисключающих правил по точному числу слоёв или сервисов. [Источник](https://jeffreypalermo.com/2008/07/the-onion-architecture-part-1/).
 
-## Q34. Сравнительная таблица: Hexagonal, Clean, Onion, Layered
+<a id="q34-сравнительная-таблица-hexagonal-clean-onion-layered"></a>
+
+## Q34. Как Hexagonal, Clean, Onion и Layered описывают границы и зависимости между частями приложения?
 
 Hexagonal, Clean и Onion различаются словарём и рисунком границ, но обычно требуют отделять правила от деталей. Традиционная layered-схема упорядочивает зависимости слоями; она сама по себе не обязывает домен зависеть от БД.
 
