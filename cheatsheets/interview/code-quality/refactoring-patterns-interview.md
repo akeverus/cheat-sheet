@@ -119,17 +119,12 @@ updated: "2026-04-25"
 
 «Без изменения поведения» означает, что наблюдаемое снаружи поведение остаётся прежним: те же входы дают те же выходы, те же исключения, те же побочные эффекты. Меняется только внутренняя структура — имена, разбиение на методы/классы, расположение кода.
 
-**Как это гарантировать.** Доказательством служат тесты (unit/integration): перед рефакторингом они зелёные, после каждого шага — тоже. Если зелёный тест вдруг падает — поведение изменилось, и шаг нужно откатить. Именно поэтому рефакторинг безопасен: тесты ловят случайную регрессию до того, как она дойдёт до прода.
+Зелёный прогон до и после изменения подтверждает совпадение проверенных наблюдений. Пропущенный вход или побочный эффект всё ещё может измениться. Падение теста после шага требует выяснить, изменился ли контракт, устарело ли ожидание или подвела среда.
 
 ```mermaid
 graph LR
-    A["Тесты зелёные"] --> B["Рефакторинг<br/>(Extract, Rename, Move)"]
-    B --> C["Тесты зелёные"]
-    C --> D{"Ещё шаги?"}
-    D -- Да --> B
-    D -- Нет --> E["Готово"]
-    B -- "Тест упал" --> F["Откатить шаг"]
-    F --> A
+    A["До изменения<br/>Обычный заказ: тест зелёный"] --> B["После изменения<br/>Тот же тест зелёный"]
+    B --- C["Пустой заказ и уведомление не проверялись"]
 ```
 
 **На практике:** перед рефакторингом запустить полный набор тестов и зафиксировать результат; после каждого шага (`Extract Method`, `Rename`) — снова запустить. Если тест упал — откатить шаг или исправить логику. Публичный API (сигнатуры методов, контракты) в рамках «чистого» рефакторинга не трогать: смена сигнатуры — это уже изменение поведения для вызывающего кода, и её выносят в отдельный коммит с миграцией вызовов или пометкой `@Deprecated`.
@@ -231,6 +226,7 @@ private void applyAndSave(Order order, BigDecimal discount) {
 **До рефакторинга:**
 
 ```java
+// DeliveryType также содержит DRONE. Тип заказа задан.
 public BigDecimal calculateShipping(Order order) {
     switch (order.getDeliveryType()) {
         case STANDARD:
@@ -285,37 +281,25 @@ private final Map<DeliveryType, ShippingCalculator> calculators = Map.of(
 );
 
 public BigDecimal calculateShipping(Order order) {
-    return calculators.get(order.getDeliveryType())
-        .calculate(order);
+    DeliveryType type = Objects.requireNonNull(order.getDeliveryType());
+    ShippingCalculator calculator = calculators.get(type);
+    if (calculator == null) {
+        throw new IllegalArgumentException("Unknown delivery: " + type);
+    }
+    return calculator.calculate(order);
 }
 ```
 
 ```mermaid
-classDiagram
-    class ShippingCalculator {
-        <<interface>>
-        +calculate(Order) BigDecimal
-    }
-    class StandardShipping {
-        +calculate(Order) BigDecimal
-    }
-    class ExpressShipping {
-        +calculate(Order) BigDecimal
-    }
-    class PickupShipping {
-        +calculate(Order) BigDecimal
-    }
-    ShippingCalculator <|.. StandardShipping
-    ShippingCalculator <|.. ExpressShipping
-    ShippingCalculator <|.. PickupShipping
-    class OrderService {
-        -calculators: Map
-        +calculateShipping(Order) BigDecimal
-    }
-    OrderService --> ShippingCalculator
+graph LR
+    A["calculateShipping(order)"] --> B["OrderService"]
+    B --- C["STANDARD, EXPRESS, PICKUP, DRONE"]
+    B --- D["Тарифы меняются независимо"]
 ```
 
 Добавление нового типа доставки = новый класс + строка в `Map`, без правок в условной логике.
+
+`DRONE` без тарифа получает прежний `IllegalArgumentException`. При `null` оба варианта выбрасывают `NullPointerException`.
 
 ## Q5. Что такое Move Method / Move Field?
 
@@ -412,7 +396,7 @@ public List<Transaction> findTransactions(
 
 ## Q7. Что такое Replace Magic Numbers with Constants?
 
-Числовые и строковые литералы с неочевидным смыслом заменяются именованными константами. «Магическое» число `3` ничего не говорит читателю, а `MAX_RETRY_COUNT` — говорит. Плюс одно и то же значение перестаёт дублироваться: меняешь его в одном месте, а не ищешь все вхождения по коду (где легко пропустить одно и получить рассинхрон).
+Числовые и строковые литералы с неочевидным смыслом заменяются именованными константами. «Магическое» число `3` ничего не говорит читателю, а `MAX_ATTEMPTS`. говорит. Плюс одно и то же значение перестаёт дублироваться: меняешь его в одном месте, а не ищешь все вхождения по коду (где легко пропустить одно и получить рассинхрон).
 
 **До рефакторинга:**
 
@@ -439,12 +423,12 @@ public void processWithRetry(Runnable task) {
 **После рефакторинга:**
 
 ```java
-private static final int MAX_RETRY_COUNT = 3;
+private static final int MAX_ATTEMPTS = 3;
 private static final long RETRY_DELAY_MS = 3_000L;
 private static final String ROLE_ADMIN = "admin";
 
 public void processWithRetry(Runnable task) {
-    for (int i = 0; i < MAX_RETRY_COUNT; i++) {
+    for (int i = 0; i < MAX_ATTEMPTS; i++) {
         try {
             task.run();
             return;
@@ -456,13 +440,15 @@ public void processWithRetry(Runnable task) {
             }
         }
     }
-    if (ROLE_ADMIN.equals(role)) {
+    if (role.equals(ROLE_ADMIN)) {
         notifyAdmin();
     }
 }
 ```
 
 Константы размещают в классе-владельце или в отдельном классе констант. Для замкнутого набора строковых значений (роли, статусы) вместо строковых констант лучше `enum` — компилятор проверит полноту `switch` и не даст передать опечатку.
+
+`MAX_ATTEMPTS` включает первый запуск. При трёх исключениях пауза выполняется трижды, включая последнюю неудачу. Если выполнение дошло до проверки роли и `role == null`, оба листинга выбросят `NullPointerException`.
 
 ## Q8. Что такое Replace Type Code with State/Strategy?
 
@@ -529,6 +515,12 @@ public class Employee {
 
 ## Q9. Что такое Extract Class / Extract Interface?
 
+```text
+В OrderService правила расчётов и аудит меняются независимо. Клиенты сохраняют прежние вызовы.
+Другому сервису нужны поиск, сохранение и выборка пользователей по роли. В работе он обращается к SQL, в тесте нужна реализация в памяти.
+Какое изменение подходит каждому сценарию?
+```
+
 **Extract Class** — выделение части ответственности большого класса в новый класс; исходный класс держит ссылку на него и делегирует. Это лечение запаха God Class: когда класс отвечает за расчёты, аудит, уведомления сразу, его сложно понять и тестировать, а изменение в одной зоне рискует задеть другую.
 
 **Extract Interface** — выделение контракта в интерфейс, чтобы клиенты зависели от абстракции, а не от конкретной реализации. Это открывает подмену реализаций (в том числе моков в тестах) без правки клиентского кода.
@@ -536,15 +528,17 @@ public class Employee {
 **Пример Extract Class:**
 
 ```java
-// До: God Class с расчётами и аудитом
 public class OrderService {
     public BigDecimal calculateDiscount(Order order) { /* ... */ }
     public BigDecimal calculateTax(Order order) { /* ... */ }
     public void logAudit(Order order, String action) { /* ... */ }
     public void sendAuditReport(LocalDate date) { /* ... */ }
 }
+```
 
-// После: ответственности разделены
+**После рефакторинга**
+
+```java
 public class DiscountCalculator {
     public BigDecimal calculate(Order order) { /* ... */ }
 }
@@ -563,10 +557,20 @@ public class OrderService {
     private final TaxCalculator taxCalc;
     private final OrderAuditLogger auditLogger;
 
-    public void processOrder(Order order) {
-        BigDecimal discount = discountCalc.calculate(order);
-        BigDecimal tax = taxCalc.calculate(order);
-        auditLogger.log(order, "processed");
+    public BigDecimal calculateDiscount(Order order) {
+        return discountCalc.calculate(order);
+    }
+
+    public BigDecimal calculateTax(Order order) {
+        return taxCalc.calculate(order);
+    }
+
+    public void logAudit(Order order, String action) {
+        auditLogger.log(order, action);
+    }
+
+    public void sendAuditReport(LocalDate date) {
+        auditLogger.sendReport(date);
     }
 }
 ```
@@ -695,11 +699,12 @@ public class Stack<E> {
 
 Управление потоком через `try/catch` заменяется явной проверкой условия до операции. Исключения дороги (формирование stack trace) и оставляются для действительно исключительных ситуаций, а не для ожидаемых сценариев вроде «не найдено».
 
-Проблема исходного кода: `EntityNotFoundException` для отсутствующего пользователя — это норма, а не сбой, поэтому ловить её через `catch` дорого и нечитаемо. Дешевле и яснее проверить наличие заранее.
+Отсутствие пользователя здесь штатно. Репозиторий может сообщить об этом обычным результатом одного чтения.
 
 **До рефакторинга:**
 
 ```java
+// Возвращает User или null. Сбои хранилища передаются вызывающему коду.
 public User findUser(Long id) {
     try {
         return repository.findById(id);
@@ -712,21 +717,12 @@ public User findUser(Long id) {
 **После рефакторинга:**
 
 ```java
-// Вариант 1: Optional
-public Optional<User> findUser(Long id) {
-    return repository.findOptionalById(id);
-}
-
-// Вариант 2: явная проверка
 public User findUser(Long id) {
-    if (!repository.existsById(id)) {
-        return null;
-    }
-    return repository.findById(id);
+    return repository.findOptionalById(id).orElse(null);
 }
 ```
 
-Из двух вариантов `Optional` обычно предпочтительнее явной проверки `existsById` + `findById`: он не делает двух обращений к хранилищу и в самой сигнатуре честно говорит вызывающему «значение может отсутствовать», заставляя обработать оба случая. Явная проверка `if (!existsById)` проще, но содержит гонку — между проверкой и чтением запись может исчезнуть.
+`findOptionalById` выполняет одно чтение. Поэтому исчезает окно между `existsById` и вторым запросом, в котором запись могла бы пропасть. Адаптер сохраняет старую сигнатуру и результат `null`. Переход публичного метода на `Optional<User>` потребует миграции клиентов. Тип явно показывает возможность отсутствия. Вызов `get()` без проверки компилируется и бросает `NoSuchElementException` для пустого значения. [Java SE, Optional.get()](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Optional.html#get())
 
 ## Q13. Что такое Introduce Null Object?
 
@@ -755,14 +751,16 @@ public class OrderService {
 **После рефакторинга:**
 
 ```java
+import java.util.function.Supplier;
+
 public interface Logger {
-    void info(String message);
+    void info(Supplier<String> message);
     void error(String message, Throwable cause);
 }
 
 public class ConsoleLogger implements Logger {
-    public void info(String message) {
-        System.out.println("[INFO] " + message);
+    public void info(Supplier<String> message) {
+        System.out.println("[INFO] " + message.get());
     }
     public void error(String message, Throwable cause) {
         System.err.println("[ERROR] " + message);
@@ -772,7 +770,7 @@ public class ConsoleLogger implements Logger {
 
 // Null Object — пустая реализация
 public class NoOpLogger implements Logger {
-    public void info(String message) { /* ничего */ }
+    public void info(Supplier<String> message) {}
     public void error(String message, Throwable cause) { /* ничего */ }
 }
 
@@ -780,33 +778,32 @@ public class OrderService {
     private final Logger logger; // всегда не null
 
     public OrderService(Logger logger) {
-        this.logger = Objects.requireNonNull(logger);
+        this.logger = logger == null ? new NoOpLogger() : logger;
     }
 
     public void process(Order order) {
-        logger.info("Processing order: " + order.getId());
-        // ... бизнес-логика — никаких if (logger != null)
-        logger.info("Order processed: " + order.getId());
+        logger.info(() -> "Processing order: " + order.getId());
+        // ... бизнес-логика
+        logger.info(() -> "Order processed: " + order.getId());
     }
 }
 ```
 
-Тот же принцип для коллекций: возвращать `Collections.emptyList()` вместо `null`, чтобы вызывающий код мог сразу итерироваться без проверки `if (list != null && !list.isEmpty())`.
+`Supplier<String>` откладывает вычисление сообщения. `NoOpLogger` пропускает даже вызов `order.getId()`. С аргументом типа `String` конкатенация вычислилась бы до вызова метода. Если контракт допускает пустой неизменяемый результат, можно возвращать `Collections.emptyList()` вместо `null`, чтобы вызывающий код мог сразу итерироваться без проверки `if (list != null && !list.isEmpty())`.
 
 ## Q14. Рефакторинг и тесты — как связаны?
 
-Тесты — это страховочная сетка рефакторинга: именно они доказывают, что поведение не изменилось. Без них любой шаг — это правка вслепую. Поэтому порядок такой: сначала пишут или дополняют [тесты](../testing/unit-testing-interview.md) на критичное поведение (особенно в legacy, где их обычно нет), убеждаются, что они зелёные, затем рефакторят небольшими шагами и после каждого шага прогоняют тесты. Малый шаг важен: если тест упал, понятно, какое именно изменение виновато, и откатить нужно немного.
+```text
+До рефакторинга заказ VIP на 1000 с 15 позициями даёт скидку 150. Этот вход наблюдали, но в тестах его ещё нет. Команда меняет структуру расчёта без изменения скидок. Что следует зафиксировать и что подтвердит зелёный прогон?
+```
+
+Тесты. это страховочная сетка рефакторинга: они проверяют зафиксированные наблюдения и обнаруживают часть регрессий. Без них любой шаг. это правка вслепую. Поэтому порядок такой: сначала пишут или дополняют [тесты](../testing/unit-testing-interview.md) на критичное поведение (особенно в legacy, где их обычно нет), убеждаются, что они зелёные, затем рефакторят небольшими шагами и после каждого шага прогоняют тесты. Малый шаг важен: если тест упал, понятно, какое именно изменение виновато, и откатить нужно немного.
 
 ```mermaid
 graph TD
-    A["1. Написать/дополнить тесты"] --> B["2. Убедиться — тесты зелёные"]
-    B --> C["3. Малый шаг рефакторинга"]
-    C --> D{"Тесты зелёные?"}
-    D -- Да --> E{"Ещё шаги?"}
-    E -- Да --> C
-    E -- Нет --> F["Коммит"]
-    D -- Нет --> G["Откатить шаг"]
-    G --> B
+    A["Старый расчёт скидки"] --> B["Обычный заказ: есть тест"]
+    A --> C["VIP и 15 позиций: теста пока нет"]
+    A --> D["Пустой заказ: теста пока нет"]
 ```
 
 **Пример characterization test для legacy-кода:**
@@ -846,10 +843,11 @@ void characterize_discountCalculation() {
 | Magic Numbers | `Replace Magic Numbers with Constants` |
 | Отказ от наследства | `Replace Inheritance with Delegation` |
 
-**Пример Feature Envy:**
+**Сценарий**
 
 ```java
-// До: метод в ReportService завидует данным Order
+// Отчёт и API рассчитывают оплачиваемую сумму по одному правилу.
+// Формат отчёта принадлежит ReportService.
 public class ReportService {
     public String formatOrderSummary(Order order) {
         return order.getCustomer().getName() + ": "
@@ -857,37 +855,41 @@ public class ReportService {
             + order.getTotal().subtract(order.getDiscount());
     }
 }
-
-// После: логика перенесена в Order (Move Method)
-public class Order {
-    public String formatSummary() {
-        return customer.getName() + ": "
-            + items.size() + " items, "
-            + total.subtract(discount);
-    }
-}
 ```
 
-Часть запахов ловится автоматически: `SonarQube` и `SpotBugs` находят дублирование и высокую сложность. Но «логические» запахи (Feature Envy, неудачные имена) инструменты не видят — их ловят на [ревью](code-review-interview.md), сверяясь со списком из таблицы выше.
+**После рефакторинга**
+
+```java
+// В Order
+public BigDecimal payableTotal() {
+    return total.subtract(discount);
+}
+
+// В ReportService
+return order.getCustomer().getName() + ": "
+    + order.getItems().size() + " items, " + order.payableTotal();
+```
+
+Расчёт суммы принадлежит заказу, а формат отчёта остаётся в ReportService. [Инспекция Feature Envy](https://www.jetbrains.com/help/inspectopedia/FeatureEnvy.html) может подсветить структурный запах. На [ревью](code-review-interview.md) проверяют, кто по смыслу владеет поведением.
 
 ## Q16. Рефакторинг больших классов (God Class)?
+
+```text
+У OrderManager 40 методов. Внешние клиенты должны сохранить вызовы OrderManager. Расчёт скидки читает только данные заказа. С какой ответственности начать и как сохранить контракт?
+```
 
 God Class — класс, который взял на себя слишком много ответственностей (десятки полей и методов про разные вещи). Его понимают с трудом, тестируют ещё хуже, а правка в одной зоне рискует задеть другую. Лечат разбиением: `Extract Class` по зонам ответственности (валидация, расчёт, уведомления — каждая в свой класс); `Extract Interface` для контракта; вынос части логики в отдельные сервисы/хелперы. Исходный класс остаётся как тонкий фасад, делегирующий выделенным классам.
 
 ```mermaid
-graph TD
-    A["God Class<br/>OrderManager<br/>15 полей, 40 методов"] --> B["Extract Class"]
-    B --> C["OrderValidator<br/>валидация"]
-    B --> D["PricingEngine<br/>расчёт цен"]
-    B --> E["OrderNotifier<br/>уведомления"]
-    B --> F["OrderPersistence<br/>сохранение"]
-    A --> G["OrderManager<br/>(фасад)<br/>делегирует в C, D, E, F"]
+graph LR
+    A["Клиенты вызывают OrderManager"] --> B["OrderManager"]
+    B --- C["Расчёт скидки читает только данные заказа"]
+    B --- D["Валидация, уведомления и сохранение меняются независимо"]
 ```
 
 **Пример поэтапного разбиения:**
 
 ```java
-// Шаг 1: выделяем самый независимый кусок
 public class DiscountCalculator {
     public BigDecimal calculate(Order order) {
         // логика из OrderManager
@@ -958,6 +960,7 @@ public Invoice generateInvoice(Order order) {
 **До рефакторинга (дублирование):**
 
 ```java
+// Клиенты добавляют элементы в возвращаемый список.
 public List<User> findActiveAdmins() {
     List<User> result = new ArrayList<>();
     for (User user : allUsers) {
@@ -982,18 +985,26 @@ public List<User> findActiveManagers() {
 **После рефакторинга (параметризация):**
 
 ```java
-public List<User> findActiveByRole(String role) {
+public List<User> findActiveAdmins() {
+    return findActiveByRole("ADMIN");
+}
+
+public List<User> findActiveManagers() {
+    return findActiveByRole("MANAGER");
+}
+
+private List<User> findActiveByRole(String role) {
     return allUsers.stream()
         .filter(User::isActive)
         .filter(u -> u.getRole().equals(role))
-        .toList();
+        .collect(Collectors.toCollection(ArrayList::new));
 }
 
 // Или более гибко — через Predicate
 public List<User> findUsers(Predicate<User> criteria) {
     return allUsers.stream()
         .filter(criteria)
-        .toList();
+        .collect(Collectors.toCollection(ArrayList::new));
 }
 ```
 
@@ -1001,31 +1012,33 @@ public List<User> findUsers(Predicate<User> criteria) {
 
 **Подводный камень:** при выносе в утилитный класс проверять зависимости — общая утилита не должна тянуть за собой доменную логику, иначе вместо устранения связности вы создадите новый узел сцепления.
 
+`Collectors.toCollection(ArrayList::new)` сохраняет изменяемость и порядок обхода. У `Stream.toList()` операции изменения бросают `UnsupportedOperationException`. [Java SE, Stream.toList()](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html#toList())
+
 ## Q19. Рефакторинг в legacy-коде без тестов?
 
 Главная сложность legacy без тестов — замкнутый круг: чтобы безопасно менять код, нужны тесты, но чтобы написать тесты, код часто приходится менять (он не тестируем из-за жёстких зависимостей). Разрывают круг так: сначала минимальным, самым безопасным вмешательством делают код тестируемым (выделяют интерфейс для жёсткой зависимости — seam, «шов»), затем покрывают текущее поведение characterization-тестами, и только потом рефакторят небольшими шагами с частым прогоном тестов.
 
 ```mermaid
 graph LR
-    A["Legacy-код<br/>без тестов"] --> B["Characterization<br/>tests"]
-    B --> C["Extract Interface<br/>для зависимостей"]
-    C --> D["Подставить mock<br/>в тесте"]
-    D --> E["Рефакторинг<br/>малыми шагами"]
-    E --> F["Проверка<br/>тестами"]
+    A["generate(query)"] --> B["LegacyReportService"]
+    B --> C["DriverManager.getConnection(DB_URL)"]
+    C --> D["Живая БД недоступна на изолированном тесте"]
 ```
 
 **Пример: обёртка зависимости для тестирования:**
 
 ```java
-// Legacy: жёсткая зависимость, невозможно тестировать
 public class LegacyReportService {
     public Report generate(String query) {
         Connection conn = DriverManager.getConnection(DB_URL);
         // 200 строк SQL и логики...
     }
 }
+```
 
-// Шаг 1: Extract Interface для зависимости
+**После рефакторинга**
+
+```java
 public interface DataSource {
     List<Map<String, Object>> executeQuery(String sql);
 }
@@ -1052,49 +1065,45 @@ DataSource mock = Mockito.mock(DataSource.class);
 var service = new ReportService(mock);
 ```
 
-Ключевая идея примера: до выделения `DataSource` метод `generate` нельзя было протестировать без живой БД — `DriverManager.getConnection` зашит внутри. После Extract Interface зависимость подменяется моком, и логику можно проверять изолированно. Это «шов», в который вставляется тест. Для крупных систем тот же подход масштабируется в Strangler Fig — об этом в следующем вопросе.
+
+
+Сначала добавляют минимальный шов с прежним JDBC-поведением в рабочей среде. Затем через него подставляют данные для characterization tests и фиксируют формат, сортировку и пустой отчёт по известным результатам. После этого меняют структуру расчёта. [Legacy Seam](https://martinfowler.com/bliki/LegacySeam.html)
 
 ## Q20. Что такое Strangler Fig при рефакторинге системы?
 
-Strangler Fig (паттерн Фаулера) — стратегия постепенной замены старой системы новой без её остановки и без рискованного «большого взрыва». Название от дерева-душителя: оно оплетает старое дерево и со временем полностью замещает его. Так же и здесь: новый функционал пишется в новом коде, перед старой системой ставится фасад/прокси, через который вызовы по мере готовности переключаются со старого кода на новый, и когда всё перенесено — старый код удаляют. В любой момент система работоспособна, а риск размазан на множество мелких переключений вместо одного большого.
-
-```mermaid
-graph TD
-    subgraph "Этап 1: фасад"
-        A1["Клиент"] --> B1["Фасад / Proxy"]
-        B1 --> C1["Старый модуль<br/>(100% трафика)"]
-    end
-    subgraph "Этап 2: постепенный перевод"
-        A2["Клиент"] --> B2["Фасад / Proxy"]
-        B2 -- "70%" --> C2["Старый модуль"]
-        B2 -- "30%" --> D2["Новый модуль"]
-    end
-    subgraph "Этап 3: завершение"
-        A3["Клиент"] --> B3["Фасад / Proxy"]
-        B3 --> D3["Новый модуль<br/>(100% трафика)"]
-        C3["Старый модуль<br/>(удалён)"]
-    end
+```text
+Клиенты сохраняют URL. Новый сервис готов обслуживать только чтение каталога. Платёж op-17 принят прежней системой, ответ клиенту потерян. Как мигрировать срезы и что учесть при повторе платежа и возврате маршрута?
 ```
 
-**Пример переключения по feature flag:**
+Strangler Fig (паттерн Фаулера). стратегия постепенной замены старой системы новой без её остановки и без рискованного «большого взрыва». Название от дерева-душителя: оно оплетает старое дерево и со временем полностью замещает его. Так же и здесь: новый функционал пишется в новом коде, перед старой системой ставится фасад/прокси, через который вызовы по мере готовности переключаются со старого кода на новый, и когда всё перенесено. старый код удаляют. Переключения выполняют порциями, проверяя совместимость нового среза с оставшимися потребителями.
+
+```mermaid
+graph LR
+    A["Клиенты: прежний URL"] --> B["Legacy: каталожные чтения и платежи"]
+    C["Новый сервис: готовы только каталожные чтения"]
+    D["Платёж op-17: принят legacy, ответ потерян"] --- B
+```
+
+**Пример переключения чтений каталога по флагу**
 
 ```java
 @Service
-public class OrderFacade {
-    private final LegacyOrderService legacyService;
-    private final NewOrderService newService;
+@RequiredArgsConstructor
+public class CatalogFacade {
+    private final LegacyCatalogService legacy;
+    private final NewCatalogService candidate;
     private final FeatureToggle featureToggle;
 
-    public OrderResult processOrder(Order order) {
-        if (featureToggle.isEnabled("new-order-processing")) {
-            return newService.process(order);
+    public Product findProduct(long id) {
+        if (featureToggle.isEnabled("new-catalog-read")) {
+            return candidate.findProduct(id);
         }
-        return legacyService.process(order);
+        return legacy.findProduct(id);
     }
 }
 ```
 
-**Сценарии применения:** распил монолита на микросервисы, смена технологии/фреймворка, крупный рефакторинг подсистемы — везде, где переписать всё разом слишком рискованно, а остановить продукт нельзя. Feature flag здесь не только переключатель, но и аварийный тормоз: при проблеме в новом коде трафик мгновенно возвращается на старый.
+**Сценарии применения:** распил монолита на микросервисы, смена технологии/фреймворка, крупный рефакторинг подсистемы. везде, где переписать всё разом слишком рискованно, а остановить продукт нельзя. Флаг переключает новые запросы после распространения настройки. Для чтений возврат допустим, пока прежний обработчик располагает подходящими данными. Для платежа сначала фиксируют владельца операции. Повтор op-17 направляют к прежнему владельцу и при неизвестном исходе сверяют статус до нового списания. Флаг сам по себе не переносит записи из новой БД и не отменяет списание. Возврат права записи требует остановить приём новых команд на текущей ветке, завершить или оградить принятые операции и проверить применённое состояние на принимающей стороне. [Strangler Fig](https://martinfowler.com/bliki/StranglerFigApplication.html)
 
 ## Q21. Рефакторинг и производительность?
 
@@ -1131,6 +1140,11 @@ public class DiscountBenchmark {
 
 ## Q22. Рефакторинг API и обратная совместимость?
 
+```text
+Старый Java-клиент вызывает findByNameAndAge(name, age) без перекомпиляции. Для John, 30, в фиксированном наборе данных он получает пользователя с id=42. Для отсутствующего имени он получает null.
+Новая функция должна принимать дополнительные параметры поиска. Как сохранить старый вызов и проверить его контракт?
+```
+
 Внутренний код рефакторить безопасно, потому что виден весь круг вызовов. Публичный API — другое дело: его вызывают внешние клиенты, которых вы не контролируете и не можете поправить одним коммитом, поэтому ломать его сразу нельзя. Решение — эволюция, а не замена: старый метод помечают `@Deprecated`, оставляют как тонкую обёртку, делегирующую в новую реализацию, и в Javadoc указывают, чем заменить и в какой версии метод исчезнет. Клиенты мигрируют в своём темпе, а старый и новый API какое-то время сосуществуют.
 
 **Пример эволюции API:**
@@ -1152,21 +1166,29 @@ public class UserService {
         // ... реализация
     }
 }
+```
 
-// Контракт-тест (Spring Cloud Contract / Pact)
+```java
+// Хранилище теста содержит John, 30, с id=42 и не содержит Missing.
 @Test
-void legacyMethod_delegatesToNew() {
+void legacyClientGetsExpectedUser() {
     User result = service.findByNameAndAge("John", 30);
-    User expected = service.findUser(
-        new UserQuery("John", 30, null)
-    );
-    assertThat(result).isEqualTo(expected);
+    assertThat(result.getId()).isEqualTo(42L);
+}
+
+@Test
+void legacyClientGetsNullWhenUserIsAbsent() {
+    assertThat(service.findByNameAndAge("Missing", 30)).isNull();
 }
 ```
 
-Контракт-тесты (`Pact`, `Spring Cloud Contract`) — страховка от поломки клиентов: они проверяют, что обёртка-делегат даёт тот же результат, что и новый метод (см. тест в примере). Подробнее — в [вопросах по интеграционному тестированию](../testing/integration-testing-interview.md). Внутри одного приложения, где видны все вызовы, breaking changes допустимы — но тоже аккуратно: с версионированием и миграцией вызывающего кода в том же изменении.
+Сравнение результатов двух Java-методов проверяет согласованность путей. Оба могут вернуть один и тот же ошибочный результат, поэтому старый вызов проверяют по независимым ожиданиям клиента. При проверке бинарной совместимости запускают прежний скомпилированный клиент с новой библиотекой. Для отдельного HTTP-контракта в Pact consumer фиксирует, например, запрос GET /users/42 и ожидаемый статус 200 с id=42. Provider воспроизводит запрос на подготовленных данных. [Pact](https://docs.pact.io/getting_started/how_pact_works), [интеграционное тестирование](../testing/integration-testing-interview.md).
 
 ## Q23. Какие инструменты помогают при рефакторинге в Java?
+
+```text
+В Java-проекте нужно переименовать метод с вызовами из нескольких модулей, выделить расчёт из длинного метода, проверить дублирование и сравнить скорость до и после. Каким инструментом выполнить каждую операцию?
+```
 
 | Категория | Инструменты | Назначение |
 |---|---|---|
@@ -1189,6 +1211,19 @@ void legacyMethod_delegatesToNew() {
 **Почему IDE, а не руками.** Автоматический рефакторинг в IDE безопаснее ручного: IDE учитывает область видимости, находит все вызовы, корректно обновляет ссылки и не делает опечаток — то, на чём легко ошибиться при ручном переносе. Перед крупным рефакторингом полезно прогнать `SonarQube` по проекту и закрыть критичные замечания. При ручных правках — один приём за коммит и [тесты](../testing/unit-testing-interview.md) после каждого шага.
 
 ## Q24. Рефакторинг многопоточного кода?
+
+```java
+// Два потока вызывают один экземпляр сервиса. Баланс from равен 100.
+// Каждый переводит 80. Все операции с этими балансами берут этот монитор.
+// Что изменится, если проверку баланса выполнить до захвата монитора?
+public synchronized void transfer(Account from, Account to, BigDecimal amount) {
+    if (from.getBalance().compareTo(amount) < 0) {
+        throw new InsufficientFundsException();
+    }
+    from.debit(amount);
+    to.credit(amount);
+}
+```
 
 Многопоточный код опасен тем, что у него есть скрытый «контракт», который тесты обычно не видят: порядок операций, границы критических секций, отношения `happens-before` (видимость записей одного потока другому). Обычный рефакторинг легко нарушает этот контракт молча — баг проявится только под нагрузкой как гонка или deadlock. Поэтому правило: сохранять потоковую модель — не вводить новые блокировки без необходимости, не менять порядок операций и, главное, не выносить код за пределы критической секции.
 
@@ -1217,7 +1252,7 @@ private void executeTransfer(Account from, Account to,
 }
 ```
 
-**Опасный рефакторинг (нарушение happens-before):**
+**Что происходит при переносе проверки за монитор**
 
 ```java
 // ОПАСНО: вынос части кода за пределы synchronized
@@ -1231,7 +1266,13 @@ public void transfer(Account from, Account to, BigDecimal amount) {
 
 **Рекомендации:** документировать инварианты и потоковую модель в комментариях (иначе следующий разработчик их не увидит и сломает); прогонять нагрузочные/конкурентные тесты до и после рефакторинга, потому что unit-тесты гонки обычно не ловят; при появлении гонок — немедленный откат, а не «доработка на месте».
 
+Под общим монитором первый перевод оставляет 20, следующий отклоняется. В изменённом варианте вынесены только проверки из этих двух вызовов. Обе могут прочитать 100 до списания. Даже при гарантированной видимости тогда возможны два списания. Составная операция теряет атомарность. [JLS §17.4.5](https://docs.oracle.com/javase/specs/jls/se26/html/jls-17.html#jls-17.4.5)
+
 ## Q25. Когда рефакторинг не стоит делать?
+
+```text
+Идёт инцидент оплаты. Точечное исправление воспроизводится тестом. Рядом есть дублирование расчёта без тестов, которое затрагивает четыре вызывающих модуля. Какой объём правки взять в текущий релиз?
+```
 
 Рефакторинг — инструмент с ценой (время, риск регрессии), и применять его стоит только когда выгода эту цену оправдывает. Не стоит рефакторить:
 
@@ -1239,20 +1280,13 @@ public void transfer(Account from, Account to, BigDecimal amount) {
 - **без [тестов](../testing/unit-testing-interview.md) в критичной области** — нечем поймать поломку, а цена ошибки высока;
 - **«ради рефакторинга», без цели** — изменение ради изменения вносит риск и шум в историю, не давая отдачи.
 
-**Дерево принятия решения:**
+**Ситуация перед выпуском исправления**
 
 ```mermaid
-graph TD
-    A{"Есть цель?<br/>(читаемость, долг, подготовка к фиче)"}
-    A -- Нет --> B["Не рефакторить"]
-    A -- Да --> C{"Есть тесты?"}
-    C -- Нет --> D{"Можно быстро<br/>добавить?"}
-    D -- Да --> E["Добавить characterization tests"]
-    E --> F["Рефакторить малыми шагами"]
-    D -- Нет --> G["Отложить в техдолг"]
-    C -- Да --> H{"Hotfix / deadline?"}
-    H -- Да --> I["Отложить в отдельный тикет"]
-    H -- Нет --> F
+graph LR
+    A["Сейчас: сбой оплаты в production"] --> B["Точечное исправление подготовлено"]
+    A --- C["Рядом: дублирование расчёта без тестов"]
+    C --- D["Масштаб правки: четыре вызывающих модуля"]
 ```
 
 **Откладывают в техдолг, если:** нет времени на тесты и проверку; команда не согласовала объём и границы (иначе один разойдётся с другими в видении); правка тянет каскад изменений без явной выгоды. При hotfix — только минимальные правки по делу, а напрашивающийся рядом рефакторинг выносят в отдельный тикет, чтобы вернуться к нему осознанно. Решение «делать сейчас или отложить» — это управление [техническим долгом](technical-debt-interview.md): сознательно взятый долг с тикетом лучше стихийного.
@@ -1387,59 +1421,45 @@ class BeforeRefactoring {
 
 ## Q28. Как рефакторить без «большого взрыва» в монолите?
 
+```text
+Checkout и повторные запросы уже используют старый платёжный модуль. Новый модуль готов к пилоту. В операции op-17 старый модуль принял платёж, но клиент не получил ответ.
+Нужно сохранить API и поэтапно менять внутренности монолита. Как переносить трафик и обслуживать повтор op-17?
+```
+
 «Большой взрыв» (переписать модуль разом и влить одним PR) опасен: долгая ветка расходится с основной, ревью неподъёмное, а откатить в случае проблем нечего — всё или ничего. Альтернатива — двигаться так, чтобы система оставалась рабочей на каждом шаге:
 
 1. **Strangler Fig** — новый код живёт рядом со старым, трафик переключается постепенно (см. Q20/Q35).
 2. **Изоляция модуля фасадом или внутренним API** — за стабильной границей внутренности можно менять, не трогая клиентов.
 3. **Рефакторинг внутри модуля малыми шагами**, каждый — с зелёными тестами.
 
-**Пример поэтапного плана:**
+**Пример переключения за фасадом**
 
 ```java
-// Этап 1: фасад перед модулем
 public class PaymentFacade {
-    private final LegacyPaymentService legacy;
-
-    public PaymentResult process(PaymentRequest request) {
-        return legacy.processPayment(
-            request.getAmount(),
-            request.getCurrency(),
-            request.getCardToken()
-        );
-    }
-}
-
-// Этап 2: новая реализация за фасадом
-public class PaymentFacade {
-    private final LegacyPaymentService legacy;
-    private final NewPaymentService newService;
+    private final Map<PaymentOwner, PaymentProcessor> processors;
+    private final PaymentOwnership ownership;
     private final FeatureToggle toggle;
 
     public PaymentResult process(PaymentRequest request) {
-        if (toggle.isEnabled("new-payment")) {
-            return newService.process(request);
-        }
-        return legacy.processPayment(
-            request.getAmount(),
-            request.getCurrency(),
-            request.getCardToken()
+        PaymentOwner owner = ownership.findOrAssign(
+            request.operationId(),
+            () -> toggle.isEnabled("new-payment") ? PaymentOwner.NEW : PaymentOwner.LEGACY
         );
-    }
-}
-
-// Этап 3: удалить legacy после полного переключения
-public class PaymentFacade {
-    private final NewPaymentService service;
-
-    public PaymentResult process(PaymentRequest request) {
-        return service.process(request);
+        return processors.get(owner).process(request);
     }
 }
 ```
 
 **Рекомендации:** каждый этап — отдельный PR и деплой (так его реально отревьюить и в случае чего откатить). Не планировать «переписать модуль за месяц» одним куском — разбить на короткие итерации, каждая с измеримой ценностью на выходе. План и границы фиксировать письменно (ADR, бэклог), чтобы команда не разошлась в понимании объёма.
 
+Сначала фасад сохраняет вызовы прежнего модуля. Перед пилотом восстанавливают владельцев уже принятых операций из платёжного состояния. Для новой операции `findOrAssign` атомарно сохраняет назначение по ID до внешнего вызова. Назначение остаётся прежним при повторе. Если операция могла быть принята раньше и её владельца пока нельзя восстановить, её отправляют на сверку до нового назначения. Владелец op-17 сверяет неизвестный исход перед повторным списанием. Выключение пилота меняет выбор для новых операций после доставки флага. Прежнего владельца и его данные сохраняют до ухода потребителей, завершения окна возврата и готовности обслуживать повторы и возвраты по старым платежам.
+
 ## Q29. Рефакторинг и код-ревью: на что смотреть?
+
+```text
+Автор PR перенёс расчёт и заодно изменил поведение для пустого заказа с исключения на нулевую сумму. Зелёный набор тестов проверяет только непустые заказы.
+В описании PR указано «только рефакторинг». Что проверит ревьюер перед согласованием?
+```
 
 Главный вопрос ревью рефакторинг-PR — «уверен ли я, что поведение не изменилось?». От обычного ревью он отличается тем, что новой функциональности здесь быть не должно: любое изменение поведения в таком PR — повод для вопроса. Ревьюер проверяет три вещи:
 
@@ -1472,34 +1492,31 @@ public class PaymentFacade {
 | Дублирование | `SonarQube`, `CPD` | Процент дублированных строк |
 | Размер класса/метода | `SonarQube` | Строки кода, количество методов |
 | Покрытие тестами | `JaCoCo` | Процент покрытого кода |
-| Связность (LCOM4) | `JDepend` | Степень связности внутри класса |
+| Связность (LCOM4) | Анализ полей и вызовов методов класса | Число связанных групп методов внутри класса |
 | Сцепление (afferent/efferent) | `JDepend` | Зависимости между пакетами |
 
 **Пример: снятие метрик до/после в CI:**
 
 ```bash
-# До рефакторинга — сохранить отчёт
-./gradlew sonarqube -Dsonar.branch=before-refactoring
-
-# После рефакторинга
-./gradlew sonarqube -Dsonar.branch=after-refactoring
-
-# Сравнить в SonarQube UI:
-# - Cognitive Complexity: 45 → 12
-# - Duplicated Lines: 18% → 3%
-# - Test Coverage: 62% → 85%
+# Каждый запуск из корня своей версии проекта.
+# В обоих анализируется модуль orders с тем же профилем и настройками покрытия.
+# SonarQube Server поддерживает анализ веток, SonarScanner for Gradle настроен.
+./gradlew :orders:test :orders:jacocoTestReport sonar -Dsonar.branch.name=before-refactoring
+./gradlew :orders:test :orders:jacocoTestReport sonar -Dsonar.branch.name=after-refactoring
 ```
 
 **Зачем нужны метрики.** Они превращают «код стал лучше» (субъективно, не убеждает менеджмент) в «когнитивная сложность упала с 45 до 12, дублирование с 18% до 3%» — это уже аргумент, чтобы выбить время на рефакторинг и зафиксировать результат «до/после». **Подводный камень:** метрики — не самоцель. Низкая цикломатическая сложность при нечитаемом коде — обман; цель остаётся «понятный и изменяемый код», а числа лишь помогают её отслеживать. Метрики связаны с управлением [техническим долгом](technical-debt-interview.md) и мониторингом качества.
 
+Для сравнения в отчёте выбирают один модуль, одинаковый набор метрик и единый профиль анализа. Например, когнитивная сложность 45 → 12 и доля дублированных строк 18% → 3% описывают разные свойства. LCOM4 относится к классу. JDepend считает зависимости пакетов. [SonarScanner for Gradle](https://docs.sonarsource.com/sonarqube-server/analyzing-source-code/scanners/sonarscanner-for-gradle), [JDepend](https://github.com/clarkware/jdepend).
+
 ## Q31. (!) Что такое Decompose Conditional и когда применять?
 
-**Decompose Conditional** — приём из каталога Фаулера: само условие и каждую из ветвей `if/else` выносят в отдельный метод с говорящим именем. Идея в том, что сложное условие — такой же кандидат на `Extract Method`, как и любой блок кода: вместо того чтобы разбирать `weight > 10 && city.equals("Moscow") && !express`, читаешь `isEligibleForFreeDelivery(order)`. Логика начинает читаться на уровне намерений, а детали проверок прячутся на уровень ниже.
+**Decompose Conditional**. приём из каталога Фаулера: само условие и каждую из ветвей `if/else` выносят в отдельный метод с говорящим именем. Идея в том, что сложное условие. такой же кандидат на `Extract Method`, как и любой блок кода: вместо того чтобы разбирать `weight > 10 && city.equals("Moscow") && !express`, читаешь `usesPercentageFee(order)`. Логика начинает читаться на уровне намерений, а детали проверок прячутся на уровень ниже.
 
 **До рефакторинга:**
 
 ```java
-// Сложное условие — нужно понять детали, чтобы понять смысл
+// У обычного заказа весом до 10 дата доставки может отсутствовать.
 public BigDecimal calculateDelivery(Order order) {
     if (order.getItems().stream()
              .mapToInt(Item::getWeight).sum() > 10
@@ -1521,8 +1538,8 @@ public BigDecimal calculateDelivery(Order order) {
 
 ```java
 public BigDecimal calculateDelivery(Order order) {
-    if (isEligibleForFreeDelivery(order)) {
-        return freeDeliveryDiscount(order);
+    if (usesPercentageFee(order)) {
+        return percentageDeliveryFee(order);
     } else if (isUrgentExpress(order)) {
         return URGENT_EXPRESS_FEE;
     } else {
@@ -1530,7 +1547,7 @@ public BigDecimal calculateDelivery(Order order) {
     }
 }
 
-private boolean isEligibleForFreeDelivery(Order order) {
+private boolean usesPercentageFee(Order order) {
     int totalWeight = order.getItems().stream()
         .mapToInt(Item::getWeight).sum();
     return totalWeight > HEAVY_THRESHOLD
@@ -1539,17 +1556,18 @@ private boolean isEligibleForFreeDelivery(Order order) {
 }
 
 private boolean isUrgentExpress(Order order) {
-    long daysUntilDelivery = ChronoUnit.DAYS.between(
-        LocalDate.now(), order.getDeliveryDate());
-    return order.isExpressDelivery() && daysUntilDelivery < URGENT_DAYS;
+    return order.isExpressDelivery()
+        && ChronoUnit.DAYS.between(LocalDate.now(), order.getDeliveryDate()) < URGENT_DAYS;
 }
 
 private boolean isMoscowDelivery(Order order) {
-    return "Moscow".equals(order.getDeliveryAddress().getCity());
+    return order.getDeliveryAddress().getCity().equals("Moscow");
 }
 ```
 
-**Когда применять:** условие занимает больше одной строки; объединяет несколько несвязанных проверок; смысл не очевиден по коду. Дополнительный выигрыш — тестируемость и переиспользование: метод-предикат `isEligibleForFreeDelivery()` можно покрыть отдельным unit-тестом и применить в другом месте, тогда как inline-условие не вытащить ни в тест, ни в повторный вызов.
+**Когда применять:** условие занимает больше одной строки; объединяет несколько несвязанных проверок; смысл не очевиден по коду. Дополнительный выигрыш. тестируемость и переиспользование: метод-предикат `usesPercentageFee()` можно покрыть отдельным unit-тестом и применить в другом месте, тогда как inline-условие не вытащить ни в тест, ни в повторный вызов.
+
+Короткое замыкание `&&` сохраняет ленивое чтение даты. Для обычного заказа весом до 10 без даты оба листинга возвращают 200. Город проверяется только после прохождения порога веса. Если на этом пути город `null`, сравнение по-прежнему выбрасывает `NullPointerException`. [JLS §15.23](https://docs.oracle.com/javase/specs/jls/se26/html/jls-15.html#jls-15.23)
 
 ## Q32. Что такое Separate Query from Modifier?
 
@@ -1558,16 +1576,15 @@ private boolean isMoscowDelivery(Order order) {
 **До рефакторинга:**
 
 ```java
-// BAD: метод одновременно возвращает значение И изменяет состояние
 public User getUserAndMarkVisited(Long id) {
     User user = userRepository.findById(id)
         .orElseThrow(() -> new NotFoundException("User " + id));
-    user.setLastVisited(Instant.now());   // побочный эффект!
-    userRepository.save(user);            // ещё побочный эффект!
+    user.setLastVisited(Instant.now());
+    userRepository.save(user);
     return user;
 }
 
-// Вызов выглядит невинно, но меняет БД:
+// Поиску пользователя нужна возможность читать без обновления lastVisited.
 User u = service.getUserAndMarkVisited(42L);
 ```
 
@@ -1596,7 +1613,14 @@ User u = service.getUser(42L);
 
 **Граничные случаи:** некоторые методы нарушают CQS осознанно — `Stack.pop()`/`Queue.poll()` и итераторы одновременно возвращают значение и меняют состояние, потому что иначе они неудобны; это принятый компромисс. В Java Streams промежуточные операции — это query (без побочных эффектов внутри pipeline), что и делает их предсказуемыми.
 
+Если старый вызов обещал вернуть именно обновлённый экземпляр, его сохраняют как обёртку. Она читает пользователя один раз, вызывает отдельную команду для этого экземпляра и возвращает его. Замена на запись и повторное независимое чтение может дать другое состояние при конкурирующем обновлении.
+
 ## Q33. Как рефакторить нарушения SOLID-принципов на практике?
+
+```text
+В OrderService правила расчёта, уведомления, счета и оплата меняются независимо. Отчётный сервис выбирает PDF, Excel или CSV через if/else, добавляется JSON. Для тестов OrderService нельзя подключать MySQL и SMTP.
+Какие изменения локализуют каждую из этих причин изменения?
+```
 
 SOLID-рефакторинг — это систематическое устранение нарушений принципов SOLID, накопившихся как [технический долг](technical-debt-interview.md). На практике каждый принцип нарушается узнаваемым образом, и под каждый есть свой приём рефакторинга — связка «симптом → лечение» ниже.
 
@@ -1623,26 +1647,24 @@ public class OrderService {
 **OCP (новое требование заставляет править существующий код): Replace Conditional with Strategy.** Симптом — на каждый новый формат/тип дописывается ветка в один и тот же `if/else`, и старый рабочий код приходится трогать. Лечение — вынести варианты в классы-стратегии, тогда новый вариант = новый класс, а существующий код остаётся нетронутым.
 
 ```java
-// BAD: каждое новое условие — правка существующего класса
-public void export(Report report, String format) {
-    if ("pdf".equals(format)) { /* ... */ }
-    else if ("excel".equals(format)) { /* ... */ }
-    else if ("csv".equals(format)) { /* ... */ }
-}
-
-// GOOD: новый формат = новый класс, существующий код не трогаем
 public interface ReportExporter {
-    String format();
     byte[] export(Report report);
 }
 
-@Component public class PdfExporter implements ReportExporter { ... }
-@Component public class ExcelExporter implements ReportExporter { ... }
+// Каждый класс экспортирует отчёт по правилам своего формата.
+@Component("pdf")
+public class PdfExporter implements ReportExporter { /* ... */ }
+
+@Component("excel")
+public class ExcelExporter implements ReportExporter { /* ... */ }
+
+@Component("csv")
+public class CsvExporter implements ReportExporter { /* ... */ }
 
 @Service
 @RequiredArgsConstructor
 public class ReportExportService {
-    private final Map<String, ReportExporter> exporters;  // инжекция всех
+    private final Map<String, ReportExporter> exporters;
 
     public byte[] export(Report report, String format) {
         return Optional.ofNullable(exporters.get(format))
@@ -1651,6 +1673,8 @@ public class ReportExportService {
     }
 }
 ```
+
+В этой карте Spring использует имена бинов, поэтому поиск `pdf` находит `@Component("pdf")`. Если формат задаёт метод `format()`, можно внедрить список реализаций и собрать карту явно с проверкой дубликатов. [Spring Framework, внедрение Map](https://docs.spring.io/spring-framework/reference/core/beans/annotation-config/autowired.html)
 
 **DIP (зависимость от конкретики): Introduce Dependency Injection.** Симптом — класс сам создаёт свои зависимости через `new MySqlOrderRepository()`, из-за чего его нельзя протестировать без реальной БД и SMTP. Лечение — зависеть от интерфейсов и принимать их через конструктор: в тестах подставляются моки, в проде — реальные реализации (их связывает Spring).
 
@@ -1683,23 +1707,23 @@ public class OrderService {
 
 ## Q34. Что такое рефакторинг «по DRY»: Consolidate Duplicate Conditional Fragments?
 
-**Consolidate Duplicate Conditional Fragments** — приём Фаулера про DRY внутри условия: если один и тот же фрагмент кода присутствует во *всех* ветвях `if/else`, он не зависит от условия и его дублирование бессмысленно. Такой фрагмент выносят за пределы условия — до него (если он не зависит от ветви) или после (как в примере: отправка уведомления и сохранение нужны при любом исходе). В условии остаётся только то, что действительно различается по ветвям.
+**Consolidate Duplicate Conditional Fragments**. приём Фаулера про DRY внутри условия: если один и тот же фрагмент кода присутствует во *всех* ветвях `if/else`, он не зависит от условия и его дублирование бессмысленно. Такой фрагмент выносят за пределы условия. до него (если он не зависит от ветви) или после (как в примере, где уведомление и сохранение следуют за каждой из двух поддерживаемых причин). В условии остаётся только то, что действительно различается по ветвям.
 
 **До рефакторинга:**
 
 ```java
-// Дублирование в обеих ветвях — отправка уведомления
+// Клиент может передать null, тогда исходный метод ничего не делает.
 public void processRefund(Order order, RefundReason reason) {
     if (reason == RefundReason.DEFECT) {
         order.setStatus(OrderStatus.REFUNDED);
-        order.setRefundAmount(order.getTotal());      // полный возврат
-        notificationService.sendRefundNotification(order);  // дубль!
-        orderRepository.save(order);                        // дубль!
+        order.setRefundAmount(order.getTotal());
+        notificationService.sendRefundNotification(order);
+        orderRepository.save(order);
     } else if (reason == RefundReason.CANCEL) {
         order.setStatus(OrderStatus.CANCELLED);
         order.setRefundAmount(calculatePartialRefund(order));
-        notificationService.sendRefundNotification(order);  // дубль!
-        orderRepository.save(order);                        // дубль!
+        notificationService.sendRefundNotification(order);
+        orderRepository.save(order);
     }
 }
 ```
@@ -1715,9 +1739,10 @@ public void processRefund(Order order, RefundReason reason) {
     } else if (reason == RefundReason.CANCEL) {
         order.setStatus(OrderStatus.CANCELLED);
         order.setRefundAmount(calculatePartialRefund(order));
+    } else {
+        return;
     }
 
-    // Общий для всех ветвей — вынесен после условия
     notificationService.sendRefundNotification(order);
     orderRepository.save(order);
 }
@@ -1754,7 +1779,16 @@ public BigDecimal getDiscount(User user) {
 
 **Эмпирическое правило:** особые случаи (null, inactive, invalid) — guard clauses в начале метода; основная логика — без вложенности после них. Читаемость растёт, а тестирование упрощается: каждый guard — это одна явная ветка под один тест.
 
+Ранний выход сохраняет путь для `null` и любой причины вне двух ветвей. Для `DEFECT` и `CANCEL` порядок прежний: сначала отправка уведомления, затем сохранение. [Slide Statements](https://refactoring.com/catalog/slideStatements.html)
+
 ## Q35. Как реализовать паттерн Strangler Fig в Spring Boot?
+
+```text
+Spring Cloud Gateway Server WebFlux 5.1.0.
+Старые клиенты уже вызывают GET /api/orders/42 и POST /api/orders.
+Новый сервис готов обслуживать чтение заказов по прежнему пути. Запись пока остаётся у монолита. Остальные API тоже обслуживает монолит.
+Как задать маршруты и когда безопасно возвращать чтение на монолит?
+```
 
 **Strangler Fig** (Фаулер) — постепенная замена legacy-системы без её остановки: новая функциональность пишется в новом сервисе/модуле, старая вытесняется порциями через маршрутизацию запросов. Название — от дерева-душителя, которое оплетает старое и со временем полностью его замещает. В Spring Boot роль «оплётки» играет роутер или фасад-контроллер: он стоит перед обеими реализациями и решает, куда направить каждый запрос, поэтому переключение происходит без изменений на стороне клиента.
 
@@ -1762,25 +1796,33 @@ public BigDecimal getDiscount(User user) {
 
 1. **Proxy/Router перед legacy** — Spring Cloud Gateway или обычный `@RestController` принимает все запросы и маршрутизирует: новые эндпоинты → новый сервис, остальные → legacy.
 2. **Feature toggle** — включить новую реализацию для части трафика.
-3. **Data synchronisation** — пока оба сервиса живут, данные синхронизируются через event или dual write.
-4. **Cut-over** — когда все эндпоинты перенесены, proxy убирается.
+3. **Данные.** Пока монолит пишет, новый сервис читает тот же источник или реплику с допустимым лагом.
+4. **Завершение.** После перехода потребителей и окончания окна возврата отключают маршруты legacy. Фасад можно оставить точкой входа, если клиентам нужен стабильный URL.
+
+```yaml
+spring:
+  cloud:
+    gateway:
+      server:
+        webflux:
+          routes:
+            - id: new-order-read
+              order: -1
+              uri: http://orders-new-service
+              predicates:
+                - Path=/api/orders/{id}
+                - Method=GET
+            - id: legacy-api
+              order: 0
+              uri: http://legacy-monolith
+              predicates:
+                - Path=/api/**
+```
+
+Маршрут чтения проверяется первым. Путь сохраняется при пересылке. POST и остальные API идут в монолит. Другой вариант для чтений с тем же URL реализуется через фасад.
 
 ```java
-// Gateway-роутер через Spring Cloud Gateway (application.yml)
-// spring:
-//   cloud:
-//     gateway:
-//       routes:
-//         - id: new-orders
-//           uri: http://orders-new-service
-//           predicates:
-//             - Path=/api/v2/orders/**
-//         - id: legacy-orders
-//           uri: http://legacy-monolith
-//           predicates:
-//             - Path=/api/v1/orders/**
-
-// Или программный вариант — @RestController-facade
+@RestController-facade
 @RestController
 @RequestMapping("/api/orders")
 @RequiredArgsConstructor
@@ -1801,9 +1843,11 @@ public class OrderStranglerController {
 ```
 
 **Подводные камни:**
-- **Согласованность данных** — пока обе реализации работают с одними данными, нужна синхронизация: dual write или Change Data Capture (Debezium), иначе старый и новый код разойдутся в состоянии.
-- **Прокси-слой временный** — после полной миграции его убирают; забытый «навсегда» фасад сам становится новым legacy.
+- **Согласованность.** Чтение можно вернуть на монолит, пока у него доступно совместимое состояние. При переносе записей задают одного владельца и проверяют применённую позицию репликации на принимающей стороне. Повтор принятой платёжной операции идёт к её владельцу (Q20 и Q28).
+- **Граница фасада.** Миграционные правила удаляют после проверки, что потребители и фоновые задачи больше не используют прежний маршрут.
 - **Паритет поведения** — обязательно тестировать, что новая и старая реализации дают одинаковый результат на одних входах, иначе постепенное переключение незаметно изменит поведение для части пользователей.
+
+Настройки маршрута относятся к [Spring Cloud Gateway Server WebFlux 5.1.0](https://docs.spring.io/spring-cloud-gateway/reference/configprops.html).
 
 ## Q36. Какими приёмами заменить сложные if/else-цепочки?
 
@@ -1813,7 +1857,8 @@ public class OrderStranglerController {
 
 **1. Replace Conditional with Polymorphism** — когда ветви различаются *поведением* по типу: каждая ветвь становится отдельным классом-стратегией, выбор делает реестр (`Map`), который заполняет Spring:
 ```java
-// ДО: длинный switch
+// Появляются новые типы доставки. FREE сохраняет бесплатную доставку.
+// Для неподдерживаемого типа клиенты ожидают IllegalArgumentException.
 public double calculateShipping(Order order) {
     return switch (order.getDeliveryType()) {
         case EXPRESS  -> order.getTotal() * 0.1 + 5.0;
@@ -1822,8 +1867,11 @@ public double calculateShipping(Order order) {
         default       -> throw new IllegalArgumentException();
     };
 }
+```
 
-// ПОСЛЕ: Strategy/полиморфизм
+**После рефакторинга**
+
+```java
 public interface ShippingStrategy {
     double calculate(Order order);
 }
@@ -1838,17 +1886,30 @@ public class StandardShipping implements ShippingStrategy {
     public double calculate(Order order) { return order.getTotal() * 0.05; }
 }
 
-// Реестр стратегий из Spring context
+@Component("FREE")
+public class FreeShipping implements ShippingStrategy {
+    public double calculate(Order order) {
+        return 0.0;
+    }
+}
+
+// Ключи карты совпадают с именами бинов.
 @Service
 @RequiredArgsConstructor
 public class ShippingService {
     private final Map<String, ShippingStrategy> strategies; // Spring инжектирует
 
     public double calculate(Order order) {
-        return strategies.get(order.getDeliveryType().name()).calculate(order);
+        ShippingStrategy strategy = strategies.get(order.getDeliveryType().name());
+        if (strategy == null) {
+            throw new IllegalArgumentException();
+        }
+        return strategy.calculate(order);
     }
 }
 ```
+
+Тип `FREE` даёт `0.0`. Отсутствие стратегии для ненулевого типа по-прежнему приводит к `IllegalArgumentException`. Доступ к `name()` для `null` сохраняет исключение исходного `switch`.
 
 **2. Introduce Null Object** — когда ветви проверяют `x == null`: пустой объект убирает сами проверки (см. Q13).
 
@@ -1873,29 +1934,36 @@ if (isWinter(date)) {
 
 ## Q37. Что такое Replace Primitive with Object (паттерн Value Object)?
 
+```text
+Профиль и приглашения хранят адрес как String. В обоих местах действует одно учебное правило: строка содержит @. Вызов с null даёт NullPointerException. Регистр и пробелы сохраняются.
+Как собрать это правило в одном месте, сохранив допустимые адреса и текущее представление для клиентов?
+```
+
 Это приём против запаха Primitive Obsession (примитивная одержимость) — когда самостоятельная бизнес-концепция (email, деньги, телефон) представлена голым примитивом `String`/`int`/`BigDecimal`. Беда в том, что примитив ничего не знает о своих правилах: валидация и форматирование email разбросаны по всем местам, где он используется, и легко создать заведомо невалидное значение. Решение — завернуть примитив в небольшой неизменяемый тип (Value Object), который инкапсулирует и значение, и правила обращения с ним.
 
 **Решение — Value Object:**
 
 ```java
-// ДО: Email — просто String, валидация везде
 public class User {
-    private String email;  // primitive obsession
+    private String email;
     public void setEmail(String email) {
         if (!email.contains("@")) throw new IllegalArgumentException();
         this.email = email;
     }
 }
+```
 
-// ПОСЛЕ: Email — Value Object
+**После рефакторинга**
+
+```java
 public final class Email {
     private final String value;
 
     public Email(String value) {
-        if (value == null || !value.matches("^[^@]+@[^@]+\\.[^@]+$")) {
-            throw new InvalidEmailException(value);
+        if (!value.contains("@")) {
+            throw new IllegalArgumentException();
         }
-        this.value = value.toLowerCase().trim();
+        this.value = value;
     }
 
     public String getValue() { return value; }
@@ -1911,8 +1979,11 @@ public final class Email {
 
 // User использует Email
 public class User {
-    private Email email;  // богатый тип
-    public User(Email email) { this.email = email; }
+    private Email email;
+
+    public void setEmail(String email) {
+        this.email = new Email(email);
+    }
 }
 
 // JPA/Hibernate — Embeddable
@@ -1930,14 +2001,16 @@ public class Money {
 
 **Плюсы Value Object:**
 
-- **Валидация в одном месте** — в конструкторе; раз `Email` создан, он гарантированно валиден, и проверять его дальше не нужно.
+- **Валидация в одном месте**. в конструкторе; раз `Email` создан, он соответствует показанному правилу, и проверять его дальше не нужно.
 - **Невозможно создать невалидный объект** — нет «полусырого» состояния, в которое можно записать мусор сеттером.
 - **Бизнес-методы рядом с данными** — `Money.add` сам проверяет совпадение валют, а не оставляет это вызывающему коду.
 - **Равенство по значению** — два `Email` с одинаковой строкой равны (`equals`/`hashCode` по value), как и положено значению, а не ссылке.
 
+Полная проверка адреса и нормализация регистра или пробелов меняют контракт независимо от выделения типа. В примере строковое представление сохраняется без преобразования.
+
 ## Q38. Как бороться с длинными списками параметров (Introduce Parameter Object)?
 
-Запах Long Parameter List — метод с 4+ параметрами: его трудно вызывать (легко перепутать местами однотипные аргументы), тестировать (много комбинаций) и менять (каждое новое «поле» ломает сигнатуру и все вызовы). Introduce Parameter Object группирует связанные параметры в один объект, давая этой группе имя и стабильную сигнатуру.
+Long Parameter List заметен, когда в вызове легко перепутать однотипные аргументы, а изменение одной группы данных требует менять много вызовов. Introduce Parameter Object группирует связанные параметры в один объект, давая этой группе имя и стабильную сигнатуру.
 
 **Признаки, что список параметров пора сворачивать:**
 - несколько параметров всегда передаются вместе — это скрытое понятие, которому нужно имя;
@@ -1947,7 +2020,8 @@ public class Money {
 **Рефакторинг:**
 
 ```java
-// ДО: 7 параметров — nightmare
+// Город, улица, дата и приоритет описывают доставку.
+// Сумма скидки и промокод описывают предложение для заказа.
 public Order createOrder(
     Long customerId,
     String deliveryCity,
@@ -1957,8 +2031,11 @@ public Order createOrder(
     boolean isPriority,
     LocalDate requestedDate
 ) { ... }
+```
 
-// ШАГИ:
+**После рефакторинга**
+
+```java
 // 1. Выделяем Parameter Object (или несколько)
 public record DeliveryInfo(
     String city,
@@ -1967,18 +2044,12 @@ public record DeliveryInfo(
     boolean isPriority
 ) {}
 
-public record DiscountInfo(
-    BigDecimal discount,
-    String promoCode
-) {}
-
 // 2. Метод упрощается
 public Order createOrder(Long customerId, DeliveryInfo delivery, DiscountInfo discountInfo) { ... }
 
-// 3. Можно добавить методы в Parameter Object (бизнес-логику)
+// Вариант объекта скидки с методом проверки промокода
 public record DiscountInfo(BigDecimal discount, String promoCode) {
     public boolean hasPromoCode() { return promoCode != null && !promoCode.isBlank(); }
-    public BigDecimal effectiveDiscount() { return hasPromoCode() ? discount.add(PROMO_BONUS) : discount; }
 }
 ```
 
@@ -1993,44 +2064,51 @@ Order order = Order.builder()
 
 **Чем Parameter Object отличается от Value Object** (частый вопрос). Parameter Object — транзитная группировка аргументов для удобства передачи (не обязан быть immutable или иметь equals по значению); живёт ради одного вызова. Value Object (Q37) — постоянная доменная концепция со своими инвариантами (immutable, equals по значению), которая существует в домене сама по себе. Грубо: Parameter Object — про сигнатуру метода, Value Object — про модель домена.
 
+Если старую сигнатуру используют внешние клиенты, её можно сохранить как адаптер, который собирает объекты параметров (Q22).
+
 ## Q39. Как безопасно рефакторить схему БД (Expand-Contract паттерн)?
+
+```text
+В PostgreSQL добавили nullable full_name. Старые экземпляры пишут только first_name и last_name. Новые экземпляры обновляют все три поля одной операцией.
+Backfill записал full_name = 'Anna Lee'. После этого старый API поменял first_name на 'Ann' и оставил 'Anna Lee'. Старые экземпляры всё ещё могут вставлять строки.
+Когда безопасно переключить чтение на full_name, ввести NOT NULL и убрать старые колонки?
+```
 
 Прямое изменение схемы при работающем приложении опасно: переименование или удаление колонки в том же деплое, что и код, ломает совместимость — старые экземпляры приложения ещё ждут старую колонку, новые уже пишут в новую. Expand-Contract (он же Parallel Change) разводит изменение схемы и изменение кода во времени, чтобы в каждый момент работала и старая, и новая версия приложения. Делается это в три фазы.
 
-**Фаза 1 — Expand (расширение):**
-```sql
--- Добавляем новую колонку (nullable, backward-compatible)
-ALTER TABLE users ADD COLUMN full_name VARCHAR(255);
+**Фаза 1. Expand**
 
--- Flyway-миграция V2__add_full_name.sql
--- Приложение обновлено: пишет в обе колонки (old + new)
--- UPDATE users SET full_name = first_name || ' ' || last_name;
+Добавляют nullable-столбец. Чтение остаётся на прежних полях, а новая версия записывает обе формы имени в одной транзакции. В учебной схеме клиентские запросы перечисляют столбцы, компоненты имени заданы и длина результата укладывается в 255 символов.
+
+```sql
+ALTER TABLE users ADD COLUMN full_name VARCHAR(255);
 ```
 
-**Фаза 2 — Migrate (миграция данных):**
-```sql
--- Заполняем новую колонку для существующих строк
-UPDATE users SET full_name = CONCAT(first_name, ' ', last_name)
-WHERE full_name IS NULL;
+**Фаза 2. Migrate**
 
--- Делаем NOT NULL после заполнения
+Первичный backfill можно выполнить порциями. Перед переключением чтения отключают старых писателей и дожидаются завершения их транзакций. Писатели переходной версии продолжают атомарно обновлять обе формы. Затем пересчитывают все расхождения, в том числе непустые устаревшие значения, и проверяют результат. Пример для PostgreSQL 19.
+
+```sql
+UPDATE users
+SET full_name = CONCAT(first_name, ' ', last_name)
+WHERE full_name IS DISTINCT FROM CONCAT(first_name, ' ', last_name);
+```
+
+После сверки читатели переходят на full_name. Когда каждый путь записи поддерживает поле и данные проверены, можно ввести ограничение.
+
+```sql
 ALTER TABLE users ALTER COLUMN full_name SET NOT NULL;
 ```
 
-**Фаза 3 — Contract (сужение):**
+**Фаза 3. Contract**
+
+После ухода потребителей прежних полей выпускают версию, которая пишет только full_name. Если старые столбцы обязательны при INSERT, сначала снимают эти ограничения после ухода их потребителей. Когда запросы и фоновые задачи перестали обращаться к старым столбцам и окно возврата закрыто, их удаляют. Окно для DDL планируют с учётом блокировок и стоимости проверки NOT NULL.
+
 ```sql
--- После того как все версии приложения перешли на full_name
-ALTER TABLE users DROP COLUMN first_name;
-ALTER TABLE users DROP COLUMN last_name;
+ALTER TABLE users DROP COLUMN first_name, DROP COLUMN last_name;
 ```
 
-Ключевая идея: между Expand и Contract есть переходный период, когда приложение пишет в обе колонки — это и есть «параллельное изменение», которое держит обе версии работоспособными.
-
-**Правила (нарушение любого ломает zero-downtime):**
-- Никогда не переименовывать и не удалять колонку в одном деплое с кодом — старые экземпляры приложения её ещё используют.
-- Новая колонка должна быть nullable ИЛИ иметь DEFAULT, иначе старый код (не знающий о ней) не сможет вставлять строки.
-- В Hibernate читать по новому полю: `@Column(name = "full_name", insertable = true, updatable = true)`.
-- Порядок шагов строго: деплой нового кода → backfill данных → удаление старой колонки уже следующим деплоем.
+Если старых писателей нельзя вывести до переключения чтения, другой вариант переходной фазы использует механизм БД, который обновляет full_name в той же транзакции при каждой старой записи. Все пути записи и backfill должны следовать одному правилу. [Parallel Change](https://martinfowler.com/bliki/ParallelChange.html), [PostgreSQL 19, ALTER TABLE](https://www.postgresql.org/docs/19/sql-altertable.html).
 
 ## Q40. Что такое Feature Envy и как его лечить?
 
@@ -2042,11 +2120,11 @@ ALTER TABLE users DROP COLUMN last_name;
 - логика «знает» о внутреннем устройстве другого класса слишком много.
 
 ```java
-// ДО: OrderService слишком много знает о Customer
+// Ставка определяется программой лояльности и нужна также вне заказов.
+// Геттеры читают неизменный снимок сведений о клиенте.
 public class OrderService {
     public BigDecimal calculateDiscount(Order order) {
         Customer customer = order.getCustomer();
-        // Feature Envy — всё про Customer:
         int loyaltyYears = customer.getLoyaltyYears();
         String tier = customer.getMembershipTier();
         boolean hasPremium = customer.hasPremiumSubscription();
@@ -2057,8 +2135,11 @@ public class OrderService {
         return BigDecimal.ZERO;
     }
 }
+```
 
-// ПОСЛЕ: Move Method — логика переезжает в Customer
+**После рефакторинга**
+
+```java
 public class Customer {
     // ...
     public BigDecimal getDiscount() {
@@ -2083,44 +2164,41 @@ public class OrderService {
 **Shotgun Surgery** (выстрел дробью) — код-запах: одно логическое изменение «разлетается» правками по множеству разных классов и файлов. Причина — одна ответственность размазана по системе, единой точки изменения нет. Это в некотором смысле противоположность Feature Envy: там одна функция тянет к чужим данным (слишком сконцентрирована не там), здесь одна тема расползлась по всему коду (слишком рассеяна). Лечение — собрать рассеянную логику в одно место (Move Field, Inline Class, общий базовый тип).
 
 **Симптомы:**
-- добавление нового поля → правка 10 классов;
+- правка одного правила → поиск всех его копий;
 - изменение формата даты → поиск всех мест форматирования;
 - новый статус заказа → правки в контроллере, сервисе, репозитории, маппере, DTO и тестах.
 
 **Пример:**
 ```java
-// Изменение: добавить поле `updatedAt` в Order
-// Нужно поправить:
-// OrderEntity.java (+поле)
-// OrderDto.java (+поле)
-// OrderMapper.java (+маппинг)
-// OrderRepository.java (+колонка в SQL)
-// OrderService.java (+установка значения)
-// V5__add_updated_at.sql (+миграция)
-// 3 теста...
+// CSV-отчёт, PDF-отчёт и письмо используют один формат даты для клиента.
+// Следующий выпуск меняет его с dd.MM.uuuu на uuuu-MM-dd.
 
-// ← это Shotgun Surgery. Причина: логика разбросана, нет единой точки.
+// CsvReport
+String date = createdOn.format(DateTimeFormatter.ofPattern("dd.MM.uuuu"));
+// PdfReport
+String date = createdOn.format(DateTimeFormatter.ofPattern("dd.MM.uuuu"));
+// OrderEmail
+String date = createdOn.format(DateTimeFormatter.ofPattern("dd.MM.uuuu"));
 ```
 
-**Рефакторинг — Move Field / Inline Class:**
+**Собрать правило формата**
 ```java
-// Объединить разрозненную логику в одном месте
-// Аудит-поля → вынести в @MappedSuperclass или @Embeddable
-@MappedSuperclass
-public abstract class AuditableEntity {
-    @CreatedDate
-    private LocalDateTime createdAt;
-    @LastModifiedDate
-    private LocalDateTime updatedAt;
-}
-// Теперь @EnableJpaAuditing + наследование — поля автоматически.
+public final class ReportDateFormat {
+    private static final DateTimeFormatter FORMAT =
+        DateTimeFormatter.ofPattern("dd.MM.uuuu");
 
-// Маппинг → MapStruct с автоматическим маппингом по имени
-// DTO → record с Lombok/Java record
-// Единая точка изменения
+    public static String format(LocalDate date) {
+        return date.format(FORMAT);
+    }
+}
+
+// CsvReport, PdfReport и OrderEmail используют один вызов.
+String formattedDate = ReportDateFormat.format(createdOn);
 ```
 
 **Связь с принципами:** Shotgun Surgery — это нарушение SRP (ответственность не сосредоточена в одном месте) и DRY (одна и та же логика повторяется в разных файлах). Общее правило лечения: переместить и сконцентрировать разрозненную логику в одной точке, чтобы будущее изменение затрагивало один файл, а не десять.
+
+Сначала объединяют существующий формат. Переход на новый формат меняет наблюдаемый вывод и идёт отдельным шагом. Изменение поля в БД, DTO и API само по себе может отражать разные контракты этих слоёв.
 
 ## Q42. Когда Extract Method недостаточно и нужен Method Object?
 
@@ -2129,7 +2207,8 @@ public abstract class AuditableEntity {
 **Решение — Extract Method Object** (у Фаулера Replace Method with Method Object): сам метод превращается в отдельный класс, его параметры и локальные переменные становятся полями этого класса. После этого переменные доступны всем приватным методам как поля — и `Extract Method` внутри проходит свободно, без передачи аргументов туда-сюда.
 
 ```java
-// ДО: метод processLoanApplication с 8 локальными переменными
+// Проверки и результат используют одни и те же промежуточные значения.
+// Каждый вызов обрабатывает одну заявку и сохраняет текущие правила оценки.
 public class LoanService {
     public LoanResult processLoanApplication(LoanApplication app) {
         BigDecimal income = app.getAnnualIncome();
@@ -2140,11 +2219,16 @@ public class LoanService {
         BigDecimal maxAllowed = income.multiply(BigDecimal.valueOf(5));
         boolean dtiOk = dti < 0.43;
         boolean scoreOk = creditScore >= 640;
-        // ... 50 строк бизнес-логики с этими переменными ...
+        boolean amountOk = requestedAmount.compareTo(maxAllowed) <= 0;
+        return new LoanResult(dtiOk && scoreOk && amountOk,
+            dti, creditScore, requestedAmount, maxAllowed);
     }
 }
+```
 
-// ПОСЛЕ: Method Object
+**После рефакторинга**
+
+```java
 public class LoanApplicationProcessor {
     // Локальные переменные → поля класса
     private final LoanApplication app;
@@ -2153,6 +2237,8 @@ public class LoanApplicationProcessor {
     private BigDecimal existingDebt;
     private double dti;
     private int creditScore;
+    private BigDecimal requestedAmount;
+    private BigDecimal maxAllowed;
 
     public LoanApplicationProcessor(LoanApplication app, CreditBureauService creditBureauService) {
         this.app = app;
@@ -2161,7 +2247,6 @@ public class LoanApplicationProcessor {
 
     public LoanResult process() {
         computeFinancials();
-        validateDti();
         return buildResult();
     }
 
@@ -2169,14 +2254,18 @@ public class LoanApplicationProcessor {
         income = app.getAnnualIncome();
         existingDebt = creditBureauService.getDebt(app.getApplicantId());
         dti = existingDebt.doubleValue() / income.doubleValue();
+        requestedAmount = app.getRequestedAmount();
         creditScore = creditBureauService.getCreditScore(app.getApplicantId());
+        maxAllowed = income.multiply(BigDecimal.valueOf(5));
     }
 
-    private void validateDti() {
-        if (dti >= 0.43) throw new DtiExceededException(dti);
+    private LoanResult buildResult() {
+        boolean dtiOk = dti < 0.43;
+        boolean scoreOk = creditScore >= 640;
+        boolean amountOk = requestedAmount.compareTo(maxAllowed) <= 0;
+        return new LoanResult(dtiOk && scoreOk && amountOk,
+            dti, creditScore, requestedAmount, maxAllowed);
     }
-
-    private LoanResult buildResult() { ... }
 }
 
 // LoanService стал простым:
@@ -2187,7 +2276,9 @@ public class LoanService {
 }
 ```
 
-**Когда применять:** метод > 30-50 строк с 5+ локальными переменными; разбить обычным Extract Method без большого числа параметров не получается; нужно тестировать отдельные шаги расчёта. **Отличие от обычного Extract Method:** тот выносит самостоятельный фрагмент в метод; Method Object нужен именно тогда, когда фрагменты не самостоятельны — они связаны общим набором переменных, и эти переменные превращаются в общее состояние нового класса.
+**Когда применять.** При извлечении шагов приходится многократно передавать один набор связанных значений. Длина метода сама по себе мало говорит о необходимости отдельного объекта. **Отличие от обычного Extract Method:** тот выносит самостоятельный фрагмент в метод; Method Object нужен именно тогда, когда фрагменты не самостоятельны. они связаны общим набором переменных, и эти переменные превращаются в общее состояние нового класса.
+
+В обоих вариантах одинаковые границы и порядок чтений. При отказе расчёт возвращает результат с флагом false. Новый объект создаётся на одну заявку, поэтому промежуточные поля разных заявок не смешиваются.
 
 ## See also
 
