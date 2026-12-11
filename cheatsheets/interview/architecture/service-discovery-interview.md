@@ -191,7 +191,7 @@ eureka:
 
 Без health-check реестр быстро наполняется зомби-записями (инстанс упал, но запись осталась), и клиенты бьют в мёртвые адреса. Health-check — это способ реестра убедиться, что инстанс действительно жив. Четыре типа, от самого слабого по смыслу к самому сильному:
 
-**TTL-based (push).** Инстанс сам шлёт heartbeat каждые `N` секунд. Если heartbeat не пришёл за `2N` — запись помечается DOWN. Так работает Eureka.
+**TTL-based (push).** Инстанс периодически посылает heartbeat. Если продление не пришло в срок, реестр считает аренду истёкшей и применяет свою политику исключения. Интервал heartbeat и срок аренды настраиваются отдельно. Таймеры Eureka 2.0.6 разобраны в Q15 и Q16.
 - **Плюс:** реестру не нужен сетевой доступ до инстанса — инициатива у клиента (удобно за NAT).
 - **Минус:** факт «поток шлёт ping» не значит «сервис работает» — `/api/order` может быть сломан, а heartbeat идёт. False-positive «жив».
 
@@ -225,7 +225,7 @@ readinessProbe:
 | Параметр | Что | Типичные значения |
 |----------|-----|-------------------|
 | `heartbeat interval` | как часто инстанс пингует registry | 5-30 сек |
-| `TTL / lease` | через сколько без heartbeat — DOWN | 2-3 × heartbeat |
+| `TTL / lease` | сколько действует аренда без продления в модели с простым TTL | например, 2–3 интервала heartbeat |
 | `eviction interval` | как часто registry удаляет DOWN | 30-60 сек |
 | `grace period` | время до полного удаления | 60-300 сек |
 
@@ -234,9 +234,9 @@ readinessProbe:
 - Короткий TTL → быстрая реакция, но больше ложных срабатываний при сетевом сбое (выкинули живой инстанс).
 - Длинный TTL → стабильно, но клиенты долго бьют в уже мёртвый инстанс.
 
-**Эмпирическое правило:** TTL должен покрывать один GC-pause плюс короткий сетевой сбой, но не превышать `circuit-breaker timeout` клиента. Логика проста: если circuit breaker отрезает инстанс за 5 сек, а реестр за 90, то реестр здесь уже не помощник — клиент защитит себя сам и быстрее.
+TTL выбирают с учётом допустимой паузы процесса, сетевых сбоев и требований к свежести списка адресов. Например, при heartbeat каждые 10 секунд и простом TTL 30 секунд последняя успешная отметка в `t = 0` делает запись кандидатом на исключение в `t = 30`. Если очистка выполняется каждые 10 секунд, а клиент обновляет список каждые 15, эти шаги добавляют свои задержки.
 
-Отсюда вывод: **надёжнее всего двойной механизм**. Реестр убирает мёртвых медленно (это защита от шторма ложных eviction'ов), а клиент через circuit breaker и retry реагирует на сбой конкретного инстанса мгновенно.
+Circuit breaker реагирует на наблюдаемые отказы вызовов в своей области действия. Таймер аренды и цикл обновления списка работают независимо от него. Вместе они сокращают число обращений к сбойным адресам, пока новый список ещё распространяется.
 
 ---
 
@@ -260,7 +260,7 @@ sequenceDiagram
     participant S2 as payments #2
     participant S3 as payments #3
 
-    Note over C,R: 1. Старт клиента — подписка
+    Note over C,R: 1. Первый запрос списка адресов
     C->>R: GET /services/payments
     R-->>C: [#1@10.0.0.1, #2@10.0.0.2, #3@10.0.0.3]
     C->>C: Cache + start refresh timer (30s)
@@ -343,7 +343,7 @@ sequenceDiagram
 
 - Клиент видит **один endpoint** — ему не нужна библиотека discovery, достаточно обычного HTTP. Отсюда polyglot-friendly.
 - Балансировка централизованная — логика в одном месте, меняется без редеплоя клиентов.
-- Появляется лишний hop через LB → +latency (обычно 1-3 ms в одном AZ).
+- Отдельный прокси добавляет сетевой участок и обработку. Вклад в задержку измеряют на реальном пути, включая повторное использование соединений.
 - LB сам становится критичной точкой и потенциальным bottleneck → его нужно держать в HA-кластере.
 
 Источник: [Server-side Service Discovery](https://microservices.io/patterns/server-side-discovery.html).
@@ -352,21 +352,21 @@ sequenceDiagram
 
 ## Q8. (!) Плюсы и минусы: client-side vs server-side
 
-Главный водораздел: client-side даёт минимальную latency и гибкую балансировку, но требует библиотеки в каждом языке; server-side прячет всю сложность за прокси ценой лишнего hop-а. Подробно по аспектам:
+При client-side балансировка выполняется в клиенте и обычно требует поддержки в каждом стеке. При server-side выбор адреса делегирован сетевой инфраструктуре.
 
 | Аспект | Client-side | Server-side |
 |--------|-------------|-------------|
 | **Hops** | 1 hop (client → server) | 2 hops (client → LB → server) |
-| **Latency** | минимальная | +1-3 ms (proxy) |
+| **Latency** | прямой путь к backend | зависит от топологии, транспорта и работы прокси |
 | **Логика балансировки** | в каждом языке/клиенте | в одном месте (LB) |
 | **Sticky / locality-aware** | легко (клиент знает свой AZ) | сложно (нужно передавать hint) |
 | **Multi-language** | каждый язык нужна библиотека | прозрачно (HTTP — и достаточно) |
 | **Деплой балансировки** | rolling клиентов → долго | один деплой LB |
 | **Где CB / retry** | в клиенте | можно в LB (Envoy) |
-| **Сетевой security** | mTLS между всеми клиентами и серверами | mTLS только до LB |
+| **mTLS** | на соединении клиента с backend | можно защитить отдельно участки клиент → прокси и прокси → backend |
 | **Когда выбирать** | Netflix-style, JVM-моноязык, low-latency | polyglot, Kubernetes, простота клиента |
 
-**Гибрид:** service mesh (Istio + Envoy sidecar) — формально это server-side (через sidecar), но sidecar локален → нет inter-host hop, минимальная latency. Логика балансировки в sidecar, а не в приложении → polyglot-friendly. По сути, **best of both worlds**.
+**Service mesh с sidecar.** Локальный Envoy выбирает адрес на исходящем пути. Приложению достаточно обычного клиентского стека. Sidecar добавляет обработку, хотя отдельного сетевого перехода на внешний балансировщик может не быть.
 
 ---
 
@@ -392,8 +392,10 @@ sequenceDiagram
 
 **Уроки production:**
 
-- **Кеш на диск.** Eureka сохраняет последний snapshot в файл — после перезапуска клиент работает сразу, не дожидаясь первого refresh.
+- **Холодный старт Eureka 2.0.6.** Клиент начинает с пустого снимка в памяти. После рестарта во время отказа реестра адресов может не быть. Если нужен резервный снимок на диске, отдельно реализуют резервный источник через `BackupRegistry` и задают предел давности данных.
 - **Проблема курицы и яйца.** Registry-сервер сам по себе тоже клиент discovery (для health-check между peer-ами). При холодном старте всего кластера получается замкнутый круг — нужен seed-config с явными адресами peer-ов.
+
+[Eureka 2.0.6, инициализация клиента и резервный источник](https://github.com/Netflix/eureka/blob/v2.0.6/eureka-client/src/main/java/com/netflix/discovery/DiscoveryClient.java)
 
 ---
 
@@ -442,10 +444,11 @@ flowchart LR
 
 ## Q11. Consul: регистрация сервиса и health-check
 
-Сервис регистрируется в **локальном** агенте — либо JSON-файлом в `consul.d`, либо HTTP-PUT в его API. Дальше агент сам реплицирует запись в server-кластер; приложению не нужно знать адреса серверов.
+Сервис регистрируется в **локальном агенте** через файл конфигурации или `PUT /v1/agent/service/register`. Агент синхронизирует запись с каталогом серверов. Граница подтверждения API разобрана в Q27.
+
+Пример файла `/etc/consul.d/payments.json` для Consul 2.1.0.
 
 ```json
-// /etc/consul.d/payments.json
 {
   "service": {
     "name": "payments-service",
@@ -470,42 +473,32 @@ flowchart LR
 }
 ```
 
-**Health-check выполняет local-агент**, а не центральный реестр. Это важно для масштабирования: проверки распределены по машинам, и нагрузка на server-кластер не растёт с числом инстансов.
+**Health-check выполняет локальный агент.** Например, если HTTP-проверка переходит в `critical`, после синхронизации этого статуса запрос `/v1/health/service/payments-service?passing` перестаёт возвращать инстанс. Сама регистрация в каталоге ещё может сохраняться.
 
-`deregister_critical_service_after` — это grace-period: если check висит в состоянии critical дольше указанного времени, инстанс удаляется из реестра автоматически.
+Если проверка непрерывно остаётся в `critical` дольше заданной минуты, агент удаляет регистрацию при очередном проходе очистки и синхронизирует удаление с каталогом. Момент удаления зависит от обоих шагов.
+
+[Consul 2.1.0, чтение JSON](https://github.com/hashicorp/consul/blob/v2.1.0/agent/config/config.go#L38) · [Consul 2.1.0, очистка регистраций](https://github.com/hashicorp/consul/blob/v2.1.0/agent/agent.go#L1985)
 
 ---
 
 ## Q12. DNS-интерфейс Consul и HTTP API
 
-Consul отдаёт список живых инстансов двумя интерфейсами — выбор зависит от того, насколько «умный» клиент.
-
-**DNS** — для legacy-приложений, которые из коробки умеют только резолвить имена.
+Consul 2.1.0 публикует адреса через DNS и Health HTTP API. В примере в `dc1` доступен один здоровый инстанс из Q11 с явным адресом `10.0.4.17`, портом `8080` и тегом `canary`. Какие данные и возможности отбора доступны через каждый интерфейс?
 
 ```bash
-dig @127.0.0.1 -p 8600 payments-service.service.consul
-# A 10.0.4.17
-# A 10.0.4.18
-
-dig @127.0.0.1 -p 8600 payments-service.service.consul SRV
-# 0 1 8080 payments-1.node.dc1.consul
-# 0 1 8080 payments-2.node.dc1.consul
+# Consul 2.1.0, dc1. Один здоровый инстанс: 10.0.4.17:8080, тег canary.
+dig @127.0.0.1 -p 8600 +short A payments-service.service.consul.
+dig @127.0.0.1 -p 8600 +short SRV canary.payments-service.service.consul.
+curl --get 'http://127.0.0.1:8500/v1/health/service/payments-service' \
+  --data-urlencode 'passing=true' \
+  --data-urlencode 'filter="canary" in Service.Tags'
 ```
 
-- **Плюс:** нулевые изменения в коде — приложение просто резолвит имя.
-- **Минус:** DNS ничего не знает про метаданные (tags, version), поэтому фильтрация по ним невозможна.
+**DNS.** Запрос A возвращает `10.0.4.17`. SRV-запрос с тегом `canary` возвращает запись с портом `8080` и целью `0a000411.addr.dc1.consul.`. Consul кодирует явный IPv4-адрес из регистрации в шестнадцатеричном виде. ID `payments-1` относится к записи сервиса и сам по себе не задаёт DNS-имя. Префикс `canary.` отбирает записи по тегу. Для отбора по произвольным метаданным используют HTTP API.
 
-**HTTP API** — для современных клиентов.
+**Health HTTP API.** `passing=true` оставляет инстансы с проходящими проверками, а `filter` отбирает по `Service.Tags`. Ответ содержит адрес, порт, метаданные и статусы проверок. Для длительного наблюдения клиент берёт `X-Consul-Index` из ответа и повторяет запрос с `wait=30s&index=X`. После возврата запроса по изменению или таймауту клиент использует индекс из нового ответа.
 
-```bash
-curl 'http://127.0.0.1:8500/v1/health/service/payments-service?passing&tag=v2.3.1'
-# JSON со всем — host, port, metadata, check status
-```
-
-- **Плюс:** есть блокирующий запрос `?wait=30s&index=X` (long-polling watch) — клиент получает обновления push-ом, без постоянного опроса.
-- **Минус:** нужна библиотека-клиент (Spring Cloud Consul, hashicorp/consul/api), просто DNS-резолвером не обойтись.
-
-В Spring Cloud Consul по умолчанию используется именно HTTP API с watch.
+[Consul DNS, отбор по тегу и явный адрес](https://developer.hashicorp.com/consul/docs/discover/service/static) · [Health API, фильтры](https://developer.hashicorp.com/consul/api-docs/health#list-nodes-for-service) · [Blocking queries](https://developer.hashicorp.com/consul/api-docs/features/blocking)
 
 ---
 
@@ -533,21 +526,9 @@ curl 'http://127.0.0.1:8500/v1/health/service/payments-service?passing&tag=v2.3.
 
 ## Q14. (!) Архитектура Eureka и почему она AP
 
-`Eureka` — registry от Netflix, осознанно выбравший **availability важнее consistency** (AP в терминах CAP). Главная идея: реестр должен отвечать всегда, даже ценой устаревших данных.
+Eureka принимает регистрации без кворума и асинхронно передаёт их другим серверам. При сетевом разделении клиент, который по-прежнему может обратиться к работающему peer, получает локальный список. Списки на разных peers могут расходиться.
 
-**Топология:** несколько Eureka-серверов (типично 3) с **peer-to-peer репликацией** через REST. Никакого Raft или Paxos — именно отказ от кворума и делает систему AP, а не CP.
-
-**Особенности AP-режима:**
-
-- Запись принимается локально и **асинхронно** реплицируется на peers. Если peer недоступен — реплика догонится позже.
-- При split-brain каждый peer продолжает обслуживать клиентов своим (возможно устаревшим) snapshot-ом.
-- Stale read — допустимо: клиент получит чуть устаревший список, но registry **никогда не отказывает**.
-
-**Почему именно AP** (по Netflix):
-
-> «Лучше клиент пошлёт запрос в чуть устаревший инстанс, чем мы вернём ему ошибку "registry недоступна"».
-
-В Netflix-сценарии (потоковое видео) — недоступность реестра = деградация всего сервиса. Stale registration хуже, чем нет registration вовсе.
+Такой AP-компромисс подходит discovery, когда полезнее попробовать известный адрес и обработать отказ вызова, чем остановить весь поток из-за недоступности актуального списка. Если работающих peers в сегменте нет, дальнейшая работа зависит от клиентского кеша и достижимости backend.
 
 ```yaml
 # eureka-server (Spring Cloud)
@@ -567,13 +548,7 @@ eureka:
 
 **Проблема.** Допустим, между Eureka и большинством клиентов случился network partition. Heartbeat-ы перестают доходить, Eureka делает наивный вывод «все инстансы умерли» и начинает массово их evict-ить. Это **усугубляет аварию**: инстансы-то живы, просто сеть просела — а клиенты, которые пережили бы partition по своему stale cache, теперь получают из реестра пустой список.
 
-**Решение — self-preservation mode.** Eureka рассуждает так: если за последние `N` минут пришло **слишком мало heartbeat-ов** (меньше порога ≈ 85% от ожидаемых), то проблема вероятнее не в инстансах, а **в самой Eureka или в сети**. В этом случае она:
-
-- **Прекращает eviction** — лучше оставить stale-записи, чем выкинуть из реестра живые инстансы.
-- Пишет в лог warning «SELF-PRESERVATION ACTIVE».
-- Ждёт, пока доля heartbeat-ов восстановится.
-
-**Условие срабатывания:** реальное число heartbeat-ов за минуту < `expected × renewalPercentThreshold (0.85)`.
+**Self-preservation в Eureka 2.0.6** приостанавливает удаление по истечении аренды, когда число продлений за последнюю минуту слишком мало. При включённом режиме такой eviction разрешён только при положительном пороге и числе продлений строго выше него. Например, при 200 ожидаемых продлениях и доле `0.85` порог равен 170. При 169 или 170 удаление по аренде приостановлено, при 171 снова разрешено.
 
 ```yaml
 eureka:
@@ -583,7 +558,9 @@ eureka:
     eviction-interval-timer-in-ms: 60000
 ```
 
-**Компромисс:** на dev-окружении с 1-2 инстансами механизм часто срабатывает ложно — убил один инстанс, и доля heartbeat-ов резко проседает ниже порога, eviction замирает, мёртвый инстанс висит в реестре. Поэтому на dev self-preservation обычно выключают, а в prod оставляют.
+В среде с одним или двумя инстансами остановка одного из них легко опускает число продлений до порога или ниже. Тогда self-preservation сохраняет запись об остановленном инстансе.
+
+[Eureka 2.0.6, условие удаления по аренде](https://github.com/Netflix/eureka/blob/v2.0.6/eureka-core/src/main/java/com/netflix/eureka/registry/PeerAwareInstanceRegistryImpl.java#L455)
 
 ---
 
@@ -603,20 +580,19 @@ eureka:
   instance:
     prefer-ip-address: true
     lease-renewal-interval-in-seconds: 30 # heartbeat
-    lease-expiration-duration-in-seconds: 90 # TTL (3× heartbeat)
+    lease-expiration-duration-in-seconds: 90 # заданная длительность аренды
     metadata-map:
       version: 2.3.1
       zone: eu-west-1a
 ```
 
-**Жизненный цикл:**
+**Жизненный цикл.** Клиент регистрирует инстанс через `POST /eureka/apps/PAYMENTS-SERVICE`, продлевает аренду через `PUT` и пытается снять регистрацию через `DELETE` при штатном завершении. Показанный YAML задаёт heartbeat каждые 30 секунд. Для передачи состояния Actuator в Eureka в Spring Cloud Netflix 5.1.0 отдельно включают `eureka.client.healthcheck.enabled: true` в `application.yml`.
 
-1. Startup → `POST /eureka/apps/PAYMENTS-SERVICE` (регистрация со статусом `STARTING`).
-2. После `/actuator/health` = UP → `PUT` со статусом `UP`.
-3. Каждые 30 сек → `PUT` heartbeat.
-4. Shutdown hook → `DELETE` (graceful deregistration).
+**Когда запись может исчезнуть.** В Eureka 2.0.6 после успешного `renew()` поле `lastUpdateTimestamp` получает `now + duration`. Проверка истечения сравнивает текущее время с `lastUpdateTimestamp + duration + additionalLeaseMs`. При `duration = 90 с` и нулевой поправке проверка после renew срабатывает строго позже 180 секунд. Затем важны допуск self-preservation, проход eviction и обновление снимка клиента.
 
-Первый раз клиент тянет полный snapshot реестра, дальше — только **delta** (что изменилось), это экономит трафик. Snapshot сохраняется на диск, поэтому после рестарта он доступен мгновенно, не дожидаясь первого fetch.
+Клиент загружает полный список, затем может получать delta. Снимок хранится в памяти процесса. После холодного старта при недоступном реестре новый клиент может остаться без адресов, если не настроен отдельный резервный источник.
+
+[Eureka 2.0.6, Lease](https://github.com/Netflix/eureka/blob/v2.0.6/eureka-core/src/main/java/com/netflix/eureka/lease/Lease.java#L52) · [Spring Cloud Netflix 5.1.0, передача состояния Actuator](https://docs.spring.io/spring-cloud-netflix/reference/spring-cloud-netflix.html#eurekas-health-checks)
 
 ---
 
@@ -638,6 +614,8 @@ eureka:
 В примере оба терминала работают с одним кластером etcd v3.6. До опыта ключ отсутствует, сторонних записей под префиксом нет. Для извлечения номера ревизии используется `jq`.
 
 ```bash
+# Оба терминала: один кластер etcd v3.6 с работающим кворумом.
+# История с rev + 1 сохраняется, пока watch начинает получать события.
 # Терминал 1. Снимок до записи и watch со следующей ревизии.
 rev=$(etcdctl get --prefix /services/payments/ -w json | jq -r '.header.revision')
 etcdctl watch --prefix --rev="$((rev + 1))" /services/payments/
@@ -655,7 +633,7 @@ etcdctl lease keep-alive "$lease_id"
 - **Плюсы:** линеаризуемые KV-чтения по умолчанию, нативный long-running watch, gRPC + protobuf эффективнее, чем JSON over HTTP.
 - **Минусы:** Raft требует кворумной записи на каждый PUT — это оверхед, поэтому etcd не годится для high-write workload-ов.
 
-В Kubernetes etcd хранит ВСЕ объекты (Pod, Service, Endpoint, ConfigMap…), и service discovery строится поверх него косвенно: `EndpointController` → `Endpoints` → CoreDNS / kube-proxy. То есть приложения с etcd напрямую не разговаривают.
+В Kubernetes etcd хранит ВСЕ объекты (Pod, Service, Endpoint, ConfigMap…), и service discovery строится поверх него косвенно: `EndpointSliceController` → `EndpointSlice` → CoreDNS / kube-proxy. То есть приложения с etcd напрямую не разговаривают.
 
 Источники: [etcd v3.6 Watch API](https://etcd.io/docs/v3.6/dev-guide/interacting_v3/#watching-key-changes), [etcd v3.6 Lease](https://etcd.io/docs/v3.6/tasks/developer/how-to-create-lease/).
 
@@ -671,15 +649,17 @@ etcdctl lease keep-alive "$lease_id"
 - 3 / 5 узлов, кворум.
 - Иерархическая ФС (`/services/payments/inst-1`) с метаданными в каждом znode.
 
-**Ephemeral znode** — узел, привязанный к сессии клиента. Отвалилась сессия (TCP close или session timeout) — znode удаляется автоматически. Это идеальный примитив для discovery: инстанс создаёт ephemeral-узел `/services/payments/inst-1`, и стоит ему умереть, как узел исчезает сам, без отдельного health-check. Это аналог etcd-lease, только через сессию.
+**Ephemeral znode** привязан к сессии клиента. При обрыве TCP клиент может переподключиться с той же сессией, и узел сохраняется. ZooKeeper удаляет ephemeral znode при закрытии или истечении сессии.
 
-**Watch** — одноразовая подписка на изменения znode (самого узла или его children). Сработала один раз — и всё, watch нужно пересоздавать заново. В этом ключевое отличие от etcd, где watch long-running: на ZooKeeper между триггером и пересозданием есть «слепое окно», в которое можно пропустить событие.
+**Обычный watch** срабатывает один раз. После уведомления клиент заново читает список детей и ставит следующий watch. Так он получает текущий список, даже если между уведомлением и повторным чтением было несколько изменений.
 
 ```python
-# Псевдо-код
+# Псевдокод для ZooKeeper 3.9.4. Родитель /services/payments уже существует.
 zk.create("/services/payments/inst-1", b'{"host":"10.0.4.17"}', ephemeral=True)
-children = zk.get_children("/services/payments/", watch=update_cache)
+children = zk.get_children("/services/payments", watch=update_cache)
 ```
+
+[ZooKeeper 3.9.4, сессии и watches](https://zookeeper.apache.org/doc/r3.9.4/zookeeperProgrammers.html#ch_zkSessions) · [Проверка пути](https://github.com/apache/zookeeper/blob/release-3.9.4/zookeeper-server/src/main/java/org/apache/zookeeper/common/PathUtils.java#L38)
 
 **Где использовался:**
 
@@ -698,7 +678,7 @@ children = zk.get_children("/services/payments/", watch=update_cache)
 |--------|-----------|------|
 | **Протокол** | custom TCP (Jute) | gRPC + protobuf |
 | **API** | Java-centric, getChildren / setData | clean kv API + watch + lease |
-| **Watch** | one-shot, нужно пересоздавать | long-running |
+| **Watch** | обычные one-shot и persistent watches с 3.6 | поток событий с ревизиями |
 | **Установка** | JVM + ensemble config | один Go binary |
 | **TLS / mTLS** | сложно настраивается | встроено |
 | **Operational story** | heavy для small teams | lightweight |
@@ -708,6 +688,8 @@ children = zk.get_children("/services/payments/", watch=update_cache)
 Показательно, что и Kafka ушла от ZooKeeper к собственному KRaft (Raft внутри Kafka-кластера) — то есть даже в своей родной Java-экосистеме ZK признали legacy и операционной обузой.
 
 **Но ZooKeeper не мёртв.** В уже работающих больших Hadoop / Kafka-инсталляциях он остаётся, а для классических coordination-задач (leader election, distributed lock) связка Curator + ZK — по-прежнему надёжный выбор. Проиграл он именно нишу cloud-native discovery, а не координацию вообще.
+
+[ZooKeeper 3.9.4, persistent watches](https://zookeeper.apache.org/doc/r3.9.4/zookeeperProgrammers.html#sc_Persistent+Recursive+Watches)
 
 ---
 
@@ -741,6 +723,7 @@ metadata:
   name: payments-service-abc12
   labels:
     kubernetes.io/service-name: payments-service
+addressType: IPv4
 endpoints:
   - addresses: ["10.244.1.5"]
     conditions: { ready: true }
@@ -753,11 +736,13 @@ ports:
 
 **Кто за что отвечает:**
 
-- **EndpointController / EndpointSliceController** — следит за pod-ами и поддерживает EndpointSlices в актуальном состоянии (добавляет/убирает адреса при смене ready/not-ready).
-- **kube-proxy** — на каждом node читает Service + Endpoints и пишет правила iptables / IPVS для DNAT: трафик с ClusterIP перенаправляется на реальный pod IP.
-- **CoreDNS** — резолвит имя `payments-service.default.svc.cluster.local` в ClusterIP.
+- **EndpointSliceController** обновляет EndpointSlice для Service с селектором, включая признаки готовности endpoints.
+- **kube-proxy** наблюдает Service и EndpointSlice и настраивает правила пересылки трафика с ClusterIP на backend.
+- **CoreDNS** наблюдает Service и EndpointSlice. Для обычного Service он возвращает ClusterIP, а для headless Service с селектором использует адреса endpoints.
 
 **Зачем EndpointSlices пришли на смену Endpoints.** При 1000 pod-ах за одним Service единственный Endpoints-объект разрастается до огромного размера, и любое изменение (один pod стал ready) заставляет control plane разослать весь объект целиком всем подписчикам watch — дорого. EndpointSlices дробят список на куски по ~100 endpoints, поэтому при изменении пересылается только затронутый кусок, а не всё разом.
+
+[Схема EndpointSlice v1](https://kubernetes.io/docs/reference/kubernetes-api/discovery/endpoint-slice-v1/)
 
 ---
 
@@ -768,7 +753,7 @@ ports:
 **Что резолвится:**
 
 - `payments-service.default.svc.cluster.local` → A `10.96.123.45` (ClusterIP Service-а).
-- `payments-service.default.svc.cluster.local` SRV → port + target node.
+- Для порта `http` по TCP запрос SRV к `_http._tcp.payments-service.default.svc.cluster.local` возвращает порт и DNS-имя самого Service. Цели для headless Service показаны в Q22.
 - `10-244-1-5.default.pod.cluster.local` → pod-IP (если включено).
 
 **search domains** в `/etc/resolv.conf` pod-а:
@@ -781,9 +766,9 @@ options ndots:5
 
 Благодаря этим search-доменам можно писать просто `payments-service` (короткое имя): resolver по очереди подставит `payments-service.default.svc.cluster.local`, `payments-service.svc.cluster.local`, … — и на первом же найдёт ответ.
 
-**TTL** — обычно 30 сек (настраивается). Клиент обязан кешировать DNS-ответ: без кеша каждый вызов порождает DNS-запрос, и CoreDNS падает под нагрузкой.
+**TTL.** В CoreDNS 1.14.2 плагин `kubernetes` без директивы `ttl` формирует записи с TTL 5 секунд. `cache 30` настраивает кеш ответов и задаёт максимальную длительность кеширования в 30 секунд.
 
-**Внутри CoreDNS** работает `kubernetes`-plugin: он читает Service / Endpoints из API-сервера через watch (а не из etcd напрямую) и держит in-memory маппинг name → IP. Поэтому резолв быстрый и не нагружает etcd.
+**Внутри CoreDNS** плагин `kubernetes` получает Service и EndpointSlice через Kubernetes API и отвечает по локальному состоянию в памяти. DNS-запрос не требует отдельного чтения etcd.
 
 ```
 # Corefile
@@ -795,6 +780,8 @@ options ndots:5
     cache 30
 }
 ```
+
+[CoreDNS 1.14.2, TTL плагина kubernetes](https://github.com/coredns/coredns/blob/v1.14.2/plugin/kubernetes/kubernetes.go#L83)
 
 ---
 
@@ -851,6 +838,14 @@ dig +short SRV _http._tcp.payments-headless.default.svc.cluster.local.
 
 ## Q23. Как маршрутизируется трафик Kubernetes Service в режимах iptables и IPVS и при замене kube-proxy на Cilium?
 
+```text
+Linux. Сравните три независимые конфигурации для одного ClusterIP и одного набора endpoints.
+1. Kubernetes 1.36, kube-proxy в режиме iptables.
+2. Kubernetes 1.36, kube-proxy в режиме IPVS.
+3. Kubernetes 1.36, Cilium 1.20.5 с включённым kubeProxyReplacement.
+Какие механизмы направляют новое соединение к backend?
+```
+
 <a id="q23-режимы-kube-proxy-iptables--ipvs--ebpf"></a>
 
 На Linux `kube-proxy` следит за Service и EndpointSlice и настраивает перенаправление трафика с виртуального IP сервиса на адрес выбранного backend. Способ настройки зависит от режима.
@@ -863,7 +858,7 @@ dig +short SRV _http._tcp.payments-headless.default.svc.cluster.local.
 
 **Замена на Cilium.** В конфигурации `kubeProxyReplacement: true` виртуальные IP сервисов обслуживает eBPF datapath Cilium. Например, socket load balancer подставляет адрес backend при вызове `connect()`. Если этот путь отключён для pod-ов, Cilium может выполнить выбор через eBPF на интерфейсе. При совместимых конфигурациях приложение по-прежнему обращается к тому же имени Service и порту.
 
-Источники: [режимы kube-proxy](https://kubernetes.io/docs/reference/networking/virtual-ips/#proxy-modes), [Cilium без kube-proxy](https://docs.cilium.io/en/stable/network/kubernetes/kubeproxy-free/).
+[Матрица совместимости Cilium 1.20.5](https://docs.cilium.io/en/stable/network/kubernetes/requirements/#kubernetes-version) · [План вывода IPVS](https://kubernetes.io/blog/2026/11/16/ipvs-removal/) · [режимы kube-proxy](https://kubernetes.io/docs/reference/networking/virtual-ips/#proxy-modes), [Cilium без kube-proxy](https://docs.cilium.io/en/stable/network/kubernetes/kubeproxy-free/).
 
 ---
 
@@ -920,7 +915,7 @@ flowchart LR
 - Регистрация инстансов сервиса с метаданными.
 - Резолвинг через DNS (Route 53) ИЛИ HTTP API.
 - Интеграция с ECS (auto-registration) / EKS / Lambda.
-- Health-check через Route 53.
+- Route 53 health check недоступен для private DNS namespace. В примере с ECS состояние задач и проверок контейнеров передаётся в Cloud Map через custom health.
 - Multi-region не нативно — нужно объединять через global accelerator / multi-region setup.
 
 **GCP Service Directory:**
@@ -928,18 +923,28 @@ flowchart LR
 - Аналогично — namespace → services → endpoints + metadata.
 - Resolve через DNS (Cloud DNS) или REST.
 - Интеграция с GKE и Cloud Run.
+- Service Directory не проверяет живость endpoint и не удаляет его по факту исчезновения backend. Удаление выполняет приложение, оркестратор или обслуживающая интеграция.
 
 **Зачем managed:**
 
 - Нет своего operational overhead — HA, backup, patching берёт на себя провайдер.
 - Из коробки интеграция с IAM и audit log.
-- Минус: платить нужно за каждый query / instance — на больших кластерах может выйти дорого.
+- Стоимость зависит от способа регистрации и вызовов discovery. В Google Cloud регистрация через поддерживаемые автоматические интеграции, например GKE, не тарифицируется. Ресурсы, зарегистрированные через API, и вызовы API тарифицируются отдельно. DNS обслуживается по тарифам Cloud DNS.
 
 **Когда выбирать:** когда команда не хочет сама поднимать и обслуживать Consul / etcd, а экосистема уже cloud-native (ECS / Lambda) — тогда managed-реестр интегрируется почти бесплатно по усилиям.
+
+[AWS Cloud Map, health checks](https://docs.aws.amazon.com/cloud-map/latest/dg/services-health-checks.html) · [ECS service discovery](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-discovery.html) · [Google Service Directory, живость endpoints](https://docs.cloud.google.com/service-directory/docs/troubleshooting) · [Тарифы Google](https://cloud.google.com/service-directory/pricing)
 
 ---
 
 ## Q26. Версионирование через метаданные: canary, blue-green, A/B
+
+```text
+У payments-service девять stable-инстансов и один canary. Пулы масштабируются независимо.
+При выкладке целевая доля canary около 5% запросов даже после изменения размеров пулов.
+В отдельном A/B-тесте один пользователь должен оставаться в той же когорте на протяжении нескольких запросов.
+Как использовать сведения о версии для этих двух задач?
+```
 
 Реестр умеет хранить при каждом инстансе **метаданные** (версия, track, зона) — и это превращает discovery из простого «найди адрес» в основу для управления трафиком. Зная версию инстанса, LB или клиент может направить часть трафика только на нужные инстансы.
 
@@ -959,7 +964,7 @@ flowchart LR
 **Canary deployment:**
 
 - 1 инстанс с `track=canary` среди 9 с `track=stable`.
-- LB / клиент-side фильтр направляет ~5% трафика на `track=canary` (Istio VirtualService по subsets, Envoy CDS endpoint-level weight).
+- Маршрут задаёт веса 95/5 для двух subsets, а внутри каждого subset балансировка выбирает инстанс. Изменение количества инстансов в одном пуле само по себе вес маршрута не меняет.
 - Monitoring → если canary ОК → постепенно увеличиваем долю.
 
 **Blue-green:**
@@ -967,27 +972,51 @@ flowchart LR
 - Два набора инстансов: `color=blue` (current production) и `color=green` (new version).
 - Все запросы идут в `blue`. На момент переключения — Service selector / route переключается на `green`.
 
-**A/B testing:**
-
-- Routing по header (`x-user-cohort=A` → `version=2`; `B` → `version=1`).
-- В Istio:
+**Canary в Istio 1.32.** В примере Service `payments-service` и оба пула находятся в одном namespace. Селектор Service охватывает оба пула. Pod stable имеют метку `track: stable`, Pod canary имеют `track: canary`. `DestinationRule` связывает метки с subsets, а `VirtualService` задаёт веса.
 
 ```yaml
 apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: payments-service
+spec:
+  host: payments-service
+  subsets:
+    - name: v1
+      labels:
+        track: stable
+    - name: v2
+      labels:
+        track: canary
+---
+apiVersion: networking.istio.io/v1
 kind: VirtualService
+metadata:
+  name: payments-service
 spec:
   hosts: [payments-service]
   http:
-    - match:
-        - headers:
-            x-user-cohort: { exact: A }
-      route:
-        - destination: { host: payments-service, subset: v2 }
     - route:
         - destination: { host: payments-service, subset: v1 }
+          weight: 95
+        - destination: { host: payments-service, subset: v2 }
+          weight: 5
 ```
 
-Вывод: discovery плюс метаданные — это **фундамент всего продвинутого traffic management**. Без метаданных у вас есть только плоский round-robin по всем инстансам, а значит ни canary, ни blue-green, ни A/B сделать нельзя — некуда направить «нужный» трафик.
+**A/B testing.** Для отдельного теста назначение когорты сохраняют между запросами, например вычисляют по стабильному ID пользователя. Доверенный компонент передаёт `x-user-cohort`, а маршрут Istio с `match.headers.x-user-cohort.exact: A` отправляет группу A в `v2`. В простом тесте с двумя когортами маршрут по умолчанию отправляет B в `v1`. Subsets остаются теми же, а в показанном VirtualService список `spec.http` заменяется следующим.
+
+```yaml
+http:
+  - match:
+      - headers:
+          x-user-cohort: { exact: A }
+    route:
+      - destination: { host: payments-service, subset: v2 }
+  - route:
+      - destination: { host: payments-service, subset: v1 }
+```
+
+[Istio, настройка DestinationRule и subsets](https://istio.io/latest/docs/reference/config/networking/destination-rule/#Subset) · [Istio, веса маршрутов](https://istio.io/latest/docs/tasks/traffic-management/traffic-shifting/)
 
 ---
 
@@ -996,10 +1025,10 @@ spec:
 <a id="q27--cap-компромиссы-реестров-eureka-ap-vs-consul--etcd--zk-cp"></a>
 
 ```text
-Сеть разделена: клиент видит один узел кластера из трёх, два других недоступны.
-В этом сегменте клиент пытается зарегистрировать инстанс и прочитать список.
-В одном случае чтение требует линеаризуемости, в другом допустим локальный снимок.
-Для сравнения: доступный peer Eureka имеет свою копию реестра.
+Клиент и обслуживающий узел находятся в одном сегменте. Этот узел изолирован от двух других голосующих, связь между которыми сохранилась. Обходного пути из сегмента нет.
+Клиент регистрирует инстанс и читает список. Сравните запись с подтверждённым коммитом и два режима чтения: линеаризуемое и с допустимым локальным снимком.
+В Consul 2.1.0 дополнительно сравните коммит каталога с ответом PUT /v1/agent/service/register от агента в этом сегменте.
+У доступного peer Eureka есть локальный список. В ZooKeeper 3.9.4 сервер и клиент используют настройки read-only по умолчанию.
 ```
 
 В CAP рассматривают конкретную операцию при сетевом разделении. Для записи с кворумным подтверждением и чтения, которое должно учитывать все записи, завершённые до его начала, доступная реплика сама по себе не гарантирует успешный ответ.
@@ -1007,16 +1036,20 @@ spec:
 | Система | Запись и строгие операции | Чтение списка адресов |
 |---------|---------------------------|-----------------------|
 | **Eureka** | Локальная регистрация на доступном peer с асинхронной репликацией | Доступный peer может вернуть собственный снимок. Копии могут расходиться (AP-подход) |
-| **Consul** | Запись и режим HTTP-чтения `consistent` требуют связи с кворумом (CP-компромисс) | Режим `stale` допускает отставание, режим `default` имеет окно возможного устаревания при смене лидера |
+| **Consul** | Коммит в каталоге и HTTP-чтение `consistent` требуют связи с кворумом | `stale` допускает отставание, `default` имеет окно возможного устаревания при смене лидера |
 | **etcd v3.6** | Запись и линеаризуемое KV-чтение по умолчанию зависят от кворума (CP-компромисс) | `serializable` может вернуть локальное состояние, которое отстаёт от кворума |
-| **ZooKeeper** | ZAB согласует записи кворумом (CP-компромисс) | Обычное чтение может обслуживаться локальной репликой и отставать |
+| **ZooKeeper** | ZAB согласует записи кворумом | Обычное чтение на обслуживающем узле может отставать |
 | **Kubernetes** | Подтверждение записи объекта в стандартном control plane зависит от кворума etcd | CoreDNS отвечает по локальному состоянию из Kubernetes API. Уже синхронизированная копия может отстать при разрыве связи |
 
 В сценарии узел без связи с большинством etcd не сможет подтвердить запись или обслужить линеаризуемое чтение. Чтение в режиме `serializable` может пройти, если доступный узел обслуживает запросы. Доступный peer Eureka тоже может ответить по своему снимку. Если клиент потерял связь со всеми peers, AP-подход не спасёт запрос.
 
+В Consul 2.1.0 агент синхронно пытается передать локальную регистрацию в каталог. Если синхронизация не удалась, агент журналирует ошибку и повторяет попытку позже. `PUT /v1/agent/service/register` при этом может вернуть успех для локальной регистрации, хотя каталог ещё не подтвердил запись.
+
+В ZooKeeper 3.9.4 изолированный сервер может обслуживать локальные чтения без кворума только при включённом на сервере read-only mode и согласии клиента на него. Серверный режим по умолчанию отключён. Обычное чтение с обслуживающей реплики может отставать и при работающем кворуме. Вызов `sync` перед чтением сам по себе не даёт строгой гарантии свежести.
+
 Клиентский кеш и фильтрация по наблюдаемому состоянию помогают discovery пережить короткое отставание. Для distributed lock и leader election требуются операции с согласованным порядком, например кворумные записи или транзакции. Решение о владении блокировкой по устаревшему кешу может допустить двух владельцев.
 
-Источники: [Eureka](https://github.com/Netflix/eureka/wiki/Eureka-at-a-glance), [Consul Consistency Modes](https://developer.hashicorp.com/consul/api-docs/features/consistency), [гарантии etcd](https://etcd.io/docs/v3.6/learning/api_guarantees/), [ZooKeeper Internals](https://zookeeper.apache.org/doc/r3.9.3/zookeeperInternals.html), [CoreDNS Kubernetes Plugin](https://coredns.io/plugins/kubernetes/).
+Источники: [Eureka](https://github.com/Netflix/eureka/wiki/Eureka-at-a-glance), [Consul Consistency Modes](https://developer.hashicorp.com/consul/api-docs/features/consistency), [гарантии etcd](https://etcd.io/docs/v3.6/learning/api_guarantees/), [Consul 2.1.0, синхронизация агента](https://github.com/hashicorp/consul/blob/v2.1.0/agent/agent_endpoint.go#L744), [ZooKeeper 3.9.4, гарантии чтения](https://zookeeper.apache.org/doc/r3.9.4/zookeeperInternals.html), [ZooKeeper 3.9.4, read-only mode](https://zookeeper.apache.org/doc/r3.9.4/zookeeperAdmin.html), [CoreDNS Kubernetes Plugin](https://coredns.io/plugins/kubernetes/).
 
 ---
 
@@ -1034,18 +1067,24 @@ Discovery лежит на критическом пути каждого меж�
 **Защита:**
 
 1. **Cluster registry** (3-5 nodes, не один).
-2. **Локальный snapshot на клиенте** + disk persistence (Eureka так делает).
+2. **Локальный снимок на клиенте.** Eureka 2.0.6 держит его в памяти. Для холодного старта во время отказа нужен отдельно настроенный резервный источник, например снимок на диске с проверяемым сроком давности.
 3. **Stale OK** — клиент работает по cache даже если registry down.
 4. **Async heartbeat** — отдельный поток / event-loop, не блокирует основной workflow.
 5. **Lazy registration** — pod становится ready после первого успешного health-check, не обязательно после registration.
 6. **Multi-registry / fallback DNS** — если Eureka недоступна, fallback на DNS A-record.
 7. **Circuit breaker на запросах к registry**.
 
-**Реальный кейс (Facebook, 2021).** Ошибочный BGP-rollout убрал NS-серверы Facebook из интернета → DNS перестал резолвиться → отказали и сами сервисы, и внутренние инструменты восстановления, которые ходили в API через тот же DNS. **Урок:** out-of-band management (средства восстановления) не должны зависеть от той же системы discovery/DNS, которой они управляют, — иначе чинить аварию будет нечем.
+**Авария Facebook 4 октября 2021 года.** Команда обслуживания отключила глобальную backbone-сеть. Авторитетные DNS-серверы потеряли связь с дата-центрами и отозвали анонсы BGP. Сами DNS-серверы продолжали работать, но стали недостижимы, а потеря DNS затронула внутренние инструменты диагностики и восстановления. Поэтому каналы восстановления проектируют с независимым доступом. [Отчёт Meta](https://engineering.fb.com/2021/10/05/networking-traffic/outage-details/)
 
 ---
 
 ## Q29. Spring Cloud DiscoveryClient — абстракция
+
+```text
+Сервису заказов нужны две операции: получить адреса и метаданные инстансов payments, затем выбрать один адрес для HTTP-вызова.
+В тестовом окружении адреса даёт Consul, в другом окружении Eureka. Код приложения должен работать с обоими.
+Какая часть Spring Cloud отвечает за каждую операцию?
+```
 
 Spring Cloud прячет разные реестры за единым интерфейсом `DiscoveryClient` — код приложения один и тот же для Eureka, Consul, ZooKeeper или Kubernetes, меняется только стартер на classpath.
 
@@ -1101,9 +1140,9 @@ restTemplate.getForObject("http://payments-service/pay", ...);  // имя, а н
 
 ```text
 Сравните три действия при сетевом сбое:
-1. Регистрация инстанса в реестре.
-2. Чтение списка адресов через API реестра.
-3. DNS-запрос к CoreDNS, который получил EndpointSlice headless Service до разрыва связи с Kubernetes API.
+1. Регистрация с подтверждённой записью в реестре. Для Consul 2.1.0 отдельно рассмотрите коммит каталога и ответ локального API агента.
+2. Чтение списка адресов через API с заданным режимом свежести.
+3. DNS-запрос к уже синхронизированной реплике CoreDNS. Она получила EndpointSlice headless Service до разрыва связи с Kubernetes API.
 Какие гарантии у каждого действия и от чего зависит свежесть ответа?
 ```
 
@@ -1111,8 +1150,8 @@ restTemplate.getForObject("http://payments-service/pay", ...);  // имя, а н
 
 | Критерий | **Consul** | **Eureka** | **etcd** | **ZooKeeper** | **K8s DNS (CoreDNS + Service)** |
 |----------|-----------|-----------|---------|---------------|--------------------------------|
-| **Запись или строгое чтение** | Запись и HTTP-режим `consistent` через кворум | Локальная регистрация, асинхронная репликация | Запись и линеаризуемое KV-чтение через живой кворум | Кворумные записи, обычные чтения с локальной реплики | Запись объекта через Kubernetes API зависит от кворума etcd |
-| **Получение списка адресов** | Гарантия зависит от режима чтения | Снимки peers могут расходиться | `serializable` может отставать | Локальная реплика может отставать | DNS-ответ из локального состояния CoreDNS, полученного через Kubernetes API |
+| **Запись или строгое чтение** | Коммит каталога и HTTP-режим `consistent` через кворум. Ответ агента о локальной регистрации может предшествовать коммиту | Локальная регистрация, асинхронная репликация | Запись и линеаризуемое KV-чтение через живой кворум | Кворумные записи, обычные чтения с локальной реплики | Запись объекта через Kubernetes API зависит от кворума etcd |
+| **Получение списка адресов** | Гарантия зависит от режима чтения | Снимки peers могут расходиться | `serializable` может отставать | Чтение с обслуживающей реплики может отставать. Без кворума действуют условия read-only из Q27 | DNS-ответ из локального состояния CoreDNS, полученного через Kubernetes API |
 | **Репликация записей** | Raft | peer-to-peer async | Raft | ZAB | Raft в etcd для объектов Kubernetes |
 | **Interface** | HTTP API + DNS | HTTP REST | gRPC | custom TCP (Jute) | DNS + k8s API |
 | **Обновление данных discovery** | blocking query (long-poll) | delta + periodic fetch | streaming gRPC | watch | CoreDNS наблюдает Service и EndpointSlice через Kubernetes API |
@@ -1125,7 +1164,7 @@ restTemplate.getForObject("http://payments-service/pay", ...);  // имя, а н
 | **Когда выбирать** | service mesh + secrets + multi-DC | JVM-моноязык, AP важно | k8s, secrets, leader-election | legacy Kafka / HBase | k8s-native стек |
 | **Когда НЕ выбирать** | если нужен AP | вне Netflix-style | не для high-write | новые проекты | вне Kubernetes |
 
-После потери связи CoreDNS с API-сервером уже синхронизированная реплика может продолжить отвечать на запросы из своей копии. Например, она может вернуть прежний адрес для headless Service. При запуске без первичной синхронизации kubernetes-плагин после `startup_timeout` может вернуть `SERVFAIL` для ещё не синхронизированной записи. Успешная запись в etcd и успешный DNS-ответ дают разные гарантии. [Документация CoreDNS](https://coredns.io/plugins/kubernetes/#startup).
+После потери связи CoreDNS с API-сервером уже синхронизированная реплика может продолжить отвечать на запросы из своей копии. Например, она может вернуть прежний адрес для headless Service. При запуске без первичной синхронизации kubernetes-плагин после `startup_timeout` может вернуть `SERVFAIL` для ещё не синхронизированной записи. Свежесть DNS зависит от последнего состояния Service и EndpointSlice, полученного через API, и от кешей на пути ответа. DNS TTL задаёт время кеширования ответа, а возраст исходного снимка может быть больше. [Документация CoreDNS](https://coredns.io/plugins/kubernetes/#startup).
 
 **Эмпирическое правило выбора:**
 
