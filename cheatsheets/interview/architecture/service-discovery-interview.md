@@ -189,17 +189,17 @@ eureka:
 
 ## Q4. (!) Типы health checks: TTL, HTTP, TCP, gRPC
 
-Без health-check реестр быстро наполняется зомби-записями (инстанс упал, но запись осталась), и клиенты бьют в мёртвые адреса. Health-check — это способ реестра убедиться, что инстанс действительно жив. Четыре типа, от самого слабого по смыслу к самому сильному:
+Если недоступный инстанс остаётся в списке, клиенты продолжают отправлять ему трафик. Проверки ниже различаются инициатором и тем, что именно они подтверждают.
 
 **TTL-based (push).** Инстанс периодически посылает heartbeat. Если продление не пришло в срок, реестр считает аренду истёкшей и применяет свою политику исключения. Интервал heartbeat и срок аренды настраиваются отдельно. Таймеры Eureka 2.0.6 разобраны в Q15 и Q16.
 - **Плюс:** реестру не нужен сетевой доступ до инстанса — инициатива у клиента (удобно за NAT).
 - **Минус:** факт «поток шлёт ping» не значит «сервис работает» — `/api/order` может быть сломан, а heartbeat идёт. False-positive «жив».
 
-**HTTP (pull).** Реестр сам периодически зовёт `GET /actuator/health` и ждёт `200`. Так работают Consul и Kubernetes liveness/readiness probe.
-- **Плюс:** проверяется **реальная функциональность** — внутри `/health` можно проверить connection к БД и downstream-сервисам.
-- **Минус:** нагрузка на сервис от проверок и сложности с доступом через NAT (реестру нужно дотянуться до инстанса).
+**HTTP (pull).** В Kubernetes 1.37 HTTP-пробу к IP пода выполняет kubelet. Успешный статус лежит в диапазоне от `200` включительно до `400` исключительно, поэтому `204` тоже проходит. В Consul 2.1.0 проверку выполняет агент. Ответ `2xx` даёт `passing`, а `429` даёт `warning`.
+- **Плюс:** обработчик может проверять нужную для обслуживания зависимость, например соединение с БД.
+- **Минус:** проверки создают нагрузку, а проверяющему нужен сетевой доступ к инстансу.
 
-**TCP.** Реестр открывает соединение на порт и сразу закрывает. Годится, когда сервис не HTTP (например, кастомный бинарный протокол).
+**TCP.** Проверяющий открывает соединение на порт и сразу закрывает. Годится, когда сервис не HTTP (например, кастомный бинарный протокол).
 - **Минус:** «соединение установилось» ≠ «приложение обрабатывает запросы» — проверка ещё слабее HTTP.
 
 **gRPC health checking protocol** (`grpc.health.v1.Health/Check`) — стандарт, реализован в Consul, Envoy, Kubernetes.
@@ -214,7 +214,9 @@ readinessProbe:
   failureThreshold: 3
 ```
 
-**Рекомендация:** разделять две пробы. `/health/liveness` отвечает «процесс жив, рестартить не надо», `/health/readiness` — «готов принимать трафик: БД подключилась, кеш прогрелся». Путать их опасно: если liveness начнёт зависеть от БД, временный сбой БД спровоцирует бессмысленный рестарт пода.
+Этот `readinessProbe` проверяет готовность принимать трафик. После трёх последовательных `503` kubelet пометит контейнер неготовым. Liveness отвечает за перезапуск, поэтому зависимость от общей БД в liveness может вызвать каскад рестартов при её сбое.
+
+В Spring Boot 4.2.0 группа Actuator `/actuator/health/readiness` по умолчанию отражает `readinessState`. Проверку БД включают явно через состав группы, если инстанс без этой зависимости не может обслуживать трафик. [Kubernetes, механизмы проб](https://kubernetes.io/docs/concepts/workloads/pods/probes/#check-mechanisms) · [Consul 2.1.0, статусы HTTP-проверки](https://github.com/hashicorp/consul/blob/v2.1.0/agent/checks/check.go#L475) · [Spring Boot 4.2.0, состав health-групп](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes.external-state)
 
 ---
 
@@ -411,15 +413,15 @@ sequenceDiagram
 
 **Client agents** (по одному на каждой машине / pod):
 
-- Не хранят state, пересылают регистрации сервиса в server-кластер.
-- Делают local health-check для регистрированных сервисов.
+- Хранят локальные регистрации и состояние проверок. Выполняют проверки и синхронизируют изменения с серверным каталогом.
+- В Raft-репликации каталога участвуют server agents. Ответ `GET /v1/agent/services` показывает состояние конкретного агента, которое до синхронизации может отличаться от каталога. Граница подтверждения регистрации разобрана в Q27.
 - DNS / HTTP API доступны локально (`127.0.0.1:8600` / `127.0.0.1:8500`).
 
 **Gossip protocol (Serf, основан на SWIM):**
 
 - Все агенты (client + server) знают про friend-list через gossip.
 - При падении узла — gossip быстро (секунды) разносит новость по кластеру.
-- LAN gossip (внутри DC) + WAN gossip (между DC).
+- В LAN gossip участвуют клиенты и серверы одного DC. WAN gossip в классической WAN-федерации образует общий пул серверов федерации.
 
 **Multi-datacenter** — несколько server-кластеров, объединённых через WAN gossip; запросы между DC — через RPC forwarding.
 
@@ -437,8 +439,15 @@ flowchart LR
     subgraph DC2[Datacenter 2]
         S4[(Server 4 leader)] <--> S5[(Server 5)]
     end
-    S3 <-.WAN gossip.-> S4
+    WAN["WAN gossip: общий пул server agents"]
+    S1 -.- WAN
+    S2 -.- WAN
+    S3 -.- WAN
+    S4 -.- WAN
+    S5 -.- WAN
 ```
+
+[Consul Agent API, локальные регистрации](https://developer.hashicorp.com/consul/api-docs/agent/service#list-services) · [Consul, пулы LAN и WAN gossip](https://developer.hashicorp.com/consul/docs/concept/gossip)
 
 ---
 
@@ -496,7 +505,7 @@ curl --get 'http://127.0.0.1:8500/v1/health/service/payments-service' \
 
 **DNS.** Запрос A возвращает `10.0.4.17`. SRV-запрос с тегом `canary` возвращает запись с портом `8080` и целью `0a000411.addr.dc1.consul.`. Consul кодирует явный IPv4-адрес из регистрации в шестнадцатеричном виде. ID `payments-1` относится к записи сервиса и сам по себе не задаёт DNS-имя. Префикс `canary.` отбирает записи по тегу. Для отбора по произвольным метаданным используют HTTP API.
 
-**Health HTTP API.** `passing=true` оставляет инстансы с проходящими проверками, а `filter` отбирает по `Service.Tags`. Ответ содержит адрес, порт, метаданные и статусы проверок. Для длительного наблюдения клиент берёт `X-Consul-Index` из ответа и повторяет запрос с `wait=30s&index=X`. После возврата запроса по изменению или таймауту клиент использует индекс из нового ответа.
+**Health HTTP API.** `passing=true` оставляет инстансы с проходящими проверками, а `filter` отбирает по `Service.Tags`. Ответ содержит адрес, порт, метаданные и статусы проверок. Для длительного наблюдения клиент берёт `X-Consul-Index` из первого ответа и повторяет запрос с `wait=30s&index=X`. После изменения или таймаута он сравнивает новый индекс с предыдущим. Если индекс уменьшился, например после восстановления старого снимка, клиент сбрасывает `index` в `0` и заново читает список. Затем он возобновляет ожидание с индексом нового снимка. Иначе он может ждать изменения относительно индекса, которого сервер ещё долго не достигнет.
 
 [Consul DNS, отбор по тегу и явный адрес](https://developer.hashicorp.com/consul/docs/discover/service/static) · [Health API, фильтры](https://developer.hashicorp.com/consul/api-docs/health#list-nodes-for-service) · [Blocking queries](https://developer.hashicorp.com/consul/api-docs/features/blocking)
 
@@ -654,10 +663,16 @@ etcdctl lease keep-alive "$lease_id"
 **Обычный watch** срабатывает один раз. После уведомления клиент заново читает список детей и ставит следующий watch. Так он получает текущий список, даже если между уведомлением и повторным чтением было несколько изменений.
 
 ```python
-# Псевдокод для ZooKeeper 3.9.4. Родитель /services/payments уже существует.
-zk.create("/services/payments/inst-1", b'{"host":"10.0.4.17"}', ephemeral=True)
-children = zk.get_children("/services/payments", watch=update_cache)
+# ZooKeeper 3.9.4. Родитель /services/payments уже существует.
+# owner и observer используют разные сессии.
+parent = "/services/payments"
+owner.create(f"{parent}/inst-1", b'{"host":"10.0.4.17"}', ephemeral=True)
+children = observer.get_children(parent, watch=on_change)
+# Затем owner теряет связь дольше согласованного таймаута сессии.
+# observer остаётся подключён к работающему ансамблю.
 ```
+
+После истечения сессии `owner` ZooKeeper удалит `inst-1`. Уведомление об изменении детей получит `observer`. Его обработчик инициирует новый `observer.get_children(parent, watch=on_change)` и обновляет клиентский список по результату чтения. Так наблюдатель одновременно получает новый снимок и ставит следующий watch.
 
 [ZooKeeper 3.9.4, сессии и watches](https://zookeeper.apache.org/doc/r3.9.4/zookeeperProgrammers.html#ch_zkSessions) · [Проверка пути](https://github.com/apache/zookeeper/blob/release-3.9.4/zookeeper-server/src/main/java/org/apache/zookeeper/common/PathUtils.java#L38)
 
@@ -881,7 +896,8 @@ flowchart TD
   - Читает Service / Endpoint / EndpointSlice / VirtualService / DestinationRule из k8s.
   - Преобразует в Envoy-конфиг.
 - **Envoy sidecar** в каждом pod-е (injection через mutating webhook).
-- **xDS API** (gRPC streaming) — istiod пушит конфиг в Envoy: CDS (clusters), EDS (endpoints), LDS (listeners), RDS (routes), SDS (secrets).
+- **xDS API** (gRPC streaming). Istiod передаёт Envoy конфигурацию кластеров (CDS), endpoints (EDS), listeners (LDS) и маршрутов (RDS).
+- **SDS** в Istio 1.32. Локальный Istio agent создаёт ключ и запрос на подпись (CSR). CA в istiod подписывает запрос, а агент выдаёт Envoy сертификат и приватный ключ по SDS.
 
 ```mermaid
 flowchart LR
@@ -896,13 +912,13 @@ flowchart LR
 **Что меняется по сравнению с «голым» k8s discovery:**
 
 - **Локальная балансировка в sidecar.** В этой схеме исходящий Envoy направляет запрос на IP выбранного endpoint. Задержка зависит в том числе от обработки в обоих прокси.
-- **L7 routing** — по headers, version, source workload (canary 5% по `x-user-cohort`).
+- **L7 routing.** Веса `95/5` в `VirtualService` задают доли запросов между `v1` и `v2`. Отдельное правило может отправлять в `v2` закреплённую когорту по заголовку `x-user-cohort`. Если на эту когорту приходится 40% запросов, правило направит в `v2` около 40% трафика.
 - **mTLS** автоматически (SPIFFE identity).
 - **Observability** — все запросы проходят через Envoy → distributed tracing, metrics.
 
 **Цена:** +CPU/memory на каждый pod, сложность config.
 
-Источник: [архитектура Istio](https://istio.io/latest/docs/ops/deployment/architecture/).
+[Архитектура Istio](https://istio.io/latest/docs/ops/deployment/architecture/) · [VirtualService, условия и веса маршрутов](https://istio.io/latest/docs/reference/config/networking/virtual-service/) · [Istio, выдача сертификатов по SDS](https://istio.io/latest/docs/concepts/security/#pki)
 
 ---
 
@@ -916,13 +932,14 @@ flowchart LR
 - Резолвинг через DNS (Route 53) ИЛИ HTTP API.
 - Интеграция с ECS (auto-registration) / EKS / Lambda.
 - Route 53 health check недоступен для private DNS namespace. В примере с ECS состояние задач и проверок контейнеров передаётся в Cloud Map через custom health.
-- Multi-region не нативно — нужно объединять через global accelerator / multi-region setup.
+- В примере ECS, если все DNS-записи нездоровы, Route 53 может вернуть до восьми таких записей. Наличие адреса в DNS-ответе само по себе не подтверждает доступность задачи.
+- Namespace Cloud Map привязан к региону. Для discovery в нескольких регионах создают namespace в каждом регионе и отдельно определяют, где выполнять поиск. AWS Global Accelerator направляет трафик к поддерживаемым сетевым целям, например к региональным ALB. У таких целей остаются собственные региональные настройки discovery.
 
 **GCP Service Directory:**
 
 - Аналогично — namespace → services → endpoints + metadata.
 - Resolve через DNS (Cloud DNS) или REST.
-- Интеграция с GKE и Cloud Run.
+- Автоматическая регистрация сервисов через интеграцию с GKE доступна в Preview. Есть также интеграция с Cloud Run.
 - Service Directory не проверяет живость endpoint и не удаляет его по факту исчезновения backend. Удаление выполняет приложение, оркестратор или обслуживающая интеграция.
 
 **Зачем managed:**
@@ -933,7 +950,7 @@ flowchart LR
 
 **Когда выбирать:** когда команда не хочет сама поднимать и обслуживать Consul / etcd, а экосистема уже cloud-native (ECS / Lambda) — тогда managed-реестр интегрируется почти бесплатно по усилиям.
 
-[AWS Cloud Map, health checks](https://docs.aws.amazon.com/cloud-map/latest/dg/services-health-checks.html) · [ECS service discovery](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-discovery.html) · [Google Service Directory, живость endpoints](https://docs.cloud.google.com/service-directory/docs/troubleshooting) · [Тарифы Google](https://cloud.google.com/service-directory/pricing)
+[AWS Cloud Map, health checks](https://docs.aws.amazon.com/cloud-map/latest/dg/services-health-checks.html) · [ECS service discovery](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-discovery.html) · [Google Service Directory, живость endpoints](https://docs.cloud.google.com/service-directory/docs/troubleshooting) · [Cloud Map, региональность namespaces](https://docs.aws.amazon.com/cloud-map/latest/dg/working-with-namespaces.html) · [Global Accelerator, сетевые цели](https://docs.aws.amazon.com/global-accelerator/latest/dg/about-endpoints.html) · [Service Directory для GKE](https://docs.cloud.google.com/service-directory/docs/configuring-sd-for-gke) · [Google Network Pricing, Service Directory](https://cloud.google.com/vpc/network-pricing#service-directory)
 
 ---
 
@@ -1157,12 +1174,14 @@ restTemplate.getForObject("http://payments-service/pay", ...);  // имя, а н
 | **Обновление данных discovery** | blocking query (long-poll) | delta + periodic fetch | streaming gRPC | watch | CoreDNS наблюдает Service и EndpointSlice через Kubernetes API |
 | **Признак доступности** | HTTP / TCP / TTL / gRPC / script | TTL (heartbeat) | TTL via lease | ephemeral znode (session) | готовность endpoint, которую публикует control plane |
 | **От чего зависит задержка исключения** | Интервалы и пороги health check | Срок lease, eviction и обновление клиентского снимка | Истечение lease и доставка watch | Истечение сессии и доставка watch | Readiness, обновление EndpointSlice, доставка изменений и DNS-кеши |
-| **Multi-DC** | нативно (WAN gossip) | через federation, сложно | federation (etcd-mirror) | observers / cross-DC ensemble | через cluster federation |
+| **Multi-DC** | нативно (WAN gossip) | через federation, сложно | Один межрегиональный кластер с общим кворумом или перенос данных между независимыми кластерами через `etcdctl make-mirror` | observers / cross-DC ensemble | через cluster federation |
 | **KV store** | да | нет | да (primary) | да (через znode data) | через ConfigMap (косвенно) |
 | **mTLS / security** | встроено (Consul Connect) | basic auth | TLS / RBAC | SASL / Kerberos | нативно (k8s RBAC + ServiceAccount) |
 | **Operational** | средний | низкий | средний | высокий (JVM) | низкий (всё managed platform-ом) |
 | **Когда выбирать** | service mesh + secrets + multi-DC | JVM-моноязык, AP важно | k8s, secrets, leader-election | legacy Kafka / HBase | k8s-native стек |
 | **Когда НЕ выбирать** | если нужен AP | вне Netflix-style | не для high-write | новые проекты | вне Kubernetes |
+
+В одном межрегиональном кластере etcd запись подтверждает общий кворум. У независимых кластеров кворумы отдельные. В etcd 3.6.0 `etcdctl make-mirror` записывает ключ и значение в целевой кластер через `Put` без исходной аренды. Удаление передаётся отдельным событием. Если связь оборвётся до передачи удаления, копия адреса может остаться в целевом кластере после истечения аренды в исходном. [etcd 3.6, межрегиональный кластер](https://etcd.io/docs/v3.6/faq/#does-etcd-work-in-cross-region-or-cross-data-center-deployments) · [etcd 3.6.0, реализация make-mirror](https://github.com/etcd-io/etcd/blob/v3.6.0/etcdctl/ctlv3/command/make_mirror_command.go#L160-L209)
 
 После потери связи CoreDNS с API-сервером уже синхронизированная реплика может продолжить отвечать на запросы из своей копии. Например, она может вернуть прежний адрес для headless Service. При запуске без первичной синхронизации kubernetes-плагин после `startup_timeout` может вернуть `SERVFAIL` для ещё не синхронизированной записи. Свежесть DNS зависит от последнего состояния Service и EndpointSlice, полученного через API, и от кешей на пути ответа. DNS TTL задаёт время кеширования ответа, а возраст исходного снимка может быть больше. [Документация CoreDNS](https://coredns.io/plugins/kubernetes/#startup).
 
