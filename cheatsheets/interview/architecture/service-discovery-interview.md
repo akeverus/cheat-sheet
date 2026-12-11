@@ -83,7 +83,7 @@ updated: "2026-05-21"
 - [Q20. (!) Объекты discovery в Kubernetes: Service / Endpoints / EndpointSlices](#q20--объекты-discovery-в-kubernetes-service--endpoints--endpointslices)
 - [Q21. (!) CoreDNS — как Service резолвится в IP](#q21--coredns--как-service-резолвится-в-ip)
 - [Q22. Headless Service и SRV-записи](#q22-headless-service-и-srv-записи)
-- [Q23. Режимы kube-proxy: iptables / IPVS / eBPF](#q23-режимы-kube-proxy-iptables--ipvs--ebpf)
+- [Q23. Как маршрутизируется трафик Kubernetes Service в режимах iptables и IPVS и при замене kube-proxy на Cilium?](#q23-режимы-kube-proxy-iptables--ipvs--ebpf)
 
 **Service mesh и облака**
 
@@ -93,10 +93,10 @@ updated: "2026-05-21"
 
 **CAP, HA и сравнения**
 
-- [Q27. (!) CAP-компромиссы реестров: Eureka (AP) vs Consul / etcd / ZK (CP)](#q27--cap-компромиссы-реестров-eureka-ap-vs-consul--etcd--zk-cp)
+- [Q27. (!) Что при сетевом разделении происходит с записью и чтением в Eureka, Consul, etcd и ZooKeeper?](#q27--cap-компромиссы-реестров-eureka-ap-vs-consul--etcd--zk-cp)
 - [Q28. Discovery как single point of failure — анти-паттерн и защита](#q28-discovery-как-single-point-of-failure--анти-паттерн-и-защита)
 - [Q29. Spring Cloud DiscoveryClient — абстракция](#q29-spring-cloud-discoveryclient--абстракция)
-- [Q30. Сравнительная таблица: Consul vs Eureka vs etcd vs ZooKeeper vs K8s DNS](#q30-сравнительная-таблица-consul-vs-eureka-vs-etcd-vs-zookeeper-vs-k8s-dns)
+- [Q30. Какие гарантии у операций с Consul, Eureka, etcd, ZooKeeper и K8s DNS при сетевом сбое?](#q30-сравнительная-таблица-consul-vs-eureka-vs-etcd-vs-zookeeper-vs-k8s-dns)
 
 ---
 
@@ -242,6 +242,13 @@ readinessProbe:
 
 ## Q6. (!) Client-side discovery — модель и поток вызова
 
+```mermaid
+flowchart TD
+    A["order-service: известен адрес registry.internal:8500"] --> B["Из сети заказа доступны 10.0.0.1:8080, 10.0.0.2:8080 и 10.0.0.3:8080"]
+    B --> C["10.0.0.2 перестал отвечать. Реестр исключил его из выдачи"]
+    C --> D["После следующего успешного обновления новые вызовы должны использовать оставшиеся адреса"]
+```
+
 **Client-side discovery** — клиент сам опрашивает registry, держит у себя список инстансов и сам выбирает, в какой пойти. Балансировка живёт внутри клиента, между ним и сервером нет посредника.
 
 ```mermaid
@@ -285,9 +292,18 @@ sequenceDiagram
 - Клиент обязан **периодически обновлять cache** (типично раз в 30 сек) — иначе будет ходить по устаревшему списку.
 - При partition с registry клиент работает по устаревшему cache (fail open) — деградирует мягко, а не падает.
 
+Источник: [Client-side Service Discovery](https://microservices.io/patterns/client-side-discovery.html).
+
 ---
 
 ## Q7. (!) Server-side discovery — модель и поток вызова
+
+```mermaid
+flowchart TD
+    A["order-service: единственный доступный адрес платежей payments.internal:443"] --> B["За этим адресом работают 10.0.0.1:8080 и 10.0.0.2:8080"]
+    B --> C["10.0.0.1 перестал отвечать. Реестр исключил его из выдачи"]
+    C --> D["Новые вызовы после обновления списка должны идти на 10.0.0.2 без смены адреса у order-service"]
+```
 
 **Server-side discovery** — клиент шлёт запрос на один известный endpoint (LB / proxy), а уже тот опрашивает registry и сам решает, в какой инстанс переслать. Клиент про реестр и инстансы не знает — вся логика discovery вынесена в посредника.
 
@@ -329,6 +345,8 @@ sequenceDiagram
 - Балансировка централизованная — логика в одном месте, меняется без редеплоя клиентов.
 - Появляется лишний hop через LB → +latency (обычно 1-3 ms в одном AZ).
 - LB сам становится критичной точкой и потенциальным bottleneck → его нужно держать в HA-кластере.
+
+Источник: [Server-side Service Discovery](https://microservices.io/patterns/server-side-discovery.html).
 
 ---
 
@@ -604,7 +622,7 @@ eureka:
 
 ## Q17. (!) Как устроен etcd: Raft, watch API, leases
 
-`etcd` — distributed key-value store от CoreOS, на котором держится control plane Kubernetes. В отличие от Eureka, это строго CP-система: лучше отказать в записи, чем разойтись в данных.
+`etcd` хранит состояние control plane Kubernetes в распределённом хранилище ключей и значений. Для подтверждения записи etcd требует кворум.
 
 **Архитектура:**
 
@@ -613,27 +631,33 @@ eureka:
 
 **Три механизма, на которых строится discovery:**
 
-**Lease** — это TTL, привязанный к ключу. Инстанс берёт lease на 30 сек, привязывает к ней свой ключ `/services/payments/inst-1 → {host, port}` и каждые 10 сек шлёт `KeepAlive`, продлевая срок. Перестал слать (упал) — lease истекает, и etcd сам удаляет ключ. Так мёртвые инстансы исчезают без отдельного eviction-цикла.
+**Lease** задаёт время жизни для одного или нескольких прикреплённых ключей. Инстанс берёт lease на 30 сек, привязывает к ней свой ключ `/services/payments/inst-1 → {host, port}` и каждые 10 сек шлёт `KeepAlive`, продлевая срок. Когда продления прекращаются, lease истекает и etcd удаляет ключ. Так мёртвые инстансы исчезают без отдельного eviction-цикла.
 
-**Watch API** — long-poll за изменениями всего префикса: клиент один раз подписывается и получает поток событий PUT/DELETE.
+**Watch API** открывает gRPC-поток событий для ключа или диапазона, в том числе для префикса.
+
+В примере оба терминала работают с одним кластером etcd v3.6. До опыта ключ отсутствует, сторонних записей под префиксом нет. Для извлечения номера ревизии используется `jq`.
 
 ```bash
-# Регистрация инстанса
-etcdctl lease grant 30
-# → lease 694d7... granted with TTL(30s)
-etcdctl put --lease=694d7 /services/payments/inst-1 '{"host":"10.0.4.17","port":8080}'
-etcdctl lease keep-alive 694d7 &
+# Терминал 1. Снимок до записи и watch со следующей ревизии.
+rev=$(etcdctl get --prefix /services/payments/ -w json | jq -r '.header.revision')
+etcdctl watch --prefix --rev="$((rev + 1))" /services/payments/
 
-# Discovery (watch)
-etcdctl watch --prefix /services/payments/
-# → PUT /services/payments/inst-1 {...}
-# → DELETE /services/payments/inst-1 (lease expired)
+# Терминал 2. Тот же кластер, ключ inst-1 изначально отсутствует.
+lease_id=$(etcdctl lease grant 30 | awk '{print $2}')
+etcdctl put --lease="$lease_id" /services/payments/inst-1 '{"host":"10.0.4.17","port":8080}'
+etcdctl lease keep-alive "$lease_id"
+# Дождитесь ответа keep-alive, затем нажмите Ctrl+C только в терминале 2.
+# Оставьте watch запущенным. Других продлений и записей нет.
 ```
 
-- **Плюсы:** строгая consistency (linearizable reads), нативный long-running watch, gRPC + protobuf эффективнее, чем JSON over HTTP.
+Отсчёт начинается с ревизии после снимка. Пока эта ревизия доступна в истории, watch получит `PUT` даже при задержке установки подписки. После остановки keep-alive lease действует до истечения оставшегося TTL. Затем etcd удаляет прикреплённый ключ, и терминал 1 получает `DELETE`. Остановка keep-alive сама по себе ключ не удаляет.
+
+- **Плюсы:** линеаризуемые KV-чтения по умолчанию, нативный long-running watch, gRPC + protobuf эффективнее, чем JSON over HTTP.
 - **Минусы:** Raft требует кворумной записи на каждый PUT — это оверхед, поэтому etcd не годится для high-write workload-ов.
 
 В Kubernetes etcd хранит ВСЕ объекты (Pod, Service, Endpoint, ConfigMap…), и service discovery строится поверх него косвенно: `EndpointController` → `Endpoints` → CoreDNS / kube-proxy. То есть приложения с etcd напрямую не разговаривают.
+
+Источники: [etcd v3.6 Watch API](https://etcd.io/docs/v3.6/dev-guide/interacting_v3/#watching-key-changes), [etcd v3.6 Lease](https://etcd.io/docs/v3.6/tasks/developer/how-to-create-lease/).
 
 ---
 
@@ -780,26 +804,32 @@ options ndots:5
 
 **Обычный Service** даёт **ClusterIP** — виртуальный IP, за которым kube-proxy балансирует на pod-ы. Клиент видит один IP и про отдельные инстансы ничего не знает (это server-side discovery).
 
-**Headless Service** (`clusterIP: None`) — виртуального IP НЕТ. Вместо него DNS возвращает **A-record на каждый pod**, и клиент сам видит весь список адресов (это уже client-side discovery).
+У **Headless Service** (`clusterIP: None`) нет виртуального IP. Для Service с селектором DNS возвращает адреса готовых endpoints: A для IPv4 и AAAA для IPv6. Выбор конкретного адреса остаётся у клиента или его библиотеки.
 
 ```yaml
+# Домен кластера: cluster.local. DNS уже получил состояние Service и endpoints.
+# В namespace default StatefulSet payments использует serviceName: payments-headless.
+# Оба Pod с app: payments готовы: payments-0 (10.244.1.5), payments-1 (10.244.2.7).
+# Какие адреса и цели вернут запросы A и SRV для сервиса и его порта http?
 apiVersion: v1
 kind: Service
 metadata:
   name: payments-headless
+  namespace: default
 spec:
   clusterIP: None
   selector:
     app: payments
   ports:
-    - port: 8080
+    - name: http
+      protocol: TCP
+      port: 8080
 ```
 
 ```bash
-dig payments-headless.default.svc.cluster.local
-# A 10.244.1.5
-# A 10.244.2.7
-# A 10.244.3.9
+dig +short A payments-headless.default.svc.cluster.local.
+# 10.244.1.5
+# 10.244.2.7
 ```
 
 **Зачем нужен:**
@@ -809,44 +839,46 @@ dig payments-headless.default.svc.cluster.local
 3. **SRV-records** — резолвят `host:port`, удобно для не-стандартных портов.
 
 ```bash
-dig SRV _http._tcp.payments-headless.default.svc.cluster.local
-# 0 100 8080 payments-0.payments-headless.default.svc.cluster.local
-# 0 100 8080 payments-1.payments-headless.default.svc.cluster.local
+dig +short SRV _http._tcp.payments-headless.default.svc.cluster.local.
+# Пример: в каждой записи порт 8080 и одна из этих целей:
+# payments-0.payments-headless.default.svc.cluster.local.
+# payments-1.payments-headless.default.svc.cluster.local.
 ```
+
+Источники: [Kubernetes DNS и SRV](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/#srv-records), [сетевой идентификатор StatefulSet](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#stable-network-id).
 
 ---
 
-## Q23. Режимы kube-proxy: iptables / IPVS / eBPF
+## Q23. Как маршрутизируется трафик Kubernetes Service в режимах iptables и IPVS и при замене kube-proxy на Cilium?
 
-`kube-proxy` — компонент на каждом node, который превращает запрос на `ClusterIP` в запрос на конкретный pod-IP. Именно он физически реализует балансировку Service. Три режима отличаются тем, *как* это делается в ядре, и по-разному масштабируются:
+<a id="q23-режимы-kube-proxy-iptables--ipvs--ebpf"></a>
 
-**iptables (default):**
+На Linux `kube-proxy` следит за Service и EndpointSlice и настраивает перенаправление трафика с виртуального IP сервиса на адрес выбранного backend. Способ настройки зависит от режима.
 
-- На node добавляются DNAT-правила: «трафик на 10.96.123.45:80 → DNAT на 10.244.1.5:8080 с вероятностью 33%, …».
-- Балансировка — статистическая (`statistic mode random`).
-- Просто и стабильно, но при тысячах Service-ов iptables-цепочки растут → reload медленный, CPU на packet processing высокий.
+**Режим `iptables`.** `kube-proxy` создаёт правила netfilter. Например, для `10.96.123.45:80` с тремя равноправными endpoints правила случайно выбирают одну цель и применяют DNAT к её адресу, например `10.244.1.5:8080`. Число правил растёт вместе с числом сервисов и endpoints. Начиная с Kubernetes 1.28 обновления в этом режиме затрагивают только изменившиеся Service и EndpointSlice.
 
-**IPVS** (с k8s 1.11+):
+**Режим `ipvs`.** `kube-proxy` использует IPVS вместе с iptables. IPVS ищет виртуальный сервис в хеш-таблице ядра и выбирает backend по настроенному алгоритму, например round-robin, least-connection или source hashing. Этот режим устарел с Kubernetes 1.35. Kubernetes рекомендует переход на `nftables`, в том числе из-за ограничений IPVS при реализации семантики Service.
 
-- L4 LB в ядре Linux (IP Virtual Server, давний компонент).
-- O(1) поиск (hash), а не O(N) как iptables.
-- Поддерживает round-robin, least-connection, source-hashing.
-- Лучше масштабируется на больших кластерах.
+**Режим `nftables`.** `kube-proxy` управляет правилами через API nftables. Режим рассчитан на более эффективное обновление правил и обработку пакетов на больших кластерах. Для него требуется Linux 5.13 или новее. При миграции учитывают отличия поведения NodePort и правила локального firewall.
 
-**eBPF / Cilium:**
+**Замена на Cilium.** В конфигурации `kubeProxyReplacement: true` виртуальные IP сервисов обслуживает eBPF datapath Cilium. Например, socket load balancer подставляет адрес backend при вызове `connect()`. Если этот путь отключён для pod-ов, Cilium может выполнить выбор через eBPF на интерфейсе. При совместимых конфигурациях приложение по-прежнему обращается к тому же имени Service и порту.
 
-- Полная замена kube-proxy (Cilium `kubeProxyReplacement: true`).
-- DNAT и routing решения принимаются в eBPF-программах, исполняемых в ядре.
-- Самый быстрый и более гибкий (L7-политики без sidecar).
-- Требует Cilium в роли CNI — это уже выбор сетевого стека целиком, а не только kube-proxy.
-
-С точки зрения кода приложения discovery во всех трёх режимах **выглядит одинаково** — это деталь kernel data plane, и приложение про неё не знает. Но на масштабе (>5k Services) выбор режима сильно влияет на latency и нагрузку на control plane.
+Источники: [режимы kube-proxy](https://kubernetes.io/docs/reference/networking/virtual-ips/#proxy-modes), [Cilium без kube-proxy](https://docs.cilium.io/en/stable/network/kubernetes/kubeproxy-free/).
 
 ---
 
 ## Q24. Discovery в service mesh: Istio Pilot / istiod, Envoy xDS
 
-В service mesh discovery полностью «спрятан» за sidecar-прокси (обычно Envoy): приложение шлёт запрос в localhost, а sidecar сам знает, куда переслать. Реестром и балансировкой управляет control plane, приложение про них не знает.
+```mermaid
+flowchart TD
+    A["Istio в sidecar-режиме. order-service вызывает payments по имени Service"]
+    A --> B["До обновления: в Kubernetes готовы payments-1 и payments-2"]
+    B --> C["Во время трафика: payments-1 теряет готовность, payments-3 становится Ready"]
+    C --> D["После обновления: новые вызовы доходят до payments-2 и payments-3. Конфигурация order-service та же"]
+    D --> E["Кто передаёт новый список адресов и кто выбирает адрес для запроса?"]
+```
+
+В показанном sidecar-режиме Istio приложение обращается к имени сервиса, а исходящий трафик перехватывает локальный Envoy. Istiod собирает состояние сервисов и распространяет конфигурацию. Исходящий Envoy по этой конфигурации выбирает endpoint для запроса.
 
 **Архитектура Istio:**
 
@@ -868,12 +900,14 @@ flowchart LR
 
 **Что меняется по сравнению с «голым» k8s discovery:**
 
-- **Локальная балансировка в sidecar** — нет hop через kube-proxy → меньше latency.
+- **Локальная балансировка в sidecar.** В этой схеме исходящий Envoy направляет запрос на IP выбранного endpoint. Задержка зависит в том числе от обработки в обоих прокси.
 - **L7 routing** — по headers, version, source workload (canary 5% по `x-user-cohort`).
 - **mTLS** автоматически (SPIFFE identity).
 - **Observability** — все запросы проходят через Envoy → distributed tracing, metrics.
 
 **Цена:** +CPU/memory на каждый pod, сложность config.
+
+Источник: [архитектура Istio](https://istio.io/latest/docs/ops/deployment/architecture/).
 
 ---
 
@@ -957,26 +991,32 @@ spec:
 
 ---
 
-## Q27. (!) CAP-компромиссы реестров: Eureka (AP) vs Consul / etcd / ZK (CP)
+## Q27. (!) Что при сетевом разделении происходит с записью и чтением в Eureka, Consul, etcd и ZooKeeper?
 
-Service registry — это **распределённое состояние**, а значит на него распространяется CAP-теорема: при network partition нельзя одновременно иметь и consistency, и availability — приходится выбирать. Этот выбор и есть главное архитектурное различие между реестрами.
+<a id="q27--cap-компромиссы-реестров-eureka-ap-vs-consul--etcd--zk-cp"></a>
 
-| Система | Тип | Что делает при partition | Когда подходит |
-|---------|-----|--------------------------|---------------|
-| **Eureka** | **AP** | продолжает отдавать stale списки; нет master | Netflix-style: больше hurt от unavailability, чем от stale data |
-| **Consul** | **CP** | minority-партиция не обслуживает записи; linearizable-reads через leader блокируются | service mesh, secrets, KV-config |
-| **etcd** | **CP** | minority partition не пишет; reads опционально linearizable | Kubernetes control plane |
-| **ZooKeeper** | **CP** | minority blocked; ephemeral znodes сохраняются на majority side | classic coordination (Kafka, HBase) |
-| **Kubernetes (через etcd)** | **CP** | API server не пишет в minority; data plane (kube-proxy cache) продолжает работать со stale endpoint slices | platform — лучше «работаем по старому», чем «не работаем» |
+```text
+Сеть разделена: клиент видит один узел кластера из трёх, два других недоступны.
+В этом сегменте клиент пытается зарегистрировать инстанс и прочитать список.
+В одном случае чтение требует линеаризуемости, в другом допустим локальный снимок.
+Для сравнения: доступный peer Eureka имеет свою копию реестра.
+```
 
-**Что важно понять:**
+В CAP рассматривают конкретную операцию при сетевом разделении. Для записи с кворумным подтверждением и чтения, которое должно учитывать все записи, завершённые до его начала, доступная реплика сама по себе не гарантирует успешный ответ.
 
-- **AP** — клиент может получить **устаревший список** (вплоть до мёртвого инстанса), но **никогда не получит ошибку «registry unavailable»**. Лишний неудачный запрос можно пережить ретраем.
-- **CP** — клиент может получить ошибку во время partition, но если ответ пришёл, то он **гарантированно актуален**.
-- Для discovery как такового почти всегда выгоднее **AP-стиль**: устаревший список — меньшее зло, чем полная недоступность реестра, ведь стучаться по нему нужно постоянно.
-- Но как только реестр начинает хранить ещё и **distributed lock / leader election**, нужна **CP**: двух leader-ов одновременно иметь нельзя ни на секунду, тут stale-данные недопустимы.
+| Система | Запись и строгие операции | Чтение списка адресов |
+|---------|---------------------------|-----------------------|
+| **Eureka** | Локальная регистрация на доступном peer с асинхронной репликацией | Доступный peer может вернуть собственный снимок. Копии могут расходиться (AP-подход) |
+| **Consul** | Запись и режим HTTP-чтения `consistent` требуют связи с кворумом (CP-компромисс) | Режим `stale` допускает отставание, режим `default` имеет окно возможного устаревания при смене лидера |
+| **etcd v3.6** | Запись и линеаризуемое KV-чтение по умолчанию зависят от кворума (CP-компромисс) | `serializable` может вернуть локальное состояние, которое отстаёт от кворума |
+| **ZooKeeper** | ZAB согласует записи кворумом (CP-компромисс) | Обычное чтение может обслуживаться локальной репликой и отставать |
+| **Kubernetes** | Подтверждение записи объекта в стандартном control plane зависит от кворума etcd | CoreDNS отвечает по локальному состоянию из Kubernetes API. Уже синхронизированная копия может отстать при разрыве связи |
 
-**Правило:** для чистого service discovery → AP (или CP с агрессивным клиентским кешем). Для координации (lock, leader election) → строго CP.
+В сценарии узел без связи с большинством etcd не сможет подтвердить запись или обслужить линеаризуемое чтение. Чтение в режиме `serializable` может пройти, если доступный узел обслуживает запросы. Доступный peer Eureka тоже может ответить по своему снимку. Если клиент потерял связь со всеми peers, AP-подход не спасёт запрос.
+
+Клиентский кеш и фильтрация по наблюдаемому состоянию помогают discovery пережить короткое отставание. Для distributed lock и leader election требуются операции с согласованным порядком, например кворумные записи или транзакции. Решение о владении блокировкой по устаревшему кешу может допустить двух владельцев.
+
+Источники: [Eureka](https://github.com/Netflix/eureka/wiki/Eureka-at-a-glance), [Consul Consistency Modes](https://developer.hashicorp.com/consul/api-docs/features/consistency), [гарантии etcd](https://etcd.io/docs/v3.6/learning/api_guarantees/), [ZooKeeper Internals](https://zookeeper.apache.org/doc/r3.9.3/zookeeperInternals.html), [CoreDNS Kubernetes Plugin](https://coredns.io/plugins/kubernetes/).
 
 ---
 
@@ -1055,24 +1095,37 @@ restTemplate.getForObject("http://payments-service/pay", ...);  // имя, а н
 
 ---
 
-## Q30. Сравнительная таблица: Consul vs Eureka vs etcd vs ZooKeeper vs K8s DNS
+## Q30. Какие гарантии у операций с Consul, Eureka, etcd, ZooKeeper и K8s DNS при сетевом сбое?
 
-Сводная таблица для быстрого выбора. Главные оси сравнения — CAP-поведение (Eureka единственный AP), скорость реакции на падение инстанса и операционная сложность.
+<a id="q30-сравнительная-таблица-consul-vs-eureka-vs-etcd-vs-zookeeper-vs-k8s-dns"></a>
+
+```text
+Сравните три действия при сетевом сбое:
+1. Регистрация инстанса в реестре.
+2. Чтение списка адресов через API реестра.
+3. DNS-запрос к CoreDNS, который получил EndpointSlice headless Service до разрыва связи с Kubernetes API.
+Какие гарантии у каждого действия и от чего зависит свежесть ответа?
+```
+
+Сравним запись в реестр, получение адресов, реакцию на падение инстанса и сложность эксплуатации. В Kubernetes запись объекта в API и DNS-запрос к CoreDNS идут разными путями.
 
 | Критерий | **Consul** | **Eureka** | **etcd** | **ZooKeeper** | **K8s DNS (CoreDNS + Service)** |
 |----------|-----------|-----------|---------|---------------|--------------------------------|
-| **CAP** | CP | AP | CP | CP | CP (etcd под капотом) |
-| **Consensus** | Raft | peer-to-peer async | Raft | ZAB | Raft (etcd) |
+| **Запись или строгое чтение** | Запись и HTTP-режим `consistent` через кворум | Локальная регистрация, асинхронная репликация | Запись и линеаризуемое KV-чтение через живой кворум | Кворумные записи, обычные чтения с локальной реплики | Запись объекта через Kubernetes API зависит от кворума etcd |
+| **Получение списка адресов** | Гарантия зависит от режима чтения | Снимки peers могут расходиться | `serializable` может отставать | Локальная реплика может отставать | DNS-ответ из локального состояния CoreDNS, полученного через Kubernetes API |
+| **Репликация записей** | Raft | peer-to-peer async | Raft | ZAB | Raft в etcd для объектов Kubernetes |
 | **Interface** | HTTP API + DNS | HTTP REST | gRPC | custom TCP (Jute) | DNS + k8s API |
-| **Watch** | blocking query (long-poll) | delta + periodic fetch | streaming gRPC | one-shot watch | через k8s API watch |
-| **Health checks** | HTTP / TCP / TTL / gRPC / script | TTL (heartbeat) | TTL via lease | ephemeral znode (session) | liveness / readiness probe |
-| **Discovery latency после падения** | секунды (gossip + check) | до 90 сек (default lease) | секунды (lease expire) | секунды (session timeout) | 5-30 сек (probe + endpoint update) |
+| **Обновление данных discovery** | blocking query (long-poll) | delta + periodic fetch | streaming gRPC | watch | CoreDNS наблюдает Service и EndpointSlice через Kubernetes API |
+| **Признак доступности** | HTTP / TCP / TTL / gRPC / script | TTL (heartbeat) | TTL via lease | ephemeral znode (session) | готовность endpoint, которую публикует control plane |
+| **От чего зависит задержка исключения** | Интервалы и пороги health check | Срок lease, eviction и обновление клиентского снимка | Истечение lease и доставка watch | Истечение сессии и доставка watch | Readiness, обновление EndpointSlice, доставка изменений и DNS-кеши |
 | **Multi-DC** | нативно (WAN gossip) | через federation, сложно | federation (etcd-mirror) | observers / cross-DC ensemble | через cluster federation |
 | **KV store** | да | нет | да (primary) | да (через znode data) | через ConfigMap (косвенно) |
 | **mTLS / security** | встроено (Consul Connect) | basic auth | TLS / RBAC | SASL / Kerberos | нативно (k8s RBAC + ServiceAccount) |
 | **Operational** | средний | низкий | средний | высокий (JVM) | низкий (всё managed platform-ом) |
 | **Когда выбирать** | service mesh + secrets + multi-DC | JVM-моноязык, AP важно | k8s, secrets, leader-election | legacy Kafka / HBase | k8s-native стек |
 | **Когда НЕ выбирать** | если нужен AP | вне Netflix-style | не для high-write | новые проекты | вне Kubernetes |
+
+После потери связи CoreDNS с API-сервером уже синхронизированная реплика может продолжить отвечать на запросы из своей копии. Например, она может вернуть прежний адрес для headless Service. При запуске без первичной синхронизации kubernetes-плагин после `startup_timeout` может вернуть `SERVFAIL` для ещё не синхронизированной записи. Успешная запись в etcd и успешный DNS-ответ дают разные гарантии. [Документация CoreDNS](https://coredns.io/plugins/kubernetes/#startup).
 
 **Эмпирическое правило выбора:**
 
