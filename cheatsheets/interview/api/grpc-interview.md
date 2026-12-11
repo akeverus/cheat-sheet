@@ -81,7 +81,7 @@ updated: "2026-11-05"
 - [Q22. Как реализовать аутентификацию в gRPC?](#q22)
 
 **gRPC и Spring Boot**
-- [Q23. Как интегрировать gRPC со Spring Boot?](#q23)
+- [Q23. Как зарегистрировать сервис и клиентский stub в Spring gRPC 1.0.3 на Spring Boot 4.0.x?](#q23)
 - [Q24. Как тестировать gRPC-сервисы?](#q24)
 
 **Health Checking и Reflection**
@@ -249,23 +249,29 @@ service UserService {
 
 ## Q4. Как происходит генерация кода из `.proto` файлов в Java?
 
-Код генерирует компилятор `protoc`: сам он умеет создавать только message-классы, а за RPC-стабы отвечает плагин `protoc-gen-grpc-java`. Запускать `protoc` руками не нужно — в Gradle это вешается на сборку через `protobuf-gradle-plugin`, и при каждом `build` код из `.proto` пересоздаётся автоматически.
+Gradle запускает `protoc` для генерации Java-классов сообщений, а `protoc-gen-grpc-java` генерирует код для RPC. Плагин включает генерацию в граф сборки и добавляет сгенерированные исходники в компиляцию Java. Gradle может пропустить генерацию, если её входы и выходы актуальны.
 
 ```groovy
 plugins {
+    id 'java'
     id 'com.google.protobuf' version '0.9.4'
+}
+
+repositories {
+    mavenCentral()
 }
 
 dependencies {
     implementation 'io.grpc:grpc-netty-shaded:1.83.1'
     implementation 'io.grpc:grpc-protobuf:1.83.1'
     implementation 'io.grpc:grpc-stub:1.83.1'
-    compileOnly 'org.apache.tomcat:annotations-api:6.0.53'
+    implementation 'com.google.protobuf:protobuf-java:3.25.9'
+    compileOnly 'javax.annotation:javax.annotation-api:1.3.2'
 }
 
 protobuf {
     protoc {
-        artifact = 'com.google.protobuf:protoc:4.27.0'
+        artifact = 'com.google.protobuf:protoc:3.25.9'
     }
     plugins {
         grpc {
@@ -280,7 +286,7 @@ protobuf {
 }
 ```
 
-Версии в этом примере зафиксированы для воспроизводимости сборки; перед использованием в новом проекте сверяйте совместимость и доступные релизы зависимостей.
+Положите `.proto` в `src/main/proto` и запустите `gradle compileJava`. В примере `protoc` и Java runtime зафиксированы на 3.25.9. Эту же версию runtime объявляет зависимость `grpc-protobuf:1.83.1`. Версия плагина генерации RPC совпадает с версией библиотек gRPC. При обновлении проверьте фактически разрешённую версию `protobuf-java`, поскольку новый сгенерированный код не поддерживается на более старом runtime. [POM grpc-protobuf 1.83.1](https://repo.maven.apache.org/maven2/io/grpc/grpc-protobuf/1.83.1/grpc-protobuf-1.83.1.pom) · [Гарантии Protobuf](https://protobuf.dev/support/cross-version-runtime-guarantee/)
 
 **Что генерируется:**
 
@@ -352,26 +358,34 @@ channel.shutdown().awaitTermination(5, TimeUnit.SECONDS);
 
 ## Q6. Какие типы RPC поддерживает gRPC?
 
-gRPC поддерживает четыре типа вызовов — они отличаются тем, сколько сообщений (одно или поток) передаёт каждая из сторон:
+```text
+1. Профиль. Клиент отправляет ID, сервер возвращает одну карточку.
+2. Котировки. Клиент отправляет один запрос, сервер присылает поток цен.
+3. Импорт. Клиент отправляет поток записей, сервер возвращает один итог.
+4. Чат. Клиент и сервер независимо отправляют потоки сообщений друг другу.
+```
 
 ```mermaid
 graph TD
-    subgraph "Unary RPC"
+    subgraph "Сценарий 1"
         C1[Клиент] -->|1 запрос| S1[Сервер]
         S1 -->|1 ответ| C1
     end
-    subgraph "Server Streaming"
+    subgraph "Сценарий 2"
         C2[Клиент] -->|1 запрос| S2[Сервер]
         S2 -->|поток ответов| C2
     end
-    subgraph "Client Streaming"
+    subgraph "Сценарий 3"
         C3[Клиент] -->|поток запросов| S3[Сервер]
         S3 -->|1 ответ| C3
     end
-    subgraph "Bidirectional Streaming"
-        C4[Клиент] <-->|поток| S4[Сервер]
+    subgraph "Сценарий 4"
+        C4[Клиент] -->|поток сообщений| S4[Сервер]
+        S4 -->|поток сообщений| C4
     end
 ```
+
+В gRPC четыре типа RPC. Они различаются числом сообщений в каждом направлении. [gRPC Core Concepts](https://grpc.io/docs/what-is-grpc/core-concepts/#service-definition)
 
 **1. Unary RPC** — классический запрос-ответ:
 
@@ -400,7 +414,7 @@ rpc Chat (stream ChatMessage) returns (stream ChatMessage);
 ```
 Используется для: чатов, real-time обновлений, двусторонней синхронизации.
 
-**На собеседовании:** часто просят назвать все 4 типа и привести по примеру на каждый. Подчеркните, что любой streaming возможен именно благодаря `HTTP/2`: один stream держит долгий двунаправленный поток фреймов, тогда как в `HTTP/1.1` это потребовало бы хаков вроде long-polling или WebSocket.
+**На собеседовании.** Сценарии 1–4 соответствуют примерам выше. При стандартном транспорте gRPC один HTTP/2 stream несёт сообщения одного RPC в обоих направлениях.
 
 <a id="q7"></a>
 
@@ -668,7 +682,16 @@ ManagedChannel channel = ManagedChannelBuilder
 
 ## Q12. Какова архитектура gRPC приложения?
 
-Архитектуру удобно читать как путь одного вызова: приложение зовёт метод стаба → клиентские интерсепторы добавляют cross-cutting логику → канал сериализует запрос в protobuf и шлёт по `HTTP/2` → на сервере данные десериализуются, проходят серверные интерсепторы и попадают в реализацию сервиса с бизнес-логикой. Ответ идёт тем же путём в обратную сторону.
+Рассмотрим unary-вызов в grpc-java 1.83.1. Клиент отправляет метаданные и сообщение Protobuf по HTTP/2. В серверном интерсепторе нужно проверить метаданные, а обработчику нужно разобранное сообщение. В каком порядке происходят запуск интерсептора, разбор сообщения и передача его слушателю?
+
+```mermaid
+flowchart LR
+    C["Клиент: unary RPC"]
+    S["Сервер grpc-java 1.83.1"]
+    C -->|"HTTP/2: метаданные и сообщение Protobuf"| S
+```
+
+**Разбор вызова.** Приложение вызывает метод стаба. Клиентские интерсепторы могут добавить метаданные, канал выбирает соединение, а marshaller сериализует запрос для передачи по HTTP/2. На сервере `ServerImpl` запускает обёрнутый обработчик. На этом этапе `ServerInterceptor.interceptCall` получает `ServerCall` и `Metadata` и может вернуть слушатель, в том числе обёртку над слушателем следующего обработчика. Когда поступает сообщение, `ServerCallImpl` вызывает `parseRequest` и передаёт разобранное значение в `Listener.onMessage`. Для сгенерированного unary-обработчика реализация RPC вызывается после завершения передачи запроса клиентом. Ответ сериализуется на сервере и разбирается на клиенте. [Запуск вызова](https://github.com/grpc/grpc-java/blob/v1.83.1/core/src/main/java/io/grpc/internal/ServerImpl.java#L660-L699) · [Вызов интерсептора](https://github.com/grpc/grpc-java/blob/v1.83.1/api/src/main/java/io/grpc/ServerInterceptors.java#L255-L270) · [Доставка сообщения](https://github.com/grpc/grpc-java/blob/v1.83.1/core/src/main/java/io/grpc/internal/ServerCallImpl.java#L318-L343)
 
 ```mermaid
 graph TB
@@ -682,11 +705,13 @@ graph TB
 
     SER -->|HTTP/2| NET((Сеть))
 
-    NET -->|HTTP/2| DSER
+    NET -->|метаданные| SI
+    NET -->|сообщение| DSER
 
     subgraph Сервер
-        DSER[Deserializer / Protobuf] --> SI[Server Interceptors]
-        SI --> IMPL[Service Implementation]
+        DSER[Deserializer / Protobuf] --> LM[Listener.onMessage]
+        LM --> IMPL[Service Implementation]
+        SI[interceptCall] -.->|запуск вызова| DSER
         IMPL --> BL[Бизнес-логика]
     end
 ```
@@ -921,7 +946,26 @@ gRPC определяет 17 стандартных кодов в `io.grpc.Statu
 
 ## Q17. Как работают Deadlines и Timeouts в gRPC?
 
-`Deadline` — это абсолютная точка во времени («не позже 12:00:05»), после которой RPC считается провалившимся со статусом `DEADLINE_EXCEEDED`. Главное отличие от обычного timeout — в природе значения. Timeout относителен («ждать 5 секунд») и каждый сервис в цепочке отсчитывает его заново. Deadline абсолютен, поэтому **пропагируется** по всей цепочке вызовов: если сервис A с дедлайном 5 с уже потратил 0.2 с и зовёт сервис B, тот получает не свежие 5 с, а оставшиеся 4.8 с. Это защищает от ситуации, когда суммарное время по цепочке неконтролируемо растёт.
+```text
+Клиент grpc-java вызывает A с бюджетом 5 с. К моменту вызова B прошло 200 мс, которые A потратил на обработку.
+A вызывает B в текущем gRPC Context входящего RPC. У вызова B нет отдельного лимита.
+С каким бюджетом A начнёт вызов B?
+```
+
+```mermaid
+sequenceDiagram
+    participant Client as Клиент
+    participant ServiceA as Сервис A
+    participant ServiceB as Сервис B
+
+    Client->>ServiceA: RPC с бюджетом 5 с
+    Note over ServiceA: Обработка 200 мс
+    ServiceA->>ServiceB: RPC из текущего gRPC Context
+```
+
+`Deadline` задаёт момент, до которого клиент ждёт завершения RPC. Относительный timeout задаёт длительность. `withDeadlineAfter` превращает её в дедлайн при вызове этого метода. При истечении дедлайна клиент получает `DEADLINE_EXCEEDED`, если RPC ещё не завершён.
+
+grpc-java автоматически учитывает дедлайн текущего `Context` при запуске исходящего RPC. В этом примере начальный бюджет вызова B около 4,8 с. Если для исходящего вызова также задан дедлайн, применяется более ранний. По сети gRPC передаёт оставшееся время, поэтому синхронизация часов хостов для этого расчёта не нужна. [gRPC Deadlines](https://grpc.io/docs/guides/deadlines/) · [ClientCallImpl в grpc-java 1.83.1](https://github.com/grpc/grpc-java/blob/v1.83.1/core/src/main/java/io/grpc/internal/ClientCallImpl.java)
 
 ```java
 // Установка deadline на клиенте
@@ -929,58 +973,40 @@ GetUserResponse response = blockingStub
     .withDeadlineAfter(5, TimeUnit.SECONDS)
     .getUser(request);
 
-// Альтернативно — абсолютный deadline
-Deadline deadline = Deadline.after(3, TimeUnit.SECONDS);
-GetUserResponse response = blockingStub
+// Альтернативно: готовый объект Deadline
+Deadline deadline = Deadline.after(5, TimeUnit.SECONDS);
+GetUserResponse responseWithDeadline = blockingStub
     .withDeadline(deadline)
     .getUser(request);
 ```
 
-**Проверка deadline на сервере:**
+**Проверка дедлайна на сервере.** Контекст может быть отменён и без дедлайна. `getDeadline()` возвращает `null`, если дедлайн не задан. Длительную работу нужно останавливать самостоятельно. В примере проверка выполняется между шагами. [Context.getDeadline()](https://grpc.github.io/grpc-java/javadoc/io/grpc/Context.html#getDeadline())
 
 ```java
 @Override
 public void getUser(GetUserRequest request,
                     StreamObserver<GetUserResponse> responseObserver) {
-    // Проверить, не истёк ли deadline до начала работы
-    if (Context.current().isCancelled()) {
-        responseObserver.onError(Status.CANCELLED
-            .withDescription("Request already cancelled")
-            .asRuntimeException());
-        return;
-    }
+    Context context = Context.current();
+    Deadline deadline = context.getDeadline();
 
-    // Долгая операция — периодически проверяем deadline
     for (int i = 0; i < steps; i++) {
-        if (Context.current().getDeadline().isExpired()) {
-            responseObserver.onError(Status.DEADLINE_EXCEEDED
-                .withDescription("Processing timed out")
-                .asRuntimeException());
+        if (deadline != null && deadline.isExpired()) {
+            responseObserver.onError(Status.DEADLINE_EXCEEDED.asRuntimeException());
+            return;
+        }
+        if (context.isCancelled()) {
+            responseObserver.onError(Status.CANCELLED.asRuntimeException());
             return;
         }
         processStep(i);
     }
+
+    responseObserver.onNext(buildResponse(request));
+    responseObserver.onCompleted();
 }
 ```
 
-```mermaid
-sequenceDiagram
-    participant Client
-    participant ServiceA
-    participant ServiceB
-
-    Client->>ServiceA: RPC (deadline = 5s)
-    Note over ServiceA: Осталось 4.8s
-    ServiceA->>ServiceB: RPC (deadline = 4.8s, propagated)
-    Note over ServiceB: Осталось 4.5s
-    ServiceB-->>ServiceA: Response
-    ServiceA-->>Client: Response
-```
-
-**Рекомендации:**
-- Всегда задавайте deadline на клиенте — без него зависший сервер заставит вызов висеть бесконечно и держать ресурсы.
-- Deadline пропагируется автоматически, но полагаться на это можно лишь внутри gRPC: на границе с не-gRPC-вызовами (БД, HTTP) дедлайн нужно конвертировать в их собственные таймауты вручную.
-- На сервере перед дорогими операциями проверяйте `Context.current().isCancelled()` — нет смысла начинать работу, если клиент уже не ждёт ответа.
+Для исходящих RPC сохраняйте текущий gRPC `Context` при переносе работы в другой поток. Для вызовов БД или HTTP-клиента передавайте оставшееся время через настройки соответствующего клиента.
 
 <a id="q18"></a>
 
@@ -1157,11 +1183,36 @@ public class JwtServerInterceptor implements ServerInterceptor {
 
 <a id="q23"></a>
 
-## Q23. Как интегрировать gRPC со Spring Boot?
+## Q23. Как зарегистрировать сервис и клиентский stub в Spring gRPC 1.0.3 на Spring Boot 4.0.x?
 
-Голый gRPC ничего не знает о Spring: сервер и каналы пришлось бы поднимать руками и связывать с бинами самому. Стартеры снимают эту рутину — поднимают gRPC-сервер как часть жизненного цикла приложения, регистрируют сервисы и стабы через DI по аннотациям. Есть два основных подхода:
+```text
+Приложение использует официальный Spring gRPC 1.0.3 и Spring Boot 4.0.x.
+Автоконфигурация и серверный транспорт включены. Из user.proto уже сгенерированы UserServiceImplBase и UserServiceBlockingStub.
+Нужно опубликовать реализацию UserServiceImplBase и внедрить клиентский stub для канала user-service в другой Spring-бин.
+```
 
-**1. `net.devh:grpc-spring-boot-starter` (yidongnan) — зрелый, широко используемый:**
+**Официальный Spring gRPC 1.0.3.** Стартер подключает транспорт и автоконфигурацию. Сервер находит Spring-бины типа `BindableService`. Реализацию сгенерированного `UserServiceImplBase` можно зарегистрировать через `@Service` или `@Bean`. Для клиента `@ImportGrpcClients` регистрирует stub как Spring-бин. Альтернатива для ручной конфигурации бина состоит в вызове `UserServiceGrpc.newBlockingStub(channels.createChannel("user-service"))` с внедрённым `GrpcChannelFactory`. [Версии Spring gRPC 1.0](https://docs.spring.io/spring-grpc/reference/1.0/system-requirements.html) · [Сервер](https://docs.spring.io/spring-grpc/reference/1.0/server.html) · [Клиент](https://docs.spring.io/spring-grpc/reference/1.0/client.html)
+
+```groovy
+dependencies {
+    implementation 'org.springframework.grpc:spring-grpc-spring-boot-starter:1.0.3'
+}
+```
+
+В серверном приложении можно переиспользовать реализацию метода из примера ниже, зарегистрировав её через `@Service`. В клиентском приложении настройте именованный канал свойством `spring.grpc.client.channels.user-service.address`, затем импортируйте stub и внедрите его обычным конструктором.
+
+```java
+import org.springframework.grpc.client.ImportGrpcClients;
+
+@Configuration(proxyBeanMethods = false)
+@ImportGrpcClients(target = "user-service", types = UserServiceGrpc.UserServiceBlockingStub.class)
+class UserGrpcClientConfig {
+}
+```
+
+В Spring gRPC 1.0.3 также есть необязательная `org.springframework.grpc.server.service.GrpcService`. Она позволяет, например, привязать интерсепторы к одному сервису. Для внедрения stub в этой версии используют регистрацию Spring-бина, описанную выше. [Исходник @GrpcService в Spring gRPC 1.0.3](https://github.com/spring-projects/spring-grpc/blob/v1.0.3/spring-grpc-core/src/main/java/org/springframework/grpc/server/service/GrpcService.java)
+
+**Сторонний стартер net.devh 3.1.0.RELEASE.** Этот релиз собран со Spring Boot 3.2.4. Для регистрации сервиса используется `net.devh.boot.grpc.server.service.GrpcService`, а для внедрения stub по имени канала используется `net.devh.boot.grpc.client.inject.GrpcClient`. У стартера свой префикс конфигурации `grpc.*`. [Релиз net.devh 3.1.0.RELEASE](https://github.com/grpc-ecosystem/grpc-spring/releases/tag/v3.1.0.RELEASE)
 
 ```groovy
 dependencies {
@@ -1170,7 +1221,8 @@ dependencies {
 ```
 
 ```java
-// Серверный gRPC-сервис — аннотация @GrpcService
+import net.devh.boot.grpc.server.service.GrpcService;
+
 @GrpcService
 public class UserGrpcService extends UserServiceGrpc.UserServiceImplBase {
 
@@ -1206,7 +1258,8 @@ grpc:
 ```
 
 ```java
-// Клиент — аннотация @GrpcClient
+import net.devh.boot.grpc.client.inject.GrpcClient;
+
 @Service
 public class UserClient {
 
@@ -1221,21 +1274,9 @@ public class UserClient {
 }
 ```
 
-**2. Spring gRPC (официальный, с Spring Boot 3.4+):**
+В этом примере клиент использует TLS. Сервер по адресу `user-service:9090` должен принимать TLS и предъявлять сертификат, которому доверяет клиент.
 
-```groovy
-dependencies {
-    implementation 'org.springframework.grpc:spring-grpc-spring-boot-starter'
-}
-```
-
-Предоставляет нативную интеграцию со Spring ecosystem: `@GrpcService`, auto-configuration, Spring Security integration, `@GrpcClient`.
-
-**Выбор подхода:**
-- `net.devh:grpc-spring-boot-starter` (yidongnan) — проверен временем, большое сообщество, стабилен
-- Spring gRPC — официальный проект Spring, активно развивается, лучшая интеграция с Spring экосистемой
-
-Подробнее об экосистеме Spring — в [вопросах по Spring Boot](../frameworks/spring/spring-boot-interview.md).
+Подробнее об экосистеме Spring см. [вопросы по Spring Boot](../frameworks/spring/spring-boot-interview.md).
 
 <a id="q24"></a>
 
@@ -1419,28 +1460,48 @@ gRPC часто выбирают для типизированных межсе�
 
 ## Q32. Какие лучшие практики дизайна proto3 схем нужно знать?
 
-Хорошая proto3-схема — это схема, которую можно безопасно развивать годами, не ломая ни одного клиента. Поэтому большинство практик крутится вокруг одной мысли: эволюция должна быть аддитивной (добавляем, не меняем), а номера полей — неприкосновенны. Ниже — конкретные правила, которые из этого следуют.
-
-**Правила обратной совместимости:**
+Выпущена схема `CreateOrderRequest` v1. Потребители уже перестали использовать `legacy_coupon` и `legacy_eta`. Нужно удалить эти поля из схемы и добавить `promo_code` и `eta`, сохранив совместимость номеров с ранее выпущенной версией.
 
 ```protobuf
-// Версия 1 (стабильная)
+syntax = "proto3";
+
+// Опубликованная v1. После миграции удаляют legacy_coupon и legacy_eta.
+// В новой версии нужны string promo_code и google.protobuf.Timestamp eta.
 message CreateOrderRequest {
   string customer_id = 1;
   repeated OrderLineItem items = 2;
-  // Удалять поля нельзя! Зарезервируйте номера:
-  // reserved 3, 4;
-  // reserved "old_field";
+  string legacy_coupon = 3;
+  int64 legacy_eta = 4;
 }
 
-// Версия 2 (обратно совместимая)
+message OrderLineItem {
+  string product_id = 1;
+  int32 quantity = 2;
+}
+```
+
+**Разбор.** После миграции поле можно удалить. При этом номера 3 и 4 резервируют, чтобы старые бинарные сообщения не начали интерпретироваться как новые поля. Имена удалённых полей тоже рекомендуется зарезервировать, чтобы исключить их повторное использование в схеме с JSON или TextFormat. Резервирование имени не означает, что парсер ProtoJSON начнёт принимать сохранённый JSON со старым полем. Бинарную совместимость, JSON и поведение потребителей проверяют отдельно. [Правила удаления полей proto3](https://protobuf.dev/programming-guides/proto3/#deleting)
+
+Вариант v2 в том же файле с прежним `OrderLineItem`.
+
+```protobuf
+syntax = "proto3";
+
+import "google/protobuf/timestamp.proto";
+
 message CreateOrderRequest {
+  reserved 3, 4;
+  reserved "legacy_coupon", "legacy_eta";
+
   string customer_id = 1;
   repeated OrderLineItem items = 2;
-  // Новые поля — только добавлять, с новыми номерами
-  string promo_code = 5;            // поле 3 и 4 — зарезервированы
+  string promo_code = 5;
   google.protobuf.Timestamp eta = 6;
-  reserved 3, 4;                    // старые номера зарезервированы
+}
+
+message OrderLineItem {
+  string product_id = 1;
+  int32 quantity = 2;
 }
 ```
 
@@ -1450,7 +1511,7 @@ message CreateOrderRequest {
 |----------|----------|
 | **Не переиспользуйте номера полей** | Старые клиенты могут неправильно интерпретировать данные |
 | **`reserved` для удалённых полей** | Предотвращает случайное переиспользование номера |
-| **`optional` для необязательных полей** | В proto3 все поля опциональны по умолчанию; `optional` явно добавляет `has_*` методы |
+| **`optional` для скалярных полей** | Включает явное отслеживание присутствия. Например, Java генерирует `hasPromoCode()` для `optional string promo_code` |
 | **`google.protobuf.Timestamp`** | Вместо `int64` для времени (стандартный тип) |
 | **`google.protobuf.Any`** | Для полиморфных данных (но с осторожностью) |
 | **Enum: первое значение = 0** | В proto3 `0` — default value; нулевое значение — "UNKNOWN"/"UNSPECIFIED" |
@@ -1593,11 +1654,18 @@ class UserGrpcService extends UserServiceGrpc.UserServiceImplBase {
 
 **gRPC Transcoding** позволяет отдать один и тот же сервис сразу в двух видах — как gRPC и как REST/JSON — не дублируя бизнес-логику. Вы размечаете методы в `.proto` аннотациями `google.api.http` (какой HTTP-метод и путь соответствует RPC), а прокси (Envoy, Cloud Endpoints, grpc-gateway) на лету переводит входящие HTTP/JSON-запросы в gRPC-вызовы и обратно. Внутренние сервисы при этом ходят по быстрому gRPC, а внешние клиенты и браузеры — по привычному REST.
 
-**Аннотации в `.proto`:**
+По контракту ниже определите, какие RPC и с какими полями получат запросы `GET /v1/orders/123`, `GET /v1/orders?page_size=20&page_token=abc` и `POST /v1/orders` с JSON `{"customerId":"c1","productIds":["p1"]}` в теле.
 
 ```protobuf
 syntax = "proto3";
+package com.example;
+
 import "google/api/annotations.proto";
+
+// Входы для разбора:
+// GET /v1/orders/123
+// GET /v1/orders?page_size=20&page_token=abc
+// POST /v1/orders с телом {"customerId":"c1","productIds":["p1"]}
 
 service OrderService {
   rpc GetOrder (GetOrderRequest) returns (Order) {
@@ -1616,17 +1684,43 @@ service OrderService {
   rpc ListOrders (ListOrdersRequest) returns (ListOrdersResponse) {
     option (google.api.http) = {
       get: "/v1/orders"
-      // query params маппируются автоматически из полей запроса
     };
   }
 }
 
 message GetOrderRequest {
-  string order_id = 1;  // → path param {order_id}
+  string order_id = 1;
+}
+
+message CreateOrderRequest {
+  string customer_id = 1;
+  repeated string product_ids = 2;
+}
+
+message ListOrdersRequest {
+  int32 page_size = 1;
+  string page_token = 2;
+}
+
+message Order {
+  string id = 1;
+  string status = 2;
+  double total = 3;
+}
+
+message ListOrdersResponse {
+  repeated Order orders = 1;
+  string next_page_token = 2;
 }
 ```
 
-**Конфигурация Envoy для transcoding:**
+**Разбор маппинга.**
+
+- `GET /v1/orders/123` вызывает `GetOrder` с `order_id = "123"`. Поле связано с переменной шаблона пути.
+- `GET /v1/orders?page_size=20&page_token=abc` вызывает `ListOrders` с `page_size = 20` и `page_token = "abc"`. Поля запроса не связаны с путём, а тело в этой привязке не задано.
+- `POST /v1/orders` вызывает `CreateOrder` с `customer_id = "c1"` и `product_ids = ["p1"]`. При `body: "*"` JSON заполняет все поля запроса, которые не связаны с путём. В такой привязке для полей запроса не остаётся query-параметров. [Правила HttpRule](https://github.com/googleapis/googleapis/blob/master/google/api/http.proto)
+
+**Фрагмент конфигурации Envoy для transcoding.** Для `api.pb` сгенерируйте descriptor set из этого `.proto` с `--include_imports`, добавив путь к `google/api/annotations.proto` в `-I`. В `services` укажите полное имя из дескриптора, `com.example.OrderService`. При маршрутизации по умолчанию настройте маршрут к gRPC-кластеру для пути `/com.example.OrderService/<RPC>` после транскодирования. [Конфигурация фильтра Envoy](https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_filters/grpc_json_transcoder_filter)
 
 ```yaml
 http_filters:
@@ -1637,8 +1731,10 @@ http_filters:
       services: ["com.example.OrderService"]
       print_options:
         add_whitespace: true
-        always_print_primitive_fields: true
         preserve_proto_field_names: true
+  - name: envoy.filters.http.router
+    typed_config:
+      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
 ```
 
 **Альтернатива — grpc-gateway (Go):** генерирует reverse-proxy из аннотаций, более популярен в Go-экосистеме.
@@ -1648,7 +1744,7 @@ http_filters:
 ```
 REST: GET /v1/orders/123
   ↓ Envoy transcoder
-gRPC: OrderService.GetOrder({order_id: "123"})
+gRPC: com.example.OrderService.GetOrder({order_id: "123"})
   ↓ gRPC response
 REST: HTTP 200 {"id":"123","status":"DELIVERED","total":99.9}
 ```
