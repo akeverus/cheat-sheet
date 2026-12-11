@@ -98,6 +98,18 @@ updated: "2026-11-09"
 
 ## Q1. (!) Что такое локальный кэш и распределённый кэш?
 
+```mermaid
+flowchart LR
+    subgraph P1["Процесс A"]
+        A["Приложение A"] --- CA["Caffeine"]
+    end
+    subgraph P2["Процесс B"]
+        B["Приложение B"] --- CB["Caffeine"]
+    end
+    A --- R[("Redis")]
+    B --- R
+```
+
 Это два способа разместить кэш относительно приложения. **Локальный** живёт внутри процесса (быстро, но у каждого инстанса свой), **распределённый** — на отдельных серверах (медленнее, но общий для всех). Выбор между ними — это компромисс между латентностью и согласованностью.
 
 **Локальный кэш** — кэш в памяти процесса приложения (`Caffeine`, `Guava Cache`, `Ehcache`).
@@ -127,9 +139,25 @@ graph LR
 
 ## Q2. Что такое многоуровневый кэш (L1/L2)?
 
+```text
+Ключ user:42 отсутствует в L1 (Caffeine) и L2 (Redis).
+В БД хранится User(42, "Анна"). Два вызова getUser(42) идут подряд в одном процессе.
+Контракт чтения: проверяем L1, затем при промахе L2, а при двойном промахе читаем БД.
+При попадании в L2 заполняем L1. После чтения из БД заполняем сначала L2, затем L1.
+Запись завершается до ответа. Операции успешны, данные не меняются, записи
+не истекают и не вытесняются. Какие чтения и записи сделает каждый вызов?
+```
+
+```mermaid
+flowchart LR
+    A["Один процесс<br/>getUser(42), затем getUser(42)"] --- C["L1 Caffeine<br/>user:42 отсутствует"]
+    A --- R[("L2 Redis<br/>user:42 отсутствует")]
+    A --- D[("БД<br/>User(42, Анна)")]
+```
+
 **Многоуровневый кэш** объединяет два слоя, чтобы взять лучшее от каждого: скорость локального кэша и общий второй уровень; согласованность L1 требует отдельной инвалидации. **L1** — локальный (`Caffeine`), **L2** — распределённый (`Redis`).
 
-Логика чтения — сверху вниз: запрос сначала проверяет `L1`; при промахе — `L2`; при промахе в `L2` — источник данных (БД). Результат записывается в оба уровня, чтобы следующий запрос попал уже в `L1`.
+Запрос сначала проверяет `L1`, затем при промахе переходит к `L2`. Если в `L2` тоже нет записи, запрос читает БД. При попадании в Redis значение записывается в Caffeine. При загрузке из БД сервис записывает результат сначала в Redis, затем в Caffeine. Первый вызов читает Caffeine, Redis и БД и заполняет оба кэша. Второй читает только Caffeine и ничего не записывает.
 
 ```mermaid
 flowchart LR
@@ -139,8 +167,8 @@ flowchart LR
     L2 -->|hit| WriteL1[Записать в L1]
     WriteL1 --> Response
     L2 -->|miss| DB[(БД)]
-    DB --> WriteBoth[Записать в L1 + L2]
-    WriteBoth --> Response
+    DB --> WriteL2[Записать в L2]
+    WriteL2 --> WriteL1
 ```
 
 **Пример двухуровневого доступа:**
@@ -242,6 +270,44 @@ maxmemory-policy allkeys-lru
 
 ## Q6. (!) Как работает Spring Cache Abstraction?
 
+```java
+// Режим PROXY. A и B запускают отдельно с пустым кэшем users.
+// Запись 42 есть в БД. usersService внедрён как Spring-бин.
+@Configuration
+@EnableCaching
+class CacheConfig {
+}
+
+@Service
+@RequiredArgsConstructor
+class UsersService {
+    private final UserRepository repository;
+
+    @Cacheable("users")
+    public User findById(long id) {
+        return repository.findById(id).orElseThrow();
+    }
+
+    public User findViaSameInstance() {
+        return this.findById(42);
+    }
+}
+
+// A: usersService.findById(42)
+// B: usersService.findViaSameInstance()
+// В каком сценарии результат появится в кэше users?
+```
+
+```mermaid
+sequenceDiagram
+    participant C as Клиент
+    participant S as Spring-бин UsersService
+    Note over C,S: Независимые сценарии. Каждый начинается с пустым users.
+    C->>S: A. findById(42)
+    C->>S: B. findViaSameInstance()
+    Note over S: B вызывает this.findById(42)
+```
+
 `Spring Cache Abstraction` — единый API кэширования поверх разных провайдеров (`Caffeine`, `Redis`, `EhCache`): код помечается аннотациями, а конкретный кэш меняется в конфигурации без правок бизнес-логики. Включается через `@EnableCaching`, а работает за счёт AOP-прокси: Spring оборачивает бин в прокси, и при вызове метода с `@Cacheable` сначала отрабатывает прокси — проверяет кэш и обращается к самому методу только при промахе.
 
 ```java
@@ -280,14 +346,47 @@ sequenceDiagram
 **Подводные камни (классические вопросы на собеседовании):**
 - **Самовызов не кэшируется.** Внутренний вызов `this.method()` идёт напрямую, минуя прокси, — кэш не сработает. Перехват возможен только когда метод дёргают извне, через бин. Обычно выносят вызываемый метод в отдельный бин; режим AspectJ имеет другую семантику перехвата.
 - Хранение `null` зависит от CacheManager: у Spring `CaffeineCacheManager` оно разрешено по умолчанию через адаптер, а настройки других провайдеров могут отличаться. Чтобы не кэшировать пустой результат, используйте `unless = "#result == null"`.
-- **`@Cacheable` на `private`-методах не работает** — Spring AOP проксирует только публичные методы.
+- Прокси не может перехватить вызов приватного метода с `@Cacheable`.
 
 ## Q7. (!) Как использовать @Cacheable, @CacheEvict и @CachePut?
+
+```java
+// Вызовы идут через внедрённый Spring-бин в режиме PROXY.
+// products пуст. У Product есть свойство id типа Long. У всех версий товара ID 42L.
+// Товар существует. Обращения к БД и коммиты успешны.
+// Вызовы идут последовательно вне общей внешней транзакции.
+// К началу следующего вызова операции предыдущего вызова с кэшем завершены.
+// Между вызовами нет истечения TTL и других обращений к кэшу.
+@Cacheable(value = "products", key = "#p0", unless = "#result == null")
+public Product findById(Long id) {
+    return productRepository.findById(id).orElse(null);
+}
+
+@CachePut(value = "products", key = "#p0.id")
+@Transactional
+public Product update(Product product) {
+    return productRepository.save(product);
+}
+
+@CacheEvict(value = "products", key = "#p0")
+@Transactional
+public void delete(Long id) {
+    productRepository.deleteById(id);
+}
+
+// findById(42L) → findById(42L) → update(изменённый товар 42)
+// → findById(42L) → delete(42L)
+// Какие методы обращаются к БД и как меняется products?
+```
 
 Три аннотации покрывают полный жизненный цикл записи в кэше, и их легко перепутать:
 - **`@Cacheable`** — для чтения: при промахе выполняет метод и кладёт результат в кэш, при попадании метод вообще не вызывается.
 - **`@CachePut`** — для записи: **всегда** выполняет метод и обновляет кэш свежим значением (в отличие от `@Cacheable`, который при попадании пропускает метод).
 - **`@CacheEvict`** — для удаления: выбрасывает запись из кэша (или весь кэш через `allEntries`).
+
+В этом сценарии каждый вызов видит результат предыдущей операции с кэшем. Первый поиск загружает товар из БД, второй возвращает запись из кэша. Обновление сохраняет товар и помещает в кэш результат `save`. Следующий поиск получает это значение без запроса к БД. Успешное удаление удаляет товар из БД и ключ из кэша.
+
+Spring предоставляет позиционные аргументы SpEL `#p0` и `#p1` независимо от наличия имён параметров в байткоде. `#p0.id` читает свойство первого аргумента, поэтому поиск, обновление и удаление используют один и тот же ключ типа `Long`. [Контекст SpEL в Spring Cache](https://docs.spring.io/spring-framework/reference/integration/cache/annotations.html#cache-spel-context)
 
 Пример с разбором каждого случая:
 
@@ -297,7 +396,7 @@ public class ProductService {
 
     // @Cacheable — кэширует результат; при повторном вызове
     // с тем же ключом метод не выполняется
-    @Cacheable(value = "products", key = "#id",
+    @Cacheable(value = "products", key = "#p0",
                unless = "#result == null")
     public Product findById(Long id) {
         return productRepository.findById(id).orElse(null);
@@ -305,21 +404,21 @@ public class ProductService {
 
     // @Cacheable с составным ключом
     @Cacheable(value = "productSearch",
-               key = "#category + ':' + #page")
+               key = "#p0 + ':' + #p1")
     public List<Product> search(String category, int page) {
         return productRepository.findByCategory(category,
             PageRequest.of(page, 20));
     }
 
     // @CachePut — всегда выполняет метод и обновляет кэш
-    @CachePut(value = "products", key = "#product.id")
+    @CachePut(value = "products", key = "#p0.id")
     @Transactional
     public Product update(Product product) {
         return productRepository.save(product);
     }
 
     // @CacheEvict — удаляет запись из кэша
-    @CacheEvict(value = "products", key = "#id")
+    @CacheEvict(value = "products", key = "#p0")
     @Transactional
     public void delete(Long id) {
         productRepository.deleteById(id);
@@ -334,7 +433,7 @@ public class ProductService {
 
     // @Caching — комбинация аннотаций
     @Caching(
-        put = @CachePut(value = "products", key = "#product.id"),
+        put = @CachePut(value = "products", key = "#p0.id"),
         evict = @CacheEvict(value = "productSearch",
                             allEntries = true)
     )
@@ -348,7 +447,7 @@ public class ProductService {
 **Ключевые параметры:**
 - `value` / `cacheNames` — имя кэша
 - `key` — SpEL-выражение для ключа (по умолчанию — все аргументы метода)
-- `condition` — условие кэширования (SpEL): `condition = "#id > 10"`
+- `condition` задаёт условие кэширования, например `condition = "#p0 > 10"`
 - `unless` — условие исключения результата: `unless = "#result.size() == 0"`
 - `sync = true` — синхронизация вычисления одного ключа в рамках возможностей провайдера; между инстансами координация не гарантируется
 
@@ -462,6 +561,7 @@ public class RedisCacheConfig {
 Несколько `CacheManager` нужны, когда разным данным подходят разные хранилища. **Типичный сценарий:** `Caffeine` для горячих локальных данных (минимальная латентность) + `Redis` для общего кэша между инстансами. Один бин помечают `@Primary` — он используется по умолчанию; остальные выбирают явно через `cacheManager = "..."` в аннотации.
 
 ```java
+// Кастомного CacheResolver и CachingConfigurer в контексте нет.
 @Configuration
 @EnableCaching
 public class MultiCacheConfig {
@@ -489,11 +589,9 @@ public class MultiCacheConfig {
 @Service
 public class ProductService {
 
-    // Использует Primary (Caffeine)
     @Cacheable("hotData")
     public Product getHotProduct(Long id) { ... }
 
-    // Явно указан Redis CacheManager
     @Cacheable(value = "allProducts",
                cacheManager = "redisCacheManager")
     public Product getProduct(Long id) { ... }
@@ -501,6 +599,20 @@ public class ProductService {
 ```
 
 ## Q11. (!) Что такое Cache-Aside (Lazy Loading)?
+
+```text
+Кэш пуст. Он предоставляет get(key), put(key, value) и delete(key).
+БД содержит User(42). Два последовательных чтения user:42 идут через приложение.
+После первого чтения запись должна быть в кэше. Между чтениями она не истекает.
+Кто должен обратиться к БД при промахе и кто заполнит кэш?
+```
+
+```mermaid
+flowchart LR
+    R["Два последовательных чтения user:42"] --> A["Приложение"]
+    A --- C["Пустой кэш<br/>get, put, delete"]
+    A --- D[("БД<br/>User(42)")]
+```
 
 `Cache-Aside` (он же Lazy Loading) — стратегия, где **кэшем управляет само приложение**, а не кэш-библиотека. Логика простая: при чтении сначала смотрим в кэш; промах — грузим из БД и кладём в кэш. При записи обновляем БД и удаляем ключ из кэша (инвалидируем), чтобы следующее чтение подтянуло свежие данные. «Lazy» — потому что кэш наполняется лениво, только теми данными, которые реально запросили.
 
@@ -559,6 +671,14 @@ Write-Through полезен, когда после записи ожидают 
 
 ## Q13. Что такое Write-Behind (Write-Back)?
 
+```mermaid
+flowchart LR
+    C["Клиент получил подтверждение записи x = 2"] --- O["Наблюдения в момент ответа"]
+    O --- K["Кэш: x = 2"]
+    O --- Q["Надёжная очередь: запись x = 2 зафиксирована"]
+    O --- D[("БД: x = 1")]
+```
+
 **Write-Behind** (Write-Back) — запись принимается кэширующим слоем, а в БД попадает позже асинхронно. Подтверждать успех до надёжной фиксации очереди рискованно: сбой может потерять изменения. В отличие от `Write-Through`, источник здесь обновляется позже; задержка подтверждения зависит от того, фиксируется ли изменение в надёжной очереди до ответа. Батчинг ещё и разгружает БД — десятки изменений превращаются в один `batch UPDATE`.
 
 ```mermaid
@@ -577,6 +697,8 @@ sequenceDiagram
     Worker->>DB: batch INSERT/UPDATE
 ```
 
+В этом сценарии ответ подтверждает приём изменения в надёжную очередь. Применение к БД произойдёт при обработке записи воркером. Чтение напрямую из БД в момент ответа ещё видит `x = 1`.
+
 **Плюсы:** запись может отвечать быстрее прямого сохранения в БД; батчинг снижает нагрузку на источник.
 
 **Минусы:** главный риск — потеря данных, если кэш упадёт до сброса в БД (изменения ещё нигде не зафиксированы); плюс сложнее держать согласованность.
@@ -588,15 +710,17 @@ sequenceDiagram
 **Read-Through** — кэш сам загружает данные из источника при промахе, прозрачно для приложения. Приложение всегда вызывает только `cache.get(key)` и не знает, откуда пришли данные: при попадании — из памяти, при промахе кэш сам дёрнет `CacheLoader`, сходит в БД, запишет результат и вернёт его. Логика «что делать при промахе» вынесена внутрь кэша, а не размазана по коду.
 
 ```java
-// Caffeine Read-Through с CacheLoader
+// Кэш пуст, User(42) существует. Между вызовами TTL не истекает.
 LoadingCache<Long, User> cache = Caffeine.newBuilder()
     .maximumSize(1000)
     .expireAfterWrite(Duration.ofMinutes(10))
     .build(id -> userRepository.findById(id).orElse(null));
 
-// Использование — при промахе автоматически вызовет loader
-User user = cache.get(42L);
+User first = cache.get(42L);
+User second = cache.get(42L);
 ```
+
+Первый `get(42L)` вызывает загрузчик и сохраняет найденного пользователя в кэше. Второй получает ту же запись без загрузки.
 
 **Отличие от `Cache-Aside`:** в `Cache-Aside` приложение управляет логикой загрузки; в `Read-Through` логика инкапсулирована в кэше. В `Spring @Cacheable` — это **cache-aside**, а не read-through; для настоящего read-through нужен `CacheLoader` (`Caffeine`) или `MapLoader` (`Hazelcast`).
 
@@ -612,6 +736,14 @@ User user = cache.get(42L);
 
 ## Q16. (!) Когда использовать TTL, а когда инвалидацию по событию?
 
+```text
+Копия профиля заполнена в 12:00:00, БД обновилась в 12:00:10.
+При штатной доставке изменение должно стать видно в кэше за 2 секунды.
+Если уведомление задержится на 5 минут или потеряется, старая копия
+всё равно не должна выдаваться позже чем через 60 секунд после заполнения.
+Какой контракт хранения и доставки покрывает оба требования?
+```
+
 Короткий ответ: **TTL** ограничивает время устаревания; событие может досрочно инвалидировать копию после изменения, если оно доставлено и обработано. TTL прост, но до истечения запись может оставаться старой. Инвалидация по событию требует публикации, доставки и обработки сообщения.
 
 | Критерий | TTL | Инвалидация по событию |
@@ -625,7 +757,7 @@ User user = cache.get(42L);
 
 ```java
 // TTL задан отдельно в конфигурации кэша.
-// После успешного коммита публикуем событие изменения.
+// Событие публикуется внутри транзакции. Фаза AFTER_COMMIT задана у слушателя.
 @Transactional
 public User update(User user) {
     User saved = userRepository.save(user);
@@ -639,6 +771,8 @@ public void evict(UserChanged event) {
 }
 ```
 
+В этом сценарии TTL отсчитывается от заполнения, а чтения его не продлевают. Событие после успешной фиксации позволяет удалить копию раньше при штатной доставке. Этот предел относится к уже заполненной копии. Если параллельный читатель может повторно записать устаревшее значение, нужны дополнительные меры согласованности (см. Q19).
+
 Для справочников с допустимой задержкой подходит `TTL` с jitter. Для персональных данных окно устаревания согласуют с владельцем и при необходимости добавляют событие; если слушатель в другом процессе, потребуется надёжная доставка. Подробнее о событийной архитектуре в [вопросах по Event-Driven](event-driven-patterns-interview.md).
 
 ## Q17. (!) Что такое cache stampede (thundering herd) и как его избежать?
@@ -650,6 +784,14 @@ public void evict(UserChanged event) {
 Если используется lock, после захвата повторно проверяют кэш, задают срок действия и освобождают блокировку только при совпадении токена владельца. При превышении срока блокировки возможно повторное вычисление, поэтому обещать ровно один запрос к БД нельзя. Подробности — в Q39. [Spring `sync`](https://docs.spring.io/spring-framework/reference/integration/cache/annotations.html), [Redis distributed lock](https://redis.io/docs/latest/develop/use/patterns/distributed-locks/).
 
 ## Q18. Что такое cache penetration и cache avalanche?
+
+```text
+За минуту наблюдаются два независимых всплеска обращений к БД.
+A. Одни и те же 20 ID запрашивают многократно. Таких записей в БД нет.
+B. 50 000 существующих ключей загрузили в одну минуту с одинаковым TTL.
+К концу этого TTL запросы к ним снова начинают читать БД.
+Как различаются причины всплесков и что поможет в каждом случае?
+```
 
 Это две разные патологии нагрузки на БД через кэш. **Penetration** — кэш бесполезен, потому что данных нет в принципе (запросы по несуществующим ключам). **Avalanche** — кэш разом «опустел», потому что множество ключей протухло одновременно. Обе кончаются всплеском запросов в БД, но лечатся по-разному.
 
@@ -673,6 +815,22 @@ private Duration ttlWithJitter(Duration base) {
 ```
 
 ## Q19. (!) Как обеспечить консистентность кэша и БД?
+
+```mermaid
+sequenceDiagram
+    participant W as Писатель
+    participant C as Кэш
+    participant R as Читатель
+    participant D as БД
+    Note over C,D: Изначально x = 1 в обоих хранилищах
+    W->>C: DELETE x
+    R->>C: GET x
+    R->>D: SELECT x
+    R->>C: SET x значением из SELECT
+    W->>D: UPDATE x = 2
+    W->>D: COMMIT
+    Note over C,D: Других операций и истечения TTL нет.<br/>Какое значение в каждом хранилище после COMMIT?
+```
 
 Для `Cache-Aside` обычно сначала фиксируют изменение в БД, затем удаляют ключ из кэша. При Spring-транзакции удаление привязывают к успешному коммиту. Этот порядок уменьшает риск, но не устраняет гонку между параллельным чтением и записью.
 
@@ -714,6 +872,17 @@ SWR подходит публичным каталогам, лентам и др
 
 ## Q21. Что такое cache key design и какие ошибки избегать?
 
+```text
+Четыре запроса к одному поиску каталога
+A. tenant=sever, sort=price.asc, format=v1
+B. tenant=yug, sort=price.asc, format=v1
+C. tenant=sever, sort=price.desc, format=v1
+D. tenant=sever, sort=price.asc, format=v2
+Арендаторы видят разные товары. Сортировка меняет порядок результата,
+v1 и v2 имеют несовместимое представление. Список хранится в общем кэше.
+Какие параметры должны различать записи?
+```
+
 Дизайн ключа — это то, как вы формируете строку-идентификатор записи в кэше. От него напрямую зависят hit ratio и сопровождаемость: плохой ключ либо размывает попадания (слишком много уникальных ключей), либо ломает данные при изменении формата. Цель — ключи **стабильные, осмысленные и с ограниченной кардинальностью**.
 
 **Рекомендации:**
@@ -721,6 +890,8 @@ SWR подходит публичным каталогам, лентам и др
 - Версия в ключе при смене формата сериализации
 - Оценка кардинальности: ключи по id полезны для горячих сущностей, но редкие ключи не должны вытеснять рабочий набор
 - Короткие стабильные ключи: длинные ключи тратят память и усложняют диагностику
+
+В примере ключ должен учитывать арендатора, порядок сортировки и версию формата. Если комбинации параметров слишком многочисленны, ограничьте набор кэшируемых запросов, сохранив все параметры, влияющие на ответ, в ключах тех запросов, которые кэшируются.
 
 **Ошибки:**
 - Высокая кардинальность без контроля — миллионы ключей, низкий hit ratio
@@ -742,7 +913,18 @@ public List<Product> search(String q, String cat,
 
 ## Q22. Как кэшировать списки и пагинированные результаты?
 
+```text
+В кэше есть первые страницы двух запросов каталога.
+У обоих размер страницы 2, сортировка по цене, при равенстве по ID.
+Запрос A отбирает категорию books. Страница содержит [7, 42].
+Запрос B отбирает товары в наличии. Страница содержит [42, 99].
+Товар 42 входит в оба набора. После изменения цены его позиция
+может измениться в обоих наборах. Какие записи кэша затронуты?
+```
+
 Списки кэшировать сложнее, чем отдельные сущности, по двум причинам. Во-первых, каждая комбинация фильтров, сортировки и страницы — это отдельный ключ, и кардинальность взрывается, а hit ratio падает. Во-вторых, любое изменение одной сущности делает устаревшими все списки, в которые она входит, — инвалидация становится неточной. Поэтому списки стараются не кэшировать «как есть».
+
+В этом примере затронуты значение товара и результаты обеих выборок. При кэшировании состава страницы как списка ID смена цены всё равно может сделать старый порядок или содержимое страницы неверными.
 
 **Подходы:**
 
@@ -756,7 +938,8 @@ public List<Product> search(String q, String cat,
 @Cacheable(value = "products", key = "#id")
 public Product findById(Long id) { ... }
 
-// Кэш списка id с коротким TTL (настроен в CacheManager)
+// Пример для одного фиксированного фильтра, порядка и размера страницы.
+// Короткий TTL для productIds задан в CacheManager.
 @Cacheable(value = "productIds",
            key = "'page:' + #page")
 public List<Long> getProductIds(int page) { ... }
@@ -772,6 +955,14 @@ public Product update(Product product) { ... }
 
 ## Q23. (!) Что такое cache serialization и какие форматы предпочтительны?
 
+```text
+Java DTO: record UserProfile(long id, String displayName) {}
+В Redis под ключом profile:v1:42 сохранены байты UTF-8:
+{"id":42,"displayName":"Анна"}
+Кэш profiles хранит только UserProfile. Как восстановить DTO
+при чтении и учесть несовместимое изменение формата?
+```
+
 Сериализация — превращение объекта в байты для хранения в распределённом кэше (`Redis`, `Memcached`) и обратная сборка при чтении. Локальному кэшу (`Caffeine`) она не нужна — объекты лежат в куче как есть; а вот всё, что уходит по сети, сериализовать обязательно. Выбор формата — это компромисс между читаемостью, размером, скоростью и совместимостью версий. JSON удобен для чтения и межъязыкового обмена, бинарный формат может быть компактнее; устойчивость к эволюции зависит от схемы и настроек сериализатора.
 
 | Формат | Плюсы | Минусы |
@@ -781,23 +972,32 @@ public Product update(Product product) { ... }
 | **Java Serialization** | Встроен в JDK | Медленно, небезопасно, не рекомендуется |
 | **Kryo/FST** | Очень быстро, компактно | Только JVM, версионирование |
 
-**Конфигурация JSON-сериализации в Redis:**
+**Конфигурация JSON-сериализации для одного типа в Spring Data Redis 4.0.0**
 
 ```java
-@Bean
-public RedisCacheConfiguration cacheConfiguration() {
-    ObjectMapper mapper = new ObjectMapper()
-        .registerModule(new JavaTimeModule())
-        .activateDefaultTyping(
-            mapper.getPolymorphicTypeValidator(),
-            ObjectMapper.DefaultTyping.NON_FINAL);
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.data.redis.cache.RedisCacheConfiguration;
+import org.springframework.data.redis.serializer.JacksonJsonRedisSerializer;
+import org.springframework.data.redis.serializer.RedisSerializationContext.SerializationPair;
 
-    return RedisCacheConfiguration.defaultCacheConfig()
-        .serializeValuesWith(
-            SerializationPair.fromSerializer(
-                new GenericJackson2JsonRedisSerializer(mapper)));
+@Configuration
+public class ProfileCacheConfig {
+    public record UserProfile(long id, String displayName) {}
+
+    @Bean
+    public RedisCacheConfiguration profileCacheConfiguration() {
+        var serializer = new JacksonJsonRedisSerializer<>(UserProfile.class);
+        return RedisCacheConfiguration.defaultCacheConfig()
+            .disableCachingNullValues()
+            .serializeValuesWith(SerializationPair.fromSerializer(serializer));
+    }
 }
 ```
+
+Эту конфигурацию значений назначают кэшу `profiles` при настройке `RedisCacheManager`. `JacksonJsonRedisSerializer<UserProfile>` читает JSON в заранее известный тип через Jackson 3. При выборе нового формата `profile:v1:42` иллюстрирует версию в пространстве ключей. Фактический ключ Spring Cache также зависит от настроенного префикса и преобразования ключа.
+
+В Spring Data Redis 4.x `GenericJackson2JsonRedisSerializer` устарел и помечен к удалению. Если один кэш должен хранить несколько типов, задайте закрытый перечень допустимых подтипов, например через явное сопоставление логических имён классам. Здесь достаточно одного фиксированного DTO. [JacksonJsonRedisSerializer 4.0.0](https://docs.spring.io/spring-data/redis/docs/4.0.0/api/org/springframework/data/redis/serializer/JacksonJsonRedisSerializer.html) · [GenericJackson2JsonRedisSerializer](https://docs.spring.io/spring-data/redis/docs/current/api/org/springframework/data/redis/serializer/GenericJackson2JsonRedisSerializer.html)
 
 **Важно:** при смене схемы старые записи могут не десериализоваться; используйте версию ключа или управляемую миграцию. Не включайте полиморфную десериализацию недоверенных типов без строгого ограничения допустимых классов. Подробнее о сериализации в [вопросах по Java Serialization](../programming-languages/java/java-serialization-interview.md).
 
@@ -811,7 +1011,16 @@ public RedisCacheConfiguration cacheConfiguration() {
 
 ## Q25. Как кэшировать в микросервисной архитектуре?
 
-Главная сложность — у каждого сервиса свой кэш, а данные принадлежат соседям. Кэш-ключ в сервисе A может истечь по TTL независимо от сервиса B, но досрочно узнать об изменении данных можно только через согласованный механизм уведомления или проверку источника. Поэтому ключевой принцип: **кэшировать чужие данные можно только при контракте на инвалидацию** (событие об изменении), иначе застрянете на устаревших значениях.
+```mermaid
+flowchart LR
+    B["Каталог владеет ценой<br/>price(42): 100 → 120"] --- A["Витрина читает цену"]
+    A --- C["Копия в Caffeine каждого процесса"]
+    A --- R[("Общая копия в Redis витрины")]
+    A --- F["Обе копии могут жить 30 с<br/>без обращения в каталог на каждое чтение"]
+    F --- T["Требование: при штатной работе<br/>новая цена видна во всех процессах за 2 с"]
+```
+
+У каждого сервиса свой кэш, а данные принадлежат соседям. Кэш-ключ в сервисе A может истечь по TTL независимо от сервиса B, но досрочно узнать об изменении данных можно только через согласованный механизм уведомления или проверку источника. Поэтому ключевой принцип: **для чужих данных нужен контракт свежести**. В зависимости от требований он может опираться на уведомления владельца, TTL или проверку источника.
 
 **Принципы:**
 - Локальный кэш в каждом сервисе — быстрый, но инвалидация при изменении в другом сервисе сложна.
@@ -848,26 +1057,49 @@ graph TB
 
 ## Q27. Что такое cache warming и когда его применять?
 
+```text
+После деплоя кэш одного процесса пуст. На 100 самых популярных товаров
+приходится 80% ожидаемых запросов, остальные 20% распределены по 9900 товарам.
+До начала прогрева доступен список ID по убыванию популярности.
+На товар нужен один запрос к БД. Бюджет прогрева: не более 20 запросов к БД в секунду.
+При таком бюджете за каждую секунду успешно завершаются 20 загрузок
+с записью в кэш, пока остаётся не меньше 20 выбранных для прогрева товаров.
+Кэш вмещает 100 товаров. До открытия трафика записи не истекают и не вытесняются.
+Маршрутизатор учитывает readiness. На прогрев перед readiness отведено 10 секунд.
+Что и когда загрузить, чтобы покрыть не менее 80% запросов к открытию трафика?
+```
+
 **Cache warming** (прогрев) — заполнение кэша заранее, до прихода реальных запросов: при старте приложения или по расписанию популярные ключи загружают в кэш «впрок». Зачем: сразу после деплоя или перезапуска кэш пуст («холодный»), и первая волна запросов целиком уходит в БД — это и всплеск нагрузки, и просадка латентности. Прогрев убирает этот провал, делая кэш «тёплым» к моменту, когда на инстанс пойдёт трафик.
 
 ```java
 @Component
 @RequiredArgsConstructor
+@Slf4j
 public class CacheWarmer implements ApplicationRunner {
 
     private final ProductService productService;
 
+    private final RateLimiter warmupLimiter;
+
     @Override
     public void run(ApplicationArguments args) {
-        // Загружаем топ-100 популярных товаров при старте
         List<Long> topIds = productService.getTopProductIds(100);
-        topIds.forEach(productService::findById);
+        for (Long id : topIds) {
+            if (!warmupLimiter.acquirePermission()) {
+                throw new IllegalStateException("Cache warming budget exhausted");
+            }
+            productService.findById(id);
+        }
         log.info("Cache warmed with {} products", topIds.size());
     }
 }
 ```
 
-**Важно:** `ApplicationRunner` выполняется до завершения старта. Небольшой обязательный набор допустимо загрузить синхронно; большой прогрев ограничивают и выносят в фон.
+Загружаем первые 100 ID до открытия трафика. При заданном темпе `100 / 20 = 5` секунд включают чтение из БД и запись в кэш. Все 100 записей остаются в кэше к моменту readiness, поэтому по заданному профилю они покрывают 80% ожидаемых запросов.
+
+В примере `getTopProductIds(100)` берёт ID из уже доступного списка, а `findById` вызывается через Spring-бин и наполняет кэш. Выделенный `RateLimiter` из Resilience4j ограничивает выдачу разрешений. Темп завершения загрузок проверяют отдельно: на него влияют задержка БД, запись в кэш и число одновременно стартующих процессов. [Resilience4j RateLimiter](https://resilience4j.readme.io/docs/ratelimiter)
+
+`ApplicationRunner` выполняется до `ApplicationReadyEvent` и штатного перехода readiness в `ACCEPTING_TRAFFIC`. Контроль readiness позволяет задержать трафик до завершения обязательного прогрева. Большой набор можно догружать в фоне под отдельным бюджетом. [Порядок запуска Spring Boot](https://docs.spring.io/spring-boot/reference/features/spring-application.html)
 
 ## Q28. (!) Что такое cache coherence в распределённом кэше?
 
@@ -960,6 +1192,21 @@ public void cacheWithJitter(String key, Object value,
 
 ## Q32. (!) Как обрабатывать сбои кэша (Redis unavailable)?
 
+```text
+Сервис принимает 1000 чтений/с. Обычно Redis обслуживает 95% чтений.
+Сейчас восемь из десяти обращений к Redis истекают по таймауту.
+На этот сервис БД выделяет не больше 200 чтений/с.
+У части ключей есть локальная копия, которую допустимо вернуть в течение 60 секунд.
+Какая деградация ограничит задержку и сохранит бюджет БД?
+```
+
+```mermaid
+flowchart LR
+    S["Сервис<br/>1000 чтений/с"] --- R[("Redis<br/>8 таймаутов на 10 обращений")]
+    S --- L["Локальные копии части ключей<br/>допустимый возраст до 60 с"]
+    S --- D[("БД<br/>бюджет 200 чтений/с")]
+```
+
 Главное правило: недоступность кэша не должна ронять приложение — кэш это оптимизация, а не источник правды. При падении `Redis` запросы должны деградировать к БД, но **контролируемо**, иначе вся нагрузка, которую держал кэш, разом обрушится на БД и положит уже её.
 
 **Антипаттерн:** при падении `Redis` без ограничений лить весь трафик в БД и параллельно засыпать упавший `Redis` агрессивными retry. Итог — каскадный сбой: перегруженная БД тянет за собой остальное. Поэтому ставят `Circuit Breaker` (быстро отсекать недоступный `Redis`) и локальный fallback-кэш с коротким `TTL` (снять часть нагрузки с БД, пока `Redis` восстанавливается).
@@ -968,46 +1215,67 @@ public void cacheWithJitter(String key, Object value,
 
 ```mermaid
 flowchart TD
-    Request([Запрос]) --> CheckCache{Redis доступен?}
-    CheckCache -->|Да| Redis[Читать из Redis]
-    CheckCache -->|Нет| CB{Circuit Breaker<br/>открыт?}
-    CB -->|Открыт| LocalFallback[Caffeine fallback<br/>короткий TTL]
-    CB -->|Закрыт| TryRedis[Попытка Redis]
-    TryRedis -->|Ошибка| OpenCB[Открыть Circuit Breaker]
-    OpenCB --> DB[(БД)]
-    LocalFallback -.->|miss| DB
-    Redis -->|hit| Response([Ответ])
-    Redis -->|miss| DB
+    Request["Запрос"] --> CB{"Breaker пропускает вызов?"}
+    CB -->|Да| Redis["Читать из Redis с таймаутом"]
+    CB -->|Нет| Local["Проверить допустимую локальную копию"]
+    Redis -->|Ошибка| Local
+    Redis -->|Попадание| Response["Ответ"]
+    Redis -->|Промах| Budget{"Бюджет БД есть?"}
+    Local -->|Копия пригодна| Response
+    Local -->|Копии нет| Budget
+    Budget -->|Да| DB[("БД")]
+    Budget -->|Нет| Reject["Временный отказ"]
     DB --> Response
 ```
 
 ```java
 @Service
-public class ResilientCacheService {
+@RequiredArgsConstructor
+public class ProductReader {
+    private final RedisProductReader redisReader;
+    private final Cache<String, Product> local;
+    private final ProductRepository repository;
+    private final RateLimiter databaseBudget;
 
-    @Autowired
-    private RedisTemplate<String, Object> redis;
+    public Product get(String key) {
+        Product value;
+        try {
+            value = redisReader.get(key);
+        } catch (RedisConnectionFailureException | QueryTimeoutException
+                 | CallNotPermittedException ex) {
+            Product cached = local.getIfPresent(key);
+            if (cached != null) {
+                return cached;
+            }
+            value = null;
+        }
 
-    // Локальный fallback-кэш
-    private final Cache<String, Object> fallback =
-        Caffeine.newBuilder()
-            .maximumSize(500)
-            .expireAfterWrite(Duration.ofMinutes(1))
-            .build();
-
-    @CircuitBreaker(name = "redis", fallbackMethod = "fallbackGet")
-    public Object get(String key) {
-        return redis.opsForValue().get(key);
+        if (value == null) {
+            if (!databaseBudget.acquirePermission()) {
+                throw new ServiceTemporarilyUnavailableException();
+            }
+            value = repository.findByKey(key).orElseThrow();
+        }
+        local.put(key, value);
+        return value;
     }
+}
 
-    // Fallback при недоступности Redis
-    private Object fallbackGet(String key, Exception ex) {
-        log.warn("Redis unavailable, using fallback cache: {}",
-                 ex.getMessage());
-        return fallback.getIfPresent(key);
+@Service
+@RequiredArgsConstructor
+class RedisProductReader {
+    private final RedisTemplate<String, Product> redis;
+
+    @CircuitBreaker(name = "redis")
+    public Product get(String key) {
+        return redis.opsForValue().get(key);
     }
 }
 ```
+
+В примере отдельный бин позволяет применить AOP-перехват к вызову Redis. В Spring Data Redis 4.0.0 адаптер Lettuce преобразует ошибки соединения в `RedisConnectionFailureException`, а таймаут команды в `QueryTimeoutException`. Настройки breaker должны учитывать эти исключения. В примере `acquirePermission()` проверяет бюджет БД без ожидания, когда `timeoutDuration = 0`. При отказе контроллер может вернуть `503`. [LettuceExceptionConverter 4.0.0](https://raw.githubusercontent.com/spring-projects/spring-data-redis/4.0.0/src/main/java/org/springframework/data/redis/connection/lettuce/LettuceExceptionConverter.java) У локального кэша ограничены размер и срок хранения. Чтение локальной копии при отказе Redis не продлевает срок её пригодности.
+
+Resilience4j открывает breaker по результатам окна после `minimumNumberOfCalls`, когда доля ошибок или медленных вызовов достигает настроенного порога. Частота таймаутов во вводных сама по себе не определяет состояние breaker. Бюджет БД проверяют отдельно для каждого чтения из неё, включая штатный промах Redis. Для нескольких инстансов лимит в 200 чтений/с распределяют между ними либо обеспечивают общим ограничителем. [Resilience4j CircuitBreaker](https://resilience4j.readme.io/docs/circuitbreaker)
 
 При восстановлении `Redis` предпочтительнее ленивая загрузка (`Cache-Aside`), а не батчевое заполнение.
 
@@ -1021,20 +1289,39 @@ public class ResilientCacheService {
 
 ## Q34. Как тестировать кэширование (unit, integration)?
 
-Проверяют не сам кэш-провайдер, а что аннотации работают как задумано: при повторном вызове метод реально пропускается, а после `@CacheEvict`/`@CachePut` кэш сбрасывается. Базовый приём — замокать репозиторий и убедиться через `verify(..., times(N))`, что в источник данных сходили ровно столько раз, сколько ожидается. Это разделяет два уровня:
-- **Unit-тесты** — логика кэширования на лёгком `CacheManager` (например, `Caffeine`/`SimpleCacheManager`): попадание, инвалидация, обновление.
+```text
+Spring Boot 4.0, кэширование включено в режиме PROXY.
+В тест внедрён Spring-бин ProductService. Репозиторий заменён моком.
+findById(1L) помечен @Cacheable и при выполнении тела один раз вызывает
+productRepository.findById(1L). Мок возвращает существующий товар.
+update(product1) помечен @CacheEvict с beforeInvocation=false для того же
+кэша и ключа 1L. Его тело успешно вызывает только productRepository.save(product1).
+Кэш локальный, операции с ним выполняются без отложенных изменений.
+Каждый сценарий начинается с пустого кэша и без предыдущих вызовов мока.
+Вызовы последовательны, записи не истекают и не вытесняются по ёмкости.
+A. findById(1L) → findById(1L)
+B. findById(1L) → update(product1) → findById(1L)
+Сколько раз в каждом сценарии вызван productRepository.findById(1L)?
+```
+
+В таком тесте проверяют поведение аннотаций. При попадании в кэш тело метода пропускается. `@CacheEvict` удаляет запись, а `@CachePut` обновляет её. Базовый приём состоит в том, чтобы замокать репозиторий и убедиться через `verify(..., times(N))`, что в источник данных сходили ровно столько раз, сколько ожидается. Это разделяет два уровня:
+- **Тесты Spring-контекста** с моком репозитория проверяют прокси на лёгком `CacheManager` (например, `Caffeine`/`SimpleCacheManager`): попадание, инвалидация, обновление.
 - **Integration-тесты** — реальный `Redis` через `Testcontainers`: сериализация, `TTL`, поведение по сети.
 
-**Unit-тесты:**
+**Тест Spring-контекста в Spring Boot 4.0**
+
+Тестовое приложение включает `@EnableCaching` и использует локальный кэш без отложенных операций. В сценарии A репозиторий получает один `findById(1L)`. В сценарии B первый поиск заполняет кэш, успешный `update(product1)` вызывает только `save(product1)` и затем аннотация инвалидирует ключ. Поиск после обновления снова обращается к репозиторию. Итого два вызова `findById(1L)`. Обычный unit-тест экземпляра, созданного через `new`, проверяет бизнес-логику без перехвата аннотаций.
 
 ```java
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+
 @SpringBootTest
 class ProductServiceCacheTest {
 
     @Autowired
     private ProductService productService;
 
-    @MockBean
+    @MockitoBean
     private ProductRepository productRepository;
 
     @Autowired
@@ -1055,26 +1342,29 @@ class ProductServiceCacheTest {
 
     @Test
     void shouldEvictOnUpdate() {
-        Product p = new Product(1L, "Test");
+        Product original = new Product(1L, "Test");
+        Product product1 = new Product(1L, "Updated");
         when(productRepository.findById(1L))
-            .thenReturn(Optional.of(p));
-        when(productRepository.save(any()))
-            .thenReturn(p);
+            .thenReturn(Optional.of(original), Optional.of(product1));
+        when(productRepository.save(product1)).thenReturn(product1);
 
         productService.findById(1L);
-        productService.update(p); // evict
+        productService.update(product1);
         productService.findById(1L);
 
         verify(productRepository, times(2)).findById(1L);
+        verify(productRepository).save(product1);
     }
 
-    @AfterEach
+    @BeforeEach
     void clearCache() {
         cacheManager.getCacheNames()
             .forEach(name -> cacheManager.getCache(name).clear());
     }
 }
 ```
+
+`@MockBean` устарел с Boot 3.4. В примере Boot 4.0 используется `@MockitoBean` из Spring Framework. [MockBean в Boot 3.4](https://docs.spring.io/spring-boot/3.4/api/java/org/springframework/boot/test/mock/mockito/MockBean.html) · [MockitoBean](https://docs.spring.io/spring-framework/reference/7.0/testing/annotations/integration-spring/annotation-mockitobean.html)
 
 **Integration-тесты:** с реальным `Redis` через `Testcontainers`; проверить запись, чтение, `TTL`, инвалидацию. Подробнее в [вопросах по интеграционному тестированию](../testing/integration-testing-interview.md).
 
@@ -1126,6 +1416,18 @@ Micrometer/Actuator, `Caffeine.stats()` и `Redis INFO stats` дают разн�
 
 ## Q39. (!) Как предотвратить cache stampede с помощью distributed lock?
 
+```text
+Инстансы A и B работают с одним Redis. Ключ user:42 отсутствует в кэше.
+t=0 мс: A получает lock:user:42 с токеном a и lease 100 мс, начинает чтение БД.
+t=100 мс: lease A истекает, значение ещё не записано в кэш.
+t=110 мс: B получает тот же lock с токеном b и lease 100 мс.
+t=111 мс: B проверяет кэш. Значение user:42 ещё отсутствует.
+t=130 мс: A заканчивает загрузку и пытается снять блокировку.
+К этому моменту B ещё не освобождал блокировку, Redis хранит токен b.
+Может ли B тоже начать загрузку? Что произойдёт с lock при безусловном
+удалении из A и при освобождении с проверкой токена?
+```
+
 При stampede на нескольких инстансах распределённая блокировка может ограничить число одновременных вычислений одного ключа. После промаха один клиент пытается взять lock с TTL и уникальным токеном; победитель повторно читает кэш, вычисляет значение и публикует его. Остальные ждут ограниченное время, повторно читают кэш или используют допустимую stale-копию.
 
 ```text
@@ -1143,7 +1445,7 @@ else:
     waitWithBoundedBackoff(); retryReadOrFail()
 ```
 
-TTL защищает от вечной блокировки, но если вычисление длится дольше TTL, другой инстанс может взять lock и тоже обратиться к БД. Поэтому это средство уменьшения stampede, а не гарантия ровно одного запроса. Простое `DEL lock:key` опасно: прежний владелец после истечения TTL может удалить блокировку нового. В Redis 8.4 доступен `DELEX ... IFEQ`; в более старых версиях используют атомарный Lua-скрипт сравнения токена и удаления. Размер TTL, продление, ограничение ожидания и поведение при сбое Redis выбирают по нагрузке. [Redis distributed locks](https://redis.io/docs/latest/develop/use/patterns/distributed-locks/).
+TTL защищает от вечной блокировки, но если вычисление длится дольше TTL, другой инстанс может взять lock и тоже обратиться к БД. Поэтому это средство уменьшения stampede, а не гарантия ровно одного запроса. В этой трассе B может начать вторую загрузку после промаха в t=111 мс. В t=130 мс безусловный `DEL` из A удалит ключ с токеном `b`. Атомарное освобождение по токену `a` сохранит блокировку B. В Redis 8.4 доступен `DELEX ... IFEQ`; в более старых версиях используют атомарный Lua-скрипт сравнения токена и удаления. Размер TTL, продление, ограничение ожидания и поведение при сбое Redis выбирают по нагрузке. [Redis distributed locks](https://redis.io/docs/latest/develop/clients/patterns/distributed-locks/).
 
 ## Q40. (!) Что такое probabilistic early expiration (PER) и как оно работает?
 
