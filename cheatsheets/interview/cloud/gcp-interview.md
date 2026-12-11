@@ -99,7 +99,7 @@ updated: "2026-04-25"
 ## Q2. (!) Как устроены Regions, Zones и Multi-region в GCP?
 
 ```
-Region (us-central1)
+Фрагмент региона us-central1
   ├── Zone us-central1-a
   ├── Zone us-central1-b
   └── Zone us-central1-c
@@ -111,7 +111,7 @@ Region (us-central1)
 - **Zone** представляет отдельную область развёртывания внутри региона. Если распределить реплики по нескольким зонам, сервис сможет продолжить работу на оставшихся репликах при отказе одной зоны. [Регионы и зоны Compute Engine](https://docs.cloud.google.com/compute/docs/regions-zones)
 - **Multi-region** размещает данные в нескольких географических точках. Cloud Storage и Spanner используют разные протоколы репликации и дают разные гарантии при отказе региона.
 
-**Multi-region storage** в Cloud Storage даёт одно имя бакета. Успешная запись подтверждает хранение объекта как минимум в двух зонах исходного региона. Межрегиональная репликация идёт асинхронно. Если исходный регион недоступен до её завершения, чтение может вернуть повторяемую ошибку `500`. Строгая согласованность исключает выдачу устаревшей версии при таком сбое. [Репликация](https://docs.cloud.google.com/storage/docs/availability-durability) · [Согласованность](https://docs.cloud.google.com/storage/docs/consistency)
+**Multi-region storage** в Cloud Storage даёт одно имя бакета. Успешная запись подтверждает хранение объекта как минимум в двух зонах исходного региона. Межрегиональная репликация идёт асинхронно. Если исходный регион недоступен до её завершения, прямое чтение текущего поколения без кеша может вернуть `500`, после которого запрос можно повторить. Такое чтение не подменяет новое поколение старым. [Репликация](https://docs.cloud.google.com/storage/docs/availability-durability) · [Согласованность](https://docs.cloud.google.com/storage/docs/consistency)
 
 В S3 Multi-Region Access Point даёт общий endpoint поверх отдельных бакетов. Репликацию объектов между ними настраивают отдельно. [Репликация для S3 Multi-Region Access Point](https://docs.aws.amazon.com/AmazonS3/latest/userguide/MultiRegionAccessPointBucketReplication.html)
 
@@ -139,63 +139,53 @@ Organization
 **Compute Engine (GCE)** — это IaaS: виртуальные машины, которыми вы управляете сами (ОС, патчи, масштабирование). Прямой аналог AWS EC2.
 
 **Семейства машин (machine types)** — подбираются под профиль нагрузки:
-- **General-purpose** — N1, N2, N2D, E2 (E2 — самые дешёвые, для типовых сервисов).
+- К **General-purpose** относятся N1, N2, N2D, E2 (для типовых сервисов с приоритетом стоимости).
 - **Compute-optimized** — C2, C3 (упор в CPU: вычисления, игровые серверы).
 - **Memory-optimized** — M1, M2, M3 (много RAM: in-memory БД, SAP HANA).
 - **GPU/ускорители** — A2, G2 (NVIDIA), а также TPU для ML.
 
-**Custom machine types** — отличительная фишка GCP: можно задать произвольное число vCPU и объём RAM, а не выбирать из фиксированной сетки размеров, как в AWS. Это позволяет не переплачивать за лишнюю память или CPU.
+**Custom machine types** позволяют подобрать число vCPU и объём памяти в поддерживаемых сериях. Серия задаёт допустимые числа vCPU, диапазон памяти на vCPU и шаг размера памяти. Например, `n2-custom-4-12288` задаёт 4 vCPU и 12 GiB RAM. Подбор размера помогает сократить плату за неиспользуемые ресурсы. [Пользовательские типы машин](https://docs.cloud.google.com/compute/docs/instances/creating-instance-with-custom-machine-type)
 
 **Скидки** (три способа платить меньше):
-- **Sustained Use Discounts** — начисляются **автоматически**, до 30%, если VM работает большую часть месяца. Ничего настраивать не нужно.
+- **Sustained Use Discounts** начисляются **автоматически** для подходящих ресурсов. Размер скидки зависит от серии и использования за месяц. Ничего настраивать не нужно.
 - **Committed Use Discounts** — за обязательство использовать ресурсы 1–3 года; глубже, но требуют планирования.
 - **Spot VMs (бывшие Preemptible)** — до 91% дешевле, но GCP может прервать их в любой момент. Подходят для batch-задач и всего, что переживёт внезапную остановку.
 
 ## Q5. (!) Что такое GKE (Google Kubernetes Engine)?
 
-**GKE** — управляемый Kubernetes от создателей самого K8s, поэтому он считается **золотым стандартом** managed-Kubernetes. GCP берёт на себя control plane, обновления и масштабирование, а вы деплоите рабочие нагрузки.
+**GKE** управляет control plane Kubernetes. Режим кластера определяет, кто настраивает узлы и как оплачиваются ресурсы рабочих нагрузок.
 
-**Два режима** — выбор между контролем и удобством:
-- **Standard** — вы управляете нодами (типы машин, размер пула) и платите за VM. Полный контроль, но и вся ответственность за тюнинг на вас.
-- **Autopilot** (с 2021) — GCP управляет нодами полностью, а вы платите **за поды** (запрошенные CPU/RAM), а не за VM. Меньше операционной нагрузки, сложнее «выстрелить себе в ногу».
+- **Standard**. Команда задаёт типы машин и конфигурацию пулов узлов. Обычные пулы тарифицируются по ресурсам Compute Engine. С Autopilot ComputeClass Google может управлять узлами отдельных workloads в Standard-кластере. [Autopilot ComputeClasses](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/about-autopilot-mode-standard-clusters)
+- **Autopilot**. Google создаёт и обслуживает узлы. Для рабочих нагрузок общего назначения биллинг учитывает запрошенные ресурсы Pod. Для нагрузок, выбирающих конкретную серию машин или ускоритель, может действовать тарификация за весь узел с надбавкой за управление Autopilot. [Сравнение режимов GKE](https://docs.cloud.google.com/kubernetes-engine/docs/resources/autopilot-standard-feature-comparison) · [Тарификация GKE](https://cloud.google.com/kubernetes-engine/pricing)
 
-**Что GKE даёт из коробки:**
-- Автообновление версий K8s (control plane и ноды).
-- Автомасштабирование на двух уровнях: подов (HPA) и самого кластера (добавление нод).
-- **Workload Identity** — поды получают доступ к GCP-сервисам через IAM без хранения JSON-ключей.
-- Multi-cluster service mesh (Anthos) для связки нескольких кластеров.
+GKE поддерживает обновление control plane и узлов. Для автомасштабирования Pod настраивают HPA и метрики, а автомасштабирование узлов выделяет ёмкость под потребности workloads. **Workload Identity Federation for GKE** даёт Pod доступ к Google Cloud API через IAM без файлов с ключами. Для связи сервисов в нескольких кластерах можно использовать Cloud Service Mesh.
 
-**EKS и AKS** догоняют, но первопроходец и эталон зрелости — GKE.
-
-Подробнее — в [Kubernetes](../devops/kubernetes-interview.md).
+Подробнее см. [Kubernetes](../devops/kubernetes-interview.md).
 
 ## Q6. (!) Что такое Cloud Run и управляемые контейнеры?
 
-**Cloud Run** — serverless-платформа для контейнеров: вы отдаёте Docker-образ, а GCP сам его запускает, масштабирует и тарифицирует. Никаких нод и кластеров — золотая середина между «полным» Kubernetes и FaaS.
+**Cloud Run** запускает контейнеры и масштабирует их по нагрузке. Команда поставляет образ и настраивает сервис. В примере образ уже опубликован в Artifact Registry, а контейнер слушает порт 8080.
 
 ```bash
-gcloud run deploy my-service --image gcr.io/my-project/my-image --port 8080
+gcloud run deploy my-service --image us-central1-docker.pkg.dev/my-project/my-repo/my-image --port 8080
 ```
 
-**Чем выгодно отличается от FaaS** (в частности от Lambda):
-- **Масштабирование до нуля** — когда трафика нет, инстансов нет и вы не платите; при запросе они поднимаются автоматически.
-- Запуск **по HTTP** или по событию.
-- Таймаут запроса до **60 минут** против 15 минут у Lambda — годится для долгих операций.
-- До 32 ГБ памяти и 8 vCPU на инстанс.
-- **Несколько одновременных запросов на инстанс** (concurrency), тогда как Lambda обрабатывает один запрос на инстанс. Это резко удешевляет I/O-bound нагрузки: один контейнер тянет десятки параллельных запросов.
-- Поддержка WebSocket, HTTP/2, gRPC — то, что в чистом FaaS обычно недоступно.
+**Особенности сервиса Cloud Run:**
 
-**В 2025** — **самый популярный serverless-вариант в GCP**: для большинства задач он гибче и удобнее, чем Cloud Functions, потому что вы не привязаны к рантайму, а везёте обычный контейнер.
+- При автоматическом масштабировании и минимуме в 0 инстансов сервис может масштабироваться до нуля. Новый запрос запускает инстанс. При минимуме выше нуля сервис сохраняет прогретую ёмкость, за которую может начисляться плата. [Автомасштабирование Cloud Run](https://docs.cloud.google.com/run/docs/about-instance-autoscaling)
+- Запуск по HTTP или через доставку событий на HTTP-эндпоинт. Поддерживаются WebSocket, HTTP/2 и gRPC.
+- Таймаут HTTP-запроса настраивается до 60 минут. Для сравнения, с 19 ноября 2026 года AWS Lambda Event Functions on demand в коммерческих регионах поддерживают таймаут до 30 минут. У Lambda Managed Instances предел зависит от способа вызова. [Таймаут Cloud Run](https://docs.cloud.google.com/run/docs/configuring/request-timeout) · [Обновление лимита AWS Lambda](https://aws.amazon.com/about-aws/whats-new/2026/11/aws-lambda-30-minute-ondemand-event-functions/)
+- До 32 GiB памяти и 8 vCPU на инстанс. Настраиваемая **concurrency** позволяет обслуживать несколько запросов в одном контейнере. AWS Lambda с типом вычислений `Lambda (default)` выполняет один вызов на окружение одновременно. Lambda Managed Instances допускают несколько вызовов в одном окружении. Для I/O-bound сервиса подбирают concurrency по нагрузочному тесту с учётом задержки и лимитов зависимостей. [Лимиты Cloud Run](https://docs.cloud.google.com/run/quotas) · [Lambda Managed Instances](https://docs.aws.amazon.com/lambda/latest/dg/lambda-managed-instances.html)
 
-**Cloud Run Jobs** — отдельный режим для batch-задач, которые выполняются и завершаются (без HTTP-эндпоинта).
+**Cloud Run Jobs** запускает контейнеры для batch-задач. Job завершается после выполнения и не обслуживает HTTP-запросы.
 
 ## Q7. (!) Что такое Cloud Functions (FaaS) в GCP?
 
-**Cloud Functions** — FaaS (Functions as a Service): вы пишете одну функцию-обработчик, а инфраструктуру (запуск, масштабирование) полностью берёт на себя GCP. Прямой аналог AWS Lambda.
+**Cloud Run functions** (прежнее название Cloud Functions) реализует FaaS. Вы пишете обработчик, а Google управляет запуском и масштабированием. Аналог в AWS есть в Lambda.
 
 **Два поколения:**
 - **Gen 1** — изначальный FaaS с рядом ограничений (по таймаутам, ресурсам, concurrency).
-- **Gen 2** (с 2022) — построен поверх Cloud Run, поэтому наследует его возможности: дольше таймаут, больше ресурсов, concurrency. Для новых функций берут именно Gen 2.
+- **Gen 2** развёртывается на Cloud Run и поддерживает более высокие лимиты ресурсов и несколько одновременных запросов на инстанс. Команда `gcloud functions deploy --gen2` в примере использует Cloud Functions v2 API. Cloud Run также позволяет развёртывать функции через собственный API. [Поколения и API](https://docs.cloud.google.com/run/docs/functions/comparison)
 
 **Триггеры** — что запускает функцию: HTTP, Pub/Sub, Cloud Storage (загрузка файла), Firestore (изменение документа), Eventarc (универсальная шина событий).
 
@@ -234,29 +224,29 @@ requirements.txt
 
 **Классы хранения** — это компромисс «цена хранения против частоты доступа»: чем реже читаете, тем дешевле хранение, но выше плата за извлечение.
 - **Standard** — горячие данные, частый доступ.
-- **Nearline** — обращения реже раза в месяц, $0.01/ГБ.
+- **Nearline** для данных, которые читают примерно раз в месяц или реже.
 - **Coldline** — обращения реже раза в квартал.
-- **Archive** — долгосрочный холодный архив, $0.0012/ГБ.
+- **Archive** для долгосрочного холодного архива.
 
 ```text
-Запись новой версии объекта в бакет Cloud Storage с локацией multi-region
-завершилась успешно. До копирования этой версии в другой регион исходный
-регион стал недоступен. Клиент читает объект по прежнему имени бакета.
-Какой результат допускают гарантии чтения Cloud Storage в этот момент?
+Изначально в бакете Cloud Storage с локацией multi-region доступна версия v1.
+PUT версии v2 завершился успешно. До копирования v2 в другой регион исходный
+регион стал недоступен. Клиент делает прямой GET текущего поколения объекта
+по прежнему имени бакета, без кеша. Какой результат допускает Cloud Storage?
 ```
 
 **Чем отличается от S3:**
-- **Единое имя бакета в multi-region.** Запись подтверждается после сохранения в нескольких зонах исходного региона. Cloud Storage асинхронно копирует объект в другой регион. S3 Multi-Region Access Point даёт общий endpoint, который направляет запросы в отдельные бакеты, а репликация настраивается отдельно. [Cloud Storage](https://docs.cloud.google.com/storage/docs/availability-durability) · [S3](https://docs.aws.amazon.com/AmazonS3/latest/userguide/MultiRegionAccessPointBucketReplication.html)
+- **Единое имя бакета в multi-region.** Запись подтверждается после сохранения в нескольких зонах исходного региона. Cloud Storage асинхронно копирует объект в другой регион. S3 Multi-Region Access Point даёт общий endpoint, который направляет запросы в отдельные бакеты, а репликация настраивается отдельно. Если MRAP направит запрос в бакет, где объекта ещё нет, он может вернуть `404`. [Cloud Storage](https://docs.cloud.google.com/storage/docs/availability-durability) · [S3](https://docs.aws.amazon.com/AmazonS3/latest/userguide/MultiRegionAccessPointBucketReplication.html)
 - Версионирование объектов и lifecycle-политики (автоматический перевод в холодные классы или удаление по возрасту).
-- **Строгая согласованность (strong consistency)** для чтения объектов после записи и для listing. В показанном сбое сервис может вернуть повторяемую ошибку `500` до восстановления доступа к новой версии. Изменения IAM распространяются с задержкой, а публично кешируемый объект может выдаваться из кеша. [Согласованность Cloud Storage](https://docs.cloud.google.com/storage/docs/consistency)
+- **Строгая согласованность (strong consistency)** для чтения объектов после записи и для listing. В показанном сбое прямой GET может вернуть `500`, после которого запрос можно повторить. Когда новое поколение доступно, прямой GET возвращает v2. Публичный HTTP-кеш может продолжать выдавать ранее закешированную v1 до истечения её свежести. Изменения IAM распространяются с задержкой. [Согласованность Cloud Storage](https://docs.cloud.google.com/storage/docs/consistency)
 - Права доступа на уровне объекта (как в S3).
 - HMAC-ключи дают **S3-совместимый API**, поэтому многие инструменты, написанные под S3, работают без переделки.
 
-**Egress (исходящий трафик)** у GCP в большинстве случаев **дешевле**, чем у AWS, — это прямое следствие собственной глобальной сети Google.
+**Egress (исходящий трафик)** сравнивают по фактическим объёмам и направлениям передачи данных. [Тарифы Cloud Storage](https://cloud.google.com/storage/pricing) · [Тарифы Amazon S3](https://aws.amazon.com/s3/pricing/)
 
 ## Q10. Что такое Persistent Disks (блочное хранилище)?
 
-**Persistent Disks** — сетевое блочное хранилище для VM в Compute Engine (аналог AWS EBS). Диск подключается к VM и виден как обычный блочный том, но физически живёт в сети, поэтому переживает остановку и пересоздание VM.
+**Persistent Disks** предоставляет сетевое блочное хранилище для VM в Compute Engine (аналог AWS EBS). Диск подключается к VM как сетевой блочный том и сохраняется при остановке VM. При удалении VM настройка `autoDelete` может удалить и том. Для переноса укажите, что диск нужно сохранить, например через `--keep-disks=data` для диска данных, и подключите его к совместимой VM в нужной локации. Для зонального диска это та же зона. [Сохранение диска при удалении VM](https://docs.cloud.google.com/compute/docs/instances/deleting-instance#delete_compute_instances_and_preserve_disks)
 
 **Типы** — выбор по соотношению цена/IOPS:
 - **pd-standard** — HDD, самый дешёвый, для пропускной способности, а не задержки.
@@ -268,19 +258,17 @@ requirements.txt
 
 **Снимки и отказ зоны:**
 - Встроенное расписание снимает диск автоматически. Снимок работающего приложения без подготовки даёт crash-consistent состояние. При восстановлении могут потребоваться журналы ФС и приложения. Для application-consistent снимка нужно завершить текущие транзакции и сбросить записи на диск перед снимком. [Согласованность снимков](https://docs.cloud.google.com/compute/docs/disks/snapshot-best-practices)
-- **Региональный Persistent Disk** синхронно реплицирует данные между двумя зонами региона. При потере зоны восстановление требует VM во второй зоне и переключения приложения. Например, для диска данных можно выполнить `force-attach` на резервной VM, смонтировать том, запустить приложение и переключить трафик. [Переключение региональных дисков](https://docs.cloud.google.com/compute/docs/disks/repd-failover)
+- **Региональный Persistent Disk** синхронно реплицирует данные между двумя зонами региона. При отказе зоны для регионального диска данных с одним писателем выполните `force-attach` к совместимой резервной VM в зоне уцелевшей реплики. После успешного подключения Compute Engine блокирует запись старой VM на этот диск. Затем смонтируйте том, восстановите состояние приложения, проверьте готовность и переключите трафик. В режиме multi-writer операция `force-attach` недоступна. [Переключение региональных дисков](https://docs.cloud.google.com/compute/docs/disks/repd-failover)
 
 ## Q11. Что такое Filestore (управляемый NFS)?
 
-**Filestore** — управляемая файловая система по протоколу NFS (аналог AWS EFS). В отличие от Persistent Disk, который монтируется к одной VM, Filestore даёт **общую файловую систему сразу для многих VM** — то есть POSIX-доступ к одним и тем же файлам.
+**Filestore** даёт нескольким VM доступ к одним и тем же файлам через управляемую файловую систему NFS. Аналог в AWS называется EFS. Persistent Disk в обычном режиме подключается как блочный том к одной VM. У отдельных типов дисков есть режимы совместного блочного доступа, для которых приложение или кластерная ФС координируют работу с данными. [Совместное использование дисков](https://docs.cloud.google.com/compute/docs/disks/sharing-disks-between-vms)
 
-**Уровни (tiers)** — под разный объём и требования к доступности:
-- **Basic** — небольшой объём (до 1 ТБ).
-- **Enterprise** — высокая доступность.
-- **High Scale** — петабайтный масштаб.
-- **Zonal** — в пределах одной зоны.
+- **Basic HDD** и **Basic SSD** поддерживают объём до 63,9 TiB.
+- **Enterprise** подходит для задач с требованиями к региональной доступности.
+- **Zonal** размещается в одной зоне и заменяет прежний High Scale SSD. [Ёмкость по уровням](https://docs.cloud.google.com/filestore/docs/creating-instances) · [Уровень Zonal](https://docs.cloud.google.com/filestore/docs/service-tiers-zonal)
 
-**Сценарий применения:** общие данные для кластера VM — например, медиа-файлы, шаренный код, контент, к которому одновременно обращаются несколько инстансов.
+Пример нагрузки для Filestore: несколько VM одновременно читают и пишут общие медиафайлы по NFS.
 
 ## Q12. (!) Что такое Cloud SQL?
 
@@ -289,34 +277,32 @@ requirements.txt
 **Поддерживаемые движки:** PostgreSQL, MySQL, SQL Server.
 
 **Что даёт «управляемость» на практике:**
-- Автоматические бэкапы и **PITR** (point-in-time recovery) — откат на любой момент в прошлом.
+- Автоматические бэкапы и **PITR** (point-in-time recovery) дают восстановление на выбранный момент в пределах доступной истории. В Cloud SQL for PostgreSQL PITR создаёт отдельный экземпляр. [PostgreSQL PITR](https://docs.cloud.google.com/sql/docs/postgres/backup-recovery/pitr)
 - **High Availability** — синхронная репликация в standby в другой зоне с автоматическим failover при отказе.
 - **Read-реплики** — горизонтальное масштабирование чтения, разгрузка primary.
-- Аутентификация на основе IAM — доступ к БД через те же identity, что и к остальным ресурсам.
+- PostgreSQL и MySQL поддерживают IAM-аутентификацию для входа в БД. У SQL Server IAM регулирует операции Google Cloud с экземплярами и бэкапами, а для входа в СУБД действует отдельная аутентификация. [Аутентификация Cloud SQL for SQL Server](https://docs.cloud.google.com/sql/docs/sqlserver/built-in-authentication)
 - Доступ по приватному IP внутри VPC — БД не торчит в публичный интернет.
 
-Для требовательных PostgreSQL-нагрузок в GCP есть **AlloyDB** (с 2022) — PostgreSQL-совместимая БД с переработанным движком, до ~4 раз быстрее обычного Postgres на транзакционных нагрузках. Это прямой ответ GCP на AWS Aurora.
+Для требовательных PostgreSQL-нагрузок в GCP есть **AlloyDB** (с 2022). Это PostgreSQL-совместимая БД с переработанным движком. Её можно сравнить с Cloud SQL и AWS Aurora на своём профиле транзакций и чтений.
 
 ## Q13. (!) Что такое Cloud Spanner?
 
-**Cloud Spanner** решает задачу, которая раньше считалась невозможной: он сочетает горизонтальное масштабирование NoSQL с ACID-транзакциями и SQL реляционной БД — причём в глобальном масштабе. Уникальный для GCP сервис, аналога ни у AWS, ни у Azure долго не было.
+**Cloud Spanner** сочетает горизонтальное распределение данных с SQL и ACID-транзакциями, в том числе в нескольких регионах.
 
 **За счёт чего это работает:**
 - **Горизонтально масштабируемый SQL** — данные шардируются автоматически, добавление узлов повышает пропускную способность без потери транзакционности.
-- **Строгая внешняя согласованность** держится на **TrueTime** — API с атомными часами в каждом ДЦ. Зная границы погрешности времени, Spanner упорядочивает транзакции глобально без единого узла-координатора.
-- **Доступность «пять девяток»** (99,999%) в multi-region.
+- В режиме **`SERIALIZABLE`** (по умолчанию) Spanner даёт **внешнюю согласованность**. Если одна транзакция завершилась до начала другой, этот порядок сохраняется в наблюдаемой истории. **TrueTime** даёт границы неопределённости времени, которые Spanner использует при выборе времени коммита. [TrueTime и внешняя согласованность](https://docs.cloud.google.com/spanner/docs/true-time-external-consistency)
+- SLA **99,999%** для подходящих многорегиональных конфигураций. [SLA Spanner](https://cloud.google.com/spanner/sla)
 - ACID-транзакции, работающие даже **между регионами**.
 - PostgreSQL-совместимый интерфейс — можно писать привычный SQL.
-- Serverless-режим — не нужно вручную провижинить узлы.
+- В поддерживаемых конфигурациях управляемое автомасштабирование меняет вычислительную ёмкость в заданном диапазоне.
 
 **Сценарии применения:**
 - Глобальные финансовые системы (где недопустимо рассогласование).
 - Multi-region приложения, которым нужна сильная согласованность.
 - Приложения, переросшие один инстанс PostgreSQL по объёму или нагрузке.
 
-**Компромисс — цена.** Spanner стоит дорого ($$$$), поэтому оправдан только на действительно большом масштабе; для маленькой нагрузки переплата огромна.
-
-В **2025** Spanner остаётся единственной по-настоящему глобально распределённой SQL-БД в managed-проде. Конкуренты CockroachDB, YugabyteDB, TiDB — open-source альтернативы той же идеи (distributed SQL), но их вы хостите/эксплуатируете сами.
+Стоимость зависит от редакции, топологии и вычислительной ёмкости. При выборе распределённой SQL-БД можно сравнить Spanner с управляемыми предложениями, например CockroachDB Cloud, по транзакционным гарантиям, задержке между регионами и стоимости нужной топологии. [CockroachDB Cloud](https://www.cockroachlabs.com/cockroachdb/pricing/)
 
 ## Q14. Что такое Firestore?
 
@@ -341,7 +327,7 @@ requirements.txt
 
 **Сильные стороны:**
 - **Петабайтный масштаб** — миллионы операций чтения/записи в секунду.
-- Стабильно **низкая задержка** (~10 мс), которая держится при росте нагрузки.
+- Низкая задержка для доступа по ключу при равномерном распределении нагрузки. Проверяйте хвост задержки на своём профиле запросов.
 - HBase-совместимый API — миграция с HBase без переписывания.
 
 **Важное ограничение:** транзакции **только на уровне одной строки**. Многострочных ACID-транзакций нет — это плата за масштаб, и под неё нужно проектировать модель данных (ключ строки решает всё).
@@ -352,15 +338,15 @@ requirements.txt
 - Персонализация.
 - Раздача ML-фич (feature serving).
 
-**Когда не брать:** Bigtable оправдан только на **большом масштабе** — минимальный кластер стоит от $700/месяц, поэтому для небольших данных это переплата.
+**Стоимость** считайте по редакции, региону, числу узлов и объёму хранения с учётом реплик и сетевого трафика. В примере Google один узел Enterprise в Iowa (`us-central1`) за 30 суток даёт `1 × 30 × 24 × $0,65 = $468` только за вычисления. [Тарифы Bigtable](https://cloud.google.com/bigtable/pricing)
 
 ## Q16. Что такое Memorystore (Redis, Memcached)?
 
 **Memorystore** объединяет управляемые in-memory-хранилища Google Cloud. Сервис обслуживает серверы и обновления. Клиент использует протокол выбранного движка. Сопоставимый сервис AWS называется ElastiCache.
 
-- **Memorystore for Redis**. Basic Tier даёт один узел без репликации. Standard Tier реплицирует данные и переключается на реплику при отказе основного узла. [Уровни Redis](https://docs.cloud.google.com/memorystore/docs/redis/redis-tiers)
+- **Memorystore for Redis**. Basic Tier даёт один узел без репликации. Standard Tier реплицирует данные асинхронно и переключается на реплику при отказе основного узла. Если основной узел успел подтвердить `SET`, а реплика ещё не получила изменение, после переключения ключ может отсутствовать. В сценарии с кешем приложение перечитывает значение из базы. [Отказоустойчивость Redis](https://docs.cloud.google.com/memorystore/docs/redis/high-availability-for-memorystore-for-redis) [Уровни Redis](https://docs.cloud.google.com/memorystore/docs/redis/redis-tiers)
 - **Memorystore for Valkey** использует Redis-совместимый протокол. Для высокой доступности выбирают размещение по нескольким зонам и реплики, которые могут стать основными при отказе. [Реплики Valkey](https://docs.cloud.google.com/memorystore/docs/valkey/ha-and-replicas)
-- **Memorystore for Memcached** Google перестал рекомендовать 20 января 2026 года. По опубликованному графику пользоваться сервисом можно до 31 января 2029 года включительно. Для миграции Google рекомендует Valkey. [График вывода Memcached](https://docs.cloud.google.com/memorystore/docs/memcached/deprecation/memcached)
+- **Memorystore for Memcached** Google перестал рекомендовать 20 января 2026 года. После 1 февраля 2027 года создание инстансов ограничат проектами, в которых уже есть Memcached. По опубликованному графику пользоваться сервисом можно до 31 января 2029 года включительно. Для миграции Google рекомендует Valkey. [График вывода Memcached](https://docs.cloud.google.com/memorystore/docs/memcached/deprecation/memcached)
 
 ## Q17. (!) BigQuery — что особенного?
 
@@ -400,16 +386,20 @@ SELECT label, feature1, feature2 FROM `mydataset.training`;
 - Dataflow в режиме **exactly-once streaming** дедуплицирует результаты повторной обработки. Для записи в BigQuery пример использует `STORAGE_WRITE_API` с семантикой exactly-once. Повторный запуск `DoFn` может повторить внешний HTTP-вызов или другой побочный эффект. Такой эффект требует собственной идемпотентности. [Dataflow exactly-once](https://docs.cloud.google.com/dataflow/docs/concepts/exactly-once) · [Запись в BigQuery](https://docs.cloud.google.com/dataflow/docs/guides/write-to-bigquery)
 - Готовая интеграция с BigQuery, Pub/Sub, GCS.
 
-Один запуск читает либо исторический файл из Cloud Storage, либо поток Pub/Sub. В обоих входах одна строка содержит один тип события. Batch пишет суммарные числа по всему входу, streaming пишет числа по минутным окнам времени событий. Для двух запусков задают отдельные выходные таблицы.
+Один запуск читает либо исторический файл из Cloud Storage, либо поток Pub/Sub. В обоих входах полезная нагрузка содержит тип события. Издатель Pub/Sub также ставит время возникновения события в атрибут `event_time` в формате RFC 3339. Для двух запусков задают отдельные выходные таблицы.
 
 ```java
-// Вход каждого запуска содержит по одному типу события в строке.
-// Для потока Dataflow настроен на режим exactly-once.
+// Java Beam 2.78.0, Dataflow в режиме exactly-once для потока.
 // file: gs://demo-events/history.txt, topic: projects/demo-project/topics/events.
-// table: project:dataset.table. Поля: event_type STRING, event_count INT64.
+// В Pub/Sub получены два сообщения с телом view:
+// event_time=2026-12-11T10:00:58Z, публикация в 10:01:02 UTC;
+// event_time=2026-12-11T10:01:10Z, публикация в 10:01:11 UTC.
+// Оба сообщения поступили до закрытия их окон по watermark.
+// table: project:dataset.table.
 PCollection<String> events;
 if (streaming) {
-    events = pipeline.apply(PubsubIO.readStrings().fromTopic(topic))
+    events = pipeline.apply(PubsubIO.readStrings().fromTopic(topic)
+            .withTimestampAttribute("event_time"))
         .apply(Window.into(FixedWindows.of(Duration.standardSeconds(60))));
 } else {
     events = pipeline.apply(TextIO.read().from(file));
@@ -417,30 +407,55 @@ if (streaming) {
 
 TableSchema schema = new TableSchema().setFields(List.of(
     new TableFieldSchema().setName("event_type").setType("STRING"),
-    new TableFieldSchema().setName("event_count").setType("INT64")
+    new TableFieldSchema().setName("event_count").setType("INT64"),
+    new TableFieldSchema().setName("window_start").setType("TIMESTAMP")
+        .setMode("NULLABLE")
 ));
 
-BigQueryIO.Write<KV<String, Long>> write = BigQueryIO.<KV<String, Long>>write()
+PCollection<TableRow> rows = events.apply(Count.<String>perElement())
+    .apply(ParDo.of(new DoFn<KV<String, Long>, TableRow>() {
+        @ProcessElement
+        public void process(@Element KV<String, Long> count, BoundedWindow window,
+                            OutputReceiver<TableRow> out) {
+            TableRow row = new TableRow()
+                .set("event_type", count.getKey())
+                .set("event_count", count.getValue());
+            if (window instanceof IntervalWindow) {
+                IntervalWindow interval = (IntervalWindow) window;
+                row.set("window_start", interval.start().toString());
+            }
+            out.output(row);
+        }
+    }))
+    .setCoder(TableRowJsonCoder.of());
+
+BigQueryIO.Write<TableRow> write = BigQueryIO.writeTableRows()
     .to(table)
     .withSchema(schema)
-    .withFormatFunction(count -> new TableRow()
-        .set("event_type", count.getKey())
-        .set("event_count", count.getValue()))
     .withWriteDisposition(BigQueryIO.Write.WriteDisposition.WRITE_APPEND)
     .withMethod(BigQueryIO.Write.Method.STORAGE_WRITE_API);
 
 if (streaming) {
     write = write.withTriggeringFrequency(Duration.standardSeconds(5));
 }
-
-events.apply(Count.<String>perElement()).apply(write);
+rows.apply(write);
 ```
 
-Для запуска этого фрагмента нужен Java Beam SDK с коннекторами Google Cloud, настроенный DataflowRunner и существующий набор данных BigQuery. Для потокового запуска включают streaming и выбирают режим exactly-once. В примере таблица хранит только тип и число, поэтому для анализа отдельных интервалов в неё также нужно записывать границы окон. Учитывайте опоздавшие события и обрабатывайте ошибки записи отдельно.
+Для запуска нужны коннекторы Beam для Google Cloud, DataflowRunner и существующий набор данных BigQuery. Для потока включите streaming в режиме exactly-once. После закрытия окон результат для двух сообщений такой:
 
-**Сравнение:** против AWS Kinesis Data Analytics и Azure Stream Analytics Dataflow считается более зрелым. Он конкурирует со Spark Streaming и Flink, но главное отличие — Dataflow **полностью управляемый**: кластер не нужно поднимать и тюнить, что заметно упрощает эксплуатацию.
+```text
+event_type | event_count | window_start (UTC)
+view       | 1           | 2026-12-11T10:00:00Z
+view       | 1           | 2026-12-11T10:01:00Z
+```
 
-Подробнее — в [Flink](../data-engineering/apache-flink-interview.md) (для сравнения streaming-движков).
+Без `withTimestampAttribute` оба сообщения попали бы в окно с началом 10:01 по времени публикации. В batch счёт идёт по всему файлу и `window_start` остаётся `NULL`. Пятисекундный интервал регулирует запись готовых результатов в BigQuery. Минутные окна закрываются по watermark. Для опоздавших сообщений выберите политику обработки, а ошибки записи разбирайте отдельно. [Метки времени Pub/Sub в Dataflow](https://docs.cloud.google.com/dataflow/docs/concepts/streaming-with-cloud-pubsub#timestamps_and_watermarks) · [Beam 2.78.0, BigQueryIO.Write](https://beam.apache.org/releases/javadoc/2.78.0/org/apache/beam/sdk/io/gcp/bigquery/BigQueryIO.Write.html)
+
+В режиме exactly-once Dataflow по умолчанию распознаёт повторную доставку по ID сообщения Pub/Sub. Две успешные публикации одного бизнес-события могут получить разные ID и обе войти в счётчик. Для дедупликации таких публикаций издатель передаёт стабильный идентификатор события в атрибуте, по которому настроен коннектор. [Дедупликация коннектора Pub/Sub](https://docs.cloud.google.com/dataflow/docs/concepts/streaming-with-cloud-pubsub)
+
+**Сравнение:** для обработки потока также используют Spark Structured Streaming и Flink, в том числе в управляемых сервисах. Dataflow запускает Beam и берёт на себя управление воркерами.
+
+Подробнее см. [Flink](../data-engineering/apache-flink-interview.md).
 
 ## Q19. Чем Pub/Sub отличается от Kafka?
 
@@ -455,27 +470,21 @@ events.apply(Count.<String>perElement()).apply(write);
 - **Ordering keys** — гарантия порядка в рамках одного ключа (аналог FIFO).
 - Валидация схем сообщений.
 
-**Pub/Sub против Kafka** — главный компромисс «удобство против контроля и задержки»:
-- Pub/Sub полностью управляемый: нет кластеров, нет планирования партиций, автомасштабирование «из коробки».
-- Платой за это идёт более высокая задержка (обычно 50–200 мс) и меньше тонкого контроля над тем, как устроена доставка.
+**Pub/Sub против Kafka.** В Pub/Sub потребитель подтверждает сообщение через ACK. Для повторной обработки уже подтверждённых сообщений можно настроить хранение и выполнить `seek` к метке времени или снимку. В Kafka потребители отслеживают offset по каждой партиции. Пока данные есть в журнале, группа может заново прочитать нужный диапазон offset. [Повторное чтение в Pub/Sub](https://docs.cloud.google.com/pubsub/docs/replay-overview)
 
-**Когда что брать:**
-- **Pub/Sub** — нужен простой управляемый messaging без эксплуатации инфраструктуры.
-- **Kafka** — нужна низкая задержка, пропускная способность >> 10K сообщений/сек, повтор чтения из исторических offset-ов или богатая экосистема (Kafka Streams, Connect).
+- **Pub/Sub** подходит для управляемого обмена сообщениями с push/pull-подписками без эксплуатации брокеров и партиций.
+- **Kafka** подходит, если нужны управление партициями, повторное чтение по offset или инструменты Kafka Streams и Connect.
+
+Для выбора измерьте p99 и пропускную способность при своём размере сообщений, числе потребителей и требованиях к порядку. Учитывайте квоты Pub/Sub и ограничения выбранного кластера Kafka. [Квоты Pub/Sub](https://docs.cloud.google.com/pubsub/quotas)
 
 ## Q20. Что такое Dataproc (управляемые Hadoop/Spark)?
 
-**Dataproc** — управляемый кластер с экосистемой **Hadoop, Spark, Hive, Presto, Flink**. По сути это «облачный Hadoop по требованию»: вместо постоянно работающего дорогого кластера вы поднимаете его под задачу и гасите после.
+**Managed Service for Apache Spark**, ранее Dataproc, поддерживает два способа запуска.
 
-**Что это даёт:**
-- Поднятие кластера за **~90 секунд** — быстро, поэтому держать его постоянно невыгодно.
-- Автомасштабирование под объём работы.
-- **Посекундная тарификация** — платите ровно за время выполнения.
-- **Эфемерные кластеры** (поднял → выполнил job → удалил) — самый экономичный паттерн.
+- **Кластерный режим** даёт управляемый кластер для Spark и экосистемы Hadoop, включая Hive. Команда выбирает машины, версию образа и компоненты. Можно использовать автомасштабирование или создавать отдельный кластер под задачу и удалять его после выполнения. Посекундный биллинг с минимумом в одну минуту учитывает время работы кластера, включая запуск, простои и завершение. [Биллинг кластерного режима](https://docs.cloud.google.com/managed-spark/docs/resources/faq)
+- **Serverless-режим** запускает Spark-задачи без выделенного командой кластера. Плата за вычисления привязана к ресурсам и времени выполнения задачи. Такой запуск подходит, если задаче достаточно предоставляемой среды исполнения. [Сравнение режимов](https://docs.cloud.google.com/managed-spark/docs/concepts/serverless-spark-compare)
 
-**Когда применять:** legacy-нагрузки на Hadoop/Spark, которые не хочется хостить самостоятельно, или лифт-энд-шифт существующих Spark-джобов в облако.
-
-В **2025** для новых нагрузок чаще берут **Dataflow** (serverless, без управления кластером) или **Spark в Databricks**.
+Кластерный режим удобен для переноса существующих Hadoop/Spark-задач с зависимостью от конкретного образа и компонентов. Для конвейеров на Apache Beam подходит Dataflow. Databricks тоже предлагает управляемую среду Spark.
 
 ## Q21. (!) Как устроены VPC, subnets и firewalls в GCP?
 
@@ -496,18 +505,11 @@ my-vpc (global)
 
 ## Q22. Как работают Cloud CDN и Cloud Load Balancing?
 
-**Cloud Load Balancing** — глобальный балансировщик с **единым anycast-IP**. Одна особенность тянет за собой всё остальное: благодаря anycast пользователи со всего мира подключаются к одному IP, а трафик автоматически уходит в ближайший здоровый регион.
+У **глобального внешнего Application Load Balancer** один глобальный IP в Premium Tier. Anycast доставляет клиентское соединение к точке входа Google. В Cloud Load Balancing также есть региональные варианты и балансировщики L4 для TCP и UDP.
 
-- Автоматически направляет трафик к ближайшему по сети региону.
-- Layer 4 (TCP/UDP) и Layer 7 (HTTP) балансировка.
-- Автомасштабирование без прогрева.
-- Встроенная защита от DDoS (на уровне Google-инфраструктуры).
+**Cloud CDN** кеширует HTTP-ответы в точках присутствия Google. При свежем HIT запрос обслуживается из кеша. При MISS для примера с группами VM запрос идёт в backend, выбранный балансировщиком с учётом сетевой близости, здоровья и доступной ёмкости. Если ближайший регион исчерпал ёмкость, запрос может уйти в более удалённый. [Cloud CDN](https://docs.cloud.google.com/cdn/docs/overview) · [Распределение запросов балансировщиком](https://docs.cloud.google.com/load-balancing/docs/https/request-distribution)
 
-**Cloud CDN** — глобальный CDN, интегрированный с Load Balancing: статика кешируется на edge-точках Google рядом с пользователем.
-
-**Ключевое преимущество:** **единый глобальный IP** для multi-region сервиса. В AWS для похожего поведения нужен Route 53 с latency-based routing и отдельные балансировщики в каждом регионе.
-
-Эта «лучшая в классе» сеть — прямое наследие инфраструктуры, которую Google построил под Search и YouTube.
+В AWS Route 53 может выбирать регион для DNS-ответа. **AWS Global Accelerator** даёт статические anycast IP и направляет трафик к поддерживаемым региональным endpoint, например ALB. [AWS Global Accelerator](https://docs.aws.amazon.com/global-accelerator/latest/dg/what-is-global-accelerator.html)
 
 ## Q23. (!) IAM в GCP — отличия от AWS?
 
@@ -530,9 +532,9 @@ gcloud projects add-iam-policy-binding PROJECT_ID \
   --condition=None
 ```
 
-**Наследование по иерархии:** Organization → Folder → Project → Resource. Роль, выданная на верхнем уровне, действует на всё, что ниже, — поэтому политики удобно задавать один раз на папке/проекте, а не на каждом ресурсе.
+**Наследование по иерархии** идёт от организации через папку и проект до ресурса. Унаследованная allow-привязка распространяет применимые к ресурсу разрешения роли. Эффективный доступ зависит и от других политик. Например, подходящая deny-политика блокирует разрешение из allow-привязки. [Типы политик IAM](https://docs.cloud.google.com/iam/docs/policy-types)
 
-**Роль AWS IAM** является идентичностью с политикой доверия, которая определяет, кто может её принять. Политики разрешений определяют доступ сессии этой роли. В примере GCP участник остаётся Alice, а привязка на проекте даёт ей разрешения `roles/storage.objectViewer`. [Роли Google Cloud IAM](https://docs.cloud.google.com/iam/docs/roles-overview) · [Команда gcloud](https://docs.cloud.google.com/sdk/gcloud/reference/projects/add-iam-policy-binding) · [Роли AWS IAM](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles.html)
+**Роль AWS IAM** является идентичностью с политикой доверия, которая определяет, кто может её принять. Политики разрешений определяют доступ сессии этой роли. В примере GCP участник остаётся Alice, а команда добавляет безусловную allow-привязку `roles/storage.objectViewer` на проекте. [Роли Google Cloud IAM](https://docs.cloud.google.com/iam/docs/roles-overview) · [Команда gcloud](https://docs.cloud.google.com/sdk/gcloud/reference/projects/add-iam-policy-binding) · [Роли AWS IAM](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles.html)
 
 ## Q24. Что такое service accounts и как их использовать?
 
@@ -542,10 +544,13 @@ gcloud projects add-iam-policy-binding PROJECT_ID \
 gcloud iam service-accounts create my-sa \
   --display-name "My Service Account"
 
-# Attach к VM
+# В активном проекте project и заранее выбранной зоне
 gcloud compute instances create my-vm \
-  --service-account=my-sa@project.iam.gserviceaccount.com
+  --service-account=my-sa@project.iam.gserviceaccount.com \
+  --scopes=https://www.googleapis.com/auth/cloud-platform
 ```
+
+Для вызовов Cloud API с токеном сервисного аккаунта VM нужны и разрешение IAM на целевом ресурсе, и подходящий OAuth scope. `cloud-platform` позволяет ограничивать доступ через IAM: сам scope не даёт разрешений на бакеты. При Storage read-only scope запись может быть запрещена даже при наличии у аккаунта `storage.objects.create`. [Сервисные аккаунты и scopes Compute Engine](https://docs.cloud.google.com/compute/docs/access/service-accounts)
 
 **Рекомендации** (всё крутится вокруг того, чтобы не плодить долгоживущие ключи):
 - **Один SA на нагрузку** — реализует принцип наименьших привилегий: компрометация одного сервиса не открывает доступ остальным.
@@ -554,10 +559,10 @@ gcloud compute instances create my-vm \
 
 ## Q25. (!) Что такое Vertex AI?
 
-**Vertex AI** — единая ML-платформа GCP, объединяющая весь жизненный цикл модели (от экспериментов до прода) в одном месте. До неё ML-сервисы Google были разрознены; Vertex AI собрал их под общим API и интерфейсом, что и есть его главная ценность. Аналог AWS SageMaker.
+**Vertex AI** объединяет инструменты для обучения, оценки и эксплуатации моделей, от экспериментов до production. Это прежнее имя платформы. В актуальной документации Google использует **Gemini platform**, а в переходных материалах также встречается **Gemini Enterprise Agent Platform**. Для сравнения в AWS есть SageMaker. [Таблица переименований Google](https://docs.cloud.google.com/gemini/platform/name-changes)
 
 **Компоненты покрывают этапы MLOps-цикла:**
-- **Vertex AI Studio** — playground для прототипирования с Gemini.
+- **Studio** (ранее Vertex AI Studio) для прототипирования с Gemini.
 - **Model Garden** — каталог предобученных моделей (Gemini, Llama, Anthropic и др.) для быстрого старта.
 - **Pipelines** — управляемые Kubeflow Pipelines для автоматизации обучения.
 - **Model Registry** — версионирование и каталогизация моделей.
@@ -566,21 +571,19 @@ gcloud compute instances create my-vm \
 - **Endpoints** — раздача модели в прод (model serving) с автомасштабированием.
 - **AutoML** — обучение модели без написания кода.
 
-В **2025** Vertex AI — один из лидеров среди managed-ML-платформ наряду с SageMaker и Azure ML.
+Например, зарегистрируйте v2 модели, разверните её на существующем endpoint с небольшой долей трафика и сравните задержку и качество с v1 перед дальнейшим продвижением.
 
 ## Q26. Что такое Gemini API?
 
-**Gemini** — флагманское семейство больших языковых моделей Google (преемник Bard и PaLM 2), прямой конкурент GPT-4 и Claude. Доступно через API и интегрировано в Vertex AI.
+**Gemini** объединяет модели Google для текста, изображений и других типов входных данных. Семейство доступно через Gemini Developer API и Gemini platform (ранее Vertex AI).
 
 **Линейка моделей** — выбор по компромиссу «скорость/цена против качества»:
 - **Flash-уровень** — быстрые и дешёвые модели для высокого потока запросов.
 - **Pro-уровень** — сбалансированные по цене и качеству, флагман семейства для сложных задач.
 - Google регулярно выпускает новые поколения (Gemini 2.x, 3.x …); конкретные версии и их доступность в Gemini API / Vertex AI стоит сверять с актуальной документацией перед собеседованием.
 
-Пример обращается к **Gemini Developer API** через Python-пакет `google-genai`. Ключ берётся из переменной окружения `GEMINI_API_KEY`.
-
 ```python
-# Gemini Developer API, пакет google-genai
+# Какой API выберет клиент и какой идентификатор уйдёт в запросе?
 import os
 
 from google import genai
@@ -593,9 +596,11 @@ response = client.models.generate_content(
 print(response.text)
 ```
 
+Пакет `google-genai` с `vertexai=False` и ключом из `GEMINI_API_KEY` обращается к **Gemini Developer API**. Клиент отправляет ID из `model`.
+
 **Gemini 3.8 Flash** принимает текст, изображения, видео и аудио. Лимит входа составляет 1 048 576 токенов. Модель поддерживает выполнение кода и grounding через Google Search, если подключить соответствующие инструменты и у проекта есть доступ к ним. Показанный запрос генерирует текст без инструментов. [Карточка модели](https://aistudio.google.com/docs/models/gemini-3.8-flash) · [Google Gen AI SDK](https://aistudio.google.com/docs/libraries)
 
-С 1 декабря 2026 года Gemini Developer API направляет запросы с ID `gemini-2.5-pro` на `gemini-3.8-flash`. В примере указан ID фактически вызываемой модели. [График отключений Gemini](https://aistudio.google.com/docs/deprecations#gemini-2.5-pro-models)
+С 1 декабря 2026 года Gemini Developer API перенаправляет запросы с устаревшим ID `gemini-2.5-pro` на `gemini-3.8-flash` на стороне сервиса. В листинге клиент сразу запрашивает `gemini-3.8-flash`. Для перенаправленных вызовов действуют тарифы 3.8 Flash, а при миграции нужно учесть различия в API. [График отключений Gemini](https://aistudio.google.com/docs/deprecations#gemini-2.5-pro-models)
 
 Подробнее — в [LLM Basics](../ai-ml/llm-basics-interview.md).
 
