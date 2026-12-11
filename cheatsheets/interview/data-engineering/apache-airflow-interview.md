@@ -50,7 +50,7 @@ updated: "2026-05-14"
 
 **Scheduling**
 - [Q11. (!) Как работает scheduling в Airflow?](#q11--как-работает-scheduling-в-airflow)
-- [Q12. (!) Что задают schedule_interval, start_date и catchup?](#q12--что-задают-schedule_interval-start_date-и-catchup)
+- [Q12. (!) Как работают schedule, start_date и catchup в Airflow 3.4.0 и чем заменить schedule_interval из Airflow 2.x?](#q12--что-задают-schedule_interval-start_date-и-catchup)
 - [Q13. Что такое backfill?](#q13-что-такое-backfill)
 - [Q14. (!) Чем execution_date отличается от logical_date?](#q14--чем-execution_date-отличается-от-logical_date)
 
@@ -118,27 +118,25 @@ graph LR
 ## Q3. Архитектура Airflow — компоненты?
 
 ```mermaid
-graph TD
-    UI[Web UI / API]
-    Scheduler[Scheduler<br/>планирует DAG runs]
-    Executor[Executor<br/>запускает tasks]
-    Workers[Workers<br/>исполняют tasks]
-    DB[(Metadata DB<br/>PostgreSQL/MySQL)]
-
-    UI --> DB
-    Scheduler --> DB
+flowchart LR
+    Bundle["Dag bundle · Airflow 3.4.0"] --> Processor[DAG Processor]
+    Processor --> DB[(Metadata DB)]
+    Scheduler <--> DB
     Scheduler --> Executor
-    Executor --> Workers
-    Workers --> DB
+    Executor -.-> Workers
+    Workers <-->|Execution API| API[API Server]
+    API <--> DB
+    UI[Web UI] <--> API
 ```
 
-Как компоненты работают вместе: Scheduler решает *что и когда* запустить, передаёт это Executor'у (выбранная *стратегия* запуска), Executor поднимает Workers, которые делают саму работу, а Metadata DB хранит общее состояние, через которое все компоненты синхронизируются.
+- **DAG Processor** читает Python-файлы из Dag bundle и сохраняет сериализованные определения DAG в Metadata DB.
+- **Scheduler** использует эти определения и состояние запусков, чтобы создавать DAG runs и передавать готовые task instances Executor'у.
+- **Executor** определяет, где и как запустить задачу. Например, LocalExecutor запускает локальные процессы, а KubernetesExecutor запускает задачи в подах.
+- **Workers** исполняют задачи. В Airflow 3 воркер запрашивает контекст и отправляет состояние задачи в API Server через Execution API. Коду задачи прямое подключение к Metadata DB для этого не нужно.
+- **API Server и Web UI** предоставляют доступ к состоянию DAG и операциям управления, например ручному запуску.
+- **Metadata DB** хранит определения и состояние запусков, а также, при стандартной конфигурации, Connections, Variables и XCom.
 
-- **Scheduler** — мозг системы: читает DAG-файлы, по расписанию создаёт DAG runs и отправляет готовые к запуску tasks Executor'у
-- **Executor** — стратегия запуска tasks (Sequential, Local, Celery, K8s); определяет, *где и как* физически выполняются задачи
-- **Workers** — процессы, которые фактически выполняют код tasks
-- **Web UI** — мониторинг статусов, просмотр логов, ручной запуск и перезапуск
-- **Metadata DB** — единый источник правды: состояние DAG-запусков и tasks, connections, variables, XCom. Через неё компоненты не общаются напрямую, а читают/пишут общее состояние
+Отдельные блоки на схеме обозначают роли. В односерверной установке несколько компонентов могут работать на одной машине. [Архитектура Airflow](https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/overview.html)
 
 ## Q4. Зачем metadata DB?
 
@@ -158,58 +156,51 @@ Metadata DB — это **общая память Airflow**: в ней храни
 ## Q5. (!) Как написать простейший DAG?
 
 ```python
-from airflow import DAG
-from airflow.operators.bash import BashOperator
-from airflow.operators.python import PythonOperator
-from datetime import datetime, timedelta
+# Airflow 3.4.0 с установленным Standard Provider.
+# Как идут задачи при успехе и получит ли transform строку "data"?
+from datetime import datetime, timedelta, timezone
 
-default_args = {
-    'owner': 'airflow',
-    'depends_on_past': False,
-    'email_on_failure': True,
-    'retries': 2,
-    'retry_delay': timedelta(minutes=5),
-}
+from airflow.providers.standard.operators.bash import BashOperator
+from airflow.providers.standard.operators.python import PythonOperator
+from airflow.sdk import DAG
+
+
+def extract_data():
+    return "data"
+
 
 with DAG(
-    dag_id='my_etl_pipeline',
-    default_args=default_args,
-    description='Daily ETL',
-    schedule_interval='@daily',
-    start_date=datetime(2025, 1, 1),
+    dag_id="my_etl_pipeline",
+    description="Daily ETL",
+    schedule="@daily",
+    start_date=datetime(2025, 1, 1, tzinfo=timezone.utc),
     catchup=False,
-    tags=['etl'],
+    default_args={
+        "owner": "airflow",
+        "depends_on_past": False,
+        "retries": 2,
+        "retry_delay": timedelta(minutes=5),
+    },
+    tags=["etl"],
 ) as dag:
-
-    def extract_data():
-        return "data"
-
-    extract = PythonOperator(
-        task_id='extract',
-        python_callable=extract_data,
-    )
-
+    extract = PythonOperator(task_id="extract", python_callable=extract_data)
     transform = BashOperator(
-        task_id='transform',
-        bash_command='python /opt/scripts/transform.py',
+        task_id="transform",
+        bash_command="echo transforming",
     )
-
-    load = BashOperator(
-        task_id='load',
-        bash_command='psql -f /opt/scripts/load.sql',
-    )
+    load = BashOperator(task_id="load", bash_command="echo loading")
 
     extract >> transform >> load
 ```
 
 Разбор ключевых частей:
 
-- **`with DAG(...) as dag:`** — объявляет сам пайплайн и его расписание. Все task'и внутри блока автоматически привязываются к этому DAG.
-- **`default_args`** — общие настройки для всех task'ов (владелец, число retries, задержка между ними), чтобы не дублировать их в каждом операторе.
-- **`schedule_interval='@daily'` + `catchup=False`** — запускать раз в сутки и не доганивать пропущенные исторические запуски.
-- **`extract >> transform >> load`** — задаёт зависимости: задачи выполнятся строго в этом порядке.
+- **`with DAG(...) as dag`** задаёт пайплайн. Экземпляры операторов, созданные в этом контексте, входят в его граф.
+- **`default_args`** задаёт общие настройки задач, в том числе владельца, число повторных попыток и задержку между ними.
+- **`schedule="@daily"` и `catchup=False`** задают ежедневное расписание без автоматического запуска всей пропущенной истории. Семантика интервала зависит от timetable (Q12).
+- **`extract >> transform >> load`** задаёт цепочку зависимостей. При стандартном `all_success` следующая задача ждёт успеха предыдущей. `PythonOperator` публикует возвращённую строку в XCom под ключом `return_value` при стандартном `do_xcom_push`. Bash-команда использует только объявленные ей входы. Для передачи строки можно задать `env={"EXTRACTED": "{{ ti.xcom_pull(task_ids='extract', key='return_value') }}"}` и прочитать `"$EXTRACTED"` в Bash.
 
-DAG-файл должен лежать в директории, которую сканирует Scheduler (по умолчанию `dags/`) — иначе Airflow его просто не увидит.
+Помести файл в настроенный Dag bundle, например в каталог `dags/` при стандартной конфигурации. Его разберёт DAG Processor. [Airflow 3 и Standard Provider](https://airflow.apache.org/docs/apache-airflow/3.4.0/release_notes.html#provider-refactor-standardization) · [BashOperator](https://airflow.apache.org/docs/apache-airflow-providers-standard/stable/operators/bash.html)
 
 ## Q6. (!) Что такое operator?
 
@@ -249,13 +240,18 @@ EmptyOperator(task_id='dummy')
 
 ## Q8. Что такое TaskFlow API (Airflow 2.0+)?
 
-**TaskFlow API** — это современный способ писать DAG через декораторы `@dag` и `@task`, при котором пайплайн выглядит как обычный Python-код: функция вызывает функцию, а зависимости и передача данных выводятся автоматически.
-
 ```python
-from airflow.decorators import dag, task
-from datetime import datetime
+# Airflow 3.4.0. Что происходит при разборе файла и что напечатает load при запуске?
+from datetime import datetime, timezone
 
-@dag(schedule_interval='@daily', start_date=datetime(2025, 1, 1), catchup=False)
+from airflow.sdk import dag, task
+
+
+@dag(
+    schedule="@daily",
+    start_date=datetime(2025, 1, 1, tzinfo=timezone.utc),
+    catchup=False,
+)
 def my_pipeline():
 
     @task
@@ -277,13 +273,15 @@ def my_pipeline():
 my_pipeline()
 ```
 
-**Чем лучше классического стиля:**
-- **Читается как обычный код** — `transform(extract())` вместо явных операторов и `>>`
-- **XCom прозрачен** — возвращаемое значение функции автоматически уходит в XCom, а аргумент следующей функции автоматически его подтягивает; не нужно вручную вызывать `xcom_push`/`xcom_pull`
-- **Зависимости выводятся сами** — раз `transform` принимает результат `extract`, Airflow понимает, что `extract` должен отработать первым; явные стрелки не нужны
-- **Меньше boilerplate** — нет ручного создания операторов под каждую функцию
+**TaskFlow API** появился в Airflow 2.0. Вызов декорированной функции при построении DAG регистрирует задачу и возвращает ссылку `XComArg`. Тело функции выполняется позже, внутри task instance. В примере `load` выведет `Loading: [2, 4, 6]` после успешного выполнения двух предыдущих задач.
 
-**Рекомендация:** в новых проектах TaskFlow API предпочтительнее классических операторов; их по-прежнему используют там, где нужен готовый оператор-интеграция (KubernetesPod, SparkSubmit и т.п.).
+**Что упрощают декораторы:**
+- **Композиция вызовов** позволяет записать цепочку как `transform(extract())`
+- **Передача результата** идёт через XCom. Обращаться к `xcom_push` и `xcom_pull` вручную не требуется
+- **Зависимость по входу** Airflow выводит из вызова `transform(data)`, где `data` ссылается на результат `extract`
+- **Декоратор** создаёт оператор для функции.
+
+TaskFlow подходит для собственной логики на Python. Готовые операторы для Kubernetes и Spark можно включать в тот же DAG. [TaskFlow в Airflow 3.4.0](https://airflow.apache.org/docs/apache-airflow/3.4.0/core-concepts/taskflow.html)
 
 ## Q9. (!) Зависимости между tasks?
 
@@ -344,61 +342,123 @@ def my_dag():
 
 ## Q11. (!) Как работает scheduling в Airflow?
 
-Scheduler крутится в бесконечном цикле и на каждой итерации решает, что пора запустить:
-
-1. **Сканирует DAG-файлы** — периодически перечитывает папку `dags/`, чтобы знать актуальные пайплайны и их расписания
-2. **Считает next run** — для каждого DAG по `schedule_interval` определяет, когда должен быть следующий запуск
-3. **Создаёт DAG run** — когда время интервала наступило, заводит запуск со статусом `running`
-4. **Раздаёт готовые tasks** — отправляет Executor'у те задачи, у которых уже выполнены все upstream-зависимости (остальные ждут своей очереди)
-5. **Закрывает run** — когда все tasks завершились, помечает DAG run как `success` или `failed`
-
-Ключевой момент: Scheduler **сам не выполняет** код задач — он только *решает, что и когда* запустить, и передаёт это Executor'у. Поэтому он остаётся лёгким даже при большой нагрузке.
-
-## Q12. (!) Что задают schedule_interval, start_date и catchup?
-
-```python
-DAG(
-    schedule='0 2 * * *',          # cron — каждый день в 2:00
-    schedule='@daily',              # preset
-    schedule=timedelta(hours=6),    # каждые 6 часов
-    start_date=datetime(2025, 1, 1),
-    catchup=False,
-)
+```text
+Airflow 3.4.0. Файл DAG обновился. Новое расписание ещё отсутствует
+в Metadata DB. Позже оно появляется, создаётся очередной DAG run,
+а задача load остаётся в ожидании, пока её предшественник extract не завершится успешно.
+Используется trigger rule all_success, свободный слот есть.
+Какие компоненты отвечают за эти переходы?
 ```
 
-Эти три параметра вместе определяют, *когда* и *за какие периоды* пойдут запуски:
+В Airflow 3 планирование опирается на сериализованный DAG:
 
-- **`schedule`** — как часто запускать. Задаётся cron-строкой, пресетом (`@daily`, `@hourly`) или `timedelta`. Параметр `schedule_interval` — это устаревший алиас (deprecated с 2.x); в Airflow 3.x основной параметр — `schedule`, а дефолт расписания — `None`.
-- **`start_date`** — с какой даты DAG считается «активным»; от неё отсчитываются интервалы.
-- **`catchup`** — что делать с периодами, которые уже прошли к моменту включения DAG. При `catchup=True` Airflow выполнит **все пропущенные** запуски от `start_date` до текущего момента (доганивает историю); при `catchup=False` — только **последний** пропущенный.
+1. **DAG Processor** разбирает файлы из Dag bundles и обновляет сериализованные определения в Metadata DB.
+2. **Scheduler** читает определения и состояние запусков. Для временного расписания timetable определяет, какой запуск допустим следующим и когда он может быть создан.
+3. **Scheduler** создаёт плановый DAG run, когда наступает срок, и переводит его из очереди в выполнение с учётом лимита активных запусков.
+4. **Scheduler** проверяет зависимости, trigger rules, пулы и ограничения параллелизма. Готовые task instances передаёт Executor'у. Код задачи выполняет воркер.
+5. **Scheduler** обновляет итоговый статус DAG run по состоянию конечных задач графа. Например, при `all_success` ошибка в `extract` может привести к `upstream_failed` у конечной `load` и к `failed` у всего запуска.
 
-**Подводный камень:** DAG запускается **в конце интервала**, а не в его начале. Daily-DAG со `start_date` `2025-01-01` физически стартует **2 января** — он обрабатывает данные *за уже завершившийся* день 1 января. Логика проста: чтобы обработать сутки, они должны сначала закончиться.
+[Сериализация DAG](https://airflow.apache.org/docs/apache-airflow/stable/administration-and-deployment/dag-serialization.html) · [Статусы DAG run](https://airflow.apache.org/docs/apache-airflow/3.4.0/core-concepts/dag-run.html)
+
+## Q12. (!) Как работают schedule, start_date и catchup в Airflow 3.4.0 и чем заменить schedule_interval из Airflow 2.x?
+
+<a id="q12--что-задают-schedule_interval-start_date-и-catchup"></a>
+
+```python
+# Airflow 3.4.0. DAG активен с 2025-01-01 00:00 UTC, запусков ещё нет.
+# Когда планировщик сможет создать первый run и какой период он охватит?
+from datetime import datetime, timezone
+
+from airflow.providers.standard.operators.empty import EmptyOperator
+from airflow.sdk import CronDataIntervalTimetable, DAG
+
+with DAG(
+    dag_id="daily_report",
+    schedule=CronDataIntervalTimetable("0 0 * * *", timezone="UTC"),
+    start_date=datetime(2025, 1, 1, tzinfo=timezone.utc),
+    catchup=False,
+) as dag:
+    EmptyOperator(task_id="report")
+```
+
+- **`schedule`** выбирает расписание или timetable. В Airflow 2.x встречается `schedule_interval`. В поздних версиях 2.x уже есть `schedule`, а с 3.0 прежний параметр удалён.
+- **`start_date`** задаёт нижнюю границу, от которой timetable рассматривает плановые срабатывания или интервалы. Конкретную границу определяет расписание.
+- **`catchup`** управляет автоматическим планированием пропущенных периодов. С `True` планировщик догоняет пропущенные интервалы по расписанию. С `False` при активации он рассматривает только последний применимый период. Историю можно запустить отдельно через backfill.
+
+В примере первый run становится доступен для планирования **2 января в 00:00 UTC**. Его интервал равен `[2025-01-01 00:00, 2025-01-02 00:00) UTC`, а `logical_date` совпадает с началом интервала. Фактический старт зависит от доступной ёмкости.
+
+Отдельные варианты значения `schedule` для других DAG:
+
+- `schedule="0 2 * * *"` задаёт ежедневное срабатывание в 02:00 по часовому поясу DAG.
+- `schedule="@daily"` задаёт ежедневное срабатывание в полночь. При стандартном `[scheduler] create_cron_data_intervals=False` в Airflow 3.4.0 используется `CronTriggerTimetable`. В полночь 1 января он может запланировать запуск с `logical_date` 1 января и точечным интервалом в момент срабатывания.
+- `schedule=timedelta(hours=6)` задаёт интервал между срабатываниями в шесть часов. Для шестичасовых окон обработки можно явно задать `DeltaDataIntervalTimetable(timedelta(hours=6))`.
+
+[Timetables в Airflow 3.4.0](https://airflow.apache.org/docs/apache-airflow/3.4.0/authoring-and-scheduling/timetable.html#timetables-comparisons) · [Переход на поле schedule](https://airflow.apache.org/docs/apache-airflow/3.4.0/release_notes.html#unified-scheduling-field)
 
 ## Q13. Что такое backfill?
 
-`Backfill` — это запуск DAG за **прошедшие периоды**: ты вручную просишь Airflow выполнить пайплайн для диапазона исторических дат, как будто он работал тогда.
-
 ```bash
-airflow dags backfill -s 2025-01-01 -e 2025-01-31 my_dag
+# Airflow 3.4.0. Для my_dag задан CronDataIntervalTimetable("0 0 * * *", timezone="UTC").
+# start_date: 2025-01-01 00:00 UTC, end_date не задана.
+# Все пять периодов завершились. На каждую logical_date в 00:00 UTC не более одного run:
+# 01.01 success, 02.01 failed, 03.01 run отсутствует, 04.01 running, 05.01 queued.
+# Другого активного backfill нет. Состояния не меняются, блокировки свободны.
+# За какие даты пойдёт пересчёт и для каких дат появится новый DAG run?
+airflow backfill create --dag-id my_dag \
+    --from-date 2025-01-01T00:00:00Z \
+    --to-date 2025-01-05T00:00:00Z \
+    --reprocess-behavior failed
 ```
 
-Команда создаёт по одному DAG run на каждую дату диапазона. Типичные сценарии: добавили новый DAG и нужно посчитать его за всю прошлую историю; поменяли логику обработки и хотите пересчитать старые данные с новым кодом. Именно здесь критична **идемпотентность** (см. Q2): backfill переписывает уже существующие периоды, и без неё появятся дубли.
+**Backfill** запускает или перезапускает обработку исторических периодов по расписанию DAG. Он нужен, например, чтобы рассчитать историю для нового DAG или обработать старые данные обновлённым кодом.
+
+На пересчёт попадут **2 и 3 января**. В Airflow 3.4.0 для этого непартиционированного DAG существующий `failed` run за 2 января переиспользуется: Airflow сбрасывает состояние его задач и ставит run в очередь backfill. Новая запись DAG run появится только за 3 января. `success` пропускается в режиме `failed`. Если последний run ещё `running` или `queued`, эта дата пропускается во всех трёх режимах.
+
+- `none` создаёт только недостающие run.
+- `failed` также позволяет повторить дату с последним `failed`.
+- `completed` также позволяет повторить дату с последним `success`.
+
+`catchup` управляет автоматической историей, а явный backfill выбирает диапазон и режим отдельно. Сделай запись идемпотентной по интервалу, чтобы повторный расчёт обновлял результат без дублей. [Режимы backfill](https://airflow.apache.org/docs/apache-airflow/3.4.0/core-concepts/backfill.html) · [Реализация повторного запуска в Airflow 3.4.0](https://github.com/apache/airflow/blob/3.4.0/airflow-core/src/airflow/models/backfill.py)
 
 ## Q14. (!) Чем execution_date отличается от logical_date?
 
-Это **одно и то же понятие под двумя именами** — историческое переименование, источник вечной путаницы. Оба обозначают **начало обрабатываемого интервала**, а не момент, когда задача реально запустилась.
-
-- В старых версиях параметр назывался `execution_date`. Имя сбивало с толку: люди читали его как «дата выполнения» (когда запустилось), хотя на деле это «за какой период обрабатываем».
-- С Airflow 2.2+ его переименовали в `logical_date` — «логическая дата процессинга», чтобы подчеркнуть смысл «за какой период», а не «когда запущено». `execution_date` оставлен как deprecated-алиас.
-
 ```python
-@task
-def my_task(**context):
-    logical_date = context['logical_date']  # новое имя
-    execution_date = context['execution_date']  # старое имя (deprecated)
+# Airflow 3.4.0 с Postgres Provider. В my_postgres есть events с event_time типа timestamptz.
+# Плановый run: logical_date 2025-01-01 00:00 UTC, старт 2025-01-02 00:04 UTC.
+# Какие значения получат параметры start и end?
+from datetime import datetime, timezone
+
+from airflow.providers.postgres.hooks.postgres import PostgresHook
+from airflow.sdk import CronDataIntervalTimetable, DAG, get_current_context, task
+
+with DAG(
+    dag_id="daily_event_count",
+    schedule=CronDataIntervalTimetable("0 0 * * *", timezone="UTC"),
+    start_date=datetime(2025, 1, 1, tzinfo=timezone.utc),
+    catchup=False,
+) as dag:
+    @task
+    def count_events():
+        context = get_current_context()
+        hook = PostgresHook(postgres_conn_id="my_postgres")
+        (count,) = hook.get_first(
+            """SELECT count(*) FROM events
+               WHERE event_time >= %(start)s AND event_time < %(end)s""",
+            parameters={
+                "start": context["data_interval_start"],
+                "end": context["data_interval_end"],
+            },
+        )
+        print(count)
+
+    count_events()
 ```
 
-**Подвох (та же история, что в Q12):** для daily-DAG `logical_date = 2025-01-01` означает «обрабатываем данные за 1 января», но сам run произошёл 2 января — после того, как сутки завершились. Поэтому в коде задачи берут именно `logical_date` для фильтрации данных по периоду, а не реальное «сейчас».
+В Airflow 2.x `execution_date` было прежним именем `logical_date` и сохранялось в контексте как устаревший алиас. В контексте задач Airflow 3.x его убрали. `logical_date` идентифицирует запуск. Для отбора данных по времени используются `data_interval_start` и `data_interval_end`.
+
+В примере параметры запроса равны `2025-01-01T00:00:00+00:00` и `2025-01-02T00:00:00+00:00`. Полуоткрытая граница не даёт событию ровно в полночь 2 января попасть сразу в два соседних окна. Сдвиг фактического старта на четыре минуты окно не меняет.
+
+У планового `CronDataIntervalTimetable` логическая дата совпадает с началом окна. Обычный `CronTriggerTimetable` без `interval` даёт точечный интервал, а у asset-triggered DAG в Airflow 3 логической даты может не быть. [Контекст задач Airflow 3.4.0](https://airflow.apache.org/docs/apache-airflow/3.4.0/templates-ref.html#variables) · [Сравнение timetable](https://airflow.apache.org/docs/apache-airflow/3.4.0/authoring-and-scheduling/timetable.html#timetables-comparisons)
 
 ## Q15. (!) Какие executors бывают?
 
@@ -416,19 +476,21 @@ Executor — это стратегия, *где и как* физически з
 
 ## Q16. Чем SequentialExecutor отличается от LocalExecutor?
 
-Оба запускают tasks локально (на той же машине, что и Scheduler), но различаются параллелизмом:
-
-**SequentialExecutor** — выполняет строго **один task за раз**, годится только для dev/отладки и в production не используется. Исторически он был дефолтным «из коробки» и единственным, совместимым с **SQLite** (которая не умеет конкурентный доступ). В Airflow 3.0 SequentialExecutor (вместе с DebugExecutor) **удалён**: дефолтным локальным executor'ом стал LocalExecutor, а SQLite теперь работает с ним через WAL-режим.
-
-**LocalExecutor** — запускает tasks **параллельно** через `multiprocessing` на одной машине; в production его используют с «настоящей» БД (PostgreSQL/MySQL), для локальной отладки в Airflow 3.x допустим и SQLite.
-
-```python
-# airflow.cfg
+```ini
+# Airflow 3.4.0. Два Scheduler на разных хостах используют эту конфигурацию
+# и одну Metadata DB. На каких хостах могут выполняться task instances?
+[core]
 executor = LocalExecutor
-sql_alchemy_conn = postgresql+psycopg2://...
+
+[database]
+sql_alchemy_conn = postgresql+psycopg2://airflow:example@metadata-db/airflow
 ```
 
-LocalExecutor хорош для **небольших инсталляций** (~100 DAG'ов). Его принципиальное ограничение: он привязан к одной машине и **горизонтально не масштабируется** — упёрся в CPU/память сервера, и дальше расти некуда. Когда нагрузка перерастает одну машину, переходят на Celery- или Kubernetes-executor.
+**SequentialExecutor** исторически запускал по одной задаче за раз. Он позволял использовать SQLite для локальной разработки в Airflow 2.x. В Airflow 3.0 SequentialExecutor и DebugExecutor удалены. Для локальной отладки можно использовать LocalExecutor с SQLite в WAL-режиме.
+
+**LocalExecutor** запускает задачи параллельно в локальных процессах Scheduler. У каждого Scheduler свой экземпляр LocalExecutor, поэтому в показанной установке задачи могут выполняться на обоих хостах. Каждый экземпляр расходует CPU и память своего хоста, а `[core] parallelism` ограничивает его параллелизм.
+
+Для общей Metadata DB в такой конфигурации используют PostgreSQL или MySQL. CeleryExecutor и KubernetesExecutor позволяют масштабировать ёмкость исполнения отдельно от числа Scheduler. [LocalExecutor](https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/executor/local.html) · [Удаление SequentialExecutor](https://airflow.apache.org/docs/apache-airflow/3.4.0/release_notes.html#sequentialexecutor-has-been-removed)
 
 ## Q17. (!) CeleryExecutor — как работает?
 
@@ -472,73 +534,121 @@ airflow celery worker
 
 ## Q19. (!) XCom — что это?
 
-**XCom (cross-communication)** — встроенный механизм передачи **небольших данных от одной task к другой** внутри DAG. Нужен потому, что задачи выполняются изолированно (часто в разных процессах или подах) и не могут просто передать друг другу переменную в памяти — XCom прокладывает между ними канал через metadata DB.
-
 ```python
-@task
-def push():
-    return {"key": "value"}  # автоматически push в XCom
+# Airflow 3.4.0. Что получает pull при одном успешном ручном запуске DAG?
+from airflow.sdk import dag, task
 
-@task
-def pull(data):  # автоматически pull
-    print(data)
 
-push() >> pull()
+@dag(schedule=None)
+def xcom_taskflow():
+    @task(multiple_outputs=False)
+    def push():
+        return {"key": "value"}
 
-# Или explicitly
-def push_xcom(**context):
-    context['ti'].xcom_push(key='my_key', value='my_value')
+    @task
+    def pull(data):
+        print(data)
 
-def pull_xcom(**context):
-    value = context['ti'].xcom_pull(key='my_key', task_ids='push')
+    pull(push())
+
+
+xcom_taskflow()
 ```
 
-**Подвох:** XCom хранятся в **metadata DB**, поэтому передавать через них большие данные нельзя — это раздует БД и убьёт её производительность. XCom — только для **мета-информации**: путей к файлам, ID, статусов, небольших словарей.
+**XCom (cross-communication)** передаёт небольшие сериализуемые значения между изолированными задачами. В TaskFlow вызов `push()` при построении DAG создаёт ссылку на будущий XCom. Выражение `pull(push())` также задаёт зависимость. Внутри запуска `pull` получает словарь `{"key": "value"}` из XCom `return_value` задачи `push`.
 
-**Рекомендация:** большие данные пиши в S3/HDFS, а через XCom передавай лишь **путь** к ним. Так задачи обмениваются «адресом» данных, а не самими данными.
+При явной записи и чтении ключа зависимость задаётся отдельно. `task_ids` должен совпадать с ID задачи, которая записала значение:
+
+```python
+from airflow.sdk import dag, get_current_context, task
+
+
+@dag(schedule=None)
+def xcom_explicit():
+    @task
+    def push_xcom():
+        get_current_context()["ti"].xcom_push(key="my_key", value="my_value")
+
+    @task
+    def pull_xcom():
+        value = get_current_context()["ti"].xcom_pull(
+            task_ids="push_xcom",
+            key="my_key",
+        )
+        print(value)
+
+    push_xcom() >> pull_xcom()
+
+
+xcom_explicit()
+```
+
+Стандартный backend хранит XCom в Metadata DB. Можно настроить другой backend, например хранить значения в объектном хранилище. Для крупных результатов ETL удобно сохранять данные в S3 или HDFS и передавать через XCom только путь, ID или небольшие метаданные. [XCom в Airflow 3.4.0](https://airflow.apache.org/docs/apache-airflow/3.4.0/core-concepts/xcoms.html)
 
 ## Q20. Что такое Connections и Variables?
 
-Это два механизма вынести параметры **из кода DAG в конфигурацию**, чтобы не хардкодить их. Разница в назначении: Connections — про *как подключиться к внешней системе*, Variables — про *произвольные настройки*.
-
-**Connections** — учётные данные и адреса внешних систем (хост, порт, логин, пароль). Hooks и операторы обращаются к ним по `conn_id`:
-
 ```python
-from airflow.hooks.postgres_hook import PostgresHook
-hook = PostgresHook(postgres_conn_id='my_postgres')
-df = hook.get_pandas_df("SELECT * FROM users")
+# Airflow 3.4.0 с Postgres Provider 7.1.2.
+# В БД есть users. my_postgres и sales_report_name заданы через UI и ничем не переопределены.
+# Где изменить адрес БД и где изменить название отчёта, сохранив этот DAG?
+from airflow.providers.postgres.hooks.postgres import PostgresHook
+from airflow.sdk import Variable, dag, task
+
+
+@dag(schedule=None)
+def configured_report():
+    @task
+    def print_user_count():
+        report_name = Variable.get("sales_report_name")
+        hook = PostgresHook(postgres_conn_id="my_postgres")
+        (user_count,) = hook.get_first("SELECT count(*) FROM users")
+        print(f"{report_name}: {user_count}")
+
+    print_user_count()
+
+
+configured_report()
 ```
 
-Создаются через UI или CLI, хранятся в metadata DB **в зашифрованном виде** — поэтому пароли не лежат в коде DAG.
+**Connection** описывает подключение к внешней системе: адрес, порт, имя пользователя, пароль и дополнительные параметры. Hook и оператор разрешают настройку по ID `my_postgres`. Если база переехала, можно сменить параметры подключения, сохранив ID.
 
-**Variables** — произвольные значения конфигурации (ключи API, флаги, пути), доступные из любого DAG:
+**Variable** хранит общую настройку приложения, в данном случае `sales_report_name`. Для JSON есть `Variable.get("config", deserialize_json=True)`. В примере чтение настройки и SQL-запрос происходят при выполнении задачи. Вызов фабрики DAG лишь строит граф.
 
-```python
-from airflow.models import Variable
-api_key = Variable.get("my_api_key")
-config = Variable.get("config", deserialize_json=True)
-```
-
-**Рекомендация:** не хранить секреты в Variables — они менее защищены, чем Connections, и видны в UI. Для секретов используй **Secrets Backends** (Vault, AWS Secrets Manager), откуда Airflow подтягивает их на лету.
+Connections и Variables можно задать через UI или CLI для Metadata DB, через переменные окружения или через Secrets Backend. Для записей в Metadata DB Airflow поддерживает шифрование чувствительных значений с Fernet. Пароли и ключи удобно получать из внешнего хранилища секретов, например Vault или AWS Secrets Manager. [PostgresHook](https://airflow.apache.org/docs/apache-airflow-providers-postgres/stable/_api/airflow/providers/postgres/hooks/postgres/index.html) · [Secrets Backend](https://airflow.apache.org/docs/apache-airflow/stable/security/secrets/secrets-backend/index.html)
 
 ## Q21. Чем hook отличается от operator?
 
-Это два слоя одной интеграции. **Hook** — низкоуровневая обёртка над внешней системой (БД, API, S3): он умеет подключаться (берёт креды из Connection) и выполнять отдельные операции. **Operator** — высокоуровневый task поверх hook: он оборачивает работу с системой в готовую задачу DAG. По сути оператор внутри использует hook, добавляя к нему интеграцию со scheduling, retries и контекстом Airflow.
-
 ```python
-# Hook
-hook = PostgresHook(postgres_conn_id='my_postgres')
-records = hook.get_records("SELECT * FROM users")
+# Airflow 3.4.0 с Postgres Provider 7.1.2. Connection my_postgres настроен.
+# В БД есть users с колонкой id. A исполняет готовый SQL, B сравнивает два результата.
+# Что планировщик увидит в графе и откуда оба шага возьмут настройки БД?
+from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
+from airflow.providers.postgres.hooks.postgres import PostgresHook
+from airflow.sdk import DAG, task
 
-# Operator (использует Hook)
-task = PostgresOperator(
-    task_id='insert',
-    postgres_conn_id='my_postgres',
-    sql='INSERT INTO users (name) VALUES (\'Alice\');',
-)
+
+with DAG(dag_id="postgres_checks", schedule=None) as dag:
+    a = SQLExecuteQueryOperator(
+        task_id="a",
+        conn_id="my_postgres",
+        sql="SELECT count(*) FROM users",
+    )
+
+    @task
+    def b():
+        db = PostgresHook(postgres_conn_id="my_postgres")
+        (total,) = db.get_first("SELECT count(*) FROM users")
+        (identified,) = db.get_first("SELECT count(id) FROM users")
+        print(total - identified)
+
+    a >> b()
 ```
 
-**Когда что:** оператор — когда задача — это «выполни SQL/перенеси файл» и под неё есть готовый оператор (декларативно, минимум кода). Hook — когда внутри `PythonOperator`/`@task` нужна гибкая кастомная логика с обращениями к внешней системе.
+В графе две задачи, `a` и `b`. **Operator** задаёт единицу работы для Scheduler, к которой можно применить зависимости, retries и другие параметры задачи. `SQLExecuteQueryOperator` выбирает подходящий hook по типу Connection и выполняет заданный SQL.
+
+**Hook** предоставляет код для подключения и вызовов внешней системы. `PostgresHook` в `b` даёт доступ к той же настройке `my_postgres`. Оба вызова `get_first` выполняются внутри одной task instance, поэтому при повторе `b` Airflow повторяет тело функции целиком. Готовый SQL удобно объявить оператором. Hook нужен, когда несколько вызовов участвуют в логике одной задачи.
+
+`PostgresOperator` удалили в Postgres Provider 6.0.0. Для выполнения SQL теперь используют `SQLExecuteQueryOperator` и передают ID подключения в `conn_id`. [Postgres Provider 6.0.0](https://airflow.apache.org/docs/apache-airflow-providers-postgres/stable/changelog.html#id14) · [SQLExecuteQueryOperator для PostgreSQL](https://airflow.apache.org/docs/apache-airflow-providers-postgres/stable/operators.html)
 
 ## Q22. (!) Что такое sensor?
 
