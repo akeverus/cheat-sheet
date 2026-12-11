@@ -107,7 +107,13 @@ updated: "2026-05-08"
 
 ## Q1. (!) Что такое вертикальное и горизонтальное масштабирование?
 
-Это два способа нарастить производительность: вертикальное (`scale up`) делает один узел мощнее, горизонтальное (`scale out`) добавляет новые узлы. Главное различие — у первого есть жёсткий потолок (предел одной машины), у второго потолка практически нет, но требуется stateless-архитектура.
+```mermaid
+flowchart LR
+    A1["A до: 1 сервер, 2 CPU и 4 GB"] --> A2["A после: 1 сервер, 16 CPU и 64 GB"]
+    B1["B до: 1 сервер, 2 CPU и 4 GB"] --> B2["B после: 3 сервера, каждый с 2 CPU и 4 GB"]
+```
+
+Это два способа нарастить производительность: вертикальное (`scale up`) делает один узел мощнее, горизонтальное (`scale out`) добавляет новые узлы. Предел первого подхода задаёт доступная мощность одной машины. Предел второго зависит от общих ресурсов и способности распределить работу между узлами.
 
 **Вертикальное масштабирование** (`scale up`) — увеличение ресурсов одного узла (`CPU`, память, диск).
 - **Плюсы:** простота, не нужно менять архитектуру.
@@ -115,8 +121,8 @@ updated: "2026-05-08"
 - **Когда применять:** БД и компоненты, которые сложно шардировать, или умеренная нагрузка.
 
 **Горизонтальное масштабирование** (`scale out`) — добавление новых узлов в систему.
-- **Плюсы:** линейный рост производительности, отказоустойчивость.
-- **Минусы:** нужна stateless-архитектура, балансировка, согласованность данных и более сложная эксплуатация.
+- **Плюсы:** возможность распределить нагрузку и пережить отказ отдельного узла.
+- **Минусы:** нужно распределять нагрузку и управлять состоянием, согласованностью данных и отказами.
 - **Когда применять:** веб-приложения, микросервисы, воркеры очередей. Масштабируется добавлением реплик за [балансировщиком](load-balancing-interview.md) (`Kubernetes Deployment`, облачные группы).
 
 ```mermaid
@@ -134,10 +140,10 @@ graph LR
 | Характеристика | Вертикальное | Горизонтальное |
 |----------------|-------------|----------------|
 | Сложность | Низкая | Высокая |
-| Потолок | Ограничен оборудованием | Практически не ограничен |
+| Потолок | Ограничен оборудованием | Зависит от общих ресурсов |
 | Отказоустойчивость | `SPOF` | Высокая |
-| Стоимость | Экспоненциальный рост | Линейный рост |
-| Downtime при масштабировании | Часто требуется | Не требуется |
+| Стоимость | Цена конфигурации узла | Цена узлов и координации |
+| Downtime при масштабировании | Возможен при замене узла | Зависит от запаса ёмкости и развёртывания |
 
 ## Q2. (!) Почему для горизонтального масштабирования приложение должно быть stateless?
 
@@ -235,14 +241,14 @@ graph LR
 4. **Нагрузочное тестирование** — постепенно повышают `RPS` и ловят точку насыщения
 
 ```mermaid
-graph LR
-    A[Client 1000 RPS] --> B[API Gateway]
-    B --> C[Service 800 RPS max]
-    C --> D[(DB 200 RPS max)]
-    style D fill:#f66,stroke:#333
+flowchart LR
+    A["Вход: 1000 запросов/с"] --> B["API Gateway: до 1200 запросов/с"]
+    B --> C["Сервис: до 800 запросов/с"]
+    C -->|"1 вызов БД на запрос, без кеша"| D["БД: до 200 вызовов/с"]
+    E["Где первым измерять насыщение?"]
 ```
 
-В примере выше БД — узкое место: из 1000 `RPS` она обработает лишь 200, остальное уйдёт в таймауты. Масштабировать `API Gateway` и сервис бессмысленно — расширять надо именно БД: кэш, `read replicas`, шардирование.
+Для этого пути предел составляет 200 запросов/с. Сначала измеряют насыщение БД, например загрузку ресурса, время запроса и ожидание в пуле. При длительной перегрузке избыток может накапливаться, отклоняться или уходить в таймауты в зависимости от режима приёма. После изменения повторяют замер. Следующим ограничением может стать сервис.
 
 ## Q6. (!) Как кэширование помогает масштабированию?
 
@@ -392,6 +398,13 @@ public class UserService {
 
 ## Q10. Что такое «горячая партиция» / «горячий шард» и как избежать?
 
+```text
+Топик orders, 10 партиций, стандартное распределение по ключу user_id.
+За минуту user-42 отправляет 8000 событий, остальные 2000 приходят от разных пользователей.
+События user-42 допускают обработку в произвольном порядке.
+Как разгрузить партицию, сохранив ключи остальных пользователей?
+```
+
 **Горячая партиция (шард)** — партиция или шард, на который приходится непропорционально большая доля нагрузки. Смысл шардирования — равномерно размазать нагрузку, а горячий шард сводит его на нет: он становится узким местом, пока остальные простаивают. Возникает, когда один ключ генерирует большую часть трафика.
 
 Решения:
@@ -400,7 +413,7 @@ public class UserService {
 - Кэшировать горячие данные
 - Разделить горячий ключ на несколько логических партиций
 
-**Как это выглядит в `Kafka`:** один ключ всегда попадает в одну партицию. Если один `user_id` генерирует 80% событий — эта партиция перегружена, а добавление новых ничего не даст. Лечат составным ключом (`userId + "-" + random(0..9)`), кэшированием обработки или увеличением числа партиций. В БД при шардировании по `user_id` «звезда» с огромной активностью даёт горячий шард — помогает кэш, `read replica` для этого шарда или вынос его на отдельный сервер.
+**Как это выглядит в `Kafka`.** При фиксированном числе партиций и стандартном распределении одинаковые ключи направляют записи в одну партицию. Увеличение числа партиций само по себе не делит трафик одного ключа. Составной ключ с суффиксом распределяет события, если порядок по пользователю не нужен. При строгом порядке можно ускорить обработку внутри одной партиции или пересмотреть требования к порядку. В БД кеш и реплика разгружают горячий шард, если перегрузка вызвана чтением. [Горячие участки и ключи Bigtable](https://docs.cloud.google.com/bigtable/docs/schema-design)
 
 ```java
 // Kafka: соль в ключе для распределения горячего пользователя
@@ -441,42 +454,80 @@ CREATE TABLE orders_2026_q2 PARTITION OF orders
 
 ## Q12. (!) Как асинхронность и очереди помогают масштабированию?
 
-Они разрывают жёсткую связку «клиент ждёт, пока всё посчитается». Синхронный запрос держит поток занятым до полного ответа; на пике потоки заканчиваются, новые запросы встают в очередь и `latency` растёт. При асинхронной обработке `API` принимает запрос, кладёт задачу в очередь ([Kafka](../messaging/kafka-interview.md), `RabbitMQ`) и сразу отвечает `202 Accepted`, а воркеры разбирают очередь параллельно в своём темпе.
+```text
+Клиент ждёт ответ POST /orders до 2 с. Выполнение занимает около 30 с.
+Успешный приём по контракту требует подтверждённой записи задачи в Kafka.
+Kafka: acks=all, replication factor=3, min.insync.replicas=2.
+Сравните подтверждённую отправку и случай, когда подтверждение не получено.
+```
 
 ```mermaid
 sequenceDiagram
-    participant C as Client
-    participant API as API Service
-    participant Q as Kafka / RabbitMQ
-    participant W as Worker 1..N
-
-    C->>API: POST /orders
-    API->>Q: publish OrderCreated
-    API-->>C: 202 Accepted
-    Q->>W: consume OrderCreated
-    W->>W: process order
+    participant C as Клиент
+    participant A as API
+    participant K as Kafka
+    participant W as Воркер
+    C->>A: POST /orders
+    Note over A,K: Контракт приёма требует подтверждения записи в Kafka
+    Note over K,W: Выполнение занимает 30 с, клиент ждёт HTTP до 2 с
+    Note over C,A: Что подтверждает 202 и когда его можно отправить?
 ```
 
-Очередь работает буфером между продюсерами и потребителями: она поглощает всплески и отдаёт работу ровным потоком. Поэтому пики сглаживаются, а воркеров можно масштабировать независимо от числа клиентов — под текущую глубину очереди, а не под мгновенный трафик.
+Очередь отделяет приём запроса от выполнения задачи. После подтверждения приёма API возвращает `202 Accepted`, освобождая ресурсы HTTP-запроса. Воркеры читают задачи из [Kafka](../messaging/kafka-interview.md) или RabbitMQ и выполняют их независимо от клиента.
+
+```mermaid
+sequenceDiagram
+    participant C as Клиент
+    participant API as API
+    participant Q as Kafka
+    participant W as Воркер
+    C->>API: POST /orders
+    API->>Q: отправить задачу
+    alt Kafka подтвердила запись
+        Q-->>API: запись подтверждена
+        API-->>C: 202 и URI задачи
+        Q->>W: запись доступна для обработки
+    else Подтверждение не получено
+        API-->>C: ошибка приёма по контракту API
+    end
+```
+
+Очередь сглаживает кратковременные всплески в пределах своей ёмкости. Если продюсеры длительно пишут быстрее, чем потребители обрабатывают, растёт backlog. Число воркеров можно менять по глубине очереди, возрасту задач и пропускной способности обработки.
 
 ```java
-// Асинхронная отправка заказа в Kafka
 @RestController
 @RequiredArgsConstructor
 public class OrderController {
-
-    private final KafkaTemplate<String, OrderEvent> kafkaTemplate;
+    private final KafkaTemplate<String, OrderTask> kafkaTemplate;
 
     @PostMapping("/orders")
-    public ResponseEntity<Void> createOrder(@RequestBody OrderRequest request) {
-        OrderEvent event = new OrderEvent(request.getUserId(), request.getItems());
-        kafkaTemplate.send("orders", request.getUserId().toString(), event);
-        return ResponseEntity.accepted().build();
+    public ResponseEntity<Void> createOrder(@RequestBody OrderRequest request,
+                                           @RequestHeader("Idempotency-Key") UUID taskId) {
+        OrderTask task = new OrderTask(taskId, request);
+        try {
+            kafkaTemplate.send("order-tasks", taskId.toString(), task)
+                    .get(500, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
+        } catch (ExecutionException | TimeoutException | org.springframework.kafka.KafkaException
+                 | org.apache.kafka.common.KafkaException e) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
+        }
+        return ResponseEntity.accepted().location(URI.create("/order-tasks/" + taskId)).build();
     }
 }
 ```
 
+В этом API `202` сообщает о подтверждённом приёме. Статус выполнения доступен по URI задачи. В примере Spring Kafka 3.3 продюсер использует `acks=all`, топик настроен на три реплики и `min.insync.replicas=2`. Общее ожидание включает блокировку в `send` до `max.block.ms` и ожидание future. При ошибке или таймауте приём не подтверждён, но запись могла состояться. Клиент повторяет те же данные с тем же ID, а воркер дедуплицирует эффект. URI в примере относится к отдельному API статусов. Вариант с транзакционным outbox подтверждает коммит задачи, которую позже опубликует relay. [Spring Kafka, отправка](https://docs.spring.io/spring-kafka/reference/kafka/sending-messages.html) · [Kafka 4.1, acks](https://kafka.apache.org/41/configuration/producer-configs/#producerconfigs_acks) · [Kafka 4.1, настройки топика](https://kafka.apache.org/41/configuration/topic-configs/#topicconfigs_min.insync.replicas) · [RFC 9110, статус 202](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.3)
+
 ## Q13. Что такое backpressure и зачем он нужен?
+
+```text
+Источник: Flux.range(1, 10_000), без промежуточных операторов.
+Подписчик вызывает request(4) при подписке. Следующий request(4) он вызовет только после обработки всех четырёх элементов.
+Сколько значений источник может выдать до следующего сигнала спроса?
+```
 
 **Backpressure** («обратное давление») — механизм, который заставляет быстрого производителя притормозить, когда потребитель не успевает. Это защитный клапан: без него очередь между ними растёт неограниченно, и система рано или поздно теряет сообщения или падает с `OOM`. Суть — пропускную способность диктует самый медленный участник, а не самый быстрый.
 
@@ -484,6 +535,31 @@ public class OrderController {
 - **Reactive Streams** (`Reactor`, `RxJava`) — подписчик сам запрашивает `request(n)` элементов, то есть тянет ровно столько, сколько может обработать (`pull`-модель)
 - **Kafka** — потребитель не забирает следующую партию, пока не обработал текущую; давление проявляется как рост `lag`
 - **HTTP** — сервис отдаёт `429 Too Many Requests` или замедляет ответы (rate limiting), сигналя клиенту «сбавь темп»
+
+`Flux.range` выдаёт до четырёх значений после первого `request(4)`. Когда обработан пакет, подписчик возобновляет спрос.
+
+```java
+Flux.range(1, 10_000).subscribe(new BaseSubscriber<Integer>() {
+    private int remaining;
+
+    @Override
+    protected void hookOnSubscribe(Subscription subscription) {
+        remaining = 4;
+        request(remaining);
+    }
+
+    @Override
+    protected void hookOnNext(Integer item) {
+        processItem(item);
+        if (--remaining == 0) {
+            remaining = 4;
+            request(remaining);
+        }
+    }
+});
+```
+
+В примере ниже `onBackpressureBuffer(256)` запрашивает неограниченный спрос у upstream и буферизует до 256 ожидающих элементов при нехватке спроса downstream. Переполнение сигнализирует ошибку. Буфер ограничивает число ожидающих элементов на этом участке. [Reactor, onBackpressureBuffer](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Flux.html#onBackpressureBuffer(int))
 
 ```java
 // Reactor: backpressure с ограниченным буфером
@@ -533,34 +609,70 @@ public void processOrders(List<OrderEvent> events) {
 
 ## Q15. (!) Что такое read replica и как это помогает масштабировать чтение?
 
-`Read replica` — копия БД, доступная только для чтения. Запись по-прежнему идёт в единственный `primary`, а реплики асинхронно подтягивают его изменения. Это работает, потому что в большинстве систем чтений в разы больше, чем записей: разгружаешь `primary`, размазав чтения по нескольким репликам, а сам `primary` оставляешь только под запись.
+```mermaid
+flowchart LR
+    A["A: список заказов, допустима давность 2 с"]
+    B["B: чтение только что записанного заказа, нужна новая версия"]
+    P["Primary: заказ записан в t=0"] --> R["Реплика: заказ появится в t=1 с"]
+```
+
+```text
+Spring JDBC 6.1.2+, два пула соединений. Вызовы через Spring-прокси, без внешней транзакции.
+A: список заказов может отставать на 2 с.
+B: клиент читает заказ сразу после подтверждённой записи и обязан увидеть её.
+Реплика применяет запись через 1 с, primary не меняется. Как выбрать источник для A и B?
+```
+
+В учебной схеме запись идёт на один `primary`, а `read replica` асинхронно применяет его изменения. Перенос подходящих чтений на реплики разгружает primary. Он продолжает обслуживать запись и чтения, которым нужна актуальная версия.
 
 **Главное ограничение — `replication lag`:** реплика отстаёт от `primary`, поэтому сразу после записи чтение с реплики может вернуть старые данные (`eventual consistency`). Где это критично (например, «прочитай свою запись»), читают с `primary`. Подробнее о моделях консистентности — в [паттернах согласованности](consistency-patterns-interview.md).
 
 **Пример — маршрутизация read/write в `Spring`:**
 
 ```java
-public class ReadWriteRoutingDataSource extends AbstractRoutingDataSource {
+@Configuration
+@EnableTransactionManagement
+class OrderJdbcConfig {
+    @Bean
+    DataSource orderDataSource(@Qualifier("primaryPool") DataSource primary,
+                               @Qualifier("replicaPool") DataSource replica) {
+        var dataSource = new LazyConnectionDataSourceProxy(primary);
+        dataSource.setReadOnlyDataSource(replica);
+        return dataSource;
+    }
 
-    @Override
-    protected Object determineCurrentLookupKey() {
-        return TransactionSynchronizationManager.isCurrentTransactionReadOnly()
-                ? DataSourceType.REPLICA
-                : DataSourceType.PRIMARY;
+    @Bean
+    JdbcTransactionManager orderTx(@Qualifier("orderDataSource") DataSource dataSource) {
+        return new JdbcTransactionManager(dataSource);
+    }
+
+    @Bean
+    JdbcTemplate orderJdbc(@Qualifier("orderDataSource") DataSource dataSource) {
+        return new JdbcTemplate(dataSource);
     }
 }
 
 @Service
-public class OrderService {
+class OrderService {
+    private final OrderRepository orderRepository;
 
-    @Transactional(readOnly = true) // → replica
+    OrderService(OrderRepository orderRepository) {
+        this.orderRepository = orderRepository;
+    }
+
+    @Transactional(transactionManager = "orderTx", readOnly = true)
     public List<Order> getOrdersByUser(Long userId) {
         return orderRepository.findByUserId(userId);
     }
 
-    @Transactional // → primary
+    @Transactional(transactionManager = "orderTx")
     public Order createOrder(Order order) {
         return orderRepository.save(order);
+    }
+
+    @Transactional(transactionManager = "orderTx")
+    public Order getFreshOrder(Long orderId) {
+        return orderRepository.findById(orderId);
     }
 }
 ```
@@ -575,7 +687,28 @@ graph LR
     PRI -->|async replication| REP2
 ```
 
+Репозиторий использует `orderJdbc` и тот же проксированный источник, что и менеджер транзакций. В Spring JDBC начиная с 6.1.2 `LazyConnectionDataSourceProxy` получает физическое соединение при первом statement, когда read-only уже задан для транзакции. Пул реплики настраивают на read-only по умолчанию. В примере A идёт на реплику, B начинает новую транзакцию на primary после коммита записи. Если метод присоединяется к уже активной транзакции, его аннотация сама по себе не переключает источник. [Spring Framework 6.1.2, LazyConnectionDataSourceProxy](https://docs.spring.io/spring-framework/docs/6.1.2/javadoc-api/org/springframework/jdbc/datasource/LazyConnectionDataSourceProxy.html)
+
 ## Q16. (!) Что такое CQRS в контексте масштабирования?
+
+```text
+Заказ 42 зафиксирован на стороне записи в t=0.
+Пользовательская сводка читается из отдельной проекции. До команды заказа 42 там не было.
+Обработчик сообщения начинает обновление проекции в t=200 мс.
+Что вернёт запрос к сводке в t=30 мс?
+```
+
+```mermaid
+sequenceDiagram
+    participant C as Клиент
+    participant W as Сервис записи
+    participant R as Сервис чтения
+    C->>W: Создать заказ 42
+    W-->>C: Коммит состоялся, t=0
+    C->>R: Запросить сводку заказов, t=30 мс
+    Note over W,R: Отдельный обработчик сообщения начнёт обновлять сводку в t=200 мс
+    Note over C,R: Что покажет сводка в t=30 мс?
+```
 
 **CQRS** (`Command Query Responsibility Segregation`) — разделение модели на запись (`command`) и чтение (`query`), вплоть до разных хранилищ. Идея в том, что у чтения и записи разные требования: write-модель оптимизируют под транзакции и целостность (нормализованная схема), а read-модель — под скорость запросов (денормализованные проекции, готовые индексы).
 
@@ -586,13 +719,14 @@ graph TD
     C[Client] -->|Command| CS[Command Service]
     C -->|Query| QS[Query Service]
     CS --> WDB[(Write DB - PostgreSQL)]
-    WDB -->|Events| MQ[Kafka]
+    WDB -->|Committed outbox| RELAY[Outbox Relay]
+    RELAY --> MQ[Kafka]
     MQ --> PROJ[Projection Builder]
     PROJ --> RDB[(Read DB - Elasticsearch)]
     QS --> RDB
 ```
 
-**Пример — `CQRS` со `Spring Modulith`:**
+Ниже синхронный внутрипроцессный вариант CQRS. Обычный `@EventListener` при стандартном multicaster вызывается в потоке издателя. Здесь обе модели используют один менеджер транзакций и одну БД. Обработчик сохраняет проекцию в транзакции команды. [Spring, события приложения](https://docs.spring.io/spring-framework/reference/core/beans/context-introduction.html)
 
 ```java
 // Command side
@@ -606,13 +740,13 @@ public class OrderCommandService {
     @Transactional
     public Long createOrder(CreateOrderCommand cmd) {
         Order order = Order.create(cmd.userId(), cmd.items());
-        repository.save(order);
+        order = repository.save(order);
         events.publishEvent(new OrderCreatedEvent(order.getId(), order.getUserId()));
         return order.getId();
     }
 }
 
-// Query side — отдельная модель, возможно другое хранилище
+// Отдельная модель чтения в той же базе
 @Service
 @RequiredArgsConstructor
 public class OrderQueryService {
@@ -625,19 +759,20 @@ public class OrderQueryService {
     }
 }
 
-// Event handler — строит read-проекцию
+// Обработчик строит read-проекцию
 @Component
+@RequiredArgsConstructor
 public class OrderProjectionUpdater {
+    private final OrderProjectionRepository projections;
 
     @EventListener
     public void on(OrderCreatedEvent event) {
-        // Обновляет денормализованную проекцию для быстрого чтения
-        projections.upsert(new OrderSummary(event.orderId(), event.userId(), ...));
+        projections.upsert(new OrderSummary(event.orderId(), event.userId()));
     }
 }
 ```
 
-**Подводные камни `CQRS`:** read-проекция обновляется через события асинхронно, поэтому между write- и read-моделями возникает `eventual consistency` — сразу после команды запрос может ещё не увидеть изменения. Плюс растёт сложность: две модели, код проекций и их пересборка. Поэтому `CQRS` оправдан при сильном перекосе read/write или существенно разных требованиях к запросам, а не «по умолчанию».
+В асинхронной схеме команда сохраняет заказ и строку outbox одной транзакцией. После коммита relay публикует сообщение, а отдельный потребитель обновляет проекцию. Поэтому в t=30 мс в сводке заказа 42 ещё нет. `@TransactionalEventListener(AFTER_COMMIT)` привязывает обработчик к фазе транзакции. Для надёжной доставки после сбоя нужен персистентный механизм, например outbox. Асинхронное обновление требует следить за отставанием, обрабатывать повторы и уметь пересобирать проекцию. [Spring, транзакционные слушатели](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html) · [Martin Fowler, CQRS](https://martinfowler.com/bliki/CQRS.html)
 
 ## Q17. Как масштабировать запись (write scaling)?
 
@@ -654,36 +789,46 @@ public class OrderProjectionUpdater {
 
 ## Q18. (!) Что такое circuit breaker и как он связан с масштабируемостью?
 
+```text
+Resilience4j, исходное состояние CLOSED, окно пустое, тип COUNT_BASED.
+slidingWindowSize=4, minimumNumberOfCalls=4, failureRateThreshold=50%.
+Исходы по порядку: ошибка, успех, ошибка, успех. Медленных вызовов и повторов нет.
+Будет ли допущен следующий вызов, сделанный сразу после четвёртого?
+```
+
+```mermaid
+flowchart LR
+    A["Исходное состояние: CLOSED, окно пустое"] --> B["Завершились вызовы: ошибка, успех, ошибка, успех"]
+    C["Окно: 4 последних вызова. Минимум: 4. Порог ошибок: 50%."]
+    D["Медленных вызовов и повторов нет. Пройдёт ли следующий вызов сразу?"]
+```
+
 **Circuit breaker** («предохранитель») — паттерн по аналогии с электрическим автоматом: когда вызовы сервиса начинают массово падать, он «размыкает цепь» и на время вообще перестаёт его вызывать, мгновенно отдавая ошибку или fallback. Это разрывает каскад сбоев и снимает нагрузку с уже падающего сервиса, давая ему шанс восстановиться.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Closed
-    Closed --> Open : N ошибок подряд
-    Open --> HalfOpen : timeout истёк
-    HalfOpen --> Closed : пробный вызов OK
-    HalfOpen --> Open : пробный вызов failed
+    Closed --> Open : Достигнут минимум, доля ошибок или медленных вызовов достигла порога
+    Open --> HalfOpen : Первый вызов после интервала ожидания
+    HalfOpen --> Closed : Доли ниже порогов в пробных вызовах
+    HalfOpen --> Open : Порог достигнут в пробных вызовах
 ```
 
-Состояния: **Closed** (вызовы идут как обычно) → при серии ошибок **Open** (вызовы блокируются, сразу fallback) → по таймауту **HalfOpen** (пробный вызов: успех — возврат в Closed, провал — снова Open).
+В учебном сценарии после первых трёх результатов минимум ещё не набран. После четвёртого доля ошибок составляет 2/4 = 50%, и breaker открывается. Немедленный следующий вызов отклоняется с `CallNotPermittedException`. В `HALF_OPEN` разрешено настроенное число пробных вызовов. Решение принимается по их результатам. [Resilience4j, CircuitBreaker](https://resilience4j.readme.io/docs/circuitbreaker)
 
-**Связь с масштабируемостью.** Без `circuit breaker` сотни потоков повисают в ожидании ответа от падающего сервиса, исчерпывают пул и тянут на дно даже здоровые эндпоинты — так локальный сбой становится общим. С ним отказ быстрый, потоки сразу освобождаются, а падающий сервис перестаёт получать добивающую нагрузку.
+**Связь с масштабируемостью.** Открытый breaker разгружает зависимость, отклоняя новые вызовы. Уже начатые вызовы требуют собственных таймаутов. Для ограничения числа одновременно работающих вызовов нужен bulkhead.
 
-**Пример — `Resilience4j` с аннотациями `Spring Boot`:**
+**Пример совмещения CircuitBreaker, Retry и fallback.** Retry оборачивает breaker, поэтому breaker видит каждую попытку. Retry повторяет только выбранную временную ошибку. Fallback срабатывает после исчерпания повторов или при отказе открытого breaker. Для списания нужен один ключ у всех попыток и у последующего обработчика очереди.
 
 ```java
-@Service
-public class PaymentService {
-
-    @CircuitBreaker(name = "paymentGateway", fallbackMethod = "fallbackPayment")
-    @Retry(name = "paymentGateway", fallbackMethod = "fallbackPayment")
-    public PaymentResult processPayment(PaymentRequest request) {
-        return paymentGatewayClient.charge(request);
-    }
-
-    private PaymentResult fallbackPayment(PaymentRequest request, Throwable t) {
-        log.warn("Payment gateway unavailable, queuing for retry: {}", t.getMessage());
-        paymentRetryQueue.enqueue(request);
+PaymentResult processPayment(PaymentRequest request, String idempotencyKey) {
+    Supplier<PaymentResult> attempt = CircuitBreaker.decorateSupplier(breaker,
+            () -> paymentGatewayClient.charge(request, idempotencyKey));
+    Supplier<PaymentResult> withRetry = Retry.decorateSupplier(retry, attempt);
+    try {
+        return withRetry.get();
+    } catch (GatewayTemporarilyUnavailable | CallNotPermittedException e) {
+        paymentRetryQueue.enqueueOnce(idempotencyKey, request);
         return PaymentResult.pending();
     }
 }
@@ -695,16 +840,22 @@ resilience4j:
   circuitbreaker:
     instances:
       paymentGateway:
+        sliding-window-type: COUNT_BASED
+        minimum-number-of-calls: 4
         failure-rate-threshold: 50
         wait-duration-in-open-state: 30s
-        sliding-window-size: 10
+        sliding-window-size: 4
         permitted-number-of-calls-in-half-open-state: 3
   retry:
     instances:
       paymentGateway:
         max-attempts: 3
         wait-duration: 500ms
+        retry-exceptions:
+          - com.example.payment.GatewayTemporarilyUnavailable
 ```
+
+`breaker` и `retry` берутся из реестров по имени `paymentGateway`. Конфиг задаёт три попытки вместе с первой. В показанном примере временный отказ представлен `GatewayTemporarilyUnavailable`. Если постановка в очередь не удалась, метод не возвращает `pending`. [Resilience4j, Retry](https://resilience4j.readme.io/docs/retry)
 
 ## Q19. (!) Что такое rate limiting и как он помогает при масштабировании?
 
@@ -834,6 +985,12 @@ resilience4j:
 
 ## Q22. Как мониторинг связан с масштабируемостью?
 
+```text
+Одна общая очередь заказов. При трёх последовательных замерах в ней 12, 35 и 4 записи.
+Система мониторинга должна экспортировать текущее значение глубины под одним и тем же именем и тегами.
+Какие метрики позволят отличить краткий всплеск от продолжающегося отставания?
+```
+
 Мониторинг — это «приборная панель» масштабирования: без метрик нельзя понять, где узкое место, и тем более нельзя автоматически масштабироваться — автоскейлеру просто не на что опереться. Метрики дают и сигнал «пора расширяться», и обратную связь «помогло ли». Подробнее — в [вопросах по observability](../monitoring/observability-interview.md) и [метрикам и трейсингу](../monitoring/metrics-tracing-interview.md).
 
 Необходимые метрики:
@@ -845,12 +1002,18 @@ resilience4j:
 В [Kubernetes](../devops/kubernetes-interview.md) `HPA` использует метрики из `Metrics Server` или внешних адаптеров (`Prometheus`); `KEDA` добавляет метрики из очередей ([Kafka](../messaging/kafka-interview.md) `lag`, `RabbitMQ` length). Трассировка (`Jaeger`, `Zipkin`) помогает выявить медленные звенья в цепочке вызовов.
 
 ```java
-// Spring Boot Actuator + Micrometer — кастомные метрики для автоскейлинга
+// Метрики для автоскейлинга через Spring Boot Actuator и Micrometer
 @Component
-@RequiredArgsConstructor
 public class OrderMetrics {
 
     private final MeterRegistry registry;
+    private final AtomicInteger queueDepth = new AtomicInteger();
+
+    public OrderMetrics(MeterRegistry registry) {
+        this.registry = registry;
+        Gauge.builder("order.queue.depth", queueDepth, AtomicInteger::get)
+                .register(registry);
+    }
 
     public void recordOrderProcessingTime(Duration duration) {
         registry.timer("order.processing.time").record(duration);
@@ -861,10 +1024,12 @@ public class OrderMetrics {
     }
 
     public void recordQueueDepth(int depth) {
-        registry.gauge("order.queue.depth", depth);
+        queueDepth.set(depth);
     }
 }
 ```
+
+Gauge регистрируется один раз. Бин хранит сильную ссылку на `AtomicInteger`, а при сборе метрик Micrometer читает его текущее значение. Повторная регистрация с теми же именем и тегами и новым `Integer` не меняет объект, уже связанный с gauge. Для оценки отставания глубину сопоставляют с темпом поступления и обработки, а также с возрастом старейшего сообщения. [Micrometer, Gauges](https://docs.micrometer.io/micrometer/reference/1.13/concepts/gauges.html)
 
 ## Q23. Что такое SLO и как он связан с масштабированием?
 
@@ -913,12 +1078,20 @@ spec:
 
 ## Q25. (!) Как проектировать приложение для горизонтального масштабирования с первого дня?
 
+```text
+Один клиент дважды отправляет POST /payments с одинаковым Idempotency-Key и тем же телом.
+t=0: реплика A не находит строку по ключу в общей БД.
+t=1: реплика B тоже не находит строку.
+t=2: обе реплики готовы вызвать process(), который обращается к платёжному провайдеру.
+Как обеспечить одно списание, в том числе при сбое после ответа провайдера?
+```
+
 Общий принцип: инстанс должен быть **взаимозаменяемым** — его можно в любой момент убить, добавить или заменить без последствий для пользователя. Всё, что этому мешает (состояние в памяти, локальные файлы, нескоординированные побочные эффекты), убирают заранее, потому что переделывать под нагрузкой намного дороже.
 
 Ключевые принципы:
 
 1. **Stateless** — не хранить состояние в памяти; сессии в [Redis](../databases/redis-interview.md)
-2. **Идемпотентность** — повторный вызов даёт тот же результат (критично при retry, иначе двойное списание)
+2. **Идемпотентность** ограничивает бизнес-эффект при повторах. Ответ может меняться вместе со статусом операции.
 3. **Нет локальных файлов** — хранить в `S3`, `MinIO`, иначе файл доступен только на одном инстансе
 4. **Нет глобальных блокировок** — если нужны, то распределённые (`Redis`, `ZooKeeper`)
 5. **Пул соединений** — рассчитывать с учётом числа инстансов и лимита БД (см. Q29)
@@ -926,22 +1099,18 @@ spec:
 7. **Circuit breaker и таймауты** — при вызове внешних сервисов
 8. **Health checks** — readiness/liveness, чтобы [Kubernetes](../devops/kubernetes-interview.md) не слал трафик на неготовый под
 
-```java
-// Идемпотентный API с ключом идемпотентности
-@PostMapping("/payments")
-public ResponseEntity<PaymentResult> processPayment(
-        @RequestHeader("Idempotency-Key") String idempotencyKey,
-        @RequestBody PaymentRequest request) {
+Оба чтения могут завершиться до первой вставки. Атомарно резервируют ключ в общей БД до обращения к провайдеру. В примере у таблицы есть уникальность по `(tenant_id, idempotency_key)`. Запись содержит отпечаток и необходимые для выполнения неизменяемые данные. Она сама служит сохраняемым заданием.
 
-    // Проверяем: если уже обработано — возвращаем результат
-    return paymentRepository.findByIdempotencyKey(idempotencyKey)
-            .map(ResponseEntity::ok)
-            .orElseGet(() -> {
-                PaymentResult result = paymentService.process(request, idempotencyKey);
-                return ResponseEntity.status(HttpStatus.CREATED).body(result);
-            });
-}
+```sql
+INSERT INTO payment_requests (tenant_id, idempotency_key, request_hash, payload, status)
+VALUES (:tenant_id, :key, :request_hash, :payload, 'PENDING')
+ON CONFLICT (tenant_id, idempotency_key) DO NOTHING
+RETURNING tenant_id, idempotency_key;
 ```
+
+После коммита работник может обработать задание. Если вставка не вернула строку, отдельный запрос в `READ COMMITTED` читает существующую запись. Для другого отпечатка API возвращает конфликт. Для того же отпечатка API передаёт текущий статус или сохранённый результат. Упавшее задание остаётся доступным для восстановления.
+
+Во всех попытках работник передаёт один и тот же ключ провайдеру, с учётом области его уникальности. Если провайдер списал деньги, а работник упал до сохранения результата, повтор с тем же ключом защищён в пределах контракта и срока хранения ключа у провайдера. После истечения срока нужна сверка с провайдером перед новой попыткой. Уникальность локальной строки сама по себе не ограждает внешний вызов в этом окне. [PostgreSQL, ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html#SQL-ON-CONFLICT) · [Stripe, идемпотентные запросы](https://docs.stripe.com/api/idempotent_requests)
 
 ## Q26. Что такое scale to zero и когда его используют?
 
@@ -975,9 +1144,18 @@ spec:
 
 ## Q27. (!) Как масштабировать базу данных?
 
-БД масштабируют по лестнице — от дешёвого и обратимого к дорогому и сложному, останавливаясь, как только проблема решена. Порядок не случаен: каждый следующий шаг сложнее предыдущего, поэтому к нему переходят, только исчерпав предыдущий.
+```mermaid
+flowchart TB
+    A["Профиль A: 95% запросов читают одни и те же карточки. Допустима давность 30 с. Второй сервер пока недоступен."]
+    A --> A1["Предел primary: CPU на чтении. Индексы проверены. Ёмкость на запись есть."]
+    B["Профиль B: 90% запросов пишут. Записи независимы между tenant."]
+    B --> B1["Насыщен диск primary. Батчи и индексы проверены, более мощного узла нет."]
+    Q["Какой первый шаг обоснован для каждого профиля?"]
+```
 
-**Компромисс:** `read replicas` и кэш дают быстрый выигрыш и просты в откате, но решают в основном проблему чтения. Для write-heavy сценариев они упираются в потолок единственного `primary`, и почти всегда приходится идти дальше — к шардированию и пересмотру модели данных.
+Первый шаг выбирают по измеренному ограничению и требованиям к данным. Сначала оценивают решения, которые можно проверить и откатить с меньшими затратами.
+
+В профиле A начните с измерения выигрыша от кеширования карточек при допустимой давности. Если кеш не даёт нужного hit rate, проверьте перенос чтений на реплики. В профиле B измерьте распределение записи по tenant и оцените шардирование по этой границе. Раздельное чтение само по себе не увеличит пропускную способность диска под запись.
 
 ```mermaid
 graph TD
@@ -989,16 +1167,15 @@ graph TD
     READ -->|Да| REPL[Read Replicas]
     READ -->|Write-heavy| SHARD[Шардирование]
     REPL -->|Не хватает| SHARD
-    SHARD -->|Не хватает| CQRS_DB[CQRS + Event Sourcing]
 ```
 
-Подходы (в порядке возрастания сложности — снизу вверх по лестнице):
+Подходы, которые стоит проверить для обнаруженного ограничения:
 1. **Оптимизация запросов** — индексы, `EXPLAIN`, [SQL](../databases/sql-interview.md)-оптимизация (часто снимает проблему без всякого «масштабирования»)
 2. **Кэширование** — [Redis](../databases/redis-interview.md), `Caffeine`: убирает повторные чтения
 3. **Read replicas** — масштабирование чтения
 4. **Партиционирование таблиц** — ускорение запросов по диапазону в пределах одного сервера
 5. **Шардирование** — горизонтальное разделение данных по серверам, в т.ч. масштабирование записи
-6. **CQRS** — разделение read/write моделей, когда требования к ним радикально расходятся
+6. **CQRS** разделяет модели чтения и записи, если у них существенно разные требования. **Event Sourcing** хранит изменения в виде событий. Оба решения оценивают отдельно от шардирования и друг от друга. [Martin Fowler, CQRS](https://martinfowler.com/bliki/CQRS.html)
 
 ## Q28. Что такое вертикальное масштабирование БД и его ограничения?
 
@@ -1220,7 +1397,23 @@ db_connections = instances_needed * pool_size_per_instance
 
 ## Q37. (!) Что такое Fan-out и Fan-in паттерны масштабирования?
 
-Это пара зеркальных операций: **Fan-out** разветвляет один запрос на множество параллельных подзапросов, **Fan-in** собирает их результаты обратно в один ответ. Смысл — заменить последовательную работу параллельной: вместо того чтобы опросить N источников по очереди (сумма задержек), опрашивают все сразу, и общая latency сводится к самому медленному из них.
+```text
+Поиск отправляет вызовы к A, B и C одновременно в t=0.
+Ответы приходят через 20, 40 и 90 мс. Бюджет на ожидание 100 мс, расходы на слияние не учитываются.
+Контракт допускает успех только с результатами всех трёх шардов.
+Когда можно вернуть успех? Что делать, если C вместо результата вернул ошибку?
+```
+
+```mermaid
+flowchart LR
+    C["Один поисковый запрос, t=0"] --> S["Сервис поиска"]
+    S --> A["Шард A, результат через 20 мс"]
+    S --> B["Шард B, результат через 40 мс"]
+    S --> D["Шард C, результат через 90 мс либо ошибка"]
+    S --- R["Ответу нужны результаты всех трёх шардов. Бюджет 100 мс."]
+```
+
+**Fan-out** разветвляет один запрос на параллельные подзапросы. **Fan-in** собирает их результаты в один ответ. При полном ответе критический путь проходит через самую медленную обязательную ветвь и сбор результата.
 
 ```mermaid
 graph LR
@@ -1244,38 +1437,58 @@ graph LR
 - **Feed aggregation**: лента новостей = fan-out по всем подпискам пользователя
 - **MapReduce**: map-фаза (fan-out) → reduce-фаза (fan-in)
 
-**Реализация на Java (CompletableFuture):**
+В примере Java 21 ожидает все результаты в одном бюджете. При ошибке ветви, таймауте или прерывании запрос завершается соответствующей ошибкой.
 ```java
 public SearchResult search(SearchRequest request, List<ShardClient> shards) {
-    // Fan-out: параллельный поиск по всем шардам
-    List<CompletableFuture<ShardResult>> futures = shards.stream()
-        .map(shard -> CompletableFuture.supplyAsync(
-            () -> shard.search(request), searchExecutor))
-        .toList();
-
-    // Fan-in: собираем результаты с таймаутом
-    CompletableFuture<Void> allOf = CompletableFuture.allOf(
-        futures.toArray(new CompletableFuture[0]));
-
+    long startedAt = System.nanoTime();
+    long budgetNanos = TimeUnit.MILLISECONDS.toNanos(100);
+    var futures = shards.stream()
+            .map(shard -> CompletableFuture.supplyAsync(
+                    () -> shard.search(request), searchExecutor))
+            .toList();
+    var all = CompletableFuture.allOf(futures.toArray(CompletableFuture<?>[]::new));
     try {
-        allOf.get(500, TimeUnit.MILLISECONDS); // hedge requests timeout
+        long remaining = budgetNanos - (System.nanoTime() - startedAt);
+        all.get(Math.max(0, remaining), TimeUnit.NANOSECONDS);
     } catch (TimeoutException e) {
-        log.warn("Некоторые шарды не ответили вовремя");
+        throw new SearchDeadlineExceeded(e);
+    } catch (ExecutionException e) {
+        throw new ShardSearchFailed(e.getCause());
+    } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new SearchInterrupted(e);
     }
-
-    // Fan-in: merge доступных результатов
-    return futures.stream()
-        .filter(f -> f.isDone() && !f.isCompletedExceptionally())
-        .map(CompletableFuture::join)
-        .collect(SearchResultMerger::merge);
+    return SearchResultMerger.merge(futures.stream().map(CompletableFuture::join).toList());
 }
 ```
+
+В сценарии полный результат можно собрать через 90 мс без учёта слияния. При ошибке C полный ответ невозможен. `allOf` ждёт завершения всех futures, поэтому при сочетании ошибки одной ветви с зависанием другой внешний `get` может сначала достичь таймаута. Клиентам шардов задают собственные дедлайны, поскольку завершение ожидания `get` само по себе не останавливает работу. Если контракт допускает частичный ответ, собирают только успешные результаты и явно отмечают отказавшие или пропущенные шарды. [Java SE 21, CompletableFuture](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CompletableFuture.html#allOf(java.util.concurrent.CompletableFuture...))
 
 **Подводный камень — write fan-out.** До сих пор речь шла о fan-out на чтении. Но если разветвлять запись (например, разносить пост по лентам всех подписчиков), у пользователя с 10M подписчиков один пост превращается в 10M записей — это лавина нагрузки. Решение — гибрид (подход Twitter): для обычных пользователей `push model` (записываем в ленты подписчиков сразу), а для «звёзд» `pull model` (их посты подмешиваются в ленту в момент чтения).
 
 ## Q38. Что такое Write-Behind (Write-Back) кэширование?
 
-**Write-Behind** (`Write-Back`) — стратегия записи, при которой данные сначала ложатся в кэш, клиент сразу получает подтверждение, а в БД они попадают асинхронно и с задержкой. Это противоположность `Write-Through`, где кэш и БД пишутся синхронно вместе. Выигрыш — латентность записи определяется быстрым кэшем (миллисекунды), а не медленной БД; плата — окно, в котором подтверждённые данные ещё не сохранены в БД.
+```text
+t=0: Redis и БД содержат значение счётчика 10. Клиент просит добавить 1.
+t=3 мс: клиент получает HTTP 200. Redis содержит 11, БД ещё содержит 10.
+t=150 мс: БД содержит 11. Между замерами других изменений нет.
+Что подтверждает ответ в t=3 мс? Можно ли из него вывести, что запись уже долговечна?
+```
+
+```mermaid
+sequenceDiagram
+    participant C as Клиент
+    participant API as API счётчиков
+    participant R as Redis
+    participant D as БД
+    C->>API: Добавить 1 к счётчику 42
+    Note over R,D: t=0: в обоих хранилищах 10
+    API-->>C: t=3 мс: HTTP 200
+    Note over R,D: t=3 мс: Redis = 11, БД = 10
+    Note over R,D: t=150 мс: Redis = 11, БД = 11
+```
+
+**Write-Behind** (`Write-Back`) откладывает запись в БД. Клиент получает подтверждение после приёма изменения по контракту системы, например после записи в кеш или в надёжный журнал. Сокращается путь до ответа, а каноническая запись в БД появляется позже. При `Write-Through` успешный ответ ждёт синхронной записи.
 
 ```mermaid
 graph LR
@@ -1291,41 +1504,42 @@ graph LR
 
 | Стратегия | Запись в | Latency | Durability | Риск |
 |-----------|----------|---------|------------|------|
-| `Write-Through` | Кэш + БД синхронно | Высокая | Высокая | Нет потерь |
-| `Write-Behind` | Кэш, потом БД | Низкая | Низкая | Потеря при падении кэша |
-| `Write-Around` | Только БД | Средняя | Высокая | Cache miss при чтении |
+| `Write-Through` | Кэш + БД синхронно | Включает запись в БД | По контракту БД | Возможен частичный сбой двух записей |
+| `Write-Behind` | Кэш, потом БД | По пути приёма | Зависит от механизма приёма | Возможна потеря до надёжной фиксации |
+| `Write-Around` | Только БД | Включает запись в БД | По контракту БД | Cache miss или устаревшая копия без инвалидации |
 
-**Реализация через Redis + очередь:**
+В t=3 мс наблюдения подтверждают обновление Redis к моменту ответа. Из наблюдений нельзя вывести ни запись в БД к этому моменту, ни надёжность приёма задачи на запись. Ниже вариант с подтверждением Kafka перед успешным ответом. БД по-прежнему обновляется отдельно. Вызов Redis выполняется вне pipeline и транзакции Redis. Продюсер настроен на `acks=all`, а топик хранит записи с требуемой репликацией.
 ```java
 @Service
+@RequiredArgsConstructor
 public class WriteBackCacheService {
-    private final RedisTemplate<String, Object> redis;
+    private final StringRedisTemplate redis;
     private final KafkaTemplate<String, WriteEvent> kafka;
+    private final CounterRepository counterRepository;
 
-    public void updateCounter(String userId, long delta) {
-        // 1. Быстрое обновление в Redis (O(1))
-        Long newValue = redis.opsForValue()
-            .increment("counter:" + userId, delta);
+    public CompletableFuture<SendResult<String, WriteEvent>> updateCounter(String counterId, long delta) {
+        if (delta <= 0) {
+            throw new IllegalArgumentException("delta must be positive");
+        }
+        long value = redis.opsForValue().increment("counter:" + counterId, delta);
+        return kafka.send("counter-updates", counterId, new WriteEvent(counterId, value));
+    }
 
-        // 2. Асинхронная запись в Kafka → Consumer → DB
-        kafka.send("counter-updates",
-            new WriteEvent(userId, newValue, Instant.now()));
+    @KafkaListener(topics = "counter-updates")
+    public void persistCounter(WriteEvent event) {
+        counterRepository.upsertMax(event.counterId(), event.value());
     }
 }
-
-@KafkaListener(topics = "counter-updates")
-public void persistCounter(WriteEvent event) {
-    // Батчевая запись: обрабатываем N событий за раз
-    counterRepository.upsert(event.userId(), event.value());
-}
 ```
+
+В показанном варианте контракт контроллера требует успешного завершения future перед ответом об успешном приёме. Синхронное исключение при отправке, ошибка future и таймаут относятся к неподтверждённому приёму. Если процесс упал между `increment` и подтверждением Kafka, Redis мог уже измениться, а сообщения в Kafka может не быть. Поэтому нельзя слепо повторять весь метод. Успешный future сужает окно для подтверждённых клиенту операций, но не делает Redis и Kafka атомарными. Для счётчика только с положительными приращениями и без сбросов `upsertMax` атомарно сохраняет наибольшее наблюдённое абсолютное значение. Это защищает БД от повторного или запоздалого Kafka-сообщения. При строгом контракте приёма можно сделать надёжный журнал операций источником истины, а Redis и БД обновлять из него с дедупликацией. [Spring Kafka, результат отправки](https://docs.spring.io/spring-kafka/reference/kafka/sending-messages.html)
 
 **Сценарии применения** — там, где скорость записи важнее, чем 100%-я надёжность каждой записи:
 - Счётчики просмотров, лайков — потерять пару инкрементов при падении Redis не страшно
 - Метрики и аналитика — eventual consistency допустима по своей природе
-- Высоконагруженная запись (>100K writes/s), где синхронная БД становится узким местом
+- Нагрузка, при которой замеры показывают, что синхронная запись в БД стала узким местом
 
-**Подводные камни:** если кэш упадёт до сброса в БД, данные между подтверждением и flush теряются — durability приносится в жертву латентности. Риск снижают `Redis Persistence` (`AOF`), репликацией кэша и малым интервалом flush, но полностью он не уходит, поэтому критичные данные (платежи, заказы) так не пишут.
+**Подводные камни.** При подтверждении только в Redis результат зависит от настроек персистентности, репликации и failover. Они не закрывают окно между двумя независимыми записями в Redis и Kafka. Для платежей и других критичных операций сначала определяют сохраняемый источник истины, границу подтверждения и процедуру восстановления.
 
 ## Q39. (!) Что такое Cell-Based Architecture?
 
@@ -1433,6 +1647,21 @@ public class RegionAwareRouter {
 
 ## Q41. Как предотвратить hotspot при шардировании?
 
+```text
+A: 3 шарда по диапазонам ID. ID растут, поступают новые вставки. Чтения в основном точечные.
+B: 3 шарда по хэшу ключа. 90% операций увеличивают popular-product-1; остальные ключи распределены равномерно.
+В B нужен сходящийся итог всех подтверждённых приращений, единый снимок при параллельных записях не требуется.
+Как распределить запись в A и B и что изменится при чтении?
+```
+
+```mermaid
+flowchart TB
+    A["A: вставки с монотонно растущим ID"] --> A1["3 шарда, каждый хранит свой диапазон ID"]
+    A --> A2["Чтение по ID частое, чтение диапазонов редкое"]
+    B["B: 90% записей увеличивают один счётчик popular-product-1"] --> B1["3 шарда, размещение по полному ключу счётчика"]
+    B --> B2["Все подтверждённые приращения должны учитываться. Единый снимок при чтении не нужен."]
+```
+
 **Hotspot** (горячая партиция) — один шард принимает несоразмерно большую долю нагрузки и становится узким местом, пока остальные простаивают. Это прямое отрицание цели шардирования: данные распределены, а нагрузка — нет. Типичные причины: плохой ключ шардирования (монотонный или с малой кардинальностью), «звёздные» данные знаменитостей, временные пики. Лечение всегда сводится к одному — сделать распределение нагрузки равномернее.
 
 ```mermaid
@@ -1453,31 +1682,32 @@ graph LR
 
 | Причина | Решение |
 |---------|---------|
-| Монотонный ключ (`timestamp`, `AUTO_INCREMENT`) | Хэш от ID или composite key (`user_id + timestamp`) |
-| «Горячий» пользователь (celebrity) | Добавить random suffix к ключу, разделить на N sub-shards |
-| Временной паттерн (пик в 9:00) | Consistent hashing + автоскейлинг |
+| Монотонный ID и размещение по диапазонам | Хэш от ID при преимущественно точечном чтении. Составной ключ с распределяющим префиксом, если важны локальные диапазоны |
+| «Горячий» ключ | Разделить на бакеты, если это допускают требования к порядку, инвариантам и чтению |
+| Всплеск нагрузки по многим ключам | Добавить ёмкость, если профиль допускает распределение работы между узлами |
 | Несбалансированное распределение | `Virtual nodes` в consistent hashing |
 
 **Техника salting для горячих ключей:**
 ```java
-// Проблема: popular-product-1 → всегда в Shard 0
-String shardKey = "popular-product-1"; // hotspot!
+String counterId = "popular-product-1";
 
-// Решение: добавить случайный суффикс (salting)
-int saltBuckets = 10; // разбить на 10 виртуальных ключей
-int salt = random.nextInt(saltBuckets);
-String shardKey = "popular-product-1#" + salt; // → разные шарды
+int saltBuckets = 10;
+int salt = Math.floorMod(operationId.hashCode(), saltBuckets);
+String shardKey = counterId + "#" + salt;
+cache.incrementOnce(shardKey, operationId, 1);
 
-// При чтении: scatter-gather по всем bucket'ам и объединение
+// Отсутствующий бакет даёт нулевой вклад в сумму.
 List<CompletableFuture<Long>> futures = IntStream.range(0, saltBuckets)
     .mapToObj(i -> CompletableFuture.supplyAsync(
-        () -> cache.get("popular-product-1#" + i)))
+        () -> cache.getOrDefault(counterId + "#" + i, 0L), readExecutor))
     .toList();
 long totalCount = futures.stream()
     .map(CompletableFuture::join)
     .mapToLong(Long::longValue)
     .sum();
 ```
+
+Хэш разных ID разгружает последний диапазон в A, но чтение диапазона теряет локальность и может обратиться к нескольким шардам. В B хэш одного неизменного ключа сам по себе не разносит записи. Разделение счётчика на бакеты распределяет прибавления при достаточном разбросе бакетов по физическим шардам. Код иллюстрирует инкремент и чтение суммы. При повторе операции её ID должен однозначно определять бакет, а хранилище должно атомарно фиксировать ID операции вместе с инкрементом. Сумма сходится после применения всех приращений. При параллельной записи простое чтение бакетов не даёт атомарного снимка. [Bigtable, проектирование ключей](https://docs.cloud.google.com/bigtable/docs/schema-design)
 
 **Мониторинг hotspots:**
 - Prometheus метрика `requests_per_shard` — аномальный рост одного шарда
