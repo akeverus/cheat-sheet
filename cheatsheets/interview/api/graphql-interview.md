@@ -667,6 +667,27 @@ graph TD
 
 ## Q20. Как определить контроллер в Spring for GraphQL?
 
+```graphql
+# Фрагмент SDL. BookService возвращает Page<Book> для списка.
+type Query {
+  books(page: Int = 0, size: Int = 10): BookPage!
+  book(id: ID!): Book
+}
+type Mutation {
+  createBook(input: CreateBookInput!): Book!
+}
+type BookPage {
+  content: [Book!]!
+  totalElements: Int!
+  totalPages: Int!
+  hasNext: Boolean!
+}
+type Book {
+  id: ID!
+  author: Author
+}
+```
+
 Контроллер в `Spring for GraphQL` -- обычный `@Controller`, в котором методы помечены аннотациями, привязывающими их к полям схемы. Spring сам сопоставляет имя метода или указанный `field` с полем схемы и подставляет аргументы через `@Argument`.
 
 **Аннотированный контроллер (основной подход):**
@@ -676,11 +697,21 @@ graph TD
 public class BookController {
 
     private final BookService bookService;
+    private final AuthorService authorService;
 
-    // Query: books(page: Int, size: Int): BookPage!
+    public BookController(BookService bookService, AuthorService authorService) {
+        this.bookService = bookService;
+        this.authorService = authorService;
+    }
+
+    // Query: books(page: Int = 0, size: Int = 10): BookPage!
     @QueryMapping
-    public List<Book> books(@Argument int page, @Argument int size) {
-        return bookService.findAll(PageRequest.of(page, size));
+    public BookPage books(@Argument("page") Integer page, @Argument("size") Integer size) {
+        int pageNumber = page == null ? 0 : page;
+        int pageSize = size == null ? 10 : size;
+        Page<Book> result = bookService.findAll(PageRequest.of(pageNumber, pageSize));
+        return new BookPage(result.getContent(), Math.toIntExact(result.getTotalElements()),
+            result.getTotalPages(), result.hasNext());
     }
 
     // Query: book(id: ID!): Book
@@ -700,20 +731,33 @@ public class BookController {
     public Author author(Book book) {
         return authorService.findById(book.getAuthorId());
     }
+}
 
-    // Batch-вариант для решения N+1
-    @BatchMapping(typeName = "Book")
-    public Map<Book, Author> author(List<Book> books) {
-        List<Long> authorIds = books.stream()
-            .map(Book::getAuthorId)
-            .distinct()
-            .toList();
-        Map<Long, Author> authors = authorService.findAllById(authorIds)
-            .stream()
-            .collect(Collectors.toMap(Author::getId, a -> a));
-        return books.stream()
-            .collect(Collectors.toMap(b -> b, b -> authors.get(b.getAuthorId())));
+record BookPage(List<Book> content, int totalElements, int totalPages, boolean hasNext) {}
+```
+
+Здесь `bookService.findAll` возвращает `Page<Book>`. Контроллер формирует объект с полями `BookPage`. Пример предполагает, что счётчик помещается в GraphQL `Int`. Объектный тип страницы требует соответствующей структуры и метаданных.
+
+**Альтернатива для `Book.author`.** Замените метод с `@SchemaMapping` следующим методом в том же контроллере. Регистрируйте только один вариант. Отсутствие книги в возвращённой карте даёт `null` для nullable-поля `author`.
+
+```java
+@BatchMapping(typeName = "Book")
+public Map<Book, Author> author(List<Book> books) {
+    List<Long> authorIds = books.stream()
+        .map(Book::getAuthorId)
+        .distinct()
+        .toList();
+    Map<Long, Author> authors = authorService.findAllById(authorIds)
+        .stream()
+        .collect(Collectors.toMap(Author::getId, a -> a));
+    Map<Book, Author> result = new LinkedHashMap<>();
+    for (Book book : books) {
+        Author author = authors.get(book.getAuthorId());
+        if (author != null) {
+            result.put(book, author);
+        }
     }
+    return result;
 }
 ```
 
@@ -738,6 +782,8 @@ public User currentUser(@AuthenticationPrincipal UserDetails user) {
     return userService.findByUsername(user.getUsername());
 }
 ```
+
+[Spring for GraphQL: аннотированные контроллеры](https://docs.spring.io/spring-graphql/reference/controllers.html)
 
 ---
 
@@ -810,35 +856,41 @@ public CompletableFuture<Author> author(
 
 ## Q22. Какие угрозы безопасности специфичны для GraphQL?
 
-Корень специфичных для `GraphQL` угроз -- та самая гибкость: клиент сам конструирует запрос произвольной формы и сложности. Один эндпоинт + один дешёвый по виду запрос может заставить сервер выполнить тысячи операций. Поэтому защита строится не вокруг URL, а вокруг ограничения формы и стоимости самого запроса.
-
-**1. Глубоко вложенные запросы (Depth Attack):**
 ```graphql
-# Злоумышленник может создать запрос, который рекурсивно обходит связи
+# Учебная схема
+type Query { user(id: ID!): User }
+type User { name: String!, friends: [User!]! }
+
+# Запрос к этой схеме
+# Лимит: 4 уровня полей. Корневое поле считается первым уровнем.
 query {
-    user(id: 1) {
+  user(id: "1") {
+    friends {
+      friends {
         friends {
-            friends {
-                friends {
-                    friends { ... }  # бесконечная вложенность
-                }
-            }
+          name
         }
+      }
     }
+  }
 }
 ```
+
+Корень специфичных для `GraphQL` угроз -- та самая гибкость: клиент сам конструирует запрос произвольной формы и сложности. Даже короткий запрос может потребовать много работы, если резолверы раскрывают большие коллекции. Поэтому защита строится не вокруг URL, а вокруг ограничения формы и стоимости самого запроса.
+
+**1. Глубоко вложенные запросы (Depth Attack):**
+В учебном запросе пять уровней полей от `user` до `name`. Документ синтаксически корректен и соответствует схеме. Ограничение глубины отклонит его до вызова резолверов. Цикл в связях типов схемы допускается, а раскрытие фрагментов в документе должно быть конечным.
 
 **2. Широкие запросы (Breadth Attack):**
 ```graphql
 query {
-    a1: users(first: 1000) { name }
-    a2: users(first: 1000) { name }
-    # ... тысячи алиасов
-    a100: users(first: 1000) { name }
+  a: users(first: 2) { name }
+  b: users(first: 2) { name }
+  c: users(first: 2) { name }
 }
 ```
 
-**3. Интроспекция** -- раскрытие всей схемы API злоумышленнику.
+**3. Интроспекция** позволяет клиенту изучать доступную ему схему. Ограничение интроспекции может сократить раскрытие деталей, а доступ к данным по-прежнему проверяют правила авторизации.
 
 **4. Injection** -- если аргументы не валидируются, возможны SQL/NoSQL injection.
 
@@ -853,9 +905,11 @@ query {
 | Rate limiting | Ограничение частоты запросов |
 | Persisted queries | Белый список разрешённых запросов |
 | Timeout | Ограничение времени выполнения |
-| Отключение интроспекции | В production |
+| Ограничение интроспекции | По требованиям к раскрытию схемы |
 | Валидация входных данных | Для всех аргументов |
 | Аутентификация/авторизация | На уровне резолверов |
+
+[GraphQL September 2025: синтаксис фрагментов](https://spec.graphql.org/September2025/#sec-Language.Fragments)
 
 ---
 
@@ -863,62 +917,47 @@ query {
 
 ## Q23. Как ограничить глубину и сложность запросов?
 
-Защита от дорогих запросов строится на двух дополняющих лимитах. **Глубина** ограничивает вложенность (чтобы нельзя было бесконечно идти по связям `friends → friends → ...`), а **сложность** оценивает суммарную «стоимость» запроса по весам полей -- это ловит широкие запросы, которые формально неглубокие, но тянут огромные списки. Оба реализуются как `Instrumentation` движка `graphql-java`, выполняясь до запуска резолверов.
+```graphql
+# GraphQL Java 22.0. Лимит глубины: 4. Лимит сложности: 200.
+# Корневое поле считается первым уровнем.
+# Скаляр: 1. Одиночный объект: 2 плюс стоимость дочерних полей.
+# Для Query.users: first * (5 плюс стоимость дочерних полей).
+# В учебной схеме first обязателен, profile возвращает один объект.
+query {
+  users(first: 100) {
+    name
+    profile { displayName }
+  }
+}
+```
 
-### Ограничение глубины (Max Depth)
+Глубина измеряет число вложенных полей. Сложность оценивает работу по выбранной модели стоимости, включая число запрошенных элементов списка. В примере глубина равна 3, а сложность равна `100 × (5 + 1 + 2 + 1) = 900`. Поэтому проходит проверка глубины, а лимит сложности отклоняет операцию до вызова резолверов.
+
+При автоконфигурации GraphQL в Spring Boot 3.3 зарегистрируйте два бина `Instrumentation`. В GraphQL Java 22.0 конструктор `MaxQueryComplexityInstrumentation(200)` по умолчанию добавляет единицу к стоимости дочерних полей. Для расчёта из условия передайте свой `FieldComplexityCalculator`. В учебной схеме `Query.users` объявлен с аргументом `first: Int!`. Допустимый диапазон для него проверяется отдельно или задаётся контрактом схемы.
 
 ```java
 @Configuration
-public class GraphQLConfig {
+class GraphQLConfig {
+    @Bean
+    Instrumentation maxQueryDepthInstrumentation() {
+        return new MaxQueryDepthInstrumentation(4);
+    }
 
     @Bean
-    public RuntimeWiringConfigurer configurer() {
-        return builder -> {};
-    }
-
-    @Bean
-    public GraphQlSourceBuilderCustomizer sourceBuilderCustomizer() {
-        return builder -> builder.configureGraphQl(graphQlBuilder ->
-            graphQlBuilder.executionIdProvider(ExecutionIdProvider.DEFAULT)
-        );
+    Instrumentation maxQueryComplexityInstrumentation() {
+        return new MaxQueryComplexityInstrumentation(200, (env, childCost) -> {
+            String field = env.getFieldDefinition().getName();
+            if ("Query".equals(env.getParentType().getName()) && "users".equals(field)) {
+                int first = (Integer) env.getArguments().get("first");
+                return first * (5 + childCost);
+            }
+            return "profile".equals(field) ? 2 + childCost : 1 + childCost;
+        });
     }
 }
 ```
 
-С использованием `graphql-java` instrumentation:
-
-```java
-@Bean
-public Instrumentation maxQueryDepthInstrumentation() {
-    return new MaxQueryDepthInstrumentation(10); // макс. глубина = 10
-}
-
-@Bean
-public Instrumentation maxQueryComplexityInstrumentation() {
-    return new MaxQueryComplexityInstrumentation(200); // макс. сложность = 200
-}
-```
-
-### Анализ сложности (Query Complexity)
-
-Каждому полю назначается "вес". Суммарная сложность запроса не должна превышать лимит:
-
-```graphql
-# Пример весов:
-# скалярное поле = 1
-# объектное поле = 2
-# список = 5 * кол-во элементов
-
-query {
-    users(first: 100) {  # 5 * 100 = 500
-        name             # 1
-        posts {          # 2
-            title        # 1
-        }
-    }
-}
-# Итого: 500 + 100*(1 + 2 + 1) = 900
-```
+Для реальной схемы веса задают по типу и имени поля. Верхняя граница аргументов списков и расчёт без переполнения нужны даже тогда, когда сам запрос укладывается в лимит глубины.
 
 **Директивы `@cost` и `@listSize`** (демандконтроль Apollo Router, а не базовая спецификация языка):
 ```graphql
@@ -931,6 +970,8 @@ type User {
     profile: Profile! @cost(weight: 3)  # дорогая операция
 }
 ```
+
+[GraphQL Java 22.0: расчёт сложности](https://github.com/graphql-java/graphql-java/blob/v22.0/src/main/java/graphql/analysis/MaxQueryComplexityInstrumentation.java) · [ограничение глубины](https://github.com/graphql-java/graphql-java/blob/v22.0/src/main/java/graphql/analysis/MaxQueryDepthInstrumentation.java) · [Spring Boot 3.3: регистрация Instrumentation](https://docs.spring.io/spring-boot/3.3/api/java/org/springframework/boot/autoconfigure/graphql/GraphQlAutoConfiguration.html)
 
 ---
 
@@ -1141,22 +1182,28 @@ sequenceDiagram
 
 ## Q30. Как организовать батчинг запросов?
 
+```text
+Клиент запрашивает имя пользователя с ID 1 и заголовки книг.
+Операции выполняются независимо. Клиент отправляет один HTTP POST.
+На эндпоинте включён HTTP-батчинг. Клиент задаёт operationName для каждой операции.
+```
+
 Здесь речь о **батчинге на уровне транспорта** -- клиент кладёт несколько независимых `GraphQL`-операций в один HTTP-запрос (массив операций), а сервер возвращает массив ответов в том же порядке. Это не то же, что `DataLoader`: тот батчит запросы к данным *внутри* выполнения одной операции, а здесь объединяются сами операции, чтобы сэкономить на HTTP round-trips.
 
 ```json
 [
     {
-        "query": "query { user(id: 1) { name } }",
+        "query": "query GetUser { user(id: 1) { name } }",
         "operationName": "GetUser"
     },
     {
-        "query": "query { books { title } }",
+        "query": "query GetBooks { books { title } }",
         "operationName": "GetBooks"
     }
 ]
 ```
 
-Сервер возвращает массив ответов в том же порядке:
+Имя в `operationName` выбирает одноимённую операцию внутри её документа. В показанном контракте батчинга сервер возвращает массив ответов в порядке входных операций:
 ```json
 [
     { "data": { "user": { "name": "Alice" } } },
@@ -1174,19 +1221,17 @@ sequenceDiagram
 - **Тайм-аут:** одна медленная операция задерживает весь batch -- ответ уходит, только когда готовы все операции
 - **Сложность мониторинга:** сложнее отслеживать производительность отдельных операций
 
-**Защита:**
-```java
-// Ограничение количества операций в batch
-@Bean
-public WebGraphQlInterceptor batchLimitInterceptor() {
-    return (request, chain) -> {
-        // Проверка размера batch (для кастомного batch endpoint)
-        return chain.next(request);
-    };
-}
+**Ограничение для батча.** Проверяйте размер массива до раздачи операций на выполнение. Например, в Apollo Router можно включить такой транспорт и задать верхнюю границу:
+```yaml
+batching:
+  enabled: true
+  mode: batch_http_link
+  maximum_size: 10
 ```
 
 **Отдельный способ улучшить время появления первых данных:** `@defer` и `@stream` директивы (экспериментальные), которые позволяют серверу отправлять части ответа по мере готовности, не дожидаясь завершения всех резолверов. Подробнее об оптимизации API-запросов -- в [вопросах по микросервисам](../architecture/microservices-interview.md).
+
+[GraphQL September 2025: выбор операции](https://spec.graphql.org/September2025/#sec-Executing-Requests) · [Apollo Router: формат батча и настройка](https://www.apollographql.com/docs/graphos/routing/performance/query-batching)
 
 ---
 
@@ -1293,25 +1338,24 @@ client.subscribe(
 
 ## Q32. Что такое @defer и @stream директивы в GraphQL?
 
-**`@defer`** и **`@stream`** — экспериментальные директивы для **инкрементальной доставки**: сервер отдаёт уже готовые части ответа, не дожидаясь завершения медленных резолверов. Идея — улучшить воспринимаемую скорость: быстрые поля приходят сразу, медленные «дотекают» позже отдельными чанками (`@defer` откладывает фрагмент, `@stream` — поэлементно отдаёт длинный список).
-
-**`@defer` — отложить фрагмент:**
-
 ```graphql
+# Клиент и сервер поддерживают @defer и @stream.
+# В этом сценарии сервер применяет директивы и отдаёт готовые части без ожидания остальных.
+# id и status готовы сразу, customer и analytics готовы позже, в разные моменты.
 query GetOrder {
   order(id: "123") {
     id
-    status           # ← возвращается сразу
+    status
 
     ... @defer {
-      customer {     # ← возвращается позже (медленный сервис)
+      customer {
         name
         email
       }
     }
 
     ... @defer(label: "analytics") {
-      analytics {   # ← возвращается ещё позже
+      analytics {
         viewCount
         lastViewed
       }
@@ -1320,7 +1364,11 @@ query GetOrder {
 }
 ```
 
-**Ответ сервера (multipart/mixed):**
+Экспериментальные директивы `@defer` и `@stream` позволяют доставлять данные частями. `@defer` применяется к фрагменту, а `@stream` применяется к полю списка. Так клиент может начать отображать данные, пока сервер готовит остальную часть ответа.
+
+**`@defer` откладывает фрагмент.** Поля `id` и `status` в данном сценарии доступны для первого ответа. `customer` и `analytics` могут прийти в следующих частях, в том числе вместе. Порядок объявления фрагментов не гарантирует порядок их доставки.
+
+**Пример формата GraphQL Java 22.0 поверх HTTP.** Заголовок ответа для иллюстрации: `Content-Type: multipart/mixed; boundary=graphql`. Здесь отдельный HTTP-обработчик записывает исходный результат и последующие payload как JSON-части. Имена и структура полей в новых редакциях протокола могут отличаться.
 
 ```
 --graphql
@@ -1331,20 +1379,20 @@ Content-Type: application/json
 --graphql
 Content-Type: application/json
 
-{"incremental": [{"path": ["order"], "data": {"customer": {"name": "Alice"}}}], "hasNext": true}
+{"incremental": [{"path": ["order"], "data": {"customer": {"name": "Alice", "email": "alice@example.com"}}}], "hasNext": true}
 
 --graphql
 Content-Type: application/json
 
-{"incremental": [{"path": ["order"], "label": "analytics", "data": {"analytics": {...}}}], "hasNext": false}
+{"incremental": [{"path": ["order"], "label": "analytics", "data": {"analytics": {"viewCount": 42, "lastViewed": "2026-03-01"}}}], "hasNext": false}
 --graphql--
 ```
 
-**`@stream` — потоковые списки:**
+**`@stream` задаёт инкрементальную доставку элементов списка.** `initialCount` задаёт желаемый размер начальной порции. Сервер может объединять последующие элементы в одну часть.
 
 ```graphql
 query GetOrders {
-  orders @stream {  # каждый элемент отправляется по мере готовности
+  orders @stream(initialCount: 1) {
     id
     status
   }
@@ -1352,14 +1400,16 @@ query GetOrders {
 ```
 
 **Статус поддержки:**
-- Директивы в статусе **RFC** в GraphQL spec (не финализированы)
-- Spring for GraphQL 1.2+ имеет экспериментальную поддержку
-- Требует HTTP/2 или chunked transfer encoding
+- `@defer` и `@stream` описаны предложением GraphQL WG. Клиенту и серверу нужна совместимая редакция протокола.
+- Пример `@defer` из каталога Spring GraphQL использует Spring Boot 3.3.0, Spring for GraphQL 1.3.0 и экспериментальный API GraphQL Java 22.0. Он явно включает инкрементальное выполнение в контексте и подключает собственный WebFlux-обработчик для `multipart/mixed`.
+- Разделение ответа на MIME-части относится к формату тела HTTP. Сам формат не требует HTTP/2.
 
 **Когда полезно:**
 - Страница со множеством независимых виджетов (dashboard)
 - Длинные списки данных
 - Когда часть данных доступна быстро, часть — медленно
+
+[GraphQL WG: предложение Defer and Stream](https://github.com/graphql/graphql-wg/blob/main/rfcs/DeferStream.md) · [пример HTTP-обработчика](https://github.com/felipe-gdr/spring-graphql-defer/blob/main/src/main/java/org/example/springgraphqldefer/ExtendedGraphQlHttpHandler.java) · [версии зависимостей Boot 3.3.0](https://github.com/spring-projects/spring-boot/blob/v3.3.0/spring-boot-project/spring-boot-dependencies/build.gradle)
 
 ---
 
@@ -1469,7 +1519,24 @@ Schema Stitching обычно централизует правила объед
 
 ## Q38. Как устроена обработка ошибок в GraphQL: partial responses и поле errors?
 
-**Ключевое отличие от REST:** при выполнении запроса `GraphQL` обычно возвращает `HTTP 200` даже при ошибках. Прикладные ошибки описываются внутри тела: данные -- в поле `data`, ошибки -- в массиве `errors`. Самое важное следствие -- ответ может быть **частичным**: часть полей пришла, часть упала.
+```graphql
+# Фрагмент схемы
+type Query { user(id: ID!): User }
+type User { id: ID!, name: String!, orders: [Order!] }
+type Order { id: ID! }
+
+# user существует. id и name загружаются успешно.
+# Резолвер User.orders выбрасывает исключение.
+query {
+  user(id: "1") {
+    id
+    name
+    orders { id }
+  }
+}
+```
+
+Результат выполнения GraphQL может содержать одновременно `data` и `errors`. При ошибке до исполнения спецификация предписывает вернуть `errors` без поля `data`. HTTP-статус зависит от транспорта, вида ошибки и медиатипа.
 
 **Структура ответа с ошибкой:**
 
@@ -1485,7 +1552,7 @@ Schema Stitching обычно централизует правила объед
   "errors": [
     {
       "message": "Failed to load orders",
-      "locations": [{"line": 4, "column": 5}],
+      "locations": [{"line": 12, "column": 5}],
       "path": ["user", "orders"],
       "extensions": {
         "code": "SERVICE_UNAVAILABLE",
@@ -1496,16 +1563,16 @@ Schema Stitching обычно централизует правила объед
 }
 ```
 
-**Partial response:** если один резолвер упал, остальные поля возвращаются успешно. `data.user.orders = null`, но `data.user.name` есть — это частичный ответ. Клиент должен проверять и `data`, и `errors`.
+**Частичный ответ.** В условии список `orders: [Order!]` допускает `null`, поэтому ошибка оставляет `data.user.orders = null`, а `id` и `name` сохраняются. Для `orders: [Order!]!` ошибка распространилась бы до ближайшего nullable-родителя, в этой схеме до `user`. Если распространение достигает корня, результат выполнения содержит `data: null`. Путь ошибки указывает её исходное поле.
 
 **Типы ошибок в GraphQL:**
 
 | Тип | Когда | Поведение |
 |-----|-------|-----------|
-| Syntax error | Невалидный запрос | `data: null`, errors |
-| Validation error | Запрос не соответствует схеме | `data: null`, errors |
-| Resolver error | Ошибка при выполнении | Частичный `data`, errors |
-| Network error | Недоступен сервер | HTTP 5xx |
+| Syntax error | Документ не разбирается | `errors`, поле `data` отсутствует |
+| Validation error | Документ не соответствует схеме | `errors`, поле `data` отсутствует |
+| Resolver error | Сбой при выполнении | `errors` и `data`. Значение зависит от nullability, вплоть до `data: null` |
+| Network error | Сбой соединения или таймаут | HTTP-ответ может отсутствовать |
 
 **Обработка в Spring for GraphQL:**
 
@@ -1538,6 +1605,8 @@ public class CustomExceptionResolver implements DataFetcherExceptionResolver {
 - Никогда не пробрасывать стектрейс в поле `message` в проде -- это утечка внутренностей; наружу отдавать обобщённое сообщение
 - Использовать `extensions.code` для машиночитаемых кодов ошибок: клиент должен реагировать на код, а не парсить текст `message`
 - Не злоупотреблять частичными ответами -- если поле критично для экрана, надёжнее пробросить ошибку выше, чем оставить клиента с тихим `null`
+
+[GraphQL September 2025: структура ответа](https://spec.graphql.org/September2025/#sec-Response) · [Spring for GraphQL: HTTP-транспорт](https://docs.spring.io/spring-graphql/reference/transports.html#server-transports.http)
 
 ---
 
