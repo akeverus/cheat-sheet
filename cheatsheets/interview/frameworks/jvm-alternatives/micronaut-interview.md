@@ -1,6 +1,6 @@
 ---
 title: "Вопросы на собеседовании: Micronaut"
-description: "Micronaut — JVM-фреймворк с compile-time DI, AOP без рефлексии, native image, low memory. Сравнение со Spring Boot и Quarkus, Micronaut Data, HTTP-клиенты, GraalVM"
+description: "JVM-фреймворк Micronaut с compile-time DI, AOP без рефлексии, native image, low memory. Сравнение со Spring Boot и Quarkus, Micronaut Data, HTTP-клиенты, GraalVM"
 tags:
   - interview
   - frameworks
@@ -15,11 +15,13 @@ aliases:
 prerequisites:
   - "[[micronaut-basics]]"
 next: []
-updated: "2026-04-25"
+updated: "2026-12-12"
 ---
 # Вопросы на собеседовании: `Micronaut`
 
-`Micronaut` — JVM-фреймворк (с 2018, от OCI/Object Computing), оптимизированный для **микросервисов и serverless**. Главная фича: **compile-time DI и AOP** без рефлексии — отсюда быстрый старт, низкое потребление памяти, отличная поддержка GraalVM native image.
+Micronaut использует генерацию кода при сборке JVM-приложений. Ниже разобраны внедрение зависимостей, HTTP, доступ к данным, тестирование и поставка native image.
+
+На 12 декабря 2026 года стабильный релиз платформы ветки 5.x имеет версию **5.2.10** и включает Micronaut Core 5.2.30. Для Micronaut 5 нужна Java 25. При переносе сервиса с 4.x сначала проверьте JDK в сборке, тестах и целевом окружении. [Объявления о релизах](https://micronaut.io/category/release-announcements/) · [Требования Micronaut 5](https://micronaut.io/2026/05/20/micronaut-framework-5-0-0-released/)
 
 ## Полезные ссылки
 
@@ -28,8 +30,8 @@ updated: "2026-04-25"
 - [Micronaut Official Documentation](https://docs.micronaut.io/latest/guide/)
 - [Micronaut GitHub](https://github.com/micronaut-projects)
 - [Micronaut Guides](https://guides.micronaut.io/)
-- [Micronaut vs Spring Boot — Baeldung](https://www.baeldung.com/micronaut-vs-spring-boot)
-- [Micronaut Data — Baeldung](https://www.baeldung.com/micronaut-data)
+- [Micronaut vs Spring Boot, Baeldung](https://www.baeldung.com/micronaut-vs-spring-boot)
+- [Micronaut Data, Baeldung](https://www.baeldung.com/micronaut-data)
 - [GraalVM and Micronaut](https://docs.micronaut.io/latest/guide/#graal)
 
 ## Содержание
@@ -87,160 +89,49 @@ updated: "2026-04-25"
 
 ## Q1. (!) Что такое Micronaut?
 
-`Micronaut` — JVM-фреймворк для микросервисов и serverless, в котором весь DI и AOP делается на этапе компиляции, а не в runtime через рефлексию. Создан в 2018 году командой **Грэма Рочера** (бывшие разработчики Spring и Grails) и заточен под cloud-native сценарии.
+Micronaut помогает писать JVM-приложения с HTTP-сервером, клиентами и внедрением зависимостей. При компиляции модуля процессоры генерируют определения бинов и классы для перехвата вызовов. При запуске контейнер читает эти определения и создаёт нужные объекты.
 
-Это и есть главная идея: пока Spring собирает граф зависимостей при старте, сканируя classpath и читая аннотации рефлексией, Micronaut уже сгенерировал всю эту информацию во время сборки. Отсюда вытекают все его преимущества.
-
-**Что даёт compile-time подход:**
-- **Быстрый старт.** Нет classpath-сканирования и разбора аннотаций на запуске — 1–2 сек на JVM против 3–15 сек у Spring Boot; в native image ~30 ms.
-- **Низкая память.** Нет метаданных рефлексии в heap — ~50–100 MB на JVM, ~30–50 MB в native.
-- **First-class GraalVM native image.** Раз нет рефлексии — native-компиляция работает из коробки, а не требует отдельного проекта.
-- **Встроенный cloud-стек.** Service discovery, distributed config и tracing идут в комплекте, без отдельного Spring Cloud.
-
-**Сценарий применения:** AWS Lambda, GCP Functions, Kubernetes scale-to-zero — всё, где критичен холодный старт и каждый мегабайт памяти на счету.
+Например, для контроллера заказов фреймворк заранее знает тип сервиса в конструкторе. Открытие соединения с базой и загрузка настроек всё равно занимают время при работе приложения. Поэтому для функции AWS Lambda или сервиса с масштабированием от нуля измеряют весь интервал до первого успешного запроса.
 
 ## Q2. (!) Чем Micronaut отличается от Spring Boot?
 
-Ключевое различие — **когда строится DI/AOP**: Micronaut делает это на компиляции без рефлексии, Spring Boot — в runtime через рефлексию. Всё остальное (старт, память, native, cloud) — следствие этого выбора.
+В Micronaut сгенерированные определения бинов используются и при обычном запуске на JVM. В типичном Spring Boot без AOT контекст обрабатывает классы конфигурации и результаты сканирования при запуске. Современный Spring Boot также поддерживает AOT: на этапе сборки Spring может подготовить код и подсказки для GraalVM. [Spring Boot и AOT](https://docs.spring.io/spring-boot/reference/packaging/native-image/introducing-graalvm-native-images.html)
 
-| Критерий | Micronaut | Spring Boot |
-|----------|-----------|-------------|
-| DI | **Compile-time** (через annotation processors) | Runtime (через рефлексию) |
-| AOP | **Compile-time** (без рефлексии) | Runtime (CGLIB / JDK proxies) |
-| Cold start | 1-2 сек | 3-15 сек |
-| Memory | 50-100 MB | 150-300 MB |
-| Native image | First-class | Встроенный AOT в Boot 3+ (раньше — отдельный Spring Native) |
-| Standard | Свой (но похож на Spring) | Spring |
-| HTTP-клиенты | Declarative + compile-time | RestTemplate / WebClient |
-| Cloud features | Built-in (Consul, Eureka, K8s) | Через Spring Cloud |
-| Lambda поддержка | Optimized | Slow без оптимизаций |
-
-**Как читать таблицу на собеседовании:** не зазубривайте цифры — назовите причину. Compile-time DI убирает classpath-сканирование на старте (отсюда быстрый cold start) и метаданные рефлексии из heap (отсюда меньше памяти), а заодно делает native image тривиальным. Синтаксис аннотаций намеренно похож на Spring, чтобы упростить переход, но контейнер и экосистема — свои.
+Например, при переносе Spring-сервиса с автоконфигурацией проверьте, как будет выбираться реализация клиента для каждого окружения. Сходство аннотаций контроллера не переносит автоматически условия регистрации бинов, перехватчики и настройки клиента. Сравнение времени старта требует одинакового сценария и способа упаковки.
 
 ## Q3. (!) Чем Micronaut отличается от Quarkus?
 
-Оба решают одну задачу — быстрый, лёгкий cloud-native фреймворк с native image — и оба двигают работу на компиляцию. Главное различие в **происхождении и стандартах**: Micronaut от OCI с собственным API, близким к Spring; Quarkus от Red Hat поверх MicroProfile + Jakarta EE.
+Оба фреймворка переносят часть работы контейнера на сборку. Micronaut генерирует определения бинов при обработке исходного кода. В Quarkus контейнер ArC обрабатывает модель CDI на этапе сборки приложения, а расширения могут добавить бины и настроить их регистрацию. [Интеграция CDI в Quarkus](https://quarkus.io/guides/cdi-integration)
 
-| Критерий | Micronaut | Quarkus |
-|----------|-----------|---------|
-| Создатель | OCI / Object Computing | Red Hat |
-| Год | 2018 | 2019 |
-| Стандарт | Свой (близко к Spring) | MicroProfile + Jakarta EE |
-| Cold start (JVM) | 1-2 сек | 1-2 сек |
-| Cold start (native) | ~30 ms | ~10-30 ms |
-| Reactive | Reactor по умолчанию | Mutiny |
-| ORM | Micronaut Data + Hibernate | Hibernate ORM Panache |
-| Dev experience | Hot reload через `./mvnw mn:run` | Live reload в `dev` mode (более развит) |
-| Dev Services | Test Resources (с 3.5) | Dev Services (developed first) |
-| Cloud | Built-in | Через extensions |
-
-**Как выбрать:** по производительности (cold start, память) они практически равны. Quarkus популярнее, активнее развивается и сильнее в dev-эргономике (live reload, Dev Services появились раньше). Micronaut обычно легче заходит командам со Spring-бэкграундом — синтаксис почти тот же. То есть выбор чаще про экосистему и привычки команды, чем про числа.
+Если библиотека использует CDI, проверьте, какие её точки расширения поддерживает выбранный контейнер. Если приложение зависит от Hibernate и PostgreSQL, сравните работу реальных запросов, миграций и тестовой БД. Для разработки у Quarkus есть Dev Services, у Micronaut есть Test Resources. Для реактивных цепочек часто используют Mutiny в Quarkus и интеграцию Reactor в Micronaut.
 
 ## Q4. (!) Что такое compile-time DI в Micronaut?
 
-Compile-time DI — это построение графа зависимостей во время сборки через annotation processor, а не при старте через рефлексию. Компилятор заранее «знает», какие бины есть и как их связать, и зашивает это в сгенерированный код.
+При сборке процессор создаёт определения бинов. Для сервиса с конструктором `Checkout(Gateway gateway)` определение хранит тип требуемой зависимости и способ вызвать конструктор. При создании экземпляра контейнер выбирает доступный `Gateway` с учётом окружения, условий и квалификатора.
 
-**Как это работает по шагам:**
-1. Annotation processor сканирует код с аннотациями (`@Singleton`, `@Inject`, ...) во время `javac`.
-2. Для каждого бина генерирует Java-класс `<ClassName>$Definition` с явным кодом создания и резолва зависимостей.
-3. В runtime `BeanContext` просто загружает эти классы и вызывает их — без рефлексии и без сканирования classpath.
-
-```java
-// Что мы пишем
-@Singleton
-public class UserService {
-    private final UserRepository repo;
-
-    public UserService(UserRepository repo) {
-        this.repo = repo;
-    }
-}
-
-// Сгенерированный класс (упрощённо)
-class UserService$Definition implements BeanDefinition<UserService> {
-    public UserService instantiate(BeanContext context) {
-        UserRepository repo = context.getBean(UserRepository.class);
-        return new UserService(repo);
-    }
-}
-```
-
-**Что это даёт:**
-- **Быстрый старт** — нет работы по сборке графа на запуске.
-- **Меньше памяти** — метаданные рефлексии не висят в heap.
-- **Native image из коробки** — нет рефлексии, которую пришлось бы вручную регистрировать.
-- **Ошибки DI ловятся при сборке** — несуществующий или неоднозначный бин ломает компиляцию, а не падает в проде при старте.
+Например, если единственная реализация объявлена с `@Requires(property = "payments.enabled", value = "true")`, приложение может успешно собраться при любом значении настройки. Если в рабочем окружении настройка выключена, запрос обязательного бина `Checkout` завершится ошибкой разрешения зависимости. Чтобы поймать это до выпуска, запустите контекст с конфигурацией конкретного окружения и запросите сервис. Для ленивого singleton одного старта контекста может быть недостаточно.
 
 ## Q5. (!) Как Micronaut обрабатывает аннотации в compile time?
 
-Через стандартный механизм Java — **JSR-269 Annotation Processing API**. Это тот же API, что используют Lombok или MapStruct: компилятор отдаёт процессору AST с аннотациями, а процессор генерирует дополнительные классы, которые тут же компилируются.
+В Java процессоры аннотаций получают от компилятора модель типов и методов. Например, для `@Singleton class Mailer` процессор DI создаёт определение бина. Для типа с `@Introspected` другой результат обработки описывает доступные свойства. Это два разных назначения метаданных.
 
-```
-1. javac запускает MicronautAnnotationProcessor
-2. Для каждого @Controller, @Singleton, @Inject и т.д.:
-   - генерируется $Definition класс
-   - генерируется $Introspection класс (для bean introspection без рефлексии)
-3. Эти классы попадают в JAR
-4. В runtime BeanContext находит их и использует
-```
-
-**Ключевое следствие:** в отличие от Spring, classpath-сканирования в runtime нет — всё знание о бинах уже зашито в сгенерированный код. Поэтому старт быстрый, а в native image нечего «терять»: GraalVM не выкинет нужный класс, потому что обращение к нему статически видно компилятору.
+При многомодульной сборке запускайте процессор для исходников модуля, который объявляет бин. Если библиотеку собрали без него, наличие `Mailer.class` в её JAR само по себе не даёт потребителю определения бина. Проверьте конфигурацию annotation processor в библиотеке, пересоберите JAR и запросите бин из контекста приложения с этим артефактом.
 
 ## Q6. (!) Как Micronaut реализует AOP без рефлексии?
 
-Micronaut генерирует прокси-классы **на этапе компиляции** через annotation processor, а не создаёт их в runtime, как Spring.
+При сборке Micronaut создаёт прокси для методов с AOP advice. Во время вызова через такой бин цепочка перехватчиков выполняет дополнительную работу. Например, транзакционный перехватчик открывает или присоединяет транзакцию, передаёт управление методу и завершает транзакцию с учётом результата.
 
-Для сравнения: Spring AOP в runtime генерирует прокси через **CGLIB** (наследование) или **JDK dynamic proxies** (интерфейсы) и обращается к перехватываемым методам рефлексией. Micronaut делает то же самое заранее — на выходе обычный сгенерированный Java-класс, который вызывает методы напрямую.
-
-```java
-// Что мы пишем
-@Singleton
-public class UserService {
-    @Transactional
-    public User createUser(User user) { ... }
-}
-
-// Сгенерированный proxy
-class UserService$Intercepted extends UserService {
-    @Override
-    public User createUser(User user) {
-        // Вызов interceptors (transactional, security, ...)
-        return super.createUser(user);
-    }
-}
-```
-
-**Что это даёт:**
-- **Работает в native image** — нет рефлексии и динамической генерации классов, которые GraalVM не любит.
-- **Быстрее** — прокси готов на старте, не нужен JIT-прогрев динамически сгенерированного класса.
-- **Читаемые стектрейсы** — в трейсе видно обычный сгенерированный метод, а не безымянный CGLIB-прокси.
+Для проверки получите сервис через контейнер и вызовите его публичный перехватываемый метод. Экземпляр, созданный через `new OrderService(...)`, обходит контейнерный прокси. При проксировании наследованием класс и метод должны допускать переопределение. В Kotlin это учитывают при настройке all-open или явно открывают нужный класс и метод.
 
 ## Q7. Что такое BeanIntrospection?
 
-**BeanIntrospection** — это сгенерированные на компиляции метаданные о классе (поля, методы, аннотации, конструктор), которые заменяют Java Reflection. По сути, статический «слепок» структуры класса: создать объект, прочитать и записать свойство, узнать аннотации — всё без `java.lang.reflect`.
+Micronaut может сгенерировать метаданные доступных свойств и способ создать экземпляр класса. Например, для `@Introspected record City(String name) {}` вызов `BeanIntrospection.getIntrospection(City.class).instantiate("Тула")` создаёт объект через сгенерированный код.
 
-Чтобы класс получил такой слепок, его помечают `@Introspected`.
-
-```java
-@Introspected
-class Person {
-    private String name;
-    private int age;
-    // getters/setters
-}
-
-// Использование
-BeanIntrospection<Person> introspection = BeanIntrospection.getIntrospection(Person.class);
-Person p = introspection.instantiate("Alice", 30);
-BeanProperty<Person, String> nameProp = introspection.getRequiredProperty("name", String.class);
-String name = nameProp.get(p);
-```
-
-**Где применяется:** Jackson-сериализация, Bean Validation, ORM-маппинг — везде, где раньше нужна была рефлексия. Именно благодаря `BeanIntrospection` эти механизмы работают в native image: вся метаинформация уже в коде, GraalVM ничего не приходится регистрировать вручную. Отсюда и правило «помечай DTO `@Introspected`» — без слепка Jackson в native не сможет сериализовать объект.
+Это удобно библиотеке, которая получает тип и работает с его свойствами по именам. Для JSON у Micronaut Serialization есть собственный контракт. Пометьте свой DTO `@Serdeable` и подключите процессор сериализации. Для внешнего типа применяют `@SerdeImport`, когда этот тип поддерживает выбранный способ создания объекта. Отдельно проверьте чтение и запись реального JSON через используемый приложением сериализатор.
 
 ## Q8. (!) Как создать REST-эндпойнт?
 
-Контроллер помечается `@Controller("/path")`, а методы — `@Get`/`@Post`/`@Delete` и т.д. Зависимости инжектятся через конструктор, путь и тело запроса — через `@Get("/{id}")` и `@Body`, статус ответа — через `@Status`.
+Путь контроллера задаёт `@Controller("/users")`. Аннотации методов связывают HTTP-метод и шаблон пути с обработчиком. В примере сервис передаётся через конструктор, а `@Body` связывает тело POST-запроса с аргументом.
 
 ```java
 @Controller("/users")
@@ -257,9 +148,10 @@ public class UserController {
     }
 
     @Get("/{id}")
-    public User getById(Long id) {
+    public HttpResponse<User> getById(Long id) {
         return service.findById(id)
-            .orElseThrow(() -> new NotFoundException("User not found"));
+            .map(HttpResponse::ok)
+            .orElseGet(HttpResponse::notFound);
     }
 
     @Post
@@ -276,55 +168,24 @@ public class UserController {
 }
 ```
 
-**Чем отличается от Spring MVC:** синтаксис почти тот же, но отдельной аннотации `@RestController` нет — любой `@Controller` по умолчанию отдаёт `JSON`. Аргумент метода `Long id` сам подхватывается из `@Get("/{id}")` по имени, а тело запроса берётся через `@Body`. Под капотом — Netty, а не сервлет-контейнер.
+Для GET /users/7 сервер связывает сегмент пути с аргументом id. Если сервис возвращает пустой Optional, обработчик явно отвечает 404. При блокирующем доступе к данным выберите executor для обработчика, как в Q22.
 
 ## Q9. (!) Как устроены валидация и обработка ошибок?
 
-Валидация — это стандартный Jakarta Bean Validation (`@NotBlank`, `@Email`, `@Min`/`@Max`), а обработка ошибок строится на аннотации `@Error`: локальной (внутри контроллера) или глобальной (`global = true`).
-
-**Валидация** — через `jakarta.validation` (Jakarta Bean Validation; до Micronaut 4 пакет назывался `javax.validation`). Класс с ограничениями помечается `@Introspected` (чтобы валидатор читал поля без рефлексии), а в методе ставится `@Valid`:
+Пусть POST /users принимает JSON с обязательным непустым именем. При подключённых Micronaut Serialization, Micronaut Validation и их процессорах DTO может выглядеть так:
 
 ```java
-@Introspected
-public class CreateUserRequest {
-    @NotBlank
-    private String name;
-
-    @Email
-    private String email;
-
-    @Min(0) @Max(150)
-    private int age;
-}
-
-@Post
-public User create(@Valid @Body CreateUserRequest req) { ... }
+@Serdeable
+record CreateUser(@NotBlank String name) {}
 ```
 
-**Обработка ошибок** — через `@Error`. Метод с `@Error` ловит исключение и превращает его в HTTP-ответ; локальный обработчик действует в пределах контроллера, `@Error(global = true, ...)` — на всё приложение (типично для `ConstraintViolationException` из валидации):
+Контроллер с `@Validated` принимает `@Body @Valid CreateUser request`. Десериализатор читает JSON, затем валидатор проверяет ограничения объекта. Строка из пробелов нарушает `@NotBlank`. Некорректный синтаксис JSON даёт ошибку на более раннем этапе.
 
-```java
-@Controller("/users")
-public class UserController {
-    @Error
-    public HttpResponse<ErrorResponse> handleNotFound(NotFoundException e) {
-        return HttpResponse.notFound(new ErrorResponse(e.getMessage()));
-    }
-}
-
-// Глобальный
-@Controller
-public class GlobalErrorController {
-    @Error(global = true, exception = ConstraintViolationException.class)
-    public HttpResponse<?> handleValidation(ConstraintViolationException e) {
-        return HttpResponse.badRequest(...);
-    }
-}
-```
+Локальный метод `@Error` позволяет преобразовать доменную ошибку конкретного контроллера в HTTP-ответ. Для общего формата ошибок приложения подойдёт глобальный обработчик. В HTTP-тесте передайте по отдельности повреждённый JSON, корректный JSON с пробелами и допустимое имя. Проверьте статус и тело ответа согласно контракту каждого случая.
 
 ## Q10. (!) Что такое декларативные HTTP-клиенты?
 
-Декларативный клиент — это просто интерфейс, помеченный `@Client`, по которому Micronaut **в compile time** генерирует рабочую реализацию. Вы описываете контракт (методы с `@Get`/`@Post`), а код запросов писать не нужно — его собирает annotation processor.
+Интерфейс с `@Client` описывает адрес, методы и типы сообщений HTTP-клиента. Интерфейс можно передать в конструктор сервиса как обычный бин.
 
 ```java
 @Client("https://api.example.com")
@@ -339,7 +200,7 @@ public interface UserApiClient {
     Flux<User> stream();
 }
 
-// Использование — просто инжектим
+// Клиент передаётся в конструктор сервиса.
 @Singleton
 class UserService {
     private final UserApiClient client;
@@ -348,40 +209,13 @@ class UserService {
 }
 ```
 
-Реализация генерируется в compile time — никакого runtime-прокси, всё type-safe, и работает в native image.
-
-**Аналогия:** это как **Feign**/**OpenFeign** из Spring Cloud, но без рефлексии и без отдельной runtime-генерации прокси — клиент готов уже на этапе сборки.
+Прокси клиента создаётся при сборке. При вызове HTTP-клиент подставляет параметры, отправляет запрос и декодирует ответ. Проверьте контракт на тестовом HTTP-сервере: сборка интерфейса не обнаружит, что поставщик изменил имя поля или теперь возвращает 404.
 
 ## Q11. Чем отличаются реактивные и блокирующие клиенты?
 
-Разница — только в **возвращаемом типе метода**: `List<User>` → блокирующий вызов, `Flux<User>`/`Mono<User>` → реактивный (Project Reactor), `CompletableFuture<...>` → асинхронный. Один и тот же `@Client` обслуживает все стили; Micronaut сам подбирает реализацию под тип.
+Для синхронного метода клиента `User get(long id)` вызывающий поток ждёт ответ. Для метода `Mono<User> get(long id)` обработчик может вернуть цепочку операторов и освободить поток на время сетевого ожидания. При использовании `CompletableFuture<User>` продолжение можно присоединить через `thenApply`.
 
-```java
-// Blocking
-@Client("...")
-public interface UserClient {
-    @Get("/users")
-    List<User> list();
-}
-
-// Reactive (Project Reactor)
-@Client("...")
-public interface UserClient {
-    @Get("/users")
-    Flux<User> list();
-    @Get("/users/{id}")
-    Mono<User> findById(Long id);
-}
-
-// CompletableFuture
-@Client("...")
-public interface UserClient {
-    @Get("/users")
-    CompletableFuture<List<User>> listAsync();
-}
-```
-
-Итог: меняя возвращаемый тип, вы переключаете стиль клиента, не трогая остальной код, — Micronaut адаптирует исполнение автоматически.
+В Netty-обработчике вызов `client.get(id).block()` снова заставляет текущий поток ждать. Если следующая операция использует блокирующую библиотеку, предусмотрите отдельный исполнитель для этого участка. Для реактивного ответа задайте обработку тайм-аута и ошибки до передачи цепочки серверу.
 
 ## Q12. (!) Как организовать конфигурацию?
 
@@ -418,11 +252,11 @@ class MyService {
 }
 ```
 
-Форматы конфигурации: `properties`, `yml`, `groovy`, `toml`, плюс переменные окружения.
+Для YAML требуется поддержка SnakeYAML в classpath. Тест привязки должен прочитать конкретное свойство через конфигурационный бин, например значение тайм-аута как Duration.
 
 ## Q13. Как делать конфиги под разные окружения (dev/prod/test)?
 
-Принцип тот же, что в Spring: файл `application-{env}.yml` на каждое окружение плюс общий `application.yml`. Активное окружение выбирается системным свойством `micronaut.environments` или переменной `MICRONAUT_ENVIRONMENTS`; можно перечислить несколько через запятую — они накладываются друг на друга.
+Принцип тот же, что в Spring: файл `application-{env}.yml` на каждое окружение плюс общий `application.yml`. Активное окружение выбирается системным свойством `micronaut.environments` или переменной `MICRONAUT_ENVIRONMENTS`; можно перечислить несколько через запятую, они накладываются друг на друга.
 
 Файлы под разные окружения:
 
@@ -440,28 +274,17 @@ java -Dmicronaut.environments=prod -jar app.jar
 MICRONAUT_ENVIRONMENTS=prod java -jar app.jar
 ```
 
-Несколько окружений сразу — `prod,k8s,aws`: каждое следующее переопределяет значения предыдущего. `test` подхватывается автоматически в `@MicronautTest`.
+Например, укажите prod для выбора application-prod.yml. Если активны сразу несколько окружений с пересекающимися ключами, проверьте итоговое значение через Environment с теми же источниками и способом запуска, что в поставке.
 
 ## Q14. (!) Что такое Micronaut Data?
 
-`Micronaut Data` — это слой доступа к данным с генерацией реализации репозиториев на этапе компиляции: аналог Spring Data, но без рефлексии и без разбора имён методов в runtime. Вы объявляете интерфейс с finder-методами, а компилятор сразу транслирует их в SQL/JPQL/запросы к MongoDB.
+Процессор Micronaut Data анализирует интерфейс репозитория и модель сущности. Например, для JDBC-репозитория PostgreSQL метод `List<Book> findByAuthor(String author)` задаёт отбор по свойству `author`. Если модель содержит только `authorName`, построение такого производного запроса выявит несоответствие при сборке.
 
-```java
-@Repository
-public interface UserRepository extends CrudRepository<User, Long> {
-    List<User> findByName(String name);
-    Optional<User> findByEmail(String email);
-
-    @Query("UPDATE User u SET u.active = false WHERE u.lastLogin < :date")
-    void deactivateInactive(LocalDate date);
-}
-```
-
-**Главное отличие от Spring Data:** там `findByName` разбирается в строку запроса при старте приложения через рефлексию; здесь — на компиляции. Если в имени метода ошибка или нет такого поля, проект просто не соберётся, а не упадёт в рантайме. Плюс — это работает в native image.
+Во время вызова параметры связываются с запросом, а СУБД выполняет его на реальной схеме. Процессор не применяет миграции и не подтверждает, что колонка уже есть в production. Для написанного вручную SQL в `@Query` проверяйте диалект, имена колонок и результат на тестовой базе с миграциями приложения. [Micronaut Data](https://micronaut-projects.github.io/micronaut-data/latest/guide/)
 
 ## Q15. Чем различаются JDBC-, JPA- и R2DBC-репозитории?
 
-Micronaut Data — это не один движок, а несколько бэкендов под единый API репозиториев. Выбор задаётся аннотацией репозитория и определяет компромисс «вес/возможности»:
+Micronaut Data поддерживает несколько способов работы с хранилищем. Аннотация репозитория и выбранный драйвер определяют, как выполняются запросы.
 
 | Backend | Стиль |
 |---------|-------|
@@ -471,7 +294,7 @@ Micronaut Data — это не один движок, а несколько бэ
 | **MongoDB** | Sync и async |
 
 ```java
-// JDBC repository — без Hibernate
+// JDBC repository, без Hibernate
 @JdbcRepository(dialect = Dialect.POSTGRES)
 public interface BookRepository extends CrudRepository<Book, Long> {
     List<Book> findByAuthor(String author);
@@ -484,45 +307,23 @@ public interface BookRepository extends ReactorCrudRepository<Book, Long> {
 }
 ```
 
-**Эмпирическое правило:** JDBC-вариант не тащит Hibernate (нет lazy-loading, кэшей первого уровня, dirty checking) → меньше памяти и быстрее старт; подходит микросервисам с простыми моделями. JPA берут, когда нужны фичи Hibernate; R2DBC — когда нужен полностью неблокирующий доступ к БД (методы возвращают `Flux`/`Mono`).
+**Эмпирическое правило:** JDBC-вариант не тащит Hibernate (нет lazy-loading, кэшей первого уровня, dirty checking) → меньше памяти и быстрее старт; подходит микросервисам с простыми моделями. JPA берут, когда нужны фичи Hibernate; R2DBC, когда нужен полностью неблокирующий доступ к БД (методы возвращают `Flux`/`Mono`).
 
 ## Q16. (!) Как Micronaut поддерживает GraalVM Native Image?
 
-Native image поддерживается из коробки одной командой сборки — это был один из проектных принципов фреймворка, а не более поздняя надстройка. Micronaut стал **первым** мейнстримным JVM-фреймворком с полноценной поддержкой GraalVM.
+GraalVM Native Image анализирует приложение и зависимости, затем собирает исполняемый файл для выбранных ОС и архитектуры. Сгенерированные определения бинов дают анализатору явные пути к коду приложения. Для проекта с настроенным GraalVM Native Build Tools в Gradle используется `./gradlew nativeCompile`.
 
-```bash
-./gradlew nativeCompile
-# или Maven
-./mvnw package -Dpackaging=native-image
-```
-
-**Почему это «бесплатно».** Главный враг native image — рефлексия: GraalVM при closed-world анализе не видит динамические обращения и выкидывает классы. У Micronaut этой проблемы почти нет, потому что всё статично уже на компиляции:
-- Нет рефлексии в DI
-- Нет рефлексии в AOP
-- Compile-time bean introspection
-- Готовые reflection metadata для известных libs
-
-В отличие от Spring Boot, где Spring Native долго был отдельным проектом, Micronaut проектировался под native с самого начала. **Результат:** native-бинари обычно меньше и стартуют быстрее, чем у Spring Native.
+Например, для поставки в Linux-контейнер соберите артефакт в совместимом окружении. Запустите бинарник, обратитесь к HTTP-маршруту и проверьте сериализацию ответа и соединение с внешним сервисом. Успешный запуск JVM-версии проверяет другой артефакт.
 
 ## Q17. Какие подводные камни у native image?
 
-Native image убирает рефлексию, но взамен заставляет следить за тем, что раньше «просто работало». Основные грабли:
+Native Image анализирует достижимый код при сборке. Если плагин загружает класс по имени из пользовательской конфигурации, анализатор может пропустить нужный конструктор. Подключите метаданные достижимости библиотеки либо опишите конкретный динамический доступ и вызовите плагин в тесте собранного бинарника.
 
-**Подводные камни:**
-1. **`@Introspected` на DTO обязателен** — без него Jackson не получит reflection metadata и не сможет сериализовать объект в native. Легко забыть, и упадёт только в native-сборке, не на JVM.
-2. **Сторонние библиотеки** могут требовать ручной reflect-config, если внутри используют рефлексию.
-3. **Долгая сборка** — native-компиляция занимает 5–15 минут (на JVM сборка секунды).
-4. **Ниже пиковый throughput** — без полноценного JIT он примерно на ~30% меньше, чем у прогретой JVM; native выигрывает в старте и памяти, но не в максимальной пропускной способности.
-5. **Хуже читаются стектрейсы** в native-бинаре.
-
-```java
-@Introspected
-public class User { ... } // обязательно для DTO в native
-```
+Ресурсы тоже требуют проверки. Класс может быть доступен, а шаблон, который он читает по вычисляемому пути, отсутствовать в образе. Проверьте этот путь на том же артефакте. Для JSON проверьте выбранный сериализатор и типы из реального HTTP-контракта. Время сборки, потребление памяти и пропускную способность измеряйте отдельно на целевой платформе. [GraalVM Reachability Metadata](https://www.graalvm.org/latest/reference-manual/native-image/metadata/)
 
 ## Q18. (!) Что умеет @MicronautTest?
 
-`@MicronautTest` поднимает полноценный application context для теста и позволяет инжектить бины и `@Client` прямо в тестовый класс — это интеграционный тест «как в проде», но в рамках JUnit. Мокать бины можно через `@MockBean`. По умолчанию каждый тест выполняется в транзакции с откатом после, а поднимать инфраструктуру (Postgres, Kafka) помогают Test Resources.
+В JUnit аннотация `@MicronautTest` запускает контекст приложения и позволяет получить бин через DI. При тестировании HTTP можно обратиться к встроенному серверу через `@Client("/")`. Для замены зависимости используют `@MockBean`, а для запуска тестовых PostgreSQL или Kafka можно подключить Test Resources.
 
 ```java
 @MicronautTest
@@ -548,192 +349,82 @@ class ServiceTest {
 }
 ```
 
-**Транзакционность по умолчанию:** каждый тест оборачивается в транзакцию, которая откатывается после завершения, — база остаётся чистой между тестами без ручного `cleanup`.
+Откат тестовой транзакции охватывает операции, которые участвовали в ней. При POST через настоящий HTTP-сервер обработчик может закоммитить запись в собственной транзакции. Для такого теста используйте изолированное хранилище либо очистку записей после запроса. [Micronaut Test](https://micronaut-projects.github.io/micronaut-test/latest/guide/)
 
-**Test Resources (с Micronaut 3.5)** — аналог Quarkus Dev Services: автоматически поднимают Postgres, Kafka и т.п. в контейнерах на время тестов, чтобы не настраивать инфраструктуру вручную.
+**Test Resources** при подходящей конфигурации автоматически поднимают Postgres, Kafka и т.п. в контейнерах на время тестов, чтобы не настраивать инфраструктуру вручную.
 
 ## Q19. (!) Как устроены service discovery и управление конфигурацией?
 
-Это встроено в ядро — отдельный `Spring Cloud` не нужен. Service discovery и распределённый config включаются конфигом, после чего сервис сам регистрируется в реестре и тянет настройки из централизованного хранилища.
+Service discovery отвечает на вопрос, по какому адресу доступен сервис. Например, при подключённом клиенте Consul интерфейс с `@Client(id = "stock")` может разрешать имя через реестр, куда экземпляры stock зарегистрированы под этим идентификатором. В Kubernetes для многих сценариев достаточно DNS-имени Service.
 
-```yaml
-consul:
-  client:
-    registration:
-      enabled: true
-    config:
-      enabled: true
-```
-
-**Поддерживаемые реестры:**
-- **Consul** (HashiCorp) — service registry + config
-- **Eureka** (Netflix)
-- **Kubernetes** native discovery
-- **AWS Cloud Map**
-- **Distributed config:** Consul, Spring Cloud Config server, AWS Parameter Store, Vault, etcd
-
-На практике это значит, что декларативному клиенту можно дать логическое имя сервиса вместо хардкода URL — адрес резолвится через реестр в момент вызова:
-
-```java
-@Client(id = "user-service") // resolves через service discovery
-interface UserClient { ... }
-```
+Распределённая конфигурация доставляет приложению свойства, например тайм-аут запроса. Для чтения из Consul KV подключают и настраивают соответствующую интеграцию, задают адрес и права чтения. Возможность найти healthy-экземпляр stock не подтверждает, что конфигурация прочитана. Проверяйте эти операции отдельно, включая поведение при недоступности источника.
 
 ## Q20. Как Micronaut поддерживает serverless (AWS Lambda, GCP Functions)?
 
-Это «домашний» сценарий Micronaut: быстрый старт и низкая память — ровно то, за что в serverless платят и где штрафует cold start. Функцию генерируют CLI-командой, а handler наследуют от `MicronautRequestHandler`.
+Для AWS Lambda адаптер Micronaut связывает формат события платформы с обработчиком. Для события очереди проверяют структуру сообщения и результат обработки партии. Для HTTP через API Gateway проверяют преобразование метода, пути, заголовков и статуса ответа. У Google Cloud Functions свой контракт точки входа и свой адаптер.
 
-```bash
-mn create-function-app my-function --features=aws-lambda,graalvm
-```
-
-**Почему это выгодно для Lambda** — холодный старт радикально ниже:
-- Native-бинарь — cold start ~30 ms
-- JVM — ~500 ms (против 5–10 секунд у Spring Boot)
-
-В serverless вы платите за время работы и страдаете от холодных стартов на каждом масштабировании, поэтому эти цифры напрямую бьют по latency и счёту.
-
-```java
-public class MyHandler extends MicronautRequestHandler<APIGatewayProxyRequestEvent, APIGatewayProxyResponseEvent> {
-    @Inject UserService service;
-
-    @Override
-    public APIGatewayProxyResponseEvent execute(APIGatewayProxyRequestEvent input) {
-        // ...
-    }
-}
-```
-
-По той же схеме работают Google Cloud Functions, Azure Functions и OCI Functions.
+Контекст приложения и клиенты можно повторно использовать, пока платформа сохраняет экземпляр. Новый экземпляр проходит инициализацию заново. Сравните JVM и native при одинаковых лимитах и одном событии, отдельно измерьте холодные и повторные вызовы. Сетевой запрос к БД при первом обращении может определять задержку даже при быстром старте процесса.
 
 ## Q21. Как настроить distributed tracing и метрики?
 
-Tracing и метрики включаются конфигом, без своего кода. Трейсинг шлётся в Zipkin/Jaeger (или через OpenTelemetry), метрики собираются Micrometer и экспортируются в Prometheus — ровно как в Spring Boot. В коде остаётся лишь точечно размечать спаны аннотациями `@ContinueSpan`/`@SpanTag`.
+Для трассировки HTTP-вызова подключите совместимую инструментацию OpenTelemetry для сервера и клиента и настройте экспорт спанов в коллектор. На стенде вызовите сервис A, который обращается к B. В сохранённой трассе проверьте общий trace ID и родительскую связь спанов. Если оба сервиса отправляют спаны, но у них разные trace ID, проверьте передачу контекста через HTTP-заголовки и промежуточный прокси.
 
-```yaml
-tracing:
-  zipkin:
-    enabled: true
-    http:
-      url: http://zipkin:9411
-  jaeger:
-    enabled: true
-
-micrometer:
-  metrics:
-    enabled: true
-    export:
-      prometheus:
-        enabled: true
-```
-
-```java
-@Controller("/users")
-public class UserController {
-    @Get
-    @ContinueSpan
-    public List<User> list(@SpanTag String filter) {
-        return ...;
-    }
-}
-```
-
-Итого: трассировка — через **OpenTelemetry**, **Zipkin** или **Jaeger**; метрики — через **Micrometer**, как в Spring Boot.
+Для метрик подключите Micrometer с реестром Prometheus, настройте точку сбора и опрос со стороны Prometheus. Для частоты ошибок используйте счётчики запросов с ограниченным набором меток, например шаблоном маршрута и классом HTTP-статуса. ID заказа в метке создаст новый временной ряд для каждого заказа. Такой идентификатор удобнее искать по конкретному запросу в логах или трассировке.
 
 ## Q22. Как устроена реактивная поддержка (Reactor, RxJava)?
 
-Реактивность встроена: контроллер просто возвращает `Flux`/`Mono` (Project Reactor по умолчанию) или типы RxJava — и эндпоинт становится неблокирующим. Под капотом Netty + Reactor, поэтому реактивный стек тут «родной», а не надстройка.
+Reactor представляет результат из нуля или одного элемента через `Mono<T>`, а последовательность через `Flux<T>`. Для типов Reactor или RxJava подключите соответствующую интеграцию. То, где выполняется работа, зависит от источника данных и планировщика.
+
+Например, в `Mono.just(jdbcRepo.findById(id))` Java вызывает репозиторий до создания `Mono`. Если обработчик запущен на event loop Netty, JDBC занимает поток до ответа базы. Для существующего JDBC-репозитория удобно оставить синхронный обработчик и явно назначить executor.
 
 ```java
-@Controller("/users")
-public class UserController {
-    @Inject ReactorUserRepository repo;
-
-    @Get
-    public Flux<User> list() {
-        return repo.findAll();
-    }
-
-    @Get("/{id}")
-    public Mono<User> findById(Long id) {
-        return repo.findById(id);
-    }
+@Get("/{id}")
+@ExecuteOn(TaskExecutors.BLOCKING)
+Optional<Order> find(long id) {
+    return jdbcRepo.findById(id);
 }
 ```
 
-**Поддерживаемые библиотеки:** Reactor (по умолчанию) и RxJava.
-
-**Важное отличие от Spring WebFlux:** там переход на реактивный стек обычно «всё или ничего». В Micronaut реактивные и блокирующие эндпоинты спокойно живут в одном приложении — можно мигрировать постепенно и держать оба стиля рядом.
+С R2DBC обработчик может вернуть publisher драйвера. Выигрыш сохраняется, пока остальная цепочка тоже позволяет освободить поток на время ожидания. При потоковой выдаче большого списка проверьте, как источник обрабатывает запрос следующей порции и отмену подписки клиентом. [HTTP в Micronaut](https://docs.micronaut.io/5.0.x/http/)
 
 ## Q23. (!) Когда стоит выбирать Micronaut?
 
-Короткий критерий: Micronaut оправдан там, где важны быстрый старт и низкая память, а экзотических интеграций не требуется. Если же есть большая Spring-кодовая база или нужны редкие интеграции — выгода тает.
+Micronaut стоит рассмотреть для JVM-сервиса, который часто запускает новые экземпляры и имеет жёсткий бюджет памяти. Опишите критерий до эксперимента: например, экземпляр должен принять первый заказ за две секунды при заданном лимите CPU. Включите в сценарий чтение конфигурации, обращение к хранилищу и обязательные интеграции.
 
-**Выбирайте Micronaut, когда:**
-- Нужны микросервисы с **низким cold start** (Lambda, autoscaling) — это его ключевое преимущество.
-- Хочется **чистого compile-time** подхода (DI, AOP, валидация) с ранней проверкой ошибок.
-- Команде близок Spring — синтаксис похож, порог входа низкий.
-- Нужны **декларативные HTTP-клиенты** (как Feign, но в compile time).
-- Нужна **встроенная** поддержка cloud (Consul, Eureka, K8s) без Spring Cloud.
-
-**Не выбирайте, когда:**
-- Уже есть большая Spring-кодовая база — переписывать дороже, чем выгода.
-- Нужны редкие интеграции — у Spring экосистема шире.
-- Команда не готова осваивать новый стек.
+Если сервис уже работает на Spring Boot, измерьте его при той же нагрузке и сравните стоимость переноса автоконфигурации, тестов и эксплуатации. При редких перезапусках большую ценность может дать сокращение задержки обращения к БД. Выбор зависит от того, какое ограничение наблюдается в самом сервисе.
 
 ## Q24. (!) Какие минусы у Micronaut?
 
-Большинство минусов — про **зрелость экосистемы и инструментов**, а не про саму архитектуру. Compile-time подход даёт скорость, но платой идёт более долгая сборка и обязательная аккуратность с native.
+Стоимость внедрения зависит от обязательных интеграций и инструментов команды. Если библиотека платежей ищет плагины через reflection, проверьте нужные операции в native image. Если общий модуль поставляет бины, включите annotation processing при сборке самого модуля и проверьте разрешение зависимостей из его опубликованного JAR.
 
-**Минусы:**
-1. **Меньше community**, чем у Spring (хотя в отдельных нишах — больше Quarkus).
-2. **Меньше готовых интеграций** — Kafka, RabbitMQ есть, но экзотику придётся писать руками.
-3. **Документация** уступает Spring по объёму примеров.
-4. **Слабее поддержка в IDEA/JetBrains** — часть рефакторингов работает хуже.
-5. **Native требует `@Introspected` на всех DTO** — легко забыть, и упадёт только в native-сборке.
-6. **Сторонние библиотеки** часто требуют донастройки для native.
-7. **Дольше сборка и медленнее editor feedback** в больших проектах — плата за генерацию кода на компиляции.
+Перед миграцией выберите один сквозной сценарий, например приём JSON, запись в БД и вызов платёжного клиента. Измерьте время чистой и инкрементальной сборки. Запустите сценарий с теми же версиями драйверов и тем же способом упаковки, которые понадобятся в эксплуатации.
 
 ## Q25. Как Micronaut, Quarkus и Spring Boot соотносятся по производительности?
 
-| Метрика | Micronaut | Quarkus | Spring Boot |
-|---------|-----------|---------|-------------|
-| Cold start (JVM) | 1.0-1.5 сек | 1.0-1.5 сек | 3-15 сек |
-| Cold start (native) | ~30 ms | ~10-30 ms | ~50-200 ms |
-| Memory (JVM) | 80-120 MB | 80-150 MB | 150-300 MB |
-| Memory (native) | 30-50 MB | 30-50 MB | 50-100 MB |
-| Throughput (req/s) | ~100K | ~100K | ~80-100K |
+Результат зависит от приложения, JDK, сборки и нагрузки. Для сравнения реализуйте один HTTP-контракт с одинаковыми данными и внешними вызовами. Зафиксируйте лимиты CPU и памяти, число соединений и критерий готовности.
 
-**Вывод:** по throughput разница между всеми тремя в пределах погрешности — выбор сводится не к ней. Реальный разрыв — в **старте и памяти**, и здесь Micronaut с Quarkus практически вровень, а оба заметно опережают старый Spring Boot (до 3.0). Современный Spring Boot 3+ подтянулся, но в native всё ещё уступает по cold start и размеру бинаря.
+Для cold start запустите несколько новых процессов и измерьте время до первого успешного бизнес-запроса. Для steady state прогрейте каждую JVM, затем сравните пропускную способность при одинаковом пределе p99 и доле ошибок. Для памяти снимите RSS под той же нагрузкой. Сравнивайте JVM и native как отдельные варианты поставки. Короткий старт процесса сам по себе ничего не говорит о времени первого запроса к базе.
 
 ## Q26. (!) Какие компании используют Micronaut в production?
 
-Micronaut закрепился в enterprise-сегменте, особенно там, где важны быстрый старт и низкая память (микросервисы, FinTech).
+**Kestra** использует Micronaut для REST API, HTTP-клиентов и потоковой выдачи логов. **Samsung SmartThings** описывает переход от монолита к микросервисам на Micronaut. **Agorapulse** применяет его при постепенной миграции приложений с Grails, в том числе для функций AWS Lambda. [Опубликованные истории проектов](https://micronaut.io/micronaut-success-stories/)
 
-**Кто использует:**
-- **Oracle** — внутренние сервисы (фреймворк родственный — вышел из OCI).
-- **Boeing**
-- **Walmart Labs**
-- **Target**
-- **Goldman Sachs** — отдельные сервисы.
-- **Различные FinTech** — для микросервисов.
-
-Публичности меньше, чем у Spring или Quarkus, но реальное присутствие в enterprise хорошее.
+На собеседовании назовите конкретную систему и задачу. Например, опыт Kestra иллюстрирует применение HTTP и реактивных потоков. Для прогноза задержки собственного сервиса понадобятся измерения с его драйверами, конфигурацией и нагрузкой.
 
 ---
 
 ## See also
 
-- [Spring Boot](../spring/spring-boot-interview.md) — главный конкурент
-- [Quarkus](quarkus-interview.md) — другой Cloud-native JVM фреймворк
-- [Ktor](ktor-interview.md) — Kotlin-first альтернатива
-- [Vert.x](vertx-interview.md) — event-driven JVM
-- [Spring Framework](../spring/spring-framework-interview.md) — runtime DI vs compile-time
-- [Spring Cloud](../spring/spring-cloud-interview.md) — vs встроенный cloud в Micronaut
-- [Spring Data JPA](../spring/spring-data-jpa-interview.md) — vs Micronaut Data
-- [Spring WebFlux](../spring/spring-webflux-interview.md) — reactive аналог
-- [Микросервисы](../../architecture/microservices-interview.md) — основное применение
-- [Kubernetes](../../devops/kubernetes-interview.md) — нативная интеграция
-- [JVM](../../jvm/jvm-interview.md) — JIT vs AOT компиляция
-- [Memory Management](../../performance/memory-management-interview.md) — почему меньше памяти
+- [Spring Boot](../spring/spring-boot-interview.md), главный конкурент
+- [Quarkus](quarkus-interview.md), другой Cloud-native JVM фреймворк
+- [Ktor](ktor-interview.md), Kotlin-first альтернатива
+- [Vert.x](vertx-interview.md), event-driven JVM
+- [Spring Framework](../spring/spring-framework-interview.md), runtime DI vs compile-time
+- [Spring Cloud](../spring/spring-cloud-interview.md), vs встроенный cloud в Micronaut
+- [Spring Data JPA](../spring/spring-data-jpa-interview.md), vs Micronaut Data
+- [Spring WebFlux](../spring/spring-webflux-interview.md), reactive аналог
+- [Микросервисы](../../architecture/microservices-interview.md), основное применение
+- [Kubernetes](../../devops/kubernetes-interview.md), нативная интеграция
+- [JVM](../../jvm/jvm-interview.md), JIT vs AOT компиляция
+- [Memory Management](../../performance/memory-management-interview.md), почему меньше памяти
 
