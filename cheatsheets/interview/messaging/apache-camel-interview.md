@@ -13,20 +13,20 @@ aliases:
   - "Apache Camel вопросы"
 related:
   - "[[apache-camel]]"
-updated: "2026-06-25"
+updated: "2026-12-12"
 ---
 
 # Вопросы на собеседовании: `Apache Camel`
 
 `Apache Camel` — это open-source интеграционный фреймворк, который реализует каталог Enterprise Integration Patterns (EIP) поверх 300+ готовых компонентов: от файлов и HTTP до Kafka, JMS и облачных API. На собеседованиях по messaging/integration его спрашивают, чтобы проверить, понимаете ли вы маршрутизацию сообщений, модель `Exchange`, обработку ошибок и trade-offs между «оркестратором интеграций» и брокером сообщений.
 
-Дата последнего обновления: 2026-06-25
+Дата последнего обновления: 2026-12-12
 
 ## Полезные ссылки
 
 ### Официальная документация
 
-- [Apache Camel — официальный сайт](https://camel.apache.org/) — компоненты, EIP, DSL, релизы (актуальная ветка — Camel 4.x на JDK 17+)
+- [Apache Camel](https://camel.apache.org/) публикует документацию компонентов, EIP и DSL.
 - [Camel: User Manual](https://camel.apache.org/manual/) — концепции: `CamelContext`, маршруты, `Exchange`
 - [Camel: Enterprise Integration Patterns](https://camel.apache.org/components/latest/eips/enterprise-integration-patterns.html) — список реализованных EIP
 - [Camel: Saga EIP](https://camel.apache.org/components/latest/eips/saga-eip.html) — Saga/LRA
@@ -74,7 +74,7 @@ updated: "2026-06-25"
 - **300+ компонентов.** Из коробки есть коннекторы к файлам, HTTP/REST, JMS/AMQP, Kafka, базам данных, SFTP, почте, облачным сервисам (AWS S3/SQS/SNS, Azure) и многому другому.
 - **Маршрут как первоклассная сущность.** Логика «откуда взять — что сделать — куда отправить» описывается декларативно через DSL.
 
-Главная ценность — единообразие: подключить новый протокол означает поменять URI эндпоинта, а не переписывать инфраструктурный код.
+Компонент берёт на себя работу с протоколом. При переходе с файлов на Kafka отдельно проверьте сериализацию, момент подтверждения обработки и поведение при повторной доставке.
 
 **Итог:** Camel — это оркестратор интеграций и «медиатор» между системами, а не брокер сообщений. Он не хранит сообщения долго и не является транспортом сам по себе — он маршрутизирует и преобразует то, что течёт через него.
 
@@ -126,7 +126,7 @@ public void process(Exchange exchange) {
 }
 ```
 
-**Важный нюанс про In/Out:** исторически были `getIn()` и `getOut()`. В современном Camel рекомендуется писать результат обратно в `getMessage()` (он же `getIn()`), а `getOut()` считается legacy и может «съесть» headers, если использовать неаккуратно. Для request-reply ответ кладётся в то же сообщение.
+В современном процессоре обращайтесь к текущему сообщению через `exchange.getMessage()`. Например, `exchange.getMessage().setBody(result)` сохраняет заголовки при замене тела. Шаблон `InOut` сообщает о необходимости ответа.
 
 ## Q4. Что такое RouteBuilder и какие есть DSL (Java/XML/YAML)
 
@@ -188,15 +188,15 @@ file:/data/in?noop=true&delay=5000
  └── схема = имя компонента
 ```
 
-Один и тот же эндпоинт работает в двух ролях:
+Роль эндпоинта зависит от его позиции в маршруте и возможностей компонента. Например, `file` поддерживает обе роли, а `http` выполняет исходящие запросы.
 
 - **Consumer** — когда стоит в `from(...)`: эндпоинт читает входящие сообщения и инициирует маршрут (опрашивает файлы, слушает топик Kafka, принимает HTTP-запрос).
 - **Producer** — когда стоит в `to(...)`: эндпоинт отправляет сообщение наружу (пишет файл, публикует в Kafka, делает HTTP-вызов).
 
 Различают также:
 
-- **Polling consumer** — Camel сам опрашивает источник по таймеру (`file`, `ftp`, `quartz`).
-- **Event-driven consumer** — источник сам пушит сообщения (`jms`, `kafka`, входящий `http`).
+- Периодический опрос файловой системы выполняет файловый consumer. Период между опросами задаёт опция `delay`.
+- JMS listener получает уведомление о сообщении. Клиент Kafka получает записи вызовом `poll()`. Для входящих HTTP-запросов подходит, например, `platform-http`.
 
 **Подвох с опциями:** опции эндпоинта влияют на его идентичность. `kafka:orders?groupId=a` и `kafka:orders?groupId=b` — это разные эндпоинты, и Camel закэширует их по полному URI.
 
@@ -237,10 +237,10 @@ flowchart LR
 
 Это парные EIP: один разбивает сообщение, другой собирает обратно.
 
-**Splitter (`split`)** разбивает входящее сообщение на части и обрабатывает каждую отдельно. В отличие от Multicast, splitter **изменяет** входящее сообщение (работает с его частями).
+**Splitter (`split`)** передаёт части тела дочерним обменам. По умолчанию после блока маршрут получает исходный обмен. Для передачи собственных итогов дальше задайте стратегию объединения.
 
 ```java
-from("file:/data/orders.csv")
+from("file:/data?fileName=orders.csv")
     .split(body().tokenize("\n"))   // каждая строка — отдельный Exchange
         .to("bean:lineProcessor")
     .end();
@@ -285,11 +285,11 @@ from("direct:start")
         .to("kafka:audit").to("http:billing");
 
 // Recipient List — динамика из header
-from("direct:start")
+from("direct:recipientList")
     .recipientList(header("recipients"));  // напр. "kafka:a,kafka:b"
 
 // Dynamic Router — повторный вызов бина, пока тот не вернёт null
-from("direct:start")
+from("direct:dynamicRouter")
     .dynamicRouter(method(SlipRouter.class, "route"));
 ```
 
@@ -303,38 +303,33 @@ from("direct:start")
 
 ## Q9. Wire Tap и Message Filter
 
-**Wire Tap** — копия сообщения уходит в side-канал (для аудита/мониторинга), **не прерывая** основной поток. Главное свойство: tap асинхронный и не влияет на основной маршрут.
+**Wire Tap** отправляет копию `Exchange` в отдельную ветвь с шаблоном обмена `InOnly`. Например, диагностическая ветвь может записать, какой заказ поступил, пока основной маршрут обрабатывает заказ.
 
 ```java
-from("kafka:orders")
-    .wireTap("kafka:audit")   // копия в аудит, основной поток идёт дальше
+from("direct:orders")
+    .wireTap("direct:diagnostics")
     .to("bean:orderProcessor");
 ```
 
-Поскольку wire tap по умолчанию работает в InOnly и асинхронно, ошибка или задержка в side-канале не тормозит и не валит основную обработку.
+Camel копирует оболочку обмена. Если обе ветви получили ссылку на один изменяемый список позиций заказа, вызов `clear()` в диагностической ветви изменит этот список и для обработчика заказа. Используйте неизменяемое тело или в `onPrepare` создайте независимую копию нужных данных. При заполнении стандартного пула и его очереди задачу может выполнить вызывающий поток. В таком случае медленная диагностика увеличит задержку основной обработки. [Wire Tap в Camel 4.22](https://camel.apache.org/components/4.22.x/eips/wireTap-eip.html)
 
-**Message Filter** — пропускает дальше только сообщения, удовлетворяющие предикату; остальные отбрасывает.
+**Message Filter** проверяет предикат для текущего обмена. Результат определяет, выполнятся ли шаги внутри блока фильтра.
 
 ```java
-from("kafka:events")
-    .filter(simple("${body.type} == 'PAYMENT'"))
+from("direct:events")
+    .filter(header("type").isEqualTo("PAYMENT"))
         .to("bean:paymentHandler")
-    .end();
+    .end()
+    .to("bean:countReceived");
 ```
 
-| | Wire Tap | Filter |
-|---|----------|--------|
-| Что делает | дублирует сообщение в side-канал | пропускает/отбрасывает по условию |
-| Основной поток | не прерывается | отброшенные дальше не идут |
-| Режим | асинхронный (InOnly) | синхронный в основном маршруте |
-
-**Подвох:** wire tap по умолчанию шлёт копию сообщения; если в side-канале изменить body, основной поток это не затронет (другой `Exchange`). Это удобно, но люди иногда ждут «общего» сообщения — его нет.
+Событие `PAYMENT` дойдёт до обоих обработчиков при успешном выполнении. Событие `SHIPMENT` сразу попадёт в `countReceived`, поскольку этот шаг расположен после `end()`. Если для некоторого типа нужно завершить маршрут, поместите `stop()` в ветвь, выбирающую этот тип. [Filter в Camel 4.22](https://camel.apache.org/components/4.22.x/eips/filter-eip.html)
 
 ## Q10. (!) Как обрабатывать ошибки: onException, DeadLetterChannel, doTry/doCatch
 
 Camel даёт три уровня обработки ошибок — важно понимать, когда какой.
 
-**1. `onException` — обработчик по типу исключения (route- или context-уровень).** Самый частый способ. Ловит конкретный тип, поддерживает redelivery, можно пометить ошибку как обработанную (`handled(true)`).
+**1. Обработка по типу исключения через `onException`.** В Java DSL общее объявление в `configure()` действует на маршруты данного экземпляра `RouteBuilder`. Для конкретного маршрута можно задать отдельную политику. В примере после трёх повторных попыток обработчик отправит сообщение в отдельный топик и пометит ошибку как обработанную. [Область действия onException](https://camel.apache.org/manual/exception-clause.html#_scopes)
 
 ```java
 onException(IOException.class)
@@ -342,7 +337,7 @@ onException(IOException.class)
     .redeliveryDelay(1000)
     .handled(true)
     .to("kafka:orders-dlq")
-    .log("Сдались после ретраев: ${exception.message}");
+    .log("Исчерпаны попытки доставки заказа");
 ```
 
 **2. `DeadLetterChannel` — стратегия error handler для «непереваренных» сообщений.** Её задают явно: после исчерпания ретраев сообщение уходит в dead-letter эндпоинт, а маршрут продолжает работать дальше.
@@ -370,7 +365,7 @@ from("direct:risky")
 
 | Механизм | Область | Ретраи | Типичный кейс |
 |----------|---------|--------|---------------|
-| `onException` | route/context | да | сквозная политика по типу ошибки |
+| `onException` | маршрут или экземпляр RouteBuilder в Java DSL | да | сквозная политика по типу ошибки |
 | `DeadLetterChannel` | error handler | да | «недоставленные» → DLQ |
 | `doTry/doCatch` | локальный блок | нет | обработать ошибку прямо в участке |
 
@@ -388,7 +383,7 @@ from("direct:risky")
 - `maximumRedeliveryDelay` — потолок задержки при backoff.
 - `collisionAvoidanceFactor` / `useCollisionAvoidance` — джиттер, чтобы не ретраить «толпой».
 - `retriesExhaustedLogLevel`, `retryAttemptedLogLevel` — уровни логирования.
-- `asyncDelayedRedelivery()` — ретраи без блокировки потока.
+- `asyncDelayedRedelivery()` освобождает поток на время ожидания в маршруте без транзакции.
 
 ```java
 onException(ConnectException.class)
@@ -401,7 +396,7 @@ onException(ConnectException.class)
     .to("kafka:dlq");
 ```
 
-**Важно:** по умолчанию redelivery — **синхронный** (поток блокируется на `redeliveryDelay`). На больших задержках это исчерпывает thread pool. Решение — `asyncDelayedRedelivery()` или вынести ретраи на уровень брокера. Также redelivery повторяет весь участок начиная с точки ошибки, поэтому шаги должны быть идемпотентными.
+Если после успешной валидации завершился ошибкой вызов сервиса оплаты, Camel повторит вызов оплаты. Пять повторов разрешают до шести вызовов с учётом первого. При тайм-ауте сервис уже мог списать деньги, поэтому передавайте один ключ идемпотентности для всех попыток одной операции. В транзакционном маршруте ожидание остаётся блокирующим, когда менеджер транзакций требует тот же поток. [Точка повтора и ожидание](https://camel.apache.org/manual/exception-redelivery.html)
 
 ## Q12. Что такое Saga EIP и как реализуется LRA
 
@@ -425,7 +420,7 @@ from("direct:placeOrder")
 
 **Критичный нюанс:** компенсирующие действия **обязаны быть идемпотентными** — координатор может вызвать их более одного раза при аномальном завершении saga. Если компенсация не идемпотентна, повторный вызов испортит данные.
 
-**Итог:** Saga даёт eventual consistency без распределённой блокировки. Цена — нужно написать компенсацию на каждый шаг и сделать её идемпотентной; для межсервисного распространения контекста нужен LRA-координатор.
+В примере `cancelOrder` отвечает за последствия обоих вызовов. Обработчику нужен устойчивый идентификатор заказа и сведения о фактически выполненных операциях. Например, при успешном резерве и отказе в оплате нужно снять резерв. При потере ответа банка сначала установите результат списания по идентификатору платежа. Участники могут регистрировать отдельные компенсации в собственных маршрутах. Пока они выполняются, другие запросы могут видеть промежуточное состояние. [Saga EIP](https://camel.apache.org/components/4.22.x/eips/saga-eip.html)
 
 ## Q13. Как Camel интегрируется со Spring Boot
 
@@ -467,7 +462,7 @@ public void send(Order order) {
 }
 ```
 
-**Подвох:** версии Camel и Spring Boot должны быть совместимы (BOM `camel-spring-boot-bom`). Camel 4.x требует JDK 17+ и идёт в паре со Spring Boot 3.x. Несовместимые версии — частая причина загадочных ошибок автоконфигурации.
+Подберите совместимые версии Camel и Spring Boot и импортируйте BOM по руководству для выбранного выпуска. Apache указывает Java 17, 21 и 25 для Camel 4.22.3 LTS, а для 4.24.0 указывает Java 21 и 25. [Поддерживаемые выпуски](https://camel.apache.org/download/) · [Настройка стартеров](https://camel.apache.org/camel-spring-boot/4.22.x/)
 
 ## Q14. (!) Camel vs Spring Integration vs Kafka: когда что выбирать
 
@@ -504,19 +499,29 @@ Camel даёт развитую инфраструктуру тестирова�
 ```java
 class OrderRouteTest extends CamelTestSupport {
     @Override
+    public boolean isUseAdviceWith() {
+        return true;
+    }
+
+    @Override
     protected RouteBuilder createRouteBuilder() {
         return new OrderRoute();
     }
 
     @Test
-    void shouldRouteToKafka() throws Exception {
-        MockEndpoint mock = getMockEndpoint("mock:result");
-        mock.expectedMessageCount(1);
-        mock.expectedBodiesReceived("{\"id\":1}");
+    void routesOrderToKafka() throws Exception {
+        AdviceWith.adviceWith(context, "order-import", route -> {
+            route.replaceFromWith("direct:start");
+            route.mockEndpointsAndSkip("kafka:orders");
+        });
+        context.start();
+        MockEndpoint orders = getMockEndpoint("mock:kafka:orders");
+        orders.expectedMessageCount(1);
+        orders.message(0).body().isInstanceOf(Order.class);
 
         template.sendBody("direct:start", "{\"id\":1}");
 
-        mock.assertIsSatisfied();
+        orders.assertIsSatisfied();
     }
 }
 ```
@@ -532,17 +537,17 @@ AdviceWith.adviceWith(context, "order-import", in ->
 
 **В Spring Boot** используют `@SpringBootTest` + `@CamelSpringBootTest` (исторически `@CamelSpringBootRunner`), `@MockEndpoints` для авто-подмены и `@EndpointInject` для инъекции mock-эндпоинта.
 
-**Подвох:** при использовании `AdviceWith` маршрут нужно «адвайзить» до старта контекста (или не автостартовать его), иначе изменения не применятся. Для этого в тесте переопределяют `isUseAdviceWith()` → `true`.
+В тесте отложите автоматический старт через `isUseAdviceWith()`, примените подмены, затем вызовите `context.start()`. Иначе Camel при внесении изменений остановит и запустит маршрут заново, а до подмены файловый consumer уже может прочитать файл. Пример использует маршрут из Q4 и предполагает доступный JSON data format и класс `Order` с полем `id`. [Жизненный цикл AdviceWith](https://camel.apache.org/manual/advice-with.html)
 
 ## Q16. Type converters и observability (Micrometer, tracing)
 
 **Type converters** — механизм автоматического приведения типов body между шагами. Когда вы пишете `getBody(String.class)`, а внутри лежит `InputStream`, Camel сам найдёт зарегистрированный конвертер. Это избавляет маршруты от ручного boilerplate-преобразования.
 
 - Из коробки идут сотни конвертеров (`String` ↔ `byte[]`, `InputStream` → `String`, и т.д.).
-- Свой конвертер регистрируется аннотацией `@Converter` на статическом методе; Camel находит их через TypeConverter registry.
+- Для автоматической регистрации добавьте к классу `@Converter(generateLoader = true)` и подключите Camel Component Package Plugin при сборке. Он генерирует загрузчик и запись для его обнаружения. [Регистрация конвертеров](https://camel.apache.org/manual/type-converter.html)
 
 ```java
-@Converter
+@Converter(generateLoader = true)
 public class OrderConverter {
     @Converter
     public static Order toOrder(String json) {
@@ -554,7 +559,7 @@ public class OrderConverter {
 **Observability.** Camel интегрируется с современным стеком наблюдаемости:
 
 - **Micrometer** (компонент/стартер `camel-micrometer`) — метрики маршрутов: количество обработанных Exchange, время, ошибки. Они уходят в Prometheus/Grafana через Micrometer registry.
-- **Tracing** — современный путь через Micrometer Observation / OpenTelemetry: стартер `camel-observation-starter` и аннотация `@CamelObservation` настраивают генерацию метрик и трейсов; спаны экспортируются в Jaeger/Zipkin. Также есть `camel-opentelemetry` для прямой интеграции с OTel.
+- **Tracing.** Для Spring Boot на ветке 4.22.x доступны `camel-opentelemetry2-starter` и аннотация `@CamelOpenTelemetry2`. Чтобы увидеть трассу в системе наблюдения, настройте SDK, экспортёр и приёмник спанов. [OpenTelemetry2 для Spring Boot](https://camel.apache.org/camel-spring-boot/4.22.x/starters/opentelemetry2.html)
 - **Health checks** — через Spring Boot Actuator состояние `CamelContext` и маршрутов попадает в `/actuator/health`.
 
 ```mermaid
@@ -565,7 +570,7 @@ flowchart LR
     T --> J[Jaeger / Zipkin]
 ```
 
-**Итог:** type converters снимают ручное преобразование типов, а связка Micrometer + Observation/OpenTelemetry даёт метрики и распределённый трейсинг маршрутов «из коробки» — критично для отладки интеграций в проде.
+Если нужен график времени обработки заказов, собирайте длительность по маршруту в реестре метрик. Если нужно найти медленный вызов в обработке конкретного заказа, проследите родительские и дочерние спаны по trace ID.
 
 ---
 
