@@ -1,6 +1,6 @@
 ---
 title: "Вопросы на собеседовании: Quarkus"
-description: "Quarkus — Kubernetes-native Java-фреймворк от Red Hat. GraalVM native image, build-time DI, supersonic startup, Reactive с Mutiny, MicroProfile, Hibernate ORM with Panache"
+description: "Quarkus для Java-сервисов. Сборка приложения, CDI, Native Image, Quarkus REST, Mutiny и Hibernate ORM with Panache."
 tags:
   - interview
   - frameworks
@@ -15,11 +15,13 @@ aliases:
 prerequisites:
   - "[[quarkus-basics]]"
 next: []
-updated: "2026-04-25"
+updated: "2026-12-12"
 ---
 # Вопросы на собеседовании: `Quarkus`
 
-`Quarkus` — Java-фреймворк от Red Hat, ориентированный на **Kubernetes-native приложения**. Главные фичи: **build-time DI**, **GraalVM native image** (запуск за миллисекунды, потребление ~30MB RAM), **MicroProfile** API, реактивный стек на Mutiny, hot-reload в dev-mode.
+Quarkus переносит часть работы расширений на этап сборки. Один и тот же HTTP-сервис можно упаковать для JVM или собрать как нативный исполняемый файл. Выбор зависит от требований к запуску, памяти и работе под нагрузкой.
+
+Примеры ориентированы на руководство Quarkus 4.0. Для приложений на 3.x учитывайте версию платформы, в частности изменение выбора потока в Quarkus REST с 3.35 (Q13).
 
 ## Полезные ссылки
 
@@ -89,758 +91,304 @@ updated: "2026-04-25"
 
 ## Q1. (!) Что такое Quarkus и зачем он нужен?
 
-`Quarkus` — Java-фреймворк от **Red Hat** (с 2019), заточенный под **Kubernetes-native** приложения. Его главная задача — сделать Java конкурентоспособной с Go и Node.js в облаке, где традиционный минус Java (долгий старт и большое потребление памяти) превращается в реальные деньги: при auto-scaling и serverless вы платите за каждую секунду старта и каждый мегабайт RAM на реплику.
+Quarkus объединяет библиотеки Java с расширениями, которые готовят приложение к запуску при сборке. Например, расширение Quarkus REST находит методы Jakarta REST и подготавливает обработчики запросов. При обращении к сервису обработчик читает параметры конкретного запроса и вызывает метод ресурса.
 
-Решение Quarkus — **перенести как можно больше работы со старта приложения на этап сборки**. То, что Spring делает при запуске (сканирование classpath, рефлексия, построение контейнера), Quarkus вычисляет при компиляции и «запекает» в артефакт.
-
-**Ключевые особенности:**
-- **Supersonic startup** — запуск за десятки миллисекунд (в native image)
-- **Subatomic memory** — потребление от ~30 MB RAM
-- **Build-time оптимизации** — DI, конфигурация, аннотации обрабатываются при сборке, а не при старте
-- **Live reload** в dev-mode без рестарта JVM
-- **MicroProfile** API + специфичные для Quarkus extensions
-- **Reactive первого класса** — через Mutiny и Vert.x
-
-**Зачем это нужно:** на типовом сервисе в VM разница незаметна, но на десятках реплик в Kubernetes или в FaaS экономия памяти и быстрый cold start напрямую снижают счёт за инфраструктуру.
+Такой подход применим и на обычной JVM. Для функции, которая часто стартует с нуля, отдельно стоит измерить native-сборку. Для постоянно работающего сервиса важны также пропускная способность после прогрева и задержка под нагрузкой. [Руководство по измерениям](https://quarkus.io/guides/performance-measure/)
 
 ## Q2. (!) Чем Quarkus отличается от Spring Boot?
 
-Коротко: **главное различие — момент сборки DI-контейнера**. Quarkus строит граф зависимостей при компиляции (build-time DI на ArC), Spring — при старте приложения (runtime DI). Из этого следствием вытекает почти всё остальное в таблице: быстрый старт, меньшее потребление памяти и first-class поддержка native image у Quarkus.
+В Quarkus расширения участвуют в сборке приложения. Контейнер ArC заранее разрешает зависимости в точках внедрения и генерирует вспомогательные классы CDI. Spring Boot при обычном запуске на JVM создаёт контекст Spring и регистрирует бины при старте. В режиме AOT Spring также заранее обрабатывает определения бинов. Оба фреймворка поддерживают Native Image.
 
-| Критерий | Quarkus | Spring Boot |
-|----------|---------|-------------|
-| DI | **Build-time** (CDI + ArC) | Runtime (Spring Container) |
-| Cold start (JVM) | 1-2 сек | 3-15 сек |
-| Cold start (native) | 0.01-0.05 сек | 0.05-0.2 сек (Spring Native) |
-| Memory (JVM) | ~80-150 MB | ~150-300 MB |
-| Memory (native) | ~30-50 MB | ~50-100 MB |
-| Standard | MicroProfile + Jakarta EE + Quarkus | Spring (свой стандарт) |
-| Reactive | Mutiny + Vert.x | Reactor (WebFlux) |
-| ORM | Hibernate + Panache | Spring Data JPA |
-| Native image | First-class | Через Spring Native (стало частью Boot 3.x) |
-| Dev experience | Live reload, Dev Services | DevTools |
-| Маркетинг | Cloud-native, Kubernetes | General-purpose |
-
-**Вывод:** Spring Boot — универсальный фреймворк с огромной экосистемой; Quarkus специализирован под облако и платит за это меньшим community и менее знакомым стеком (MicroProfile/Jakarta EE вместо Spring API).
+Например, при переносе REST-сервиса нужно сопоставить области жизни бинов, условия их регистрации и модель исполнения обработчиков. Для сравнения стоимости двух реализаций задают одинаковые нагрузку, лимиты контейнера и критерий готовности. [Spring Boot AOT](https://docs.spring.io/spring-boot/reference/packaging/aot.html)
 
 ## Q3. (!) Что такое supersonic subatomic Java?
 
-Это маркетинговый слоган Quarkus, который описывает две его цели:
+Supersonic Subatomic Java обозначает две цели Quarkus: быстрый запуск и небольшой объём памяти процесса. Предварительная обработка метаданных сокращает работу при старте. Сборка Native Image дополнительно компилирует достижимый код заранее.
 
-- **Supersonic** (сверхзвуковой) — про скорость старта: десятки миллисекунд в native, 1-2 сек на JVM
-- **Subatomic** (субатомный) — про потребление памяти: от 30 MB
-
-Слоган не пустой — за ним стоят конкретные технические приёмы, которые убирают работу из рантайма:
-
-1. **Build-time обработка** — аннотации разбираются при компиляции, а не при старте
-2. **Tree-shaking** — из артефакта выкидываются неиспользуемые классы, остаётся только то, что реально вызывается
-3. **GraalVM native image** — компиляция в нативный бинарник без JVM
-4. **Минимизация runtime reflection** — известные паттерны заменяются на заранее сгенерированный код, поэтому при старте не надо ничего «угадывать» рефлексией
-
-**Логика связки:** меньше работы при старте → быстрее запуск; меньше рефлексии и метаданных → меньше памяти и возможен native image.
+Например, для сервиса заказов измеряют время от запуска процесса до первого успешного запроса к сервису и RSS после прогрева. Тест должен использовать одинаковую базу, набор расширений и профиль нагрузки. Размер Java heap описывает лишь часть памяти процесса. [Методика измерений Quarkus](https://quarkus.io/guides/performance-measure/)
 
 ## Q4. Что такое extensions в Quarkus?
 
-`Extension` — модульный компонент, который добавляет в приложение функциональность (REST, ORM, Kafka и т.д.). Концептуально это аналог Spring Boot starters, но с принципиальным отличием: extension умеет работать на этапе сборки и заранее знает про native image.
+Расширение интегрирует библиотеку или API с механизмами сборки и запуска Quarkus. Приложение подключает runtime-артефакт. Инструменты сборки находят соответствующий deployment-артефакт и выполняют его шаги во время augmentation.
+
+Например, проект с импортированным Quarkus BOM подключает REST с JSON через Maven:
 
 ```xml
 <dependency>
     <groupId>io.quarkus</groupId>
-    <artifactId>quarkus-resteasy-reactive</artifactId>
-</dependency>
-<dependency>
-    <groupId>io.quarkus</groupId>
-    <artifactId>quarkus-hibernate-orm-panache</artifactId>
-</dependency>
-<dependency>
-    <groupId>io.quarkus</groupId>
-    <artifactId>quarkus-jdbc-postgresql</artifactId>
+    <artifactId>quarkus-rest-jackson</artifactId>
 </dependency>
 ```
 
-Каждое extension состоит из двух модулей:
-- **Runtime module** — код, который работает в самом приложении
-- **Deployment module** — код, который работает при сборке (генерация bean'ов, обработка конфигурации)
-
-Именно наличие deployment-модуля и отличает extension от обычной зависимости: благодаря ему extension знает, какие классы понадобятся в native image, и **сам регистрирует reflection-metadata**. Поэтому Hibernate, Jackson и прочие «дружат» с native image из коробки — вам не приходится вручную перечислять классы для рефлексии.
+Расширение может зарегистрировать метаданные для известных ему типов. Если приложение выбирает класс по строке из внешней конфигурации, достижимость такого класса в native-сборке нужно проверить отдельно. [Quarkus REST](https://quarkus.io/guides/rest/)
 
 ## Q5. (!) Что такое build-time DI и почему это важно?
 
-**Build-time DI** — это построение графа зависимостей (DI-контейнера) на этапе сборки, а не при старте приложения. Это центральная идея Quarkus, из которой растут все его преимущества.
+ArC при сборке обнаруживает CDI-бины, разрешает точки внедрения и генерирует классы для создания экземпляров и клиентские прокси. Если конструктору нужен PaymentGateway и среди зарегистрированных бинов нет подходящего по типу и квалификаторам, сборка приложения завершится ошибкой.
 
-Сравним с Spring: там DI происходит при **запуске** — сканируется classpath, создаётся BeanFactory, обрабатываются аннотации через рефлексию. В Quarkus всё это делается **во время сборки** через **ArC** (реализацию CDI от Quarkus):
-
-```
-Spring (runtime):
-  Compile → Start → Scan classpath → Reflection → Build BeanFactory → Run
-
-Quarkus (build-time):
-  Compile → Process annotations → Generate bean code → Bake into JAR
-  Start → Run (всё уже готово)
-```
-
-**Почему это важно (каждый пункт — прямое следствие переноса работы на сборку):**
-- **Быстрый старт** — при запуске уже нечего делать, граф bean'ов готов
-- **Меньше runtime reflection** → возможен native image (рефлексию GraalVM плохо переваривает)
-- **Меньше памяти** — не нужно держать метаданные о классах в RAM
-- **Ошибки конфигурации ловятся при сборке**, а не падают в проде на старте (например, неразрешённая инъекция bean'а упадёт компиляцией)
+Экземпляры создаются при работе приложения с учётом области жизни. Например, бин с областью запроса получает состояние текущего запроса только после его поступления. Успешная проверка внедрения клиента базы также ничего не говорит о доступности сервера по сети. [Интеграция CDI в Quarkus](https://quarkus.io/guides/cdi-integration/)
 
 ## Q6. (!) Как Quarkus генерирует код во время сборки?
 
-Кодогенерацию запускает **Maven/Gradle-плагин Quarkus**, который дёргает **deployment-модули** подключённых extensions. Процесс делится на три фазы:
+При сборке приложения Quarkus выполняет шаги расширений (augmentation). Например, шаг расширения находит классы с нужной аннотацией в индексе Jandex. По результату он может сгенерировать байткод или передать данные следующему шагу.
 
-1. **Augmentation phase** — анализ classpath, обработка аннотаций, генерация bean'ов (основная фаза кодогенерации)
-2. **Static init** — код, исполняемый один раз при сборке (например, вычисление конфигурации)
-3. **Runtime init** — то немногое, что всё же откладывается на старт (то, что нельзя посчитать заранее, — например, чтение секретов из окружения)
+Момент исполнения сгенерированного кода зависит от фазы и способа упаковки.
 
-Сгенерированный код добавляется прямо в JAR. Поэтому при запуске нет ни сканирования classpath, ни построения контейнера, ни рефлексии — приложение просто исполняет уже готовый код.
+| Фаза | JVM | Native Image |
+|---|---|---|
+| Augmentation | Во время сборки приложения | Во время сборки приложения |
+| Static init | В начале запуска процесса | Во время создания образа, с сохранением подготовленного состояния |
+| Runtime init | При запуске приложения | При запуске исполняемого файла |
 
-```java
-// Что мы пишем
-@ApplicationScoped
-public class UserService {
-    @Inject UserRepository repo;
-    public User findById(Long id) { return repo.findById(id); }
-}
-
-// Что Quarkus генерирует во время сборки
-public class UserService_Bean implements InjectableBean<UserService> {
-    @Override
-    public UserService create(CreationalContext context) {
-        UserService instance = new UserService();
-        instance.repo = container.instance(UserRepository.class);
-        return instance;
-    }
-}
-```
+Например, список поддерживаемых форматов можно вычислить заранее. Подключение к брокеру открывают в runtime init, когда известен адрес в окружении и процесс может владеть соединением. [Разработка расширений](https://quarkus.io/guides/writing-extensions/)
 
 ## Q7. Что такое recorder и BuildItem?
 
-Это два кирпичика, на которых стоит build-time-кодогенерация Quarkus.
+BuildItem переносит типизированный результат между шагами сборки. Если один шаг читает индекс и выдаёт список обработчиков, другой может принять этот результат и сгенерировать таблицу маршрутизации. Зависимость между производителем и потребителем определяет порядок выполнения шагов.
 
-`BuildItem` — единица данных, которой обмениваются **build steps** (методы, обрабатывающие отдельные аспекты сборки). Это типобезопасный способ передать результат одного шага другому: один шаг «производит» BuildItem, другой его «потребляет» как параметр.
-
-```java
-@BuildStep
-void processConfigurations(BuildProducer<MyConfigBuildItem> producer) {
-    producer.produce(new MyConfigBuildItem("value"));
-}
-
-@BuildStep
-void useConfigurations(MyConfigBuildItem config, ...) {
-    // потребляем
-}
-```
-
-`Recorder` — механизм, который во время сборки **записывает** будущие runtime-действия (как «байткод-шаблон»), а исполняются они уже при старте. Так часть логики, которую нельзя полностью вычислить на сборке, всё равно описывается на этапе augmentation, а не пишется руками в стартовом коде.
-
-Связка `BuildStep` + `BuildItem` + `Recorder` — это и есть ядро Quarkus, позволяющее переносить работу со старта в build time.
+Recorder позволяет при сборке записать вызов, который выполнится в выбранной фазе инициализации. Например, шаг с `@Record(RUNTIME_INIT)` может записать создание клиента брокера. Во время augmentation Quarkus формирует код вызова. Соединение открывается после запуска приложения. В руководстве Quarkus 4.0 этот API описан как legacy. Для нового расширения стоит также изучить startup services. [Инициализация расширений](https://quarkus.io/guides/writing-extensions/)
 
 ## Q8. (!) Что такое GraalVM Native Image?
 
-**GraalVM Native Image** — это технология от Oracle, которая компилирует JVM-байткод в **самодостаточный нативный исполняемый файл**, не требующий установленной JVM. Внутрь бинарника зашивается минимальный рантайм (Substrate VM), поэтому файл запускается как обычная нативная программа.
+Native Image анализирует достижимый Java-код и заранее компилирует его для целевой ОС и архитектуры. Исполняемый файл включает среду выполнения, в том числе сборщик мусора. Для запуска отдельная установка JDK не нужна. Зависимости от системных библиотек определяются способом линковки.
 
-```bash
-native-image -jar myapp.jar  # → myapp (linux/macOS executable)
-```
-
-**Ключевые особенности (и их обратная сторона):**
-- **AOT-компиляция** (Ahead-Of-Time) — весь код компилируется заранее, а не JIT'ом в рантайме
-- **Закрытый мир** (closed-world): все классы должны быть известны при сборке
-- **Нет dynamic class loading** по умолчанию
-- **Reflection и dynamic proxy** нужно регистрировать вручную (или это делает Quarkus за вас)
-
-**Что это даёт:**
-- Старт за миллисекунды — нет JIT warmup, код уже скомпилирован
-- Память от ~30 MB — нет накладных расходов JVM
-- Не нужен JVM в runtime → меньше базовый Docker-образ
-
-Цена за это — ограничения closed-world (см. Q11) и потеря JIT-оптимизаций (см. Q10).
+Например, Linux-бинарник для x86-64 можно запустить в совместимом образе без JRE. Для Linux на ARM64 потребуется сборка под другую архитектуру. [Сборка native-приложения](https://quarkus.io/guides/building-native-image/)
 
 ## Q9. (!) Как Quarkus собирает native binary?
 
-Native-сборка запускается одной командой — отдельной от обычной упаковки. Для неё нужен установленный GraalVM либо Docker (тогда GraalVM не требуется локально — сборка идёт в контейнере):
+В Maven-проекте, сгенерированном Quarkus, свойство `native` активирует профиль нативной сборки. Для получения Linux-бинарника на машине с Docker или Podman можно запустить компилятор в контейнере.
 
 ```bash
-# Maven
-./mvnw package -Pnative
-
-# Gradle
-./gradlew build -Dquarkus.package.type=native
-
-# Без локального GraalVM — в Docker контейнере
-./mvnw package -Pnative -Dquarkus.native.container-build=true
+./mvnw package -Dnative -Dquarkus.native.container-build=true
 ```
 
-Под капотом Quarkus сначала собирает обычный JAR (фаза augmentation уже отработала кодогенерацию), а затем отдаёт его в GraalVM `native-image`. Сборка занимает **2-10 минут** — заметно дольше обычной, потому что AOT-компилятор анализирует весь граф достижимого кода. Результат — `target/myapp-runner` (linux executable, ~30-100 MB).
+Для Gradle соответствующая команда использует параметр плагина:
 
 ```bash
-docker build -f src/main/docker/Dockerfile.native -t myapp .
-docker run -p 8080:8080 myapp
+./gradlew build -Dquarkus.native.enabled=true -Dquarkus.native.container-build=true
 ```
+
+Quarkus сначала обрабатывает приложение и расширения, затем запускает Native Image. Maven помещает исполняемый файл с суффиксом `-runner` в `target/`. Для запуска проверьте архитектуру и совместимость системных библиотек образа. Например, созданный в Linux-контейнере бинарник на macOS запускают внутри совместимого Linux-контейнера. [Параметры native-сборки](https://quarkus.io/guides/building-native-image/)
 
 ## Q10. (!) Какие преимущества и недостатки у native image?
 
-Native image — это **компромисс**: вы выигрываете на старте и памяти, но проигрываете на пиковой пропускной способности и удобстве разработки. Где этот компромисс выгоден, а где нет — и есть суть вопроса.
+Native Image переносит компиляцию в CI и сокращает объём работы при старте процесса. Это особенно интересно сервису, который масштабируется с нуля. Цена включает время и память сборщика, отдельные артефакты для целевых платформ и проверку динамических путей приложения.
 
-**Плюсы (за что берут native):**
-- Startup за **миллисекунды** (против 1-15 сек на JVM)
-- Памяти **в 5-10 раз меньше** (30-50 MB против 150-500 MB)
-- Не нужен JVM в runtime → меньше Docker-образ
-- Идеально для serverless (Lambda, Cloud Run), где платят за cold start
-- Идеально для horizontal scaling в Kubernetes, где важна память на реплику
-
-**Минусы (чем платят):**
-- **Долгая сборка** (2-10 минут) — бьёт по скорости CI
-- **Сложности с reflection** — динамические классы надо регистрировать
-- **Нет JIT** — пиковый throughput ниже на ~30-50%, т.к. код не оптимизируется под реальную нагрузку
-- **Нет dynamic class loading** без специальной настройки
-- **Сложнее отладка** — gdb вместо jdb
-- **Профилировщики** ограничены
-
-**Эмпирическое правило:** native выгоден для коротко-живущих или часто масштабируемых сервисов (FaaS, scale-to-zero); для долгоживущего сервиса под постоянной высокой нагрузкой JVM с JIT нередко даёт больший throughput.
+Для выбора формата соберите JVM- и native-варианты одной версии сервиса. На одинаковых лимитах отдельно измерьте время до первого успешного бизнес-запроса, RSS процесса после прогрева и p99 при заданной интенсивности запросов. Если большую часть холодного старта занимает подключение к удалённой базе, ускорение инициализации Java может мало изменить задержку пользователя. [Измерение производительности](https://quarkus.io/guides/performance-measure/)
 
 ## Q11. Что такое closed-world assumption?
 
-**Closed-world assumption (CWA, гипотеза закрытого мира)** — это фундаментальное допущение Native Image: на этапе компиляции AOT-компилятор должен видеть **весь** граф достижимого кода (все классы, методы, поля, ресурсы). То, что компилятор не «увидел», в бинарник не попадёт. Именно это допущение и позволяет делать tree-shaking и заранее всё скомпилировать — но оно же ломает любую динамику.
+Гипотеза закрытого мира означает, что набор классов и вызываемого кода для исполняемого файла определяется во время его сборки. Значения входных данных по-прежнему могут меняться. Например, имя формата из запроса может выбирать один из двух обработчиков, известных сборщику.
 
-**Что поэтому нельзя в native image по умолчанию** (компилятор не может вычислить это статически):
-- Reflection по неизвестным заранее классам
-- Dynamic proxy
-- `Class.forName()` с именем, вычисляемым в рантайме
-- Загрузка ресурсов по динамическим путям
-- Динамическая загрузка JAR
-
-**Решение — reachability metadata:** JSON-конфигурация, в которой вы явно объявляете классы, нужные для рефлексии. Это как бы «подсказка» компилятору: «эти классы используются динамически, не выкидывай их».
-
-```json
-[
-  {
-    "name": "com.example.MyClass",
-    "allDeclaredFields": true,
-    "allDeclaredMethods": true
-  }
-]
-```
-
-Главный практический плюс Quarkus: для известных фреймворков (Hibernate, Jackson и т.д.) extensions генерируют эту metadata **автоматически** — вручную писать JSON приходится в основном для своих DTO и сторонних библиотек без Quarkus-extension.
+Если библиотека находит обработчики по именам классов и использует рефлексию, сборщику могут понадобиться дополнительные метаданные. Их можно предоставить для заранее известного набора типов. Плагин, поставленный новым JAR после выпуска бинарника, в этот набор не входит. Для его исполнения понадобится новый бинарник или отдельный процесс, который умеет загружать такие плагины. [Native Image в Quarkus](https://quarkus.io/guides/writing-native-applications-tips/)
 
 ## Q12. Как работает reflection в native image?
 
-Reflection работает только для классов, заранее зарегистрированных в **reachability metadata** — иначе из-за closed-world (см. Q11) они просто не попадут в бинарник. В Quarkus есть три способа их зарегистрировать.
+Native Image может вывести некоторые обращения к классам и членам из констант в коде. Метаданные также могут поставить расширения или сами библиотеки. Для динамического обращения, которого сборщик не видит, разработчик регистрирует нужные типы и операции.
 
-**Способ 1 — аннотация `@RegisterForReflection`** (самый частый для своих DTO). **Способ 2 — programmatically** через build step (для extension-разработчиков):
+Например, сторонний десериализатор читает имя DTO из конфигурации и вызывает его конструктор. Когда исходник DTO чужой, регистрацию можно расположить в собственном классе:
 
 ```java
-// Quarkus автоматически регистрирует классы с @RegisterForReflection
-@RegisterForReflection
-public class MyDto { ... }
+import io.quarkus.runtime.annotations.RegisterForReflection;
 
-// Или programmatically:
-@BuildStep
-ReflectiveClassBuildItem registerForReflection() {
-    return new ReflectiveClassBuildItem(true, true, "com.example.MyClass");
-}
+@RegisterForReflection(targets = PartnerOrder.class)
+final class PartnerReflectionConfig {}
 ```
 
-Без регистрации в рантайме вы получите `ClassNotFoundException` или `NoSuchMethodException` — и, что коварно, только в native-сборке, а на JVM всё работало.
-
-**Способ 3 (для незнакомых библиотек) — автоматический сбор metadata** через GraalVM Native Image Tracing Agent. Agent перехватывает реальные reflection-вызовы и записывает их в конфиг:
-
-```bash
-java -agentlib:native-image-agent=config-output-dir=meta-conf -jar app.jar
-```
-
-Запускаем приложение под нагрузкой или прогоняем тесты — agent фиксирует все обращения к рефлексии и сам формирует metadata. **Подводный камень:** покрытие зависит от того, какие пути кода вы реально прошли, — непокрытые ветки в native всё равно упадут.
+Проверяют именно ветку десериализации в собранном бинарнике. Tracing agent может собрать начальные метаданные при запуске тестов на JVM. Если тесты обработали только заказ, агент не узнает о рефлексивном создании возврата. [Регистрация типов для рефлексии](https://quarkus.io/guides/writing-native-applications-tips/)
 
 ## Q13. (!) Чем отличаются RESTEasy Reactive и RESTEasy Classic?
 
-В Quarkus есть две реализации JAX-RS, и выбор между ними — это выбор между двумя моделями потоков. **RESTEasy Reactive** строится на event-loop Vert.x (неблокирующая модель), **RESTEasy Classic** — на классической servlet-модели «поток на запрос». По умолчанию в Quarkus 2.0+ рекомендуется Reactive.
+Quarkus REST, ранее RESTEasy Reactive, реализует Jakarta REST поверх Vert.x и поддерживает синхронные и реактивные методы. RESTEasy Classic использует другой набор расширений и провайдеров. При миграции ресурса проверьте его фильтры, обработчики ошибок и сериализацию. Одного совпадения аннотаций Jakarta REST недостаточно для проверки совместимости.
 
-**RESTEasy Reactive** (рекомендуется):
-- Async по умолчанию, работает на event-loop'е
-- Построен на Vert.x
-- Высокий throughput при I/O-bound нагрузке (один поток обслуживает много запросов)
-- Нативная поддержка Mutiny `Uni`/`Multi`
+В стандартной конфигурации Quarkus REST синхронный обработчик с результатом `Order` выполняется на worker thread. Метод с результатом `Uni<Order>` обычно начинает работу на I/O thread. Если такой метод сперва синхронно читает заказ через JDBC, поток уже заблокирован к моменту возврата `Uni`. Для этого пути подходят синхронная сигнатура или явная аннотация `@Blocking`. Для сквозного неблокирующего пути нужен асинхронный драйвер.
 
-**RESTEasy Classic** (legacy):
-- Синхронный, блокирующий (поток занят на всё время обработки запроса)
-- Servlet-based
-- Тоже совместим с JAX-RS API
-
-Важно: Reactive не означает «обязательно писать реактивный код» — он отлично работает и с обычными блокирующими методами (Quarkus сам уведёт их в worker-пул), но раскрывается именно на async-эндпоинтах.
-
-```java
-@Path("/users")
-public class UserResource {
-    @Inject UserRepository repo;
-
-    @GET
-    @Produces(MediaType.APPLICATION_JSON)
-    public Uni<List<User>> list() { // async с Mutiny
-        return repo.listAll();
-    }
-
-    @GET
-    @Path("{id}")
-    public Uni<User> get(@PathParam("id") Long id) {
-        return repo.findById(id);
-    }
-}
-```
-
-Аннотации JAX-RS (`@Path`, `@GET`, `@PathParam`) — это стандарт Java EE / Jakarta, концептуально близкий к аннотациям Spring MVC: разница в основном в именах и в том, что это вендоронезависимая спецификация.
+Начиная с Quarkus 3.35 аннотация `@Transactional` сама по себе больше не переводит метод с реактивным результатом на worker thread. Это важно при обновлении приложения с блокирующим доступом к данным. [Выбор потока в Quarkus REST](https://quarkus.io/guides/rest/)
 
 ## Q14. (!) Какие части MicroProfile поддерживает Quarkus?
 
-**MicroProfile** — набор спецификаций от Eclipse Foundation для облачных Java-микросервисов: единый стандартный API для конфигурации, health-checks, метрик, отказоустойчивости и т.д. Quarkus реализует его через библиотеки SmallRye, так что вы программируете против стандарта, а не против проприетарного API.
+MicroProfile определяет API для отдельных задач. Например, `@ConfigProperty` читает конфигурацию, а `@RegisterRestClient` объявляет типизированный HTTP-клиент. Для клиента с JSON через Jackson в приложении используют расширение `quarkus-rest-client-jackson`. Аннотацией `@RestClient` помечают точку внедрения клиента.
 
-Основные части и реализующие их extensions:
+| Задача | Расширение |
+|---|---|
+| Проверки здоровья | `quarkus-smallrye-health` |
+| Описание REST API | `quarkus-smallrye-openapi` |
+| Политики повторов и circuit breaker | `quarkus-smallrye-fault-tolerance` |
+| Проверка JWT и доступ к claims | `quarkus-smallrye-jwt` |
 
-| MicroProfile API | Quarkus поддержка |
-|------------------|-------------------|
-| Config | `quarkus-arc`, через `@ConfigProperty` |
-| Health | `quarkus-smallrye-health` |
-| Metrics | `quarkus-micrometer-registry-prometheus` |
-| OpenAPI | `quarkus-smallrye-openapi` |
-| Fault Tolerance | `quarkus-smallrye-fault-tolerance` (retry, circuit breaker) |
-| JWT | `quarkus-smallrye-jwt` |
-| REST Client | `quarkus-rest-client-reactive` |
-| OpenTracing | `quarkus-opentelemetry` |
-
-```java
-@RestClient
-@RegisterRestClient(configKey = "user-api")
-public interface UserApi {
-    @GET @Path("/{id}")
-    Uni<User> findById(@PathParam("id") Long id);
-}
-```
+Для метрик приложение может использовать API Micrometer, для трассировки вызовов между сервисами подходит OpenTelemetry. Это самостоятельные API со своими расширениями. Например, аннотации MicroProfile Metrics нельзя механически перенести в проект, подключив только реестр Prometheus для Micrometer. [REST Client](https://quarkus.io/guides/rest-client/) · [Micrometer](https://quarkus.io/guides/telemetry-micrometer/)
 
 ## Q15. Как устроен config через MicroProfile Config?
 
-Конфигурация в Quarkus задаётся через стандарт MicroProfile Config: значения берутся из `application.properties` (а также из переменных окружения, system properties и других источников по приоритету) и инжектятся в код типизированно. Есть два стиля — отдельные поля через `@ConfigProperty` и целые группы свойств через `@ConfigMapping`.
+SmallRye Config выбирает значение по приоритету источника и преобразует его к типу получателя. Например, в упакованном `application.properties` задано `orders.timeout=PT2S`, в окружении задано `ORDERS_TIMEOUT=PT5S`, а процесс запущен с `-Dorders.timeout=PT1S`. При стандартных приоритетах приложение получит одну секунду.
 
-```properties
-# application.properties
-my.greeting=Hello, %s!
-my.timeout=PT30S
-quarkus.datasource.jdbc.url=jdbc:postgresql://localhost:5432/mydb
-```
+Для одного значения подходит `@ConfigProperty(name = "orders.timeout")`. Группу связанных параметров удобно описать интерфейсом SmallRye Config:
 
 ```java
-@ConfigProperty(name = "my.greeting", defaultValue = "Hi, %s!")
-String greeting;
-
-@ConfigProperty(name = "my.timeout")
-Duration timeout;
-
-// Через record (Quarkus 3+)
-@ConfigMapping(prefix = "my")
-public interface MyConfig {
-    String greeting();
+@ConfigMapping(prefix = "orders")
+public interface OrdersConfig {
     Duration timeout();
+    Optional<String> region();
 }
 ```
 
-Из коробки конвертируются типы `String`, `int`, `boolean`, `Duration`, `Optional<T>`, `List<T>`; для своих типов пишется custom-converter. `@ConfigMapping` предпочтительнее для связанных групп настроек — он даёт типобезопасный интерфейс и валидируется при сборке.
+Отсутствие обязательного тайм-аута или ошибка преобразования помешает создать mapping. Параметр окружения для runtime-конфигурации может стать известен только при старте процесса. Отдельно в документации расширений отмечены настройки, которые фиксируются при сборке. [Справочник конфигурации](https://quarkus.io/guides/config-reference/)
 
 ## Q16. Health, Metrics, OpenAPI — они встроенные?
 
-Да, observability в Quarkus — это подключаемые extensions, а не ручная обвязка: добавили зависимость — и endpoints появляются автоматически. Это прямое следствие MicroProfile-стандартов (Health, Metrics, OpenAPI).
+Каждую возможность подключает своё расширение. При стандартных путях SmallRye Health предоставляет `/q/health/live` и `/q/health/ready`, Micrometer с реестром Prometheus публикует `/q/metrics`, а SmallRye OpenAPI формирует описание API на `/q/openapi`. Swagger UI обычно доступен в dev и test. Для поставки UI в production его включают явно.
 
-```xml
-<!-- Достаточно подключить extensions -->
-<dependency>
-    <groupId>io.quarkus</groupId>
-    <artifactId>quarkus-smallrye-health</artifactId>
-</dependency>
-<dependency>
-    <groupId>io.quarkus</groupId>
-    <artifactId>quarkus-micrometer-registry-prometheus</artifactId>
-</dependency>
-<dependency>
-    <groupId>io.quarkus</groupId>
-    <artifactId>quarkus-smallrye-openapi</artifactId>
-</dependency>
-```
-
-Готовые endpoints (все под общим префиксом `/q/`):
-- `/q/health` — общий статус
-- `/q/health/live` — liveness (приложение живо, нужен ли рестарт)
-- `/q/health/ready` — readiness (готово принимать трафик)
-- `/q/metrics` — метрики в формате Prometheus
-- `/q/openapi` — OpenAPI-спецификация
-- `/q/swagger-ui` — Swagger UI
-- `/q/dev` — dev console (только в dev mode)
-
-Разделение liveness/readiness — не формальность: Kubernetes по liveness решает, перезапускать ли под, а по readiness — слать ли в него трафик. Свои проверки добавляются классом-`HealthCheck` с аннотацией `@Liveness` или `@Readiness`:
-
-```java
-@Liveness
-public class DatabaseHealthCheck implements HealthCheck {
-    @Override
-    public HealthCheckResponse call() {
-        return HealthCheckResponse.named("db").up().build();
-    }
-}
-```
+Например, при потере обязательной БД readiness может вернуть DOWN, чтобы Kubernetes перестал направлять новые запросы на реплику. Если процесс способен восстановить соединение, включение этой же зависимости в liveness может вызвать лишние перезапуски при общей аварии БД. Проверку readiness реализуют как CDI-бин `HealthCheck` с `@Readiness` и ограничивают время обращения к зависимости. [SmallRye Health](https://quarkus.io/guides/smallrye-health/) · [OpenAPI и Swagger UI](https://quarkus.io/guides/openapi-swaggerui/)
 
 ## Q17. (!) Что такое Mutiny?
 
-`Mutiny` — реактивная библиотека от SmallRye/Red Hat, это «родной» реактивный API Quarkus (аналог роли, которую Reactor играет в Spring WebFlux). Её отличительная черта — навигационный, читаемый стиль API через явные группы операторов (`onItem()`, `onFailure()`), задуманный как более понятная альтернатива «плоским» цепочкам Reactor/RxJava.
+Mutiny описывает асинхронную работу через события. Оператор `onItem().transform` синхронно преобразует полученное значение, а `onItem().transformToUni` связывает его со следующей асинхронной операцией. Ошибку можно обработать в той же цепочке.
 
-**Два основных типа** (вся библиотека крутится вокруг них):
-- `Uni<T>` — асинхронное вычисление **одного** значения (аналог `Mono<T>` в Reactor)
-- `Multi<T>` — асинхронный **поток** значений (аналог `Flux<T>` в Reactor)
+Например, клиент возвращает `Uni<Order>` и гарантирует ошибку при отсутствии заказа. REST-ресурс может вернуть результат преобразования без отдельной подписки:
 
 ```java
-Uni<User> user = userRepo.findById(1L);
-
-user.onItem().transform(u -> u.name)
-    .onFailure().recoverWithItem("default")
-    .subscribe().with(name -> log.info(name));
-
-Multi<User> users = userRepo.streamAll();
-users.onItem().invoke(u -> log.info(u.name)).subscribe();
+return client.getOrder(id)
+        .onItem().transform(order -> order.status());
 ```
+
+Quarkus REST подпишется на возвращённый результат. Вторая ручная подписка на холодный источник может повторить HTTP-вызов. [Работа с Mutiny](https://quarkus.io/guides/mutiny-primer/)
 
 ## Q18. Чем Mutiny отличается от Reactor и RxJava?
 
-Все три — реактивные библиотеки с одной моделью (издатель-подписчик, backpressure по Reactive Streams), и различаются они в основном **стилем API и происхождением**, а не возможностями. Главное отличие Mutiny — явные группы операторов вместо плоских цепочек.
+Выбирая тип, проверьте, как он кодирует отсутствие значения и умеет ли потребитель регулировать поток. Mutiny Uni допускает успешное событие с null. Reactor Mono и RxJava Maybe могут завершиться без элемента. RxJava Single при успехе выдаёт ровно один ненулевой элемент.
 
-| Критерий | Mutiny | Reactor | RxJava |
-|----------|--------|---------|--------|
-| Однообъектный тип | `Uni<T>` | `Mono<T>` | `Single<T>`, `Maybe<T>` |
-| Многообъектный | `Multi<T>` | `Flux<T>` | `Observable<T>`, `Flowable<T>` |
-| API style | Verbose (явные группы) | Compact (chained) | Compact |
-| Onboarding | Проще | Сложнее | Сложнее |
-| Backpressure | Из Multi | Built-in | Из Flowable |
-| Backed by | SmallRye | Pivotal | ReactiveX |
-
-**Verbose API в Mutiny:**
-
-```java
-uni.onItem().transform(...)
-   .onFailure().recoverWithItem(...)
-   .onCompletion().invoke(...)
-```
-
-vs Reactor:
-
-```java
-mono.map(...)
-    .onErrorResume(...)
-    .doOnSuccess(...)
-```
-
-Аргумент авторов Mutiny: явные группы (`onItem`, `onFailure`) читаются легче, потому что сразу видно, какое событие мы обрабатываем, — это снижает порог входа для тех, кто не привык к Reactor. Это вопрос вкуса и привычки: опытным «реакторщикам» компактность Reactor может казаться удобнее.
+Для потока элементов с управлением спросом подходят Mutiny Multi, Reactor Flux и RxJava Flowable. У RxJava Observable такого протокола нет. Например, при адаптации быстрого Observable к медленному потребителю нужно явно решить, можно ли терять элементы, накапливать их в пределах лимита или завершать обработку ошибкой. [Модель событий Mutiny](https://smallrye.io/smallrye-mutiny/latest/reference/what-makes-mutiny-different/)
 
 ## Q19. Что такое Uni и Multi в Mutiny?
 
-На практике почти весь код на Mutiny — это три шага: **создать** (`createFrom()`), **преобразовать** (через группы `onItem()`/`onFailure()`) и **подписаться** (`subscribe()`). Без подписки ничего не выполнится — Mutiny ленив, как и другие реактивные библиотеки.
+Uni моделирует один результат или ошибку. Multi может передать несколько элементов, завершиться без элементов или завершиться ошибкой. В Multi значение null недопустимо. Например, загрузка одной страницы заказов может вернуть `Uni<List<Order>>`. Подписчик получит весь список одним событием. Для последовательной передачи заказов потребителю нужен `Multi<Order>` и источник, способный выдавать их постепенно.
+
+Подписка запускает работу холодного источника. Уже созданный CompletionStage может выполнять запрос до подписки. Если каждый подписчик должен запустить отдельный вызов, передайте поставщик:
 
 ```java
-// Uni — одно значение или ошибка
-Uni<String> uni = Uni.createFrom().item("hello");
-Uni<String> fromCallable = Uni.createFrom().item(() -> heavyComputation());
-Uni<String> fromFuture = Uni.createFrom().completionStage(future);
-
-uni.onItem().transform(s -> s.toUpperCase())
-   .onFailure().recoverWithItem("error")
-   .subscribe().with(System.out::println);
-
-// Multi — поток
-Multi<Integer> multi = Multi.createFrom().items(1, 2, 3, 4, 5);
-multi.onItem().transform(i -> i * 2)
-     .filter(i -> i > 4)
-     .subscribe().with(System.out::println);
-
-// Combining
-Uni<List<User>> users = userRepo.listAll();
-Uni<List<Product>> products = productRepo.listAll();
-Uni<Dashboard> dashboard = Uni.combine().all().unis(users, products)
-    .asTuple()
-    .onItem().transform(t -> new Dashboard(t.getItem1(), t.getItem2()));
+Uni<Order> load = Uni.createFrom().completionStage(() -> client.fetch(id));
 ```
+
+Здесь `client.fetch(id)` создаёт новый CompletionStage при каждом вызове. Повторная подписка заново обратится к клиенту, что важно для операций с побочными эффектами. [Руководство Mutiny](https://quarkus.io/guides/mutiny-primer/)
 
 ## Q20. (!) Как работает Vert.x под капотом?
 
-Да: весь реактивный стек Quarkus стоит на **Eclipse Vert.x** — event-driven, неблокирующем toolkit'е для JVM (модель event-loop в духе Node.js). Mutiny при этом — лишь удобная обёртка над Vert.x; именно Vert.x обеспечивает реальную неблокирующую работу с I/O.
+Vert.x обслуживает события небольшим числом потоков event loop. Когда асинхронный SQL-клиент ждёт ответа БД, поток может обрабатывать другие запросы. После поступления результата выполняется обработчик продолжения. Mutiny задаёт форму этой цепочки и может работать с источниками, которые вообще не используют Vert.x.
 
-Что в Quarkus реализовано через Vert.x:
-- HTTP-сервер — Vert.x Web
-- Драйверы БД — Vert.x SQL Client (postgres, mysql и др.), неблокирующие
-- Mailer — интеграции Vert.x
-- Event Bus — Vert.x EventBus для внутренней коммуникации
-
-```java
-@Inject
-Vertx vertx;
-
-vertx.setTimer(1000, id -> log.info("Timer fired"));
-
-@Inject
-EventBus eventBus;
-
-eventBus.publish("address", "message");
-```
-
-Quarkus отдаёт Vert.x на двух уровнях: можно инжектить «голый» `Vertx`/`EventBus` для низкоуровневой работы, а можно использовать Mutiny-обёртки для удобного реактивного API.
+Если обработчик на event loop синхронно ждёт JDBC, файлового ввода или долго вычисляет результат, задержатся и другие запросы на этом потоке. Для блокирующего HTTP-обработчика можно выбрать worker thread через `@Blocking`. Увеличение пула ограничено числом соединений с БД и доступным CPU. [Архитектура реактивных приложений](https://quarkus.io/guides/quarkus-reactive-architecture/)
 
 ## Q21. (!) Что такое Hibernate ORM with Panache?
 
-`Panache` — это надстройка над Hibernate ORM, которая убирает boilerplate: типовые операции (`persist`, `findById`, запросы) становятся короткими, а простые запросы пишутся в упрощённом HQL-синтаксисе. Под капотом это всё тот же Hibernate — Panache лишь добавляет удобный фасад.
+Hibernate ORM with Panache добавляет к Hibernate операции поиска, сохранения и удаления. В стиле Active Record сущность может наследовать PanacheEntity, которая предоставляет сгенерированный идентификатор Long. Методы поиска принимают параметры запросов.
 
 ```java
-// Active Record style
 @Entity
 public class Person extends PanacheEntity {
     public String name;
-    public int age;
 
-    public static List<Person> findByName(String name) {
+    public static List<Person> named(String name) {
         return list("name", name);
     }
 }
-
-// Использование
-Person p = new Person();
-p.name = "Alice";
-p.age = 30;
-p.persist();
-
-List<Person> people = Person.findByName("Alice");
-List<Person> adults = Person.list("age >= ?1", 18);
-long count = Person.count();
-Person.deleteById(1L);
 ```
 
-В примере выше использован стиль **Active Record**: сущность наследует `PanacheEntity` и сама несёт методы доступа к данным (`persist`, `findByName`). Альтернатива — паттерн Repository (см. Q22). Поля делаются `public` намеренно: Panache на этапе сборки заменяет прямой доступ к полю на вызов геттера/сеттера, поэтому boilerplate-аксессоры не нужны.
+При записи сервис открывает транзакцию, например через `@Transactional` на CDI-методе, создаёт Person и вызывает `persist()`. SQL может уйти в БД при flush. Успешный flush ещё допускает последующий откат транзакции. [Hibernate ORM with Panache](https://quarkus.io/guides/hibernate-orm-panache/)
 
 ## Q22. Чем различаются Active Record и Repository в Panache?
 
-Panache предлагает **два стиля** работы с данными, и это типовой вопрос «что выбрать». Active Record — методы на самой сущности (короче кода), Repository — отдельный класс-репозиторий (привычнее по Spring Data и удобнее для тестов). Функционально они эквивалентны, разница — в дизайне и тестируемости.
-
-| Подход | Active Record | Repository |
-|--------|---------------|------------|
-| Стиль | `Person.findById(1)` | `personRepo.findById(1)` |
-| Класс | `Person extends PanacheEntity` | `PersonRepository implements PanacheRepository<Person>` |
-| Тестируемость | Сложнее (статика) | Лучше (mock repo) |
-| Знакомство | Rails, Django | Spring Data |
+В Active Record вызывающий код обращается к методам сущности, например `Person.named("Анна")`. В стиле Repository запросы находятся в CDI-компоненте, который можно передать сервису как зависимость:
 
 ```java
-// Repository pattern в Panache
 @ApplicationScoped
-public class PersonRepository implements PanacheRepository<Person> {
-    public List<Person> findByName(String name) {
+public class People implements PanacheRepository<Person> {
+    public List<Person> named(String name) {
         return list("name", name);
     }
 }
-
-@Inject PersonRepository repo;
-List<Person> p = repo.listAll();
 ```
 
-**Рекомендация:** в большинстве enterprise-проектов берут **Repository** — статические методы Active Record сложнее мокать в unit-тестах, а отдельный репозиторий легко подменить и он лучше ложится на DDD. Active Record хорош для прототипов и небольших сервисов, где важна скорость написания.
+Второй стиль удобен, когда один сервис нужно проверить с заранее заданными ответами репозитория, а SQL-запросы проверить отдельно на БД. Оба стиля используют Hibernate. Перенос запроса в репозиторий сам по себе не меняет момент загрузки связей и границы транзакции. [Два стиля Panache](https://quarkus.io/guides/hibernate-orm-panache/)
 
 ## Q23. Что такое Hibernate Reactive?
 
-`Hibernate Reactive` — это реактивная (неблокирующая) версия Hibernate. Ключевое отличие от обычного: вместо блокирующего JDBC она работает через неблокирующие драйверы Vert.x SQL Client, а методы возвращают `Uni`/`Multi` вместо обычных значений. Так обращение к БД перестаёт блокировать поток event-loop.
+Hibernate Reactive выполняет запросы через реактивный SQL-клиент. Для PostgreSQL нужны расширения Hibernate Reactive и реактивного драйвера. Операции связывают в одну цепочку, чтобы завершение HTTP-запроса учитывало результат записи и транзакции.
+
+Например, Person наследует PanacheEntity из пакета `io.quarkus.hibernate.reactive.panache`. CDI-сервис открывает транзакцию для подписки на возвращённый Uni:
 
 ```java
-@Entity
-public class Person extends PanacheEntityBase {
-    @Id @GeneratedValue Long id;
-    public String name;
-}
-
-@GET
-@Path("/people")
-public Uni<List<Person>> list() {
-    return Person.listAll(); // возвращает Uni<List<Person>>
+@WithTransaction
+public Uni<Void> create(String name) {
+    Person person = new Person();
+    person.name = name;
+    return person.persist().replaceWithVoid();
 }
 ```
 
-**Сценарий применения:** high-throughput системы, где блокирующий JDBC становится узким местом (потоки висят в ожидании БД). **Когда не нужен:** в большинстве сервисов обычный Hibernate проще, привычнее и его производительности достаточно — реактивность добавляет сложности (весь стек должен стать неблокирующим), поэтому брать её стоит осознанно, а не по умолчанию.
-
-Подробнее — в [Hibernate](../../databases/hibernate-interview.md).
+Ошибка записи доходит до подписчика. Принудительный flush позволяет раньше обнаружить нарушение ограничения БД, но фиксация по-прежнему происходит при завершении транзакции. Реактивную сессию нельзя произвольно разделять между параллельными цепочками. [Hibernate Reactive with Panache](https://quarkus.io/guides/hibernate-reactive-panache/)
 
 ## Q24. (!) Что такое dev mode и live reload?
 
-**Dev mode** (`quarkus:dev`) — специальный режим запуска для разработки, главная фича которого — **live reload**: вы меняете код, и при следующем HTTP-запросе Quarkus незаметно пересобирает и перезагружает приложение без ручного рестарта JVM.
+Команда `./mvnw quarkus:dev` запускает среду разработки. После правки обработчика повторный HTTP-запрос может инициировать перекомпиляцию и перезагрузку приложения в той же JVM. Так можно сразу проверить новый ответ. Состояние CDI-бина в памяти при перезагрузке может быть потеряно, а строка во внешней БД сохранится.
 
-```bash
-./mvnw quarkus:dev
-```
-
-Что включается в dev mode:
-- **Live reload** — изменения в `.java`/`.properties` подхватываются без рестарта (пересборка происходит лениво, по первому входящему запросу)
-- **Continuous testing** — тесты запускаются автоматически (см. Q25)
-- **Dev UI** — веб-интерфейс на `/q/dev` (конфигурация, состояние БД, Kafka-топики)
-- **Dev Services** — автозапуск зависимостей в Docker (см. Q26)
-
-**Смысл:** дать Java тот же быстрый цикл «поправил → обновил вкладку → увидел результат», к которому привыкли в Node.js/Python, — традиционно слабое место Java из-за долгого рестарта.
+Dev UI доступен по стандартному пути `/q/dev-ui`. Наличие инструмента в dev mode ничего не говорит о составе упакованного приложения. [Dev mode](https://quarkus.io/guides/dev-mode-differences/)
 
 ## Q25. Что такое continuous testing?
 
-Continuous testing — это режим, в котором в dev mode тесты автоматически перезапускаются при каждом сохранении файла, причём **только затронутые изменением тесты**, а не весь набор. Управление идёт горячими клавишами прямо в консоли:
+Continuous testing отслеживает изменения и повторно запускает тесты, которые Quarkus считает затронутыми. Например, после изменения форматтера можно получить результат его теста прямо в консоли dev mode. Выбор зависит от сведений о выполнении тестов. Если менялся общий конфигурационный файл или внешняя система, для проверки всего сценария стоит запустить полный набор.
 
-```
-[r] - re-run all
-[f] - re-run failed
-[v] - toggle verbose
-[p] - pause
-[h] - help
-```
-
-**Сценарий применения:** идеально ложится на TDD — пишете тест, видите красный/зелёный мгновенно, без ручного запуска и переключения в IDE.
+По умолчанию тестирование в dev mode доступно в состоянии paused. Его можно запустить из консоли или Dev UI. Чтобы запускать автоматически при старте, задайте `quarkus.test.continuous-testing=enabled`. [Continuous testing](https://quarkus.io/guides/continuous-testing/)
 
 ## Q26. Что такое Dev Services в Quarkus?
 
-**Dev Services** — это автоматический подъём инфраструктурных зависимостей (БД, брокеры) в Docker-контейнерах, когда вы запускаете dev mode или тесты. Главная ценность: вам не нужно ни поднимать Postgres вручную, ни прописывать URL/логин/пароль — Quarkus сам стартует контейнер и подставляет настройки подключения.
+В dev и test расширения могут сами предоставить зависимость и передать приложению параметры подключения. Например, проект с JDBC-драйвером PostgreSQL и `quarkus.datasource.db-kind=postgresql` может получить тестовую БД в контейнере, если URL не настроен, Dev Services включены и доступен контейнерный runtime.
 
-```properties
-# application.properties — конфигурация можно НЕ указывать!
-quarkus.datasource.db-kind=postgresql
-# Quarkus сам поднимет Postgres в Docker и подключится
-```
-
-Поддерживаются: PostgreSQL, MySQL, MongoDB, Kafka, Redis, Keycloak, Elasticsearch, RabbitMQ и др.
-
-**Важно:** Dev Services активны только в dev mode и test mode — в production Quarkus берёт реальный сервис из конфигурации и ничего сам не поднимает. Триггер прост: если явной конфигурации подключения нет, Quarkus считает, что нужен Dev Service, и стартует контейнер.
-
-**Эффект:** резко ускоряет onboarding — новый разработчик клонирует репозиторий и сразу запускает `quarkus:dev`, не настраивая локально БД и брокеры.
+Если тест должен использовать подготовленную БД с конкретной схемой, задайте URL и учётные данные в тестовом профиле. У разных расширений свои условия запуска и повторного использования ресурсов. В production адрес внешнего сервиса задают отдельно. [Dev Services](https://quarkus.io/guides/dev-services/)
 
 ## Q27. (!) Что такое @QuarkusTest и в чём его особенности?
 
-`@QuarkusTest` — основная аннотация для интеграционных тестов: она поднимает **реальное приложение Quarkus в том же процессе**, что и тесты, со всем DI-контейнером и эндпоинтами. То есть тест бьёт по живым HTTP-роутам (через RestAssured), а не дёргает методы в изоляции — это полноценный in-process интеграционный тест.
+Аннотация `@QuarkusTest` запускает приложение для тестов на JVM. В тест можно внедрить CDI-сервис через `@Inject` или обратиться к ресурсу через HTTP. Для подмены подходящего бина нормальной области видимости доступен `@InjectMock` при подключённой тестовой интеграции Mockito.
 
-```java
-@QuarkusTest
-class PersonResourceTest {
-    @Test
-    void testList() {
-        given()
-            .when().get("/people")
-            .then()
-                .statusCode(200)
-                .body("size()", greaterThan(0));
-    }
-}
-```
+Выбор зависит от границы проверки. Вызов внедрённого сервиса проверит бизнес-правило, а HTTP-запрос дополнительно проверит маршрутизацию и сериализацию. Запись через HTTP может зафиксироваться в собственной транзакции обработчика, даже если тест откатывает свою транзакцию.
 
-**Подмена зависимостей (mocking):** чтобы изолировать тестируемый сервис от настоящей БД или внешнего API, реальный bean заменяют моком через `@InjectMock` — Quarkus подменит его в контейнере, а в тесте вы программируете поведение через Mockito:
-
-```java
-@QuarkusTest
-class UserServiceTest {
-    @InjectMock UserRepository repo;
-    @Inject UserService service;
-
-    @Test
-    void test() {
-        Mockito.when(repo.findById(1L)).thenReturn(Optional.of(new User()));
-        assertNotNull(service.findById(1L));
-    }
-}
-```
-
-**Тест против native image** через `@QuarkusIntegrationTest`: он запускает уже собранный артефакт (в т.ч. native binary) как чёрный ящик. Это медленно и требует GraalVM на CI, зато ловит проблемы, которые видны только в native (см. Q12 — незарегистрированная рефлексия), и которых не было на JVM:
-
-```java
-@QuarkusIntegrationTest
-class NativeTest extends BaseTest { }
-```
+Для проверки собранного JAR или native executable используется `@QuarkusIntegrationTest`. Приложение запускается отдельно. Например, проверять динамическую десериализацию в native нужно запросом к собранному native-артефакту. [Тестирование приложений](https://quarkus.io/guides/getting-started-testing/)
 
 ## Q28. Как устроена интеграция с RestAssured?
 
-`RestAssured` — это fluent-DSL для HTTP-тестов в стиле `given().when().then()`. В Quarkus он интегрирован из коробки: порт и base URL уже настроены под тестовое приложение, поэтому в `@QuarkusTest` можно сразу слать запросы, не конфигурируя клиент:
+При подключённой тестовой зависимости REST Assured интеграция Quarkus настраивает адрес и порт тестового приложения. Пусть в фикстуре присутствует только заказ 42 и контракт ответа содержит ровно два поля. Тест проверит статус, тип содержимого и весь JSON-объект независимо от порядка ключей:
 
 ```java
-given()
+given().when().get("/orders/42")
+    .then().statusCode(200)
     .contentType(ContentType.JSON)
-    .body(new Person("Alice", 30))
-.when()
-    .post("/people")
-.then()
-    .statusCode(201)
-    .body("id", notNullValue())
-    .body("name", equalTo("Alice"));
+    .body("$", equalTo(Map.of("id", 42, "status", "NEW")));
 ```
 
-Подробнее — в [Integration Testing](../../testing/integration-testing-interview.md).
+Ответ с лишним полем или другим типом id нарушит эту проверку. Для сценария отсутствующего заказа нужен отдельный запрос с идентификатором, которого нет в фикстуре. [HTTP-тесты в Quarkus](https://quarkus.io/guides/getting-started-testing/)
 
 ## Q29. (!) Как Quarkus интегрируется с Kubernetes?
 
-Главная фишка — **генерация Kubernetes-манифестов прямо из сборки**: вы описываете деплой в `application.properties`, а Quarkus при `package` сам выпускает `kubernetes.yaml`/`kubernetes.json`. Не нужно вручную писать и синхронизировать YAML с кодом — это согласуется с общей идеей Quarkus делать работу на этапе сборки.
-
-```xml
-<dependency>
-    <groupId>io.quarkus</groupId>
-    <artifactId>quarkus-kubernetes</artifactId>
-</dependency>
-```
-
-При сборке генерируются `kubernetes.yaml` и `kubernetes.json`:
-
-```bash
-./mvnw package
-# Manifests в target/kubernetes/kubernetes.yaml
-```
-
-Конфигурация:
+Расширение `quarkus-kubernetes` при упаковке приложения генерирует ресурсы Kubernetes. Например, для Maven-проекта с этим расширением можно задать число реплик и запрос ресурсов:
 
 ```properties
-quarkus.kubernetes.namespace=production
 quarkus.kubernetes.replicas=3
-quarkus.kubernetes.labels.app=myapp
-quarkus.kubernetes.resources.requests.memory=64Mi
-quarkus.kubernetes.resources.requests.cpu=100m
-quarkus.kubernetes.resources.limits.memory=128Mi
+quarkus.kubernetes.resources.requests.memory=128Mi
 ```
 
-Помимо «ванильного» Kubernetes есть extensions для генерации **Helm chart**, **Knative** (serverless поверх k8s) и манифестов **OpenShift**.
+После `./mvnw package` результат можно прочитать в каталоге `target/kubernetes/` в форматах YAML и JSON. Проверьте в Deployment число реплик и запрос памяти контейнера. Генерация файлов сама по себе не создаёт реплики в кластере. Для фактического запуска нужны доступный образ и применение манифеста средствами доставки. [Интеграция с Kubernetes](https://quarkus.io/guides/deploying-to-kubernetes/)
 
 ## Q30. (!) Когда выбирать Quarkus вместо Spring Boot?
 
-Короткий ответ: **Quarkus — когда критичны cold start и память; Spring Boot — когда важнее зрелость экосистемы и наличие Spring-команды.** Решение почти всегда сводится к этому компромиссу.
+Решение зависит от ограничений сервиса. Для функции, которая масштабируется с нуля, сравните время до первого успешного бизнес-запроса, включая соединения с зависимостями. Для постоянно работающего API измерьте RSS и задержки при одинаковом потоке запросов после прогрева. Сравнение имеет смысл для одинаковых функций, лимитов, версий библиотек и целевой платформы.
 
-**Выбирай Quarkus когда:**
-- Serverless / FaaS (AWS Lambda, Knative) — критичен cold start
-- Kubernetes + auto-scaling — экономия памяти важна (можно держать больше реплик)
-- Edge computing, IoT — ограниченная память
-- Команда любит MicroProfile, Jakarta EE
-- Хочется быстрого dev-цикла (live reload без рестарта)
-
-**Выбирай Spring Boot когда:**
-- Уже есть Spring-команда, инфраструктура
-- Нужны редкие интеграции (Spring имеет всё)
-- Enterprise: батчи, stream processing, integration
-- Проект не cloud-native (классический сервис в VM/bare metal)
-
-В **2024** Spring Boot 3.x с Spring Native сильно сократил отставание по cold start. Quarkus всё ещё быстрее в большинстве случаев, но разрыв меньше.
+Например, перед переносом сервиса со Spring Boot проверьте на небольшом сценарии поддержку обязательного SDK, транзакции и трассировку. Затем сопоставьте измеренный выигрыш со стоимостью переноса и поддержки. Использование Kubernetes само по себе не определяет выбор фреймворка. [Методика измерений](https://quarkus.io/guides/performance-measure/)
 
 ## Q31. (!) Какие минусы у Quarkus?
 
-Главный честный ответ: минусы Quarkus — это в основном **обратная сторона его сильных сторон** (build-time и native) и **молодости экосистемы** относительно Spring.
+Ограничения зависят от способа поставки. Build-time настройки требуют пересборки при изменении. Например, если разные среды должны получать один артефакт, заранее выясните, какие параметры расширений допускают переопределение при старте.
 
-**Экосистема и кадры:**
-1. **Меньше community** по сравнению со Spring — меньше документации, статей, ответов на StackOverflow
-2. **MicroProfile/Jakarta EE** API незнакомы тем, кто всю карьеру писал на Spring → порог входа для команды
-3. **Меньше готовых интеграций** (хотя основные покрыты) — под редкую задачу может не оказаться extension
+Native-сборка добавляет в CI компилятор, ресурсы для анализа достижимости и проверку на целевой платформе. Если сторонняя библиотека выбирает обработчик по конфигурации, воспроизведите именно этот путь в упакованном бинарнике. Для обычной JVM-сборки эти затраты на Native Image отсутствуют.
 
-**Цена native image (расплата за быстрый старт):**
-4. **Сложности с reflection** и сторонними библиотеками, не знающими про native
-5. **Долгая native-сборка** (2-10 минут) — тормозит CI
-6. **Тесты в native медленные** и требуют GraalVM на CI
-
-**Прочее:**
-7. **Live reload** иногда не справляется с глубокими изменениями — приходится перезапускать `quarkus:dev`
-8. **Кривая обучения Mutiny** — другой стиль API, чем у привычных Reactor/RxJava
-9. **Привязка к экосистеме Red Hat** (хотя проект open-source)
-
-**Вывод:** Quarkus — сильный выбор для **новых** cloud-native проектов, но миграция уже работающего Spring-сервиса редко окупается — выигрыш по cold start обычно не перевешивает стоимость переписывания и переучивания.
+Реактивная модель также влияет на эксплуатацию. Команде, использующей блокирующий SDK, нужно явно выбрать место выполнения вызова и ограничить конкуренцию. Применимость Quarkus оценивают по этим конкретным ограничениям и результатам тестов приложения. [Различия dev и production](https://quarkus.io/guides/dev-mode-differences/) · [Подготовка native-приложений](https://quarkus.io/guides/writing-native-applications-tips/)
 
 ## See also
 
