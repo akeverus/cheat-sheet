@@ -1,6 +1,6 @@
 ---
 title: "Вопросы на собеседовании: Ktor"
-description: "Ktor — асинхронный Kotlin-фреймворк от JetBrains. Серверные и клиентские плагины, маршрутизация, корутины, DI, аутентификация, Netty/CIO, тестирование"
+description: "Ktor позволяет писать асинхронные HTTP-сервисы и клиенты на Kotlin. Серверные и клиентские плагины, маршрутизация, корутины, DI, аутентификация, Netty/CIO, тестирование"
 tags:
   - interview
   - frameworks
@@ -14,11 +14,11 @@ aliases:
   - "Ktor собеседование"
 prerequisites: []
 next: []
-updated: "2026-04-25"
+updated: "2026-12-12"
 ---
 # Вопросы на собеседовании: `Ktor`
 
-`Ktor` — асинхронный фреймворк от JetBrains для построения server- и client-приложений на Kotlin. Построен на корутинах и расширяется через **plugins** (раньше — features). Главная идея — лёгкость и явность: минимум скрытого поведения и тесная интеграция с экосистемой Kotlin.
+Ktor позволяет писать серверные обработчики и HTTP-клиенты на Kotlin с корутинами. Движок отвечает за сетевой обмен, а плагины подключают возможности вроде сериализации и аутентификации. Примеры ориентированы на Ktor 3.6.2. [История выпусков Ktor](https://ktor.io/docs/releases.html).
 
 ## Полезные ссылки
 
@@ -28,9 +28,9 @@ updated: "2026-04-25"
 - [Ktor GitHub](https://github.com/ktorio/ktor)
 - [Ktor Server Plugins](https://ktor.io/docs/server-plugins.html)
 - [Ktor Client Documentation](https://ktor.io/docs/client.html)
-- [Ktor Tutorials — Baeldung](https://www.baeldung.com/kotlin/ktor)
-- [Ktor vs Spring Boot — Baeldung](https://www.baeldung.com/kotlin/spring-boot-ktor-comparison)
-- [Kotlin Coroutines — Baeldung](https://www.baeldung.com/kotlin/coroutines-guide)
+- [Ktor Tutorials (Baeldung)](https://www.baeldung.com/kotlin/ktor)
+- [Ktor vs Spring Boot (Baeldung)](https://www.baeldung.com/kotlin/spring-boot-ktor-comparison)
+- [Kotlin Coroutines (Baeldung)](https://www.baeldung.com/kotlin/coroutines-guide)
 
 ## Содержание
 
@@ -75,7 +75,7 @@ updated: "2026-04-25"
 
 **DI**
 - [Q23. (!) Как реализовать DI в Ktor?](#q23--как-реализовать-di-в-ktor)
-- [Q24. Что выбрать — Koin или ручное внедрение зависимостей?](#q24-что-выбрать--koin-или-ручное-внедрение-зависимостей)
+- [Q24. Что выбрать, Koin или ручное внедрение зависимостей?](#q24-что-выбрать--koin-или-ручное-внедрение-зависимостей)
 
 **Конфигурация**
 - [Q25. Как организовать конфигурацию (application.conf)?](#q25-как-организовать-конфигурацию-applicationconf)
@@ -88,110 +88,78 @@ updated: "2026-04-25"
 **Сравнение и production**
 - [Q29. (!) Когда выбирать Ktor вместо Spring Boot?](#q29--когда-выбирать-ktor-вместо-spring-boot)
 - [Q30. (!) Как сделать Ktor production-ready: метрики, healthcheck, graceful shutdown?](#q30--как-сделать-ktor-production-ready-метрики-healthcheck-graceful-shutdown)
-- [Q31. Что быстрее — Ktor или Spring WebFlux?](#q31-что-быстрее--ktor-или-spring-webflux)
+- [Q31. Что быстрее, Ktor или Spring WebFlux?](#q31-что-быстрее--ktor-или-spring-webflux)
 - [Q32. (!) Какие минусы у Ktor?](#q32--какие-минусы-у-ktor)
 
 ## Q1. (!) Что такое Ktor и зачем он нужен?
 
-`Ktor` — фреймворк от JetBrains для построения **асинхронных серверных и клиентских приложений** на Kotlin. Вместо аннотаций и автоконфигурации он предлагает явный **DSL** для настройки и маршрутизации, а в основе лежат **корутины** — поэтому каждый запрос обрабатывается без блокировки потока.
+Ktor позволяет писать HTTP-серверы и клиенты на Kotlin. На сервере модуль приложения регистрирует маршруты и плагины. На клиенте общий код описывает запросы, а движок для конкретной платформы выполняет сетевой обмен. Например, Android и iOS могут использовать один класс клиента каталога товаров и разные транспортные движки.
 
-Главная идея — минимум скрытого поведения: всё, что делает приложение, видно в коде конфигурации, а нужная функциональность подключается явным `install()`.
+Обработчик маршрута может приостановить корутину до получения ответа от другого сервиса. В это время поток может выполнять другую работу. Вызов блокирующего JDBC-драйвера занимает поток до возврата из драйвера даже внутри обработчика с поддержкой корутин. При выборе модели доступа к БД учитывайте число доступных потоков и соединений.
 
-**Ключевые особенности:**
-- Lightweight — минимум магии, явная конфигурация, ничего не происходит «само собой»
-- Асинхронность по умолчанию — все обработчики `suspend`, I/O не блокирует поток
-- Модульность — функциональность добавляется plugins (до 2.0 — features), а не зашита в ядро
-- Multiplatform для клиента — один и тот же код работает на JVM, Android, iOS, JS, Native
-- Тесная интеграция с экосистемой Kotlin (Coroutines, Serialization)
-
-**Сценарии применения:** REST API, WebSocket, gateway-сервисы, мобильные клиенты, легковесные микросервисы — то есть случаи, где ценят простоту и быстрый старт.
+Примеры ориентированы на Ktor 3.6.2. В материалах по Ktor 1.x расширения называются features, с версии 2.0 используется термин plugins. [История версий Ktor](https://ktor.io/docs/releases.html)
 
 ## Q2. (!) Чем Ktor отличается от Spring Boot?
 
-Коротко: Ktor — это явный минималистичный DSL-фреймворк на корутинах, Spring Boot — большой декларативный стек с автоконфигурацией и встроенным DI. Ktor даёт контроль и быстрый старт ценой того, что многое приходится собирать руками; Spring Boot даёт готовые интеграции ценой «магии» и более тяжёлого рантайма.
+В Ktor разработчик собирает приложение из модулей, маршрутов и плагинов. Например, для JSON API он выбирает сериализатор и регистрирует его в ContentNegotiation. В Spring Boot набор зависимостей и настройки приложения влияют на то, какие компоненты создаст автоконфигурация. В обоих случаях конфигурацию можно изменить явно.
 
-| Критерий | Ktor | Spring Boot |
-|----------|------|-------------|
-| Язык | Kotlin (first-class) | Java/Kotlin |
-| Стиль | Functional + DSL | Annotation-based |
-| DI | Встроенный с 3.2, до того только внешний (Koin/Kodein) | Встроенный |
-| Magic | Минимум | Много (autoconfig, AOP) |
-| Размер JAR | ~5-10 MB | 20-50 MB |
-| Cold start | < 1 сек | 3-15 сек |
-| Концепция | Plugins (явно подключаемые) | Starters + autoconfig |
-| Async model | Coroutines | WebFlux (Reactor) или Servlet |
-| Размер сообщества | Меньше | Огромное |
+Для Kotlin-сервиса с несколькими обработчиками удобно передать зависимости в функции маршрутов. Если нужен контейнер, в Ktor с версии 3.2 доступен модуль `ktor-server-di`. В Spring Boot жизненным циклом компонентов управляет Spring ApplicationContext. Для сервиса со Spring Data и Spring Batch стоит учесть, какие интеграции команда уже умеет сопровождать. [DI в Ktor](https://ktor.io/docs/server-dependency-injection.html)
 
-**Когда лучше Ktor:**
-- Проект целиком на Kotlin
-- Нужен низкий cold start (serverless, Lambda) — старт меньше секунды против секунд у Spring
-- Важна явность, минимум «магии» и автоконфигурации
-- Простой сервис без тяжёлых enterprise-требований
-
-**Когда лучше Spring Boot:**
-- Нужно много готовых интеграций (security, data, batch, integration)
-- Большая команда с Java-бэкграундом
-- Enterprise-стек: Kafka, Cassandra, Hibernate с поддержкой «из коробки»
+Если выбор зависит от холодного старта, сравните одну прикладную операцию в одинаковых условиях. Например, измерьте время от запуска контейнера до первого успешного запроса с чтением из БД при одинаковом лимите памяти. Размер артефакта и время старта зависят от состава зависимостей, JVM и упаковки.
 
 ## Q3. (!) Какие движки (engines) поддерживает Ktor?
 
-Engine в Ktor — это реализация HTTP-сервера, которая принимает соединения и передаёт их в приложение. Ядро Ktor от движка не зависит: один и тот же код роутинга работает поверх любого из них, а выбор движка влияет на производительность и способ деплоя.
+Движок принимает соединения и передаёт запросы приложению. На JVM доступны Netty, Jetty, Tomcat и CIO. ServletApplicationEngine позволяет развернуть приложение в servlet-контейнере. CIO поддерживает также другие платформы, в том числе Kotlin/Native. Сначала уточните платформу, способ развёртывания и протокол на участке между клиентом и приложением.
 
-| Engine | Особенности |
-|--------|-------------|
-| **Netty** | Default, async non-blocking, отлично для high-throughput |
-| **Jetty** | Servlet API, можно деплоить в стандартный контейнер |
-| **Tomcat** | То же — Servlet API |
-| **CIO** | Pure-Kotlin реализация на корутинах, без Netty/Jetty |
-| **ServletApplicationEngine** | Для деплоя в WAR/Servlet container |
+Например, для прямого подключения по HTTP/2 к JVM-сервису подходят Netty, Jetty и Tomcat при соответствующей конфигурации. Серверный CIO в Ktor 3.6.2 поддерживает HTTP/1.x. Если HTTP/2 завершается на reverse proxy, протокол соединения от прокси до Ktor определяют отдельно. [Платформы и протоколы серверных движков](https://ktor.io/docs/server-engines.html)
 
-```kotlin
-// Netty — самый частый выбор
-fun main() {
-    embeddedServer(Netty, port = 8080) {
-        routing {
-            get("/") { call.respondText("Hello, Ktor!") }
-        }
-    }.start(wait = true)
-}
-
-// CIO — pure Kotlin
-embeddedServer(CIO, port = 8080) { ... }.start(wait = true)
-```
-
-**Netty против CIO:** Netty быстрее под высокой нагрузкой и зрелее, поэтому он — выбор по умолчанию. CIO легче и написан целиком на Kotlin (нет Java reflection в hot path), что удобно, когда хочется минимум JVM-зависимостей.
+Один модуль можно передать разным фабрикам движка. Например, выражение `embeddedServer(Netty, port = 8080, module = Application::module)` создаёт сервер для уже определённого модуля. При выборе CIO понадобится соответствующая зависимость и фабрика `CIO`. Пропускную способность проверяют на собственном обработчике с реальными размерами ответов и уровнем параллелизма.
 
 ## Q4. Как создать простейшее Ktor-приложение?
+
+В Gradle-проекте с Kotlin/JVM, репозиторием Maven Central и плагином `application` подключите ядро и движок одной версии. В этом примере точка входа находится в файле `src/main/kotlin/example/Application.kt`.
 
 ```kotlin
 // build.gradle.kts
 dependencies {
-    // ktorVersion задают в gradle.properties: актуальная ветка — 3.x
+    val ktorVersion = "3.6.2"
     implementation("io.ktor:ktor-server-core-jvm:$ktorVersion")
     implementation("io.ktor:ktor-server-netty-jvm:$ktorVersion")
 }
 
-// Application.kt
-fun main() {
-    embeddedServer(Netty, port = 8080) {
-        routing {
-            get("/") {
-                call.respondText("Hello, World!")
-            }
-            get("/greet/{name}") {
-                val name = call.parameters["name"] ?: "stranger"
-                call.respondText("Hello, $name!")
-            }
-        }
-    }.start(wait = true)
+application {
+    mainClass.set("example.ApplicationKt")
 }
 ```
 
-Запуск через `./gradlew run`. Здесь видна суть подхода Ktor: сервер собирается явно в `embeddedServer`, маршруты описываются в DSL `routing`, и нет ни аннотаций, ни автоматического сканирования classpath — приложение делает ровно то, что написано.
+```kotlin
+package example
+
+import io.ktor.server.application.*
+import io.ktor.server.engine.*
+import io.ktor.server.netty.*
+import io.ktor.server.response.*
+import io.ktor.server.routing.*
+
+fun Application.module() {
+    routing {
+        get("/") { call.respondText("Hello, World!") }
+        get("/greet/{name}") {
+            call.respondText("Hello, ${call.pathParameters["name"]}!")
+        }
+    }
+}
+
+fun main() {
+    embeddedServer(Netty, port = 8080, module = Application::module).start(wait = true)
+}
+```
+
+Запустите `./gradlew run` и откройте `http://localhost:8080/greet/Anna`. Ожидаемый ответ приложения: `Hello, Anna!`. Функция `module` регистрирует маршруты отдельно от запуска Netty, поэтому тот же модуль можно передать в `testApplication`. [Запуск сервера Ktor](https://ktor.io/docs/server-engines.html)
 
 ## Q5. (!) Что такое plugin в Ktor?
 
-`Plugin` (до 2.0 — `Feature`) — это **переиспользуемый компонент**, который добавляет приложению новую возможность: сериализацию, логирование, аутентификацию, сжатие и т.д. Поскольку ядро Ktor минимально, почти вся функциональность подключается явно через `install()` — это и есть способ расширения фреймворка.
+Плагин добавляет поведение в обработку запроса или ответа. Сначала подключают артефакт в Gradle, затем устанавливают плагин в модуле приложения. Например, `ContentNegotiation` с конвертером JSON отвечает за преобразование тела, а `Compression` может сжать уже сформированный ответ при согласовании кодировки с клиентом.
 
 ```kotlin
 embeddedServer(Netty, port = 8080) {
@@ -213,15 +181,15 @@ embeddedServer(Netty, port = 8080) {
 }
 ```
 
-Технически plugin работает как перехватчик: он вешает обработчики на разные стадии прохождения запроса через pipeline — `Setup`, `Monitoring`, `Plugins`, `Call`, `Fallback`. Порядок стадий определяет, когда именно plugin вмешается (например, `Monitoring` — раньше бизнес-логики, что удобно для логирования и метрик).
+Момент выполнения определяют фаза конвейера и зарегистрированный обработчик. У конвейера вызова есть фазы Setup, Monitoring, Plugins, Call и Fallback. У преобразования входящего и исходящего тела есть собственные конвейеры. Поддерживающий установку на маршрут плагин можно ограничить поддеревом маршрутов. [Серверные плагины](https://ktor.io/docs/server-plugins.html)
 
 ## Q6. (!) Какие основные plugins существуют?
 
-Plugins покрывают типичные потребности веб-сервиса — сериализацию, безопасность, наблюдаемость, ограничение нагрузки. На собеседовании достаточно помнить, какой plugin за что отвечает; вот основные:
+Выбирайте плагин по операции, которую должен выполнить сервер. Например, чтобы проверить уже разобранный DTO и вернуть клиенту согласованный JSON ошибки, можно описать правила в `RequestValidation`, а преобразование исключения в HTTP-ответ поручить `StatusPages`.
 
 | Plugin | Назначение |
 |--------|------------|
-| `ContentNegotiation` | Сериализация JSON/XML/YAML |
+| `ContentNegotiation` | Выбор зарегистрированного конвертера тела, например JSON или XML |
 | `Authentication` | JWT, OAuth, Basic, Session |
 | `CORS` | Cross-Origin Resource Sharing |
 | `Compression` | gzip, deflate |
@@ -229,20 +197,20 @@ Plugins покрывают типичные потребности веб-сер
 | `StatusPages` | Кастомные обработчики ошибок |
 | `WebSockets` | WebSocket-эндпойнты |
 | `Sessions` | Управление сессиями |
-| `Metrics-Micrometer` | Интеграция с Prometheus, Datadog |
+| `MicrometerMetrics` | Интеграция с Prometheus, Datadog |
 | `RateLimit` | Rate limiting (с 2.2+) |
 | `RequestValidation` | Валидация входных данных |
 | `Resources` | Type-safe routing |
-| `HSTS`, `XForwardedHeader`, `ForwardedHeader` | Security headers |
-| `DefaultHeaders` | Server header, X-Powered-By |
+| `HSTS` | Установка Strict-Transport-Security в ответе |
+| `XForwardedHeaders`, `ForwardedHeaders` | Восстановление исходных параметров запроса за доверенным прокси |
+| `DefaultHeaders` | Общие заголовки ответа, например Date и Server |
 | `AutoHeadResponse` | Авто-обработка HEAD-запросов |
 
 ## Q7. Как написать собственный plugin?
 
-Собственный plugin создаётся функцией `createApplicationPlugin`: ей передают имя, опциональную конфигурацию и блок, где навешиваются hooks на стадии запроса. Внутри блока через `onCall` (и родственные `onCallReceive`/`onCallRespond`) можно вмешаться в обработку — например, добавить заголовок к каждому ответу.
+Сначала проверьте, достаточно ли настроек готового плагина. Например, общий статический заголовок можно задать через `DefaultHeaders`. Следующий пример показывает устройство собственного плагина на том же простом действии. Фабрика описывает конфигурацию при установке, а `onCall` выполняется для отдельных запросов.
 
 ```kotlin
-// API plugin (старая версия)
 class MyPluginConfig {
     var enabled: Boolean = true
 }
@@ -265,11 +233,11 @@ install(MyPlugin) {
 }
 ```
 
-`createApplicationPlugin` доступен с Ktor 2.0. Основные hooks: `onCall` (перед обработкой запроса), `onCallReceive` (при чтении тела) и `onCallRespond` (при формировании ответа).
+Для преобразования тела при чтении предусмотрен `onCallReceive`, при отправке ответа используется `onCallRespond`. Если между обработчиками нужно передать результат для одного запроса, сохраните его в `call.attributes`. Поле общего экземпляра плагина будут видеть одновременно несколько запросов. [Обработчики собственного плагина](https://ktor.io/docs/server-custom-plugins.html)
 
 ## Q8. (!) Как работает маршрутизация в Ktor?
 
-Маршрутизация задаётся через DSL `routing`: внутри него методами `get`, `post`, `route` и т.п. описываются **обработчики HTTP-запросов**. Маршруты можно вкладывать друг в друга через `route`, чтобы выделить общий префикс пути (например, `/api/v1`) и не повторять его.
+В блоке `routing` Ktor строит дерево условий выбора обработчика. Вложенный `route` задаёт общий префикс, а `get` и `post` ограничивают HTTP-метод. В примере сервис пользователей передан в модуль, а JSON-конвертер установлен для чтения и записи объектов.
 
 ```kotlin
 routing {
@@ -298,11 +266,11 @@ routing {
 }
 ```
 
-Под капотом маршруты складываются в **дерево маршрутов** (routing tree): входящий запрос сопоставляется с ним по пути, HTTP-методу и content-type, и побеждает наиболее специфичный узел.
+Для `GET /api/v1/users/42` обработчик проверяет идентификатор и обращается к сервису. Нечисловой сегмент даёт 400, отсутствие пользователя с корректным идентификатором даёт 404. Content-Type участвует в выборе ветви, когда маршрут содержит соответствующее условие. Само объявление `post("/users")` такого ограничения не задаёт. [Маршрутизация Ktor](https://ktor.io/docs/server-routing.html)
 
 ## Q9. (!) Какие виды параметров и вложенных маршрутов поддерживает routing DSL?
 
-Routing DSL умеет извлекать параметры из пути в разных формах — обязательные, опциональные, wildcard и по регулярному выражению, — а также группировать маршруты по общим признакам (префикс, аутентификация, заголовки). Доступ к значениям — через `call.parameters`.
+Шаблон `/items/{id}` требует один сегмент, а необязательный последний сегмент `{lang?}` можно пропустить. Звёздочка в `/files/*` соответствует одному сегменту. Именованный tailcard `{path...}` собирает оставшиеся сегменты, поэтому из `/files/reports/2026/may` можно извлечь список из трёх элементов. Для группы маршрутов можно задать общее условие по заголовку или обернуть группу в `authenticate`.
 
 ```kotlin
 routing {
@@ -311,7 +279,7 @@ routing {
         val id = call.parameters["id"]
     }
 
-    // Wildcard
+    // Именованный tailcard
     get("/files/{path...}") {
         val path = call.parameters.getAll("path")
     }
@@ -335,36 +303,28 @@ routing {
 
 ## Q10. Как обрабатывать path и query параметры?
 
-Path-параметры (часть пути, например `{id}`) читаются через `call.parameters`, query-параметры (после `?`) — через `call.request.queryParameters`. Оба возвращают строку или `null`, поэтому преобразование типов и значения по умолчанию делают вручную (`toLongOrNull()`, `?: default`). Заголовки берутся через `call.request.header(...)`, тело запроса — через `call.receive*`.
+В Ktor 3.x значение из пути можно явно прочитать через `call.pathParameters`, а значение после вопросительного знака через `call.request.queryParameters`. Это сохраняет смысл, даже если у параметров одинаковое имя. Общая коллекция `call.parameters` удобна, когда источник однозначен.
 
 ```kotlin
-get("/search") {
-    val query = call.request.queryParameters["q"]
-    val page = call.request.queryParameters["page"]?.toIntOrNull() ?: 1
-    call.respond(searchService.find(query, page))
-}
-
 get("/users/{id}") {
-    val id = call.parameters["id"]?.toLongOrNull()
-        ?: throw IllegalArgumentException("Invalid id")
-}
-
-// Headers
-get("/me") {
-    val token = call.request.header("Authorization")
-}
-
-// Receive body
-post("/users") {
-    val user = call.receive<User>()  // через ContentNegotiation
-    val text = call.receiveText()    // raw text
-    val parameters = call.receiveParameters() // form-urlencoded
+    val id = call.pathParameters["id"]?.toLongOrNull()
+        ?: return@get call.respond(HttpStatusCode.BadRequest)
+    val rawPage = call.request.queryParameters["page"]
+    val page = if (rawPage == null) 1 else rawPage.toIntOrNull()
+    if (page == null || page < 1) {
+        return@get call.respond(HttpStatusCode.BadRequest)
+    }
+    call.respondText("user=$id page=$page")
 }
 ```
 
+При `GET /users/42` обработчик вернёт `user=42 page=1`. При `GET /users/42?page=oops` он вернёт 400. Для поиска по нескольким меткам `?tag=ktor&tag=kotlin` вызовите `call.request.queryParameters.getAll("tag")`. Заголовок читают отдельно, например через `call.request.header("Accept-Language")`.
+
+Способ чтения тела выбирают по контракту. Для объекта JSON с настроенным конвертером используют `call.receive<User>()`, для строки используют `call.receiveText()`, а для полей URL-encoded формы используют `call.receiveParameters()`. Это три самостоятельных сценария обработки входящего тела. [Обработка запросов](https://ktor.io/docs/server-requests.html)
+
 ## Q11. Что такое type-safe routing через @Resource?
 
-Это способ описывать маршруты не строками, а **классами с аннотацией `@Resource`** — структура URL и его параметры выражаются типами. Включается plugin `Resources`. Главное преимущество: компилятор проверяет наличие и типы параметров, а ссылки можно генерировать через `href(...)` — никаких magic strings, которые легко рассинхронизировать с обработчиком.
+Плагин `Resources` связывает тип Kotlin с шаблоном URL. Для примера нужны `ktor-server-resources` и плагин компилятора Kotlin Serialization. Объект `Users.Id` содержит родительский ресурс и числовой идентификатор. По нему можно зарегистрировать обработчик и построить ссылку.
 
 ```kotlin
 @Resource("/users")
@@ -379,7 +339,8 @@ routing {
     get<Users> { call.respond(userService.findAll()) }
     get<Users.Id> { req ->
         val user = userService.findById(req.id)
-        call.respond(user ?: HttpStatusCode.NotFound)
+        if (user == null) call.respond(HttpStatusCode.NotFound)
+        else call.respond(user)
     }
 }
 
@@ -387,269 +348,191 @@ routing {
 val url = application.href(Users.Id(id = 42L)) // "/users/42"
 ```
 
-**Плюсы:** компилятор проверяет правильность параметров, нет magic strings, рефакторинг URL безопасен. **Минус:** больше шаблонного кода с классами, чем при обычных строковых маршрутах.
+При построении ссылки в Kotlin компилятор проверит тип аргумента `id`. Внешний клиент может прислать произвольную строку, поэтому поведение при некорректном URL проверяют запросом в тесте. Для нескольких стабильных маршрутов обычный DSL требует меньше объявлений. Общая модель ресурса особенно удобна для Kotlin-клиента и сервера, которые вместе меняют контракт. [Типизированные ресурсы](https://ktor.io/docs/server-resources.html)
 
 ## Q12. (!) Какие сериализаторы поддерживает Ktor?
 
-Сериализация в Ktor подключается через plugin `ContentNegotiation`, а конкретный формат и его backend выбираются явно. Поддерживаются основные форматы — JSON, XML, YAML, бинарные CBOR/ProtoBuf, — причём для каждого можно выбрать реализацию.
-
-| Формат | Backend |
-|--------|---------|
-| JSON | `kotlinx.serialization`, Jackson, Gson |
-| XML | `kotlinx.serialization`, Jackson XML |
-| YAML | `kotlinx.serialization` (с 2.3+) |
-| CBOR, ProtoBuf | `kotlinx.serialization` |
+Плагин `ContentNegotiation` связывает тип содержимого HTTP с конвертером. Для JSON есть интеграции с kotlinx.serialization, Jackson и Gson. Для XML, CBOR и ProtoBuf доступны модули kotlinx.serialization. Для другого формата, например YAML, можно зарегистрировать собственный `ContentConverter`. Поддержка YAML в конфигурации сервера сама по себе не добавляет конвертер тела HTTP.
 
 ```kotlin
-install(ContentNegotiation) {
-    json(Json {
-        prettyPrint = true
-        ignoreUnknownKeys = true
-        encodeDefaults = false
-    })
-}
-
 @Serializable
 data class User(val id: Long, val name: String)
 
-// В обработчике:
-post("/users") {
-    val user = call.receive<User>()  // автодесериализация
-    call.respond(user)               // автосериализация
+install(ContentNegotiation) {
+    json(Json { ignoreUnknownKeys = true })
 }
 ```
 
-**Рекомендация:** `kotlinx.serialization` — выбор по умолчанию для Ktor. Он генерирует код сериализации на этапе компиляции, не использует рефлексию и нативно интегрирован с Kotlin, включая работу с корутинами.
+Здесь нужен модуль `ktor-serialization-kotlinx-json` и плагин компилятора Kotlin Serialization, который генерирует сериализатор для `User`. Если клиент пришлёт дополнительное поле `nickname`, декодер пропустит его. Поле `id` остаётся обязательным, поскольку у него нет значения по умолчанию. [Форматы и зависимости Ktor Server](https://ktor.io/docs/server-serialization.html).
 
 ## Q13. (!) Как настраивается ContentNegotiation?
 
-`ContentNegotiation` отвечает за **автоматическую сериализацию и десериализацию** тела запроса/ответа. При установке plugin'а регистрируют конвертеры для нужных форматов, а дальше Ktor сам выбирает формат: тело запроса разбирает по `Content-Type`, а ответ кодирует по `Accept`-заголовку клиента. Благодаря этому в обработчике достаточно `call.receive<T>()` и `call.respond(obj)` — без ручного парсинга.
+На входе `Content-Type` описывает формат присланных байтов. На выходе `Accept` перечисляет форматы, которые клиент готов прочитать. Эти заголовки действуют независимо. Например, клиент может прислать JSON и запросить XML в ответ.
 
 ```kotlin
 install(ContentNegotiation) {
-    json()                                                  // application/json
-    xml()                                                   // application/xml
-    register(ContentType.Application.ProtoBuf, ProtoBufConverter())
+    json()
+    xml()
 }
-
-// Обработчик автоматически выбирает формат
-get("/user") {
-    val user = User(1, "Alice")
-    call.respond(user) // JSON или XML — по Accept header
+routing {
+    post("/users/preview") {
+        val user = call.receive<User>()
+        call.respond(user)
+    }
 }
 ```
 
-**Граничный случай:** если ни один зарегистрированный конвертер не подходит под `Accept`-заголовок, Ktor вернёт `406 Not Acceptable`.
+Для примера нужны оба модуля конвертеров и сериализуемая модель из Q12. При `Content-Type: application/json` сервер читает JSON, а при `Accept: application/xml` кодирует результат в XML. Если API обещает 406 для неподдерживаемого формата ответа, закрепите это в контрактном тесте с конкретным типом ответа. У плагина есть отдельная настройка проверки соответствия заголовку `Accept`. [Настройки ContentNegotiation](https://api.ktor.io/ktor-server-content-negotiation/io.ktor.server.plugins.contentnegotiation/-content-negotiation-config/).
 
 ## Q14. (!) Как Ktor использует корутины?
 
-**Все обработчики Ktor — это `suspend`-функции, а каждый запрос выполняется в отдельной корутине.** Ключевое следствие: пока обработчик ждёт I/O (запрос к БД, вызов другого сервиса), он не держит поток — корутина приостанавливается, а поток освобождается под другие запросы. Поэтому небольшой пул потоков обслуживает тысячи одновременных соединений.
+Обработчик маршрута выполняется в корутине. Когда клиент Ktor приостанавливает корутину в ожидании ответа, поток может выполнять другие обработчики. Синхронный вызов JDBC удерживает поток до возврата из драйвера, даже внутри функции с модификатором `suspend`.
 
 ```kotlin
-get("/data") {
-    // Это выполняется в корутине, не блокирует thread pool
-    val result = withContext(Dispatchers.IO) {
-        database.query("SELECT * FROM users")
+get("/users/count") {
+    val count = withContext(Dispatchers.IO) {
+        dataSource.connection.use { connection ->
+            connection.createStatement().use { statement ->
+                statement.executeQuery("SELECT COUNT(*) FROM users").use { rows ->
+                    rows.next()
+                    rows.getLong(1)
+                }
+            }
+        }
     }
-    call.respond(result)
-}
-
-// Параллельные запросы
-get("/aggregate") {
-    coroutineScope {
-        val users = async { userService.findAll() }
-        val products = async { productService.findAll() }
-        call.respond(mapOf("users" to users.await(), "products" to products.await()))
-    }
+    call.respondText(count.toString())
 }
 ```
 
-В отличие от Spring MVC, где на каждый запрос выделяется отдельный поток и он блокируется на время I/O, Ktor поток **не блокирует** — отсюда лучшая масштабируемость под высокой конкуррентностью.
-
-**Подводный камень:** выгода теряется, если внутри обработчика вызвать блокирующий код (JDBC, файловый I/O) напрямую — он заблокирует поток событийного цикла. Такие операции нужно выносить в `withContext(Dispatchers.IO)`, как в примере выше.
+Здесь JDBC выполняется в пуле для блокирующих операций. Размер пула соединений по-прежнему ограничивает число одновременных запросов к БД. Для медленного SQL отдельно задают таймаут выполнения запроса. [Диспетчер Dispatchers.IO](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/-dispatchers/-i-o.html).
 
 ## Q15. (!) Что такое CoroutineScope у ApplicationCall?
 
-`ApplicationCall` (тот самый `call` в обработчиках) сам является `CoroutineScope`, привязанным к жизненному циклу запроса. Практический смысл: любые корутины, запущенные в этом scope, живут ровно столько, сколько живёт запрос, и завершаются вместе с ним.
+У `ApplicationCall` есть контекст корутины с `Job`. Когда этот контекст отменяется, отмена распространяется на дочерние корутины. Закрытие клиентского соединения по умолчанию позволяет обработчику продолжить работу. Начиная с Ktor 3.4 для длительных запросов можно включить отмену при отключении клиента.
 
 ```kotlin
-get("/long") {
-    // launch создаёт fire-and-forget корутину в scope запроса (сам call — это CoroutineScope)
-    call.launch {
-        // Эта работа отменится, если соединение оборвётся
-        backgroundTask()
-    }
-    call.respondText("Started")
+install(HttpRequestLifecycle) {
+    cancelCallOnClose = true
 }
 ```
 
-**Важно:** при отмене запроса (например, клиент закрыл соединение) все дочерние корутины **отменяются автоматически** — это структурная concurrency в действии. За счёт этого не утекают фоновые задачи, привязанные к уже мёртвому запросу.
-
-Подробнее — в [Kotlin Coroutines](../../programming-languages/kotlin/kotlin-coroutines-interview.md).
+На CIO и Netty сервер может обнаружить разрыв во время обработки. У сервлетного движка ошибка может обнаружиться только при записи ответа. Отмена кооперативна. Приостанавливаемая функция вроде `delay` реагирует на неё, а долгому циклу вычислений нужны периодические вызовы `ensureActive()`. Для задания, которое должно пережить завершение запроса и перезапуск процесса, сохраните его в надёжной очереди до отправки подтверждения клиенту. [Жизненный цикл HTTP-запроса](https://ktor.io/docs/server-http-request-lifecycle.html) · [Kotlin Coroutines](../../programming-languages/kotlin/kotlin-coroutines-interview.md).
 
 ## Q16. Как применить структурную concurrency в эндпойнте?
 
-Когда нужно сходить за несколькими источниками данных параллельно, их оборачивают в `coroutineScope` и запускают через `async`. Структурная concurrency гарантирует две вещи: scope не завершится, пока не отработают все дочерние корутины, а если любая из них упадёт — остальные будут отменены, и исключение прокинется наружу. Ограничить время выполнения помогает `withTimeoutOrNull`.
+Если ответ требует двух независимых результатов, запустите обе операции через `async` внутри `coroutineScope`. Дочерние корутины смогут ждать ввод-вывод одновременно. Ошибка одной операции, например `IOException`, отменяет соседнюю и выходит из области. Родитель дожидается завершения дочерних корутин, включая освобождение ресурсов.
 
 ```kotlin
 get("/dashboard") {
-    coroutineScope {
-        val a = async { fetchA() }
-        val b = async { fetchB() }
-        val c = async { fetchC() }
-        // Если любой бросит — все остальные отменятся (structured concurrency)
-        call.respond(Dashboard(a.await(), b.await(), c.await()))
-    }
-}
-
-// Timeout
-get("/slow") {
-    val result = withTimeoutOrNull(5.seconds) {
-        slowOperation()
+    val dashboard = withTimeoutOrNull(2.seconds) {
+        coroutineScope {
+            val profile = async { fetchProfile() }
+            val orders = async { fetchOrders() }
+            Dashboard(profile.await(), orders.await())
+        }
     } ?: return@get call.respond(HttpStatusCode.GatewayTimeout)
-    call.respond(result)
+    call.respond(dashboard)
 }
 ```
+
+В примере оба источника обязательны и возвращают данные через отменяемые приостанавливаемые вызовы. Истечение общего таймаута во время ожидания даёт 504. Если отсутствие заказов допустимо при недоступности одного сервиса, обработайте конкретную ошибку этого сервиса в его дочерней операции и явно представьте неполный результат в модели ответа. [Композиция приостанавливаемых функций](https://kotlinlang.org/docs/composing-suspending-functions.html).
 
 ## Q17. (!) Что такое Ktor Client и какие у него возможности?
 
-`Ktor Client` — это асинхронный HTTP-клиент на корутинах, парный к серверной части Ktor. Главное отличие от обычных JVM-клиентов — multiplatform: один и тот же код работает на JVM, Android, iOS, JS и Native, а конкретная реализация транспорта подбирается через engine. Расширяется он теми же plugins, что и сервер: `ContentNegotiation` для сериализации, `Logging`, `HttpTimeout`, `HttpRequestRetry` и др.
+Ktor Client отправляет HTTP-запросы из корутин. Общий код описывает URL, метод и тип тела. Сетевой обмен выполняет движок выбранной платформы. Для JSON у клиента своя версия плагина `ContentNegotiation` из пакета `io.ktor.client.plugins.contentnegotiation`.
 
 ```kotlin
 val client = HttpClient(CIO) {
+    expectSuccess = true
     install(ContentNegotiation) { json() }
-    install(Logging) { level = LogLevel.INFO }
-    install(HttpTimeout) {
-        requestTimeoutMillis = 5000
-    }
 }
 
-suspend fun fetchUser(id: Long): User {
-    return client.get("https://api.example.com/users/$id").body()
-}
+suspend fun fetchUser(id: Long): User =
+    client.get("https://api.example.com/users/$id").body()
 
-// POST с телом
-suspend fun createUser(user: User): User {
-    return client.post("https://api.example.com/users") {
+suspend fun createUser(user: User): User =
+    client.post("https://api.example.com/users") {
         contentType(ContentType.Application.Json)
         setBody(user)
     }.body()
-}
-
-client.close() // важно при завершении
 ```
 
-**Подводный камень:** `HttpClient` владеет пулом соединений и потоками engine, поэтому его создают один раз и переиспользуют, а в конце жизни обязательно закрывают через `close()` — иначе утекут ресурсы.
+Модель `User` из Q12 подходит для обоих направлений. При ответе 404 настройка `expectSuccess` приводит к исключению до попытки разобрать тело как пользователя. Клиент переиспользуют между вызовами, чтобы использовать открытые соединения. Владелец вызывает `client.close()` при завершении приложения. [Создание и настройка клиента](https://ktor.io/docs/client-create-and-configure.html).
 
 ## Q18. Какие client engines доступны?
 
-Как и на сервере, клиентский engine — это сменный транспорт под единым API: код запросов не меняется, меняется только реализация под платформу или нужный набор возможностей. На JVM популярны OkHttp (зрелый, много фич) и стандартный JDK-`HttpClient`, на мобильных — Darwin (iOS/macOS), для multiplatform — pure-Kotlin CIO.
+Сначала определите целевую платформу и протокол. Например, на JVM клиенту могут одновременно понадобиться HTTP/2 для обычных запросов и WebSocket для событий. В Ktor 3.6.2 подойдут Java и OkHttp. У CIO есть WebSocket, у Apache5 есть HTTP/2, но каждый из этих двух движков покрывает только одно из требований.
 
-| Engine | Платформа | Особенности |
-|--------|-----------|-------------|
-| **CIO** | Multiplatform | Pure Kotlin, корутины |
-| **OkHttp** | JVM, Android | Mature, много фич |
-| **Apache** | JVM | Apache HttpComponents |
-| **Java** | JVM 11+ | Стандартный `HttpClient` JDK |
-| **Curl** | Native | Через libcurl |
-| **Js** | JS | Browser fetch |
-| **Darwin** | iOS, macOS | NSURLSession |
+| Движок | Пример применения |
+|--------|-------------------|
+| Java | Приложение на JVM использует HTTP-клиент JDK 11+. |
+| OkHttp | Общий транспорт для JVM и Android. |
+| Apache5 | JVM-сервис с настройками пула Apache HttpComponents 5. Старый Apache оставлен для совместимости. |
+| CIO | Клиент на корутинах для нескольких платформ, использующий HTTP/1.1. |
+| Darwin | Приложение на платформе Apple использует NSURLSession. |
+| Curl | Нативное приложение использует libcurl. |
+| Js | JavaScript-клиент отправляет запросы через fetch. |
 
-```kotlin
-val client = HttpClient(OkHttp) {
-    engine {
-        config { followRedirects(true) }
-    }
-}
-```
+В multiplatform-проекте функцию обращения к API можно оставить в `commonMain`. Конкретный движок и его параметры задают для каждой целевой платформы. [Платформы и возможности движков](https://ktor.io/docs/client-engines.html).
 
 ## Q19. (!) Как реализовать retry, timeout и logging в клиенте?
 
-Всё это — отдельные plugins, которые подключаются в конфигурации клиента, а не пишутся руками:
-
-- **Timeout** — plugin `HttpTimeout` задаёт три независимых таймаута: на весь запрос, на установку соединения и на чтение сокета.
-- **Retry** — plugin `HttpRequestRetry` повторяет запрос по условию (например, при 5xx) с настраиваемой стратегией задержки, включая `exponentialDelay()`.
-- **Logging** — plugin `Logging` пишет запросы/ответы; через `sanitizeHeader` можно скрыть чувствительные заголовки вроде `Authorization`.
-- **DefaultRequest** — задаёт общие параметры (базовый URL, общие заголовки) для всех запросов.
+Для чтения каталога допустим повтор GET после временного ответа 503. Ограничим его двумя дополнительными попытками с растущей задержкой. У этого клиента исключение транспорта завершает вызов. Так поведение при исключениях тоже задано явно.
 
 ```kotlin
 val client = HttpClient(CIO) {
-    install(HttpTimeout) {
-        requestTimeoutMillis = 5000
-        connectTimeoutMillis = 1000
-        socketTimeoutMillis = 10000
-    }
-
     install(HttpRequestRetry) {
-        retryOnServerErrors(maxRetries = 3)
+        maxRetries = 2
+        retryIf { request, response ->
+            request.method == HttpMethod.Get &&
+                response.status == HttpStatusCode.ServiceUnavailable
+        }
+        retryOnExceptionIf { _, _ -> false }
         exponentialDelay()
     }
-
+    install(HttpTimeout) {
+        connectTimeoutMillis = 500
+        socketTimeoutMillis = 1_000
+        requestTimeoutMillis = 2_000
+    }
     install(Logging) {
-        logger = Logger.DEFAULT
-        level = LogLevel.HEADERS
-        sanitizeHeader { it == HttpHeaders.Authorization }
+        level = LogLevel.INFO
     }
-
-    install(DefaultRequest) {
-        url("https://api.example.com")
-        header(HttpHeaders.Authorization, "Bearer $token")
-    }
+    defaultRequest { url("https://api.example.com/") }
 }
 ```
 
-`HttpRequestRetry` поддерживает произвольное условие повтора и exponential backoff — это удобнее и надёжнее, чем городить собственную логику retry поверх клиента.
+Таймаут соединения ограничивает установление связи, сокетный таймаут ограничивает интервал без обмена данными. Таймаут запроса ограничивает одну попытку. Если пользовательский сценарий должен уложиться в три секунды вместе с задержками и чтением тела, оберните весь вызов в `withTimeout(3.seconds)`. Уровня INFO достаточно для метода, URL и статуса. Чувствительные данные в URL попадут в журнал даже при выключенном логировании заголовков. На уровне HEADERS используйте `sanitizeHeader` для закрытых значений.
+
+Если клиент потерял ответ на создание заказа, сервер уже мог сохранить заказ. Для безопасного повтора нужен согласованный ключ идемпотентности и серверная обработка, которая распознаёт повтор операции с этим ключом. [Повторы запросов](https://ktor.io/docs/client-request-retry.html) · [Таймауты по движкам](https://ktor.io/docs/client-timeout.html).
 
 ## Q20. (!) Какие схемы аутентификации поддерживает Ktor?
 
-Аутентификация в Ktor — это plugin `Authentication`, внутри которого регистрируют одну или несколько именованных схем. Каждая схема описывает, как извлечь учётные данные из запроса и проверить их через блок `validate`, возвращающий `Principal` при успехе или `null` при отказе. Затем маршруты защищают через `authenticate("имя-схемы") { ... }`.
-
-| Схема | Описание |
-|-------|----------|
-| `basic` | HTTP Basic auth |
-| `digest` | HTTP Digest |
-| `bearer` | Custom bearer token |
-| `jwt` | JWT-токены (RS256, HS256, ...) |
-| `oauth` | OAuth 1.0/2.0 (для клиента) |
-| `session` | Cookie sessions |
-| `form` | Form-based login |
-| `ldap` | LDAP |
+Плагин `Authentication` регистрирует именованные провайдеры. Для пары логин/пароль подходят Basic поверх HTTPS или форма входа. LDAP позволяет проверить учётные данные через каталог. Для существующей сессии есть провайдер session. Для токенов доступны bearer с пользовательской проверкой и jwt с проверкой подписи. Ktor также поддерживает Digest и делегирование входа через OAuth.
 
 ```kotlin
-install(Authentication) {
-    basic("auth-basic") {
-        realm = "Access to /admin"
-        validate { credentials ->
-            if (credentials.name == "admin" && credentials.password == "secret") {
-                UserIdPrincipal(credentials.name)
-            } else null
+fun Application.configureAccess(lookupUser: suspend (String) -> UserIdPrincipal?) {
+    install(Authentication) {
+        bearer("api") {
+            authenticate { credentials -> lookupUser(credentials.token) }
         }
     }
-
-    jwt("auth-jwt") {
-        realm = "Access to /api"
-        verifier(JWT.require(Algorithm.HMAC256("secret")).build())
-        validate { credential ->
-            if (credential.payload.getClaim("username").asString() != "")
-                JWTPrincipal(credential.payload) else null
-        }
-    }
-}
-
-routing {
-    authenticate("auth-jwt") {
-        get("/api/me") {
-            val principal = call.principal<JWTPrincipal>()
-            val username = principal!!.payload.getClaim("username").asString()
-            call.respond(mapOf("hello" to username))
+    routing {
+        authenticate("api") {
+            get("/me") {
+                val user = requireNotNull(call.principal<UserIdPrincipal>())
+                call.respondText(user.name)
+            }
         }
     }
 }
 ```
 
+Здесь приложение передаёт функцию, которая проверяет непрозрачный токен и возвращает пользователя только для действующего токена. Провайдер защищает вложенный маршрут. Для чтения чужого профиля приложению понадобилась бы отдельная проверка прав. [Провайдеры аутентификации](https://ktor.io/docs/server-auth.html).
+
 ## Q21. (!) Как реализовать JWT-аутентификацию в Ktor?
 
-JWT настраивается схемой `jwt` внутри plugin'а `Authentication`. Нужно задать три вещи: `verifier` — проверку подписи и обязательных claim'ов (issuer, audience, алгоритм), `validate` — дополнительную бизнес-проверку payload'а с возвратом `JWTPrincipal`, и опционально `challenge` — ответ при невалидном токене. Секрет и параметры issuer/audience обычно читают из конфигурации, а не хардкодят.
+Провайдер `jwt` из модуля `ktor-server-auth-jwt` извлекает Bearer-токен. Здесь API принимает HS256 с доверенным секретом, конкретными издателем и аудиторией. Контракт требует срока действия и непустого имени пользователя. Секрет поступает из защищённой конфигурации приложения.
 
 ```kotlin
 fun Application.configureSecurity() {
@@ -667,7 +550,9 @@ fun Application.configureSecurity() {
                     .build()
             )
             validate { credential ->
-                if (credential.payload.getClaim("username").asString().isNotBlank()) {
+                if (credential.payload.expiresAt != null &&
+                    !credential.payload.getClaim("username").asString().isNullOrBlank()
+                ) {
                     JWTPrincipal(credential.payload)
                 } else null
             }
@@ -679,7 +564,7 @@ fun Application.configureSecurity() {
 }
 
 // Генерация токена
-fun generateToken(username: String): String =
+fun generateToken(username: String, jwtIssuer: String, jwtAudience: String, jwtSecret: String): String =
     JWT.create()
        .withIssuer(jwtIssuer)
        .withAudience(jwtAudience)
@@ -688,11 +573,11 @@ fun generateToken(username: String): String =
        .sign(Algorithm.HMAC256(jwtSecret))
 ```
 
-Подробнее — в [JWT](../../security/jwt-interview.md).
+Маршрут подключает провайдер через `authenticate("auth-jwt")`. Токен выдаётся после проверки учётных данных. [JWT в Ktor](https://ktor.io/docs/server-jwt.html) · [Шпаргалка по JWT](../../security/jwt-interview.md).
 
 ## Q22. Как настраиваются CORS, CSRF и security-заголовки?
 
-В Ktor безопасность не включена «из коробки» — её собирают из отдельных plugins. `CORS` разрешает кросс-доменные запросы (явно перечисляют методы, заголовки, хосты), `DefaultHeaders` добавляет защитные заголовки ко всем ответам, `HSTS` форсит HTTPS. Это плата за минимализм: то, что Spring Security делает декларативно, здесь настраивается вручную.
+CORS задаёт браузеру правила доступа к ответам с другого origin. Например, фронтенду на `https://client.example.com` можно разрешить запросы к API с учётными данными. Для cookie-сессий отдельно защищают операции изменения состояния от CSRF. Плагин HSTS сообщает браузеру, что к сайту следует обращаться по HTTPS. Для этого сам сайт должен корректно обслуживать HTTPS.
 
 ```kotlin
 install(CORS) {
@@ -714,271 +599,171 @@ install(HSTS) {
 }
 ```
 
-**CSRF:** готовой встроенной защиты, как в Spring Security, нет — её реализуют через `Sessions` plugin (например, токен в сессии) или собственный перехватчик. Это типичный пример того, что в Ktor security-механизмы нужно достраивать самому.
+Для маршрута с cookie-сессией подключите штатный модуль `ktor-server-csrf` и задайте доверенный origin. У типизированной схемы session для этого есть блок `csrfProtection { allowOrigin("https://client.example.com") }`. Политику CORS и проверку изменения состояния тестируют отдельно. [CSRF в сессионной аутентификации](https://ktor.io/docs/server-typed-session-auth.html) · [Настройка CORS](https://ktor.io/docs/server-cors.html).
 
 ## Q23. (!) Как реализовать DI в Ktor?
 
-Долгое время встроенного DI-контейнера в Ktor не было, и способ внедрения зависимостей выбирал разработчик. **С версии 3.2 в Ktor есть собственный DI-плагин**: зависимости регистрируют в блоке `dependencies` и достают типобезопасно, он умеет асинхронную загрузку, автоматическую очистку ресурсов и подмену зависимостей в тестах.
+Сервису можно передать репозиторий через конструктор, а готовый сервис передать в функцию регистрации маршрутов. Сборку объектов также можно поручить штатному контейнеру Ktor. Он доступен с версии 3.2 в модуле `ktor-server-di`.
 
 ```kotlin
 fun Application.module() {
     dependencies {
         provide<UserRepository> { UserRepositoryImpl() }
-        provide<UserService>(::UserServiceImpl)   // конструктор резолвится сам
+        provide<UserService> { UserService(resolve<UserRepository>()) }
     }
-    routing { /* ... */ }
+    val users by dependencies.resolve<UserService>()
+    routing {
+        get("/users") { call.respond(users.findAll()) }
+    }
 }
 ```
 
-Основные подходы — от самого простого к более масштабируемым:
+В примере `UserRepositoryImpl` реализует интерфейс `UserRepository`, а конструктор `UserService` принимает этот интерфейс. Регистрация задаёт способ создать объект. Разрешение по типу связывает его с потребителем. В тесте на место репозитория можно зарегистрировать реализацию в памяти. Если проект уже использует Koin, Kodein или Dagger, тот же конструктор можно использовать с его контейнером. [DI в Ktor](https://ktor.io/docs/server-dependency-injection.html).
 
-1. **Manual DI** — создавать зависимости вручную и передавать их параметрами в функции конфигурации; достаточно для небольших проектов
-2. **Встроенный DI (3.2+)** — штатный плагин: регистрация в `dependencies`, интеграция с конфигом и `testApplication`
-3. **Koin** — самый популярный сторонний DI-контейнер в экосистеме Kotlin, есть готовая интеграция `koin-ktor`
-4. **Kodein-DI** — альтернативный лёгкий контейнер
-5. **Dagger/Hilt** — реже, в основном для multiplatform/Android-сценариев
+<a id="q24-что-выбрать--koin-или-ручное-внедрение-зависимостей"></a>
 
-## Q24. Что выбрать — Koin или ручное внедрение зависимостей?
+## Q24. Что выбрать, Koin или ручное внедрение зависимостей?
 
-Эмпирическое правило: для маленького сервиса достаточно ручного DI (создать объекты и пробросить параметрами в `module`), а как только графа зависимостей становится много и появляются разные scope, удобнее Koin. Koin подключается plugin'ом `install(Koin)`, модули описывают фабрики (`single`, `factory`), а в обработчиках зависимости достают через `inject<T>()`.
+При ручном внедрении место сборки приложения создаёт `UserService(repository)` и передаёт сервис в функцию маршрутов. Так видно, откуда берётся каждая зависимость, а тест может вызвать ту же функцию со своей реализацией.
 
 ```kotlin
-// build.gradle.kts
-implementation("io.insert-koin:koin-ktor:$koinVersion")
-implementation("io.insert-koin:koin-logger-slf4j:$koinVersion")
+fun Route.userRoutes(service: UserService) {
+    get("/users") { call.respond(service.findAll()) }
+}
+```
 
-// Application.kt
-val appModule = module {
-    single { UserRepository() }
+Если несколько модулей приложения уже собираются через Koin, провайдер сервиса удобно зарегистрировать рядом с провайдером репозитория. Подключите `koin-ktor` и передайте полученный экземпляр в ту же функцию маршрутов.
+
+```kotlin
+val usersModule = module {
+    single<UserRepository> { UserRepositoryImpl() }
     single { UserService(get()) }
 }
 
-fun main() {
-    embeddedServer(Netty, port = 8080) {
-        install(Koin) {
-            slf4jLogger()
-            modules(appModule)
-        }
-
-        routing {
-            val userService by inject<UserService>()
-            get("/users") { call.respond(userService.findAll()) }
-        }
-    }.start(wait = true)
+fun Application.module() {
+    install(Koin) { modules(usersModule) }
+    val service by inject<UserService>()
+    routing { userRoutes(service) }
 }
 ```
 
-**Manual DI:**
-
-```kotlin
-fun Application.module(userService: UserService = UserService()) {
-    routing {
-        get("/users") { call.respond(userService.findAll()) }
-    }
-}
-```
-
-**Итог:** ручной DI достаточно для маленьких проектов и даёт максимальную прозрачность; Koin окупается на проектах побольше, где зависимостей много и их хочется собирать декларативно. С версии 3.2 у этой развилки появился третий вариант — штатный DI-плагин Ktor (см. Q23), который закрывает типовые случаи без сторонней библиотеки.
+`single` переиспользует один экземпляр в контейнере, `factory` создаёт экземпляр при каждом разрешении. Для выбора важны сроки жизни объектов и уже принятый в проекте способ сборки. Если нужен только контейнер для модулей Ktor, рассмотрите также штатный вариант из Q23.
 
 ## Q25. Как организовать конфигурацию (application.conf)?
 
-Внешняя конфигурация Ktor по умолчанию хранится в `application.conf` в формате HOCON. В нём задают порт, список модулей приложения и любые свои секции (jwt, database). Значения читают из кода через `environment.config.property("ключ").getString()`. Главная фишка HOCON — подстановка из окружения через `${?VAR}`: если переменная задана, она переопределяет дефолт, иначе берётся значение из файла.
+При запуске через `EngineMain` сервер читает файл конфигурации из ресурсов. В HOCON путь `ktor.deployment.port` задаёт порт, а `ktor.application.modules` перечисляет функции запуска. Свои свойства приложение читает через `environment.config`.
 
 ```hocon
-// resources/application.conf
 ktor {
     deployment {
         port = 8080
         port = ${?PORT}
     }
-    application {
-        modules = [ com.example.ApplicationKt.module ]
-    }
+    application.modules = [ com.example.ApplicationKt.module ]
 }
-
 jwt {
-    secret = "secret"
-    secret = ${?JWT_SECRET}
+    secret = ${JWT_SECRET}
     issuer = "myapp"
     audience = "users"
 }
-
-database {
-    url = "jdbc:postgresql://localhost:5432/mydb"
-    driver = "org.postgresql.Driver"
-}
+database.url = ${DATABASE_URL}
 ```
 
-```kotlin
-val secret = environment.config.property("jwt.secret").getString()
-val port = environment.config.propertyOrNull("server.port")?.getString()?.toInt() ?: 8080
-```
-
-Вместо HOCON можно использовать YAML (`application.yaml`) — для этого нужна зависимость `ktor-server-config-yaml`.
+Без `PORT` сохраняется 8080. Для `JWT_SECRET` и `DATABASE_URL` подстановка обязательна, поэтому при отсутствии значения конфигурация не загрузится. Прочитанный через `environment.config.property("jwt.secret").getString()` секрет используют для настройки провайдера. Для файла `application.yaml` понадобится модуль `ktor-server-config-yaml`. [Конфигурация сервера](https://ktor.io/docs/server-configuration-file.html).
 
 ## Q26. Как работать с переменными окружения и профилями?
 
-Переменные окружения подставляются прямо в HOCON через синтаксис `${?VAR_NAME}` — это основной способ параметризовать конфиг под среду без отдельного механизма профилей.
+Для одного параметра достаточно переменной окружения. Например, с конфигурацией из Q25 команда `PORT=9090 java -jar app.jar` запускает сервер на порту 9090, если обязательные переменные уже заданы. Имя переменной задаёт подстановка в файле.
+
+Если различается несколько параметров, передайте файлы при запуске через `EngineMain`.
 
 ```bash
-# Запуск с другим конфигом
-java -Dconfig.file=application-prod.conf -jar app.jar
-
-# Через env var
-KTOR_DEPLOYMENT_PORT=9090 ./gradlew run
+java -jar app.jar -config=config-base.conf -config=config-prod.conf
 ```
 
-**Важный нюанс:** встроенных профилей (`spring.profiles.active`) в Ktor нет. Разделение dev/prod делают вручную:
-- держат отдельные `application.conf` под каждую среду и подсовывают нужный через `-Dconfig.file`
-- или комбинируют конфиги через `Config.withFallback`, накладывая среду-специфичные значения поверх базовых
+Оба указанных файла должны существовать по этим путям. Ktor объединяет их слева направо. Если порт указан в обоих, значение берётся из `config-prod.conf`. Параметры, заданные только в базовом файле, сохраняются. Это позволяет явно выбрать настройки среды при запуске одного и того же JAR. [Параметры командной строки EngineMain](https://ktor.io/docs/server-configuration-file.html#command-line).
 
 ## Q27. (!) Как тестировать Ktor-приложения?
 
-Начиная с Ktor 2.0, тесты пишут через билдер `testApplication`. Он поднимает приложение **в памяти, без открытия реального порта**, и даёт тот же `HttpClient`, что используется в production-коде. Это удобно: тесты идут быстро, а API запросов одинаков с боевым.
-
-Внутри `testApplication` блок `application { ... }` подключает ваш `Application.module`, а `client.get(...)`/`client.post(...)` отправляют запросы и проверяют ответы. Для тел в JSON клиенту тоже ставят `ContentNegotiation`.
+В `testApplication` тестовый движок передаёт запрос обработчику внутри процесса. Подключите модуль с рабочими маршрутами, а данные задайте через тестовую зависимость. В примере модуль `userModule` принимает функцию загрузки пользователей, устанавливает серверный JSON-конвертер и отдаёт её результат по `GET /users`.
 
 ```kotlin
-class UserApiTest {
-    @Test
-    fun `GET users returns list`() = testApplication {
-        application {
-            module() // ваш Application.module
-        }
+fun Application.userModule(load: suspend () -> List<User>) {
+    install(ContentNegotiation) { json() }
+    routing { get("/users") { call.respond(load()) } }
+}
 
-        client.get("/users").apply {
-            assertEquals(HttpStatusCode.OK, status)
-            val users = body<List<User>>()
-            assertTrue(users.isNotEmpty())
-        }
-    }
-
-    @Test
-    fun `POST user creates new user`() = testApplication {
-        application { module() }
-
-        val client = createClient {
-            install(ContentNegotiation) { json() }
-        }
-
-        val response = client.post("/users") {
-            contentType(ContentType.Application.Json)
-            setBody(User(0, "Alice"))
-        }
-        assertEquals(HttpStatusCode.Created, response.status)
-    }
+@Test
+fun returnsUsers() = testApplication {
+    application { userModule { listOf(User(7, "Alice")) } }
+    val response = client.get("/users")
+    assertEquals(HttpStatusCode.OK, response.status)
+    assertEquals(ContentType.Application.Json, response.contentType()?.withoutParameters())
+    val expected = Json.parseToJsonElement("""[{"id":7,"name":"Alice"}]""")
+    assertEquals(expected, Json.parseToJsonElement(response.bodyAsText()))
 }
 ```
 
-Ключевой момент: `testApplication` запускает сервер в памяти и не открывает сетевой порт — поэтому тесты изолированы и не конфликтуют по портам.
+Сравнение деревьев JSON обнаружит лишнее поле, пропущенного пользователя или изменение типа `id`. Порядок полей объекта и пробелы не влияют на результат. Здесь у клиента читают текст. Если тест сам отправляет Kotlin-объект через `setBody`, создайте клиента через `createClient` и установите клиентский JSON-конвертер. Для проверки TLS или разрыва TCP-соединения потребуется запуск с настоящим сетевым движком. [Тестирование Ktor Server](https://ktor.io/docs/server-testing.html).
 
 ## Q28. Чем `testApplication` отличается от `withTestApplication`?
 
-Это два поколения тестового API: `withTestApplication` — старый способ из Ktor 1.x, `testApplication` — современный из 2.x.
+В Ktor 1.x тесты использовали `withTestApplication` и `handleRequest`. В Ktor 2.x появился `testApplication`. В Ktor 3.0 старый API удалён. При переносе подключите нужный модуль в `application { ... }`, отправьте запрос через тестовый клиент и прочитайте статус и тело из `HttpResponse`.
 
-| Подход | Версия |
-|--------|--------|
-| `withTestApplication { handleRequest(...) }` | Ktor 1.x; объявлен устаревшим в 2.0 и удалён в 3.0 |
-| `testApplication { client.get(...) }` | Ktor 2.x+ |
-
-Принципиальная разница в том, как формируется запрос. Старый `withTestApplication` работает через низкоуровневый `handleRequest`, где заголовки и тело собираются вручную. Новый `testApplication` использует тот же `HttpClient`, что и production-код, поэтому тесты читаются идиоматичнее и ближе к реальному вызову. Выбора сегодня и нет: в 3.0 старые функции удалены из `ktor-server-test-host` вместе с `handleRequest`.
+Например, проверку `response.content` после `handleRequest(HttpMethod.Get, "/users")` переносите на результат `client.get("/users")` с вызовом `bodyAsText()`, как в Q27. В тестовом клиенте доступен обычный API запросов Ktor, но транспорт передаёт запрос тестовому движку внутри процесса. [Руководство по миграции на Ktor 3](https://ktor.io/docs/migrating-3.html).
 
 ## Q29. (!) Когда выбирать Ktor вместо Spring Boot?
 
-Выбор сводится к компромиссу «контроль и лёгкость против готовых интеграций и экосистемы». Ktor выигрывает там, где ценят простой стек и быстрый старт; Spring Boot — там, где важны зрелые enterprise-возможности из коробки.
+Выбор зависит от того, какие части приложения команде предстоит сопровождать. Для Kotlin-сервиса с несколькими HTTP-маршрутами и существующими библиотеками доступа к данным в Ktor можно явно собрать модуль, передать зависимости в маршруты и протестировать их через `testApplication`. Общий HTTP-клиент для Android и iOS можно написать на Ktor Client при любом серверном стеке.
 
-**Выбирай Ktor, когда:**
-- Команда и проект целиком на Kotlin
-- Нужен низкий cold start (AWS Lambda, Cloud Functions)
-- Это микросервис без тяжёлых enterprise-требований
-- Важны простота, явность, минимум магии
-- Нужен multiplatform-клиент (iOS + JVM из одного кода)
-- Хочется полного контроля без скрытой автоконфигурации
-
-**Выбирай Spring Boot, когда:**
-- Большая смешанная команда (Java + Kotlin)
-- Нужны готовые интеграции (Spring Data JPA, Spring Security, Batch, Integration)
-- Действуют enterprise-стандарты и важна поддержка вендорами
-- Удобнее аннотации и декларативный стиль
-- Нужно много готовых starters
+Для сервиса с существующей инфраструктурой Spring Data, Batch и Actuator оцените стоимость переноса репозиториев, фоновых заданий и эксплуатационных проверок. Ограничение на холодный старт проверяют запуском собранных приложений с рабочими зависимостями и измерением времени до первого успешного запроса. Для выбора важна разница в конкретном сценарии команды. [Spring Boot](../spring/spring-boot-interview.md).
 
 ## Q30. (!) Как сделать Ktor production-ready: метрики, healthcheck, graceful shutdown?
 
-В отличие от Spring Boot с готовым Actuator, в Ktor эти вещи собираются вручную, но из стандартных кирпичей:
-
-- **Метрики** — plugin `MicrometerMetrics` с нужным registry (например, Prometheus); экспортируются отдельным эндпойнтом
-- **Healthcheck** — обычный маршрут вроде `/health`, который отвечает статусом сервиса
-- **Graceful shutdown** — `server.stop(gracePeriod, timeout)` в shutdown-hook: сервер перестаёт принимать новые соединения и даёт текущим запросам завершиться
+Плагину Micrometer и обработчику сбора метрик нужен один экземпляр реестра. Тогда запрос к служебному маршруту отдаст метрики, в которые пишет плагин.
 
 ```kotlin
-install(MicrometerMetrics) {
-    registry = PrometheusMeterRegistry(PrometheusConfig.DEFAULT)
-}
-
+val prometheus = PrometheusMeterRegistry(PrometheusConfig.DEFAULT)
+install(MicrometerMetrics) { registry = prometheus }
 routing {
-    get("/health") { call.respond(mapOf("status" to "UP")) }
-    get("/metrics") {
-        call.respond(prometheusRegistry.scrape())
-    }
+    get("/metrics") { call.respondText(prometheus.scrape()) }
+    get("/live") { call.respondText("ok") }
 }
-
-// Graceful shutdown
-val server = embeddedServer(Netty, port = 8080) { ... }
-Runtime.getRuntime().addShutdownHook(Thread {
-    server.stop(gracePeriodMillis = 1000, timeoutMillis = 5000)
-})
-server.start(wait = true)
 ```
 
-**Компромисс:** готового набора production-эндпойнтов, как у Spring Boot Actuator, нет — больше ручной работы, но и полный контроль над тем, что именно выставляется наружу. Подробнее — в [Spring Boot Actuator](../spring/spring-boot-actuator-interview.md).
+Ответ `/live` показывает, что процесс способен обработать запрос. Готовность принимать трафик проверяют отдельно. Например, пока обязательный локальный справочник загружается, `/ready` может возвращать 503, а после успешной загрузки 200. Вызов недоступной внешней БД из liveness-пробы может вызвать бесполезные перезапуски здоровых экземпляров.
 
-## Q31. Что быстрее — Ktor или Spring WebFlux?
+При запуске через EngineMain параметры `ktor.deployment.shutdownGracePeriod` и `shutdownTimeout` задают интервалы остановки в миллисекундах. Согласуйте их с периодом завершения процесса в оркестраторе. На проверочном стенде начните длительный запрос, исключите экземпляр из балансировки и отправьте сигнал завершения. Проверьте результат запроса и время выхода процесса. [Настройка движка](https://ktor.io/docs/server-configuration-file.html) · [Метрики Micrometer](https://ktor.io/docs/server-metrics-micrometer.html).
 
-Оба построены на асинхронной non-blocking модели поверх Netty, поэтому по производительности они близки:
+<a id="q31-что-быстрее--ktor-или-spring-webflux"></a>
 
-- **Ktor (Netty + coroutines):** ~150-200K req/s в простых benchmark'ах
-- **Spring WebFlux (Netty + Reactor):** ~140-180K req/s
+## Q31. Что быстрее, Ktor или Spring WebFlux?
 
-Разница обычно в пределах 5-15% и сильно зависит от характера нагрузки и настройки. Ktor чаще немного впереди на простых запросах за счёт меньшего overhead, но на практике это редко решающий фактор.
+Для сравнения задайте одинаковую работу. Например, обе реализации получают заказ из одного и того же набора данных, обращаются к одной тестовой зависимости с заданной задержкой и возвращают одинаковый JSON. Уравняйте лимиты CPU и памяти, версию JVM, параметры соединений, таймауты и режим TLS.
 
-Важнее другое: **синхронный Spring MVC** (поток на запрос) заметно проигрывает обоим под высокой конкуррентностью — именно там async-модель и даёт основной выигрыш.
-
-Подробнее — в [Spring WebFlux](../spring/spring-webflux-interview.md).
+После прогрева увеличивайте частоту входящих запросов ступенями. Для каждой ступени фиксируйте число успешных ответов в секунду, p95 и p99 задержки, долю ошибок и загрузку ресурсов. Если p99 растёт, а CPU свободен, проверьте ожидание соединения с БД и задержку зависимости. Сравнение пропускной способности имеет смысл при одинаковых ограничениях на задержку и ошибки. Тест пустого маршрута измеряет другой сценарий и сам по себе не предсказывает время ответа за заказом. [Spring WebFlux](../spring/spring-webflux-interview.md).
 
 ## Q32. (!) Какие минусы у Ktor?
 
-Почти все минусы — обратная сторона минимализма: чего нет в ядре, то приходится добавлять и поддерживать самому.
+Основная стоимость для команды возникает там, где она сама выбирает и связывает компоненты. Например, для SQL-сервиса понадобятся пул соединений, библиотека доступа к данным и границы транзакций. Можно использовать существующие JDBC, Hibernate или Exposed. Для блокирующего драйвера потребуется ограничить параллелизм с учётом размера пула.
 
-1. **Меньше готовых интеграций** — для PostgreSQL, Redis, Kafka обёртки нередко пишут самостоятельно
-2. **Встроенный DI появился только в 3.2** — он моложе и проще Spring-контейнера, а на старых версиях его нет вовсе
-3. **Меньше документации и ответов на StackOverflow** по сравнению со Spring
-4. **Нет security-настроек по умолчанию** — CORS, CSRF, rate limiting конфигурируют руками
-5. **Меньшее community** — меньше библиотек, плагинов и статей
-6. **Production-обвязка вручную** — метрики, healthcheck, graceful shutdown собирают самостоятельно
-7. **Нет официальной интеграции с ORM** — есть Exposed (тоже от JetBrains), Hibernate, Ktorm, но это сторонние решения
-8. **Нет аннотаций** — кому-то это плюс (явность), кому-то минус (больше шаблонного кода)
-
-**Вывод:** Ktor — для команд, готовых **писать больше кода** в обмен на больший **контроль** и более **простой, предсказуемый стек**.
+Состав плагинов, правила доступа, readiness и метрики также входят в контракт приложения. Если организация уже поддерживает эти настройки в стартере Spring Boot, сравните стоимость эквивалентного модуля Ktor и его сопровождения. При обновлении старого проекта учитывайте версию: штатный DI появился в 3.2, а старый тестовый API удалён в 3.0. Для каждого изменения полезен проверяемый сценарий, например запрос к закрытому маршруту без учётных данных или остановка во время обработки запроса.
 
 ## See also
 
-- [Spring Boot](../spring/spring-boot-interview.md) — основной конкурент
-- [Spring WebFlux](../spring/spring-webflux-interview.md) — реактивный аналог
-- [Spring MVC](../spring/spring-mvc-interview.md) — синхронная альтернатива
-- [Kotlin](../../programming-languages/kotlin/kotlin-interview.md) — основной язык Ktor
-- [Kotlin Coroutines](../../programming-languages/kotlin/kotlin-coroutines-interview.md) — основа async-модели Ktor
-- [DSL в Kotlin](../../programming-languages/kotlin/kotlin-dsl-interview.md) — routing DSL построен на этом
-- [Сериализация в Kotlin](../../programming-languages/kotlin/kotlin-serialization-interview.md) — kotlinx.serialization
-- [Quarkus](quarkus-interview.md) — другой lightweight JVM фреймворк
-- [Micronaut](micronaut-interview.md) — compile-time DI альтернатива
-- [Vert.x](vertx-interview.md) — event-driven JVM фреймворк
-- [JWT](../../security/jwt-interview.md) — реализация в Ktor
-- [OAuth2](../../security/oauth2-interview.md) — auth integration
-- [Микросервисы](../../architecture/microservices-interview.md) — где Ktor хорош
-- [Spring Boot Actuator](../spring/spring-boot-actuator-interview.md) — production observability контраст
-
+- [Spring Boot](../spring/spring-boot-interview.md)
+- [Spring WebFlux](../spring/spring-webflux-interview.md)
+- [Spring MVC](../spring/spring-mvc-interview.md)
+- [Kotlin](../../programming-languages/kotlin/kotlin-interview.md)
+- [Kotlin Coroutines](../../programming-languages/kotlin/kotlin-coroutines-interview.md)
+- [DSL в Kotlin](../../programming-languages/kotlin/kotlin-dsl-interview.md)
+- [Сериализация в Kotlin](../../programming-languages/kotlin/kotlin-serialization-interview.md)
 - [Quarkus](quarkus-interview.md)
+- [Micronaut](micronaut-interview.md)
 - [Vert.x](vertx-interview.md)
+- [JWT](../../security/jwt-interview.md)
+- [OAuth2](../../security/oauth2-interview.md)
+- [Микросервисы](../../architecture/microservices-interview.md)
+- [Spring Boot Actuator](../spring/spring-boot-actuator-interview.md)
 - [Spring AOP](../spring/spring-aop-interview.md)
 - [Spring Batch](../spring/spring-batch-interview.md)
-- [Spring Boot Actuator](../spring/spring-boot-actuator-interview.md)
