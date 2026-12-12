@@ -363,100 +363,29 @@ implementation 'org.apache.logging.log4j:log4j-slf4j2-impl'
 
 ## Q9. (!) Что такое `MDC` и как его использовать?
 
-`MDC` (`Mapped Diagnostic Context`) — хранилище ключ-значение на `ThreadLocal`, привязанное к текущему потоку. Положенные в него значения (`traceId`, `userId`, `requestId`) автоматически подставляются в **каждую** запись лога этого потока через паттерн `%X{ключ}`.
+MDC хранит строковые поля текущего потока. Например, фильтр кладёт в карту `requestId`, а Logback выводит его через `%X{requestId}` в каждой записи синхронного обработчика. Так по одному значению можно найти сообщения нескольких классов.
 
-Зачем это нужно: иначе пришлось бы вручную тащить `traceId` параметром в каждый `log.info(...)`. С `MDC` достаточно один раз положить его на входе в запрос (в фильтре), и весь дальнейший лог запроса автоматически помечен — это и делает возможным сквозной поиск всех логов одного запроса.
-
-```mermaid
-sequenceDiagram
-    participant Client
-    participant Filter
-    participant Service
-    participant Logger
-    participant Output
-
-    Client->>Filter: HTTP Request (X-Trace-Id: abc-123)
-    Filter->>Filter: MDC.put("traceId", "abc-123")
-    Filter->>Service: processRequest()
-    Service->>Logger: log.info("Processing order")
-    Logger->>Output: 2026-04-11 [traceId=abc-123] Processing order
-    Service->>Logger: log.info("Order saved")
-    Logger->>Output: 2026-04-11 [traceId=abc-123] Order saved
-    Service-->>Filter: response
-    Filter->>Filter: MDC.clear()
-```
-
-**Пример: фильтр для `traceId` в `Spring Boot`:**
+Фрагмент servlet-фильтра создаёт локальный идентификатор запроса. Внешний фильтр мог уже установить свой идентификатор и другие поля.
 
 ```java
-import org.slf4j.MDC;
-import jakarta.servlet.*;
-import jakarta.servlet.http.HttpServletRequest;
-import java.io.IOException;
-import java.util.UUID;
-
-@Component
-@Order(Ordered.HIGHEST_PRECEDENCE)
-public class TraceIdFilter implements Filter {
-
-    @Override
-    public void doFilter(ServletRequest req, ServletResponse res, FilterChain chain)
-            throws IOException, ServletException {
-        HttpServletRequest httpReq = (HttpServletRequest) req;
-        
-        String traceId = httpReq.getHeader("X-Trace-Id");
-        if (traceId == null || traceId.isBlank()) {
-            traceId = UUID.randomUUID().toString();
-        }
-
-        MDC.put("traceId", traceId);
-        try {
-            chain.doFilter(req, res);
-        } finally {
-            MDC.clear();  // обязательно очищать!
-        }
+String previous = MDC.get("requestId");
+MDC.put("requestId", UUID.randomUUID().toString());
+try {
+    chain.doFilter(request, response);
+} finally {
+    if (previous == null) {
+        MDC.remove("requestId");
+    } else {
+        MDC.put("requestId", previous);
     }
 }
 ```
-
-**Конфигурация `Logback` для вывода MDC:**
 
 ```xml
-<pattern>%d{ISO8601} %-5level [%thread] [traceId=%X{traceId}] %logger{36} - %msg%n</pattern>
+<pattern>%d{ISO8601} %-5level [%thread] [requestId=%X{requestId}] %logger{36} - %msg%n</pattern>
 ```
 
-Очистка в `finally` обязательна: потоки в Tomcat/пуле переиспользуются, и без `MDC.clear()` старый `traceId` «протечёт» в следующий, ни с ним не связанный запрос.
-
-**Передача MDC в пуле потоков (TaskDecorator для `@Async`):**
-
-```java
-@Configuration
-@EnableAsync
-public class AsyncConfig implements AsyncConfigurer {
-
-    @Override
-    public Executor getAsyncExecutor() {
-        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
-        executor.setTaskDecorator(runnable -> {
-            Map<String, String> mdc = MDC.getCopyOfContextMap();
-            return () -> {
-                if (mdc != null) {
-                    MDC.setContextMap(mdc);
-                }
-                try {
-                    runnable.run();
-                } finally {
-                    MDC.clear();
-                }
-            };
-        });
-        executor.initialize();
-        return executor;
-    }
-}
-```
-
-Подробнее о трассировке в [вопросах по метрикам и трейсингу](../monitoring/metrics-tracing-interview.md).
+При повторном использовании потока следующий запрос получает собственный идентификатор. Поля внешнего фильтра сохраняются. Если трассировка уже настроена, `traceId` берут из активного span. Для перехода в пул нужен отдельный перенос контекста (Q24 и Q32). [API MDC](https://www.slf4j.org/apidocs/org/slf4j/MDC.html).
 
 ## Q10. (!) Что такое структурированное логирование (`JSON`)?
 
@@ -594,34 +523,23 @@ if (log.isDebugEnabled()) {
 
 ## Q13. Что такое асинхронный аппендер и когда его использовать?
 
-Асинхронный аппендер развязывает бизнес-поток и медленный I/O: запись логирования просто кладётся в очередь (это быстро), а реальная запись в файл/сеть выполняется отдельным фоновым потоком. Бизнес-поток не ждёт диск — это и есть главная выгода под нагрузкой. Расплата — память под очередь и риск потерять необработанные записи при внезапном краше JVM.
+У Logback Classic вызывающий поток передаёт событие в ограниченную очередь `AsyncAppender`. Рабочий поток забирает события и вызывает вложенный аппендер. Пока очередь успевает освобождаться, задержка записи в файл почти не влияет на время вызова логгера.
 
 ```xml
 <appender name="ASYNC" class="ch.qos.logback.classic.AsyncAppender">
-    <!-- Размер очереди (по умолчанию 256) -->
     <queueSize>1024</queueSize>
-    <!-- При заполнении >80% очереди отбрасывать TRACE/DEBUG -->
     <discardingThreshold>20</discardingThreshold>
-    <!-- Не включать caller info (дорого) -->
-    <includeCallerData>false</includeCallerData>
-    <!-- Обёрнутый аппендер -->
+    <neverBlock>false</neverBlock>
     <appender-ref ref="FILE"/>
 </appender>
-
 <root level="INFO">
     <appender-ref ref="ASYNC"/>
 </root>
 ```
 
-**Trade-offs:**
+Порог измеряется числом **свободных мест**. При 20 свободных местах событие INFO ещё может попасть в очередь. При 19 оно отбрасывается до постановки. Такое раннее отбрасывание распространяется на TRACE, DEBUG и INFO. WARN и ERROR проходят к операции постановки. Когда свободных мест нет, при показанной настройке вызывающий поток ждёт. При `neverBlock=true` он продолжает работу и может потерять даже ERROR.
 
-| Плюс | Минус |
-|------|-------|
-| Не блокирует бизнес-поток | При краше теряются записи из очереди |
-| Сглаживает пики I/O | Дополнительная память под очередь |
-| Повышает throughput | При переполнении отбрасывает записи |
-
-**Когда использовать:** высокая нагрузка, допустима потеря нескольких записей при краше. Для критичных логов (аудит, финансы) -- синхронный аппендер.
+`discardingThreshold=0` отключает раннее отбрасывание. Это помогает сохранить сообщения при кратком пике, если допустимо ожидание места. Длительное превышение скорости записи всё равно заполнит буфер. Аварийное завершение JVM уничтожит события, оставшиеся в памяти. Если запись аудита должна сохраниться вместе с заказом, один из вариантов состоит в записи события в таблицу в той же транзакции с последующей доставкой и обработкой повторов. [Очередь Logback](https://logback.qos.ch/xref/ch/qos/logback/core/AsyncAppenderBase.html), [уровни отбрасываемых событий](https://logback.qos.ch/xref/ch/qos/logback/classic/AsyncAppender.html).
 
 ## Q14. (!) Как связать логи с распределённой трассировкой?
 
@@ -682,72 +600,24 @@ public RestTemplate restTemplate(RestTemplateBuilder builder) {
 
 ## Q15. Как не логировать чувствительные данные?
 
-Чувствительные данные (пароли, токены, номера карт, ПДн) не должны попадать в логи — это требование PCI DSS, GDPR/152-ФЗ и базовой безопасности: логи читают многие, хранятся они долго и легко утекают вместе с дампами. Защита строится в три эшелона: не логировать лишнее в принципе → маскировать на уровне DTO (`toString()`) → маскировать как последний рубеж в `Layout`/`Encoder`.
+Для каждого события выберите поля, которые нужны при расследовании. Например, для отказа во входе достаточно типа события, внутреннего идентификатора запроса и кода причины. Пароль, заголовок Authorization и тело запроса останутся за пределами события.
 
 ```java
-// ПЛОХО: пароль в логах
-log.info("User login: username={}, password={}", username, password);
-
-// ХОРОШО: не логировать чувствительные данные
-log.info("User login: username={}", username);
-
-// ХОРОШО: маскировка
-log.info("Card processed: last4={}", card.getLast4Digits());
+logger.atWarn()
+    .addKeyValue("requestId", requestId)
+    .addKeyValue("reason", "invalid_credentials")
+    .log("Login rejected");
 ```
 
-**Кастомный маскирующий Layout в `Logback`:**
+Если логировать DTO целиком, новые поля могут попасть в вывод через сериализацию или `toString()`. Для JSON передавайте явно выбранные поля. Маскирование в encoder защищает только тот приёмник и те поля, для которых настроено правило. Отдельно проверьте MDC, сообщение исключения и stack trace.
 
-```java
-public class MaskingPatternLayout extends PatternLayout {
-    private Pattern multilinePattern;
-    private List<String> maskPatterns = new ArrayList<>();
-
-    public void addMaskPattern(String pattern) {
-        maskPatterns.add(pattern);
-        multilinePattern = Pattern.compile(
-            String.join("|", maskPatterns), Pattern.MULTILINE);
-    }
-
-    @Override
-    public String doLayout(ILoggingEvent event) {
-        return maskMessage(super.doLayout(event));
-    }
-
-    private String maskMessage(String message) {
-        if (multilinePattern == null) return message;
-        StringBuilder sb = new StringBuilder(message);
-        Matcher matcher = multilinePattern.matcher(sb);
-        while (matcher.find()) {
-            if (matcher.group().length() > 4) {
-                sb.replace(matcher.start(), matcher.end(),
-                    "****" + matcher.group().substring(matcher.group().length() - 4));
-            }
-        }
-        return sb.toString();
-    }
-}
-```
-
-**Рекомендации:**
-- Allowlist полей для `JSON`-логирования (не blacklist)
-- В тестах проверять, что чувствительные данные не попадают в логи
-- Переопределять `toString()` у DTO с чувствительными полями
-- Использовать аннотации маскировки (`@Masked`, `@Sensitive`) в собственных фреймворках
+В тесте передайте различимые фиктивные значения пароля и токена, вызовите ошибочную ветку и проверьте весь закодированный вывод каждого используемого приёмника. Проверка должна также найти само событие и его диагностические поля, иначе молчащий appender даст ложный успех.
 
 ## Q16. Чем `Logback` отличается от `Log4j2`?
 
-Оба — современные бэкенды от одного автора (Ceki Gülcü), и для большинства приложений разница не критична. Коротко: `Logback` — дефолт Spring Boot и нативная реализация `SLF4J` (проще в обращении), `Log4j2` — заметно быстрее за счёт async loggers на `LMAX Disruptor` и поддерживает больше форматов конфига. Берут `Log4j2` обычно ради максимальной производительности логирования.
+В приложении с обычным Spring Boot starter вызовы SLF4J по умолчанию обрабатывает Logback. Чтобы передать их Log4j Core, подключают starter для Log4j 2, который включает провайдер SLF4J. Приложение сохраняет вызовы через тот же фасад. [Документация Spring Boot](https://docs.spring.io/spring-boot/reference/features/logging.html)
 
-| Критерий | `Logback` | `Log4j2` |
-|----------|-----------|----------|
-| Связь с `SLF4J` | Нативная реализация | Адаптер `log4j-slf4j2-impl` |
-| Дефолт в `Spring Boot` | Да | Нет (можно переключить) |
-| Async loggers | `AsyncAppender` (обёртка) | Нативные async loggers (LMAX Disruptor) |
-| Конфигурация | XML, Groovy | XML, JSON, YAML, Properties |
-| Производительность | Хорошая | Лучше (async loggers, garbage-free) |
-| Плагины | Ограничено | Плагинная архитектура |
-| Перезагрузка конфига | Автоматическая | Автоматическая |
-| Vulnerability | Нет (не было Log4Shell) | Log4Shell (CVE-2021-44228) -- исправлена в 2.17+ |
+Logback передаёт события фоновому потоку через AsyncAppender. В Log4j 2 можно использовать AsyncAppender или включить асинхронные логгеры на Disruptor (Q34). Сравнивать реализации стоит на одном потоке событий с одинаковыми форматом, приёмником и политикой заполнения очереди. Измеряют задержку вызова в приложении, число доставленных событий и потери при остановке.
 
 **Переключение на `Log4j2` в `Spring Boot`:**
 
@@ -1029,137 +899,59 @@ curl -X POST http://localhost:8080/actuator/loggers/com.example.myapp \
 
 ## Q23. Что такое `log sampling` и когда его применять?
 
-`Log sampling` — намеренная запись лишь части однотипных событий (каждый N-й запрос, 1% трафика), когда полный лог не несёт пользы, но стоит дорого по диску и деньгам за хранение. Смысл: на «горячем» эндпоинте с 100K rps тысячи одинаковых `INFO` ничего не добавляют к расследованию — достаточно репрезентативной выборки. Жёсткое правило — `ERROR` и аудит **никогда** не сэмплируют, выборке подлежат только `INFO`/`DEBUG`.
+Выборка ограничивает объём однотипных диагностических сообщений. Сначала определите единицу отбора. Для разбора пути запроса удобно один раз принять решение по его идентификатору и сохранить его на все этапы обработки.
 
 ```java
-// Простой sampling: каждый 100-й запрос
-private final AtomicLong counter = new AtomicLong();
-
-public void processRequest(Request req) {
-    long count = counter.incrementAndGet();
-    if (count % 100 == 0) {
-        log.info("Processing request (sampled 1/100): type={}", req.getType());
-    }
-    // ... обработка
+// requestId создаётся на входе и передаётся на следующие этапы.
+boolean sampled = Math.floorMod(requestId.hashCode(), 100) == 0;
+if (sampled) {
+    log.info("Request processed: type={}", requestType);
 }
 ```
 
-**Кастомный `TurboFilter` в `Logback` для sampling:**
+Один и тот же идентификатор всегда попадёт в ту же корзину. При равномерном распределении хешей в выборку войдёт примерно один процент запросов. При повторном использовании одного ID выборка может оказаться смещённой. Счётчик каждого сотого события даст другую картину: решение будет зависеть от порядка вызовов, и часть этапов одного запроса исчезнет.
 
-```java
-public class SamplingFilter extends TurboFilter {
-    private int rate = 100;
-    private final AtomicLong counter = new AtomicLong();
-
-    @Override
-    public FilterReply decide(Marker marker, ch.qos.logback.classic.Logger logger,
-                              Level level, String format, Object[] params, Throwable t) {
-        // ERROR и WARN всегда пропускать
-        if (level.isGreaterOrEqual(Level.WARN)) {
-            return FilterReply.NEUTRAL;
-        }
-        return counter.incrementAndGet() % rate == 0 
-            ? FilterReply.NEUTRAL 
-            : FilterReply.DENY;
-    }
-
-    public void setRate(int rate) { this.rate = rate; }
-}
-```
-
-**Правило:** `ERROR` и `AUDIT` -- без выборки, всегда 100%. Sampling только для `INFO`/`DEBUG`.
+Если команда обязалась сохранять каждое событие аудита, направьте его в отдельный канал до фильтра выборки. Маркер AUDIT в сообщении уровня INFO сам по себе такого исключения не создаёт. Сохранность при отказе приёмника требует отдельного механизма доставки (Q41).
 
 ## Q24. Как логировать в многопоточном и асинхронном коде?
 
-Корень проблемы: `MDC` хранит контекст в `ThreadLocal`, то есть он привязан к конкретному потоку. Как только работа уходит в другой поток (`CompletableFuture`, `@Async`, пул) — новый поток своего `MDC` не имеет, и `traceId` теряется. Лечится одним приёмом: скопировать карту контекста (`MDC.getCopyOfContextMap()`) в исходном потоке и восстановить (`MDC.setContextMap(...)`) в целевом, обязательно очистив в `finally`.
+В сервисе с Logback поток, который выполняет задачу, имеет собственную карту MDC. Если запрос A передал работу в пул, простой вызов `runAsync(task, executor)` не связывает карту рабочего потока с запросом A. Снимок нужно получить при передаче задачи.
 
 ```java
-// ПРОБЛЕМА: MDC теряется в CompletableFuture
-MDC.put("traceId", "abc-123");
-CompletableFuture.supplyAsync(() -> {
-    // MDC.get("traceId") == null!  <-- потерян
-    log.info("Processing async");  // лог без traceId
-    return result;
-});
-
-// РЕШЕНИЕ: передать MDC вручную
-Map<String, String> mdc = MDC.getCopyOfContextMap();
-CompletableFuture.supplyAsync(() -> {
-    if (mdc != null) MDC.setContextMap(mdc);
-    try {
-        log.info("Processing async");  // теперь с traceId
-        return result;
-    } finally {
-        MDC.clear();
-    }
-});
-```
-
-**Утилита-обёртка для `Runnable`/`Callable`:**
-
-```java
-public class MdcRunnable implements Runnable {
-    private final Runnable delegate;
-    private final Map<String, String> mdc;
-
-    public MdcRunnable(Runnable delegate) {
-        this.delegate = delegate;
-        this.mdc = MDC.getCopyOfContextMap();
-    }
-
-    @Override
-    public void run() {
-        if (mdc != null) MDC.setContextMap(mdc);
+static Runnable withMdc(Runnable task) {
+    Map<String, String> submitted = MDC.getCopyOfContextMap();
+    return () -> {
+        Map<String, String> previous = MDC.getCopyOfContextMap();
         try {
-            delegate.run();
+            MDC.setContextMap(submitted);
+            task.run();
         } finally {
-            MDC.clear();
+            MDC.setContextMap(previous);
         }
-    }
+    };
 }
 
-// Использование
-executor.submit(new MdcRunnable(() -> processOrder(orderId)));
+CompletableFuture.runAsync(withMdc(() -> processOrder(orderId)), executor);
 ```
 
-Для реактивных стеков см. Q30 и [вопросы по WebFlux](../frameworks/spring/spring-webflux-interview.md).
+Пример использует SLF4J 2 и Logback. С версии 2.0 API допускает `null` в `setContextMap`. Для SLF4J 1.7 при пустом снимке вызывают `clear()` явно. Это важно и при входе: задача без идентификатора не должна увидеть старый идентификатор рабочего потока. Возврат прежней карты в `finally` сохраняет контекст и при исключении, и при выполнении вложенной задачи в вызывающем потоке. Оборачивать нужно каждую независимо отправляемую задачу или использовать настроенный декоратор пула (Q32). [Контракт MDC](https://www.slf4j.org/apidocs/org/slf4j/MDC.html).
 
 ## Q25. Что такое `Fluent API` в `Log4j2`?
 
-`Fluent API` (с `Log4j2 2.6` и `SLF4J 2.0`) — цепочечный стиль вызова логгера: `log.atDebug().log(...)`. Главное преимущество перед классическим `log.debug(...)` — аргументы можно передавать лямбдами, которые вычисляются **только** если уровень включён. Это решает ту же задачу, что `if (isDebugEnabled())` (Q12), но без шумного `if` и при этом читаемее: маркер, исключение и сообщение собираются в одну выразительную цепочку.
+Цепочка начинается с выбора уровня и заканчивается вызовом `log()`. В Log4j 2 метод `withThrowable` прикрепляет исключение к событию. Тогда параметр сообщения и причина ошибки видны по отдельности. [Log4j Fluent API](https://logging.apache.org/log4j/2.x/manual/logbuilder.html)
 
 ```java
-// Log4j2 Fluent API
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
-
-Logger log = LogManager.getLogger(MyService.class);
-
-// Лямбда вычисляется ТОЛЬКО при включённом DEBUG
-log.atDebug()
-   .withLocation()
-   .log("Expensive computation: {}", () -> expensiveToString(data));
-
-// С исключением
-log.atError()
-   .withThrowable(exception)
-   .log("Failed to process order={}", orderId);
+org.apache.logging.log4j.Logger logger =
+    org.apache.logging.log4j.LogManager.getLogger(OrderService.class);
+logger.atError().withThrowable(exception).log("Order {} failed", orderId);
 ```
 
-```java
-// SLF4J 2.0+ Fluent API
-log.atDebug()
-   .setMessage("Processing data: {}")
-   .addArgument(() -> expensiveToString(data))
-   .log();
+В SLF4J 2.x для исключения есть `setCause`, а для дорогого аргумента можно передать поставщик значения. При отключённом DEBUG тело лямбды в примере пропускается. Если вызвать `describe(order)` прямо в аргументе, Java вычислит описание ещё до входа в метод. [SLF4J manual](https://slf4j.org/manual.html#fluent)
 
-// С маркером
-log.atInfo()
-   .addMarker(MarkerFactory.getMarker("AUDIT"))
-   .setMessage("User {} performed action {}")
-   .addArgument(userId)
-   .addArgument(action)
-   .log();
+```java
+org.slf4j.Logger logger = org.slf4j.LoggerFactory.getLogger(OrderService.class);
+logger.atDebug().addArgument(() -> describe(order)).log("Order state: {}");
+logger.atError().setCause(exception).log("Order {} failed", orderId);
 ```
 
 ## Q26. Как не раздувать логи при высокой нагрузке?
@@ -1199,43 +991,20 @@ log.debug("Response: size={}, status={}", response.length(), response.getStatus(
 
 ## Q27. Как интегрировать логи с метриками (`Micrometer`, `Prometheus`)?
 
-Логи и [метрики](../monitoring/metrics-tracing-interview.md) — два разных столпа наблюдаемости: логи детальны, но дороги для агрегации; метрики дёшевы и подходят для алертов и графиков. Их связывают так: на каждое лог-событие инкрементируют счётчик метрики. `Micrometer` делает это из коробки — экспортирует `logback_events_total{level="error"}`, по которому удобно строить алерт «рост ошибок», не разбирая сами тексты логов.
+В Spring Boot с Actuator метрики событий Logback регистрирует интеграция с Micrometer. Чтобы Prometheus мог их читать, включите в зависимости `micrometer-registry-prometheus`, откройте endpoint для сборщика и настройте сбор с `/actuator/prometheus`. [Руководство Spring Boot Actuator](https://docs.spring.io/spring-boot/reference/actuator/metrics.html#actuator.metrics.supported.logger)
 
-```java
-@Component
-public class ErrorLogMetrics {
-    private final Counter errorCounter;
-
-    public ErrorLogMetrics(MeterRegistry registry) {
-        this.errorCounter = Counter.builder("log.errors.total")
-            .description("Total number of ERROR log events")
-            .register(registry);
-    }
-
-    // Кастомный Logback Appender для подсчёта ошибок
-    // Альтернатива: использовать LogbackMetrics из Micrometer
-}
+```properties
+management.endpoints.web.exposure.include=health,prometheus
+management.metrics.tags.application=order-service
 ```
 
-**Автоматические метрики логов через `Micrometer`:**
+Если на endpoint опубликован счётчик `logback_events_total`, запрос покажет среднюю частоту событий ERROR в секунду за пять минут по всем экземплярам приложения:
 
-```java
-// Spring Boot Actuator + Micrometer автоматически экспортирует
-// logback_events_total{level="error"} -- счётчик лог-записей по уровням
-// Доступно из коробки через LogbackMetrics
+```promql
+sum(rate(logback_events_total{application="order-service",level="error"}[5m]))
 ```
 
-```yaml
-# application.yml
-management:
-  metrics:
-    tags:
-      application: order-service
-  endpoints:
-    web:
-      exposure:
-        include: prometheus
-```
+Один сбой может породить несколько записей ERROR, например при повторных попытках. Для доли неуспешных платежей учитывайте исход каждой операции в точке её завершения. В метке оставьте ограниченный набор исходов, а идентификатор конкретного платежа сохраняйте в логе.
 
 ## Q28. Что такое `log aggregation` и зачем он нужен?
 
@@ -1321,75 +1090,26 @@ public class LoggingAutoConfiguration {
 
 ## Q30. Как логировать в реактивных стеках (`WebFlux`, `Project Reactor`)?
 
-В реактивных стеках `MDC` практически бесполезен напрямую: одна цепочка `Mono`/`Flux` свободно перескакивает между потоками event-loop, а `MDC` (`ThreadLocal`) к потоку привязан и при переключении теряется. Правильный носитель контекста здесь — **Reactor Context**: он путешествует вместе с цепочкой, а не с потоком. Кладём `traceId` в Reactor Context (`contextWrite`), а в `MDC` его синхронизируют хуком на каждый оператор — тогда обычные `log.info(...)` снова видят `traceId`. Подробнее о реактивщине — в [вопросах по WebFlux](../frameworks/spring/spring-webflux-interview.md).
+В WebFlux один поток может последовательно обслуживать сигналы разных подписок. Идентификатор запроса удобно поместить в Reactor Context в фильтре и читать там, где создаётся запись.
 
 ```java
-// ПРОБЛЕМА: MDC теряется при переключении потока
-Mono.just(order)
-    .flatMap(this::processPayment)    // может выполниться в другом потоке
-    .doOnNext(r -> log.info("Done"))  // MDC пуст -- нет traceId
-    .subscribe();
-```
-
-**Решение 1: `contextWrite` + `Hooks` (рекомендуется для `Spring Boot 3+`):**
-
-```java
-// WebFilter кладёт traceId в Reactor Context
-@Component
-public class TraceWebFilter implements WebFilter {
-    @Override
-    public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
-        String traceId = exchange.getRequest().getHeaders()
-            .getFirst("X-Trace-Id");
-        if (traceId == null) traceId = UUID.randomUUID().toString();
-
-        String finalTraceId = traceId;
-        return chain.filter(exchange)
-            .contextWrite(ctx -> ctx.put("traceId", finalTraceId));
-    }
-}
+// В WebFilter
+String id = UUID.randomUUID().toString();
+return chain.filter(exchange).contextWrite(ctx -> ctx.put("requestId", id));
 ```
 
 ```java
-// Хук для копирования Reactor Context в MDC
-Hooks.onEachOperator("mdc", 
-    Operators.lift((scannable, subscriber) -> new CoreSubscriber<Object>() {
-        @Override
-        public void onSubscribe(Subscription s) {
-            copyToMdc(subscriber.currentContext());
-            subscriber.onSubscribe(s);
-        }
-
-        @Override
-        public void onNext(Object o) {
-            copyToMdc(subscriber.currentContext());
-            subscriber.onNext(o);
-        }
-        // ... onError, onComplete аналогично
-
-        @Override
-        public Context currentContext() {
-            return subscriber.currentContext();
-        }
-
-        private void copyToMdc(Context ctx) {
-            if (ctx.hasKey("traceId")) {
-                MDC.put("traceId", ctx.get("traceId"));
-            }
-        }
-    })
-);
-```
-
-**Решение 2: явная передача traceId в сообщении (проще, но менее гибко):**
-
-```java
-Mono.deferContextual(ctx -> {
-    String traceId = ctx.getOrDefault("traceId", "N/A");
-    log.info("Processing order, traceId={}", traceId);
+// В вызываемом обработчике
+return Mono.deferContextual(ctx -> {
+    String id = ctx.get("requestId");
+    log.atInfo().addKeyValue("requestId", id).log("Принят заказ");
     return processOrder(order);
 });
 ```
+
+При подписке значение из `contextWrite` доступно операторам выше по цепочке. Пример использует SLF4J 2. Для поиска по `requestId` энкодер должен сохранять пары ключ-значение.
+
+Если существующий код читает MDC, для соответствующего ключа регистрируют `ThreadLocalAccessor` Micrometer с операциями чтения, установки и очистки. При наличии `io.micrometer:context-propagation` Reactor с 3.5.3 поддерживает автоматический режим через `Hooks.enableAutomaticContextPropagation()`. Его включают до создания подписок. Проверка на двух подписках с разными ID на одном scheduler выявит перенос чужого значения. Добавьте подписку без ID, чтобы проверить очистку. [Руководство Reactor](https://projectreactor.io/docs/core/release/reference/advanced-contextPropagation.html).
 
 ## Q31. (!) Как настроить EFK-стек (Elasticsearch, Fluent Bit, Kibana)?
 
@@ -1481,82 +1201,40 @@ traceId: "4bf92f3577b34da6a3ce929d0e0e4736" AND level: "ERROR"
 
 ## Q32. Как правильно использовать MDC в многопоточном коде с thread pools?
 
-Та же проблема `ThreadLocal`, что и в Q24, но в контексте пулов потоков: задача, отправленная в `ExecutorService`, выполнится на потоке пула, где `MDC` пуст — и лог потеряет `traceId`. Хуже того, потоки в пуле переиспользуются, поэтому без `MDC.clear()` в конце задачи старый контекст «протечёт» в следующую, не связанную с ним задачу. Ниже — три способа от ручного до спрингового `TaskDecorator`.
+В Spring для `@Async` можно назначить конкретный исполнитель по имени. Декоратор снимает карту MDC при постановке задачи и возвращает прежнюю карту рабочего потока при завершении (реализация `withMdc` для SLF4J 2 приведена в Q24).
 
-**Проблема:**
-```java
-ExecutorService executor = Executors.newFixedThreadPool(4);
-
-MDC.put("traceId", "abc-123");
-executor.submit(() -> {
-    // MDC.get("traceId") == null! ThreadLocal не передаётся в другой поток
-    log.info("Processing in thread pool");
-});
-```
-
-**Решение 1: явная копия MDC**
-```java
-Map<String, String> mdcContext = MDC.getCopyOfContextMap();
-
-executor.submit(() -> {
-    if (mdcContext != null) {
-        MDC.setContextMap(mdcContext);  // восстанавливаем MDC
-    }
-    try {
-        log.info("Processing with traceId={}", MDC.get("traceId"));
-    } finally {
-        MDC.clear();  // обязательно! иначе утечка в пул
-    }
-});
-```
-
-**Решение 2: `MDCTaskDecorator` для Spring Boot (рекомендуется)**
 ```java
 @Configuration
-public class AsyncConfig implements AsyncConfigurer {
-
-    @Override
-    public Executor getAsyncExecutor() {
-        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+@EnableAsync
+class AsyncConfig {
+    @Bean("orderExecutor")
+    ThreadPoolTaskExecutor orderExecutor() {
+        var executor = new ThreadPoolTaskExecutor();
         executor.setCorePoolSize(4);
         executor.setMaxPoolSize(8);
-        executor.setTaskDecorator(new MdcTaskDecorator());  // ключевой момент
-        executor.initialize();
+        executor.setQueueCapacity(100);
+        executor.setTaskDecorator(task -> withMdc(task));
         return executor;
     }
 }
-
-public class MdcTaskDecorator implements TaskDecorator {
-    @Override
-    public Runnable decorate(Runnable runnable) {
-        Map<String, String> contextMap = MDC.getCopyOfContextMap();
-        return () -> {
-            try {
-                if (contextMap != null) MDC.setContextMap(contextMap);
-                runnable.run();
-            } finally {
-                MDC.clear();
-            }
-        };
-    }
-}
 ```
 
-**Решение 3: MDC в Project Reactor (WebFlux)**
+Метод сервиса помечают `@Async("orderExecutor")` и вызывают через Spring-прокси. Вызов через `this` в обычном proxy-режиме обходит перехватчик. Для проверки ограничьте пул одним потоком, отправьте задачу с `requestId=A`, затем задачу из пустого контекста. Первая должна записать A, у второй поле должно отсутствовать.
+
+**Контекст подписки в Reactor**
+
 ```java
-// Использовать Reactor Context вместо MDC
-Mono.just(order)
-    .contextWrite(Context.of("traceId", traceId))
-    .flatMap(o -> Mono.deferContextual(ctx -> {
-        MDC.put("traceId", ctx.getOrDefault("traceId", "unknown"));
-        return processOrderReactive(o);
-    }))
-    .doFinally(signal -> MDC.clear());
+processOrderReactive(order)
+    .doOnEach(signal -> {
+        if (signal.isOnNext()) {
+            String id = signal.getContextView().get("requestId");
+            log.atInfo().addKeyValue("requestId", id).log("Заказ обработан");
+        }
+    })
+    .contextWrite(ctx -> ctx.put("requestId", requestId));
 ```
 
-**Что обязательно помнить:**
-- Всегда вызывать `MDC.clear()` после задачи (иначе ThreadLocal утечёт через пул)
-- В Kubernetes логи агрегируются по pod, поэтому `traceId` в MDC + JSON-логи = возможность сквозного поиска
+В Reactor 3.9 оператор выше по цепочке видит значение, которое подписчик передал через `contextWrite` ниже. Вызов SLF4J 2 добавляет поле к одному событию. Для поиска по полю нужен энкодер с поддержкой пар ключ-значение. При переходе между потоками значение остаётся в контексте подписки. [Примеры контекстного логирования в Reactor](https://projectreactor.io/docs/core/release/reference/faq.html).
 
 ## Q33. Какие best practices по уровням логирования в production?
 
@@ -1627,76 +1305,24 @@ curl http://localhost:8080/actuator/loggers/com.company.app
 
 ## Q34. (!) Чем Log4j2 async loggers отличаются от Logback AsyncAppender?
 
-Разница принципиальная и сводится к механизму очереди. `Logback AsyncAppender` — это обёртка над обычным `BlockingQueue`: потоки конкурируют за блокировку при добавлении записи, что под нагрузкой становится узким местом. `Log4j2` пишет логи в `LMAX Disruptor` — lock-free кольцевой буфер, где запись добавляется через CAS без блокировок. Отсюда и разрыв в throughput на порядки (см. таблицу ниже). Плюс `Log4j2` умеет делать асинхронными **сами логгеры** (а не только аппендер), что убирает накладные расходы ещё раньше в конвейере.
+Logback Classic ставит событие в ограниченную очередь `AsyncAppender`. Рабочий поток вызывает вложенный аппендер. В Log4j 2 асинхронный логгер передаёт событие через кольцевой буфер LMAX Disruptor. Для этого в runtime нужна совместимая версия библиотеки Disruptor.
 
-```mermaid
-graph LR
-    subgraph Logback
-        APP[Application Thread] -->|synchronized| QUEUE[BlockingQueue<br/>256 default]
-        QUEUE -->|single thread| FILE1[FileAppender]
-    end
-
-    subgraph Log4j2
-        APP2[Application Thread] -->|CAS, no lock| RING[LMAX Disruptor<br/>Ring Buffer]
-        RING -->|multiple consumers| FILE2[FileAppender]
-    end
-```
-
-Конфигурация `Log4j2` async loggers (`log4j2.xml`):
+В смешанном режиме сохраняют стандартный context selector. Например, следующий фрагмент направляет диагностические сообщения в асинхронный логгер, а остальные события обрабатывает синхронно. В конфигурации определён обычный файловый аппендер `FILE`.
 
 ```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<Configuration status="WARN">
-    <Appenders>
-        <RollingFile name="RollingFile"
-                     fileName="logs/app.log"
-                     filePattern="logs/app.%d{yyyy-MM-dd}.%i.log.gz">
-            <JsonLayout compact="true" eventEol="true"
-                        includeStacktrace="true" stacktraceAsString="true">
-                <KeyValuePair key="service" value="${env:APP_NAME:-unknown}"/>
-            </JsonLayout>
-            <SizeBasedTriggeringPolicy size="100 MB"/>
-            <DefaultRolloverStrategy max="30"/>
-        </RollingFile>
-    </Appenders>
-
-    <Loggers>
-        <!-- Все логгеры асинхронны -->
-        <AsyncRoot level="INFO" includeLocation="false">
-            <AppenderRef ref="RollingFile"/>
-        </AsyncRoot>
-
-        <!-- Конкретный пакет — тоже асинхронный -->
-        <AsyncLogger name="com.myapp" level="DEBUG" additivity="false">
-            <AppenderRef ref="RollingFile"/>
-        </AsyncLogger>
-    </Loggers>
-</Configuration>
+<Loggers>
+    <AsyncLogger name="orders.diagnostics" level="debug" additivity="false">
+        <AppenderRef ref="FILE"/>
+    </AsyncLogger>
+    <Root level="info">
+        <AppenderRef ref="FILE"/>
+    </Root>
+</Loggers>
 ```
 
-Режим **All Async** (самый быстрый) — через системное свойство:
+Чтобы сделать асинхронными все логгеры, задайте при старте JVM `-Dlog4j2.contextSelector=org.apache.logging.log4j.core.async.AsyncLoggerContextSelector` и используйте в XML обычные `Logger` и `Root`. Комбинация этого селектора с `AsyncLogger` создаёт вторую очередь на пути события.
 
-```bash
--Dlog4j2.contextSelector=org.apache.logging.log4j.core.async.AsyncLoggerContextSelector
-```
-
-Производительность сравнение:
-
-| Реализация | Throughput (ops/s) | Latency p99 |
-|------------|-------------------|-------------|
-| `Logback` синхронный | ~260K | ~1-10 мс |
-| `Logback AsyncAppender` | ~1M | ~0.1 мс |
-| `Log4j2 AsyncLogger` | ~18M | ~< 1 мкс |
-
-Переключение в `Spring Boot`:
-
-```groovy
-// build.gradle
-configurations.all {
-    exclude group: 'org.springframework.boot', module: 'spring-boot-starter-logging'
-}
-implementation 'org.springframework.boot:spring-boot-starter-log4j2'
-```
+Буфер помогает пережить короткий всплеск. Если приложение длительно создаёт 12 тысяч событий в секунду, а файл принимает 10 тысяч, запас в 8 тысяч мест при пустом буфере исчерпается примерно за четыре секунды. Дальше результат зависит от политики переполнения. При сравнении реализаций измеряйте задержку вызова логгера, количество реально записанных событий и время опустошения очереди после нагрузки. [Режимы Log4j 2](https://logging.apache.org/log4j/2.x/manual/async.html), [производительность](https://logging.apache.org/log4j/2.x/manual/performance.html).
 
 ## Q35. Как работает Spring Boot Logging Auto-configuration?
 
@@ -1848,6 +1474,8 @@ public class MemoryAppender extends ListAppender<ILoggingEvent> {
 @ExtendWith(MockitoExtension.class)
 class PaymentServiceLoggingTest {
 
+    private final Logger logger = (Logger) LoggerFactory.getLogger(PaymentService.class);
+    private Level previousLevel;
     private MemoryAppender memoryAppender;
 
     @BeforeEach
@@ -1855,15 +1483,16 @@ class PaymentServiceLoggingTest {
         memoryAppender = new MemoryAppender();
         memoryAppender.start();
 
-        Logger logger = (Logger) LoggerFactory.getLogger(PaymentService.class);
+        previousLevel = logger.getLevel();
         logger.addAppender(memoryAppender);
         logger.setLevel(Level.DEBUG);
     }
 
     @AfterEach
     void tearDown() {
-        Logger logger = (Logger) LoggerFactory.getLogger(PaymentService.class);
         logger.detachAppender(memoryAppender);
+        memoryAppender.stop();
+        logger.setLevel(previousLevel);
     }
 
     @Test
@@ -1904,10 +1533,10 @@ class PaymentServiceLoggingTest {
 class OrderServiceIntegrationLoggingTest {
 
     @Test
-    void shouldIncludeTraceIdInJsonLogs(CapturedOutput output) {
+    void shouldWriteOrderCreatedAtInfo(CapturedOutput output) {
         orderService.createOrder(new OrderRequest("user-1", 99.99));
 
-        // Для JSON-логов проверяем структуру
+        // Проверяем два фрагмента консольного вывода
         assertThat(output.getOut())
             .contains("\"level\":\"INFO\"")
             .contains("\"message\":\"Order created\"");
@@ -1919,111 +1548,40 @@ class OrderServiceIntegrationLoggingTest {
 
 ## Q38. Как использовать StructuredArguments для обогащения JSON-логов?
 
-`StructuredArguments` (из `logstash-logback-encoder`) — способ добавить в JSON-лог отдельные поля прямо из кода вызова, а не только из `MDC`. В отличие от `MDC` (который держит поля на весь запрос), эти аргументы привязаны к конкретной записи. Выбор метода определяет, попадёт ли поле в текст сообщения, в JSON, или туда и туда — это главное, что нужно понимать:
+С помощью `StructuredArguments` из logstash-logback-encoder в отдельное событие можно добавить поля, по которым потом удобно искать и группировать записи. Для обычного `LogstashEncoder` оба вызова ниже добавляют JSON-поле `orderId` со значением `12345`. Различие видно в поле `message`. [Примеры StructuredArguments](https://github.com/logfellow/logstash-logback-encoder#event-specific-custom-fields)
 
 ```java
-import net.logstash.logback.argument.StructuredArguments;
 import static net.logstash.logback.argument.StructuredArguments.*;
-import static net.logstash.logback.marker.Markers.*;
+import static net.logstash.logback.marker.Markers.append;
 
-@Slf4j
-@Service
-public class OrderService {
-
-    // keyValue — поле в JSON И в текстовом сообщении
-    public void createOrder(OrderRequest req) {
-        log.info("Order created {}", keyValue("orderId", req.getId()));
-        // JSON: {"message":"Order created orderId=12345","orderId":"12345"}
-    }
-
-    // value — только в строке сообщения (без отдельного JSON-поля)
-    public void logOrderStatus(String orderId, String status) {
-        log.info("Order {} status changed to {}", value("orderId", orderId), value("status", status));
-        // JSON: {"message":"Order 12345 status changed to CONFIRMED"}
-        // Отдельных полей orderId/status в JSON нет — используйте keyValue вместо этого
-    }
-
-    // entries — добавить Map как набор полей
-    public void logWithContext(Map<String, Object> context) {
-        log.info("Processing {}", entries(context));
-        // JSON: {"message":"Processing ...","key1":"val1","key2":"val2"}
-    }
-
-    // Markers — для маршрутизации и фильтрации
-    public void logAuditEvent(String userId, String action) {
-        log.info(append("userId", userId).and(append("action", action)),
-            "Audit event");
-        // JSON: {"message":"Audit event","userId":"u-123","action":"DELETE_ORDER"}
-    }
-}
+log.info("Order {}", value("orderId", 12345));
+// {"message":"Order 12345","orderId":12345}
+log.info("Order {}", keyValue("orderId", 12345));
+// {"message":"Order orderId=12345","orderId":12345}
+log.info(append("orderId", 12345), "Order created");
+// {"message":"Order created","orderId":12345}
 ```
 
-**Разница `keyValue` vs `append`:**
-
-| Метод | Влияние на строку сообщения | JSON поле |
-|-------|-----------------------------|-----------|
-| `keyValue("k", v)` | `k=v` добавляется в строку | Да |
-| `value("k", v)` | `v` добавляется в строку | Нет |
-| `append("k", v)` (Marker) | Не влияет | Да |
-| `entries(map)` | Нет | Все ключи map |
-
-**Рекомендация:** использовать `keyValue` для полей, которые нужны и в читаемом тексте и в `JSON`; `append` через `Markers` — для полей только в машинном формате (userId, sessionId в каждой записи через MDC удобнее).
+Примеры показывают только два интересующих нас поля. При наличии плейсхолдера `{}` аргумент участвует в форматировании сообщения. Вызов с маркером оставляет текст сообщения прежним. Для набора полей можно передать `entries(map)`. В составном encoder проверьте, что настроены провайдеры `arguments` для структурированных аргументов и `logstashMarkers` для маркеров. Чтобы проверить результат, разберите выходную строку как JSON и сравните отдельно поле и текст сообщения.
 
 ## Q39. Как работает Log4j2 garbage-free logging?
 
-`Garbage-free logging` — режим `Log4j2`, в котором логирование почти не создаёт мусорных объектов в куче. Зачем: обычный `log.info(...)` на каждый вызов аллоцирует varargs-массив, `StringBuilder`, строки и `LogEvent`; под высокой нагрузкой это давление на `GC`, а паузы `GC` бьют по latency. Log4j2 убирает аллокации, переиспользуя объекты из thread-local пулов и кодируя текст напрямую в буфер. Нужен там, где паузы недопустимы: трейдинг, игровые серверы, low-latency сервисы.
+При интенсивной записи логов временные объекты могут увеличить нагрузку на GC. В установившемся режиме Log4j Core переиспользует объекты через `ThreadLocal`, а совместимый layout может кодировать событие прямо в буфер appender. Эффект зависит от всей цепочки, включая код вызывающей стороны.
 
-Обычный цикл логирования создаёт объекты:
-
-```
-log.info("User {} placed order {}", userId, orderId)
-  → new Object[]{userId, orderId}   // varargs array
-  → StringBuilder для форматирования
-  → String результата
-  → LogEvent объект
+```java
+// userId и orderId уже существуют и имеют тип String.
+logger.info("User {} placed order {}", userId, orderId);
 ```
 
-В `Log4j2 garbage-free` режиме используются:
-- **Thread-local object pool** для `LogEvent` и `StringBuilder`
-- **Direct encoding** — пишет напрямую в буфер без промежуточных строк
-- **Reusable buffer** — `ByteBuffer` переиспользуется между записями
+В Log4j API есть перегрузка для двух аргументов, поэтому этот вызов сам по себе не требует массива varargs. Если вместо готового идентификатора передать `order.toJson()`, сериализация выполнится до входа в логгер. Переиспользование буфера внутри Log4j эту работу не устраняет.
 
-Включение в `log4j2.xml`:
+Для отдельного JVM-процесса параметры задают на старте, например `-Dlog4j2.enableThreadlocals=true -Dlog4j2.garbagefreeThreadContextMap=true`. В servlet-контейнере учитывают жизненный цикл приложения: поток контейнера может удерживать объекты старого загрузчика классов после повторного развёртывания. Поэтому в web-app mode переиспользование через thread-local по умолчанию отключено.
 
-```xml
-<Configuration status="WARN">
-    <Properties>
-        <!-- Включить garbage-free режим -->
-        <Property name="log4j2.garbagefreeThreadContextMap">true</Property>
-        <Property name="log4j2.enableDirectEncoders">true</Property>
-    </Properties>
-    <Appenders>
-        <RollingFile name="RollingFile" fileName="logs/app.log"
-                     filePattern="logs/app.%d{yyyy-MM-dd}.%i.log.gz"
-                     immediateFlush="false"><!-- false для max throughput -->
-            <PatternLayout pattern="%d{ISO8601} %-5level [%t] %logger{36} - %msg%n"/>
-            <SizeBasedTriggeringPolicy size="100 MB"/>
-        </RollingFile>
-    </Appenders>
-</Configuration>
-```
-
-Системные свойства для полного garbage-free:
-
-```bash
--Dlog4j2.garbagefreeThreadContextMap=true
--Dlog4j2.enableDirectEncoders=true
--Dlog4j2.initialReusableMsgSize=128
--Dlog4j2.maxReusableMsgSize=518
-```
-
-Ограничения: не все `Appender` и `Layout` поддерживают garbage-free (например, `JsonLayout` не поддерживает; используйте `JsonTemplateLayout`).
-
-Когда критично: финансовые приложения, игровые серверы, high-frequency trading — где паузы GC недопустимы.
+Чтобы оценить выигрыш, сравните профили аллокаций на одинаковой нагрузке после прогрева. Сохраните тот же layout, набор полей и приёмник. Для RollingFileAppender отдельно измерьте интервал ротации: у архивирования другой профиль аллокаций. [Руководство Log4j по garbage-free logging](https://logging.apache.org/log4j/2.x/manual/garbagefree.html)
 
 ## Q40. Как настроить Graylog / GELF для приёма логов из Java?
 
-`Graylog` — альтернатива ELK/EFK для централизованного логирования с собственным протоколом доставки `GELF` (Graylog Extended Log Format). Ключевое отличие: приложение шлёт логи в Graylog **напрямую** по сети (UDP/TCP) через аппендер, без промежуточного файла и агента вроде Filebeat. Это проще в настройке, но за UDP-простоту платят возможной потерей логов — поэтому для надёжности берут TCP и оборачивают аппендер в async.
+`Graylog` — альтернатива ELK/EFK для централизованного логирования с поддержкой GELF. Спецификация GELF 1.1 требует поля `version`, `host` и `short_message`. Клиенту стоит передавать `timestamp` в секундах Unix с дробной частью. Без него Graylog подставляет время приёма. При задержке доставки на минуту это сдвинет событие на графике. [Спецификация GELF](https://go2docs.graylog.org/current/getting_in_log_data/gelf_format.html).
 
 ```mermaid
 graph LR
@@ -2032,7 +1590,7 @@ graph LR
     GL --> UI[Graylog Web UI]
 ```
 
-`GELF` — компактный `JSON`-формат с обязательными полями: `version`, `host`, `short_message`, `timestamp`.
+Пример отправляет GELF по UDP. В Graylog создайте GELF UDP input на том же порту.
 
 Настройка через `logback-gelf`:
 
@@ -2060,7 +1618,7 @@ implementation 'de.siegmar:logback-gelf:6.0.1'
     </layout>
 </appender>
 
-<!-- Async для надёжности -->
+<!-- Очередь в памяти ограничивает ожидание вызывающего потока. -->
 <appender name="ASYNC_GELF" class="ch.qos.logback.classic.AsyncAppender">
     <queueSize>2048</queueSize>
     <neverBlock>true</neverBlock>
@@ -2087,72 +1645,20 @@ implementation 'de.siegmar:logback-gelf:6.0.1'
 
 ## Q41. Что такое Log Appender для Kafka и когда его применять?
 
-`Kafka Appender` отправляет лог-записи прямо в топик `Kafka`, минуя файлы и агенты сбора. Зачем: `Kafka` как шина даёт то, чего нет у пути «файл → Filebeat → ELK» — буферизацию на брокере (логи переживут падение потребителя), огромный throughput и возможность нескольких независимых потребителей одного потока логов (ELK, алертинг, обогащение через Kafka Streams — одновременно). Цена — сложнее в настройке и при `acks=0` это fire-and-forget с риском потери под перегрузкой брокера, поэтому обязателен fallback-аппендер в файл.
+Kafka appender публикует событие в топик. Группа индексации и группа аналитики могут читать один поток независимо. Отставший потребитель догонит поток, пока нужные записи хранятся на брокере.
 
 ```mermaid
 graph LR
-    APP[Java App] -->|LogstashEncoder JSON| KAFKA[Kafka Topic<br/>app-logs]
-    KAFKA -->|Logstash/Kafka Connect| ES[Elasticsearch]
-    KAFKA -->|другие потребители| ALERT[Alerting Service]
-    KAFKA -->|Stream Processing| ENRICH[Log Enrichment<br/>Kafka Streams]
+    APP[Java application] --> TOPIC[Kafka topic]
+    TOPIC --> INDEX[Search indexer]
+    TOPIC --> ANALYTICS[Analytics consumer]
 ```
 
-Конфигурация с `logback-kafka-appender`:
+Предположим, producer отправил запись и сразу потерял соединение. При `acks=0` он не ждёт ответа брокера. С `acks=1` достаточно подтверждения лидера, который может выйти из строя до репликации. С `acks=all` лидер ждёт подтверждения от текущих синхронных реплик. Например, при факторе репликации 3 и `min.insync.replicas=2` запись с `acks=all` получит ошибку, если в ISR останется только одна реплика. Приложение должно обработать окончательную ошибку отправки, в том числе при асинхронной доставке. [Kafka producer configs](https://kafka.apache.org/41/configuration/producer-configs/#producerconfigs_acks)
 
-```groovy
-// build.gradle
-implementation 'com.github.danielwegener:logback-kafka-appender:0.2.0-RC2'
-implementation 'net.logstash.logback:logstash-logback-encoder:7.4'
-```
+Файловый appender, подключённый к корневому логгеру вместе с Kafka appender, пишет каждое принятое событие. Чтобы восстановить пропущенные записи из файла, нужен процесс, который дочитывает сохранённые данные и учитывает повторы.
 
-```xml
-<!-- logback-spring.xml -->
-<appender name="KAFKA" class="com.github.danielwegener.logback.kafka.KafkaAppender">
-    <encoder class="net.logstash.logback.encoder.LogstashEncoder">
-        <customFields>{"service":"${APP_NAME}","env":"${APP_ENV}"}</customFields>
-    </encoder>
-
-    <!-- Топик -->
-    <topic>app-logs</topic>
-
-    <!-- Ключ партиционирования — по имени сервиса -->
-    <keyingStrategy class="com.github.danielwegener.logback.kafka.keying.HostNameKeyingStrategy"/>
-
-    <deliveryStrategy class="com.github.danielwegener.logback.kafka.delivery.AsynchronousDeliveryStrategy"/>
-
-    <!-- Kafka producer properties -->
-    <producerConfig>bootstrap.servers=kafka:9092</producerConfig>
-    <producerConfig>acks=0</producerConfig><!-- fire-and-forget для логов -->
-    <producerConfig>linger.ms=100</producerConfig>
-    <producerConfig>batch.size=16384</producerConfig>
-    <producerConfig>compression.type=lz4</producerConfig>
-</appender>
-
-<!-- Fallback при недоступности Kafka -->
-<appender name="FAILOVER" class="ch.qos.logback.core.FileAppender">
-    <file>/var/log/myapp/fallback.log</file>
-    <encoder class="net.logstash.logback.encoder.LogstashEncoder"/>
-</appender>
-
-<springProfile name="prod">
-    <root level="INFO">
-        <appender-ref ref="KAFKA"/>
-        <appender-ref ref="FAILOVER"/><!-- дублирование -->
-    </root>
-</springProfile>
-```
-
-Когда применять:
-
-| Сценарий | Kafka Appender | Filebeat → ELK |
-|----------|---------------|----------------|
-| Высокая нагрузка (>100K logs/s) | Хорошо | Ограничено |
-| Real-time обработка логов | Да (stream processing) | Нет |
-| Сложная маршрутизация | Kafka routing | Logstash filter |
-| Надёжность при потере агента | Kafka retention | Нет |
-| Простота настройки | Сложнее | Проще |
-
-Риски: `Kafka Appender` с `acks=0` — это fire-and-forget; потеря логов при перегрузке брокера возможна. Для критичных аудит-логов используйте `acks=1` или стандартный подход через агент.
+Если успешный платёж обязательно должен оставить аудиторскую запись, между фиксацией платежа в БД и вызовом логгера процесс может завершиться. Один способ закрыть этот разрыв состоит в записи платежа и события outbox в одной транзакции БД. Отдельный отправитель повторяет публикацию неподтверждённых событий, а потребитель учитывает повтор по идентификатору события.
 
 ---
 
@@ -2178,9 +1684,7 @@ logging.structured.ecs.service.name=orders
 logging.structured.json.add.corpname=mycorp
 ```
 
-**Чем отличается от ручной настройки (Q10):** там JSON собирался сторонним `LogstashEncoder` через XML-конфиг `Logback`; здесь — нативно, одним property, без зависимостей и без правки `logback-spring.xml`.
-
-**Итог:** на `Spring Boot 3.4+` структурированные логи включаются одной строкой `logging.structured.format.console=ecs`. Сторонний энкодер нужен только для форматов вне встроенного набора (`ecs`/`logstash`/`gelf`).
+При стандартной конфигурации Boot применяет выбранный формат к указанному приёмнику. Для записи в файл задайте также `logging.file.name` или `logging.file.path`. Если приложение определяет appenders в собственном XML, в них нужно подключить структурированный encoder или layout и передать соответствующий формат. Для собственного формата можно реализовать `StructuredLogFormatter`. [Руководство Spring Boot](https://docs.spring.io/spring-boot/reference/features/logging.html#features.logging.structured)
 
 ---
 
