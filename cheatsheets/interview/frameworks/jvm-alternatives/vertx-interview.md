@@ -1,6 +1,6 @@
 ---
 title: "Вопросы на собеседовании: Vert.x"
-description: "Eclipse Vert.x — event-driven, non-blocking JVM toolkit. Verticles, EventBus, async DB clients, multi-reactor pattern, polyglot, сравнение с Netty, Reactor, Akka"
+description: "Eclipse Vert.x для событийных JVM-приложений. Verticles, EventBus, async DB clients, multi-reactor pattern, polyglot, сравнение с Netty, Reactor, Akka"
 tags:
   - interview
   - frameworks
@@ -15,11 +15,11 @@ aliases:
 prerequisites:
   - "[[vertx-basics]]"
 next: []
-updated: "2026-04-25"
+updated: "2026-12-12"
 ---
 # Вопросы на собеседовании: `Vert.x`
 
-`Eclipse Vert.x` — event-driven, non-blocking **toolkit** для построения реактивных приложений на JVM. Не фреймворк, а набор библиотек: HTTP-сервер, async DB-клиенты, event bus, кластеризация. Полиглотный: Java, Kotlin, Scala, Groovy, JavaScript, Ruby. Используется как основа Quarkus, Hibernate Reactive, Camel.
+Eclipse Vert.x объединяет библиотеки для асинхронных JVM-приложений. На примере HTTP-сервиса разберём, какой поток принимает запрос, кто ждёт ответа базы и как сообщить об ошибке запуска. Примеры ориентированы на Vert.x 5.2.4. [Vert.x Core](https://vertx.io/docs/vertx-core/java/)
 
 ## Полезные ссылки
 
@@ -90,723 +90,379 @@ updated: "2026-04-25"
 
 ## Q1. (!) Что такое Vert.x?
 
-`Eclipse Vert.x` — **event-driven, non-blocking toolkit** для JVM: не фреймворк со своим стеком, а набор независимых библиотек, из которых ты собираешь нужное. Ключевое отличие от Spring: Vert.x ничего не навязывает — берёшь только те модули, что требуются.
+Vert.x Core предоставляет сетевой ввод-вывод, таймеры, event bus и модель выполнения обработчиков. Для HTTP-сервиса достаточно создать экземпляр `Vertx`, зарегистрировать обработчик и открыть порт. Маршрутизацию добавляет модуль Vert.x Web. Доступ к PostgreSQL через его сетевой протокол даёт отдельный SQL-клиент. Наличие JDBC-драйвера само по себе не превращает вызов JDBC в неблокирующий.
 
-**Что входит в toolkit:**
-
-- HTTP сервер/клиент
-- Async DB клиенты (без JDBC, на собственных протоколах)
-- Event Bus — внутренний messaging для общения между verticles
-- Кластеризация (Hazelcast, ZooKeeper, Infinispan)
-- Сервисная сетка: service discovery, circuit breaker
-
-**Полиглотный** — Java, Kotlin, Scala, Groovy, JavaScript, Ruby. На практике активнее всего развиваются Java и Kotlin.
-
-**Лёг в основу других технологий** — это лучший показатель зрелости:
-- **Quarkus** (HTTP, DB, EventBus поверх Vert.x)
-- **Hibernate Reactive** (использует Vert.x SQL Client)
-- **Apache Camel** (некоторые компоненты)
-
-**Возраст:** с 2012 (автор — Tim Fox), стал проектом Eclipse Foundation в 2014. Технология зрелая, но нишевее Spring.
+Verticle пригодится, когда компоненту нужен управляемый жизненный цикл. Простой клиент может использовать тот же toolkit без развёртывания verticle. Примеры ниже написаны на Java. Для Kotlin есть интеграция с корутинами. При выборе другого JVM-языка стоит проверить поддержку конкретного модуля и версии.
 
 ## Q2. (!) Чем Vert.x отличается от Spring Boot/WebFlux?
 
-Главное различие — в подходе: **Vert.x это toolkit (даёт инструменты, структуру собираешь сам), а Spring Boot — фреймворк (даёт готовый стек и навязывает свою структуру)**. Отсюда и все остальные отличия.
+Spring Boot настраивает и запускает приложение. WebFlux отвечает за реактивный веб-слой Spring. В Vert.x обработчик можно привязать прямо к HTTP-серверу или зарегистрировать в Router. В WebFlux ту же задачу решают аннотированный контроллер или функциональный маршрут.
 
-| Критерий | Vert.x | Spring Boot |
-|----------|--------|-------------|
-| Тип | Toolkit (набор библиотек) | Фреймворк (полный стек) |
-| DI | Нет встроенного (можно Guice/Spring) | Spring Container |
-| Стиль | Event-driven, callback/Promise | Annotation-based |
-| WebFlux | — | Reactive (Reactor) |
-| Cold start | ~500 ms | 3-15 сек |
-| Memory | ~50-100 MB | 150-300 MB |
-| HTTP | Vert.x Web | Spring MVC / WebFlux |
-| Конфигурация | JSON / programmatic | YAML / properties |
-| Фокус | Low-level control, performance | Productivity, abstractions |
-
-**Вывод одной фразой:** Vert.x выбирают те, кому нужен максимум контроля, низкое потребление памяти и быстрый cold start — и кто готов ради этого писать больше кода руками. Spring Boot выигрывает там, где важнее скорость разработки и богатство готовых абстракций.
+Например, для загрузки заказа по ID обработчик Vert.x получает `Future<Order>` от клиента и формирует ответ после завершения операции. В WebFlux контроллер может вернуть `Mono<Order>`, на который подпишется веб-слой. В обоих случаях синхронный JDBC-вызов на потоке event loop задержит соседние запросы. Для сравнения времени старта и памяти нужны одинаковые зависимости, JVM, лимиты контейнера и критерий готовности сервиса.
 
 ## Q3. (!) Что такое event-driven и non-blocking?
 
-Это две связанные идеи, на которых стоит весь Vert.x.
+Событийная модель определяет, что запускает код. Например, приход HTTP-запроса вызывает зарегистрированный обработчик. Неблокирующий ввод-вывод определяет, чем занят поток во время ожидания. После отправки SQL-запроса асинхронный клиент возвращает управление, и event loop может принять следующий запрос. При получении результата клиент уведомит обработчик завершения.
 
-**Event-driven** — программа не выполняет линейный сценарий, а **реагирует на события**: HTTP-запросы, сообщения из Kafka, срабатывания таймеров. Каждое событие обрабатывает **event loop** — поток, который в цикле забирает события и вызывает их обработчики.
-
-**Non-blocking** — обработчик **не блокирует поток на ожидании I/O**. Вместо «послал запрос в БД и завис, пока не придёт ответ» он регистрирует callback/promise и сразу освобождает поток для следующего события. Когда I/O завершится, event loop вызовет callback и обработка продолжится.
-
-```
-Blocking (Spring MVC):
-  Thread1: запрос → ждёт DB (заблокирован) → отвечает
-  Thread2: запрос → ждёт DB → отвечает
-  → нужно много threads (1 на каждый запрос)
-
-Non-blocking (Vert.x):
-  Thread1: запрос → запускает DB query (callback) → берёт следующий запрос
-  ... DB вернула → Thread1 продолжает обработку первого запроса
-  → нужно мало threads (~ число CPU cores)
-```
-
-**Зачем это нужно:** один поток в блокирующей модели простаивает всё время ожидания I/O, поэтому на 10K соединений нужны 10K потоков (память + context switching). В non-blocking один поток обслуживает тысячи соединений, переключаясь между ними по мере готовности данных.
-
-**Плюс:** десятки тысяч одновременных соединений на 1-2 потоках.
-**Минус (цена):** код сложнее — приходится мыслить в терминах callbacks, promises, async/await вместо линейного кода.
+Если внутри того же HTTP-обработчика вызвать синхронный JDBC-драйвер, вход по-прежнему событийный, но поток будет занят до возврата из драйвера. Оборачивание уже вычисленного результата в `Future.succeededFuture` эту задержку не устраняет. Число открытых соединений само по себе не показывает, сколько обработчиков одновременно требуют процессор.
 
 ## Q4. (!) Что такое verticle?
 
-**Verticle** — единица деплоя и базовый строительный блок Vert.x: компонент с жизненным циклом (`start`/`stop`), который Vert.x разворачивает и привязывает к event loop. По смыслу это аналог «actor» в Akka или «service» в микросервисах, но **в пределах одного JVM**.
+Verticle объединяет компонент и его жизненный цикл. В Vert.x 5 для нового компонента удобно наследовать `VerticleBase`. Метод `start()` возвращает Future, по которому Vert.x определяет исход запуска.
 
 ```java
-public class MyVerticle extends AbstractVerticle {
+class StatusServer extends VerticleBase {
     @Override
-    public void start(Promise<Void> startPromise) {
-        vertx.createHttpServer()
-            .requestHandler(req -> req.response().end("Hello"))
-            .listen(8080)
-            .onSuccess(server -> startPromise.complete())
-            .onFailure(startPromise::fail);
-    }
-
-    @Override
-    public void stop() {
-        // cleanup
+    public Future<?> start() {
+        return vertx.createHttpServer()
+                .requestHandler(request -> request.response().end("ready"))
+                .listen(8080);
     }
 }
-
-// Деплой
-Vertx vertx = Vertx.vertx();
-vertx.deployVerticle(new MyVerticle());
 ```
 
-Ключевые свойства verticle:
+Если привязка порта завершится ошибкой, Future развёртывания тоже завершится ошибкой. Если вернуть успешный Future сразу после вызова `listen`, вызывающая сторона может увидеть успешный запуск до готовности сервера. Vert.x также поддерживает прежний контракт `AbstractVerticle.start(Promise<Void>)`. [Руководство по миграции на Vert.x 5](https://vertx.io/docs/guides/vertx-5-migration-guide/)
 
-- **Изолированы** — не делят состояние напрямую, а общаются только через Event Bus. Это и есть «shared-nothing» модель.
-- **Привязаны к одному event loop** — каждый verticle всегда работает на одном и том же потоке, поэтому внутри него не нужны блокировки (нет конкурентного доступа к его состоянию).
-- **Масштабируются репликами** — один и тот же verticle можно задеплоить в нескольких экземплярах (`setInstances(N)`), распределив их по разным event loops.
+Экземпляры verticle живут в обычной JVM. Для поля одного standard verticle достаточно последовательного доступа из его контекста. Если передать ссылку внешнему потоку или писать в общий static-кэш из нескольких экземпляров, потребуется отдельно обеспечить безопасность общего состояния.
 
 ## Q5. Чем отличаются Standard, Worker и Multi-Threaded Worker verticles?
 
-Это три типа verticle, различающиеся тем, на каком потоке они выполняются и можно ли в них блокировать.
+Standard verticle выполняет свои обработчики на закреплённом event loop. Такой режим подходит для неблокирующего сетевого ввода-вывода. Worker verticle использует пул рабочих потоков. Vert.x вызывает обработчики одного экземпляра последовательно, при этом разные вызовы могут попасть на разные потоки. Поэтому хранить состояние экземпляра в ThreadLocal рискованно.
 
-| Тип | Threading | Когда использовать |
-|-----|-----------|-------------------|
-| **Standard** | Один event loop thread | Default, non-blocking I/O |
-| **Worker** | Worker pool thread | Блокирующая работа (DB JDBC, file I/O) |
-| **Multi-Threaded Worker** | Несколько threads параллельно | Очень тяжёлая параллельная работа (deprecated в 4.0+) |
+Например, для синхронного JDBC-драйвера можно развернуть worker с параметром `new DeploymentOptions().setThreadingModel(ThreadingModel.WORKER)`. Чтобы обслуживать независимые запросы параллельно, используют несколько экземпляров. Полезный параллелизм ограничен также числом соединений с базой. Последовательность вызовов обработчиков сама по себе не сериализует асинхронные операции, которые продолжаются после выхода из обработчика.
 
-```java
-// Worker verticle (Vert.x 4.5+: ThreadingModel; старый setWorker(true) удалён в 5.x)
-vertx.deployVerticle(MyWorkerVerticle.class.getName(),
-    new DeploymentOptions().setThreadingModel(ThreadingModel.WORKER));
-```
-
-**Главное правило выбора:** Standard verticle нельзя блокировать — иначе встанет event loop и Vert.x выдаст warning. Если работа блокирующая по своей природе (JDBC, чтение файла, тяжёлый расчёт) — выноси её в Worker, где блокировать можно, но сообщения для одного экземпляра обрабатываются последовательно (по одному за раз).
-
-**Подводный камень:** Multi-Threaded Worker (несколько потоков параллельно на один verticle) объявлен deprecated в 4.0+ — параллелизм правильнее получать репликами verticle или `executeBlocking` (см. Q8), а не этим режимом.
+Multi-threaded worker встречается в старом коде Vert.x 3. В Vert.x 5 для Java 21+ доступна модель `ThreadingModel.VIRTUAL_THREAD`. Она позволяет ждать Vert.x Future в подходящем виртуальном потоке. На обычном event loop по-прежнему нужно вернуть управление и продолжить обработку после завершения Future. [Модели выполнения verticle](https://vertx.io/docs/vertx-core/java/#_verticle_types)
 
 ## Q6. (!) Как устроен multi-reactor pattern в Vert.x?
 
-Это масштабирование классического Reactor на несколько ядер.
+Один event loop последовательно вызывает обработчики готовых событий. Multi-reactor распределяет контексты между несколькими такими циклами. Экземпляр standard verticle остаётся на назначенном ему цикле. Увеличение пула само по себе не распараллелит обработчик этого экземпляра.
 
-**Классический Reactor pattern** — один event loop thread обрабатывает все события. Просто, но упирается в одно ядро CPU: на многоядерной машине остальные ядра простаивают.
+Например, у сервиса два цикла и три экземпляра standard verticle. Возможное размещение выглядит так:
 
-**Multi-reactor (подход Vert.x)** — поднимается **N event loops** (по умолчанию по 2 на каждое ядро CPU). Каждый verticle жёстко закреплён за одним event loop, а события между разными event loops ходят через Event Bus. Так Vert.x утилизирует все ядра, сохраняя при этом простоту однопоточной модели внутри каждого loop.
-
-```mermaid
-graph LR
-    A[CPU Core 0] --> EL1[Event Loop 1]
-    B[CPU Core 1] --> EL2[Event Loop 2]
-    C[CPU Core 2] --> EL3[Event Loop 3]
-    D[CPU Core 3] --> EL4[Event Loop 4]
-
-    EL1 --> V1[Verticle A]
-    EL2 --> V2[Verticle B]
-    EL3 --> V3[Verticle C]
-    EL4 --> V4[Verticle D]
-
-    V1 -.EventBus.- V2
-    V2 -.EventBus.- V3
+```text
+event loop A   HTTP-обработчики экземпляра 1, таймер экземпляра 3
+event loop B   HTTP-обработчики экземпляра 2
 ```
 
-**Главная гарантия:** конкретный verticle всегда исполняется на одном и том же потоке. Значит, внутри verticle нет конкуренции за его состояние → не нужны `synchronized`, локи и атомики. Это сильно упрощает код по сравнению с классической многопоточностью.
+Если обработчик первого экземпляра долго считает результат, третий позже получит событие таймера. Второй может продолжать работу. Потоки планирует ОС, отдельное ядро каждому циклу не резервируется. Число циклов настраивается через `VertxOptions.setEventLoopPoolSize`. По умолчанию Vert.x использует удвоенное число доступных процессоров.
 
 ## Q7. (!) Золотое правило: почему нельзя блокировать event loop?
 
-**Главное правило Vert.x:** код в standard verticle **никогда не должен блокировать** event loop thread. Причина в том, что один event loop обслуживает тысячи соединений — стоит ему зависнуть на одном блокирующем вызове (`Thread.sleep`, JDBC, чтение файла), как встают ВСЕ запросы, которые он обрабатывает. Один медленный SQL «уронит» весь поток.
+Пока обработчик занимает поток, этот event loop не может начать следующий обработчик. Например, синхронный JDBC-запрос занимает 400 мс. Таймер, готовый через 10 мс после начала запроса, на том же цикле опоздает как минимум на оставшиеся 390 мс. Другой event loop может продолжать обрабатывать свои события.
 
-```java
-// ПЛОХО — блокирует event loop
-vertx.createHttpServer().requestHandler(req -> {
-    Connection conn = DriverManager.getConnection(jdbcUrl); // BLOCK!
-    ResultSet rs = conn.createStatement().executeQuery("SELECT ..."); // BLOCK!
-    req.response().end(formatResult(rs));
-}).listen(8080);
+Неблокирующий SQL-клиент отдаёт управление после запуска запроса. Обработчик результата выполнится позже. Для синхронной библиотеки вызов выносят в рабочий пул (Q8). Тяжёлый расчёт в обработчике тоже задерживает очередь, хотя поток вообще не ждёт ввода-вывода.
 
-// ХОРОШО — async
-vertx.createHttpServer().requestHandler(req -> {
-    pgPool.query("SELECT ...").execute()
-        .onSuccess(rows -> req.response().end(formatResult(rows)))
-        .onFailure(err -> req.response().setStatusCode(500).end(err.getMessage()));
-}).listen(8080);
-```
-
-Vert.x детектирует блокировки больше **2 секунд** и логирует warning (`BlockedThreadChecker`).
-
-**Что нельзя:** `Thread.sleep`, JDBC (синхронный), `Files.read*`, синхронные HTTP-клиенты.
-**Что можно:** Vert.x async API, корутины Kotlin (с `vertx-lang-kotlin-coroutines`), Reactor с правильной schedulers.
+Blocked thread checker периодически проверяет длительность выполнения. Порог и интервал проверки настраиваются. Предупреждение со стеком помогает найти причину. Пример с 400 мс может заметно испортить задержку ответа и при этом ни разу не превысить настроенный порог.
 
 ## Q8. (!) Зачем нужен executeBlocking и как он работает?
 
-`executeBlocking` — штатный способ выполнить блокирующую операцию, не нарушив золотое правило (Q7). Он перебрасывает блокирующий код с event loop на отдельный **worker pool**, а результат возвращает обратно на event loop:
+`executeBlocking` принимает `Callable` и возвращает Vert.x Future. При вызове из standard verticle блокирующая часть идёт в worker pool, а обработчик завершения возвращается в исходный контекст. Например, в HTTP-обработчике имя отчёта можно считать заранее, а синхронное чтение поручить рабочему потоку:
 
 ```java
-vertx.executeBlocking(() -> {
-    // выполняется на worker pool thread
-    return doExpensiveOperation();
-}).onSuccess(result -> {
-    // обратно на event loop
-    httpResponse.end(result);
-});
-// Старая двухколбэчная сигнатура (Handler<Promise>, Handler<AsyncResult>)
-// deprecated в 4.5 и удалена в Vert.x 5 — актуальна Callable-форма.
+String id = request.getParam("id");
+vertx.executeBlocking(() -> reportStore.readText(id), false)
+        .onSuccess(text -> request.response().end(text))
+        .onFailure(error -> request.response().setStatusCode(503).end());
 ```
 
-Под капотом — **внутренний worker pool** (по умолчанию 20 threads), размер настраивается.
+Здесь предполагается, что чтения независимы, хранилище потокобезопасно, а ошибка чтения означает временную недоступность. По умолчанию вызовы из одного контекста выполняются последовательно. Параметр `false` разрешает им пересекаться. Если второй вызов зависит от результата первого, эту зависимость выражают через `compose`.
 
-**Когда применять:** это escape hatch для legacy/синхронного кода, у которого нет async-аналога (старая библиотека, JDBC, тяжёлый CPU-расчёт).
-
-**Подводный камень:** worker pool ограничен. Если гнать в `executeBlocking` весь трафик, пул исчерпается и задачи начнут ждать в очереди — потеряется весь смысл non-blocking. Поэтому правило: чем реже используешь, тем лучше; для регулярного I/O бери async-клиенты Vert.x (Q16).
+Когда все работники заняты, новая операция ждёт свободного потока. Для медленного внешнего сервиса задают тайм-аут в самой библиотеке и ограничивают число принятых задач. Для изоляции такой нагрузки от общего пула можно создать именованный `WorkerExecutor`. [Выполнение блокирующего кода](https://vertx.io/docs/vertx-core/java/#_running_blocking_code)
 
 ## Q9. (!) Что такое Event Bus?
 
-**Event Bus — нервная система Vert.x:** встроенная шина сообщений, через которую verticles общаются друг с другом. Так как verticles изолированы (Q4), Event Bus — основной способ их связать. Обмен идёт по **строковым адресам**: получатель подписывается на адрес, отправитель шлёт сообщение на тот же адрес, не зная, кто его обработает.
+Event Bus связывает отправителей и обработчики через строковый адрес. Для расчёта стоимости доставки обработчик регистрируют на `shipping.quote`. Вызывающий код знает адрес, формат запроса и ответа, но может не знать класс и число экземпляров обработчика. В обычном режиме обмен ограничен экземпляром Vert.x. В кластере адрес может вести на другой узел.
 
-```java
-// Sender
-vertx.eventBus().send("orders.create", JsonObject.of("id", 1, "amount", 100));
-
-// Receiver
-vertx.eventBus().consumer("orders.create", message -> {
-    JsonObject body = (JsonObject) message.body();
-    log.info("Got order: " + body);
-});
-```
-
-**Что даёт Event Bus:**
-- **Decoupling** — отправитель не знает получателя, их можно менять независимо.
-- **request-reply** — модель «вопрос-ответ», по сути локальный RPC (Q10).
-- **publish-subscribe** — один отправитель, много получателей.
-- **Прозрачная распределённость** — в кластерном режиме тот же `send`/`publish` работает между разными JVM (Q21, Q23), код не меняется.
+Шина доставляет сообщения в режиме best effort. Если подписчик был отключён во время публикации, последующая регистрация не воспроизводит прошлое событие. Для подсказки «обнови кэш» этого может быть достаточно при наличии TTL. Если заказ должен обязательно попасть в обработку после сбоя, нужны сохраняемый журнал или очередь и протокол подтверждений. [Гарантии Event Bus](https://vertx.io/docs/vertx-core/java/#_best_effort_delivery)
 
 ## Q10. Чем различаются publish, send и request в Event Bus?
 
-Это три способа отправки сообщения, и выбор зависит от того, скольким получателям шлём и нужен ли ответ.
+Пусть на адресе зарегистрированы три обработчика. `publish` направляет событие каждому из них, поэтому подходит для уведомления активных подписчиков. `send` выбирает одного для обработки команды. Если отправителю нужен результат, `request` также выбирает одного и возвращает Future ответа.
 
 ```java
-EventBus eb = vertx.eventBus();
-
-// publish — всем подписчикам (pub/sub)
-eb.publish("notifications", "Server started");
-
-// send — одному подписчику (round-robin если несколько)
-eb.send("orders.create", order);
-
-// request — синхронный (с reply)
-eb.request("orders.calculate-total", order)
-   .onSuccess(reply -> log.info("Total: " + reply.body()));
+EventBus bus = vertx.eventBus();
+bus.<Integer>consumer("price.double", msg -> msg.reply(2 * msg.body()));
+Future<Integer> total = bus.<Integer>request("price.double", 21)
+        .map(Message::body);
 ```
 
-| Метод | Получатели | Reply |
-|-------|------------|-------|
-| `publish` | Все | Нет |
-| `send` | Один (round-robin) | Нет |
-| `request` | Один | Да (через `Future`) |
-
-**Как выбрать:**
-- `publish` — событие, которое должны узнать все (broadcast): «сервер запустился», инвалидация кэша.
-- `send` — задача одному обработчику; если их несколько, нагрузка балансируется round-robin (грубый load balancing).
-- `request` — нужен ответ обратно (расчёт, валидация); фактически RPC поверх Event Bus, результат приходит в `Future`.
+После регистрации обработчика успешный результат в этом примере равен 42. Если подходящих обработчиков нет, запрос может завершиться ошибкой `NO_HANDLERS`. Если обработчик получил команду и не успел ответить, возможен `TIMEOUT`. Для команды с записью тайм-аут оставляет исход неопределённым. При повторе используют тот же ключ операции и проверяют его в рамках транзакции записи.
 
 ## Q11. Как передавать через Event Bus нестандартные типы (codecs)?
 
-Event Bus умеет сериализовать только известные ему типы: `String`, `Buffer`, `JsonObject`, `JsonArray` и примитивы. Чтобы послать свой класс, нужно научить шину его кодировать — для этого реализуют **MessageCodec**: он описывает, как объект превратить в байты (`encodeToWire`) и обратно (`decodeFromWire`).
+Для сообщения с полями проще сначала рассмотреть встроенный `JsonObject`. Например, отправитель и получатель договариваются о числовом поле `customerId`. Если нужен типизированный объект, регистрируют `MessageCodec`. Для типа `record CustomerId(long value) {}` можно выбрать фиксированный двоичный формат:
 
 ```java
-public class UserCodec implements MessageCodec<User, User> {
-    @Override
-    public void encodeToWire(Buffer buffer, User user) {
-        // serialize User to bytes
+class CustomerIdCodec implements MessageCodec<CustomerId, CustomerId> {
+    public void encodeToWire(Buffer out, CustomerId id) {
+        out.appendLong(id.value());
     }
 
-    @Override
-    public User decodeFromWire(int pos, Buffer buffer) {
-        // deserialize
+    public CustomerId decodeFromWire(int pos, Buffer in) {
+        return new CustomerId(in.getLong(pos));
     }
 
-    @Override
-    public User transform(User user) {
-        return user; // local case — no copy
-    }
-
-    @Override public String name() { return "userCodec"; }
-    @Override public byte systemCodecID() { return -1; }
+    public CustomerId transform(CustomerId id) { return id; }
+    public String name() { return "customer-id-v1"; }
+    public byte systemCodecID() { return -1; }
 }
-
-// Регистрация
-vertx.eventBus().registerDefaultCodec(User.class, new UserCodec());
 ```
 
-**Нюанс `transform`:** для локальной доставки (внутри одного JVM) сериализация избыточна — метод `transform` позволяет отдать объект как есть или сделать копию, без прогона через байты. Полная сериализация через wire включается только в кластерном режиме, когда сообщение реально уходит по сети (Q23).
+Регистрация через `bus.registerDefaultCodec(CustomerId.class, new CustomerIdCodec())` связывает тип тела с кодеком. При локальной доставке вызывается `transform`. Возврат того же экземпляра здесь безопасен, поскольку поле примитивное и неизменно. Объект со списком, который отправитель продолжает менять, потребует копии вложенного списка либо неизменяемого представления данных.
 
-**Практичная альтернатива:** часто проще не писать codec, а гонять данные как `JsonObject` — это работает «из коробки» и сразу совместимо с кластером.
+Для межузловой доставки нужен совместимый кодек на обоих концах. Декодер читает с переданной позиции `pos`, поэтому работает и при ненулевом смещении в буфере. Локальный тест проходит через `transform` и не проверяет этот случай. Для проверки формата можно дописать ID в буфер с префиксом и прочитать его с позиции сразу за префиксом. [Контракт MessageCodec](https://vertx.io/docs/apidocs/io/vertx/core/eventbus/MessageCodec.html)
 
 ## Q12. (!) Как создать HTTP-сервер в Vert.x?
 
-HTTP-сервер создаётся одним вызовом `vertx.createHttpServer()`, а вся обработка крутится вокруг `requestHandler` — колбэка, который Vert.x зовёт на каждый входящий запрос. `listen` возвращает `Future`, так что старт сервера тоже асинхронный:
+У HTTP-сервера есть два разных момента готовности. Вызов `requestHandler` задаёт поведение для входящего запроса. Успех Future от `listen` означает, что сервер открыл порт. Это удобно использовать в тесте, где операционная система выбирает свободный порт:
 
 ```java
-HttpServer server = vertx.createHttpServer();
-server.requestHandler(req -> {
-    HttpServerResponse response = req.response();
-    response.putHeader("content-type", "text/plain");
-    response.end("Hello, World!");
-});
-server.listen(8080)
-      .onSuccess(s -> log.info("Server listening on port " + s.actualPort()))
-      .onFailure(err -> log.error("Failed to start", err));
+Future<HttpServer> started = vertx.createHttpServer()
+        .requestHandler(req -> req.response()
+                .putHeader("content-type", "text/plain; charset=utf-8")
+                .end("готов"))
+        .listen(0, "127.0.0.1");
 ```
 
-Под капотом — **Netty**: Vert.x даёт упрощённый высокоуровневый API поверх него. Для голого `requestHandler` подходят простые случаи; для роутинга, парсинга тела и middleware используют `vertx-web` (Q13).
+В тесте получают номер через `started` после успешного завершения и вызывают `actualPort()` у сервера. Для запуска внутри verticle этот же Future можно вернуть из `start()` (Q4). Если приложение должно принимать запросы на конкретном порту и тот уже занят другим процессом, ошибка открытия попадёт вызывающему коду.
 
 ## Q13. (!) Как устроена маршрутизация через Vert.x Web?
 
-Голый `requestHandler` (Q12) не умеет разбирать пути и параметры — для этого есть модуль `vertx-web`. Его ядро — `Router`: ты регистрируешь обработчики на методы и пути (`get`, `post`, path-параметры через `:id`), а запросы проходят по цепочке handlers сверху вниз. Помимо роутинга `vertx-web` даёт парсинг тела, сессии, статику и шаблоны:
+Vert.x Core даёт обработчику путь и метод запроса. Модуль Vert.x Web добавляет Router, который сам сопоставляет метод и шаблон пути, извлекает параметры и передаёт запрос по цепочке. Например, для `GET /users/42` обработчик ниже получает строку `42`:
 
 ```java
 Router router = Router.router(vertx);
-
-router.get("/").handler(ctx -> ctx.response().end("Hello"));
-router.get("/users/:id").handler(ctx -> {
-    String id = ctx.pathParam("id");
-    ctx.response().end("User: " + id);
-});
-
-// Body handling
-router.route().handler(BodyHandler.create());
-router.post("/users").handler(ctx -> {
-    JsonObject body = ctx.body().asJsonObject();
-    ctx.response().setStatusCode(201).end(body.encode());
-});
-
-// Static files
-router.route("/static/*").handler(StaticHandler.create("webroot"));
-
-vertx.createHttpServer().requestHandler(router).listen(8080);
+router.get("/users/:id").handler(ctx ->
+        ctx.response().end(ctx.pathParam("id")));
+router.post("/length")
+        .handler(BodyHandler.create().setBodyLimit(8192))
+        .handler(ctx -> ctx.response().end(
+                Integer.toString(ctx.body().buffer().length())));
 ```
 
-**Аналогия:** модель та же, что у **Express.js** в Node.js — цепочка middleware, где каждый handler либо отвечает, либо передаёт управление дальше (`ctx.next()`). Тем, кто знает Express, `vertx-web` будет интуитивно понятен.
+Router передают в `requestHandler(router)`. В примере POST возвращает число байт тела. BodyHandler должен сработать до чтения тела и ограничивает его размер 8192 байтами. Для раздачи файлов есть StaticHandler. По умолчанию маршруты проверяются в порядке регистрации. Если собственный промежуточный обработчик лишь добавил атрибут в контекст, он вызывает `ctx.next()`. Иначе цепочка на нём остановится и ответ придётся завершить ему самому. [Vert.x Web](https://vertx.io/docs/vertx-web/java/)
 
 ## Q14. Как Vert.x поддерживает WebSocket?
 
-WebSocket в Vert.x — встроенная возможность HTTP-сервера: вешаешь `webSocketHandler`, и Vert.x сам обрабатывает upgrade-handshake, отдавая тебе объект соединения с колбэками на входящие сообщения (`handler`) и закрытие (`closeHandler`):
+После успешного согласования протокола HTTP-сервер передаёт соединение в `webSocketHandler`. Затем обе стороны могут отправлять сообщения независимо. Обработчик полного текстового сообщения удобен для эхо-сервиса, поскольку одно сообщение может состоять из нескольких кадров:
 
 ```java
-vertx.createHttpServer().webSocketHandler(ws -> {
-    log.info("Client connected: " + ws.remoteAddress());
-    ws.handler(buffer -> ws.writeTextMessage("Echo: " + buffer.toString()));
-    ws.closeHandler(v -> log.info("Client disconnected"));
-}).listen(8080);
-
-// SockJS — fallback для старых браузеров (long polling, etc.)
-SockJSHandler sockJSHandler = SockJSHandler.create(vertx);
-router.route("/eventbus/*").subRouter(
-    sockJSHandler.bridge(BridgeOptions.builder().build())
-);
+HttpServer server = vertx.createHttpServer();
+server.webSocketHandler(socket ->
+        socket.textMessageHandler(text -> socket.writeTextMessage(text)));
 ```
 
-**SockJS** — это слой совместимости: WebSocket с автоматическим fallback на long polling и другие транспорты для окружений/прокси, где «чистый» WebSocket недоступен. А **SockJS bridge** идёт дальше — пробрасывает Event Bus прямо в браузер: фронтенд может слать и получать сообщения по тем же адресам, что и серверные verticles (с настраиваемыми правилами доступа).
+Сервер начинает принимать соединения после `listen`. Для проверки доступа до открытия соединения предусмотрен `webSocketHandshakeHandler`: по результату проверки он принимает или отклоняет handshake. Через `closeHandler` удобно удалить соединение из списка подписчиков при отключении клиента.
+
+Если браузеру нужны запасные транспорты, у Vert.x Web есть SockJS. Мост SockJS к Event Bus решает отдельную задачу: он разрешает обмен с адресами шины по заданным правилам. Для обычного WebSocket эхо-сервиса мост не требуется. [WebSocket в Vert.x Core](https://vertx.io/docs/vertx-core/java/#_websockets)
 
 ## Q15. Поддерживает ли Vert.x HTTP/2 и gRPC?
 
-Да, оба поддерживаются нативно. **HTTP/2** включается через `HttpServerOptions` — обычно с TLS и ALPN (по нему клиент и сервер договариваются о протоколе на этапе TLS-handshake):
+Vert.x HTTP-сервер поддерживает HTTP/2. При TLS клиент и сервер могут согласовать `h2` через ALPN. Если перед сервисом стоит прокси, клиентское соединение и соединение от прокси до приложения могут использовать разные версии HTTP. Версию на входе приложения показывает `req.version()`.
 
-```java
-// HTTP/2 server
-HttpServerOptions options = new HttpServerOptions()
-    .setUseAlpn(true)
-    .setSsl(true)
-    .setKeyStoreOptions(...);
-
-vertx.createHttpServer(options)
-    .requestHandler(req -> req.response().end("HTTP/2 response"))
-    .listen(8443);
-```
-
-**gRPC** — через `vertx-grpc`:
-
-```java
-VertxServer server = VertxServerBuilder
-    .forAddress(vertx, "localhost", 8080)
-    .addService(new MyServiceImpl())
-    .build();
-```
-
-**Компромисс по gRPC:** `vertx-grpc` даёт async-интеграцию gRPC в реактивную модель Vert.x, но экосистема и сообщество здесь меньше, чем у `grpc-java` напрямую. Если gRPC — центральная часть системы и нужен весь зоопарк его инструментов, многие берут `grpc-java`; `vertx-grpc` удобен, когда уже сидишь на Vert.x.
+gRPC задаёт контракт поверх транспорта. Например, для метода `GetPrice` контракт описывает тип запроса, сообщения ответа и статус RPC. Возврат произвольного JSON через HTTP/2 не реализует этот контракт. В Vert.x 5 для серверной части используют модуль `vertx-grpc-server`: регистрируют обработчик RPC в `GrpcServer` и передают этот сервер в `requestHandler` HTTP-сервера. Для типизированного сервиса код генерируют из файла `.proto`. Проверить всю цепочку можно вызовом конкретного метода через клиентский stub и проверкой ответа и статуса RPC. [Vert.x gRPC](https://vertx.io/docs/vertx-grpc/java/)
 
 ## Q16. (!) Что такое async DB-клиенты в Vert.x?
 
-Это собственные **non-blocking** клиенты к базам, написанные с нуля, без JDBC. JDBC синхронный по своей природе (вызов блокирует поток до ответа БД), поэтому он не годится для event loop. Vert.x вместо этого реализует сетевые протоколы БД напрямую — запрос возвращает `Future`, а поток освобождается на время ожидания ответа:
+Реактивный клиент PostgreSQL работает по сетевому протоколу базы. Пока сервер БД выполняет SQL, event loop может обслуживать другие события. Внешне похожий Future может возвращать и адаптер над JDBC. В таком случае на время синхронного вызова занят работник пула. Выбор драйвера влияет на то, какой ресурс закончится под нагрузкой.
+
+В Vert.x 5 пул PostgreSQL создают через builder. В примере `connectOptions` содержит параметры подключения, а запрос получает идентификатор отдельным параметром:
 
 ```java
-PgConnectOptions connectOptions = new PgConnectOptions()
-    .setPort(5432)
-    .setHost("localhost")
-    .setDatabase("mydb")
-    .setUser("user")
-    .setPassword("pass");
-
-PoolOptions poolOptions = new PoolOptions().setMaxSize(5);
-SqlClient client = PgPool.client(vertx, connectOptions, poolOptions);
-// В Vert.x 4.5+ появился builder-стиль: PgBuilder.pool().connectingTo(...).using(vertx).build()
-
-client.query("SELECT * FROM users")
-    .execute()
-    .onSuccess(rows -> {
-        for (Row row : rows) {
-            log.info("User: " + row.getString("name"));
-        }
-    })
-    .onFailure(err -> log.error("Query failed", err));
+Pool pool = PgBuilder.pool()
+        .using(vertx)
+        .connectingTo(connectOptions)
+        .with(new PoolOptions().setMaxSize(5))
+        .build();
+Future<RowSet<Row>> result = pool
+        .preparedQuery("SELECT name FROM customers WHERE id = $1")
+        .execute(Tuple.of(42));
 ```
 
-**Поддерживаемые БД:** PostgreSQL, MySQL, MongoDB, Cassandra, Redis, SQL Server, IBM Db2, Oracle.
-
-**Ключевой вывод:** именно отказ от JDBC в пользу собственных протоколов делает эти клиенты по-настоящему non-blocking — в отличие от «обёрток над JDBC», которые на самом деле прячут блокирующий вызов в worker pool.
+Если пользователь с таким ID отсутствует, SELECT успешно вернёт пустой набор. Ошибка соединения завершит Future с ошибкой. При выборе модулей различайте семейство SQL-клиентов и клиенты для других хранилищ: Redis и MongoDB имеют собственные команды и API. [Клиент PostgreSQL](https://vertx.io/docs/vertx-pg-client/java/)
 
 ## Q17. Как работают пул соединений и транзакции в Vert.x SQL Client?
 
-Соединения дорогие, поэтому их держат в **пуле** (`PgPool`), а не открывают на каждый запрос. Транзакции оборачивают через `withTransaction`: внутри лямбды все запросы идут на одном соединении, а Vert.x сам решает commit/rollback по итоговому `Future`:
+Пул выдаёт соединение на время операции и затем использует его повторно. Два независимых запроса через `pool` могут получить разные соединения. Для атомарной записи заказа и строки аудита `withTransaction` выдаёт один клиент на всю транзакцию:
 
 ```java
-// Pool с автоматическим management
-PgPool pool = PgPool.pool(vertx, connectOptions, poolOptions);
-
-// Transactional API
-pool.withTransaction(client -> {
-    return client.preparedQuery("INSERT INTO users (name) VALUES ($1)")
-                 .execute(Tuple.of("Alice"))
-                 .compose(result ->
-                     client.preparedQuery("INSERT INTO audit (action) VALUES ($1)")
-                           .execute(Tuple.of("user_created"))
-                 );
-}).onSuccess(v -> log.info("Transaction committed"))
-  .onFailure(err -> log.error("Transaction rolled back", err));
+Future<Void> saved = pool.withTransaction(tx ->
+        tx.preparedQuery("INSERT INTO orders(id) VALUES ($1)")
+                .execute(Tuple.of(orderId))
+                .compose(rows -> tx.preparedQuery(
+                        "INSERT INTO order_audit(order_id) VALUES ($1)")
+                        .execute(Tuple.of(orderId)))
+                .mapEmpty());
 ```
 
-**Главная идея `withTransaction`:** если итоговый `Future` успешен — транзакция коммитится, если завершился ошибкой — откатывается. Не нужно вручную писать `BEGIN`/`COMMIT`/`ROLLBACK` и помнить про откат в catch — это снимает классический источник багов с забытым rollback.
+Если запись аудита нарушит ограничение таблицы, ошибка дойдёт до Future из лямбды, и клиент инициирует rollback. Если обе записи успешны, клиент инициирует commit. Прикладной код сообщает об успехе после завершения внешнего `saved`. Запуск второго запроса через `pool` вместо `tx` выводит его из этой транзакции. При пуле размером в одно соединение такой запрос может ждать именно то соединение, которое уже удерживает первая операция. [Транзакции Vert.x SQL Client](https://vertx.io/docs/vertx-pg-client/java/#_simplified_transaction_api)
 
 ## Q18. (!) Как устроены Future и Promise в Vert.x?
 
-Vert.x использует **свои** `Future` и `Promise` (`io.vertx.core.Future`/`Promise`), а не `CompletableFuture` из JDK. Разделение ролей классическое: **Promise — пишущая сторона** (продюсер вызывает `complete`/`fail`), **Future — читающая** (консьюмер вешает `onSuccess`/`onFailure`). Это две стороны одного асинхронного результата.
+Операция завершается один раз. Через `Promise<T>` производитель записывает результат или ошибку. Через `Future<T>` вызывающий код получает результат и связывает его со следующим шагом. Например, адаптер к таймеру отдаёт вызывающему только Future.
 
 ```java
-Future<String> future = someAsyncOperation();
-future.onSuccess(result -> log.info(result))
-      .onFailure(err -> log.error(err));
-
-// Promise — для производства Future
-Promise<String> promise = Promise.promise();
-promise.complete("hello");
-Future<String> f = promise.future();
+Future<Void> delay(Vertx vertx, long millis) {
+    Promise<Void> done = Promise.promise();
+    vertx.setTimer(millis, id -> done.complete());
+    return done.future();
+}
 ```
 
-По духу API близок к JavaScript Promise: поддерживает цепочки (`compose`), композицию и обработку ошибок (Q19). Почему свой тип, а не `CompletableFuture`? Vert.x-future исполняет колбэки на «правильном» event loop (context-aware) — это вписывается в multi-reactor модель, а `CompletableFuture` об этом ничего не знает.
+Если завершить обещание могут два события, например ответ и тайм-аут, `tryComplete` и `tryFail` возвращают признак того, какое событие победило. Сам тайм-аут не отменяет внешнюю операцию. При адаптации библиотечного `CompletionStage` из обработчика verticle передайте его контекст в `Future.fromCompletionStage(stage, context)`, если продолжение обращается к состоянию verticle. Перегрузка без контекста может вызвать продолжение в потоке, завершившем stage. [Vert.x Core](https://vertx.io/docs/vertx-core/java/)
 
 ## Q19. Как комбинировать Future в Vert.x?
 
-Реальные сценарии редко состоят из одной async-операции — их нужно соединять. Vert.x даёт для этого несколько примитивов, и выбор зависит от того, последовательны операции или параллельны:
-
-- `compose` — **последовательная** цепочка: следующий шаг получает результат предыдущего (аналог `flatMap`).
-- `CompositeFuture.all` — **параллельный** запуск: ждём, пока завершатся все.
-- `recover` — обработка ошибки с подстановкой fallback-значения.
+Если второму запросу нужен результат первого, используйте `compose`. Если результат уже можно вычислить синхронно, используйте `map`. Здесь метод возвращает Future отправки письма, а ошибка поиска пользователя или заказов прерывает цепочку до отправки.
 
 ```java
-// Sequential composition
-Future<String> result = client.findUser(1)
-    .compose(user -> orderService.findOrders(user.id))
-    .compose(orders -> emailService.send(user, orders));
-
-// Parallel composition (CompositeFuture)
-Future<User> userFuture = userService.find(1);
-Future<List<Order>> ordersFuture = orderService.findAll(1);
-CompositeFuture.all(userFuture, ordersFuture).onSuccess(cf -> {
-    User u = cf.resultAt(0);
-    List<Order> orders = cf.resultAt(1);
-});
-
-// Error recovery
-future.recover(err -> Future.succeededFuture("fallback"));
-
-// Timeout (через vert.x core)
-vertx.setTimer(5000, id -> {
-    if (!future.isComplete()) {
-        promise.fail("Timeout");
-    }
-});
+return users.find(id).compose(user ->
+    orders.findByUser(user.id()).compose(items ->
+        mail.sendSummary(user.email(), items)));
 ```
+
+Чтобы независимо получить профиль и настройки, вызовите оба клиента и передайте полученные Future в `Future.all(profile, settings)`. Операции запускают клиенты. Агрегат завершается успешно после обоих результатов или с ошибкой при первом сбое. Второй запрос при этом может продолжаться. Если надо дождаться исхода каждого запроса даже при сбое, используйте `Future.join`.
+
+Через `recover` можно вернуть другой Future после ошибки. Например, при недоступности сервиса оформления допустима тема по умолчанию. Подмена любой ошибки пустым списком заказов показала бы пользователю ложную историю покупок. [Vert.x Future](https://vertx.io/docs/apidocs/io/vertx/core/Future.html)
 
 ## Q20. Как Vert.x интегрируется с RxJava, Mutiny и Kotlin coroutines?
 
-Базовый callback/Future-стиль для длинных цепочек вырождается в «callback hell». Чтобы этого избежать, Vert.x даёт официальные **мосты (bridges)** к популярным reactive-библиотекам — параллельные пакеты (`io.vertx.rxjava3`, `io.vertx.mutiny`), где те же API возвращают типы выбранной библиотеки:
+Один ответ HTTP удобно представить как Future, RxJava `Single` или Mutiny `Uni`. Для потока элементов с управлением спросом подходят `Flowable` и `Multi`. При использовании сгенерированных RxJava 3 и Mutiny API учитывайте момент подписки. Метод, возвращающий ленивую операцию, позволяет сначала собрать цепочку, а затем запустить её подпиской. Mutiny-привязки поддерживает SmallRye. [Vert.x RxJava 3](https://vertx.io/docs/vertx-rx/java3/) и [SmallRye Mutiny Vert.x Bindings](https://smallrye.io/smallrye-mutiny-vertx-bindings/latest/)
 
-**RxJava 3:**
-
-```java
-import io.vertx.rxjava3.core.Vertx;
-import io.vertx.rxjava3.core.http.HttpServer;
-
-Vertx vertx = Vertx.vertx();
-HttpServer server = vertx.createHttpServer();
-server.requestHandler(req -> req.response().rxEnd("Hello").subscribe());
-```
-
-**Mutiny** (используется в Quarkus):
-
-```java
-import io.vertx.mutiny.core.Vertx;
-Uni<HttpServer> server = vertx.createHttpServer().listen(8080);
-```
-
-**Kotlin Coroutines:**
+В Kotlin расширение `coAwait()` приостанавливает корутину до завершения Future и выбрасывает исключение при ошибке. Например, запуск verticle завершается после привязки порта. Другие обработчики могут работать, пока корутина ждёт.
 
 ```kotlin
-class MyVerticle : CoroutineVerticle() {
+class HealthServer : CoroutineVerticle() {
     override suspend fun start() {
-        vertx.createHttpServer().requestHandler { req ->
-            launch { handleRequest(req) }
-        }.coAwait()
-    }
-
-    suspend fun handleRequest(req: HttpServerRequest) {
-        val data = pgPool.query("SELECT ...").execute().coAwait()
-        req.response().end("Done")
+        vertx.createHttpServer()
+            .requestHandler { it.response().end("ok") }
+            .listen(8080)
+            .coAwait()
     }
 }
 ```
 
-**Рекомендация по выбору:**
-- **RxJava 3 / Mutiny** — если команда уже мыслит в потоках (`Flowable`/`Uni`/`Multi`); Mutiny к тому же родной для Quarkus.
-- **Kotlin Coroutines** — самый удобный вариант: `coAwait()` превращает async-вызовы в обычный последовательный код без вложенных колбэков, сохраняя non-blocking. Если стек на Kotlin — это лучший выбор.
+Обычный синхронный вызов JDBC внутри suspend-функции по-прежнему занимает поток. Для него нужен выделенный исполнитель или замена на асинхронный драйвер. [Vert.x Kotlin coroutines](https://vertx.io/docs/vertx-lang-kotlin-coroutines/kotlin/)
 
 ## Q21. (!) Что такое clustering в Vert.x?
 
-**Clustering** объединяет несколько Vert.x-инстансов (разные JVM, разные машины) в один логический кластер, после чего **Event Bus работает между ними прозрачно**. Главная ценность: код общения между verticles не меняется — тот же `send`/`publish`/`request`, что и локально, но сообщение может уйти на другую ноду. Распределённость становится деталью конфигурации, а не кода.
+Кластер позволяет экземплярам Vert.x находить обработчики Event Bus на других узлах. Например, HTTP-шлюз в одной JVM вызывает `request("price.lookup", sku)`, а зарегистрированный обработчик в другой JVM отвечает ценой. Участники должны видеть друг друга через механизм обнаружения и иметь сетевой доступ к объявленным адресам Event Bus.
 
 ```java
-Vertx.clusteredVertx(new VertxOptions(), ar -> {
-    if (ar.succeeded()) {
-        Vertx vertx = ar.result();
-        vertx.eventBus().send("cluster-address", "Hello cluster");
-    }
-});
+Future<Vertx> node = Vertx.builder()
+    .withClusterManager(new HazelcastClusterManager())
+    .buildClustered();
 ```
 
-После кластеризации `eventBus.send("address", ...)` — отправит сообщение **в любую** инстанцию кластера, где есть consumer на этот адрес.
-
-**Применение:** distributed system, где не нужен полноценный Kafka/RabbitMQ — простой messaging внутри своих сервисов.
+Успешное завершение Future означает, что экземпляр запущен в кластере. У готовности обработчика отдельный срок жизни. Если сервис цен ещё не подписался на адрес, запрос может завершиться ошибкой отсутствия обработчиков. [Vert.x Core](https://vertx.io/docs/vertx-core/java/)
 
 ## Q22. Что такое cluster manager и какие они бывают (Hazelcast, Infinispan, ZK)?
 
-Сам Vert.x не реализует механику кластера — он делегирует её **cluster manager**. Это подключаемый компонент, который отвечает за обнаружение нод, членство в кластере, разделяемые структуры данных и реестр адресов Event Bus (кто на каком узле слушает). Реализаций несколько, и выбирают их по тому, что уже есть в инфраструктуре:
+Cluster manager отслеживает состав кластера, распространяет сведения о подписках и предоставляет распределённые структуры данных. Когда узел узнаёт адрес получателя, байты сообщения передаёт транспорт Event Bus. Поэтому исправное обнаружение узлов ещё не доказывает, что TCP-соединение между ними доступно. [Vert.x Core](https://vertx.io/docs/vertx-core/java/)
 
-| Manager | Особенности |
-|---------|-------------|
-| **Hazelcast** | Default, in-memory data grid |
-| **Infinispan** | Red Hat, аналог Hazelcast |
-| **Apache Ignite** | High-performance |
-| **ZooKeeper** | Через `vertx-zookeeper` |
-
-```xml
-<dependency>
-    <groupId>io.vertx</groupId>
-    <artifactId>vertx-hazelcast</artifactId>
-</dependency>
-```
-
-```java
-ClusterManager mgr = new HazelcastClusterManager();
-VertxOptions options = new VertxOptions().setClusterManager(mgr);
-Vertx.clusteredVertx(options, ...);
-```
-
-**Как выбрать:** `Hazelcast` — дефолт, работает «из коробки» без внешних сервисов; `Infinispan` берут в Red Hat-стеках (Quarkus); `Ignite` — когда нужна максимальная производительность data grid; `ZooKeeper` — если он уже есть в инфраструктуре и хочется единого источника для членства.
+Для примера в Q21 понадобится зависимость `io.vertx:vertx-hazelcast` и настройки обнаружения Hazelcast для среды запуска. В документации Vert.x 5 также перечислены Infinispan и Apache Ignite. ZooKeeper встречается в материалах Vert.x 4. При переносе такой конфигурации нужно отдельно установить, поддерживает ли конкретный модуль выбранную версию Vert.x. [Hazelcast](https://vertx.io/docs/vertx-hazelcast/java/), [Infinispan](https://vertx.io/docs/vertx-infinispan/java/) и [ZooKeeper для Vert.x 4](https://vertx.io/docs/4.5.22/vertx-zookeeper/java/)
 
 ## Q23. Как работает распределённый Event Bus?
 
-После включения clustering (Q21) вызовы `send`, `publish`, `request` работают **между JVM**: сообщение сериализуется и уходит получателю по TCP. Для разработчика API не меняется — меняется лишь то, что под капотом добавляются сеть и сериализация. Из этого вытекают и ограничения.
+При отправке на удалённый адрес Event Bus выбирает получателя по известным подпискам. Одно сообщение `send` адресуется одному обработчику, `publish` рассылает его подписчикам. Для пользовательского типа отправитель кодирует тело, а получатель декодирует его. При постепенном обновлении версий приложения обе стороны должны понимать формат друг друга. См. Q11.
 
-**Подводные камни:**
-- **Медленнее локального Event Bus** — добавляется network overhead (сериализация + TCP).
-- **Нужны MessageCodec для custom-типов** (Q11) — по сети объект надо реально превратить в байты, локального `transform` уже недостаточно.
-- **Доставка at-most-once** — гарантий нет: при падении ноды или обрыве сети сообщение может потеряться. Persistence и ретраев тоже нет.
-
-**Когда использовать (компромисс):** для простого внутрисервисного messaging — отлично, экономит целый брокер. Но для **mission critical** (платежи, заказы), где недопустима потеря сообщения, нужны Kafka/RabbitMQ с гарантиями доставки и хранением.
+Предположим, узел зарезервировал товар и упал до отправки ответа. Отправитель увидит тайм-аут и не сможет по нему определить исход бронирования. Безопасный повтор требует устойчивого идентификатора команды и атомарного сохранения результата вместе с изменением остатка. Если команда должна пережить отключение получателя, потребуется устойчивое хранение до обработки и протокол подтверждения. Сам Event Bus доставляет сообщения по принципу best effort. [Vert.x Event Bus](https://vertx.io/docs/vertx-core/java/#event_bus)
 
 ## Q24. (!) Как тестировать Vert.x с JUnit 5?
 
-Главная проблема тестов async-кода: метод теста завершается раньше, чем отработают колбэки, — и assert либо не выполнится, либо упадёт в чужом потоке. Vert.x решает это парой `VertxExtension` + `VertxTestContext`: расширение инжектит `Vertx` и контекст в параметры теста, а контекст заставляет JUnit ждать явного сигнала о завершении.
+JUnit должен получить и результат проверки, и ошибку любого асинхронного шага. Расширение `VertxExtension` предоставляет тесту экземпляр Vert.x и ждёт завершения `VertxTestContext`. Например, тест поднимает сервер на свободном порту и проверяет статус ответа по сети.
 
 ```java
 @ExtendWith(VertxExtension.class)
-class MyVerticleTest {
+class HealthTest {
     @Test
-    void testStart(Vertx vertx, VertxTestContext testContext) {
-        vertx.deployVerticle(new MyVerticle())
-            .onSuccess(id -> {
-                vertx.createHttpClient().request(HttpMethod.GET, 8080, "localhost", "/")
-                    .compose(req -> req.send())
-                    .onSuccess(response -> {
-                        testContext.verify(() -> {
-                            assertEquals(200, response.statusCode());
-                            testContext.completeNow();
-                        });
-                    });
-            })
-            .onFailure(testContext::failNow);
+    void respondsWithNoContent(Vertx vertx, VertxTestContext ctx) {
+        var client = vertx.createHttpClient();
+        vertx.createHttpServer()
+            .requestHandler(req -> req.response().setStatusCode(204).end())
+            .listen(0, "127.0.0.1")
+            .compose(server -> client.request(HttpMethod.GET, server.actualPort(),
+                "127.0.0.1", "/health"))
+            .compose(req -> req.send())
+            .onComplete(ctx.succeeding(response -> ctx.verify(() -> {
+                assertEquals(204, response.statusCode());
+                ctx.completeNow();
+            })));
     }
 }
 ```
 
-**Как это работает:** тест блокируется до `completeNow()` (успех) или `failNow(error)` (провал) — поэтому JUnit дожидается async-результата. Асерты оборачивают в `testContext.verify(...)`: если внутри упадёт `assertEquals`, ошибка корректно прокинется в контекст, а не потеряется в чужом потоке. Без этого механизма тест бы «прошёл» ещё до того, как пришёл HTTP-ответ.
+Ошибка привязки порта или отправки запроса доходит до `succeeding` и проваливает тест. Ошибку сравнения перехватывает `verify`. Тест сигнализирует об успехе только после сравнения. [Vert.x JUnit 5](https://vertx.io/docs/vertx-junit5/java/)
 
 ## Q25. Как тестировать verticles и асинхронный код (например, Event Bus)?
 
-Тот же приём, что и в Q24: `VertxTestContext` держит тест открытым, пока async-логика не отработает. Здесь тест проверяет, что сообщение реально дошло до consumer'а: подписываемся на адрес, шлём в него сообщение и закрываем контекст внутри обработчика:
+Если verticle обслуживает Event Bus, тесту полезно проверять его контракт через тот же адрес. Допустим, `PriceVerticle` в методе запуска регистрирует consumer и связывает готовность с `consumer.completion()`. Для артикула `P-7` тестовая цена равна 125. Тогда всю проверку можно выразить одной цепочкой внутри класса с `VertxExtension`.
 
 ```java
 @Test
-void testEventBus(Vertx vertx, VertxTestContext ctx) {
-    vertx.eventBus().consumer("test-address", msg -> {
-        ctx.verify(() -> assertEquals("hello", msg.body()));
-        ctx.completeNow();
-    });
-    vertx.eventBus().send("test-address", "hello");
+void returnsPrice(Vertx vertx, VertxTestContext ctx) {
+    vertx.deployVerticle(new PriceVerticle())
+        .compose(id -> vertx.eventBus().<Integer>request("price.lookup", "P-7"))
+        .onComplete(ctx.succeeding(reply -> ctx.verify(() -> {
+            assertEquals(Integer.valueOf(125), reply.body());
+            ctx.completeNow();
+        })));
 }
 ```
 
-Поддерживается **JUnit 5** (рекомендуется), **TestNG**, **Spock**.
+Если обработчик только зарегистрировался, а ответа ещё нет, проверка продолжает ждать. Если verticle отвечает неверной ценой, тест показывает ошибку сравнения. Для нескольких независимых сигналов, например двух получателей публикации, можно создать по checkpoint на получателя и отмечать каждый после проверки тела сообщения. [Vert.x JUnit 5](https://vertx.io/docs/vertx-junit5/java/)
 
 ## Q26. (!) Чем Vert.x отличается от Netty?
 
-Это не конкуренты, а разные уровни: **Vert.x построен поверх Netty**. Netty — низкоуровневая NIO-библиотека для работы с сокетами и протоколами (максимум контроля, но и максимум кода). Vert.x оборачивает её в удобный toolkit и добавляет готовые компоненты (HTTP, Event Bus, DB-клиенты).
+В Netty соединение представлено каналом. Цепочка обработчиков канала разбирает входные данные и кодирует исходящие. Например, для протокола с длиной в заголовке нужен декодер, который дождётся полного кадра: одна операция чтения TCP может вернуть только часть сообщения. Netty даёт прямой доступ к этой цепочке и буферам. [Руководство Netty](https://netty.io/wiki/user-guide-for-4.x.html)
 
-| Критерий | Netty | Vert.x |
-|----------|-------|--------|
-| Уровень | Low-level (NIO над сокетами) | High-level (toolkit) |
-| Сложность | Сложно | Проще |
-| Гибкость | Максимум | Высокая |
-| Когда | Custom протоколы, max performance | Web apps, microservices |
-
-**Эмпирическое правило:** для прикладных задач (web, микросервисы) почти всегда берут Vert.x — он экономит горы кода. Netty напрямую оправдан в двух случаях: внутри **библиотек/драйверов** (gRPC, Cassandra driver), которым нужен полный контроль над протоколом, и в **специализированных серверах**, где важна каждая капля производительности.
+Vert.x использует Netty для сетевого ввода-вывода и предлагает прикладные API. Для маршрута с JSON-ответом обычно достаточно Router и HTTP-сервера. Если проекту нужен собственный TCP-протокол, разработчик может использовать NetServer или работать напрямую с Netty, когда требуется управлять отдельными этапами pipeline. [Vert.x Core](https://vertx.io/docs/vertx-core/java/)
 
 ## Q27. (!) Чем Vert.x отличается от Akka?
 
-Обе технологии решают одну задачу — конкурентность без явных локов, — но через разные модели: **Vert.x** строится на event loop и verticles, **Akka** — на actor model (актор = изолированное состояние + почтовый ящик сообщений). Verticles похожи на акторов, но Akka возводит модель в абсолют, давая более богатый инструментарий (supervision, persistence, streams).
+Актор Akka обрабатывает сообщения своего протокола по одному и может менять своё поведение после каждого сообщения. Отправитель обращается к нему по ссылке `ActorRef`. Например, для корзины удобно выражать изменения командами одному актору, когда важны идентичность корзины, изоляция её состояния и стратегия восстановления после сбоя. Долговечное состояние требует отдельного механизма сохранения. [Akka Actors](https://doc.akka.io/libraries/akka-core/current/typed/actors.html)
 
-| Критерий | Vert.x | Akka |
-|----------|--------|------|
-| Концепция | Event-driven, verticles | Actor model |
-| Создатель | Eclipse Foundation | Lightbend |
-| Языки | Java, Kotlin, Scala, polyglot | Scala, Java |
-| Reactive | Через bridges | Built-in (Akka Streams) |
-| Distributed | Cluster managers | Akka Cluster (более мощный) |
-| Лицензия | Apache 2.0 | BSL (с Akka 2.7) |
-| Тип | Toolkit | Framework |
-
-**Итог:**
-- **Vert.x** — проще порог входа, меньше boilerplate, polyglot.
-- **Akka** — мощнее actor model и кластеризация, но круче learning curve.
-- **Фактор лицензии:** с 2022 Akka перешла на платную BSL для компаний с большой выручкой — это подтолкнуло многих мигрировать на форк Pekko (Apache 2.0), Vert.x или Kotlin Coroutines.
+В Vert.x единицей развёртывания служит verticle. Его могут активировать запрос HTTP, таймер или сообщение Event Bus. Адрес шины обозначает подписку: при нескольких обработчиках `send` выбирает одного. Если сообщения одной корзины должны всегда менять одно состояние, привязку ключа к владельцу и восстановление состояния придётся спроектировать. [Vert.x Core](https://vertx.io/docs/vertx-core/java/)
 
 ## Q28. Чем Vert.x отличается от Reactor Netty?
 
-И то, и другое — реактивные стеки поверх Netty с близкой производительностью; различие в основном в стиле и экосистеме. `Reactor Netty` — это HTTP-движок, на котором работает Spring WebFlux, с моделью Mono/Flux от Project Reactor.
+Reactor Netty предоставляет сетевые клиенты и серверы с API Reactor. Для HTTP-клиента легко связать отправку запроса, чтение ответа и обработку ошибки в одной цепочке Mono или Flux. Такой контракт естественен для приложения на Spring WebFlux. Сам Reactor Netty также работает самостоятельно и поддерживает TCP. [Reactor Netty HTTP Client](https://projectreactor.io/docs/netty/release/reference/http-client.html) и [TCP Server](https://projectreactor.io/docs/netty/release/reference/tcp-server.html)
 
-| Критерий | Vert.x | Reactor Netty |
-|----------|--------|---------------|
-| Стиль | Future, EventBus, Verticles | Mono/Flux Reactor |
-| Учебная кривая | Своя терминология | Знакомо WebFlux-разработчикам |
-| Performance | Похожая | Похожая |
-| Ecosystem | Polyglot, microservices toolkit | Spring, Project Reactor |
-
-**Эмпирическое правило выбора:** уже на Spring и команда мыслит в Mono/Flux — берёшь Reactor Netty / WebFlux (знакомая терминология, готовая интеграция). Нужен самостоятельный polyglot-toolkit с Event Bus и кластеризацией вне Spring — Vert.x. По «голой» производительности они сопоставимы, так что решает экосистема и привычный стиль.
+Vert.x включает сетевые API, развёртывание verticles и Event Bus. Для службы, в которой TCP-шлюз передаёт команды нескольким обработчикам внутри процесса, эти компоненты можно использовать вместе. Выбор зависит от нужных контрактов. Для сравнения задержек обе реализации надо измерять при одинаковой нагрузке, размерах ответов и лимитах соединений. [Vert.x Core](https://vertx.io/docs/vertx-core/java/)
 
 ## Q29. (!) Когда стоит выбирать Vert.x?
 
-Короткий ответ: когда нужны производительность и низкоуровневый контроль на event-driven модели, а накладные расходы тяжёлого фреймворка нежелательны. Конкретнее:
+Vert.x подходит шлюзу, который держит много открытых соединений и большую часть времени ждёт ответов внешних сервисов. Пока один запрос ждёт сеть, event loop может принимать другие события. Проверять выбор стоит под ожидаемым профилем нагрузки: сколько соединений активно, как долго живёт запрос, сколько запросов допускает downstream и что происходит при его замедлении.
 
-**Выбирай Vert.x когда:**
-- Нужен **низкоуровневый control** над event-driven приложением
-- Высокий **concurrent connections** (10K+ активных)
-- **Polyglot** — команда знает разные JVM языки
-- Нужен **простой distributed messaging** (Event Bus вместо Kafka)
-- Микросервисы с reactive подходом, но без heavy Spring
-- Custom HTTP/TCP протоколы
-
-**Не выбирай когда:**
-- Простой CRUD-сервис — Spring Boot достаточно
-- Команда новичков — Vert.x требует понимания async
-- Нужны annotation-based подходы
+Например, у сервиса с 20 подключениями к БД рост числа HTTP-клиентов сам по себе не увеличит число одновременно исполняемых запросов к БД. Здесь нужны ограничение очереди, тайм-аут ожидания и определённый ответ при перегрузке. Если время уходит на вычисление в каждом обработчике, сначала оценивают ресурсы для вычислений. [Vert.x Core](https://vertx.io/docs/vertx-core/java/)
 
 ## Q30. (!) Какие у Vert.x минусы?
 
-Большинство минусов — обратная сторона его философии «toolkit, а не фреймворк»: гибкость и производительность ты получаешь ценой того, что многое приходится собирать и держать в голове самому.
+Основная эксплуатационная трудность возникает, когда один обработчик занимает event loop дольше расчётного времени. Например, синхронный экспорт отчёта может задержать таймеры и ответы соседних запросов на том же потоке. Если перенести экспорт в worker pool, очередь может накопиться уже там. Нужно измерять и время ожидания задачи, и время её выполнения.
 
-**Сложность модели (async):**
-1. **Высокий порог входа** — нужно освоить async-мышление: callbacks/Promises и golden rule «не блокируй event loop».
-2. **Callback hell** в чистой Java без RxJava/coroutines — глубоко вложенные колбэки.
-3. **Нужно постоянно следить за blocking** — одна случайная блокировка кладёт весь event loop.
-4. **Сложнее отладка** — async stack traces рваные и менее читаемые.
-
-**Меньше «батареек в комплекте»:**
-5. **Меньше готовых интеграций** — нет из коробки ORM, security, batch processing.
-6. **Нет официального DI** — приходится подключать Spring/Guice.
-
-**Экосистема:**
-7. **Меньше ответов на StackOverflow** по сравнению со Spring Boot.
-8. **Слабее поддержка в IDE** для специфичных Vert.x-паттернов.
+Другая трудность связана с границами асинхронных операций. Лог о принятом запросе сам по себе ничего не говорит об исходе записи в БД. Возвращайте Future всей операции, назначайте срок ожидания и передавайте идентификатор запроса через границы сервисов. При выборе модулей отдельно определите владельцев пулов и порядок их закрытия при остановке. [Vert.x Core](https://vertx.io/docs/vertx-core/java/)
 
 ## Q31. Где Vert.x используется в production?
 
-Важно, что Vert.x применяют двояко: и **как фундамент других технологий**, и **напрямую крупными компаниями** — обычно там, где нужна высокая пропускная способность.
+Команда HCL Domino описала, как применяет Vert.x в Domino REST API. Маршрутизатор читает спецификации OpenAPI, а идентификатор операции определяет обработчик Event Bus. Вызовы нативного Domino API требуют привязки к потокам, поэтому команда отдельно организовала выполнение блокирующей части. Это пример интеграции событийного HTTP-сервера с существующим ядром продукта. [Разбор команды Domino REST API](https://vertx.io/blog/drapi-a-vert-x-success-story/)
 
-**Как фундамент (косвенно):**
-- **Quarkus** — построен на Vert.x.
-- **Hibernate Reactive** — использует Vert.x SQL Client.
-
-**Напрямую в компаниях:**
-- **GitHub** — отдельные сервисы.
-- **eBay, Walmart, GAP** — внутренние сервисы.
-- **Bosch** — IoT-платформы.
-- **FinTech** — high-throughput trading systems, где критична латентность.
-
-**Вывод:** Vert.x — зрелая технология (с 2012) с серьёзными production-внедрениями, но нишевее Spring или Quarkus: его выбирают осознанно под профиль «высокая нагрузка + событийная модель», а не как дефолт.
+Vert.x также входит в другие проекты. В Quarkus приложение может получить управляемый экземпляр Vert.x и работать с HTTP-маршрутами или Event Bus. Hibernate Reactive использует реактивные SQL-клиенты Vert.x для обращения к реляционным БД. [Руководство Quarkus](https://quarkus.io/guides/vertx/) и [Hibernate Reactive](https://hibernate.org/reactive/)
 
 ## See also
 
-- [Ktor](ktor-interview.md) — другой lightweight JVM toolkit
-- [Quarkus](quarkus-interview.md) — построен на Vert.x
-- [Micronaut](micronaut-interview.md) — compile-time альтернатива
-- [Spring WebFlux](../spring/spring-webflux-interview.md) — реактивный аналог
-- [Spring Boot](../spring/spring-boot-interview.md) — традиционный конкурент
-- [Project Reactor](../../reactive/project-reactor-interview.md) — другая reactive lib
-- [RxJava](../../reactive/rxjava-interview.md) — bridge для Vert.x
-- [Kotlin Coroutines](../../programming-languages/kotlin/kotlin-coroutines-interview.md) — bridge для Vert.x
-- [Микросервисы](../../architecture/microservices-interview.md) — основное применение
-- [Event-driven паттерны](../../architecture/event-driven-patterns-interview.md) — фундамент Vert.x
-- [Apache Kafka](../../messaging/kafka-interview.md) — vs Event Bus для distributed messaging
-- [Hibernate](../../databases/hibernate-interview.md) — vs Hibernate Reactive (на Vert.x)
-- [Сетевые протоколы](../../architecture/networking-interview.md) — Netty under the hood
+- [Ktor](ktor-interview.md). другой lightweight JVM toolkit
+- [Quarkus](quarkus-interview.md). построен на Vert.x
+- [Micronaut](micronaut-interview.md). compile-time альтернатива
+- [Spring WebFlux](../spring/spring-webflux-interview.md). реактивный аналог
+- [Spring Boot](../spring/spring-boot-interview.md). традиционный конкурент
+- [Project Reactor](../../reactive/project-reactor-interview.md). другая reactive lib
+- [RxJava](../../reactive/rxjava-interview.md). bridge для Vert.x
+- [Kotlin Coroutines](../../programming-languages/kotlin/kotlin-coroutines-interview.md). bridge для Vert.x
+- [Микросервисы](../../architecture/microservices-interview.md). основное применение
+- [Event-driven паттерны](../../architecture/event-driven-patterns-interview.md). фундамент Vert.x
+- [Apache Kafka](../../messaging/kafka-interview.md). vs Event Bus для distributed messaging
+- [Hibernate](../../databases/hibernate-interview.md). vs Hibernate Reactive (на Vert.x)
+- [Сетевые протоколы](../../architecture/networking-interview.md). Netty under the hood
 
 - [Micronaut](micronaut-interview.md)
 - [Quarkus](quarkus-interview.md)
