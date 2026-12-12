@@ -77,13 +77,7 @@ updated: "2026-06-25"
 
 ## Q1. (!) Что такое jOOQ и в чём его философия?
 
-`jOOQ` (Java Object Oriented Querying) — это библиотека для работы с реляционной БД, которая относится к SQL как к первоклассному языку внутри Java, а не прячет его за объектной абстракцией.
-
-Ключевая идея: вы пишете SQL, но через типобезопасный fluent-DSL, который компилятор проверяет на корректность имён таблиц, колонок и типов. Это противоположность ORM-философии.
-
-- **SQL — это хорошо, а не зло.** ORM исходит из того, что SQL надо скрыть; `jOOQ` исходит из того, что SQL мощный и его надо сделать удобным и безопасным.
-- **Схема БД — источник истины.** Код генерируется из существующей схемы (database-first), а не схема выводится из классов.
-- **Полный контроль над генерируемым SQL.** Вы видите ровно тот SQL, который уйдёт в БД, без скрытых N+1 и неожиданных JOIN-ов.
+jOOQ (Java Object Oriented Querying) позволяет выразить SQL через методы Java. Генератор читает схему и создаёт объекты для таблиц и полей. Например, тип AUTHOR.AGE определяет, какой аргумент примет сравнение и какой тип получит второе поле результата.
 
 ```java
 // Запрос выглядит почти как SQL, но проверяется компилятором
@@ -97,7 +91,7 @@ Result<Record2<String, Integer>> result =
 
 `jOOQ` — это **не ORM**. Он не управляет жизненным циклом сущностей, не делает lazy loading, не держит persistence context. Это типобезопасный построитель SQL плюс лёгкий маппинг результата в объекты.
 
-**Итог:** `jOOQ` — для команд, которые любят SQL и хотят писать его осознанно, но с защитой компилятора и автодополнением IDE.
+Каждый вызов fetch() выполняет запрос. Если в цикле по авторам запрашивать книги отдельно, получится N+1. Чтобы получить авторов и книги за один запрос, можно явно выбрать JOIN или вложенную коллекцию (Q15).
 
 ## Q2. Что такое генерация кода в jOOQ и какие классы она создаёт?
 
@@ -175,8 +169,10 @@ List<BookRecord> books =
 
 ```mermaid
 flowchart LR
-    A[DSLContext] --> B[select / selectFrom]
+    A[DSLContext] --> B[select]
     B --> C[from]
+    A --> S[selectFrom]
+    S --> D[where / and / or]
     C --> D[where / and / or]
     D --> E[groupBy / having]
     E --> F[orderBy / limit]
@@ -215,7 +211,7 @@ flowchart LR
 - Нужны кеширование, lazy loading, автоматическое отслеживание изменений.
 - Быстрый старт greenfield-проекта.
 
-**Гибрид (частая практика):** `Spring Data JPA` для рутинного CRUD + `jOOQ` (через `DSLContext`) для тяжёлых отчётных запросов. Они спокойно живут в одном приложении и одной транзакции.
+**Гибрид (частая практика):** `Spring Data JPA` для рутинного CRUD + `jOOQ` (через `DSLContext`) для тяжёлых отчётных запросов. Для общей транзакции оба механизма доступа должны участвовать в одной транзакции одного источника данных. Если отчёту нужны отложенные изменения сущностей, сначала вызовите flush() у EntityManager. После прямого SQL UPDATE уже загруженной сущности может понадобиться refresh().
 
 **Итог:** это не «или-или». `jOOQ` — про SQL и производительность запросов; `Hibernate` — про управление объектами. На senior-интервью важно сказать именно это, а не «jOOQ заменяет Hibernate».
 
@@ -233,9 +229,7 @@ flowchart LR
 - `Spring Data JDBC` — намеренно проще JPA: нет lazy loading и persistence context, работает с агрегатами, но запросы в `@Query` — обычные строки.
 - `jOOQ` — не репозиторный фреймворк, а инструмент построения запросов; зато запросы проверяются компилятором.
 
-**Ключевое отличие:** в `Spring Data` (и JPA, и JDBC) кастомные запросы пишутся строками в `@Query`, и опечатка в имени колонки всплывёт только в рантайме. В `jOOQ` такая опечатка не скомпилируется.
-
-**Итог:** `jOOQ` решает другую задачу — типобезопасный SQL. Его часто комбинируют со `Spring Data` (репозитории для CRUD, `jOOQ` для сложных запросов).
+Строковый SQL в @Query компилятор Java воспринимает как текст. У Spring Data JPA есть и другие способы задавать запросы, например спецификации на Criteria API со статической метамоделью. В jOOQ проверка обращения BOOK.TITLE работает, пока код использует поля сгенерированной модели. При переименовании столбца она обнаружит старую ссылку после обновления модели.
 
 ## Q6. Когда стоит выбрать jOOQ, а когда — нет?
 
@@ -269,13 +263,13 @@ Result<Record2<String, Integer>> result =
        .from(AUTHOR)
        .join(BOOK).on(BOOK.AUTHOR_ID.eq(AUTHOR.ID))
        .where(BOOK.PUBLISHED_YEAR.ge(2015))
-       .groupBy(AUTHOR.LAST_NAME)
+       .groupBy(AUTHOR.ID, AUTHOR.LAST_NAME)
        .having(DSL.count().gt(1))
        .orderBy(DSL.count().desc())
        .fetch();
 ```
 
-Виды JOIN-ов выражаются методами: `join` (INNER), `leftJoin`, `rightJoin`, `fullOuterJoin`, `crossJoin`. Условие задаётся через `.on(...)`.
+Группировка по ID и фамилии сохраняет разных авторов с одинаковой фамилией. Виды JOIN-ов выражаются методами: `join` (INNER), `leftJoin`, `rightJoin`, `fullOuterJoin`, `crossJoin`. Для соединения по внешнему ключу условие можно указать через `.on(...)`. CROSS JOIN строит все пары без условия ON.
 
 ```java
 // LEFT JOIN с двумя таблицами
@@ -310,7 +304,7 @@ var rows = dsl.select(AUTHOR.FIRST_NAME, BOOK.TITLE)
 
 ```java
 // Список записей
-Result<Record> all = dsl.selectFrom(BOOK).fetch();
+Result<BookRecord> all = dsl.selectFrom(BOOK).fetch();
 
 // Список POJO
 List<Book> books = dsl.selectFrom(BOOK).fetchInto(Book.class);
@@ -322,7 +316,7 @@ BookRecord one = dsl.selectFrom(BOOK).where(BOOK.ID.eq(1)).fetchOne();
 Optional<BookRecord> opt = dsl.selectFrom(BOOK).where(BOOK.ID.eq(1)).fetchOptional();
 ```
 
-Маппинг в POJO работает по «best-matching»-правилу: `jOOQ` сопоставляет колонки с конструктором/полями/сеттерами. Если на POJO есть `jakarta.persistence.@Column`, используется именно она (только `@Column`, другие JPA-аннотации игнорируются).
+Для простого изменяемого POJO можно создать открытый конструктор без аргументов и сеттеры, соответствующие именам полей результата. Если запрос возвращает вычисляемый столбец, задайте ему псевдоним или укажите маппинг явно через лямбду.
 
 **Подвохи:**
 
@@ -334,72 +328,39 @@ Optional<BookRecord> opt = dsl.selectFrom(BOOK).where(BOOK.ID.eq(1)).fetchOption
 
 ## Q9. Чем Record отличается от POJO и когда что использовать?
 
-Это два разных способа представления строки данных в `jOOQ`.
-
-- **`Record`** (например, `BookRecord`) — «активный» объект, привязанный к таблице. Знает свою структуру, отслеживает изменённые поля, умеет `store()`/`update()`/`delete()`. Это `UpdatableRecord`.
-- **`POJO`** (например, `Book`) — простой неизменяемый/изменяемый data-класс без поведения и без привязки к DSL. Удобен для передачи между слоями (DTO-подобно).
-
-| Критерий | `Record` | `POJO` |
-|----------|----------|--------|
-| Привязка к таблице | Да | Нет |
-| CRUD-методы (`store`/`update`) | Есть | Нет |
-| Отслеживание изменений | Да (changed flags) | Нет |
-| Подходит как DTO между слоями | Не очень (тяжёлый, привязан) | Да |
-| Получение | `fetch()`, `selectFrom()` | `fetchInto(Class)` |
+Тип записи зависит от проекции. В этом примере генератор знает первичный ключ таблицы BOOK. Выборка всей строки даёт BookRecord с операциями записи. Выборка двух полей даёт Record2 с двумя значениями.
 
 ```java
-// Record — можно менять и сохранять
-BookRecord rec = dsl.selectFrom(BOOK).where(BOOK.ID.eq(1)).fetchOne();
-rec.setTitle("New title");
-rec.store(); // UPDATE затронет только изменённое поле
+BookRecord book = dsl.selectFrom(BOOK).where(BOOK.ID.eq(42)).fetchSingle();
+book.setTitle("Новое название");
+book.store();
 
-// POJO — чистые данные
-Book pojo = dsl.selectFrom(BOOK).where(BOOK.ID.eq(1)).fetchOneInto(Book.class);
+var titles = dsl.select(BOOK.ID, BOOK.TITLE).from(BOOK).fetch();
 ```
 
-**Практика:** `Record` удобен для записи (CRUD внутри сервиса), `POJO` — для отдачи наружу (контроллеры, API), чтобы не протаскивать `jOOQ`-зависимости через слои.
+Вызов fetchSingle() требует ровно одну строку. После чтения запись book привязана к конфигурации, через которую store() выполняет SQL. У проекции из второго запроса метода store() нет.
 
-**Итог:** `Record` — «живая» строка с поведением, `POJO` — пассивные данные; для DTO почти всегда берут POJO.
+Для передачи за пределы слоя доступа к данным можно выбрать DTO. Например, fetchInto(Book.class) материализует список объектов Book. Изменение поля такого объекта само по себе SQL не выполняет. Чтобы записать новое название, репозиторий может явно вызвать update(BOOK) с условием по ключу. [Контракт UpdatableRecord](https://www.jooq.org/javadoc/latest/org.jooq/org/jooq/UpdatableRecord.html)
 
 ## Q10. Как выполнять CRUD через UpdatableRecord?
 
-`UpdatableRecord` — это `Record` таблицы с первичным ключом, который умеет выполнять CRUD прямо на себе через активную запись (active record pattern).
+Сгенерированный `UpdatableRecord` представляет строку таблицы с основным уникальным ключом. По этому ключу jOOQ может адресовать одну строку для обновления или удаления. Рассмотрим таблицу BOOK с первичным ключом ID, который приложение назначает само.
 
 ```java
-// CREATE — новый Record, привязанный к DSLContext
 BookRecord book = dsl.newRecord(BOOK);
-book.setTitle("jOOQ in Action");
-book.setAuthorId(1);
-book.store();           // INSERT, генерированный ключ подставляется обратно
+book.setId(42);
+book.setTitle("Первое издание");
+book.store();
 
-// READ
-BookRecord found = dsl.fetchOne(BOOK, BOOK.ID.eq(book.getId()));
-
-// UPDATE
-found.setTitle("jOOQ in Action, 2nd ed.");
-found.store();          // UPDATE только изменённых колонок
-
-// DELETE
-found.delete();
+BookRecord saved = dsl.selectFrom(BOOK).where(BOOK.ID.eq(42)).fetchSingle();
+saved.setTitle("Второе издание");
+saved.store();
+saved.delete();
 ```
 
-Ключевые моменты:
+Первый `store()` выполняет INSERT. Даже с заполненным ID объект остаётся новой записью. Если ID 42 уже занят, база вернёт ошибку уникальности. Второй `store()` при обычных настройках выполнит UPDATE по прежнему ключу. Менялось только название. По умолчанию jOOQ учитывает вызовы сеттеров, поэтому присваивание прежнего значения тоже может включить поле в UPDATE. При изменении ключа действуют отдельные правила.
 
-- `store()` — умный метод: делает `INSERT`, если запись новая, и `UPDATE`, если она уже существует (есть PK).
-- `jOOQ` отслеживает изменённые поля, поэтому `UPDATE` затрагивает только реально изменённые колонки.
-- Альтернатива active record — обычные DSL-операции: `dsl.insertInto(...)`, `dsl.update(...)`, `dsl.deleteFrom(...)`, которые часто предпочитают за явность.
-
-```java
-// Тот же UPDATE через явный DSL
-dsl.update(BOOK)
-   .set(BOOK.TITLE, "New title")
-   .where(BOOK.ID.eq(1))
-   .execute();
-```
-
-**Подвох:** active record (`store`/`delete`) требует, чтобы у таблицы был первичный ключ; для таблиц без PK работают только явные DSL-операции.
-
-**Итог:** `UpdatableRecord` даёт удобный active-record CRUD, но для массовых и явных операций часто чище использовать `insertInto`/`update`/`deleteFrom`.
+Для `store()` и `delete()` нужна привязанная конфигурация. Если запись отсоединили, её можно привязать через `attach(dsl.configuration())`. Для обновления всех книг одного автора достаточно одного `dsl.update(BOOK).set(...).where(...).execute()`. Предварительно загружать записи для такой операции не требуется. [Контракт UpdatableRecord](https://www.jooq.org/javadoc/latest/org.jooq/org/jooq/UpdatableRecord.html)
 
 ## Q11. (!) Как управлять транзакциями в jOOQ?
 
@@ -433,6 +394,10 @@ public class BookService {
 
     private final DSLContext dsl;
 
+    public BookService(DSLContext dsl) {
+        this.dsl = dsl;
+    }
+
     @Transactional
     public void importBooks() {
         dsl.insertInto(BOOK, BOOK.TITLE).values("A").execute();
@@ -461,7 +426,7 @@ Spring Boot даёт автоконфигурацию через стартер 
 
 - Создаёт бин `DSLContext`, который можно инжектить куда угодно.
 - Подключает `DSLContext` к Spring-управляемому `DataSource` и соединению, так что `jOOQ` участвует в транзакциях Spring (`@Transactional`).
-- Определяет `SQLDialect` по присутствующему на classpath драйверу БД (например, увидев H2 или PostgreSQL).
+- Определяет диалект для настроенного DataSource. Свойство `spring.jooq.sql-dialect` задаёт его явно. Если автоматическое определение не удалось, Boot использует `DEFAULT`. [Справочник Spring Boot](https://docs.spring.io/spring-boot/reference/data/sql.html#data.sql.jooq.sql-dialect)
 - Оборачивает SQL-исключения `jOOQ` в иерархию `DataAccessException` Spring (через `JooqExceptionTranslator`).
 
 ```java
@@ -516,66 +481,28 @@ List<Book> result = dsl.selectFrom(BOOK)
                        .fetchInto(Book.class);
 ```
 
-Для «пустых» условий есть три помощника:
+Если ни один фильтр не задан, `noCondition()` оставляет запрос без WHERE. Это подходит для поиска по всему каталогу. Если пустой список разрешённых ID должен дать ноль строк, начните объединение через OR с `DSL.falseCondition()`. Для объединения через AND нейтрален `DSL.trueCondition()`. SQL-представление логических констант зависит от диалекта.
 
-| Метод | Что генерирует | Когда использовать |
-|-------|----------------|--------------------|
-| `DSL.noCondition()` | Ничего не добавляет в SQL | Для динамического накопления условий |
-| `DSL.trueCondition()` | `1 = 1` (identity для AND) | Когда условие обязательно по синтаксису |
-| `DSL.falseCondition()` | `1 = 0` (identity для OR) | Аналогично, для OR-редукции |
-
-`noCondition()` предпочтительнее: если он остаётся единственным предикатом, `WHERE`-клауза вообще не сгенерируется, тогда как `trueCondition()` оставит лишний `1 = 1`.
-
-```java
-// Накопление через trueCondition (классический паттерн редукции)
-Condition c = DSL.trueCondition();
-for (var filter : filters) {
-    c = c.and(filter.toCondition());
-}
-```
-
-**Подвох:** будьте аккуратны с `DSL.and(noCondition())` / `DSL.or(noCondition())` — в некоторых версиях они могут генерировать лишние `1 = 1` / `1 = 0` и слегка влиять на план. Для накопления чище начинать с `noCondition()` и добавлять через `.and(...)`.
-
-**Итог:** динамический SQL в `jOOQ` строится из `Condition`-объектов; `noCondition()` — основной инструмент для опциональных предикатов без строковой конкатенации и без SQL-инъекций.
+В примере `likeIgnoreCase` принимает значение шаблона. Символы `%` и `_` в пользовательском вводе сохраняют смысл шаблонов LIKE. Для поиска буквального текста внутри названия используйте `BOOK.TITLE.containsIgnoreCase(title)`. [Опциональные условия](https://www.jooq.org/doc/latest/manual/sql-building/dynamic-sql/no-condition/)
 
 ## Q14. Как выполнять batch-операции в jOOQ?
 
-Batch — это отправка множества SQL-операций одной пачкой, что резко снижает накладные расходы на round-trip к БД.
-
-`jOOQ` поддерживает несколько форм:
+JDBC batch передаёт драйверу несколько операций вместе. Для вставки книг с разными ID и названиями удобно подготовить один SQL-шаблон. В этом примере обе книги должны сохраниться вместе.
 
 ```java
-// 1. batch из готовых запросов
-dsl.batch(
-    dsl.insertInto(BOOK, BOOK.TITLE).values("A"),
-    dsl.insertInto(BOOK, BOOK.TITLE).values("B"),
-    dsl.insertInto(BOOK, BOOK.TITLE).values("C")
-).execute();
-
-// 2. один подготовленный запрос с разными bind-значениями (batchInsert по шаблону)
-int[] counts = dsl.batch(
-        dsl.insertInto(BOOK, BOOK.ID, BOOK.TITLE).values((Integer) null, null))
-    .bind(1, "A")
-    .bind(2, "B")
-    .bind(3, "C")
-    .execute();
-
-// 3. batch из коллекции Record
-List<BookRecord> records = buildRecords();
-dsl.batchInsert(records).execute();
-dsl.batchUpdate(records).execute();
-dsl.batchStore(records).execute();   // INSERT или UPDATE по состоянию
+dsl.transaction(configuration -> {
+    DSLContext tx = DSL.using(configuration);
+    tx.batch(tx.insertInto(BOOK, BOOK.ID, BOOK.TITLE)
+               .values((Integer) null, (String) null))
+      .bind(1, "A")
+      .bind(2, "B")
+      .execute();
+});
 ```
 
-Различие важно для производительности:
+Параметры в `bind` идут в порядке ID, TITLE. После создания шаблона этот вызов принимает `Object...`, поэтому перестановка значений может обнаружиться только при выполнении. Ошибка второй вставки выходит из callback, и транзакция откатывает первую вставку вместе со второй при работе с транзакционной таблицей. Само объединение команд в batch такой гарантии не даёт.
 
-- `batch(query1, query2, ...)` — разные запросы, отправляются как один batch.
-- `batch(template).bind(...).bind(...)` — один и тот же подготовленный statement с разными значениями (самый эффективный для однотипных вставок).
-- `batchInsert/batchUpdate/batchStore(records)` — удобные обёртки над коллекцией `Record`.
-
-**Подвох:** batch не возвращает сгенерированные ключи так же удобно, как одиночный `store()` — для bulk-вставок с возвратом ключей используйте `insertInto(...).returning(...)`.
-
-**Итог:** для массовых операций используйте `batch`/`batchInsert`; форма с одним шаблоном и множеством `bind` — самая производительная для однотипных строк.
+Для разных готовых запросов есть `dsl.batch(query1, query2).execute()`. Для коллекции типизированных записей выбирают одну операцию по задаче: `batchInsert(records)`, `batchUpdate(records)` или `batchStore(records)`. Метод `execute()` возвращает массив JDBC-счётчиков. Если нужны ID созданных строк, проверьте поддержку многострочного INSERT с RETURNING в выбранной СУБД. Число сетевых обменов и выигрыш по времени зависят от драйвера. [Batch в jOOQ](https://www.jooq.org/doc/latest/manual/sql-execution/batch-execution/)
 
 ## Q15. (!) Что такое MULTISET и зачем нужны вложенные коллекции?
 
@@ -614,53 +541,27 @@ var authors =
 
 ## Q16. Как лицензируется jOOQ?
 
-`jOOQ` использует dual-licensing — лицензия зависит от того, с какими БД вы работаете.
+В таблице редакций jOOQ 3.21.10 выбор зависит от диалекта, версии СУБД, версии Java и нужных возможностей библиотеки. Open Source Edition распространяется по Apache License 2.0. Её можно использовать в коммерческом сервисе. В матрице этой редакции PostgreSQL указан с поддержкой последних версий.
 
-| Редакция | Лицензия | Поддерживаемые БД | Стоимость |
-|----------|----------|-------------------|-----------|
-| Open Source Edition | Apache License 2.0 | Open-source БД (PostgreSQL, MySQL, MariaDB, SQLite, H2 и др.) | Бесплатно |
-| Commercial Editions | Коммерческая (jOOQ License) | Те же + коммерческие (Oracle, SQL Server, DB2, Sybase, MS Access) | Платно, по тарифам |
+Например, для нового сервиса на PostgreSQL сначала сверьте целевую версию БД с матрицей Open Source Edition. Если заказчик требует поддержку PostgreSQL 12, проверьте диапазон версий платных редакций. В матрице Express для PostgreSQL указан диапазон от 9.3. Для Oracle отдельно проверьте редакцию самой СУБД: строка Oracle Express Edition имеет собственные условия поддержки.
 
-Ключевые правила:
-
-- Open Source Edition можно использовать **в том числе в коммерческом ПО** — лицензия Apache 2.0 это позволяет, пока вы работаете с open-source-БД.
-- Как только хотя бы одна целевая БД коммерческая (Oracle/SQL Server/DB2), нужна коммерческая редакция.
-- Коммерческая модель — per developer workstation: платят только за рабочие места разработчиков; build-серверы, тест-серверы и конечные пользователи лицензируются бесплатно.
-
-**Подвох на интервью:** частая ошибка — думать, что `jOOQ` платный всегда. Нет: для PostgreSQL/MySQL и прочих open-source-БД он полностью бесплатен под Apache 2.0. Платность включается именно коммерческими СУБД.
-
-**Итог:** Apache 2.0 для open-source-БД (бесплатно, в том числе в коммерческих продуктах); коммерческая лицензия — только если в наборе есть Oracle/SQL Server/DB2 и им подобные.
+Поставщик указывает цену коммерческих редакций за рабочее место разработчика. Перед выбором зафиксируйте требования проекта и сверьте их с актуальными условиями. [Редакции, лицензии и матрица диалектов jOOQ](https://www.jooq.org/download/)
 
 ## Q17. Как использовать jOOQ с Kotlin?
 
-`jOOQ` отлично работает с Kotlin и имеет специальную поддержку, делающую код идиоматичнее.
+Kotlin может вызывать Java DSL jOOQ и использовать классы, сгенерированные для Java. Если нужны исходники на Kotlin, выберите `org.jooq.codegen.KotlinGenerator`. При включённой генерации POJO параметр `pojosAsKotlinDataClasses` задаёт форму класса, а `immutablePojos` управляет возможностью переназначать его свойства. В Kotlin допустим и `data class Book(var title: String)`. Такой объект можно изменить после создания.
 
-Возможности генератора для Kotlin:
-
-- `pojosAsKotlinDataClasses = true` — генерирует POJO как неизменяемые Kotlin `data class`.
-- Kotlin-friendly расширения и DSL делают цепочки запросов компактнее.
+Для собственной проекции достаточно Kotlin-класса с конструктором. Например, пусть ID книги в схеме имеет тип INTEGER NOT NULL, а название может отсутствовать.
 
 ```kotlin
-val books: List<Book> =
-    dsl.selectFrom(BOOK)
-       .where(BOOK.PUBLISHED_YEAR.ge(2020))
-       .fetchInto(Book::class.java)
+data class BookSummary(val id: Int, val title: String?)
 
-// Идиоматичный маппинг с деструктуризацией
-val titles = dsl.select(BOOK.TITLE, BOOK.PUBLISHED_YEAR)
-                .from(BOOK)
-                .fetch { (title, year) -> "$title ($year)" }
+val books = dsl.select(BOOK.ID, BOOK.TITLE)
+    .from(BOOK)
+    .fetch { row -> BookSummary(requireNotNull(row[BOOK.ID]), row[BOOK.TITLE]) }
 ```
 
-Полезные приёмы в Kotlin:
-
-- Лямбда-маппинг `fetch { record -> ... }` хорошо ложится на Kotlin-синтаксис.
-- `data class`-POJO дают immutability и удобную деструктуризацию из коробки.
-- Coroutine/reactive-сценарии возможны через reactive-расширения `jOOQ` (R2DBC).
-
-**Подвох:** не забудьте включить нужные кодген-опции (`pojosAsKotlinDataClasses`, и при желании Kotlin-генератор), иначе получите обычные Java-классы.
-
-**Итог:** `jOOQ` + Kotlin — естественная пара: генерация `data class`-POJO и лямбда-маппинг делают код лаконичным, сохраняя типобезопасность.
+Здесь SQL задаёт форму результата, а лямбда явно связывает поля с аргументами конструктора. При LEFT JOIN поле с правой стороны может стать NULL даже при ограничении NOT NULL в исходной таблице. Для такой проекции тип свойства выбирают с учётом результата соединения. [Настройки генерации POJO](https://www.jooq.org/doc/latest/manual/code-generation/codegen-object-types/codegen-pojos/)
 
 ## Q18. Как jOOQ обеспечивает типобезопасность и почему это важно?
 
@@ -684,6 +585,8 @@ dsl.selectFrom(BOOK).where(BOOK.PUBLISH_YEARR.eq(2020)); // ошибка ком�
 - Рефакторинг схемы (переименование колонки → регенерация кода) ломает компиляцию во всех местах использования — вы их сразу видите.
 - IDE даёт автодополнение по реальным колонкам.
 - Защита от SQL-инъекций: значения уходят как bind-параметры, а не конкатенацией строк.
+
+Компилятор видит снимок схемы. Если миграция уже удалила поле в базе, а приложение собрано со старой моделью, запрос может успешно собраться и завершиться ошибкой при выполнении. Проверяйте миграции и запросы на той же версии СУБД, которую используете в сервисе.
 
 **Trade-off:** цена — шаг генерации кода в сборке и необходимость регенерации при изменении схемы. Для большинства команд это окупается надёжностью.
 
