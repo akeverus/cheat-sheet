@@ -15,36 +15,53 @@ aliases:
 prerequisites:
   - "[[hibernate-relationships]]"
 next: []
-updated: 2026-05-31
+updated: 2026-12-12
 ---
 # Вопросы на собеседовании: Связи в Hibernate
 
 `Hibernate/JPA relationships` — настройка связей между entity: `@OneToOne`, `@OneToMany`, `@ManyToOne`, `@ManyToMany`. Критически важная тема: неправильная настройка приводит к N+1, пустым коллекциям, невозможности сохранения. Почти всегда спрашивается на middle/senior Java интервью.
 
-Дата последнего обновления: 2026-04-20
+Дата последнего обновления: 2026-12-12
 
 ## Полезные ссылки
 
 ### Официальная документация
 
-- [Hibernate Mapping Associations](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html#associations) — официальная документация
+- [Hibernate ORM 7.4.18.Final. Маппинг и загрузка связей](https://docs.hibernate.org/orm/7.4/introduction/html_single/)
+- [Hibernate Query Language. Fetch join](https://docs.hibernate.org/orm/7.4/querylanguage/html_single/#association-fetching)
+- [Jakarta Persistence 3.2](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2)
 - [Baeldung: Hibernate Relationships](https://www.baeldung.com/jpa-hibernate-associations) — практическое введение
 
 ## Содержание
 
 - [Полезные ссылки](#полезные-ссылки)
+- [Q1. Какие типы связей поддерживает Hibernate?](#q1-какие-типы-связей-поддерживает-hibernate)
+- [Q2. Чем отличается unidirectional от bidirectional связей?](#q2-чем-отличается-unidirectional-от-bidirectional-связей)
+- [Q3. Что такое FetchType.LAZY vs EAGER?](#q3-что-такое-fetchtypelazy-vs-eager)
+- [Q4. Что такое N+1 проблема и как её решить?](#q4-что-такое-n1-проблема-и-как-её-решить)
+- [Q5. Что такое CascadeType и какие варианты?](#q5-что-такое-cascadetype-и-какие-варианты)
+- [Q6. Что такое orphanRemoval?](#q6-что-такое-orphanremoval)
+- [Q7. Как моделировать @ManyToMany связь?](#q7-как-моделировать-manytomany-связь)
+- [Q8. Какие коллекции использовать для @OneToMany?](#q8-какие-коллекции-использовать-для-onetomany)
+- [Q9. Как работает @OneToOne и какие есть варианты?](#q9-как-работает-onetoone-и-какие-есть-варианты)
+- [Q10. Как работают JoinTable vs JoinColumn?](#q10-как-работают-jointable-vs-joincolumn)
+- [Q11. Как использовать @EntityGraph для оптимизации?](#q11-как-использовать-entitygraph-для-оптимизации)
+- [Q12. Как работает @ElementCollection?](#q12-как-работает-elementcollection)
+- [Q13. Какие типичные ошибки при работе с связями?](#q13-какие-типичные-ошибки-при-работе-с-связями)
+- [Q14. Как тестировать связи между entities?](#q14-как-тестировать-связи-между-entities)
+- [Q15. Какие best practices при работе с отношениями?](#q15-какие-best-practices-при-работе-с-отношениями)
 - [See also](#see-also)
 
 ## Q1. Какие типы связей поддерживает Hibernate?
 
 Hibernate/JPA поддерживает четыре типа связей между entity — они отражают кардинальность отношения в реляционной модели:
 
-- **`@OneToOne`** — один к одному. Каждой записи одной таблицы соответствует ровно одна запись другой (User ↔ UserProfile).
+- **`@OneToOne`** связывает объект максимум с одним объектом другого типа. Например, у пользователя может ещё не быть профиля.
 - **`@ManyToOne`** — многие к одному. Это «рабочая лошадка» маппинга: именно на стороне `@ManyToOne` лежит FK-колонка (OrderItem → Order).
 - **`@OneToMany`** — один ко многим. Обратная сторона `@ManyToOne`: у родителя коллекция детей (Order → OrderItems).
 - **`@ManyToMany`** — многие ко многим. Реализуется через отдельную junction-таблицу (Student ↔ Course).
 
-**Ключевой момент:** в реляционной БД нет «коллекций» — есть только FK. Поэтому `@OneToMany` физически выражается тем же FK, что и `@ManyToOne`, просто смотрит на него с другой стороны. Это объясняет, почему bidirectional-связь и `mappedBy` устроены именно так (см. Q2).
+В примере OrderItem хранит FK заказа. Поле Order.items даёт обратную навигацию по тому же ключу. У однонаправленной коллекции возможна и другая схема, с промежуточной таблицей.
 
 ```java
 // @OneToOne — один к одному (User ↔ UserProfile)
@@ -122,9 +139,7 @@ class OrderItem {
 }
 ```
 
-**Кто такой owning side.** Owning side — это сторона, которая физически владеет FK-колонкой (у неё `@JoinColumn`, нет `mappedBy`). Именно её состояние Hibernate смотрит при записи в БД. `mappedBy` помечает противоположную, inverse-сторону и говорит: «связь уже отмапплена полем `order` на той entity, новую колонку не создавай». Если забыть `mappedBy`, Hibernate решит, что это две независимые связи, и создаст лишнюю колонку или junction-таблицу.
-
-**Правило:** `mappedBy` указывает на имя поля owning side (owning side — та, у которой `@JoinColumn`, без `mappedBy`).
+В двунаправленном Order.items / OrderItem.order значение FK задаёт поле OrderItem.order. Атрибут `mappedBy = "order"` указывает имя этого Java-атрибута. В однонаправленном примере коллекцией управляет Order, хотя FK физически находится в таблице order_item. Для many-to-many владеющая сторона управляет строками таблицы связи.
 
 **Подводный камень:** Hibernate сохраняет связь по owning side. Если выставить только inverse-сторону (`order.getItems().add(item)`), но не выставить `item.setOrder(order)`, FK останется `null`. Отсюда — необходимость helper-методов.
 
@@ -143,44 +158,25 @@ public void removeItem(OrderItem item) {
 
 ## Q3. Что такое FetchType.LAZY vs EAGER?
 
-`FetchType` задаёт, **когда** Hibernate загружает связанные данные: сразу с родителем (`EAGER`) или отложенно, при первом обращении к полю (`LAZY`).
-
-- **`LAZY`** — связь подменяется прокси/коллекцией-обёрткой; реальный SQL уходит только когда вы тронете данные. Дефолт для `@OneToMany` и `@ManyToMany`.
-- **`EAGER`** — связь грузится одним выстрелом вместе с родителем (обычно через JOIN). Дефолт для `@ManyToOne` и `@OneToOne`.
+В Jakarta Persistence 3.2 EAGER требует загрузить связь к моменту возврата результата. Hibernate может выполнить JOIN или отдельный SELECT. Для LAZY стандарт допускает отложенную загрузку. По умолчанию связи to-one имеют EAGER, а to-many имеют LAZY.
 
 ```java
 @Entity
 class Order {
-    @OneToMany(mappedBy = "order", fetch = FetchType.LAZY)  // ← default для *ToMany
-    List<OrderItem> items;
-
-    @ManyToOne(fetch = FetchType.EAGER)   // ← default для *ToOne
+    @ManyToOne(fetch = FetchType.EAGER)
     Customer customer;
+
+    @OneToMany(mappedBy = "order", fetch = FetchType.LAZY)
+    List<OrderItem> items;
 }
 
-// LAZY — загружается при первом обращении
-Order order = em.find(Order.class, 1L);   // 1 SQL: SELECT * FROM orders
-order.getItems().size();                   // 2 SQL: SELECT * FROM order_items
-
-// EAGER — загружается сразу с parent
-Order order = em.find(Order.class, 1L);   // 1 SQL с JOIN customer
+// Новый контекст, пустые кэши, запрос без fetch join и графа.
+List<Order> orders = em.createQuery("from Order", Order.class).getResultList();
 ```
 
-**Рекомендация:** ставьте `LAZY` явно на все связи, включая `@ManyToOne`/`@OneToOne` (где дефолт — `EAGER`):
+К возврату списка у каждого заказа доступен customer. Если заказы принадлежат разным покупателям и Hibernate догружает их отдельными запросами, N+1 возможен уже внутри getResultList(). Чтение items может вызвать SQL позже, пока заказ связан с открытой сессией. У отсоединённого заказа доступ к ещё не загруженной коллекции обычно приводит к LazyInitializationException.
 
-```java
-@ManyToOne(fetch = FetchType.LAZY)  // явно
-@JoinColumn(name = "customer_id")
-Customer customer;
-```
-
-**Почему LAZY как стратегия по умолчанию:**
-
-- `EAGER` зашит в маппинг и не отключается на лету — связь грузится **всегда**, даже в запросах, где она не нужна. Это лишний JOIN и трафик на каждом обращении к entity.
-- `EAGER` на коллекциях усугубляет N+1 и легко вызывает `MultipleBagFetchException`, потому что вы не контролируете, что подтянется.
-- `LAZY` гибче: по умолчанию ничего лишнего, а там, где данные действительно нужны, вы добираете их адресно через `JOIN FETCH` или `@EntityGraph` (см. Q4, Q11).
-
-**Подводный камень:** обращение к `LAZY`-полю вне открытой сессии/транзакции даёт `LazyInitializationException`. Грузить связь нужно внутри транзакции — либо `JOIN FETCH`, либо обращением к полю до закрытия сессии.
+Выбирайте план загрузки под операцию. Для экрана с позициями используйте fetch join или граф. Для выдачи нескольких полей подойдёт DTO-проекция. Проверяйте фактические SQL на данных с несколькими заказами и разными покупателями.
 
 ## Q4. Что такое N+1 проблема и как её решить?
 
@@ -200,14 +196,14 @@ for (Order order : orders) {
 **Решения** (по убыванию частоты применения):
 
 - **`JOIN FETCH`** — подтягивает связь одним запросом прямо в JPQL. Точечно, под конкретный кейс.
-- **`@EntityGraph`** — то же самое, но декларативно и переиспользуемо на уровне репозитория (см. Q11).
-- **`@BatchSize`** — не убирает N+1, а схлопывает N запросов в `N/size` за счёт загрузки идентификаторов пачками через `IN (...)`.
+- **Граф сущностей** задаёт атрибуты, которые должны быть загружены к возврату результата. Число SQL зависит от провайдера и плана.
+- **`@BatchSize`** позволяет инициализировать коллекции нескольких заказов одной выборкой. Параметр size ограничивает размер группы сверху.
 - **`@Fetch(FetchMode.SUBSELECT)`** — все коллекции родителей грузятся одним подзапросом по выборке родителей.
 
 ```java
 // 1. JOIN FETCH — загрузка items вместе с orders
 List<Order> orders = em.createQuery(
-    "FROM Order o JOIN FETCH o.items", Order.class
+    "FROM Order o LEFT JOIN FETCH o.items", Order.class
 ).getResultList();  // 1 SQL с JOIN
 
 // 2. @EntityGraph — декларативно
@@ -255,7 +251,9 @@ List<OrderItem> items;
 List<OrderItem> items;
 
 // Создание — сохранятся и Order, и все items
-em.persist(new Order().addItem(new OrderItem(...)));
+Order order = new Order();
+order.addItem(new OrderItem(...));
+em.persist(order);
 
 // Удаление — удалятся Order и все его items
 em.remove(order);
@@ -269,19 +267,14 @@ em.remove(order);
 
 `orphanRemoval = true` означает: как только ребёнок убран из родительской коллекции, он становится «сиротой» и автоматически удаляется из БД. Так выражается отношение, в котором ребёнок не может существовать без родителя (composition, а не association).
 
-«Сирота» — это дочерняя entity, на которую больше не ссылается родитель. Без `orphanRemoval` такая запись просто зависает в БД с осиротевшим FK:
+Пусть заказ и позиция уже сохранены и управляются текущим контекстом. Helper из Q2 удаляет позицию из items и обнуляет item.order.
 
 ```java
-@OneToMany(mappedBy = "order", cascade = ALL, orphanRemoval = true)
-List<OrderItem> items;
-
-// Без orphanRemoval
-order.getItems().remove(item);  // item остался в БД с order_id=null (или FK violation)
-
-// С orphanRemoval
-order.getItems().remove(item);  // item УДАЛЁН из БД
+order.removeItem(item);
 em.flush();
 ```
+
+С orphanRemoval Hibernate удалит строку позиции при синхронизации. Без orphanRemoval изменение владеющей стороны запишет NULL, если схема это разрешает. Для обязательного FK такая операция нарушит ограничение. Изменение только обратной коллекции не задаёт новое значение FK.
 
 **Разница с `CascadeType.REMOVE`** — это два разных триггера:
 
@@ -320,7 +313,7 @@ class Course {
 }
 ```
 
-**Главное ограничение `@ManyToMany`:** junction-таблица не может нести собственные поля. Как только бизнесу нужны атрибуты самой связи (`enrolled_at`, `grade`), чистый `@ManyToMany` не годится — добавить колонку в неё некуда.
+Таблица регистрации на курс может хранить дату и оценку. Коллекция Course в Student не предоставляет Java-объекта для чтения и изменения этих атрибутов связи.
 
 **Решение** — повысить связь до самостоятельной entity: junction-таблица становится обычной таблицей `Enrollment`, а `@ManyToMany` распадается на два `@ManyToOne` (со стороны Enrollment) / `@OneToMany` (со стороны Student и Course). Композитный ключ собирается через `@EmbeddedId` + `@MapsId`:
 
@@ -352,13 +345,13 @@ class EnrollmentId implements Serializable {
 
 ## Q8. Какие коллекции использовать для @OneToMany?
 
-Тип коллекции в маппинге влияет не только на семантику в Java, но и на то, какой SQL генерирует Hibernate и насколько эффективно работают вставки/чтения. Короткое правило: `Set` — для bidirectional и уникальности, `List` без `@OrderColumn` (bag) — для самых дешёвых вставок, `List` с порядком — когда важна последовательность.
+Сначала определите, допустимы ли повторы и сохраняет ли пользователь позиции элементов. Стоимость записи зависит также от владельца связи, ключей таблицы и конкретной операции.
 
 | Коллекция | Особенности | Применение |
 |-----------|-------------|------------|
-| `List<T>` | Порядок | Упорядоченные (ORDER BY id) |
+| `List<T>` с `@OrderColumn` | Хранит индекс элемента | Ручная перестановка позиций |
 | `Set<T>` | Уникальность, быстрее для contains | По умолчанию без дубликатов |
-| `Bag` (`List` без `@OrderColumn`) | Самый дешёвый | Большие коллекции |
+| Bag | Допускает повторы без сохранения позиции | Позиция не входит в контракт |
 | `SortedSet`/`TreeSet` | Автосортировка | Нужна сортировка в Java |
 | `Map<K, V>` | Ключ-значение | Индексированный доступ |
 
@@ -378,14 +371,14 @@ Set<Comment> comments;
 Map<String, Phone> phones;       // Phone.type → Phone
 ```
 
-**Правило:** для bidirectional-связей предпочитайте `Set`. Причина — два `List`-bag в одном `JOIN FETCH` дают `MultipleBagFetchException` (Hibernate не может корректно перемножить декартово произведение двух bag), а `Set` дедуплицирует строки и этой проблемы лишён.
+Две независимые коллекции при параллельном fetch join перемножают строки. Для заказа с тремя позициями и четырьмя отправлениями получится 12 строк. Замена bag на Set меняет семантику повторов, а объём результата SQL сохраняется. Загружайте коллекции разными запросами в одном persistence context, если нужны обе.
 
 ## Q9. Как работает @OneToOne и какие есть варианты?
 
 У `@OneToOne` две принципиально разные реализации на уровне БД — выбор зависит от того, как связаны ключи:
 
-- **Shared Primary Key** — у обеих таблиц одинаковый PK; дочерняя переиспользует id родителя через `@MapsId`. Нет отдельной FK-колонки, связь гарантированно 1:1, экономит место.
-- **Foreign Key** — у каждой таблицы свой PK, а на одной стороне лежит FK-колонка (`@JoinColumn`) на другую. Гибче, но допускает «висячий» FK.
+- **Shared Primary Key**. Первичный ключ профиля одновременно служит FK на пользователя. У пользователя может быть максимум один такой профиль.
+- **Отдельный FK**. У таблиц собственные PK. Для связи один к одному добавьте UNIQUE на FK и, если ссылка обязательна, NOT NULL. Сам FK обеспечивает существование указанной целевой строки.
 
 ```java
 // Shared Primary Key (одна и та же PK)
@@ -413,7 +406,7 @@ class UserProfile {
 class User {
     @Id Long id;
     @OneToOne(cascade = ALL)
-    @JoinColumn(name = "profile_id")
+    @JoinColumn(name = "profile_id", unique = true)
     UserProfile profile;
 }
 
@@ -424,13 +417,13 @@ class UserProfile {
 }
 ```
 
-**Подводный камень — LAZY на @OneToOne часто не работает.** На inverse-стороне (где `mappedBy`) Hibernate должен знать, ставить прокси или `null`, а узнать это можно только запросом — поэтому он молча грузит связь EAGER, даже если вы написали `LAZY`. Лечится двумя способами: `@OneToOne(optional = false)` (обещаем, что связь всегда есть → можно подставить прокси без проверки) и/или включением bytecode enhancement, который умеет лениво инициализировать сами поля.
+На обратной стороне необязательной связи у пользователя нет FK, по которому можно отличить отсутствие профиля от ещё не загруженного профиля. Возможен дополнительный SELECT. Если таблица профиля использует общий PK, профиль можно искать по ID пользователя только там, где он нужен. Для ленивой загрузки обратного поля проверьте bytecode enhancement и фактические SQL. Указывайте optional=false только при реальной обязательности связи.
 
 ## Q10. Как работают JoinTable vs JoinColumn?
 
 Оба определяют, где физически хранится связь, но по-разному:
 
-- **`@JoinColumn`** — FK живёт прямо в таблице этой entity (колонка `customer_id` в `orders`). Никакой лишней таблицы. Типично для `@ManyToOne` и `@OneToOne`.
+- **`@JoinColumn`** описывает колонку соединения. Для Order.customer FK расположен в orders. Для однонаправленной Order.items из Q2 он расположен в order_item.
 - **`@JoinTable`** — связь выносится в отдельную таблицу-связку с двумя FK. Обязательно для `@ManyToMany` (FK некуда положить в самих таблицах), иногда применяется и в `@OneToMany`, когда не хотят FK в дочерней таблице.
 
 ```java
@@ -459,11 +452,11 @@ class Student {
 // SQL: CREATE TABLE student_course (student_id, course_id);
 ```
 
-**Эмпирическое правило:** `@JoinColumn`, когда FK помещается в таблицу самой entity; `@JoinTable`, когда нужна отдельная таблица связей (обычно `@ManyToMany`).
+Если схема задана, сначала найдите FK или таблицу связи. Затем определите, какой атрибут сущности управляет записью.
 
 ## Q11. Как использовать @EntityGraph для оптимизации?
 
-`@EntityGraph` — стандартный (JPA 2.1) способ декларативно сказать, какие ассоциации подтянуть жадно **для конкретного запроса**, не меняя глобальный `FetchType` в маппинге. Это основной инструмент борьбы с N+1, когда `JOIN FETCH` хочется вынести из текста запроса.
+Jakarta Persistence предоставляет именованные и программные графы. Аннотация Spring Data JPA `@EntityGraph` применяет граф к методу репозитория и поддерживает список attributePaths.
 
 Граф можно задать тремя способами: именованный (`@NamedEntityGraph` на entity), ad-hoc (`attributePaths` прямо над методом репозитория) и программный (`em.createEntityGraph`).
 
@@ -500,7 +493,7 @@ Map<String, Object> hints = Map.of("jakarta.persistence.fetchgraph", graph);
 Order order = em.find(Order.class, 1L, hints);
 ```
 
-**Компромисс EntityGraph vs JOIN FETCH:** оба дают один SQL без N+1. `@EntityGraph` декларативен и переиспользуется на нескольких методах, но не даёт фильтровать по полям связи. `JOIN FETCH` пишется инлайн в JPQL — гибче (можно добавить `WHERE` по join'у), но привязан к конкретному запросу.
+Fetch graph требует загрузить перечисленные атрибуты и трактует остальные как ленивые. Load graph сохраняет для остальных их правила маппинга. Провайдер вправе загрузить дополнительные данные. Ни один граф не устанавливает число SELECT. В HQL используйте LEFT JOIN FETCH, чтобы сохранить заказы без позиций. Для фильтрации заказов по подходящей позиции и загрузки всей коллекции применяйте отдельный предикат EXISTS: ограничение самой загружаемой коллекции может оставить её неполной.
 
 ## Q12. Как работает @ElementCollection?
 
@@ -541,7 +534,7 @@ class Address {
 
 Пять самых частых граблей, на которых сыпется большинство ORM-проектов:
 
-1. **Лишний EAGER-fetch.** `@ManyToOne`/`@OneToOne` по умолчанию EAGER — связь грузится всегда, даже когда не нужна, и тянет за собой лишние JOIN'ы. Ставьте `LAZY` явно:
+1. **Лишняя загрузка.** При стандартном плане EAGER для to-one может потребовать отдельные SELECT для покупателей. Определите, когда конкретному запросу нужны данные покупателя.
 
 ```java
 // ПЛОХО
@@ -563,20 +556,18 @@ order.setCustomer(customer);  // но customer.orders не содержит orde
 order.assignToCustomer(customer);  // устанавливает обе стороны
 ```
 
-3. **MultipleBagFetchException** — попытка `JOIN FETCH` сразу двух `List`-коллекций. Hibernate не умеет материализовать декартово произведение двух bag. Лечится переходом на `Set` либо разбиением на два запроса:
+3. **MultipleBagFetchException** возникает при одновременной загрузке двух bag. Если нужны обе коллекции, выполните два запроса в одном контексте. В примере ids содержит ID требуемых заказов.
 
 ```java
-// ОШИБКА
-@Query("FROM Order o JOIN FETCH o.items JOIN FETCH o.shipments")
-List<Order> findAll();  // две List → конфликт
-
-// РЕШЕНИЕ 1: использовать Set
-@OneToMany Set<OrderItem> items;
-@OneToMany Set<Shipment> shipments;
-
-// РЕШЕНИЕ 2: два отдельных запроса
-List<Order> withItems = repo.findAllWithItems();
+var orders = em.createQuery(
+    "from Order o left join fetch o.items where o.id in :ids", Order.class)
+    .setParameter("ids", ids).getResultList();
+em.createQuery(
+    "from Order o left join fetch o.shipments where o.id in :ids", Order.class)
+    .setParameter("ids", ids).getResultList();
 ```
+
+Контекст сопоставит обе выборки тем же экземплярам Order. Каждый запрос загружает одну коллекцию.
 
 4. **@ManyToMany там, где связи нужны атрибуты.** Удаление через `remove` чистит junction-строку, и любые данные связи теряются. Если у связи есть поля (`enrolledAt`, `grade`) — нужна промежуточная entity (см. Q7):
 
@@ -592,22 +583,23 @@ student.getCourses().remove(course);  // удаляет из junction
 @EqualsAndHashCode  // Lombok по всем полям
 class User { @Id @GeneratedValue Long id; ... }
 
-// ХОРОШО — по natural ID или UUID
+// Класс без наследования сущностей. Сгенерированный ID, стабильный hashCode.
 class User {
     @Id @GeneratedValue Long id;
 
     @Override
     public boolean equals(Object o) {
-        return o instanceof User u && Objects.equals(id, u.id);
+        return this == o || (o instanceof User u && getId() != null
+            && getId().equals(u.getId()));
     }
     @Override
-    public int hashCode() { return 31; }  // или hashCode natural ID
+    public int hashCode() { return 31; }  // сохраняется после назначения ID
 }
 ```
 
 ## Q14. Как тестировать связи между entities?
 
-Связи тестируют через `@DataJpaTest` (поднимает урезанный JPA-контекст с реальной БД/Testcontainers). Ключевой приём — `em.flush()` + `em.clear()` между записью и чтением: это сбрасывает изменения в БД и очищает кэш первого уровня (L1), чтобы следующий `findById` реально сходил в базу, а не вернул тот же объект из памяти. Без `clear()` тест на ленивую загрузку или orphanRemoval будет проходить ложно.
+Используйте @DataJpaTest для JPA-среза. Для проверки конкретного диалекта настройте тестовую БД явно. flush() синхронизирует изменения, clear() отсоединяет объекты. Для проверки фактического SQL также учитывайте второй уровень кэша. Проверка размера коллекции показывает её содержимое. Для проверки ленивости проверьте Hibernate.isInitialized до первого обращения к элементам.
 
 Три показательных сценария:
 
@@ -616,7 +608,7 @@ class User {
 - **детект N+1** — через Hibernate `Statistics` проверяем число подготовленных запросов.
 
 ```java
-@DataJpaTest
+@DataJpaTest(properties = "spring.jpa.properties.hibernate.generate_statistics=true")
 class OrderRepositoryTest {
     @Autowired OrderRepository repository;
     @Autowired TestEntityManager em;
@@ -632,6 +624,7 @@ class OrderRepositoryTest {
         em.clear();   // сбросить L1 cache
 
         Order loaded = repository.findById(saved.getId()).orElseThrow();
+        assertThat(Hibernate.isInitialized(loaded.getItems())).isFalse();
         assertThat(loaded.getItems()).hasSize(2);  // items загружены lazy
     }
 
@@ -652,7 +645,7 @@ class OrderRepositoryTest {
     }
 
     @Test
-    void shouldDetectNPlusOne() {
+    void shouldReadOrdersAndItemsInOneStatement() {
         // Arrange — 5 orders по 3 items
         for (int i = 0; i < 5; i++) {
             Order o = new Order(...);
@@ -667,11 +660,13 @@ class OrderRepositoryTest {
             .unwrap(SessionFactory.class).getStatistics();
         stats.clear();
 
-        List<Order> orders = repository.findAll();
+        List<Order> orders = em.getEntityManager().createQuery(
+            "from Order o left join fetch o.items", Order.class).getResultList();
         orders.forEach(o -> o.getItems().size());
 
-        // Assert — ожидаем 1 (orders) + 5 (items), не 1+5 для N+1
-        assertThat(stats.getPrepareStatementCount()).isLessThanOrEqualTo(2);
+        // Изолированная SessionFactory, других EAGER-связей и параллельных запросов нет.
+        assertThat(orders).hasSize(5);
+        assertThat(stats.getPrepareStatementCount()).isEqualTo(1);
     }
 }
 ```
@@ -682,15 +677,15 @@ class OrderRepositoryTest {
 
 **Fetch и производительность:**
 
-1. **Всегда `LAZY` для всех связей** — добирайте данные адресно в конкретных запросах, а не глобально в маппинге (Q3).
+1. Выбирайте LAZY для ассоциаций с разными сценариями чтения, а требуемые данные указывайте в запросе (Q3).
 2. **`@EntityGraph` / `JOIN FETCH`** там, где связь действительно нужна, — чтобы убрать N+1 (Q4, Q11).
 3. **Hibernate Statistics в проде** — мониторинг числа запросов и раннее обнаружение N+1.
 
 **Маппинг и направление связи:**
 
 4. **Bidirectional → helper-методы** для синхронизации обеих сторон в памяти (Q2).
-5. **`mappedBy` на inverse-стороне, `@JoinColumn` на owning-стороне** — иначе лишняя колонка/таблица (Q2).
-6. **`Set` предпочтительнее `List`** для bidirectional-коллекций — нет `MultipleBagFetchException` (Q8).
+5. В двунаправленной связи mappedBy указывает Java-атрибут владельца (Q2).
+6. Выбирайте Set для уникальности и индексированный List для хранимой позиции. Проверяйте объём SQL при загрузке нескольких коллекций (Q8).
 7. **Избегайте `@ManyToMany` с атрибутами связи** — заводите промежуточную entity (Q7).
 
 **Жизненный цикл и идентичность:**
