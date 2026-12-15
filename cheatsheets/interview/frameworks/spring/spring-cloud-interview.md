@@ -337,7 +337,8 @@ sequenceDiagram
 ```text
 Настройки order-service с профилем prod хранятся в Git, ветка main.
 Сервер конфигурации доступен по адресу http://config-server:8888.
-Какие настройки потребуются серверу и клиенту?
+Клиент работает на Boot 3.5 и Cloud Config 4.3 в режиме Config Data.
+Legacy bootstrap выключен. Как подключить сервер и клиент?
 ```
 
 **Пример для разбора**
@@ -378,10 +379,13 @@ public class ConfigServerApplication {
 spring:
   application:
     name: order-service
+  profiles:
+    active: prod
   config:
     import: "configserver:http://config-server:8888"
   cloud:
     config:
+      label: main
       fail-fast: true
       retry:
         max-attempts: 5
@@ -415,6 +419,8 @@ implementation 'org.springframework.retry:spring-retry'
 implementation 'org.springframework.boot:spring-boot-starter-aop'
 ```
 
+`spring-cloud-starter-config` добавляет поддержку схемы `configserver:`. Адрес можно вынести в `spring.cloud.config.uri`, если импорт уже задан, например `spring.config.import=configserver:`. URL внутри импорта имеет приоритет. При отдельно включённом legacy bootstrap свойство `spring.cloud.config.uri` может задать адрес без Config Data Import.
+
 В примере импорт обязателен. Префикс `optional:` позволяет продолжить запуск при недоступности Config Server. Для retry в Config 4.3 нужны `fail-fast`, Spring Retry и AOP. `max-attempts: 5` включает первую попытку. При размещении импорта в профильном файле параметры retry указывают в URL импорта. [Config Client 4.3](https://docs.spring.io/spring-cloud-config/reference/4.3/client.html)
 
 ## Q9. (!) Что такое `Spring Cloud Bus` и как он обновляет конфигурацию?
@@ -438,6 +444,7 @@ spring:
   cloud:
     bus:
       enabled: true
+      id: "${spring.application.name}:${INSTANCE_ID}"
   rabbitmq:
     host: rabbitmq
     port: 5672
@@ -455,9 +462,9 @@ management:
         include: busrefresh
 ```
 
-Для ручного запуска отправьте `POST /actuator/busrefresh` на один узел с Actuator и включённым Bus. Получатели события выполняют refresh у себя. Для RabbitMQ добавьте `spring-cloud-starter-bus-amqp` всем участникам шины. Для Kafka используется `spring-cloud-starter-bus-kafka`. [Bus Endpoints 4.3](https://docs.spring.io/spring-cloud-bus/reference/4.3/spring-cloud-bus/bus-endpoints.html)
+Для ручного запуска отправьте `POST /actuator/busrefresh` на один узел с Actuator и включённым Bus. Получатели события выполняют refresh у себя. Для RabbitMQ добавьте `spring-cloud-starter-bus-amqp` всем участникам шины. Для Kafka используется `spring-cloud-starter-bus-kafka`. Задайте каждому участнику свой `INSTANCE_ID`, например UID Pod. При совпадении Bus ID экземпляр может принять чужое событие за собственное и пропустить его. Вызов `POST /actuator/busrefresh/order-service:**` на Config Server адресован обоим экземплярам `order-service`. Если `order.max-items` изменился со 100 до 200, после обработки события проверяем `GET /config` на каждом экземпляре. `product-service` в этот destination не входит. [Адресация Bus 4.3](https://docs.spring.io/spring-cloud-bus/reference/4.3/spring-cloud-bus/addressing.html) [Bus Endpoints 4.3](https://docs.spring.io/spring-cloud-bus/reference/4.3/spring-cloud-bus/bus-endpoints.html)
 
-**Запуск от Git.** Webhook вызывает `POST /monitor` на Config Server с `spring-cloud-config-monitor` и включённым Bus. Monitor определяет затронутые приложения, затем событие идёт подписчикам через брокер. На схеме показан случай, когда изменение затрагивает оба сервиса. [Config Monitor и Bus 4.3](https://docs.spring.io/spring-cloud-config/reference/4.3/server/push-notifications-and-bus.html)
+**Запуск от Git.** Webhook вызывает `POST /monitor` на Config Server с `spring-cloud-config-monitor` и включённым Bus. Monitor определяет затронутые приложения, затем событие идёт подписчикам через брокер. На схеме коммит меняет общий файл `application.yml`. Monitor выбирает шаблон `*` для всех приложений, а Bus 4.3.2 преобразует его в `*:**`. Оба приложения импортируют эти настройки и подключены к той же шине. После события проверяем новое значение у обоих экземпляров `order-service` и у `product-service`. Брокер доставляет событие, а значения каждый получатель перечитывает через свой Config Client. [Config Monitor и Bus 4.3](https://docs.spring.io/spring-cloud-config/reference/4.3/server/push-notifications-and-bus.html)
 
 ```mermaid
 sequenceDiagram
@@ -469,7 +476,7 @@ sequenceDiagram
     participant S3 as Service B
 
     Git->>CS: Webhook POST /monitor
-    CS->>Bus: RefreshRemoteApplicationEvent
+    CS->>Bus: RefreshRemoteApplicationEvent, destination *:**
     Bus->>S1: Refresh
     Bus->>S2: Refresh
     Bus->>S3: Refresh
@@ -629,7 +636,7 @@ Eureka отдаёт локальное представление реестра
 |----------|---------|---------|-------------|
 | Реестр | Репликация между peers | Raft для записи, режимы чтения | ZAB для записи, локальные чтения |
 | Язык | Java | Go | Java |
-| Health Check | Клиентский heartbeat | Серверный health check | Ephemeral nodes |
+| Health Check | Клиентский heartbeat | Health check выполняет агент | Ephemeral nodes |
 | Discovery по DNS | DNS для поиска серверов Eureka | Встроенный DNS | Нет |
 | KV Store | Нет | Да | Да |
 | Self-preservation | Да | Нет | Нет |
@@ -799,7 +806,7 @@ public class RequestSourceGatewayFilterFactory
     public GatewayFilter apply(Config config) {
         return (exchange, chain) -> {
             ServerHttpRequest request = exchange.getRequest().mutate()
-                    .headers(headers -> headers.set("X-Request-Source", "gateway"))
+                    .headers(headers -> headers.add("X-Request-Source", "gateway"))
                     .build();
             return chain.filter(exchange.mutate().request(request).build());
         };
@@ -817,7 +824,7 @@ implementation 'org.springframework.cloud:spring-cloud-starter-circuitbreaker-re
 implementation 'org.springframework.boot:spring-boot-starter-data-redis-reactive'
 ```
 
-Для `lb://` нужен источник экземпляров, например Eureka. Redis-фильтр использует настроенный Redis и по умолчанию разрешает ключ через имя `Principal`. Для маршрута с Circuit Breaker нужен локальный обработчик `/fallback/orders`. Собственную фабрику можно указать как `RequestSource` вместо готового `AddRequestHeader`. Для аутентификации Bearer используйте проверку токена в Spring Security. В Gateway 4.3 стартер и префикс `spring.cloud.gateway.server.webflux` заменили прежние имена. [Spring Cloud 2025.0 Release Notes](https://github.com/spring-cloud/spring-cloud-release/wiki/Spring-Cloud-2025.0-Release-Notes)
+Для `lb://` нужен источник экземпляров, например Eureka. Redis-фильтр использует настроенный Redis и по умолчанию разрешает ключ через имя `Principal`. Для маршрута с Circuit Breaker нужен локальный обработчик `/fallback/orders`. Собственную фабрику можно указать как `RequestSource` вместо готового `AddRequestHeader`. Если на входе уже был `X-Request-Source: client`, обе версии сохранят `client` и добавят значение `gateway`. Если downstream должен доверять только значению Gateway, используйте `SetRequestHeader` либо `headers.set(...)`. Для аутентификации Bearer используйте проверку токена в Spring Security. В Gateway 4.3 стартер и префикс `spring.cloud.gateway.server.webflux` заменили прежние имена. [Spring Cloud 2025.0 Release Notes](https://github.com/spring-cloud/spring-cloud-release/wiki/Spring-Cloud-2025.0-Release-Notes)
 
 ## Q17. Чем Gateway Server WebFlux 4.3 отличается от Zuul 1.x в Spring Cloud Netflix?
 
@@ -864,9 +871,11 @@ sequenceDiagram
 ```
 
 ```text
-Вызов: GET http://product-service/products/123
-Доступные экземпляры: product-1:8081 и product-2:8082
-Где выбирается адрес и какая стратегия действует по умолчанию?
+Boot 3.5, Cloud Commons 4.3. Order Service вызывает GET /products/123
+через бин RestTemplate с @LoadBalanced по адресу http://product-service.
+Spring Cloud LoadBalancer подключён, своей стратегии нет.
+Настроенный discovery возвращает product-1:8081 и product-2:8082.
+Где выбирается адрес и какая стратегия применяется?
 ```
 
 **Пример настройки клиента:**
@@ -892,7 +901,7 @@ public class ProductClient {
     }
 
     public Product getProduct(Long id) {
-        // "product-service" — имя из Eureka, не URL
+        // Хост product-service обозначает service ID в discovery.
         return restTemplate.getForObject(
                 "http://product-service/products/{id}",
                 Product.class, id);
@@ -900,7 +909,7 @@ public class ProductClient {
 }
 ```
 
-Пример требует `spring-cloud-starter-loadbalancer` и источник экземпляров. Для блокирующего `RestClient` можно аналогично объявить `@LoadBalanced RestClient.Builder`. Если нужна автоконфигурация трассировки, примените customizer к создаваемому клиенту или его builder. [Spring Cloud Commons](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/common-abstractions.html)
+Пример требует `spring-cloud-starter-loadbalancer` и источник экземпляров. Обычный `RestTemplate` может отправить тот же URL через DNS Kubernetes Service. Тогда выбор backend выполняет сетевой слой Kubernetes Service, а алгоритм Spring LoadBalancer не участвует. Для блокирующего `RestClient` можно аналогично объявить `@LoadBalanced RestClient.Builder`. Если нужна автоконфигурация трассировки, примените customizer к создаваемому клиенту или его builder. [Spring Cloud Commons](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/common-abstractions.html)
 
 ## Q19. (!) Что такое `Spring Cloud Load Balancer`?
 
@@ -1178,12 +1187,29 @@ public class ProductFeignConfig {
 Если клиент объявлен по имени без URL в аннотации и в свойствах, при наличии Spring Cloud LoadBalancer он выбирает экземпляр через настроенный источник. Явный URL используется напрямую. Для Circuit Breaker добавьте стартер реализации и включите `spring.cloud.openfeign.circuitbreaker.enabled`.
 
 ```text
-ProductClient вызывает product-service по имени, без фиксированного URL.
-У product-service несколько экземпляров. Таймауты этого клиента равны 3 с.
-Для getProduct(Long) требуется отдельная конфигурация Circuit Breaker.
+Блокирующее Servlet-приложение на Boot 3.5 и OpenFeign 4.3.
+Стандартный resolver с буквенно-цифровыми ID.
+ProductClient#getProduct(Long) вызывает product-service без URL
+в аннотации и свойствах. Discovery возвращает несколько экземпляров.
+Feign connectTimeout и readTimeout уже выставлены по 3000 мс.
+Нужно сохранить выбор экземпляра и настроить пороги именно для этого метода.
+Окно содержит десять вызовов. На полном окне цепь открывается при 50% отказов и выше.
+Исправный ответ за 1500 мс должен пройти. Бюджет ожидания операции 4 с,
+очереди перед вызовом нет.
+Какие настройки нужны помимо заданных таймаутов транспорта?
 ```
 
 **Пример для разбора**
+
+```java
+@FeignClient(name = "product-service")
+public interface ProductClient {
+    @GetMapping("/products/{id}")
+    ProductDto getProduct(@PathVariable("id") Long id);
+}
+```
+
+Интерфейс регистрируется через `@EnableFeignClients(clients = ProductClient.class)`. Для балансировки нужен источник адресов, например клиент Eureka, дополнительно к стартеру LoadBalancer.
 
 ```yaml
 spring:
@@ -1203,10 +1229,16 @@ spring:
 
 # Circuit Breaker для ProductClient#getProduct(Long)
 resilience4j:
+  timelimiter:
+    instances:
+      ProductClientgetProductLong:
+        timeout-duration: 4s
+        cancel-running-future: true
   circuitbreaker:
     instances:
       ProductClientgetProductLong:
         sliding-window-size: 10
+        minimum-number-of-calls: 10
         failure-rate-threshold: 50
         wait-duration-in-open-state: 5s
 ```
@@ -1219,6 +1251,8 @@ implementation 'org.springframework.cloud:spring-cloud-starter-circuitbreaker-re
 ```
 
 В OpenFeign 4.3 по умолчанию используются буквенно-цифровые ID. Сигнатура `ProductClient#getProduct(Long)` даёт `ProductClientgetProductLong`. При отключении `alphanumeric-ids` используется форма с разделителями. Для своей схемы ID можно объявить `CircuitBreakerNameResolver`. [OpenFeign 4.3](https://docs.spring.io/spring-cloud-openfeign/reference/4.3/spring-cloud-openfeign.html)
+
+Транспорт ограничивает установление соединения и чтение по отдельности. `TimeLimiter` ограничивает ожидание задачи, запущенной блокирующим адаптером. Ожидание в очереди перед запуском TimeLimiter требует собственного бюджета. При стандартном лимите Resilience4j в 1 с вызов с исправным ответом через 1500 мс может закончиться таймаутом раньше транспорта. В показанной конфигурации лимит 4 с допускает такой ответ, если соединение и чтение укладываются в свои ограничения. Истечение 4 с приводит к попытке отменить локальную задачу. Это не гарантирует остановку HTTP-клиента или отмену уже начатой операции на сервере. Для записи после потери подтверждения используйте идемпотентный ключ или сверку результата. [Настройка Circuit Breaker 3.3](https://docs.spring.io/spring-cloud-circuitbreaker/reference/3.3/spring-cloud-circuitbreaker-resilience4j/circuit-breaker-properties-configuration.html)
 
 ## Q25. (!) Как организовать distributed tracing в `Spring Cloud`?
 
@@ -1261,7 +1295,8 @@ graph LR
 
 ```text
 Приложение на Spring Boot 3.5 должно экспортировать spans в Zipkin.
-В тестовой среде нужно записывать все трассы и добавлять их ID в журнал.
+В тестовой среде включена инструментация. Нужно выбирать для экспорта
+все локально начатые трассы и добавлять их ID в журнал.
 Соседние клиенты передают контекст в W3C или B3.
 ```
 
@@ -1272,7 +1307,7 @@ graph LR
 management:
   tracing:
     sampling:
-      probability: 1.0       # 1.0 = 100% запросов (для dev)
+      probability: 1.0       # все новые локальные трассы в этом примере
     propagation:
       consume: [W3C, B3, B3_MULTI]
       produce: [W3C]
@@ -1317,7 +1352,7 @@ public class OrderService {
 }
 ```
 
-**Границы автоконфигурации.** Boot инструментирует входящие HTTP-запросы и исходящие вызовы через клиенты на основе автоконфигурированных `RestTemplateBuilder`, `RestClient.Builder` и `WebClient.Builder`. Feign требует `feign-micrometer` и активный `MicrometerObservationCapability`. Наблюдаемость сообщений включается в инструментированном клиенте или binder. Для JDBC нужна дополнительная инструментализация. Observation для `@Scheduled` регистрируется при наличии `ObservationRegistry` у планировщика задач. В логах Boot 3.5 добавляет корреляцию при включённом Tracing. [Трассировка Boot 3.5](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html)
+**Границы автоконфигурации.** Boot инструментирует входящие HTTP-запросы и исходящие вызовы через клиенты на основе автоконфигурированных `RestTemplateBuilder`, `RestClient.Builder` и `WebClient.Builder`. Feign требует `feign-micrometer` и активный `MicrometerObservationCapability`. Наблюдаемость сообщений включается в инструментированном клиенте или binder. Для JDBC нужна дополнительная инструментализация. Observation для `@Scheduled` регистрируется при наличии `ObservationRegistry` у планировщика задач. Boot 3.5 добавляет корреляцию в лог, если текущий span доступен в контексте. В примере `logging.pattern.correlation` явно задаёт имя сервиса, `traceId` и `spanId`. Вероятность `1.0` относится к локальному решению о выборе новой трассы. Для входящего контекста с решением родителя оно может быть унаследовано. Доставка в Zipkin зависит от работы экспортёра. [Трассировка Boot 3.5](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html)
 
 ## Q27. (!) Что такое `Spring Cloud Stream`?
 
@@ -1500,15 +1535,23 @@ implementation 'org.springframework.cloud:spring-cloud-starter-gateway-server-we
 Помимо Circuit Breaker `Resilience4j` даёт ещё несколько паттернов отказоустойчивости, и важно понимать, *от чего* каждый защищает:
 
 - **Retry** — повтор вызова при временной ошибке (сетевой сбой, кратковременная недоступность). Защищает от единичных глитчей, но опасен при перегрузке — может усилить шторм запросов.
-- **Bulkhead** («переборка», по аналогии с отсеками корабля) — ограничивает число одновременных вызовов к ресурсу. Если один медленный сервис начнёт зависать, под него выделена лишь часть «слотов» — остальные потоки приложения остаются свободны для других задач. Так локальная проблема не топит весь сервис.
+- **Bulkhead** («переборка», по аналогии с отсеками корабля). Ограничивает число одновременных вызовов к ресурсу. Семафор не создаёт отдельный пул. Если включено ожидание слота, ожидающие вызовы занимают потоки вызывающей стороны.
 - **RateLimiter** — ограничивает частоту вызовов (запросов в секунду), защищая downstream от перегрузки с вашей стороны.
 
-Два вида Bulkhead: **SEMAPHORE** (счётчик параллельных вызовов в текущем потоке, дёшево) и **THREADPOOL** (отдельный пул потоков, изолирует полностью, но дороже).
+Два вида Bulkhead: **SEMAPHORE** исполняет вызов в текущем потоке, **THREADPOOL** выделяет отдельный пул с ограниченной очередью.
+
+```text
+Boot 3.5, Resilience4j 2.3. Сервис читает статус платежа без побочного эффекта.
+Адаптер передаёт ConnectException и TimeoutException при временном сбое.
+BusinessException повторять нельзя. Допустимо до трёх физических попыток всего.
+Одновременно допускается до десяти вызовов в текущих потоках приложения.
+Как настроить повтор и ограничить параллелизм?
+```
 
 **Зависимости для аспектов Resilience4j в Boot 3.5:**
 
 ```groovy
-implementation 'io.github.resilience4j:resilience4j-spring-boot3'
+implementation 'io.github.resilience4j:resilience4j-spring-boot3:2.3.0'
 implementation 'org.springframework.boot:spring-boot-starter-aop'
 implementation 'org.springframework.boot:spring-boot-starter-actuator'
 ```
@@ -1572,7 +1615,7 @@ public class PaymentService {
 }
 ```
 
-По умолчанию вложенность от внешнего аспекта к внутреннему: `Retry(CircuitBreaker(RateLimiter(TimeLimiter(Bulkhead(вызов)))))`. Для изменения порядка используйте свойства порядка аспектов Resilience4j или явную композицию декораторов. В примере повторяется чтение статуса платежа, а HTTP-адаптер должен передавать указанные типы ошибок. `max-attempts: 3` включает первый вызов. При повторе записи нужна идемпотентность на стороне получателя. [Порядок аспектов](https://resilience4j.readme.io/docs/getting-started-3#aspect-order)
+По умолчанию вложенность от внешнего аспекта к внутреннему: `Retry(CircuitBreaker(RateLimiter(TimeLimiter(Bulkhead(вызов)))))`. Для изменения порядка используйте свойства порядка аспектов Resilience4j или явную композицию декораторов. В примере повторяется чтение статуса платежа, а HTTP-адаптер должен передавать указанные типы ошибок. `max-attempts: 3` включает первый вызов. Внешний Retry запускает каждую попытку через внутренний Bulkhead. Если десять слотов заняты и ни один не освободится за 100 мс, следующий вызов получит `BulkheadFullException` без обращения к API. В примере это исключение не входит в список для повторов. При повторе записи нужна идемпотентность на стороне получателя. [Порядок аспектов](https://resilience4j.readme.io/docs/getting-started-3#aspect-order)
 
 ## Q32. (!) Как работает `Consul` как Service Discovery в Spring Cloud?
 
@@ -1601,6 +1644,7 @@ spring:
         register: true
         health-check-path: /actuator/health
         health-check-interval: 10s
+        query-passing: true
         instance-id: ${spring.application.name}-${random.uuid}
       config:
         enabled: true
@@ -1608,6 +1652,10 @@ spring:
         default-context: defaults
         format: YAML
 ```
+
+Запрос регистрации может завершиться успешно, когда запись уже есть у локального агента, а серверы Consul ещё не получили её при синхронизации. Подтверждённое обновление каталога и свежесть ответа на чтение проверяются отдельно. Raft согласует состояние серверов. Для запросов HTTP учитывайте режим чтения конкретного API, а для DNS также настройку режима чтения и кеши.
+
+Например, каталог уже содержит два экземпляра `order-service`, `orders-1` со статусом `passing` и `orders-2` со статусом `critical`. В Spring Cloud Consul Discovery 4.3.2 значение `query-passing` по умолчанию равно `false`. DiscoveryClient может вернуть оба экземпляра, хотя агент обнаружил отказ. После включения `query-passing: true` вернётся только `orders-1`, если эти статусы уже опубликованы. Ответ отражает последнюю опубликованную проверку и остаётся возможным отказ после неё. [Согласованность Consul](https://developer.hashicorp.com/consul/docs/concept/consistency) · [Consul Discovery 4.3.2](https://github.com/spring-cloud/spring-cloud-consul/blob/v4.3.2/spring-cloud-consul-discovery/src/main/java/org/springframework/cloud/consul/discovery/ConsulDiscoveryClient.java)
 
 **Отличия от Eureka:**
 
@@ -1640,6 +1688,14 @@ config/defaults/data        → общие настройки всех серв�
 - **`requestedTokens`** — сколько токенов «стоит» один запрос (обычно 1).
 
 `KeyResolver` определяет ключ лимита. Для ограничения по клиенту берите имя аутентифицированного principal или идентификатор проверенного API-ключа. При использовании IP учитывайте, чей адрес реально видит Gateway за прокси.
+
+```text
+Две реплики Gateway Server WebFlux 4.3.5 используют одну базу Redis.
+ID маршрута и ключ аутентифицированного клиента одинаковы на обеих репликах.
+Бакет полон. burstCapacity = 20, replenishRate = 10, requestedTokens = 1.
+21 запрос распределён между репликами, пополнения между проверками нет.
+Redis доступен. Сколько запросов суммарно пройдёт и что увидят остальные?
+```
 
 **Зависимости:**
 
@@ -1693,14 +1749,13 @@ public RouteLocator routeLocator(RouteLocatorBuilder builder,
                                  RedisRateLimiter redisRateLimiter,
                                  KeyResolver userKeyResolver) {
     return builder.routes()
-        .route("rate-limited-api", r -> r
+        .route("api-service", r -> r
             .path("/api/**")
             .filters(f -> f
                 .requestRateLimiter(c -> c
                     .setRateLimiter(redisRateLimiter)
                     .setKeyResolver(userKeyResolver)
                 )
-                .stripPrefix(1)
             )
             .uri("lb://api-service")
         )
@@ -1708,7 +1763,7 @@ public RouteLocator routeLocator(RouteLocatorBuilder builder,
 }
 ```
 
-При превышении лимита по умолчанию возвращается `429 Too Many Requests`. RedisRateLimiter может добавить заголовки с остатком и ёмкостью, если их включение настроено. Если ключ пуст, действует отдельная политика. YAML и DSL показывают альтернативные объявления маршрута. В варианте DSL лимиты задаются в Spring-бине `RedisRateLimiter`. Оставьте параметры YAML только при декларативном варианте. [RequestRateLimiter 4.3](https://docs.spring.io/spring-cloud-gateway/reference/4.3/spring-cloud-gateway-server-webflux/gatewayfilter-factories/requestratelimiter-factory.html)
+При превышении лимита по умолчанию возвращается `429 Too Many Requests`. Из 21 запроса 20 пройдут, один получит 429. Если изменить ID маршрута или использовать разные базы Redis, бакеты станут независимыми. В стандартном `RedisRateLimiter` версии 4.3.5 ошибка выполнения скрипта в Redis ведёт к допуску запроса (fail-open). При отказе Redis показанный предел нельзя считать гарантией. [RedisRateLimiter 4.3.5](https://github.com/spring-cloud/spring-cloud-gateway/blob/v4.3.5/spring-cloud-gateway-server/src/main/java/org/springframework/cloud/gateway/filter/ratelimit/RedisRateLimiter.java) RedisRateLimiter может добавить заголовки с остатком и ёмкостью, если их включение настроено. Если ключ пуст, действует отдельная политика. YAML и DSL показывают альтернативные объявления маршрута. В варианте DSL лимиты задаются в Spring-бине `RedisRateLimiter`. Оставьте параметры YAML только при декларативном варианте. [RequestRateLimiter 4.3](https://docs.spring.io/spring-cloud-gateway/reference/4.3/spring-cloud-gateway-server-webflux/gatewayfilter-factories/requestratelimiter-factory.html)
 
 ## Q34. (!) Как передавать заголовки трассировки между сервисами (propagation)?
 
@@ -1727,9 +1782,11 @@ public RouteLocator routeLocator(RouteLocatorBuilder builder,
 **Настройка Micrometer Tracing (Spring Boot 3.x):**
 
 ```text
-Вызов проходит через Gateway, order-service и вызванный им Feign-клиент.
-На входе получен traceparent, а один из соседей ещё использует B3.
-Нужно передать контекст дальше и экспортировать spans для диагностики.
+Boot 3.5, запрос с W3C traceparent приходит на инструментированный Gateway.
+Дальше Gateway вызывает orders, а инструментированный Feign в orders
+вызывает inventory, который умеет принимать только B3 single-header.
+Нужно сохранить одну трассу на всех узлах и экспортировать spans.
+Как согласовать форматы по направлению вызова?
 ```
 
 **Пример для разбора**
@@ -1743,20 +1800,22 @@ implementation 'io.opentelemetry:opentelemetry-exporter-zipkin'
 implementation 'io.opentelemetry:opentelemetry-exporter-otlp'
 ```
 
+Gateway принимает W3C и отправляет W3C в `orders`. Ниже настройки именно `orders` для следующего перехода. `B3` формирует один заголовок `b3`. Если получатель принимает только multi-header, у отправителя укажите `B3_MULTI`.
+
 ```yaml
 management:
   tracing:
-    sampling:
-      probability: 1.0
     propagation:
-      consume: [W3C, B3, B3_MULTI]
-      produce: [W3C]
+      consume: [W3C]
+      produce: [B3]
     baggage:
       remote-fields: [tenant-id]
   zipkin:
     tracing:
       endpoint: http://zipkin:9411/api/v2/spans
 ```
+
+Например, входящий `traceparent` несёт Trace ID `4bf92f3577b34da6a3ce929d0e0e4736` и ID родительского span `00f067aa0ba902b7`. В вызове Gateway → `orders` Trace ID тот же, но parent ID содержит ID исходящего span Gateway. В `b3` на переходе `orders` → `inventory` передаётся тот же Trace ID и ID исходящего Feign span. Экспорт этих span в Zipkin настраивается отдельно от формата заголовков.
 
 **Автоматическое propagation через OpenFeign:**
 
@@ -1852,6 +1911,14 @@ OpenFeign интегрируется с Resilience4j: каждый метод Fe
 - **`fallback`** — простая реализация интерфейса-заглушки. Подходит, когда причина сбоя не важна — просто вернуть дефолт.
 - **`fallbackFactory`** — фабрика, которая получает `Throwable` с причиной сбоя. Нужна, когда хочется залогировать ошибку или вести себя по-разному в зависимости от типа исключения.
 
+```text
+Boot 3.5, OpenFeign 4.3, блокирующий Resilience4j Circuit Breaker.
+Для GET продукта допустим явный ответ «данные недоступны».
+Для POST нельзя выдавать успех без подтверждения создания.
+Сравните отказ OPEN до отправки и потерю ответа после отправки POST.
+Какая настройка позволяет обработать эти причины по-разному?
+```
+
 **Зависимости:**
 
 ```groovy
@@ -1938,7 +2005,17 @@ spring:
             connectTimeout: 2000
             readTimeout: 5000
             loggerLevel: FULL     # для отладки: NONE, BASIC, HEADERS, FULL
+resilience4j:
+  timelimiter:
+    instances:
+      ProductClientgetProductLong:
+        timeout-duration: 6s
+        cancel-running-future: true
 ```
+
+В этом примере `getProduct(Long)` ограничен ожиданием в 6 с, а таймауты соединения и чтения равны 2 с и 5 с. Эти ограничения могут сработать раньше общего бюджета. При неизменённом TimeLimiter с лимитом 1 с даже ответ за 1500 мс мог бы не дойти до вызывающего кода. Для других методов задавайте бюджет под их ID и требования клиента.
+
+При `OPEN` Circuit Breaker отклоняет вызов до отправки на downstream. Для чтения можно вернуть явный статус недоступности. Для POST, который уже ушёл и потерял ответ, исход может быть неизвестен: запрос мог успеть завершиться на сервере. Fallback Factory даёт доступ к причине сбоя. Таймаут может оказаться вложенной причиной исключения адаптера. Неопределённый исход записи требует сверки или повтора по поддерживаемому сервером идемпотентному ключу. [TimeLimiter в Circuit Breaker 3.3](https://docs.spring.io/spring-cloud-circuitbreaker/reference/3.3/spring-cloud-circuitbreaker-resilience4j/circuit-breaker-properties-configuration.html)
 
 Fallback должен быть Spring-бином. При наличии нескольких реализаций интерфейса Feign-прокси по умолчанию помечается primary. Пустой список подходит только там, где бизнес-контракт допускает такой деградированный ответ. [OpenFeign fallback](https://docs.spring.io/spring-cloud-openfeign/reference/4.3/spring-cloud-openfeign.html)
 
@@ -1950,7 +2027,16 @@ Fallback должен быть Spring-бином. При наличии неск
 - Полноценные интеграционные тесты требуют поднимать все сервисы — медленно и хрупко.
 - Без контракта изменение API провайдера ломает потребителей незаметно — обнаруживается только при деплое в общее окружение, а не на этапе разработки.
 
-**Контракт (YAML-формат):**
+```text
+Spring Cloud Contract 4.3. Провайдер отвечает на GET /products/1.
+Контракт задаёт 200 и JSON с id=1, name=Widget и числовой ценой.
+В stub цена равна 9.99, проверка провайдера допускает цены того же формата.
+Потребитель в тесте использует Feign с прямым URL http://localhost:8100.
+На нём должен отвечать stub версии 1.2.0. Нужно также проверить обработчик
+провайдера до публикации этого stub. Как построить обе проверки?
+```
+
+**Контракт для разбора**
 
 ```yaml
 # contracts/shouldReturnProduct.yml
@@ -2008,7 +2094,7 @@ class OrderServiceTest {
 
 ---
 
-Клиент теста использует `url = "${services.product.url:}"`, как в Q42. Для `LOCAL` артефакт `product-service:1.2.0:stubs` должен быть заранее установлен в локальный репозиторий. Контракт задаёт только проверяемые сценарии. [Spring Cloud Contract](https://docs.spring.io/spring-cloud-contract/reference/project-features-stubrunner.html)
+Клиент теста использует `url = "${services.product.url:}"`, как в Q42. Для `LOCAL` артефакт `product-service:1.2.0:stubs` должен быть заранее установлен в локальный репозиторий. Контракт задаёт только проверяемые сценарии. При обращении по имени сервиса Stub Runner Cloud также может подменять выдачу discovery заглушками. Пример с прямым URL не зависит от этой подмены. Успешный прогон клиента с WireMock подтверждает клиентскую часть, а совместимость реального обработчика проверяет отдельный тест провайдера. [Stub Runner Cloud 4.3](https://docs.spring.io/spring-cloud-contract/reference/4.3/project-features-stubrunner/stub-runner-cloud.html) [Spring Cloud Contract](https://docs.spring.io/spring-cloud-contract/reference/project-features-stubrunner.html)
 
 ## Q38. (!) Что меняется при миграции с Zuul 1.x в Spring Cloud Netflix на Gateway Server WebFlux 4.3 в Boot 3.5 и Cloud 2025.0?
 
@@ -2025,12 +2111,15 @@ class OrderServiceTest {
 | Статус в Spring Cloud | Интеграция удалена в 2020.0 | Входит в train 2025.0 |
 | Spring Boot 3.5 | Старой интеграции нет | Gateway 4.3 |
 
-YAML и DSL ниже показывают два способа объявления маршрута. Для YAML-варианта реализуйте локальный endpoint `/fallback/orders`. Для обеих версий нужны discovery, Cloud LoadBalancer и реактивный стартер Circuit Breaker. [Gateway 4.3](https://docs.spring.io/spring-cloud-gateway/reference/4.3/index.html)
+YAML и DSL ниже показывают два способа объявления маршрута. Оба объявления используют один локальный обработчик `/fallback/orders`. Подключайте только одно из них. Для обеих версий нужны discovery, Cloud LoadBalancer и реактивный стартер Circuit Breaker. [Gateway 4.3](https://docs.spring.io/spring-cloud-gateway/reference/4.3/index.html)
 
 ```text
-В Zuul 1.x маршрут /api/orders/** направляется к order-service.
-При миграции на Gateway Server WebFlux 4.3 адреса экземпляров остаются динамическими.
-Нужно сохранить удаление /api из пути и резервный ответ при сбое.
+Gateway Server WebFlux 4.3.5, Boot 3.5 и Cloud 2025.0.
+GET /api/orders/42 должен попасть на /orders/42 в экземпляре order-service.
+Адреса динамические, список даёт discovery. На исправном маршруте передаём
+ответ сервиса. В проверяемом сбое экземпляр доступен и отвечает HTTP 503.
+В этом случае клиент должен получить 503 с локальным телом orders unavailable.
+Как объявить маршрут и обработку отказа?
 ```
 
 **Пример для разбора**
@@ -2053,6 +2142,8 @@ spring:
                   args:
                     name: orderCB
                     fallbackUri: forward:/fallback/orders
+                    statusCodes:
+                      - SERVICE_UNAVAILABLE
 ```
 
 ```java
@@ -2064,12 +2155,27 @@ public RouteLocator routes(RouteLocatorBuilder builder) {
             .path("/api/orders/**")
             .filters(f -> f
                 .stripPrefix(1)
-                .addRequestHeader("X-Gateway", "true")
-                .circuitBreaker(c -> c.setName("orderCB")))
+                .circuitBreaker(c -> c.setName("orderCB")
+                    .setFallbackUri("forward:/fallback/orders")
+                    .addStatusCode("SERVICE_UNAVAILABLE")))
             .uri("lb://order-service"))
         .build();
 }
 ```
+
+```java
+@RestController
+class OrdersFallbackController {
+    @GetMapping("/fallback/orders")
+    ResponseEntity<String> fallback() {
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .body("orders unavailable");
+    }
+}
+```
+
+`lb://order-service` передаёт service ID балансировщику. При `http://order-service` хост разрешается обычным сетевым способом, например DNS. Настройка `statusCodes` позволяет фильтру считать полученный HTTP 503 ошибкой маршрута и передать его локальному обработчику. Без неё сам по себе ответ 503 от доступного downstream не вызывает показанный fallback. [CircuitBreaker GatewayFilter 4.3](https://docs.spring.io/spring-cloud-gateway/reference/4.3/spring-cloud-gateway-server-webflux/gatewayfilter-factories/circuitbreaker-filter-factory.html)
+
 
 ## Q39. (!) Что такое Spring Cloud Kubernetes и как он заменяет Eureka?
 
@@ -2148,11 +2254,13 @@ Role действует после привязки `RoleBinding` к ServiceAcco
 **Решение**: `@RefreshScope` + эндпоинт `/actuator/refresh`. Механизм такой: бин с `@RefreshScope` оборачивается в прокси, а при вызове `/actuator/refresh` для показанного импорта Config Server перечитываются значения, а целевой экземпляр бина в области refresh создаётся при следующем обращении через прокси.
 
 ```java
-// Все запросы идут в один экземпляр приложения с Config Data Import.
-// 1. GET /feature при feature.new-ui.enabled=false в Config Server.
-// 2. В Config Server значение меняется на true.
+// Один экземпляр приложения, Boot 3.5, Cloud Config 4.3 и Config Data Import.
+// 1. GET /feature возвращает false из исходной конфигурации.
+// 2. Config Server уже отдаёт true для того же приложения, профиля и label.
+//    Клиентский Environment берёт этот ключ из импорта. Переопределений нет.
 // 3. POST /actuator/refresh успешно завершается.
-// 4. GET /feature. Между этими шагами других обращений к бину нет.
+// 4. GET /feature. Между шагами других обращений к бину нет.
+// Что вернёт второй GET и что произойдёт с контроллером?
 @RestController
 @RefreshScope
 public class FeatureController {
@@ -2168,6 +2276,8 @@ public class FeatureController {
 ```
 
 При успешном refresh старый целевой экземпляр удаляется из кэша scope. Второй `GET /feature` обращается через тот же прокси. При этом создаётся новая цель, в которую внедряется актуальное значение `true`.
+
+Если этот же процесс запущен с `--feature.new-ui.enabled=false`, свойство командной строки имеет приоритет над импортом Config Data. Даже после очистки scope новая цель получит `false`. [Приоритет источников Spring Boot 3.5](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html)
 
 **Вариант со связанными свойствами:**
 
@@ -2185,11 +2295,14 @@ public class AppConfig {
 **Ручное обновление через Actuator:**
 
 ```bash
-# Триггер обновления на одном инстансе
+# Первый GET до изменения в Config Server: false
+curl http://localhost:8080/feature
+
+# После публикации нового значения: ["feature.new-ui.enabled"]
 curl -X POST http://localhost:8080/actuator/refresh
 
-# Ответ: список обновлённых свойств
-["feature.new-ui.enabled", "app.max-connections"]
+# Второй GET: true
+curl http://localhost:8080/feature
 ```
 
 ```yaml
@@ -2325,7 +2438,7 @@ public interface ProductClient {
 public class ProductClientFallback implements ProductClient {
     @Override
     public ProductDto getProduct(Long id) {
-        return ProductDto.empty(id);
+        throw new ProductUnavailableException("Cannot verify product " + id);
     }
     @Override
     public ProductDto createProduct(CreateProductRequest request) {
@@ -2352,7 +2465,7 @@ public class OrderService {
     private ProductClient productClient;
 
     public Order createOrder(Long productId) {
-        ProductDto product = productClient.getProduct(productId);  // HTTP вызов
+        ProductDto product = productClient.getProduct(productId);
         return new Order(product);
     }
 }
@@ -2387,6 +2500,8 @@ public class FeignConfig {
 }
 ```
 
+`ProductUnavailableException` здесь обозначает доменное исключение приложения. Его обработчик может вернуть HTTP 503. Если проверка обязательных данных продукта недоступна, выполнение `createOrder` прерывается до `new Order(product)`. Для необязательного чтения допустим отдельный тип результата, который явно отличает недоступность от найденного продукта.
+
 Для `Page<T>` в OpenFeign 4.3 нужны Spring Data Commons и Jackson Databind. Fallback применяется при включённом Circuit Breaker и зарегистрированном fallback-бине. Список зависимостей для балансировки и Circuit Breaker приведён в Q24. [OpenFeign 4.3](https://docs.spring.io/spring-cloud-openfeign/reference/4.3/spring-cloud-openfeign.html)
 
 ## Q43. (!) Что такое Spring Cloud Circuit Breaker — абстракция над Resilience4j и Sentinel?
@@ -2410,7 +2525,7 @@ public class ProductService {
         CircuitBreaker cb = circuitBreakerFactory.create("product-service");
         return cb.run(
             () -> productClient.getProduct(id),
-            throwable -> ProductDto.empty(id)
+            throwable -> ProductDto.unavailable(id)
         );
     }
 }
@@ -2432,9 +2547,6 @@ public class CircuitBreakerConfig {
                     .waitDurationInOpenState(Duration.ofSeconds(30))
                     .permittedNumberOfCallsInHalfOpenState(3)
                     .build())
-                .timeLimiterConfig(TimeLimiterConfig.custom()
-                    .timeoutDuration(Duration.ofSeconds(5))
-                    .build())
                 .build()
         );
     }
@@ -2449,13 +2561,24 @@ public class CircuitBreakerConfig {
                     .minimumNumberOfCalls(10)
                     .failureRateThreshold(30)
                     .build()
-            ).timeLimiterConfig(TimeLimiterConfig.custom()
-                .timeoutDuration(Duration.ofSeconds(5))
-                .build()), "product-service"
+            ), "product-service"
         );
     }
 }
 ```
+
+В блокирующей фабрике Spring Cloud CircuitBreaker 3.3.3 эффективный `TimeLimiterConfig` берётся из `TimeLimiterRegistry` по ID, затем по группе и далее из умолчания реестра. Для `create("product-service")` задайте бюджет по ID. Java-настройки выше задают пороги Circuit Breaker.
+
+```yaml
+resilience4j:
+  timelimiter:
+    instances:
+      product-service:
+        timeout-duration: 5s
+        cancel-running-future: true
+```
+
+При закрытой цепи и read timeout транспорта свыше 1500 мс исправный ответ за 1500 мс успеет вернуться с лимитом 5 с. С неизменённым глобальным лимитом Resilience4j в 1 с в тех же условиях сработает fallback. `ProductDto.unavailable(id)` следует обрабатывать как недоступность. Для этого примера `ProductClient` работает без вложенной Feign-обёртки Circuit Breaker, которая могла бы применить иной таймаут раньше. [Фабрика 3.3.3](https://github.com/spring-cloud/spring-cloud-circuitbreaker/blob/v3.3.3/spring-cloud-circuitbreaker-resilience4j/src/main/java/org/springframework/cloud/circuitbreaker/resilience4j/Resilience4JCircuitBreakerFactory.java)
 
 **Интеграция с Spring Cloud Gateway:**
 ```yaml
@@ -2486,6 +2609,14 @@ spring:
 | Resilience4j | Lightweight, reactive-friendly, метрики через Micrometer |
 | Sentinel | Alibaba, богатый UI, rate limiting, flow control |
 | Spring Retry | CircuitBreakerRetryPolicy со stateful retry |
+
+Для альтернативы на Sentinel подключите BOM `com.alibaba.cloud:spring-cloud-alibaba-dependencies:2025.0.0.0` и стартер. Эта ветка совместима с Boot 3.5.x и Cloud 2025.0.x. Пример выбирает одну реализацию Circuit Breaker для приложения.
+
+```groovy
+implementation 'com.alibaba.cloud:spring-cloud-starter-alibaba-sentinel'
+```
+
+Стартер включает адаптер `spring-cloud-circuitbreaker-sentinel`. В вызове через `CircuitBreakerFactory` можно сохранить `run(операция, fallback)`. Правила Sentinel настраиваются отдельно. YAML для Resilience4j на этот адаптер не переносится. [Версии Spring Cloud Alibaba](https://sca.aliyun.com/en/docs/2025.x/overview/version-explain/) · [Sentinel starter 2025.0.0.0](https://central.sonatype.com/artifact/com.alibaba.cloud/spring-cloud-starter-alibaba-sentinel/2025.0.0.0)
 
 Для блокирующего примера добавьте `spring-cloud-starter-circuitbreaker-resilience4j`. Gateway WebFlux использует `spring-cloud-starter-circuitbreaker-reactor-resilience4j`, а fallback обрабатывается локальным маршрутом `/fallback/product`. Spring Cloud Circuit Breaker делегирует реализацию выбранному стартеру. [Spring Cloud CircuitBreaker 3.3](https://docs.spring.io/spring-cloud-circuitbreaker/reference/3.3/) · [Настройка Spring Retry Circuit Breaker](https://docs.spring.io/spring-cloud-circuitbreaker/reference/3.3/spring-cloud-circuitbreaker-spring-retry.html)
 
