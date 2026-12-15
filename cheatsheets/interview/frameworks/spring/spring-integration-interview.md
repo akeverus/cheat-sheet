@@ -160,6 +160,8 @@ public MessageHandler orderHandler(OrderService service) {
 
 [Messaging Gateways, Spring Integration 6.5](https://docs.spring.io/spring-integration/reference/6.5/gateway.html)
 
+В обычном Spring-контексте с `@EnableIntegration` зарегистрируйте интерфейс, например через `@Import(OrderGateway.class)` на конфигурации или через `@IntegrationComponentScan`. После этого прокси можно внедрить как бин.
+
 Заголовки сообщения задаются через `@Header`, payload — через `@Payload`.
 
 ```java
@@ -191,10 +193,19 @@ public void submit(Order order) {
 ## Q5. (!) Как устроен Java DSL?
 
 ```text
-Источник: Kafka-сообщение с JSON заказа.
-У заказов с суммой <= 0 получатель rejectedOrders.
-Заказы с положительной суммой обрабатываются по-разному для EXPRESS и NORMAL.
-Как описать этот поток в конфигурации Spring Integration?
+Spring Integration 6.5.10. Один Kafka-вход принимает JSON заказов.
+Сначала нужно прочитать JSON, затем проверить сумму отдельным шагом.
+Этот шаг отправляет суммы <= 0 в rejectedOrders, и их тип дальше не читается.
+Для прошедших проверку заказов EXPRESS и NORMAL вызывают разные сервисные методы.
+Добавление нового типа должно требовать только новой записи в сопоставлении типов.
+Для положительной суммы с типом вне сопоставления предусмотрен отдельный выход
+unknownOrderTypes. Ошибка чтения JSON обрабатывается отдельно от бизнес-отказа.
+
+id=e1, amount=12.50, type=EXPRESS
+id=n1, amount=8.00, type=NORMAL
+id=r1, amount=0.00, type=EXPRESS
+
+Как собрать поток и на каком выходе окажется каждый заказ?
 ```
 
 **Java DSL** — это fluent-способ описать весь интеграционный поток одной цепочкой методов в одном `@Bean`, вместо россыпи отдельных бинов с аннотациями и явно проименованных каналов. Каждый вызов в цепочке (`.transform()`, `.filter()`, `.route()`, …) добавляет в поток очередной EIP-паттерн, а каналы между ними Spring создаёт сам, «по месту» — вручную их объявлять не нужно.
@@ -214,19 +225,21 @@ public class OrderIntegrationFlow {
         return IntegrationFlow
             .from(kafkaAdapter)                                  // Inbound adapter
             .transform(Transformers.fromJson(Order.class))       // JSON → Order
-            .filter((Order o) -> o.amount().signum() > 0,        // фильтр нулевых
+            .filter(Order.class, order -> order.amount().signum() > 0,
                 f -> f.discardChannel("rejectedOrders"))
-            .<Order, String>route(                               // Content-Based Router
-                o -> o.type().name(),
-                m -> m.subFlowMapping("EXPRESS", sf -> sf
-                        .handle(Order.class, (order, headers) -> orderService.processExpress(order)))
-                      .subFlowMapping("NORMAL", sf -> sf
-                        .handle(Order.class, (order, headers) -> orderService.processNormal(order)))
-            )
+            .route(Order.class, Order::type, router -> router
+                .channelKeyFallback(false)
+                .defaultOutputChannel("unknownOrderTypes")
+                .subFlowMapping("EXPRESS", flow -> flow.handle(orderService, "processExpress"))
+                .subFlowMapping("NORMAL", flow -> flow.handle(orderService, "processNormal")))
             .get();
     }
 }
 ```
+
+В примере `Order` представляет заказ с полями `String id`, `BigDecimal amount` и `String type`. Каналы `rejectedOrders` и `unknownOrderTypes` имеют своих получателей, а `processExpress(Order)` и `processNormal(Order)` завершают соответствующие ветки и возвращают `void`. Для приведённых входов сервис получает `e1` в EXPRESS и `n1` в NORMAL. Заказ `r1` попадает в `rejectedOrders` до маршрутизации. Положительный заказ с типом `PICKUP` попадает в `unknownOrderTypes`, пока для типа нет записи в сопоставлении. Сумма и тип в этом примере обязательны. Синтаксически невалидный JSON приводит к ошибке преобразования до проверки суммы. Путь этого исключения задаёт конфигурация Kafka-адаптера и контейнера, как и для других технических ошибок.
+
+[Java DSL в Spring Integration 6.5.10](https://github.com/spring-projects/spring-integration/blob/v6.5.10/spring-integration-core/src/main/java/org/springframework/integration/dsl/BaseIntegrationFlowDefinition.java)
 
 **Ключевые методы DSL и их EIP-смысл:**
 - `.from()` — источник: канал или inbound-адаптер;
@@ -241,46 +254,66 @@ public class OrderIntegrationFlow {
 ## Q6. Как реализовать Splitter и Aggregator?
 
 ```text
-Пакет A: заказы A1, A2, A3. Пакет B: заказы B1, B2.
-Заказы обрабатываются по одному, результаты могут прийти вперемешку.
-Для каждого пакета нужен общий результат. Ожидание неполной группы: до 5 секунд.
-Как обработать отдельные заказы и сгруппировать результаты?
+Spring Integration 6.5.10. Пакет A содержит A1, A2, A3, пакет B содержит B1, B2.
+Обработка заказов отдельная. Каждый результат сохраняет служебные заголовки
+своего исходного сообщения. Для каждого пакета нужен один итог.
+
+Результаты поступают в порядке B2, A1, B1, A3. Результат A1 поступает в t=0,
+A3 в t=4 с, A2 в t=7 с. Для неполной группы срок составляет 5 с с момента,
+когда первый результат создал эту группу. Полная группа выпускает итог сразу.
+По истечении срока нужен частичный итог. Запоздалый результат не должен
+создать второй итог. Как разделить заказы и собрать результаты?
 ```
 
-**Splitter** и **Aggregator** — это парные паттерны: первый разбивает одно сообщение на много, второй собирает много обратно в одно. Их часто используют вместе по схеме scatter-gather: разбили пакет на отдельные элементы, обработали каждый (возможно параллельно), затем собрали результаты обратно.
-
-**Splitter** разбивает одно сообщение с коллекцией на несколько отдельных. Метод возвращает `List` (или `Iterable`), и каждый элемент уходит в `outputChannel` как самостоятельное сообщение. Spring при этом автоматически проставляет корреляционные заголовки (`correlationId`, `sequenceNumber`, `sequenceSize`) — позже по ним Aggregator поймёт, какие сообщения относятся к одной группе и сколько их ждать.
-
-```java
-// Аннотация
-@Splitter(inputChannel = "batchOrders", outputChannel = "singleOrders")
-public List<Order> split(BatchOrderRequest batch) {
-    return batch.orders();
-}
-
-// DSL
-.split(BatchOrderRequest.class, BatchOrderRequest::orders)
-```
-
-**Aggregator** — собирает несколько сообщений в одно по корреляционному ключу. Он держит группу в `MessageStore` (по умолчанию in-memory) и отдаёт результат, когда срабатывает условие релиза. Три ключевые настройки:
-- **correlation** — по какому признаку сообщения объединяются в группу (например `headers['batchId']`);
-- **release** — когда группа считается полной и пора собирать (например пришли все `batchSize` элементов);
-- **timeout** определяет срок ожидания недостающих сообщений. `groupTimeout` вместе с `sendPartialResultOnExpiry` позволяет отдать неполную группу. При отключённой отправке частичного результата просроченные сообщения можно направить в discard-канал.
+**Splitter** и **Aggregator** хранит сообщения по ключу группы в `MessageGroupStore`. При стандартной корреляции он использует `correlationId`, а при стандартном условии готовности проверяет полученные сообщения по `sequenceSize`. В примере Splitter работает с конечным списком и проставляет эти заголовки. При передаче результатов в Aggregator их нужно сохранить, в том числе через границу транспорта, если он есть. При отсутствии этих заголовков нужна своя явная корреляция и стратегия готовности.
 
 ```java
 @Aggregator(inputChannel = "orderResults", outputChannel = "batchResults")
 public BatchResult aggregate(List<OrderResult> results) {
     return new BatchResult(results);
 }
-
-// DSL для сообщений с заголовками batchId и batchSize
-.aggregate(aggregator -> aggregator
-    .correlationExpression("headers['batchId']")
-    .releaseExpression("size() == getOne().headers['batchSize']")
-    .sendPartialResultOnExpiry(true)
-    .groupTimeout(5000L)  // отправить частичный результат через 5с
-)
 ```
+
+Для правила из условия можно связать два потока. `processOrder(Order)` возвращает один `OrderResult` и сохраняет корреляцию, поскольку Service Activator передаёт возвращённый payload дальше с исходными заголовками. Канал `singleOrders` в рабочей конфигурации можно связать с отдельным исполнителем. Агрегатор в этом варианте выдаёт список полученных результатов.
+
+```java
+@Bean
+IntegrationFlow splitOrders() {
+    return IntegrationFlow.from("batchOrders")
+        .split(BatchOrderRequest.class, BatchOrderRequest::orders)
+        .channel("singleOrders")
+        .get();
+}
+
+@Bean
+IntegrationFlow handleSingleOrders() {
+    return IntegrationFlow.from("singleOrders")
+        .handle(Order.class, (order, headers) -> processOrder(order))
+        .channel("orderResults")
+        .get();
+}
+
+@Bean
+IntegrationFlow collectResults() {
+    return IntegrationFlow.from("orderResults")
+        .aggregate(spec -> spec
+            .groupTimeoutExpression("new java.util.Date(timestamp + 5000L)")
+            .sendPartialResultOnExpiry(true)
+            .expireGroupsUponTimeout(false)
+            .expireGroupsUponCompletion(false)
+            .discardChannel("lateOrderResults"))
+        .channel("batchResults")
+        .get();
+}
+```
+
+Выражение вычисляется на группе. `timestamp` является меткой её создания. Результат типа `Date` задаёт один и тот же момент запуска задачи истечения при каждом пересчёте. Вариант `groupTimeout(5000L)` задаёт интервал после последнего поступления в неполную группу. При A1 в `t=0` и A3 в `t=4` он планирует выпуск примерно на `t=9`, если A2 к тому времени ещё не пришёл. С абсолютным временем B выпускается после B1, A около `t=5` даёт частичный результат из A1 и A3, а поздний A2 уходит в `lateOrderResults`. Планировщик может запустить задачу позже назначенного момента. Если бизнес-правило требует строгой границы при гонке поступления и таймера, проверяйте дедлайн и состояние закрытия атомарно при принятии результата.
+
+По умолчанию timeout удаляет группу, поэтому поздний результат может открыть группу с тем же ключом. В листинге метаданные закрытой группы сохраняются и после штатного выпуска, и после timeout. Срок их хранения должен покрывать допустимое время доставки и повторов. Для защиты после перезапуска нужен долговечный store и согласованная политика хранения либо идемпотентный потребитель с устойчивым ключом пакета. При отключённой отправке частичного итога сообщения истёкшей группы можно направить в discard-канал.
+
+Если пять секунд отсчитываются от приёма пакета, вычислите абсолютный срок до Splitter и передайте его с элементами. Дедлайн от момента появления группы начинается позже. При полном отсутствии результатов Aggregator сам не увидит пакет, поэтому такой случай требует отдельного учёта при приёме.
+
+[Aggregator, Spring Integration 6.5.10](https://docs.spring.io/spring-integration/reference/6.5/aggregator.html) · [Реализация таймера группы](https://github.com/spring-projects/spring-integration/blob/v6.5.10/spring-integration-core/src/main/java/org/springframework/integration/aggregator/AbstractCorrelatingMessageHandler.java)
 
 ## Q7. Как обрабатывать ошибки?
 
@@ -493,20 +526,21 @@ IntegrationFlow statusFlow() {
 
 // В тесте нужно вызвать gateway.process("order-1") и отдельно
 // воспроизвести исключение только на endpoint orderHandler.
+// Spring Integration 6.5.10. В тестовой конфигурации с @EnableIntegration
+// интерфейс зарегистрирован через @Import(OrderStatusGateway.class).
 // У gateway не задан errorChannel. Как подменить шаг и проверить оба исхода?
 ```
 
-`@SpringIntegrationTest` добавляет в тестовый Spring-контекст инструменты Spring Integration, в том числе `MockIntegrationContext`. Контекст с приложением загружает `@SpringBootTest`. С помощью `substituteMessageHandlerFor` можно заменить обработчик endpoint по его ID и сохранить остальную конфигурацию. После теста `resetBeans()` восстанавливает исходные обработчики.
+`@SpringIntegrationTest` добавляет в тестовый Spring-контекст инструменты Spring Integration, в том числе `MockIntegrationContext`. В примере `@SpringJUnitConfig` загружает конфигурацию видимого фрагмента. Класс `StatusFlowConfig` содержит оба метода `@Bean`, `@EnableIntegration` и `@Import(OrderStatusGateway.class)`. Для проверки всего Boot-приложения можно использовать `@SpringBootTest`. С помощью `substituteMessageHandlerFor` можно заменить обработчик endpoint по его ID и сохранить остальную конфигурацию. После теста `resetBeans()` восстанавливает исходные обработчики.
 
-В request/reply сценарии проверяем результат вызова gateway. Из `DirectChannel` при отсутствии настроенного канала ошибок сбой возвращается в тот же вызов. Чтобы проверить именно контракт `send()`, тест отправляет `GenericMessage` прямо в этот канал.
+В request/reply сценарии проверяем результат вызова gateway. Обработчик вызывается синхронно. При заданной сигнатуре и без `errorChannel` прокси gateway извлекает вложенный `IllegalStateException` и возвращает его вызывающему как исключение.
 
 ```java
-@SpringBootTest
+@SpringJUnitConfig(StatusFlowConfig.class)
 @SpringIntegrationTest
 class OrderIntegrationTest {
     @Autowired MockIntegrationContext mockIntegrationContext;
     @Autowired OrderStatusGateway gateway;
-    @Autowired @Qualifier("ordersInput") MessageChannel input;
 
     @AfterEach
     void restoreHandlers() {
@@ -525,12 +559,14 @@ class OrderIntegrationTest {
                 throw new IllegalStateException("Service unavailable");
             });
 
-        assertThatThrownBy(() -> input.send(new GenericMessage<>("order-1")))
-            .isInstanceOf(MessagingException.class)
-            .hasRootCauseInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> gateway.process("order-1"))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessage("Service unavailable");
     }
 }
 ```
+
+Отдельный тест контракта `MessageChannel` может вызвать `input.send(new GenericMessage<>("order-1"))` с той же подменой. Для `DirectChannel` этот вызов видит `MessagingException` с причиной `IllegalStateException` и проверяет только участок от канала до обработчика.
 
 Для теста одностороннего потока можно читать отдельный выходной `PollableChannel` через `receive(timeout)`. Для проверки доставки ошибок нужен источник, который публикует ошибку, и настроенный канал, например `QueueChannel`, заданный как канал ошибок poller. Тогда результат `receive(timeout)` проверяют на тип `ErrorMessage`, а его payload проверяют как исключение.
 
@@ -538,28 +574,23 @@ class OrderIntegrationTest {
 
 ## Q11. Чем Spring Integration отличается от Apache Camel?
 
-Оба — фреймворки EIP и решают одну задачу (интеграционные конвейеры), но по-разному расставляют акценты. **Spring Integration** глубоко встроен в Spring и силён, когда проект уже на нём: знакомая модель бинов, минимум новой инфраструктуры. **Apache Camel** — самостоятельный фреймворк со ставкой на широту: сотни готовых коннекторов и почти полный набор EIP, ценой более крутой кривой обучения.
+Оба фреймворка реализуют интеграционные маршруты поверх EIP и могут работать в Spring Boot. В Spring Integration поток связывает endpoints через `MessageChannel`. В Camel маршруты выполняются в `CamelContext`, а между шагами передаётся `Exchange` с сообщением и контекстом обработки. Бины Spring могут участвовать в Camel-маршруте.
 
-| Критерий | Spring Integration | Apache Camel |
-|----------|--------------------|--------------|
-| Экосистема | Spring | Независимый |
-| DSL | Java DSL (Spring) | Java/Scala/XML DSL |
-| Коннекторы | ~30 адаптеров | 200+ компонентов |
-| Learning curve | Низкая (Spring dev) | Средняя |
-| EIP полнота | Основные паттерны | Почти все EIP |
-| Тестирование | SpringIntegrationTest | CamelTestSupport |
-| Production usage | Средний enterprise | Широко (Fuse, cloud) |
+Spring Integration предлагает Java DSL, аннотации и XML-конфигурацию, а для тестов есть `@SpringIntegrationTest`. В Camel есть Java, XML и YAML DSL, транспортные компоненты с endpoint URI и тестовые средства вроде `CamelTestSupport`. При выборе сравнивайте нужные адаптеры, модель маршрута и возможности команды поддерживать его в своём окружении.
 
-**Когда что:** Spring Integration — если проект уже на Spring и хватает базового набора паттернов и адаптеров (минимум лишней инфраструктуры). Apache Camel — если нужны 200+ коннекторов «из коробки» или редкие/специфические EIP-паттерны, которых в Spring Integration нет.
+[Apache Camel DSL](https://camel.apache.org/manual/dsl.html) · [Apache Camel Exchange](https://camel.apache.org/manual/exchange.html)
 
 ## Q12. Когда использовать Spring Integration vs Spring Kafka?
 
 ```text
 A. Сервис читает записи из Kafka и пишет результаты в другой топик Kafka.
 B. Сервис читает записи из Kafka, преобразует их и направляет результат
-   по содержимому либо в топик Kafka, либо на SFTP-сервер.
+   по содержимому либо в топик Kafka, либо на SFTP-сервер. Цель для B:
+   собрать маршрут из готовых адаптеров в одной модели и менять ветки независимо.
 Какой инструмент подходит для каждого сценария?
 ```
+
+В A достаточно `@KafkaListener` и `KafkaTemplate` из Spring Kafka. В B готовые Kafka- и SFTP-адаптеры Spring Integration позволяют описать обе ветки, трансформацию и маршрутизацию в одном потоке. Сборка на Spring Kafka и отдельном SFTP-клиенте тоже возможна, если приложение берёт на себя связывание и обработку сбоев этих компонентов.
 
 Это вопрос про уровень абстракции. **Spring Kafka** — тонкий слой именно над Kafka (`@KafkaListener`, `KafkaTemplate`): берите его, когда задача — просто читать/писать в топик. **Spring Integration** — уровень выше: он не привязан к одному транспорту и даёт EIP-паттерны (маршрутизация, трансформация, агрегация, retry) поверх Kafka и не только. Эмпирическое правило: если кроме чтения/записи нужна заметная логика обработки или несколько источников — поднимайтесь на Spring Integration; если же речь про потоковую аналитику (окна, джойны) — это вообще другой класс инструментов (Kafka Streams / Flink).
 
@@ -580,9 +611,11 @@ Real-time stream processing (windowing, joins):
 ## Q13. Что такое Claim Check и как его реализовать?
 
 ```text
-Во входящем сообщении есть вложение на 20 МБ. Лимит сообщения брокера: 1 МБ.
-Маршрутизации нужны только метаданные. Исходные байты нужны на этапе проверки вложения.
-Как передать данные между этапами при таком лимите?
+Брокер допускает сообщения до 1 МБ. Входное вложение на 20 МБ превышает
+этот предел даже после разрешённого сжатия и сериализации.
+Промежуточный сервис маршрутизирует по orderId и contentType.
+Проверяющему сервису за брокером нужны все исходные байты.
+Как передать данные между этапами?
 ```
 
 **Claim Check** — это EIP-паттерн «номерок в гардероб»: вместо того чтобы таскать большой payload через весь поток, его один раз кладут во внешнее хранилище (S3, БД), а по каналам гоняют только лёгкий ключ-ссылку. Когда тяжёлые данные снова нужны, по ключу их забирают обратно.
@@ -593,75 +626,92 @@ Real-time stream processing (windowing, joins):
 
 Встроенные `ClaimCheckInTransformer` и `ClaimCheckOutTransformer` работают с общим `MessageStore`. Первый сохраняет исходное сообщение и выдаёт его ID, второй по ID восстанавливает сообщение. Для распределённого потока хранилище должно быть доступно обоим этапам.
 
-При хранении вложения в S3 можно реализовать пару пользовательских преобразований. В этом фрагменте `AttachmentClaimCheck` обозначает прикладной компонент, у которого `store` сохраняет вложение и возвращает ключ, а `retrieve` читает байты по ключу. Метаданные для промежуточных шагов передаются отдельно, например в заголовках сообщения.
+При хранении вложения в S3 можно использовать два прикладных преобразования. В примере `AttachmentClaimCheck.store(LargeOrder)` возвращает дескриптор только после успешной записи байтов. `retrieve(AttachmentClaim)` восстанавливает `LargeOrder` по ключу и метаданным. `ClaimPublisher.publish(AttachmentClaim)` сериализует компактный дескриптор и публикует его в брокер. Отдельный потребитель передаёт дескриптор в `claimsToCheck` после маршрутизации по `orderId` и `contentType`. Настройки клиентов брокера и хранилища относятся к транспортной конфигурации.
 
 ```java
+record AttachmentClaim(String objectKey, String orderId, String contentType) {}
+
 @Bean
-public IntegrationFlow claimCheckFlow(AttachmentClaimCheck claimCheck) {
-    return IntegrationFlow
-        .from("largeOrdersInput")
-        .transform(claimCheck::store)  // payload → S3, возвращает ключ
-        .channel("lightweightChannel") // только ключ идёт дальше
+IntegrationFlow publishAttachmentClaim(AttachmentClaimCheck claimCheck,
+                                       ClaimPublisher publisher) {
+    return IntegrationFlow.from("largeOrdersInput")
+        .transform(LargeOrder.class, claimCheck::store)
+        .handle(publisher, "publish")
         .get();
 }
 
 @Bean
-public IntegrationFlow claimCheckRetrieveFlow(AttachmentClaimCheck claimCheck) {
-    return IntegrationFlow
-        .from("lightweightChannel")
-        .transform(claimCheck::retrieve)  // ключ → реальный payload из S3
-        .handle(orderService::process)
+IntegrationFlow verifyAttachment(AttachmentClaimCheck claimCheck,
+                                 AttachmentVerifier verifier) {
+    return IntegrationFlow.from("claimsToCheck")
+        .transform(AttachmentClaim.class, claimCheck::retrieve)
+        .handle(verifier, "verify")
         .get();
 }
 ```
+
+`publish(AttachmentClaim)` и `verify(LargeOrder)` здесь являются терминальными методами с результатом `void`. Например, брокер получает дескриптор с `objectKey=orders/42/attachment`, `orderId=42` и `contentType=application/pdf`, а проверяющий получает исходные байты заказа 42. Если доставка повторяется, проверяющий должен иметь возможность снова прочитать объект по тому же ключу. Срок хранения охватывает задержку маршрутизации и окно повторов. Для повторной обработки используйте идемпотентную проверку либо фиксируйте её результат по устойчивому ключу. Сбой публикации после записи может оставить объект без ссылки в брокере. Публикацию нужно уметь возобновить или удалить невостребованный объект по отдельной политике.
 
 [Claim Check, Spring Integration 6.5](https://docs.spring.io/spring-integration/reference/6.5/claim-check.html)
 
 ## Q14. Как работает Enricher (Content Enricher)?
 
 ```text
-На входе заказ с customerId. Сервис клиентов по этому ID возвращает
-CustomerInfo с именем и кредитным лимитом. Следующему шагу нужен
-тот же заказ с заполненными customerName и creditLimit.
-Как встроить получение этих полей в поток?
+Spring Integration 6.5.10. Приходит заказ 42 с customerId=17.
+У заказа есть записываемые свойства customerName и creditLimit.
+Сервис клиентов принимает ID и возвращает CustomerInfo("Анна", 25000).
+Обработчику заказа нужен тот же заказ с заполненными свойствами.
+Как связать запрос к клиентскому сервису с основным потоком?
+Что получит обработчик, если сервис не вернёт ответ?
 ```
 
 **Content Enricher** решает частую проблему: в сообщении не хватает данных, которые лежат в другой системе. Например пришёл заказ только с `customerId`, а дальше по потоку нужны имя клиента и кредитный лимит. Enricher делает запрос за недостающими данными и дописывает их в сообщение — в payload или в заголовки.
 
 Механика: Enricher отправляет «запросное» сообщение в `requestChannel` (как Gateway — туда можно повесить любой поток или Service Activator), дожидается ответа и через `propertyFunction`/`headerExpression` раскладывает поля ответа в обогащаемое сообщение. То есть это не «магия» — под капотом обычный request/reply во вспомогательный канал.
 
+В примере `Order` представляет изменяемый JavaBean с `getCustomerId()`, `setCustomerName(String)` и `setCreditLimit(BigDecimal)`. В `customerLookupChannel` работает обработчик `findCustomer(Long)`, который возвращает `CustomerInfo` либо `null`. Терминальный метод `EnrichedOrderService.process(Order)` возвращает `void`.
+
 ```java
-// Обогащение заказа данными о клиенте
-IntegrationFlow flow = IntegrationFlow
-    .from("ordersInput")
-    .enrich(enricher -> enricher
-        .requestChannel("customerLookupChannel")
-        .requestPayloadExpression("payload.customerId")
-        .propertyFunction("customerName",
-            response -> ((CustomerInfo) response.getPayload()).name())
-        .propertyFunction("creditLimit",
-            response -> ((CustomerInfo) response.getPayload()).creditLimit())
-    )
-    .handle(enrichedOrderService::process)
-    .get();
+@Bean
+IntegrationFlow enrichedOrders(EnrichedOrderService service) {
+    return IntegrationFlow.from("ordersInput")
+        .enrich(enricher -> enricher
+            .requestChannel("customerLookupChannel")
+            .requestPayloadExpression("payload.customerId")
+            .replyTimeout(200L)
+            .propertyFunction("customerName",
+                response -> ((CustomerInfo) response.getPayload()).name())
+            .propertyFunction("creditLimit",
+                response -> ((CustomerInfo) response.getPayload()).creditLimit()))
+        .handle(service, "process")
+        .get();
+}
 ```
 
-В примере выше Enricher шлёт `customerId` в `customerLookupChannel`, получает `CustomerInfo` и дописывает в заказ поля `customerName` и `creditLimit` — дальше по потоку обработчик уже видит обогащённое сообщение.
+Enricher отправляет ID 17 и записывает имя «Анна» и лимит 25 000 в исходный заказ 42. При отсутствии ответа и выражений подстановки обработка в Enricher возвращает `null`. Следующий шаг такого потока не вызывается. `replyTimeout(200L)` ограничивает ожидание ответа в миллисекундах. Синхронный обработчик на `DirectChannel` сам выполняется в стеке отправки, и этот таймаут его не прерывает.
+
+Для неизменяемого `record` сделайте преобразование, которое построит новый экземпляр из исходного заказа и ответа. `propertyFunction` в показанном Enricher присваивает значение свойству существующего payload.
+
+[Content Enricher, Spring Integration 6.5.10](https://docs.spring.io/spring-integration/reference/6.5/content-enrichment.html) · [Реализация ContentEnricher](https://github.com/spring-projects/spring-integration/blob/v6.5.10/spring-integration-core/src/main/java/org/springframework/integration/transformer/ContentEnricher.java)
 
 ## Q15. Как мониторить Spring Integration?
 
 ```text
-У приложения несколько каналов и обработчиков. В одном QueueChannel
-растёт число сообщений. Нужно увидеть связи между endpoint и определить,
-какой обработчик замедлился и как меняется размер очереди.
-Какие данные о топологии и работе компонентов нужно собрать?
+Spring Integration 6.5.10. MeterRegistry подключён. Для рассматриваемых
+каналов и обработчиков управление метриками включено, Observation выключен.
+В QueueChannel ordersQueue растёт число сообщений. За очередью стоит poller,
+который передаёт сообщения обработчику orderHandler.
+Какие данные покажут топологию, скорость чтения, размер очереди
+и изменение длительности работы именно этого обработчика?
 ```
 
 В Spring Integration 6.5 `MeterRegistry` в контексте включает регистрацию метрик поддерживаемых компонентов. В приложении с Actuator реестр может предоставить Spring Boot. Для диагностики очереди сравнивайте динамику её размера, отправки и чтения сообщений и длительность работы обработчика. Один граф топологии не показывает скорость обработки.
 
 - `spring.integration.channel.queue.size` и `spring.integration.channel.queue.remaining.capacity` показывают текущий размер и свободную ёмкость `QueueChannel`.
-- `spring.integration.send` с `type=channel` измеряет число и длительность операций отправки. С `type=handler` тот же таймер измеряет вызовы обработчика. `spring.integration.receive` считает операции получения, например из pollable-канала при `type=channel`.
-- `spring.integration.handlers` показывает число компонентов-обработчиков. Для длительности используется таймер с `type=handler` либо `spring.integration.handler` при включённом Observation для обработчика и настроенном обработчике метрик Micrometer.
+- `spring.integration.send` с `type=channel` измеряет число и длительность операций отправки. С `type=handler` тот же таймер измеряет вызовы обработчика. Успешные извлечения из очереди считает `spring.integration.receive` с тегами `type=channel`, `name=ordersQueue` и `result=success`. Пустой `receive()` этот счётчик не увеличивает. Сообщение учитывается при извлечении из очереди, даже если его последующая обработка завершится ошибкой.
+- `spring.integration.handlers` показывает число компонентов-обработчиков. Для длительности используется таймер с `type=handler` для режима из условия. Если включить Observation для обработчика, запись длительности делегируется `ObservationHandler`. Со стандартной конвенцией и обработчиком метрик Micrometer это таймер `spring.integration.handler`, где имя компонента задаёт тег `spring.integration.name`.
+
+Сравнивайте приращения отправки и успешного чтения за одно окно и таймер нужного компонента, например `type=handler,name=orderHandler`. Если глубина очереди выросла с 10 до 80 и время работы этого обработчика с 30 до 400 мс, проверьте также входной темп и расписание poller. Глубина меняется из-за разницы между входом и чтением, а на чтение влияют и время обработки, и настройки опроса.
 
 Actuator endpoint `integrationgraph` показывает каналы, endpoints и связи между ними. Для чтения по HTTP добавьте его в экспозицию и обеспечьте авторизацию вызывающего, если маршрут защищён.
 
