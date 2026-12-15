@@ -42,16 +42,22 @@ MySQL позволяет выбирать движок таблицы; в MySQL 
 
 **Атомарный DDL и граница транзакции.** В MySQL 8.4 поддерживаемый DDL InnoDB, например `ALTER TABLE`, атомарен на уровне одного оператора. Изменения словаря, движка и binlog, если он включён, восстанавливаются согласованно после сбоя. При этом `ALTER TABLE` неявно фиксирует активную транзакцию перед выполнением.
 
-Например, в тестовой схеме `orders` использует InnoDB, заказ 42 существует, а столбца `retry_count` ещё нет:
-
 ```sql
+-- MySQL 8.4. Пустая тестовая схема, все операторы успешны.
+CREATE TABLE orders (
+    id BIGINT PRIMARY KEY,
+    status VARCHAR(16) NOT NULL
+) ENGINE=InnoDB;
+INSERT INTO orders (id, status) VALUES (42, 'NEW');
+
 START TRANSACTION;
 UPDATE orders SET status = 'READY' WHERE id = 42;
 ALTER TABLE orders ADD COLUMN retry_count INT NOT NULL DEFAULT 0;
 ROLLBACK;
+-- Какой статус и какие столбцы увидит следующий SELECT для заказа 42?
 ```
 
-После успешного `ALTER TABLE` заказ остаётся в статусе `READY`, а столбец остаётся в таблице. Если выполнение `ALTER TABLE` завершится ошибкой уже после неявного коммита, изменение статуса всё равно сохранится. Поэтому изменение схемы и перенос данных в такой миграции планируют как отдельные шаги с понятным состоянием после сбоя между ними. [MySQL 8.4 — Atomic DDL](https://dev.mysql.com/doc/refman/8.4/en/atomic-ddl.html) · [MySQL 8.4 — Implicit Commit](https://dev.mysql.com/doc/refman/8.4/en/implicit-commit.html).
+После `ROLLBACK` заказ 42 остаётся в статусе `READY`, а столбец `retry_count` остаётся в таблице со значением `0` для этой строки. Если выполнение `ALTER TABLE` завершится ошибкой уже после неявного коммита, изменение статуса всё равно сохранится. Поэтому изменение схемы и перенос данных в такой миграции планируют как отдельные шаги с понятным состоянием после сбоя между ними. [MySQL 8.4, Atomic DDL](https://dev.mysql.com/doc/refman/8.4/en/atomic-ddl.html) · [MySQL 8.4, Implicit Commit](https://dev.mysql.com/doc/refman/8.4/en/implicit-commit.html).
 
 **Добавление столбца в большую таблицу.** Если миграция рассчитана на изменение только метаданных, явно задайте алгоритм в MySQL 8.4:
 
@@ -75,6 +81,17 @@ ALTER TABLE orders ADD COLUMN delivery_note VARCHAR(255) NULL, ALGORITHM=INSTANT
 
 ## Q3. Как читать EXPLAIN при медленном запросе MySQL?
 
+```text
+MySQL 8.4, orders (InnoDB). Запрос выполняется медленно.
+EXPLAIN FORMAT=TRADITIONAL SELECT * FROM orders WHERE customer_id = 42;
+
+Фрагмент вывода (учебный пример):
+table   type  possible_keys         key   rows    filtered  Extra
+orders  ALL   idx_customer_created  NULL  100000  45.00     Using where
+
+Что показывает этот план и как выяснить, почему выбран такой доступ?
+```
+
 Начните с реального SQL и параметров, затем `EXPLAIN` показывает **план оптимизатора**, а не гарантированное время исполнения. В табличном выводе изучите `type` (метод доступа), `possible_keys`, выбранный `key`, оценку `rows`, `filtered` и `Extra`; для нескольких таблиц проверьте порядок соединения. `possible_keys` перечисляет кандидатов, а `key = NULL` не всегда ошибка: для небольшой таблицы scan может быть дешевле индекса. Сравнивайте план, распределение данных и фактическую задержку; не добавляйте индекс только потому, что он есть в `possible_keys`.
 
 Для запроса из Q2 смотрите `key` и `Extra`. `Using index` означает, что выбранный индекс содержит столбцы, нужные плану, и обычно позволяет обойтись без дополнительного чтения полной строки. `Using index condition` — другое: часть `WHERE` проверяется по записи индекса **до** чтения полной строки, но подходящие записи всё ещё могут потребовать обращения к кластерному индексу. Не путайте эти признаки с `type = index`, который означает сканирование дерева индекса. `Using index` не доказывает нулевое число фактических обращений к кластерному индексу: InnoDB может проверить там MVCC-видимость в случаях из Q2. [EXPLAIN output](https://dev.mysql.com/doc/refman/8.4/en/explain-output.html), [Index Condition Pushdown](https://dev.mysql.com/doc/refman/8.4/en/index-condition-pushdown-optimization.html), [InnoDB multi-versioning](https://dev.mysql.com/doc/refman/8.4/en/innodb-multi-versioning.html).
@@ -85,11 +102,11 @@ ALTER TABLE orders ADD COLUMN delivery_note VARCHAR(255) NULL, ALGORITHM=INSTANT
 
 **Если ошибка в оценке селективности.** Допустим, предикат `orders.status = 'FAILED'` оставляет намного меньше строк, чем ожидает оптимизатор, и это влияет на порядок JOIN. Для столбца без подходящего индекса проверьте распределение значений. В MySQL 8.4 команда `ANALYZE TABLE orders UPDATE HISTOGRAM ON status WITH 32 BUCKETS` собирает статистику распределения столбца. Сравните оценки и фактический план до и после на той же выборке и с теми же параметрами. Гистограмма может улучшить оценку фильтра, но не создаёт путь доступа к строкам. Если для предиката применима оценка range optimizer, MySQL предпочитает её гистограмме. [MySQL 8.4: статистика оптимизатора](https://dev.mysql.com/doc/refman/8.4/en/optimizer-statistics.html) · [MySQL 8.4: ANALYZE TABLE](https://dev.mysql.com/doc/refman/8.4/en/analyze-table.html).
 
-**Почему оптимизатор отверг индекс.** Допустим, `EXPLAIN` для запроса заказов показывает `idx_customer_created` в `possible_keys`, но выбирает сканирование таблицы. В MySQL 8.4 воспроизведите план с теми же значениями параметров и включите трассировку в этой же диагностической сессии.
+**Почему оптимизатор отверг индекс.** В показанном плане `type=ALL` означает сканирование таблицы. `idx_customer_created` был кандидатом, а `key=NULL` означает, что для доступа индекс не выбран. Оптимизатор оценивает число проверяемых строк в 100 000 и ожидает, что фильтр пропустит примерно 45 000 из них. Чтобы узнать причину выбора, включите трассировку в диагностической сессии и повторите `EXPLAIN` с теми же параметрами.
 
 ```sql
 SET SESSION optimizer_trace = 'enabled=on';
-EXPLAIN SELECT * FROM orders WHERE customer_id = 42;
+EXPLAIN FORMAT=TRADITIONAL SELECT * FROM orders WHERE customer_id = 42;
 SELECT QUERY, TRACE, MISSING_BYTES_BEYOND_MAX_MEM_SIZE, INSUFFICIENT_PRIVILEGES
 FROM INFORMATION_SCHEMA.OPTIMIZER_TRACE;
 SET SESSION optimizer_trace = 'enabled=off';
@@ -110,6 +127,22 @@ ALTER TABLE orders ALTER INDEX idx_customer_created INVISIBLE;
 Скрытый индекс продолжают обновлять при записи. Если он уникальный, проверка уникальности сохраняется. Эксперимент показывает влияние на планы чтения, а экономию на записях и эффект удаления ограничения нужно оценивать отдельно. Этот приём недоступен для явного или неявного первичного ключа. [MySQL 8.4 — Invisible Indexes](https://dev.mysql.com/doc/refman/8.4/en/invisible-indexes.html).
 
 ## Q4. Почему обычный SELECT и SELECT FOR UPDATE могут видеть и блокировать данные по-разному?
+
+```text
+MySQL 8.4. Таблица accounts использует InnoDB, id является первичным ключом.
+Начальное состояние счёта id=42: balance=100. Других транзакций нет.
+
+1. A: SET TRANSACTION ISOLATION LEVEL REPEATABLE READ;
+      START TRANSACTION;
+      SELECT balance FROM accounts WHERE id = 42;
+2. B: START TRANSACTION;
+      UPDATE accounts SET balance = 60 WHERE id = 42;
+      COMMIT;
+3. A: SELECT balance FROM accounts WHERE id = 42;
+      SELECT balance FROM accounts WHERE id = 42 FOR UPDATE;
+
+Что вернут оба чтения на шаге 3 и какое из них поставит блокировку на строку?
+```
 
 Обычный `SELECT` в InnoDB при `REPEATABLE READ` и `READ COMMITTED` обычно выполняет consistent nonlocking read через снимок MVCC. При стандартном `REPEATABLE READ` снимок создаётся первым таким чтением в транзакции и используется последующими; собственные изменения транзакции тоже видны. При `READ COMMITTED` каждое consistent read создаёт новый снимок. `SELECT ... FOR UPDATE` — **locking read**: он читает актуальную версию и ставит блокировки на индексные записи; диапазон зависит от условия, индекса и уровня изоляции. Для защиты последующего изменения удерживайте блокировку в явной транзакции: при autocommit она не переживёт отдельный statement. Не используйте locking read для «ускорения» обычного чтения.
 
@@ -191,11 +224,27 @@ WHERE object_schema = 'shop' AND object_name = 'orders';
 
 ## Q5. Как расследовать Incorrect string value при записи Unicode?
 
+```text
+MySQL 8.4, InnoDB, Connector/J 8.0.26+. Java передаёт строку "🙂" (U+1F642)
+через PreparedStatement для INSERT INTO users (display_name) VALUES (?).
+Запись завершается ошибкой Incorrect string value для display_name.
+
+Драйвер кодирует параметр в UTF-8. На том же физическом соединении:
+character_set_client     = utf8mb4
+character_set_connection = utf8mb4
+
+Из SHOW CREATE TABLE users:
+display_name VARCHAR(100) CHARACTER SET utf8mb3
+DEFAULT CHARACTER SET utf8mb4 (на уровне таблицы)
+
+Где возникает несовместимость и как проверить исправление?
+```
+
 Сообщение `Incorrect string value` при записи требует проверить **цепочку кодировки входа**: байты, которые передал клиент, `character_set_client`, `character_set_connection` и charset целевого столбца. `character_set_results` относится к данным и сообщениям, возвращаемым клиенту, и не определяет кодировку записи. Отдельно проверьте ограничения длины. `utf8mb4` позволяет хранить четырёхбайтовые Unicode-символы, тогда как MySQL `utf8mb3` их не покрывает. Collation определяет сравнение и сортировку; её смена сама по себе не исправит колонку с неподходящим charset.
 
 Проверьте `SHOW CREATE TABLE`, session-переменные кодировки и настройки драйвера/подключения именно в соединении, на котором возникла ошибка. Исправление может потребовать согласованной миграции колонки/таблицы и параметров соединения с проверкой существующих данных. `SET NAMES` устанавливает charset текущего соединения, но не перекодирует уже сохранённый столбец. [Connection character sets](https://dev.mysql.com/doc/refman/8.4/en/charset-connection.html), [utf8mb4 character set](https://dev.mysql.com/doc/refman/8.4/en/charset-unicode-utf8mb4.html).
 
-**Пример с Connector/J.** Приложение передаёт эмодзи, соединение уже работает с `utf8mb4`, а `SHOW CREATE TABLE` показывает `utf8mb3` у целевого столбца. Даже при `DEFAULT CHARACTER SET utf8mb4` у таблицы такой столбец требует отдельной миграции. После неё проверьте запись и чтение контрольной строки через то же приложение.
+**Пример с Connector/J.** Приложение передаёт эмодзи, соединение уже работает с `utf8mb4`, а `SHOW CREATE TABLE` показывает `utf8mb3` у целевого столбца. Даже при `DEFAULT CHARACTER SET utf8mb4` у таблицы такой столбец требует отдельной миграции. После миграции запишите и прочитайте через то же приложение контрольную строку из одного символа `🙂`. Для сохранённого значения `HEX(display_name)` должен показать `F09F9982`.
 
 Для **Connector/J 8.0.26+** кодировку сессии после аутентификации определяет `connectionCollation`, затем `characterEncoding`, а при отсутствии обеих настроек драйвер использует UTF-8, соответствующий `utf8mb4` на сервере. Настраивайте её при создании JDBC-соединения. Ручной `SET NAMES`, в том числе в SQL инициализации пула, меняет значения на сервере, а драйвер продолжает кодировать строки по своим исходным настройкам. После изменения конфигурации проверьте результат на новом физическом соединении. [Connector/J — кодировки](https://dev.mysql.com/doc/connector-j/en/connector-j-reference-charsets.html), [MySQL 8.4 — кодировка таблицы](https://dev.mysql.com/doc/refman/8.4/en/charset-table.html).
 **Что делать со старыми строками.** Если после исправления записи в старом столбце остаётся искажённый текст, проверьте байты через `HEX(столбец)` на строках с известным исходным значением. Обычная смена charset преобразует значения из объявленной кодировки. Если в столбце `latin1` исторически лежат байты UTF-8, такое преобразование интерпретирует их как `latin1` и сохранит искажение. На копии данных сначала подтвердите фактическую кодировку и проверьте преобразование через промежуточный бинарный тип, который сохраняет байты. Для смешанных кодировок нужна отдельная классификация строк, а утраченные при прежней записи символы сменой charset восстановить нельзя. [MySQL 8.4 — преобразование кодировки столбцов](https://dev.mysql.com/doc/refman/8.4/en/charset-conversion.html).
@@ -227,6 +276,19 @@ HAVING COUNT(*) > 1;
 
 ## Q6. Как расследовать Communications link failure после простоя?
 
+```text
+MySQL 8.4, Connector/J и пул HikariCP. Два независимых сбоя.
+
+1. После пяти минут простоя первый короткий SELECT на старом физическом
+   соединении завершается Communications link failure. На новом соединении
+   тот же SELECT проходит.
+2. При создании заказа в InnoDB приложение отправило COMMIT, после чего
+   связь пропала до ответа сервера. Клиент повторяет тот же запрос
+   с тем же ключом req-42.
+
+Что проверить в первом случае и как обработать повтор во втором?
+```
+
 Ошибка Connector/J описывает потерю связи с сервером, но **не доказывает одну причину**. Сопоставьте момент отказа с логами MySQL и сети: перезапуск/недоступность сервера, idle timeout (`wait_timeout` для неинтерактивного соединения), firewall/load balancer и использование закрытого соединения из пула. Сравните новое соединение и уже взятое из пула; проверьте время простоя, проверку пригодности перед выдачей и лимиты времени жизни соединения в вашей реализации пула.
 
 Согласуйте драйвер и пул с сетевыми и серверными таймаутами. Blind retry **небезопасен** для записи: Connector/J не может установить по ошибке связи, выполнил ли сервер уже отправленный statement и потерялся ли ответ. Нужен установленный исход или идемпотентная операция. `maxLifetime` и `keepaliveTime` — параметры конкретного пула, например HikariCP, а не MySQL SQL. [Connector/J troubleshooting](https://dev.mysql.com/doc/connector-j/en/connector-j-usagenotes-troubleshooting.html), [server timeouts](https://dev.mysql.com/doc/refman/8.4/en/server-system-variables.html#sysvar_wait_timeout), [HikariCP configuration](https://github.com/brettwooldridge/HikariCP#configuration-knobs-baby).
@@ -235,6 +297,8 @@ HAVING COUNT(*) > 1;
 Если связь пропала после отправки `COMMIT`, новая сессия не восстанавливает прежнюю транзакцию. Сервер мог зафиксировать её до обрыва. Например, если создание заказа и запись ключа идемпотентности фиксируются вместе, повтор с тем же ключом должен возвращать результат уже выполненной операции либо выполнить её один раз. `autoReconnect` не определяет исход потерянного `COMMIT` и не делает повтор безопасным. [Connector/J — ошибки связи](https://dev.mysql.com/doc/connector-j/en/connector-j-usagenotes-troubleshooting.html).
 
 **Повтор после потерянного ответа на `COMMIT`.** Приложение повторяет создание заказа с тем же ключом запроса. В новой транзакции на пишущем сервере оно сначала пытается вставить этот ключ в таблицу InnoDB с ограничением `UNIQUE` и полем `NOT NULL`. Если вставка прошла, приложение создаёт заказ и сохраняет его ID рядом с ключом в той же транзакции. Если получен конфликт именно по ключу запроса, приложение завершает попытку откатом и читает сохранённый результат в новой транзакции на пишущем сервере. При повторном использовании ключа с другим содержимым запроса приложение возвращает конфликт.
+
+Если первая попытка зафиксировала заказ 801, повтор с `req-42` вернёт сохранённый ID 801. Если первая попытка откатилась, повтор сможет вставить `req-42`, создать заказ и зафиксировать его ID.
 
 Обычный `SELECT` перед вставкой может не увидеть ещё не зафиксированную запись. Уникальный индекс проверяет конкурирующие вставки, поэтому повтор может ждать завершения первой транзакции. Таймаут ожидания или deadlock не означают, что заказ уже создан. В этих случаях завершите попытку и при необходимости повторите её с тем же ключом. Эта схема покрывает записи внутри одной транзакции InnoDB. Для внешнего списания нужен отдельный механизм идемпотентности у платёжной системы. [MySQL 8.4 — блокировки при INSERT](https://dev.mysql.com/doc/refman/8.4/en/innodb-locks-set.html) · [MySQL 8.4 — обработка ошибок InnoDB](https://dev.mysql.com/doc/refman/8.4/en/innodb-error-handling.html).
 
