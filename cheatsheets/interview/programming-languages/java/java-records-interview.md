@@ -18,7 +18,7 @@ updated: "2026-04-25"
 ---
 # Вопросы на собеседовании: Рекорды Java
 
-`Java Records` (JEP 395, stable в Java 16) — компактный синтаксис для неизменяемых носителей данных (immutable data carriers). Компилятор автоматически генерирует конструктор, `equals`/`hashCode`/`toString` и accessor-методы. Это де-факто стандарт для DTO в современной Java и частая тема собеседований.
+Records задают структуру данных через компоненты и дают поверхностную неизменяемость. Компилятор объявляет поля, аксессоры, канонический конструктор и методы `equals`, `hashCode` и `toString` по правилам языка. Базовая версия примеров Java 21 без preview. Records были preview в Java 14 и 15, а в Java 16 стали стабильной возможностью языка. [JEP 395](https://openjdk.org/jeps/395)
 
 Дата последнего обновления: 2026-04-20
 
@@ -37,491 +37,575 @@ updated: "2026-04-25"
 
 ## Q1. Что такое record в Java и зачем он нужен?
 
-**Record** (Java 14 preview, 16 stable, JEP 395) — особый вид класса для неизменяемых носителей данных (immutable data carriers). Вы описываете только сами данные в заголовке — компонент за компонентом, — а весь шаблонный код компилятор генерирует за вас. Главная идея: убрать ручное написание конструктора, геттеров, `equals`/`hashCode`/`toString`, которое раньше занимало десятки строк или требовало Lombok.
+```text
+Java 21. Дан тип record Point(int x, int y) {}.
+Вызвавший код создаёт два экземпляра через new Point(1, 2).
+Какие члены получит Point и что гарантируется для его состояния и равенства?
+```
 
-По объявлению `record Point(int x, int y) {}` компилятор автоматически генерирует:
-
-- `private final` поля для каждого компонента — отсюда неизменяемость.
-- Канонический конструктор со всеми компонентами.
-- Accessor-методы (без префикса `get` — метод называется как поле: `x()`, а не `getX()`).
-- `equals()` и `hashCode()` на основе **всех** компонентов — равенство по значению, а не по ссылке.
-- `toString()` в формате `Point[x=1, y=2]`.
+В заголовке record перечислены его компоненты. Для `Point` компилятор объявляет закрытые `final`-поля `x` и `y`. При пустом теле он также добавляет канонический конструктор `Point(int x, int y)`, публичные аксессоры `x()` и `y()`, методы `equals`, `hashCode` и `toString`. Поэтому оба экземпляра `new Point(1, 2)` равны и имеют одинаковый хеш. `toString` показывает имя записи и компоненты, например `Point[x=1, y=2]`. Его представление может меняться, поэтому оно не подходит для машинного разбора. [JLS 21 §8.10.3](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.10.3), [Java SE 21, Record](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Record.html)
 
 ```java
-public record Point(int x, int y) {}
+record Point(int x, int y) {}
 
-// Эквивалентно:
-public final class Point {
-    private final int x;
-    private final int y;
-
-    public Point(int x, int y) { this.x = x; this.y = y; }
-
-    public int x() { return x; }
-    public int y() { return y; }
-
-    @Override public boolean equals(Object o) { ... }
-    @Override public int hashCode() { ... }
-    @Override public String toString() { return "Point[x=" + x + ", y=" + y + "]"; }
+class PointExample {
+    public static void main(String[] args) {
+        var p = new Point(1, 2);
+        System.out.println(p.x());                      // 1
+        System.out.println(p.equals(new Point(1, 2)));  // true
+    }
 }
 ```
 
-**Важная оговорка — неизменяемость поверхностная (shallow).** `final` здесь только ссылки на компоненты: если компонент — мутабельный объект (`List`, `Date`, массив), его содержимое можно изменить снаружи и после создания record. Стандартный приём защиты — защитное копирование в compact constructor (Q3): `items = List.copyOf(items);` — accessor тогда отдаёт неизменяемую копию, и заодно отсекаются `null`-элементы. Аналогично `Map.copyOf(...)` для map-компонентов. Для массива одного `values = values.clone()` в конструкторе мало: аксессор тоже должен возвращать копию, иначе вызывающий код сможет изменить внутренний массив. Это классический senior follow-up: «record неизменяем» — верно лишь для самой записи, не для её содержимого.
+Неизменяемость поверхностная. Если компонент хранит ссылку на изменяемый список, его можно менять и после создания record. Для списка строк подходит `List.copyOf` в каноническом конструкторе. Операция сохраняет элементы, защищает структуру списка от изменений и отвергает `null`. Для карты аналогичную задачу решает `Map.copyOf`. Изменяемые элементы внутри коллекции при необходимости копируют отдельно. Для массива копирование на входе и на выходе защищает содержимое, но для равенства по содержимому понадобится отдельное решение (Q11).
 
-**Сценарии применения**: DTO, value objects, tuple-подобные структуры, ключи в `Map` (при стабильных компонентах равенство по значению работает «из коробки»), возврат нескольких значений из метода одним объектом.
+Records подходят для DTO, небольших объектов-значений, возврата нескольких связанных значений и ключей с устойчивым равенством.
 
 ## Q2. Чем record отличается от обычного класса с Lombok @Value?
 
-Оба решают одну задачу — убрать boilerplate для immutable-значений, — но record делает это средствами самого языка, а `@Value` через внешний annotation processor. Ключевое отличие: record — это часть JVM, его понимают компилятор, рефлексия и pattern matching; Lombok же генерирует обычный класс на этапе компиляции и существует «вне» спецификации языка.
+```text
+Java 21, стандартная конфигурация Lombok 1.18.42.
+Сравните record Point(int x, int y) {} и класс LombokPoint
+с аннотацией @lombok.Value и полями int x, int y.
+Какие различия увидят вызывающий код, рефлексия и сборка?
+```
 
-| Критерий | Lombok @Value | Record |
-|----------|--------------|--------|
-| Компилятор | Требует Lombok на classpath | Встроено в Java |
-| Наследование | `final` класс | `final` (нельзя расширить) |
-| Геттеры | `getX()` | `x()` (без префикса) |
-| Поддержка IDE | Требует плагина | Без плагинов |
-| Pattern matching | Нет | Да (Java 21+) |
-| Serialization | Стандарт | Специфичное поведение |
-| Java < 14 | Работает | Недоступен |
+В обоих случаях можно избавиться от рукописных конструкторов, аксессоров и методов равенства. Record объявляется средствами Java. У такого типа `Class.isRecord()` возвращает `true`, а `getRecordComponents()` даёт метаданные компонентов. Обработка `@Value` требует Lombok при компиляции. В стандартной конфигурации он создаёт обычный `final`-класс с закрытыми `final`-полями и геттерами `getX()`, `getY()` для показанных полей. У record эти методы называются `x()` и `y()`.
 
-**Рекомендация:** на Java 17+ предпочитайте records — они предсказуемее (поведение задано спецификацией, а не реализацией Lombok), не требуют плагинов в IDE и сборке, и только они умеют деконструкцию в pattern matching. Lombok `@Value` остаётся актуален лишь там, где нужна совместимость со старыми версиями Java или специфичные фичи Lombok вроде `@Builder`.
+Для компилятора Java 21 оба типа подходят для проверки типа через `instanceof`. Шаблон `Point(int x, int y)` дополнительно извлекает компоненты record. У класса `LombokPoint` такой формы извлечения нет. Если IDE требует интеграции с Lombok, она настраивается отдельно от компиляции; Java поддерживает синтаксис records без стороннего обработчика.
+
+При выборе учитывайте требуемую версию Java, соглашения о геттерах и совместимость существующих клиентов. `@Value` удобно оставить, если публичный API уже обещает `getX()` или нужна генерация `@Builder` совместно с Lombok. Замена класса на record меняет контракт и может изменить Java-сериализацию (Q12). Оба варианта требуют отдельного решения для изменяемых компонентов. [Project Lombok, @Value](https://projectlombok.org/features/Value), [JEP 440](https://openjdk.org/jeps/440)
 
 ## Q3. Что такое Canonical Constructor и Compact Constructor?
 
-Это два способа задать «главный» конструктор record — тот, что принимает все компоненты.
+```text
+Java 21. Компилируется следующий тип:
 
-**Canonical constructor** — канонический конструктор со всеми компонентами. Если его не писать, компилятор сгенерирует его сам. Можно объявить явно (с обычным телом и присваиваниями `this.x = x`), когда нужна нетривиальная логика.
+record Code(String value) {
+    Code {
+        value = value.strip();
+        if (value.isEmpty()) throw new IllegalArgumentException("empty code");
+    }
+}
 
-**Compact constructor** — компактная форма того же канонического конструктора: вы пишете тело **без списка параметров и без присваиваний**. Параметры неявно те же, что компоненты, а `this.x = x` для каждого поля компилятор подставляет сам в конце тела. Нужен, чтобы вставить валидацию или нормализацию входных данных, не дублируя присваивания.
+Сравните new Code("  EU  ").value() и new Code("   ").
+Как устроена эта форма конструктора и что изменится при явном объявлении Code(String value)?
+```
+
+Канонический конструктор принимает компоненты в порядке заголовка. При отсутствии объявления компилятор создаёт его с доступностью record. Явный канонический конструктор можно записать с полным набором параметров или в компактной форме. Обе записи объявляют один конструктор, поэтому в одном типе выбирают одну из них. Уровень доступа канонического конструктора должен быть как минимум таким же, как у record.
+
+В компактном теле `value` означает параметр. Присваивание `value = value.strip()` нормализует его. При нормальном завершении тела компилятор присваивает финальные значения параметров соответствующим полям. `new Code("  EU  ").value()` возвращает `"EU"`, а `new Code("   ")` выбрасывает `IllegalArgumentException`. Явное присваивание полю компонента в компактном теле запрещено. Прямое чтение `this.value` до инициализации также не проходит проверку definite assignment.
+
+Обычная форма канонического конструктора делает присваивание явно. Следующий тип можно скомпилировать независимо от `Code`.
 
 ```java
-// Вариант 1 — compact constructor
-public record Age(int years) {
-    // без параметров в объявлении!
-    public Age {
-        if (years < 0) throw new IllegalArgumentException("Age cannot be negative");
-        if (years > 150) throw new IllegalArgumentException("Age too large");
-        // Присваивание this.years = years происходит АВТОМАТИЧЕСКИ в конце
-    }
-}
-
-// Вариант 2 — явный канонический конструктор.
-// ВАЖНО: это ТА ЖЕ форма, что и выше, поэтому в одном record их не совместить —
-// компилятор скажет «constructor Age(int) is already defined».
-public record AgeExplicit(int years) {
-    public AgeExplicit(int years) {
-        if (years < 0) throw new IllegalArgumentException("Age cannot be negative");
-        this.years = years;  // явное присваивание
-    }
-}
-
-public record Email(String value) {
-    public Email {
-        Objects.requireNonNull(value);
-        value = value.trim().toLowerCase();  // можно модифицировать параметр
-        if (!value.contains("@")) throw new IllegalArgumentException("Invalid email");
-        // this.value = value происходит автоматически с модифицированным значением
+record ExplicitCode(String value) {
+    ExplicitCode(String value) {
+        value = value.strip();
+        if (value.isEmpty()) throw new IllegalArgumentException("empty code");
+        this.value = value;
     }
 }
 ```
 
-**Подводные камни:**
-
-- В compact constructor вы меняете **параметры** (`value = value.trim()`), а не поля. Присваивание в поле произойдёт автоматически — уже модифицированным значением. Обращение к `this.value` в теле compact constructor бессмысленно: поле ещё не инициализировано.
-- Нельзя одновременно объявить и compact, и явный canonical конструктор — это один и тот же конструктор, выберите одну форму.
-- Дополнительные (не канонические) конструкторы обязаны через `this(...)` делегировать в канонический — мимо него поля инициализировать нельзя.
+Валидацию и нормализацию удобно держать в каноническом конструкторе. Например, можно проверить возраст или удалить краевые пробелы из адреса. Правила нормализации выбираются по контракту значения. Для регистронезависимых технических кодов подойдёт `Locale.ROOT`. [JLS 21 §8.10.4](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.10.4)
 
 ## Q4. Можно ли в record добавить методы и дополнительные конструкторы?
 
-Да. Record — полноценный класс, а не просто кортеж: ему можно добавлять обычные методы, дополнительные конструкторы, статические члены и переопределять автогенерируемые методы. Запрещено лишь то, что ломает контракт «носителя данных»: собственные instance-поля и `native`-методы.
+```text
+Java 21. Есть record Rectangle(double width, double height) {}.
+Нужно добавить Rectangle(double side), area(), статическую константу UNIT
+и закрытое поле экземпляра cachedArea, которого нет в заголовке.
+Какие из этих членов допустимы и что должен делать конструктор с одним аргументом?
+```
+
+Record допускает методы экземпляра, статические члены и дополнительные конструкторы. В Java 21 дополнительный конструктор начинает тело с делегирования через `this(...)`. Оно приводит к каноническому конструктору напрямую или через другой перегруженный конструктор.
 
 ```java
-public record Rectangle(double width, double height) {
-
-    // Дополнительный конструктор — должен вызвать canonical
-    public Rectangle(double side) {
-        this(side, side);  // квадрат
+record Rectangle(double width, double height) {
+    Rectangle(double side) {
+        this(side, side);
     }
 
-    // Обычные методы
-    public double area() {
+    double area() {
         return width * height;
     }
 
-    public double perimeter() {
+    double perimeter() {
         return 2 * (width + height);
     }
 
-    // Статические методы и поля
-    public static final Rectangle UNIT = new Rectangle(1, 1);
+    public static final Rectangle UNIT = new Rectangle(1);
 
-    public static Rectangle square(double side) {
-        return new Rectangle(side, side);
+    static Rectangle square(double side) {
+        return new Rectangle(side);
     }
 }
 ```
 
-**Ограничения:**
+У `Rectangle.square(3).area()` результат `9.0`, а у `Rectangle.UNIT.perimeter()` результат `4.0`. `cachedArea` в виде собственного поля экземпляра объявить нельзя. Если расчёт площади дешёвый, достаточно метода. Можно явно реализовать аксессоры, `equals`, `hashCode` и `toString` с соблюдением их контрактов. Собственные блоки инициализации экземпляра и `native`-методы запрещены.
 
-- Нельзя объявлять собственные instance-поля — состояние record исчерпывается компонентами из заголовка. Иначе нарушился бы инвариант: два record равны тогда и только тогда, когда равны все их компоненты.
-- Нельзя объявлять `native`-методы.
-- Дополнительный конструктор обязан первым делом вызвать канонический через `this(...)`.
-- А вот static-поля и static-методы разрешены — они не входят в состояние экземпляра.
+С Java 25 в дополнительном конструкторе может быть допустимый пролог перед `this(...)`. Требование делегировать другому конструктору той же записи сохраняется. [JLS 21 §8.10.2–4](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.10.2), [JEP 513](https://openjdk.org/jeps/513)
 
 ## Q5. Можно ли наследоваться от record?
 
-**Нет — наследование запрещено в обе стороны.** От record нельзя унаследоваться, потому что он неявно `final`. И сам record не может наследовать произвольный класс: он всегда расширяет `java.lang.Record` (это подставляется автоматически), а множественного наследования классов в Java нет. Запрет осознанный — он гарантирует, что сгенерированные `equals`/`hashCode` остаются корректными: подкласс мог бы добавить состояние и нарушить равенство по значению.
+```text
+Java 21. Даны обычный class Base {} и record Circle(double radius) {}.
+Есть также interface Shape { double area(); }.
+Рассмотрите отдельно три изменения: класс наследует Circle, Circle наследует Base,
+Circle реализует Shape и определяет area(). Какие объявления допустимы?
+```
 
-Что record **может** — реализовывать интерфейсы. Это и есть штатный путь к полиморфизму.
+Record неявно `final`. Поэтому `class ColoredCircle extends Circle` не компилируется даже с пустым телом. Его непосредственный суперкласс, заданный языком, это `java.lang.Record`. В заголовке record нельзя объявить `extends Base`.
+
+Интерфейсы реализовывать можно. Например, у `Circle` и `Square` есть общий контракт `area()`:
 
 ```java
-// ОШИБКА
-public class ColoredRectangle extends Rectangle { ... }
-
-// ОК — record может реализовывать интерфейсы
-public interface Shape {
+sealed interface Shape permits Circle, Square {
     double area();
 }
 
-public record Circle(double radius) implements Shape {
-    @Override
+record Circle(double radius) implements Shape {
     public double area() {
         return Math.PI * radius * radius;
     }
 }
+
+record Square(double side) implements Shape {
+    public double area() {
+        return side * side;
+    }
+}
 ```
 
-**Альтернатива наследованию:** композиция или sealed-интерфейсы. Sealed-интерфейс ограничивает набор реализаций фиксированным списком (`permits`), и тогда несколько records образуют закрытую иерархию — это удобнее наследования, потому что compiler знает все варианты и может проверять полноту `switch`.
-
-```java
-public sealed interface Shape permits Circle, Square, Triangle {}
-public record Circle(double radius) implements Shape {}
-public record Square(double side) implements Shape {}
-public record Triangle(double a, double b, double c) implements Shape {}
-```
+Обе реализации конечные, поскольку records неявно `final`. Можно хранить их под типом `Shape` или исчерпывающе разобрать в `switch` на Java 21 (Q8, Q13). Для переиспользования состояния подходит композиция, например `record ColoredCircle(Circle circle, String color) {}`. Records финализированы в Java 16, sealed-типы в Java 17. [JLS 21 §8.10](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.10), [JEP 409](https://openjdk.org/jeps/409)
 
 ## Q6. Как сериализовать records с Jackson?
 
-Начиная с Jackson 2.12 records поддерживаются «из коробки» — без дополнительных модулей и аннотаций. Jackson умеет это благодаря тому, что у record есть рефлексивный API компонентов (`RecordComponent`): по нему библиотека определяет имена и порядок свойств. На десериализации Jackson вызывает канонический конструктор, поэтому ваша валидация в compact constructor отработает автоматически.
+```text
+Java 21, Jackson Databind 2.19.0, new ObjectMapper() без модулей и mix-in.
+Тип Quantity и входы для mapper.readValue(json, Quantity.class):
 
-```java
-public record UserDto(String name, String email, int age) {}
+record Quantity(int units) {
+    Quantity {
+        if (units < 1) throw new IllegalArgumentException("units must be positive");
+    }
+}
 
-// Сериализация
-ObjectMapper mapper = new ObjectMapper();
-String json = mapper.writeValueAsString(new UserDto("Alice", "alice@example.com", 30));
-// {"name":"Alice","email":"alice@example.com","age":30}
+1. {"units":2}
+2. {"units":0}
 
-// Десериализация
-UserDto user = mapper.readValue(json, UserDto.class);
+Что произойдёт при чтении каждого JSON и как сериализуется успешно созданный объект?
 ```
 
-Аннотации вешаются прямо на компоненты заголовка — они «прорастают» и на accessor, и на параметр конструктора:
+Jackson Databind 2.12 добавил встроенную поддержку records. Для обычного record, как в условии, Jackson 2.19 читает JSON-объект по именам компонентов и создаёт значение через канонический конструктор. Первый вход даёт `Quantity[units=2]`. Второй не создаёт объект, а `readValue` сообщает об ошибке создания `ValueInstantiationException` с исходным `IllegalArgumentException` в цепочке причин.
 
 ```java
-// Кастомная сериализация через аннотации
-public record ApiUser(
-    @JsonProperty("user_name") String name,
-    @JsonProperty("user_email") String email,
-    @JsonIgnore String password
-) {}
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+class JacksonExample {
+    record Quantity(int units) {
+        Quantity {
+            if (units < 1) throw new IllegalArgumentException("units must be positive");
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        var mapper = new ObjectMapper();
+        var quantity = mapper.readValue("{\"units\":2}", Quantity.class);
+        System.out.println(mapper.writeValueAsString(quantity)); // {"units":2}
+    }
+}
 ```
 
-**Граничный случай — propagation аннотаций.** Аннотация на компоненте копируется компилятором на поле, параметр канонического конструктора и accessor — но только в те места, которые разрешены её `@Target` (`FIELD`, `PARAMETER`, `METHOD`, `RECORD_COMPONENT`). Если кастомная аннотация объявлена, скажем, только с `@Target(ElementType.METHOD)`, на поле она не «прорастёт» — и библиотека, читающая аннотации с полей через рефлексию, молча её не увидит. Поэтому в свои аннотации, рассчитанные на records, добавляйте `ElementType.RECORD_COMPONENT` плюс те таргеты, где аннотацию реально ищут.
+Даже у record с одним компонентом по умолчанию ожидается JSON-объект. Для значения верхнего уровня `2` нужна другая стратегия создания, например явный `@JsonCreator(mode = JsonCreator.Mode.DELEGATING)` у одноаргументного конструктора. `@JsonProperty("user_name")` на компоненте позволяет согласовать имя в JSON. Для скрытия свойства при записи есть `@JsonIgnore`. Когда секрет нужен только на входе, можно задать `@JsonProperty(access = JsonProperty.Access.WRITE_ONLY)` или взять отдельный тип запроса. При этом сгенерированный `toString` всё равно включает значения компонентов.
+
+У аннотаций компонента есть несколько мест применения. `@Target(FIELD)` допускает перенос на поле, `METHOD` на неявный аксессор, `PARAMETER` на параметр неявного или компактного канонического конструктора. Явный аксессор и параметры обычного явно объявленного конструктора получают собственные аннотации из их объявлений. Для чтения аннотации непосредственно через `RecordComponent` нужны `RECORD_COMPONENT` и `RetentionPolicy.RUNTIME`. Целевой элемент выбирают по тому, где библиотека ищет метаданные. [Jackson 2.12, поддержка records](https://github.com/FasterXML/jackson/wiki/Jackson-Release-2.12#1-field-record-types), [JLS 21 §8.10.3–4](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.10.3)
 
 ## Q7. Как использовать records в Spring?
 
-Records закрывают почти весь «транспортный» слой Spring-приложения: request/response DTO, команды, события, проекции. Они immutable, дают автоматический `equals`/`toString` для логов и тестов, и Spring их полностью понимает — Jackson десериализует тело запроса, а Bean Validation вешается прямо на компоненты. Единственное исключение — JPA-сущности (см. ниже).
-
-```java
-// Request/Response DTO
-public record CreateOrderRequest(
-    @NotBlank String customerId,
-    @NotEmpty List<OrderItemDto> items,
-    @Min(0) BigDecimal totalAmount
-) {}
-
-public record OrderResponse(
-    String id,
-    String customerId,
-    BigDecimal total,
-    OrderStatus status,
-    Instant createdAt
-) {}
-
-// Controller
-@PostMapping("/orders")
-public OrderResponse createOrder(@Valid @RequestBody CreateOrderRequest request) {
-    Order order = orderService.create(request);
-    return new OrderResponse(order.id(), order.customerId(), order.total(),
-                              order.status(), order.createdAt());
-}
+```text
+Spring MVC 6.2 с Jackson 2.19 и настроенной Jakarta Validation 3.0.
+В слое данных используется Spring Data JPA 3.5 с поддерживаемым Hibernate ORM 6.x.
+В приложении есть POST /orders с @Valid @RequestBody, запрос сводки заказа
+только с id и total, управляемая @Entity Order и вложенное значение Money
+без собственной идентичности. Где можно выбрать record и кто его создаёт?
 ```
 
-**Почему record не годится в @Entity:** JPA-провайдеру (Hibernate) нужен конструктор без аргументов и возможность подменить объект proxy/изменять поля через reflection для lazy-загрузки и dirty checking. Record неизменяем и не имеет no-arg конструктора — поэтому сущность остаётся обычным классом, а record используют для проекций результата. Запрет касается именно `@Entity`: начиная с Hibernate 6.2 record можно использовать как `@Embeddable` — встраиваемый value-тип без собственной identity, который Hibernate создаёт через канонический конструктор.
+В Spring MVC запрос десериализует Jackson. При наличии настроенного валидатора `@Valid @RequestBody` запускает валидацию полученного DTO. Record подходит и для ответа, когда приложение выбирает поля, которые отдаёт клиенту. Например, вход запроса и его обработчик могут выглядеть так:
 
 ```java
-// Spring Data JPA (Java 16+)
-@Entity
-public class Order {
-    // JPA требует @Entity с mutable полями и no-arg constructor → НЕ record
-}
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import org.springframework.web.bind.annotation.*;
 
-// НО можно использовать records для проекций:
-public interface OrderRepository extends JpaRepository<Order, String> {
+@RestController
+class OrderController {
+    record CreateOrderRequest(@NotBlank String customerId) {}
+    record OrderResponse(String customerId, String status) {}
 
-    // Интерфейсная проекция
-    interface OrderSummary {
-        String getId();
-        BigDecimal getTotal();
+    @PostMapping("/orders")
+    OrderResponse create(@Valid @RequestBody CreateOrderRequest request) {
+        return new OrderResponse(request.customerId(), "accepted");
     }
-
-    // Record-проекция (Spring Data JPA 3.x)
-    record OrderInfo(String id, String customerId, BigDecimal total) {}
-
-    List<OrderInfo> findByStatus(OrderStatus status);
 }
 ```
+
+В запросах Spring Data JPA record подходит для DTO-проекции. Например, при свойствах `id`, `total` и `status` у сущности `Order` можно объявить в её репозитории:
+
+```java
+record OrderInfo(String id, java.math.BigDecimal total) {}
+
+java.util.List<OrderInfo> findByStatus(OrderStatus status);
+```
+
+Для производного запроса Spring Data выбирает свойства по параметрам конструктора DTO. Другой вариант для той же задачи, интерфейсная проекция с `getId()` и `getTotal()`, использует прокси. [Spring MVC 6.2, RequestBody](https://github.com/spring-projects/spring-framework/blob/v6.2.19/framework-docs/modules/ROOT/pages/web/webmvc/mvc-controller/ann-methods/requestbody.adoc), [Spring Data JPA 3.5, проекции](https://docs.spring.io/spring-data/jpa/reference/3.5/repositories/projections.html)
+
+Управляемая `@Entity Order` остаётся обычным классом. Jakarta Persistence 3.2 прямо запрещает record как сущность. Среди требований к классу сущности есть нефинальность и доступный провайдеру конструктор без аргументов. Объявление такого конструктора у record путём делегирования не делает его допустимой сущностью.
+
+У `Money` отдельный контракт. Это значение внутри сущности, для которого можно объявить `@Embeddable record Money(long minorUnits, String currency) {}`, а на атрибуте сущности использовать `@Embedded`. Hibernate ORM 6.2 поддерживает такое отображение обычного встраиваемого значения как расширение, а Jakarta Persistence 3.2 включает Java records в переносимый контракт для embeddable-типов. В Hibernate ORM 6.2 пример не переносится автоматически на `@EmbeddedId`. [Hibernate ORM 6.2, embeddables](https://docs.hibernate.org/orm/6.2/introduction/html_single/), [Jakarta Persistence 3.2, §§2.1 и 2.7](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2)
 
 ## Q8. Поддерживают ли records pattern matching?
 
-**Да — это record patterns, финализированы в Java 21 (JEP 440).** Record можно не только проверить на тип, но и сразу «деконструировать»: одним паттерном `Circle(double r)` извлечь компоненты в переменные. Это работает именно для records, потому что компилятор знает их компоненты и порядок — для обычного класса деконструкции нет. Паттерны вкладываются друг в друга, что позволяет одним выражением вытащить значение из глубины структуры.
+```text
+Java 21 без preview. Дано:
+
+record Address(String city, String country) {}
+record Customer(String name, Address address) {}
+record Order(Customer customer) {}
+
+Два входа: new Order(new Customer("Ada", new Address("Oslo", "NO")))
+и new Order(new Customer("Ada", null)).
+Нужно извлечь city одним вложенным шаблоном, когда адрес есть.
+Можно ли это сделать и как поведёт себя шаблон для второго входа?
+```
+
+Record patterns финализированы в Java 21 (JEP 440). Они проверяют тип и извлекают компоненты через аксессоры. Обычный класс можно проверить шаблоном типа, а вызвать его геттеры нужно отдельно. Вложенный шаблон позволяет проверить весь путь до города. Его удобно сначала выполнить в `instanceof`, который возвращает `false` и для `null` вместо `Order`, и для `null` на месте вложенного `Address(...)`.
 
 ```java
-public sealed interface Shape permits Circle, Square {}
-public record Circle(double radius) implements Shape {}
-public record Square(double side) implements Shape {}
+record Address(String city, String country) {}
+record Customer(String name, Address address) {}
+record Order(Customer customer) {}
 
-// Pattern matching в switch (Java 21+)
-public static double area(Shape shape) {
-    return switch (shape) {
-        case Circle(double r) -> Math.PI * r * r;    // деконструкция record
-        case Square(double s) -> s * s;
-    };
-}
-
-// В if/else
-if (shape instanceof Circle(double r)) {
-    System.out.println("Circle with radius " + r);
-}
-
-// Вложенные patterns
-public record Order(Customer customer, List<Item> items) {}
-public record Customer(String name, Address address) {}
-public record Address(String city, String country) {}
-
-public static String orderCity(Order order) {
-    return switch (order) {
-        case Order(Customer(var name, Address(String city, var country)), var items) -> city;
-    };
+class Delivery {
+    static String cityOrUnknown(Order order) {
+        if (order instanceof Order(Customer(var name, Address(String city, var country)))) {
+            return city;
+        }
+        return "unknown";
+    }
 }
 ```
 
-**Почему это важно на собеседовании:** в паре с sealed-интерфейсом (Q5, Q13) деконструкция даёт исчерпывающий `switch` — компилятор проверит, что обработаны все варианты, и не потребует `default`. Это и есть «функциональный» способ работы с данными в Java: вместо цепочки `instanceof` + явных приведений — одно компактное выражение. Нюанс версий: на Java 21 ненужные компоненты во вложенном паттерне приходится именовать (как `var name` в примере), а с Java 22 их можно заменить unnamed pattern `_` (JEP 456).
+Для входов из условия результат `"Oslo"` и `"unknown"` соответственно. `var name` и `var country` здесь связывают компоненты, которые метод не использует. В Java 22 вместо них можно поставить `_`. Records как классы доступны с Java 16. Record patterns были preview в Java 19 и 20. [JEP 440](https://openjdk.org/jeps/440), [JEP 456](https://openjdk.org/jeps/456)
+
+Тот же паттерн можно использовать в `switch`. Если `null` допустим для всего селектора, его отдельно обрабатывает `case null`. Для `null` внутри `Order` нужна подходящая ветка, например `case Order o` после вложенного паттерна. Статическая полнота `switch` не обещает соответствие вложенному паттерну для любого значения. Если при выполнении ненулевой селектор не подошёл ни к одной ветке исчерпывающего `switch` с record pattern, возможен `MatchException`. Для sealed-иерархии можно перечислить все конечные варианты без `default` (Q13). [JLS 21 §§14.11.1.1, 14.30.2](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.30.2), [§15.28.2](https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.28.2)
 
 ## Q9. Могут ли records быть generic?
 
-Да, record может быть параметризован типами, как любой класс: параметры объявляются после имени, а компоненты используют их в качестве типов. Это делает records естественной заменой кортежам — типобезопасным, с готовыми `equals`/`hashCode`/`toString`.
+```text
+Java 21. Дан record Pair<A, B>(A first, B second) {}.
+Начальное значение: new Pair<>("age", 30) типа Pair<String, Integer>.
+Добавьте мысленно две независимые операции: поменять компоненты местами
+и заменить второй компонент на true, сохранив первый.
+Какие типы результатов должны иметь эти методы и где объявить новый параметр типа?
+```
+
+Параметры типа record объявляются после его имени. Обычный метод может использовать их в сигнатуре и вводить собственный параметр типа. В `swap()` результат использует два уже известных типа в другом порядке. `withSecond(...)` вводит новый параметр `C`, потому что тип второго значения определяется аргументом конкретного вызова.
 
 ```java
-public record Pair<A, B>(A first, B second) {
-
-    public <C> Pair<A, C> withSecond(C newSecond) {
-        return new Pair<>(first, newSecond);
+record Pair<A, B>(A first, B second) {
+    Pair<B, A> swap() {
+        return new Pair<>(second, first);
     }
 
-    public Pair<B, A> swap() {
-        return new Pair<>(second, first);
+    <C> Pair<A, C> withSecond(C newSecond) {
+        return new Pair<>(first, newSecond);
     }
 }
 
-public record Triple<A, B, C>(A first, B second, C third) {}
+record Triple<A, B, C>(A first, B second, C third) {}
 
-// Использование
-Pair<String, Integer> pair = new Pair<>("age", 30);
-Pair<String, String> swapped = new Pair<>("key", "value").swap()  // ВНИМАНИЕ: типы меняются
-    .withSecond("new");
+class PairExample {
+    public static void main(String[] args) {
+        Pair<String, Integer> initial = new Pair<>("age", 30);
+        Pair<Integer, String> swapped = initial.swap();
+        Pair<String, Boolean> changed = initial.withSecond(true);
+        System.out.println(swapped); // Pair[first=30, second=age]
+        System.out.println(changed); // Pair[first=age, second=true]
+    }
+}
 ```
 
-**Сценарий применения:** generic records — удобный способ заменить `Map.Entry<K, V>` и Apache Commons `Pair`/`Triple` собственным выразительным типом с осмысленными именами компонентов. В отличие от безымянной пары, такой record самодокументируется и сразу готов к деконструкции в pattern matching.
+Значения `int` и `boolean` упаковываются в `Integer` и `Boolean` при использовании как аргументов типов. В прикладном коде именованные компоненты часто лучше передают смысл, чем универсальные `first` и `second`. Например, `record Lookup<K, V>(K key, V value) {}` описывает пару из ключа и значения. Для замены `Map.Entry` проверьте, требуются ли клиентам методы его интерфейса. [JLS 21 §§8.1.2, 8.4.4, 8.10](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.10)
 
 ## Q10. Как сделать record с валидацией через Bean Validation?
 
-Аннотации Bean Validation (`@NotBlank`, `@Email`, `@Min` и т.д.) вешаются прямо на компоненты в заголовке record. Дальше есть два пути запуска проверки: декларативный — поставить `@Valid` на параметр контроллера, и тогда Spring проверит DTO до входа в метод; и программный — вручную через `Validator.validate(...)`, что удобно вне веб-слоя (в сервисах, тестах, фоновых задачах).
-
-```java
-public record UserRegistration(
-    @NotBlank(message = "Username required")
-    @Size(min = 3, max = 20)
-    String username,
-
-    @Email
-    String email,
-
-    @Min(18) @Max(120)
-    int age,
-
-    @Pattern(regexp = "^[A-Z].*", message = "Must start with capital letter")
-    String name
-) {}
-
-// Валидация
-@PostMapping("/register")
-public UserResponse register(@Valid @RequestBody UserRegistration req) { ... }
-
-// Или программно
-Validator validator = Validation.buildDefaultValidatorFactory().getValidator();
-Set<ConstraintViolation<UserRegistration>> violations = validator.validate(req);
+```text
+Java 21, Jakarta Validation 3.0, Spring MVC 6.2 с настроенным Validator.
+Дано record Registration(@NotBlank String username, @Min(18) int age) {}.
+Компактного конструктора нет. Ввод: username = "", age = 17.
+Сравните прямой new, validator.validate(...) для созданного объекта и POST
+с @Valid @RequestBody Registration в методе без BindingResult.
+Когда обнаружатся нарушения и будет ли вызван метод контроллера?
 ```
 
-**Эмпирическое правило:** Bean Validation проверяет формат и границы значений (длина, диапазон, регэксп) уже после создания объекта. Если же инвариант обязан соблюдаться при любом создании record, дублируйте его в compact constructor (Q3) — он отработает даже там, где `@Valid` не вызывается (`new UserRegistration(...)` напрямую в коде).
+В условии вызов `new Registration("", 17)` создаёт объект. Аннотации ограничений сами по себе не запускают проверку при обычном `new`. Для созданного объекта `validator.validate(registration)` вернёт два нарушения: пустое имя и возраст ниже 18. При успешно прочитанном JSON с теми же данными Spring MVC запускает валидацию тела до входа в контроллер. Без соседнего `BindingResult` и при стандартной обработке ошибок метод не вызовется, а HTTP-ответ будет `400`.
+
+Следующий пример запускает проверку вне Spring. Нужны Jakarta Validation 3.0 и реализация, например Hibernate Validator 8, с доступным интерполятором сообщений.
+
+```java
+import jakarta.validation.Validation;
+import jakarta.validation.constraints.*;
+
+class ValidationExample {
+    record Registration(
+        @NotBlank @Size(min = 3, max = 20) String username,
+        @NotBlank @Email String email,
+        @Min(18) @Max(120) int age,
+        @Pattern(regexp = "^[A-Z].*") String name
+    ) {}
+
+    public static void main(String[] args) {
+        var request = new Registration("", "ada@example.com", 17, "Ada");
+        try (var factory = Validation.buildDefaultValidatorFactory()) {
+            var violations = factory.getValidator().validate(request);
+            long count = violations.stream()
+                .map(v -> v.getPropertyPath().toString()).distinct().count();
+            System.out.println(count); // 2 свойства: username и age
+        }
+    }
+}
+```
+
+Ограничения с подходящими целями переносятся на члены record по правилам Q6. Для проверки параметров конструктора существует отдельный API `ExecutableValidator.validateConstructorParameters(...)`. Его вызов или соответствующая интеграция нужны явно. Если инвариант обязан выполняться при любом обычном создании record, обеспечьте его в каноническом конструкторе. Для веб-границы учитывайте контракт ошибки: исключение при десериализации и нарушения после `@Valid` обрабатываются на разных этапах. [Jakarta Validation 3.0](https://jakarta.ee/specifications/bean-validation/3.0/jakarta-bean-validation-spec-3.0.html), [Spring MVC 6.2, RequestBody](https://github.com/spring-projects/spring-framework/blob/v6.2.19/framework-docs/modules/ROOT/pages/web/webmvc/mvc-controller/ann-methods/requestbody.adoc)
 
 ## Q11. Что такое equals/hashCode в records?
 
-Компилятор генерирует для record **равенство по значению**: `equals()` возвращает `true`, если объект того же типа и все его компоненты попарно равны (через их собственный `equals()`), а `hashCode()` вычисляется из всех компонентов. Контракт `equals`/`hashCode` соблюдается автоматически — равные объекты имеют одинаковый хеш. В качестве ключа `HashMap`/`HashSet` record подходит, когда значения компонентов, влияющих на хеш, не меняются после вставки.
+```text
+Java 21. Дан record Key(String id, int[] samples) {} без явных equals/hashCode.
+int[] a = {1, 2};
+Key p = new Key("k", a);
+Key q = new Key("k", new int[]{1, 2});
+Key r = new Key("k", a);
+Key s = new Key("other", a);
 
-```java
-public record Point(int x, int y) {}
-
-Point p1 = new Point(1, 2);
-Point p2 = new Point(1, 2);
-Point p3 = new Point(1, 3);
-
-p1.equals(p2);    // true — все компоненты равны
-p1.equals(p3);    // false — y разные
-p1.hashCode() == p2.hashCode();  // всегда true если equals == true
-
-// Применение: ключи HashMap
-Map<Point, String> cities = new HashMap<>();
-cities.put(new Point(0, 0), "Origin");
-cities.get(new Point(0, 0));  // "Origin" — эквивалентность по значению
+Какие из q, r и s равны p? Каким из них можно достать значение
+из HashMap, куда положили p в качестве ключа?
 ```
 
-**Подводный камень — массивы.** У массивов `equals()` сравнивает по ссылке, а не по содержимому. Сгенерированный `equals` record честно вызывает `array.equals(...)`, поэтому два record с одинаковыми по содержимому, но разными массивами будут НЕ равны:
+Сгенерированный `equals` проверяет класс записи и сравнивает значения всех компонентов. Ссылочные компоненты сравниваются как через `Objects.equals`. Для примитивных типов используется эквивалент сравнения через `compare` соответствующей обёртки. В частности, для `double` это даёт равенство `NaN` с `NaN` и различает `+0.0` и `-0.0`.
+
+В примере `p.equals(q)` даёт `false`, потому что у массивов используется равенство по ссылке. `p.equals(r)` даёт `true`, поскольку совпадают оба компонента, а `p.equals(s)` даёт `false` из-за отличающегося `id`. Из `q`, `r` и `s` только `r` находит значение по ключу `p`.
+
+Равным объектам соответствует одинаковый хеш. Коллизии допустимы, поэтому разные записи могут иметь одинаковый хеш. Если равенство компонента зависит от содержимого (например, у `List`), изменение содержимого после вставки ставит под угрозу поиск в `HashMap`. Для значений с равенством по содержимому подходит защищённая копия списка.
 
 ```java
-public record Data(int[] values) {}
+import java.util.List;
 
-Data d1 = new Data(new int[]{1, 2, 3});
-Data d2 = new Data(new int[]{1, 2, 3});
-d1.equals(d2);  // false! массивы сравниваются по reference
+record Samples(List<Integer> values) {
+    Samples {
+        values = List.copyOf(values);
+    }
+}
 ```
 
-Лечится двумя способами: переопределить `equals`/`hashCode` вручную (через `Arrays.equals`/`Arrays.hashCode`) либо — что предпочтительнее — заменить массив на неизменяемый `List<Integer>`, у которого равенство по содержимому работает само.
+Если API требует массив, можно явно реализовать оба метода через `Arrays.equals` и `Arrays.hashCode`. Защитные копии на входе и на выходе сохранят стабильность данных. При этом стоит проверять контракт копии из значений аксессоров: `new R(r.c1(), ...)` должен быть равен `r`. Защитный аксессор для массива вместе с равенством по ссылке этот контракт нарушит. [Java SE 21, Record.equals/hashCode](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Record.html)
 
 ## Q12. Как record взаимодействует с serialization?
 
-Records поддерживают стандартную Java-сериализацию, но процесс упрощён и зафиксирован спецификацией: при десериализации объект всегда восстанавливается **через канонический конструктор**, а не через обход полей рефлексией. Это важное преимущество с точки зрения безопасности — нельзя «протащить» в record невалидное состояние мимо валидации, как это исторически делалось с обычными классами. Обратная сторона — точки кастомизации `writeObject`/`readObject` для records не работают.
-
-```java
-public record Event(String type, Instant timestamp) implements Serializable {}
-
-// Стандартная Java serialization работает, но:
-// - Только через canonical constructor (игнорирует обычную логику readObject)
-// - Нет поддержки кастомной сериализации через writeObject/readObject
+```text
+Java 21. Используются ObjectOutputStream и ObjectInputStream.
+Record Event(String type) implements Serializable уже записан в поток.
+У Event есть компактный конструктор с проверкой type и приватные методы
+writeObject(ObjectOutputStream) и readObject(ObjectInputStream).
+Нет writeReplace и readResolve. Что будет вызвано при записи и чтении?
 ```
 
-Для `Kryo`, `Protobuf`, Avro — обычно нужна генерация кода (эти библиотеки опираются на собственные схемы или сгенерированные классы, а не на структуру record напрямую).
+В стандартной Java-сериализации record может участвовать, если реализует `Serializable`. При записи сериализуются значения компонентов, а `writeObject` игнорируется. При чтении поток сопоставляет сохранённые значения с компонентами и передаёт их каноническому конструктору, поэтому он снова выполнит проверку `type`. `readObject` игнорируется. Если конструктор бросит исключение, чтение не восстановит экземпляр и сообщит об `InvalidObjectException`.
 
-**Рекомендация:** для межсервисного обмена и хранения предпочитайте JSON/MessagePack через Jackson, а не встроенную Java Serialization — она хрупка к изменению структуры, небезопасна и привязывает формат к JVM.
+Ниже методы `writeObject` и `readObject` специально бросают исключения, чтобы вызов любого из них стал заметен. При штатном чтении метка из конструктора появится дважды, при создании и при восстановлении.
+
+```java
+import java.io.*;
+
+class SerializationExample {
+    record Event(String type) implements Serializable {
+        Event {
+            if (type == null || type.isBlank()) throw new IllegalArgumentException("type");
+            System.out.println("construct: " + type);
+        }
+
+        private void writeObject(ObjectOutputStream stream) {
+            throw new AssertionError("writeObject");
+        }
+
+        private void readObject(ObjectInputStream stream) {
+            throw new AssertionError("readObject");
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        var bytes = new ByteArrayOutputStream();
+        try (var out = new ObjectOutputStream(bytes)) {
+            out.writeObject(new Event("paid"));
+        }
+        try (var in = new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray()))) {
+            System.out.println(in.readObject()); // Event[type=paid]
+        }
+    }
+}
+```
+
+У `writeReplace` и `readResolve` сохраняется возможность подменить объект. Если имени компонента нет в потоке, конструктор получит значение по умолчанию для его типа, например `null` или `0`. Это стоит учитывать при изменении состава компонентов. Для межсервисного обмена выбирайте формат с явно согласованной схемой. Jackson, Kryo, Protobuf и Avro имеют собственные правила преобразования объектов и эволюции данных. Вызов канонического конструктора сам по себе не делает безопасным чтение недоверенного Java-потока. [Java Object Serialization Specification §§1.13, 3.1](https://docs.oracle.com/en/java/javase/21/docs/specs/serialization/serial-arch.html#serialization-of-records)
 
 ## Q13. Как использовать records для Algebraic Data Types?
 
-Алгебраические типы данных (ADT) — это «суммы» и «произведения» типов из функциональных языков. В Java их собирают из двух кирпичиков: **record даёт product type** (`Address` — это `city` И `country` одновременно), а **sealed-интерфейс даёт sum type** (`Result` — это `Success` ИЛИ `Failure`, и других вариантов нет). `permits` фиксирует закрытый список реализаций, поэтому компилятор знает все варианты и обеспечивает исчерпывающий pattern matching без `default`.
+```text
+Java 21 без preview. У платежа два исхода: либо успех с номером чека
+и суммой в копейках, либо отказ с кодом и сообщением.
+Четыре поля обязательны в своих вариантах. Новый исход Pending должен выявить
+неполный разбор при перекомпиляции switch-выражения без default.
+Как представить набор исходов и данные каждого отдельного исхода?
+```
+
+Каждый исход имеет собственный набор компонентов. `Success` содержит номер чека **и** сумму, поэтому его тип представляет произведение. `Failure` аналогично содержит код **и** сообщение. Тип `PaymentResult` представляет сумму: экземпляр относится к одному из двух исходов. Если поля обязательны, проверка ненулевых ссылочных значений остаётся задачей конструктора, как в примере.
 
 ```java
-// Sum type: Result = Success | Failure
-public sealed interface Result<T> permits Result.Success, Result.Failure {
+import java.util.Objects;
+
+sealed interface PaymentResult {
+    record Success(String receipt, long minorUnits) implements PaymentResult {
+        public Success {
+            Objects.requireNonNull(receipt);
+        }
+    }
+
+    record Failure(String code, String message) implements PaymentResult {
+        public Failure {
+            Objects.requireNonNull(code);
+            Objects.requireNonNull(message);
+        }
+    }
+
+    static String describe(PaymentResult result) {
+        return switch (result) {
+            case Success(var receipt, var amount) -> receipt + ": " + amount;
+            case Failure(var code, var message) -> code + ": " + message;
+        };
+    }
+}
+```
+
+Компилятор выводит разрешённые прямые реализации из одного файла. С явным `permits` новый вариант нужно также добавить туда. Если в эту иерархию добавить `record Pending(String id) implements PaymentResult {}` и перекомпилировать код, оставшийся без новой ветки `switch` не пройдёт проверку полноты. Ветка `default` могла бы поглотить этот вариант. Отдельно согласуйте поведение для `null`: в показанном `switch` он приводит к `NullPointerException`.
+
+Есть и обобщённые, и рекурсивные ADT. Например:
+
+```java
+import java.util.List;
+import java.util.Map;
+
+sealed interface Result<T> permits Result.Success, Result.Failure {
     record Success<T>(T value) implements Result<T> {}
     record Failure<T>(String error) implements Result<T> {}
 }
 
-// Pattern matching для обработки
-public static <T> String describe(Result<T> result) {
-    return switch (result) {
-        case Result.Success<T>(T value) -> "OK: " + value;
-        case Result.Failure<T>(String error) -> "ERR: " + error;
-    };
-}
-
-// JSON-подобный ADT
-public sealed interface JsonValue {
+sealed interface JsonValue {
     record JsonNull() implements JsonValue {}
     record JsonBool(boolean value) implements JsonValue {}
     record JsonNumber(double value) implements JsonValue {}
     record JsonString(String value) implements JsonValue {}
-    record JsonArray(List<JsonValue> items) implements JsonValue {}
-    record JsonObject(Map<String, JsonValue> fields) implements JsonValue {}
+
+    record JsonArray(List<JsonValue> items) implements JsonValue {
+        public JsonArray {
+            items = List.copyOf(items);
+        }
+    }
+
+    record JsonObject(Map<String, JsonValue> fields) implements JsonValue {
+        public JsonObject {
+            fields = Map.copyOf(fields);
+        }
+    }
 }
 ```
 
-Второй пример — рекурсивный ADT: модель JSON, где значение может вкладывать другие значения (`JsonArray`/`JsonObject` ссылаются на `JsonValue`).
-
-**Сценарий применения:** ADT хорошо ложатся на доменное моделирование, где у сущности конечный набор взаимоисключающих состояний — результат операции, состояние заказа, узел AST/выражения. Главная выгода — при добавлении нового варианта в `permits` компилятор подсветит все `switch`, где его забыли обработать.
+У `Result<T>` обе разновидности сохраняют параметр типа. В модели `JsonValue` массивы и объекты могут вкладывать другие значения. Та же конструкция подходит для состояний заказа и узлов AST. Закрытая иерархия требует согласовывать новые варианты с её владельцем, поэтому для внешних подключаемых расширений может быть удобнее обычный интерфейс. [JEP 409](https://openjdk.org/jeps/409), [JEP 441](https://openjdk.org/jeps/441)
 
 ## Q14. Когда НЕ стоит использовать records?
 
-Record — это инструмент для **неизменяемых носителей данных с равенством по значению**. Как только требование выходит за эти рамки, record начинает мешать. Признаки, что нужен обычный класс:
+```text
+Java 21, Jakarta Persistence 3.2. Заказ хранится как управляемая сущность.
+В домене нужны методы, меняющие состав заказа, и явная идентичность заказа.
+Для ответа API нужен снимок id и списка позиций с равенством по содержимому,
+который не меняется при следующих правках заказа.
+Где уместен record, а где обычный класс?
+```
 
-1. **JPA-сущности** — Hibernate требует no-arg конструктор и изменяемые поля для proxy/dirty checking (см. Q7).
-2. **Нужна mutable-структура** — record неизменяем по определению; «изменение» возможно только созданием копии.
-3. **Наследование от класса** — record `final` и расширять его нельзя (Q5).
-4. **Объект с богатым поведением и изменяемым состоянием** — если методы меняют состояние объекта, это сущность/сервис, а не носитель данных.
-5. **Legacy на Java < 14** — синтаксис недоступен.
-6. **Нужно равенство по ссылке (identity)** — сгенерированный `equals` сравнивает компоненты. Его можно переопределить, но для объекта, чья идентичность важнее значения компонентов, обычный класс выражает намерение яснее.
+Управляемый заказ моделируют обычным классом. Он хранит состояние, предоставляет операции изменения через методы и удовлетворяет контракту `@Entity` (Q7). Record подходит для снимка. Список снимка нужно защитить от последующих изменений, а у самих позиций должен быть подходящий контракт равенства и неизменяемости.
 
 ```java
-// ПЛОХО — у Order много бизнес-логики и изменяемое состояние
-public record Order(...) {
-    public void addItem(Item item) { ... }  // не работает, поля final
+import java.util.ArrayList;
+import java.util.List;
+
+record ItemDto(String sku, int quantity) {}
+
+record OrderSnapshot(String id, List<ItemDto> items) {
+    OrderSnapshot {
+        items = List.copyOf(items);
+    }
 }
 
-// ХОРОШО — Order как обычный класс, OrderSnapshot как record для передачи
-public class Order { ... }  // entity с поведением
-public record OrderSnapshot(String id, List<ItemDto> items, ...) {}  // DTO
+class SnapshotExample {
+    public static void main(String[] args) {
+        var items = new ArrayList<>(List.of(new ItemDto("book", 1)));
+        var snapshot = new OrderSnapshot("o1", items);
+        items.add(new ItemDto("pen", 2));
+        System.out.println(snapshot.items().size()); // 1
+    }
+}
 ```
+
+`final`-поле не позволяет заменить ссылку, но метод экземпляра может вызвать `add` на изменяемом списке внутри record. Такой код может компилироваться. Он плохо подходит для снимка и способен менять хеш объекта после вставки в коллекцию. Богатые вычисления над неизменяемыми компонентами при этом допустимы.
+
+Обычный класс также подходит, когда необходимо расширять существующий класс, скрывать представление за стабильным API или выражать идентичность независимо от открытого набора компонентов. У record технически можно явно реализовать `equals` и `hashCode`, но равенство только по ссылке нарушает ожидаемый контракт копии из компонентов. Для проекта без preview stable-синтаксис records требует Java 16 или новее. [JLS 21 §8.10](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.10), [Java SE 21, Record](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Record.html)
 
 ## Q15. Какие best practices при работе с records?
 
-Коротко: используйте record там, где данные неизменяемы и равенство определяется значением; всю валидацию и нормализацию держите в compact constructor; сложное создание прячьте за статическими фабриками.
+```text
+Java 21. Нужен Config(String name, int timeout, List<String> tags).
+Таймаут хранится в секундах и должен быть положительным при любом создании.
+Должна быть фабрика с таймаутом в минутах. Изменение переданного списка
+после создания не должно менять Config, а замена таймаута должна оставить
+старый экземпляр как есть. Как реализовать эти требования?
+```
 
-1. **Применяйте для immutable data carriers** — DTO, события, команды. Это «родная» ниша records.
-
-2. **Валидацию выносите в compact constructor** — она сработает при любом создании объекта, а не только через `@Valid`:
+За проверку положительного таймаута и за создание защищённой копии списка отвечает канонический конструктор. Именованная фабрика преобразует минуты в секунды с проверкой переполнения. Метод `withTimeout` строит новое значение и проходит ту же проверку.
 
 ```java
-public record Percentage(double value) {
-    public Percentage {
-        if (value < 0 || value > 100) throw new IllegalArgumentException();
+import java.util.List;
+import java.util.Objects;
+
+record Config(String name, int timeout, List<String> tags) {
+    Config {
+        Objects.requireNonNull(name, "name");
+        if (timeout <= 0) throw new IllegalArgumentException("timeout must be positive");
+        tags = List.copyOf(tags);
+    }
+
+    static Config ofMinutes(String name, int minutes, List<String> tags) {
+        return new Config(name, Math.multiplyExact(minutes, 60), tags);
+    }
+
+    Config withTimeout(int newTimeout) {
+        return new Config(name, newTimeout, tags);
     }
 }
 ```
 
-3. **Статические фабрики для нетривиального создания** — дают осмысленные имена и инкапсулируют преобразования вместо «голого» конструктора:
+Для `Config.ofMinutes("worker", 2, tags)` таймаут равен `120`. У результата `withTimeout(30)` он равен `30`, а прежнее значение сохраняется. Изменение переданного списка не отражается в обоих объектах. Фабрика проверяет переполнение при смене единиц, а канонический конструктор действует для всех этих путей, включая прямой `new Config(...)`. У публичного record фабрика не скрывает канонический конструктор, который должен быть как минимум той же доступности.
 
-```java
-public record Duration(long seconds) {
-    public static Duration ofMinutes(int minutes) {
-        return new Duration(minutes * 60L);
-    }
-}
-```
-
-4. **Records + sealed = ADT** для моделирования домена с конечным набором состояний (Q13).
-
-5. **Избегайте полей-массивов** — у них `equals`/`hashCode` по ссылке (Q11); берите `List`.
-
-6. **Не используйте для изменяемого состояния** — record по духу immutable; изменчивость — сигнал, что нужен обычный класс.
-
-7. **«Изменение» — через копирование (wither-методы)**. У records нет встроенного аналога Lombok `@With`, поэтому метод `withX` создаёт новую копию с одним заменённым полем:
-
-```java
-public record Config(String name, int timeout, boolean enabled) {
-    public Config withTimeout(int newTimeout) {
-        return new Config(name, newTimeout, enabled);
-    }
-}
-```
+При проверке чисел с плавающей точкой учитывайте специальные значения. Если допустим только конечный процент от 0 до 100, условие `!Double.isFinite(value) || value < 0 || value > 100` отвергнет и `NaN`, который прошёл бы две отдельные проверки границ. Для целых наборов данных выбирайте представление с нужным контрактом равенства (Q11). Когда нужна закрытая сумма вариантов, сочетайте records с sealed-типом (Q13). [JLS 21 §8.10.4](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.10.4), [Java SE 21, List.copyOf](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection))
 
 ## See also
 
