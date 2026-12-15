@@ -28,6 +28,12 @@ updated: "2026-04-25"
 - [Spring Boot Logging Reference](https://docs.spring.io/spring-boot/reference/features/logging.html)
 - [Logstash Logback Encoder](https://github.com/logfellow/logstash-logback-encoder)
 - [OpenTelemetry Java](https://opentelemetry.io/docs/languages/java/)
+- [Очередь Logback](https://logback.qos.ch/manual/appenders.html#AsyncAppender)
+- [Контекст Reactor и MDC](https://projectreactor.io/docs/core/release/reference/faq.html#faq.mdc)
+- [Корреляция в Spring Boot](https://docs.spring.io/spring-boot/reference/actuator/tracing.html)
+- [Уровни через Actuator](https://docs.spring.io/spring-boot/api/rest/actuator/loggers.html)
+- [Сбор в Kubernetes](https://kubernetes.io/docs/concepts/cluster-administration/logging/)
+- [Хранение в Loki](https://grafana.com/docs/loki/latest/operations/storage/retention/)
 - [Introduction to Java Logging](https://www.baeldung.com/java-logging-intro) — обзор фреймворков логирования в Java
 - [Send the Logs of a Java App to the Elastic Stack (ELK)](https://www.baeldung.com/java-application-logs-to-elastic-stack) — отправка логов в ELK
 - [Structured Logging in Spring Boot](https://www.baeldung.com/spring-boot-structured-logging) — структурированные логи в Spring Boot
@@ -245,11 +251,7 @@ logging:
 </configuration>
 ```
 
-Зависимость в `build.gradle`:
-
-```groovy
-implementation 'net.logstash.logback:logstash-logback-encoder:7.4'
-```
+В Spring Boot с версии 3.4 для штатной консоли достаточно `logging.structured.format.console=logstash`. Для своего XML выше подключите `net.logstash.logback:logstash-logback-encoder` в версии, совместимой с вашими JDK, Jackson и Logback.
 
 **Когда применять.** В prod при централизованном сборе логов — это основной сценарий. В dev обычно оставляют текстовый формат: глазами `JSON` читать неудобно, а локально агрегатор не нужен.
 
@@ -327,17 +329,19 @@ public class CorrelationIdFilter extends OncePerRequestFilter {
                                      HttpServletResponse response,
                                      FilterChain chain) throws ServletException, IOException {
         String correlationId = request.getHeader(CORRELATION_HEADER);
-        if (correlationId == null || correlationId.isBlank()) {
+        if (correlationId == null || !correlationId.matches("[a-zA-Z0-9_-]{1,64}")) {
             correlationId = UUID.randomUUID().toString();
         }
 
+        String previous = MDC.get("correlationId");
         MDC.put("correlationId", correlationId);
-        response.setHeader(CORRELATION_HEADER, correlationId);
 
         try {
+            response.setHeader(CORRELATION_HEADER, correlationId);
             chain.doFilter(request, response);
         } finally {
-            MDC.remove("correlationId");
+            if (previous == null) MDC.remove("correlationId");
+            else MDC.put("correlationId", previous);
         }
     }
 }
@@ -366,7 +370,7 @@ public class RestClientConfig {
 
 ## Q6. Как связать логи с распределённой трассировкой (traceId, spanId)?
 
-Связка делается через `MDC`: `OpenTelemetry` и `Micrometer Tracing` (замена `Spring Cloud Sleuth` в `Spring Boot 3`) сами кладут текущие `traceId` и `spanId` в `MDC` на время обработки запроса. Дальше любой вывод лога подхватывает эти поля — вручную ничего прокидывать не нужно.
+В Spring Boot с настроенным Micrometer Tracing активный span даёт `traceId` и `spanId` в MDC. Шаблон или энкодер должен вывести эти ключи. Для Java-агента OpenTelemetry проверьте фактические имена полей и подключение инструментации. Наличие ID в логе ещё не подтверждает экспорт трейса.
 
 Разница с correlation id из Q5: `traceId` обычно генерирует трассировочная библиотека и он связан с полноценными span'ами в трейс-системе (Jaeger, Tempo), тогда как `correlationId` — это «ручной» сквозной id. Если у вас уже настроена трассировка, отдельный correlation id чаще всего не нужен — `traceId` его заменяет.
 
@@ -410,6 +414,7 @@ implementation 'io.opentelemetry:opentelemetry-exporter-otlp'
 public class OrderService {
 
     public void processOrder(String orderId, String userId) {
+        var previous = MDC.getCopyOfContextMap();
         MDC.put("orderId", orderId);
         MDC.put("userId", userId);
         try {
@@ -417,7 +422,7 @@ public class OrderService {
             validateOrder(orderId);
             log.info("Order validated");
         } finally {
-            MDC.clear();                         // обязательно очищать
+            MDC.setContextMap(previous); // SLF4J 2.x допускает null
         }
     }
 }
@@ -434,13 +439,12 @@ public class MdcTaskDecorator implements TaskDecorator {
         // Захватываем MDC-контекст в вызывающем потоке
         Map<String, String> contextMap = MDC.getCopyOfContextMap();
         return () -> {
+            var previous = MDC.getCopyOfContextMap();
             try {
-                if (contextMap != null) {
-                    MDC.setContextMap(contextMap);  // Восстанавливаем в рабочем потоке
-                }
+                MDC.setContextMap(contextMap);
                 runnable.run();
             } finally {
-                MDC.clear();
+                MDC.setContextMap(previous);
             }
         };
     }
@@ -518,7 +522,7 @@ public class MaskingConverter extends ClassicConverter {
 
 `Log sampling` — это запись только части однотипных сообщений (например, каждого 100-го `DEBUG` или 1% запросов) для снижения объёма при высокой нагрузке. Идея: для статистики и понимания поведения системы редко нужны *все* записи — достаточно репрезентативной выборки.
 
-Критично делать sampling правильно: **`ERROR` и `WARN` никогда не сэмплируют** — это редкие и ценные события, терять их нельзя. Сэмплируют только высокочастотный шум (`DEBUG`/`INFO`), как в фильтре ниже.
+В примере WARN и ERROR проходят к остальным фильтрам. Решение о доставке зависит также от уровней и очередей. Для повторяющихся ошибок см. Q34.
 
 Кастомный `TurboFilter` в `Logback` для сэмплирования:
 
@@ -532,7 +536,7 @@ public class SamplingTurboFilter extends TurboFilter {
     public FilterReply decide(Marker marker, Logger logger,
                                Level level, String format,
                                Object[] params, Throwable t) {
-        // ERROR и WARN всегда записываем
+        // WARN и ERROR передаём дальше
         if (level.isGreaterOrEqual(Level.WARN)) {
             return FilterReply.NEUTRAL;
         }
@@ -559,7 +563,7 @@ public class SamplingTurboFilter extends TurboFilter {
 
 **Когда применять.** Когда полный объём `DEBUG`/`INFO` не нужен или слишком дорог (хранилище, ingestion в `ELK`).
 
-**Подводный камень.** Сэмплирование может «съесть» именно ту запись, которая нужна для расследования конкретного редкого случая. Поэтому всегда комбинируйте: `ERROR`/`WARN` — гарантированно, `INFO`/`DEBUG` — выборочно.
+Счётчик учитывает обращения к фильтру, включая проверки уровня. Для сохранения связной истории выберите запрос на входе по стабильному хешу ID и применяйте решение ко всем его диагностическим событиям. Обязательный аудит ведите отдельно.
 
 ## Q10. Как уменьшить объём логов от сторонних библиотек?
 
@@ -680,10 +684,10 @@ graph LR
 Основные стеки:
 
 - **ELK** (`Elasticsearch` + `Logstash` + `Kibana`) — классика, мощный полнотекстовый поиск, но дороже по хранилищу.
-- **PLG** (`Promtail` + `Loki` + `Grafana`) — легче и дешевле, индексирует только метки, а не содержимое (детали в Q32).
+- **Loki и Grafana** с агентом Grafana Alloy. Loki индексирует метки потоков.
 - **Облачные** (`CloudWatch`, `Datadog`, `Splunk`) — managed-решения без своей инфраструктуры, но за деньги.
 
-Общая схема одна: агент (`Filebeat`, `Fluentd`, `Promtail`) собирает логи с узлов и шлёт в агрегатор, либо приложение пишет в stdout, а сбором занимается платформа. Подробнее о связи с метриками в [Метрики и трейсинг](metrics-tracing-interview.md).
+Агент на узле читает файлы или вывод контейнеров и передаёт записи в агрегатор. Проверьте задержку доставки и сохранение позиции чтения.
 
 ## Q13. (!) Как интегрировать логи с ELK (Elasticsearch, Logstash, Kibana)?
 
@@ -749,41 +753,13 @@ output {
 }
 ```
 
-Альтернативный подход — **Loki** (легче для `Kubernetes`):
-
-```yaml
-# promtail-config.yml
-server:
-  http_listen_port: 9080
-
-clients:
-  - url: http://loki:3100/loki/api/v1/push
-
-scrape_configs:
-  - job_name: containers
-    static_configs:
-      - targets: [localhost]
-        labels:
-          job: app-logs
-          __path__: /var/log/myapp/*.log
-    pipeline_stages:
-      - json:
-          expressions:
-            level: level
-            service: service
-            traceId: traceId
-      - labels:
-          level:
-          service:
-```
+Для Loki используйте Grafana Alloy. [Поддержка Promtail завершилась 2 марта 2026 года](https://grafana.com/docs/loki/latest/send-data/promtail/). Направьте файлы через `loki.source.file` в `loki.process` и далее в `loki.write`. В метки вынесите сервис и окружение, а `traceId` оставьте в JSON.
 
 **Рекомендация.** Приложение должно писать в stdout в формате `JSON`, а сбор отдавать агенту. Так приложение не знает про инфраструктуру логирования (можно сменить ELK на Loki без правок кода), а агент даёт буферизацию и переживает кратковременную недоступность агрегатора.
 
 ## Q14. Что такое асинхронный аппендер и когда его использовать?
 
-Асинхронный аппендер (`AsyncAppender`) кладёт лог в очередь в памяти и сразу возвращает управление, а отдельный фоновый поток уже сбрасывает записи в целевой аппендер (файл, сеть). Бизнес-поток не ждёт медленный I/O.
-
-Зачем: запись лога в файл или по сети — блокирующая операция (единицы–десятки миллисекунд). На hot path это напрямую увеличивает latency запроса. Async разрывает эту связь: поток приложения тратит микросекунды на постановку в очередь, а реальный I/O происходит вне его.
+`AsyncAppender` передаёт запись фоновому потоку через ограниченную очередь. Пока есть место, бизнес-поток обычно не ждёт завершения записи на диск. При устойчивой перегрузке придётся ждать или терять события.
 
 Ключевые параметры (в таблице ниже) определяют поведение при переполнении очереди — это и есть главный компромисс async-логирования.
 
@@ -801,7 +777,7 @@ scrape_configs:
     <appender name="ASYNC_FILE" class="ch.qos.logback.classic.AsyncAppender">
         <!-- Размер очереди (по умолчанию 256) -->
         <queueSize>1024</queueSize>
-        <!-- При переполнении: 0 = не отбрасывать ничего -->
+        <!-- 0 отключает раннее отбрасывание по уровню -->
         <discardingThreshold>0</discardingThreshold>
         <!-- Не блокировать при полной очереди -->
         <neverBlock>true</neverBlock>
@@ -816,14 +792,9 @@ scrape_configs:
 </configuration>
 ```
 
-| Параметр | Описание | Рекомендация prod |
-|---|---|---|
-| `queueSize` | Размер буфера | 1024-4096 |
-| `discardingThreshold` | Порог отбрасывания | 0 для критичных логов |
-| `neverBlock` | Не блокировать при полной очереди | `true` |
-| `includeCallerData` | Включать информацию о вызывающем | `false` (дорого) |
+`queueSize` задаёт ёмкость в событиях. `includeCallerData` добавляет стоимость сбора места вызова. `discardingThreshold=0` отключает раннее отбрасывание малозначимых событий. При полной очереди `neverBlock=true` допускает потерю даже ERROR. При `false` отправитель может ждать освобождения места.
 
-**Компромисс.** Очередь живёт в памяти процесса, поэтому при аварийном падении JVM логи, ещё не сброшенные на диск, теряются. Плюс при `neverBlock=true` под пиковой нагрузкой часть записей отбрасывается, чтобы не блокировать приложение. Это осознанная плата: производительность приложения важнее полноты логов в редких пиках. Для критичных событий (`audit`) async не используют — пишут синхронно.
+Падение JVM уничтожает остаток очереди. Если запись аудита обязательна вместе с изменением данных, сохраните событие в той же транзакции, например через outbox, и контролируйте повторную доставку.
 
 ## Q15. Как логировать в реактивных стеках (WebFlux, Project Reactor)?
 
@@ -831,54 +802,20 @@ scrape_configs:
 
 Решение: хранить контекст не в `ThreadLocal`, а в `Reactor Context` (`contextWrite`), который путешествует вместе с реактивной цепочкой независимо от потоков. А в момент самого логирования временно переносить значения из контекста в `MDC` (`doOnEach`), потому что сам логгер по-прежнему читает из `MDC`.
 
-Решение через `contextWrite` в `Reactor`:
+В примере `contextWrite` расположен ниже читателя, поскольку контекст доступен операторам выше по цепочке. Для одного поля можно обойтись без изменения MDC.
 
 ```java
-@Slf4j
-@RestController
-public class OrderController {
-
-    @GetMapping("/orders/{id}")
-    public Mono<Order> getOrder(@PathVariable String id) {
-        return orderService.findById(id)
-            .doOnEach(signal -> {
-                // Извлекаем контекст и устанавливаем в MDC
-                if (!signal.isOnComplete()) {
-                    signal.getContextView()
-                        .getOrEmpty("correlationId")
-                        .ifPresent(cid -> MDC.put("correlationId", (String) cid));
-                    log.info("Processing order {}", id);
-                    MDC.clear();
-                }
-            })
-            .contextWrite(ctx ->
-                ctx.put("correlationId", UUID.randomUUID().toString()));
-    }
-}
+return orderService.findById(id)
+    .doOnEach(signal -> {
+        if (signal.isOnNext()) {
+            String cid = signal.getContextView().get("correlationId");
+            log.atInfo().addKeyValue("correlationId", cid).log("Order found");
+        }
+    })
+    .contextWrite(ctx -> ctx.put("correlationId", correlationId));
 ```
 
-Утилитный класс для удобства:
-
-```java
-public class ReactiveLogUtils {
-
-    public static <T> Consumer<Signal<T>> logOnNext(Consumer<T> action) {
-        return signal -> {
-            if (signal.isOnNext()) {
-                try (var ignored = setMdcFromContext(signal.getContextView())) {
-                    action.accept(signal.get());
-                }
-            }
-        };
-    }
-
-    private static MDC.MDCCloseable setMdcFromContext(ContextView ctx) {
-        ctx.getOrEmpty("traceId")
-            .ifPresent(v -> MDC.put("traceId", v.toString()));
-        return MDC.putCloseable("reactive", "true");
-    }
-}
-```
+Здесь `correlationId` получен на входе. Нужен энкодер с поддержкой пар ключ-значение SLF4J 2. Если шаблон читает только MDC, установите поле на время обработки сигнала и восстановите предыдущую карту в `finally`, как в Q7.
 
 Подробнее о реактивном программировании в [Spring WebFlux](../frameworks/spring/spring-webflux-interview.md).
 
@@ -954,9 +891,8 @@ exception.printStackTrace();
 public class PaymentService {
 
     public void processPayment(PaymentRequest request) {
+        var previous = MDC.getCopyOfContextMap();
         MDC.put("orderId", request.getOrderId());
-        MDC.put("userId", request.getUserId());
-        MDC.put("amount", String.valueOf(request.getAmount()));
         try {
             gateway.charge(request);
         } catch (PaymentGatewayException e) {
@@ -964,7 +900,7 @@ public class PaymentService {
             log.error("Payment failed for gateway={}", request.getGateway(), e);
             throw e;
         } finally {
-            MDC.clear();
+            MDC.setContextMap(previous);
         }
     }
 }
@@ -1078,7 +1014,7 @@ log.debug("User " + userId + " ordered " + orderId);     // неправильн
 
 // 2. Guard-условие для дорогих вычислений
 if (log.isDebugEnabled()) {
-    log.debug("Full payload: {}", serializeToJson(payload));  // сериализация только если DEBUG
+    log.debug("Summary: {}", safeSummary(payload));
 }
 
 // 3. Rate-limited логирование для повторяющихся ошибок
@@ -1091,6 +1027,7 @@ public void handleEvent(Event event) {
         if (logLimiter.tryAcquire()) {
             log.error("Processing failed eventType={}", event.getType(), e);
         }
+        throw e;
     }
 }
 ```
@@ -1155,11 +1092,12 @@ AuditLogger.log(currentUser.getId(), "DELETE", "order/12345", "SUCCESS");
 public CompletableFuture<Result> processAsync(Request request) {
     Map<String, String> mdcContext = MDC.getCopyOfContextMap();
     return CompletableFuture.supplyAsync(() -> {
+        var previous = MDC.getCopyOfContextMap();
         try {
-            if (mdcContext != null) MDC.setContextMap(mdcContext);
+            MDC.setContextMap(mdcContext);
             return doProcess(request);
         } finally {
-            MDC.clear();
+            MDC.setContextMap(previous);
         }
     }, executor);
 }
@@ -1176,11 +1114,12 @@ public class MdcAwareExecutor implements Executor {
     public void execute(Runnable command) {
         Map<String, String> ctx = MDC.getCopyOfContextMap();
         delegate.execute(() -> {
+            var previous = MDC.getCopyOfContextMap();
             try {
-                if (ctx != null) MDC.setContextMap(ctx);
+                MDC.setContextMap(ctx);
                 command.run();
             } finally {
-                MDC.clear();
+                MDC.setContextMap(previous);
             }
         });
     }
@@ -1227,7 +1166,7 @@ public class MetricsAppender extends AppenderBase<ILoggingEvent> {
 В `Grafana` — запросы к логам (`Loki`) и метрикам (`Prometheus`) в одном дашборде:
 
 ```promql
-# Количество ERROR логов за 5 минут
+# Среднее число ERROR в секунду за пять минут при наличии метки service
 rate(log_events_total{level="ERROR", service="order-service"}[5m])
 ```
 
@@ -1418,6 +1357,7 @@ log.info("Order created {}  {} {}",
 # loki-config.yml
 compactor:
   retention_enabled: true
+  delete_request_store: s3
 
 limits_config:
   retention_period: 720h  # 30 дней
@@ -1428,6 +1368,9 @@ schema_config:
       store: tsdb
       object_store: s3
       schema: v13
+      index:
+        prefix: loki_index_
+        period: 24h
 ```
 
 **Итог.** Локальная ротация (файл/контейнер) защищает диск узла от переполнения; retention в агрегаторе (`Loki retention_period`, ILM в `Elasticsearch`) управляет долгосрочным хранением и стоимостью. Дополнительно объём снижают sampling (Q9) и понижение уровня детализации для старых данных.
@@ -1612,7 +1555,7 @@ graph LR
 
 `Grafana Loki` — это система хранения логов с принципиально иной архитектурой, чем `Elasticsearch`: она индексирует **только метки** (`labels` — `service`, `level`, namespace), а само содержимое логов хранит сжатыми чанками без полнотекстового индекса. Слоган разработчиков — «как Prometheus, но для логов».
 
-Отсюда вытекает весь компромисс. Полнотекстовый индекс в `Elasticsearch` — самая дорогая часть: он раздувает хранилище и требует мощного железа. Loki этот индекс не строит, поэтому хранение получается примерно в 10 раз дешевле, агент (`Promtail`) лёгкий, а интеграция с `Grafana` нативная. Плата за это — поиск по содержимому медленнее: Loki сначала отбирает чанки по меткам, а потом grep'ает их линейно.
+Логи отбирают по времени и меткам, затем проверяют содержимое подходящих чанков. При выборе хранилища измеряйте объём чтения и стоимость своих запросов. Уникальный traceId в метках создаёт множество мелких потоков.
 
 ```mermaid
 graph LR
@@ -1622,29 +1565,21 @@ graph LR
         ES --> KB[Kibana]
     end
 
-    subgraph PLG
-        PT[Promtail] --> LK[Loki<br/>индексирует только labels]
+    subgraph GrafanaStack
+        PT[Alloy] --> LK[Loki<br/>индексирует метки]
         LK --> GF[Grafana]
     end
 ```
 
-Сравнение стеков:
+Для поиска по тексту Elasticsearch может использовать инвертированный индекс по полям типа `text`. В Loki сначала сузьте поток по меткам. Оба источника можно подключить к Grafana.
 
-| Критерий | `ELK` (Elasticsearch) | `PLG` (Loki) |
-|----------|----------------------|-------------|
-| Индексирование | Полнотекстовое | Только labels |
-| Стоимость хранения | Высокая | Низкая (~10x дешевле) |
-| Поиск по содержимому | Быстрый | Медленнее (grep по чанкам) |
-| Интеграция с Grafana | Через плагин | Нативная |
-| Память агента | ~500 MB (Logstash) | ~1-10 MB (Promtail) |
-| Идеален для | Аудит, сложные запросы | Kubernetes, микросервисы |
-
-Конфигурация `Loki` retention + storage:
+Фрагмент конфигурации Loki с объектным хранилищем S3 и индексом TSDB
 
 ```yaml
 # loki-config.yml
 compactor:
   retention_enabled: true
+  delete_request_store: s3
 
 limits_config:
   retention_period: 720h   # 30 дней по умолчанию
@@ -1688,13 +1623,13 @@ curl -X POST http://localhost:8080/actuator/loggers/com.myapp.service \
   -H 'Content-Type: application/json' \
   -d '{"configuredLevel": "DEBUG"}'
 
-# Сброс к исходному значению
+# Удаление явного уровня пакета для перехода к наследованию
 curl -X POST http://localhost:8080/actuator/loggers/com.myapp.service \
   -H 'Content-Type: application/json' \
   -d '{"configuredLevel": null}'
 ```
 
-Требуется открыть endpoint в конфигурации:
+Настройка ниже разрешает изменение уровня. Ограничьте доступ на уровне авторизации и сети. Публикация endpoint сама по себе не проверяет права пользователя.
 
 ```yaml
 management:
@@ -1704,34 +1639,14 @@ management:
         include: loggers
   endpoint:
     loggers:
-      enabled: true
+      access: unrestricted
 ```
 
 **2. JMX (для не-HTTP приложений):**
 
-```java
-// LoggerContext через JMX
-MBeanServer mbs = ManagementFactory.getPlatformMBeanServer();
-// Logback регистрирует MBean: ch.qos.logback.classic:Name=default,Type=ch.qos.logback.classic.jmx.JMXConfigurator
-// Инструменты: jconsole, jmxterm
-```
+В Spring Boot включите JMX и экспорт `loggers` через `management.endpoints.jmx.exposure.include`. Проверьте зарегистрированный MBean и ограничьте доступ администраторами.
 
-**3. Программное изменение (крайний случай):**
-
-```java
-@RestController
-@RequestMapping("/admin/logging")
-public class LogLevelController {
-
-    @PostMapping
-    public void setLevel(@RequestParam String logger, @RequestParam String level) {
-        LoggerContext context = (LoggerContext) LoggerFactory.getILoggerFactory();
-        context.getLogger(logger).setLevel(Level.toLevel(level));
-    }
-}
-```
-
-Важно: изменение через `Actuator` не сохраняется при рестарте — это временная мера для расследования. После инцидента уровень возвращают обратно.
+**3. Программное изменение.** Внутри административной операции можно вызвать `loggingSystem.setLogLevel(name, LogLevel.DEBUG)`. Для любого способа сохраните исходный `configuredLevel` и верните его после диагностики. Если он отсутствовал, снимите переопределение. Проверьте `effectiveLevel` на каждой затронутой реплике.
 
 ## Q34. Как реализовать rate-limiting логов при шторме ошибок?
 
@@ -1745,19 +1660,20 @@ Error storm — это когда одна сбойная зависимость
 @Slf4j
 @Service
 public class ExternalApiClient {
+    private final Counter failures;
 
-    // Не более 1 ERROR-лога в секунду для одного типа ошибки
+    ExternalApiClient(Counter failures) { this.failures = failures; }
+
+    // Средняя скорость на экземпляр клиента
     private final RateLimiter errorLogLimiter = RateLimiter.create(1.0);
 
     public Response callApi(Request req) {
         try {
             return httpClient.send(req);
         } catch (IOException e) {
+            failures.increment(); // внедрённый Counter для этой зависимости
             if (errorLogLimiter.tryAcquire()) {
                 log.error("External API unavailable: host={}", req.getHost(), e);
-            } else {
-                // Счётчик без stack trace — не теряем информацию
-                log.warn("External API error (rate-limited): host={}", req.getHost());
             }
             throw new ServiceUnavailableException(e);
         }
@@ -1780,17 +1696,13 @@ public class DeduplicatingTurboFilter extends TurboFilter {
     public FilterReply decide(Marker marker, Logger logger,
                                Level level, String format,
                                Object[] params, Throwable t) {
-        if (!level.isGreaterOrEqual(Level.ERROR)) {
+        if (format == null || !level.isGreaterOrEqual(Level.ERROR)) {
             return FilterReply.NEUTRAL;
         }
         // Ключ дедупликации — logger + format
         String key = logger.getName() + "|" + format;
-        Long lastSeen = recentMessages.getIfPresent(key);
-        if (lastSeen != null) {
-            return FilterReply.DENY;  // уже логировали недавно
-        }
-        recentMessages.put(key, System.currentTimeMillis());
-        return FilterReply.NEUTRAL;
+        return recentMessages.asMap().putIfAbsent(key, System.currentTimeMillis()) == null
+            ? FilterReply.NEUTRAL : FilterReply.DENY;
     }
 }
 ```
@@ -1809,13 +1721,13 @@ meterRegistry.counter("api.errors", "host", host).increment();
 // Раз в минуту — один агрегированный лог
 ```
 
-Правило: `ERROR` всегда без rate-limiting, если это уникальное событие; rate-limiting только для повторяющихся ошибок одного типа.
+Ключ из имени логгера и шаблона объединит разные причины при одинаковом сообщении. Для диагностики отдельных зависимостей ограничивайте повторы по коду ошибки и имени зависимости из фиксированного набора. Учитывайте вытеснение из кеша и независимые лимиты реплик.
 
 ## Q35. Как связать distributed tracing с логами через traceId в OpenTelemetry?
 
-`OpenTelemetry` (OTel) — это вендоронезависимый стандарт сбора всех трёх сигналов observability (трейсы, метрики, логи) и их propagation между сервисами. Связь логов с трассировкой работает за счёт двух механизмов: внутри сервиса OTel/`Micrometer` кладёт текущий `traceId` в `MDC` (и он автоматически попадает в каждый лог), а между сервисами `traceId` пробрасывается через стандартный заголовок `W3C traceparent` — поэтому в распределённом запросе у всех сервисов один общий `traceId`.
+Инструментированный клиент внедряет контекст активного span в `traceparent`. Сервер извлекает контекст и продолжает trace новым span. Для связки нужны также вывод ID в логах и настройка перехода из Tempo в Loki. Выборка трейсов и доставка логов независимы.
 
-Итог: в `Grafana` из проблемного трейса в `Tempo` по `traceId` мгновенно переходите к логам в `Loki` за тот же запрос. Главное преимущество перед `Sleuth`/`Zipkin` — OTel не привязывает к конкретному бэкенду: один и тот же экспорт через OTLP можно направить в Tempo, Jaeger или коммерческий APM.
+В Spring Boot 4 для OTLP есть `org.springframework.boot:spring-boot-starter-opentelemetry`. В примере ниже для Boot 3 предполагается установленный Actuator. В обоих случаях используйте настроенные Boot строители HTTP-клиентов.
 
 ```mermaid
 graph LR
@@ -1926,17 +1838,7 @@ public void flushStats() {
 }
 ```
 
-**Измеримые показатели влияния логирования:**
-
-| Сценарий | Влияние на latency |
-|----------|--------------------|
-| `log.debug(...)` при отключённом DEBUG | < 10 нс (только проверка уровня) |
-| Конкатенация строк при отключённом DEBUG | 50-500 нс (toString() выполняется) |
-| Синхронная запись в файл | 1-10 мс (блокирующий I/O) |
-| Async appender, очередь не полна | < 1 мкс |
-| Async appender, очередь полна | блокировка до 100 мс |
-
-Ключевое правило: параметризованные вызовы + async appender + `DEBUG` отключён в prod = нулевой overhead от логирования.
+Сравните p95 и p99 задержки, аллокации и потери при одинаковой нагрузке с выключенным DEBUG, работающим выводом и замедленным приёмником. В SLF4J 2 вызов `log.atDebug().addArgument(() -> safeSummary(payload)).log("Summary {}")` откладывает вычисление. Обычный `log.debug("{}", safeSummary(payload))` вычислит аргумент ещё до вызова логгера.
 
 ## Q37. Как соблюдать GDPR при логировании (PII, маскирование, аудит)?
 
@@ -1993,16 +1895,9 @@ public class UserProfile {
     </jsonGeneratorDecorator>
 </encoder>
 ```
+**4. Retention и право на удаление**
 
-**4. Retention и право на удаление:**
-
-| Тип данных | Retention | Основание |
-|-----------|-----------|-----------|
-| Технические логи (без PII) | 30 дней | Внутренняя политика |
-| Audit logs (userId, action) | 1 год | Compliance |
-| Логи с PII | Минимально необходимо | GDPR Art. 5(e) |
-
-Правило: если сомневаетесь, логировать ли поле — не логируйте. Регулятор штрафует за наличие, а не за отсутствие данных.
+[GDPR, статьи 5, 6, 17 и 32](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/) требует определить цель и основание обработки, минимизировать данные, ограничить срок и обеспечить защиту. Единый срок для журналов регламент не устанавливает. Проверьте применимость исключений из права на удаление, например при обязанности хранить сведения по закону. Учтите копии и резервные архивы. Псевдоним может по-прежнему позволять идентификацию.
 
 ## Q38. Как тестировать стратегию логирования в Spring Boot?
 
@@ -2040,11 +1935,20 @@ class OrderServiceLoggingTest {
 
     private MemoryAppender memoryAppender;
 
+    private Level originalLevel;
+    private final Logger logger = (Logger) LoggerFactory.getLogger(OrderService.class);
+
+    @AfterEach
+    void tearDown() {
+        logger.detachAppender(memoryAppender);
+        memoryAppender.stop();
+        logger.setLevel(originalLevel);
+    }
     @BeforeEach
     void setUp() {
         memoryAppender = new MemoryAppender();
         memoryAppender.start();
-        Logger logger = (Logger) LoggerFactory.getLogger(OrderService.class);
+        originalLevel = logger.getLevel();
         logger.addAppender(memoryAppender);
         logger.setLevel(Level.DEBUG);
     }
@@ -2067,20 +1971,22 @@ class OrderServiceLoggingTest {
 
 **2. `@SpringBootTest` с `OutputCaptureExtension`:**
 
+Пример предполагает фильтр Q5, синхронный вывод correlationId и настроенный тестовый клиент. Для проверки трассировки отдельно передайте валидный `traceparent` и проверьте поле traceId конкретного события.
 ```java
 @SpringBootTest
 @ExtendWith(OutputCaptureExtension.class)
 class OrderControllerLoggingIntegrationTest {
 
     @Test
-    void shouldIncludeTraceIdInLogs(CapturedOutput output) {
+    void shouldIncludeCorrelationIdInLogs(CapturedOutput output) {
         webTestClient.post().uri("/orders")
-            .header("X-Trace-Id", "test-trace-123")
+            .header("X-Correlation-Id", "test-order-123")
             .bodyValue(orderRequest)
             .exchange()
             .expectStatus().isCreated();
 
-        assertThat(output.getOut()).contains("test-trace-123");
+        assertThat(output.getOut().lines().filter(line -> line.contains("Order created")))
+            .anyMatch(line -> line.contains("test-order-123"));
     }
 }
 ```
@@ -2091,8 +1997,8 @@ class OrderControllerLoggingIntegrationTest {
 @Test
 void jsonLogShouldNotContainPassword(CapturedOutput output) {
     authService.login("user@example.com", "my-secret-password");
-    assertThat(output.getOut()).doesNotContain("my-secret-password");
-    assertThat(output.getOut()).doesNotContain("user@example.com");
+    assertThat(output.getAll()).contains("Login failed")
+        .doesNotContain("my-secret-password", "user@example.com");
 }
 ```
 
