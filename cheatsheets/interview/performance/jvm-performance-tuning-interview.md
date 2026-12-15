@@ -13,7 +13,7 @@ aliases:
   - "JVM tuning"
 prerequisites: []
 next: []
-updated: "2026-04-25"
+updated: "2026-12-12"
 ---
 # Вопросы на собеседовании: Тюнинг производительности JVM
 
@@ -23,16 +23,18 @@ updated: "2026-04-25"
 
 ### Официальная документация
 
-- [Java GC Tuning Guide (JDK 21)](https://docs.oracle.com/en/java/javase/21/gctuning/) — актуальное руководство по настройке GC
-- [JVM Diagnostic Tools](https://docs.oracle.com/en/java/javase/21/troubleshoot/diagnostic-tools.html) — инструменты диагностики
-- [JFR / JMC](https://docs.oracle.com/en/java/javase/21/jfapi/) — Java Flight Recorder API
-- [JEP 376: ZGC Concurrent Thread-Stack Processing](https://openjdk.org/jeps/376) — финализация ZGC
-- [JEP 379: Shenandoah Production-Ready](https://openjdk.org/jeps/379) — Shenandoah в production
-- [Baeldung — JVM Parameters](https://www.baeldung.com/jvm-parameters) — обзор ключевых JVM-флагов
-- [Baeldung — JVM Garbage Collectors](https://www.baeldung.com/jvm-garbage-collectors) — сравнение сборщиков мусора
-- [An Introduction to ZGC](https://www.baeldung.com/jvm-zgc-garbage-collector) — ZGC: low-latency сборщик мусора
-- [Choosing a GC Algorithm in Java](https://www.baeldung.com/java-choosing-gc-algorithm) — как выбрать GC для продакшена
-- [Generational ZGC in Java](https://www.baeldung.com/java-21-generational-z-garbage-collector) — Generational ZGC в Java 21
+- [Настройка GC в JDK 27](https://docs.oracle.com/en/java/javase/27/gctuning/)
+- [Параметры java в JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html)
+- [Диагностические команды jcmd](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html)
+- [Диагностика утечек и ограничения NMT](https://docs.oracle.com/en/java/javase/27/troubleshoot/troubleshooting-memory-leaks.html)
+- [Оптимизации HotSpot](https://docs.oracle.com/en/java/javase/24/vm/java-hotspot-virtual-machine-performance-enhancements.html)
+
+### Дополнительные материалы
+- [Baeldung – JVM Parameters](https://www.baeldung.com/jvm-parameters) – обзор ключевых JVM-флагов
+- [Baeldung – JVM Garbage Collectors](https://www.baeldung.com/jvm-garbage-collectors) – сравнение сборщиков мусора
+- [An Introduction to ZGC](https://www.baeldung.com/jvm-zgc-garbage-collector) – ZGC: low-latency сборщик мусора
+- [Choosing a GC Algorithm in Java](https://www.baeldung.com/java-choosing-gc-algorithm) – как выбрать GC для продакшена
+- [Generational ZGC in Java](https://www.baeldung.com/java-21-generational-z-garbage-collector) – Generational ZGC в Java 21
 
 ## Содержание
 
@@ -101,35 +103,35 @@ updated: "2026-04-25"
 
 ## Q1. (!) С чего начинать JVM tuning, чтобы не делать "магии флагов"?
 
-Начинать нужно со сбора **baseline** — измеримой точки отсчёта. Без неё любой тюнинг превращается в гадание: непонятно, от чего отталкиваться и стало ли реально лучше. Что зафиксировать:
+Начинать нужно со сбора **baseline** – измеримой точки отсчёта. Без неё любой тюнинг превращается в гадание: непонятно, от чего отталкиваться и стало ли реально лучше. Что зафиксировать:
 
-1. **Текущие SLI/SLO** — `latency` (p50/p95/p99), `error rate`, `throughput`. Это критерий, по которому потом судим об успехе.
-2. **Профиль нагрузки** — пиковый RPS, среднее число concurrent users. Тюнить надо под реальный трафик, а не под синтетику.
-3. **Окружение** — версия `JDK`, контейнерные лимиты, текущие JVM-флаги. Поведение GC и JIT сильно зависит от версии.
-4. **GC-логи и JFR-записи** — хотя бы за сутки под реальной нагрузкой, чтобы увидеть полную картину, а не случайный срез.
+1. **Текущие SLI/SLO** – `latency` (p50/p95/p99), `error rate`, `throughput`. Это критерий, по которому потом судим об успехе.
+2. **Профиль нагрузки** – пиковый RPS, среднее число concurrent users. Тюнить надо под реальный трафик, а не под синтетику.
+3. **Окружение** – версия `JDK`, контейнерные лимиты, текущие JVM-флаги. Поведение GC и JIT сильно зависит от версии.
+4. **GC-логи и JFR** за сопоставимые интервалы, включая пик нагрузки. Подберите длительность, режим записи и ротацию с учётом диска и цены сбора.
 
 ```bash
-# Минимальный набор флагов для сбора baseline
-java -Xlog:gc*:file=gc.log:time,uptime,level,tags:filecount=5,filesize=100m \
-     -XX:StartFlightRecording=filename=baseline.jfr,duration=60m,settings=profile \
+# Пример для часового окна
+java '-Xlog:gc*:file=gc.log:time,uptime,level,tags:filecount=5,filesize=100m' \
+     -XX:StartFlightRecording=filename=baseline.jfr,duration=60m,settings=default \
      -jar app.jar
 ```
 
-> На интервью подчёркивайте: тюнинг — это **инженерный процесс** с гипотезой, измерением и верификацией, а не "поигрались с флагами и стало лучше".
+> На интервью подчёркивайте: тюнинг – это **инженерный процесс** с гипотезой, измерением и верификацией, а не "поигрались с флагами и стало лучше".
 
 ## Q2. Какие метрики обязательно мониторить перед изменениями?
 
-Мониторить нужно метрики на трёх уровнях: что видит пользователь (latency, throughput), что происходит внутри JVM (heap, GC, threads) и на чём всё крутится (CPU). Без всех трёх не получится связать симптом с причиной — например, отличить алгоритмическую проблему от GC-пауз. Минимальный набор:
+Мониторить нужно метрики на трёх уровнях: что видит пользователь (latency, throughput), что происходит внутри JVM (heap, GC, threads) и на чём всё крутится (CPU). Без всех трёх не получится связать симптом с причиной – например, отличить алгоритмическую проблему от GC-пауз. Минимальный набор:
 
 | Категория | Метрики | Источник |
 |-----------|---------|----------|
 | Latency | p50, p95, p99 response time | Prometheus / Micrometer |
 | Throughput | RPS, transactions/sec | Application metrics |
-| CPU | utilization, load average, system vs user | `cAdvisor` / node exporter |
-| Heap | used, committed, max | `jvm_memory_bytes_used` |
-| GC | pause duration p95/p99, frequency, overhead % | `jvm_gc_pause_seconds` |
-| Allocation | allocation rate (MB/s), promotion rate | GC logs / JFR |
-| Threads | thread count, blocked threads | `jvm_threads_current` |
+| CPU | Занятость отдельных ядер, throttling, очередь | Метрики ОС и cgroup |
+| Heap | used, committed, max и объём после сборок | MemoryMXBean, логи GC |
+| GC | Длительность и частота пауз, работа конкурентных фаз | JFR, логи GC |
+| Allocation | Выделение байтов и перенос в старое поколение за интервал | События JVM, метрики сборщика |
+| Threads | Число работников, состояния и ожидания | Снимки потоков и JFR |
 
 Полезно держать бизнес-метрику рядом (конверсия, ошибки заказов), чтобы видеть реальный пользовательский impact.
 
@@ -149,47 +151,38 @@ graph LR
     G --> B
 ```
 
-Сравнивать нужно не только средние, но и **хвосты распределения** (`p99`, `p999`) и стабильность во времени — именно хвосты бьют по пользователю, а среднее их маскирует. Лучший формат проверки: **A/B по двум одинаковым инстансам** под одинаковой нагрузкой — так вы убираете влияние внешних факторов (соседей по кластеру, фоновых задач) и сравниваете именно эффект изменения.
+Сравните p99, ошибки, завершённые запросы и расход ресурсов. Повторите испытания, меняя местами контрольную и экспериментальную реплики, чтобы заметить влияние хоста. Заранее определите допустимый разброс и условия отката.
 
 ## Q4. (!) Какие сборщики мусора доступны в современной JVM и чем они отличаются?
 
-В `JDK 21+` доступны следующие production-ready сборщики:
+Проверьте доступность сборщика для своей сборки JDK и платформы. Выбор HotSpot при запуске можно увидеть с `java -Xlog:gc -version`. Для работающего приложения проверьте `jcmd <pid> VM.flags`.
 
-| Сборщик | Тип | Max пауза | Heap | Подходит для |
-|---------|-----|-----------|------|--------------|
-| `Serial` | STW | секунды | малый | embedded, single-core |
-| `Parallel` (Throughput) | STW | сотни ms | средний | batch, offline задачи |
-| `G1` (default) | concurrent + STW | десятки ms | средний-большой | универсальный backend |
-| `ZGC` | concurrent | < 1 ms | большой | low-latency, большие heap |
-| `Shenandoah` | concurrent | < 10 ms | средний-большой | low-latency (OpenJDK) |
+| Сборщик | Что происходит во время сборки | Когда сравнивать |
+|---|---|---|
+| Serial | Сборка с остановкой приложения в одном потоке | Малый процесс при дефиците CPU |
+| Parallel | Несколько работников собирают память во время остановки | Пакетная обработка с приоритетом throughput |
+| G1 | Разметка преимущественно конкурентная, эвакуация в паузах | Сервис с целевым временем паузы |
+| ZGC | Маркировка и перемещение выполняются вместе с приложением | Чувствительность к длинным паузам |
+| Shenandoah | Использует конкурентную эвакуацию и барьеры | Проверка низких пауз на поддерживаемой сборке |
 
 ```mermaid
 graph TD
-    A{Какой GC выбрать?}
-    A -->|Throughput важнее<br/>latency не критична| B[Parallel GC]
-    A -->|Универсальный backend<br/>heap < 32 GB| C[G1 GC]
-    A -->|Жёсткий SLA по паузам<br/>heap > 16 GB| D{Oracle JDK<br/>или OpenJDK?}
-    D -->|Любой| E[ZGC]
-    D -->|OpenJDK| F[Shenandoah]
-    A -->|Embedded /<br/>single-core| G[Serial GC]
+    A{Что ограничивает результат?}
+    A -->|Время пакетной задачи| B[Сравнить Parallel и G1]
+    A -->|Паузы на критическом пути| C[Сравнить G1, ZGC и доступный Shenandoah]
+    A -->|Память небольшого процесса| D[Оценить Serial и альтернативы]
 ```
 
-Ключевое отличие — насколько сборщик останавливает приложение (Stop-The-World):
-
-- `Serial` и `Parallel` останавливают все потоки на время всех фаз сборки — паузы растут вместе с heap.
-- `G1` маркирует мусор concurrent (параллельно с приложением), но саму эвакуацию/компактизацию делает в STW — паузы умеренные и предсказуемые.
-- `ZGC` и `Shenandoah` выполняют почти всю работу, включая перемещение объектов, concurrent — поэтому их паузы почти не зависят от размера heap.
-
-Чем меньше STW, тем дороже это обходится по CPU (барьеры и concurrent-потоки) — отсюда и разница в применимости.
+Сравните варианты на одной нагрузке. Учитывайте время остановок, расход CPU на барьеры и фоновые фазы, запас свободной памяти и итоговую стоимость запроса.
 
 ## Q5. (!) Как устроен G1 GC и какие у него фазы?
 
-`G1` (`Garbage-First`) делит heap на **регионы** одинакового размера (обычно 1-32 МБ) и собирает в первую очередь те регионы, где больше всего мусора (отсюда и название — «мусор сначала»). Регион в любой момент играет одну из ролей (`Eden`, `Survivor`, `Old`, `Humongous`), и эта роль может меняться — это даёт гибкость по сравнению с фиксированными непрерывными поколениями старых сборщиков. Цель G1 — уложиться в заданный target по паузе (`-XX:MaxGCPauseMillis`), собирая ровно столько регионов, сколько успевает за это время.
+G1 делит кучу на регионы одинакового размера. Регион может быть свободен, входить в Eden, Survivor, старое поколение или обслуживать крупный объект. При выборе регионов для эвакуации сборщик оценивает объём освобождаемой памяти и стоимость переноса. `MaxGCPauseMillis` задаёт мягкую цель. Фактическая пауза может её превысить.
 
 ```mermaid
 graph TD
     subgraph "G1 Heap Layout"
-        E1[Eden] 
+        E1[Eden]
         E2[Eden]
         E3[Eden]
         S1[Survivor]
@@ -206,116 +199,76 @@ graph TD
 
 **Фазы работы G1:**
 
-1. **Young GC (STW)** — эвакуация живых объектов из `Eden` и `Survivor` регионов. Самая частая и короткая операция: молодые объекты в основном уже мертвы, копировать приходится мало.
-2. **Concurrent Marking** — определение живых объектов во всём heap параллельно с приложением, чтобы потом знать, какие Old-регионы выгоднее собирать:
-   - Initial Mark (STW, piggyback на Young GC — отдельной паузы не добавляет)
+1. **Young GC (STW)** переносит живые объекты из молодых регионов. При высокой доле выживших копирование может занять существенное время.
+2. **Concurrent Marking** – определение живых объектов во всём heap параллельно с приложением, чтобы потом знать, какие Old-регионы выгоднее собирать:
+   - Initial Mark (STW, piggyback на Young GC – отдельной паузы не добавляет)
    - Concurrent Mark (основная работа, идёт параллельно с приложением)
    - Remark (STW, дочищает изменения, сделанные приложением во время Concurrent Mark)
    - Cleanup (частично STW, освобождает полностью пустые регионы)
-3. **Mixed GC (STW)** — эвакуация Young + части Old-регионов с наибольшим количеством мусора. Именно так G1 постепенно чистит старое поколение, не сваливаясь в Full GC.
-4. **Full GC (STW)** — fallback, когда G1 не успевает за нагрузкой. Это однопоточная (в старых JDK) полная сборка с длинной паузой. **Её нужно избегать** — каждый Full GC сигнализирует, что концепция G1 в данном случае не справляется (слишком высокий allocation rate, мало heap, фрагментация).
+3. **Mixed GC (STW)** – эвакуация Young + части Old-регионов с наибольшим количеством мусора. Именно так G1 постепенно чистит старое поколение, не сваливаясь в Full GC.
+4. **Full GC (STW)** может возникнуть при нехватке пространства или явном запросе. Проверьте причину в журнале. В современных версиях G1 полная сборка допускает параллельную работу нескольких потоков.
 
-```java
-// Ключевые флаги G1
-// -XX:+UseG1GC                        (default в JDK 9+)
-// -XX:MaxGCPauseMillis=200            (target pause, default 200ms)
-// -XX:G1HeapRegionSize=16m            (размер региона, степень 2)
-// -XX:InitiatingHeapOccupancyPercent=45  (порог запуска marking)
+```bash
+# Пример запуска с целевой длительностью паузы 100 мс
+java -XX:+UseG1GC -XX:MaxGCPauseMillis=100 -jar app.jar
 ```
 
 ## Q6. (!) Как работает ZGC и почему у него паузы менее 1 мс?
 
-`ZGC` — сборщик мусора с паузами **меньше 1 мс**, которые не растут с размером heap. Секрет в том, что почти вся работа (маркировка и перемещение объектов) идёт concurrent, а STW-паузы фиксированной длины и не зависят от объёма данных. Это достигается тремя механизмами:
+Субмиллисекундная пауза у [ZGC](https://docs.oracle.com/en/java/javase/27/gctuning/z-garbage-collector.html) является целью, а не гарантированной границей. Большая часть маркировки и перемещения идёт одновременно с приложением. Короткие остановки нужны для согласования фаз.
 
-1. **Colored pointers** — ZGC прячет метаинформацию о состоянии объекта (marked, remapped, finalizable) прямо в неиспользуемых битах 64-битного указателя. Благодаря этому GC «помечает» объект, меняя биты в ссылке, а не сам объект, — и может делать это, не останавливая приложение.
-
-2. **Load barriers** — на каждое чтение ссылки JIT вставляет короткую проверку (barrier). Если объект уже перемещён, barrier прозрачно для кода подменяет ссылку на новый адрес. Так приложение всегда работает с актуальными ссылками, даже пока GC двигает объекты.
-
-3. **Concurrent relocation** — объекты переезжают параллельно с работой приложения; старый и новый адрес связаны через forwarding tables, по которым load barrier и находит актуальное расположение.
+1. В ссылках на объекты ZGC кодирует служебные признаки, известные как colored pointers.
+2. Барьеры чтения помогают найти актуальный адрес перемещённого объекта. В поколенческом ZGC барьеры записи также отслеживают изменения ссылок и межпоколенческие связи.
+3. При конкурентном перемещении таблицы перенаправления связывают прежнее и новое расположение объекта.
 
 ```mermaid
 graph LR
-    subgraph "ZGC Concurrent Phases"
-        A[Pause Mark Start<br/>< 1 ms STW] --> B[Concurrent Mark]
-        B --> C[Pause Mark End<br/>< 1 ms STW]
-        C --> D[Concurrent Process<br/>Non-Strong References]
-        D --> E[Concurrent Reset<br/>Relocation Set]
-        E --> F[Concurrent Relocate]
-    end
-    style A fill:#f96,stroke:#333
-    style C fill:#f96,stroke:#333
+    A[Начало маркировки] --> B[Конкурентная маркировка]
+    B --> C[Завершение маркировки]
+    C --> D[Подготовка перемещения]
+    D --> E[Начало перемещения]
+    E --> F[Конкурентное перемещение]
 ```
 
-**Характеристики ZGC (JDK 21+):**
-- Паузы: < 1 мс (не растут с размером heap)
-- Heap: от МБ до **16 ТБ**
-- CPU overhead: 10-15% на barriers
-- Generational ZGC (`-XX:+UseZGC -XX:+ZGenerational`) — с JDK 21 (default в JDK 23+)
+В JDK 21–22 поколенческий режим включали дополнительно. В JDK 23 он стал основным для ZGC, а с JDK 24 непоколенческий режим удалён.
 
 ```bash
-# Включение ZGC
-java -XX:+UseZGC -XX:+ZGenerational \
-     -Xmx8g -Xms8g \
-     -jar app.jar
+# Поколенческий ZGC в JDK 21–22
+java -XX:+UseZGC -XX:+ZGenerational -Xmx8g -jar app.jar
+
+# JDK 23 и новее
+java -XX:+UseZGC -Xmx8g -jar app.jar
 ```
 
-> `Generational ZGC` значительно эффективнее классического — он разделяет heap на young/old генерации и реже сканирует long-lived объекты.
+При нехватке свободной памяти поток приложения может ждать выделения (allocation stall) даже при коротких STW. Сопоставьте темп выделения, запас сверх живого набора и доступный CPU.
 
 ## Q7. Как работает Shenandoah GC и чем он отличается от ZGC?
 
-`Shenandoah` — concurrent сборщик из `OpenJDK` (разработка Red Hat) с целью низких пауз, как и ZGC. Главное архитектурное отличие: для отслеживания перемещённых объектов он использует **Brooks pointers** — лишнее машинное слово в заголовке каждого объекта, указывающее на его актуальный адрес. ZGC решает ту же задачу битами в самих указателях (colored pointers) и потому не платит памятью за объект. Это и определяет компромиссы между ними:
-
-| Аспект | `ZGC` | `Shenandoah` |
-|--------|-------|--------------|
-| Механизм | Colored pointers + load barriers | Brooks pointers + load/store barriers |
-| Паузы | < 1 мс | < 10 мс (обычно 1-5 мс) |
-| Max Heap | 16 ТБ | ограничен RAM |
-| Overhead на объект | 0 | +1 machine word (forwarding ptr) |
-| Доступность | Oracle JDK + OpenJDK | Только OpenJDK (Red Hat) |
-| Generational | Да (JDK 21+) | Experimental (JEP 404) |
+Shenandoah также перемещает объекты параллельно с приложением. Барьеры помогают находить актуальную копию по информации о перенаправлении. Стратегия хранения этой информации менялась. Схему ранних реализаций с отдельным словом Brooks нельзя использовать как универсальный расчёт размера объекта.
 
 ```bash
-# Включение Shenandoah
-java -XX:+UseShenandoahGC \
-     -XX:ShenandoahGCHeuristics=adaptive \
-     -Xmx8g -Xms8g \
-     -jar app.jar
+# Сначала проверьте поддержку в выбранной сборке
+java -XX:+UseShenandoahGC -version
+
+# Пример для поддерживаемой сборки JDK 27
+java -XX:+UseShenandoahGC -XX:ShenandoahGCMode=generational -Xmx8g -jar app.jar
 ```
 
-**Что выбирать.** Для новых проектов чаще берут `ZGC` — паузы меньше, нет overhead на объект, и он есть в любом современном JDK. `Shenandoah` остаётся разумным выбором, если вы уже на `OpenJDK`-сборке Red Hat и хотите low-latency GC с долгой проверенной историей в production.
+Поколенческий режим Shenandoah прошёл экспериментальную стадию [JEP 404](https://openjdk.org/jeps/404) и получил статус продукта в [JEP 521](https://openjdk.org/jeps/521). В отличие от современного ZGC, у Shenandoah есть и однопоколенческий режим. Проверьте параметры своей JVM и частоту переходов к остановкам при нехватке ресурсов.
 
 ## Q8. Как выбирать GC под разные SLA?
 
-Выбор GC определяется **SLA** и характеристиками нагрузки:
+Начните с пользовательской цели. При пакетной обработке измеряйте число успешно обработанных записей в час при заданных ресурсах. Для API контролируйте p99 и ошибки при требуемом RPS. Малые паузы помогают, только если они влияют на критический путь или очередь.
 
-| SLA | Рекомендация | Почему |
-|-----|-------------|--------|
-| p99 latency < 500 мс | `G1` с тюнингом | default, достаточно для большинства |
-| p99 latency < 50 мс | `ZGC` или `Shenandoah` | concurrent компактизация |
-| Max throughput (batch) | `Parallel GC` | минимальный overhead |
-| Heap > 32 ГБ, low latency | `ZGC` | масштабируется до ТБ |
-| Минимальный footprint | `Serial` или `Epsilon` | embedded, short-lived процессы |
+Учебный пример. Цель p99 меньше 20 мс при 2000 RPS. С G1 получили 45 мс и подтвердили пересечение запросов с mixed-паузами. В повторном опыте с ZGC получили 8 мс при том же RPS и тех же входах, но потребление CPU выросло с 4 до 4,5 ядра. При лимите в четыре ядра такой результат требует новой проверки под реальной квотой.
 
-**Компромисс:** чем ниже паузы, тем выше требования к CPU (barriers, concurrent threads) и операционной дисциплине. Низколатентный GC не «бесплатен» — вы платите процессорным временем за то, чтобы сборка шла параллельно с приложением.
-
-```java
-// Пример: сервис с жёстким SLA p99 < 20ms
-// До: G1, p99 = 45ms из-за mixed GC пауз
-// -XX:+UseG1GC -Xmx16g -XX:MaxGCPauseMillis=20
-
-// После: ZGC, p99 = 8ms
-// -XX:+UseZGC -XX:+ZGenerational -Xmx16g
-// CPU вырос на ~12%, но SLA выполняется стабильно
-```
+Для batch сравните Parallel и G1 по времени завершения всей задачи. Для небольшого процесса измерьте также Serial. Epsilon не освобождает память и подходит для специальных экспериментов с ограниченным объёмом аллокаций.
 
 ## Q9. Когда имеет смысл переходить с G1 на ZGC/Shenandoah?
 
-Переход оправдан только когда **одновременно** выполняются все условия — поодиночке каждое не повод менять сборщик:
+Проверьте, совпадает ли ухудшение хвоста задержки с остановками G1 на той же реплике. Если сериализация создаёт большие временные массивы, сначала отдельно измерьте эффект устранения копий. Сравните с другим сборщиком при фиксированной версии приложения.
 
-1. Бизнесу реально важна низкая tail latency под большой нагрузкой (`p99`/`p999`), а не среднее.
-2. `G1` после разумного тюнинга всё равно не укладывается в SLA — mixed GC паузы стабильно превышают target.
-3. Heap достаточно большой (> 8-16 ГБ): именно на больших heap concurrent-сборка окупает свой overhead. На малом heap G1 обычно не хуже.
-4. Есть запас по CPU (10-15% уйдёт на барьеры и concurrent-потоки нового сборщика).
+Универсальной нижней границы размера кучи для перехода нет. Нужен запас памяти на аллокации во время конкурентной работы и CPU для неё. Проверяйте максимальный устойчивый поток запросов, паузы, ожидания выделения и стоимость обработки.
 
 **Перед переходом обязательно:**
 - Провести нагрузочное тестирование с реальным профилем трафика
@@ -325,44 +278,34 @@ java -XX:+UseShenandoahGC \
 
 ## Q10. (!) Какие ключевые JVM-флаги управляют G1 GC?
 
+Начните с размера кучи и цели паузы. Посмотрите фактические параметры процесса. В следующем примере цель составляет 150 мс.
+
 ```bash
-# === Размер Heap ===
--Xms4g -Xmx4g               # Фиксированный heap (Xms = Xmx для production)
-
-# === G1 основные ===
--XX:MaxGCPauseMillis=200     # Target пауза (default 200ms)
--XX:G1HeapRegionSize=16m     # Размер региона (1-32MB, степень 2)
--XX:G1NewSizePercent=20      # Минимум Young Gen (% от heap)
--XX:G1MaxNewSizePercent=60   # Максимум Young Gen (% от heap)
-
-# === Concurrent Marking ===
--XX:InitiatingHeapOccupancyPercent=45  # Порог запуска marking
--XX:G1MixedGCCountTarget=8            # Кол-во mixed GC циклов
--XX:G1MixedGCLiveThresholdPercent=85   # Макс. liveness для mixed GC
-
-# === Параллелизм ===
--XX:ParallelGCThreads=8               # STW потоки (обычно = CPU cores)
--XX:ConcGCThreads=2                   # Concurrent потоки (1/4 от parallel)
+java -XX:+UseG1GC -Xms1g -Xmx4g -XX:MaxGCPauseMillis=150 -jar app.jar
+jcmd <pid> VM.flags -all
 ```
 
-Важно: **не трогайте флаги без baseline метрик**. `G1` хорошо самонастраивается через `-XX:MaxGCPauseMillis`. Начинайте тюнинг только с него, и лишь потом подкручивайте остальное.
+- `G1HeapRegionSize` задаёт размер региона. Изменение влияет на порог крупных объектов и точность подбора набора регионов.
+- `G1NewSizePercent` и `G1MaxNewSizePercent` ограничивают диапазон молодого поколения. Проверьте статус флагов в своей сборке. Жёсткая фиксация размера мешает адаптации к цели паузы.
+- При адаптивном IHOP G1 прогнозирует момент старта маркировки по росту старого поколения и длительности цикла. В JDK 21 начальный ориентир задаёт `InitiatingHeapOccupancyPercent`. В [руководстве JDK 27](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-garbage-collector-tuning.html) используется `G1IHOP`. Проверяйте версию перед переносом флагов.
+- `G1MixedGCCountTarget` влияет на распределение работы по mixed-паузам, `G1MixedGCLiveThresholdPercent` участвует в отборе старых регионов.
+- `ParallelGCThreads` и `ConcGCThreads` управляют параллелизмом в остановках и конкурентных фазах. Увеличение числа работников не меняет квоту CPU.
 
 ## Q11. Какие сигналы в GC-логах говорят о реальной проблеме?
 
-Само по себе наличие GC — норма. Проблема — это устойчивый тренд к ухудшению или признаки, что сборщику не хватает ресурсов.
+Само по себе наличие GC – норма. Проблема – это устойчивый тренд к ухудшению или признаки, что сборщику не хватает ресурсов.
 
 **Красные флаги (реальная проблема):**
-- Рост pause `p99` при неизменной нагрузке — деградация без видимой причины.
-- Частые **Full GC** — `G1` не успевает за concurrent marking и сваливается в дорогую полную сборку.
-- Слабое освобождение памяти после сборок — либо утечка, либо слишком много live data (heap мал).
-- Ускоряющийся рост occupancy `Old Generation` — мусор копится быстрее, чем собирается.
-- `To-space exhausted` — не осталось свободных регионов, куда эвакуировать живые объекты.
-- `Evacuation Failure` — heap фрагментирован, эвакуация не удалась.
+- Рост pause `p99` при неизменной нагрузке – деградация без видимой причины.
+- При частых Full GC проверьте указанную причину, включая явный вызов System.gc() или запрос диагностического дампа.
+- Рост заполнения старого поколения после сопоставимых циклов требует проверки живых данных и скорости продвижения объектов.
+- `To-space exhausted` сообщает о нехватке места назначения для эвакуации.
+- Для [Evacuation Failure](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-g1-garbage-collector.html) различайте нехватку места (Allocation) и закреплённые регионы (Pinned). Проверьте также работу JNI.
 
 **Не проблема сама по себе (не путать с симптомом):**
-- «GC стал чаще» — нормально, если latency и SLO не деградируют. Чаще ≠ хуже.
-- Рост usage `Eden` — естественен при росте нагрузки.
-- Единичные длинные паузы на старте — это JIT warm-up, а не GC.
+- «GC стал чаще» – нормально, если latency и SLO не деградируют. Чаще ≠ хуже.
+- Рост usage `Eden` – естественен при росте нагрузки.
+- Долгую остановку на старте проверьте по причине и времени в журналах. Компиляция JIT и GC могут идти в одном окне.
 
 ```bash
 # Анализ GC-логов через GCViewer или GCEasy
@@ -376,37 +319,33 @@ java -XX:+UseShenandoahGC \
 С `JDK 9+` используется **Unified Logging** (замена старых `-XX:+PrintGCDetails`):
 
 ```bash
-# Полный GC-лог для production
-java -Xlog:gc*:file=gc-%t.log:time,uptime,level,tags:filecount=10,filesize=50m \
+# GC с ротацией
+java '-Xlog:gc*:file=gc-%t.log:time,uptime,level,tags:filecount=10,filesize=50m' \
      -jar app.jar
 
-# Краткий вывод (только паузы)
+# Краткая сводка GC
 java -Xlog:gc:stdout:time,uptime \
      -jar app.jar
 
 # Подробный (включая age table, heap regions)
-java -Xlog:gc*,gc+age=trace,gc+heap=debug:file=gc-detailed.log:time,uptime,level,tags \
+java '-Xlog:gc*,gc+age=trace,gc+heap=debug:file=gc-detailed.log:time,uptime,level,tags' \
      -jar app.jar
 ```
 
 **Инструменты анализа:**
-- [GCEasy](https://gceasy.io/) — онлайн-анализ GC-логов
-- [GCViewer](https://github.com/chewiebug/GCViewer) — desktop-приложение
-- `JFR` + `JMC` — встроенный в JDK, самый мощный
-- `Censum` (Azul) — для Zing/Zulu
+- [GCEasy](https://gceasy.io/) – онлайн-анализ GC-логов
+- [GCViewer](https://github.com/chewiebug/GCViewer) – desktop-приложение
+- JFR поставляется с JDK. Для графического разбора записей можно отдельно установить JMC.
+- `Censum` (Azul) – для Zing/Zulu
 
 ## Q13. Как объяснить влияние allocation/promotion на latency?
 
-Связь прямая: чем больше объектов приложение создаёт и чем дольше они живут, тем чаще и тяжелее работает GC, и тем сильнее скачет tail latency.
-
-- Высокий **allocation rate** (> 1 GB/s) быстро заполняет `Eden` → Young GC случается чаще.
-- Высокий **promotion rate** (много объектов «доживают» до `Old`) перегружает старое поколение и провоцирует более дорогие Mixed/Full GC.
-- Итог: паузы растут, а tail latency становится нестабильной — пользователь периодически ловит длинные ответы.
+В G1 увеличение объёма новых объектов при том же Eden может участить молодые сборки. Если объекты быстро становятся недостижимыми, рост продвижения в Old не обязателен. Когда данные переживают сборки, растут затраты на копирование и может ускориться заполнение старого поколения. Ниже показан один возможный сценарий.
 
 ```mermaid
 graph LR
     A[Высокий<br/>Allocation Rate] --> B[Частый Young GC]
-    B --> C[Высокий<br/>Promotion Rate]
+    B -->|Много выживших| C[Высокий<br/>Promotion Rate]
     C --> D[Old Gen растёт]
     D --> E[Mixed / Full GC]
     E --> F[Долгие паузы<br/>↑ p99 latency]
@@ -415,40 +354,35 @@ graph LR
 **Как снизить allocation rate:**
 
 ```java
-// ❌ Плохо: создание объектов в hot path
-public String processRequest(Request req) {
-    // Каждый вызов создаёт StringBuilder, DateTimeFormatter, промежуточные строки
-    return new StringBuilder()
-        .append(DateTimeFormatter.ISO_DATE.format(LocalDate.now()))
-        .append(" - ")
-        .append(req.getData().toUpperCase())
-        .toString();
+// Клиенту нужен только префикс исходного массива для вычисления суммы
+long checksumWithCopy(byte[] bytes, int length) {
+    var crc = new java.util.zip.CRC32();
+    crc.update(java.util.Arrays.copyOf(bytes, length));
+    return crc.getValue();
 }
 
-// ✅ Лучше: переиспользование, избегание лишних аллокаций
-private static final DateTimeFormatter FORMATTER = DateTimeFormatter.ISO_DATE;
-
-public String processRequest(Request req) {
-    // Переиспользуем formatter, избегаем промежуточных строк
-    return FORMATTER.format(LocalDate.now()) + " - " + req.getData().toUpperCase();
+// При 0 <= length <= bytes.length и стабильных данных копия не нужна
+long checksumPrefix(byte[] bytes, int length) {
+    var crc = new java.util.zip.CRC32();
+    crc.update(bytes, 0, length);
+    return crc.getValue();
 }
 ```
 
-> Сильный ответ: "мы снизили временные аллокации в hot-path, allocation rate упал с 1.2 GB/s до 400 MB/s, pause p99 снизился на 30%".
+Проверьте равенство результата, байты на операцию и динамику пауз. Если length больше длины массива, copyOf дополняет его нулями, а прямое чтение выходит за допустимые границы.
 
 ## Q14. Что такое Humongous Allocations в G1 и как с ними бороться?
 
-В `G1` объект считается **humongous**, если он занимает более **50% размера региона**. Такие объекты обрабатываются особым образом, и это создаёт проблемы:
-- Размещаются напрямую в Old Generation, занимая один или несколько смежных регионов целиком — даже если объект чуть больше половины региона, второй регион используется наполовину впустую.
-- Не перемещаются обычной эвакуацией (до JDK 8u60; после — могут собираться уже в Young GC).
-- Требование смежных свободных регионов фрагментирует heap и в пределе провоцирует Full GC, когда подряд идущих свободных регионов не находится.
+Порог humongous у G1 находится около половины размера региона. Учитывается полный размер объекта с заголовком и выравниванием. Для пограничного значения проверяйте конкретную сборку по [реализации HotSpot](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/gc/g1/g1CollectedHeap.hpp) и GC-логу.
+
+При регионе 8 МиБ объект размером 5 МиБ занимает один регион, а объект размером 10 МиБ требует два смежных региона. В последнем случае 6 МиБ последнего региона недоступны для обычных объектов. Такие объекты размещаются в старом поколении. Некоторые недостижимые массивы G1 может освободить уже во время молодой сборки.
 
 ```bash
 # Обнаружение в GC-логах
 # [gc,heap] GC(12) Humongous regions: 42->38
 
 # Увеличение размера региона уменьшает кол-во humongous
--XX:G1HeapRegionSize=32m   # Теперь humongous > 16 МБ
+-XX:G1HeapRegionSize=32m   # Порог около 16 МиБ
 ```
 
 **Частые причины:**
@@ -459,11 +393,11 @@ public String processRequest(Request req) {
 **Решения:**
 1. Увеличить `-XX:G1HeapRegionSize`
 2. Использовать streaming вместо буферизации (подробнее в [вопросах по Memory Management](memory-management-interview.md))
-3. Пулить буферы (`ByteBuffer.allocateDirect` + pool)
+3. При переносе буферов за пределы heap ограничьте их общий объём и контролируйте освобождение. Расход памяти контейнера сохранится.
 
 ## Q15. (!) Из каких областей состоит память JVM-процесса?
 
-Память JVM **не ограничивается heap** — это самая частая ошибка при сайзинге. Кроме объектов в heap процесс держит метаданные классов, скомпилированный JIT-код, стеки потоков, off-heap буферы и внутренние структуры самой JVM. Все они входят в RSS процесса, но не учитываются `-Xmx`. Полная картина:
+Ограничение `-Xmx` относится к Java-куче. Процессу также нужны метаданные классов, код JIT, нативные стеки платформенных потоков, direct-буферы и структуры GC. На схеме показаны категории памяти для обычного процесса с G1. В RSS входят их резидентные страницы.
 
 ```mermaid
 graph TD
@@ -488,46 +422,34 @@ graph TD
     end
 ```
 
-**Формула для расчёта общего потребления:**
+**Как читать показатели памяти**
 
-```
-RSS ≈ Heap (Xmx)
-    + Metaspace (MaxMetaspaceSize)
-    + Code Cache (~240 MB default)
-    + Thread stacks (Xss × thread_count)
-    + Direct Buffers (MaxDirectMemorySize)
-    + GC overhead (10-20% от heap для G1)
-    + JNI / native libraries
-    + Internal JVM structures
-```
+- Reserved отражает резерв адресного пространства. Committed показывает объём памяти, под который JVM получила обязательство ОС. В каждый момент резидентной может быть только часть страниц.
+- RSS показывает резидентные страницы процесса, включая разделяемые. Сумма лимитов `Xmx`, Metaspace и Code Cache не равна RSS.
+- В cgroup учитываются также другие процессы группы и часть файлового кеша. Сверяйте расход с метриками самой группы.
 
-> В контейнерах это критически важно — `Xmx` = container memory limit приводит к `OOMKilled`, потому что не учитывает non-heap память.
+Например, 200 нативных стеков по 1 МиБ дают ориентир резерва 200 МиБ. Это не означает, что все страницы уже затронуты. Стек виртуального потока может храниться в объектах Java-кучи.
 
 ## Q16. Что такое Native Memory и как его отслеживать?
 
-**Native Memory** — память, которую JVM выделяет за пределами Java heap напрямую у ОС через `malloc`/`mmap`. Её не видит GC и не ограничивает `-Xmx`, поэтому утечки тут диагностируются сложнее всего. Что сюда входит:
-- Thread stacks, `Metaspace`, Code Cache, GC structures, Direct Buffers, JNI.
+Нативная память расходуется на Metaspace, стеки, структуры сборщика, Code Cache, direct-буферы и библиотеки JNI. Некоторые ресурсы связаны с жизненным циклом Java-объектов, но их объём не ограничен `-Xmx`.
 
-Отследить её точно помогает встроенный механизм **Native Memory Tracking (NMT)**, разбивающий native-память по категориям.
+Native Memory Tracking (NMT) показывает категории памяти, отслеживаемые HotSpot. Выделения внешнего кода JNI могут пройти мимо этого учёта. Если RSS растёт при неизменных данных NMT, проверьте отображения страниц, резидентность и нативный аллокатор.
 
 **Native Memory Tracking (NMT) на практике:**
 
 ```bash
-# Включение NMT (5-10% overhead)
+# Включить при запуске, предварительно измерив стоимость
 java -XX:NativeMemoryTracking=summary -jar app.jar
 
 # Снимок через jcmd
 jcmd <pid> VM.native_memory summary
 
-# Пример вывода:
-# Total: reserved=5234MB, committed=3891MB
-# - Java Heap (reserved=4096MB, committed=4096MB)
-# - Class (reserved=1056MB, committed=42MB)      # Metaspace
-# - Thread (reserved=256MB, committed=256MB)       # 256 threads × 1MB
-# - Code (reserved=248MB, committed=68MB)          # JIT Code Cache
-# - GC (reserved=198MB, committed=198MB)
-# - Internal (reserved=12MB, committed=12MB)
-# - Direct (reserved=64MB, committed=64MB)         # NIO Direct Buffers
+# Условный фрагмент отчёта, размеры в МиБ
+# Java Heap (reserved=4096MB, committed=2048MB)
+# Thread (reserved=256MB, committed=32MB)
+# Code (reserved=248MB, committed=68MB)
+# GC (reserved=198MB, committed=112MB)
 
 # Сравнение двух снимков (baseline)
 jcmd <pid> VM.native_memory baseline
@@ -535,45 +457,38 @@ jcmd <pid> VM.native_memory baseline
 jcmd <pid> VM.native_memory summary.diff
 ```
 
-Подробнее о диагностике утечек памяти — в [Memory Management](memory-management-interview.md).
+Подробнее о диагностике утечек памяти – в [Memory Management](memory-management-interview.md).
 
 ## Q17. (!) Как правильно рассчитать размер heap и off-heap?
 
-Подход тот же, что в Q15: heap — лишь часть RSS. Эмпирическое правило для контейнеров — **оставлять 25-30% от memory limit на non-heap** (Metaspace, Code Cache, стеки, direct-буферы, накладные расходы GC). Если отдать heap всю память, контейнер словит `OOMKilled` ещё до того, как Java увидит `OutOfMemoryError`:
+Для планирования учтите пиковый расход вне кучи без двойного счёта, другие расходы cgroup и резерв на неопределённость. Недостаточная куча может увеличить частоту сборок, поэтому верхнюю оценку нужно проверить по живому набору и запасу на аллокации.
+
+Учебный расчёт для лимита 4096 МиБ.
+
+| Расход за пределами кучи | МиБ |
+|---|---|
+| Метаданные классов | 256 |
+| Код JIT | 128 |
+| Стеки | 192 |
+| Direct-буферы | 256 |
+| Прочая нативная память и расходы cgroup | 320 |
+| Дополнительный запас | 384 |
+
+Всего оставляем 1536 МиБ. Для кучи получается максимум 2560 МиБ по этой модели. Пример стартовой конфигурации для проверки на стенде.
 
 ```bash
-# Container memory limit = 4 GB
-# Расчёт:
-# Heap:          3 GB  (-Xmx3g)
-# Metaspace:     ~256 MB (обычно 100-300 MB)
-# Code Cache:    ~240 MB
-# Thread stacks: ~200 MB (200 threads × 1 MB)
-# Direct buffers: ~128 MB
-# GC overhead:   ~150 MB
-# Итого non-heap: ~974 MB → берём 1 GB запас
-
-java -Xms3g -Xmx3g \
-     -XX:MaxMetaspaceSize=256m \
-     -XX:ReservedCodeCacheSize=256m \
-     -XX:MaxDirectMemorySize=128m \
-     -Xss512k \
-     -jar app.jar
+java -Xms1g -Xmx2560m -jar app.jar
 ```
 
-**Типичные ошибки:**
-- `-Xmx` равен container limit (100% памяти на heap → `OOMKilled`)
-- Не ограничен `MaxMetaspaceSize` (по умолчанию unlimited)
-- Не учтён `MaxDirectMemorySize` (по умолчанию = `-Xmx`)
-- Thread stack (`-Xss`) слишком большой (default 1 MB, часто достаточно 512 KB)
+Сверьте пиковый расход cgroup, работу GC и ошибки. Не уменьшайте `-Xss` без проверки глубины вызовов. Лимит `MaxDirectMemorySize` относится к соответствующим прямым буферам и не ограничивает все выделения JNI.
 
 ## Q18. Что такое String Deduplication и когда она полезна?
 
-`String Deduplication` — функция `G1` (и ZGC) GC, которая находит строки с одинаковым содержимым backing-массива (`char[]/byte[]`) и заставляет их ссылаться на один общий массив. Сами объекты `String` остаются разными — дедуплицируется именно внутренний массив символов, на который приходится основной объём памяти. Делается это во время GC, на объектах, переживших несколько циклов (то есть «осевших» в памяти):
+String Deduplication позволяет разным объектам String разделять внутренний массив с одинаковым содержимым. Идентичность объектов сохраняется. Например, две независимо декодированные равные строки могут после дедупликации ссылаться на один массив, сохранив разные ссылки на String.
 
 ```bash
-# Включение (только для G1 и ZGC)
--XX:+UseStringDeduplication
--XX:StringDeduplicationAgeThreshold=3  # после N GC циклов (default 3)
+# Пример для G1
+java -XX:+UseG1GC -XX:+UseStringDeduplication '-Xlog:stringdedup*=debug' -jar app.jar
 ```
 
 **Когда полезна:**
@@ -586,38 +501,28 @@ java -Xms3g -Xmx3g \
 - Приложение с маленьким heap (overhead на dedup tables)
 - Строки короткоживущие (собираются Young GC раньше, чем dedup сработает)
 
-> На практике String Deduplication может сэкономить 10-30% heap в приложениях с кешами. Проверяйте через `jcmd <pid> GC.string_dedup_stats`.
+Измерьте объём сэкономленных массивов, изменение живого набора и цену работы таблицы дедупликации. Сравните с контролем при одинаковой нагрузке.
 
 ## Q19. Как настроить Metaspace и зачем?
 
-`Metaspace` (заменил `PermGen` в JDK 8) хранит метаданные классов: `Class`-объекты, vtables, методы, constant pool. Ключевая разница с `PermGen` — Metaspace живёт в native-памяти и по умолчанию **не ограничен**, поэтому растёт до исчерпания памяти хоста/контейнера. Это удобно (нет старых `OutOfMemoryError: PermGen space`), но опасно для контейнеров — лимит надо ставить руками:
+Metaspace хранит нативные метаданные загруженных классов. Объекты `java.lang.Class` находятся в Java-куче. С JDK 8 Metaspace заменил PermGen.
+
+- `MetaspaceSize` задаёт начальный порог, после которого JVM может инициировать GC из-за роста метаданных. В дальнейшем он адаптируется.
+- `MaxMetaspaceSize` ограничивает объём памяти метаданных. При слишком низкой границе приложение может получить OutOfMemoryError при обычной загрузке классов.
+- `CompressedClassSpaceSize` задаёт размер области для метаданных классов при сжатых указателях на классы.
 
 ```bash
-# Ограничение Metaspace (по умолчанию unlimited!)
--XX:MaxMetaspaceSize=256m
-
-# Начальный размер (избегает ресайзов при старте)
--XX:MetaspaceSize=128m
-
-# Compressed Class Space (часть Metaspace для class pointers)
--XX:CompressedClassSpaceSize=128m
+jcmd <pid> VM.metaspace
+jcmd <pid> VM.classloader_stats
 ```
 
-**Почему важно ограничивать:**
-- Без ограничения Metaspace может расти до исчерпания native memory
-- В контейнерах неограниченный Metaspace → `OOMKilled` без Java `OutOfMemoryError`
-- Leak классов (через ClassLoaders) может съесть всю доступную память
+Сравните данные после прогрева и нескольких циклов перезагрузки модулей. При росте числа старых загрузчиков установите, кто на них ссылается. Сам лимит причину удержания не устраняет.
 
-**Нормальный размер:**
-- Микросервис на Spring Boot: 100-200 МБ
-- Монолит с большим количеством зависимостей: 200-400 МБ
-- Приложение с dynamic class generation (Groovy, CGLIB): 300-500 МБ
-
-Подробнее о Metaspace leaks — в [Q28](#q28-что-такое-metaspace-leak-и-как-его-диагностировать).
+Подробнее о Metaspace leaks – в [Q28](#q28-что-такое-metaspace-leak-и-как-его-диагностировать).
 
 ## Q20. (!) Как работает JIT-компилятор и Tiered Compilation?
 
-`JIT` (`Just-In-Time`) компилирует байт-код в нативный машинный код прямо во время выполнения — но компилирует не всё подряд, а только «горячие» методы, которые вызываются часто. Холодный код выгоднее интерпретировать, чем тратить время на его компиляцию. Чтобы найти баланс между скоростью старта и пиковой производительностью, `HotSpot JVM` использует **Tiered Compilation** — пятиуровневую систему, где код по мере «разогрева» проходит от интерпретатора к всё более агрессивно оптимизированным версиям:
+В обычной конфигурации HotSpot интерпретатор исполняет байт-код, а компиляторы C1 и C2 выпускают машинный код. Решение зависит от счётчиков вызовов, повторений циклов, профиля исполнения и очереди компиляции. Схема показывает возможные пути перехода между уровнями. Проходить их все по очереди не требуется.
 
 ```mermaid
 graph LR
@@ -625,7 +530,7 @@ graph LR
     L0 --> L2[Level 2<br/>C1 + counters]
     L0 --> L3[Level 3<br/>C1 + full profiling]
     L3 --> L4[Level 4<br/>C2 optimized]
-    
+
     style L0 fill:#fdd,stroke:#333
     style L4 fill:#dfd,stroke:#333
 ```
@@ -642,43 +547,31 @@ graph LR
 # Tiered Compilation включён по умолчанию (JDK 8+)
 -XX:+TieredCompilation                # default: true
 -XX:TieredStopAtLevel=4               # можно ограничить (1 = только C1)
--XX:CompileThreshold=10000            # порог компиляции (invocations)
+# При tiered compilation нет одного общего порога вызовов для всех переходов.
 ```
 
-Идея уровней проста: чем «горячее» метод, тем больше в него вкладывается оптимизаций. `C2` применяет агрессивные техники — **inlining**, **loop unrolling**, **escape analysis**, **dead code elimination**, **vectorization**. Но сама компиляция `C2` медленная, поэтому hot-методы сначала быстро компилируются `C1` (чтобы немедленно убрать интерпретацию), и лишь по-настоящему горячие позже переводятся на `C2`. Так JVM не тратит дорогую `C2`-компиляцию на код, который выполнится пару раз.
+Идея уровней проста: чем «горячее» метод, тем больше в него вкладывается оптимизаций. `C2` применяет агрессивные техники – **inlining**, **loop unrolling**, **escape analysis**, **dead code elimination**, **vectorization**. Но сама компиляция `C2` медленная, поэтому hot-методы сначала быстро компилируются `C1` (чтобы немедленно убрать интерпретацию), и лишь по-настоящему горячие позже переводятся на `C2`. Так JVM не тратит дорогую `C2`-компиляцию на код, который выполнится пару раз.
 
 ## Q21. Как JIT и warm-up влияют на производительность в проде?
 
-Свежезапущенная JVM ещё не знает, какой код горячий, поэтому методы сначала исполняются интерпретатором и `C1`, а до агрессивной `C2`-оптимизации доходят только спустя время. Именно поэтому **cold-start** и первые минуты работы часто в 5-10 раз медленнее установившегося режима — это не баг, а нормальный цикл прогрева (warm-up):
+После запуска меняются профиль исполнения, доля скомпилированного кода, заполнение кешей и состояние пулов. Разделите время до готовности, задержку первых запросов и пропускную способность после прогрева.
 
 ```mermaid
 graph LR
-    A[Startup<br/>Интерпретатор] -->|30-60 сек| B[Warming<br/>C1 компиляция]
-    B -->|1-5 мин| C[Warm<br/>C2 оптимизация]
-    C -->|стабильно| D[Peak<br/>Полная оптимизация]
+    A[Запуск] --> B[Загрузка классов и инициализация]
+    B --> C[Типичные запросы и компиляция]
+    C --> D[Проверка устойчивой производительности]
 ```
 
 **Практики для production:**
 
-```bash
-# 1. Прогрев перед подачей трафика (Kubernetes readiness probe)
-# readinessProbe:
-#   httpGet:
-#     path: /actuator/health
-#   initialDelaySeconds: 60      # дать время на warm-up
+Проверьте готовность зависимостей и выполните безопасный репрезентативный прогрев. Успешная проверка health сама по себе может не затронуть кодек или обработчик заказов. Увеличивайте долю трафика по мере стабилизации задержек и частоты ошибок.
 
-# 2. Предварительная компиляция часто используемых классов
--XX:CompileCommandFile=hotmethods.txt
-
-# 3. CDS для ускорения загрузки классов (см. Q34)
--XX:SharedArchiveFile=app-cds.jsa
-```
-
-**Не делайте:** бенчмарки без warm-up, сравнение cold vs warm instances, прямое переключение 100% трафика на новый pod.
+`CompileCommandFile` задаёт директивы компилятору. Для сокращения повторной загрузки классов рассмотрите CDS из Q34. Сравнивайте новые реплики с другими репликами того же возраста.
 
 ## Q22. (!) Что такое Escape Analysis и какие оптимизации она включает?
 
-`Escape Analysis` — анализ JIT-компилятора (`C2`), который определяет, **выходит ли объект за пределы метода или потока** («убегает» ли он). Логика простая: если объект гарантированно не виден извне метода, его можно вообще не размещать в heap и не синхронизировать — никто другой к нему не обратится. На этом основаны три оптимизации:
+Escape Analysis в C2 исследует, где виден объект и куда передаются ссылки на него. Если компилятор доказал нужные свойства, он может устранить выделение объекта или лишнюю синхронизацию. Ниже два возможных результата анализа.
 
 **1. Scalar Replacement (разложение объекта в поля):**
 
@@ -690,7 +583,7 @@ public double distance(double x1, double y1, double x2, double y2) {
 }
 
 // После Escape Analysis + Scalar Replacement:
-// JIT заменяет Point на два поля dx, dy — без аллокации
+// JIT заменяет Point на два поля dx, dy – без аллокации
 public double distance(double x1, double y1, double x2, double y2) {
     double dx = x2 - x1;  // scalar
     double dy = y2 - y1;  // scalar
@@ -698,9 +591,9 @@ public double distance(double x1, double y1, double x2, double y2) {
 }
 ```
 
-**2. Stack Allocation** (размещение на стеке вместо heap) — в HotSpot через scalar replacement.
+После разложения объекта его отдельные значения могут оказаться в регистрах, в стеке или исчезнуть при дальнейших оптимизациях. Перенос целого объекта из кучи на стек для этого не требуется.
 
-**3. Lock Elision** (удаление ненужных synchronized):
+**2. Lock Elision**
 
 ```java
 // JIT удаляет синхронизацию, если объект не escape
@@ -718,12 +611,10 @@ public String concat(String a, String b) {
 -XX:+EliminateAllocations      # scalar replacement, default: true
 -XX:+EliminateLocks            # lock elision, default: true
 
-# Диагностика (dev only)
--XX:+PrintEscapeAnalysis
--XX:+PrintEliminateAllocations
+# Сравните объём выделений через JMH -prof gc в отдельном эксперименте.
 ```
 
-> На интервью: Escape Analysis — причина, по которой создание short-lived объектов в Java может быть **бесплатным**. JIT превращает `new Point(x, y)` в два поля на стеке.
+Проверьте, как меняется объём аллокаций при публикации ссылки во внешнем поле. Диагностические PrintEscapeAnalysis и PrintEliminateAllocations могут требовать специальной отладочной сборки HotSpot.
 
 ## Q23. Как посмотреть, какие методы JIT скомпилировал, и диагностировать деоптимизации?
 
@@ -742,7 +633,7 @@ public String concat(String a, String b) {
 # jdk.Compilation, jdk.CompilerInlining, jdk.Deoptimization
 ```
 
-**Деоптимизация** (`deopt`) — откат с C2 на интерпретатор, когда assumptions нарушены:
+Деоптимизация возвращает исполнение из оптимизированного кода к состоянию, в котором можно продолжить работу, когда прежнее предположение перестаёт выполняться.
 
 ```bash
 # Причины деоптимизации:
@@ -751,16 +642,15 @@ public String concat(String a, String b) {
 # - Null check: null-ссылка в месте, где раньше всегда был non-null
 # - Array bounds: выход за границы массива
 
-# Диагностика
--XX:+TraceDeoptimization
-# В JFR: jdk.Deoptimization events
+# В записи с включённым событием проверьте причину и метод
+jfr print --events jdk.Deoptimization recording.jfr
 ```
 
-Сама по себе одна деоптимизация — норма (JIT строит оптимизации на догадках и иногда ошибается). Но **частые** деоптимизации — сигнал о нестабильном профиле нагрузки или о коде, который постоянно «удивляет» JIT (megamorphic calls, непредсказуемые ветвления): метод то компилируется, то откатывается, и приложение работает на не-оптимизированной версии.
+Сама по себе одна деоптимизация – норма (JIT строит оптимизации на догадках и иногда ошибается). Но **частые** деоптимизации – сигнал о нестабильном профиле нагрузки или о коде, который постоянно «удивляет» JIT (megamorphic calls, непредсказуемые ветвления): метод то компилируется, то откатывается, и приложение работает на не-оптимизированной версии.
 
 ## Q24. Что такое On-Stack Replacement (OSR) и Inlining?
 
-**OSR (On-Stack Replacement)** — замена интерпретируемого кода на JIT-скомпилированный **прямо во время выполнения метода** (без ожидания следующего вызова). Важно для длинных циклов:
+**OSR (On-Stack Replacement)** – замена интерпретируемого кода на JIT-скомпилированный **прямо во время выполнения метода** (без ожидания следующего вызова). Важно для длинных циклов:
 
 ```java
 // Без OSR: метод оптимизируется только при следующем вызове
@@ -774,7 +664,7 @@ public long compute() {
 }
 ```
 
-**Inlining** — встраивание тела вызываемого метода в вызывающий. Самая важная оптимизация JIT:
+**Inlining** – встраивание тела вызываемого метода в вызывающий. Самая важная оптимизация JIT:
 
 ```java
 // До inlining:
@@ -800,7 +690,7 @@ public int calculate(int x) {
 # Показывает: inlined / too big / callee is too large / hot method too big
 ```
 
-> Для интервью: inlining важен не сам по себе, а потому что **открывает двери** для других оптимизаций — escape analysis, constant folding, dead code elimination работают лучше на развёрнутом коде.
+> Для интервью: inlining важен не сам по себе, а потому что **открывает двери** для других оптимизаций – escape analysis, constant folding, dead code elimination работают лучше на развёрнутом коде.
 
 ## Q25. Как искать CPU bottleneck в JVM-приложении?
 
@@ -808,32 +698,31 @@ public int calculate(int x) {
 
 ```mermaid
 graph TD
-    A[Метрики CPU + latency<br/>Prometheus/Grafana] --> B{CPU > 80%?}
+    A[Метрики CPU и latency] --> B{Есть признаки дефицита CPU?}
     B -->|Да| C[async-profiler / JFR<br/>CPU flame graph]
     B -->|Нет| D[Проверь I/O, locks,<br/>thread contention]
-    C --> E[Выделение hot methods<br/>и lock contention]
+    C --> E[Выделить горячие пути и проверить их вклад]
     E --> F{Проблема в коде<br/>или в JVM?}
     F -->|Код| G[Оптимизация<br/>алгоритма]
     F -->|JVM| H[Тюнинг GC /<br/>JIT параметров]
 ```
 
 ```bash
-# async-profiler — лучший инструмент для CPU профилирования
-# Не имеет safepoint bias (см. Q26)
-./profiler.sh -d 30 -f flamegraph.html -e cpu <pid>
+# CPU-профиль с асинхронным сбором стеков
+./asprof -d 30 -f flamegraph.html -e cpu <pid>
 
-# JFR — встроенный в JDK
+# JFR – встроенный в JDK
 jcmd <pid> JFR.start duration=60s filename=cpu.jfr settings=profile
 
 # Allocation profiling (поиск hot allocations)
-./profiler.sh -d 30 -f alloc.html -e alloc <pid>
+./asprof -d 30 -f alloc.html -e alloc <pid>
 ```
 
-Частая ошибка: пытаться решить алгоритмическую проблему через тюнинг GC. Подробнее о профилировании — в [Application Profiling](application-profiling-interview.md).
+Частая ошибка: пытаться решить алгоритмическую проблему через тюнинг GC. Подробнее о профилировании – в [Application Profiling](application-profiling-interview.md).
 
 ## Q26. Что такое safepoint bias и почему профили могут врать?
 
-**Safepoint** — точка в коде, где JVM может безопасно остановить поток (для GC, deopt и т.п.). Проблема в том, что многие профилировщики снимают стек потока **только когда тот стоит в safepoint**, а safepoint'ы расставлены не равномерно. В результате профиль перекошен: время приписывается ближайшему safepoint, а не реальному месту в коде. Это и называется **safepoint bias** — профиль систематически «врёт»:
+**Safepoint** – точка в коде, где JVM может безопасно остановить поток (для GC, deopt и т.п.). Проблема в том, что многие профилировщики снимают стек потока **только когда тот стоит в safepoint**, а safepoint'ы расставлены не равномерно. В результате профиль перекошен: время приписывается ближайшему safepoint, а не реальному месту в коде. Это и называется **safepoint bias** – профиль систематически «врёт»:
 
 ```mermaid
 graph LR
@@ -842,19 +731,13 @@ graph LR
     C --> D[Safepoint<br/>Стек снимается здесь]
 ```
 
-**Последствия:**
-- Короткие hot методы между safepoints **недооцениваются**
-- Counted loops без safepoint polls **невидимы** для профилировщика
-- Профиль может показать 100% времени в `Thread.sleep()` вместо реального bottleneck
+Даже при низком среднем CPU проверьте насыщение отдельных ядер. Если точка наблюдения систематически сдвигается к выходу из цикла, увеличение числа таких же снимков не устраняет искажение.
 
-**Решение:** использовать **async-profiler** или `JFR` (AsyncGetCallTrace), которые снимают стеки в произвольных точках:
+Сравните выборки async-profiler и JFR при сопоставимой нагрузке. Учитывайте способ отбора потоков и потери кадров. Механизмы сбора в JFR зависят от события и версии JVM.
 
 ```bash
-# async-profiler — НЕ имеет safepoint bias
-./profiler.sh -e cpu -d 30 <pid>
-
-# JFR — использует AsyncGetCallTrace
-jcmd <pid> JFR.start settings=profile
+./asprof -e cpu -d 30 -f cpu.html <pid>
+jcmd <pid> JFR.start settings=profile duration=30s filename=cpu.jfr
 ```
 
 > Плохая практика: делать вывод по одному профилю без верификации и cross-check разными инструментами.
@@ -871,17 +754,18 @@ graph TD
 ```
 
 **Принцип parent-first delegation:**
-1. ClassLoader сначала спрашивает **родителя** — может ли тот загрузить класс.
-2. Загружает сам, только если родитель не нашёл.
-3. Это гарантирует, что системные классы (`java.lang.String`) всегда загружаются Bootstrap-ом и существуют в одном экземпляре — иначе два разных `String` ломали бы безопасность типов.
+1. Типичный `ClassLoader.loadClass` сначала проверяет уже загруженные классы.
+2. Затем он обращается к родителю либо к bootstrap, после чего при необходимости вызывает findClass.
+3. Пользовательские загрузчики могут изменять порядок поиска. Для тождества обычного класса важны бинарное имя и определивший его загрузчик.
 
 **Проблемы class loading:**
 
 | Проблема | Причина | Симптом |
 |----------|---------|--------|
-| `ClassNotFoundException` | Класс не в classpath | Startup crash |
-| `NoClassDefFoundError` | Класс был, но не инициализировался | Runtime crash |
-| `LinkageError` | Разные ClassLoader-ы загрузили один класс | Class cast fails |
+| `ClassNotFoundException` | Явный поиск не нашёл класс | Проверить имя и область видимости загрузчика |
+| `NoClassDefFoundError` | JVM не смогла разрешить зависимость или класс ранее не прошёл инициализацию | Найти первую ошибку загрузки или инициализации |
+| `NoSuchMethodError` как пример LinkageError | Метод из версии при компиляции отсутствует во время выполнения | Сверить реально загруженные библиотеки |
+| `ClassCastException` | Одноимённые типы определены разными загрузчиками | Сравнить объекты Class и их загрузчики |
 | Metaspace leak | ClassLoader не GC'd из-за ссылки | Растущий Metaspace |
 | Slow startup | Тысячи классов при старте | High startup time |
 
@@ -894,20 +778,20 @@ graph TD
 
 ## Q28. Что такое Metaspace leak и как его диагностировать?
 
-**Metaspace leak** — ситуация, когда классы загружаются, но никогда не выгружаются, и Metaspace растёт до OOM. Ключевой момент: класс выгружается только вместе со своим `ClassLoader`, а тот собирается GC, лишь когда на него не осталось ни одной ссылки. Если живая ссылка где-то удерживает ClassLoader (а с ним — все его классы), эта память не освобождается:
+Если после выгрузки модулей продолжают жить ненужные загрузчики, JVM может удерживать метаданные определённых ими классов. Для обычных классов освобождение загрузчика делает возможной выгрузку классов. Момент выгрузки зависит от JVM и сборщика. Отличайте утечку от штатного роста при прогреве.
 
 ```mermaid
 graph LR
     A[Код создаёт<br/>ClassLoader] --> B[Загружает<br/>классы]
-    B --> C[ClassLoader<br/>в Metaspace]
-    C --> D{ClassLoader<br/>GC'd?}
-    D -->|Нет: ссылка<br/>жива| E[Metaspace LEAK<br/>растёт]
-    D -->|Да| F[Классы<br/>выгружены]
+    B --> C[Загрузчик в куче и метаданные классов в Metaspace]
+    C --> D{Загрузчик остаётся достижимым?}
+    D -->|Да| E[Проверить удерживающие ссылки]
+    D -->|Нет| F[Возможна выгрузка классов]
 ```
 
 **Частые причины:**
 - Dynamic proxy / CGLIB generation без кеширования
-- `Groovy` / `Kotlin Script` — каждый eval создаёт новый ClassLoader
+- Удержание загрузчиков после повторной компиляции скриптов
 - Leak через `ThreadLocal` → ссылка на ClassLoader
 - Hot-reload фреймворки (Spring DevTools) при неправильной конфигурации
 
@@ -915,12 +799,12 @@ graph LR
 
 ```bash
 # 1. Мониторинг Metaspace
-jcmd <pid> VM.native_memory summary | grep Class
+jcmd <pid> VM.metaspace
 
 # 2. Количество загруженных классов
 jcmd <pid> VM.classloader_stats
 
-# 3. Heap dump — ищем множественные ClassLoader-ы
+# 3. Heap dump – ищем множественные ClassLoader-ы
 jmap -dump:live,format=b,file=heap.hprof <pid>
 # В MAT/VisualVM: Histogram → ClassLoader → retained size
 
@@ -928,187 +812,107 @@ jmap -dump:live,format=b,file=heap.hprof <pid>
 # jdk.ClassLoad, jdk.ClassUnload
 ```
 
-```bash
-# Защита в production
--XX:MaxMetaspaceSize=256m     # ограничить рост
-# При достижении лимита → OutOfMemoryError: Metaspace
-# Лучше OOM, чем тихий OOMKilled контейнера
-```
+Ограничение MaxMetaspaceSize может сделать отказ заметным раньше исчерпания общего бюджета. Исправление проверяйте повторными циклами загрузки и выгрузки с контролем числа старых загрузчиков.
 
 ## Q29. (!) Как правильно настроить JVM в Kubernetes/Docker?
 
-Главная мысль: контейнер ограничивает **всю** память процесса, а `-Xmx` ограничивает только heap. Поэтому heap нужно ужимать так, чтобы под лимит вписались и non-heap (Metaspace, Code Cache, стеки, direct-буферы), и накладные расходы GC. Ключевые правила:
+Определите лимиты cgroup, измерьте расходы помимо кучи и задайте начальную гипотезу о размере heap. Для разных лимитов можно рассмотреть `-XX:MaxRAMPercentage`. Если указан явный `-Xmx`, он задаёт максимум кучи вместо расчёта по проценту. Равенство Xms и Xmx выбирают при необходимости, когда предсказуемость размера важнее возможности сократить используемую память.
 
-```bash
-# 1. Фиксированный heap (Xms = Xmx) — избегаем resize
-# 2. Heap = 60-75% от container memory limit
-# 3. Ограничить off-heap компоненты
-# 4. Container-aware настройки
-
-java -XX:+UseContainerSupport \
-     -XX:MaxRAMPercentage=75.0 \
-     -XX:InitialRAMPercentage=75.0 \
-     -XX:MaxMetaspaceSize=256m \
-     -XX:ReservedCodeCacheSize=256m \
-     -XX:MaxDirectMemorySize=128m \
-     -Xss512k \
-     -Xlog:gc*:file=/var/log/gc.log:time,uptime,level,tags \
-     -jar app.jar
-```
-
-**Или с явным Xmx (предпочтительнее для предсказуемости):**
+Пример фрагмента описания одного контейнера. Переменную JDK_JAVA_OPTIONS обрабатывает стандартный запускатель java. Для JAVA_OPTS нужен скрипт, который читает её и передаёт значения JVM.
 
 ```yaml
-# Kubernetes deployment
 resources:
   requests:
     memory: "2Gi"
-    cpu: "1000m"
+    cpu: "2"
   limits:
-    memory: "2Gi"   # limits = requests для QoS Guaranteed
-    cpu: "2000m"
+    memory: "2Gi"
+    cpu: "2"
 env:
-  - name: JAVA_OPTS
-    value: "-Xms1536m -Xmx1536m -XX:MaxMetaspaceSize=256m"
+  - name: JDK_JAVA_OPTIONS
+    value: "-Xms512m -Xmx1280m"
 ```
 
 ```mermaid
 graph TD
-    subgraph "Container Memory Limit: 2 GB"
-        A[Java Heap<br/>-Xmx 1.5 GB] 
-        B[Metaspace<br/>256 MB]
-        C[Code Cache + Threads<br/>~200 MB]
-        D[Запас<br/>~70 MB]
-    end
+    A[Лимит 2048 МиБ] --> B[Максимум кучи 1280 МиБ]
+    A --> C[Остаток бюджета 768 МиБ]
+    C --> D[Прочие расходы до 576 МиБ по результатам измерений]
+    C --> E[Запас 192 МиБ]
 ```
 
-> В production важна **повторяемая конфигурация** на уровне Helm chart/manifest, а не "ручные" флаги на конкретном pod.
+Для [Guaranteed QoS](https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/) при обычном задании ресурсов по контейнерам проверьте равенство ненулевых requests и limits по CPU и памяти у каждого контейнера pod. Этот класс не защищает от превышения лимита памяти.
 
 ## Q30. Какие ошибки в контейнерном tuning встречаются чаще всего?
 
 | Ошибка | Последствие | Решение |
 |--------|------------|---------|
-| `-Xmx` = memory limit | `OOMKilled` (non-heap не учтён) | `-Xmx` = 60-75% от limit |
-| Нет `MaxMetaspaceSize` | Metaspace grows → `OOMKilled` | Ограничить 256-512 MB |
+| Куче отдан весь лимит | При заполнении не хватит памяти на остальные расходы | Измерить пики и оставить резерв |
+| Рост числа старых загрузчиков остался без внимания | Удержание метаданных после перезагрузок | Проверить пути к корням и выгрузку классов |
 | Игнорирование Direct Buffers | NIO съедает native memory | `-XX:MaxDirectMemorySize` |
 | Одинаковые флаги для всех сервисов | Over/under provisioning | Профиль под каждый сервис |
 | CPU limits слишком жёсткие | CPU throttling → GC паузы растут | Мониторинг throttling |
-| Нет `-XX:+UseContainerSupport` | JVM видит host resources | Включён по умолчанию с JDK 10+ |
+| Фактические лимиты не проверены | JVM может выбрать неподходящие размеры пулов | Сверить диагностику JVM с cgroup |
 | Нет стресс-тестов autoscaling | Падение под нагрузкой | Test scale-up/down сценарии |
 
 ```bash
-# Проверка: сколько CPU/RAM видит JVM в контейнере
-jcmd <pid> VM.info | grep -E "available_processors|MaxHeap"
-
-# Или через Java API
-Runtime.getRuntime().availableProcessors();
-Runtime.getRuntime().maxMemory();
+jcmd <pid> VM.info
+jcmd <pid> VM.flags
 ```
+
+В приложении проверьте `Runtime.getRuntime().availableProcessors()` и `Runtime.getRuntime().maxMemory()`. Второе значение относится к куче. Лимит всей группы смотрите в cgroup.
 
 ## Q31. Как JVM определяет ресурсы в контейнере (Container-Aware JVM)?
 
-До JDK 10 JVM смотрела на ресурсы **хоста**, а не контейнера: видела все ядра и всю память сервера, выставляла под них пулы потоков и heap — и контейнер падал по OOM. С `JDK 10+` JVM по умолчанию **читает cgroup limits**, то есть ограничения самого контейнера:
+Современный HotSpot на поддерживаемом Linux обычно читает cgroup при включённом по умолчанию UseContainerSupport. Поддержка зависит от конкретного обновления JDK, ядра и конфигурации cgroup. Для v2 проверьте cpu.max, cpuset.cpus.effective и memory.max. Для v1 используются, например, cpu.cfs_quota_us, cpu.cfs_period_us и memory.limit_in_bytes.
 
 ```bash
-# Container-Aware JVM (default: true в JDK 10+)
--XX:+UseContainerSupport
-
-# Как JVM определяет ресурсы:
-# CPU:    reads cgroup cpu.cfs_quota_us / cpu.cfs_period_us
-# Memory: reads cgroup memory.limit_in_bytes (cgroup v1) 
-#         или memory.max (cgroup v2)
+# Диагностика при запуске в том же контейнере
+java -Xlog:os+container=trace -XshowSettings:system -version
+jcmd <pid> VM.flags -all
 ```
 
-**Что JVM настраивает автоматически на основе cgroup:**
-- `Runtime.availableProcessors()` — по CPU limit/shares
-- Default heap size (если нет `-Xmx`) — 25% от memory limit (или 50% для small heaps)
-- GC threads (`ParallelGCThreads`, `ConcGCThreads`) — по доступным CPU
+Квота 150000 мкс за период 100000 мкс даёт бюджет 1,5 CPU. Метод availableProcessors возвращает целое число, например 2. Проверьте маску разрешённых CPU и переопределение ActiveProcessorCount. Ни значение API, ни размер пула не меняют реальную квоту.
 
-**Подводные камни:**
-
-```bash
-# Проблема: CPU limit = 1 core → JVM видит 1 CPU
-# GC threads = 1, что может быть недостаточно
-# Решение: явно задать
--XX:ParallelGCThreads=4 -XX:ConcGCThreads=1
-
-# Проблема: JDK 8 до update 191 НЕ поддерживает cgroup
-# Решение: обновить JDK или использовать экспериментальные флаги
--XX:+UnlockExperimentalVMOptions -XX:+UseCGroupMemoryLimitForHeap  # JDK 8u131+
-```
+По доступным ресурсам JVM выбирает параметры GC и эргономический размер кучи. Изменение количества работников при неизменной квоте может ускорить исчерпание бюджета внутри периода. Сравните cpu.stat, throughput и длительность пауз.
 
 ## Q32. Как оптимизировать startup time JVM в контейнерах?
 
-Быстрый startup критичен для autoscaling и rolling deployments: при scale-up под пиком новый pod должен принять трафик за секунды, а не за минуту. Техники бьют по двум главным статьям медленного старта — загрузке классов и JIT-компиляции. Чем агрессивнее метод, тем больше экономия, но тем выше цена (хуже пиковая производительность или сложность сборки):
+Разложите запуск на ожидание образа и планировщика, старт процесса, загрузку классов, инициализацию зависимостей и первый полезный запрос. Для каждой фазы измерьте отдельную длительность.
 
-| Техника | Экономия | Сложность |
-|---------|----------|-----------|
-| AppCDS (см. [Q34](#q34-что-такое-cdsappcds-и-как-это-ускоряет-запуск)) | 20-40% | средняя |
-| Tiered Compilation `-XX:TieredStopAtLevel=1` | 30-50% start | низкая (но хуже peak perf) |
-| Spring AOT (GraalVM native) | 80-95% | высокая |
-| Lazy initialization | 10-30% | средняя |
-| Reduce classpath | 10-20% | низкая |
-
-```bash
-# Быстрый старт за счёт только C1 (убираем C2)
-# Подходит для short-lived tasks, не для long-running сервисов
-java -XX:TieredStopAtLevel=1 -jar app.jar
-
-# Spring Boot: ленивая инициализация бинов
-spring.main.lazy-initialization=true
-
-# Ускорение через CDS
-java -XX:SharedArchiveFile=app-cds.jsa -jar app.jar
-```
+| Гипотеза | Проверка | Возможное последствие |
+|---|---|---|
+| Много времени занимает загрузка классов | Сравнить с [AppCDS](#q34-что-такое-cdsappcds-и-как-это-ускоряет-запуск) | Архив нужно обновлять с приложением |
+| Дорогая компиляция для короткой задачи | Сравнить с `-XX:TieredStopAtLevel=1` | Может упасть скорость долгой работы |
+| Много редко используемых бинов Spring | Проверить `spring.main.lazy-initialization=true` | Работа и ошибки могут перейти в первый запрос |
+| Много лишних зависимостей | Уменьшить classpath и повторить запуск | Проверить динамическую загрузку |
+| Время запуска критично | Отдельно оценить Spring AOT и сборку native image | Потребуется проверить динамические возможности приложения |
 
 ```mermaid
 graph LR
-    A[Cold Start<br/>15-30 сек] -->|AppCDS| B[10-20 сек]
-    B -->|Lazy Init| C[7-15 сек]
-    C -->|TieredStop=1| D[5-10 сек]
-    D -->|GraalVM Native| E[0.5-2 сек]
+    A[Запуск pod] --> B[Старт JVM]
+    B --> C[Готовность]
+    C --> D[Первый успешный запрос]
+    D --> E[Выход на требуемый RPS]
 ```
 
 ## Q33. Какие JVM-флаги обязательны для production?
 
-Базовый принцип: ещё до тюнинга производительности сервис должен быть **наблюдаемым и диагностируемым**. Минимум — это фиксированный heap, всегда включённые GC-логи и heap dump при OOM: без них post-mortem-разбор инцидента невозможен. Набор флагов ниже именно про это.
+Единого обязательного набора нет. Выберите объём памяти и наблюдаемость в зависимости от схемы запуска, доступного места и требований к данным. Пример для выделенного закрытого каталога с ротацией журналов и ограниченной записью JFR.
 
 ```bash
-# === Обязательные для любого production-сервиса ===
-
-# Память
--Xms4g -Xmx4g                        # Xms = Xmx (фиксированный heap)
--XX:MaxMetaspaceSize=256m             # ограничить Metaspace
-
-# GC логи (бесценны для диагностики)
--Xlog:gc*:file=/var/log/gc.log:time,uptime,level,tags:filecount=10,filesize=50m
-
-# Heap dump при OOM
--XX:+HeapDumpOnOutOfMemoryError
--XX:HeapDumpPath=/var/log/heapdump.hprof
--XX:+ExitOnOutOfMemoryError           # или CrashOnOutOfMemoryError
-
-# Flight Recorder (always-on в production, ~1% overhead)
--XX:StartFlightRecording=disk=true,maxage=24h,maxsize=1g,dumponexit=true,filename=/var/log/flight.jfr
-
-# === Рекомендуемые ===
-
-# Контейнеры
--XX:+UseContainerSupport              # default в JDK 10+
-
-# Диагностика
--XX:+UnlockDiagnosticVMOptions
--XX:NativeMemoryTracking=summary      # 5-10% overhead, но invaluable
-
-# Encoding
--Dfile.encoding=UTF-8
+java '-Xlog:gc*:file=/data/gc-%p.log:time,uptime,level,tags:filecount=5,filesize=20m' \
+     -XX:StartFlightRecording=name=rolling,settings=default,disk=true,maxage=1h,maxsize=256m \
+     -jar app.jar
 ```
 
-> Главное правило: **GC-логи и heap dump on OOM** должны быть **всегда**. Без них post-mortem диагностика невозможна.
+Выгружайте доступный интервал через `jcmd <pid> JFR.dump name=rolling filename=/data/incident.jfr`. Ограничение размера может вытеснить данные раньше часа.
+
+При допустимом риске остановки и наличии места включите `-XX:+HeapDumpOnOutOfMemoryError` с `-XX:HeapDumpPath=/data/dumps` для заранее подготовленного каталога. Учитывайте конфиденциальность данных. При принудительном завершении процесса ядром JVM может не получить возможности записать дамп. Отдельно согласуйте поведение ExitOnOutOfMemoryError и политику перезапуска, чтобы избежать бесконечных рестартов.
 
 ## Q34. Что такое CDS/AppCDS и как это ускоряет запуск?
 
-**CDS** (`Class Data Sharing`) — механизм, который один раз сохраняет уже разобранные метаданные классов в shared archive (`.jsa`-файл), а при следующих запусках просто маппит этот файл в память (memory-mapped) вместо повторного парсинга классов из JAR. **AppCDS** распространяет это и на классы вашего приложения, а не только JDK. Выигрыш — за счёт того, что дорогая работа по разбору классов выполняется заранее, а не на каждом старте:
+**CDS** (`Class Data Sharing`) – механизм, который один раз сохраняет уже разобранные метаданные классов в shared archive (`.jsa`-файл), а при следующих запусках просто маппит этот файл в память (memory-mapped) вместо повторного парсинга классов из JAR. **AppCDS** распространяет это и на классы вашего приложения, а не только JDK. Выигрыш – за счёт того, что дорогая работа по разбору классов выполняется заранее, а не на каждом старте:
 
 ```bash
 # Шаг 1: Создание списка классов
@@ -1131,9 +935,9 @@ java -Xshare:on \
 **Что даёт CDS/AppCDS:**
 - Классы загружаются из memory-mapped archive → **быстрее**, чем parsing из JAR
 - Общая память между JVM-процессами на одном хосте (shared pages)
-- Экономия 20-40% startup time, 10-15% memory footprint
+- Выигрыш измеряют по времени старта, числу загруженных из архива классов и памяти нескольких процессов. Сверьте сборку JDK и classpath. Для диагностики используйте `-Xlog:cds=info,class+load=info`. При `-Xshare:on` недоступный архив может сорвать запуск.
 
-**Dynamic CDS (JDK 13+)** — автоматическое создание архива:
+**Dynamic CDS (JDK 13+)** – автоматическое создание архива:
 
 ```bash
 # Автоматический CDS при выходе
@@ -1145,35 +949,20 @@ java -XX:SharedArchiveFile=app-cds.jsa -jar app.jar
 
 ## Q35. Как работают Compressed Oops и Compressed Class Pointers?
 
-**Compressed Oops** (`Ordinary Object Pointers`) — оптимизация, при которой 64-битные указатели на объекты хранятся в виде **32-битных** значений (через сдвиг и base). Зачем: на 64-битной JVM ссылок в heap огромное количество, и хранить каждую в 8 байт расточительно. Сжатие до 4 байт заметно уменьшает размер объектов и улучшает попадания в кеш — отсюда и выигрыш в памяти и скорости:
+Compressed Oops позволяют хранить обычные ссылки на объекты кучи в компактной форме. Указатель на метаданные класса кодируется отдельно с помощью Compressed Class Pointers. Проверяйте оба флага независимо.
+
+Для ненулевой сжатой ссылки адрес можно представить как `base + (narrowOop << shift)`. При выравнивании 8 байт и сдвиге 3 теоретический диапазон 32-битного кода составляет 32 ГиБ. Доступный предел зависит от режима адресации, сборщика, выравнивания и размещения кучи.
 
 ```bash
-# Включены по умолчанию при heap < 32 GB
--XX:+UseCompressedOops        # default: true (если Xmx < 32 GB)
--XX:+UseCompressedClassPointers  # default: true
+java -XX:+PrintFlagsFinal -version 2>&1 | grep -E 'UseCompressedOops|UseCompressedClassPointers|ObjectAlignmentInBytes'
+java -Xlog:gc+heap+coops=debug -version
 ```
 
-**Как это работает:**
-- 32-бит pointer может адресовать 4 ГБ
-- С 8-байтовым выравниванием объектов: 4 ГБ × 8 = **32 ГБ** адресного пространства
-- JVM хранит `compressed_oop = real_address >> 3`, при использовании `real_address = compressed_oop << 3`
-
-**Почему это важно:**
-- Экономия **~30-40% heap** за счёт меньших указателей
-- При `-Xmx` > 32 ГБ Compressed Oops **выключаются** → объекты становятся больше
-- Парадокс: heap 31 ГБ может быть **эффективнее**, чем 33 ГБ
-
-```bash
-# Проверка
-java -XX:+PrintCompressedOopsMode -version
-# Вывод: heap address: 0x..., Compressed Oops mode: 32-bit
-```
-
-> На интервью: "не ставьте `-Xmx` между 32 и 38 ГБ — вы потеряете Compressed Oops и получите меньше полезного пространства, чем при 31 ГБ".
+Сравните фактический размер графа объектов с большим числом ссылок при двух конфигурациях. Массив примитивов и массив ссылок реагируют на ширину ссылок по-разному. При изменении выравнивания может вырасти объём заполнения между объектами.
 
 ## Q36. Что такое NUMA-aware GC и когда это важно?
 
-**NUMA** (`Non-Uniform Memory Access`) — архитектура многосокетных серверов, где у каждого CPU есть своя «локальная» память с быстрым доступом и «удалённая» (память соседнего сокета) с заметно более медленным. NUMA-aware GC старается размещать объекты в той памяти, которая локальна для потока, создающего объект, — чтобы приложение реже ходило за данными через медленный межсокетный интерконнект:
+**NUMA** (`Non-Uniform Memory Access`) – архитектура многосокетных серверов, где у каждого CPU есть своя «локальная» память с быстрым доступом и «удалённая» (память соседнего сокета) с заметно более медленным. NUMA-aware GC старается размещать объекты в той памяти, которая локальна для потока, создающего объект, – чтобы приложение реже ходило за данными через медленный межсокетный интерконнект:
 
 ```mermaid
 graph LR
@@ -1188,30 +977,24 @@ graph LR
 ```
 
 ```bash
-# NUMA-aware аллокация в G1 (default: true если NUMA detected)
+# Опция G1 для эксперимента на поддерживаемой платформе
 -XX:+UseNUMA
 
 # Проверка NUMA-топологии
 numactl --hardware
 # node distances:
 # node   0   1
-#   0:  10  21    ← доступ к remote node в 2x медленнее
+#   0:  10  21    относительная дистанция между узлами
 #   1:  21  10
 ```
 
-**Когда важно:**
-- Серверы с 2+ CPU sockets (физические серверы, bare metal)
-- Heap > 32 ГБ
-- Latency-sensitive приложения
+Проверьте видимую топологию, привязку потоков и разрешённые узлы памяти. NUMA-дистанции не заменяют измеренную задержку. Квота в два CPU не фиксирует размещение на одном сокете.
 
-**Когда НЕ важно:**
-- Контейнеры с CPU limit 1-4 cores (обычно на одном NUMA node)
-- Виртуальные машины с малым количеством vCPU
-- Облачные инстансы (обычно NUMA-прозрачны)
+При локальном создании и чтении данных размещение на том же узле может сократить число удалённых обращений. Если данные читает другой сокет или потоки мигрируют, выигрыш может исчезнуть. Сравните удалённые обращения, throughput и p99 с `-XX:+UseNUMA` и без него на одинаковом размещении.
 
 ## Q37. Какие anti-patterns JVM tuning звучат слабо на интервью?
 
-Общий знаменатель всех слабых ответов — отсутствие инженерного подхода: нет baseline, нет измерений, нет понимания root cause и trade-offs. Сильный кандидат всегда опирается на данные и формулирует условия, при которых решение работает.
+Общий знаменатель всех слабых ответов – отсутствие инженерного подхода: нет baseline, нет измерений, нет понимания root cause и trade-offs. Сильный кандидат всегда опирается на данные и формулирует условия, при которых решение работает.
 
 | Anti-pattern | Почему плохо | Лучше сказать |
 |-------------|-------------|---------------|
@@ -1219,17 +1002,17 @@ numactl --hardware
 | "Увеличили heap, стало лучше" (без метрик) | Нет baseline, нет proof | "p99 снизился с X до Y мс" |
 | "Нам помогло один раз → универсальное решение" | Нет понимания trade-offs | "Это работает при условии X, Y, Z" |
 | "Перешли на ZGC, всё починилось" | Игнорирование root cause | "Сначала снизили allocation rate, затем..." |
-| Игнорирование версии `JDK` | Разные JDK — разное поведение | "На JDK 21 с G1 мы получили..." |
-| "У нас нет GC-логов в production" | Диагностика невозможна | "GC-логи always-on, ~0 overhead" |
+| Игнорирование версии `JDK` | Разные JDK – разное поведение | "На JDK 21 с G1 мы получили..." |
+| Не проверили причины пауз | Нельзя связать задержку с фазой сборки | Сопоставили GC-лог или JFR с медленными запросами |
 
 ## Q38. Как дать сильный ответ по JVM tuning за 60 секунд?
 
-Структура **CDIC** (Context → Diagnostics → Intervention → Consequence):
+Учебный пример ответа с одной проверяемой гипотезой.
 
-> 1. **Контекст:** "E-commerce сервис, SLA p99 < 300ms, 5000 RPS, `JDK 21`, `G1`, heap 8 ГБ"
-> 2. **Диагностика:** "`JFR` + GC logs показали allocation rate 1.5 GB/s, частый promotion в Old Gen, mixed GC паузы до 450ms"
-> 3. **Изменение:** "Оптимизировали allocation hot-path (pooling буферов, lazy init), увеличили `-XX:G1NewSizePercent` до 40%, подняли `-XX:InitiatingHeapOccupancyPercent` до 55%"
-> 4. **Результат:** "p99 с 460ms до 180ms, allocation rate снизился до 500 MB/s, CPU +5%"
+> 1. Сервис обрабатывал 5000 запросов в секунду на JDK 21 с G1 и кучей 8 ГиБ. При цели p99 ниже 300 мс получили 460 мс.
+> 2. В JFR увидели выделения больших временных массивов при подсчёте контрольной суммы. По GC-логам проверили рост числа humongous-регионов и совпадение пауз с задержками.
+> 3. Убрали копирование массива, проверили корректность результата и повторили ту же нагрузку без изменения флагов.
+> 4. В повторных прогонах p99 снизился до 180 мс, темп выделения с 1,5 ГБ/с до 500 МБ/с. Ошибки и throughput остались на исходном уровне.
 
 Такой ответ показывает:
 - Понимание метрик и SLA
@@ -1237,21 +1020,21 @@ numactl --hardware
 - Знание конкретных JVM-механизмов
 - Измеримый результат
 
-> Подробнее об инженерном подходе к диагностике — в [Application Profiling](application-profiling-interview.md) и [JVM Fundamentals](../jvm/jvm-interview.md).
+> Подробнее об инженерном подходе к диагностике – в [Application Profiling](application-profiling-interview.md) и [JVM Fundamentals](../jvm/jvm-interview.md).
 
 ## See also
 
-- [Memory Management](memory-management-interview.md) — управление памятью, GC roots и диагностика утечек
-- [Application Profiling](application-profiling-interview.md) — JFR, async-profiler, flame graphs
-- [JVM Fundamentals](../jvm/jvm-interview.md) — архитектура JVM, ClassLoader, байткод
-- [Java Concurrency](../programming-languages/java/java-concurrency-interview.md) — многопоточность, lock contention, memory model
-- [Kubernetes](../devops/kubernetes-interview.md) — container-aware JVM, resource limits и OOM killer
-- [Spring Boot](../frameworks/spring/spring-boot-interview.md) — warm-up, startup time, Actuator-метрики
+- [Memory Management](memory-management-interview.md) – управление памятью, GC roots и диагностика утечек
+- [Application Profiling](application-profiling-interview.md) – JFR, async-profiler, flame graphs
+- [JVM Fundamentals](../jvm/jvm-interview.md) – архитектура JVM, ClassLoader, байткод
+- [Java Concurrency](../programming-languages/java/java-concurrency-interview.md) – многопоточность, lock contention, memory model
+- [Kubernetes](../devops/kubernetes-interview.md) – container-aware JVM, resource limits и OOM killer
+- [Spring Boot](../frameworks/spring/spring-boot-interview.md) – warm-up, startup time, Actuator-метрики
 
 - [Caching Performance](caching-performance-interview.md)
 - [Database Performance](database-performance-interview.md)
 - [Memory Management](memory-management-interview.md)
 - [Network Performance](network-performance-interview.md)
 - [Performance Testing](performance-testing-interview.md)
-- [CRaC](../jvm/crac-interview.md) — checkpoint/restore JVM для мгновенного старта (снимок прогретого процесса).
-- [JMH](jmh-microbenchmarking-interview.md) — измерение эффекта тюнинга на микроуровне без артефактов JIT
+- [CRaC](../jvm/crac-interview.md) – checkpoint/restore JVM для мгновенного старта (снимок прогретого процесса).
+- [JMH](jmh-microbenchmarking-interview.md) – измерение эффекта тюнинга на микроуровне без артефактов JIT
