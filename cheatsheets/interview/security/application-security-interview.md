@@ -15,28 +15,24 @@ aliases:
 prerequisites:
   - "[[application-security]]"
 next: []
-updated: "2026-10-05"
+updated: "2026-12-15"
 ---
 # Вопросы на собеседовании: Безопасность приложений
 
-Комплексное руководство по вопросам собеседования на тему `Application Security` для `Senior Java Developer`. Включает
-детальные объяснения концепций, практические примеры на `Java` + `Spring`, best practices и troubleshooting.
+Вопросы для Java-разработчика о защите приложения. Сквозной пример описывает сервис заказов. У покупателя есть учётная запись, у сотрудника поддержки есть право читать часть данных, а служба экспорта работает от своего имени.
 
-**Безопасность приложений** (`AppSec`) -- одна из ключевых тем на собеседованиях для Senior-разработчиков. Ожидается не только знание терминов, но и умение применять конкретные меры защиты в коде, понимание threat model и способность обосновать выбор решения с точки зрения бизнес-рисков. Тема тесно связана с [Spring Security](../frameworks/spring/spring-security-interview.md), [OWASP Top 10](owasp-top10-interview.md) и [OAuth 2.0](oauth2-interview.md).
+Примеры рассчитаны на Spring Boot 4.2, Spring Framework 7.1 и Spring Security 7.2. Фрагменты показывают отдельные решения. Учётные данные и адреса условные.
 
 ## Полезные ссылки
 
 ### Официальная документация
 
-- [OWASP Top 10](https://owasp.org/Top10/) -- список наиболее критичных рисков
-- [Spring Security Reference](https://docs.spring.io/spring-security/reference/) -- официальная документация Spring Security
-- [Java Security Documentation](https://docs.oracle.com/en/java/javase/17/security/) -- безопасность в JDK
-- [JWT.io](https://jwt.io/) -- визуальный debugger для JWT
-- [OWASP Cheat Sheet Series](https://cheatsheetseries.owasp.org/) -- практические руководства
-- [CORS with Spring (Baeldung)](https://www.baeldung.com/spring-cors) -- настройка CORS
-- [Spring Security CSRF (Baeldung)](https://www.baeldung.com/spring-security-csrf) -- защита от CSRF
-- [Spring Boot Bean Validation (Baeldung)](https://www.baeldung.com/spring-boot-bean-validation) -- валидация ввода
-- [Prevent XSS in Spring (Baeldung)](https://www.baeldung.com/spring-prevent-xss) -- защита от XSS
+- [OWASP Top 10, редакция 2025](https://owasp.org/Top10/2025/)
+- [Spring Security](https://docs.spring.io/spring-security/reference/)
+- [Проверка JWT](https://www.rfc-editor.org/rfc/rfc8725.html) и [защита OAuth](https://www.rfc-editor.org/rfc/rfc9700.html)
+- [TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446.html)
+- [OWASP Cheat Sheet Series](https://cheatsheetseries.owasp.org/)
+- [NIST Secure Software Development Framework](https://csrc.nist.gov/pubs/sp/800/218/final)
 
 ## Содержание
 
@@ -118,60 +114,41 @@ updated: "2026-10-05"
 
 ## Q1. (!) Что такое безопасность приложений и почему она важна?
 
-**Безопасность приложений** (`Application Security`, `AppSec`) -- комплекс мер и практик, направленных на защиту программного обеспечения от угроз, уязвимостей и атак, которые могут привести к несанкционированному доступу, утечке данных или нарушению работоспособности системы.
+AppSec объединяет решения, которые защищают данные, операции и доступность приложения на всём протяжении его жизни. Для заказа важны три разных исхода. Адрес видит только уполномоченный человек, сумму меняют по правилам магазина, покупатель может получить подтверждение.
 
 ### Почему безопасность важна?
 
-1. **Защита данных** -- предотвращение утечек персональных данных, финансовой информации, интеллектуальной собственности
-2. **Регуляторные требования** -- `GDPR`, `HIPAA`, `PCI DSS`, ФЗ-152 (для РФ)
-3. **Репутация и доверие** -- инцидент может стоить компании миллионы и потерю клиентов
-4. **Финансовые потери** -- стоимость устранения последствий взлома в разы превышает стоимость превентивных мер
-5. **Юридическая ответственность** -- штрафы и судебные иски
+Утечка адреса нарушает приватность. Ошибка в расчёте суммы может привести к неверному списанию. Если подтверждение недоступно, пользователь может повторить покупку. Команда оценивает последствия, учитывает применимые требования к данным и выбирает проверяемые меры защиты.
 
 ### Уровни безопасности
 
 ```mermaid
-graph TB
-    subgraph "Application Level"
-        A1[Валидация ввода]
-        A2[Аутентификация / Авторизация]
-        A3[Шифрование данных]
-        A4[Безопасный код]
-    end
-    subgraph "Infrastructure Level"
-        I1[Firewall / WAF]
-        I2[Network segmentation]
-        I3[TLS / mTLS]
-    end
-    subgraph "Data Level"
-        D1[Encryption at rest]
-        D2[Encryption in transit]
-        D3[Key management]
-    end
-    A1 --> I1
-    A3 --> D1
-    I3 --> D2
+flowchart LR
+    Customer[Покупатель] --> Orders[Заказы]
+    Support[Поддержка] --> Orders
+    Orders --> Store[(Хранилище)]
+    Store --> Export[Выгрузка]
 ```
 
-На собеседовании важно показать, что безопасность -- это не чеклист, а непрерывный процесс, встроенный в разработку.
+Приложение решает, какие поля увидит поддержка. Сеть ограничивает доступ к хранилищу. В хранилище действует отдельная роль выгрузки. Когда в отчёт добавляют телефон, нужно заново определить круг получателей, сроки хранения и правила удаления копий.
 
 ## Q2. Какие основные принципы безопасности приложений?
 
-Безопасность строится на нескольких фундаментальных принципах, которые задают рамку для любого технического решения. Главный из них — триада `CIA`: всё остальное (least privilege, fail secure и т. д.) лишь способы её обеспечить.
+Триада CIA описывает цели защиты. Минимальные права, безопасный отказ и разделение обязанностей помогают достичь этих целей.
 
 ### `CIA Triad`
 
-Три свойства, которые система обязана сохранять. Если ломается хотя бы одно — это инцидент безопасности.
+Приоритеты зависят от актива. Для публичного каталога особенно важны доступность и целостность цен.
 
 | Принцип | Описание | Пример |
 |---------|----------|--------|
 | `Confidentiality` | Защита от несанкционированного доступа | Шифрование, контроль доступа |
-| `Integrity` | Данные не изменены несанкционированно | Хэши, цифровые подписи, `HMAC` |
+| `Integrity` | Защита от несанкционированных изменений | HMAC или подпись с проверенным ключом |
 | `Availability` | Система доступна авторизованным пользователям | DDoS-защита, redundancy |
 
 ### `Principle of Least Privilege`
 
-Каждый пользователь и процесс получает минимум прав, необходимых для работы, — чтобы скомпрометированная учётка или сервис нанесли минимум ущерба:
+Каждый пользователь и процесс получает минимум прав, необходимых для работы, – чтобы скомпрометированная учётка или сервис нанесли минимум ущерба:
 
 - `RBAC` -- доступ по ролям
 - `Just-in-time` доступ -- временные привилегии
@@ -179,22 +156,9 @@ graph TB
 
 ### `Fail Secure`
 
-При ошибке система должна закрываться, а не открываться: непредвиденное исключение в проверке доступа должно приводить к отказу, а не к выдаче ресурса. Иначе любой сбой превращается в дыру:
+Если сервис политик недоступен, приложение не отдаёт закрытый документ. Различайте явный запрет и отсутствие решения. При явном запрете уместен `403`, при временной недоступности зависимости возможен `503`. Оба ответа должны обходиться без содержимого документа.
 
-```java
-public ResponseEntity<?> getResource(@PathVariable Long id) {
-    try {
-        if (!authService.hasAccess(currentUser(), id)) {
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
-        }
-        return ResponseEntity.ok(resourceService.findById(id));
-    } catch (Exception e) {
-        // Fail secure: при любой ошибке -- отказ, а не доступ
-        log.error("Access check failed for resource {}", id, e);
-        return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
-    }
-}
-```
+В тесте смоделируйте тайм-аут проверки доступа. Убедитесь, что код чтения файла не вызывался и что журнал позволяет отличить отказ политики от сбоя связи.
 
 ### `Separation of Duties`
 
@@ -202,22 +166,16 @@ public ResponseEntity<?> getResource(@PathVariable Long id) {
 
 ## Q3. (!) Что такое `Defense in Depth` и как применить в Java-приложении?
 
-**`Defense in Depth`** (эшелонированная защита) -- принцип многослойной безопасности, где каждый уровень предоставляет дополнительную защиту. Компрометация одного слоя не приводит к полному взлому.
+В эшелонированной защите каждая мера ограничивает последствия отказа другой. Одна общая ошибка конфигурации способна затронуть несколько мер, поэтому независимость проверяют отдельно.
 
 ```mermaid
-graph LR
-    Client[Клиент] --> WAF[WAF / CDN]
-    WAF --> LB[Load Balancer + TLS]
-    LB --> GW[API Gateway<br/>Rate limiting, Auth]
-    GW --> App[Spring Boot App<br/>Validation, AuthZ]
-    App --> DB[(БД<br/>Encryption at rest)]
-    
-    style WAF fill:#e74c3c,color:white
-    style LB fill:#e67e22,color:white
-    style GW fill:#f39c12,color:white
-    style App fill:#27ae60,color:white
-    style DB fill:#2980b9,color:white
+flowchart LR
+    Client[Клиент] --> GW[Шлюз]
+    GW --> App[Приложение Spring Boot]
+    App --> DB[(Заказы)]
 ```
+
+Шлюз может подтвердить личность клиента. Сервис знает, кому принадлежит заказ. Даже при ошибке в обработчике роль отчётности в БД должна оставаться доступной только для чтения.
 
 ### Слои защиты в Java/Spring-приложении
 
@@ -252,80 +210,42 @@ graph LR
 ### Пример разницы в коде
 
 ```java
-@Service
-@RequiredArgsConstructor
-public class BankingService {
+record Buyer(String subject) {}
+record OrderRequest(long orderId) {}
+```
 
-    private final PasswordEncoder passwordEncoder;
-    private final UserRepository userRepository;
+Клиент указывает номер заказа. Spring Security заполняет контекст по результату проверки учётных данных. В приложении с одним доверенным издателем JWT и включённым `@EnableMethodSecurity` чтение можно ограничить следующим образом.
 
-    // Аутентификация: ПРОВЕРКА ЛИЧНОСТИ
-    public User authenticate(String username, String password) {
-        User user = userRepository.findByUsername(username)
-                .orElseThrow(() -> new AuthenticationException("Invalid credentials"));
-        if (!passwordEncoder.matches(password, user.getPassword())) {
-            throw new AuthenticationException("Invalid credentials");
-        }
-        return user;
-    }
-
-    // Авторизация: ПРОВЕРКА ПРАВ
-    @PreAuthorize("hasRole('MANAGER') and #from.ownerId == authentication.principal.id")
-    public void transferMoney(Account from, Account to, BigDecimal amount) {
-        // Spring Security проверяет роль и владение аккаунтом
-        accountService.transfer(from, to, amount);
-    }
+```java
+@PreAuthorize("hasAuthority('SCOPE_orders.read')")
+public Optional<Order> read(long id, Authentication auth) {
+    return orders.findByIdAndOwnerId(id, auth.getName());
 }
 ```
+
+Здесь метод вызывается через Spring-прокси, а имя субъекта соответствует `sub`. Право на чтение проверяет аннотация. Репозиторий выбирает запись по номеру и владельцу из проверенного контекста. Для нескольких издателей идентификатор субъекта связывают с издателем. Для поддержки нужна отдельная политика.
 
 Подробнее о паттернах -- в [вопросах по аутентификации](authentication-authorization-patterns-interview.md), о Spring Security -- в [Spring Security](../frameworks/spring/spring-security-interview.md), об OAuth -- в [OAuth 2.0](oauth2-interview.md).
 
 ## Q5. Какие методы аутентификации существуют?
 
-Методы различаются по тому, **где хранится состояние** (на сервере или в токене) и **сколько факторов** проверяется. Выбор диктуется архитектурой: для монолита естественны сессии, для микросервисов и SPA — токены, для делегированного доступа — OAuth. Ниже — от простого к сложному.
+Различайте способ подтвердить личность, число факторов и то, как приложение узнаёт пользователя при следующих обращениях. Один вход с MFA может закончиться как созданием сессии, так и выпуском токенов.
 
 ### 1. `Basic Authentication`
 
-Простейший метод -- `username:password` в `Base64`:
-
-```http
-Authorization: Basic dXNlcjpwYXNzd29yZA==
-```
-
-`Base64` -- это кодирование, а не шифрование, поэтому учётные данные передаются практически открытым текстом. Проблемы: небезопасно без `HTTPS`, нет logout, пароль уходит при каждом запросе. Применимо разве что для внутренних сервисов за `TLS`.
+Basic передаёт пару имени и пароля в кодировке Base64 с запросом. Защиту канала обеспечивает HTTPS. Повторная передача долгоживущего пароля усложняет отзыв и повышает цену утечки заголовка. Если браузер сам прикладывает данные, учитывайте CSRF.
 
 ### 2. `Session-Based Authentication`
 
 Сервер создаёт сессию, отправляет `session ID` в cookie. Подходит для монолитных веб-приложений.
 
-```java
-@Configuration
-@EnableWebSecurity
-public class SecurityConfig {
+При успешном входе обновляйте идентификатор сессии, чтобы не продолжать сессию с заранее известным номером. Cookie с `Secure` передаётся по HTTPS, `HttpOnly` ограничивает чтение из JavaScript. Подберите `SameSite` под переходы между сайтами. При выходе инвалидируйте серверную сессию.
 
-    @Bean
-    public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
-        http
-            .authorizeHttpRequests(auth -> auth
-                .requestMatchers("/login", "/register").permitAll()
-                .anyRequest().authenticated()
-            )
-            .formLogin(form -> form
-                .loginPage("/login")
-                .defaultSuccessUrl("/dashboard")
-            )
-            .sessionManagement(session -> session
-                .maximumSessions(1) // одна сессия на пользователя
-                .maxSessionsPreventsLogin(true)
-            );
-        return http.build();
-    }
-}
-```
+Для нескольких реплик определите, где хранится сессия и как распространяется отзыв. Если реплики используют разные локальные хранилища, пользователь может потерять сессию после смены узла.
 
 ### 3. `Token-Based Authentication` (`JWT`)
 
-`Stateless`: сервер не хранит сессию, а проверяет подпись токена, который клиент шлёт в заголовке. Это снимает необходимость в общем хранилище сессий и потому идеально подходит для микросервисов и `SPA`.
+Ресурсный сервер может локально проверить подписанный JWT. Непрозрачный токен часто проверяют через introspection. Оба вида требуют защиты при передаче. Локальная проверка экономит сетевой вызов, но без дополнительных мер сервер узнает об отзыве только по истечении срока.
 
 ### 4. `OAuth 2.0` / `OpenID Connect`
 
@@ -333,416 +253,219 @@ public class SecurityConfig {
 
 ### 5. `Multi-Factor Authentication` (`MFA`)
 
-Комбинация двух и более факторов из разных категорий (знание + владение + биометрия). Смысл в том, что компрометация одного фактора (например, утечка пароля) не даёт доступа. Рекомендуется для критичных систем.
-
-```mermaid
-sequenceDiagram
-    participant U as Пользователь
-    participant App as Приложение
-    participant MFA as MFA Provider
-    U->>App: Логин + пароль
-    App->>App: Проверка пароля
-    App->>MFA: Запрос второго фактора
-    MFA->>U: SMS / TOTP код
-    U->>App: Ввод кода
-    App->>App: Проверка кода
-    App->>U: Доступ предоставлен
-```
+Для входа сотрудника можно сочетать пароль и подтверждение владения аппаратным ключом. Пароль и PIN относятся к знанию, поэтому два поля ввода сами по себе не дают MFA. Проверьте также восстановление доступа. Слабая процедура восстановления снижает пользу второго фактора.
 
 ## Q6. (!) Как реализовать безопасное хранение паролей?
 
-**Никогда не храните пароли в открытом виде!**
+При входе нужно проверить догадку о пароле. Восстанавливать исходный пароль для этого не требуется. В базе хранят результат специальной функции хэширования паролей и параметры проверки.
 
 ### Правильный подход: хэширование с солью
 
 ```java
-@Service
-@RequiredArgsConstructor
-public class UserService {
-
-    // Spring Security сам управляет солью и work factor
-    private final PasswordEncoder passwordEncoder;
-
-    public void createUser(String username, String plainPassword) {
-        String hashedPassword = passwordEncoder.encode(plainPassword);
-        User user = new User(username, hashedPassword);
-        userRepository.save(user);
-    }
-
-    public boolean authenticate(String username, String plainPassword) {
-        return userRepository.findByUsername(username)
-                .map(user -> passwordEncoder.matches(plainPassword, user.getPassword()))
-                .orElse(false);
-    }
-}
-
-@Configuration
-public class PasswordConfig {
-
-    @Bean
-    public PasswordEncoder passwordEncoder() {
-        // DelegatingPasswordEncoder поддерживает миграцию алгоритмов
-        return PasswordEncoderFactories.createDelegatingPasswordEncoder();
-    }
-}
+record Signup(String username, char[] password) {}
 ```
+
+Перед сохранением генерируют независимую случайную соль для каждой записи. Соль хранится рядом с результатом. Она препятствует повторному использованию одной вычисленной таблицы для многих пользователей. Стоимость отдельной попытки задают параметры алгоритма.
+
+В Spring Security передайте сервису настроенный `PasswordEncoder`. Внутри регистрации и входа используются разные операции.
+
+```java
+String encoded = encoder.encode(rawPassword);
+boolean accepted = encoder.matches(candidate, encoded);
+```
+
+Сравнение двух результатов `encode` некорректно из-за новой соли. Если `matches` вернул `true`, проверьте `upgradeEncoding(encoded)`. При необходимости пересчитайте хэш из только что подтверждённого пароля и обновите запись с проверкой версии. Так смена параметров не перезапишет параллельный сброс пароля.
 
 ### Сравнение алгоритмов
 
-| Алгоритм | Особенности | Рекомендация |
-|----------|-------------|--------------|
-| `bcrypt` | Адаптивный, встроенная соль, широко используется | Хороший выбор по умолчанию |
-| `scrypt` | Память-зависимый, дороже для атакующего | Лучше `bcrypt` для GPU-атак |
-| `Argon2` | Победитель `Password Hashing Competition`, настраиваемый | Рекомендуется для новых проектов |
-| `PBKDF2` | Стандарт NIST, поддержка в JDK | Приемлемо, но уступает `Argon2` |
+| Алгоритм | Выбор |
+|---|---|
+| Argon2id | Для новой системы. Начальный ориентир OWASP составляет 19 MiB, две итерации, одна линия параллелизма |
+| scrypt | Вариант с затратами памяти, если Argon2id недоступен |
+| bcrypt | Поддержка существующих записей. Учитывайте предел в 72 байта и поведение конкретной реализации |
+| PBKDF2 | Для сред с требованиями к проверенному криптографическому модулю подберите подходящие реализацию, PRF и стоимость |
+
+Быстрый SHA-256 с солью по-прежнему дёшев для массовой проверки догадок. Измеряйте стоимость входа на целевом оборудовании при ожидаемом числе одновременных запросов.
 
 ### Лучшие практики
 
-1. Используйте `DelegatingPasswordEncoder` -- поддерживает миграцию алгоритмов
-2. Увеличивайте work factor со временем (компенсация роста производительности железа)
-3. `Rate limiting` на логин -- защита от `brute-force`
-4. Не раскрывайте, существует ли пользователь (одинаковое сообщение "Invalid credentials")
+В `DelegatingPasswordEncoder` префикс `{id}` выбирает алгоритм. Согласуйте кодировщик новых записей и набор поддерживаемых старых. Фабричная конфигурация Spring и ваша политика выбора алгоритма могут различаться. Не записывайте пароль в лог, включая автоматически созданный `toString` объекта запроса.
+
+См. [рекомендации OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) и [Password Storage в Spring Security](https://docs.spring.io/spring-security/reference/features/authentication/password-storage.html).
 
 ## Q7. (!) Что такое `JWT` и как он работает?
 
-`JWT` (`JSON Web Token`) -- компактный, самодостаточный стандарт для передачи информации между сторонами в виде `JSON`-объекта, подписанного цифровой подписью.
+JWT представляет набор утверждений о субъекте. Защиту токена определяет способ упаковки. Рассмотрим подписанный JWS в компактной форме, который сервис заказов принимает как access token.
 
 ### Структура `JWT`: `header.payload.signature`
 
-```
-eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyMSIsInJvbGVzIjpbIlVTRVIiXX0.signature
-```
+Заголовок содержит параметры подписи, полезная нагрузка содержит утверждения, третья часть позволяет проверить целостность и происхождение при доверенном ключе. Base64url обратим. Для конфиденциальности содержимого существует JWE. В компактном JWE пять частей.
 
-**Header**: алгоритм и тип токена. **Payload**: claims (утверждения). **Signature**: подпись для проверки целостности.
+Пусть два API доверяют одному издателю. Токен для каталога может иметь верную подпись и действующий срок. Сервис заказов всё равно должен отклонить его, если в `aud` нет идентификатора заказов.
 
 ### Реализация в Spring Boot
 
-```java
-@Service
-public class JwtService {
-
-    @Value("${app.jwt.secret}")
-    private String secretKey;
-
-    @Value("${app.jwt.expiration-ms:3600000}")
-    private long expirationMs;
-
-    public String generateToken(UserDetails userDetails) {
-        return Jwts.builder()
-                .subject(userDetails.getUsername())
-                .claim("roles", userDetails.getAuthorities().stream()
-                        .map(GrantedAuthority::getAuthority).toList())
-                .issuedAt(new Date())
-                .expiration(new Date(System.currentTimeMillis() + expirationMs))
-                .signWith(getSigningKey())
-                .compact();
-    }
-
-    public Claims validateToken(String token) {
-        return Jwts.parser()
-                .verifyWith(getSigningKey())
-                .build()
-                .parseSignedClaims(token)
-                .getPayload();
-    }
-
-    private SecretKey getSigningKey() {
-        return Keys.hmacShaKeyFor(Decoders.BASE64.decode(secretKey));
-    }
-}
+```text
+Сервис заказов и каталог используют одного издателя.
+У каждого сервиса свой идентификатор ресурса.
 ```
+
+Пример для OAuth2 Resource Server с поддержкой JWT.
+
+```yaml
+spring:
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: https://id.example.org
+          audiences: orders
+```
+
+Задайте допустимые алгоритмы и источник ключей в доверенной конфигурации. Проверяйте подпись, `iss`, `aud`, срок `exp` и начало действия `nbf`, когда оно задано. Если профиль требует обязательного `exp` или конкретного типа токена, отдельно отклоняйте отсутствие обязательных утверждений и неподходящий тип. Проверка времени присутствующего поля не гарантирует его наличия.
+
+Для права чтения потребуется ещё `SCOPE_orders.read` и проверка доступа к конкретной записи. ID token для входа клиента имеет другое назначение. См. [Spring Security Resource Server](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html).
 
 ### Преимущества и недостатки
 
-| Преимущества | Недостатки |
-|-------------|-----------|
-| `Stateless` -- не нужна серверная сессия | Нельзя отозвать до истечения `exp` |
-| Самодостаточный -- содержит все claims | Размер больше, чем session ID |
-| Кросс-доменный -- работает между сервисами | Компрометация секрета -- катастрофа |
-| Масштабируемый | Не храните чувствительные данные в payload |
-
-**На собеседовании часто спрашивают**: как отозвать `JWT`? Ответ: blacklist (например, в `Redis`), короткий `TTL` + refresh-токен, или переход на opaque tokens с introspection.
+Локальная проверка снижает зависимость от доступности сервера авторизации при каждом запросе. Цена такого решения проявляется при отзыве прав. Ограничивайте срок действия, планируйте обновление ключей и решите, нужен ли для чувствительной операции дополнительный запрос актуального состояния.
 
 ## Q8. Как реализовать refresh-токены?
 
-Refresh-токен -- долгоживущий токен, который обменивается на новый access-токен, когда тот истёк. Он решает дилемму: access-токен делают короткоживущим (15 мин), чтобы ограничить ущерб от его утечки, но тогда пользователю пришлось бы логиниться каждые 15 минут. Refresh-токен (живёт дни) обновляет access автоматически в фоне -- пользователь логинится один раз.
+Клиент предъявляет access token ресурсному серверу. Для продолжения сессии без нового ввода пароля клиент может запросить у сервера авторизации следующую пару токенов. Выдача refresh token зависит от политики и риска.
 
 ```mermaid
 sequenceDiagram
-    participant Client
-    participant Auth as Auth Server
-    participant API as Resource Server
-    
-    Client->>Auth: POST /login (credentials)
-    Auth->>Client: access_token (15 мин) + refresh_token (7 дней)
-    
-    Client->>API: GET /api/data + access_token
-    API->>Client: 200 OK
-    
-    Note over Client,API: access_token истёк
-    Client->>API: GET /api/data + expired access_token
-    API->>Client: 401 Unauthorized
-    
-    Client->>Auth: POST /refresh + refresh_token
-    Auth->>Client: new access_token + new refresh_token
+    participant C as Клиент
+    participant A as Сервер авторизации
+    participant R as Заказы
+    C->>R: Запрос с истёкшим access token
+    R-->>C: 401 invalid_token
+    C->>A: Запрос обновления
+    C->>A: Повтор того же запроса
 ```
 
-```java
-@RestController
-@RequiredArgsConstructor
-public class AuthController {
+Для публичного клиента [RFC 9700, раздел 4.14](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14) требует привязки refresh token к отправителю либо ротации с обнаружением повтора. Во втором варианте действуйте так.
 
-    private final JwtService jwtService;
-    private final RefreshTokenService refreshTokenService;
+1. Сохраните отпечаток случайного токена, семейство, клиента, выданные права, ресурсы и срок. Проверьте привязки и действительность выдачи при обновлении.
+2. В одной транзакции с блокировкой семейства пометьте текущий токен использованным и сохраните преемника. Ограничьте права исходной выдачей. Ответ отправляйте после фиксации.
+3. Сохраните связь с использованным токеном. При его повторном предъявлении отзовите активный refresh token семейства, зафиксируйте отзыв до возврата ошибки и потребуйте повторную авторизацию. Простое удаление записи теряет эту связь.
 
-    @PostMapping("/auth/refresh")
-    public TokenResponse refreshToken(@RequestBody RefreshTokenRequest request) {
-        RefreshToken refreshToken = refreshTokenService
-                .findByToken(request.refreshToken())
-                .orElseThrow(() -> new TokenRefreshException("Invalid refresh token"));
-
-        refreshTokenService.verifyExpiration(refreshToken);
-
-        // Ротация: старый refresh token инвалидируется
-        refreshTokenService.deleteByToken(refreshToken.getToken());
-
-        String newAccessToken = jwtService.generateToken(refreshToken.getUser());
-        RefreshToken newRefreshToken = refreshTokenService.createRefreshToken(
-                refreshToken.getUser().getId());
-
-        return new TokenResponse(newAccessToken, newRefreshToken.getToken());
-    }
-}
-```
-
-**Ключевой момент -- ротация refresh-токенов.** При каждом обновлении старый refresh-токен удаляется и выдаётся новый. Это защищает от replay-атак: если украденный токен уже был использован легитимным клиентом, повторная попытка с ним провалится. А если злоумышленник применил его первым, легитимный клиент получит отказ и инцидент станет заметен (token reuse detection).
+Если клиент одновременно обновляет токен в двух вкладках, возможен такой же повтор. Объединяйте конкурирующие запросы обновления на клиенте. Продумайте потерю ответа. Отзыв семейства сам по себе не выключает уже выданный автономный access token. Для refresh cookie учитывайте CSRF.
 
 ## Q9. (!) Как защититься от `SQL`-инъекций?
 
-`SQL`-инъекция -- атака, при которой пользовательский ввод попадает в `SQL`-запрос как часть кода, а не как данные, и злоумышленник через это выполняет произвольный `SQL`. Корень проблемы один: конкатенация ввода в текст запроса. Основная защита -- параметризованные запросы, где ввод всегда передаётся отдельно от кода и не может изменить структуру запроса.
+Параметр связывает значение с местом в заранее определённом запросе. Имя колонки и направление сортировки входят в структуру SQL, поэтому для них требуется отдельное решение.
 
 ### Уязвимый код
 
 ```java
-// НИКОГДА НЕ ДЕЛАЙТЕ ТАК!
-public User findUser(String username) {
-    String query = "SELECT * FROM users WHERE username = '" + username + "'";
-    return jdbcTemplate.queryForObject(query, User.class);
-}
-// Атака: username = "' OR '1'='1" → SELECT * FROM users WHERE username = '' OR '1'='1'
+record OrderFilter(String status, String sortField) {}
 ```
+
+Если вставить оба поля конкатенацией в текст SQL, клиент будет влиять на синтаксис. В этом примере статус является значением, а сортировка должна выбрать один из двух заранее определённых фрагментов.
 
 ### Защита: `Prepared Statements`
 
 ```java
-@Repository
-public class UserRepository {
-
-    private final JdbcTemplate jdbcTemplate;
-
-    public Optional<User> findByUsername(String username) {
-        String sql = "SELECT id, username, password FROM users WHERE username = ?";
-        try {
-            return Optional.ofNullable(
-                    jdbcTemplate.queryForObject(sql, new Object[]{username},
-                            (rs, rowNum) -> new User(
-                                    rs.getLong("id"),
-                                    rs.getString("username"),
-                                    rs.getString("password")
-                            )));
-        } catch (EmptyResultDataAccessException e) {
-            return Optional.empty();
+String orderBy = switch (filter.sortField()) {
+    case "date" -> "created_at";
+    case "amount" -> "amount";
+    default -> throw new IllegalArgumentException("Unknown sort");
+};
+String sql = "select id from orders where status = ? order by " + orderBy;
+try (PreparedStatement ps = connection.prepareStatement(sql)) {
+    ps.setString(1, filter.status());
+    try (ResultSet rows = ps.executeQuery()) {
+        while (rows.next()) {
+            ids.add(rows.getLong(1));
         }
     }
 }
 ```
 
+Проверяйте обязательность полей до вызова. В строку попадает только константа приложения. Для `LIKE` решите отдельно, означают ли знаки процента и подчёркивания шаблон или обычный текст.
+
 ### Защита: `Spring Data JPA`
 
+В Spring Data JPA метод `findByOwnerIdAndStatus(String ownerId, String status)` связывает значения. Для явного JPQL применяйте именованные параметры.
+
 ```java
-public interface UserRepository extends JpaRepository<User, Long> {
-
-    // Безопасно: Spring Data генерирует параметризованный запрос
-    Optional<User> findByUsername(String username);
-
-    // Безопасно: @Query с именованными параметрами
-    @Query("SELECT u FROM User u WHERE u.email = :email AND u.active = true")
-    Optional<User> findActiveByEmail(@Param("email") String email);
-}
+@Query("select o from OrderEntity o where o.ownerId = :owner and o.status = :status")
+List<OrderEntity> visible(@Param("owner") String owner, @Param("status") String status);
 ```
 
 ### Дополнительные меры
 
-Параметризация закрывает 99% случаев; остальные меры -- эшелонированная защита на случай ошибки или экзотики (например, когда динамическим должно быть имя таблицы, а его параметром не передать).
-
-1. **Валидация ввода** -- whitelist допустимых символов; для динамических идентификаторов (имя таблицы/колонки) сверка со списком разрешённых, а не экранирование
-2. **Least Privilege** -- учётная запись БД с минимальными правами: даже при успешной инъекции атакующий не сможет, например, дропнуть таблицу
-3. **ORM** -- `JPA`/`Hibernate` параметризуют запросы по умолчанию, но JPQL/native-конкатенация всё равно уязвима
-4. **Никогда** не конкатенируйте пользовательский ввод в `SQL` -- это правило без исключений
+Берите владельца из контекста. Ограничьте права роли БД и объём выборки. ORM допускает ручную сборку запросов, поэтому проверяйте и собственный JPQL, и native SQL. См. [OWASP SQL Injection Prevention](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html).
 
 ## Q10. (!) Как защититься от `XSS`-атак?
 
-`XSS` (`Cross-Site Scripting`) -- внедрение вредоносного скрипта в веб-страницу, который выполняется в браузере жертвы с её правами: крадёт cookie/токены, выполняет действия от её имени, подменяет содержимое страницы. Как и SQL-инъекция, это смешение данных и кода, только на стороне браузера. Главная защита -- **контекстно-зависимое экранирование вывода**: любой пользовательский ввод должен попадать в HTML как текст, а не как разметка.
+При XSS браузер интерпретирует недоверенные данные как активное содержимое страницы. Выбор защиты определяется местом вывода.
 
 ### Типы `XSS`
 
-| Тип | Описание | Пример |
-|-----|----------|--------|
-| `Stored XSS` | Скрипт сохраняется на сервере (в БД) | Комментарий с `<script>` |
-| `Reflected XSS` | Скрипт отражается в ответе сервера | `URL` с вредоносным параметром |
-| `DOM-based XSS` | Скрипт модифицирует `DOM` в браузере | `innerHTML` с пользовательским вводом |
+Сохранённый комментарий возвращается в следующих запросах (stored). Отражённое значение поиска появляется в текущем ответе (reflected). Клиентский скрипт тоже может передать данные в опасную операцию с DOM (DOM-based). Эти признаки могут сочетаться.
 
 ### Защита в Spring / Thymeleaf
 
-```java
-// 1. Thymeleaf автоматически экранирует вывод
-// БЕЗОПАСНО: th:text экранирует HTML
-// <div th:text="${post.content}"></div>
-
-// НЕБЕЗОПАСНО: th:utext НЕ экранирует — избегайте!
-// <div th:utext="${post.content}"></div>
-
-// 2. Санитизация на сервере с OWASP Java Encoder
-import org.owasp.encoder.Encode;
-
-@Service
-public class ContentService {
-
-    public String sanitize(String userInput) {
-        return Encode.forHtml(userInput);
-    }
-
-    public String sanitizeForJs(String userInput) {
-        return Encode.forJavaScript(userInput);
-    }
-}
-
-// 3. Использование Jsoup для очистки HTML
-import org.jsoup.Jsoup;
-import org.jsoup.safety.Safelist;
-
-public String cleanHtml(String dirtyHtml) {
-    // Разрешаем только безопасные теги
-    return Jsoup.clean(dirtyHtml, Safelist.basic());
-}
+```html
+<p id="comment"></p>
 ```
+
+Для обычного текста в HTML-элементе используйте `<p th:text="${comment}"></p>`. В клиентском коде присвойте строку свойству `textContent`. Строка `<b>чай</b>` отобразится вместе со скобками, как и ожидал автор заметки.
+
+Если редактор поддерживает выделение жирным, нужен другой контракт. Очистите фрагмент HTML библиотекой с узким перечнем разрешённых тегов, атрибутов и схем ссылок. Только результат этой обработки можно выводить как разметку. `th:utext` самостоятельно ничего не очищает.
+
+Для ссылок проверяйте назначение и схему, кодируйте компоненты URL и учитывайте контекст HTML-атрибута. Не вставляйте произвольный текст в обработчик события. HTML-экранирование не даёт гарантий в JavaScript.
 
 ### Настройка `CSP` для защиты от `XSS`
 
-```java
-@Bean
-public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
-    http.headers(headers -> headers
-            .contentSecurityPolicy(csp -> csp
-                    .policyDirectives("default-src 'self'; script-src 'self'; style-src 'self'"))
-            .xssProtection(xss -> xss.headerValue(
-                    XXssProtectionHeaderWriter.HeaderValue.ENABLED_MODE_BLOCK))
-    );
-    return http.build();
-}
-```
+Политика скриптов ограничивает выполнение кода в браузере. Подберите её под страницу и проверьте режим применения в [Q22](#q22-что-такое-content-security-policy-csp). Основа защиты описана в [OWASP XSS Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html).
 
 ## Q11. (!) Что такое `CSRF` и как от него защититься?
 
-`CSRF` (`Cross-Site Request Forgery`) -- атака, при которой злоумышленник заставляет аутентифицированного пользователя выполнить нежелательное действие на доверенном сайте. Работает из-за того, что браузер автоматически прикрепляет cookie сессии к любому запросу на `bank.com`, даже если запрос инициирован со страницы `evil.com`. Защита строится на том, чтобы сервер мог отличить «свой» запрос от чужого: CSRF-токен, который атакующий не может прочитать, и/или `SameSite`-cookie, которые браузер не отправляет с чужого origin.
+CSRF возникает, когда сторонняя страница может инициировать действие от лица пользователя за счёт автоматически приложенных браузером учётных данных. Прочитать cookie или ответ сервера для этого не требуется.
 
 ```mermaid
 sequenceDiagram
-    participant Victim as Жертва
-    participant Bank as Банк (bank.com)
-    participant Evil as Атакующий (evil.com)
-    
-    Victim->>Bank: Логин (получает session cookie)
-    Evil->>Victim: Ссылка на evil.com
-    Victim->>Evil: Открывает evil.com
-    Evil->>Victim: Скрытая форма: POST bank.com/transfer
-    Victim->>Bank: POST /transfer (cookie отправляется автоматически!)
-    Bank->>Bank: Перевод выполнен
+    participant B as Браузер с открытой сессией
+    participant S as Магазин
+    B->>S: POST изменения адреса
+    Note over B,S: Правила cookie допускают отправку сессии
 ```
+
+Серверу нужно отличить намеренное действие в приложении от запроса, инициированного другой страницей.
 
 ### Защита в Spring Security
 
-Начиная с `Spring Security 4.x`, `CSRF`-защита включена по умолчанию для session-based приложений.
+В стандартной servlet-цепочке Spring Security CSRF включена для небезопасных методов. Оставьте защиту для cookie-сессий. Форма передаёт полученный от приложения токен в скрытом поле, JavaScript может вернуть его в предусмотренном заголовке. Сервер сверяет значение до изменения адреса.
 
-```java
-@Configuration
-@EnableWebSecurity
-public class SecurityConfig {
-
-    @Bean
-    public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
-        http
-            // Для веб-приложений с сессиями: CSRF включён по умолчанию
-            .csrf(csrf -> csrf
-                .csrfTokenRepository(CookieCsrfTokenRepository.withHttpOnlyFalse())
-                .csrfTokenRequestHandler(new CsrfTokenRequestAttributeHandler())
-            );
-        return http.build();
-    }
-}
-```
+При проверке на фикстуре сравните два POST с одной сессией. Без токена ожидается отказ и сохранение старого адреса. С действительным токеном всё ещё нужны права на объект. Избегайте изменений состояния через GET.
 
 ### Когда можно отключить `CSRF`?
 
-Для `stateless REST API` с токенной аутентификацией (`JWT` в заголовке `Authorization`) `CSRF` не нужен. Причина прямо следует из механики атаки: токен в заголовке `Authorization` браузер сам не подставляет (в отличие от cookie), значит, страница `evil.com` не сможет его приложить -- подделать запрос нечем. Защита нужна именно там, где аутентификация держится на cookie.
-
-```java
-// Для stateless REST API
-http.csrf(csrf -> csrf.disable())
-    .sessionManagement(session -> session
-        .sessionCreationPolicy(SessionCreationPolicy.STATELESS));
-```
+Рассматривайте исключение только для выделенной цепочки, где все клиенты явно ставят Bearer в Authorization и отсутствуют автоматически присылаемые полномочия. Проверьте также резервные способы входа. Статус `STATELESS` не исключает JWT в cookie.
 
 ### `SameSite` cookies
 
-```java
-@Bean
-public CookieSerializer cookieSerializer() {
-    DefaultCookieSerializer serializer = new DefaultCookieSerializer();
-    serializer.setSameSite("Strict"); // или "Lax"
-    serializer.setUseSecureCookie(true);
-    serializer.setUseHttpOnlyCookie(true);
-    return serializer;
-}
-```
+`Strict` и `Lax` ограничивают часть межсайтовых отправок. Для `None` требуется `Secure`. Соседние поддомены могут быть разными origin в пределах одного сайта. `HttpOnly` ограничивает чтение, но не автоматическую отправку cookie. См. [Spring Security CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html).
 
 ## Q12. Как защититься от `Deserialization`-атак?
 
-Десериализация недоверенных данных -- одна из самых опасных уязвимостей в Java (`OWASP A8`). Опасность в том, что `ObjectInputStream.readObject()` восстанавливает граф объектов и при этом вызывает их методы (`readObject`, `readResolve`, финализаторы). Подобрав цепочку классов в classpath (gadget chain, например из Apache Commons Collections), атакующий через специально собранный байтовый поток добивается выполнения произвольного кода (`RCE`) ещё до того, как вы что-либо проверите. Главный вывод: **не десериализуйте недоверенные данные нативной Java-сериализацией вообще** -- используйте JSON.
+При восстановлении графа Java-объектов возможен вызов пользовательских методов до возврата из `readObject`. Проверка типа результата и обработка исключения происходят слишком поздно для предотвращения таких эффектов.
 
 ### Правила защиты
 
 ```java
-// ОПАСНО: никогда не десериализуйте из недоверенного источника
-ObjectInputStream ois = new ObjectInputStream(untrustedInput);
-Object obj = ois.readObject(); // RCE!
-
-// БЕЗОПАСНО: используйте JSON вместо Java Serialization
-@RestController
-public class ApiController {
-
-    private final ObjectMapper objectMapper;
-
-    @PostMapping("/api/data")
-    public ResponseEntity<?> processData(@Valid @RequestBody DataRequest request) {
-        // Jackson десериализует JSON — безопаснее, чем Java Serialization
-        // @Valid обеспечивает валидацию
-        return ResponseEntity.ok(service.process(request));
-    }
-}
+record Line(String sku, int quantity) {}
 ```
+
+Для внешнего обмена выберите ограниченную схему, например JSON с явно заданным типом `Line`. Запретите произвольный выбор класса по данным клиента. Ограничьте размер документа, вложенность и длину строк до построения объекта. Затем проверьте формат артикула и диапазон количества. Для доверенных разновидностей используйте закрытое отображение идентификатора на тип.
 
 ### Если Java Serialization неизбежна
 
-```java
-// Whitelist разрешённых классов
-ObjectInputFilter filter = ObjectInputFilter.Config.createFilter(
-        "com.myapp.model.*;!*"); // разрешаем только свои классы
-ObjectInputStream ois = new ObjectInputStream(input);
-ois.setObjectInputFilter(filter);
-```
-
-Подробнее о сериализации -- в [Java Serialization](../programming-languages/java/java-serialization-interview.md).
+Для совместимости с внутренним старым форматом задайте `ObjectInputFilter` до первого чтения. Ограничьте классы всего графа, глубину, число ссылок, длины массивов и байты. Отклоняйте неизвестные типы. Отдельно ограничьте размер входного потока и проверьте его происхождение. Фильтр не устраняет побочные эффекты разрешённых классов. См. [OWASP Deserialization](https://cheatsheetseries.owasp.org/cheatsheets/Deserialization_Cheat_Sheet.html).
 
 ## Q13. Как защититься от `SSRF` (`Server-Side Request Forgery`)?
 
@@ -758,309 +481,200 @@ ois.setObjectInputFilter(filter);
 
 ## Q14. Как защититься от `Injection`-атак помимо `SQL`?
 
-Инъекции -- это всегда одна и та же ошибка в разных интерпретаторах: пользовательский ввод смешивается с командой/запросом и меняет её смысл. SQL -- лишь самый известный случай; та же логика бьёт по shell, LDAP, логам, XML, шаблонизаторам. И защита везде одна: **разделять данные и команду** (параметризованные API, builder-ы) либо, где это невозможно, валидировать ввод по whitelist. Ниже -- три типичных не-SQL варианта.
+У каждого интерпретатора своя грамматика. Задайте операцию в коде. Пользовательские данные передавайте через API для значений либо выбирайте заранее утверждённый вариант.
 
 ### `OS Command Injection`
 
 ```java
-// ОПАСНО:
-Runtime.getRuntime().exec("ping " + userInput);
-
-// БЕЗОПАСНО: whitelist и ProcessBuilder
-public void ping(String host) {
-    if (!host.matches("[a-zA-Z0-9.\\-]+")) {
-        throw new IllegalArgumentException("Invalid host");
-    }
-    new ProcessBuilder("ping", "-c", "1", host).start();
-}
+enum Format { PDF, PNG }
 ```
+
+Если отчёт можно получить библиотекой, вызовите её напрямую. Когда нужен внешний конвертер, зафиксируйте исполняемый файл и набор флагов. Передавайте аргументы по отдельности через `ProcessBuilder` без командной оболочки. Сопоставляйте формат с константой, путь создавайте на сервере. Отдельный аргумент всё ещё может иметь смысл параметра самого конвертера.
 
 ### `LDAP Injection`
 
-```java
-// ОПАСНО: конкатенация
-String filter = "(uid=" + username + ")";
-
-// БЕЗОПАСНО: LdapQueryBuilder в Spring LDAP
-LdapQuery query = LdapQueryBuilder.query()
-        .where("uid").is(username);
-ldapTemplate.search(query, mapper);
-```
+Для фильтра поиска передавайте данные как аргументы параметризованного фильтра. Например, перегрузка `DirContext.search` принимает шаблон `(uid={0})` и массив значений. Имя атрибута фиксирует разработчик. Для составного имени DN действует другая грамматика, применяйте `Rdn` и `LdapName`.
 
 ### `Log Injection`
 
-```java
-// ОПАСНО: лог-инъекция (CRLF injection для подделки записей)
-log.info("User login: " + username);
-
-// БЕЗОПАСНО: санитизация
-log.info("User login: {}", username.replaceAll("[\\r\\n]", "_"));
-```
-
-Общий принцип: **никогда** не передавайте пользовательский ввод напрямую в команды, запросы или логи без валидации.
+В журнале отделяйте поля события от текста. Если клиент прислал комментарий с переводом строки, одна операция должна остаться одной записью. Используйте сериализатор формата журнала, ограничьте длину и исключите секреты. Подстановка `{}` сама по себе не кодирует управляющие символы.
 
 ## Q15. (!) Как реализовать шифрование данных в Java?
 
-В JDK шифрование делается через `javax.crypto` (`Cipher`, `KeyGenerator`, `SecretKey`). Для шифрования данных применяют симметричный `AES`, причём в режиме `GCM` -- он даёт authenticated encryption (конфиденциальность + защита от подмены). Три практических правила, которые на собеседовании ценят выше, чем сам факт «использую AES»:
-
-- **Случайный IV на каждое шифрование** и его нельзя переиспользовать с одним ключом (для GCM повтор IV катастрофичен -- раскрывает ключ аутентификации).
-- **IV не секрет** -- его кладут рядом с шифротекстом (в примере он добавляется в начало).
-- **Ключи -- из защищённого хранилища** (`Vault`/`KMS`), не хардкод и не в коде.
+Для конфиденциальности и обнаружения изменений используйте аутентифицированное шифрование, например AES-GCM через JCA. Сервис получает ключ из управляемого хранилища или работает с ключом данных, защищённым ключом KMS. В запись включают версию формата, идентификатор ключа, IV и шифротекст с тегом.
 
 ### Симметричное шифрование (`AES`)
 
 ```java
-import javax.crypto.Cipher;
-import javax.crypto.KeyGenerator;
-import javax.crypto.SecretKey;
-import javax.crypto.spec.GCMParameterSpec;
-import java.security.SecureRandom;
-import java.util.Base64;
+record OrderRef(long id) {}
+record Note(long orderId, String text) {}
+```
 
-public class AesEncryption {
+Пусть текст заметки секретен, а номер заказа известен и должен быть связан с текстом. Передайте ожидаемый номер в качестве дополнительных аутентифицируемых данных (AAD) при обеих операциях. Получайте его из доверенного контекста чтения.
 
-    private static final String ALGORITHM = "AES/GCM/NoPadding";
-    private static final int GCM_TAG_LENGTH = 128;
-    private static final int GCM_IV_LENGTH = 12;
+```java
+record Box(byte[] iv, byte[] ciphertext) {}
 
-    public static byte[] encrypt(byte[] data, SecretKey key) throws Exception {
-        byte[] iv = new byte[GCM_IV_LENGTH];
-        new SecureRandom().nextBytes(iv);
+static Box seal(SecretKey key, byte[] aad, byte[] plain, SecureRandom rng)
+        throws GeneralSecurityException {
+    byte[] iv = new byte[12];
+    rng.nextBytes(iv);
+    Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+    c.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(128, iv));
+    c.updateAAD(aad);
+    return new Box(iv, c.doFinal(plain));
+}
 
-        Cipher cipher = Cipher.getInstance(ALGORITHM);
-        cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_LENGTH, iv));
-        byte[] encrypted = cipher.doFinal(data);
-
-        // Prepend IV to ciphertext
-        byte[] result = new byte[iv.length + encrypted.length];
-        System.arraycopy(iv, 0, result, 0, iv.length);
-        System.arraycopy(encrypted, 0, result, iv.length, encrypted.length);
-        return result;
-    }
-
-    public static byte[] decrypt(byte[] encryptedData, SecretKey key) throws Exception {
-        byte[] iv = Arrays.copyOfRange(encryptedData, 0, GCM_IV_LENGTH);
-        byte[] ciphertext = Arrays.copyOfRange(encryptedData, GCM_IV_LENGTH, encryptedData.length);
-
-        Cipher cipher = Cipher.getInstance(ALGORITHM);
-        cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_LENGTH, iv));
-        return cipher.doFinal(ciphertext);
-    }
-
-    public static SecretKey generateKey() throws Exception {
-        KeyGenerator keyGen = KeyGenerator.getInstance("AES");
-        keyGen.init(256);
-        return keyGen.generateKey();
-    }
+static byte[] open(SecretKey key, byte[] aad, Box box)
+        throws GeneralSecurityException {
+    Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+    c.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, box.iv()));
+    c.updateAAD(aad);
+    return c.doFinal(box.ciphertext());
 }
 ```
 
-**Важно**: используйте `AES/GCM/NoPadding` (authenticated encryption) вместо устаревшего `AES/ECB` или `AES/CBC`. `GCM` обеспечивает и конфиденциальность, и целостность данных.
+Число 128 задаёт длину тега в битах. При неверном теге отклоните запись. До успешной проверки не выдавайте открытый текст. В примере массивы принадлежат вызывающему коду. На границе компонентов защитите их от изменения.
+
+IV можно хранить открыто. Повтор пары ключ и IV опасен для конфиденциальности и целостности. Случайный 96-битный IV даёт вероятностную гарантию. Учитывайте суммарное число операций всех реплик под ключом, ограничьте объём и планируйте ротацию. При детерминированном распределении уникальных значений исключите повтор после перезапуска или восстановления резервной копии. См. [OWASP Cryptographic Storage](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html).
 
 ## Q16. В чём разница между симметричным и асимметричным шифрованием?
 
-Коротко: **симметричное** использует один общий ключ для шифрования и расшифровки (быстро, но возникает проблема -- как безопасно передать ключ обеим сторонам); **асимметричное** использует пару ключей -- публичный шифрует, приватный расшифровывает (решает проблему передачи ключа, но медленно). Поэтому на практике их комбинируют: асимметрией обмениваются симметричным ключом, а данные шифруют симметрией.
+При симметричном шифровании участники знают общий секрет. При шифровании для получателя открытым ключом, например RSA-OAEP, для расшифрования нужен закрытый ключ получателя. Подпись служит другой цели. Подписывает владелец закрытого ключа, проверить результат можно открытым ключом.
 
-| Параметр | Симметричное (`AES`) | Асимметричное (`RSA`) |
-|----------|---------------------|----------------------|
-| Ключи | Один общий ключ | Пара: публичный + приватный |
-| Скорость | Быстрое | Медленное (в 100-1000x) |
-| Применение | Шифрование данных | Обмен ключами, цифровые подписи |
-| Проблема | Безопасная передача ключа | Размер сообщения ограничен |
+| Задача | Пример | Что нужно проверить |
+|---|---|---|
+| Защитить большой поток данных | AES-GCM | Порядок выдачи IV и проверку тега |
+| Согласовать общий секрет | ECDHE | Подлинность участников обмена |
+| Подтвердить автора | Цифровая подпись | Принадлежность открытого ключа заявленному автору |
 
 ### Гибридная схема (как в `TLS`)
 
 ```mermaid
 sequenceDiagram
-    participant Client
-    participant Server
-    Client->>Server: Client Hello (поддерживаемые алгоритмы)
-    Server->>Client: Server Hello + сертификат (RSA public key)
-    Client->>Client: Генерация AES session key
-    Client->>Server: Зашифрованный session key (RSA)
-    Server->>Server: Расшифровка session key (RSA private)
-    Note over Client,Server: Дальше всё шифруется AES session key
-    Client->>Server: Данные (AES)
-    Server->>Client: Данные (AES)
+    participant C as Клиент
+    participant S as Сервис
+    C->>S: Начало соединения
+    S-->>C: Ответ сервера
+    C->>S: Запрос после завершения рукопожатия
 ```
 
-На практике `RSA` используется для обмена ключами, а `AES` -- для шифрования самих данных.
+В полном рукопожатии TLS 1.3 с сертификатом сервера и эфемерным (EC)DHE стороны вычисляют общий секрет из своих закрытых значений и открытых вкладов партнёра. Сервер подписывает контекст рукопожатия. Клиент проверяет цепочку доверия, имя сервера и подпись. Из секретов выводят раздельные ключи для каждого направления. Записи защищает симметричный AEAD.
+
+Статической передачи ключа с помощью RSA в TLS 1.3 нет. RSA может использоваться для подписи. При возобновлении сессии возможен режим с PSK. См. [RFC 8446](https://www.rfc-editor.org/rfc/rfc8446.html).
 
 ## Q17. Как обеспечить шифрование данных `at rest` и `in transit`?
 
-Это два разных состояния данных, и каждое защищается своими средствами. **In transit** -- данные в движении по сети (защита от перехвата): `TLS`/`mTLS`. **At rest** -- данные в покое на диске/в БД (защита от кражи носителя или дампа): шифрование БД, диска, отдельных полей. Зрелая система закрывает оба: одно без другого оставляет дыру.
+Проследите путь заказа от браузера до базы, резервной копии и экспорта. Для каждого участка определите, кому доступен открытый текст.
 
 ### `Encryption in Transit`
 
-- **`TLS 1.3`** для всех внешних коммуникаций
-- **`mTLS`** между микросервисами (mutual authentication)
-- Конфигурация в Spring Boot:
-
-```yaml
-server:
-  ssl:
-    enabled: true
-    key-store: classpath:keystore.p12
-    key-store-type: PKCS12
-    key-store-password: ${KEYSTORE_PASSWORD}
-    protocol: TLS
-    enabled-protocols: TLSv1.3
+```mermaid
+flowchart LR
+    B[Браузер] --> G[Шлюз]
+    G --> S[Заказы]
+    S --> D[(База)]
+    D --> A[(Архив)]
 ```
+
+TLS завершается у принимающей стороны. Если HTTPS заканчивается на шлюзе, следующий участок требует отдельного защищённого соединения. Для связи с базой также включите проверку цепочки сертификатов и имени сервера. Если обе стороны подтверждают свою идентичность сертификатами, это mTLS.
 
 ### `Encryption at Rest`
 
-- Шифрование БД (Transparent Data Encryption в PostgreSQL, Oracle)
-- Шифрование файлов на уровне ОС или облака (`AWS KMS`, `Azure Key Vault`)
-- Шифрование чувствительных полей в приложении (column-level encryption)
+Шифрование тома или TDE помогает при потере носителя. Авторизованный запрос к работающей базе по-прежнему может вернуть открытое значение. Если модель угроз включает чтение столбца без доступа к приложению, шифруйте поле до записи и держите доступ к ключу отдельно.
 
-```java
-@Entity
-public class User {
+Например, `AttributeConverter` в JPA может делегировать обработку поля криптографическому сервису. Если для AAD нужен идентификатор строки, удобнее делать это там, где известны и поле, и идентификатор. При случайном IV равные значения обычно дают разные шифротексты. Обычный поиск по равенству перестанет работать.
 
-    @Convert(converter = EncryptedStringConverter.class)
-    private String ssn; // SSN шифруется перед сохранением в БД
-
-    @Convert(converter = EncryptedStringConverter.class)
-    private String creditCardNumber;
-}
-
-@Converter
-public class EncryptedStringConverter implements AttributeConverter<String, String> {
-
-    private final EncryptionService encryptionService;
-
-    @Override
-    public String convertToDatabaseColumn(String attribute) {
-        return encryptionService.encrypt(attribute);
-    }
-
-    @Override
-    public String convertToEntityAttribute(String dbData) {
-        return encryptionService.decrypt(dbData);
-    }
-}
-```
+Проверьте восстановление архива со старой версией ключа. Переключение записи на новый ключ нельзя считать завершённой миграцией старых копий.
 
 ## Q18. (!) Как реализовать валидацию ввода в `Spring Boot`?
 
-Валидация ввода -- первая линия защиты от большинства атак. `Spring Boot` использует `Hibernate Validator` (реализация `Bean Validation`).
+Для Spring MVC подключите `spring-boot-starter-validation`. Ограничения Jakarta Validation описывают допустимые значения DTO. Синтаксис JSON проверяет конвертер тела, права на операцию определяет политика доступа.
 
 ### Валидация DTO
 
-```java
-public record CreateUserRequest(
-        @NotBlank(message = "Имя обязательно")
-        @Size(min = 2, max = 50, message = "Имя: от 2 до 50 символов")
-        @Pattern(regexp = "^[a-zA-Z0-9_]+$", message = "Только буквы, цифры, подчёркивание")
-        String username,
+```http
+POST /lines HTTP/1.1
+Content-Type: application/json
 
-        @NotBlank
-        @Email(message = "Некорректный email")
-        String email,
-
-        @NotBlank
-        @Size(min = 8, max = 128)
-        @Pattern(regexp = "^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d).*$",
-                message = "Пароль: минимум одна строчная, заглавная и цифра")
-        String password
-) {}
+{"sku":"tea","quantity":0}
 ```
+
+Зададим заказу обязательный артикул длиной до 40 символов и положительное целое количество.
+
+```java
+record LineRequest(
+        @NotBlank @Size(max = 40) String sku,
+        @NotNull @Positive Integer quantity) {}
+```
+
+`@Positive` допускает `null`, поэтому обязательность выражена отдельно. Для списка строк задайте ограничения размера коллекции и каскадную проверку элементов, например `List<@NotNull @Valid LineRequest>`.
 
 ### Контроллер с `@Valid`
 
 ```java
-@RestController
-@RequestMapping("/api/users")
-@Validated
-public class UserController {
-
-    @PostMapping
-    public ResponseEntity<UserResponse> createUser(
-            @Valid @RequestBody CreateUserRequest request) {
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(userService.create(request));
-    }
-
-    // Обработка ошибок валидации
-    @ExceptionHandler(MethodArgumentNotValidException.class)
-    public ResponseEntity<Map<String, String>> handleValidation(
-            MethodArgumentNotValidException ex) {
-        Map<String, String> errors = new HashMap<>();
-        ex.getBindingResult().getFieldErrors()
-                .forEach(e -> errors.put(e.getField(), e.getDefaultMessage()));
-        return ResponseEntity.badRequest().body(errors);
-    }
+@PostMapping("/lines")
+@ResponseStatus(HttpStatus.NO_CONTENT)
+void add(@Valid @RequestBody LineRequest request) {
+    orders.add(request);
 }
 ```
+
+Без соседнего `BindingResult` и без ограничений, требующих проверки метода целиком, ошибка объекта приводит к `MethodArgumentNotValidException`. По умолчанию клиент получает 400. В ответе достаточно пути поля и кода нарушения. Не возвращайте целиком отклонённое значение.
 
 ### Кастомный валидатор
 
+Если правило сравнивает поля одного DTO, объявите ограничение класса с `@Constraint`, укажите `ConstraintValidator` и стандартные свойства `message`, `groups`, `payload`. Для простого вычисляемого признака иногда достаточно `@AssertTrue`.
+
 ```java
-@Target({ElementType.FIELD})
-@Retention(RetentionPolicy.RUNTIME)
-@Constraint(validatedBy = NoHtmlValidator.class)
-public @interface NoHtml {
-    String message() default "HTML-теги не разрешены";
-    Class<?>[] groups() default {};
-    Class<? extends Payload>[] payload() default {};
-}
-
-public class NoHtmlValidator implements ConstraintValidator<NoHtml, String> {
-    private static final Pattern HTML_PATTERN = Pattern.compile("<[^>]+>");
-
-    @Override
-    public boolean isValid(String value, ConstraintValidatorContext ctx) {
-        return value == null || !HTML_PATTERN.matcher(value).find();
+record PeriodRequest(@NotNull LocalDate start, @NotNull LocalDate end) {
+    @AssertTrue
+    public boolean isOrdered() {
+        return start == null || end == null || !end.isBefore(start);
     }
 }
 ```
 
-Валидация должна быть и на уровне контроллера, и на уровне сервиса -- `Defense in Depth` на уровне приложения.
+Здесь период из одного дня допустим. Проверку пропусков выполняют ограничения полей. Остаток товара может измениться между валидацией и записью, поэтому проверяйте его при самой операции.
 
 ## Q19. Как валидировать `RequestParams` и `PathVariables`?
 
-Параметры запроса и path-переменные валидируются аннотациями ограничений (`@Min`, `@Size`, `@NotBlank`) прямо на аргументах метода, но это работает только если на классе контроллера стоит `@Validated`. Без неё аннотации на `@RequestParam`/`@PathVariable` молча игнорируются -- частая ловушка:
+```http
+GET /orders/12?limit=0 HTTP/1.1
+Host: shop.example.org
+```
+
+Пусть идентификатор и размер страницы должны быть положительными, а максимальный размер равен 100. В Spring MVC с версии 6.1 при наличии провайдера Bean Validation встроенная проверка метода работает с прямыми ограничениями параметров. Для этого режима уберите `@Validated` с класса контроллера.
 
 ```java
 @RestController
-@RequestMapping("/api/products")
-@Validated // обязательно на уровне класса!
-public class ProductController {
-
-    @GetMapping("/{id}")
-    public ResponseEntity<Product> getById(
-            @PathVariable @Min(1) Long id) {
-        return ResponseEntity.ok(productService.findById(id));
-    }
-
-    @GetMapping("/search")
-    public ResponseEntity<List<Product>> search(
-            @RequestParam @NotBlank @Size(max = 100) String query,
-            @RequestParam(defaultValue = "0") @Min(0) int page,
-            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
-        return ResponseEntity.ok(productService.search(query, page, size));
+class OrdersController {
+    @GetMapping("/orders/{id}")
+    String list(@PathVariable("id") @Min(1) long id,
+                @RequestParam("limit") @Min(1) @Max(100) int limit) {
+        return id + "/" + limit;
     }
 }
 ```
 
-Почему так: `@Valid` срабатывает на уровне Spring MVC и применима только к `@RequestBody`/сложным объектам. `@Validated` подключает method-level validation через AOP-прокси, и только она активирует ограничения на простых параметрах метода. Нарушение даёт `ConstraintViolationException` -- его удобно отдельно обработать в `@ExceptionHandler`, иначе клиент получит 500 вместо 400.
+Ноль успешно преобразуется в `int`, затем нарушает `@Min`. Встроенная проверка даёт `HandlerMethodValidationException` и для такого входа статус 400. Строка `abc` даёт ошибку преобразования раньше. Нарушение на возвращаемом значении метода относится к серверной ошибке.
+
+При `@Validated` на классе возможна отдельная проверка через AOP с настроенным постпроцессором, типичная и для старых проектов. Обработчик исключений должен учитывать выбранный режим. `@Valid` задаёт каскадную проверку объекта, но не нижнюю границу числа. См. [Spring MVC Validation](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-validation.html).
 
 ## Q20. (!) Что такое `CORS` и как настроить в `Spring`?
 
-`CORS` (`Cross-Origin Resource Sharing`) -- механизм, позволяющий веб-странице запрашивать ресурсы с другого домена. Браузер по умолчанию блокирует кросс-доменные запросы (`Same-Origin Policy`).
+Origin определяется схемой, хостом и портом. Same-Origin Policy ограничивает чтение ответа скриптом с другого origin. Для части запросов браузер сначала проверяет разрешение через preflight. Простой запрос может дойти до сервера и без разрешения на чтение ответа.
 
 ### Способ 1: `@CrossOrigin` на контроллере
 
-```java
-@RestController
-@RequestMapping("/api/data")
-@CrossOrigin(origins = "https://frontend.example.com",
-             methods = {RequestMethod.GET, RequestMethod.POST},
-             maxAge = 3600)
-public class DataController {
-    // ...
-}
+```http
+OPTIONS /api/orders HTTP/1.1
+Origin: https://frontend.example.com
+Access-Control-Request-Method: GET
+Access-Control-Request-Headers: authorization
 ```
+
+Для одного контроллера можно указать `@CrossOrigin(origins = "https://frontend.example.com", methods = RequestMethod.GET, allowedHeaders = "Authorization")`. Это правило обмена с браузером. Проверка токена для самого GET сохраняется.
 
 ### Способ 2: Глобальная конфигурация через `WebMvcConfigurer`
 
@@ -1082,64 +696,32 @@ public class WebConfig implements WebMvcConfigurer {
 
 ### Способ 3: Через `Spring Security` (рекомендуемый)
 
-```java
-@Bean
-public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
-    http.cors(cors -> cors.configurationSource(corsConfigurationSource()));
-    return http.build();
-}
+Если правила уже определены в Spring MVC, подключите их к цепочке через `http.cors(Customizer.withDefaults())`. Можно также явно передать `CorsConfigurationSource` для конкретной цепочки. Выберите один понятный источник правил и проверьте итог при сочетании глобальных и локальных настроек.
 
-@Bean
-public CorsConfigurationSource corsConfigurationSource() {
-    CorsConfiguration config = new CorsConfiguration();
-    config.setAllowedOrigins(List.of("https://frontend.example.com"));
-    config.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE"));
-    config.setAllowedHeaders(List.of("Authorization", "Content-Type"));
-    config.setAllowCredentials(true);
-    config.setMaxAge(3600L);
-
-    UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
-    source.registerCorsConfiguration("/api/**", config);
-    return source;
-}
-```
-
-**Частая ошибка на собеседовании**: забывают, что `Spring Security` имеет собственный `CORS`-фильтр, который применяется **до** `WebMvcConfigurer`. Если используете `Spring Security`, настраивайте `CORS` через `http.cors()`.
-
-**Никогда** не используйте `allowedOrigins("*")` с `allowCredentials(true)` -- это уязвимость.
+Обрабатывайте preflight до требования сессионной cookie. С credentials указывайте конкретные доверенные origin. Для запросов с cookie и CSRF-заголовком добавьте имя этого заголовка в список разрешённых. В примере выше разрешены только Authorization и Content-Type. См. [Spring Security CORS](https://docs.spring.io/spring-security/reference/servlet/integrations/cors.html).
 
 ## Q21. (!) Что такое `Security Headers` и какие использовать?
 
-`HTTP`-заголовки безопасности -- это инструкции серверу-браузеру, которые включают встроенные защитные механизмы самого браузера. Они не заменяют серверную защиту, а добавляют дешёвый и эффективный слой: одной строкой конфига заставляют браузер форсить HTTPS, запрещать встраивание в iframe, не угадывать MIME-тип и т. д. В Spring Security настраиваются через `http.headers(...)`.
+В ответе сервер задаёт браузеру правила обработки документа. Даже строгие правила не определяют, вправе ли пользователь видеть заказ. Проверку владельца выполняет сервис.
 
 ### Конфигурация в Spring Security
 
-```java
-@Bean
-public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
-    http.headers(headers -> headers
-            // Принудительный HTTPS
-            .httpStrictTransportSecurity(hsts -> hsts
-                    .includeSubDomains(true)
-                    .maxAgeInSeconds(31536000))
-            // Защита от clickjacking
-            .frameOptions(frame -> frame.deny())
-            // Защита от MIME sniffing
-            .contentTypeOptions(Customizer.withDefaults())
-            // Content Security Policy
-            .contentSecurityPolicy(csp -> csp
-                    .policyDirectives("default-src 'self'; script-src 'self'; " +
-                            "style-src 'self' 'unsafe-inline'; img-src 'self' data:"))
-            // Referrer Policy
-            .referrerPolicy(referrer -> referrer
-                    .policy(ReferrerPolicyHeaderWriter.ReferrerPolicy.STRICT_ORIGIN_WHEN_CROSS_ORIGIN))
-            // Permissions Policy (отключаем ненужные API браузера)
-            .permissionsPolicy(permissions -> permissions
-                    .policy("camera=(), microphone=(), geolocation=()"))
-    );
-    return http.build();
-}
+```http
+HTTP/1.1 200 OK
+Content-Type: text/html; charset=utf-8
+Content-Language: ru
 ```
+
+Для страницы, которую нельзя встраивать в другие сайты, добавьте к существующей цепочке настройку заголовков.
+
+```java
+http.headers(headers -> headers
+    .frameOptions(frame -> frame.deny())
+    .contentSecurityPolicy(csp -> csp
+        .policyDirectives("default-src 'self'; frame-ancestors 'none'; object-src 'none'")));
+```
+
+`frame-ancestors` управляет тем, кто может встроить страницу. Значение `default-src` на него не распространяется. HSTS браузер запоминает при получении через HTTPS. До первого такого соединения без предварительной загрузки политики остаётся риск. Включайте `includeSubDomains` только после проверки HTTPS на всех поддоменах.
 
 ### Таблица заголовков
 
@@ -1154,149 +736,94 @@ public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
 
 ## Q22. Что такое `Content Security Policy` (`CSP`)?
 
-`CSP` -- `HTTP`-заголовок, в котором сервер задаёт белый список источников, откуда странице разрешено грузить скрипты, стили, картинки и т. д. Это одна из самых мощных защит от `XSS`: даже если злоумышленнику удалось внедрить тег `<script>`, браузер не выполнит его, если источник не разрешён политикой. CSP работает как второй рубеж -- на случай, если экранирование где-то пропущено. Внедряют поэтапно через `Report-Only`, чтобы не сломать легитимный контент.
+CSP задаёт ограничения для ресурсов страницы и выполнения сценариев. Разрешение всех скриптов с собственного origin слишком широко, если на нём доступны пользовательские файлы. Для доверенного сценария можно разрешить конкретный хэш или одноразовый nonce.
 
 ### Пример поэтапного внедрения
 
+```html
+<head><title>Заказы</title></head>
 ```
-# 1. Начать с Report-Only (не блокирует, только отчёты)
-Content-Security-Policy-Report-Only: default-src 'self'; report-uri /csp-report
 
-# 2. После анализа отчётов — включить enforcement
-Content-Security-Policy: default-src 'self'; script-src 'self' cdn.example.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; report-uri /csp-report
-```
+Сначала соберите нарушения через `Content-Security-Policy-Report-Only` с настроенной доставкой отчётов. Этот режим не блокирует загрузку. После проверки нужных страниц переключите политику на `Content-Security-Policy`.
+
+Например, при `script-src 'nonce-ЗНАЧЕНИЕ'` сервер генерирует непредсказуемое значение для каждого ответа и помещает его в заголовок и атрибут `nonce` только у доверенных тегов script. Слово «ЗНАЧЕНИЕ» здесь обозначает подстановку. Общий кеш HTML не должен раздавать одинаковый nonce разным ответам.
 
 ### Обработка `CSP`-отчётов
 
-```java
-@RestController
-public class CspReportController {
-
-    @PostMapping(value = "/csp-report", consumes = "application/csp-report")
-    public ResponseEntity<Void> handleCspReport(@RequestBody String report) {
-        log.warn("CSP violation: {}", report);
-        return ResponseEntity.ok().build();
-    }
-}
-```
-
-Важные директивы: `default-src`, `script-src`, `style-src`, `img-src`, `connect-src`, `frame-ancestors` (замена `X-Frame-Options`).
+Отчёты поступают извне. Ограничьте частоту и размер, проверьте схему, удалите параметры URL с персональными данными и группируйте события по нарушенной директиве. Отсутствие отчётов может означать ошибку доставки. Отдельно проверьте фактический заголовок и работу страницы. См. [OWASP CSP](https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html).
 
 ## Q23. (!) Как обеспечить безопасность `REST API`?
 
-Безопасность API -- это не одна мера, а цепочка проверок, через которые проходит каждый запрос: транспорт (`TLS`) → ограничение частоты (`rate limiting`) → аутентификация (кто) → авторизация (что можно) → валидация ввода → бизнес-логика → аудит. Каждое звено независимо, и пропуск любого -- потенциальная дыра. Ниже -- эта цепочка и её сборка в одном `SecurityFilterChain`.
+Для каждой операции укажите субъект, действие, объект и разрешённые поля. При чтении заказа важно проверить, принадлежит ли он покупателю. При изменении адреса добавляется проверка состояния доставки.
 
 ### Многослойная защита API
 
-```mermaid
-graph TB
-    Client[Клиент] --> TLS[TLS 1.3]
-    TLS --> RL[Rate Limiting]
-    RL --> Auth[Аутентификация<br/>JWT / OAuth 2.0]
-    Auth --> AuthZ[Авторизация<br/>RBAC / ABAC]
-    AuthZ --> Val[Валидация ввода<br/>Bean Validation]
-    Val --> Logic[Бизнес-логика]
-    Logic --> Audit[Аудит-лог]
+```http
+PATCH /orders/42 HTTP/1.1
+Content-Type: application/json
+
+{"city":"Казань"}
 ```
+
+Предположим, что клиент уже предъявил действительные учётные данные. Для покупателя из другой организации обработчик должен завершиться без изменения строки, даже если адрес корректен. В метод записи передавайте проверенные организацию и владельца. Ограничьте изменение разрешёнными полями и проверьте статус заказа в той же транзакции.
 
 ### Чеклист безопасности API
 
-```java
-@Configuration
-@EnableWebSecurity
-@EnableMethodSecurity
-public class ApiSecurityConfig {
+1. Защитите канал, ограничьте размер тела и нагрузку до дорогих вычислений.
+2. Проверьте полномочия предъявителя. Для Bearer API различайте отсутствующие или недействительные данные (401) и недостаточные права (403). При сокрытии существования объекта последовательно применяйте выбранную политику 404.
+3. Согласуйте правила маршрута и объекта. Для сессионной cookie сохраните CSRF. Для JWT проверьте назначение и права.
+4. Проверьте входную модель и бизнес-условия. Возвращайте только необходимые поля. Зафиксируйте результат в аудите без токена и тела запроса.
 
-    @Bean
-    public SecurityFilterChain apiFilterChain(HttpSecurity http) throws Exception {
-        http
-            // 1. HTTPS обязательно
-            .requiresChannel(channel -> channel.anyRequest().requiresSecure())
-            // 2. CSRF не нужен для stateless API
-            .csrf(csrf -> csrf.disable())
-            // 3. Stateless сессии
-            .sessionManagement(session -> session
-                    .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-            // 4. JWT аутентификация
-            .oauth2ResourceServer(oauth2 -> oauth2.jwt(Customizer.withDefaults()))
-            // 5. Авторизация по эндпоинтам
-            .authorizeHttpRequests(auth -> auth
-                    .requestMatchers("/api/public/**").permitAll()
-                    .requestMatchers("/api/admin/**").hasRole("ADMIN")
-                    .anyRequest().authenticated()
-            )
-            // 6. CORS
-            .cors(cors -> cors.configurationSource(corsConfigurationSource()))
-            // 7. Security headers
-            .headers(headers -> headers
-                    .contentTypeOptions(Customizer.withDefaults())
-                    .frameOptions(frame -> frame.deny()));
-
-        return http.build();
-    }
-}
-```
-
-Для `GraphQL`: ограничение глубины и сложности запросов, авторизация на уровне полей, rate limiting по стоимости запроса. Подробнее об API -- в [HTTP/REST](../api/http-rest-interview.md).
+Дешёвую проверку размера можно выполнить до определения пользователя. Квоту организации имеет смысл применять после подтверждения её идентификатора.
 
 ## Q24. Как реализовать `Rate Limiting`?
 
-`Rate limiting` -- защита от `brute-force`, `DDoS` и злоупотреблений API.
+Определите единицу учёта, ключ, интервал и допустимый всплеск. Например, выгрузка отчётов расходует одну единицу общего бюджета организации независимо от числа пользователей и реплик.
 
 ### Реализация через `Bucket4j`
 
-```java
-@Component
-public class RateLimitFilter extends OncePerRequestFilter {
-
-    private final Map<String, Bucket> buckets = new ConcurrentHashMap<>();
-
-    @Override
-    protected void doFilterInternal(HttpServletRequest request,
-                                    HttpServletResponse response,
-                                    FilterChain chain) throws ServletException, IOException {
-        String clientIp = request.getRemoteAddr();
-        Bucket bucket = buckets.computeIfAbsent(clientIp, this::createBucket);
-
-        if (bucket.tryConsume(1)) {
-            chain.doFilter(request, response);
-        } else {
-            response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
-            response.setHeader("Retry-After", "60");
-            response.getWriter().write("Rate limit exceeded");
-        }
-    }
-
-    private Bucket createBucket(String key) {
-        return Bucket.builder()
-                .addLimit(Bandwidth.classic(100, Refill.intervally(100, Duration.ofMinutes(1))))
-                .build();
-    }
-}
+```mermaid
+flowchart LR
+    Client[Одна организация] --> A[Реплика 1]
+    Client --> B[Реплика 2]
+    Client --> C[Реплика 3]
 ```
 
-Для production: используйте Redis-backed rate limiter (`Resilience4j`, `Spring Cloud Gateway` rate limiter), чтобы лимиты работали на кластере.
+```text
+Три реплики обслуживают одну организацию. Её суммарный бюджет равен десяти запросам в минуту с начальным запасом в десять.
+```
+
+Локальная корзина [Bucket4j](https://bucket4j.com/8.15.0/toc.html) с начальным запасом в десять запросов и плавным пополнением.
+
+```java
+Bucket bucket = Bucket.builder()
+    .addLimit(limit -> limit.capacity(10).refillGreedy(10, Duration.ofMinutes(1)))
+    .build();
+boolean allowed = bucket.tryConsume(1);
+```
+
+Корзину создают один раз на ключ и используют повторно. После мгновенного исчерпания через шесть секунд появится одна единица. Это допускает всплеск и не задаёт строгий предел в любом скользящем окне.
+
+Три независимые полные корзины могут сразу пропустить 30 запросов. Для единого бюджета нужна атомарная операция проверки и списания на общем состоянии, например через распределённый backend или на шлюзе с общей квотой. Ограничьте число ключей, продумайте срок хранения и поведение при сбое хранилища. При исчерпании верните 429 и, если время известно, `Retry-After`. Отдельно ограничьте число одновременно выполняемых дорогих операций.
 
 ## Q25. (!) Что такое `OWASP Top 10`?
 
-`OWASP Top 10` (2021) -- список 10 наиболее критичных рисков безопасности веб-приложений:
+[OWASP Top 10](https://owasp.org/Top10/2025/) помогает обсуждать наиболее значимые классы рисков веб-приложений. Номер имеет смысл вместе с годом. Приоритет конкретной команды зависит от данных и последствий.
 
-| # | Категория | Пример |
-|---|-----------|--------|
-| A01 | `Broken Access Control` | Доступ к чужим данным через `IDOR` |
-| A02 | `Cryptographic Failures` | Хранение паролей без хэширования |
-| A03 | `Injection` | `SQL`, `XSS`, `Command Injection` |
-| A04 | `Insecure Design` | Отсутствие threat modeling |
-| A05 | `Security Misconfiguration` | Default пароли, verbose ошибки |
-| A06 | `Vulnerable Components` | Устаревшие библиотеки с `CVE` |
-| A07 | `Authentication Failures` | Слабые пароли, отсутствие `MFA` |
-| A08 | `Data Integrity Failures` | Небезопасная десериализация |
-| A09 | `Logging Failures` | Отсутствие аудит-логов |
-| A10 | `SSRF` | Запрос к внутренним сервисам |
+| 2025 | Категория | Пример решения |
+|---|---|---|
+| A01 | Broken Access Control | Проверять владельца заказа |
+| A02 | Security Misconfiguration | Отключить публичную диагностику |
+| A03 | Software Supply Chain Failures | Подтверждать происхождение сборки |
+| A04 | Cryptographic Failures | Разделить доступ к ключам и данным |
+| A05 | Injection | Связывать параметры запроса |
+| A06 | Insecure Design | Задать правила согласования возврата |
+| A07 | Authentication Failures | Защитить восстановление доступа |
+| A08 | Software or Data Integrity Failures | Проверять подлинность обновления |
+| A09 | Security Logging and Alerting Failures | Проверить доставку сигнала дежурному |
+| A10 | Mishandling of Exceptional Conditions | При отказе проверки прав сохранить запрет |
 
-Подробный разбор каждой категории -- в [OWASP Top 10](owasp-top10-interview.md).
-
-На собеседовании ожидают, что вы свяжете каждый риск с конкретной мерой защиты и сможете показать код.
+В [редакции 2021](https://owasp.org/Top10/2021/) A02 относилась к криптографии, A03 к инъекциям, A06 к компонентам с известными проблемами, A10 к SSRF. В 2025 SSRF входит в A01. Сохраняйте год в старых отчётах.
 
 ## Q26. Что такое `Threat Modeling`?
 
@@ -1318,19 +845,17 @@ public class RateLimitFilter extends OncePerRequestFilter {
 ### Процесс
 
 ```mermaid
-graph LR
-    A[Определить активы] --> B[Построить DFD]
-    B --> C[Применить STRIDE]
-    C --> D[Оценить риски<br/>DREAD/CVSS]
-    D --> E[Определить<br/>меры защиты]
-    E --> F[Валидировать<br/>в CI/CD]
+flowchart LR
+    Orders[Заказы] --> Queue[Очередь]
+    Queue --> Export[Экспорт]
+    Export --> Files[(Файлы)]
 ```
 
-`DFD` (Data Flow Diagram) -- диаграмма потоков данных, основа для threat modeling. Проводить на ранних этапах и при существенных изменениях архитектуры.
+На диаграмме потоков данных (DFD) обозначьте границы доверия. Например, у отчёта есть владелец, а воркер читает задачи нескольких организаций. Если при выгрузке потерять организацию, получатель увидит чужие строки. Свяжите задание с владельцем, проверьте доступ при выдаче и добавьте пример с двумя организациями. Зафиксируйте остаточный риск и владельца решения. Повторите разбор при изменении способа доставки.
 
 ## Q27. (!) Что такое `Secrets Management`?
 
-`Secrets Management` -- централизованное управление секретами (пароли, API-ключи, токены, сертификаты) с контролем доступа, аудитом и ротацией. Базовое правило: секреты **никогда** не лежат в коде или репозитории -- git хранит историю вечно, и один закоммиченный ключ скомпрометирован навсегда, даже если его потом удалили. Специализированные хранилища (`Vault`, `KMS`) дают то, чего не дадут переменные окружения: кто и когда читал секрет (аудит) и автоматическую смену по расписанию (ротация).
+Управление секретами охватывает выпуск, хранение, выдачу, использование, обновление и отзыв. Для каждого секрета нужны владелец, назначение, срок и способ срочно прекратить доступ.
 
 ### Инструменты
 
@@ -1340,64 +865,37 @@ graph LR
 | `AWS Secrets Manager` | Управление секретами в AWS |
 | `Azure Key Vault` | Управление секретами в Azure |
 | `Spring Cloud Config` | Конфигурация с шифрованием |
-| `Kubernetes Secrets` | Секреты в K8s (зашифрованные etcd) |
+| `Kubernetes Secrets` | Передача секрета нагрузкам кластера. Защиту хранилища проверяют отдельно |
 
 ### Интеграция с Spring Boot
 
-```java
-// 1. Через переменные окружения (простой вариант)
-// application.yml
-// spring.datasource.password: ${DB_PASSWORD}
-
-// 2. Через Spring Cloud Vault
-@Configuration
-public class VaultConfig {
-
-    @Value("${spring.datasource.password}")
-    private String dbPassword; // подтягивается из Vault автоматически
-}
+```text
+Сервис формирует отчёты. Ключ поставщика меняется каждые 30 дней.
+Во время обновления продолжаются запросы.
 ```
 
-```yaml
-# bootstrap.yml для Spring Cloud Vault
-spring:
-  cloud:
-    vault:
-      uri: https://vault.example.com:8200
-      authentication: APPROLE
-      app-role:
-        role-id: ${VAULT_ROLE_ID}
-        secret-id: ${VAULT_SECRET_ID}
-      kv:
-        backend: secret
-        default-context: myapp
-```
+Spring Boot может импортировать файлы смонтированного каталога через `spring.config.import=configtree:/run/secrets/`. Приложение получает значение из конфигурации при старте. Для обновления уже созданного клиента определите, будет ли он перечитывать значение или потребуется постепенная замена экземпляров.
+
+Если поставщик допускает два действующих ключа, выдайте новый, переведите клиентов, проверьте использование новой версии и отзовите старый. При подтверждённой утечке ограничьте доступ немедленно, даже если это требует временно остановить операцию.
 
 ### Чеклист
 
-1. Сканирование репозитория на секреты (`git-secrets`, `truffleHog`, `gitleaks`)
-2. Ротация секретов по расписанию
-3. Аудит доступа к секретам
-4. Минимальный срок жизни для токенов
-5. `.gitignore` для файлов с конфигурацией (`.env`, `application-local.yml`)
+- Выдавайте доступ только нужной нагрузке и разделяйте среды.
+- Отслеживайте обращения по идентификатору версии без записи значения.
+- Если секрет попал в Git, отзовите его, проверьте историю использования и замените во всех потребителях. Удаление строки не устраняет копии.
+- Проверьте отказ при отсутствии обязательного значения и восстановление после ротации. Пример с [Vault приведён в Q41](#q41--как-интегрировать-hashicorp-vault-для-управления-секретами-в-spring-boot).
 
 ## Q28. Как обеспечить безопасность зависимостей?
 
-Уязвимые зависимости (`OWASP A06`) -- одна из самых частых причин взломов.
+Определите, какие компоненты действительно входят в поставку, откуда они получены и кто отвечает за обновление. Учитывайте транзитивные библиотеки, плагины сборки и базовый образ.
 
 ### Автоматизация
 
-```groovy
-// build.gradle: OWASP Dependency Check
-plugins {
-    id 'org.owasp.dependencycheck' version '9.0.9'
-}
-
-dependencyCheck {
-    failBuildOnCVSS = 7 // блокировать сборку при CVSS >= 7
-    suppressionFile = "owasp-suppression.xml"
-}
+```text
+Приложение → модуль отчётов → библиотека форматов
 ```
+
+Фиксируйте разрешённые версии и проверяйте происхождение артефактов. Сформируйте ведомость компонентов (SBOM) для конкретной сборки. Повторно сопоставляйте состав выпущенных версий с новыми уведомлениями о рисках, даже когда исходный код не менялся.
 
 ### Инструменты
 
@@ -1406,38 +904,30 @@ dependencyCheck {
 | `OWASP Dependency Check` | Gradle/Maven plugin | CI pipeline |
 | `Snyk` | SaaS | GitHub, GitLab |
 | `Dependabot` | GitHub native | Pull requests |
-| `Renovate` | Open source | Любой VCS |
+| `Renovate` | Предложения обновлений | Поддерживаемые Git-платформы |
 | `Trivy` | Контейнеры + зависимости | CI + Docker |
 
 ### Практики
 
-1. Сканирование в `CI` -- блокировка merge при критичных `CVE`
-2. Регулярные обновления -- автоматические PR от `Dependabot`/`Renovate`
-3. `SBOM` (`Software Bill of Materials`) -- полный реестр зависимостей
-4. Не использовать заброшенные библиотеки (нет релизов > 2 лет)
+Проверьте совпадение пакета, версии и условий использования. Отсутствие прямого вызова не исключает косвенное использование через модуль отчётов. Запись в каталоге уязвимостей сама по себе не доказывает применимость к этой сборке. Для подтверждённого риска назначьте срок, обновите компонент и проверьте совместимость, включая чтение старых файлов.
 
 ## Q29. Что такое `SAST` и `DAST`?
 
-| Параметр | `SAST` | `DAST` |
-|----------|--------|--------|
-| Полное название | Static Application Security Testing | Dynamic Application Security Testing |
-| Что анализирует | Исходный код | Работающее приложение |
-| Когда | На этапе сборки | На staging/prod |
-| Инструменты | `SonarQube`, `Checkmarx`, `FindSecBugs` | `OWASP ZAP`, `Burp Suite` |
-| Плюсы | Раннее обнаружение, покрытие кода | Находит runtime-уязвимости |
-| Минусы | Ложные срабатывания | Требует работающее окружение |
+Статический анализ (SAST) работает с исходниками или скомпилированным представлением без запуска приложения. Динамическая проверка (DAST) оценивает наблюдаемое поведение запущенного приложения в согласованном изолированном окружении.
+
+| Вопрос | Подход | Ограничение |
+|---|---|---|
+| Может ли код выводить целый объект запроса в журнал? | SAST и ревью | Учитывайте настройки сериализатора |
+| Какой заголовок получает страница на тестовом стенде? | DAST | Результат зависит от конфигурации стенда |
+| Разрешено ли сотруднику читать это поле? | Проверка бизнес-правила на фикстуре | Нужна политика доступа |
 
 ### Дополнительные типы тестирования
 
-- **`IAST`** (`Interactive`) -- агент в runtime, меньше false positives
-- **`SCA`** (`Software Composition Analysis`) -- анализ зависимостей
-- **`RASP`** (`Runtime Application Self-Protection`) -- защита в runtime
-
-Комбинируйте `SAST` + `DAST` + `SCA` для полного покрытия.
+SCA работает с составом зависимостей, IAST использует инструментацию работающего приложения. Для ручной проверки спорного правила дайте специалисту явно согласованную область и искусственные данные. Универсального соотношения ложных срабатываний между методами нет.
 
 ## Q30. Как проводить `Security Code Review`?
 
-`Security Code Review` -- проверка кода именно на уязвимости (а не на стиль/логику), по структурированному чеклисту типовых ошибок. Ценность в том, что человек видит контекст и намерение там, где автоматический SAST пасует: например, что данные «доверенные» только формально. Поэтому ревью и автоматику комбинируют -- инструменты отсекают рутину, человек ловит логические дыры. Ниже -- чеклист, который проходят на каждом security-sensitive PR.
+Сначала восстановите правило доступа и проследите путь от входа до чтения или изменения данных. Для массового экспорта проверьте, сохраняется ли область доступа отдельного пользователя после передачи задания воркеру.
 
 ### Чеклист ревью
 
@@ -1448,200 +938,109 @@ dependencyCheck {
 5. **Авторизация** -- каждый эндпоинт защищён
 6. **Десериализация** -- нет `ObjectInputStream` с внешними данными
 7. **Логирование** -- без `PII`, паролей, токенов
-8. **Зависимости** -- нет известных `CVE`
+8. **Зависимости**. Для известных проблем установлены применимость, срок и ответственный.
 9. **Ошибки** -- не раскрывают stack trace пользователю
 10. **`CORS`** -- не используется `*` с `credentials`
 
 ### Инструменты автоматизации
 
-```groovy
-// SpotBugs + FindSecBugs
-plugins {
-    id 'com.github.spotbugs' version '6.0.7'
-}
-
-dependencies {
-    spotbugsPlugins 'com.h3xstream.findsecbugs:findsecbugs-plugin:1.13.0'
-}
-
-spotbugs {
-    effort = 'max'
-    reportLevel = 'low'
-}
-```
+Статический анализ помогает последовательно проверять повторяющиеся конструкции. Человеку нужна предметная модель. Например, менеджеру можно видеть сумму, но нельзя видеть адрес. В замечании укажите конкретное поле, роль, последствие и ожидаемый результат теста. Проверьте также ветку ошибки и фоновые операции.
 
 ## Q31. Что такое `Security Testing` в `CI/CD`?
 
-Это встраивание автоматических проверок безопасности в pipeline так, чтобы небезопасный код не доезжал до прода («shift left» -- ловим уязвимость как можно раньше). Реализуется через security gates: на каждом шаге свой тип анализа (`SAST` → `SCA` → скан образа → `DAST`), и критичная находка останавливает сборку. Это превращает безопасность из разовой проверки в непрерывный процесс на каждый коммит.
+Включайте проверки в разработку там, где уже доступен нужный объект проверки. Раннюю обратную связь называют shift left. Настройки собранного образа и поведение запущенного приложения проверяются позже.
 
 ### Pipeline с security gates
 
-```mermaid
-graph LR
-    Code[Код] --> SAST[SAST<br/>SonarQube]
-    SAST --> SCA[SCA<br/>Dependency Check]
-    SCA --> Build[Сборка]
-    Build --> Image[Docker Image Scan<br/>Trivy]
-    Image --> Deploy[Deploy to Staging]
-    Deploy --> DAST[DAST<br/>OWASP ZAP]
-    DAST --> Prod[Production]
-    
-    SAST -.->|Блокировка| Fail[Fail]
-    SCA -.->|Critical CVE| Fail
-    Image -.->|Vulnerabilities| Fail
+```text
+Изменение → сборка → тестовое окружение → решение о выпуске
 ```
+
+Для изменений используйте анализ кода и тесты прав доступа. Для поставки проверьте зависимости и происхождение образа. На отдельном стенде проверьте согласованные свойства ответа. Свяжите отчёт с ревизией и идентификатором артефакта.
+
+Различайте публикацию отчёта и обязательное условие выпуска (gate). Например, подтверждённая выдача чужого отчёта запрещает выпуск. Если обязательная проверка не запустилась, данных для положительного решения нет. Исключение ограничивают по области и сроку, указывают согласовавшего и компенсирующую меру.
 
 ### Метрики безопасности
 
 - **Mean Time to Remediate** (MTTR) -- время до исправления уязвимости
 - **Vulnerability Density** -- количество уязвимостей на 1000 строк кода
 - **Security Debt** -- накопленные неисправленные уязвимости
-- **False Positive Rate** -- доля ложных срабатываний
+- **Качество сигналов**. Укажите долю ошибочных предупреждений среди разобранных и размер этой выборки.
 
 Подробнее о CI/CD -- в [Pipeline Design](../cicd/pipeline-design-interview.md).
 
 ## Q32. Как обеспечить безопасность в контейнерах?
 
-Контейнер -- не граница безопасности сам по себе: процесс внутри делит ядро с хостом, поэтому уязвимость в нём или в образе может стать точкой входа на узел. Защита идёт по двум осям: **минимизировать attack surface** (тонкий образ, non-root, read-only FS, лимиты ресурсов) и **проверять то, что внутри** (скан образов на CVE, подписанные образы). Ниже -- как это выглядит в `Dockerfile`.
+Обычные Linux-контейнеры изолируют процессы с помощью механизмов общего ядра хоста. Для защиты нужно контролировать и поставляемые файлы, и права запущенного процесса.
 
 ### Best practices для `Dockerfile`
 
+```text
+Сборка создаёт app.jar. Сервис читает конфигурацию и пишет временные файлы.
+```
+
+Отделите стадию сборки от запуска. В конечный образ включите поддерживаемый runtime и файл приложения. Пример последних инструкций для базового образа, где подготовлена учётная запись 10001.
+
 ```dockerfile
-# 1. Минимальный базовый образ
-FROM eclipse-temurin:21-jre-alpine
-
-# 2. Не запускать от root
-RUN addgroup -S app && adduser -S app -G app
-USER app
-
-# 3. Копировать только необходимое
-COPY --chown=app:app build/libs/app.jar /app/app.jar
-
-# 4. Healthcheck
-HEALTHCHECK --interval=30s --timeout=3s \
-    CMD wget -q --spider http://localhost:8080/actuator/health || exit 1
-
-# 5. Не хранить секреты в образе
-# Секреты инжектятся через env или volume
+WORKDIR /app
+COPY --chown=0:0 --chmod=0444 app.jar /app/app.jar
+USER 10001:10001
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
+Дайте приложению доступ на запись только в отдельный временный том с ограничением размера. Проверьте, что JVM может создать там временные файлы. Не копируйте секреты в промежуточные слои.
+
 ### Чеклист
 
-1. **Минимальный образ** -- `distroless` или `Alpine` (меньше attack surface)
-2. **Non-root user** -- `USER` в `Dockerfile`
-3. **Сканирование образов** -- `Trivy`, `Clair`, `Snyk Container`
-4. **Подписанные образы** -- `Docker Content Trust` / `Cosign`
-5. **Read-only filesystem** -- `--read-only` при запуске
-6. **Ограничение ресурсов** -- `CPU`/memory limits
-7. **Network Policies** -- изоляция в `Kubernetes`
+1. Фиксируйте происхождение и digest образа, обновляйте базу и проверяйте состав. Малый размер сам по себе не гарантирует безопасность.
+2. Проверяйте подпись доверенного поставщика и применимость исправлений отдельно.
+3. Ограничьте права при запуске. Уберите лишние capabilities, запретите повышение привилегий, включите доступ только для чтения к корневой ФС.
+4. Задайте лимиты ресурсов и разрешённые сетевые связи. Убедитесь, что среда поддерживает выбранную сетевую политику.
 
 Подробнее -- в [Docker](../devops/docker-interview.md) и [Kubernetes](../devops/kubernetes-interview.md).
 
 ## Q33. Что такое `Security Misconfiguration`?
 
-`Security Misconfiguration` -- уязвимость не в коде, а в настройках: дефолтные пароли, открытые отладочные эндпоинты, stack trace в ответе, лишние включённые фичи. Одна из самых частых причин взломов (`OWASP A05`), потому что код может быть безупречным, но небезопасная конфигурация сводит защиту на нет. Главный принцип борьбы -- **secure defaults**: всё лишнее выключено, прод сконфигурирован отдельно от dev и воспроизводимо через IaC.
+Небезопасная конфигурация относится к A02 в OWASP Top 10:2025. Ошибка может находиться в свойствах приложения, настройках платформы или шаблоне инфраструктуры. Оценивайте итоговые настройки с учётом профилей и переопределений.
 
 ### Типичные ошибки
 
-```java
-// ПЛОХО: stack trace в production
-@ControllerAdvice
-public class GlobalExceptionHandler {
-    @ExceptionHandler(Exception.class)
-    public ResponseEntity<String> handle(Exception e) {
-        return ResponseEntity.status(500).body(e.getMessage()); // утечка информации!
-    }
-}
-
-// ХОРОШО: безопасная обработка ошибок
-@ControllerAdvice
-public class GlobalExceptionHandler {
-    @ExceptionHandler(Exception.class)
-    public ResponseEntity<ErrorResponse> handle(Exception e) {
-        log.error("Internal error", e); // логируем для себя
-        return ResponseEntity.status(500)
-                .body(new ErrorResponse("Internal server error", "ERR-500"));
-    }
-}
+```text
+Один образ используется для разработки и выпуска.
+Доступность диагностики задаёт профиль окружения.
 ```
+
+Диагностика нужна разработчику, но в публичном ответе стек исключения может раскрыть внутренние сведения. Возвращайте стабильный код ошибки и идентификатор обращения. Оставляйте только допустимые технические детали в защищённом журнале. Проверьте и стандартный обработчик, и собственный `@ControllerAdvice`.
 
 ### Чеклист конфигурации
 
-- Отключить `Swagger UI` в production
-- Убрать default credentials
-- Отключить ненужные `Actuator` endpoints
-- Не выводить stack trace пользователю
-- Обновлять зависимости и базовые образы
-- Использовать `IaC` для воспроизводимости конфигурации
-
-```yaml
-# application-prod.yml
-spring:
-  autoconfigure:
-    exclude: org.springdoc.core.configuration.SpringDocConfiguration
-management:
-  endpoints:
-    web:
-      exposure:
-        include: health,info,metrics
-  endpoint:
-    health:
-      show-details: never
-server:
-  error:
-    include-stacktrace: never
-    include-message: never
-```
+- При отсутствии профиля закрытые функции остаются недоступными. Если без настройки нельзя безопасно обслуживать запросы, запуск прекращается.
+- У административных маршрутов отдельные правила доступа. Публичны только предусмотренные данные о состоянии.
+- Обязательные секреты не имеют запасных значений в исходниках. Конфигурация проходит ревью и воспроизводима.
+- На фикстуре проверяйте фактический ответ при сбое, включая ошибки, обработанные прокси.
 
 ## Q34. Как обеспечить безопасность файловых загрузок?
 
-Загрузка файлов опасна тем, что пользователь кладёт на сервер контент, которым потом управляет: вредоносный скрипт (RCE при исполнении), огромный файл (DoS), имя с `../` (path traversal -- перезапись чужих файлов), фейковый тип (картинка, на деле -- `.jsp`). Защита многослойна: проверять размер, тип **по содержимому** (magic bytes, а не по расширению, которое легко подделать), переименовывать в случайное имя и сохранять **вне webroot**, чтобы файл нельзя было выполнить запросом. Ниже -- все шаги по порядку.
+Файл проходит несколько стадий. До завершения всех проверок он недоступен для скачивания. Отправитель, обработчик и получатель могут иметь разные права.
 
-```java
-@RestController
-@RequestMapping("/api/files")
-public class FileUploadController {
-
-    private static final Set<String> ALLOWED_TYPES = Set.of(
-            "image/jpeg", "image/png", "application/pdf");
-    private static final long MAX_SIZE = 10 * 1024 * 1024; // 10 MB
-
-    @PostMapping("/upload")
-    public ResponseEntity<String> upload(@RequestParam MultipartFile file) {
-        // 1. Проверка размера
-        if (file.getSize() > MAX_SIZE) {
-            return ResponseEntity.badRequest().body("File too large");
-        }
-
-        // 2. Проверка типа (по содержимому, не по расширению!)
-        String contentType = file.getContentType();
-        if (!ALLOWED_TYPES.contains(contentType)) {
-            return ResponseEntity.badRequest().body("File type not allowed");
-        }
-
-        // 3. Проверка magic bytes
-        if (!isValidMagicBytes(file)) {
-            return ResponseEntity.badRequest().body("Invalid file");
-        }
-
-        // 4. Генерация случайного имени (защита от path traversal)
-        String filename = UUID.randomUUID() + getExtension(file.getOriginalFilename());
-
-        // 5. Сохранение ВНЕ webroot
-        Path target = Path.of("/var/uploads", filename);
-        Files.copy(file.getInputStream(), target);
-
-        return ResponseEntity.ok(filename);
-    }
-}
+```http
+Content-Disposition: form-data; name="photo"; filename="tea.jpg"
+Content-Type: image/jpeg
 ```
 
-Дополнительно: сканирование антивирусом (`ClamAV`), `Content-Disposition: attachment` при отдаче, re-encode изображений для удаления метаданных.
+Заголовки сообщает отправитель. Для аватара сервис может поддерживать только JPEG и PNG. Примените ограничения в следующем порядке.
+
+1. Проверьте право на загрузку. Для cookie-аутентификации учитывайте CSRF. Ограничьте объём запроса, число частей, размер потока и квоту владельца ещё до полной буферизации.
+2. Присвойте объекту случайное серверное имя. Сохраните его в закрытой области вне webroot без права исполнения. Исходное имя оставьте только как безопасно отображаемые метаданные.
+3. Сопоставьте расширение, заявленный тип и сигнатуру с допустимыми форматами. Ограничьте число пикселей и ресурсы декодера. Разберите изображение поддерживаемой библиотекой в изолированном обработчике и сформируйте новую копию без лишних метаданных. Для других форматов определите отдельную политику.
+4. При необходимости добавьте антивирусную проверку. При тайм-ауте оставьте объект в карантине. Переводите в состояние готовности именно проверенную версию, исключая замену между проверкой и выдачей.
+5. Проверьте право на скачивание и состояние объекта. Задайте серверный Content-Type и безопасный режим выдачи. Удаляйте просроченные временные объекты.
+
+Тестовый пример для [рекомендаций OWASP](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html) состоит из двух пользователей с одноимёнными файлами. Их объекты должны получить разные идентификаторы. Ни один пользователь не может получить чужой файл, в том числе пока проверка ещё идёт.
 
 ## Q35. Как обеспечить безопасность логирования?
 
-У логирования две стороны безопасности. Первая -- логи **как защита**: без аудита событий аутентификации и доступа к данным нечем расследовать инцидент (`OWASP A09` -- Logging Failures). Вторая -- логи **как угроза**: пароли, токены, PII и номера карт в логах превращают сам лог в утечку, ведь к нему имеет доступ куда больше людей и систем, чем к боевой БД. Правило простое: логировать события, но не секреты.
+Журнал помогает восстановить ход операции. Сама запись и её копии в мониторинге требуют защиты. Определите, какие события нужны для расследования, кто их получает, сколько они хранятся и какой сигнал требует реакции.
 
 ### Что логировать
 
@@ -1654,48 +1053,26 @@ public class FileUploadController {
 ### Что НЕ логировать
 
 ```java
-// ПЛОХО:
-log.info("User {} logged in with password {}", username, password);
-log.info("Credit card: {}", creditCardNumber);
-log.info("Token: {}", jwtToken);
-
-// ХОРОШО:
-log.info("User {} logged in from IP {}", username, request.getRemoteAddr());
-log.info("Payment processed for card ending in {}", last4Digits);
-log.info("Token issued for user {}", username);
+record LoginResult(UUID eventId, boolean success) {}
 ```
+
+Исключите из событий пароли, одноразовые коды, cookie, заголовки авторизации, полные номера карт и тела запросов. Проверьте также исключения, MDC, трассировки и автоматический `toString`. Вместо полного объекта используйте перечень допустимых полей.
+
+```java
+log.info("login eventId={} success={}", result.eventId(), result.success());
+```
+
+Здесь идентификатор создаёт сервис. Для связи событий с субъектом при необходимости используйте отдельный ограниченный идентификатор и контролируйте доступ к сопоставлению.
 
 ### Маскирование в Logback
 
-```xml
-<!-- logback-spring.xml -->
-<appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
-    <encoder class="ch.qos.logback.classic.encoder.PatternLayoutEncoder">
-        <pattern>%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n</pattern>
-    </encoder>
-</appender>
-```
+Маска в одном appender не меняет исходное событие, которое уже мог получить другой appender. Удаляйте секреты при формировании события. Настройте структурированный вывод с корректным кодированием переводов строки. Маскирование в Logback используйте как дополнительную меру.
 
-```java
-// Кастомный маскирующий layout
-@Component
-public class SensitiveDataMasker {
-
-    private static final Pattern CARD_PATTERN =
-            Pattern.compile("\\b\\d{4}[- ]?\\d{4}[- ]?\\d{4}[- ]?\\d{4}\\b");
-
-    public static String mask(String message) {
-        return CARD_PATTERN.matcher(message)
-                .replaceAll("****-****-****-****");
-    }
-}
-```
-
-Централизованное хранение (`ELK`, `SIEM`), алерты по аномалиям, ротация и удаление по политике. Подробнее -- в [Логирование](../logging/logging-interview.md) и [Observability](../monitoring/observability-interview.md).
+В проверке задайте вымышленный маркер в чувствительном поле и вызовите успешную и ошибочную ветви. Убедитесь, что маркер отсутствует во всех приёмниках, а идентификатор и результат операции сохранены. Ограничьте возможность изменения записей и контролируйте сбой доставки. См. [OWASP Logging](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
 
 ## Q36. Что такое `Security by Design`?
 
-`Security by Design` -- подход, при котором безопасность закладывается в архитектуру с самого начала, а не «прикручивается» перед релизом. Причина прагматична: исправить уязвимость на этапе дизайна стоит копейки, в продакшене -- порядки дороже (рефакторинг + инцидент). Это не отдельная фаза, а набор принципов, которым следуют во всех решениях.
+Security by Design означает, что требования защиты влияют на модель данных, интерфейсы и обработку отказов уже при проектировании. При изменении системы решения пересматривают.
 
 ### Принципы
 
@@ -1709,25 +1086,11 @@ public class SensitiveDataMasker {
 
 ### На практике
 
-- Threat modeling при проектировании новых фич
-- Security requirements в бэклоге
-- Secure coding guidelines для команды
-- Автоматизация проверок в CI/CD
-- Security champions в каждой команде
+Для массовой выгрузки заранее определите владельца задания, перечень колонок, срок хранения и момент повторной проверки доступа. Если роль отозвали между запуском и скачиванием, пользователь не должен получить файл. Это требование влияет и на формат ссылки, и на место хранения. Закрепите его в критериях приёмки и в тесте. Обсудите решение с ответственным за безопасность команды.
 
 ## Q37. Что такое `Secure SDLC`?
 
-`Secure SDLC` -- интеграция безопасности во все фазы разработки:
-
-```mermaid
-graph LR
-    Req[Требования<br/>Security Requirements] --> Design[Дизайн<br/>Threat Modeling]
-    Design --> Code[Код<br/>Secure Coding + SAST]
-    Code --> Test[Тесты<br/>Security Tests + DAST]
-    Test --> Deploy[Деплой<br/>Hardening + Scanning]
-    Deploy --> Monitor[Мониторинг<br/>SIEM + Alerting]
-    Monitor --> Req
-```
+Secure SDLC связывает требования, проектирование, реализацию, выпуск и эксплуатацию. По [NIST SSDF](https://csrc.nist.gov/pubs/sp/800/218/final) практики безопасности можно встроить в разные процессы разработки. Например, повторяющаяся ошибка разграничения доступа становится новым требованием и регрессионной проверкой.
 
 | Фаза | Активность | Инструменты |
 |------|-----------|-------------|
@@ -1742,67 +1105,51 @@ graph LR
 
 ### Процесс `Incident Response`
 
-```mermaid
-graph LR
-    D[1. Обнаружение<br/>Алерты, логи] --> I[2. Изоляция<br/>Блокировка доступа]
-    I --> Inv[3. Расследование<br/>Логи, форензика]
-    Inv --> Fix[4. Исправление<br/>Патч, обновление]
-    Fix --> Rec[5. Восстановление<br/>Откат, коммуникация]
-    Rec --> PM[6. Постмортем<br/>Причины, действия]
-```
+Цель реагирования состоит в ограничении ущерба, сохранении свидетельств и безопасном восстановлении работы. [NIST SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final) связывает реагирование с управлением риском. Подготовьте контакты, полномочия, резервные процедуры и критерии восстановления до инцидента.
 
 ### Практические шаги
 
-1. **Обнаружение** -- алерты (`SIEM`), отчёты пользователей, сканеры
-2. **Изоляция** -- отключение скомпрометированных учёток, блокировка `IP`, revoke токенов
-3. **Расследование** -- анализ логов, трейсов, определение scope и impact
-4. **Исправление** -- патч уязвимости, ротация секретов
-5. **Восстановление** -- откат данных при необходимости, коммуникация с пользователями
-6. **Постмортем** -- blameless, root cause analysis, action items
+```text
+Сервис поставщика сообщает о неожиданном использовании ключа экспорта.
+Причина и объём затронутых данных пока неизвестны.
+```
 
-**На собеседовании ожидают**: знание процесса, умение приоритизировать действия, понимание бизнес-impact. Регулярные учения (`tabletop exercises`) -- признак зрелой команды.
+1. Назначьте ответственного, зарегистрируйте время и источник сообщения, подтвердите событие и оцените возможный ущерб.
+2. Ограничьте затронутый доступ и сохраните журнал событий и версий с контролем доступа. Действия могут идти параллельно. Не откладывайте срочное ограничение ущерба ради завершения разбора.
+3. Уточните затронутые системы и данные. Координируйте уведомления по действующему плану и срокам. Отделяйте подтверждённые сведения от гипотез.
+4. Устраните причину, замените затронутые учётные данные и проверьте отзыв старых. Восстанавливайте работу поэтапно с наблюдением за результатом.
+5. Разберите, почему меры не сработали. Зафиксируйте владельцев улучшений, сроки и способ проверки. Отработайте изменённый план на учебном сценарии.
 
 ## Q39. Как обеспечить безопасность в микросервисной архитектуре?
 
-В монолите вызовы между компонентами -- это вызовы методов внутри процесса; в микросервисах они становятся сетевыми, и каждый такой вызов нужно шифровать, аутентифицировать и авторизовать. Отсюда смещение фокуса: безопасность периметра уступает место безопасности каждого взаимодействия. Ключевые средства -- единая точка входа (`API Gateway`), `mTLS` между сервисами, проброс identity пользователя через `JWT` и централизованное управление идентификацией.
+При сетевом вызове учитывайте две личности. У вызывающего сервиса есть собственные полномочия. У пользователя, по поручению которого выполняется действие, есть отдельные права.
 
 ### Вызовы
 
-- Увеличенная attack surface (больше сервисов, сетевых вызовов)
-- Управление идентификацией между сервисами
-- Консистентная политика авторизации
+```mermaid
+flowchart LR
+    Buyer[Покупатель] --> Gateway[Шлюз]
+    Gateway --> Orders[Заказы]
+    Orders --> Reports[Отчёты]
+```
+
+Шлюз проверил клиента. Получатель отчёта всё равно должен установить, какой сервис к нему обратился, по чьему поручению и какие данные можно вернуть.
 
 ### Решения
 
-```mermaid
-graph TB
-    Client[Клиент] --> GW[API Gateway<br/>Аутентификация, Rate Limit]
-    GW --> S1[Service A]
-    GW --> S2[Service B]
-    S1 -->|mTLS| S2
-    S1 -->|mTLS| S3[Service C]
-    
-    IDP[Identity Provider<br/>Keycloak / Auth0] -.->|JWT validation| GW
-    IDP -.->|Token introspection| S1
-```
+Защитите сетевые участки, например mTLS с идентификацией рабочих нагрузок. Ограничьте методы по вызывающему сервису. Для действий от лица пользователя применяйте проверяемое делегирование с нужной аудиторией и минимальными правами. Если исходный токен предназначен только для заказов, используйте согласованный обмен токенов для отчётов.
 
-1. **API Gateway** -- единая точка аутентификации, rate limiting
-2. **`mTLS`** -- взаимная аутентификация между сервисами (service mesh: `Istio`, `Linkerd`)
-3. **`JWT` propagation** -- передача токена пользователя между сервисами
-4. **Centralized IAM** -- `Keycloak`, `Auth0` для единого управления идентификацией
-5. **Network Policies** -- сегментация сети в `Kubernetes`
-
-Подробнее -- в [Микросервисы](../architecture/microservices-interview.md) и [Распределённые системы](../architecture/distributed-systems-interview.md).
+Доверять произвольному заголовку с именем пользователя нельзя. Граница должна удалять неподтверждённые значения и защищать дальнейшую передачу контекста. Отдельно определите доступ фоновых задач без пользователя. Для аудита связывайте вызовы идентификатором операции.
 
 ## Q40. Что такое `Zero Trust Architecture`?
 
-**`Zero Trust`** -- модель безопасности, в которой ни один запрос не считается доверенным, независимо от источника ("never trust, always verify").
+[Zero Trust по NIST SP 800-207](https://csrc.nist.gov/pubs/sp/800/207/final) исключает автоматическое доверие по местоположению в сети или владельцу устройства. Решение относится к конкретному ресурсу и контексту доступа.
 
 ### Принципы
 
-1. **Verify explicitly** -- всегда аутентифицировать и авторизовать на основе всех доступных данных
-2. **Least privilege access** -- минимальные права, `JIT` (Just-in-Time) доступ
-3. **Assume breach** -- проектировать так, будто сеть уже скомпрометирована
+1. **Verify explicitly.** Проверьте личность, состояние устройства или нагрузки и условия доступа.
+2. **Least privilege.** Ограничьте ресурс, действие и продолжительность разрешения.
+3. **Assume breach.** Ограничьте последствия компрометации отдельного компонента и обеспечьте наблюдаемость.
 
 ### Реализация в Java/Spring
 
@@ -1814,583 +1161,316 @@ graph TB
 | Данные | Encryption at rest/in transit | `Vault`, `TLS` |
 | Мониторинг | Continuous verification | `SIEM`, anomaly detection |
 
-`Zero Trust` -- не продукт, а архитектурный подход. На собеседовании важно показать понимание принципов и конкретных технических мер для их реализации.
+Например, поддержка получает временное право смотреть один отчёт. Сервис проверяет роль и срок при выдаче, регистрирует решение и прекращает доступ после отзыва. Повторная оценка политики не требует ручного ввода пароля на каждый запрос.
 
 ## Q41. (!) Как интегрировать `HashiCorp Vault` для управления секретами в `Spring Boot`?
 
-**HashiCorp Vault** — централизованное хранилище секретов с аудитом, ротацией, тонким управлением доступом. Ключевое отличие от переменных окружения: секреты не попадают в конфиг-файлы, логи и не видны через `docker inspect`.
+В Spring Boot с Config Data приложение может получать конфигурацию из Vault при старте. Сначала определите, как приложение подтверждает свою личность, какие пути читает и что произойдёт при недоступности хранилища.
 
 ### Зависимости
 
-```xml
-<!-- pom.xml -->
-<dependency>
-    <groupId>org.springframework.cloud</groupId>
-    <artifactId>spring-cloud-starter-vault-config</artifactId>
-</dependency>
+```text
+Приложение orders запускается в Kubernetes.
+Команда использует Spring Cloud Vault с Config Data и KV v2.
+Запуск без ключа поставщика недопустим.
 ```
+
+Подберите совместимые версии Spring Boot и Spring Cloud через BOM релизной линии. Добавьте `implementation("org.springframework.cloud:spring-cloud-starter-vault-config")`. Провайдер аутентификации и движок KV на стороне Vault должны быть настроены заранее.
 
 ### Конфигурация подключения
 
+Фрагмент `application.yml` для [Config Data](https://docs.spring.io/spring-cloud-vault/reference/config-data.html).
+
 ```yaml
-# bootstrap.yml (загружается ДО application.yml)
 spring:
+  application:
+    name: orders
+  config:
+    import: "vault://"
   cloud:
     vault:
-      host: vault.example.com
-      port: 8200
-      scheme: https
-      authentication: KUBERNETES   # auth через k8s ServiceAccount token
+      uri: https://vault.example.org
+      authentication: KUBERNETES
       kubernetes:
-        role: my-spring-app
-        kubernetes-path: kubernetes
+        role: orders-reader
       kv:
         enabled: true
         backend: secret
-        default-context: my-app    # секреты из secret/my-app
-        profiles-path: my-app      # + secret/my-app/production
+      fail-fast: true
 ```
+
+Роль Vault связывают с конкретными ServiceAccount и namespace, проверяют аудиторию токена и путь к нему. Настройте доверие к сертификату Vault. Политика чтения должна учитывать фактические контексты приложения, общие настройки, активный профиль и путь данных KV v2. Не выдавайте доступ ко всему backend ради одного ключа. См. [Kubernetes authentication](https://docs.spring.io/spring-cloud-vault/reference/authentication.html).
+
+Механизм bootstrap встречается в старых конфигурациях. Для показанного импорта отдельный `bootstrap.yml` не нужен.
 
 ### Использование секретов
 
+Проверяйте наличие конкретного свойства даже при успешном соединении. Например, при подключённой Jakarta Validation зарегистрируйте следующий класс через `@EnableConfigurationProperties(ProviderProperties.class)`.
+
 ```java
-// Vault автоматически подставляет значения в @Value
-@Configuration
-public class DataSourceConfig {
+@Validated
+@ConfigurationProperties("provider")
+public class ProviderProperties {
+    @NotBlank
+    private String apiKey;
 
-    @Value("${db.password}")          // из Vault: secret/my-app/db.password
-    private String dbPassword;
-
-    @Value("${api.encryption-key}")   // из Vault: secret/my-app/api.encryption-key
-    private String encryptionKey;
-
-    @Bean
-    DataSource dataSource(
-            @Value("${db.url}") String url,
-            @Value("${db.username}") String username) {
-        return DataSourceBuilder.create()
-            .url(url)
-            .username(username)
-            .password(dbPassword)
-            .build();
-    }
+    public String getApiKey() { return apiKey; }
+    public void setApiKey(String apiKey) { this.apiKey = apiKey; }
 }
 ```
+
+Здесь `provider.api-key` требуется для создания клиента. Не добавляйте действующий запасной ключ. Исключите вывод конфигурации, диагностических дампов и заголовков клиента. Значение находится в памяти процесса. Проверьте доступ к диагностике и включите аудит обращений в Vault.
 
 ### Динамические секреты (Database Secrets Engine)
 
-```java
-// Vault генерирует временные credentials для БД
-@Service
-public class DynamicDbService {
+KV хранит заданное значение. Database Secrets Engine при правильно настроенной роли создаёт временные учётные данные с ограниченными правами. Например, отчётам нужна только выборка из конкретного представления.
 
-    @Autowired
-    private VaultTemplate vaultTemplate;
-
-    public DataSource getTemporaryDataSource() {
-        // Vault создаёт временного пользователя БД с TTL
-        VaultResponse response = vaultTemplate.read("database/creds/my-role");
-        String username = (String) response.getData().get("username");
-        String password = (String) response.getData().get("password");
-
-        return DataSourceBuilder.create()
-            .url("jdbc:postgresql://db:5432/mydb")
-            .username(username)
-            .password(password)  // автоматически истекает через TTL
-            .build();
-    }
-}
-```
+Разделите доступ к настройке роли и право запросить учётную запись. Для интеграции с БД подключите соответствующий модуль Spring Cloud Vault и задайте роль, backend и отображение свойств в параметры источника данных. Не совмещайте статический пароль и динамический под одним именем без явного порядка выбора.
 
 ### Lease renewal и ротация
 
-```yaml
-spring:
-  cloud:
-    vault:
-      config:
-        lifecycle:
-          enabled: true          # автоматическое продление lease
-          min-renewal: 10s
-          expiry-threshold: 1m   # продлевать за 1 минуту до истечения
-```
+Продление аренды (lease) сохраняет действительность текущей выдачи до разрешённого предела. После достижения максимального срока может потребоваться новая пара. Жизненный цикл токена Vault и аренды учётных данных БД различается.
+
+Пул может продолжать использовать параметры, с которыми его создали. Проверьте создание нового соединения после смены секрета, завершение старых соединений и поведение при невозможности продления. Если пул не поддерживает обновление, заранее организуйте его замену. Сигнал о близком истечении должен поступить до остановки выдачи.
 
 ### Сравнение подходов хранения секретов
 
-| Подход | Безопасность | Аудит | Ротация | Сложность |
-|--------|-------------|-------|---------|----------|
-| Hardcoded в коде | Критически низкая | Нет | Вручную | Нет |
-| Переменные окружения | Низкая | Нет | Вручную | Нет |
-| k8s Secrets (base64) | Средняя | Ограничен | Вручную | Низкая |
-| k8s Secrets + RBAC + etcd encryption | Высокая | Да | Вручную | Средняя |
-| HashiCorp Vault | Очень высокая | Полный | Автоматически | Высокая |
-| AWS Secrets Manager | Очень высокая | CloudTrail | Автоматически | Средняя |
+| Способ | Как получает приложение | Что проверить при обновлении |
+|---|---|---|
+| Переменная окружения | Значение при старте | Замена процесса |
+| Kubernetes Secret в томе | Файл | Обновление проекции и чтение файла заново |
+| Vault KV | Конфигурация или клиент API | Когда клиент перечитает новую версию |
+| Динамическая выдача Vault | Временные данные и аренда | Продление, замену и отзыв |
 
 ## Q42. Как использовать `Kubernetes Secrets` безопасно?
 
-`k8s Secrets` по умолчанию хранятся в `etcd` в формате `base64` (не зашифрованы). Для production необходима дополнительная конфигурация.
+Secret хранит чувствительные данные для нагрузки. Защита зависит от прав API, настроек хранения, допуска к подам и того, как приложение обрабатывает полученное значение.
 
 ### Проблемы дефолтной конфигурации
 
-```bash
-# base64 — НЕ шифрование!
-echo "bXktc2VjcmV0" | base64 -d   # → my-secret
-
-# Любой с доступом к etcd читает все secrets
-kubectl get secret my-db-secret -o jsonpath='{.data.password}' | base64 -d
+```text
+Один Pod содержит приложение и вспомогательный контейнер.
+Ключ нужен только приложению. Платформа периодически меняет значение.
 ```
+
+Base64 в поле `data` представляет байты в текстовом API. По умолчанию Kubernetes сохраняет объекты Secret в etcd без шифрования на уровне API-сервера. Управляемый кластер может иметь собственные настройки. Проверьте их явно.
 
 ### Шифрование etcd at rest
 
-```yaml
-# encryption-config.yaml для kube-apiserver
-apiVersion: apiserver.config.k8s.io/v1
-kind: EncryptionConfiguration
-resources:
-  - resources:
-      - secrets
-    providers:
-      - aescbc:
-          keys:
-            - name: key1
-              secret: <base64-encoded-32-byte-key>
-      - identity: {}   # fallback для незашифрованных (убираем после миграции)
-```
+Включите шифрование ресурсов Secret при хранении, выберите поддерживаемый провайдер управления ключами и ограничьте доступ к etcd и резервным копиям. После включения обработайте уже существующие записи в рамках управляемой миграции. Смена ключа для новых записей не переписывает старые. Перед выводом старого ключа из эксплуатации проверьте восстановление.
 
-### RBAC — минимальные права на Secrets
+### RBAC – минимальные права на Secrets
+
+Для получения файла через том приложению обычно не требуется собственный доступ к API Secrets. Если сервис самостоятельно читает конкретный объект через API, ограничьте правила Role и привязку к ServiceAccount в его namespace.
 
 ```yaml
-# Только конкретный ServiceAccount читает конкретный Secret
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: secret-reader
-  namespace: production
+  name: orders-key-reader
+  namespace: reports
 rules:
   - apiGroups: [""]
     resources: ["secrets"]
-    resourceNames: ["my-app-db-secret"]   # только конкретный secret
+    resourceNames: ["orders-key"]
     verbs: ["get"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: my-app-secret-binding
-subjects:
-  - kind: ServiceAccount
-    name: my-app
-    namespace: production
-roleRef:
-  kind: Role
-  name: secret-reader
-  apiGroup: rbac.authorization.k8s.io
 ```
+
+Role сама по себе никому прав не предоставляет. Проверьте остальные RoleBinding и ClusterRoleBinding. Права на создание и изменение Pod могут давать косвенный доступ к секретам namespace. Ограничьте их вместе с `list` и `watch` для Secrets.
 
 ### Монтирование как файл (предпочтительнее env vars)
 
+В нужном контейнере смонтируйте только необходимый ключ. Фрагменты относятся к `spec.volumes` и `spec.containers[].volumeMounts` соответственно.
+
 ```yaml
-# Deployment: монтируем Secret как файл, не как env var
-# Причина: env vars видны через /proc/<pid>/environ, попадают в core dumps
-apiVersion: apps/v1
-kind: Deployment
-spec:
-  template:
-    spec:
-      containers:
-        - name: my-app
-          env:
-            # Плохо: secret в переменной окружения
-            - name: DB_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: my-db-secret
-                  key: password
-          volumeMounts:
-            # Лучше: secret как файл с ограниченными правами
-            - name: db-secret
-              mountPath: /etc/secrets
-              readOnly: true
-      volumes:
-        - name: db-secret
-          secret:
-            secretName: my-db-secret
-            defaultMode: 0400   # только чтение владельцем
+volumes:
+  - name: provider
+    secret:
+      secretName: orders-key
+      items:
+        - key: api-key
+          path: api-key
 ```
+
+```yaml
+volumeMounts:
+  - name: provider
+    mountPath: /run/provider
+    readOnly: true
+```
+
+Не добавляйте этот mount вспомогательному контейнеру. Настройте файловые права под UID/GID приложения. Обновление обычного тома происходит с задержкой. Приложение должно заново открыть файл и обновить клиента. При использовании `subPath` автоматического обновления Secret не будет. Переменная окружения запущенного процесса тоже сохраняет старое значение.
 
 ### Внешние провайдеры секретов
 
-```yaml
-# External Secrets Operator (синхронизация из Vault/AWS SM в k8s Secrets)
-apiVersion: external-secrets.io/v1beta1
-kind: ExternalSecret
-metadata:
-  name: my-app-secret
-spec:
-  refreshInterval: 1h
-  secretStoreRef:
-    name: vault-backend
-    kind: SecretStore
-  target:
-    name: my-app-k8s-secret
-  data:
-    - secretKey: db-password
-      remoteRef:
-        key: secret/my-app
-        property: db.password
-```
+Внешний провайдер через CSI может передавать значение как файл. Если включить синхронизацию в Kubernetes Secret, появится дополнительная копия. Проверьте доступ к ней, время обновления и поведение при недоступности провайдера. См. [Kubernetes Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
 
 ## Q43. (!) Как настроить `SAST` в `CI/CD` для Java-проекта?
 
-**SAST** (Static Application Security Testing) — анализ исходного кода на уязвимости без запуска приложения.
+Определите, какое правило должно подтверждаться на каждой ревизии и что произойдёт при отсутствии результата. Статический анализ Java возможен как по исходникам, так и по скомпилированным классам без запуска сервиса.
 
 ### Инструменты для Java
 
-| Инструмент | Тип | Интеграция | Что находит |
-|-----------|-----|-----------|------------|
-| `SpotBugs` + `Find Security Bugs` | Бесплатный | Gradle/Maven/CI | SQL injection, XSS, crypto ошибки |
-| `SonarQube` / `SonarCloud` | Freemium | CI Quality Gate | Широкий спектр, исторические тренды |
-| `Checkmarx` | Платный | CI, IDE plugin | Enterprise, глубокий data flow |
-| `Semgrep` | Бесплатный/платный | CI, pre-commit | Кастомные правила, быстрый |
-| `OWASP Dependency-Check` | Бесплатный | Gradle/Maven | CVE в зависимостях |
+SpotBugs работает с байткодом. Find Security Bugs добавляет правила безопасности. В SonarQube можно отслеживать решения по изменениям, а для правил по исходному тексту применяют в том числе Semgrep. Анализ состава сторонних библиотек относится к SCA.
 
 ### Gradle конфигурация SpotBugs + Find Security Bugs
 
-```groovy
-// build.gradle
-plugins {
-    id 'com.github.spotbugs' version '6.0.9'
-}
+Для Java-модуля зафиксируйте совместимые с целевым байткодом версии Gradle-плагина и расширения правил. Подключите расширение к конфигурации `spotbugsPlugins`. Убедитесь, что задача основной сборки охватывает нужный source set и запускается после компиляции. Учитывайте сгенерированные классы и исключения.
 
-spotbugs {
-    toolVersion = '4.8.3'
-    effort = 'max'
-    reportLevel = 'low'
-    // Нарушения Critical/High блокируют сборку
-    ignoreFailures = false
-}
-
-spotbugsMain {
-    reports {
-        html.required = true
-        xml.required = false
-    }
-    // Find Security Bugs plugin
-    pluginClasspath = configurations.spotbugsPlugins
-}
-
-dependencies {
-    spotbugsPlugins 'com.h3xstream.findsecbugs:findsecbugs-plugin:1.13.0'
-}
+```text
+Модуль orders содержит main и отдельный source set для фоновых задач.
+На выпуск нужны результаты по обоим наборам.
 ```
+
+Для обязательной задачи ошибки нельзя игнорировать. При `ignoreFailures = true` успешное завершение сборки само по себе ничего не говорит о выполнении политики. Даже при `false` отчёт только по main не охватывает второй набор.
 
 ### GitHub Actions CI pipeline
 
-```yaml
-# .github/workflows/security.yml
-name: Security Checks
+Свяжите результат обязательной проверки с SHA предлагаемого изменения. Сохраняйте отчёт даже при неуспехе анализа. Разделите три состояния работы.
 
-on: [push, pull_request]
+| Состояние | Решение |
+|---|---|
+| Проверка выполнена, нарушений выбранного правила нет | Использовать результат для проверенного набора |
+| Есть предупреждение | Проверить контекст и применить критерий выпуска |
+| Отсутствует результат обязательной задачи | Устранить причину пропуска и получить отчёт |
 
-jobs:
-  sast:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      # SpotBugs + Find Security Bugs
-      - name: Run SpotBugs
-        run: ./gradlew spotbugsMain
-
-      # OWASP Dependency Check
-      - name: OWASP Dependency Check
-        run: ./gradlew dependencyCheckAnalyze
-        env:
-          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
-
-      # Semgrep SAST
-      - name: Semgrep
-        uses: semgrep/semgrep-action@v1
-        with:
-          config: >-
-            p/java
-            p/owasp-top-ten
-            p/spring-security
-        env:
-          SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
-
-      # SonarQube Quality Gate
-      - name: SonarQube Scan
-        run: ./gradlew sonarqube
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
-```
+Проверяйте на искусственной фикстуре маршрутизацию статусов в CI. Не выдавайте задаче анализа секреты окружения выпуска.
 
 ### SonarQube Quality Gate конфигурация
 
-```groovy
-// build.gradle
-sonarqube {
-    properties {
-        property "sonar.projectKey", "my-app"
-        property "sonar.host.url", System.env.SONAR_HOST_URL
-        property "sonar.token", System.env.SONAR_TOKEN
-        // Security hotspots обязательно на review
-        property "sonar.security.sources", "src/main/java"
-    }
-}
-```
-
-**Важно**: SAST-инструменты дают false positives. Настройте suppression только с обоснованием в комментарии:
-
-```java
-@SuppressFBWarnings(
-    value = "SQL_INJECTION_JDBC",
-    justification = "Query is built from whitelist values only, not user input"
-)
-public List<Product> findByCategory(Category category) { ... }
-```
+Зафиксируйте условия для нового кода и порядок обработки накопленных замечаний. Если решение принимает внешний сервис, дождитесь его результата для той же ревизии. Загрузка отчёта и успешное прохождение Quality Gate относятся к разным событиям. Для исключения сохраняйте область, причину, ответственного и срок пересмотра.
 
 ## Q44. Что такое `DAST` и как его применять?
 
-**DAST** (Dynamic Application Security Testing) — тестирование безопасности запущенного приложения через внешние атаки. Дополняет SAST: находит уязвимости, проявляющиеся только в runtime (неправильная конфигурация, бизнес-логика).
+Динамическая проверка оценивает свойства работающего приложения со стороны клиента. Для учебной задачи используйте одноразовое изолированное окружение, вымышленные данные и заранее определённый ожидаемый ответ.
 
 ### DAST vs SAST
 
-| Аспект | SAST | DAST |
-|--------|------|------|
-| Когда | Compile time | Runtime |
-| Что нужно | Исходный код | Работающее приложение |
-| Находит | Код с уязвимостями | Проявленные уязвимости |
-| False positives | Много | Меньше |
-| False negatives | Бизнес-логика | Код без входных точек |
-| Скорость | Быстрый | Медленный |
+Код приложения описывает конфигурацию заголовков. Фактический ответ зависит ещё и от активного профиля и промежуточного прокси. Статический анализ помогает рассмотреть реализацию, а динамическая проверка показывает результат конкретного развёртывания.
 
 ### OWASP ZAP в CI/CD
 
-```yaml
-# docker-compose.test.yml — запуск приложения + ZAP
-services:
-  app:
-    image: my-app:${VERSION}
-    ports:
-      - "8080:8080"
-    environment:
-      SPRING_PROFILES_ACTIVE: test
+При согласованном применении ZAP в CI ограничьте область тестовой фикстурой. Разделите наблюдение за ответами заданных сценариев и активные проверки. Для примера достаточно проверить искусственный ответ страницы без каких-либо активных действий.
 
-  zap:
-    image: ghcr.io/zaproxy/zaproxy:stable
-    depends_on:
-      app:
-        condition: service_healthy
-    command: zap-baseline.py
-      -t http://app:8080
-      -r zap-report.html
-      -I    # не падать на предупреждениях (только ошибки)
-    volumes:
-      - ./reports:/zap/wrk
+```http
+HTTP/1.1 200 OK
+Content-Type: text/html
+X-Content-Type-Options: nosniff
 ```
 
-```yaml
-# GitHub Actions
-- name: DAST with OWASP ZAP
-  uses: zaproxy/action-baseline@v0.12.0
-  with:
-    target: 'http://localhost:8080'
-    rules_file_name: '.zap/rules.tsv'
-    cmd_options: '-I'
-    artifact_name: 'zap-report'
-```
+Если контракт страницы требует запрета встраивания, одного `nosniff` недостаточно. Для оценки нужны сведения о `frame-ancestors` в применяемой CSP либо другой предусмотренной защите от встраивания. Сохраните ожидание, фактические заголовки и версию тестового окружения.
 
 ### Типичные находки DAST
 
-| Уязвимость | Пример | DAST-обнаружение |
-|-----------|--------|-----------------|
-| Открытые конечные точки | `/actuator/env` | Сканирование endpoints |
-| Security headers | Нет `X-Frame-Options` | Анализ ответов |
-| Небезопасные cookies | Нет `HttpOnly` | Анализ Set-Cookie |
-| Reflected XSS | `<script>` в параметрах | Автоматизированный фаззинг |
-| Открытые перенаправления | `redirect?url=evil.com` | Тест с внешними URL |
-| Устаревший TLS | TLS 1.0/1.1 | Проверка SSL конфигурации |
+Сопоставляйте ответ с назначением маршрута. HTML-страница, загрузка статического ресурса и ответ JSON имеют разные требования. Важны также атрибуты тестовой cookie и отсутствие внутренних деталей в сообщении об ошибке. Перед регистрацией дефекта подтвердите, что правило применимо именно к этому типу ответа.
 
 ### Ограничения DAST
 
-DAST не заменяет ручной pentest: не понимает бизнес-логику, не тестирует авторизацию между пользователями (IDOR), требует running environment. Используйте совместно: SAST (в CI на каждый PR) + DAST (в staging по расписанию) + ручной pentest (перед major release).
+Результат ограничен выполненными сценариями, ролями и конфигурацией. Успех на публичной странице ничего не говорит о закрытом отчёте. Сравнивать точность двух методов можно лишь при определённых правилах и независимой оценке результатов.
 
 ## Q45. (!) Как настроить `TLS` и взаимную аутентификацию (`mTLS`) в `Spring Boot`?
 
-**TLS** обеспечивает шифрование канала и аутентификацию сервера. **mTLS** дополнительно требует от клиента предъявить сертификат — используется для service-to-service аутентификации.
+В обычном HTTPS с сертификатом сервера клиент проверяет сервер и имя назначения. При mTLS сервер также требует подтверждения личности клиента сертификатом. Разрешение на конкретную операцию определяется отдельно.
 
 ### Базовая настройка TLS в Spring Boot
 
+```mermaid
+sequenceDiagram
+    participant C as Клиент отчётов
+    participant S as Сервис заказов
+    C->>S: Соединение с orders.example.org
+    Note over C,S: TLS завершается в Spring Boot
+```
+
+```text
+Сервис принимает запросы только от клиентов с сертификатом доверенного центра. На входе работает встроенный сервер Spring Boot.
+```
+
+В хранилище ключей сервера находятся закрытый ключ и цепочка сертификатов. Укажите путь к смонтированному файлу. Пароли поступают из защищённого источника.
+
 ```yaml
-# application.yml
 server:
   port: 8443
   ssl:
     enabled: true
-    key-store: classpath:keystore.p12
-    key-store-password: ${SSL_KEYSTORE_PASSWORD}
+    key-store: file:/run/tls/server.p12
     key-store-type: PKCS12
-    key-alias: my-app
-    # Запрет устаревших протоколов
-    protocol: TLS
-    enabled-protocols: TLSv1.3,TLSv1.2
-    # Только безопасные cipher suites
-    ciphers:
-      - TLS_AES_256_GCM_SHA384          # TLS 1.3
-      - TLS_AES_128_GCM_SHA256          # TLS 1.3
-      - TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384   # TLS 1.2
+    key-store-password: ${SERVER_STORE_PASSWORD}
+    enabled-protocols: [TLSv1.3, TLSv1.2]
 ```
+
+Проверяйте поддерживаемые версии с учётом политики совместимости. TLS 1.3 предпочтителен при поддержке обеими сторонами. Устаревшие TLS 1.0 и 1.1 исключите.
 
 ### Генерация self-signed сертификата (для dev/test)
 
-```bash
-# Генерация keystore с self-signed cert
-keytool -genkeypair \
-  -alias my-app \
-  -keyalg RSA \
-  -keysize 4096 \
-  -storetype PKCS12 \
-  -keystore keystore.p12 \
-  -storepass changeit \
-  -validity 365 \
-  -dname "CN=localhost, OU=Dev, O=Example, L=Moscow, ST=Moscow, C=RU"
-```
+Для тестов создайте отдельную пару ключей и сертификат с SAN для локального тестового имени. Передайте только публичный сертификат в изолированный truststore тестового клиента. Не отключайте проверку имени и цепочки. Для проверки ротации удобнее локальный тестовый центр сертификации с двумя последовательно выпущенными сертификатами. Держите тестовое доверие отдельно от рабочего.
 
 ### Настройка mTLS (mutual TLS)
 
+Добавьте к существующему разделу `server.ssl` свойства для проверки сертификатов клиентов.
+
 ```yaml
-# application.yml — mTLS: требуем клиентский сертификат
-server:
-  ssl:
-    enabled: true
-    key-store: classpath:server-keystore.p12
-    key-store-password: ${SERVER_KS_PASSWORD}
-    key-store-type: PKCS12
-    # Truststore содержит CA, которые подписали клиентские сертификаты
-    trust-store: classpath:server-truststore.p12
-    trust-store-password: ${SERVER_TS_PASSWORD}
-    trust-store-type: PKCS12
-    # REQUIRE — mTLS обязателен, WANT — опционален, NONE — отключён
-    client-auth: REQUIRE
+client-auth: need
+trust-store: file:/run/tls/client-ca.p12
+trust-store-type: PKCS12
+trust-store-password: ${CLIENT_TRUST_PASSWORD}
 ```
 
-```java
-// Использование клиентского сертификата для аутентификации
-@Configuration
-@EnableWebSecurity
-public class MtlsSecurityConfig {
-
-    @Bean
-    SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
-        http
-            .x509(x509 -> x509
-                .subjectPrincipalRegex("CN=(.*?)(?:,|$)")  // извлекаем CN как username
-                .userDetailsService(x509UserDetailsService()))
-            .authorizeHttpRequests(authz -> authz
-                .requestMatchers("/api/internal/**").authenticated()
-                .anyRequest().permitAll());
-        return http.build();
-    }
-
-    @Bean
-    UserDetailsService x509UserDetailsService() {
-        // CN сертификата → UserDetails
-        return username -> User.withUsername(username)
-            .password("")
-            .roles("SERVICE")
-            .build();
-    }
-}
-```
+[ClientAuth.NEED](https://docs.spring.io/spring-boot/api/java/org/springframework/boot/web/server/Ssl.ClientAuth.html) требует сертификат. При `want` соединение без сертификата возможно. Сервер проверяет цепочку клиента и доказательство владения ключом. Сопоставьте проверенный идентификатор из сертификата с разрешёнными сервисами и правами. Общий доверенный центр может выдавать сертификаты разным службам.
 
 ### mTLS WebClient (клиентская сторона)
 
-```java
-@Bean
-WebClient secureWebClient(SslBundleRegistry sslBundleRegistry) {
-    // Spring Boot 3.1+ SslBundles
-    SslBundle sslBundle = sslBundleRegistry.getBundle("my-client-cert");
-
-    HttpClient httpClient = HttpClient.create()
-        .secure(spec -> spec.sslContext(
-            SslContextBuilder.forClient()
-                .keyManager(sslBundle.getManagers().getKeyManagerFactory())
-                .trustManager(sslBundle.getManagers().getTrustManagerFactory())
-                .protocols("TLSv1.3", "TLSv1.2")
-                .build()));
-
-    return WebClient.builder()
-        .clientConnector(new ReactorClientHttpConnector(httpClient))
-        .build();
-}
-```
+Для исходящего соединения задайте отдельный SSL bundle с ключом клиента и доверием к серверу.
 
 ```yaml
-# Конфигурация SslBundle
 spring:
   ssl:
     bundle:
       jks:
-        my-client-cert:
+        orders:
           keystore:
-            location: classpath:client-keystore.p12
-            password: ${CLIENT_KS_PASSWORD}
+            location: file:/run/tls/client.p12
             type: PKCS12
+            password: ${CLIENT_STORE_PASSWORD}
           truststore:
-            location: classpath:client-truststore.p12
-            password: ${CLIENT_TS_PASSWORD}
+            location: file:/run/tls/server-ca.p12
+            type: PKCS12
+            password: ${SERVER_TRUST_PASSWORD}
+```
+
+Примените bundle к [автонастроенному WebClient.Builder](https://docs.spring.io/spring-boot/reference/io/rest-client.html) для конкретного адресата. Ограничьте допустимые назначения этого клиента.
+
+```java
+@Bean
+WebClient ordersClient(WebClient.Builder builder, WebClientSsl ssl) {
+    return builder.baseUrl("https://orders.example.org:8443")
+            .apply(ssl.fromBundle("orders"))
+            .build();
+}
 ```
 
 ### Проверка TLS конфигурации
 
-```bash
-# Проверка поддерживаемых протоколов и cipher suites
-openssl s_client -connect my-app:8443 -tls1_1   # должно отказать
-openssl s_client -connect my-app:8443 -tls1_3   # должно работать
-
-# Проверка mTLS
-openssl s_client \
-  -connect my-service:8443 \
-  -cert client.pem -key client-key.pem \
-  -CAfile ca.pem
-```
+В локальном тесте с искусственным центром сертификации предусмотрите четыре случая. Доверенная пара с правильным именем устанавливает соединение. Для `need` отсутствие клиентского сертификата завершает рукопожатие ошибкой. Неверное серверное имя отклоняет клиент. Валидный клиент без права чтения проходит TLS, но получает отказ уровня приложения. Проверяйте также обновление сертификата на новом соединении.
 
 ### TLS в Service Mesh (Istio)
 
-В Kubernetes с `Istio` mTLS между сервисами настраивается декларативно без изменений в приложении:
-
-```yaml
-# PeerAuthentication: mTLS STRICT для неймспейса
-apiVersion: security.istio.io/v1beta1
-kind: PeerAuthentication
-metadata:
-  name: default
-  namespace: production
-spec:
-  mtls:
-    mode: STRICT   # все inter-service connections должны быть mTLS
-```
+Когда TLS завершается на прокси, свойство Spring Boot относится только к соединению, которое доходит до приложения. В Istio [PeerAuthentication](https://istio.io/latest/docs/reference/config/security/peer_authentication/) с режимом `STRICT` требует mTLS на охваченных входящих соединениях. Проверьте область действия, исключения портов и настройки исходящей стороны. Разрешённые вызывающие службы и действия задаются политикой авторизации. Внешний участок до шлюза требует собственной настройки.
 
 ---
 
 ## See also
 
-- [OWASP Top 10](owasp-top10-interview.md) — детальный разбор всех 10 категорий уязвимостей
-- [Паттерны аутентификации и авторизации](authentication-authorization-patterns-interview.md) — RBAC, ABAC, JWT, MFA, Zero Trust
-- [OAuth 2.0](oauth2-interview.md) — авторизационные flows, PKCE, токены
-- [Spring Security](../frameworks/spring/spring-security-interview.md) — конфигурация Security FilterChain, аннотации
-- [Docker](../devops/docker-interview.md) — безопасность контейнеров, non-root user, image scanning
-- [Микросервисы](../architecture/microservices-interview.md) — безопасность в распределённых системах, mTLS
-- [Kubernetes](../devops/kubernetes-interview.md) — Network Policy, Pod Security Admission, Secrets
-- [Архитектура баз данных](../databases/database-architecture-interview.md) — защита данных, шифрование at rest
-- [HTTP и REST](../api/http-rest-interview.md) — TLS, security headers, CORS
-
-- [Authentication and Authorization Patterns](authentication-authorization-patterns-interview.md)
+- [OWASP Top 10](owasp-top10-interview.md) – детальный разбор всех 10 категорий уязвимостей
+- [Паттерны аутентификации и авторизации](authentication-authorization-patterns-interview.md) – RBAC, ABAC, JWT, MFA, Zero Trust
+- [OAuth 2.0](oauth2-interview.md) – авторизационные flows, PKCE, токены
+- [Spring Security](../frameworks/spring/spring-security-interview.md) – конфигурация Security FilterChain, аннотации
+- [Docker](../devops/docker-interview.md) – безопасность контейнеров, non-root user, image scanning
+- [Микросервисы](../architecture/microservices-interview.md) – безопасность в распределённых системах, mTLS
+- [Kubernetes](../devops/kubernetes-interview.md) – Network Policy, Pod Security Admission, Secrets
+- [Архитектура баз данных](../databases/database-architecture-interview.md) – защита данных, шифрование at rest
+- [HTTP и REST](../api/http-rest-interview.md) – TLS, security headers, CORS
 - [JWT](jwt-interview.md)
 - [mTLS (Mutual TLS)](mtls-interview.md)
-- [OAuth2](oauth2-interview.md)
-- [OWASP Top 10](owasp-top10-interview.md)
 - [Secrets Management](secrets-management-interview.md)
-- [Шпаргалка: Безопасность приложений (Application Sec](../../security/application/application-security.md) — теория
+- [Шпаргалка по безопасности приложений](../../security/application/application-security.md)
