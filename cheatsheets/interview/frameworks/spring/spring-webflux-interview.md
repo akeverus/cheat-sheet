@@ -123,6 +123,11 @@ updated: "2026-05-07"
 
 ## Q3. (!) Какова архитектура `Project Reactor`?
 
+```text
+Подписчик готов принять два значения. Какие части контракта передают спрос
+и сигналы? Как с этим контрактом связаны типы и операторы Reactor?
+```
+
 В основе — спецификация **Reactive Streams** из четырёх интерфейсов:
 
 - **Publisher** — источник данных (в Reactor это `Flux` и `Mono`).
@@ -131,6 +136,12 @@ updated: "2026-05-07"
 - **Processor** — одновременно и Publisher, и Subscriber (промежуточное звено).
 
 Сначала собирается цепочка операторов. Подписка связывает источник с подписчиком, а `request(n)` задаёт спрос. `Mono.just(load())` вычисляет `load()` при сборке. `Mono.defer(() -> source())` вызывает фабрику на подписке. Горячий источник может генерировать события независимо от подписки. [Reactor Reference](https://projectreactor.io/docs/core/release/reference/).
+
+```mermaid
+flowchart LR
+    S["Источник значений"] --- C["Потребитель"]
+    C --- R["Потребитель готов принять 2 значения"]
+```
 
 ```mermaid
 graph LR
@@ -144,9 +155,9 @@ graph LR
 
     subgraph "Project Reactor — слои"
         RS["Reactive Streams API"] --> CORE["reactor-core<br/>(Flux, Mono, Schedulers)"]
-        CORE --> OPS["Операторы<br/>(map, flatMap, filter, zip...)"]
-        OPS --> EXT["reactor-extra<br/>(retry, cache, math)"]
-        CORE --> NETTY["reactor-netty<br/>(HTTP, TCP)"]
+        CORE --> OPS["Операторы<br/>(map, flatMap, retry, cache)"]
+        CORE --- EXT["reactor-extra<br/>(дополнительные операторы, например MathFlux)"]
+        NETTY["reactor-netty<br/>(HTTP, TCP)"] --> CORE
     end
 ```
 
@@ -154,30 +165,41 @@ graph LR
 
 ## Q4. (!) Какова архитектура `Spring WebFlux`?
 
+```text
+Один и тот же HTTP-запрос обслуживают две конфигурации WebFlux 6.2.19.
+В первой задан @GetMapping("/users/{id}"), во второй задан RouterFunction.
+Кто находит обработчик, кто его вызывает и кто записывает ответ?
+```
+
 Архитектура повторяет `MVC` по структуре, но работает на неблокирующем стеке. Запрос проходит цепочку:
 
 - **DispatcherHandler** — реактивный аналог `DispatcherServlet`: принимает запрос и оркеструет обработку.
-- **HandlerMapping** — сопоставляет `URL` с нужным обработчиком.
-- **HandlerAdapter** — вызывает обработчик и адаптирует результат.
-- **Обработчик** — возвращает результат, например реактивное тело или функциональный `ServerResponse`.
+- `HandlerMapping` сопоставляет запрос с обработчиком. Для функционального маршрута `RouterFunctionMapping` обращается к `RouterFunction` и получает `HandlerFunction`.
+- `HandlerAdapter` вызывает найденный обработчик. У функционального обработчика контракт `Mono<ServerResponse>`. Адаптер формирует `HandlerResult`, с которым работает подходящий `HandlerResultHandler`.
 
 Маршруты задают аннотациями или через `RouterFunction`. HTTP-абстракции WebFlux подключаются к серверу через адаптер.
 
 В Boot 3.5 WebFlux starter по умолчанию подключает Reactor Netty. Возможны и другие серверы, например Tomcat и Jetty. Число потоков зависит от сервера и настроек. [WebFlux Overview](https://docs.spring.io/spring-framework/reference/6.2/web/webflux/new-framework.html).
 
 ```mermaid
+flowchart LR
+    HTTP["GET /users/42"] --> A["Приложение с аннотациями"]
+    HTTP --> B["Приложение с функциональными маршрутами"]
+```
+
+```mermaid
 graph TB
     subgraph "Spring WebFlux — обработка запроса"
         Client["Клиент<br/>(HTTP-запрос)"] --> Netty["Netty Server<br/>(Event Loop)"]
         Netty --> DH["DispatcherHandler"]
-        DH --> HM["HandlerMapping<br/>(маршрутизация)"]
-        HM --> HA["HandlerAdapter"]
-        HA --> HC{Тип обработчика}
-        HC -->|Аннотации| RC["@RestController<br/>@GetMapping"]
-        HC -->|Функциональный| RF["RouterFunction<br/>+ HandlerFunction"]
-        RC --> MonoFlux["Mono / Flux<br/>(реактивный ответ)"]
-        RF --> MonoFlux
-        MonoFlux --> RW["ResultHandler<br/>(запись ответа)"]
+        DH --> HM["HandlerMapping"]
+        HM -->|"RequestMappingHandlerMapping"| RC["HandlerMethod"]
+        HM -->|"RouterFunctionMapping вызывает RouterFunction"| RF["HandlerFunction"]
+        RC --> RA["RequestMappingHandlerAdapter"]
+        RF --> FA["HandlerFunctionAdapter"]
+        FA -->|"вызывает handler, получает Mono&lt;ServerResponse&gt;"| HR["HandlerResult"]
+        RA --> HR
+        HR --> RW["HandlerResultHandler записывает ответ"]
         RW --> Netty
     end
 
@@ -188,6 +210,8 @@ graph TB
 ```
 
 MVC использует `DispatcherServlet` и поддерживает Servlet async. WebFlux использует `DispatcherHandler` и реактивную обработку HTTP.
+
+[RouterFunctionMapping в Framework 6.2.19](https://github.com/spring-projects/spring-framework/blob/v6.2.19/spring-webflux/src/main/java/org/springframework/web/reactive/function/server/support/RouterFunctionMapping.java).
 
 ## Q5. Что такое реактивное программирование?
 
@@ -271,8 +295,8 @@ graph LR
 Какой тип Reactor подходит каждому из этих контрактов?
 
 ```text
-A: поиск записи по ID. Запись может отсутствовать.
-B: лента событий. Новые события поступают, пока подписка активна.
+Поиск: запрос записи по ID. Запись может отсутствовать.
+Лента: новые события поступают, пока подписка активна.
 ```
 
 ```mermaid
@@ -345,14 +369,21 @@ graph LR
 
 ## Q11. Как обрабатывать ошибки в `Project Reactor`?
 
+```text
+Источник выдаёт "начало", затем завершается ошибкой.
+Для этого запроса нужно сохранить выданный элемент и прочитать резервный поток.
+Для других запросов предусмотрены фиксированная замена, повтор или только запись
+в журнал. Какой оператор соответствует каждому действию?
+```
+
 Ошибка в реактивном потоке — это терминальный сигнал `onError`: он прекращает поток так же, как исключение прерывает обычный код. Reactor даёт операторы, чтобы перехватить ошибку и решить, что делать дальше — вернуть запасное значение, переключиться на другой поток или повторить попытку.
 
 1. `doOnError`: побочное действие при ошибке — логирование, метрики, алерт. Важный нюанс: оператор **не перехватывает** ошибку и не «гасит» её — поток всё равно завершится сигналом `onError`, который пойдёт дальше по цепочке. Это «подсмотреть», а не «обработать». Отдельного оператора `onError` в Reactor нет: `onError` — это терминальный *сигнал*, а реагируют на него `doOnError` и операторы семейства `onError*` ниже.
 
 ```java
 flux.doOnError(err -> {
-    // побочное действие при ошибке (лог, метрика); ошибка идёт дальше
-})
+    log.warn("Ошибка основного источника", err);
+});
 ```
 
 2. `onErrorReturn`: при ошибке подставляет фиксированное значение по умолчанию вместо неё — поток завершается этим значением, а не падает.
@@ -364,9 +395,10 @@ flux.onErrorReturn("Default Value")
 3. `onErrorResume`: при ошибке переключается на альтернативный поток (в отличие от `onErrorReturn`, который даёт одно значение, — здесь можно вернуть целый `Mono`/`Flux`, например запрос к резервному источнику).
 
 ```java
-flux.onErrorResume(err -> {
-    // вернуть альтернативный поток
-})
+Flux<String> source = Flux.concat(Flux.just("начало"),
+    Flux.error(new IllegalStateException("primary failed")));
+Flux<String> result = source.onErrorResume(IllegalStateException.class,
+    error -> Flux.just("резерв-1", "резерв-2"));
 ```
 
 4. `retry`: повторно подписывается на источник при ошибке (по сути — перезапускает операцию). Можно задать число попыток или, через `retryWhen`, условия и задержку между ними.
@@ -378,6 +410,12 @@ flux.retry(3) // до трёх переподписок после первой 
 **Как выбрать:** запасное значение → `onErrorReturn`; запасной поток/источник → `onErrorResume`; повтор → `retry`/`retryWhen`; только залогировать, не глуша ошибку → `doOnError`.
 
 ## Q12. Как обрабатывать ошибки в `Spring WebFlux`?
+
+```text
+Три места отказа: внешний вызов с доступным резервным источником,
+доменное исключение в аннотированном контроллере и ошибка в WebFilter.
+Как обработать каждый случай и что меняется после отправки первых данных SSE?
+```
 
 В WebFlux ошибки ловят на разных уровнях — от точечного перехвата в цепочке до глобального обработчика на всё приложение. Выбор зависит от того, насколько широко нужно покрыть ошибки.
 
@@ -392,15 +430,16 @@ public ResponseEntity<ProblemDetail> handleYourException(YourException ex) {
 }
 ```
 
-2. **`WebExceptionHandler`** может обработать ошибку или передать её следующему обработчику error-сигналом. Подтверждённый ответ произвольно заменить нельзя. [WebFlux Exceptions](https://docs.spring.io/spring-framework/reference/6.2/web/webflux/controller/ann-exceptions.html).
+2. `WebExceptionHandler` может обработать ошибку или передать её следующему обработчику error-сигналом. В Boot 3.5.16 стандартный обработчик имеет порядок `-1`. Следующий пример с порядком `-2` обрабатывает только `ReportGenerationException`. Уже начатый SSE-ответ при сбое после первого отправленного события нельзя заменить новым ответом с кодом `500`. [WebFlux Exceptions](https://docs.spring.io/spring-framework/reference/6.2/web/webflux/controller/ann-exceptions.html).
 
 ```java
 @Component
+@Order(-2)
 public class CustomExceptionHandler implements WebExceptionHandler {
     @Override
     public Mono<Void> handle(ServerWebExchange exchange, Throwable ex) {
         ServerHttpResponse response = exchange.getResponse();
-        if (response.isCommitted()) {
+        if (response.isCommitted() || !(ex instanceof ReportGenerationException)) {
             return Mono.error(ex);
         }
         response.setStatusCode(HttpStatus.INTERNAL_SERVER_ERROR);
@@ -439,6 +478,8 @@ public class GlobalExceptionHandler implements HandlerExceptionResolver {
 
 **Эмпирическое правило:** локальная ошибка одной операции → `onErrorResume`; маппинг доменных исключений на ответы → `@ExceptionHandler` в `@ControllerAdvice`; единый перехват всего → `WebExceptionHandler`.
 
+[Порядок стандартного обработчика Boot 3.5.16](https://github.com/spring-projects/spring-boot/blob/v3.5.16/spring-boot-project/spring-boot-autoconfigure/src/main/java/org/springframework/boot/autoconfigure/web/reactive/error/ErrorWebFluxAutoConfiguration.java#L55).
+
 ## Q13. Как тестировать реактивные приложения, построенные на `Project Reactor` и `Spring WebFlux`?
 
 Тестируют на двух уровнях: реактивные цепочки (сервисы) — через `StepVerifier`, HTTP-эндпоинты — через `WebTestClient`.
@@ -455,7 +496,7 @@ public class GlobalExceptionHandler implements HandlerExceptionResolver {
 Какие сигналы получит подписчик в Reactor 3.7.0?
 
 ```text
-Источник: Flux.range(1, 4)
+Reactor 3.7.0. Источник: Flux.range(1, 4)
 Оператор: onBackpressureBuffer(2)
 Начальный спрос подписчика: 0
 После синхронной подписки: request(2)
@@ -467,7 +508,7 @@ sequenceDiagram
     participant B as Буфер ёмкостью 2
     participant S as Подписчик
     S->>B: Подписка с начальным спросом 0
-    Note over P,B: Входные элементы 1, 2, 3, 4
+    Note over P,B: Диапазон источника: от 1 до 4
     S->>B: request(2)
 ```
 
@@ -513,12 +554,35 @@ graph LR
 Для медленного потребителя (запись в БД, внешний `API`) часто ограничивают параллелизм через **`flatMap(`maxConcurrency`)`**, а не полагаются только на буфер: `flux.flatMap(item -> saveToDb(item), 10)` — не более 10 одновременных сохранений.
 
 ```java
-// Нулевой начальный спрос позволяет воспроизвести переполнение.
-StepVerifier.create(Flux.range(1, 4).onBackpressureBuffer(2), 0)
-    .thenRequest(2)
-    .expectNext(1, 2)
-    .expectErrorMatches(Exceptions::isOverflow)
-    .verify(Duration.ofSeconds(1));
+List<Integer> upstream = new ArrayList<>();
+List<Integer> received = new ArrayList<>();
+List<Throwable> errors = new ArrayList<>();
+
+BaseSubscriber<Integer> subscriber = new BaseSubscriber<>() {
+    @Override
+    protected void hookOnSubscribe(Subscription subscription) {
+        // Начальный спрос равен нулю.
+    }
+
+    @Override
+    protected void hookOnNext(Integer value) {
+        received.add(value);
+    }
+
+    @Override
+    protected void hookOnError(Throwable error) {
+        errors.add(error);
+    }
+};
+Flux.range(1, 4).doOnNext(upstream::add).onBackpressureBuffer(2).subscribe(subscriber);
+assertEquals(List.of(1, 2, 3), upstream);
+assertTrue(received.isEmpty());
+assertTrue(errors.isEmpty());
+
+subscriber.request(2);
+assertEquals(List.of(1, 2), received);
+assertEquals(1, errors.size());
+assertTrue(Exceptions.isOverflow(errors.get(0)));
 
 // Ограничение параллелизма вместо неограниченного потока
 Flux.range(1, 1000)
@@ -526,7 +590,7 @@ Flux.range(1, 1000)
     .subscribe();
 ```
 
-При переполнении источник останавливается, а `onBackpressureBuffer(2)` передаёт ошибку после выдачи двух уже накопленных элементов. Обычный `subscribe(consumer)` запрашивает неограниченный спрос. Медленный синхронный callback сам по себе не демонстрирует переполнение.
+На третьем значении оператор отменяет upstream. Четвёртое значение до буфера не доходит. Затем `onBackpressureBuffer(2)` передаёт ошибку после выдачи двух уже накопленных элементов. Обычный `subscribe(consumer)` запрашивает неограниченный спрос. Медленный синхронный callback сам по себе не демонстрирует переполнение.
 
 ## Q15. Чем `WebClient` отличается от `RestTemplate`?
 
@@ -579,8 +643,10 @@ User u = user.block(Duration.ofSeconds(5));
 Подписка начинается на потоке обработки HTTP. Как планировать блокирующий источник и вычислительный этап?
 
 ```text
-Блокирующий источник: blockingService.call() ждёт ответ внешней системы.
-Вычислительный этап: heavyComputation(n) выполняет тяжёлое вычисление для каждого входного значения.
+Подписка начинается на HTTP event loop. Используется Reactor 3.7.0.
+blockingService.call() может долго ждать ответа внешней системы.
+heavyComputation(n) нагружает CPU. Пока I/O ждёт, пул вычислений должен
+оставаться доступен другим вычислениям. Как запланировать оба этапа?
 ```
 
 **Разбор.** `Schedulers` задают пул потоков (подробнее о пулах — в [Java Concurrency](../../programming-languages/java/java-concurrency-interview.md)) для операторов:
@@ -602,13 +668,21 @@ Flux.range(1, 100)
     .subscribe();
 
 // Блокирующий вызов на boundedElastic
-Mono.fromCallable(() -> blockingService.call())
+Mono<Result> response = Mono.fromCallable(blockingService::call)
     .subscribeOn(Schedulers.boundedElastic())
-    .flatMap(result -> reactiveProcess(result))
-    .subscribe();
+    .publishOn(Schedulers.parallel())
+    .map(this::heavyComputation);
 ```
 
+В Reactor 3.7.0 прямой вызов `Mono.fromCallable(blockingService::call).publishOn(scheduler)` использует специальный путь для `Callable` и переносит сам вызов. Для общей границы сравните `Mono.defer(() -> Mono.fromCallable(blockingService::call)).publishOn(scheduler)`: фабрика и вызов происходят при подписке на исходную часть цепочки, до переключения. Для явного переноса подписки используйте `subscribeOn` рядом с источником. [Реализация Mono.publishOn в Reactor 3.7.0](https://github.com/reactor/reactor-core/blob/v3.7.0/reactor-core/src/main/java/reactor/core/publisher/Mono.java#L3867).
+
 ## Q18. Как реализовать `Server-Sent Events` (`SSE`) в `WebFlux`?
+
+```text
+Сервер передаёт прогресс job-42 по открытому HTTP-соединению.
+Первое событие имеет ID job-42:1, данные имеют тип Event.
+Клиент только читает события. Как объявить ответ и проверить первое событие?
+```
 
 **SSE** — однонаправленный поток событий от сервера к клиенту по одному долгоживущему HTTP-соединению. В WebFlux он ложится на `Flux` естественно: эндпоинт просто возвращает поток, а фреймворк дописывает каждый элемент в открытый ответ по мере появления.
 
@@ -618,7 +692,28 @@ Mono.fromCallable(() -> blockingService.call())
 - `Flux<ServerSentEvent<T>>` нужен, когда хотите управлять метаданными события (id, event-name, retry); для простого случая хватает `Flux<T>`.
 - Событие собирают через `ServerSentEvent.builder(...).build()`.
 
-**Клиент:** `EventSource` в браузере или `WebTestClient.bodyToFlux(ServerSentEvent.class)` в тестах. Соединение держится открытым, пока `Flux` не завершится.
+В браузере поток читает `EventSource`. В тесте сначала проверяем HTTP-ответ, затем подписываемся на декодированный поток. Пусть `GET /progress` отдаёт первым событие с ID `job-42:1` и непустыми данными.
+
+```java
+Flux<ServerSentEvent<Event>> events = webTestClient.get()
+    .uri("/progress")
+    .accept(MediaType.TEXT_EVENT_STREAM)
+    .exchange()
+    .expectStatus().isOk()
+    .expectHeader().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM)
+    .returnResult(new ParameterizedTypeReference<ServerSentEvent<Event>>() {})
+    .getResponseBody();
+
+StepVerifier.create(events)
+    .assertNext(event -> {
+        assertEquals("job-42:1", event.id());
+        assertNotNull(event.data());
+    })
+    .thenCancel()
+    .verify(Duration.ofSeconds(2));
+```
+
+`ParameterizedTypeReference` сохраняет тип данных `Event`. `thenCancel()` завершает тест после нужного события даже для открытой подписки. [WebTestClient.ResponseSpec в Framework 6.2.19](https://github.com/spring-projects/spring-framework/blob/v6.2.19/spring-test/src/main/java/org/springframework/test/web/reactive/server/WebTestClient.java#L814).
 
 **Сценарий применения:** push-уведомления, прогресс долгой задачи, котировки, лента событий. Если нужна двусторонняя связь — это уже `WebSocket` (Q33).
 
@@ -638,6 +733,9 @@ Mono.fromCallable(() -> blockingService.call())
 Какие значения и в каком порядке выдаст каждый способ комбинирования? Оба источника холодные. Время задано от подписки на соответствующий источник. Спрос подписчика не ограничен.
 
 ```text
+Вычислите порядок выдачи для zip, merge и concat.
+A и B холодные, время отсчитывается от подписки на каждый источник.
+Подписчик запрашивает неограниченное число элементов.
 Источник A: A1 через 10 мс, A2 через 30 мс, завершение через 40 мс.
 Источник B: B1 через 20 мс, B2 через 35 мс, завершение через 45 мс.
 ```
@@ -680,7 +778,7 @@ graph TB
     end
 ```
 
-В заданном сценарии `zip` выдаёт пары `(A1, B1)` и `(A2, B2)`. `merge` выдаёт `A1, B1, A2, B2`. `concat` выдаёт `A1, A2, B1, B2`: отсчёт задержек источника B начинается после завершения A.
+В заданном сценарии `zip` выдаёт пары `(A1, B1)` и `(A2, B2)`. `merge` выдаёт `A1, B1, A2, B2`. `concat` выдаёт `A1, A2, B1, B2`: после завершения A на 40-й мс подписывается B, поэтому B1 и B2 приходят на 60-й и 75-й мс. `mergeSequential` подписывается на источники заранее, но выдаёт результаты в порядке источников и при необходимости буферизует данные B.
 
 **Когда что использовать:**
 
@@ -739,13 +837,33 @@ Flux<Product> products = Flux.concat(
 
 ## Q23. Как валидировать запросы в реактивном стеке?
 
+```text
+Boot 3.5, подключён Bean Validation provider. DTO содержит @NotBlank name.
+POST получает {"name":""}. Сравните проверку @Valid @RequestBody Mono<Dto>
+в контроллере и чтение того же DTO в HandlerFunction.
+```
+
 Валидация работает через привычный Bean Validation — `@Valid` с `@RequestBody` в WebFlux **работает так же надёжно, как в MVC**. Разница не в том, «сработает ли проверка», а в том, *как приходит ошибка*.
 
 - На параметре ставят `@Valid` вместе с телом: `@Valid @RequestBody Dto body` — обычный вариант, проверка выполняется после десериализации тела. Можно валидировать и обёрнутое тело: `@Valid @RequestBody Mono<Dto> body` — тогда проверка произойдёт в момент, когда тело реально прочитано и `Mono` материализуется.
 - При нарушении ограничений возникает `WebExchangeBindException` (реактивный аналог `MethodArgumentNotValidException` из MVC). **Ключевой реактивный нюанс:** с `Mono<Dto>` ошибка не бросается синхронно до входа в метод, а приходит **error-сигналом внутри реактивной цепочки** — её можно перехватить точечно через `onErrorResume` прямо на `Mono` тела.
 - Глобально ошибку перехватывают в `@ControllerAdvice` через `@ExceptionHandler(WebExchangeBindException.class)` и формируют понятный ответ (список полей с ошибками); без обработчика клиент получит `400 Bad Request`.
 
-**Для functional endpoints** (`RouterFunction`, Q31) автоматической валидации нет — там `Validator` вызывают вручную внутри `HandlerFunction`.
+В Boot 3.5 добавьте `spring-boot-starter-validation`, который подключает реализацию Jakarta Bean Validation. В функциональном обработчике (Q31) вызовите внедрённый `jakarta.validation.Validator` сами после декодирования. Если `CreateUserRequest` объявляет `@NotBlank String name`, тело `{"name":""}` должно дать `400` до вызова сервиса.
+
+```java
+Mono<ServerResponse> create(ServerRequest request) {
+    return request.bodyToMono(CreateUserRequest.class)
+        .switchIfEmpty(Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST)))
+        .flatMap(dto -> {
+            if (!validator.validate(dto).isEmpty()) {
+                return ServerResponse.badRequest().build();
+            }
+            return userService.create(dto).flatMap(user -> ServerResponse
+                .created(URI.create("/api/users/" + user.getId())).bodyValue(user));
+        });
+}
+```
 
 При встроенной валидации метода, например с прямым ограничением на параметре, возможен `HandlerMethodValidationException`. Это отдельная ветка от проверки DTO. `@Validated` на классе контроллера включает AOP-валидацию вместо встроенной валидации метода. [WebFlux Validation](https://docs.spring.io/spring-framework/reference/6.2/web/webflux/controller/ann-validation.html).
 
@@ -791,9 +909,11 @@ MVC поддерживает Servlet async, SSE и реактивный `WebClie
 
 - **`@Transactional`** с реактивным менеджером открывает транзакцию на подписке. Откат определяется правилами: по умолчанию для `RuntimeException` и `Error`, а checked-исключения можно настроить.
 - **`TransactionalOperator`** — программный: оборачивает цепочку оператором `transactional(...)`. Удобно, когда границу транзакции нужно задать в коде, а не аннотацией.
-- **Ручное управление** через `Connection`: `beginTransaction()` → `flatMap` с бизнес-операциями → `commit()`/`rollback()`. Самый низкоуровневый вариант, нужен редко.
+- **Ручное управление** через `Connection`: `beginTransaction()`, операции на том же `Connection`, затем `commitTransaction()` или `rollbackTransaction()`. При ручном управлении закройте соединение и на успехе, и при ошибке или отмене. Для асинхронной очистки можно использовать `usingWhen` с отдельными ветками завершения. [R2DBC SPI 1.0, Connection](https://r2dbc.io/spec/1.0.0.RELEASE/api/io/r2dbc/spi/Connection.html).
 
 Участвующим операциям нужен общий Reactor Context транзакции. Самостоятельный `subscribe()` обычно её не получает. Fallback внутри границы может превратить ошибку в успешное завершение. [Spring Transactional Annotation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html).
+
+В Spring Framework 6.2.19 отмена подписки на работу внутри `TransactionalOperator` вызывает откат. Например, `take(1)` после оператора может отменить незавершившийся транзакционный поток. Если `onErrorResume` внутри границы превращает сбой приложения в обычное завершение, оператор может зафиксировать уже сделанную запись. Это зависит от состояния транзакции. Если fallback требуется после отката, разместите его снаружи. [TransactionalOperatorImpl в Framework 6.2.19](https://github.com/spring-projects/spring-framework/blob/v6.2.19/spring-tx/src/main/java/org/springframework/transaction/reactive/TransactionalOperatorImpl.java#L74).
 
 ## Q29. Какие метрики и мониторинг для `WebFlux`?
 
@@ -844,6 +964,12 @@ interface UserRoutesInput {
 @Component
 public class UserHandler {
     private final UserService userService;
+    private final jakarta.validation.Validator validator;
+
+    public UserHandler(UserService userService, jakarta.validation.Validator validator) {
+        this.userService = userService;
+        this.validator = validator;
+    }
 
     public Mono<ServerResponse> getAll(ServerRequest request) {
         return ServerResponse.ok()
@@ -852,7 +978,12 @@ public class UserHandler {
     }
 
     public Mono<ServerResponse> getById(ServerRequest request) {
-        Long id = Long.parseLong(request.pathVariable("id"));
+        long id;
+        try {
+            id = Long.parseLong(request.pathVariable("id"));
+        } catch (NumberFormatException ex) {
+            return ServerResponse.badRequest().build();
+        }
         return userService.findById(id)
             .flatMap(user -> ServerResponse.ok().bodyValue(user))
             .switchIfEmpty(ServerResponse.notFound().build());
@@ -860,10 +991,15 @@ public class UserHandler {
 
     public Mono<ServerResponse> create(ServerRequest request) {
         return request.bodyToMono(CreateUserRequest.class)
-            .flatMap(userService::create)
-            .flatMap(user -> ServerResponse
-                .created(URI.create("/api/users/" + user.getId()))
-                .bodyValue(user));
+            .switchIfEmpty(Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST)))
+            .flatMap(dto -> {
+                if (!validator.validate(dto).isEmpty()) {
+                    return ServerResponse.badRequest().build();
+                }
+                return userService.create(dto).flatMap(user -> ServerResponse
+                    .created(URI.create("/api/users/" + user.getId()))
+                    .bodyValue(user));
+            });
     }
 }
 
@@ -914,12 +1050,21 @@ void shouldReturnUsers() {
 
 Два примера конфигурации маршрутов — альтернативы. При регистрации совпадающих маршрутов порядок становится частью поведения. [WebFlux.fn](https://docs.spring.io/spring-framework/reference/6.2/web/webflux-functional.html).
 
+С валидным DTO и созданным ID `42` POST возвращает `201` с `Location: /api/users/42`. Нечисловой ID `abc` даёт `400` до вызова сервиса. Если поиск по числовому ID вернул `Mono.empty()`, клиент получает `404`. Для проверки DTO нужен `Validator` из Q23.
+
 ## Q32. (!) Что такое `WebFilter` и как он работает?
+
+```text
+GET /internal/reports без Authorization должен получить 401,
+причём счётчик вызовов обработчика должен остаться равным нулю.
+GET /public/ping доступен без токена.
+Где реализовать это правило и как продолжить обработку допустимого запроса?
+```
 
 `WebFilter` — реактивный аналог `jakarta.servlet.Filter`. Встраивается в цепочку обработки до `DispatcherHandler` и работает с `ServerWebExchange`.
 
 ```java
-// Фильтр для логирования запросов
+// Фильтр наблюдает завершение своей цепочки
 @Component
 @Order(1)  // порядок применения
 public class RequestLoggingFilter implements WebFilter {
@@ -936,8 +1081,8 @@ public class RequestLoggingFilter implements WebFilter {
                     req.getMethod(), req.getPath(),
                     exchange.getResponse().getStatusCode(), elapsed);
             })
-            .doOnError(ex -> log.error("{} {} → ERROR: {}",
-                req.getMethod(), req.getPath(), ex.getMessage()));
+            .doOnError(ex -> log.error("{} {}: ошибка цепочки",
+                req.getMethod(), req.getPath(), ex));
     }
 }
 
@@ -947,9 +1092,17 @@ public class RequestLoggingFilter implements WebFilter {
 public class TokenAuthFilter implements WebFilter {
 
     private final TokenService tokenService;
+    private final PathPattern internal = new PathPatternParser().parse("/internal/**");
+
+    public TokenAuthFilter(TokenService tokenService) {
+        this.tokenService = tokenService;
+    }
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
+        if (!internal.matches(exchange.getRequest().getPath().pathWithinApplication())) {
+            return chain.filter(exchange);
+        }
         String token = exchange.getRequest().getHeaders()
             .getFirst(HttpHeaders.AUTHORIZATION);
 
@@ -988,6 +1141,8 @@ RouterFunction<ServerResponse> routes = RouterFunctions.route()
 
 `InvalidTokenException` — условная ошибка проверки токена. Технические ошибки проверки и ошибки дальнейшей цепочки проходят дальше.
 
+Этот фильтр иллюстрирует локальный контракт маршрутов и запускается отдельно от цепочки Spring Security из Q40. `doOnError` видит исключение до внешнего `WebExceptionHandler`. Окончательный HTTP-статус для логов берите на уровне сервера после обработки обмена, например из access log Reactor Netty. [Порядок обёрток WebHttpHandlerBuilder в Framework 6.2.19](https://github.com/spring-projects/spring-framework/blob/v6.2.19/spring-web/src/main/java/org/springframework/web/server/adapter/WebHttpHandlerBuilder.java).
+
 ## Q33. Как реализовать `WebSocket` в `Spring WebFlux`?
 
 Как организовать обмен сообщениями и завершение реактивной обработки для этого маршрута?
@@ -996,7 +1151,11 @@ RouterFunction<ServerResponse> routes = RouterFunctions.route()
 Путь: /ws/chat
 Приём: читать текстовые сообщения клиента.
 Отправка: доставлять принятые сообщения подключённым клиентам.
-Завершение: при закрытии клиентского соединения завершить обработку его сессии.
+Если любое направление сессии завершилось, работа второго должна остановиться.
+При сбое сессии остальные остаются подключёнными. После ухода всех клиентов
+новые клиенты снова могут обмениваться сообщениями. История не нужна.
+Если медленный клиент не готов принять сообщение, его допустимо пропустить.
+Какой publisher должен вернуть handle и где живёт общая шина?
 ```
 
 **Разбор.** В отличие от `SSE` (Q18, поток только от сервера), `WebSocket` — полнодуплексный канал. В WebFlux он реализуется через `WebSocketHandler`: внутри одного метода `handle(session)` описываются оба направления — приём (`session.receive()`) и отправка (`session.send(...)`), оба как реактивные потоки. Для рассылки сообщения нескольким подписчикам используют `Sinks.Many` (мост из императивного кода в реактивный поток).
@@ -1006,8 +1165,8 @@ RouterFunction<ServerResponse> routes = RouterFunctions.route()
 @Component
 public class ChatWebSocketHandler implements WebSocketHandler {
 
-    // Разделяем входящий поток между подписчиками
-    private final Sinks.Many<String> chatSink = Sinks.many().multicast().onBackpressureBuffer();
+    private final Sinks.Many<String> chatSink =
+        Sinks.many().multicast().directBestEffort();
 
     @Override
     public Mono<Void> handle(WebSocketSession session) {
@@ -1027,7 +1186,7 @@ public class ChatWebSocketHandler implements WebSocketHandler {
         Flux<WebSocketMessage> output = chatSink.asFlux()
             .map(session::textMessage);
 
-        return session.send(output).and(input);
+        return Mono.firstWithSignal(session.send(output), input);
     }
 }
 
@@ -1051,21 +1210,13 @@ public class WebSocketConfig {
 }
 ```
 
-**Клиент (WebTestClient не поддерживает WS, нужен реактивный клиент):**
-```java
-WebSocketClient client = new ReactorNettyWebSocketClient();
-URI uri = URI.create("ws://localhost:8080/ws/chat");
+`firstWithSignal` завершает обработку сессии по первому терминальному сигналу одной из двух веток и отменяет другую. `and` при нормальном завершении ждёт вторую ветку. Жизненным циклом соединения управляет реактивный адаптер. Терминальный сигнал одной сессии не передаётся в общий sink.
 
-client.execute(uri, session ->
-    session.send(Mono.just(session.textMessage("Hello")))
-        .thenMany(session.receive().take(5))
-        .map(WebSocketMessage::getPayloadAsText)
-        .doOnNext(System.out::println)
-        .then()
-).block(Duration.ofSeconds(10));
-```
+`directBestEffort()` рассылает только подписчикам с доступным спросом и позволяет уйти всем клиентам, а затем снова подписаться на ту же шину. История не хранится. При `FAIL_ZERO_SUBSCRIBER`, `FAIL_OVERFLOW` или `FAIL_NON_SERIALIZED` пример отбрасывает сообщение целиком и пишет причину. Если подписчик с нулевым спросом пропустил сообщение, но его получил другой подписчик, `tryEmitNext` может вернуть `OK`.
 
-В примере отказ публикации означает контролируемое отбрасывание с логированием. Возможные причины — конкурирующая публикация, переполнение и завершение sink. [WebFlux WebSocket](https://docs.spring.io/spring-framework/reference/6.2/web/webflux-websocket.html).
+**Проверка с двумя клиентами.** Поднимите сервер с этим маршрутом и подключите `ReactorNettyWebSocketClient`. Для теста инструментируйте общую шину счётчиком подписчиков и дождитесь двух подписок, прежде чем отправить сообщение. A отправляет один текст `hello`, B читает одно текстовое сообщение с окончанием `: hello` и закрывается. Дождитесь одной подписки и проверьте, что A ещё получает свои сообщения. Закройте A и дождитесь нуля подписок, затем повторите обмен с новой парой на том же сервере. Ограничьте ожидание каждого шага. Получение кадров проверяйте через WebSocket-клиент, а не через `WebTestClient`.
+
+[WebFlux WebSocket](https://github.com/spring-projects/spring-framework/blob/v6.2.19/framework-docs/modules/ROOT/pages/web/webflux-websocket.adoc#L185) · [Стратегии Sinks в Reactor 3.7.0](https://github.com/reactor/reactor-core/blob/v3.7.0/reactor-core/src/main/java/reactor/core/publisher/SinksSpecs.java).
 
 ## Q34. (!) Как настроить реактивный `WebClient` с retry и таймаутами?
 
@@ -1074,7 +1225,10 @@ client.execute(uri, session ->
 ```text
 Запрос: идемпотентный GET /api/payments/{id}
 Лимит попытки: 2 с. Общий лимит с повторами и паузами: 6 с.
-Повтор: HTTP 503 или таймаут попытки. Максимум два повтора, начальная пауза 200 мс.
+Reactor Netty 1.2.0. Максимум три отправки из этого клиента.
+Повтор: только HTTP 503 или прикладной таймаут попытки.
+Максимум два повтора. Минимальный backoff 200 мс, с jitter.
+Успешный ответ без тела считается ошибкой контракта, повторять его нельзя.
 Fallback: вернуть неизвестный статус, если исчерпаны повторы по этим причинам
 или истёк общий лимит. Остальные ошибки передать вызывающему коду.
 ```
@@ -1089,11 +1243,9 @@ public class WebClientConfig {
     public WebClient paymentWebClient() {
         // Настройка Reactor Netty соединения
         HttpClient httpClient = HttpClient.create()
+            .disableRetry(true)
             .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, 3000)
-            .responseTimeout(Duration.ofSeconds(10))
-            .doOnConnected(conn -> conn
-                .addHandlerLast(new ReadTimeoutHandler(10))
-                .addHandlerLast(new WriteTimeoutHandler(10)));
+            .responseTimeout(Duration.ofSeconds(10));
 
         return WebClient.builder()
             .baseUrl("https://payment-api.example.com")
@@ -1127,22 +1279,25 @@ public class PaymentStatusClient {
                 .retrieve()
                 .onStatus(status -> status.value() == 503, response ->
                     Mono.error(new ServiceUnavailableException("Payment service unavailable")))
-                .bodyToMono(PaymentStatus.class))
-            .timeout(Duration.ofSeconds(2))
+                .bodyToMono(PaymentStatus.class)
+                .switchIfEmpty(Mono.error(new EmptyPaymentResponseException())))
+            .timeout(Duration.ofSeconds(2), Mono.error(AttemptDeadlineExceeded::new))
             .retryWhen(Retry.backoff(2, Duration.ofMillis(200))
                 .filter(ex -> ex instanceof ServiceUnavailableException
-                    || ex instanceof TimeoutException)
+                    || ex instanceof AttemptDeadlineExceeded)
                 .onRetryExhaustedThrow((spec, signal) -> signal.failure()))
-            .timeout(Duration.ofSeconds(6))
+            .timeout(Duration.ofSeconds(6), Mono.error(CallDeadlineExceeded::new))
             .onErrorResume(ex ->
-                ex instanceof ServiceUnavailableException || ex instanceof TimeoutException
+                ex instanceof ServiceUnavailableException
+                    || ex instanceof AttemptDeadlineExceeded
+                    || ex instanceof CallDeadlineExceeded
                     ? Mono.just(PaymentStatus.unknown())
                     : Mono.error(ex));
     }
 }
 ```
 
-Первый таймаут ограничивает попытку, второй — весь вызов. По умолчанию Reactor оборачивает причину при исчерпании повторов. Здесь `onRetryExhaustedThrow` сохраняет исходный тип для fallback. Для записи через POST нужен отдельный контракт идемпотентности. [RetryBackoffSpec](https://projectreactor.io/docs/core/release/api/reactor/util/retry/RetryBackoffSpec.html).
+`AttemptDeadlineExceeded`, `CallDeadlineExceeded` и `EmptyPaymentResponseException` здесь отдельные прикладные `RuntimeException`. Первый дедлайн ограничивает одну подписку, второй включает подписки и паузы. Транспортные ошибки, HTTP 400 и пустое успешное тело остаются ошибками. Без `disableRetry(true)` коннектор Reactor Netty 1.2.0 может повторить запрос при определённом сбросе соединения внутри одной подписки. Здесь также нет редиректов и повторов во внешних фильтрах клиента, поэтому одна прикладная попытка может дать максимум одну отправку из этого клиента. Промежуточные прокси могут иметь собственную политику. [HttpClient.disableRetry в Reactor Netty 1.2.0](https://github.com/reactor/reactor-netty/blob/v1.2.0/reactor-netty-http/src/main/java/reactor/netty/http/client/HttpClient.java#L631). По умолчанию Reactor оборачивает причину при исчерпании повторов. Здесь `onRetryExhaustedThrow` сохраняет исходный тип для fallback. Для записи через POST нужен отдельный контракт идемпотентности. [RetryBackoffSpec](https://projectreactor.io/docs/core/release/api/reactor/util/retry/RetryBackoffSpec.html).
 
 ## Q35. Как управлять `WebSession` в реактивном стеке?
 
@@ -1214,6 +1369,8 @@ spring:
 
 Для ручной конфигурации можно использовать `@EnableRedisWebSession` вместо автоконфигурации Boot.
 
+Возвращайте `session.invalidate()` из обработчика, чтобы дождаться завершения по контракту `WebSession`. В Framework 6.2.19 встроенное in-memory хранилище удаляет сессию уже при вызове метода. Реактивное внешнее хранилище может завершить удаление позже. [InMemoryWebSessionStore.invalidate](https://github.com/spring-projects/spring-framework/blob/v6.2.19/spring-web/src/main/java/org/springframework/web/server/session/InMemoryWebSessionStore.java#L279).
+
 ## Q36. (!) Как интегрировать `R2DBC` с `Spring Data` и получить полностью реактивный стек?
 
 **R2DBC (Reactive Relational Database Connectivity)** — реактивный драйвер для реляционных БД.
@@ -1240,14 +1397,8 @@ spring:
 ```java
 // Entity — без JPA-аннотаций, только Spring Data
 @Table("users")
-public class User {
-    @Id
-    private Long id;
-    private String name;
-    private String email;
-    @Column("created_at")
-    private LocalDateTime createdAt;
-}
+public record User(@Id Long id, String name, String email,
+                   @Column("created_at") LocalDateTime createdAt) {}
 
 // Реактивный репозиторий
 public interface UserRepository extends ReactiveCrudRepository<User, Long> {
@@ -1264,16 +1415,21 @@ public interface UserRepository extends ReactiveCrudRepository<User, Long> {
 
 // Сервис с транзакциями
 @Service
-@Transactional  // реактивный TransactionManager (R2dbc)
+@Transactional(transactionManager = "connectionFactoryTransactionManager")
 public class UserService {
     private final UserRepository userRepo;
     private final AuditRepository auditRepo;
+
+    public UserService(UserRepository userRepo, AuditRepository auditRepo) {
+        this.userRepo = userRepo;
+        this.auditRepo = auditRepo;
+    }
 
     public Mono<User> createUser(CreateUserRequest req) {
         User user = new User(null, req.name(), req.email(), LocalDateTime.now());
         return userRepo.save(user)
             .flatMap(saved ->
-                auditRepo.save(new AuditLog("user_created", saved.getId()))
+                auditRepo.save(new AuditLog("user_created", saved.id()))
                     .thenReturn(saved)
             );
         // RuntimeException от auditRepo по умолчанию приводит к откату.
@@ -1287,19 +1443,27 @@ public class UserService {
 - SQL-скрипты в Boot 3.5 настраиваются через `spring.sql.init.*`. Для внешней БД можно задать `spring.sql.init.mode=always`. [Boot Database Initialization](https://docs.spring.io/spring-boot/3.5/how-to/data-initialization.html).
 - Аннотация `@Transactional` работает через реактивный `ReactiveTransactionManager`
 
+В примере оба репозитория и `R2dbcTransactionManager` из автоконфигурации Boot, бин `connectionFactoryTransactionManager`, используют один `ConnectionFactory`. [R2DBC-автоконфигурация Boot 3.5.16](https://github.com/spring-projects/spring-boot/blob/v3.5.16/spring-boot-project/spring-boot-autoconfigure/src/main/java/org/springframework/boot/autoconfigure/r2dbc/R2dbcTransactionManagerAutoConfiguration.java).
+
+Внешний клиент вызывает `createUser` через Spring-прокси и подписывается на возвращённый `Mono`. Если INSERT пользователя прошёл, запись аудита завершилась `RuntimeException` и ошибка покинула цепочку, следующий запрос после отката не найдёт пользователя. Оба репозитория должны участвовать в Reactor Context этой транзакции. См. также сценарии отмены и fallback в Q28.
+
 ## Q37. Какие операторы `Project Reactor` важнее всего знать для собеседования?
 
 Какие операторы подходят для синхронного преобразования и для двух вариантов асинхронной обработки: выдача по готовности или сохранение порядка входа? Какой порядок получится в каждом случае?
 
 ```text
-Входные ID: 1, 2, 3.
-Синхронный вариант: преобразовать каждый ID в строку.
-Асинхронный вариант: поиск каждого ID возвращает один ответ.
-Задержки от запуска конкретного поиска: ID 1 — 90 мс, ID 2 — 20 мс, ID 3 — 50 мс.
-Исполнитель позволяет запустить все три поиска одновременно.
+Сравните concatMap, map и flatMap. Выберите оператор для преобразования,
+выдачи по готовности и последовательного поиска. Укажите порядок результатов.
+Вход: синхронный Flux.just(1, 2, 3). Спрос не ограничен.
+Синхронный вариант преобразует каждый ID в строку.
+Каждая подписка на поиск неблокирующая, поиск выдаёт один ответ и завершается.
+Задержки от подписки на поиск: ID 1 = 90 мс, ID 2 = 20 мс, ID 3 = 50 мс.
+В варианте выдачи по готовности конкурентность 3, поэтому три подписки
+стартуют практически одновременно.
+В этой модели разницей во времени их старта можно пренебречь.
 ```
 
-**Разбор.** Для указанных ID синхронный `map` сохраняет входной порядок. При перекрывающихся подписках и заданных задержках `flatMap` выдаст ответы в порядке 2, 3, 1. `concatMap` подписывается на каждый поиск после завершения предыдущего, поэтому порядок будет 1, 2, 3.
+**Разбор.** Для указанных ID синхронный `map` сохраняет входной порядок. При перекрывающихся подписках и заданных задержках `flatMap` выдаст ответы в порядке 2, 3, 1. `concatMap` подписывается на каждый поиск после завершения предыдущего, поэтому ответы 1, 2, 3 придут примерно на 90, 110 и 160-й мс. `flatMapSequential` с конкурентностью 3 тоже подписывается заранее, но буферизует опередившие результаты для выдачи по порядку входа.
 
 Минимальный набор, который спрашивают чаще всего, удобно держать в голове по группам:
 
@@ -1389,6 +1553,14 @@ Flux.just("a1", "b1", "a2", "b2")
 
 ## Q38. Как WebFlux работает совместно с Virtual Threads (Java 21)?
 
+```text
+Java 21, Spring Boot 3.5, Reactor 3.7. Включено только
+spring.threads.virtual.enabled=true. Свойства JVM для Reactor не заданы.
+Legacy-вызов нельзя выполнять на HTTP event loop. Как его вынести?
+Что покажет Thread.currentThread().isVirtual() внутри вызова
+на стандартном Schedulers.boundedElastic() при этих настройках?
+```
+
 **Virtual Threads** (Project Loom) и **WebFlux** решают одну проблему — масштабируемость при I/O-нагрузке, но разными способами. Важно понимать, когда их комбинирование имеет смысл, а когда нет.
 
 **Ключевое различие:**
@@ -1429,12 +1601,21 @@ spring:
 
 ## Q39. Как интегрировать Resilience4j с WebFlux?
 
+```text
+Холодный Mono запускает HTTP-запрос при каждой подписке.
+Нужно перед запросом проверять состояние общего circuit breaker.
+Вызывающий код различает отказ в разрешении и ошибку HTTP-вызова.
+Как встроить эту политику в реактивную цепочку?
+```
+
 `Resilience4j` поддерживает реактивный стек через модуль `resilience4j-reactor`. Операторы-трансформеры оборачивают `Mono`/`Flux` в `CircuitBreaker`, `RateLimiter`, `Retry`, `Bulkhead`.
 
 **Подключение:**
 ```kotlin
-implementation("io.github.resilience4j:resilience4j-reactor:2.x.x")
-implementation("io.github.resilience4j:resilience4j-spring-boot3:2.x.x")
+implementation("io.github.resilience4j:resilience4j-reactor:2.3.0")
+implementation("io.github.resilience4j:resilience4j-spring-boot3:2.3.0")
+implementation("org.springframework.boot:spring-boot-starter-aop")
+implementation("org.springframework.boot:spring-boot-starter-actuator")
 ```
 
 **Circuit Breaker с Mono:**
@@ -1479,7 +1660,9 @@ public Mono<User> fallback(Long id, CallNotPermittedException ex) {
 }
 ```
 
-**Ключевой принцип:** `transformDeferred` применяется лениво — circuit breaker проверяется при каждой подписке, что корректно для реактивного холодного publisher.
+`transformDeferred` применяет трансформацию заново при каждой подписке. Если тот же `CircuitBreakerOperator` применён через `transform` при сборке цепочки, разрешение всё равно проверяется в `subscribe`. Аннотация в этом примере требует вызова через Spring AOP-прокси. [Resilience4j 2.3.0, MonoCircuitBreaker](https://github.com/resilience4j/resilience4j/blob/v2.3.0/resilience4j-reactor/src/main/java/io/github/resilience4j/reactor/circuitbreaker/operator/MonoCircuitBreaker.java#L32) · [Зависимости Boot 3](https://resilience4j.readme.io/docs/getting-started-3).
+
+Если `retryWhen` оборачивает breaker, каждая переподписка снова запрашивает разрешение и отдельно влияет на статистику breaker. Если breaker оборачивает всю цепочку с повторами, он наблюдает один итог вызова.
 
 Повтор подписки на потоковый источник может повторно доставить элементы, выданные до ошибки. Для побочных эффектов предусмотрите дедупликацию или возобновление по позиции.
 
@@ -1487,6 +1670,13 @@ public Mono<User> fallback(Long id, CallNotPermittedException ex) {
 ---
 
 ## Q40. Как Spring Security работает в реактивном стеке?
+
+```text
+WebFlux, Spring Security 6.5.11. /public/** открыт, /profile требует
+аутентификации, /admin/** требует ROLE_ADMIN. API принимает bearer JWT.
+Имеются валидные токены с scope=read и без роли либо с roles=["ADMIN"].
+Как настроить правила и как обработчик получает аутентификацию?
+```
 
 В WebFlux-приложениях Spring Security использует **реактивный стек безопасности** — `ReactiveSecurityContextHolder` вместо `SecurityContextHolder`, и `SecurityWebFilterChain` вместо `SecurityFilterChain`.
 
@@ -1498,6 +1688,8 @@ public Mono<User> fallback(Long id, CallNotPermittedException ex) {
 | `SecurityFilterChain` | `SecurityWebFilterChain` |
 | `UserDetailsService` | `ReactiveUserDetailsService` |
 | `AuthenticationManager` | `ReactiveAuthenticationManager` |
+
+Для этого API в Boot 3.5 подключите `spring-boot-starter-oauth2-resource-server` и задайте `spring.security.oauth2.resourceserver.jwt.issuer-uri` издателя. Boot предоставит `ReactiveJwtDecoder`, который проверяет подпись, издателя и сроки действия. При необходимости ограничения по аудитории задайте `spring.security.oauth2.resourceserver.jwt.audiences`. Правила ниже доверяют ролям только из JWT такого издателя.
 
 **Настройка SecurityWebFilterChain:**
 ```java
@@ -1511,13 +1703,28 @@ public class SecurityConfig {
             .authorizeExchange(ex -> ex
                 .pathMatchers("/public/**").permitAll()
                 .pathMatchers("/admin/**").hasRole("ADMIN")
+                .pathMatchers(HttpMethod.DELETE, "/users/**").hasRole("ADMIN")
                 .anyExchange().authenticated()
             )
             .oauth2ResourceServer(oauth2 -> oauth2
-                .jwt(Customizer.withDefaults())
+                .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter()))
             )
             .csrf(ServerHttpSecurity.CsrfSpec::disable)
             .build();
+    }
+
+    private Converter<Jwt, Mono<AbstractAuthenticationToken>> jwtAuthenticationConverter() {
+        JwtGrantedAuthoritiesConverter scopes = new JwtGrantedAuthoritiesConverter();
+        JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
+        converter.setJwtGrantedAuthoritiesConverter(jwt -> {
+            List<GrantedAuthority> authorities = new ArrayList<>(scopes.convert(jwt));
+            List<String> roles = jwt.getClaimAsStringList("roles");
+            if (roles != null && roles.contains("ADMIN")) {
+                authorities.add(new SimpleGrantedAuthority("ROLE_ADMIN"));
+            }
+            return authorities;
+        });
+        return new ReactiveJwtAuthenticationConverterAdapter(converter);
     }
 }
 ```
@@ -1539,9 +1746,11 @@ public Mono<UserProfile> getProfile() {
 }
 ```
 
-**Важный нюанс:** Reactor Context используется как аналог ThreadLocal. Spring Security автоматически помещает `SecurityContext` в Reactor Context при каждом запросе через `ReactorContextWebFilter`.
+Пусть оба JWT валидны у этого издателя и содержат `scope=read`, а второй дополнительно содержит `roles=["ADMIN"]`. Из первого получаем `SCOPE_read`: `/profile` доступен, `/admin/**` отвечает `403`. Конвертер второго добавляет `ROLE_ADMIN`, поэтому он проходит проверку обоих маршрутов. Стандартный конвертер без этой настройки читает scopes и не добавит `ROLE_ADMIN` из `roles`.
 
-**Кастомный ReactiveUserDetailsService:**
+`ReactorContextWebFilter` загружает сохранённый контекст через `ServerSecurityContextRepository`. После успешной аутентификации запроса `AuthenticationWebFilter` передаёт свежий `SecurityContext` дальше через Reactor Context. [Spring Security 6.5, реактивный JWT](https://docs.spring.io/spring-security/reference/6.5/reactive/oauth2/resource-server/jwt.html) · [AuthenticationWebFilter 6.5.11](https://github.com/spring-projects/spring-security/blob/6.5.11/web/src/main/java/org/springframework/security/web/server/authentication/AuthenticationWebFilter.java#L120).
+
+**Отдельная схема с поиском пользователя.** `ReactiveUserDetailsService` можно использовать для аутентификации по имени и паролю. Он не участвует в приведённой JWT-цепочке.
 ```java
 @Bean
 public ReactiveUserDetailsService userDetailsService(UserRepository repo) {
@@ -1643,7 +1852,7 @@ SPI R2DBC возвращает `Publisher`, а Spring Data предоставл�
 |--|--|--|--|
 | API-стиль | Template methods | Fluent, реактивный | Fluent, синхронный |
 | Модель I/O | Синхронный, блокирующий | Асинхронный, неблокирующий | Синхронный, блокирующий |
-| Status Spring | Maintenance mode | Активный | Активный (Spring 6.1+) |
+| Статус API | См. границы версий ниже | Активный | Активный с Spring 6.1 |
 | Возвращаемый тип | `T` | `Mono<T>` / `Flux<T>` | `T` |
 | Стек | Spring MVC / любой | WebFlux / любой | Spring MVC / любой |
 | Тест-поддержка | `MockRestServiceServer` | `MockWebServer` | `MockRestServiceServer` |
@@ -1683,83 +1892,80 @@ User user = restClient.get()
 - **Spring MVC, legacy** → мигрируйте с `RestTemplate` на `RestClient`
 - `WebClient` позволяет потреблять SSE и другие потоки реактивно через `Flux`. Синхронные клиенты могут обрабатывать потоковое тело в блокирующем callback, пока ответ открыт. [Spring REST Clients](https://docs.spring.io/spring-framework/reference/6.2/integration/rest-clients.html).
 
+Документация Framework 7.0 называет `RestTemplate` устаревшим и рекомендует миграцию. В Java-коде `@Deprecated(since = "7.1", forRemoval = true)` появился в Framework 7.1, удаление запланировано на 8.0. [Документация 7.0.0](https://github.com/spring-projects/spring-framework/blob/v7.0.0/framework-docs/modules/ROOT/pages/integration/rest-clients.adoc) · [RestTemplate 7.1.0](https://github.com/spring-projects/spring-framework/blob/v7.1.0/spring-web/src/main/java/org/springframework/web/client/RestTemplate.java#L98).
+
 ---
 
 ## Q43. Как тестировать WebFlux-приложения с WebTestClient и StepVerifier?
 
+```text
+GET /progress возвращает открытый SSE-поток. Нужно отдельно проверить
+код и Content-Type HTTP-ответа, затем ID первого события и отмену чтения.
+Другой тест проверяет сигналы Mono<User> из сервиса без HTTP.
+Какие инструменты использовать в каждом месте?
+```
+
 Для интеграционного тестирования WebFlux используют **WebTestClient**, для unit-тестирования реактивных цепочек — **StepVerifier**.
 
-**WebTestClient — интеграционные тесты:**
+**HTTP-тест на реальном порту.** Используется цепочка Q40. Тестовые контроллеры отвечают `200` на чтение существующего пользователя и `204` на разрешённое удаление. В тесте decoder заменён заглушкой, чтобы проверить HTTP-авторизацию без обращения к серверу ключей. Подпись токена этим тестом не проверяется.
 
 ```java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@Import(UserControllerIntegrationTest.Tokens.class)
 class UserControllerIntegrationTest {
+    @Autowired WebTestClient client;
 
-    @Autowired
-    private WebTestClient webTestClient;
+    @TestConfiguration(proxyBeanMethods = false)
+    static class Tokens {
+        @Bean
+        ReactiveJwtDecoder testJwtDecoder() {
+            return token -> switch (token) {
+                case "reader" -> Mono.just(jwt(token, List.of()));
+                case "admin" -> Mono.just(jwt(token, List.of("ADMIN")));
+                default -> Mono.error(new BadJwtException("Unknown test token"));
+            };
+        }
 
-    @Test
-    void shouldReturnUser() {
-        webTestClient.get()
-            .uri("/users/1")
-            .accept(MediaType.APPLICATION_JSON)
-            .exchange()
-            .expectStatus().isOk()
-            .expectHeader().contentType(MediaType.APPLICATION_JSON)
-            .expectBody(User.class)
-            .consumeWith(result -> {
-                User user = result.getResponseBody();
-                assertThat(user).isNotNull();
-                assertThat(user.id()).isEqualTo(1L);
-            });
+        private static Jwt jwt(String token, List<String> roles) {
+            return Jwt.withTokenValue(token).header("alg", "RS256")
+                .subject(token).claim("scope", "read").claim("roles", roles)
+                .issuedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(60)).build();
+        }
     }
 
     @Test
-    void shouldReturnListOfUsers() {
-        webTestClient.get()
-            .uri("/users")
-            .exchange()
-            .expectStatus().isOk()
-            .expectBodyList(User.class)
-            .hasSize(3);
-    }
-
-    @Test
-    void shouldAllowAdminRole() {
-        webTestClient.delete()
-            .uri("/users/1")
-            .headers(headers -> headers.setBasicAuth("test-admin", "test-password"))
-            .exchange()
-            .expectStatus().isNoContent();
+    void enforcesBearerAndRole() {
+        client.get().uri("/users/1").exchange().expectStatus().isUnauthorized();
+        client.get().uri("/users/1").headers(h -> h.setBearerAuth("reader"))
+            .exchange().expectStatus().isOk()
+            .expectBody().jsonPath("$.id").isEqualTo(1);
+        client.delete().uri("/users/1").headers(h -> h.setBearerAuth("reader"))
+            .exchange().expectStatus().isForbidden();
+        client.delete().uri("/users/1").headers(h -> h.setBearerAuth("admin"))
+            .exchange().expectStatus().isNoContent();
     }
 }
 ```
 
-В `RANDOM_PORT` реальный HTTP-запрос аутентифицируется сервером. DELETE в примере предполагает отдельную тестовую цепочку с Basic, указанным тестовым пользователем и подходящей настройкой CSRF. `@WithMockUser` сам по себе не передаёт аутентификацию по сети. Без сети можно подключить Spring Security к `WebTestClient` и использовать `mockUser()`. [Reactive Security Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/index.html).
+В приложении с Boot-автоконфигурацией тестовый `ReactiveJwtDecoder` заменяет автоматически создаваемый decoder. `@WithMockUser` меняет контекст теста и не передаёт учётные данные через сеть. [Spring Security 6.5, тестирование WebFlux](https://docs.spring.io/spring-security/reference/6.5/reactive/test/web/index.html).
 
-**WebTestClient с mock server:**
+**Тест контроллера без сети и без фильтров приложения.** Здесь проверяем только контракт контроллера. Для теста Security можно привязать клиент к контексту приложения через `bindToApplicationContext` и подключить `springSecurity()`, затем использовать `mockJwt()` или `mockUser()` для соответствующей схемы.
+
 ```java
-@WebFluxTest(UserController.class)
-class UserControllerTest {
+@Test
+void shouldGetUser() {
+    UserService service = mock(UserService.class);
+    when(service.findById(1L))
+        .thenReturn(Mono.just(new User(1L, "alice", "alice@example.com")));
 
-    @Autowired
-    private WebTestClient webTestClient;
-
-    @MockitoBean
-    private UserService userService;
-
-    @Test
-    void shouldGetUser() {
-        given(userService.findById(1L)).willReturn(Mono.just(new User(1L, "alice", "alice@example.com")));
-
-        webTestClient.get().uri("/users/1")
-            .exchange()
-            .expectStatus().isOk()
-            .expectBody()
-            .jsonPath("$.username").isEqualTo("alice");
-    }
+    WebTestClient.bindToController(new UserController(service)).build()
+        .get().uri("/users/1")
+        .exchange().expectStatus().isOk()
+        .expectBody().jsonPath("$.username").isEqualTo("alice");
 }
 ```
+
+Для SSE используйте связку из Q18: `WebTestClient` проверяет статус и `Content-Type`, `StepVerifier` проверяет ID первого `ServerSentEvent<Event>` и отменяет подписку. Для проверки реальной передачи кадров и flush привяжите клиент к работающему HTTP-серверу.
 
 **StepVerifier — unit-тесты реактивных цепочек:**
 ```java
