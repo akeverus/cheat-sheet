@@ -20,12 +20,14 @@ updated: "2026-05-14"
 
 Полное руководство по вопросам собеседования на тему модульной системы `Java` (`JPMS`, `Java 9+`): `module-info.java`, директивы `exports`/`requires`/`opens`/`uses`/`provides`, `automatic` и `unnamed` модули, `split packages`, `multi-release JAR`, `jlink`, `ServiceLoader`, рефлексия в модульном мире, `module layers`, стратегии миграции.
 
+Основной выпуск для примеров и параметров команд в этой теме: JDK 25. JPMS появился в JDK 9. Условия для других версий JDK и инструментов указаны рядом с соответствующими примерами.
+
 ## Полезные ссылки
 
 ### Официальная документация
 
-- [The State of the Module System (JSR 376)](https://openjdk.org/jeps/261) — JEP 261, описание модульной системы
-- [Java Module System (Oracle JLS)](https://docs.oracle.com/javase/specs/jls/se17/html/jls-7.html#jls-7.7) — спецификация языка
+- [JEP 261, модульная система Java](https://openjdk.org/jeps/261)
+- [Дескриптор модуля в спецификации Java SE 25](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.7)
 - [JEP 238: Multi-Release JAR Files](https://openjdk.org/jeps/238) — спецификация multi-release JAR
 - [JEP 282: jlink](https://openjdk.org/jeps/282) — создание custom runtime images
 - [Java Platform Module System (Baeldung)](https://www.baeldung.com/java-9-modularity) — обзор JPMS на Baeldung
@@ -110,6 +112,20 @@ updated: "2026-05-14"
 
 ## Q1. (!) Что такое `JPMS` и какие проблемы он решает?
 
+```text
+billing экспортирует только billing.api. В billing также есть пакет billing.internal.
+checkout объявляет requires billing и импортирует два публичных класса:
+billing.api.Invoice и billing.internal.Engine.
+Что проверит JDK 25 при компиляции и что произойдёт при запуске без billing?
+```
+
+```mermaid
+flowchart LR
+    C["checkout"] -->|requires| B["billing"]
+    B --- A["billing.api.Invoice"]
+    B --- I["billing.internal.Engine"]
+```
+
 **`JPMS`** (`Java Platform Module System`) — модульная система платформы, появившаяся в Java 9 (проект Jigsaw). Она добавляет уровень структуры выше пакета. Явный модуль объявляет зависимости через `requires` и доступные клиентам пакеты через `exports`; публичный тип в неэкспортированном пакете недоступен для обычного обращения извне. Automatic и unnamed modules имеют другие правила доступа (Q4/Q15).
 
 Обычный JAR на `classpath` не задаёт граф чтения и экспорта пакетов между JAR. Дескриптор явного модуля позволяет проверить эти отношения при компиляции и разрешении модульной конфигурации. Модуль не обязан быть JAR: возможны также каталоги классов и другие формы поставки.
@@ -143,11 +159,20 @@ graph TB
     end
 ```
 
+В примере `checkout` может импортировать `Invoice`. Тип `Engine` закрыт, хотя объявлен `public`. Если убрать этот импорт, скомпилировать приложение и затем убрать `billing` с модульного пути, обязательная зависимость сорвёт запуск до `main`.
+
 Сам JDK тоже разбит на модули: `java.base` неявно читается каждым модулем, кроме него самого; `java.sql`, `java.xml`, `java.logging` и другие добавляют нужные API. Это позволяет собирать образ под конкретное приложение, но не гарантирует отсутствие поздних ошибок загрузки и доступа (Q4).
 
 [JLS §7.7, Java SE 25](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.7) · [Configuration, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/Configuration.html) · [jlink, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jlink.html)
 
 ## Q2. (!) Что такое `module-info.java` и какие директивы в нём доступны?
+
+```text
+JDK 25. Сейчас дескриптор billing содержит только module billing {}.
+Модуль вызывает JDBC и публикует пакет billing.api. Поля billing.model читает
+через рефлексию только mapper. billing ищет реализации pay.spi.Payment,
+из экспортированного пакета модуля pay.spi. Что объявить в дескрипторах?
+```
 
 `module-info.java` — исходное объявление **явного именованного модуля**. Оно задаёт его имя, зависимости, доступ к пакетам и сервисы; компилятор создаёт `module-info.class`. Файл помещают в корень исходников данного модуля, а не рядом с каждым корневым пакетом. Automatic module тоже имеет имя, но исходного `module-info.java` у него нет (Q15).
 
@@ -159,7 +184,7 @@ graph TB
 |-----------|------------|
 | `requires` | Объявляет зависимость от другого модуля |
 | `requires transitive` | Делает зависимый модуль читаемым для модулей, которые читают текущий; его пакеты доступны по собственным правилам экспорта |
-| `requires static` | Зависимость обязательна при компиляции и необязательна при выполнении; если модуль присутствует при запуске, он может участвовать в графе (Q8) |
+| `requires static` | Зависимость обязательна при компиляции и необязательна при выполнении; читаемость возникает, если модуль уже входит в разрешённую конфигурацию (Q8) |
 | `exports` | Делает публичные типы пакета доступными читающим модулям при компиляции и выполнении |
 | `exports ... to` | Квалифицированный экспорт — только указанным модулям |
 | `opens` | Открывает пакет для глубокой рефлексии во время выполнения; не даёт прямого доступа при компиляции |
@@ -178,11 +203,26 @@ module com.example.app {
 }
 ```
 
+В задании `billing` объявляет два `requires`, на `java.sql` и `pay.spi`, а также `exports billing.api`, `opens billing.model to mapper` и `uses pay.spi.Payment`. Дескриптор реализации сервиса содержит `provides`, если реализация поставляется отдельным явным модулем.
+
 `provides ... with` пишут в модуле, который содержит класс провайдера (Q36). `static` и `transitive` можно сочетать в одной директиве `requires`, когда зависимость нужна для публичного API при компиляции, но необязательна во время выполнения; это отдельный выбор контракта (Q7/Q8). `open module` — модификатор объявления, а не отдельная директива: он открывает все пакеты для рефлексии, но не экспортирует их для компиляции (Q9). Имя должно однозначно определять модуль в разрешаемом графе; обратное доменное имя — соглашение, а не синтаксическое требование.
 
 [JLS §7.7–7.7.4, Java SE 25](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.7) · [ModuleDescriptor, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/ModuleDescriptor.html)
 
 ## Q3. Как устроена модульная структура самого `JDK`?
+
+```text
+В JDK 25 приложение report объявляет module report { requires java.sql; }.
+Код использует String, java.sql.Connection, java.util.logging.Logger и
+javax.xml.parsers.DocumentBuilder. Других директив requires в report нет.
+Какие модули делают эти типы доступными и как проверить связи между ними?
+```
+
+```mermaid
+flowchart LR
+    A["report"] -->|requires| SQL["java.sql"]
+    A --- T["String, Connection, Logger, DocumentBuilder"]
+```
 
 Начиная с Java 9, классы платформы больше не поставляются одним `rt.jar`: JDK разделён на модули Java SE и модули инструментов/реализации. Их набор зависит от выпуска и поставки JDK, поэтому для конкретного окружения используйте `java --list-modules`. `jlink` связывает выбранные модули и их транзитивные зависимости в отдельный runtime-образ (Q19).
 
@@ -205,11 +245,22 @@ graph BT
     SQL -.->|неявно читает| BASE[java.base]
 ```
 
+В задании `report` читает `java.base` неявно, а `java.sql` по собственной директиве. `Logger` и `DocumentBuilder` доступны через `requires transitive` модуля `java.sql` при условии экспорта соответствующих пакетов.
+
 `java.*` содержит модули Java SE, а `jdk.*` — JDK-специфичные возможности, которые не следует считать частью переносимого Java SE API. Например, `jdk.jlink` предоставляет инструмент сборки образа, но приложению не нужен `requires jdk.jlink` только ради запуска в созданном образе. Фактические зависимости отдельного модуля смотрите через `java --describe-module java.sql` или страницу его API, а состав поставки — через `java --list-modules`.
 
 [Java SE 25 API Overview](https://docs.oracle.com/en/java/javase/25/docs/api/index.html) · [java.sql, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/module-summary.html) · [java.desktop, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/module-summary.html) · [JDK 11 migration guide](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-11.html) · [jdk.jlink, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jlink/module-summary.html)
 
 ## Q4. Чем отличается `module path` от `classpath`?
+
+```text
+JDK 25. billing.jar содержит module billing { requires tax; } и billing.Main.
+Main печатает стартовое сообщение, затем по аргументу tax обращается к tax.Rate.
+tax.jar убран. Сравните старт без аргумента и запуск с аргументом tax.
+Базовые команды:
+java --module-path billing.jar -m billing/billing.Main
+java -cp billing.jar billing.Main
+```
 
 На `classpath` обычные JAR входят в безымянный модуль своего загрузчика классов. На `module path` JAR с дескриптором становится явным именованным модулем, а JAR без дескриптора — automatic module. Различие влияет на разрешение зависимостей и доступ к пакетам, а не просто на способ поиска файлов.
 
@@ -230,11 +281,20 @@ java -cp 'lib/*' com.example.Main
 java --module-path mods -m com.example.app/com.example.Main
 ```
 
+В примере обязательный `requires tax` приводит к `FindException` при запуске именованного `billing` без `tax.jar`. На `classpath` дескриптор не определяет граф приложения. Пробный запуск без аргумента печатает стартовое сообщение, а вход в ветку с прямым вызовом `tax.Rate` обнаруживает отсутствующий класс.
+
 Смешанный запуск технически возможен, но само наличие JAR на обоих путях не создаёт зависимость именованного приложения от classpath-кода. Выбирайте путь для каждого артефакта с учётом его дескриптора и реальных зависимостей.
 
 [JLS §7.7.5](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.7.5) · [Java 25 launcher](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html) · [Configuration.resolve](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/Configuration.html)
 
 ## Q5. (!) В чём разница между `exports` и `opens`?
+
+```text
+JDK 25. checkout читает orders и импортирует orders.api.Invoice.
+mapper получает готовый объект модели через публичный API и вызывает
+setAccessible(true) для его private-поля. Пакет orders.model должен остаться
+недоступным для прямого импорта. Как описать оба доступа в module orders?
+```
 
 `exports` делает публичные типы пакета доступными для обычного обращения из читающего модуля **при компиляции и выполнении**. `opens` разрешает глубокую рефлексию из других модулей, включая доступ к непубличным типам и членам; `opens ... to` ограничивает это право указанными модулями. Открытие также даёт доступ к публичным типам во время выполнения, но **не делает пакет доступным для прямого обращения при компиляции**.
 
@@ -258,6 +318,15 @@ module com.example.service {
 
 ## Q6. Что такое `qualified exports` и `qualified opens`?
 
+```text
+JDK 25. Описание модуля core:
+  exports core.internal to core.tests;
+  opens core.model to mapper;
+Модули core.tests, mapper и client читают core. Кто может скомпилировать
+импорт публичного core.internal.Helper? Кто может снять проверку доступа
+к private-полю объекта из core.model?
+```
+
 Квалифицированные формы адресуют **конкретным именованным модулям** доступ к одному пакету. `exports p to a, b` позволяет модулям `a` и `b` обращаться к публичным типам `p`, если они читают модуль-владелец. `opens p to a, b` разрешает им глубокую рефлексию; само по себе оно не даёт прямого compile-time доступа к пакету (Q5).
 
 ```java
@@ -275,6 +344,19 @@ module com.example.core {
 [JLS §7.7.2, Java SE 25](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.7.2) · [ModuleDescriptor.Exports](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/ModuleDescriptor.Exports.html) · [ModuleDescriptor.Opens](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/ModuleDescriptor.Opens.html)
 
 ## Q7. (!) Что такое `requires` и `requires transitive`?
+
+```text
+JDK 25. api exports api.facade, а model exports model.types.
+Тип model.types.Invoice указан в возвращаемом типе публичного метода api.
+app хочет присвоить результат переменной типа Invoice. В app только
+requires api. Как влияет на компиляцию выбор модификатора у requires в api?
+```
+
+```mermaid
+flowchart LR
+    A["app"] -->|requires| B["api"]
+    B -->|"requires или requires transitive"| C["model"]
+```
 
 **`requires`** объявляет прямую зависимость и делает целевой модуль читаемым. Для доступа к его публичным типам пакет также должен быть экспортирован. Обычный `requires` **не передаёт читаемость клиентам**: если `App` требует `API`, а `API` требует `Model`, то из одной этой цепочки `App` не получает доступ к `Model`.
 
@@ -310,6 +392,18 @@ module com.example.app {
 
 ## Q8. Что такое `requires static` и когда это используется?
 
+```text
+JDK 25. module app { requires static annotations; }
+На сборке annotations доступен, а Main не обращается к его классам.
+В дескрипторе annotations нет provides. От annotations не зависят
+модули, которые могут быть добавлены при привязке сервисов.
+Сравните запуски java -p mods -m app/app.Main:
+1. В mods лежит только app.
+2. В mods лежат app и annotations, дополнительных корней нет.
+3. Оба модуля лежат в mods, указан --add-modules annotations.
+В каких запусках старт возможен и в каких annotations входит в граф?
+```
+
 `requires static` объявляет зависимость, **обязательную при компиляции и необязательную при разрешении модулей во время выполнения**. Это не установка библиотеки и не гарантия, что сборка исключит её из дистрибутива. Если runtime-код действительно обращается к типам такой зависимости, модуль должен быть доступен и разрешён при запуске.
 
 ```java
@@ -325,11 +419,20 @@ module com.example.lib {
 
 **Границы**: директива не запускает процессор аннотаций — его настраивают средствами сборки. При разрешении графа во время выполнения `requires static` сам по себе не заставляет искать опциональный модуль. Если модуль попал в граф как корень или через другую зависимость, объявивший `requires static` модуль будет его читать. Поэтому наличие JAR на `module path` ещё не гарантирует работу интеграции; проверьте граф запуска через `java --show-module-resolution ...`. Обращение к отсутствующему типу может завершиться ошибкой загрузки; защиту интеграции проектируют с учётом того, где код впервые обращается к типу. Одного `Class.forName` недостаточно, чтобы доказать работоспособность всей функции.
 
+В показанном сценарии все три запуска доходят до `main`. `annotations` присутствует в графе только в третьем запуске. Для проверки можно напечатать результат `ModuleLayer.boot().findModule("annotations").isPresent()` или сравнить вывод `--show-module-resolution`.
+
 `static` можно сочетать с `transitive`, когда зависимость участвует в публичном API, но остаётся необязательной при запуске. Это отдельное решение о контракте библиотеки, а не настройка annotation processor.
 
 [JLS §7.7.1, Java SE 25](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.7.1) · [java.lang.module resolution, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/package-summary.html) · [ModuleDescriptor.Requires.Modifier, Java 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/ModuleDescriptor.Requires.Modifier.html) · [java launcher, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html)
 
 ## Q9. Что такое `open module`?
+
+```text
+JDK 25. open module app { exports app.api; }
+mapper читает app. В app.model есть публичный Dto с private-полем id.
+Сравните компиляцию прямого импорта Dto с вызовом setAccessible(true)
+для id у уже полученного объекта. Можно ли добавить opens app.model в app?
+```
 
 `open module` открывает **все** пакеты модуля для глубокой рефлексии извне. Во время выполнения публичные типы этих пакетов также доступны другим читающим модулям. Однако для **прямого обращения при компиляции** пакет по-прежнему нужно явно экспортировать через `exports` (Q5).
 
@@ -349,6 +452,14 @@ open module com.example.app {
 [JLS §7.7, Java SE 25](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.7)
 
 ## Q10. (!) Что такое `provides` и `uses` в контексте `ServiceLoader`?
+
+```text
+JDK 25. pay.spi экспортирует интерфейс pay.spi.Payment.
+app и stripe читают pay.spi. app вызывает ServiceLoader.load(Payment.class).
+В stripe есть публичная реализация CardPayment с публичным конструктором
+без аргументов. Нужно обнаружить реализацию при запуске без requires stripe
+в app. Какие объявления нужны и где они должны быть записаны?
+```
 
 **`uses`** объявляет, что явный модуль потребляет сервис через `ServiceLoader`; **`provides ... with`** регистрирует один или несколько классов провайдеров в модуле-реализации. Если тип сервиса определён в отдельном модуле, потребитель читает этот модуль, но не обязан объявлять `requires` на каждую реализацию. Вызов `ServiceLoader.load` из явного модуля без соответствующего `uses` приводит к `ServiceConfigurationError`.
 
@@ -378,6 +489,8 @@ PaymentProvider provider = loader.findFirst()
     .orElseThrow(() -> new IllegalStateException("Payment provider not found"));
 ```
 
+При обычном запуске через `java -m` разрешение стартового слоя включает подходящие наблюдаемые модули-провайдеры через привязку сервисов. В самостоятельно созданном слое `Configuration.resolve` такой привязки не выполняет. Включите модуль провайдера в граф явно либо используйте `resolveAndBind`. У `jlink` за автоматическое включение провайдеров отвечает `--bind-services` (Q20). [Configuration, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/Configuration.html)
+
 `findFirst()` возвращает первый **доступный** провайдер, а не гарантированно нужную реализацию. Модуль провайдера должен оказаться в разрешённой конфигурации и быть доступным выбранному способу поиска; присутствие JAR на `module path` само по себе этого не гарантирует. Загрузка и создание провайдеров ленивы, поэтому ошибка может обнаружиться при переборе или `findFirst()`. Подробности о конструкторе, `provider()` и отдельном `ModuleLayer` — в Q36.
 
 `DriverManager` действительно использует механизм service providers для `java.sql.Driver`, но доступный набор драйверов зависит в том числе от контекстного загрузчика классов при его инициализации. При диагностике проверяйте регистрацию драйвера и фактический путь/слой, а не только наличие JAR.
@@ -385,6 +498,13 @@ PaymentProvider provider = loader.findFirst()
 [ServiceLoader, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ServiceLoader.html) · [DriverManager, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/DriverManager.html)
 
 ## Q11. Как `ServiceLoader` работает в модульном мире по сравнению с `classpath`?
+
+```text
+JDK 25. billing-provider.jar содержит явный дескриптор с регистрацией
+публичного провайдера pay.Card для pay.spi.Payment. Сервисного файла
+в JAR нет. Потребитель и SPI настроены для каждого из двух запусков.
+Что нужно для обнаружения провайдера на module path и на classpath?
+```
 
 | Аспект | Провайдер в unnamed module на `classpath` | Провайдер в явном модуле на `module path` |
 |--------|-------------------------|----------------------|
@@ -400,6 +520,14 @@ PaymentProvider provider = loader.findFirst()
 
 ## Q12. (!) Как модули влияют на рефлексию и доступ к внутренним `API`?
 
+```text
+JDK 25. model экспортирует model.dto и не открывает его.
+mapper читает model. У публичного model.dto.Invoice объявлены
+метод public long getId() и поле private long id.
+Из mapper сравните обычный вызов invoice.getId() и результат
+Invoice.class.getDeclaredField("id").setAccessible(true).
+```
+
 Граница модуля различает **обычный доступ к публичному API** и **глубокую рефлексию**. Из другого модуля `setAccessible(true)` может открыть непубличный член, если его пакет открыт вызывающему модулю. Самого `exports` для приватного поля недостаточно. Внутри того же модуля условия иные; пакеты безымянного и `open module` открыты для рефлексии.
 
 Фрагмент сообщения об ошибке при попытке прочитать закрытое поле `java.lang.String` из кода на `classpath`:
@@ -411,7 +539,7 @@ java.lang.reflect.InaccessibleObjectException:
 
 Не все сбои доступа к внутреннему API дают именно эту ошибку. Прямое обращение к неэкспортированному публичному типу проверяется при компиляции, а уже скомпилированный код может получить ошибку доступа при выполнении. Для этого случая нужен экспорт; для доступа к непубличному члену через рефлексию — открытие пакета (Q33).
 
-**Граница версий JDK:** Java 9 ввела модули, но в Java 9–16 режимы `--illegal-access` временно разрешали часть старого рефлексивного доступа к внутренним пакетам JDK; с Java 16 режим по умолчанию — `deny`. Начиная с Java 17 сильная инкапсуляция действует по умолчанию, а `--illegal-access` лишь выдаёт предупреждение и игнорируется. Это не означает, что *любой* вызов `setAccessible(true)` до Java 9 всегда успешно обходил проверки: существовали другие ограничения доступа. `sun.misc` и `sun.reflect` имеют особый статус и не подпадают под обобщение «все внутренние пакеты JDK закрыты». Это не делает их поддерживаемым API: использование методов доступа к памяти `sun.misc.Unsafe` выдаёт предупреждение начиная с JDK 24.
+В JDK 9 появились модули. В JDK 9–16 `--illegal-access` временно разрешал часть прежнего рефлексивного доступа к внутренним пакетам JDK. В JDK 16 режимом по умолчанию стал `deny`. В JDK 17 параметр перестал предоставлять доступ. Некоторые внутренние API, включая `sun.misc.Unsafe`, сохранили особый статус. В JDK 24 по умолчанию выдаётся предупреждение при первом вызове метода доступа к памяти `Unsafe`. [JEP 403](https://openjdk.org/jeps/403) · [JEP 498](https://openjdk.org/jeps/498)
 
 Если модуль ваш, укажите адресный `opens p to consumer` только для пакета, где нужна рефлексия. Для чужого или JDK модуля правка собственного `module-info.java` не откроет его пакеты: обновите библиотеку или задайте адресный `--add-opens` при запуске после проверки конкретной ошибки. Глобальный набор параметров заранее не нужен.
 
@@ -419,12 +547,20 @@ java.lang.reflect.InaccessibleObjectException:
 
 ## Q13. Какие параметры запуска помогают при миграции `JPMS`?
 
+```text
+JDK 25. app и diagnostics лежат на module path. diagnostics не входит
+в граф обычного запуска. Из app нужно читать diagnostics. Кроме того,
+mapper с classpath вызывает setAccessible(true) для private-поля
+из пакета app.model модуля app. Дескрипторы менять нельзя.
+Какие изменения в команде запуска решат обе задачи?
+```
+
 Когда дескриптор модуля или стороннюю библиотеку нельзя сразу исправить, параметры `java` помогают точечно настроить разрешение модулей и доступ. Они решают **разные** задачи:
 
 | Параметр | Что меняет |
 |----------|------------|
 | `--add-reads M=N` | Модуль `M` начинает читать `N`; `ALL-UNNAMED` означает все безымянные модули. |
-| `--add-exports M/p=N` | `N` получает доступ к публичным типам пакета `p` модуля `M`; при прямом использовании API параметр нужен и компилятору, и запуску. |
+| `--add-exports M/p=N` | `N` получает доступ к публичным типам пакета `p` модуля `M`; для прямого обращения дайте экспорт компилятору, а во время выполнения обеспечьте доступ экспортом или открытием пакета (Q33). |
 | `--add-opens M/p=N` | `N` получает доступ к пакету `p` для глубокой рефлексии во время выполнения. |
 | `--add-modules M` | Добавляет `M` в набор корневых модулей для разрешения. |
 | `--patch-module M=path` | Дополняет или заменяет содержимое `M` классами и ресурсами из указанного пути. |
@@ -432,11 +568,20 @@ java.lang.reflect.InaccessibleObjectException:
 
 Например, `java --add-opens java.base/java.lang=ALL-UNNAMED -jar app.jar` открывает **один пакет** всем безымянным модулям. Такой параметр нужен лишь при подтверждённом обращении библиотеки к закрытым членам `java.lang`; он не является обязательной настройкой каждого Spring Boot приложения. Если известен конкретный именованный потребитель, укажите его вместо `ALL-UNNAMED`.
 
-`--illegal-access` помогал со старым рефлексивным доступом в Java 9–16. В Java 16 режим по умолчанию стал `deny`; **начиная с Java 17 параметр устарел, игнорируется и выдаёт предупреждение**, а не восстанавливает доступ. Для миграции используйте адресные `--add-opens` или `--add-exports` по фактической ошибке. Разница между ними и примеры двух фаз разобраны в Q33.
+В задании `--add-modules diagnostics` включает корень, `--add-reads app=diagnostics` даёт `app` читаемость, а `--add-opens app/app.model=ALL-UNNAMED` разрешает рефлексию classpath-мапперу. Одно добавление корня не создаёт ребро чтения из `app`.
+
+`--illegal-access` помогал со старым рефлексивным доступом в Java 9–16. В Java 16 режим по умолчанию стал `deny`; **начиная с Java 17 параметр игнорируется и выдаёт предупреждение**, а не восстанавливает доступ. Для миграции используйте адресные `--add-opens` или `--add-exports` по фактической ошибке. Разница между ними и примеры двух фаз разобраны в Q33.
 
 [Java 25 launcher](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html) · [Oracle JDK Migration Guide](https://docs.oracle.com/en/java/javase/25/migrate/migrating-jdk-8-later-jdk-releases.html)
 
 ## Q14. (!) Что такое `unnamed module`?
+
+```text
+JDK 25. Два обычных JAR с classpath содержат legacy.A и util.B.
+Оба класса определил один загрузчик. Сравните A.class.getModule()
+и B.class.getModule(), затем результат getName() у обоих модулей.
+Что изменится, если B определит отдельный загрузчик?
+```
 
 **`Unnamed module`** объединяет код, размещённый на `classpath` и загруженный одним загрузчиком классов. У него нет имени и дескриптора `module-info.class`; это механизм совместимости для немодульного кода, а не отдельный модуль на каждый JAR.
 
@@ -445,6 +590,15 @@ java.lang.reflect.InaccessibleObjectException:
 [JLS §7.7.5](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.7.5) · [параметры запуска Java 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html)
 
 ## Q15. (!) Что такое `automatic module` и как определяется его имя?
+
+```text
+JDK 25. Один и тот же обычный учебный JAR помещают на module path
+под именем commons-lang3-3.12.0.jar. Внутри только именованные пакеты,
+module-info.class отсутствует. Сравните два манифеста:
+1. Только Manifest-Version: 1.0.
+2. Дополнительно Automatic-Module-Name: org.example.lang.
+Какое имя увидит jar --describe-module в каждом случае?
+```
 
 **`Automatic module`** — JAR без применимого `module-info.class`, размещённый на `module path` и распознанный как модуль. Он получает имя, поэтому явный модуль может указать его в `requires`. Это переходный способ подключить библиотеку до появления её собственного дескриптора. Если допустимое имя не удаётся получить или содержимое JAR не подходит для модуля, поиск может завершиться `FindException`.
 
@@ -455,9 +609,9 @@ java.lang.reflect.InaccessibleObjectException:
    Automatic-Module-Name: com.google.gson
    ```
 2. **Из имени файла JAR** — если атрибут отсутствует:
-   - `gson-2.10.1.jar` → `gson`
+   - `sample-lib-2.10.1.jar` → `sample.lib`
    - `commons-lang3-3.12.0.jar` → `commons.lang3`
-   - Суффикс `.jar` удаляется; часть имени начиная с первого `-` перед числовой версией не входит в имя модуля; остальные символы вне `[A-Za-z0-9]` заменяются точками, повторные точки схлопываются
+   - Удаляется суффикс `.jar`. Имя обрезается перед первым совпадением `-(\d+(\.|$))`. Символы вне `[A-Za-z0-9]` заменяются точками, повторные точки схлопываются, начальные и конечные точки удаляются.
 
 **Свойства automatic module:**
 
@@ -471,6 +625,14 @@ java.lang.reflect.InaccessibleObjectException:
 [ModuleDescriptor, Java 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/ModuleDescriptor.html) · [ModuleFinder, Java 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/ModuleFinder.html) · [JAR specification](https://docs.oracle.com/en/java/javase/25/docs/specs/jar/jar.html)
 
 ## Q16. В чём ключевые отличия между `unnamed module`, `automatic module` и явным именованным модулем?
+
+```text
+JDK 25. legacy.jar содержит публичный legacy.api.Tool.
+Сравните три размещения: classpath, module path без дескриптора
+и module path с дескриптором module com.example.legacy {}.
+У первых двух JAR отсутствует Automatic-Module-Name.
+Сопоставьте имя модуля, доступ к Tool и открытость его пакета.
+```
 
 | Характеристика | Unnamed | Automatic | Явный именованный |
 |----------------|---------|-----------|-------|
@@ -487,6 +649,13 @@ java.lang.reflect.InaccessibleObjectException:
 
 ## Q17. (!) Что такое `split package` и почему это проблема в `JPMS`?
 
+```text
+JDK 25. app объявляет requires alpha и requires beta.
+alpha содержит common.util.Formatter, beta содержит common.util.Parser.
+Оба дескриптора экспортируют common.util. Артефакты уже собраны отдельно.
+Что произойдёт при java --module-path mods -m app/app.Main?
+```
+
 **Split package** возникает, когда разные модули содержат классы одного пакета. Если модуль читает два модуля, экспортирующих ему один пакет, разрешение графа завершается `ResolutionException` ещё до выполнения приложения. Та же проверка срабатывает, когда читающий модуль сам содержит пакет и другой модуль экспортирует ему пакет с тем же именем.
 
 Например, `com.example.app` читает `com.example.alpha` и `com.example.beta`, а оба экспортируют `com.example.util`. Тогда система не выбирает первую попавшуюся копию пакета по порядку JAR. Это отличается от поведения `classpath`, где порядок загрузки мог скрывать конфликт до выполнения. Условие ошибки связано с **конкретным графом читаемости и экспорта**; формула «любые два модуля с одинаковым именем пакета всегда мешают друг другу» слишком широка.
@@ -496,6 +665,16 @@ java.lang.reflect.InaccessibleObjectException:
 [Configuration.resolve, Java 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/Configuration.html)
 
 ## Q18. Что такое `multi-release JAR` и как он связан с модулями?
+
+```text
+В архиве один публичный com.example.Util с одинаковым API:
+  com/example/Util.class                         (байткод Java 8)
+  META-INF/versions/9/module-info.class          (байткод Java 9)
+  META-INF/versions/9/com/example/Util.class     (байткод Java 9)
+  META-INF/versions/17/com/example/Util.class    (байткод Java 17)
+В манифесте Multi-Release: true. Что выберут Java 8 на classpath
+и Java 21 на module path? Где должен лежать файл регистрации сервиса?
+```
 
 **`Multi-release JAR`** (`MRJAR`, `JEP 238`) — один JAR с базовыми классами и вариантами классов или ресурсов для новых выпусков Java. При загрузке выбирается наиболее новая подходящая версия записи, не превышающая версию среды. Для этого в манифесте нужен `Multi-Release: true`. Например, библиотека сохраняет базовую версию для Java 8:
 
@@ -514,7 +693,7 @@ my-lib.jar
 │       └── Util.class                    # базовая версия (Java 8)
 ```
 
-**Связь с модулями**: в показанной схеме дескриптор лежит в `META-INF/versions/9/`: Java 8 использует базовые классы, а Java 9+ обнаруживает модуль на `module path`. Спецификация также допускает дескриптор в корне MRJAR; выбор расположения зависит от требований к публикации архива. Экспортируемый публичный API должен быть одинаковым между версиями, но среда выполнения не обязана проверять это правило. Файлы регистрации сервисов в `META-INF/services` нельзя версионировать через `META-INF/versions/`.
+**Связь с модулями**: в показанной схеме дескриптор лежит в `META-INF/versions/9/`: Java 8 на `classpath` использует базовый `Util`. В Java 21 на `module path` выбираются `Util` из каталога `17` и дескриптор из каталога `9`. Выбор идёт для каждой записи отдельно. Спецификация также допускает дескриптор в корне MRJAR; выбор расположения зависит от требований к публикации архива. Экспортируемый публичный API должен быть одинаковым между версиями, но среда выполнения не обязана проверять это правило. Файлы регистрации сервисов в `META-INF/services` нельзя версионировать через `META-INF/versions/`.
 
 **Если нужен второй дескриптор.** Дескриптор в `META-INF/versions/17/module-info.class` должен совпадать с дескриптором для Java 9 из примера. Спецификация допускает два различия: директивы `uses` и зависимости от модулей `java.*` и `jdk.*`, объявленные без `transitive`. Например, реализация для Java 17 может добавить обычный `requires java.net.http`, а реализация для Java 9 продолжит работать со своим дескриптором. Изменить экспорт пакета или заменить `provides` таким способом нельзя. Проверяйте архив при сборке: спецификация не требует от JVM сверять дескрипторы между версиями.
 
@@ -523,6 +702,14 @@ my-lib.jar
 [JAR File Specification, Java 25](https://docs.oracle.com/en/java/javase/25/docs/specs/jar/jar.html)
 
 ## Q19. (!) Что такое `jlink` и зачем собирать custom runtime image?
+
+```text
+В OpenJDK 25 приложение report использует JDBC и запускается так:
+java -cp report.jar report.Main
+report.jar не содержит module-info.class. JDBC-драйвер в примере
+не используется, других API вне java.base и java.sql у кода нет.
+Что можно связать в runtime и какие файлы потребуется доставить отдельно?
+```
 
 `jlink` — утилита JDK для сборки **custom runtime image** из выбранных именованных модулей и их транзитивных зависимостей. Образ содержит собственную команду `java`; установленный JDK для его запуска не нужен. Обычно это уменьшает размер поставки и число включённых модулей JDK. Конкретный размер зависит от модулей и платформы; его измеряют на реальной сборке.
 
@@ -533,6 +720,16 @@ my-lib.jar
 [jlink, Java 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jlink.html)
 
 ## Q20. Какие плагины и опции поддерживает `jlink`?
+
+```text
+OpenJDK 25. demo.app объявляет uses demo.spi.Pay. На module path
+есть два явных модуля-провайдера demo.card и demo.cash. Приложение
+не объявляет requires на них. Без привязки сервисов demo.cash
+не входит в замыкание зависимостей demo.app и demo.card.
+Нужны команда запуска demo с главным классом demo.app.Main,
+ZIP-сжатие уровня 6 и только demo.card из этих двух реализаций.
+Какие параметры jlink подойдут? Что изменится при --bind-services?
+```
 
 `jlink` связывает корневые модули и их зависимости, а опции управляют составом и содержимым образа. В OpenJDK 25 для новых команд используйте `--compress=zip-N`, где `N` — уровень от 0 до 9. `zip-0` отключает сжатие, а `zip-9` задаёт максимальный уровень. Числовые значения `0`, `1` и `2` ещё принимаются, но помечены устаревшими. В частности, старое `1` включает совместное хранение строк и отличается от уровня ZIP `zip-1`. Доступные плагины и их параметры проверяйте через `jlink --list-plugins` в JDK, которым собираете образ.
 
@@ -566,11 +763,36 @@ jlink --module-path "$JAVA_HOME/jmods:mods" \
 
 Если нужна одна определённая реализация, сначала посмотрите кандидатов через `jlink --module-path "$JAVA_HOME/jmods:mods" --suggest-providers java.security.Provider` (или укажите свой тип сервиса). Эта команда **не добавляет** провайдеров в образ. Выберите модуль из вывода, добавьте его имя в `--add-modules` вместе с модулем приложения, затем проверьте `bin/java --list-modules` и реальный вызов сервиса. `--bind-services` выбирайте, когда подходят все провайдеры, разрешаемые для используемых сервисов в наблюдаемом графе; список зависит от `module path`. [jlink, Java 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jlink.html).
 
+Для задания с одним карточным провайдером выполните команду ниже. Предполагается, что главный класс `demo.app.Main` и все явные модули уже собраны в `mods`, а каталог `dist/demo` ещё отсутствует. При замене явного корня `demo.card` на `--bind-services` в граф войдут обе наблюдаемые реализации `Pay` и могут войти провайдеры других сервисов из графа.
+
+```bash
+jlink --module-path "$JAVA_HOME/jmods:mods" \
+      --add-modules demo.app,demo.card \
+      --launcher demo=demo.app/demo.app.Main \
+      --compress=zip-6 --output dist/demo
+./dist/demo/bin/java --list-modules
+./dist/demo/bin/demo
+```
+
 `jdeps` помогает исследовать зависимости существующего JAR, особенно перед миграцией. Для именованного корневого модуля `jlink` сам разрешает объявленные в дескрипторе зависимости (Q34). Генерация дескриптора — отдельная задача миграции (Q35).
 
 [Плагин сжатия OpenJDK 25u](https://github.com/openjdk/jdk25u/blob/master/src/jdk.jlink/share/classes/jdk/tools/jlink/internal/plugins/DefaultCompressPlugin.java) · [jlink, Java 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jlink.html) · [jdeps, Java 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jdeps.html)
 
 ## Q21. (!) Какие существуют стратегии миграции на модули?
+
+```text
+JDK 25. Собственные JAR app, service и util пока без дескрипторов.
+Их имена на module path известны, конфликтов пакетов нет.
+Команда может выпускать библиотеки независимо, но сначала хочет
+проверить запуск app на module path. С какого дескриптора начать?
+Как поменяется порядок, если сначала надо закрепить API библиотек?
+```
+
+```mermaid
+flowchart LR
+    A["app.jar"] --> S["service.jar"]
+    S --> U["util.jar"]
+```
 
 Миграцию можно вести от библиотек к приложению или от приложения к зависимостям. Это два полезных порядка работы, а не обязательные режимы JPMS. Выбор зависит от того, какими JAR вы управляете, какие из них уже имеют дескрипторы и где нужен модульный запуск. До этого приложение может продолжать работать на `classpath`.
 
@@ -613,6 +835,14 @@ graph TB
 
 ## Q22. Как мигрировать проект с `Maven`/`Gradle` на модули?
 
+```text
+Gradle 8.14.3, toolchain JDK 17. В проекте есть module-info.java,
+inferModulePath включён, зависимость добавлена в implementation.
+JAR называется vendor-api-1.0.jar и не содержит ни module-info.class,
+ни Automatic-Module-Name. Почему один requires vendor.api в проекте
+может не сработать и какие параметры сборки стоит проверить?
+```
+
 `module-info.java` обычно помещают в `src/main/java/`, но миграция требует согласовать **две** модели: зависимости сборщика и `requires` в дескрипторе JPMS. Наличие файла не гарантирует, что все JAR попадут на `module path` и что модуль сможет читать оставшиеся на `classpath` зависимости. Поведение зависит от версии и настроек Maven Compiler Plugin, Surefire и Gradle.
 
 ### Maven
@@ -650,13 +880,26 @@ dependencies {
 }
 ```
 
-Gradle выводит модульный путь, когда `inferModulePath` включён, проект объявляет модуль, а у зависимого JAR есть `module-info.class` или манифестный `Automatic-Module-Name`. Один лишь выводимый JVM модульный идентификатор из имени обычного JAR для этого вывода Gradle недостаточен: такой JAR остаётся на `classpath`, и именованный модуль **не может** просто написать `requires` на этот unnamed module. Для зависимости выбирают обновление/модуляризацию JAR либо отдельный переходный сценарий (Q31). В Gradle `api` соответствует `requires transitive`, `implementation` — `requires`; сборщик не проверяет их согласованность автоматически.
+Gradle выводит модульный путь, когда `inferModulePath` включён, проект объявляет модуль, а у зависимого JAR есть `module-info.class` или манифестный `Automatic-Module-Name`. Один лишь выводимый JVM модульный идентификатор из имени обычного JAR для этого вывода Gradle недостаточен: такой JAR остаётся на `classpath`, и именованный модуль **не может** просто написать `requires` на этот unnamed module. Для зависимости выбирают обновление/модуляризацию JAR либо отдельный переходный сценарий (Q31). Для публичной зависимости обычно согласуют `api` с `requires transitive`. Для внутренней зависимости обычно используют `implementation` и обычный `requires`. Это две декларации. Gradle не переносит одну в другую автоматически.
 
 Сборочный модуль и JPMS-модуль не следует отождествлять по названию: проверьте содержимое выходного JAR, дескриптор и реальный запуск. Если библиотека должна сохранять совместимость с Java 8, сборка базовых классов и дескриптора Java 9 требует отдельной настройки (Q18).
 
-[Gradle Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html) · [Maven Compiler Plugin: module-info](https://maven.apache.org/plugins/maven-compiler-plugin/examples/module-info.html) · [Maven Surefire: JPMS tests](https://maven.apache.org/surefire/maven-surefire-plugin/examples/jpms.html)
+[Gradle 8.14.3, модульные библиотеки](https://docs.gradle.org/8.14.3/userguide/java_library_plugin.html#sec:java_library_modular) · [Maven Compiler Plugin: module-info](https://maven.apache.org/plugins/maven-compiler-plugin/examples/module-info.html) · [Maven Surefire: JPMS tests](https://maven.apache.org/surefire/maven-surefire-plugin/examples/jpms.html)
 
 ## Q23. Что такое `ModuleLayer` и зачем он нужен?
+
+```text
+JDK 25. В boot layer уже есть app и plugin.api с экспортом пакета SPI.
+После старта в plugins/ появляется явный модуль com.example.plugin,
+который требует plugin.api. Внутри есть com.example.plugin.MyPlugin.
+Как разрешить этот модуль и получить загрузчик, сохранив родительский API?
+```
+
+```mermaid
+flowchart LR
+    B["Boot layer: app и plugin.api"]
+    P["plugins/: com.example.plugin"] -->|requires| B
+```
 
 `ModuleLayer` размещает разрешённую `Configuration` модулей в JVM. Новый слой можно создать во время выполнения с boot layer в качестве родителя: разрешение модулей учитывает родительскую конфигурацию, а классы слоя загружает выбранный способ сопоставления модулей с `ClassLoader`.
 
@@ -681,7 +924,7 @@ Class<?> pluginClass = layer.findLoader("com.example.plugin")
     .loadClass("com.example.plugin.MyPlugin");
 ```
 
-В примере `com.example.plugin` должен быть обнаруживаемым модулем в `plugins/`, а его зависимости — находиться в дочернем или родительском разрешаемом графе. `loadClass` показывает работу загрузчика; для подключаемого контракта обычно удобнее `ServiceLoader.load(layer, Plugin.class)` с `uses` у потребителя и `provides` у плагина (Q12). При прямом использовании публичного типа плагина его пакет должен быть экспортирован потребителю; пакет реализации провайдера для `ServiceLoader` экспортировать не требуется.
+В примере `com.example.plugin` обнаруживается в `plugins/`, а его зависимости разрешаются в дочерней или родительской конфигурации. `loadClass` показывает, какой загрузчик определяет класс. Для поиска реализаций используйте `ServiceLoader.load(layer, Plugin.class)` с `uses` у потребителя и `provides` у плагина (Q36). Прямой вызов публичного API плагина требует читаемости и экспорта. Для обнаружения провайдера через `ServiceLoader` пакет реализации может оставаться закрытым.
 
 ```mermaid
 graph TB
@@ -700,6 +943,19 @@ graph TB
 [ModuleLayer, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ModuleLayer.html) · [Configuration, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/Configuration.html)
 
 ## Q24. Как в `JPMS` обрабатываются циклические зависимости между модулями?
+
+```text
+JDK 25. orders использует тип InvoiceEvent из invoices, а invoices
+принимает тип OrderRef из orders. Сборка заменяет прежнюю поставку
+на два явных модуля с взаимными requires. Модули должны остаться
+раздельными. Что произойдёт при компиляции и как изменить граф?
+```
+
+```mermaid
+flowchart LR
+    O["orders"] -->|requires| I["invoices"]
+    I -->|requires| O
+```
 
 При разрешении конфигурации `JPMS` отвергает цикл зависимостей: если `A` объявляет `requires B`, а `B` — `requires A`, конфигурация не разрешится. При компиляции модулей это ошибка разрешения, а при запуске разрешение конфигурации завершается `ResolutionException`. Текст сообщения зависит от команды и реализации; на него не стоит завязывать диагностику.
 
@@ -732,9 +988,16 @@ graph LR
 
 ## Q25. Как тестировать модульное приложение?
 
+```text
+JDK 25. billing экспортирует billing.api, но не billing.internal.
+Нужны два прогона на module path: тест публичного InvoiceService
+снаружи и тест package-private класса billing.internal.TaxMath.
+Дескриптор production-модуля менять нельзя. Как разместить тесты?
+```
+
 Сначала определите, что проверяет тест: поведение кода или границы модулей. Эти цели требуют разных запусков.
 
-- **Whitebox на classpath** — простой вариант для unit-тестов внутренних классов. В Gradle тестовый source set без `module-info.java` компилируется и запускается на classpath; такой тест не проверяет `exports` и `opens`.
+- **Whitebox на classpath** подходит для unit-тестов внутренних классов. В стандартной конфигурации Gradle тестовый source set без `module-info.java` компилируется и запускается на classpath. Этот прогон не проверяет границы `exports` и `opens`.
 - **Blackbox на module path** — тесты оформлены отдельным модулем с `requires` на тестируемый модуль и обращаются к его экспортированному API. Такой прогон обнаруживает ошибки модульной конфигурации, которые classpath скрывает. Тестовому фреймворку могут потребоваться адресные `exports` или `opens` пакета самих тестов; утверждать, что флаги никогда не нужны, нельзя.
 - **Whitebox с patching** — тестовые классы добавляются в тестируемый модуль через `--patch-module`, когда нужно сохранить модульный запуск и обращаться к внутренним классам. Дополнительные чтения или открытия пакетов зависят от тестового фреймворка и способа запуска.
 
@@ -743,6 +1006,14 @@ graph LR
 [Gradle: Testing Java Modules](https://docs.gradle.org/current/userguide/java_testing.html#sec:java_testing_java_modules) · [Maven Surefire: JPMS in Tests](https://maven.apache.org/surefire/maven-surefire-plugin/examples/jpms.html)
 
 ## Q26. (!) Как `Spring`/`Spring Boot` работает с модульной системой?
+
+```text
+JDK 25, Spring Framework 7.0. app экспортирует app.service.
+На module path публичный компонент находится, но Spring при инъекции
+падает на setAccessible(true) для его private-поля. Ошибка называет
+вызывающий модуль spring.core. Что понадобится для этого доступа?
+Почему успех обычного java -jar приложения Spring Boot его не проверяет?
+```
 
 `Spring Framework` допускает запуск на `module path`. Его JAR имеют стабильные имена через `Automatic-Module-Name` (`spring.core`, `spring.context` и другие), но это само по себе не делает их явными модулями с `module-info.class` и не означает, что их можно включить в образ приложения через `jlink` (Q19). Обычный исполняемый JAR Spring Boot размещает классы приложения в `BOOT-INF/classes`, зависимости в `BOOT-INF/lib` и запускает их через собственный loader с classpath-подобной моделью. Такой запуск не проверяет границы JPMS как отдельный модульный прогон.
 
@@ -758,11 +1029,20 @@ module com.example.app {
 
 Это **фрагмент дескриптора**, а не готовый дескриптор Spring Boot приложения. В реальной сборке проверьте имена модулей зависимостей и по ошибкам доступа установите, какому модулю требуется открыть конкретный пакет. `open module` снимает ограничения глубокой рефлексии для всех пакетов, поэтому его применяют осознанно. Разница между `exports` и `opens` разобрана в Q5.
 
-[Spring Framework Overview, 7.0](https://docs.spring.io/spring-framework/reference/overview.html) · [Classpath Scanning, 7.0](https://docs.spring.io/spring-framework/reference/core/beans/classpath-scanning.html) · [Spring Boot Nested JARs](https://docs.spring.io/spring-boot/specification/executable-jar/nested-jars.html) · [Spring Boot Launcher](https://docs.spring.io/spring-boot/specification/executable-jar/launching.html)
+[Spring Framework Overview, 7.0](https://docs.spring.io/spring-framework/reference/overview.html) · [Classpath Scanning, 7.0](https://docs.spring.io/spring-framework/reference/7.0/core/beans/classpath-scanning.html) · [Spring Boot Nested JARs](https://docs.spring.io/spring-boot/specification/executable-jar/nested-jars.html) · [Spring Boot Launcher](https://docs.spring.io/spring-boot/specification/executable-jar/launching.html)
 
 ## Q27. Как `Hibernate`/`JPA` взаимодействует с модулями?
 
-Для Hibernate важен выбранный способ доступа к состоянию сущности. По умолчанию размещение `@Id` на поле выбирает **field access**, на getter — **property access**; его можно переопределить через `@Access`. При field access ORM обращается к полям, в том числе непубличным; при property access — к методам доступа. Если Hibernate должен выполнять глубокую рефлексию над сущностью в именованном модуле, одного `exports` недостаточно: откройте пакет сущностей фактическому модулю ORM. Публичный API для других модулей экспортируют только по необходимости (Q5).
+```text
+JDK 25, Hibernate ORM 7.1, Jakarta Persistence 3.2.
+В именованном модуле app класс Order имеет protected конструктор
+без аргументов, а @Id стоит на private-поле в app.entity.
+Иерархии сущностей и других аннотаций маппинга нет.
+Вызов setAccessible(true) делает org.hibernate.orm.core.
+Как режим доступа влияет на настройки пакета app.entity?
+```
+
+Для Hibernate важен выбранный способ доступа к состоянию сущности. По умолчанию Jakarta Persistence определяет режим по размещению аннотаций маппинга в иерархии сущности. При согласованном размещении на полях, включая `@Id`, применяется **field access**, а на getter-методах применяется **property access**. При смешанном размещении явно задайте режим через `@Access`. При field access ORM обращается к полям, в том числе непубличным. При property access ORM вызывает методы доступа. Если Hibernate выполняет глубокую рефлексию, откройте пакет сущностей фактическому модулю ORM. Публичный API для других модулей экспортируют только по необходимости (Q5).
 
 ```java
 module com.example.persistence {
@@ -779,6 +1059,14 @@ module com.example.persistence {
 [Hibernate ORM 7.1 User Guide](https://docs.hibernate.org/orm/7.1/userguide/html_single/) · [Jakarta Persistence 3.2](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html) · [JLS §7.7.2](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.7.2) · [jar, Java 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jar.html)
 
 ## Q28. Какие практики проектирования модулей считаются хорошими?
+
+```text
+JDK 25. processing публикует API, возвращающий contract.Processor.
+Клиенты должны объявлять только requires processing. Реализацию
+processing.internal.DefaultProcessor находит ServiceLoader.
+Потребителям нужен Processor, а внутренний пакет должен остаться закрыт.
+Какие зависимости, экспорты и регистрацию должен описать автор?
+```
 
 Хорошая граница модуля соответствует **проверяемому контракту**: клиенту понятно, какие пакеты доступны и какие зависимости для них нужны. Деление по домену часто помогает, но технический слой тоже может быть самостоятельным модулем, если у него устойчивый API и однонаправленные зависимости. Не дробите проект лишь ради числа модулей; циклы `requires` при разрешении не допускаются (Q24).
 
@@ -811,6 +1099,15 @@ module com.example.processing {
 
 ## Q29. Какие типичные ошибки допускают при работе с модулями?
 
+```text
+На JDK 25 наблюдаются три отдельных отказа:
+1. javac: package pay.api is not visible, module app does not read pay.
+2. java до main: FindException: Module pay not found, required by app.
+3. После старта: InaccessibleObjectException при setAccessible(true)
+   из mapper для private-поля в app.dto.
+С чего начать диагностику каждого?
+```
+
 Сначала определите **фазу ошибки**: компиляция, разрешение графа при запуске или доступ к типу и его членам. Похожие сообщения требуют разных исправлений:
 
 | Симптом | Что проверить сначала |
@@ -826,19 +1123,33 @@ module com.example.processing {
 
 ## Q30. Как `JPMS` связан с современными возможностями платформы Java?
 
+```text
+OpenJDK 25. report поставляется обычным JAR на classpath.
+Команда хочет собрать для него урезанный runtime, проверить AOT cache
+и вызвать нативную функцию через Linker.downcallHandle из java.lang.foreign.
+Какая часть относится к JPMS и какие возможности доступны при таком запуске?
+```
+
 `JPMS` задаёт именованные модули, читаемость и границы доступа. Он позволяет собирать runtime image из нужных модулей через `jlink` (Q19/Q34) и объясняет, почему доступ к закрытым пакетам при миграции требует адресных `--add-exports` или `--add-opens` (Q33).
 
 На примере Java SE 25 важно различать связанные, но самостоятельные возможности платформы:
 
 - **Инкапсуляция JDK**: `--illegal-access` объявлен устаревшим в JDK 16, а с JDK 17 стал неработающим параметром. В Java 25 launcher всё ещё принимает его, игнорирует и предупреждает. Это не то же самое, что удаление параметра.
 - **Project Leyden**: JDK 24 добавил AOT cache для загрузки и связывания классов, JDK 25 расширил его профилями методов. Кэш создаётся для конкретного приложения с `-classpath`, `-jar` **или** `--module-path`; модульный запуск не является единственным условием AOT-оптимизации.
-- **Foreign Function and Memory API**: пакет `java.lang.foreign` находится в модуле `java.base`. Нативный доступ имеет собственные правила: для именованного модуля указывают его имя в `--enable-native-access`, для кода на classpath — `ALL-UNNAMED`. В JDK 25 доступ без разрешения по умолчанию предупреждает, а не отклоняет вызов; режим `deny` доступен явно и запланирован как будущий default. Не следует описывать FFM как «новые модули для FFI».
+- **Foreign Function and Memory API** стал финальным в JDK 22. Пакет `java.lang.foreign` входит в `java.base`. В JDK 25 для разрешения ограниченных нативных операций указывают `--enable-native-access=app` для именованного модуля `app` или `--enable-native-access=ALL-UNNAMED` для кода на classpath. Без разрешения режим по умолчанию предупреждает. `--illegal-native-access=deny` позволяет сразу отклонять такой вызов.
 
 На собеседовании разделяйте гарантии JPMS и работу других механизмов JVM. Состав модулей важен для `jlink`, но сам по себе не объясняет работу Leyden, CDS или FFM. Для конкретной версии JDK проверяйте доступные параметры и ограничения, а не экстраполируйте их из прежнего выпуска.
 
-[Java 25 launcher](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html) · [Oracle JDK Migration Guide](https://docs.oracle.com/en/java/javase/25/migrate/migrating-jdk-8-later-jdk-releases.html) · [JDK 25 performance improvements](https://inside.java/2025/10/20/jdk-25-performance-improvements/) · [Foreign Function and Memory API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/foreign/package-summary.html)
+[Java 25 launcher](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html) · [Oracle JDK Migration Guide](https://docs.oracle.com/en/java/javase/25/migrate/migrating-jdk-8-later-jdk-releases.html) · [JDK 25 performance improvements](https://inside.java/2025/10/20/jdk-25-performance-improvements/) · [JEP 454, FFM](https://openjdk.org/jeps/454) · [JEP 483, AOT-загрузка и связывание](https://openjdk.org/jeps/483) · [JEP 515, профили методов](https://openjdk.org/jeps/515) · [Foreign Function and Memory API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/foreign/package-summary.html)
 
 ## Q31. Как именованному модулю работать с библиотекой на `classpath` при миграции?
+
+```text
+JDK 25. module com.example.app {}. Main напрямую вызывает публичный
+legacy.Util из legacy-lib.jar. В текущей поставке JAR остаётся на classpath.
+Как настроить javac и java -m? Что изменится, если JAR можно перенести
+на module path и у него допустимое модульное имя?
+```
 
 Если именованному модулю нужна API старой библиотеки, обычный путь — перенести **эту библиотеку** с `classpath` на `module path`. JAR без `module-info.class` может стать automatic module, получить имя и быть указан в `requires`, **если** его имя и содержимое позволяют создать допустимый дескриптор; иначе поиск завершится `FindException` (Q15). Проверьте имя через `jar --describe-module --file=legacy-lib.jar` и закрепите его в манифесте библиотеки с помощью `Automatic-Module-Name`, если управляете её сборкой.
 
@@ -864,6 +1175,18 @@ Automatic module сам читает безымянные модули, но э�
 [Java 25 `--add-reads`](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html) · [JLS §7.7.5](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.7.5) · [jar `--describe-module`](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jar.html)
 
 ## Q32. `Split packages`: почему запрещены в `JPMS` и как их устранить?
+
+```text
+Corretto 22.0.2. В mods два модуля с такими дескрипторами:
+module demo.app {}
+module demo.extra {}
+Классы demo.shared.Main (demo.app) и demo.shared.Helper (demo.extra)
+лежат в одном пакете. Сравните команды:
+java -p mods --validate-modules
+java -p mods --dry-run -m demo.app/demo.shared.Main
+java -p mods --add-modules demo.extra --dry-run -m demo.app/demo.shared.Main
+Где важны корневые модули и где важен общий загрузчик?
+```
 
 Сначала выясните, **какие два модуля поставляют один пакет** и читает ли их вместе приложение. Если оба объявили `exports` для `com.example.util` в модуль, который читает их, граф не разрешится (см. Q17). То же произойдёт, если читающий модуль сам содержит этот пакет. Отдельная проверка действует при создании слоя: два модуля с одноимённым пакетом нельзя назначить одному загрузчику, даже если пакеты не экспортируются. [Граф читаемости](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/package-summary.html) · [ModuleLayer](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ModuleLayer.html).
 
@@ -896,6 +1219,16 @@ java --module-path mods --add-modules demo.extra --dry-run -m demo.app/demo.shar
 
 ## Q33. Когда нужны `--add-exports` и `--add-opens` при компиляции и запуске?
 
+```text
+JDK 25. module demo.app { requires demo.lib; }, module demo.lib {}.
+В модуле demo.lib пакет demo.internal содержит public class Helper.
+У Helper есть метод public static ping() и приватное статическое поле label.
+demo.app.Main импортирует Helper, вызывает Helper.ping() и затем
+вызывает setAccessible(true) для поля Helper.label.
+Дескрипторы менять нельзя. Какие права нужны javac и java?
+Что произойдёт, если во время запуска дать только экспорт пакета?
+```
+
 Выбор зависит от операции, которая не проходит. **`--add-exports`** даёт другому модулю обычный доступ к публичным типам и членам пакета. **`--add-opens`** разрешает глубокую рефлексию, например `setAccessible(true)` для закрытого поля. Экспорт сам по себе не открывает приватные члены.
 
 ```bash
@@ -906,7 +1239,7 @@ java --add-exports java.base/sun.nio.ch=ALL-UNNAMED -jar app.jar
 java --add-opens java.base/java.lang=ALL-UNNAMED -jar app.jar
 ```
 
-Если исходный код **напрямую** использует неэкспортированный публичный тип, `--add-exports` потребуется также при компиляции через `javac --add-exports ...`; одной настройки запуска недостаточно. При этом `javac --release` для выпуска с JPMS **не позволяет** расширить `--add-exports` набор экспортируемых пакетов системных модулей JDK: пример с `sun.nio.ch` несовместим с такой сборкой. Для `--add-opens` задача другая: настройка нужна во время выполнения рефлексии. Параметр направлен от исходного модуля и пакета к потребителю; `ALL-UNNAMED` охватывает весь код на `classpath`, а не одно приложение.
+Если исходный код **напрямую** использует неэкспортированный публичный тип, экспорт нужен уже компилятору. Временно его можно дать через `javac --add-exports ...`. При запуске доступ обеспечивается экспортом или открытием пакета нужному модулю. При этом `javac --release` для выпуска с JPMS **не позволяет** расширить `--add-exports` набор экспортируемых пакетов системных модулей JDK: пример с `sun.nio.ch` несовместим с такой сборкой. Для `--add-opens` задача другая: настройка нужна во время выполнения рефлексии. Параметр направлен от исходного модуля и пакета к потребителю; `ALL-UNNAMED` охватывает весь код на `classpath`, а не одно приложение.
 
 **Пример миграции двух именованных модулей.** В `src/demo.lib` дескриптор `module demo.lib {}` оставляет пакет `demo.internal` закрытым. В пакете есть публичный класс `Helper` с публичным статическим методом `ping()` и приватным статическим полем `label`. В `src/demo.app` дескриптор `module demo.app { requires demo.lib; }` задаёт читаемость. Класс `demo.app.Main` импортирует `Helper`, вызывает `Helper.ping()`, затем получает поле через `Helper.class.getDeclaredField("label")` и вызывает `setAccessible(true)`.
 
@@ -915,12 +1248,11 @@ javac --module-source-path src -d mods -m demo.app,demo.lib \
       --add-exports demo.lib/demo.internal=demo.app
 
 java --module-path mods \
-     --add-exports demo.lib/demo.internal=demo.app \
      --add-opens demo.lib/demo.internal=demo.app \
      -m demo.app/demo.app.Main
 ```
 
-Без экспорта в команде компиляции `javac` отклоняет импорт. Если оставить экспорт только у компилятора, запуск падает с `IllegalAccessError` при обращении к `Helper`. Экспорт при запуске разрешает вызов `ping()`. Для `setAccessible(true)` всё ещё нужен `--add-opens`, иначе возникает `InaccessibleObjectException`. Для обычной ссылки на тип также нужна читаемость, которую здесь даёт `requires demo.lib`. [AccessibleObject, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AccessibleObject.html)
+Без экспорта в команде компиляции `javac` отклоняет импорт. Если оставить экспорт только у компилятора, запуск падает с `IllegalAccessError` при обращении к `Helper`. Если при запуске добавить только `--add-exports`, `ping()` выполнится, а `setAccessible(true)` завершится `InaccessibleObjectException`. В показанной команде `--add-opens` разрешает обе операции: во время выполнения открытый пакет считается экспортированным указанному модулю. Отдельный `--add-exports` при запуске здесь избыточен. При компиляции по-прежнему нужен `--add-exports`, а читаемость даёт `requires demo.lib`. [Module.isExported, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Module.html#isExported(java.lang.String,java.lang.Module)) [AccessibleObject, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AccessibleObject.html)
 
 Когда вы владеете модулем, предпочтительны нужные `exports` и `opens` в его дескрипторе. Дескриптор чужого или JDK модуля исправить своим `module-info.java` нельзя: временный параметр запуска либо обновление зависимости здесь могут быть единственным практическим выходом. Не добавляйте набор `--add-opens` ко всем приложениям заранее; сначала установите конкретный пакет и потребителя по ошибке доступа.
 
@@ -928,7 +1260,15 @@ java --module-path mods \
 
 ## Q34. `jlink`: создание custom minimal JRE — практическое руководство
 
-Для модульного приложения укажите его корневой модуль на `module path`. `jlink` найдёт транзитивные зависимости и создаст образ; `--launcher` добавит удобную команду запуска. Команды ниже предполагают, что `mods` содержит собранный `com.example.app` и все его внешние модульные зависимости, а `com.example.Main` — главный класс.
+```text
+OpenJDK 25 на Linux, JAVA_HOME указывает на полный JDK.
+mods содержит явный module com.example.app { requires java.sql; }
+с главным классом com.example.Main. Других сторонних модулей нет.
+Нужно получить dist/myapp-runtime с командой bin/myapp.
+Какие аргументы jlink зададут состав и команду запуска?
+```
+
+Для модульного приложения укажите его корневой модуль на `module path`. `jlink` найдёт транзитивные зависимости и создаст образ; `--launcher` добавит удобную команду запуска. Команды ниже предполагают, что `mods` содержит собранный `com.example.app` и все его внешние модульные зависимости. `com.example.Main` является главным классом. Выходной каталог `dist/myapp-runtime` должен отсутствовать.
 
 **Пример:**
 
@@ -956,6 +1296,14 @@ jlink \
 [jlink, Java 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jlink.html) · [jdeps, Java 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jdeps.html)
 
 ## Q35. `jdeps`: анализ зависимостей модулей перед миграцией
+
+```text
+JDK 25. myapp.jar работает на classpath, его библиотеки лежат в lib/.
+Код напрямую использует java.sql.Connection, а имя класса одного из
+расширений читает из конфигурации и передаёт в Class.forName.
+Как получить стартовый список модулей JDK для jlink? Что нужно
+проверить отдельно перед поставкой?
+```
 
 `jdeps` анализирует зависимости классов без запуска приложения. Перед миграцией на `JPMS` он помогает найти зависимости от модулей и внутренних API JDK, а также получить черновик `module-info.java`. Это входные данные для проверки, а не доказательство, что приложение запустится в модульном режиме.
 
@@ -991,6 +1339,14 @@ jdeps --class-path 'lib/*' --print-module-deps myapp.jar
 [jdeps, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jdeps.html)
 
 ## Q36. `ServiceLoader` с `JPMS`: директивы `uses` и `provides...with` в деталях
+
+```text
+JDK 25. Явный provider зарегистрировал StripeFactory для PaymentProvider
+через provides. Пакет реализации закрыт. Публичный статический
+PaymentProvider provider() возвращает экземпляр StripeImpl.
+Потребитель объявил uses, провайдер разрешён и виден загрузчику.
+Что вернут Provider.type() и Provider.get()? Что изменится для automatic module?
+```
 
 `ServiceLoader` работает и с именованными модулями, и с JAR на `classpath`. Для явного модуля потребитель объявляет `uses`, а модуль провайдера — `provides ... with`. Потребитель читает модуль с экспортированным типом сервиса, но ему не нужен `requires` на конкретного провайдера. Пакет реализации обычно не экспортируют.
 
@@ -1029,11 +1385,21 @@ for (PaymentProvider provider : loader) {
 
 Если провайдер лежит в отдельном слое, используйте подходящий `ServiceLoader.load(layer, service)` (Q23). Наличие JAR на `module path` само по себе не гарантирует, что модуль провайдера вошёл в разрешённую конфигурацию; при сборке образа `jlink` проверьте включение провайдеров через корневые модули или `--bind-services` (Q20).
 
+При переносе фабричного варианта в automatic module одной записи `META-INF/services` недостаточно. Укажите в ней публичный класс, реализующий сервис, с публичным конструктором без аргументов. В таком варианте `Provider.type()` вернёт класс провайдера.
+
 На `classpath` регистрация остаётся файлом `META-INF/services/<полное имя сервиса>`. Automatic module может получить объявления провайдеров из такого файла. Если явный модульный JAR запустить на `classpath`, его `module-info.class` не определяет поведение загрузки: для обнаружения провайдера там нужен файл конфигурации. Ошибки создания провайдера могут возникнуть при обращении к `ServiceLoader`; успешное разрешение графа не доказывает, что все экземпляры создаются.
 
 [ServiceLoader, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ServiceLoader.html) · [JLS §7.7.3–7.7.4](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.7.4) · [JAR File Specification](https://docs.oracle.com/en/java/javase/25/docs/specs/jar/jar.html)
 
 ## Q37. Совместимость `Spring`, `Hibernate` и `Jackson` с `JPMS`: типичные проблемы
+
+```text
+JDK 25, Jackson 3. Один и тот же DTO с private-полем находится
+в именованном модуле app, пакет app.dto не открыт. В двух запусках
+реальный вызывающий класс databind загружен как tools.jackson.databind
+и с classpath соответственно. В обоих случаях сбой на setAccessible(true).
+Как проверить адресата доступа и какой доступ нужен каждому запуску?
+```
 
 При переходе на `module path` сначала определите, **какая операция** не удалась. Отсутствующий модуль или `requires`, закрытый для обычного доступа пакет и запрет глубокой рефлексии — разные причины. `InaccessibleObjectException` возможен, когда фреймворк пытается снять проверку доступа к члену; другие сбои не обязаны иметь этот тип и не лечатся одним `opens`.
 
@@ -1059,6 +1425,14 @@ opens com.example.dto to com.fasterxml.jackson.databind; // Jackson 2.x: про�
 [Spring Framework Overview](https://docs.spring.io/spring-framework/reference/overview.html) · [Spring Classpath Scanning](https://docs.spring.io/spring-framework/reference/core/beans/classpath-scanning.html) · [Hibernate ORM 7.1](https://docs.hibernate.org/orm/7.1/userguide/html_single/) · [AccessibleObject, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AccessibleObject.html) · [Jackson 3 module-info](https://github.com/FasterXML/jackson-databind/blob/3.x/src/main/java/module-info.java) · [Jackson 3 migration](https://github.com/FasterXML/jackson/blob/main/jackson3/MIGRATING_TO_JACKSON_3.md)
 
 ## Q38. Стратегии миграции legacy-кода: `Bottom-Up` vs `Top-Down` в деталях
+
+```text
+JDK 25. app объявляет только requires service и импортирует api.Contract,
+который возвращает публичный метод service. service и contract пока
+automatic modules. При обновлении service становится явным модулем
+с requires contract и по-прежнему экспортирует API. contract остаётся
+в графе. Почему стоит повторить сборку app даже при сохранении имён?
+```
 
 Оба порядка описаны в Q21. Выбирайте их по тому, **какой промежуточный результат нужно проверить**, а не по универсальному правилу «снизу вверх». Сначала нарисуйте граф собственных артефактов и выделите сторонние JAR: у них нужно отдельно проверить модульное имя, конфликты пакетов и возможность работы на `module path`.
 
