@@ -65,6 +65,12 @@ updated: "2026-11-05"
 
 ## Q1. Что такое BDD и чем он отличается от TDD?
 
+```text
+Команда проектирует переводы. Ей нужно согласовать правило для суммы,
+превышающей баланс, и получить быструю обратную связь при реализации.
+Какую задачу решает каждая из двух практик?
+```
+
 `BDD` (Behavior-Driven Development) — это практика разработки, где требования формулируются как примеры поведения системы на языке, понятном и бизнесу, и разработчикам, и тестировщикам. Эти примеры служат спецификацией и могут стать автоматическими тестами после связывания с исполняемыми проверками.
 
 `TDD` задаёт рабочий цикл «сначала тест → реализация → рефакторинг». `BDD` добавляет совместное обсуждение примеров поведения на общем языке команды. Подходы можно сочетать, а тесты TDD не обязательно ограничены внутренней реализацией.
@@ -88,6 +94,13 @@ BDD вырос из TDD и не заменяет его: команда може
 
 ## Q2. Что такое ubiquitous language и Three Amigos?
 
+```mermaid
+flowchart LR
+    P["Продукт: возврат уже принят?"] --> X["Правило ещё не реализовано"]
+    D["Разработка: платёжный шлюз ещё обрабатывает запрос"] --> X
+    T["Тестирование: клиент отправил запрос повторно"] --> X
+```
+
 `Ubiquitous language` (единый язык) — это согласованный словарь предметной области, которым пользуются все участники: бизнес, разработка, тестирование. Один и тот же термин («заказ», «отгрузка», «бонус») означает одно и то же в требованиях, в коде и в тестах. В BDD этот язык напрямую попадает в `.feature`-файлы.
 
 `Three Amigos` объединяет три перспективы перед реализацией выбранного изменения. Это не требование ровно трёх людей или одной встречи на весь проект:
@@ -104,13 +117,19 @@ flowchart LR
     M --> G[Согласованные примеры<br/>в Gherkin]
 ```
 
-Цель встречи — выработать общее понимание и набросать конкретные примеры до начала кодирования. Эти примеры затем могут стать сценариями.
+До начала реализации договоритесь, означает ли «возврат принят» регистрацию запроса или зачисление денег. Затем сформулируйте пример повторного запроса, пока шлюз обрабатывает первый. Согласованные термины используйте в требованиях, коде и проверках.
 
 Обсуждение помогает согласовать поведение, а файлы сохраняют сформулированные примеры. Автоматизация уже готовой системы одним специалистом тоже может находить регрессии; сам этот факт не подтверждает совместное discovery в BDD. Оценивайте качество обсуждения отдельно от наличия `.feature`-файлов. [Cucumber: myths](https://cucumber.io/docs/bdd/myths/), [Three Amigos](https://cucumber.io/docs/bdd/who-does-what/).
 
 <a id="q3"></a>
 
 ## Q3. Что такое executable specifications и living documentation?
+
+```text
+Сценарий перевода лежит рядом с кодом и запускается в CI через glue
+с проверкой баланса. Вчера он прошёл, сегодня упал после изменения сервиса.
+Какую обратную связь даёт такой прогон и о чём он сам по себе не говорит?
+```
 
 `Executable specifications` (исполняемые спецификации) описывают ожидаемое поведение примерами, связанными с исполняемыми проверками. В Cucumber `.feature`-текст участвует и в спецификации, и в запуске тестов, но для исполнения нужны подходящие step definitions, проверки, данные и настроенный запуск (Q7/Q13). Один текст файла не реализует действие.
 
@@ -122,7 +141,7 @@ flowchart LR
 - На CI они выполняются как тесты; при падении проверьте поведение, ожидание, реализацию проверки, тестовые данные и среду. Красный статус сам не доказывает ошибку требований.
 - Отчёты (`html`, `json`) показывают результаты обнаруженных и запущенных сценариев; из них нельзя вывести полноту покрытия всех требований.
 
-Фрагмент настройки отчётов для Suite из Q13; plugin не заменяет обнаружение и исполнение сценариев:
+Фрагмент настройки отчётов для Suite из Q13. В Cucumber JVM 8.1.0 для форматов `html` и `json` понадобится отдельная библиотека JSON на тестовом classpath. Например, подходит `tools.jackson.core:jackson-databind:3.3.0`. При выборе Jackson 2 понадобятся `jackson-databind` и `jackson-datatype-jdk8`. [Загрузка JSON-библиотеки в Cucumber 8.1.0](https://github.com/cucumber/cucumber-jvm/blob/v8.1.0/cucumber-core/src/main/java/io/cucumber/core/plugin/JsonInstance.java).
 
 ```java
 @Suite
@@ -141,10 +160,11 @@ public class RunCucumberTest {
 
 ## Q4. Из чего состоит Gherkin-сценарий: Feature, Scenario, Given-When-Then?
 
-`Gherkin` — это структурированный текстовый язык с набором ключевых слов. Базовая иерархия: один файл = одна `Feature`, внутри которой несколько `Scenario`, каждый из шагов.
+В языке `Gherkin` ключевые слова задают структуру сценария. В одном `.feature`-файле одна `Feature`. Она может содержать сценарии напрямую или группировать их по `Rule`. В этом примере после перевода 300 рублей ожидаемый баланс счетов A и B составляет 700 и 300 рублей соответственно.
 
 ```gherkin
 Feature: Перевод денег между счетами
+  # Какие шаги задают состояние, действие и проверки?
   Как клиент банка
   Я хочу переводить деньги между своими счетами
 
@@ -153,7 +173,7 @@ Feature: Перевод денег между счетами
     And на счёте "B" лежит 0 рублей
     When я перевожу 300 рублей со счёта "A" на счёт "B"
     Then на счёте "A" останется 700 рублей
-    But на счёте "B" окажется 300 рублей
+    And на счёте "B" окажется 300 рублей
 ```
 
 Назначение ключевых слов:
@@ -177,6 +197,7 @@ Feature: Перевод денег между счетами
 
 ```gherkin
 Feature: Корзина покупок
+  # Оба сценария выбраны. Когда Cucumber выполнит общие шаги и сколько раз?
 
   Background:
     Given пользователь авторизован
@@ -197,13 +218,20 @@ Feature: Корзина покупок
 - Когда несколько сценариев в файле требуют одинаковой подготовки.
 - Когда предусловие важно для понимания сценария (в отличие от `@Before`-hook, `Background` виден в `.feature`).
 
-В пределах одной Feature или Rule допускается один Background. Если общие предусловия различаются, пересмотрите группировку сценариев по Rules/Features. Длинная подготовка затрудняет чтение; оставьте здесь контекст, нужный читателю, а технические подробности вынесите в подходящие hooks или более высокоуровневые шаги.
+В пределах каждой Feature или Rule допускается один Background. Если для сценария действуют оба, сначала идут шаги Background фичи, затем шаги Background правила. Если общие предусловия различаются, пересмотрите группировку сценариев по Rules/Features. Длинная подготовка затрудняет чтение. Оставьте в Background контекст, нужный читателю, а технические подробности вынесите в hooks или более высокоуровневые шаги.
 
 Повторное выполнение шагов **не гарантирует reset** БД, cookies, singleton-объектов или внешнего сервиса. Обработчики и hooks должны сами организовать нужные предусловия и очистку; один сценарий не должен зависеть от следов другого. Background виден в feature-файле, а не является скрытым аналогом hook.
 
 <a id="q6"></a>
 
 ## Q6. Декларативный или императивный стиль сценариев?
+
+```text
+Вход проверяют как бизнес-поведение: зарегистрированный клиент
+после успешного входа попадает на главную страницу. В новой форме
+поменяются подписи и селекторы полей, а это правило сохранится.
+Что из этого должно попасть в сценарий и что придётся поддерживать в коде?
+```
 
 Это один из самых частых вопросов о качестве Gherkin.
 
@@ -214,7 +242,7 @@ Feature: Корзина покупок
 | Привязка текста к UI | высокая | низкая; код шага всё ещё требует поддержки |
 | Читаемость для бизнеса | низкая | высокая |
 
-Императивный пример (плохо):
+Пример с шагами интерфейса.
 
 ```gherkin
   When я ввожу "user" в поле "login"
@@ -223,7 +251,7 @@ Feature: Корзина покупок
   Then я вижу элемент с id "welcome"
 ```
 
-Декларативный пример (хорошо):
+Тот же вход на языке предметной области.
 
 ```gherkin
   When клиент входит как зарегистрированный пользователь
@@ -232,13 +260,31 @@ Feature: Корзина покупок
 
 Декларативный стиль предпочтителен: сценарий говорит на языке бизнеса и не привязан к деталям интерфейса. При перерисовке формы текст сценария обычно сохраняется, но реализацию step definitions или page object может потребоваться изменить.
 
-**Подвох:** команды скатываются в императивный стиль под дедлайн или когда непонятно, как обобщить несколько шагов в один декларативный. Это главный источник хрупких и нечитаемых `.feature`-файлов.
+Если селекторы вписаны в текст сценария, замена формы потребует обновить и этот текст, и код обработчиков.
 
-**Вывод:** Gherkin должен читаться как требование, а не как инструкция для робота.
+Если само поведение интерфейса входит в требование, например поле ошибки должно получить фокус, этот наблюдаемый результат уместен в сценарии.
 
 <a id="q7"></a>
 
 ## Q7. Как связаны Gherkin-шаги и step definitions?
+
+```java
+// Cucumber JVM 8.1.0. Пакет класса включён в glue, других definitions нет.
+// В feature: Given на счёте "A" лежит 1000 рублей
+// Будет ли найден обработчик и какие аргументы он получит?
+import io.cucumber.java.en.When;
+
+public class TransferSetup {
+    private String accountName;
+    private int balance;
+
+    @When("на счёте {string} лежит {int} рублей")
+    public void seed(String name, int amount) {
+        accountName = name;
+        balance = amount;
+    }
+}
+```
 
 Step definition — зарегистрированный обработчик текста шага; в Java это обычно метод с аннотацией. Один класс может содержать много таких методов. Выбор определяется expression, а не именем Java-метода или ключевым словом Given/When/Then. Ниже фрагмент glue-класса с предполагаемыми доменными типами и методами работы со счетами.
 
@@ -269,16 +315,23 @@ public class TransferSteps {
 - Параметр `glue` в runner-е указывает пакет, где `Cucumber` ищет step definitions.
 - Один step definition может обслуживать многие сценарии. Переиспользуется код, а не изменяемое состояние одного объекта между сценариями; lifecycle и DI разобраны в Q14.
 
-В **Cucumber JVM 7.18.1** различаются две ошибки:
+В видимом примере `seed` получит строку `A` и число `1000`. В Cucumber JVM 8.1.0 полезно различать две ошибки.
 
 - Один и тот же зарегистрированный pattern у двух definitions — `DuplicateStepDefinitionException` при подготовке glue.
 - Разные patterns совпали с одним конкретным текстом шага — `AmbiguousStepDefinitionsException` при поиске обработчика.
 
-Одна похожесть формулировок ещё не доказывает ambiguity: важно реальное совпадение шаблонов. Проверяйте также область `glue`; обработчик вне неё не найдётся. [CachingGlue 7.18.1](https://github.com/cucumber/cucumber-jvm/blob/v7.18.1/cucumber-core/src/main/java/io/cucumber/core/runner/CachingGlue.java).
+Для ошибки неоднозначности два шаблона должны совпасть с одним и тем же шагом. Проверяйте область `glue`. Обработчик за её пределами не найдётся. [CachingGlue 8.1.0](https://github.com/cucumber/cucumber-jvm/blob/v8.1.0/cucumber-core/src/main/java/io/cucumber/core/runner/CachingGlue.java).
 
 <a id="q8"></a>
 
 ## Q8. Cucumber Expressions против регулярных выражений?
+
+```text
+Cucumber JVM 8.1.0, Java glue. Нужны два отдельных определения шага.
+Первое получает название счёта в кавычках и целую сумму, например "A" и 1000.
+Второе принимает код из трёх букв, дефиса и четырёх цифр, например ABC-0042.
+Как задать шаблоны и сохранить код вместе с ведущими нулями?
+```
 
 Шаблон в step definition можно писать двумя способами: как регулярное выражение или как `Cucumber Expression`. Это альтернатива с более простым синтаксисом.
 
@@ -309,7 +362,7 @@ public void accountBecomes(Status status) {
 
 В Java оба вида шаблонов записываются строкой. Для явного regex обычно используют `^...$`; Cucumber Expressions используют `{int}` и другие parameter types. Их синтаксисы не смешивают в одном expression. Тип аргумента regex-группы согласуют с сигнатурой обработчика и зарегистрированными parameter types: само наличие `(\d+)` не является универсальным обещанием типа `int`. [Expression syntax и Java heuristics](https://cucumber.io/docs/cucumber/cucumber-expressions/).
 
-**Подвох:** в одном проекте лучше держать единый стиль. Cucumber Expressions проще читаются и подсказывают snippet-ы для незаданных шагов; regex берут только там, где нужен по-настоящему сложный матчинг.
+Для счёта и суммы подойдёт выражение `счёт {string}, сумма {int}`. Для кода условие можно выразить Java-строкой `"^код ([A-Z]{3}-[0-9]{4})$"` и принять группу как `String`. Для шага `код ABC-0042` метод получит строку `ABC-0042`. Если такой формат повторяется, его можно вынести в собственный parameter type.
 
 <a id="q9"></a>
 
@@ -318,6 +371,9 @@ public void accountBecomes(Status status) {
 `Scenario Outline` — это шаблон сценария, параметризованный таблицей `Examples`. Он избавляет от копипасты, когда одно и то же поведение надо проверить на нескольких наборах данных. Это data-driven вариант сценария.
 
 ```gherkin
+Feature: Переводы
+  # Фильтров нет. Сколько запусков будет и какой текст получит шаг для суммы 1500?
+
   Scenario Outline: Валидация суммы перевода
     Given на счёте "A" лежит 1000 рублей
     When я перевожу <amount> рублей
@@ -335,7 +391,7 @@ public void accountBecomes(Status status) {
 
 - Плейсхолдеры `<amount>`, `<result>` в шагах подставляются из колонок таблицы.
 - Cucumber запускает сценарий по одному разу на каждую строку `Examples` (кроме заголовка).
-- В отчёте каждая строка — отдельный результат.
+- Здесь получится четыре отдельных запуска. Например, при `amount=1500` Cucumber подставит 1500 в текст действия до поиска обработчика, а шаг проверки ожидает ошибку. Формат отображения результата зависит от отчёта.
 
 **Подвох:** `Scenario Outline` без `Examples` не создаст прогонов по строкам: шаблону нужны данные. Не путайте `Examples` (параметризация всего сценария, строки → запуски) с `DataTable` (таблица данных внутри одного шага, см. следующий вопрос) — это разные конструкции.
 
@@ -348,6 +404,9 @@ public void accountBecomes(Status status) {
 `DataTable` — это таблица, прикреплённая к **одному шагу**. В отличие от `Examples`, она не размножает сценарий, а передаёт структурированные данные в один step definition.
 
 ```gherkin
+Feature: Каталог
+  # Сколько раз выполнится шаг импорта и как прочитать цену книги по названию колонки?
+
   Scenario: Импорт нескольких товаров
     When я загружаю товары:
       | название | цена | категория |
@@ -375,9 +434,9 @@ public void importProducts(DataTable table) {
 }
 ```
 
-В показанном фрагменте метода предполагаются доменные `Product` и `catalog`, imports `io.cucumber.datatable.DataTable`, `java.util.List`, `java.util.Map` и Java step-аннотация. `asMaps()` использует первую строку как заголовки ключей, а не первую колонку данных.
+В показанном фрагменте метода предполагаются доменные `Product` и `catalog`, imports `io.cucumber.datatable.DataTable`, `java.util.List`, `java.util.Map` и Java step-аннотация. `asMaps()` использует первую строку как заголовки. Для первой записи `row.get("цена")` вернёт строку `"500"`, а `Integer.parseInt` преобразует её в число.
 
-При зарегистрированном преобразовании entries в `Product` обработчик может принимать `List<Product>`; подходящий converter всё равно нужно реализовать и зарегистрировать. Поддерживаются и другие формы таблиц/коллекций, например map для таблицы из двух колонок. Согласуйте форму данных с преобразованием. [DataTable 7.18.1](https://github.com/cucumber/cucumber-jvm/blob/v7.18.1/datatable/src/main/java/io/cucumber/datatable/DataTable.java), [DataTableType signatures](https://github.com/cucumber/cucumber-jvm/blob/v7.18.1/cucumber-java/src/main/java/io/cucumber/java/DataTableType.java).
+Обработчик может принимать `List<Product>`, если зарегистрировано преобразование строк таблицы в `Product`. Поддерживаются и другие формы таблиц/коллекций, например map для таблицы из двух колонок. Согласуйте форму данных с преобразованием. [DataTable 8.1.0](https://github.com/cucumber/cucumber-jvm/blob/v8.1.0/datatable/src/main/java/io/cucumber/datatable/DataTable.java), [DataTableType signatures](https://github.com/cucumber/cucumber-jvm/blob/v8.1.0/cucumber-java/src/main/java/io/cucumber/java/DataTableType.java).
 
 **Подвох:** не используйте `DataTable` там, где нужен `Scenario Outline`. `DataTable` = данные для одного действия; `Examples` = повторение всего сценария. Путаница между ними — частая ошибка на собеседовании.
 
@@ -385,7 +444,20 @@ public void importProducts(DataTable table) {
 
 ## Q11. Какие бывают hooks и в каком порядке они выполняются?
 
-Hooks — методы жизненного цикла для технической подготовки и очистки. Они не отображаются как бизнес-шаги в `.feature`. Ниже обычный путь выполнения сценария в **Cucumber JVM 7.18.1**; шаги Background тоже входят в выполняемую последовательность.
+```text
+Cucumber JVM 8.1.0. Сценарий содержит шаг Background и два своих шага.
+Есть @Before(order = 1), @Before(order = 2), по одному @BeforeStep и @AfterStep,
+а также @After(order = 1) и @After(order = 2). Ошибка возникает в теле первого
+собственного шага. Какие методы выполнятся и в каком порядке?
+```
+
+```mermaid
+flowchart LR
+    BG["Background: каталог готов"] --> S1["Шаг: импорт товара завершается ошибкой"]
+    S1 --> S2["Следующий шаг в feature: сверка каталога"]
+```
+
+Hooks позволяют выполнять техническую подготовку и очистку на этапах запуска. Они не отображаются как бизнес-шаги в `.feature`. Ниже обычный путь выполнения сценария в **Cucumber JVM 8.1.0**. Он включает шаги Background.
 
 ```mermaid
 flowchart TD
@@ -404,7 +476,7 @@ flowchart TD
 | `@AfterStep` | После попытки выполнить шаг | По убыванию |
 | `@After` | Завершение сценария, включая обработанную ошибку | По убыванию: 2 раньше 1 |
 
-Условный hook, например `@Before(value = "@browser", order = 1)`, выбирается по tags сценария. Порядок diagnostics/cleanup задавайте явно. Фрагмент glue-класса с imports `io.cucumber.java.After` и `io.cucumber.java.Scenario`; ресурс присваивается полю только после успешного создания:
+Условный hook, например `@Before(value = "@browser", order = 1)`, выбирается по tags сценария. Порядок диагностики и очистки задавайте явно. В видимом примере пройдут оба `Before` в порядке 1, 2, затем пара шаговых hooks вокруг Background. Вокруг первого собственного шага пройдёт ещё одна пара, даже если тело шага упадёт. Тело следующего шага и его hooks пропускаются, а `After` выполняются в порядке 2, 1. Глобальные Java-hooks `@BeforeAll` и `@AfterAll` объявляются статическими и относятся к запуску Cucumber в данном runtime. Во фрагменте glue-класса нужны imports `io.cucumber.java.After` и `io.cucumber.java.Scenario`. Поле получает ресурс после успешного создания.
 
 ```java
 private AutoCloseable resource;
@@ -429,7 +501,7 @@ public void cleanup() throws Exception {
 
 Для скриншота перед закрытием браузера действует тот же порядок: сначала диагностика с большим `order`, затем закрытие; убедитесь, что driver уже создан и пригоден к использованию. Вызов `After` не гарантирует успешную очистку: сам hook может упасть.
 
-Если `BeforeStep` завершается ошибкой, текущий бизнес-шаг пропускается, но `AfterStep` этой попытки выполняется. Последующие шаги и их step hooks пропускаются; сценарные `After` остаются частью завершения. Подготовка могла не создать ресурс, поэтому cleanup проверяет его наличие. [Before 7.18.1](https://github.com/cucumber/cucumber-jvm/blob/v7.18.1/cucumber-java/src/main/java/io/cucumber/java/Before.java), [After 7.18.1](https://github.com/cucumber/cucumber-jvm/blob/v7.18.1/cucumber-java/src/main/java/io/cucumber/java/After.java), [step execution](https://github.com/cucumber/cucumber-jvm/blob/v7.18.1/cucumber-core/src/main/java/io/cucumber/core/runner/PickleStepTestStep.java), [scenario execution](https://github.com/cucumber/cucumber-jvm/blob/v7.18.1/cucumber-core/src/main/java/io/cucumber/core/runner/TestCase.java).
+Если `BeforeStep` завершается ошибкой, текущий бизнес-шаг пропускается, но `AfterStep` этой попытки выполняется. Последующие шаги и их step hooks пропускаются. Сценарные `After` выполняются при завершении. Подготовка могла не создать ресурс, поэтому cleanup проверяет его наличие. [Before 8.1.0](https://github.com/cucumber/cucumber-jvm/blob/v8.1.0/cucumber-java/src/main/java/io/cucumber/java/Before.java), [After 8.1.0](https://github.com/cucumber/cucumber-jvm/blob/v8.1.0/cucumber-java/src/main/java/io/cucumber/java/After.java), [step execution](https://github.com/cucumber/cucumber-jvm/blob/v8.1.0/cucumber-core/src/main/java/io/cucumber/core/runner/PickleStepTestStep.java), [scenario execution](https://github.com/cucumber/cucumber-jvm/blob/v8.1.0/cucumber-core/src/main/java/io/cucumber/core/runner/TestCase.java).
 
 <a id="q12"></a>
 
@@ -441,13 +513,18 @@ public void cleanup() throws Exception {
 @payment
 Feature: Платежи
 
+  # Какие сценарии выберут @smoke or @payment и @regression and not @slow?
   @smoke
   Scenario: Успешная оплата картой
-    ...
+    Given клиент готов оплатить заказ
+    When клиент платит картой
+    Then заказ оплачен
 
   @slow @regression
   Scenario: Оплата с 3-D Secure
-    ...
+    Given для карты требуется подтверждение
+    When клиент подтверждает платёж
+    Then заказ оплачен
 ```
 
 Дочерний сценарий/пример наследует tags родителей и дополняет их своими. На `Background` и отдельных шагах tags не ставятся. Наследование создаёт набор меток; **отбор определяет отдельное tag expression**, а не само добавление ещё одного тега. [Tags и inheritance](https://cucumber.io/docs/cucumber/api/?lang=java#tag-inheritance).
@@ -475,9 +552,16 @@ Tag expressions поддерживают `and`, `or`, `not` и скобки. В 
 
 ## Q13. Как запустить Cucumber на JUnit 5?
 
-Нативный путь — `cucumber-junit-platform-engine`: он предоставляет Cucumber `TestEngine` для JUnit Platform. `cucumber-java` даёт Java glue, но не заменяет engine и launcher. Ниже пример для **Cucumber JVM 7.18.1** и **JUnit Platform 1.10.3** (линейка JUnit 5.10.3).
+```text
+Maven, Java 17, Cucumber JVM 7.34.9, JUnit 5.14.2. Тестовый запуск идёт через
+JUnit Platform. Подключён cucumber-java, glue лежит в com.example.steps,
+а .feature-файлы в src/test/resources/features. Старого JUnit 4 runner нет.
+Что нужно подключить и как выбрать эти ресурсы для запуска?
+```
 
-Фрагмент Maven dependencies: предполагается `cucumber.version=7.18.1` и уже импортированный `org.junit:junit-bom:5.10.3`, согласующий версии JUnit, включая suite 1.10.3. Это не полный pom.xml; сборке также нужен настроенный Platform-совместимый test runner.
+Модуль `cucumber-junit-platform-engine` предоставляет нативный Cucumber `TestEngine` для JUnit Platform. `cucumber-java` даёт Java glue, но не заменяет engine и launcher. Ниже пример для **Cucumber JVM 7.34.9** и **JUnit Platform 1.14.2** (линейка JUnit 5.14.2). У Cucumber JVM 8.1.0 нативный движок рассчитан на JUnit Platform 6.1.3. При переходе согласуйте версии движка, suite и launcher по BOM. В примере для 8.1.0 каталог `features` на classpath удобно выбрать через `@SelectPackages("features")`. [POM движка 7.34.9](https://github.com/cucumber/cucumber-jvm/blob/v7.34.9/cucumber-junit-platform-engine/pom.xml), [POM движка 8.1.0](https://github.com/cucumber/cucumber-jvm/blob/v8.1.0/cucumber-junit-platform-engine/pom.xml).
+
+Фрагмент Maven dependencies: предполагается `cucumber.version=7.34.9` и уже импортированный `org.junit:junit-bom:5.14.2`, согласующий версии JUnit, включая suite 1.14.2. Сборке также нужен test runner с поддержкой JUnit Platform.
 
 ```xml
 <dependencies>
@@ -520,50 +604,61 @@ public class RunCucumberTest {
 }
 ```
 
-`junit-platform.properties` на test classpath задаёт configuration parameters, но сам файл не является универсальной заменой discovery/selectors. Запуск без Suite возможен, если launcher выбирает поддерживаемые ресурсы, например через Console Launcher. README **7.18.1** отдельно описывает обходы ограничений Surefire/Gradle для non-class tests; для своей сборки проверяйте число реально найденных и выполненных сценариев. [Native engine README 7.18.1](https://github.com/cucumber/cucumber-jvm/blob/v7.18.1/cucumber-junit-platform-engine/README.md).
+`junit-platform.properties` на test classpath задаёт configuration parameters, но сам файл не является универсальной заменой discovery/selectors. Запуск без Suite возможен, если launcher выбирает поддерживаемые ресурсы, например через Console Launcher. README **7.34.9** отдельно описывает обходы ограничений Surefire/Gradle для non-class tests; для своей сборки проверяйте число реально найденных и выполненных сценариев. [Native engine README 7.34.9](https://github.com/cucumber/cucumber-jvm/blob/v7.34.9/cucumber-junit-platform-engine/README.md).
 
-`@RunWith(Cucumber.class)` относится к JUnit 4 runner из `cucumber-junit`, а не к аннотациям нативного Cucumber engine. Через JUnit Vintage такой runner может работать на JUnit Platform как другой путь; это не означает, что native engine сам исполняет RunWith. Согласуйте выбранный путь, зависимости и настройки. [JUnit Vintage 5.10.3](https://docs.junit.org/5.10.3/user-guide/#migrating-from-junit4-running).
+`@RunWith(Cucumber.class)` относится к JUnit 4 runner из `cucumber-junit`, а не к аннотациям нативного Cucumber engine. Через JUnit Vintage такой runner может работать на JUnit Platform как другой путь; это не означает, что native engine сам исполняет RunWith. Согласуйте выбранный путь, зависимости и настройки. [JUnit Vintage 5.14.2](https://docs.junit.org/5.14.2/user-guide/#migrating-from-junit4-running).
 
 <a id="q14"></a>
 
 ## Q14. Как интегрировать Cucumber со Spring и шарить состояние между шагами?
 
-В **Cucumber JVM 7.18.1** `cucumber-spring` связывает Java glue со Spring TestContext. Step definition — обработчик, обычно метод; один glue-класс может содержать много definitions. Поля разных классов не становятся общими только потому, что их методы участвуют в одном сценарии.
+```text
+Cucumber JVM 8.1.0, Spring Framework 7.0.10. Два glue-класса в пакете шагов:
+AccountSteps записывает ID созданного счёта, TransferSteps читает его позже
+в том же сценарии. Сценарии используют один Spring ApplicationContext,
+но в новом сценарии ID ещё не задан. Как настроить подключение Spring и хранение ID?
+```
+
+В **Cucumber JVM 8.1.0** `cucumber-spring` связывает Java glue со Spring TestContext. Модуль этой версии объявляет зависимости Spring Framework 7.0.10. [POM cucumber-spring 8.1.0](https://github.com/cucumber/cucumber-jvm/blob/v8.1.0/cucumber-spring/pom.xml). В Java step definition обычно представляет собой метод-обработчик. Один glue-класс может объявлять несколько таких методов. Поля разных классов не становятся общими только потому, что их методы участвуют в одном сценарии.
 
 Для Spring-пути:
 
-- Подключите `cucumber-spring` той же линии версий, что остальные модули Cucumber.
+- Подключите `cucumber-spring` той же версии, что остальные модули Cucumber. Для примера без Boot явно добавьте в тестовые зависимости `org.springframework:spring-context` и `org.springframework:spring-test` версии 7.0.10. В POM `cucumber-spring` эти зависимости помечены как optional.
 - В выбранной области `glue` должен находиться **ровно один** подходящий класс `@CucumberContextConfiguration` с настройкой Spring TestContext.
 - Зарегистрированные glue-классы получают бины через DI. Их **не помечают `@Component`** или его мета-аннотациями: ими управляет Cucumber/SpringFactory, а повторное обнаружение через Spring scanning отклоняется.
 
-Пример для существующего Boot-приложения с бином `AccountService`; `@Import` явно регистрирует отдельный носитель состояния. Нужны соответствующие imports Cucumber/Spring:
+Минимальный пример для Spring TestContext. Каждый публичный класс из фрагмента находится в собственном файле. Для запуска задайте `com.example.steps` как glue. Границы пакетов отделяют шаги от обычных Spring-бинов.
 
 ```java
+package com.example.steps;
+
+import com.example.beans.ScenarioBeans;
+import io.cucumber.spring.CucumberContextConfiguration;
+import org.springframework.test.context.ContextConfiguration;
+
 @CucumberContextConfiguration
-@SpringBootTest
-@Import(TestContext.class)
+@ContextConfiguration(classes = ScenarioBeans.class)
 public class CucumberSpringConfiguration {
 }
 ```
 
 ```java
-public class AccountSteps {
-    @Autowired
-    private AccountService accountService;
+package com.example.beans;
 
-    @Autowired
-    private TestContext context;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 
-    @When("я перевожу {int} рублей")
-    public void transfer(int amount) {
-        accountService.transfer(amount);
-    }
+@Configuration(proxyBeanMethods = false)
+@Import(TestContext.class)
+public class ScenarioBeans {
 }
 ```
 
-**Отдельный бин состояния**, импортированный конфигурацией выше; у него нет step-аннотаций:
-
 ```java
+package com.example.beans;
+
+import io.cucumber.spring.ScenarioScope;
+
 @ScenarioScope
 public class TestContext {
     private String currentAccountId;
@@ -578,7 +673,59 @@ public class TestContext {
 }
 ```
 
-`ScenarioScope` импортируется из `io.cucumber.spring`, `Import` — из `org.springframework.context.annotation`. Альтернатива явному Import — корректная регистрация через `@Bean` со scope или scanning отдельного state bean; аннотация scope без регистрации не создаёт бин. Внутри одного сценария разные step-классы могут получать один носитель состояния; scoped proxy не означает общий target для всех сценариев. [SpringFactory 7.18.1](https://github.com/cucumber/cucumber-jvm/blob/v7.18.1/cucumber-spring/src/main/java/io/cucumber/spring/SpringFactory.java), [ScenarioScope](https://github.com/cucumber/cucumber-jvm/blob/v7.18.1/cucumber-spring/src/main/java/io/cucumber/spring/ScenarioScope.java), [Spring Import 6.1.11](https://github.com/spring-projects/spring-framework/blob/v6.1.11/spring-context/src/main/java/org/springframework/context/annotation/Import.java).
+```java
+package com.example.steps;
+
+import com.example.beans.TestContext;
+import io.cucumber.java.en.Given;
+
+public class AccountSteps {
+    private final TestContext context;
+
+    public AccountSteps(TestContext context) {
+        this.context = context;
+    }
+
+    @Given("создан счёт {string}")
+    public void remember(String accountId) {
+        context.setCurrentAccountId(accountId);
+    }
+}
+```
+
+```java
+package com.example.steps;
+
+import com.example.beans.TestContext;
+import io.cucumber.java.en.Given;
+import io.cucumber.java.en.Then;
+
+public class TransferSteps {
+    private final TestContext context;
+
+    public TransferSteps(TestContext context) {
+        this.context = context;
+    }
+
+    @Then("для перевода выбран счёт {string}")
+    public void checkSelectedAccount(String expected) {
+        if (!expected.equals(context.getCurrentAccountId())) {
+            throw new AssertionError("Ожидался счёт " + expected);
+        }
+    }
+
+    @Given("счёт для перевода ещё не выбран")
+    public void checkNoAccountSelected() {
+        if (context.getCurrentAccountId() != null) {
+            throw new AssertionError("Счёт уже выбран");
+        }
+    }
+}
+```
+
+После `Given создан счёт "A"` оба glue-класса видят один ID через общий для текущего сценария target. В новом сценарии `Given счёт для перевода ещё не выбран` проверяет начальное значение `null`. Scope нужно совместить с регистрацией бина, здесь через `@Import`. В Boot-тесте на совместимой версии Spring Framework можно использовать `@SpringBootTest` на классе-мосте и импортировать `ScenarioBeans` вместе с конфигурацией приложения. Бины приложения, например `AccountService`, также можно внедрять в шаговые классы.
+
+По умолчанию scope использует прокси класса, а активный контекст реализации 8.1.0 привязан к потоку. Если шаг передаёт работу в другой поток, передайте нужное значение, полученное в потоке сценария. [SpringFactory 8.1.0](https://github.com/cucumber/cucumber-jvm/blob/v8.1.0/cucumber-spring/src/main/java/io/cucumber/spring/SpringFactory.java), [ScenarioScope](https://github.com/cucumber/cucumber-jvm/blob/v8.1.0/cucumber-spring/src/main/java/io/cucumber/spring/ScenarioScope.java), [CucumberTestContext](https://github.com/cucumber/cucumber-jvm/blob/v8.1.0/cucumber-spring/src/main/java/io/cucumber/spring/CucumberTestContext.java).
 
 Scope относится к экземпляру bean, **не создаёт отдельные static-поля** и не сбрасывает БД, cookies, singleton-зависимости или внешний сервис. Изоляцию этих ресурсов и cleanup организуют отдельно. Сам Spring application context может переиспользоваться между сценариями; это не отменяет scope носителя.
 
@@ -587,6 +734,13 @@ Scope относится к экземпляру bean, **не создаёт о�
 <a id="q15"></a>
 
 ## Q15. Когда BDD оправдан, а когда становится лишним слоем?
+
+```text
+Два изменения в одном сервисе. Для возврата после частичной доставки
+продукт и разработчики пока по-разному трактуют условия. Тесты округления
+уже дают быструю обратную связь, и их результаты читает только команда разработки.
+Где помогут совместные примеры и как решить, нужен ли для них Cucumber?
+```
 
 Оценивайте отдельно **совместное уточнение поведения** и **выбор Cucumber/Gherkin для автоматизации**. BDD объединяет обсуждение примеров, их формулировку и обратную связь. Cucumber добавляет поддерживаемый слой feature-текста, definitions, проверок, данных и запуска; его наличие не подтверждает весь процесс BDD.
 
@@ -597,7 +751,7 @@ Scope относится к экземпляру bean, **не создаёт о�
 | Какую обратную связь даст автоматизация? | Сопоставьте пользу читаемой спецификации с уже имеющимися тестами и задачами расследования. |
 | Кто поддержит glue, данные и запуск? | Оцените стоимость изменений и надёжность обратной связи, а не только объём feature-файлов. |
 
-Техническая сложность кода сама по себе не определяет выбор Cucumber. Небольшая или полностью техническая команда тоже может получать пользу от обсуждения примеров; универсальной гарантии окупаемости нет. Автоматизация готового поведения одним специалистом может находить регрессии, но сама не доказывает совместный discovery-процесс BDD. [Cucumber myths](https://cucumber.io/docs/bdd/myths/), [роль участников](https://cucumber.io/docs/bdd/who-does-what/).
+Для частичного возврата стоит разобрать конкретный заказ с доставленной и недоставленной позициями. Если такой пример нужен продукту для согласования правила и регулярно проверяется командой, его можно сохранить как исполняемую спецификацию. Для правил округления существующие быстрые тесты могут давать всю нужную обратную связь. Техническая сложность кода сама по себе не определяет выбор Cucumber. Небольшая или полностью техническая команда тоже может получать пользу от обсуждения примеров; универсальной гарантии окупаемости нет. Автоматизация готового поведения одним специалистом может находить регрессии, но сама не доказывает совместный discovery-процесс BDD. [Cucumber myths](https://cucumber.io/docs/bdd/myths/), [роль участников](https://cucumber.io/docs/bdd/who-does-what/).
 
 Что ухудшает результат:
 
