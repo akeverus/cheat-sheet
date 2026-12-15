@@ -14,13 +14,13 @@ aliases:
   - "OAuth2 собеседование"
 prerequisites: []
 next: []
-updated: "2026-05-08"
+updated: "2026-12-15"
 ---
 # Вопросы на собеседовании: `OAuth2`
 
-Комплексное руководство по вопросам собеседования на тему `OAuth2` для `Senior Java Developer`. Включает mermaid-диаграммы всех flows, примеры конфигурации `Spring Security`, структуру `JWT` токенов, детали `OpenID Connect` и практические сценарии.
+Приложение для поездок должно читать события календаря, а сервис отчётов по расписанию запрашивает собственную статистику. В обоих случаях OAuth 2.0 помогает ограничить доступ к API. Разберём, чьи полномочия используются, кто получает токен и какие проверки нужны получателю.
 
-**OAuth2** — один из самых частых топиков на собеседованиях по безопасности. Интервьюеры ожидают не только знание теории, но и умение объяснить конкретные flows, показать конфигурацию и обсудить trade-offs.
+В примерах используем OAuth 2.0 с рекомендациями RFC 9700. Отличия проекта OAuth 2.1 привязаны к редакции 18. Примеры Spring рассчитаны на Servlet, Spring Boot 4.2 и Spring Security 7.2. Если фрагменты показывают разные роли, это отдельные конфигурации приложений.
 
 ## Полезные ссылки
 
@@ -28,9 +28,10 @@ updated: "2026-05-08"
 
 - [OAuth 2.0 (oauth.net)](https://oauth.net/2/)
 - [OAuth 2.0 RFC 6749](https://datatracker.ietf.org/doc/html/rfc6749)
-- [OAuth 2.1 Draft](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-v2-1-11)
+- [Рекомендации OAuth 2.0, RFC 9700 (BCP 240)](https://www.rfc-editor.org/rfc/rfc9700.html)
+- [OAuth 2.1, проект 18](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-v2-1-18)
 - [Spring Security OAuth2](https://docs.spring.io/spring-security/reference/servlet/oauth2/index.html)
-- [Spring Authorization Server](https://docs.spring.io/spring-authorization-server/reference/)
+- [Spring Authorization Server](https://docs.spring.io/spring-security/reference/servlet/oauth2/authorization-server/getting-started.html)
 - [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html)
 
 ## Содержание
@@ -90,220 +91,146 @@ updated: "2026-05-08"
 - [Q35. Как защитить `OAuth2` от `CSRF` и `Token Leakage`?](#q35-как-защитить-oauth2-от-csrf-и-token-leakage)
 
 **OAuth 2.1, PKCE, Token Introspection и OpenID Connect**
-- [Q36. Что изменилось в OAuth 2.1 — детали спецификации?](#q36-что-изменилось-в-oauth-21--детали-спецификации)
-- [Q37. Как работает PKCE — генерация code_verifier и code_challenge?](#q37-как-работает-pkce--генерация-code_verifier-и-code_challenge)
+- [Q36. Что изменилось в OAuth 2.1 – детали спецификации?](#q36-что-изменилось-в-oauth-21--детали-спецификации)
+- [Q37. Как работает PKCE – генерация code_verifier и code_challenge?](#q37-как-работает-pkce--генерация-code_verifier-и-code_challenge)
 - [Q38. Что такое Token Introspection (RFC 7662) и как он работает?](#q38-что-такое-token-introspection-rfc-7662-и-как-он-работает)
-- [Q39. Refresh Token Rotation — почему важна и как реализовать?](#q39-refresh-token-rotation--почему-важна-и-как-реализовать)
-- [Q40. OAuth 2.0 Device Authorization Grant — для IoT и Smart TV](#q40-oauth-20-device-authorization-grant--для-iot-и-smart-tv)
+- [Q39. Refresh Token Rotation – почему важна и как реализовать?](#q39-refresh-token-rotation--почему-важна-и-как-реализовать)
+- [Q40. OAuth 2.0 Device Authorization Grant – для IoT и Smart TV](#q40-oauth-20-device-authorization-grant--для-iot-и-smart-tv)
 - [Q41. Как настроить Spring Authorization Server с нуля?](#q41-как-настроить-spring-authorization-server-с-нуля)
-- [Q42. OpenID Connect Claims — стандартные, кастомные, UserInfo endpoint](#q42-openid-connect-claims--стандартные-кастомные-userinfo-endpoint)
+- [Q42. OpenID Connect Claims – стандартные, кастомные, UserInfo endpoint](#q42-openid-connect-claims--стандартные-кастомные-userinfo-endpoint)
 
 ## Q1. (!) Что такое `OAuth2` и зачем он нужен?
 
-`OAuth2` (`Open Authorization 2.0`, `RFC 6749`) — протокол **делегированной авторизации**: приложение получает ограниченный доступ к ресурсам пользователя на другом сервисе **без передачи логина и пароля**.
-
-Проблема, которую он решает: раньше, чтобы приложение могло читать ваши контакты в Google, вы должны были отдать ему свой пароль от Google — а это полный доступ и невозможность отозвать его, не сменив пароль. `OAuth2` заменяет пароль на **токен** с ограниченными правами (`scope`) и коротким сроком жизни, который можно отозвать в любой момент.
-
-**Ключевой принцип:** пользователь логинится напрямую на доверенном сервисе (Authorization Server), а стороннее приложение никогда не видит его пароль — только выданный токен.
+**OAuth 2.0** задаёт правила получения ограниченного доступа к защищённым ресурсам. При делегировании владелец позволяет приложению выполнить определённые действия от его имени. Для работы от собственного имени клиент может получить отдельные полномочия без участия пользователя.
 
 ```mermaid
-sequenceDiagram
-    participant U as Пользователь
-    participant C as Клиент (App)
-    participant AS as Authorization Server
-    participant RS as Resource Server
-
-    U->>C: Хочу войти через Google
-    C->>AS: Redirect на /authorize
-    AS->>U: Страница логина
-    U->>AS: Ввод логина/пароля + согласие
-    AS->>C: Authorization Code
-    C->>AS: Code + client_secret → POST /token
-    AS->>C: Access Token + Refresh Token
-    C->>RS: GET /api/resource + Bearer token
-    RS->>C: Защищённые данные
+flowchart LR
+    U[Владелец календаря] -->|Планирует поездку| C[Планировщик]
+    C -->|Нужны свободные даты| R[API календаря]
+    U -->|Управляет расписанием| R
 ```
 
-**Частая ошибка на собеседовании:** `OAuth2` отвечает на вопрос «что приложению разрешено делать», а не «кто этот пользователь». Аутентификацию (подтверждение личности) добавляет отдельный слой — [OIDC (OpenID Connect)](authentication-authorization-patterns-interview.md) поверх `OAuth2`.
+Планировщику достаточно чтения событий. При использовании Authorization Code пользователь подтверждает доступ у поставщика календаря, а планировщик получает токен с выданными полномочиями. Пароль календаря ему не нужен. API проверяет токен и применяет собственные ограничения к запрошенному календарю.
+
+OAuth сам по себе не задаёт для клиента процедуру входа пользователя. Эту задачу решает [OpenID Connect](#q20--что-такое-openid-connect-и-чем-он-отличается-от-oauth2). См. [RFC 6749](https://www.rfc-editor.org/rfc/rfc6749.html#section-1).
 
 ## Q2. (!) Какие роли определены в `OAuth2`?
 
-`OAuth2` (`RFC 6749`) определяет 4 роли. Суть протокола в том, чтобы развести «того, кто владеет данными», «того, кто хочет к ним доступ» и «того, кто этот доступ выдаёт» — поэтому ролей именно четыре:
+В примере с календарём участвуют четыре **логические роли**.
 
-| Роль | Кто это | Что делает | Пример |
-|------|---------|------------|--------|
-| **Resource Owner** | Пользователь | Владеет данными, даёт согласие на доступ | Владелец аккаунта Google |
-| **Client** | Приложение | Запрашивает доступ к данным от имени пользователя | Веб- или мобильное приложение |
-| **Authorization Server** | Сервис аутентификации | Логинит пользователя и выдаёт токены | Keycloak, Okta, Google OAuth |
-| **Resource Server** | API с данными | Хранит ресурсы, проверяет токены при каждом запросе | REST API сервис |
+| Роль | Кто выполняет | За что отвечает |
+|---|---|---|
+| Resource Owner | Владелец календаря | Вправе предоставить доступ к ресурсу |
+| Client | Планировщик | Запрашивает и использует доступ |
+| Authorization Server (AS) | Сервер авторизации | Проверяет основания для выдачи токена и выдаёт его |
+| Resource Server (RS) | API календаря | Проверяет токен и обслуживает разрешённые запросы |
 
-**Важный нюанс:** Authorization Server и Resource Server — это *роли*, а не обязательно отдельные машины. В монолите они часто живут в одном приложении; в [микросервисах](../architecture/microservices-interview.md) Authorization Server обычно выделен (Keycloak), а Resource Server — это каждый сервис, защищающий своё API.
+AS и RS могут работать в одном процессе. Клиент иногда действует от своего имени. Браузер участвует в перенаправлениях как пользовательский агент и не образует пятую роль. См. [RFC 6749, раздел 1.1](https://www.rfc-editor.org/rfc/rfc6749.html#section-1.1).
 
 ## Q3. (!) Чем отличается авторизация от аутентификации в контексте `OAuth2`?
 
-Коротко: **аутентификация** отвечает на вопрос «кто ты?», **авторизация** — «что тебе разрешено?». `OAuth2` занимается вторым и осознанно не делает первого.
+**Аутентификация** устанавливает, кто участвует в обмене. **Авторизация** определяет доступные действия. AS может проверить пользователя через пароль или MFA, а при обращении к token endpoint удостоверить конфиденциального клиента. Способ входа человека базовый OAuth не стандартизирует.
 
-| Аспект | Аутентификация (AuthN) | Авторизация (AuthZ) |
-|--------|----------------------|---------------------|
-| **Вопрос** | "Кто ты?" | "Что тебе разрешено?" |
-| **Результат** | Подтверждение личности | Выдача прав доступа |
-| **OAuth2** | Делегирует на Authorization Server | Основной фокус протокола |
-| **Токен** | ID Token (OIDC) | Access Token |
-| **Протокол** | OpenID Connect | OAuth2 |
+Допустим, API разрешило планировщику читать события. Это результат авторизации. Чтобы создать локальную сессию именно для вошедшего человека, планировщику нужен согласованный протокол входа. В OIDC он проверяет предназначенный ему ID Token, а к API обращается с access token.
 
-`OAuth2` **сам по себе не аутентифицирует** — он предполагает, что Authorization Server уже как-то проверил личность пользователя (паролем, MFA, биометрией). Сам протокол этим не интересуется и не сообщает клиенту, *кто* вошёл. Именно поэтому появился `OIDC`: он расширяет `OAuth2`, добавляя `ID Token`, в котором уже есть подтверждённые данные о личности пользователя.
-
-Подробнее: [Паттерны аутентификации и авторизации](authentication-authorization-patterns-interview.md).
+См. [OIDC Core](https://openid.net/specs/openid-connect-core-1_0.html#Introduction) и [паттерны аутентификации и авторизации](authentication-authorization-patterns-interview.md).
 
 ## Q4. Какие типы клиентов определены в `OAuth2`?
 
-`OAuth2` делит клиентов на два типа по **одному критерию — может ли клиент безопасно хранить `client_secret`**. От этого зависит, какой flow он обязан использовать.
-
-**Confidential clients** (конфиденциальные) — секрет хранится на сервере, куда у пользователя нет доступа:
-- Backend-сервер (Java, Node.js)
-- Используют `Authorization Code Flow` (с секретом подтверждают свою личность на token endpoint)
-
-**Public clients** (публичные) — код выполняется на устройстве пользователя, поэтому **любой секрет можно извлечь** (декомпилировать APK, открыть DevTools):
-- SPA (React, Angular)
-- Мобильные приложения
-- Desktop-приложения
-- **Обязаны** использовать `Authorization Code Flow` + `PKCE` — раз секрета нет, защиту от перехвата кода даёт `PKCE`
+[RFC 6749](https://www.rfc-editor.org/rfc/rfc6749.html#section-2.1) различает **confidential** и **public** по способности защищать клиентские учётные данные или надёжно удостоверять клиента другим способом.
 
 ```mermaid
-graph TD
-    A[Клиент OAuth2] --> B{Может хранить<br/>client_secret?}
-    B -->|Да| C[Confidential Client]
-    B -->|Нет| D[Public Client]
-    C --> E[Authorization Code Flow]
-    D --> F[Authorization Code Flow + PKCE]
-    C --> G[Client Credentials Flow<br/>M2M сценарии]
+flowchart LR
+    P[Одно приложение] --> A[JavaScript в браузере]
+    P --> B[Сервер под контролем оператора]
+    A --> C[Запросы пользователя]
+    B --> D[Ключ в защищённом хранилище]
 ```
 
-Важно: `Implicit Flow` для public clients **устарел** в `OAuth 2.1`. Всегда используйте `Authorization Code` + `PKCE`.
+Сервер, который может защищать свой ключ и аутентифицироваться им, подходит для confidential. Общий секрет, встроенный в распространяемый код мобильного, настольного приложения или SPA, не обеспечивает надёжную аутентификацию всех установок. Такого клиента обычно регистрируют как public. Сам `client_id` открыт.
+
+Если компоненты продукта отдельно участвуют в OAuth и имеют разные свойства, их можно зарегистрировать раздельно. При использовании BFF единственным OAuth-клиентом может быть сервер. В потоке кода публичный клиент использует PKCE. Конфиденциальный клиент также может сочетать PKCE с собственной аутентификацией.
 
 ## Q5. Что такое scope в `OAuth2`?
 
-`Scope` — это «список разрешений», которые клиент запрашивает у пользователя. Именно через scope реализуется главное обещание `OAuth2` — *ограниченный* доступ: токен даёт права не на всё, а только на то, что перечислено в scope и что пользователь подтвердил на экране согласия (consent).
+**Scope** обозначает область доступа. Параметр `scope` содержит разделённые пробелами строки с учётом регистра. Словарь задаёт конкретный API или профиль. Порядок значений роли не играет.
 
-```
-GET /authorize?
-    response_type=code&
-    client_id=my-app&
-    scope=openid profile email read:repos&
-    redirect_uri=https://app.example.com/callback&
-    state=xyz123
+```text
+Клиент запросил: repos:read repos:write
+Сервер выдал: repos:read
+Чтение требует repos:read, запись требует repos:write.
+У пользователя есть оба права, токен действителен для этого API.
 ```
 
-Примеры стандартных scopes:
-
-| Scope | Что даёт |
-|-------|----------|
-| `openid` | OIDC — получить ID Token |
-| `profile` | Имя, аватар, locale |
-| `email` | Email пользователя |
-| `offline_access` | Получить refresh token |
-
-Scope нужно проверять **на ресурсном сервере** — то, что токен валиден, ещё не значит, что он даёт право на конкретную операцию:
+Для этого токена доступно чтение. AS вправе сузить запрос и должен сообщить изменённую область в ответе. API проверяет фактически выданные полномочия и дополнительно проверяет доступ к конкретному объекту. Клиенту стоит запрашивать минимум необходимых прав.
 
 ```java
-@GetMapping("/api/repos")
-@PreAuthorize("hasAuthority('SCOPE_read:repos')")
-public List<Repository> getRepos() {
-    return repoService.findAll();
+@PreAuthorize("hasAuthority('SCOPE_repos:read')")
+public List<Repository> listVisible() {
+    return repositoryService.visibleForCurrentUser();
 }
 ```
 
-**Эмпирическое правило (least privilege):** запрашивайте минимально необходимый набор scopes. Чем меньше прав у токена, тем меньше ущерб при его утечке.
+Здесь Spring Method Security включена, а стандартный конвертер добавляет префикс `SCOPE_`. В OIDC `openid` включает запрос аутентификации, `profile` и `email` запрашивают группы атрибутов, `offline_access` запрашивает доступ в отсутствие пользователя. Фактическая выдача зависит от политики. См. [RFC 6749](https://www.rfc-editor.org/rfc/rfc6749.html#section-3.3) и [OIDC Core](https://openid.net/specs/openid-connect-core-1_0.html#OfflineAccess).
 
 ## Q6. (!) Как работает `Authorization Code Flow`?
 
-`Authorization Code Flow` — основной и самый безопасный flow для приложений с backend-сервером. Главная идея: вместо того чтобы вернуть токен прямо в браузер, Authorization Server возвращает одноразовый **код**, а его обмен на токен происходит скрытно — server-to-server. Поэтому **токен никогда не проходит через браузер** и не оседает в истории, логах или referer.
+В **Authorization Code** через браузер возвращают короткоживущий одноразовый код. В примере его обменивает конфиденциальный серверный клиент. Вариант с публичным клиентом может выполнять обмен из самого приложения.
 
 ```mermaid
 sequenceDiagram
-    participant U as Браузер пользователя
-    participant C as Backend клиента
-    participant AS as Authorization Server
-    participant RS as Resource Server
-
-    U->>C: GET /login
-    C->>U: 302 Redirect → AS /authorize
-    U->>AS: GET /authorize?response_type=code&client_id=...&redirect_uri=...&scope=...&state=abc
-    AS->>U: Страница логина + consent
-    U->>AS: POST credentials + consent
-    AS->>U: 302 Redirect → redirect_uri?code=AUTH_CODE&state=abc
-    U->>C: GET /callback?code=AUTH_CODE&state=abc
-    C->>C: Проверить state
-    C->>AS: POST /token (code + client_id + client_secret)
-    AS->>C: { access_token, refresh_token, expires_in }
-    C->>RS: GET /api/data + Authorization: Bearer <token>
-    RS->>C: Данные
+    participant U as Браузер
+    participant C as Сервер планировщика
+    participant AS as Сервер авторизации
+    U->>C: Подключить календарь
+    C-->>U: Перенаправление на authorize
+    U->>AS: response_type=code, redirect_uri, state, challenge S256
+    AS->>U: Вход и запрос согласия при необходимости
+    AS-->>U: Перенаправление на зарегистрированный callback
+    U->>C: Ответ на запрос авторизации
+    C->>AS: Обращение к token endpoint
 ```
 
-Ключевые моменты (и зачем каждый нужен):
-- **Authorization code одноразовый и короткоживущий** (обычно ~10 минут) — даже если код утечёт, окно для атаки минимально, а повторно его не использовать
-- **Обмен code → token идёт на backend** (server-to-server) с `client_secret` — браузер токена не видит, а Authorization Server убеждается, что код предъявил именно зарегистрированный клиент
-- **`state` защищает от CSRF** — связывает запрос авторизации с конкретной сессией пользователя
-- **`redirect_uri` должен точно совпадать** с зарегистрированным (exact match) — иначе злоумышленник перенаправит код на свой адрес
+Клиент заранее сохраняет состояние операции и PKCE verifier. AS сверяет адрес возврата с зарегистрированным. В callback клиент проверяет связь ответа с запросом и ожидаемого издателя. При успехе он передаёт код, `grant_type=authorization_code` и `code_verifier` на token endpoint и проходит клиентскую аутентификацию. В OAuth 2.0 при переданном ранее `redirect_uri` повторяет то же значение.
+
+AS проверяет код, срок, привязку к клиенту, адрес и PKCE. При успешном обмене выдаёт access token и, если разрешено, refresh token. Планировщик использует access token для API. Время жизни кода ограничивает AS, RFC 6749 рекомендует не более десяти минут. Код нельзя обменять второй раз даже до истечения срока.
+
+См. [RFC 6749](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1), [RFC 9700](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.1.1) и различие версий в Q36.
 
 ## Q7. (!) Что такое `PKCE` и как он защищает `Authorization Code Flow`?
 
-`PKCE` (`Proof Key for Code Exchange`, `RFC 7636`, произносится "pixy") — расширение `Authorization Code Flow`, которое заменяет `client_secret` там, где его не может быть. У public client (SPA, мобильное приложение) секрета нет, значит, перехваченный authorization code злоумышленник мог бы спокойно обменять на токен. `PKCE` это закрывает: клиент придумывает одноразовый секрет на лету и доказывает им владение кодом. **Обязателен** для public clients, а в `OAuth 2.1` — для всех клиентов.
+**PKCE** (Proof Key for Code Exchange) связывает две стадии одной операции. Клиент создаёт случайный `code_verifier` и передаёт его производное значение `code_challenge` с методом S256 в запросе авторизации. AS связывает параметры с выдаваемым кодом.
 
 ```mermaid
 sequenceDiagram
-    participant C as Client (SPA / Mobile)
-    participant AS as Authorization Server
-
-    Note over C: 1. Генерирует code_verifier<br/>(43-128 символов, случайная строка)
-    Note over C: 2. Вычисляет code_challenge<br/>= BASE64URL(SHA256(code_verifier))
-
-    C->>AS: GET /authorize?...&code_challenge=HASH&code_challenge_method=S256
-    AS->>C: Authorization Code
-
-    C->>AS: POST /token { code, code_verifier }
-    Note over AS: Проверяет:<br/>SHA256(code_verifier) == code_challenge
-    AS->>C: Access Token
+    participant C as Клиент
+    participant AS as Сервер авторизации
+    C->>AS: Запрос авторизации, метод S256
+    AS-->>C: Код через браузер
+    C->>AS: Запрос обмена кода
+    AS->>AS: Проверка связи с первой стадией
 ```
 
-Пример генерации `PKCE` в Java:
+При обмене клиент передаёт исходный verifier. Сервер заново вычисляет Base64url без заполнения от SHA-256 ASCII-строки verifier и сверяет результат с сохранённым challenge. Одного кода для успешного обмена недостаточно.
 
-```java
-// Генерация code_verifier
-SecureRandom random = new SecureRandom();
-byte[] bytes = new byte[32];
-random.nextBytes(bytes);
-String codeVerifier = Base64.getUrlEncoder()
-    .withoutPadding()
-    .encodeToString(bytes);
-
-// Генерация code_challenge
-MessageDigest digest = MessageDigest.getInstance("SHA-256");
-byte[] hash = digest.digest(codeVerifier.getBytes(StandardCharsets.US_ASCII));
-String codeChallenge = Base64.getUrlEncoder()
-    .withoutPadding()
-    .encodeToString(hash);
-```
-
-Почему это работает: даже если злоумышленник перехватит `authorization code`, он **не знает** `code_verifier` и не сможет обменять code на токен.
+Это проверка конкретной операции. Она не присваивает публичному приложению конфиденциальный статус и не отменяет настроенную аутентификацию серверного клиента. Для каждого нового запроса нужна своя пара значений. В Q37 приведён пример на Java. См. [RFC 7636](https://www.rfc-editor.org/rfc/rfc7636.html#section-4).
 
 ## Q8. (!) Как работает `Client Credentials Flow`?
 
-`Client Credentials Flow` — для **machine-to-machine** (M2M) сценариев, когда сервис обращается к API другого сервиса **от своего имени** (не от имени пользователя). Никакого Resource Owner и согласия здесь нет — клиент сам и есть владелец «ресурса доступа». Поэтому flow максимально простой: один запрос с `client_id` + `client_secret` сразу возвращает access token.
+**Client Credentials** применяется конфиденциальным клиентом для собственных ресурсов либо доступа, заранее согласованного с их владельцем. В момент выдачи нет интерактивного входа пользователя.
 
 ```mermaid
 sequenceDiagram
-    participant S as Сервис A (Client)
-    participant AS as Authorization Server
-    participant RS as Сервис B (Resource Server)
-
-    S->>AS: POST /token<br/>grant_type=client_credentials<br/>client_id=service-a<br/>client_secret=***<br/>scope=read:orders
-    AS->>S: { access_token, expires_in }
-    S->>RS: GET /api/orders<br/>Authorization: Bearer <token>
-    RS->>S: Данные
+    participant S as Планировщик отчётов
+    participant AS as Сервер авторизации
+    participant R as API заказов
+    Note over S,R: Ночной расчёт по заранее согласованным правам
+    S->>AS: Запрос доступа к статистике
+    AS-->>S: Результат выдачи
+    S->>R: Чтение статистики
 ```
 
-Конфигурация в `Spring Boot`:
+Сервис аутентифицируется на token endpoint и передаёт `grant_type=client_credentials` и нужный scope. Возможны согласованные способы клиентской аутентификации, включая ключевую пару. В ответ по RFC 6749 обычно не включают refresh token. Для следующего срока сервис заново запрашивает доступ.
 
 ```yaml
 spring:
@@ -311,1657 +238,984 @@ spring:
     oauth2:
       client:
         registration:
-          service-b:
-            client-id: service-a
-            client-secret: ${SERVICE_B_CLIENT_SECRET}
+          stats:
+            client-id: reports
+            client-secret: ${REPORTS_CLIENT_SECRET}
             authorization-grant-type: client_credentials
-            scope: read:orders
+            scope: stats:read
         provider:
-          service-b:
-            token-uri: https://auth.example.com/oauth2/token
+          stats:
+            token-uri: https://auth.example.org/oauth2/token
 ```
 
-Использование с `WebClient`:
+Для фоновой задачи вне HTTP-запроса подходит `AuthorizedClientServiceOAuth2AuthorizedClientManager` с провайдером client credentials. Передают стабильный служебный principal для хранения авторизованного клиента. Для WebClient из servlet-приложения можно указать регистрацию для отдельного вызова при установленном OAuth-фильтре и настроенном менеджере.
 
 ```java
-@Bean
-public WebClient serviceB(OAuth2AuthorizedClientManager clientManager) {
-    var oauth2 = new ServletOAuth2AuthorizedClientExchangeFilterFunction(clientManager);
-    oauth2.setDefaultClientRegistrationId("service-b");
-    return WebClient.builder()
-        .apply(oauth2.oauth2Configuration())
-        .baseUrl("https://service-b.example.com")
-        .build();
-}
+return statsClient.get().uri("/stats")
+    .attributes(ServletOAuth2AuthorizedClientExchangeFilterFunction
+        .clientRegistrationId("stats"))
+    .retrieve().bodyToMono(Stats.class);
 ```
 
-**Подводные камни:** нет участия пользователя и нет `refresh_token` — токен не обновляется, при истечении сервис просто запрашивает новый тем же запросом. Flow допустим только для **конфиденциальных клиентов**: раз `client_secret` — единственная защита, утечь он не должен. Типичное применение в [микросервисах](../architecture/microservices-interview.md): межсервисные вызовы, фоновые задачи, сервисные интеграции.
+Клиент направляют только к доверенному API. См. [RFC 6749](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.4), [Spring OAuth2 Client](https://docs.spring.io/spring-security/reference/servlet/oauth2/client/core.html) и [микросервисы](../architecture/microservices-interview.md).
 
 ## Q9. Как работает `Device Authorization Flow`?
 
-`Device Authorization Flow` (`RFC 8628`) решает проблему устройств, где неудобно или невозможно ввести логин и пароль: Smart TV, IoT, CLI-утилиты, игровые консоли. Идея простая — авторизацию переносят на устройство с нормальным вводом (телефон или ноутбук), а само устройство только опрашивает сервер и ждёт результат.
+**Device Authorization Grant** позволяет подтвердить доступ для Smart TV, консоли, CLI или устройства IoT через браузер на другом устройстве. Здесь телевизор умеет выполнять HTTPS-запросы, а вводить данные удобнее на телефоне.
 
 ```mermaid
 sequenceDiagram
-    participant D as Устройство (Smart TV)
-    participant AS as Authorization Server
-    participant U as Пользователь (телефон)
-
-    D->>AS: POST /device/code<br/>{ client_id, scope }
-    AS->>D: { device_code, user_code: "WDJB-MJHT",<br/>verification_uri: "https://auth.example.com/device",<br/>interval: 5 }
-    D->>U: Отображает: "Зайдите на<br/>https://auth.example.com/device<br/>и введите код WDJB-MJHT"
-
-    U->>AS: Открывает URL, вводит user_code
-    U->>AS: Логин + consent
-
-    loop Polling каждые 5 секунд
-        D->>AS: POST /token<br/>{ grant_type=urn:ietf:params:oauth:grant-type:device_code,<br/>device_code, client_id }
-        AS->>D: { "error": "authorization_pending" }
-    end
-
-    Note over U,AS: Пользователь авторизовался
-    D->>AS: POST /token { device_code }
-    AS->>D: { access_token, refresh_token }
+    participant D as Телевизор
+    participant AS as Сервер авторизации
+    participant U as Владелец с телефоном
+    D->>AS: Запрос авторизации устройства
+    AS-->>D: device_code, user_code, verification_uri, expires_in, interval
+    D-->>U: Инструкция на экране
+    U->>AS: Подтверждение доступа в браузере
 ```
 
-Устройство **не открывает браузер** — пользователь вводит код на другом устройстве. Это единственный flow, где пользователь авторизуется **вне клиента**.
+Телевизор показывает `user_code` и `verification_uri`. Владелец открывает страницу на телефоне, сверяет устройство и подтверждает доступ. Возможен QR-код с `verification_uri_complete`. Служебный `device_code` остаётся у телевизора. Сам телевизор периодически запрашивает результат на token endpoint, соблюдая интервал и срок. Одобрение не требует передачи пароля на телевизор.
+
+См. [RFC 8628](https://www.rfc-editor.org/rfc/rfc8628.html#section-3). Состояния опроса разобраны в Q40.
 
 ## Q10. (!) Чем `Authorization Code Flow` отличается от `Implicit Flow`?
 
-Главное отличие в одном предложении: `Authorization Code Flow` возвращает **код**, который обменивается на токен скрытно, а `Implicit Flow` возвращал **сам токен прямо в URL браузера** — отсюда все его проблемы с безопасностью.
-
-| Аспект | Authorization Code Flow | Implicit Flow |
-|--------|------------------------|---------------|
-| **Токен в URL** | Нет (обмен на backend) | Да (fragment `#access_token=...`) |
-| **Безопасность** | Высокая | Низкая (токен в истории браузера) |
-| **Refresh token** | Да | Нет |
-| **Подходит для** | Любых клиентов | ~~SPA~~ (устарел) |
-| **PKCE** | Рекомендован / обязателен | Не применим |
-| **Статус** | Актуален | **Deprecated** в OAuth 2.1 |
+При **Authorization Code** ответ авторизации содержит код. Для токена клиент выполняет отдельный обмен. В историческом **Implicit** (`response_type=token`) токен возвращался в самом ответе авторизации, обычно во фрагменте URI.
 
 ```mermaid
-graph LR
-    subgraph "Authorization Code Flow ✓"
-        A1[Браузер] -->|code| B1[Backend]
-        B1 -->|code + secret| C1[Auth Server]
-        C1 -->|token| B1
-    end
-
-    subgraph "Implicit Flow ✗ deprecated"
-        A2[Браузер] -->|redirect| C2[Auth Server]
-        C2 -->|"#access_token"| A2
-    end
+flowchart LR
+    B[Браузер] --> A[Authorization endpoint]
+    A --> C[Ответ при response_type=code]
+    A --> I[Ответ при response_type=token]
 ```
 
-Рекомендация: **всегда** используйте `Authorization Code Flow` + `PKCE`, даже для SPA. `Implicit Flow` удалён из `OAuth 2.1`.
+Фрагмент после `#` доступен браузеру и странице. Он не входит в HTTP-запрос к серверу и в стандартный заголовок Referer. Поэтому объяснять отказ от Implicit обязательным попаданием фрагмента в серверные журналы ошибочно. Проблема в доставке самого токена через браузер и отсутствии отдельного защищённого обмена кода. Для Implicit RFC 6749 запрещает выдавать refresh token. Для потока кода выдача возможна по политике.
+
+Для нового интерактивного клиента используют код с PKCE. В SPA без BFF токен всё равно может оказаться в памяти JavaScript после обмена. См. [RFC 9700](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.1.2) и [Referer в RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.1.3).
 
 ## Q11. Какие гранты убраны в `OAuth 2.1`?
 
-`OAuth 2.1` (`draft-ietf-oauth-v2-1`) — это консолидация лучших практик, накопленных за годы эксплуатации `OAuth 2.0`. Принцип отбора: всё, что на практике приводило к утечкам, убирают. Под это попали два гранта:
+В [проект OAuth 2.1, редакция 18](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-v2-1-18#section-10) не вошли два гранта из RFC 6749.
 
-1. **Implicit Grant** — возвращал токен прямо в URL, где тот оседал в истории браузера и referer-заголовках. Замена: `Authorization Code` + `PKCE`.
-2. **Resource Owner Password Credentials (ROPC)** — клиент получал пароль пользователя напрямую, что полностью ломает идею делегирования (зачем тогда `OAuth2`?). Замена: `Authorization Code Flow`.
+- **Implicit** передавал access token в ответе авторизации. Для веб-приложения используют код с PKCE.
+- **Resource Owner Password Credentials (ROPC)** требовал от клиента принимать пароль пользователя. Для интерактивного приложения вход переносят к провайдеру. Для устройства с неудобным вводом рассматривают RFC 8628.
 
-Добавлены как обязательные:
-- `PKCE` для **всех** клиентов (не только public)
-- Exact match для `redirect_uri` (без wildcard)
-- Refresh token rotation или sender-constrained tokens
+Client Credentials сохраняется для служебного доступа. Он не заменяет делегирование пользователем. Уже в действующем [RFC 9700](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.4) ROPC запрещён, а выдача access token в ответе авторизации не рекомендуется. Статус конкретной редакции OAuth 2.1 проверяют отдельно.
 
 ## Q12. (!) Что такое `access token` и `refresh token`?
 
-Это два разных токена с разными ролями. **Access token** — пропуск к API: его показывают ресурсному серверу при каждом запросе. **Refresh token** — «талон на новый пропуск»: его показывают только Authorization Server, чтобы получить свежий access token, когда старый истёк.
-
-Зачем такое разделение? Чтобы можно было сделать access token **очень короткоживущим** (минимизируя ущерб от утечки), но не заставлять пользователя логиниться каждые 15 минут — за бесшовное продление отвечает refresh token.
-
-| Свойство | Access Token | Refresh Token |
-|----------|-------------|---------------|
-| **Назначение** | Доступ к ресурсам | Получение нового access token |
-| **Время жизни** | Короткое (15–60 мин) | Долгое (дни–месяцы) |
-| **Передаётся** | Resource Server | Authorization Server |
-| **Формат** | JWT или opaque | Обычно opaque |
-| **Хранение** | Память / httpOnly cookie | httpOnly cookie / secure storage |
+**Access token** клиент предъявляет защищённому API. **Refresh token** позволяет тому же клиенту получить новый access token у AS в пределах ранее выданного разрешения. Его не посылают бизнес-API вместе с запросом данных.
 
 ```mermaid
 sequenceDiagram
-    participant C as Client
-    participant AS as Authorization Server
-    participant RS as Resource Server
-
-    C->>RS: GET /api + Bearer access_token
-    RS->>C: 200 OK (данные)
-
-    Note over C,RS: access_token истёк (15 мин)
-
-    C->>RS: GET /api + Bearer access_token
-    RS->>C: 401 Unauthorized
-
-    C->>AS: POST /token<br/>grant_type=refresh_token<br/>refresh_token=...
-    AS->>C: Новый access_token + новый refresh_token
-
-    C->>RS: GET /api + Bearer новый_access_token
-    RS->>C: 200 OK (данные)
+    participant C as Клиент
+    participant AS as Сервер авторизации
+    participant RS as API
+    AS-->>C: Выданы два токена
+    C->>RS: Чтение календаря
+    Note over C: Срок доступа подходит к концу
+    C->>AS: Запрос обновления
+    AS-->>C: Результат обновления
 ```
 
-Важно: `access_token` должен быть **короткоживущим** для минимизации окна компрометации. `refresh_token` хранить **только в безопасном месте** (`httpOnly` cookie с `Secure` и `SameSite=Strict`).
+Например, приложение получает доступ на десять минут и может обновить его без нового входа. Для этого на token endpoint передают `grant_type=refresh_token` и refresh token, а клиент проходит предусмотренную аутентификацию. Если выдан новый refresh token, старый заменяют. Запрошенные полномочия нельзя расширить этим обменом.
+
+Точный срок, формат и само наличие refresh token зависят от политики. Клиенту не нужно ждать ошибки HTTP. При 401 сначала выясняют причину и учитывают безопасность повторного выполнения операции. См. [RFC 6749](https://www.rfc-editor.org/rfc/rfc6749.html#section-6).
 
 ## Q13. (!) Какова структура `JWT` токена?
 
-`JWT` (`JSON Web Token`, `RFC 7519`) — это самодостаточный токен из трёх частей через точку: `header.payload.signature`. «Самодостаточный» значит, что все данные о пользователе уже лежат внутри (в payload), а подпись гарантирует, что их не подменили — поэтому проверить токен можно локально, не обращаясь к Authorization Server.
+Для **подписанного JWT в компактном формате JWS** используют три сегмента Base64url без заполнения, разделённые точками. Первый содержит защищённый заголовок, второй набор утверждений (claims), третий подпись или MAC. Для компактного зашифрованного JWE предусмотрено пять сегментов.
 
-- **Header** — алгоритм подписи и `kid` (идентификатор ключа)
-- **Payload** — claims: данные о пользователе и метаданные токена
-- **Signature** — подпись header+payload, которой ресурсный сервер убеждается в подлинности
-
-Пример реального JWT:
-
-```
-eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImtleS0xIn0.
-eyJpc3MiOiJodHRwczovL2F1dGguZXhhbXBsZS5jb20iLCJzdWIiOiJ1c2VyLTEyMyIsImF1ZCI6Im15LWFwcCIsImV4cCI6MTcxMjg0MDAwMCwiaWF0IjoxNzEyODM2NDAwLCJzY29wZSI6Im9wZW5pZCBwcm9maWxlIGVtYWlsIn0.
-<подпись>
+```text
+Формат примера: подписанный JWT, компактная сериализация JWS без шифрования.
+Алгоритм издателя: RS256. Идентификатор его ключа: key-1.
 ```
 
-Декодированное содержимое:
+Так выглядят первые два сегмента после декодирования. Это учебные данные, которые сами по себе ещё не прошли проверку.
 
 ```json
-// Header
-{
-  "alg": "RS256",
-  "typ": "JWT",
-  "kid": "key-1"
-}
-
-// Payload (Claims)
-{
-  "iss": "https://auth.example.com",      // Издатель
-  "sub": "user-123",                       // Subject (ID пользователя)
-  "aud": "my-app",                         // Аудитория (client_id)
-  "exp": 1712840000,                       // Время истечения
-  "iat": 1712836400,                       // Время выдачи
-  "scope": "openid profile email",         // Разрешения
-  "roles": ["ROLE_USER", "ROLE_ADMIN"]     // Кастомные claims
-}
-
-// Signature
-RSASHA256(
-  base64UrlEncode(header) + "." + base64UrlEncode(payload),
-  privateKey
-)
+{"alg":"RS256","typ":"at+jwt","kid":"key-1"}
 ```
 
-Алгоритмы подписи:
+```json
+{
+  "iss": "https://auth.example.org",
+  "sub": "user-123",
+  "aud": "orders",
+  "client_id": "planner",
+  "iat": 1900000000,
+  "exp": 1900000600,
+  "jti": "sample-7",
+  "scope": "orders:read"
+}
+```
 
-| Алгоритм | Тип | Рекомендация |
-|----------|-----|-------------|
-| `RS256` | Асимметричный (RSA) | Рекомендуется для production |
-| `ES256` | Асимметричный (ECDSA) | Компактнее RSA |
-| `HS256` | Симметричный (HMAC) | Только для доверенных сервисов |
-| `none` | Без подписи | **Никогда не использовать!** |
+Вход для подписи составляют из первых двух **закодированных** сегментов с точкой между ними. При RS256 проверяют подпись открытым RSA-ключом, при ES256 применяют ECDSA. В HS256 и создание, и проверка MAC требуют общего секрета. Допустимые алгоритмы и доверенный источник ключей задаёт получатель. Для подписанного access token по RFC 9068 значение `none` неприемлемо.
 
-Подробнее о безопасности токенов: [Безопасность приложений](application-security-interview.md).
+Подпись не скрывает содержимое. Включают только нужные адресату данные. См. [JWT](https://www.rfc-editor.org/rfc/rfc7519.html), [JWS](https://www.rfc-editor.org/rfc/rfc7515.html#section-3.1), [JWE](https://www.rfc-editor.org/rfc/rfc7516.html#section-3.1) и [безопасность приложений](application-security-interview.md).
 
 ## Q14. Чем `JWT` отличается от opaque token?
 
-Ключевая разница — **где живёт информация о токене**. У `JWT` она внутри самого токена (проверяется локально по подписи), у opaque token — на стороне Authorization Server (проверяется запросом introspection). Отсюда вытекает главный компромисс: `JWT` быстрее и масштабируемее, но его тяжело отозвать досрочно; opaque медленнее, зато отзывается мгновенно.
+**JWT** описывает формат. **Opaque** означает, что получатель не интерпретирует внутреннее представление. Даже JWT может быть непрозрачным для приложения-клиента, которое просто передаёт токен API.
 
-| Аспект | JWT | Opaque Token |
-|--------|-----|-------------|
-| **Структура** | Самодостаточный (header.payload.signature) | Случайная строка |
-| **Валидация** | Локально (проверка подписи) | Запрос к Authorization Server (introspection) |
-| **Отзыв** | Сложно (нужен blacklist или короткий TTL) | Просто (удалить из хранилища) |
-| **Масштабируемость** | Высокая (нет запроса при каждом вызове) | Ниже (запрос на каждую валидацию) |
-| **Размер** | Больше (содержит claims) | Компактнее |
-| **Утечка данных** | Claims видны (Base64, не шифрование!) | Нет данных |
+```text
+API A получает подписанный JWT и имеет доверенные ключи и правила его проверки.
+API B получает случайный идентификатор. Сведения о нём доступны B только через introspection.
+```
 
-Рекомендация: `JWT` — для [микросервисов](../architecture/microservices-interview.md) (масштабируемость), opaque — когда нужен мгновенный отзыв или токен содержит чувствительные данные.
+A может локально проверить подпись и утверждения. При этом обновление ключей может требовать сети, а для досрочного отзыва нужен источник актуального состояния. B обращается к AS за сведениями об идентификаторе. Такой подход не раскрывает клиенту профиль через открытые поля токена, но добавляет зависимость от доступности AS.
+
+В другой архитектуре получатель может иметь доступ к общему хранилищу или обращаться за статусом JWT. Время обнаружения отзыва зависит от распространения состояния и кешей. Формат сам по себе не гарантирует ни скорость, ни немедленный отзыв. См. [RFC 7662](https://www.rfc-editor.org/rfc/rfc7662.html) и [профиль access token](https://www.rfc-editor.org/rfc/rfc9068.html).
 
 ## Q15. Как ресурсный сервер валидирует `JWT`?
 
-Ресурсный сервер проверяет JWT **локально, без обращения к Authorization Server** — в этом и смысл JWT. Валидация идёт по шагам, и провал любого означает отказ:
+Ресурсный сервер определяет, какие токены предназначены именно ему. Далее приведён пример обычного Bearer API с ответами по RFC 6750 без дополнительного сокрытия ресурсов.
 
-1. **Подпись** — пересчитывается и сверяется публичным ключом (иначе токен подделан)
-2. **`exp`** — токен не истёк
-3. **`iss`** — выдан ожидаемым Authorization Server
-4. **`aud`** — предназначен именно этому сервису (защита от confused deputy)
-5. **`scope`** — достаточен для запрошенной операции
-
-Первые четыре провала дают `401`, недостаток scope — `403`:
+```text
+API orders принимает только свою аудиторию и требует orders:read.
+Токен X: aud = billing, scope = orders:read.
+Токен Y: aud = orders, scope = orders:write. Запись не включает чтение.
+Подпись, издатель, тип, время и остальные обязательные поля корректны.
+```
 
 ```mermaid
-flowchart TD
-    A[Получен JWT] --> B{Подпись валидна?}
-    B -->|Нет| Z[401 Unauthorized]
-    B -->|Да| C{exp > now?}
-    C -->|Нет| Z
-    C -->|Да| D{iss совпадает?}
-    D -->|Нет| Z
-    D -->|Да| E{aud содержит client_id?}
-    E -->|Нет| Z
-    E -->|Да| F{scope достаточен?}
-    F -->|Нет| Y[403 Forbidden]
-    F -->|Да| G[200 OK — доступ разрешён]
+flowchart LR
+    T[Токен] --> V[Проверка по профилю]
+    V --> A[Проверка полномочий]
+    A --> R[Доступ к объекту]
 ```
 
-Ресурсный сервер получает публичные ключи из **JWKS endpoint** (JSON Web Key Set):
+1. По настройкам API выбирают допустимые типы, алгоритмы, издателя и источник ключей. Для RFC 9068 проверяют тип `at+jwt` или `application/at+jwt`.
+2. Из доверенного набора JWKS подбирают совместимый открытый ключ, обычно по `kid`. Проверяют подпись библиотекой. Набор можно кешировать и обновлять при смене ключей.
+3. Проверяют обязательные поля профиля, точный `iss`, присутствие идентификатора API в `aud`, срок `exp` и при наличии `nbf` с согласованным допуском часов.
+4. Для принятого токена проверяют scope, права субъекта и доступ к запрошенному объекту.
 
-```
-GET https://auth.example.com/.well-known/jwks.json
+X предназначен другому API, поэтому типичный ответ 401 `invalid_token`. Y принят, но чтение не разрешено, поэтому ответ 403 `insufficient_scope`. Аудитория access token здесь обозначает API. У ID Token аудиторией служит клиент.
 
-{
-  "keys": [{
-    "kty": "RSA",
-    "kid": "key-1",
-    "n": "...",
-    "e": "AQAB",
-    "use": "sig",
-    "alg": "RS256"
-  }]
-}
-```
-
-Spring Security автоматически кэширует ключи и обновляет при появлении неизвестного `kid`.
+См. [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068.html#section-4), [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750.html#section-3.1) и [JWT в Spring Security](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html).
 
 ## Q16. Что такое `refresh token rotation`?
 
-`Refresh token rotation` — при каждом обновлении access token Authorization Server **выдаёт новый refresh token**, а старый немедленно инвалидирует. Зачем: refresh token долгоживущий, поэтому самый лакомый для кражи. Ротация превращает его в одноразовый, и главное — даёт **способ обнаружить кражу**: если кто-то использует уже отозванный токен, значит, его перехватили.
+При **ротации refresh token** сервер при успешном обновлении выдаёт новый refresh token и прекращает принимать предыдущий. Для обнаружения повторов сохраняют связь между выпусками в рамках одного разрешения (grant).
 
 ```mermaid
 sequenceDiagram
-    participant C as Client
-    participant AS as Authorization Server
-
-    C->>AS: POST /token { refresh_token: RT-1 }
-    AS->>AS: Инвалидировать RT-1
-    AS->>C: { access_token: AT-2, refresh_token: RT-2 }
-
-    Note over C,AS: Если злоумышленник попробует использовать RT-1
-
-    C->>AS: POST /token { refresh_token: RT-1 }
-    AS->>AS: RT-1 уже использован!<br/>Reuse Detection!
-    AS->>AS: Отозвать ВСЕ refresh tokens пользователя
-    AS->>C: 400 invalid_grant
+    participant C as Клиент
+    participant AS as Сервер авторизации
+    C->>AS: Обновление по R1
+    AS-->>C: Новый доступ и R2
+    Note over C: Ответ может не дойти до клиента
+    C->>AS: Ещё один запрос с R1
 ```
 
-**Reuse detection**: если уже использованный refresh token предъявляется повторно — это признак компрометации. Сервер отзывает **все** refresh tokens данного пользователя.
+По [RFC 9700](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14.2) при распознанном повторе сервер отзывает активный refresh token связанной цепочки. По одному повтору нельзя установить, кто сделал первый запрос. Причиной может оказаться потерянный ответ или параллельное обновление. Независимые входы пользователя не обязательно относятся к этой цепочке.
+
+Для публичных клиентов, которым выдают refresh token, RFC 9700 требует механизм обнаружения повторного предъявления посредством ротации либо привязку к отправителю. Реализация и гонки разобраны в Q33 и Q39.
 
 ## Q17. Как отзывать токены (token revocation)?
 
-Token revocation (`RFC 7009`) — стандартный endpoint, на который клиент отправляет токен, чтобы Authorization Server пометил его недействительным (например, при выходе пользователя):
+[RFC 7009](https://www.rfc-editor.org/rfc/rfc7009.html) описывает запрос клиента к AS на прекращение действия токена. Сервер с поддержкой этого стандарта обязан уметь отзывать refresh token и должен по возможности поддерживать отзыв access token.
 
-```
-POST /oauth2/revoke HTTP/1.1
-Content-Type: application/x-www-form-urlencoded
-
-token=<token_value>&
-token_type_hint=refresh_token&
-client_id=my-app&
-client_secret=***
+```text
+Клиент выходит из приложения. AS поддерживает отзыв по RFC 7009.
+API проверяет подпись и срок JWT локально. События отзыва в API не доставляются.
+До окончания действия access token осталось восемь минут.
 ```
 
-**Подвох с JWT:** отзыв на Authorization Server не помогает напрямую. JWT самодостаточен, и ресурсный сервер проверяет его локально, не спрашивая Authorization Server, — поэтому отозванный JWT остаётся «валидным» до своего `exp`. Это та самая цена за масштабируемость из Q14.
+Клиент обращается по HTTPS к адресу отзыва, проходит предусмотренную аутентификацию и передаёт форму с параметром `token`. Необязательный `token_type_hint` помогает поиску. При успешном отзыве и при недействительном токене возможен одинаковый HTTP 200. По этому ответу нельзя узнать, был ли токен ранее активен.
 
-Поэтому на практике отзыв JWT решают одним из трёх способов (или их комбинацией):
-
-1. **Короткий TTL** (5–15 мин) — окно, в котором отозванный токен ещё работает, минимально; самый простой подход
-2. **Blacklist в Redis** — ресурсный сервер на каждом запросе сверяет `jti` (JWT ID) со списком отозванных; точно, но возвращает сетевой запрос
-3. **Introspection** — ресурсный сервер спрашивает статус у Authorization Server; надёжно, но снижает масштабируемость (см. Q18)
+В примере отзыв у AS не меняет подпись уже выданного JWT. Если API должно прекратить приём раньше срока, нужно сверять статус, получать события либо проверять список отзыва, например по паре издатель и `jti`. Для списка определяют сроки хранения, задержку доставки и поведение при сбоях. Короткий срок лишь ограничивает ожидание. Завершение локальной сессии и выход у провайдера рассматривают отдельно.
 
 ## Q18. Что такое token introspection?
 
-Token introspection (`RFC 7662`) — endpoint, через который ресурсный сервер спрашивает у Authorization Server «жив ли этот токен и что в нём?». Нужен прежде всего для **opaque token**: такой токен — просто случайная строка, локально из него ничего не извлечь, поэтому единственный способ проверки — спросить у того, кто его выдал.
-
-Запрос (ресурсный сервер аутентифицируется своими credentials):
-
-```
-POST /oauth2/introspect HTTP/1.1
-Content-Type: application/x-www-form-urlencoded
-
-token=<opaque_token>&
-token_type_hint=access_token
-```
-
-Ответ:
+**Introspection** позволяет авторизованному получателю запросить у AS состояние токена и доступные ему метаданные. В [RFC 7662](https://www.rfc-editor.org/rfc/rfc7662.html#section-2.2) обязательным полем успешного ответа является логическое `active`. Остальные поля зависят от разрешений вызывающей стороны и политики AS.
 
 ```json
 {
   "active": true,
-  "scope": "read:orders write:orders",
-  "client_id": "service-a",
+  "scope": "orders:read",
+  "client_id": "planner",
   "sub": "user-123",
-  "exp": 1712840000,
-  "iat": 1712836400
+  "aud": "orders"
 }
 ```
 
-Конфигурация в Spring Security для opaque token:
+API заказов удостоверяется перед AS собственным способом, передаёт проверяемый токен через защищённый запрос и получает результат. В примере состояние положительное, но из него не следует право изменять заказ. API проверяет назначение, выданную область и доступ к конкретному объекту.
 
-```java
-@Bean
-public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
-    return http
-        .oauth2ResourceServer(oauth2 -> oauth2
-            .opaqueToken(opaque -> opaque
-                .introspectionUri("https://auth.example.com/oauth2/introspect")
-                .introspectionClientCredentials("rs-client", "rs-secret")
-            )
-        )
-        .build();
-}
-```
-
-**Компромисс:** introspection гарантирует актуальный статус токена (отозванный сразу виден как `active: false`), но платит за это **дополнительным сетевым запросом** к Authorization Server на каждый API-вызов — это узкое место под нагрузкой.
+Операция подходит и для ссылочных токенов, и для JWT, если сервер их поддерживает. Она не продлевает доступ. Недоступность AS отличается от ответа `active: false`. В обоих случаях при обязательной онлайн-проверке без запасного источника подтверждения доступ не предоставляют. Кеширование разобрано в Q38.
 
 ## Q19. Что такое token binding и `DPoP`?
 
-**Проблема, которую решают:** обычный Bearer token работает по принципу «предъявитель = владелец». Кто перехватил токен — тот и пользуется им, ключа или пароля больше не нужно. Token binding и `DPoP` привязывают токен к конкретному клиенту, превращая «предъявителя» в «доказавшего владение».
-
-**DPoP** (`Demonstrating Proof-of-Possession`, `RFC 9449`) — клиент один раз генерирует пару ключей, токен привязывается к публичному ключу, а при каждом запросе клиент прикладывает подпись приватным ключом:
+**Привязка к отправителю** означает, что предъявитель подтверждает владение определённым ключом. Здесь речь о sender-constrained tokens. DPoP (Demonstrating Proof of Possession) делает это на прикладном уровне. Альтернативой служит привязка к клиентскому сертификату в [mTLS](mtls-interview.md).
 
 ```mermaid
 sequenceDiagram
-    participant C as Client
-    participant AS as Authorization Server
-    participant RS as Resource Server
-
-    Note over C: Генерирует пару ключей (один раз)
-
-    C->>AS: POST /token + DPoP Proof (подписан приватным ключом)
-    AS->>C: Access Token (привязан к публичному ключу)
-
-    C->>RS: GET /api + Bearer token + DPoP Proof
-    Note over RS: Проверяет: DPoP Proof подписан<br/>тем же ключом, что и в токене
-    RS->>C: 200 OK
+    participant C as Клиент
+    participant AS as Сервер авторизации
+    participant R as API
+    C->>AS: Запрос токена с DPoP proof
+    AS-->>C: Токен типа DPoP
+    C->>R: Запрос защищённого ресурса
 ```
 
-**Итог:** даже перехваченный токен бесполезен — без приватного ключа клиента подделать DPoP-доказательство нельзя, и ресурсный сервер отвергнет запрос.
+Сервер связывает токен с отпечатком открытого ключа, например через `cnf.jkt`. Для запроса защищённого API клиент применяет схему `Authorization: DPoP <access_token>` и передаёт отдельное доказательство в заголовке `DPoP`. Оно подписано закрытым ключом клиента.
+
+API проверяет сам токен, подпись доказательства и соответствие ключа привязке. Проверки охватывают HTTP-метод (`htm`), целевой URI без query и фрагмента (`htu`), свежесть (`iat`), идентификатор доказательства (`jti`), хеш access token (`ath`) и при необходимости nonce сервера. Для обнаружения повторов нужна соответствующая политика учёта доказательств. Защита содержимого запроса по-прежнему требует TLS. См. [RFC 9449](https://www.rfc-editor.org/rfc/rfc9449.html#section-7).
 
 ## Q20. (!) Что такое `OpenID Connect` и чем он отличается от `OAuth2`?
 
-`OIDC` (`OpenID Connect`) — это тонкий слой **аутентификации** поверх `OAuth2`. `OAuth2` даёт доступ к ресурсам, но не сообщает, *кто* вошёл; `OIDC` устраняет этот пробел, добавляя `ID Token` с подтверждёнными данными о пользователе, стандартные scopes (`openid`, `profile`, `email`) и UserInfo endpoint. Проще говоря: «Войти через Google» — это `OIDC`, а не голый `OAuth2`.
-
-| Аспект | OAuth2 | OIDC |
-|--------|--------|------|
-| **Задача** | Авторизация (доступ к ресурсам) | Аутентификация (кто пользователь?) |
-| **Токен** | Access Token | Access Token + **ID Token** |
-| **Стандартные scopes** | Нет стандартных | `openid`, `profile`, `email` |
-| **UserInfo endpoint** | Нет | Да |
-| **Discovery** | Нет | `/.well-known/openid-configuration` |
+**OpenID Connect** добавляет к OAuth 2.0 стандартный способ сообщить клиенту о результате аутентификации пользователя. Клиент запрашивает `openid`. В потоке кода при успешном обмене он получает ID Token для себя и access token для разрешённых ресурсов.
 
 ```mermaid
-graph TD
-    A[OAuth2 — Авторизация] --> B[OIDC — Аутентификация]
-    B --> C[ID Token — JWT с данными о пользователе]
-    B --> D[UserInfo Endpoint]
-    B --> E[Discovery Document]
-    B --> F[Стандартные Claims — sub, email, name...]
+flowchart LR
+    U[Пользователь] --> C[Планировщик]
+    C --> L[Войти через провайдера]
+    C --> S[Прочитать календарь]
 ```
 
-Когда вы делаете "Login with Google" — это `OIDC` поверх `OAuth2`:
-1. Запрос с `scope=openid profile email`
-2. В ответе получаете `ID Token` с данными пользователя
-3. `Access Token` для вызова Google API
+Для входа клиент проверяет ID Token и связывает локальную запись с парой `iss` и `sub`. Для чтения календаря требуется access token с нужной аудиторией и правами. Дополнительные профильные данные могут прийти через UserInfo. Метаданные сервера доступны и в OAuth через RFC 8414, поэтому сам факт наличия Discovery не доказывает вход пользователя.
 
-Подробнее: [Паттерны аутентификации и авторизации](authentication-authorization-patterns-interview.md).
+См. [OIDC Core](https://openid.net/specs/openid-connect-core-1_0.html#CodeFlowAuth), [RFC 8414](https://www.rfc-editor.org/rfc/rfc8414.html) и [паттерны входа](authentication-authorization-patterns-interview.md).
 
 ## Q21. Какова структура `ID Token` в `OIDC`?
 
-`ID Token` — это всегда JWT, который Authorization Server выдаёт клиенту как «справку о личности» пользователя. В отличие от access token, он предназначен **для клиента** (чтобы тот узнал, кто вошёл), а не для вызова API. Содержит обязательный набор claims:
+**ID Token** представляет собой JWT с утверждениями об аутентификации. Получатель проверяет его в контексте своей регистрации и исходного запроса.
 
-```json
-{
-  "iss": "https://accounts.google.com",
-  "sub": "110169484474386276334",
-  "aud": "my-app.apps.googleusercontent.com",
-  "exp": 1712840000,
-  "iat": 1712836400,
-  "nonce": "abc123",
-  "at_hash": "HK6E_P6Dh8Y93mRNtsDB1Q",
-
-  "name": "Иван Петров",
-  "email": "ivan@example.com",
-  "email_verified": true,
-  "picture": "https://lh3.googleusercontent.com/...",
-  "locale": "ru"
-}
+```text
+OIDC Authorization Code. Клиент planner передал nonce n-17.
+ID Token получен от token endpoint, подписан доверенным ключом.
+Есть iss, sub, aud с единственным значением planner, exp, iat и nonce n-17.
+Нет at_hash. Срок и издатель верны. Дополнительных требований нет.
 ```
 
-Обязательные claims:
+В [OIDC Core](https://openid.net/specs/openid-connect-core-1_0.html#IDToken) обязательны `iss` (издатель), `sub` (субъект у издателя), `aud` (аудитория с идентификатором клиента), `exp` (окончание действия) и `iat` (время выдачи). Если отправлен `nonce`, он должен вернуться и совпасть. При запросе `max_age` нужен `auth_time`. Для нескольких аудиторий отдельно учитывают `azp` и доверие к дополнительным получателям.
 
-| Claim | Описание |
-|-------|----------|
-| `iss` | Издатель (URL Authorization Server) |
-| `sub` | Уникальный идентификатор пользователя |
-| `aud` | Client ID, для которого выдан |
-| `exp` | Время истечения |
-| `iat` | Время выдачи |
-| `nonce` | Защита от replay-атак (клиент генерирует) |
-| `at_hash` | Хэш access token (привязка ID Token к access token) |
-
-Важно: `ID Token` предназначен для **клиента**, не для Resource Server. Для доступа к API используется `access_token`.
+В указанном потоке отсутствие `at_hash` допустимо. Когда access token выдают вместе с ID Token непосредственно через authorization endpoint, условия для этого хеша другие. В примере нет основания отвергнуть ID Token из-за его отсутствия. Для обращения к API всё равно нужен access token. См. [валидацию ID Token](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation).
 
 ## Q22. Что такое `OIDC Discovery` и `UserInfo endpoint`?
 
-Это два стандартных endpoint OIDC, решающих разные задачи: **Discovery** избавляет от ручного прописывания URL-ов сервера, **UserInfo** отдаёт свежие данные о пользователе по access token.
+**Discovery** сообщает клиенту настройки провайдера. Начиная с доверенного issuer, клиент получает документ `/.well-known/openid-configuration` по правилам OIDC Discovery и сверяет значение issuer. Пример ниже показывает часть метаданных.
 
-**OIDC Discovery** — один JSON-документ по фиксированному адресу, из которого клиент узнаёт все остальные endpoint Authorization Server (authorize, token, jwks, userinfo) и его возможности:
-
-```
-GET https://auth.example.com/.well-known/openid-configuration
-
+```json
 {
-  "issuer": "https://auth.example.com",
-  "authorization_endpoint": "https://auth.example.com/oauth2/authorize",
-  "token_endpoint": "https://auth.example.com/oauth2/token",
-  "userinfo_endpoint": "https://auth.example.com/userinfo",
-  "jwks_uri": "https://auth.example.com/oauth2/jwks",
-  "scopes_supported": ["openid", "profile", "email"],
-  "response_types_supported": ["code"],
-  "grant_types_supported": ["authorization_code", "client_credentials", "refresh_token"],
-  "subject_types_supported": ["public"],
-  "id_token_signing_alg_values_supported": ["RS256"]
+  "issuer": "https://auth.example.org",
+  "authorization_endpoint": "https://auth.example.org/oauth2/authorize",
+  "token_endpoint": "https://auth.example.org/oauth2/token",
+  "jwks_uri": "https://auth.example.org/oauth2/jwks",
+  "userinfo_endpoint": "https://auth.example.org/userinfo"
 }
 ```
 
-В Spring Security достаточно указать `issuer-uri` — все endpoints обнаружатся автоматически.
+**UserInfo** возвращает разрешённые сведения о пользователе по подходящему access token. Клиент обязан сверить `sub` ответа с `sub` проверенного ID Token. Если идентификаторы различаются, использовать атрибуты ответа нельзя.
 
-**UserInfo endpoint** — получение данных пользователя по access token:
-
+```json
+{"sub":"user-123","name":"Иван","email_verified":true}
 ```
-GET /userinfo
-Authorization: Bearer <access_token>
 
-{
-  "sub": "user-123",
-  "name": "Иван Петров",
-  "email": "ivan@example.com",
-  "email_verified": true
-}
-```
+В Spring настройка `issuer-uri` позволяет получить метаданные поддерживаемого провайдера. Конкретные атрибуты зависят от доступных данных и разрешений. См. [OIDC Discovery](https://openid.net/specs/openid-connect-discovery-1_0.html#ProviderConfig) и [UserInfo](https://openid.net/specs/openid-connect-core-1_0.html#UserInfo).
 
 ## Q23. (!) Как настроить `OAuth2 Login` в `Spring Security`?
 
-В Spring Security `OAuth2 Login` сводится к двум вещам: описать провайдера (`registration` + `provider`) в `application.yml` и включить `.oauth2Login()` в фильтр-чейне. Всё остальное (редиректы, обмен кода, PKCE, чтение UserInfo) Spring берёт на себя. Полная конфигурация для "Login with Google":
+Для входа через провайдера приложение выступает OAuth-клиентом. В Spring Boot подключают поддержку OAuth2 Client, задают регистрацию клиента и параметры провайдера. В этом примере используется OIDC.
 
 ```yaml
-# application.yml
 spring:
   security:
     oauth2:
       client:
         registration:
-          google:
-            client-id: ${GOOGLE_CLIENT_ID}
-            client-secret: ${GOOGLE_CLIENT_SECRET}
-            scope: openid, profile, email
-            redirect-uri: "{baseUrl}/login/oauth2/code/{registrationId}"
-          keycloak:
-            client-id: my-app
-            client-secret: ${KEYCLOAK_SECRET}
-            scope: openid, profile
+          planner:
+            provider: company
+            client-id: planner
+            client-secret: ${PLANNER_CLIENT_SECRET}
             authorization-grant-type: authorization_code
+            redirect-uri: "{baseUrl}/login/oauth2/code/{registrationId}"
+            scope: openid, profile
         provider:
-          keycloak:
-            issuer-uri: https://keycloak.example.com/realms/my-realm
+          company:
+            issuer-uri: https://auth.example.org
 ```
 
+При внешнем адресе `https://app.example.org` регистрируют у провайдера `https://app.example.org/login/oauth2/code/planner`. Запуск входа по умолчанию доступен через `/oauth2/authorization/planner`. За обратным прокси проверяют корректность внешнего базового адреса.
+
 ```java
-@Configuration
-@EnableWebSecurity
-public class SecurityConfig {
-
-    @Bean
-    public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
-        return http
-            .authorizeHttpRequests(auth -> auth
-                .requestMatchers("/", "/public/**").permitAll()
-                .anyRequest().authenticated()
-            )
-            .oauth2Login(oauth2 -> oauth2
-                .loginPage("/login")
-                .userInfoEndpoint(userInfo -> userInfo
-                    .userService(customOAuth2UserService())
-                )
-                .successHandler((request, response, authentication) -> {
-                    response.sendRedirect("/dashboard");
-                })
-            )
-            .build();
-    }
-
-    @Bean
-    public OAuth2UserService<OAuth2UserRequest, OAuth2User> customOAuth2UserService() {
-        DefaultOAuth2UserService delegate = new DefaultOAuth2UserService();
-        return request -> {
-            OAuth2User user = delegate.loadUser(request);
-            // Маппинг на локального пользователя, создание аккаунта и т.д.
-            return user;
-        };
-    }
+@Bean
+SecurityFilterChain login(HttpSecurity http) throws Exception {
+    return http.authorizeHttpRequests(a -> a
+            .requestMatchers("/", "/public/**").permitAll()
+            .anyRequest().authenticated())
+        .oauth2Login(withDefaults())
+        .build();
 }
 ```
 
-Подробнее о конфигурации: [Spring Security](../frameworks/spring/spring-security-interview.md).
+Здесь и далее `withDefaults` импортирован статически из `org.springframework.security.config.Customizer`. Используется стандартная страница входа. Для своей страницы надо реализовать доступный маршрут и ссылку начала входа.
+
+При scope `openid` настройку загрузки профиля выполняют через `oidcUserService`. Для обычного OAuth-провайдера используется `userService`. Параметры Google можно взять из встроенного профиля, для Keycloak задают issuer конкретного realm. В стандартном resolver PKCE применяется для публичной регистрации без секрета с методом `none` либо при `requireProofKey=true` для гранта кода. Итоговые параметры согласуют с провайдером.
+
+См. [OAuth2 Login](https://docs.spring.io/spring-security/reference/servlet/oauth2/login/core.html), [условия PKCE](https://docs.spring.io/spring-security/reference/servlet/oauth2/client/authorization-grants.html) и [Spring Security](../frameworks/spring/spring-security-interview.md).
 
 ## Q24. (!) Как настроить `Resource Server` с JWT в `Spring Security`?
 
-Минимум — указать `issuer-uri` (или `jwk-set-uri`): по нему Spring сам найдёт JWKS и будет валидировать подпись, `iss` и `exp`. Дальше обычно добавляют две вещи: `STATELESS`-сессии (токен в каждом запросе, сервер ничего не помнит) и **converter**, который маппит claims вроде `roles` в `GrantedAuthority` для `@PreAuthorize`.
+В приложении с поддержкой OAuth2 Resource Server и JOSE задают доверенного издателя и аудиторию API. В примере используются собственный профиль JWT и стандартный преобразователь scope вместе с отдельным преобразователем ролей.
+
+```text
+Spring Security 7.2. Включена @EnableMethodSecurity.
+Проверенный JWT для orders содержит roles=["ADMIN"] и scope="admin:read".
+Метод требует hasRole('ADMIN') and hasAuthority('SCOPE_admin:read').
+Сейчас единственный JwtGrantedAuthoritiesConverter читает roles с префиксом ROLE_.
+```
+
+Текущий конвертер даёт только `ROLE_ADMIN`. Условие метода не выполняется. Оба набора полномочий нужны одновременно.
 
 ```yaml
-# application.yml
 spring:
   security:
     oauth2:
       resourceserver:
         jwt:
-          issuer-uri: https://auth.example.com
-          # или jwk-set-uri: https://auth.example.com/oauth2/jwks
+          issuer-uri: https://auth.example.org
+          audiences: [orders]
 ```
 
+Когда Boot создаёт декодер по настройкам, `issuer-uri` позволяет получить метаданные и проверить издателя. Одно значение `jwk-set-uri` задаёт источник ключей и само по себе не задаёт ожидаемый `iss`. Можно указать оба адреса. Для собственного `JwtDecoder` правила настраивают в нём явно, в том числе обязательность полей выбранного профиля.
+
 ```java
-@Configuration
-@EnableWebSecurity
-@EnableMethodSecurity
-public class ResourceServerConfig {
+static JwtAuthenticationConverter converter() {
+    var roles = new JwtGrantedAuthoritiesConverter();
+    roles.setAuthoritiesClaimName("roles");
+    roles.setAuthorityPrefix("ROLE_");
+    var converter = new JwtAuthenticationConverter();
+    converter.setJwtGrantedAuthoritiesConverter(
+        new DelegatingJwtGrantedAuthoritiesConverter(
+            new JwtGrantedAuthoritiesConverter(), roles));
+    return converter;
+}
 
-    @Bean
-    public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
-        return http
-            .authorizeHttpRequests(auth -> auth
-                .requestMatchers("/api/public/**").permitAll()
-                .requestMatchers("/api/admin/**").hasRole("ADMIN")
-                .anyRequest().authenticated()
-            )
-            .oauth2ResourceServer(oauth2 -> oauth2
-                .jwt(jwt -> jwt
-                    .jwtAuthenticationConverter(jwtAuthenticationConverter())
-                )
-            )
-            .sessionManagement(session ->
-                session.sessionCreationPolicy(SessionCreationPolicy.STATELESS)
-            )
-            .csrf(csrf -> csrf.disable()) // Stateless API — CSRF не нужен
-            .build();
-    }
-
-    @Bean
-    public JwtAuthenticationConverter jwtAuthenticationConverter() {
-        JwtGrantedAuthoritiesConverter grantedAuthorities =
-            new JwtGrantedAuthoritiesConverter();
-        // Маппинг claim "roles" → GrantedAuthority
-        grantedAuthorities.setAuthoritiesClaimName("roles");
-        grantedAuthorities.setAuthorityPrefix("ROLE_");
-
-        JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
-        converter.setJwtGrantedAuthoritiesConverter(grantedAuthorities);
-        return converter;
-    }
+@Bean
+SecurityFilterChain api(HttpSecurity http) throws Exception {
+    return http.authorizeHttpRequests(a -> a.anyRequest().authenticated())
+        .oauth2ResourceServer(o -> o.jwt(j ->
+            j.jwtAuthenticationConverter(converter())))
+        .build();
 }
 ```
 
-Использование в контроллере:
+В приложении с `@EnableMethodSecurity` защищаем метод контроллера.
 
 ```java
-@RestController
-@RequestMapping("/api/users")
-public class UserController {
-
-    @GetMapping("/me")
-    public Map<String, Object> getCurrentUser(@AuthenticationPrincipal Jwt jwt) {
-        return Map.of(
-            "sub", jwt.getSubject(),
-            "email", jwt.getClaimAsString("email"),
-            "roles", jwt.getClaimAsStringList("roles"),
-            "expiresAt", jwt.getExpiresAt()
-        );
-    }
-
-    @GetMapping("/admin")
-    @PreAuthorize("hasRole('ADMIN') and hasAuthority('SCOPE_admin:read')")
-    public String adminEndpoint() {
-        return "Admin content";
-    }
+@GetMapping("/admin")
+@PreAuthorize("hasRole('ADMIN') and hasAuthority('SCOPE_admin:read')")
+public String read() {
+    return "ok";
 }
 ```
+
+Для чтения субъекта можно принять `@AuthenticationPrincipal Jwt jwt` и вызвать `jwt.getSubject()`. Необязательные поля профиля проверяют на отсутствие. Если аутентификация API не опирается на сессию, можно задать `SessionCreationPolicy.STATELESS`. Необходимость защиты CSRF зависит от автоматически отправляемых браузером данных, одного STATELESS для решения недостаточно.
+
+См. [проверку JWT и преобразование полномочий](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html).
 
 ## Q25. Как реализовать `OAuth2` в микросервисной архитектуре?
 
+Сначала определяют, **от чьего имени** вызывается следующий сервис и для какого API выдан токен.
+
 ```mermaid
-graph TD
-    U[Пользователь] --> GW[API Gateway]
-    GW -->|JWT в заголовке| S1[Service A]
-    GW -->|JWT в заголовке| S2[Service B]
-    S1 -->|Client Credentials| S3[Service C]
-    S2 -->|Client Credentials| S3
-
-    AS[Authorization Server<br/>Keycloak / Spring Auth Server] -.->|JWKS| GW
-    AS -.->|JWKS| S1
-    AS -.->|JWKS| S2
-    AS -.->|Token| S3
-
-    subgraph "JWT валидация — локальная"
-        GW
-        S1
-        S2
-    end
+flowchart LR
+    U[Пользователь] --> G[Gateway]
+    G --> A[Orders]
+    A --> B[Billing]
+    AS[Общий издатель] -.-> A
+    AS -.-> B
 ```
 
-Базовая идея: **один Authorization Server, общий JWKS, каждый сервис — это Resource Server**, валидирующий JWT локально. Тогда между сервисами нужно как-то передавать контекст пользователя — для этого есть несколько паттернов:
-
-1. **Token relay** — API Gateway пробрасывает JWT пользователя downstream-сервисам как есть (просто и быстро, но токен виден всем по цепочке)
-2. **Token exchange** (`RFC 8693`) — Gateway обменивает токен пользователя на токен с урезанным scope для конкретного сервиса (least privilege на каждом шаге)
-3. **Client Credentials** — для вызовов «от своего имени», где пользователя нет (фоновые задачи, межсервисные интеграции)
-4. **Общий JWKS** — все сервисы доверяют одному `issuer-uri` и валидируют JWT одним набором публичных ключей
-
-Пример проброса токена через `WebClient`:
-
-```java
-@Bean
-public WebClient webClient(OAuth2AuthorizedClientManager clientManager) {
-    var oauth2 = new ServletOAuth2AuthorizedClientExchangeFilterFunction(clientManager);
-    oauth2.setDefaultOAuth2AuthorizedClient(true); // Relay текущий токен
-    return WebClient.builder()
-        .apply(oauth2.oauth2Configuration())
-        .build();
-}
+```text
+У Orders есть пользовательский токен с единственной аудиторией orders.
+Billing принимает только аудиторию billing и требует контекст пользователя.
+Общий AS поддерживает обмен токенов для этого делегирования.
 ```
 
-Подробнее о межсервисном взаимодействии: [Микросервисы](../architecture/microservices-interview.md), [Spring Security](../frameworks/spring/spring-security-interview.md).
+Здесь нужен токен для Billing. Orders может запросить у AS обмен по RFC 8693, указав целевой ресурс и минимальные полномочия. AS проверяет право на такое делегирование. Billing самостоятельно проверяет новый токен, аудиторию, полномочия и доступ к объекту. Общий набор JWKS упрощает проверку подписей, но не делает токены взаимозаменяемыми.
+
+- **Token relay** применим, если исходный токен разрешено передавать дальше, он уже предназначен целевому сервису и выполняются требования привязки.
+- **Client Credentials** подходит для технического вызова от самого сервиса. Его одного недостаточно для подтверждения прав пользователя.
+- **Token exchange** позволяет получить другой токен, если это поддержано политикой. Уменьшение scope нужно обеспечить при выдаче.
+
+Для явной передачи в WebClient заранее проверяют назначение токена и фиксируют доверенный адрес. Для текущей аутентификации ресурсного сервера в servlet-приложении есть `ServletBearerExchangeFilterFunction`. Фильтр предназначают только конкретному получателю. `OAuth2AuthorizedClientManager` решает другую задачу, управляя авторизованными клиентами.
+
+См. [RFC 8693](https://www.rfc-editor.org/rfc/rfc8693.html), [Spring Bearer Tokens](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/bearer-tokens.html) и [микросервисы](../architecture/microservices-interview.md).
 
 ## Q26. Как настроить `Spring Authorization Server`?
 
-`Spring Authorization Server` — официальная реализация Authorization Server от команды Spring Security. Позволяет поднять свой OAuth2/OIDC-провайдер (как Keycloak, но на Spring-стеке) вместо использования внешнего. Минимальная конфигурация — это три бина: фильтр-чейн с применённой security по умолчанию, репозиторий зарегистрированных клиентов и источник ключей для подписи JWT.
+**Spring Authorization Server** реализует сервер выдачи токенов. В Spring Security 7 поддержка входит в линейку Spring Security. Она нужна, если команда отвечает за регистрацию клиентов, процесс выдачи, ключи и жизненный цикл разрешений. Подключение к готовому провайдеру рассмотрено в Q23.
 
-```xml
-<!-- pom.xml -->
-<dependency>
-    <groupId>org.springframework.security</groupId>
-    <artifactId>spring-security-oauth2-authorization-server</artifactId>
-</dependency>
+```text
+Организация сама регистрирует клиентов и выдаёт им подписанные токены.
+Нужны вход пользователя через форму и метаданные OIDC.
+Используется Spring Security 7.2, внешнего провайдера нет.
 ```
+
+Для этой конфигурации определяют зарегистрированных клиентов, источник пользовательской аутентификации, настройки issuer и ключи. В цепочке фильтров включают протоколы сервера и отдельно OIDC. Для работы UserInfo требуется декодер JWT. Метаданные открытых ключей публикуются при наличии подходящего `JWKSource`.
 
 ```java
-@Configuration
-public class AuthServerConfig {
-
-    @Bean
-    @Order(1)
-    public SecurityFilterChain authServerFilterChain(HttpSecurity http) throws Exception {
-        OAuth2AuthorizationServerConfiguration.applyDefaultSecurity(http);
-        http.getConfigurer(OAuth2AuthorizationServerConfigurer.class)
-            .oidc(Customizer.withDefaults()); // Включаем OIDC
-
-        return http
-            .exceptionHandling(e -> e
-                .defaultAuthenticationEntryPointFor(
-                    new LoginUrlAuthenticationEntryPoint("/login"),
-                    new MediaTypeRequestMatcher(MediaType.TEXT_HTML)
-                )
-            )
-            .build();
-    }
-
-    @Bean
-    public RegisteredClientRepository registeredClientRepository() {
-        RegisteredClient webClient = RegisteredClient.withId(UUID.randomUUID().toString())
-            .clientId("web-app")
-            .clientSecret("{noop}secret")
-            .clientAuthenticationMethod(ClientAuthenticationMethod.CLIENT_SECRET_BASIC)
-            .authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)
-            .authorizationGrantType(AuthorizationGrantType.REFRESH_TOKEN)
-            .redirectUri("http://localhost:8080/login/oauth2/code/web-app")
-            .scope(OidcScopes.OPENID)
-            .scope(OidcScopes.PROFILE)
-            .tokenSettings(TokenSettings.builder()
-                .accessTokenTimeToLive(Duration.ofMinutes(15))
-                .refreshTokenTimeToLive(Duration.ofDays(7))
-                .reuseRefreshTokens(false) // Rotation
-                .build())
-            .build();
-
-        return new InMemoryRegisteredClientRepository(webClient);
-    }
-
-    @Bean
-    public JWKSource<SecurityContext> jwkSource() throws Exception {
-        RSAKey rsaKey = generateRsaKey();
-        JWKSet jwkSet = new JWKSet(rsaKey);
-        return (selector, ctx) -> selector.select(jwkSet);
-    }
-
-    @Bean
-    public AuthorizationServerSettings authorizationServerSettings() {
-        return AuthorizationServerSettings.builder()
-            .issuer("https://auth.example.com")
-            .build();
-    }
+@Bean
+SecurityFilterChain server(HttpSecurity http) throws Exception {
+    return http.authorizeHttpRequests(a -> a.anyRequest().authenticated())
+        .formLogin(withDefaults())
+        .oauth2AuthorizationServer(as -> as.oidc(withDefaults()))
+        .build();
 }
 ```
+
+В старых примерах встречается `applyDefaultSecurity`. Для приведённой версии используем DSL из [руководства Spring Security](https://docs.spring.io/spring-security/reference/servlet/oauth2/authorization-server/getting-started.html). Пример остальных компонентов и границы учебной конфигурации приведены в Q41.
 
 ## Q27. (!) Какие основные угрозы существуют для `OAuth2`?
 
-Угрозы в `OAuth2` крутятся вокруг трёх вещей: **перехвата кода/токена при передаче**, **подмены клиента или redirect_uri** и **повторного использования украденного токена**. Знание защиты для каждой — частый вопрос на собеседовании:
+Риски различаются по стадии обработки. Для веб-приложения с серверным клиентом рассмотрим три независимых требования.
 
-| Угроза | Описание | Защита |
-|--------|----------|--------|
-| **Authorization Code Interception** | Перехват code при redirect | PKCE, HTTPS, exact redirect_uri match |
-| **CSRF** | Подмена callback-запроса | `state` parameter |
-| **Token Leakage** | Утечка токена из URL, логов, referrer | Не передавать в URL, короткий TTL |
-| **Open Redirect** | Злоумышленник подставляет свой redirect_uri | Whitelist redirect_uri, exact match |
-| **Token Replay** | Повторное использование перехваченного токена | DPoP, token binding, short TTL |
-| **Refresh Token Theft** | Кража refresh token | Rotation + reuse detection, httpOnly cookie |
-| **Client Impersonation** | Подделка client_id | Client authentication (secret, mTLS) |
-| **Scope Escalation** | Запрос больших scope, чем разрешено | Валидация scope на Authorization Server |
+```text
+Сервер авторизации должен вернуть ответ только на зарегистрированный HTTPS-адрес.
+Обмен кода должен быть связан с исходным запросом через PKCE.
+Клиент выбрал одноразовый state для связи callback с браузером.
+```
 
-Подробнее об угрозах: [OWASP Top 10](owasp-top10-interview.md), [Безопасность приложений](application-security-interview.md).
+AS точно сопоставляет адрес возврата и проверяет PKCE при обмене. Клиент сверяет state с сохранённой операцией в этом браузере. При работе с несколькими издателями нужно удостовериться, что ответ получен от ожидаемого AS. Сам обработчик возврата не должен перенаправлять пользователя на произвольные адреса.
+
+После выдачи работают другие меры. Для предотвращения раскрытия токенов исключают их из URL и журналов. Для подтверждения отправителя используют DPoP или mTLS. Права ограничивают при выдаче и проверяют в API. Для конфиденциального клиента нужна собственная аутентификация, поскольку `client_id` служит идентификатором. Для refresh token выбирают защиту от повторов.
+
+См. [RFC 9700](https://www.rfc-editor.org/rfc/rfc9700.html), [OWASP Top 10](owasp-top10-interview.md) и [безопасность приложений](application-security-interview.md).
 
 ## Q28. Как работает `state` parameter и зачем он нужен?
 
-`state` — случайное криптостойкое значение, которое клиент генерирует перед редиректом на авторизацию и проверяет в callback. Его задача — **связать запрос авторизации с конкретной сессией пользователя** и тем самым защититься от CSRF: если `state` из callback не совпадает с сохранённым, значит, ответ пришёл не на наш запрос, и его надо отбросить.
+Если клиент использует **state** для защиты callback от CSRF, он создаёт непредсказуемое одноразовое значение, привязывает его к операции и браузеру и передаёт AS. Сервер возвращает то же значение. Клиент сверяет его до обмена кода.
 
 ```mermaid
 sequenceDiagram
-    participant C as Client
-    participant AS as Authorization Server
-
-    C->>C: Генерирует state = SecureRandom<br/>Сохраняет в session/cookie
-    C->>AS: GET /authorize?...&state=xYz9kL...
-
-    Note over AS: Авторизация пользователя
-
-    AS->>C: GET /callback?code=AUTH_CODE&state=xYz9kL...
-    C->>C: Проверяет: state из callback == state из session?
-    Note over C: Если не совпадает → отклоняет запрос<br/>(возможная CSRF-атака)
+    participant B as Браузер
+    participant C as Клиент
+    participant AS as Провайдер
+    B->>C: Начат вход в первой вкладке
+    C-->>B: Переход к AS со state A
+    B->>C: Начат вход во второй вкладке
+    C-->>B: Переход к AS со state B
+    AS-->>B: Ответ для первой вкладки
+    B->>C: Callback со state A
 ```
 
-Без `state` злоумышленник может подставить свой authorization code в callback URL жертвы, привязав аккаунт жертвы к аккаунту злоумышленника у провайдера.
+Чтобы поддержать обе операции, клиент хранит две записи с ограниченным сроком, ожидаемым провайдером, адресом возврата, verifier и при необходимости nonce. Ответ A должен найти и однократно использовать запись A в этом браузере. Единственный слот, перезаписанный значением B, приведёт к ложному отказу. Если запись отсутствует, истекла или не совпала, обмен не продолжают.
+
+В state не помещают токены или произвольный адрес перехода. Роль PKCE или OIDC nonce в защите от CSRF зависит от соблюдения условий [RFC 9700](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.7). Это не защита всех следующих запросов с cookie.
 
 ## Q29. Чеклист безопасности `OAuth2` для production
 
-Сводный чеклист, который удобно проговорить на собеседовании. Все пункты сводятся к трём принципам: **не дать токену утечь**, **минимизировать ущерб, если утёк**, и **уметь это заметить**.
+Для выпуска проверяют всю цепочку от регистрации до прекращения доступа.
 
-1. **HTTPS везде** — authorization endpoint, token endpoint, redirect URI, resource server
-2. **PKCE для всех клиентов** (не только public)
-3. **Exact match redirect_uri** — без wildcard, без open redirect
-4. **state parameter** — криптостойкий, одноразовый
-5. **Короткий TTL access token** — 15–60 минут
-6. **Refresh token rotation** с reuse detection
-7. **Хранение секретов** — secrets manager, не в коде
-8. **Валидация JWT** — проверять `iss`, `aud`, `exp`, `scope`
-9. **Безопасное хранение токенов** — `httpOnly` + `Secure` + `SameSite=Strict` cookies
-10. **Мониторинг** — аномальное количество token requests, неудачные авторизации
-11. **Ротация ключей** — периодическая смена signing keys (JWKS поддерживает множественные `kid`)
-12. **Не логировать токены** — маскировать в логах
-
-```java
-// Пример: кастомный фильтр для маскирования токенов в логах
-@Component
-public class TokenMaskingFilter extends OncePerRequestFilter {
-
-    @Override
-    protected void doFilterInternal(HttpServletRequest request,
-                                     HttpServletResponse response,
-                                     FilterChain chain) throws ServletException, IOException {
-        String auth = request.getHeader("Authorization");
-        if (auth != null && auth.startsWith("Bearer ")) {
-            MDC.put("token_hint", auth.substring(7, Math.min(15, auth.length())) + "...");
-        }
-        try {
-            chain.doFilter(request, response);
-        } finally {
-            MDC.remove("token_hint");
-        }
-    }
-}
+```text
+Серверный веб-клиент и отдельное API. Используется код с PKCE и HTTPS.
+Нужно ограничить доступ к заказам, исключить токены из журналов
+и заметить рост отказов, сохранив возможность связать события одного запроса.
 ```
+
+1. **Клиент.** Зарегистрировать точные адреса, настроить S256, проверку связи callback с запросом и защиту клиентских ключей в хранилище секретов.
+2. **Канал и хранение.** Использовать HTTPS на внешних адресах. Передавать bearer в Authorization. В BFF хранить токены на сервере. Для cookie сессии задать Secure, HttpOnly и совместимый с возвратом SameSite, защитить операции изменения от CSRF.
+3. **Права.** Запрашивать минимальный scope. Проверять тип токена, алгоритм, подпись, издателя, аудиторию, сроки и объектные права. Срок выбирать по допустимому времени доступа и возможностям отзыва.
+4. **Обновление.** Согласовать смену ключей и время доступности старых открытых ключей для проверки действующих выпусков. Определить порядок отзыва, защиты refresh token и повторного входа.
+5. **Наблюдаемость.** Считать отказы по этапам и причинам, отслеживать ошибки обновления ключей и статуса. Использовать сгенерированный идентификатор запроса. Исключить значения токенов, их части, коды и заголовки аутентификации из логов, трасс и отчётов об ошибках.
+
+Для приёмки нужны отдельные проверки на искусственных данных. Например, вход в приложение может работать, а API обязано отвергать токен с чужой аудиторией. См. [RFC 9700](https://www.rfc-editor.org/rfc/rfc9700.html#section-2) и [управление секретами](secrets-management-interview.md).
 
 ## Q30. Как тестировать `OAuth2` в `Spring Boot`?
 
-Главный принцип: **не ходить к настоящему Authorization Server в тестах**. Для быстрых тестов подделывают сам результат аутентификации через `spring-security-test` (`jwt()`, `@WithMockUser`), а для интеграционных — поднимают мок Authorization Server или Keycloak в Testcontainers.
+Тест выбирают по тому, какую часть обработки он должен проверить.
 
-**Unit-тесты** с `@WithMockUser` и `SecurityMockMvcRequestPostProcessors` — токен не настоящий, но Spring Security видит «аутентифицированного» пользователя с нужными правами:
-
-```java
-@WebMvcTest(UserController.class)
-class UserControllerTest {
-
-    @Autowired
-    private MockMvc mockMvc;
-
-    @Test
-    void shouldReturnUserInfo() throws Exception {
-        mockMvc.perform(get("/api/users/me")
-                .with(jwt()
-                    .jwt(builder -> builder
-                        .subject("user-123")
-                        .claim("email", "ivan@example.com")
-                        .claim("roles", List.of("ROLE_USER"))
-                    )
-                ))
-            .andExpect(status().isOk())
-            .andExpect(jsonPath("$.sub").value("user-123"))
-            .andExpect(jsonPath("$.email").value("ivan@example.com"));
-    }
-
-    @Test
-    void shouldRejectWithoutToken() throws Exception {
-        mockMvc.perform(get("/api/users/me"))
-            .andExpect(status().isUnauthorized());
-    }
-
-    @Test
-    void shouldCheckScope() throws Exception {
-        mockMvc.perform(get("/api/users/admin")
-                .with(jwt()
-                    .authorities(new SimpleGrantedAuthority("ROLE_USER"))
-                ))
-            .andExpect(status().isForbidden());
-    }
-}
+```text
+GET /admin требует роль ADMIN и scope admin:read. Подключены фильтры и Method Security.
+Первый тест должен изолировать правило доступа.
+Второй должен пройти через настоящий JwtDecoder и преобразование claims из Q24.
+Внешний сервер авторизации недоступен.
 ```
 
-**Интеграционные тесты** с `MockOAuth2Server` (Testcontainers-подход):
+Для первого уровня подходят MockMvc и `spring-security-test`. Два полномочия передаются явно. Негативные случаи с каждым из них по отдельности проверяют обе части выражения.
 
 ```java
-@SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
-class OAuth2IntegrationTest {
+mvc.perform(get("/admin").with(jwt().authorities(
+        new SimpleGrantedAuthority("ROLE_ADMIN"),
+        new SimpleGrantedAuthority("SCOPE_admin:read"))))
+    .andExpect(status().isOk());
 
-    // Мок Authorization Server
-    static MockWebServer mockAuthServer = new MockWebServer();
-
-    @DynamicPropertySource
-    static void properties(DynamicPropertyRegistry registry) {
-        registry.add("spring.security.oauth2.resourceserver.jwt.jwk-set-uri",
-            () -> mockAuthServer.url("/jwks").toString());
-    }
-
-    @Autowired
-    private TestRestTemplate restTemplate;
-
-    @Test
-    void shouldValidateJwt() {
-        // Генерация тестового JWT с реальной подписью
-        String jwt = generateTestJwt("user-123", List.of("ROLE_USER"));
-
-        var headers = new HttpHeaders();
-        headers.setBearerAuth(jwt);
-
-        ResponseEntity<String> response = restTemplate.exchange(
-            "/api/users/me", HttpMethod.GET,
-            new HttpEntity<>(headers), String.class);
-
-        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
-    }
-}
+mvc.perform(get("/admin").with(jwt().authorities(
+        new SimpleGrantedAuthority("ROLE_ADMIN"))))
+    .andExpect(status().isForbidden());
 ```
 
-Инструменты:
-- `spring-security-test` — `jwt()`, `@WithMockUser`, `@WithOAuth2Login`
-- [Keycloak Testcontainers](https://www.testcontainers.org/) — интеграционные тесты с реальным Authorization Server
-- Postman / OAuth2 Playground — ручное тестирование flows
+`jwt()` задаёт готовую аутентификацию. Он не доказывает корректность подписи или производственного конвертера. `@WithMockUser` задаёт обычного пользователя, а для клиентского входа существуют `oauth2Login()` и `oidcLogin()`. В MVC-срез импортируют рабочую конфигурацию, включая Method Security и нужные зависимости.
+
+Для второго уровня локальный тестовый издатель подписывает JWT одноразовой тестовой парой. В MockMvc передают заголовок Bearer, а декодеру дают соответствующий открытый ключ и валидаторы. Для проверки загрузки JWKS нужен отдельный локальный HTTP-стенд с документом ключей. Полный вход можно проверить на изолированном провайдере, например Keycloak в Testcontainers.
+
+На стенде Security 7.2 при действующем токене для orders оба полномочия дали 200, только роль или только scope дали 403. Другая либо отсутствующая аудитория, другой issuer, истёкший срок вне допуска и отсутствие токена дали 401. Внешнего провайдера этот тест не проверяет. См. [Spring Security Test](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html).
 
 ## Q31. (!) Что изменилось в `OAuth 2.1` по сравнению с `OAuth 2.0`?
 
-`OAuth 2.1` — консолидированная спецификация, которая убирает устаревшие и небезопасные механизмы из `OAuth 2.0`.
+Сравниваем исходный RFC 6749 и [проект OAuth 2.1 редакции 18](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-v2-1-18#section-10). Действующая практика OAuth 2.0 уже учитывает RFC 9700.
 
 ### Ключевые изменения
 
-| Аспект | OAuth 2.0 | OAuth 2.1 |
-|--------|-----------|-----------|
-| `Implicit Grant` | Поддерживается | **Удалён** |
-| `Resource Owner Password Credentials` | Поддерживается | **Удалён** |
-| `PKCE` | Опционален | **Обязателен** для всех публичных клиентов |
-| `redirect_uri` | Частичное совпадение | **Точное совпадение** |
-| `Refresh Token` для публичных клиентов | Долгоживущие | **Ротация обязательна** |
-| Bearer token в URI | Разрешён | **Запрещён** (только в заголовке) |
+```text
+Публичное веб-приложение переходит с Implicit на поток кода.
+Сервер поддерживает S256, refresh token не выдаётся.
+Сервис принимает Bearer в заголовке Authorization.
+```
+
+Для такого клиента выбирают код с PKCE S256, регистрируют точный адрес возврата и передают access token в заголовке Authorization. Передача bearer в query исключена. Для публичных клиентов с refresh token предусматривают привязку к отправителю или ротацию. Отдельные правила действуют для динамического порта loopback у нативных приложений.
 
 ### Почему удалён Implicit Grant
 
-```
-Проблема Implicit Flow:
-1. Access Token передаётся в URL-фрагменте (#access_token=...)
-2. Фрагмент попадает в логи браузера, Referer-заголовки
-3. Нет client_secret → нет верификации клиента
-4. Нет refresh token → пользователь должен повторно авторизовываться
-
-Решение: Authorization Code + PKCE работает в браузере без client_secret
-```
+Возврат access token через перенаправление делает его доступным странице в браузере. В кодовом потоке клиент получает токен отдельным запросом, который можно связать с началом операции через PKCE. Ограничение относится к ответу авторизации, а не к наличию браузера вообще.
 
 ### Почему удалён Resource Owner Password Credentials
 
-```
-Проблема ROPC:
-- Клиент получает пароль пользователя напрямую
-- Нарушает принцип делегирования: пользователь должен доверять клиенту как самому IdP
-- Невозможно использовать MFA, WebAuthn
-- Антипаттерн для любого production-сценария
-
-Решение: Device Authorization Flow для CLI/IoT,
-         Authorization Code + PKCE для интерактивных клиентов
-```
+При ROPC приложение получает пароль владельца ресурса. Вход через провайдера позволяет сохранить разделение ответственности и применять многофакторную аутентификацию и WebAuthn без обработки этих данных клиентом. Для ограниченного устройства предусмотрен Device Grant.
 
 ### Конфигурация PKCE обязательного режима в Spring Authorization Server
 
+Для публичной регистрации в серверном приложении можно явно потребовать проверку PKCE. В примере нет общего клиентского секрета.
+
 ```java
 @Bean
-public RegisteredClientRepository registeredClientRepository() {
-    RegisteredClient client = RegisteredClient.withId(UUID.randomUUID().toString())
-        .clientId("my-app")
-        .clientAuthenticationMethod(ClientAuthenticationMethod.NONE) // public client
+RegisteredClientRepository clients() {
+    var web = RegisteredClient.withId("sample")
+        .clientId("web")
+        .clientAuthenticationMethod(ClientAuthenticationMethod.NONE)
         .authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)
-        .authorizationGrantType(AuthorizationGrantType.REFRESH_TOKEN)
-        .redirectUri("https://app.example.com/callback")
-        .scope(OidcScopes.OPENID)
-        .scope("read")
-        .clientSettings(ClientSettings.builder()
-            .requireProofKey(true) // PKCE обязателен — OAuth 2.1 стиль
-            .requireAuthorizationConsent(true)
-            .build())
-        .tokenSettings(TokenSettings.builder()
-            .accessTokenTimeToLive(Duration.ofMinutes(15))
-            .refreshTokenTimeToLive(Duration.ofDays(1))
-            .reuseRefreshTokens(false) // Rotation обязательна — OAuth 2.1 стиль
-            .build())
+        .scope("openid")
+        .redirectUri("https://app.example.org/callback")
+        .clientSettings(ClientSettings.builder().requireProofKey(true).build())
         .build();
-
-    return new InMemoryRegisteredClientRepository(client);
+    return new InMemoryRegisteredClientRepository(web);
 }
 ```
+
+Параметр `requireProofKey` относится к обмену кода. Он не включает выдачу refresh token. В этой регистрации такой грант не запрошен. Для долговременной серверной сессии SPA рассматривают BFF. См. [руководство по публичному клиенту](https://docs.spring.io/spring-authorization-server/reference/guides/how-to-pkce.html).
 
 ## Q32. Какие стандартные `JWT claims` обязательны и что они означают?
 
-`JWT` (`JSON Web Token`, RFC 7519) определяет набор стандартных claims (registered claims), которые и составляют «скелет» любого токена. Строго *обязательного* claims по спецификации нет, но на практике для корректной валидации нужны `iss`, `sub`, `aud`, `exp`, `iat` — без них токен либо нельзя проверить, либо его примет чужой сервис. Понимать их смысл критично: половина уязвимостей JWT — это «забыли проверить такой-то claim».
+**Обязательность задаёт профиль.** В RFC 7519 нет универсального набора обязательных зарегистрированных полей. У ID Token и JWT access token по RFC 9068 разные наборы.
 
 ### Registered Claims (стандартные)
 
-| Claim | Полное имя | Тип | Описание |
-|-------|-----------|-----|---------|
-| `iss` | Issuer | String/URI | Кто выдал токен (Authorization Server URL) |
-| `sub` | Subject | String | Идентификатор пользователя/сущности |
-| `aud` | Audience | String/Array | Кому предназначен (Resource Server ID) |
-| `exp` | Expiration | NumericDate | Время истечения (Unix timestamp) |
-| `nbf` | Not Before | NumericDate | Токен не действителен до этого времени |
-| `iat` | Issued At | NumericDate | Время выдачи |
-| `jti` | JWT ID | String | Уникальный идентификатор токена |
+```text
+Сравните сам RFC 7519, ID Token по OIDC Core и JWT access token по RFC 9068.
+Речь о минимальных обязательных полях без дополнительных требований приложения.
+```
+
+- `iss` указывает издателя, `sub` обозначает субъект, `aud` перечисляет предполагаемых получателей строкой или массивом.
+- `exp` ограничивает время сверху, `nbf` задаёт начало допустимого использования, `iat` фиксирует момент выпуска. NumericDate измеряется в секундах от эпохи Unix.
+- `jti` идентифицирует экземпляр токена. Для контроля одноразового использования нужно хранить и проверять состояние.
+
+По [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068.html#section-2.2) обязательны `iss`, `sub`, `aud`, `exp`, `iat`, `jti` и `client_id`. Последний обозначает OAuth-клиента, которому выдали токен. Значение `sub` при служебном доступе может обозначать сам клиент. См. также [RFC 7519](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1).
 
 ### Типичные OIDC claims
 
-| Claim | Описание |
-|-------|---------|
-| `name` | Полное имя пользователя |
-| `email` | Email |
-| `email_verified` | Подтверждён ли email |
-| `roles` / `authorities` | Роли (нестандартный, но распространённый) |
-| `scope` | Разрешённые scopes |
-| `azp` | Authorized Party — clientId, которому выдан токен |
+Базовый ID Token требует `iss`, `sub`, `aud`, `exp` и `iat`. Дополнительные условия для nonce и времени аутентификации приведены в Q21. Имя и почта (`name`, `email`, `email_verified`) относятся к профилю пользователя. Представление ролей и полномочий нужно согласовывать с издателем.
 
 ### Валидация claims в Spring Security
 
+Пример добавляет к стандартным проверкам издателя и времени обязательное присутствие аудитории orders. Декодер уже создан с доверенным ключом. Это часть собственного профиля из Q24, для полного RFC 9068 потребуются также проверка типа и остальных обязательных полей.
+
 ```java
-@Bean
-JwtDecoder jwtDecoder() {
-    NimbusJwtDecoder decoder = NimbusJwtDecoder
-        .withJwkSetUri("https://auth.example.com/.well-known/jwks.json")
-        .build();
-
-    // Дополнительные валидаторы
-    OAuth2TokenValidator<Jwt> issuerValidator =
-        JwtValidators.createDefaultWithIssuer("https://auth.example.com");
-
-    // Проверка audience
-    OAuth2TokenValidator<Jwt> audienceValidator = jwt -> {
-        List<String> audiences = jwt.getAudience();
-        if (audiences.contains("my-resource-server")) {
-            return OAuth2TokenValidatorResult.success();
-        }
-        return OAuth2TokenValidatorResult.failure(
-            new OAuth2Error("invalid_token", "Wrong audience", null));
-    };
-
-    OAuth2TokenValidator<Jwt> combined =
-        new DelegatingOAuth2TokenValidator<>(issuerValidator, audienceValidator);
-    decoder.setJwtValidator(combined);
-    return decoder;
-}
+decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
+    JwtValidators.createDefaultWithIssuer("https://auth.example.org"),
+    new JwtClaimValidator<List<String>>("aud",
+        a -> a != null && a.contains("orders"))));
 ```
+
+При отсутствии `aud` валидатор возвращает отказ. Одна лишь успешная подпись не сообщает, какому API разрешено принять токен.
 
 ### Пример реального JWT payload
 
+Иллюстрация полей с искусственными значениями времени и пользователя.
+
 ```json
 {
-  "iss": "https://auth.example.com",
-  "sub": "user-12345",
-  "aud": ["my-resource-server", "my-web-app"],
-  "exp": 1713951600,
-  "iat": 1713948000,
-  "jti": "550e8400-e29b-41d4-a716-446655440000",
-  "email": "ivan@example.com",
-  "email_verified": true,
-  "roles": ["USER", "PREMIUM"],
-  "scope": "openid profile email read:orders"
+  "iss": "https://auth.example.org",
+  "sub": "user-123",
+  "client_id": "planner",
+  "aud": ["orders"],
+  "exp": 1900000600,
+  "iat": 1900000000,
+  "jti": "order-example",
+  "roles": ["ADMIN"],
+  "scope": "admin:read"
 }
 ```
 
-**Критическая ошибка**: не проверять `aud` — токен, выданный для одного сервиса, принимается другим (confused deputy атака).
+`roles` отражает договорённость этого API. Решение по сроку зависит от момента проверки.
 
 ## Q33. (!) Как реализовать `Refresh Token Rotation` в Spring Boot?
 
-**Refresh Token Rotation** — механизм безопасности, при котором каждое использование `refresh token` для получения нового `access token` приводит к автоматической выдаче нового `refresh token` с одновременной инвалидацией старого.
+За замену refresh token отвечает сервер авторизации. Клиент Spring Boot сохраняет последнюю полученную пару и согласует параллельные обращения за обновлением.
 
 ### Зачем это нужно
 
+```text
+Сервер на Spring Security 7.2. Конфиденциальному клиенту разрешён refresh_token.
+Требуется выдавать замену и при повторе прежнего экземпляра прекращать
+обновление по его активному преемнику. Работают две реплики AS.
 ```
-Без rotation:
-- Утечка refresh token → бесконечный доступ
-- Невозможно обнаружить компрометацию
 
-С rotation:
-- Старый refresh token инвалидируется при использовании
-- При попытке использовать старый токен → signaling компрометации
-- Сервер может инвалидировать всю цепочку токенов (token family)
-```
+Выдача нового значения решает первую часть. Для второй нужно связать выпуски с одним разрешением, распознавать прежние экземпляры и согласовывать изменения между репликами.
 
 ### Реализация в Spring Authorization Server
 
 ```java
-// Включение rotation при конфигурации клиента
-TokenSettings.builder()
-    .reuseRefreshTokens(false)  // false = rotation включена
-    .refreshTokenTimeToLive(Duration.ofDays(30))
-    .build()
+var settings = TokenSettings.builder()
+    .reuseRefreshTokens(false)
+    .accessTokenTimeToLive(Duration.ofMinutes(10))
+    .refreshTokenTimeToLive(Duration.ofDays(7))
+    .build();
 ```
+
+Эти настройки передают в `RegisteredClient.Builder.tokenSettings`. Значение false требует выпуска нового refresh token при обновлении. Длительности приведены для примера. Из флага нельзя вывести гарантию хранения истории или атомарности между репликами.
 
 ### Кастомная реализация с Token Family
 
-```java
-@Entity
-@Table(name = "refresh_tokens")
-public class RefreshToken {
-    @Id private String tokenHash;       // SHA-256 от токена
-    private String userId;
-    private String familyId;            // ID семейства токенов
-    private boolean used;               // использован ли
-    private Instant expiresAt;
-    private Instant createdAt;
-}
+Для собственной модели хранят идентификатор семейства, клиента и разрешения, защищённый идентификатор экземпляра, срок, состояние и связь с преемником. Для случайных значений высокой энтропии можно хранить криптографический отпечаток. Формат встроенного хранилища Spring проверяют отдельно.
 
-@Service
-@Transactional
-public class RefreshTokenService {
+1. Проверить аутентификацию клиента и принадлежность разрешения. Начать согласованное изменение состояния семейства с блокировкой или атомарной проверкой версии.
+2. Для действующего экземпляра проверить срок и состояние семейства, однократно погасить его и сохранить преемника в той же транзакции. Только после фиксации выдать результат.
+3. При распознанном повторе погашенного экземпляра прекратить действие активного преемника, сохранить решение и только затем вернуть ошибку. Для неизвестного значения не выбирать семейство по данным от клиента.
 
-    public TokenPair refreshTokens(String oldRefreshToken) {
-        String tokenHash = sha256(oldRefreshToken);
-        RefreshToken stored = tokenRepo.findByTokenHash(tokenHash)
-            .orElseThrow(() -> new InvalidTokenException("Token not found"));
-
-        // Обнаружение replay-атаки: токен уже использован
-        if (stored.isUsed()) {
-            // Компрометация: инвалидируем ВСЕ токены семейства
-            tokenRepo.deleteByFamilyId(stored.getFamilyId());
-            log.warn("Refresh token reuse detected for user {}, family {}",
-                stored.getUserId(), stored.getFamilyId());
-            throw new TokenFamilyCompromisedException(
-                "Refresh token reused — possible theft");
-        }
-
-        if (stored.getExpiresAt().isBefore(Instant.now())) {
-            tokenRepo.delete(stored);
-            throw new InvalidTokenException("Token expired");
-        }
-
-        // Помечаем старый как использованный (не удаляем — для audit)
-        stored.setUsed(true);
-        tokenRepo.save(stored);
-
-        // Генерируем новую пару токенов в том же семействе
-        String newRefreshToken = generateSecureToken();
-        RefreshToken newStored = new RefreshToken(
-            sha256(newRefreshToken),
-            stored.getUserId(),
-            stored.getFamilyId(),  // сохраняем familyId
-            false,
-            Instant.now().plus(30, ChronoUnit.DAYS),
-            Instant.now()
-        );
-        tokenRepo.save(newStored);
-
-        String newAccessToken = jwtService.generateAccessToken(stored.getUserId());
-        return new TokenPair(newAccessToken, newRefreshToken);
-    }
-
-    private String generateSecureToken() {
-        byte[] bytes = new byte[32];
-        new SecureRandom().nextBytes(bytes);
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-    }
-
-    private String sha256(String token) {
-        // Никогда не храним сам токен — только хэш
-        return DigestUtils.sha256Hex(token);
-    }
-}
-```
+В Spring исключение времени выполнения, выброшенное внутри транзакционного метода, по умолчанию может откатить отзыв. Один вариант решения состоит в возврате результата `REUSED` из транзакции с последующим формированием `invalid_grant` за её границей. Внешняя транзакция не должна отменить это решение. Проверяют конкуренцию на двух узлах, отказ записи и потерю ответа. См. [правила отката Spring](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/rolling-back.html).
 
 ### Хранение refresh token на клиенте
 
-| Место хранения | Уязвимость | Рекомендация |
-|---------------|-----------|-------------|
-| `localStorage` | XSS | Не использовать |
-| `sessionStorage` | XSS | Не использовать |
-| `HttpOnly Cookie` | CSRF | Использовать с `SameSite=Strict` |
-| Memory (JS) | Сбрасывается при перезагрузке | Для SPA без refresh |
-| Secure `HttpOnly Cookie` + BFF | CSRF защищён через `state` | **Рекомендуется** |
+Серверный клиент хранит токены в защищённом хранилище с ограничением доступа и согласованной заменой. Для нативного устройства применяют защищённое хранилище платформы. В браузере localStorage и sessionStorage доступны исполняемому коду страницы. При использовании BFF браузер получает идентификатор сессии, а токены остаются на сервере. Cookie требует отдельной защиты запросов от CSRF.
 
 ## Q34. Что такое `OAuth2 Backend for Frontend` (`BFF`) и когда его применять?
 
-**BFF** (`Backend for Frontend`) — архитектурный паттерн, при котором небольшой backend-сервер берёт на себя весь `OAuth2`-flow и хранение токенов **вместо браузера**. Браузеру отдаётся только обычная серверная сессия в `HttpOnly`-куке, а токены вообще не покидают сервер. Это радикально решает проблему хранения токенов в SPA: то, чего нет в браузере, нельзя украсть через XSS.
-
-**Применять, когда:** публичное SPA работает с чувствительными данными и нужно гарантированно убрать токены из досягаемости JS-кода в браузере.
+**Backend for Frontend (BFF)** может взять на себя роль конфиденциального OAuth-клиента для браузерного приложения. Рассмотрим вариант с серверным хранением токенов.
 
 ### Проблема без BFF (SPA + OAuth2)
 
+```text
+SPA должна вызывать API заказов. Условие проекта запрещает доставлять
+access token и refresh token в браузер даже в зашифрованном виде.
+Разрешена cookie с непрозрачным идентификатором серверной сессии.
 ```
-SPA напрямую хранит токены:
-- access token в memory (теряется при reload)
-- refresh token в HttpOnly Cookie
 
-Проблемы:
-- Браузер не имеет безопасного хранилища (localStorage → XSS)
-- PKCE усложняет, но не устраняет проблему хранения refresh token
-- CORS-запросы к Authorization Server сложны в настройке
-```
+Когда SPA сама обменивает код, access token оказывается доступен клиентскому приложению. Хранение в памяти сокращает срок доступности, но не выполняет заданное требование. PKCE защищает обмен кода и не определяет место хранения результата.
 
 ### Архитектура BFF
 
 ```mermaid
 sequenceDiagram
-    participant B as Браузер (SPA)
-    participant BFF as BFF Server
-    participant AS as Authorization Server
-    participant API as Resource Server
-
-    B->>BFF: GET /login
-    BFF->>AS: Redirect (Authorization Code + PKCE)
-    AS->>B: Login page
-    B->>AS: Credentials
-    AS->>BFF: Authorization Code
-    BFF->>AS: Code + PKCE verifier → Tokens
-    BFF->>BFF: Хранит токены в server-side session
-    BFF->>B: Session Cookie (HttpOnly)
-
-    B->>BFF: API request + Session Cookie
-    BFF->>API: Request + Bearer Token
-    API->>BFF: Response
-    BFF->>B: Response
+    participant B as Браузер
+    participant F as BFF
+    participant P as Провайдер
+    participant R as API заказов
+    B->>F: Начало входа
+    F-->>B: Перенаправление к провайдеру
+    B->>P: Аутентификация
+    P-->>B: Возврат на зарегистрированный адрес
+    B->>F: Callback
+    B->>F: Получение заказов
+    F->>R: Запрос для текущего пользователя
 ```
+
+BFF обменивает код, сохраняет авторизованного клиента на сервере и передаёт токен только подходящему API. Браузер получает cookie сессии с HttpOnly и Secure. Политику SameSite согласуют со способом возврата провайдера. Для изменяющих запросов приложения нужна отдельная защита от CSRF.
 
 ### Реализация BFF с Spring Boot
 
+Вариант для Spring Security 7.2 с поддержкой CSRF для SPA. Клиентское приложение должно передавать CSRF-токен по правилам Spring и обновлять его после входа и выхода.
+
 ```java
-@Configuration
-@EnableWebSecurity
-public class BffSecurityConfig {
-
-    @Bean
-    SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
-        http
-            .csrf(csrf -> csrf
-                .csrfTokenRepository(CookieCsrfTokenRepository.withHttpOnlyFalse()))
-            .oauth2Login(oauth2 -> oauth2
-                .defaultSuccessUrl("/api/me", true))
-            .oauth2Client(Customizer.withDefaults())
-            // Проксируем API-запросы с автоматическим добавлением Bearer token
-            .authorizeHttpRequests(authz -> authz
-                .requestMatchers("/api/**").authenticated()
-                .anyRequest().permitAll());
-        return http.build();
-    }
-}
-
-// BFF-прокси контроллер
-@RestController
-@RequestMapping("/api")
-public class BffProxyController {
-
-    private final WebClient resourceServerClient;
-
-    // WebClient автоматически добавляет Bearer token из OAuth2AuthorizedClient
-    @GetMapping("/orders")
-    public Mono<List<Order>> getOrders(
-            @RegisteredOAuth2AuthorizedClient("my-client") OAuth2AuthorizedClient client) {
-        return resourceServerClient
-            .get()
-            .uri("https://api.example.com/orders")
-            .headers(h -> h.setBearerAuth(client.getAccessToken().getTokenValue()))
-            .retrieve()
-            .bodyToFlux(Order.class)
-            .collectList();
-    }
+@Bean
+SecurityFilterChain bff(HttpSecurity http) throws Exception {
+    return http.authorizeHttpRequests(a -> a
+            .requestMatchers("/api/**").authenticated()
+            .anyRequest().permitAll())
+        .csrf(c -> c.spa())
+        .oauth2Login(withDefaults())
+        .oauth2Client(withDefaults())
+        .build();
 }
 ```
+
+Контроллер получает авторизованного клиента из регистрации planner. Предполагаются внедрённый `ordersClient` с фиксированным доверенным адресом API, подходящая аудитория access token и проверка прав на стороне API.
+
+```java
+@GetMapping("/api/orders")
+public Mono<List<Order>> orders(
+        @RegisteredOAuth2AuthorizedClient("planner") OAuth2AuthorizedClient client) {
+    return ordersClient.get().uri("/orders")
+        .headers(h -> h.setBearerAuth(client.getAccessToken().getTokenValue()))
+        .retrieve().bodyToFlux(Order.class).collectList();
+}
+```
+
+Механизм хранения `OAuth2AuthorizedClient` и сессий выбирают с учётом нескольких реплик. Обработка ошибок не должна возвращать клиенту отладочные заголовки или токены. См. [CSRF в Spring Security](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html).
 
 ### BFF vs Token-in-Browser
 
-| Критерий | Token в браузере | BFF |
-|---------|-----------------|-----|
-| Безопасность токенов | Риск XSS | Токены не в браузере |
-| Сложность | Проще | Дополнительный сервис |
-| Масштабирование | Stateless | Требует session store |
-| Применение | Внутренние SPA | Публичные приложения |
-
-**Рекомендация**: для публичных SPA с чувствительными данными используйте BFF. Для внутренних инструментов достаточно `HttpOnly Cookie + PKCE`.
+Прямой браузерный клиент требует меньше серверных компонентов. BFF добавляет сетевой переход, хранилище и управление сессиями, зато позволяет исключить токены из браузера. Исполняемый на странице вредоносный код по-прежнему может инициировать доступные этой странице действия. Нужны защита от XSS и проверка полномочий на каждом запросе независимо от того, внутреннее приложение или публичное.
 
 ## Q35. Как защитить `OAuth2` от `CSRF` и `Token Leakage`?
 
-Коротко: **CSRF** в OAuth2 закрывается `state`-параметром (привязка callback к сессии), а **утечку токенов** — тем, что токен не кладут в URL, маскируют в логах и хранят в `HttpOnly` + `Secure` + `SameSite` куках. Разберём оба класса атак.
+Разделите проверку ответа провайдера, защиту обычных запросов браузера и контроль того, где появляются чувствительные данные.
 
 ### CSRF в OAuth2
 
-**Атака**: злоумышленник инициирует OAuth2-flow от имени жертвы, подменяя `state` параметр.
-
-```
-1. Злоумышленник начинает OAuth2-flow → получает Authorization URL
-2. Передаёт URL жертве (фишинг/CSRF)
-3. Жертва проходит авторизацию → code отправляется злоумышленнику
-4. Злоумышленник получает токен с правами жертвы
+```text
+Клиент связывает ответ провайдера с сессией одноразовым state.
+После входа браузер автоматически отправляет cookie сессии BFF.
+POST /orders меняет данные. Бизнес-API принимает access token от BFF.
 ```
 
-**Защита через `state` parameter**:
+Клиент должен найти и однократно использовать ожидаемую запись state. Если её нет или ответ с ней не совпадает, вход прекращают. В Spring стандартный механизм OAuth2 Login хранит запрос авторизации и обрабатывает возврат. При замене репозитория нужно сохранить эту связь.
 
-```java
-@GetMapping("/oauth2/authorize")
-public String initiateOAuth2(@RequestParam String clientId,
-                              HttpSession session) {
-    // Генерируем cryptographically random state
-    String state = generateSecureState();
-    session.setAttribute("oauth2_state", state);
+Для POST после входа state уже израсходован. Используют защиту CSRF приложения, например сверку CSRF-токена в заголовке с ожидаемым значением. HttpOnly ограничивает чтение cookie скриптом, а браузер продолжает отправлять её сам. CORS определяет доступ скрипта к ответу другого источника и не заменяет проверку изменяющих запросов.
 
-    return "redirect:https://auth.example.com/authorize?" +
-        "client_id=" + clientId +
-        "&state=" + state +
-        "&code_challenge=" + pkceChallenge +
-        "&code_challenge_method=S256";
-}
+### Token Leakage – источники утечек
 
-@GetMapping("/oauth2/callback")
-public String handleCallback(@RequestParam String code,
-                              @RequestParam String state,
-                              HttpSession session) {
-    // Верифицируем state
-    String expectedState = (String) session.getAttribute("oauth2_state");
-    if (!MessageDigest.isEqual(
-            state.getBytes(StandardCharsets.UTF_8),
-            expectedState.getBytes(StandardCharsets.UTF_8))) {
-        throw new OAuth2AuthenticationException("Invalid state parameter");
-    }
-    session.removeAttribute("oauth2_state"); // используем однократно
-    // ...exchange code for tokens
-}
-```
-
-### Token Leakage — источники утечек
-
-```
-1. Referer header: токен в URL → передаётся в Referer следующего запроса
-   Решение: Bearer token только в заголовке Authorization, не в URL
-
-2. Browser history: токен в URL фрагменте (#access_token=...)
-   Решение: не использовать Implicit Flow (OAuth 2.1 удалил его)
-
-3. Server logs: Bearer token логируется в access logs
-   Решение: маскировать Authorization header в логах
-
-4. CORS: cross-origin запрос передаёт токен вредоносному сайту
-   Решение: строгая настройка CORS, SameSite Cookie
-```
+Bearer передают по HTTPS в заголовке Authorization. Query может попасть в журналы, историю и при определённой политике в Referer. Фрагмент URI не входит в Referer, но доступен браузерному коду. Код авторизации, который возвращается в callback, тоже нужно исключить из журналов и аналитики. См. [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.1.3).
 
 ### Защита Bearer token в Spring Boot логах
 
+Для журналов определяют разрешённый набор полей и исключают значения Authorization, Cookie, параметры callback и тела ответов с токенами. Маскирование выполняют при формировании записи. Если подменить заголовок самого запроса до Bearer-фильтра, декодер получит изменённое значение.
+
 ```java
-@Component
-public class SecurityHeadersFilter extends OncePerRequestFilter {
-
-    @Override
-    protected void doFilterInternal(HttpServletRequest request,
-                                     HttpServletResponse response,
-                                     FilterChain chain)
-            throws ServletException, IOException {
-        // Оборачиваем request для маскирования токена в логах
-        chain.doFilter(new MaskedAuthorizationRequestWrapper(request), response);
-    }
-}
-
-class MaskedAuthorizationRequestWrapper extends HttpServletRequestWrapper {
-
-    MaskedAuthorizationRequestWrapper(HttpServletRequest request) {
-        super(request);
-    }
-
-    @Override
-    public String getHeader(String name) {
-        if ("Authorization".equalsIgnoreCase(name)) {
-            String authHeader = super.getHeader(name);
-            if (authHeader != null && authHeader.startsWith("Bearer ")) {
-                return "Bearer ***MASKED***";
-            }
-        }
-        return super.getHeader(name);
-    }
-}
+log.info("Завершён запрос к API заказов, requestId={}, status={}",
+    requestId, response.getStatus());
 ```
+
+Здесь requestId сформирован сервером. В тестовой среде проверяют журналы прокси, приложения, трассировки и обработчиков ошибок на синтетических данных. Отсутствие секрета в одном сообщении не гарантирует его отсутствия на всём пути.
 
 ### Чеклист защиты токенов
 
-- `HttpOnly` + `Secure` + `SameSite=Strict` для Cookie с refresh token
-- Короткое время жизни access token (15 минут)
-- `state` параметр для защиты от CSRF в OAuth2 flow
-- `aud` claim валидация на Resource Server
-- Токен никогда не передаётся в URL query параметрах
-- Логи не содержат значений токенов
-- `jti` для одноразовых токенов (предотвращение replay)
+- Связать callback с исходной операцией и ожидаемым провайдером.
+- Защитить изменяющие запросы с cookie, проверить Secure, HttpOnly и подходящее значение SameSite.
+- Ограничить срок, аудиторию и полномочия. Для одноразовых значений вести состояние использования.
+- Исключить токены из URL, журналов, метрик и ответов об ошибках.
 
 ---
 
-## Q36. Что изменилось в OAuth 2.1 — детали спецификации?
+## Q36. Что изменилось в OAuth 2.1 – детали спецификации?
 
-**OAuth 2.1** — консолидированная спецификация (draft, RFC в разработке), которая объединяет RFC 6749 (OAuth 2.0) и лучшие практики из RFC 6819, BCP 212 (OAuth Security BCP). Не добавляет новых grant types — только убирает небезопасные и закрепляет обязательные security требования.
+[Проект OAuth 2.1 редакции 18](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-v2-1-18) объединяет основу OAuth 2.0, PKCE и рекомендации безопасности. Нормативная основа для существующих клиентов OAuth 2.0 включает [RFC 9700, BCP 240](https://www.rfc-editor.org/rfc/rfc9700.html).
 
 ### Ключевые изменения
 
-| Изменение | OAuth 2.0 | OAuth 2.1 |
-|-----------|-----------|-----------|
-| **Implicit Flow** | Опциональный | **Удалён** |
-| **Resource Owner Password Credentials (ROPC)** | Опциональный | **Удалён** |
-| **PKCE** | Рекомендован для публичных клиентов | **Обязателен для всех** (Authorization Code Flow) |
-| **Redirect URI** | Частичное совпадение допустимо | Точное совпадение обязательно |
-| **Bearer tokens в URL** | Не рекомендован | **Запрещён** |
-| **Refresh token rotation** | Не специфицирован | Обязателен для публичных клиентов |
-| **`state` parameter** | Рекомендован | Рекомендован (PKCE заменяет часть его функций) |
+```text
+Клиент A использует RFC 6749 и передал redirect_uri при авторизации.
+Клиент B следует проекту OAuth 2.1 редакции 18 без режима совместимости.
+Оба используют Authorization Code с PKCE. Сравните запросы к token endpoint.
+```
+
+A повторяет тот же `redirect_uri` при обмене кода. У B этот параметр удалён из запроса токена. Это не отменяет проверку адреса при авторизации. Сервер, поддерживающий обе версии, должен принимать параметр для совместимости и обеспечивать проверку по правилам OAuth 2.0. См. [раздел 10 проекта](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-v2-1-18#section-10).
+
+Адрес веб-клиента сопоставляют точно. Для нативного приложения, получающего ответ по loopback IP, допускают динамический порт. В потоке кода используют PKCE, для новой интеграции выбирают S256. Bearer не передают в query. Для публичных клиентов с refresh token учитывают обе допустимые стратегии из Q16.
 
 ### Почему удалён Implicit Flow?
 
-Implicit Flow возвращал `access_token` прямо в `redirect_uri` (в URL hash), что:
-- Токен попадал в `browser history`, `Referer` headers, proxy logs
-- Невозможно использовать `client_secret` (публичный клиент)
-- Нет защиты от подмены токена
-
-**Замена:** Authorization Code Flow + PKCE для SPA и мобильных приложений.
+Через перенаправление выдавался сам access token. Отдельного запроса обмена с проверкой verifier не было. Переход на поток кода изменяет и тип ответа, и обработчик возврата. Разница между фрагментом и query разобрана в Q35.
 
 ### Почему удалён ROPC?
 
-ROPC (Resource Owner Password Credentials) требует передачи логина/пароля пользователя клиентскому приложению — нарушает принцип делегирования. Используется как обходной путь для legacy-систем, но не соответствует модели безопасности OAuth.
+Грант требовал передачи пароля приложению, затрудняя независимое развитие способов входа у провайдера. При переходе на код с PKCE клиент перенаправляет пользователя к провайдеру. Неинтерактивный доступ самого сервиса проектируют отдельно.
 
 ---
 
-## Q37. Как работает PKCE — генерация code_verifier и code_challenge?
+## Q37. Как работает PKCE – генерация code_verifier и code_challenge?
 
-**PKCE** (Proof Key for Code Exchange, RFC 7636) — расширение Authorization Code Flow, защищающее от перехвата `authorization_code`. Механика в трёх шагах: клиент генерирует секрет `code_verifier`, отправляет на авторизацию только его хэш (`code_challenge`), а при обмене кода предъявляет сам `code_verifier` — Authorization Server сверяет хэш и убеждается, что код предъявил тот же клиент, что его запрашивал.
+В S256 хешируют **ASCII-представление строки verifier**. Это существенно, когда исходной случайной величиной служили байты.
 
 ### Проблема без PKCE
 
-Authorization code короткое время «гуляет» через браузер/ОС, и его можно перехватить (malicious app, перехват redirect_uri). Без PKCE этого достаточно: злоумышленник просто обменяет украденный код на `access_token`. PKCE делает украденный код бесполезным — без `code_verifier` обмен не пройдёт.
+Для публичной установки приложения общий секрет из дистрибутива не служит надёжным подтверждением клиента. PKCE добавляет к обмену отдельное доказательство, связанное с конкретной операцией.
 
 ### Как работает PKCE
 
+```text
+Метод S256. Клиент получил 32 случайных байта и закодировал их
+в Base64url без заполнения, получив строку verifier длиной 43 символа.
+Для проверки реализации используем вектор RFC 7636, приложение B.
 ```
-Шаг 1: Клиент генерирует случайное значение
-code_verifier = random_bytes(32) → base64url_encode
-# Например: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
 
-Шаг 2: Клиент вычисляет challenge
-code_challenge = BASE64URL(SHA256(ASCII(code_verifier)))
-# method = S256 (рекомендуется) или plain (не использовать)
-
-Шаг 3: Authorization Request (code_challenge отправляется на AS)
-GET /authorize?
-  response_type=code
-  &client_id=my-app
-  &redirect_uri=https://app.example.com/callback
-  &code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM
-  &code_challenge_method=S256
-
-Шаг 4: Token Request (code_verifier отправляется на AS)
-POST /token
-  grant_type=authorization_code
-  &code=SplxlOBeZQQYbYS6WxSbIA
-  &redirect_uri=https://app.example.com/callback
-  &code_verifier=dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk
-
-Шаг 5: AS проверяет
-SHA256(code_verifier) == code_challenge → OK → выдаёт токены
-```
+Допустимая длина verifier от 43 до 128 символов из набора букв, цифр и `-._~`. Для S256 вычисляют `BASE64URL(SHA256(ASCII(code_verifier)))` без завершающих знаков заполнения. В запросе авторизации передают challenge и название метода. При обмене кода передают исходный verifier, после чего AS повторяет преобразование и сравнивает результат.
 
 ### Генерация в Java
 
 ```java
-import java.security.SecureRandom;
-import java.security.MessageDigest;
-import java.util.Base64;
+static String verifier() {
+    byte[] bytes = new byte[32];
+    new SecureRandom().nextBytes(bytes);
+    return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+}
 
-public class PkceUtils {
-
-    public static String generateCodeVerifier() {
-        byte[] bytes = new byte[32];
-        new SecureRandom().nextBytes(bytes);
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-    }
-
-    public static String generateCodeChallenge(String codeVerifier) throws Exception {
-        MessageDigest digest = MessageDigest.getInstance("SHA-256");
-        byte[] hash = digest.digest(codeVerifier.getBytes("ASCII"));
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(hash);
-    }
+static String challenge(String verifier) throws NoSuchAlgorithmException {
+    byte[] digest = MessageDigest.getInstance("SHA-256")
+        .digest(verifier.getBytes(StandardCharsets.US_ASCII));
+    return Base64.getUrlEncoder().withoutPadding().encodeToString(digest);
 }
 ```
 
+Для тестовой строки `dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk` результат должен быть `E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM`. Эти значения из [приложения B к RFC 7636](https://www.rfc-editor.org/rfc/rfc7636.html#appendix-B) предназначены только для теста.
+
 ### Уязвимости без PKCE
 
-- **Authorization Code Interception** — перехват code через malicious redirect
-- **Open Redirect** — redirect на злоумышленника при нечётком совпадении URI
-- **Cross-Site Request Forgery** — без state/PKCE злоумышленник может подставить свой code
-
-**Вывод:** PKCE обязателен для публичных клиентов (SPA, mobile) и рекомендован для конфиденциальных клиентов (OAuth 2.1 требует для всех).
+Без привязки одного кода может оказаться достаточно для обмена у публичного клиента. При `plain` сам verifier виден уже на первой стадии. Для нового клиента выбирают S256. Независимо от метода проверяют точный адрес и связь ответа с начатой операцией. PKCE не контролирует последующее использование access token.
 
 ---
 
 ## Q38. Что такое Token Introspection (RFC 7662) и как он работает?
 
-**Token Introspection** (RFC 7662) — протокол, которым Resource Server спрашивает у Authorization Server, активен ли токен, и заодно получает его метаданные (`sub`, `scope`, `exp`). Нужен там, где локальная проверка невозможна или недостаточна: opaque-токены, требование мгновенно видеть отзыв, централизованная проверка в gateway.
+Интроспекция позволяет получить статус и разрешённые метаданные у сервера авторизации. Результат отражает состояние на момент решения с учётом задержки его распространения.
 
 ### Когда использовать
 
-- Resource Server получает **opaque token** (непрозрачный, не JWT) — нельзя проверить локально
-- Нужна **реальная time валидность** — JWT можно отозвать, но до истечения `exp` он валиден; introspection проверяет факт отзыва
-- Централизованная проверка в gateway (без раздачи `jwks_uri` всем сервисам)
+```text
+API получает ссылочные токены без локального хранилища.
+Статус у AS меняется сразу. В 12:00:00 получен active=true, exp через час.
+В 12:00:01 произошёл отзыв. Кеш положительного ответа действует 60 секунд.
+По требованию API должно применить отзыв максимум за 10 секунд.
+```
+
+В примере одного кеша на минуту недостаточно. К 12:00:11 прежняя запись ещё действительна для кеша. Нужно сократить срок с учётом всей задержки либо обеспечить своевременную принудительную инвалидацию. Для JWT с требованием актуального статуса применим такой же анализ.
 
 ### Как работает
 
-```
-Resource Server               Authorization Server
-       |                              |
-       | POST /introspect             |
-       | Authorization: Basic <RS credentials>
-       | token=<access_token>         |
-       |----------------------------->|
-       |                              |
-       | 200 OK                       |
-       | {                            |
-       |   "active": true,            |
-       |   "sub": "user123",          |
-       |   "scope": "read write",     |
-       |   "exp": 1704067200,         |
-       |   "client_id": "my-app",     |
-       |   "username": "john@example" |
-       | }                            |
-       |<-----------------------------|
-```
+Авторизованный RS передаёт AS проверяемый токен. AS проверяет права самого RS на получение информации, состояние токена и его применимость. RS сопоставляет результат с операцией. Положительное решение нельзя кешировать за пределами известного `exp`. Если ответ зависит от вызывающего API, запись нельзя безусловно разделять между получателями.
 
 ### Запрос introspection
 
+Схема запроса для получателя, аутентифицированного на уровне mTLS по согласованной политике. В теле показан условный идентификатор.
+
 ```http
 POST /oauth2/introspect HTTP/1.1
-Host: auth.example.com
-Authorization: Basic base64(resource_server:rs_secret)
+Host: auth.example.org
 Content-Type: application/x-www-form-urlencoded
 
-token=2YotnFZFEjr1zCsicMWpAA&token_type_hint=access_token
+token=example-reference&token_type_hint=access_token
 ```
 
 ### Ответ при неактивном токене
 
 ```json
-{ "active": false }
+{"active": false}
 ```
+
+Успешный HTTP-ответ с `false` означает отсутствие подтверждённой активности для этого получателя. Это отличается от отказа в аутентификации самого RS или таймаута. Отдельно проверяют, какие сбои учитывать в метриках доступности.
 
 ### Spring Security: настройка Introspection
 
+Альтернативный пример для API, которое удостоверяется перед AS по клиентским реквизитам из защищённой конфигурации. Boot предоставляет `OpaqueTokenIntrospector` на основании настроек.
+
+```yaml
+spring:
+  security:
+    oauth2:
+      resourceserver:
+        opaquetoken:
+          introspection-uri: https://auth.example.org/oauth2/introspect
+          client-id: orders-api
+          client-secret: ${INTROSPECTION_SECRET}
+```
+
 ```java
 @Bean
-public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
-    http.oauth2ResourceServer(oauth2 -> oauth2
-        .opaqueToken(opaque -> opaque
-            .introspectionUri("https://auth.example.com/oauth2/introspect")
-            .introspectionClientCredentials("resource-server", "rs-secret")
-        )
-    );
-    return http.build();
+SecurityFilterChain orders(HttpSecurity http) throws Exception {
+    return http.authorizeHttpRequests(a ->
+            a.anyRequest().hasAuthority("SCOPE_orders:read"))
+        .oauth2ResourceServer(o -> o.opaqueToken(withDefaults()))
+        .build();
 }
 ```
 
 ### JWT vs Introspection
 
-| Аспект | JWT (локальная проверка) | Token Introspection |
-|--------|--------------------------|---------------------|
-| Скорость | Быстро (без сетевого запроса) | Медленнее (HTTP запрос к AS) |
-| Отзыв токена | Только после истечения exp | Мгновенное обнаружение |
-| Нагрузка на AS | Нет | Высокая (per-request) |
-| Применение | Микросервисы с jwks_uri | Gateway, opaque tokens |
-
-**Рекомендация:** использовать JWT с коротким TTL (15 мин) + token revocation list (Redis) вместо introspection per-request.
+Локальная проверка подписи JWT не требует запроса статуса на каждый вызов. Интроспекция позволяет учесть состояние у AS ценой дополнительного обращения при отсутствии подходящего кеша. Для выбора оценивают допустимую задержку отзыва, нагрузку и поведение при недоступности сервера. См. [RFC 7662](https://www.rfc-editor.org/rfc/rfc7662.html#section-4) и [Spring Opaque Token](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/opaque-token.html).
 
 ---
 
-## Q39. Refresh Token Rotation — почему важна и как реализовать?
+## Q39. Refresh Token Rotation – почему важна и как реализовать?
 
-**Refresh Token Rotation** — при каждом использовании refresh token Authorization Server выдаёт **новый** токен, а старый аннулирует. Это превращает долгоживущий refresh token в одноразовый и, главное, даёт детектор кражи: повторное использование уже аннулированного токена однозначно сигнализирует о компрометации.
+Ротация помогает обнаружить второе предъявление уже погашенного экземпляра. Важно различать установленный факт повтора и его причину.
 
 ### Почему это важно: Refresh Token Reuse Attack
 
-Без rotation:
-```
-Злоумышленник крадёт refresh_token → использует его бесконечно → 
-жертва продолжает использовать тот же токен → обе стороны могут обновлять access token
+```text
+Семейство F: сервер зафиксировал замену R1 на R2. Ответ потерян.
+Сервис повторил запрос с R1. Действует строгая ротация по RFC 9700.
+Есть отдельное разрешение G другого устройства. Исключений для повторов нет.
 ```
 
-С rotation:
-```
-Злоумышленник и жертва имеют один refresh_token →
-первый, кто использует → AS выдаёт новый токен и аннулирует старый →
-второй запрос с тем же токеном ОТКЛОНЁН → AS аннулирует всю семью токенов
-```
+Повтор в этом сценарии объясняется потерей ответа. С точки зрения AS, легитимный клиент и посторонний предъявитель прежнего значения могут выглядеть одинаково. При строгой обработке сервер отклоняет повтор и прекращает действие активного R2.
 
 ### Семьи токенов (Token Families)
 
-AS отслеживает "семьи" refresh токенов. При повторном использовании аннулированного токена — вся семья отзывается, пользователь принудительно логинится.
+Семейство объединяет последовательные выпуски одного разрешения. Для продолжения по F потребуется новая авторизация. Из повтора R1 не следует обязательный отзыв независимого G. Судьба уже выданных access token зависит от механизма отзыва и проверок API.
 
 ### Реализация в Spring Authorization Server
 
-```java
-@Bean
-public AuthorizationServerSettings authorizationServerSettings() {
-    return AuthorizationServerSettings.builder()
-        .issuer("https://auth.example.com")
-        .build();
-}
+Для конфиденциального клиента с разрешённым обновлением в `TokenSettings` задают `reuseRefreshTokens(false)`. Пример в Q33 показывает, почему нужна согласованная запись состояния и истории. Приёмочный сценарий проверяет итог после фиксации изменений на обеих репликах.
 
-@Bean
-public RegisteredClientRepository registeredClientRepository() {
-    RegisteredClient client = RegisteredClient.withId(UUID.randomUUID().toString())
-        .clientId("my-app")
-        .clientSecret(passwordEncoder().encode("secret"))
-        .authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)
-        .authorizationGrantType(AuthorizationGrantType.REFRESH_TOKEN)
-        .redirectUri("https://app.example.com/callback")
-        .scope(OidcScopes.OPENID)
-        .tokenSettings(TokenSettings.builder()
-            .accessTokenTimeToLive(Duration.ofMinutes(15))
-            .refreshTokenTimeToLive(Duration.ofDays(30))
-            .reuseRefreshTokens(false)  // Rotation включена!
-            .build())
-        .build();
-
-    return new InMemoryRegisteredClientRepository(client);
-}
+```text
+До операции: F активна, текущий экземпляр R1.
+После первого обновления: R1 погашен, текущий экземпляр R2.
+После распознанного повтора: обновление по F прекращено, G не изменено.
 ```
+
+Если две реплики независимо прочитали старое состояние и выдали разных преемников, условие одноразовости нарушено. Для команды обновления применяют единый порядок блокировок или атомарное изменение версии. Клиент объединяет параллельные запросы обновления для одного разрешения.
 
 ### Хранение refresh token
 
-```java
-// Refresh token должен храниться в HttpOnly Cookie (не localStorage)
-@PostMapping("/refresh")
-public ResponseEntity<TokenResponse> refresh(
-        @CookieValue("refresh_token") String refreshToken,
-        HttpServletResponse response) {
-
-    TokenResponse tokens = tokenService.refresh(refreshToken);
-
-    // Записать новый refresh token в Cookie
-    Cookie cookie = new Cookie("refresh_token", tokens.refreshToken());
-    cookie.setHttpOnly(true);
-    cookie.setSecure(true);
-    cookie.setPath("/auth/refresh");
-    cookie.setMaxAge((int) Duration.ofDays(30).getSeconds());
-    response.addCookie(cookie);
-
-    return ResponseEntity.ok(new TokenResponse(tokens.accessToken()));
-}
-```
+BFF хранит пару на сервере, заменяет её согласованно и не возвращает браузеру в теле ответа. Для нативного клиента применяют защищённое хранилище платформы. Значения не записывают в журналы. После неопределённого исхода учитывают политику провайдера и необходимость новой авторизации. См. [RFC 9700](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14).
 
 ---
 
-## Q40. OAuth 2.0 Device Authorization Grant — для IoT и Smart TV
+## Q40. OAuth 2.0 Device Authorization Grant – для IoT и Smart TV
 
-**Device Authorization Grant** (RFC 8628) — grant type для устройств без браузера или с неудобным вводом (Smart TV, CLI, IoT, консоли). Суть: устройство получает короткий `user_code`, показывает его пользователю и просит ввести этот код на телефоне или ноутбуке, где есть нормальный браузер; пока пользователь авторизуется там, устройство в фоне опрашивает (polling) token endpoint и в какой-то момент получает токены.
+В Device Grant пользователь подтверждает доступ через браузер, а статус запрашивает само устройство. В этом вопросе важны время ожидания и условия остановки.
 
 ### Поток
 
+```text
+Устройство получило interval=5 секунд. Срок device_code ещё не истёк.
+Три последовательных ответа: authorization_pending, slow_down, authorization_pending.
+Сетевых сбоев нет. Требуется минимальная пауза после каждого ответа.
+```
+
 ```mermaid
 sequenceDiagram
-    participant D as Device (TV/CLI)
-    participant AS as Authorization Server
-    participant U as Пользователь (телефон/браузер)
-
-    D->>AS: POST /device_authorization (client_id, scope)
-    AS->>D: device_code, user_code, verification_uri, interval
-    D->>U: Показать: "Перейди на example.com/activate, введи код BWPG-HJQK"
-
-    loop Polling (каждые N секунд)
-        D->>AS: POST /token (device_code, grant_type=device_code)
-        AS->>D: authorization_pending / slow_down / access_token
+    participant TV as Телевизор
+    participant AS as Провайдер
+    participant U as Владелец
+    TV->>AS: Запрос кодов
+    AS-->>TV: Коды и время ожидания
+    TV-->>U: Показ инструкций
+    loop Пока разрешено продолжать
+        TV->>AS: Проверка результата
+        AS-->>TV: Текущее состояние
     end
-
-    U->>AS: Открыть verification_uri, ввести user_code
-    AS->>U: Страница подтверждения
-    U->>AS: Подтвердить
-
-    AS->>D: access_token + refresh_token (при следующем polling)
 ```
 
 ### Запрос устройства
 
+В примере публичный клиент запрашивает доступ к библиотеке. Названия путей зависят от сервера.
+
 ```http
 POST /device_authorization HTTP/1.1
-Host: auth.example.com
+Host: auth.example.org
 Content-Type: application/x-www-form-urlencoded
 
-client_id=tv-app&scope=openid profile
+client_id=tv-app&scope=library%3Aread
 ```
 
 ```json
 {
-  "device_code": "GmRhmhcxhwAzkoEqiMEg_DnyEysNkuNhszIySk9eS",
-  "user_code": "BWPG-HJQK",
-  "verification_uri": "https://example.com/activate",
-  "verification_uri_complete": "https://example.com/activate?user_code=BWPG-HJQK",
-  "expires_in": 1800,
+  "device_code": "example-device-code",
+  "user_code": "ABCD-EFGH",
+  "verification_uri": "https://auth.example.org/activate",
+  "expires_in": 900,
   "interval": 5
 }
 ```
@@ -1970,281 +1224,211 @@ client_id=tv-app&scope=openid profile
 
 ```http
 POST /token HTTP/1.1
+Host: auth.example.org
 Content-Type: application/x-www-form-urlencoded
 
-grant_type=urn:ietf:params:oauth:grant-type:device_code
-&device_code=GmRhmhcxhwAzkoEqiMEg_DnyEysNkuNhszIySk9eS
-&client_id=tv-app
+grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code&device_code=example-device-code&client_id=tv-app
 ```
 
-**Возможные ответы при polling:**
-- `authorization_pending` — пользователь ещё не подтвердил (продолжать polling)
-- `slow_down` — уменьшить частоту polling
-- `access_denied` — пользователь отклонил
-- `expired_token` — device_code устарел
-- `200 OK` + tokens — успех
+Если `interval` отсутствует, берут пять секунд. Перед первым запросом также выдерживают интервал. После `authorization_pending` текущую паузу сохраняют. Каждый `slow_down` добавляет пять секунд для следующего и всех дальнейших запросов. В примере получаются 5, 10 и 10 секунд.
+
+При `access_denied`, `expired_token`, другой ошибке протокола или успехе опрос этой операции прекращают. При таймауте соединения снижают частоту запросов, RFC рекомендует экспоненциальное увеличение паузы. См. [RFC 8628](https://www.rfc-editor.org/rfc/rfc8628.html#section-3.5).
 
 ### Применение в Java/Spring
 
+Фрагмент первого запроса через WebClient с фиксированным базовым адресом провайдера. В вызывающем коде тип ответа должен сопоставлять имена полей JSON с полями модели.
+
 ```java
-// Spring Security OAuth2 Client поддерживает Device Flow
-// Обычно реализуется вручную через WebClient:
-WebClient webClient = WebClient.create("https://auth.example.com");
-
-DeviceAuthorizationResponse deviceAuth = webClient.post()
-    .uri("/device_authorization")
-    .bodyValue("client_id=tv-app&scope=openid")
+return client.post().uri("/device_authorization")
+    .body(BodyInserters.fromFormData("client_id", "tv-app")
+        .with("scope", "library:read"))
     .retrieve()
-    .bodyToMono(DeviceAuthorizationResponse.class)
-    .block();
-
-// Показать пользователю deviceAuth.getUserCode() и deviceAuth.getVerificationUri()
-// Polling...
+    .bodyToMono(DeviceAuthorizationResponse.class);
 ```
+
+Для опроса отдельно обрабатывают тела ответов с ошибками протокола, в том числе HTTP 400. Подходит `exchangeToMono` с разбором статуса и поля `error`. Безусловный `retry` не различает ожидание, отказ и истечение срока.
 
 ---
 
 ## Q41. Как настроить Spring Authorization Server с нуля?
 
-**Spring Authorization Server** (SAS) — официальная реализация OAuth 2.1 / OpenID Connect Authorization Server от команды Spring Security. Поднимается из нескольких бинов: два фильтр-чейна (один для OAuth-эндпоинтов, второй для формы логина), репозиторий клиентов, источник ключей (JWK) и настройки сервера с `issuer`. После старта SAS сам публикует все стандартные endpoint и `/.well-known/openid-configuration`.
+Соберём учебный OIDC-провайдер на Spring Security 7.2. Чтобы увидеть его метаданные и форму входа, достаточно одной общей цепочки фильтров. Для реального входа нужно также настроить пользователей, для работы после перезапуска сохранить ключи и данные.
 
 ### Зависимости
 
+```text
+Spring Security 7.2, Servlet. Зарегистрирован клиент web из Q31.
+Есть пользовательский UserDetailsService и источник RSA-ключей с закрытым ключом.
+Требуются стандартные адреса OIDC Discovery, JWKS, UserInfo и форма входа.
+```
+
+Пример зависимостей Gradle с управлением версиями через BOM Spring Boot 4.2.
+
 ```groovy
+implementation 'org.springframework.boot:spring-boot-starter-webmvc'
 implementation 'org.springframework.boot:spring-boot-starter-security'
 implementation 'org.springframework.security:spring-security-oauth2-authorization-server'
 ```
 
 ### Минимальная конфигурация
 
+В одном классе с `@Configuration` и `@EnableWebSecurity` объединяют цепочку из Q26, регистрацию из Q31 и следующие бины. В примере `RSAKey` из Nimbus поставляется приложением и содержит пару для подписи с уникальным `kid`. Для фиксированного учебного ключа достаточно декодера с его открытой частью.
+
 ```java
-@Configuration
-@EnableWebSecurity
-public class AuthorizationServerConfig {
+@Bean
+AuthorizationServerSettings settings() {
+    return AuthorizationServerSettings.builder()
+        .issuer("https://auth.example.org")
+        .build();
+}
 
-    // 1. Security filter chain для Authorization Server endpoints
-    @Bean
-    @Order(1)
-    public SecurityFilterChain authorizationServerSecurityFilterChain(HttpSecurity http) throws Exception {
-        OAuth2AuthorizationServerConfiguration.applyDefaultSecurity(http);
-        http.getConfigurer(OAuth2AuthorizationServerConfigurer.class)
-            .oidc(Customizer.withDefaults()); // включить OpenID Connect
+@Bean
+JWKSource<SecurityContext> keys(RSAKey signingKey) {
+    return new ImmutableJWKSet<>(new JWKSet(signingKey));
+}
 
-        return http
-            .exceptionHandling(ex -> ex
-                .defaultAuthenticationEntryPointFor(
-                    new LoginUrlAuthenticationEntryPoint("/login"),
-                    new MediaTypeRequestMatcher(MediaType.TEXT_HTML)
-                ))
-            .oauth2ResourceServer(rs -> rs.jwt(Customizer.withDefaults()))
-            .build();
-    }
-
-    // 2. Security filter chain для формы логина
-    @Bean
-    @Order(2)
-    public SecurityFilterChain defaultSecurityFilterChain(HttpSecurity http) throws Exception {
-        return http
-            .authorizeHttpRequests(auth -> auth.anyRequest().authenticated())
-            .formLogin(Customizer.withDefaults())
-            .build();
-    }
-
-    // 3. Зарегистрированные клиенты
-    @Bean
-    public RegisteredClientRepository registeredClientRepository() {
-        RegisteredClient webApp = RegisteredClient.withId(UUID.randomUUID().toString())
-            .clientId("web-app")
-            .clientSecret("{bcrypt}" + new BCryptPasswordEncoder().encode("secret"))
-            .clientAuthenticationMethod(ClientAuthenticationMethod.CLIENT_SECRET_BASIC)
-            .authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)
-            .authorizationGrantType(AuthorizationGrantType.REFRESH_TOKEN)
-            .redirectUri("https://app.example.com/login/oauth2/code/custom")
-            .postLogoutRedirectUri("https://app.example.com/")
-            .scope(OidcScopes.OPENID)
-            .scope(OidcScopes.PROFILE)
-            .scope("read")
-            .tokenSettings(TokenSettings.builder()
-                .accessTokenTimeToLive(Duration.ofMinutes(15))
-                .refreshTokenTimeToLive(Duration.ofDays(7))
-                .reuseRefreshTokens(false)
-                .build())
-            .build();
-
-        return new InMemoryRegisteredClientRepository(webApp);
-    }
-
-    // 4. JWK Set — ключи подписи JWT
-    @Bean
-    public JWKSource<SecurityContext> jwkSource() {
-        RSAKey rsaKey = Jwks.generateRsa();
-        JWKSet jwkSet = new JWKSet(rsaKey);
-        return (jwkSelector, securityContext) -> jwkSelector.select(jwkSet);
-    }
-
-    // 5. JWT декодер для Resource Server части
-    @Bean
-    public JwtDecoder jwtDecoder(JWKSource<SecurityContext> jwkSource) {
-        return OAuth2AuthorizationServerConfiguration.jwtDecoder(jwkSource);
-    }
-
-    // 6. Настройки сервера (issuer URL)
-    @Bean
-    public AuthorizationServerSettings authorizationServerSettings() {
-        return AuthorizationServerSettings.builder()
-            .issuer("https://auth.example.com")
-            .build();
-    }
+@Bean
+JwtDecoder jwtDecoder(RSAKey signingKey) throws JOSEException {
+    return NimbusJwtDecoder.withPublicKey(signingKey.toRSAPublicKey()).build();
 }
 ```
+
+Здесь `SecurityContext` взят из `com.nimbusds.jose.proc`. Этот декодер служит примером проверки подписи в конфигурации провайдера. Для отдельного бизнес-API добавляют проверки из Q24. При ротации используют согласованный набор ключей для подписи и проверки, включая прежние открытые ключи на переходный срок.
+
+Форма входа использует настроенный источник пользователей. Для демонстрации Discovery и JWKS можно запустить контекст с пустым `InMemoryUserDetailsManager`, но войти в него пользователю не удастся. При разбиении на две цепочки первую ограничивают адресами протокола, а вторую оставляют для входа и приложения. Неограниченная первая цепочка перехватит и запрос страницы входа.
 
 ### Хранилище авторизаций (production)
 
+В нескольких репликах нужны общие данные зарегистрированных клиентов, авторизаций и согласий. Для JDBC подготавливают схемы соответствующей версии, настраивают защиту значений и проверяют свойства транзакций. Один из компонентов выглядит так.
+
 ```java
-// В production использовать JdbcOAuth2AuthorizationService
 @Bean
-public OAuth2AuthorizationService authorizationService(JdbcTemplate jdbcTemplate,
-        RegisteredClientRepository registeredClientRepository) {
-    return new JdbcOAuth2AuthorizationService(jdbcTemplate, registeredClientRepository);
+OAuth2AuthorizationService authorizations(
+        JdbcTemplate jdbc, RegisteredClientRepository clients) {
+    return new JdbcOAuth2AuthorizationService(jdbc, clients);
 }
 ```
+
+Этот бин не заменяет хранилища клиентов, согласий или ключей. Для постоянной установки нельзя генерировать независимую новую пару при старте каждой реплики.
 
 ### OIDC Discovery endpoint
 
-После настройки SAS автоматически публикует:
-- `/.well-known/openid-configuration` — метаданные сервера
-- `/oauth2/authorize` — authorization endpoint
-- `/oauth2/token` — token endpoint
-- `/oauth2/jwks` — JWK Set (публичные ключи)
-- `/userinfo` — UserInfo endpoint
+При включённом OIDC стандартный документ `/.well-known/openid-configuration` сообщает issuer и адреса, включая `/oauth2/authorize`, `/oauth2/token` и `/userinfo`. Публикация открытых ключей через `/oauth2/jwks` зависит от конфигурации `JWKSource`. Проверяют соответствие внешнего issuer адресам за прокси.
+
+В изолированном контексте MockMvc для одной цепочки проверены ответы 200 на Discovery, JWKS и `/login`, а также присутствие адреса UserInfo в метаданных. Полная авторизация пользователя и JDBC этим тестом не проверялись. См. [Spring Authorization Server](https://docs.spring.io/spring-security/reference/servlet/oauth2/authorization-server/getting-started.html).
 
 ---
 
-## Q42. OpenID Connect Claims — стандартные, кастомные, UserInfo endpoint
+## Q42. OpenID Connect Claims – стандартные, кастомные, UserInfo endpoint
 
-**OIDC Claims** — атрибуты пользователя (имя, email, роли и т.д.), которые передаются в ID Token или отдаются через UserInfo endpoint. Ключевой момент: **набор claims определяется запрошенными scopes** — `profile` открывает имя и аватар, `email` — почту, и так далее. Это та же логика least privilege: клиент получает только те данные о пользователе, доступ к которым тот подтвердил.
+Клиент запрашивает группы атрибутов. Фактически доступные поля зависят от согласия, политики провайдера и имеющихся данных. Перед объединением профилей проверяют, что ответы относятся к одному субъекту.
 
 ### Стандартные claim группы (по scope)
 
-| Scope | Claims |
-|-------|--------|
-| `openid` | `sub` (обязателен), `iss`, `aud`, `exp`, `iat` |
-| `profile` | `name`, `given_name`, `family_name`, `picture`, `locale`, `updated_at` |
-| `email` | `email`, `email_verified` |
-| `phone` | `phone_number`, `phone_number_verified` |
-| `address` | `address` (JSON объект: street, city, country...) |
+```text
+Запрошены openid profile email. Проверенный ID Token содержит sub=user-123.
+UserInfo того же провайдера вернул sub=user-456 и email_verified=true.
+Адрес почты совпадает с записью user-123 в приложении.
+```
+
+`openid` обозначает запрос OIDC. Через `profile` запрашивают, например, `name`, `given_name`, `family_name`, `picture` и `locale`. Через `email` запрашивают `email` и `email_verified`. Для телефона есть `phone`, для структурированного адреса `address`. Эти поля не обязаны присутствовать в каждом ответе. См. [OIDC Core, Claims](https://openid.net/specs/openid-connect-core-1_0.html#ScopeClaims).
 
 ### Стандартные claims ID Token
 
+В этом примере помимо обязательных полей указаны время аутентификации (`auth_time`), её контекст (`acr`), способы (`amr`) и авторизованная сторона (`azp`).
+
 ```json
 {
-  "iss": "https://auth.example.com",      // Issuer
-  "sub": "user_12345",                    // Subject (уникальный ID)
-  "aud": "web-app",                       // Audience (client_id)
-  "exp": 1704067200,                      // Expiration
-  "iat": 1704063600,                      // Issued At
-  "auth_time": 1704063500,                // Время аутентификации
-  "nonce": "random-nonce",                // Защита от replay (CSRF)
-  "acr": "urn:mace:incommon:iap:silver",  // Authentication Context Class
-  "amr": ["pwd", "otp"],                  // Authentication Methods
-  "azp": "web-app",                       // Authorized Party
-  "at_hash": "77QmUPtjPfzWtF2AnpK9RQ"    // Access Token Hash
+  "iss": "https://auth.example.org",
+  "sub": "user-123",
+  "aud": "planner",
+  "exp": 1900000600,
+  "iat": 1900000000,
+  "auth_time": 1899999990,
+  "acr": "urn:example:level:2",
+  "amr": ["pwd", "otp"],
+  "azp": "planner"
 }
 ```
+
+В пределах одного issuer используют `sub`. Для локального ключа между разными поставщиками учитывают пару `iss` и `sub`. Парные идентификаторы могут отличаться у одного человека для разных клиентов.
 
 ### Кастомные claims в Spring Authorization Server
 
+`OAuth2TokenCustomizer<JwtEncodingContext>` настраивает выпускаемый JWT. Предположим, планировщику разрешено получить код отдела при выданном scope `department`. Источник профиля возвращает только разрешённое значение по проверенному субъекту или пустой Optional.
+
 ```java
 @Bean
-public OAuth2TokenCustomizer<JwtEncodingContext> jwtCustomizer() {
-    return context -> {
-        if (OidcParameterNames.ID_TOKEN.equals(context.getTokenType().getValue())) {
-            // Добавить кастомные claims в ID Token
-            Authentication principal = context.getPrincipal();
-            UserDetails user = (UserDetails) principal.getPrincipal();
-
-            context.getClaims()
-                .claim("roles", user.getAuthorities().stream()
-                    .map(GrantedAuthority::getAuthority)
-                    .collect(Collectors.toList()))
-                .claim("department", "engineering")
-                .claim("tenant_id", "company-123");
+OAuth2TokenCustomizer<JwtEncodingContext> customize(ProfileService profiles) {
+    return ctx -> {
+        if (OidcParameterNames.ID_TOKEN.equals(ctx.getTokenType().getValue())
+                && "planner".equals(ctx.getRegisteredClient().getClientId())
+                && ctx.getAuthorizedScopes().contains("department")) {
+            profiles.departmentFor(ctx.getPrincipal().getName())
+                .ifPresent(value -> ctx.getClaims().claim("department", value));
         }
     };
 }
 ```
+
+Здесь `ProfileService` относится к приложению и работает с именем локальной учётной записи. Нельзя без проверки считать principal экземпляром конкретного класса. Для внешних клиентов определяют отдельные правила раскрытия атрибутов.
 
 ### UserInfo Endpoint
 
-```http
-GET /userinfo HTTP/1.1
-Host: auth.example.com
-Authorization: Bearer <access_token>
-```
+Клиент обращается к адресу из проверенных метаданных с access token, предназначенным для UserInfo. В нашем примере провайдер вернул такие поля.
 
 ```json
 {
-  "sub": "user_12345",
-  "name": "John Doe",
-  "given_name": "John",
-  "family_name": "Doe",
-  "email": "john@example.com",
-  "email_verified": true,
-  "picture": "https://photos.example.com/johndoe/me.jpg",
-  "locale": "ru-RU",
-  "roles": ["developer", "reviewer"]
+  "sub": "user-456",
+  "email": "person@example.org",
+  "email_verified": true
 }
 ```
+
+Значение `sub` отличается от `user-123` в ID Token. Клиент обязан отказаться от использования этого ответа целиком. Совпадение почтового адреса и флаг его проверки не разрешают объединение. См. [OIDC Core, UserInfo Response](https://openid.net/specs/openid-connect-core-1_0.html#UserInfoResponse).
 
 ### Кастомный UserInfo в Spring Authorization Server
 
+Для собственного ответа настраивают `userInfoMapper`. Пример предполагает внедрённую функцию `mapper` типа `Function<OidcUserInfoAuthenticationContext, OidcUserInfo>`. Её подключают внутри конфигурации сервера из Q26.
+
 ```java
-@Bean
-public OAuth2TokenCustomizer<JwtEncodingContext> tokenCustomizer(UserRepository userRepository) {
-    return context -> {
-        if (OidcParameterNames.ID_TOKEN.equals(context.getTokenType().getValue())
-                || "userinfo".equals(context.getTokenType().getValue())) {
-
-            String username = context.getPrincipal().getName();
-            User user = userRepository.findByUsername(username);
-
-            context.getClaims()
-                .claim("department", user.getDepartment())
-                .claim("employee_id", user.getEmployeeId());
-        }
-    };
-}
+http.oauth2AuthorizationServer(as -> as.oidc(oidc ->
+    oidc.userInfoEndpoint(info -> info.userInfoMapper(mapper))));
 ```
+
+Функция получает контекст разрешения, берёт тот же subject, что и в ID Token, и возвращает разрешённые поля с учётом клиента и выданных scopes. Ветвь с вымышленным типом токена `userinfo` внутри JWT customizer эту функцию не заменяет.
 
 ### Claims в Resource Server (Spring Security)
 
+API читает claims своего проверенного **access token**. Наличие поля в UserInfo не означает, что оно попадёт в токен API. Если профиль API требует `sub` и допускает отсутствие отдела, можно явно обработать необязательное значение.
+
 ```java
 @GetMapping("/api/profile")
-public Map<String, Object> profile(@AuthenticationPrincipal Jwt jwt) {
-    return Map.of(
-        "sub", jwt.getSubject(),
-        "email", jwt.getClaimAsString("email"),
-        "roles", jwt.getClaimAsStringList("roles")
-    );
+public Map<String, String> profile(@AuthenticationPrincipal Jwt jwt) {
+    var result = new LinkedHashMap<String, String>();
+    result.put("sub", jwt.getSubject());
+    String department = jwt.getClaimAsString("department");
+    if (department != null) {
+        result.put("department", department);
+    }
+    return result;
 }
 ```
+
+Перед выдачей такого ответа отдельно проверяют право на чтение профиля и допустимость раскрытия отдела.
 
 ---
 
 ## See also
 
-- [Spring Security](../frameworks/spring/spring-security-interview.md) — конфигурация OAuth2 Resource Server, фильтры
-- [Паттерны аутентификации и авторизации](authentication-authorization-patterns-interview.md) — RBAC, ABAC, SSO, MFA
-- [HTTP и REST](../api/http-rest-interview.md) — HTTPS, CORS, заголовки безопасности
-- [Безопасность приложений](application-security-interview.md) — AppSec принципы, Defense in Depth
-- [OWASP Top 10](owasp-top10-interview.md) — Auth Failures (A07), уязвимости токенов
-- [Микросервисы](../architecture/microservices-interview.md) — JWT propagation, API Gateway, service-to-service auth
-- [Распределённые системы](../architecture/distributed-systems-interview.md) — безопасность в распределённых архитектурах
-- [Kubernetes](../devops/kubernetes-interview.md) — Secrets, ServiceAccount, Workload Identity
-
-- [Application Security](application-security-interview.md)
-- [Authentication and Authorization Patterns](authentication-authorization-patterns-interview.md)
+- [Spring Security](../frameworks/spring/spring-security-interview.md)
+- [Паттерны аутентификации и авторизации](authentication-authorization-patterns-interview.md)
+- [HTTP и REST](../api/http-rest-interview.md)
+- [Безопасность приложений](application-security-interview.md)
+- [OWASP Top 10](owasp-top10-interview.md)
+- [Микросервисы](../architecture/microservices-interview.md)
+- [Распределённые системы](../architecture/distributed-systems-interview.md)
+- [Kubernetes](../devops/kubernetes-interview.md)
 - [JWT](jwt-interview.md)
 - [mTLS (Mutual TLS)](mtls-interview.md)
-- [OWASP Top 10](owasp-top10-interview.md)
-- [Secrets Management](secrets-management-interview.md)
+- [Управление секретами](secrets-management-interview.md)
