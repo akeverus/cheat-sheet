@@ -14,20 +14,20 @@ aliases:
   - "Kotlin Flow собеседование"
 prerequisites: []
 next: []
-updated: "2026-05-14"
+updated: "2026-12-13"
 ---
 # Вопросы на собеседовании: `Kotlin Flow`
 
-`Kotlin Flow` — асинхронный холодный поток данных из `kotlinx.coroutines`. Построен поверх корутин и реализует паттерн реактивных потоков без зависимости от RxJava. Активно спрашивается в Kotlin backend и Android интервью.
+`Flow<T>` описывает асинхронную последовательность значений. Интерфейс объединяет холодные источники, такие как `flow { }`, и горячие `SharedFlow` / `StateFlow`. Примеры рассчитаны на [kotlinx.coroutines 1.10.2](https://github.com/Kotlin/kotlinx.coroutines/releases/tag/1.10.2), если версия отдельно не указана.
 
-Дата последнего обновления: 2026-04-20
+Дата последнего обновления: 2026-12-13
 
 ## Полезные ссылки
 
 ### Официальная документация
 
 - [Kotlin Flow Guide](https://kotlinlang.org/docs/flow.html) — официальная документация
-- [Coroutines Flow API](https://kotlin.github.io/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines.flow/) — API reference
+- [Coroutines Flow API](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines.flow/) – API reference
 - [Baeldung: Kotlin Flow](https://www.baeldung.com/kotlin/flow) — практическое введение
 
 ## Содержание
@@ -66,7 +66,29 @@ updated: "2026-05-14"
 
 ## Q1. Когда запускается flow { } и как отменяется его сбор?
 
-**Kotlin Flow** — асинхронный холодный (cold) поток данных из библиотеки `kotlinx.coroutines`. Это способ вернуть из suspend-функции не одно значение, а последовательность значений во времени — аналог `List`, но элементы появляются асинхронно и по одному.
+```text
+Kotlin/JVM, kotlinx.coroutines 1.10.2. Один вызов scenario().
+
+suspend fun scenario() {
+    val source = flow {
+        println("start")
+        try {
+            emit(1)
+            delay(100)
+            emit(2)
+        } finally {
+            println("end")
+        }
+    }
+    println("created")
+    println(source.first())
+    println(source.toList())
+}
+
+В каком порядке появятся строки и какие элементы увидит каждый сбор?
+```
+
+Блок `flow { }` выполняется заново для каждого сбора. Создание `Flow` не требует `suspend` у функции, которая его возвращает. Приостановка возможна уже внутри производителя и коллектора.
 
 Связь с корутинами прямая: внутри `flow { }` можно вызывать suspend-функции (`delay`, сетевые запросы), а сам поток собирается в контексте корутины-коллектора. Поэтому Flow не нужен отдельный механизм потоков и отмены — он наследует их у корутин.
 
@@ -87,16 +109,27 @@ launch {
 }
 ```
 
-**Почему холодный (cold):** код внутри `flow { }` не выполняется, пока кто-то не вызовет терминальный оператор `collect`. Каждый новый коллектор запускает блок заново и получает собственную независимую последовательность — поток не хранит состояние между подписками.
+**Почему холодный (cold):** код внутри `flow { }` не выполняется, пока не начнётся сбор через `collect` или другой терминальный оператор. Каждый новый коллектор запускает блок заново и получает собственную независимую последовательность ; локальное состояние блока создаётся заново, а захваченные внешние объекты могут быть общими.
 
 **Ключевые точки:**
 - `emit()` — отправка элемента; вызывается только из suspend-контекста производителя.
 - `collect()` — терминальная операция, запускающая поток; тоже suspend.
-- Отмена потока = отмена корутины-коллектора, дополнительного API не требуется.
+- Отмена корутины завершает её сбор кооперативно. `emit` проверяет отмену, а `delay` реагирует на неё. При длительном CPU-цикле без таких точек нужна явная проверка отмены.
+
+Вывод в карточке состоит из строк `created`, `start`, `end`, `1`, `start`, `end`, `[1, 2]`. `first()` прекращает только текущий сбор после первого элемента и выполняет `finally`. Последующий `toList()` запускает источник с начала. [Flow builders 1.10.2](https://github.com/Kotlin/kotlinx.coroutines/blob/1.10.2/kotlinx-coroutines-core/common/src/flow/Builders.kt)
 
 ## Q2. Чем Cold Flow отличается от Hot Flow?
 
-Главное отличие — **как разделяются состояние и эмиссии**. Cold flow запускает блок отдельно для каждого коллектора. Hot flow делит состояние или эмиссии между коллекторами. При `shareIn` и `stateIn` запуск upstream зависит от `SharingStarted`: режим `WhileSubscribed` останавливает его без подписчиков.
+```text
+kotlinx.coroutines 1.10.2. Холодный источник при каждом старте открывает
+соединение и пишет start; при отмене закрывает его и пишет stop.
+A начинает сбор, затем B присоединяется. B отменяется, затем A отменяется.
+Сравните два независимых collect с двумя подписками на
+source.shareIn(appScope, SharingStarted.WhileSubscribed(0), replay = 0).
+appScope всё время активен; подписки перекрываются, обработка отмены завершилась.
+```
+
+Главное отличие – **как разделяются состояние и эмиссии**. Cold flow запускает блок отдельно для каждого коллектора. Hot flow делит состояние или эмиссии между коллекторами. При `shareIn` и `stateIn` запуск upstream зависит от `SharingStarted`: `Eagerly` начинает сразу, `Lazily` ждёт первого подписчика и затем продолжает сбор, `WhileSubscribed` запускает источник при первой подписке и останавливает после ухода последней с заданной задержкой. У `WhileSubscribed(0)` задержка остановки равна нулю, а срок хранения replay по умолчанию не ограничен.
 
 | Характеристика | Cold Flow | Hot Flow (StateFlow/SharedFlow) |
 |----------------|-----------|----------------------------------|
@@ -109,7 +142,7 @@ launch {
 // Cold flow — каждый collect запускает заново
 val cold = flow { emit(Random.nextInt()) }
 cold.collect { println(it) }  // число X
-cold.collect { println(it) }  // другое число Y
+cold.collect { println(it) }  // новая выборка, может совпасть с X
 
 // Hot flow — общее состояние
 val hot = MutableStateFlow(0)
@@ -119,12 +152,34 @@ launch { hot.collect { println(it) } }  // получит 42, затем обн�
 
 Практическое следствие: cold flow подходит для **запросов** (каждая подписка = новый сетевой вызов или чтение), hot flow — для **общего состояния и событий**, которые существуют независимо от UI (текущий статус, поток уведомлений). У cold flow поздний подписчик запускает свой сбор с начала; у hot flow он получает текущие или будущие значения и историю в пределах `replay`.
 
+Для двух холодных сборов будет два `start` и по `stop` при отмене каждого. С `shareIn` один `start` при подключении A, затем B присоединяется к общему upstream. `stop` происходит после отмены A, когда подписчиков больше нет. `replay = 0` не отдаёт B уже прошедшие значения. Нормальное завершение upstream само по себе не завершает подписки на `SharedFlow`. [shareIn в 1.10.2](https://github.com/Kotlin/kotlinx.coroutines/blob/1.10.2/kotlinx-coroutines-core/common/src/flow/operators/Share.kt)
+
 ## Q3. Когда выполняются промежуточные и терминальные операторы Flow?
 
-Операторы Flow делятся на **промежуточные** (intermediate) — возвращают новый Flow и ничего не запускают (`map`, `filter`, `zip`...), и **терминальные** — запускают сбор и возвращают результат (`collect`, `toList`, `first`, `reduce`). Промежуточные ленивы: они лишь описывают преобразование, реальная работа начинается с терминального оператора. Удобно группировать их по назначению:
+```text
+kotlinx.coroutines 1.10.2.
+
+val source = flow {
+    println("source")
+    emit(2)
+    emit(3)
+}
+val pipeline = source.map {
+    println("map $it")
+    it * 10
+}
+println("ready")
+println(pipeline.first())
+
+Что напечатается при построении цепочки и что при вызове first()?
+```
+
+Операторы Flow делятся на **промежуточные** (intermediate) – описывают новую цепочку без запуска сбора (`map`, `filter`, `zip`...), и **терминальные** – запускают сбор и возвращают результат (`collect`, `toList`, `first`, `reduce`). У перечисленных промежуточных операторов преобразование ленивое. В карточке сначала печатается `ready`, затем `source`, `map 2` и `20`. `first()` завершает сбор до второго преобразования. `launchIn(scope)` тоже запускает сбор и возвращает `Job`. У `shareIn` и `stateIn` собственные правила запуска из Q2. Удобно группировать их по назначению:
 
 ```kotlin
 val flow = flowOf(1, 2, 3, 4, 5)
+val flow1 = flowOf(1, 2)
+val flow2 = flowOf(10, 20)
 
 // Трансформация
 flow.map { it * 2 }                    // [2, 4, 6, 8, 10]
@@ -140,8 +195,8 @@ flow1.zip(flow2) { a, b -> a + b }     // попарное объединени�
 flow1.combine(flow2) { a, b -> a + b } // последнее значение каждого потока
 
 // Управление временем
-flow.debounce(300)                     // ждёт 300ms паузу (поиск по мере ввода)
-flow.sample(1000)                      // не чаще раза в секунду (последнее значение за интервал)
+flow.debounce(300)                     // подавляет значение, если следующее пришло в пределах 300 мс
+flow.sample(1000)                      // берёт последнее значение за очередной интервал, если оно было
 flow.buffer(16)                        // буфер 16 элементов (backpressure)
 
 // Сбор
@@ -151,11 +206,20 @@ flow.reduce { acc, v -> acc + v }      // свёртка
 flow.fold(0) { acc, v -> acc + v }     // свёртка с начальным значением
 ```
 
+В 1.10.2 для `debounce` / `sample` нужен opt-in `FlowPreview`, для `flatMapMerge` нужен `ExperimentalCoroutinesApi`. Листинг показывает отдельные выражения, а комментарии с результатами промежуточных операций описывают значения после сбора. [Flow API](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines.flow/)
+
 ## Q4. Что произойдёт при повторной установке равного значения в StateFlow?
+
+```text
+kotlinx.coroutines 1.10.2. data class Page(val number: Int).
+state = MutableStateFlow(Page(1)). Коллектор уже получил первое значение.
+Устанавливаем Page(1) из нового объекта, затем Page(2). После каждой записи
+даём коллектору обработать доступные обновления. Что он увидит?
+```
 
 `StateFlow` — **hot flow**, который хранит ровно одно «текущее» значение и отдаёт его каждому новому подписчику немедленно. Это наблюдаемое состояние: что бы ни произошло, у потока всегда есть актуальное значение, доступное синхронно через `.value`.
 
-**Когда использовать:** для хранения и наблюдения состояния экрана/компонента — список заказов, флаг загрузки, выбранный фильтр. Классический сценарий — экспонировать состояние из `ViewModel` через неизменяемый `StateFlow`, а внутри мутировать приватный `MutableStateFlow`.
+**Когда использовать:** для хранения и наблюдения состояния экрана/компонента – список заказов, флаг загрузки, выбранный фильтр. Классический сценарий – экспонировать состояние из `ViewModel` через доступный только для чтения `StateFlow`, а внутри мутировать приватный `MutableStateFlow`.
 
 ```kotlin
 class OrderViewModel(private val repo: OrderRepository) : ViewModel() {
@@ -179,17 +243,28 @@ viewModel.orders.collect { orders ->
 
 **Особенности и подводные камни:**
 - Всегда имеет начальное значение — поэтому подписчик никогда не «висит» в ожидании первого элемента, как у `SharedFlow`.
-- **Конфляция по равенству:** новое значение публикуется, только если оно `!=` текущему (сравнение через `equals`). Промежуточные значения между подписками теряются, а повторная установка того же значения коллекторов не разбудит. Из-за этого `StateFlow` не годится для передачи событий: два одинаковых события подряд схлопнутся в одно.
+- **Конфляция по равенству:** новое значение публикуется, только если оно `!=` текущему (сравнение через `equals`). Медленный подписчик может пропустить промежуточные разные значения, пока обрабатывает предыдущее. В карточке он увидит `Page(1)` и `Page(2)`. Второй объект `Page(1)` равен текущему по `equals` и ничего не меняет. Из-за этого `StateFlow` не годится для передачи событий: два одинаковых события подряд схлопнутся в одно.
 - Концептуально это аналог Android `LiveData`, но без привязки к жизненному циклу (за безопасный сбор отвечает сам коллектор — см. `repeatOnLifecycle`).
 
+Храните состояние в значениях с корректным `equals` и обновляйте его новой копией. Изменение полей прежнего объекта на месте может остаться незаметным. Для атомарного read-modify-write используйте `update` и держите лямбду без побочных эффектов, поскольку при гонке она может выполниться повторно. [StateFlow в 1.10.2](https://github.com/Kotlin/kotlinx.coroutines/blob/1.10.2/kotlinx-coroutines-core/common/src/flow/StateFlow.kt)
+
 ## Q5. Что такое SharedFlow и чем отличается от StateFlow?
+
+```text
+kotlinx.coroutines 1.10.2. Подписчиков пока нет.
+state = MutableStateFlow("A")
+events = MutableSharedFlow<String>(replay = 0, extraBufferCapacity = 16)
+В state записывают "B", в events отправляют "B" через emit.
+Только после этого открывают по одной подписке. Новых отправок пока нет.
+Что получит каждая подписка? Что изменится при replay = 1 у events?
+```
 
 `SharedFlow` — более общий hot flow: без обязательного начального значения, с настраиваемым буфером воспроизведения (`replay`) и без конфляции по равенству. `StateFlow` фактически является частным случаем `SharedFlow` с `replay = 1` и схлопыванием дубликатов.
 
 Поскольку `SharedFlow` не схлопывает одинаковые значения и может вообще ничего не хранить (`replay = 0`), его часто используют для **событий**. Условия доставки зависят от `replay`, размера буфера, стратегии переполнения и активности подписчиков.
 
 ```kotlin
-// SharedFlow для событий (one-shot: каждый коллектор получает каждое событие)
+// Горячая рассылка с ограниченным буфером для активных подписчиков
 private val _events = MutableSharedFlow<UiEvent>(
     replay = 0,         // коллекторы не видят прошлые события
     extraBufferCapacity = 16,
@@ -207,15 +282,25 @@ fun sendEvent(event: UiEvent) {
 | Начальное значение | Обязательно | Нет |
 | replay | Всегда 1 | Настраивается (0..N) |
 | Назначение | Состояние (state) | События (events) |
-| `collect` без `emit` | Получает текущее значение | Ждёт следующий `emit` |
+| Новая подписка | Получает текущее значение | Сначала получает доступный replay, если он есть |
 
-**Эмпирическое правило:** `StateFlow` — для **состояния** (список, статус загрузки, текущий выбор), где важно одно актуальное значение. `SharedFlow` — для **one-shot событий** (навигация, toast, snackbar), где каждое событие должно отработать ровно один раз и не пережить пересоздание экрана.
+`StateFlow` подходит для наблюдаемого состояния. `SharedFlow` подходит для рассылки уведомлений, если допустимы пропуски вне подписки или при настроенном сбросе буфера. В карточке подписка на `state` получает `"B"`, а на `events` при `replay = 0` ждёт новое событие. При `replay = 1` она сразу получит сохранённое `"B"`.
 
 **Подводный камень эмиссии:** при `replay = 0` событие, отправленное без подписчиков, теряется даже при `extraBufferCapacity > 0`: без подписчиков сохраняется только `replay`-кэш. `replay = 1` сохраняет последнее значение, но не всю историю. Если нужна гарантированная доставка каждого события, выбирают другой механизм хранения и подтверждения обработки.
 
+При `DROP_OLDEST` отстающий подписчик может пропустить старый элемент даже во время активной подписки. Успешный `tryEmit` при отсутствии подписчиков с `replay = 0` тоже не подтверждает доставку. [SharedFlow в 1.10.2](https://github.com/Kotlin/kotlinx.coroutines/blob/1.10.2/kotlinx-coroutines-core/common/src/flow/SharedFlow.kt)
+
 ## Q6. Как обрабатывать ошибки в Flow?
 
-Flow придерживается принципа **прозрачности исключений** (exception transparency): обрабатывать ошибки нужно декларативными операторами, а не `try/catch` вокруг `emit`. Ключевое свойство — оператор `catch` ловит исключения только из **upstream** (то, что выше по цепочке), но не из самого блока `collect`. Это разделяет ошибки производителя и ошибки потребителя.
+```text
+kotlinx.coroutines 1.10.2. Для каждого запуска используйте новый source.
+При первом сборе source бросает IOException до emit; при втором отдаёт 7.
+Разместите retry для одной повторной попытки и catch для резерва -1.
+В отдельном запуске ошибка IllegalStateException возникает в collect.
+Нужны ли повтор или резерв при такой ошибке потребителя?
+```
+
+Прозрачность исключений запрещает продолжать эмиссию из производителя после того, как `emit` завершился ошибкой. `try/catch` вокруг отдельного вызова I/O до `emit` подходит для локального восстановления. Ключевое свойство – оператор `catch` ловит исключения только из **upstream** (то, что выше по цепочке), но не из самого блока `collect`. Это разделяет ошибки производителя и ошибки потребителя.
 
 Основные инструменты:
 - `catch { }` — перехват upstream-исключений, можно отдать fallback через `emit`.
@@ -231,7 +316,7 @@ flow {
     log.error("Error", e)
 }.collect { data -> updateUI(data) }
 
-// onCompletion — выполняется всегда (успех и ошибка)
+// onCompletion наблюдает нормальное завершение, ошибку и отмену
 flow.onCompletion { cause ->
     if (cause != null) log.error("Flow failed", cause)
     else log.info("Flow completed")
@@ -245,13 +330,23 @@ flow.retry(3) { e -> e is IOException }
 // retryWhen — retry с задержкой
 flow.retryWhen { cause, attempt ->
     if (cause is IOException && attempt < 3) {
-        delay(1000L * (attempt + 1))  // экспоненциальный backoff
+        delay(1000L * (attempt + 1))  // линейно: 1, 2 и 3 секунды
         true  // повторить
     } else false  // не повторять
 }
 ```
 
+В карточке `source.retry(1) { it is IOException }.catch { if (it is IOException) emit(-1) else throw it }` отдаёт `7` со второй попытки. Если обе попытки завершаются `IOException`, fallback равен `-1`. Повтор начинает upstream заново, включая побочные эффекты и уже выданные элементы. Ошибка `collect` проходит мимо обоих операторов. Отмена сбора распространяется дальше. `onCompletion` получает `null` при нормальном завершении и причину при ошибке или отмене. [Ошибки и повтор в 1.10.2](https://github.com/Kotlin/kotlinx.coroutines/blob/1.10.2/kotlinx-coroutines-core/common/src/flow/operators/Errors.kt)
+
 ## Q7. Как сдерживается производитель в последовательном flow { } без межкорутинного буфера?
+
+```text
+kotlinx.coroutines 1.10.2. Одна корутина, последовательный flow { }.
+Производитель пишет before 1, вызывает emit(1), пишет after 1, затем emit(2).
+Коллектор для каждого элемента пишет begin, делает delay(100) и пишет end.
+Никаких buffer, flowOn или других межкорутинных операторов.
+Когда выводится after 1 относительно end 1?
+```
 
 В обычном последовательном Flow без буфера `emit` — suspend-вызов: производитель приостанавливается, пока коллектор обрабатывает значение. Очередь не растёт без явного буфера. Операторы `buffer` и `conflate` меняют эту связь; в RxJava для управления напором выделен тип `Flowable`.
 
@@ -274,11 +369,21 @@ flow.collectLatest { value ->
 ```
 
 **Как выбрать стратегию:**
-- `buffer(N)` с обычной стратегией SUSPEND — когда нужна параллельная работа без потерь: при заполнении буфера отправитель приостанавливается. Явный `onBufferOverflow = DROP_OLDEST` или `DROP_LATEST` меняет это поведение.
-- `conflate()` — когда важно только **последнее** значение и промежуточные можно отбросить (прогресс загрузки, координаты курсора). Это `buffer` с `onBufferOverflow = DROP_OLDEST` и ёмкостью 1.
+- `buffer(N)` с обычной стратегией SUSPEND – когда нужна перекрытие работы производителя и потребителя при нормальном сборе без сброса элементов: при заполнении буфера отправитель приостанавливается. Явный `onBufferOverflow = DROP_OLDEST` или `DROP_LATEST` меняет это поведение.
+- `conflate()` – когда важно только **последнее** значение и промежуточные можно отбросить (прогресс загрузки, координаты курсора). Отдельный `conflate()` эквивалентен `buffer(0, onBufferOverflow = DROP_OLDEST)` с эффективным местом для одного ожидающего элемента. Соседние буферизующие операторы могут слиться, поэтому для цепочки ёмкость нужно выводить из всей конфигурации.
 - `collectLatest { }` — когда обработку предыдущего элемента нужно **прервать** при появлении нового (живой поиск, перерисовка по последнему состоянию).
 
+В карточке `after 1` выводится после `end 1`. Последовательный `emit` передаёт управление downstream в той же корутине. С `buffer(1)` производитель может продолжить работу, пока потребитель обрабатывает `1`. `collectLatest` отменяет незавершённое и кооперативно отменяемое действие. Уже сделанные записи или внешние вызовы сами не откатываются. [buffer в 1.10.2](https://github.com/Kotlin/kotlinx.coroutines/blob/1.10.2/kotlinx-coroutines-core/common/src/flow/operators/Context.kt)
+
 ## Q8. Для чего нужны channelFlow и callbackFlow?
+
+```text
+kotlinx.coroutines 1.10.2. Два независимых сценария.
+A. Две дочерние корутины читают источники и передают значения в один Flow.
+B. Внешний API регистрирует listener и вызывает его с произвольного потока.
+При отмене сбора B требуется снять регистрацию. API допускает конкурентные
+вызовы listener и снятие регистрации. Какой builder подходит в каждом случае?
+```
 
 Обычный `flow { }` запрещает эмитить из другой корутины: `emit` должен вызываться строго в том же контексте, иначе будет ошибка нарушения контекста. `channelFlow` и `callbackFlow` снимают это ограничение — внутри они дают канал, в который можно безопасно писать из нескольких корутин и из callback-ов через `send`/`trySend`.
 
@@ -293,73 +398,85 @@ val merged = channelFlow {
 }
 
 // callbackFlow — мост между callback API и Flow
+val droppedEvents = AtomicLong()
 fun observeConnectivity(): Flow<Boolean> = callbackFlow {
     val listener = NetworkCallback { connected ->
-        trySend(connected)  // не блокирующий send
+        if (trySend(connected).isFailure) droppedEvents.incrementAndGet()
     }
     connectivityManager.registerCallback(listener)
 
     awaitClose { connectivityManager.unregisterCallback(listener) }
-    // awaitClose блокирует до отмены коллектора
+    // awaitClose приостанавливает корутину до закрытия или отмены
 }
 ```
 
 `callbackFlow` — стандартный способ оборачивания listener-based API (Android LocationManager, Firebase, WebSocket) в Flow.
 
+Оба builder-а холодные. `channelFlow` завершается после своего блока и всех дочерних корутин. В варианте B `callbackFlow` регистрирует отдельный listener на каждый сбор, а `awaitClose` снимает его при закрытии или отмене. Регистрация и снятие должны быть безопасны при конкурентном обратном вызове. При заполненном буфере с `SUSPEND` вызов `trySend` может сразу завершиться неудачей. Для источника без поддержки замедления отдельно определите политику переполнения. [Callback и channel builders 1.10.2](https://github.com/Kotlin/kotlinx.coroutines/blob/1.10.2/kotlinx-coroutines-core/common/src/flow/Builders.kt)
+
 ## Q9. Как тестировать Kotlin Flow?
+
+```text
+kotlinx-coroutines-test 1.10.2, Turbine 1.2.1, JVM.
+Конечный источник выдаёт 2 после delay(1000) на тестовом диспетчере.
+Отдельный MutableStateFlow(0) меняется на 1 после первой проверки.
+Нужно проверить оба случая, включая начальное значение состояния,
+и завершить тест без ожидания завершения StateFlow.
+```
 
 Для тестов suspend-кода удобно использовать `runTest`: `delay` на тестовом диспетчере идёт по виртуальному времени. Диспетчер вне `TestCoroutineScheduler` может ждать реальные задержки. Дальше выбирают подход по типу потока:
 
 - **Cold flow** проще всего собрать терминально: `flow.toList()` и проверить содержимое.
 - **Hot flow** (`StateFlow`/`SharedFlow`) сам не завершится, поэтому неограниченный `toList()` будет ждать. Сбор ограничивают `take`, отменой `Job` или используют **Turbine** для проверки отдельных эмиссий. В конце блока Turbine непрочитанные события потребляют или явно игнорируют.
-- Для асинхронных обновлений состояния прогоняют планировщик через `advanceUntilIdle()`.
+- `runCurrent()` выполняет задачи текущего виртуального момента, `advanceUntilIdle()` продвигает виртуальное время обычных задач до исчерпания. Для долгоживущего коллектора подходит `backgroundScope` или явный `cancelAndJoin()`. Чтобы увидеть переход из `0` в `1`, дождитесь первого значения до записи `1`.
 
 ```kotlin
-// Turbine — библиотека для тестирования Flow
-@Test
-fun `should emit orders in sequence`() = runTest {
-    val viewModel = OrderViewModel(fakeRepository)
+import app.cash.turbine.test
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.test.runTest
 
-    viewModel.orders.test {
-        val initial = awaitItem()
-        assertThat(initial).isEmpty()
+fun main() = runTest {
+    val finite = flow {
+        delay(1000)
+        emit(2)
+    }
+    check(finite.toList() == listOf(2))
 
-        viewModel.loadOrders()
-
-        val loaded = awaitItem()
-        assertThat(loaded).hasSize(3)
-
+    val state = MutableStateFlow(0)
+    state.test {
+        check(awaitItem() == 0)
+        state.value = 1
+        check(awaitItem() == 1)
         cancelAndIgnoreRemainingEvents()
     }
 }
 ```
 
 ```kotlin
-// Без Turbine — через toList()
-@Test
-fun `flow should emit correct values`() = runTest {
-    val flow = flowOf(1, 2, 3).map { it * 2 }
-
-    val result = flow.toList()
-    assertThat(result).containsExactly(2, 4, 6)
-}
-
-// Тестирование StateFlow
-@Test
-fun `state should update after load`() = runTest {
-    val vm = OrderViewModel(mockRepo)
-    val states = mutableListOf<List<Order>>()
-
-    val job = launch { vm.orders.toList(states) }
-    vm.loadOrders()
-    advanceUntilIdle()
-    job.cancel()
-
-    assertThat(states.last()).isNotEmpty()
+@OptIn(ExperimentalCoroutinesApi::class)
+fun checkStateWithoutTurbine() = runTest {
+    val state = MutableStateFlow(0)
+    val seen = mutableListOf<Int>()
+    val job = launch { state.take(2).toList(seen) }
+    runCurrent()
+    state.value = 1
+    job.join()
+    check(seen == listOf(0, 1))
 }
 ```
 
+В обоих примерах тест завершается. Первый `delay` продвигает виртуальные часы на `1000` мс. `take(2)` ограничивает число элементов, но сам по себе не помогает, если второго отличающегося состояния не будет. [runTest](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-test/kotlinx.coroutines.test/run-test.html), [Turbine 1.2.1](https://github.com/cashapp/turbine/blob/1.2.1/README.md)
+
 ## Q10. Чем Flow отличается от RxJava Observable?
+
+```text
+kotlinx.coroutines 1.10.2, RxJava 3.1.10.
+Источник выдаёт 1000 элементов, а обработка каждого приостанавливается.
+Сравните последовательный flow { } без буфера и Observable с observeOn.
+Элементы нельзя терять. Как различается управление скоростью и отменой?
+Какой контракт RxJava позволяет потребителю запрашивать порции элементов?
+```
 
 Концептуально оба — реактивные потоки данных, но Flow построен на корутинах, а RxJava — на собственном рантайме и интерфейсах `Disposable`/`Scheduler`. Главная разница в эргономике: в Flow асинхронность выражается обычным suspend-кодом (без callback-цепочек), отмена и контекст наследуются от корутин, а backpressure встроен без отдельного типа.
 
@@ -368,27 +485,37 @@ fun `state should update after load`() = runTest {
 | Язык | Kotlin (coroutines) | Java/Kotlin |
 | Отмена | `cancel()` корутины | `Disposable.dispose()` |
 | Контекст | `flowOn(Dispatcher)` | `observeOn()` / `subscribeOn()` |
-| Backpressure | Встроен (suspend) | `Flowable` vs `Observable` |
+| Backpressure | В последовательном `flow` следующий `emit` ждёт downstream | `Observable` не использует demand, `Flowable` поддерживает `request(n)` |
 | Hot stream | `StateFlow`/`SharedFlow` | `Subject` / `ConnectableObservable` |
-| Размер артефакта | `kotlinx-coroutines-core-jvm` ≈ 1,5 МБ | `rxjava` 3.x ≈ 2,6 МБ |
 | Тестирование | `Turbine` + `runTest` | `TestObserver` |
 
-**Что выбрать:** для нового Kotlin-кода предпочтительнее Flow — он интегрирован с языком, не тянет отдельную модель потоков и немного легче по размеру артефакта (≈1,5 МБ против ≈2,6 МБ). RxJava оправдан, если проект уже на нём построен или нужен его более широкий набор операторов «из коробки».
+В карточке последовательный `flow { }` подстраивается под коллектора через приостановку. `Observable.observeOn` переносит уведомления downstream на другой Scheduler и может накапливать очередь при отставании. Для явного спроса используют `Flowable`, но внешний источник и выбранные операторы должны соблюдать нужную политику. `Disposable.dispose()` останавливает подписку RxJava, `Job.cancel()` инициирует кооперативную отмену Flow. [Observable 3.x](https://reactivex.io/RxJava/3.x/javadoc/io/reactivex/rxjava3/core/Observable.html), [Flowable 3.x](https://reactivex.io/RxJava/3.x/javadoc/io/reactivex/rxjava3/core/Flowable.html)
 
 ## Q11. Как использовать flowOn для смены контекста?
 
+```text
+kotlinx.coroutines 1.10.2. collect выполняется в корутине на Dispatchers.Main;
+Main, IO и Default установлены. Какой диспетчер увидит каждый этап?
+
+flow { emit(readFromDisk()) }
+    .flowOn(Dispatchers.IO)
+    .map { parse(it) }
+    .flowOn(Dispatchers.Default)
+    .collect { show(it) }
+```
+
 `flowOn(dispatcher)` переключает контекст выполнения для всех операторов **выше себя** по цепочке (upstream) — но не трогает то, что ниже, и не меняет контекст `collect`. Это решает типичную задачу: тяжёлую работу (IO, парсинг) увести с главного потока, оставив сбор и обновление UI на нём.
 
-Важная деталь: контекст коллектора задаётся снаружи, той корутиной, в которой вызван `collect`. `flowOn` не может его поменять — отсюда и направление «только вверх». При нескольких `flowOn` каждый влияет на участок до следующего `flowOn` выше.
+Важная деталь: контекст коллектора задаётся снаружи, той корутиной, в которой вызван `collect`. `flowOn` не может его поменять – отсюда и направление «только вверх». В карточке `readFromDisk` работает на IO, `parse` на Default, `show` на Main. Соседние `flowOn` сливаются, при совпадении ключа контекста выигрывает первый по порядку в цепочке.
 
 ```kotlin
 // flowOn меняет контекст выполнения UPSTREAM операторов
-val result = flow {
-    emit(heavyComputation())  // выполняется на IO
+flow {
+    emit(readFromDisk())  // выполняется на IO
 }
 .map { transform(it) }        // тоже на IO (до flowOn)
 .flowOn(Dispatchers.IO)       // ← меняет контекст всего выше
-.filter { it.isNotEmpty() }   // выполняется на основном потоке
+.filter { it.isNotEmpty() }   // выполняется на Main при сборе на Main
 .collect { updateUI(it) }     // запускается в текущей корутине
 
 // Несколько flowOn для разных этапов
@@ -396,17 +523,26 @@ flow { emit(readFromDisk()) }
     .flowOn(Dispatchers.IO)
     .map { parse(it) }
     .flowOn(Dispatchers.Default)  // CPU-интенсивный парсинг
-    .collect { show(it) }          // на Main
+    .collect { show(it) }          // в контексте вызывающей корутины
 ```
 
-Под капотом `flowOn` создаёт внутренний канал между двумя частями пайплайна, поэтому upstream и downstream фактически выполняются в разных корутинах и могут работать параллельно. Отличие от `withContext`: `withContext` меняет контекст для одного блока императивного кода, а `flowOn` — декларативно для всего upstream-участка потока.
+В 1.10.2 при смене диспетчера `flowOn` использует канал между корутинами. При неизменном диспетчере цепочка остаётся последовательной. При отмене на границе канала возможна потеря уже переданных туда элементов. `SharedFlow` сам по себе не имеет контекста исполнения, поэтому непосредственный `flowOn` его не меняет. Внутри `flow { }` можно вычислить значение в `withContext`, вернуться в исходный контекст и затем вызвать `emit`. [Context.kt в 1.10.2](https://github.com/Kotlin/kotlinx.coroutines/blob/1.10.2/kotlinx-coroutines-core/common/src/flow/operators/Context.kt)
 
 ## Q12. Что такое flatMapLatest, flatMapMerge, flatMapConcat?
+
+```text
+kotlinx.coroutines 1.10.2. Время виртуальное, I/O допускает отмену.
+Внешний поток выдаёт A в 0 мс, B через 10 мс после возврата первого emit.
+Каждый вложенный Flow выдаёт одно значение и завершается.
+Для A нужна задержка 100 мс, для B 20 мс от старта вложенного сбора.
+Сравните порядок результатов для flatMapLatest, flatMapConcat
+и flatMapMerge(concurrency = 2).
+```
 
 Это три варианта «плоского» разворачивания: каждый элемент исходного потока превращается во вложенный Flow, а результаты сливаются в один. Различаются они **тем, как обрабатываются перекрывающиеся вложенные потоки**, когда новый элемент пришёл раньше, чем завершился предыдущий вложенный поток:
 
 - **`flatMapLatest`** — отменяет предыдущий вложенный поток при появлении нового элемента. Нужен «только последний» результат.
-- **`flatMapMerge`** — запускает вложенные потоки параллельно и сливает их по мере готовности (по умолчанию до 16 одновременно). Порядок результатов не гарантирован.
+- `flatMapMerge` собирает вложенные потоки конкурентно и сливает значения по мере готовности. В 1.10.2 значение по умолчанию равно 16, если системное свойство `kotlinx.coroutines.flow.defaultConcurrency` не переопределено на JVM. Порядок результатов не гарантирован.
 - **`flatMapConcat`** — строго последовательный: следующий вложенный поток стартует только после полного завершения предыдущего. Порядок сохраняется.
 
 ```kotlin
@@ -415,7 +551,7 @@ searchQuery.flatMapLatest { query ->
     searchApi.search(query)  // предыдущий запрос отменяется
 }
 
-// flatMapMerge — конкурентный (по умолчанию 16 параллельных)
+// flatMapMerge с явно заданной конкурентностью
 flow.flatMapMerge(concurrency = 4) { id ->
     fetchById(id)  // до 4 параллельных запросов
 }
@@ -432,11 +568,21 @@ flow.flatMapConcat { id ->
 | `flatMapMerge` | Параллельно | Независимые запросы |
 | `flatMapConcat` | Последовательно | Зависимые операции |
 
+В карточке `flatMapLatest` отдаёт только B, `flatMapMerge(2)` отдаёт B, затем A, `flatMapConcat` отдаёт A, затем B и запускает B только после A и внешнего `delay(10)`. У `flatMapMerge` трансформация, возвращающая вложенный Flow, вызывается последовательно. Конкурентным становится сбор этих Flow. `flatMapLatest` по умолчанию буферизует выход и не отзывает уже выданные значения. В 1.10.2 для всех трёх операторов нужен opt-in `ExperimentalCoroutinesApi`. [Merge.kt в 1.10.2](https://github.com/Kotlin/kotlinx.coroutines/blob/1.10.2/kotlinx-coroutines-core/common/src/flow/operators/Merge.kt)
+
 ## Q13. Как интегрировать Kotlin Flow со Spring WebFlux?
 
-Spring WebFlux понимает `Flow` нативно: контроллер может вернуть `Flow<T>`, и фреймворк сам адаптирует его к реактивному `Publisher` (мосту с Reactor). Suspend-функция в контроллере соответствует `Mono` (одно значение), а `Flow` — `Flux` (поток значений). Никаких ручных конвертаций не нужно.
+```text
+Spring WebFlux 6.2.19, Kotlin/JVM, kotlinx-coroutines-reactor 1.10.2.
+В classpath есть kotlin-reflect. Клиент принимает text/event-stream.
+Сервис orders.events(id) возвращает Flow<String> и выдаёт CREATED, затем PAID.
+Как объявить возвращаемый тип и media type контроллера, чтобы клиент
+получал отдельное SSE для каждого события по мере их появления?
+```
 
-Это даёт два типичных применения: вернуть коллекцию как стрим и организовать **server-sent events** через `produces = TEXT_EVENT_STREAM_VALUE` — каждый элемент Flow уходит клиенту отдельным событием.
+Spring WebFlux 6.2.19 адаптирует `Flow<T>` в реактивный `Publisher` при наличии `kotlinx-coroutines-reactor`. Контроллер объявляет `Flow<T>` напрямую. Обычная `suspend fun` с результатом `T` соответствует асинхронному одиночному значению, а с результатом `T?` допускает пустое завершение. [Spring Coroutines 6.2.19](https://github.com/spring-projects/spring-framework/blob/v6.2.19/framework-docs/modules/ROOT/pages/languages/kotlin/coroutines.adoc)
+
+Для SSE укажите `produces = [MediaType.TEXT_EVENT_STREAM_VALUE]`. В карточке `Flow<String>` даёт два SSE с данными `CREATED` и `PAID`. Для именованных событий или идентификаторов можно вернуть `Flow<ServerSentEvent<T>>`. Обычный ответ с `application/json` имеет другой контракт представления. Возвращаемый `Flow` не превращает блокирующий JDBC в неблокирующий источник.
 
 ```kotlin
 // Spring WebFlux поддерживает Flow напрямую
@@ -448,7 +594,7 @@ class OrderController(private val service: OrderService) {
     fun getOrders(): Flow<OrderDto> = service.streamOrders()
 
     @GetMapping("/{id}/events", produces = [MediaType.TEXT_EVENT_STREAM_VALUE])
-    fun streamEvents(@PathVariable id: String): Flow<OrderEvent> =
+    fun streamEvents(@PathVariable("id") id: String): Flow<OrderEvent> =
         service.getOrderEvents(id)
 }
 
@@ -458,48 +604,64 @@ interface OrderRepository : CoroutineCrudRepository<Order, Long> {
 }
 ```
 
-`CoroutineCrudRepository` — Spring Data расширение для корутин/Flow: `findById` возвращает `Order?` (suspend), `findAll` — `Flow<Order>`.
+В Spring Data Relational 3.5 `CoroutineCrudRepository` предоставляет `suspend fun findById(id): Order?` и `fun findAll(): Flow<Order>`. Для операций из примера нужна настроенный R2DBC-репозиторий и соответствующий драйвер. [Spring Data Relational 3.5](https://docs.spring.io/spring-data/relational/reference/3.5/kotlin/coroutines.html)
 
 ## Q14. Как избежать memory leak при использовании SharedFlow?
 
-Корень проблемы: подписка на hot flow живёт ровно столько, сколько живёт собирающая её корутина. Если корутину запустить в scope, который переживает компонент (например `GlobalScope`), коллектор будет держать ссылку на `Activity`/`ViewModel` и не даст их собрать сборщику мусора — это и есть утечка. `SharedFlow`/`StateFlow` не завершаются сами, поэтому коллектор никогда не остановится «по своей воле».
+```text
+AndroidX Lifecycle 2.8.7, Fragment и долгоживущий SharedFlow.
+В STARTED нужно обрабатывать события через view текущего фрагмента.
+В STOPPED обработка должна прекратиться. View может пересоздаваться
+при сохранении экземпляра Fragment, а при возврате в STARTED сбор нужен снова.
+Какому владельцу и состоянию жизненного цикла привязать сбор?
+```
 
-**Решение — привязать сбор к жизненному циклу владельца:**
-- собирать в scope, который сам отменяется (`viewModelScope`, `lifecycleScope`), а не в `GlobalScope`;
-- на Android оборачивать сбор в `repeatOnLifecycle(STARTED)` — он автоматически отменяет подписку, когда экран уходит в фон, и пересоздаёт при возврате;
-- либо хранить `Job` и явно отменять его в нужном callback (`onStop`).
+Коллектор горячего потока обычно остаётся активным, пока живёт его корутина.
+Если лямбда удерживает view фрагмента, сбор в слишком долгоживущем scope
+может удерживать уже уничтоженное представление или обращаться к нему.
+Для UI из карточки владелец подписки совпадает с жизненным циклом view.
 
 ```kotlin
-// ПРОБЛЕМА: scope живёт дольше, чем коллектор
-class MyActivity : AppCompatActivity() {
-    override fun onCreate(...) {
-        GlobalScope.launch {  // утечка!
-            viewModel.events.collect { handleEvent(it) }
+override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+    super.onViewCreated(view, savedInstanceState)
+    val owner = viewLifecycleOwner
+    owner.lifecycleScope.launch {
+        owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            viewModel.events.collect { event -> render(view, event) }
         }
     }
 }
-
-// ПРАВИЛЬНО: привязка к жизненному циклу
-lifecycleScope.launch {
-    repeatOnLifecycle(Lifecycle.State.STARTED) {
-        viewModel.events.collect { handleEvent(it) }
-    }
-}
-
-// ПРАВИЛЬНО: в корутине с явной отменой
-val job = viewModelScope.launch {
-    sharedFlow.collect { process(it) }
-}
-override fun onStop() { job.cancel() }
 ```
 
-`repeatOnLifecycle` отменяет сбор при уходе экрана из нужного состояния и запускает новую подписку при возврате.
+В AndroidX Lifecycle `repeatOnLifecycle` доступен с 2.4.0. В 2.8.7 блок
+отменяется при уходе ниже `STARTED` и запускается заново при возвращении.
+`viewLifecycleOwner.lifecycleScope` окончательно отменяется при разрушении view.
+`viewModelScope` подходит для работы модели, которую нужно отменить при её
+очистке. Для ручного управления сохраните `Job`, отменяйте его на `onStop`
+и запускайте новый на `onStart`. Отдельно настройте хранение событий, если
+их нужно доставлять после возвращения экрана. [Lifecycle](https://developer.android.com/reference/kotlin/androidx/lifecycle/Lifecycle)
 
 ## Q15. Что произойдёт при исключении внутри flow { } без catch?
 
-Исключение **прекращает поток и распространяется вниз до коллектора** как обычное исключение корутины. Уже отправленные элементы дойдут, но всё после `throw` не выполнится, и `collect` завершится броском — поймать можно обычным `try/catch` вокруг `collect`.
+```text
+kotlinx.coroutines 1.10.2. Один последовательный сбор, без буфера и retry.
+Коллектор печатает принятое число и сам не выбрасывает исключений.
 
-Тонкость, которую часто проверяют на собеседовании: оператор `catch` ловит только **upstream**-исключения (из производителя и операторов выше). Исключение, брошенное **внутри блока `collect`**, считается ошибкой потребителя и оператором `catch` не перехватывается — это прямое следствие прозрачности исключений. Поэтому ошибки обработки в `collect` всегда оборачивают отдельным `try/catch`.
+val fail = true
+val source = flow {
+    emit(1)
+    if (fail) throw IllegalStateException("source failed")
+    emit(2)
+}
+source.collect { println(it) }
+println("done")
+
+Что наблюдает вызывающая корутина до и после collect?
+```
+
+Исключение **прекращает поток и распространяется вниз до коллектора** как обычное исключение корутины. В последовательном сценарии карточки `1` уже обработана к моменту ошибки. `2` и `done` не печатаются, `collect` выбрасывает `IllegalStateException("source failed")`. Вызывающий код может обработать её через `try/catch`. При наличии буфера вывод о доставке каждого уже отправленного, но ещё не обработанного значения требует отдельной проверки.
+
+Тонкость, которую часто проверяют на собеседовании: оператор `catch` ловит только **upstream**-исключения (из производителя и операторов выше). Исключение, брошенное **внутри блока `collect`**, считается ошибкой потребителя и оператором `catch` не перехватывается – это прямое следствие прозрачности исключений. Если ошибка обработки восстанавливаема, перехватите её в обработчике или вокруг вызова `collect`. Порядок операторов определяет границу `catch`.
 
 ```kotlin
 val flow = flow {
@@ -528,26 +690,39 @@ flow.catch { emit(-1) }
 
 ## Q16. Как работают zip и combine?
 
+```text
+kotlinx.coroutines 1.10.2. Два конечных источника.
+Числа: 1 в 0 мс, 2 в 20 мс. Буквы: A в 10 мс, B в 30 мс, C в 40 мс.
+Для combine времена измерены от старта сбора на одном виртуальном
+планировщике, обработчик успевает обработать каждую эмиссию.
+Для zip сравните пары по порядку, без привязки к времени.
+Преобразование в обоих случаях строит строку из числа и буквы.
+```
+
 Оба объединяют два потока в один, но по разной логике срабатывания:
 
 - **`zip`** работает **попарно**: ждёт по одному элементу из каждого потока, объединяет их в пару и движется дальше. Если потоки разной длины, результат завершается, как только закончится более короткий — лишние элементы длинного потока отбрасываются. Подходит, когда элементы строго соответствуют друг другу по позиции.
-- **`combine`** реагирует на **любое изменение** в любом из потоков и комбинирует последние известные значения каждого. Первый результат появляется, только когда оба потока выдали хотя бы по одному значению; дальше каждый новый элемент любого потока пересчитывает результат. Подходит для комбинирования независимых состояний (например, фильтр + поисковый запрос).
+- `combine` пересчитывает результат по последним доступным значениям обоих потоков. Первый результат появляется после того, как оба потока выдали хотя бы по одному значению. При быстрых эмиссиях `combine` может сгруппировать обновления и пропустить промежуточные комбинации. Подходит для комбинирования независимых состояний (например, фильтр + поисковый запрос).
 
 ```kotlin
-val flow1 = flowOf(1, 2, 3)
-val flow2 = flowOf("A", "B", "C", "D")
+val numbers = flow {
+    emit(1)
+    delay(20)
+    emit(2)
+}
+val letters = flow {
+    delay(10)
+    emit("A")
+    delay(20)
+    emit("B")
+    delay(10)
+    emit("C")
+}
 
-// zip — попарное объединение, ждёт оба потока
-flow1.zip(flow2) { num, letter -> "$num$letter" }
-    .collect { println(it) }
-// 1A, 2B, 3C (завершается когда короткий поток закончится)
-
-// combine — последнее значение каждого потока
-val numbers = MutableStateFlow(0)
-val letters = MutableStateFlow("A")
-numbers.combine(letters) { n, l -> "$n$l" }
-    .collect { println(it) }
-// 0A, затем при numbers.value = 1 → "1A", при letters.value = "B" → "1B"
+check(numbers.zip(letters) { n, l -> "$n$l" }.toList() == listOf("1A", "2B"))
+// При разнесённых во времени обновлениях и быстрой обработке:
+check(numbers.combine(letters) { n, l -> "$n$l" }.toList() ==
+    listOf("1A", "2A", "2B", "2C"))
 ```
 
 | Оператор | Поведение | Применение |
@@ -555,9 +730,17 @@ numbers.combine(letters) { n, l -> "$n$l" }
 | `zip` | Попарно, ждёт оба потока | Объединение парных результатов |
 | `combine` | Последнее значение обоих | Комбинирование состояний |
 
-`zip` — "двухрядная молния" (пара per pair). `combine` — "любое изменение → пересчёт".
+При завершении более короткого источника `zip` отменяет оставшийся сбор. У `combine` законченный источник может продолжать участвовать своим последним значением, пока другой ещё эмитирует. Для проверки точного порядка примера используйте виртуальное время. [Zip.kt в 1.10.2](https://github.com/Kotlin/kotlinx.coroutines/blob/1.10.2/kotlinx-coroutines-core/common/src/flow/operators/Zip.kt)
 
 ## Q17. Что такое scan и runningFold?
+
+```text
+kotlinx.coroutines 1.10.2. Конечный flowOf(2, 3, 5).
+Для scan, runningFold и fold начальное значение 10. Для всех операторов
+операция одна и та же: acc + value. Что можно собрать из каждого
+промежуточного оператора и что вернут fold и reduce?
+Что изменится для пустого потока?
+```
 
 `scan` и `runningFold` — синонимы. Оба принимают начальное значение и эмитят его, затем накопленный результат после каждого элемента. `fold` тоже принимает начальное значение, но отдаёт только итог. `reduce` начального аргумента не принимает и тоже отдаёт только итог.
 
@@ -581,6 +764,8 @@ flowOf(1, 2, 3)
 - Накопленная статистика (running total, running average)
 - История изменений состояния
 - Прогрессивное построение списка
+
+Для `flowOf(2, 3, 5)` в карточке `scan` и `runningFold` дают `[10, 12, 15, 20]` после сбора, `fold` возвращает `20`, `reduce` возвращает `10`. Для пустого потока первые два дают `[10]`, `fold` возвращает `10`, `reduce` выбрасывает `NoSuchElementException`. Создавайте новый аккумулятор на шаг или используйте неизменяемые значения. Начальный объект передаётся по ссылке и может оказаться общим для нескольких сборов, а изменение одного объекта на месте искажает накопленную историю. [Reduce.kt в 1.10.2](https://github.com/Kotlin/kotlinx.coroutines/blob/1.10.2/kotlinx-coroutines-core/common/src/flow/terminal/Reduce.kt)
 
 ---
 
