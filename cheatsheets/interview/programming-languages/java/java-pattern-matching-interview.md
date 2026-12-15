@@ -18,7 +18,7 @@ updated: "2026-11-05"
 ---
 # Вопросы на собеседовании: Паттерн-матчинг в Java
 
-`Pattern Matching` — серия JEP начиная с Java 16, заметно расширяющая `instanceof` и `switch`: проверка типа теперь сразу даёт типизированную переменную, а `switch` умеет матчить типы и деконструировать records. Сюда входят type patterns, record patterns, guarded patterns и exhaustiveness checking по sealed-типам. Частая тема современных Java-собеседований.
+Основные примеры рассчитаны на Java 21 без preview. Шаблоны расширяют `instanceof` и `switch`: позволяют связать значение с переменной нужного типа, разобрать компоненты record и проверить полноту веток по sealed-иерархии.
 
 Дата последнего обновления: 2026-11-05
 
@@ -37,26 +37,33 @@ updated: "2026-11-05"
 
 ## Q1. Что такое Pattern Matching в Java и какие формы он принимает?
 
-**Pattern Matching** проверяет значение на соответствие шаблону и одновременно извлекает из него данные — за одну операцию. Раньше это были два разных шага: сначала `instanceof`-проверка типа, потом ручной cast с объявлением переменной. Pattern matching совмещает их: проверка типа сразу даёт типизированную переменную (binding variable), без явного приведения.
+```text
+Сравните три операции Java 21 без preview. Значение value объявлено как Object.
+1. Узнать длину строки, если value содержит String.
+2. Для String и Integer выполнить разные ветки и получить строку результата.
+3. Если value содержит record Point(int x, int y), использовать обе координаты.
+Какие средства языка подходят для каждого случая и когда они стали финальными?
+```
 
-**Почему это важно.** Ручной cast — источник дублирования и ошибок: тип пишется дважды (в `instanceof` и в скобках cast), компилятор не страхует от рассинхрона. Pattern matching убирает дублирование и делает код безопаснее.
+**Pattern matching** проверяет значение по шаблону и связывает переменные, когда шаблон подходит. Например, `obj instanceof String s` даёт переменную `s` типа `String`. Ручная проверка с последующим cast повторяет тип в двух местах, где его легко изменить несогласованно.
 
-В Java фича развивалась поэтапно, расширяясь от `instanceof` к `switch` и деконструкции records:
-
-- **Java 16**: pattern matching для `instanceof` (JEP 394) — type pattern с binding variable.
-- **Java 21**: pattern matching для `switch` (JEP 441) и record patterns (JEP 440) — деконструкция records и exhaustiveness с sealed-типами.
-- **Java 22+**: unnamed patterns (JEP 456) — `_` для компонентов, которые не нужны.
+- **Java 14**: [switch expressions](https://openjdk.org/jeps/361) и стрелочные ветки вышли в финальном виде. Switch по шаблонам появился позже.
+- **Java 16**: [type patterns для `instanceof`](https://openjdk.org/jeps/394) вышли из preview Java 14–15.
+- **Java 17**: [sealed-классы и интерфейсы](https://openjdk.org/jeps/409) вышли из preview Java 15–16.
+- **Java 21**: [record patterns](https://openjdk.org/jeps/440) стали финальными после preview в Java 19–20, а [pattern matching для `switch`](https://openjdk.org/jeps/441) после preview в Java 17–20.
+- **Java 22**: [безымянные переменные и шаблоны `_`](https://openjdk.org/jeps/456) стали финальными после preview в Java 21.
+- **Java 23–27**: расширение для примитивов в шаблонах, `instanceof` и `switch` проходит отдельные preview. Первый описан в [JEP 455](https://openjdk.org/jeps/455), пятый в [JEP 532](https://openjdk.org/jeps/532). Правила основного примера относятся к Java 21.
 
 ```java
-// До pattern matching — verbose и небезопасно
-Object obj = getValue();
+Object obj = "java";
+// Проверка типа и явное приведение
 if (obj instanceof String) {
-    String s = (String) obj;      // ручной cast
+    String s = (String) obj;
     System.out.println(s.length());
 }
 
 // С pattern matching (Java 16+)
-if (obj instanceof String s) {    // auto-cast + binding
+if (obj instanceof String s) {
     System.out.println(s.length());
 }
 
@@ -71,12 +78,26 @@ String result = switch (obj) {
 
 ## Q2. Что нового в `instanceof` pattern matching и что такое flow scoping?
 
+```text
+Java 21. Рассматривайте методы независимо. В каких местах компилятор позволит
+обратиться к s и что меняется, если в условии and заменить && на ||?
+
+static int and(Object o) {
+    if (o instanceof String s && s.length() > 2) return s.length();
+    return 0;
+}
+static int early(Object o) {
+    if (!(o instanceof String s)) return -1;
+    return s.length();
+}
+```
+
 В `instanceof` появился **type pattern** — `obj instanceof Type var`. Если проверка проходит, компилятор сам приводит значение и кладёт его в переменную `var` уже нужного типа. Cast и отдельное объявление переменной больше не пишутся вручную.
 
 **Flow scoping** — компилятор анализирует поток управления и делает binding variable видимой ровно там, где её тип гарантированно подтверждён, а не строго в `if`-блоке.
 
 ```java
-Object obj = getValue();
+Object obj = "flow";
 
 // Type test + binding variable
 if (obj instanceof Integer i) {
@@ -88,9 +109,7 @@ if (obj instanceof String s && !s.isEmpty()) {
     System.out.println(s.length());
 }
 
-// Ранний return требует метода с подходящим типом возврата, поэтому пример вынесен
-// отдельно. После него имя s расширено до конца метода, и объявить его здесь ещё раз
-// уже нельзя — во втором примере взято имя t
+// Ранний выход из метода при несовпадении
 static int viaEarlyReturn(Object obj) {
     if (!(obj instanceof String s)) {
         return -1;               // s здесь недоступен
@@ -103,7 +122,7 @@ static void viaThrow(Object obj) {
     if (!(obj instanceof String t)) {
         throw new IllegalArgumentException();
     }
-    use(t);                      // компилятор знает, что t определён
+    System.out.println(t.length());
 }
 ```
 
@@ -113,15 +132,25 @@ static void viaThrow(Object obj) {
 - **Расширение через early return/throw:** после `if (!(obj instanceof String s)) return ...;` компилятор знает, что на этом пути шаблон сматчился, поэтому `s` видна в остальном коде метода. Тип самого `obj` при этом не сужается: `obj.length()` не скомпилируется («cannot find symbol»), а `obj` можно даже переприсвоить — `s` от этого не пострадает.
 - **Полярность решает в `||`:** переменная видна там, где шаблон доказан. В `a || b` правая часть выполняется, когда левая ложна, поэтому после `obj instanceof String s || ...` переменная `s` во второй части недоступна (`cannot find symbol`), а после `!(obj instanceof String s) || s.isEmpty()` — доступна.
 
-**Подводный камень:** binding variable — это обычная локальная переменная, её можно переприсвоить. Это считается дурным тоном: меняет смысл «переменная = распакованное значение шаблона». Лучше относиться к ней как к финальной.
+Переменную шаблона можно переприсвоить, если она объявлена без `final`. При захвате в лямбду действует обычное требование `final` или effectively final. [JLS 21, §6.3](https://docs.oracle.com/javase/specs/jls/se21/html/jls-6.html#jls-6.3)
 
 ## Q3. Что такое switch expressions и как они связаны с pattern matching?
 
+```text
+Сравните фрагменты внутри метода. day имеет тип Day (enum из двух значений A и B),
+o имеет тип Object. На каких финальных версиях доступны сами конструкции и какие
+из фрагментов вычисляются в значение?
+
+switch (day) { case A -> System.out.println(1); case B -> System.out.println(2); }
+int n = switch (day) { case A: yield 1; case B: yield 2; };
+String s = switch (o) { case Integer i -> i.toString(); default -> "other"; };
+```
+
 **Switch expression** (Java 14, JEP 361) — это `switch`, который вычисляется в значение. Записать его можно двумя формами: стрелочной `case L -> ...` (без проваливания и без `break`) и двоеточной, где значение отдаёт `yield`. Шаблоны в `case` разрешены в обеих формах, но на практике их пишут в стрелочной: в `case` теперь допустимы не только константы (`case Integer i ->`).
 
-**Почему это связанные вещи.** Старый statement-`switch` сравнивал только с константами, проваливался между ветками без `break` и ничего не возвращал. Switch expression снял невозможность вернуть значение, а стрелочная форма — ещё и проваливание (в двоеточной форме оно осталось). Сравнение только с константами держалось до Java 21, когда в `case` разрешили шаблоны. Сама стрелка при этом не признак выражения: `case A -> doSomething();` законен и в обычном switch-операторе.
+Java 14 финализировала выражение `switch`, стрелочную форму и `yield`. Стрелка подходит и для оператора, например `case A -> doSomething();`. Java 21 финализировала шаблоны в `case` в обеих формах и для обоих видов `switch`. В карточке первый фрагмент выполняет действие, второй вычисляет число, третий вычисляет строку и требует поддержки шаблонов. [JEP 361](https://openjdk.org/jeps/361), [JEP 441](https://openjdk.org/jeps/441)
 
-Двоеточная форма шаблоны тоже принимает — `switch (obj) { case Integer i: ...; break; default: ...; }` компилируется на Java 21 (одного `case Integer i:` мало: switch с шаблоном обязан покрывать все входные значения). Проваливание в ветку с шаблоном при этом запрещено жёстко: `illegal fall-through to a pattern` — ошибка компиляции, а не тихая утечка переменной. Стрелочный синтаксис просто убирает этот класс ошибок из кода.
+На Java 21 двоеточная форма также принимает шаблоны. Например, `switch (obj) { case Integer i: System.out.println(i); break; default: break; }`. Один `case Integer i:` не покрывает селектор `Object`. Проваливание в группу с меткой, объявляющей переменную шаблона, запрещено. Иначе в теле можно было бы обратиться к переменной, которую это прохождение не связало. [JLS 21, §14.11.1](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11.1)
 
 ```java
 // Старый switch statement — нужен break, иначе проваливание вниз
@@ -162,13 +191,23 @@ String format(Object obj) {
 
 ## Q4. Что такое Record Patterns (JEP 440) и зачем они нужны?
 
+```text
+Java 21 без preview.
+record Point(int x, int y) {}
+record Rectangle(Point topLeft, Point bottomRight) {}
+
+Через переменную типа Object приходят Rectangle(Point(1, 2), Point(4, 6))
+и Rectangle(Point(1, 2), null). Как получить четыре координаты внутри
+одного условия и для каких входов оно сработает?
+```
+
 **Record pattern** (Java 21, JEP 440) — шаблон, который проверяет тип record и сразу деконструирует его на компоненты: `Point(int x, int y)` за один шаг проверяет, что значение — `Point`, и связывает `x` и `y` с его полями. Не нужно после `instanceof` вручную вызывать аксессоры `p.x()`, `p.y()`.
 
 **Зачем нужны:** records описывают данные как набор именованных компонентов, а record pattern даёт обратную операцию — разобрать значение по этим же компонентам. Главная сила — **вложенность**: один шаблон рекурсивно разбирает дерево records на любую глубину (`Rectangle(Point(int x1, int y1), ...)`), вытаскивая нужные поля без промежуточных переменных.
 
 ```java
-public record Point(int x, int y) {}
-public record Rectangle(Point topLeft, Point bottomRight) {}
+record Point(int x, int y) {}
+record Rectangle(Point topLeft, Point bottomRight) {}
 
 // Деконструкция в instanceof
 Object obj = new Point(3, 5);
@@ -190,14 +229,30 @@ int area(Object shape) {
 record Pair<A, B>(A first, B second) {}
 record Triple<A, B, C>(A a, B b, C c) {}
 
-Object obj = new Triple<>(1, new Pair<>("a", "b"), 3.0);
+Object nested = new Triple<>(1, new Pair<>("a", "b"), 3.0);
 
-if (obj instanceof Triple(Integer i, Pair(String s1, String s2), Double d)) {
+if (nested instanceof Triple(Integer i, Pair(String s1, String s2), Double d)) {
     System.out.println(i + ", " + s1 + s2 + ", " + d);
 }
 ```
 
+В карточке условие `value instanceof Rectangle(Point(int x1, int y1), Point(int x2, int y2))` связывает `1, 2, 4, 6` для первого входа. Для второго вложенный `Point(...)` не совпадает с `null`. При этом безусловный типовой шаблон компонента, например `Rectangle(Point p, Point q)`, может связать `q = null`: он применён непосредственно к компоненту типа `Point`.
+
+Компилятор использует аксессоры компонентов. Если пользовательский аксессор бросает исключение, сопоставление бросает `MatchException` с исходным исключением в `getCause()`. [JLS 21, §14.30.1–2](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.30.2)
+
 ## Q5. Что такое Sealed Classes и как они связаны с pattern matching?
+
+```text
+Java 21 без preview. Объявления показаны из одного файла.
+
+sealed interface Shape permits Circle, Square {}
+record Circle(double radius) implements Shape {}
+record Square(double side) implements Shape {}
+
+В switch expression по Shape есть отдельная ветка типа для каждого из этих records.
+Нужен ли default? Что изменится при пересборке после добавления в иерархию
+record Oval(double width, double height)?
+```
 
 **Sealed-классы и -интерфейсы** (Java 17, JEP 409) перечисляют наследников через `permits`; если клауза опущена, списком становятся наследники, объявленные в том же файле. Каждый разрешённый подтип обязан сам объявить, что делает дальше. Класс — `final`, `sealed` или `non-sealed`. Record — всегда неявно `final`, и оба других модификатора на нём нелегальны. Подтип-интерфейс — только `sealed` или `non-sealed`: `final interface` не собирается («illegal combination of modifiers»), а без модификатора компилятор ответит «sealed or non-sealed modifiers expected». Поэтому в примере ниже все три наследника — record'ы, и модификаторов им не нужно. Это превращает открытую иерархию в закрытый, известный компилятору набор вариантов — фактически алгебраический тип-сумму (ADT).
 
@@ -227,7 +282,22 @@ double area(Shape shape) {
 // После обеих area() больше не exhaustive → нужно добавить case
 ```
 
+`permits` ограничивает **прямых** подтипов. В именованном модуле они должны находиться в том же модуле, в безымянном модуле ещё и в том же пакете. При пропуске `permits` компилятор выводит прямые подтипы из той же единицы компиляции. Ветка по `non-sealed`-подтипу покрывает и его открытое поддерево. [JEP 409](https://openjdk.org/jeps/409)
+
 ## Q6. Что такое Guarded Patterns (`when` clause) и почему порядок case критичен?
+
+```text
+Java 21 без preview. Проверьте два порядка веток: как в коде и после перестановки
+первых двух строк case. Для компилируемого порядка рассмотрите входы 0, 7 и "0".
+
+static String classify(Object o) {
+    return switch (o) {
+        case Integer i -> "number";
+        case Integer i when i == 0 -> "zero";
+        default -> "other";
+    };
+}
+```
 
 **Guarded pattern** — это шаблон плюс дополнительное булево условие после ключевого слова `when`: `case Integer i when i < 0`. Ветка срабатывает, только если совпал тип И выполнилось условие. Это позволяет различать значения одного типа по их содержимому, а не только по классу.
 
@@ -261,7 +331,23 @@ case Integer i -> "positive";   // всегда matches
 case Integer i when i == 0 -> ...;  // недостижим!
 ```
 
+В карточке исходный порядок не компилируется. После перестановки `0` даёт `"zero"`, `7` даёт `"number"`, строка `"0"` даёт `"other"`.
+
+Компилятор не сравнивает обычные предикаты вроде `i < 100` и `i < 10` на включение друг в друга. Если оба guard истинны, сработает первая подходящая ветка. Guard с константным `true` учитывается как безусловный для доминирования и полноты, а константный `false` запрещён. Константные метки для совместимого селектора обычно размещают перед шаблонами. [JLS 21, §14.11.1](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11.1)
+
 ## Q7. Как обрабатывать `null` в pattern matching switch (Java 21+)?
+
+```text
+Java 21 без preview. Что произойдёт для "a", числа 7 и null? Как задать одинаковый
+результат для 7 и null внутри одного switch?
+
+static String label(Object o) {
+    return switch (o) {
+        case String s -> "text";
+        default -> "other";
+    };
+}
+```
 
 Исторически `switch` бросал `NullPointerException`, если значение оказывалось `null` — приходилось проверять на `null` отдельным `if` перед switch. В Java 21 появился **`case null`**: можно обработать `null` прямо как одну из веток switch.
 
@@ -298,14 +384,28 @@ String handle2(Object obj) {
 }
 ```
 
+В видимом примере `"a"` возвращает `"text"`, `7` возвращает `"other"`, а `null` приводит к `NullPointerException`. Если заменить последнюю ветку на `case null, default -> "other";`, то `7` и `null` дадут одинаковый результат. Типовая ветка `case Object value` также не перехватывает `null` в роли селектора. [JLS 21, §14.11.1.2](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11.1.2)
+
 ## Q8. Как pattern matching заменяет Visitor-паттерн?
+
+```text
+Java 21 без preview. Иерархию контролирует одна команда.
+sealed interface Shape permits Circle, Square, Triangle {}
+record Circle(double radius) implements Shape {}
+record Square(double side) implements Shape {}
+record Triangle(double base, double height) implements Shape {}
+
+Уже есть внешняя операция area, теперь нужна scaled. Позднее может появиться Oval.
+Сравните объём правок для новой операции и нового подтипа в классическом Visitor
+с отдельными visit для всех подтипов и в варианте с pattern matching.
+```
 
 Visitor-паттерн исторически решал задачу «добавить операцию над иерархией типов, не трогая сами типы»: иерархия объявляет метод `accept(visitor)`, а каждая новая операция — это новый класс-visitor с методом `visit` на каждый подтип. Цена — много бойлерплейта: интерфейс visitor, метод `accept` в каждом типе, double dispatch.
 
 Pattern matching по sealed-иерархии решает ту же задачу проще: операция — это обычный метод со `switch`, который матчит подтипы напрямую. Никаких `accept`/`visit`, dispatch выражен декларативно.
 
 ```java
-// Классический Visitor (verbose)
+// Фрагмент реализации Visitor для Circle. Square и Triangle делегируют так же.
 interface ShapeVisitor<R> {
     R visit(Circle c);
     R visit(Square s);
@@ -319,12 +419,11 @@ interface VisitableShape {
 record Circle(double radius) implements Shape, VisitableShape {
     public <R> R accept(ShapeVisitor<R> v) { return v.visit(this); }
 }
-// ...и так для Square, Triangle — это и есть бойлерплейт
+```
 
-// Visitor требует accept в каждом типе иерархии — здесь он вынесен в отдельный интерфейс
-// VisitableShape, который дописывают те же Circle/Square/Triangle из Q5.
-// Pattern matching обходится без этого — ниже switch по sealed-иерархии Shape из Q5:
-// sealed interface Shape permits Circle, Square, Triangle
+Для варианта с `switch` используются исходные `Shape`, `Circle`, `Square` и `Triangle` из условия. Обе операции можно добавить без правок этих объявлений.
+
+```java
 double area(Shape shape) {
     return switch (shape) {
         case Circle(double r) -> Math.PI * r * r;
@@ -346,17 +445,33 @@ Shape scaled(Shape shape, double k) {
 }
 ```
 
-**Плюсы pattern matching:** новую операцию добавляешь одним методом, не трогая иерархию и не плодя visitor-классы; код компактнее и читаемее.
+Новая операция `scaled` в варианте со `switch` требует одного метода. В классическом Visitor для неё нужна новая реализация `ShapeVisitor`, а существующие `accept` остаются прежними. Visitor сохраняет операцию как объект, который можно передать и подменить.
 
-**Компромисс с Visitor.** Дешевле pattern matching по оси операций: новая операция — обычный метод со switch, а не ещё один visitor-класс. По оси подтипов подходы равны: новый подтип и там и там требует правки исходников, и оба ловят забытый подтип на компиляции — switch через exhaustiveness, Visitor через `no suitable method found for visit(...)`. Остаточная ценность Visitor не в дешевизне, а в другом: операция там — объект, её можно передать, подменить и собрать целиком в одном классе; и он применим там, где типы свои, но `sealed` объявить нельзя — наследники разнесены по модулям или иерархию намеренно держат открытой внутри своего кода.
-
-Новый подтип дорог обоим и обоим требует правки исходного кода: у sealed — списка `permits` и всех exhaustive switch, у Visitor — интерфейса `ShapeVisitor` и всех его реализаций (`Rhombus.accept` не скомпилируется: `no suitable method found for visit(Rhombus)`). Для иерархии, открытой сторонним реализациям, не годится ни то ни другое: `permits` третья сторона не расширит, visitor-интерфейс тоже. Промежуточный выход — `non-sealed`-подтип: чужие реализации наследуются от него, switch остаётся полным, но все они попадают в одну общую ветку. Если различать их надо по-настоящему, работает обычный полиморфный метод в самом интерфейсе.
+Добавление `Oval` к закрытой модели требует обновить список разрешённых типов и обработчики со строгим покрытием. Для Visitor с отдельными `visit` нужно также расширить интерфейс и обновить его реализации. Если допустим общий способ обработки сторонних типов, можно выделить `non-sealed`-ветку или предусмотреть общий метод Visitor. Если каждому плагину нужно собственное поведение, его можно делегировать виртуальному методу самого подтипа.
 
 ## Q9. Что такое `yield` в switch expression и когда он нужен?
 
+```text
+Java 21 без preview. Как закончить блочную ветку, чтобы next(1) вернул 11,
+а next(0) вернул 10? Что произойдёт, если на месте комментария поставить return n?
+
+static int next(int x) {
+    int result = switch (x) {
+        case 0 -> 0;
+        default -> {
+            int n = x * x;
+            /* здесь завершите ветку */
+        }
+    };
+    return result + 10;
+}
+```
+
 `yield` отдаёт значение ветки switch expression. В стрелочной форме он нужен там, где ветка развёрнута в блок `{ }`; в двоеточной форме значение отдаёт только он — и с блоком, и без него. Стрелка `case L -> выражение` сама подставляет результат выражения, но если в ветке нужно несколько операторов (логи, промежуточные вычисления), её оборачивают в `{ }` — и тогда значение из блока возвращается через `yield`.
 
-**Зачем отдельное ключевое слово.** В switch expression `return` запрещён вовсе: `attempt to return out of a switch expression` — ошибка компиляции. Отдавать значение ветки нечем, кроме `yield`; он означает «это результат данной ветки», после чего switch вычисляется в значение и выполнение продолжается дальше. Блочная ветка обязана дать значение или бросить исключение — иначе `switch rule completes without providing a value`. (В switch-**операторе** `return` легален и выходит из метода, а `yield` там запрещён: «yield outside of switch expression» — оператор в значение не вычисляется.)
+`return` не может передать управление изнутри switch expression наружу. Попытка подставить `return n;` в карточке даёт ошибку `attempt to return out of a switch expression`. С `yield n;` выражение получает `1`, затем `return result + 10;` возвращает `11`. Для `next(0)` стрелочная ветка даёт `0`, а метод возвращает `10`.
+
+Блочная ветка не может завершиться нормально без значения. Достижимый выход из блока без `yield` даёт `switch rule completes without providing a value`. Блок может бросить исключение. Внутри switch-оператора `return` может выйти из метода, а применять `yield` к самому оператору нельзя.
 
 ```java
 int process(int x) {
@@ -364,7 +479,7 @@ int process(int x) {
         case 0 -> 0;  // простое выражение
         case 1 -> {
             System.out.println("Processing 1");
-            int result = computeSomething();
+            int result = x * x;
             yield result + 1;  // возврат из блока
         }
         default -> -1;
@@ -386,16 +501,28 @@ String describe(Object obj) {
 
 **Запомнить:** в стрелочной форме `yield` нужен там, где ветка — блок `{ }`; для однострочных хватает `->`. В двоеточной форме значение отдаёт только `yield`, даже без фигурных скобок: `case 1: case 2: yield 12;` компилируется и возвращает 12.
 
+Ограничение `return` относится к выходу за пределы switch expression. Вложенная лямбда внутри ветки вправе выполнить `return` из собственного тела. [JLS 21, §14.17 и §14.21](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.21)
+
 ## Q10. Что такое Exhaustiveness Check и когда требуется `default`?
 
-**Exhaustiveness** — проверка компилятором, что ветки switch покрывают все возможные значения входа. При полном покрытии компилятор гарантирует, что switch не завершится без значения, и `default` не требуется. Исключение это не отменяет: `null` без ветки `case null` даёт NPE, а расхождение версий при раздельной компиляции — `MatchException` (см. ниже).
+```text
+Java 21 без preview. Каждый вариант рассматривается независимо.
+1. В switch expression по enum Color { RED, BLUE } есть case RED и case BLUE.
+2. В switch expression по Object есть только case String s и case Integer i.
+3. После сборки варианта 1 в Color добавили GREEN и заменили только Color.class.
+
+Где нужно дополнить набор веток? Что произойдёт, если уже собранному switch
+из варианта 3 передать GREEN на JDK 21?
+```
+
+**Exhaustiveness** означает, что покрытие типов ветками достаточно по правилам компилятора. Оно обязательно для switch expression и для расширенного оператора `switch`, например с шаблоном или `case null`. Обычный оператор `switch` по константам enum может остаться неполным. Наличие покрытия само по себе не обещает результат для каждого вызова: `null` без явной ветки даёт NPE, а непокрытое значение при раздельной компиляции может дать `MatchException`.
 
 **Когда `default` не нужен** (покрытие доказуемо полное):
 
-- **Sealed-тип:** компилятор знает весь список наследников — из явного `permits` либо, если клауза опущена, из наследников, объявленных в том же файле, — и проверяет, что каждый обработан.
+- **Sealed-тип:** компилятор знает весь список наследников из явного или выведенного `permits` и проверяет покрытие применимых вариантов. Статический тип селектора с аргументами типа может исключить часть подтипов.
 - **Enum:** все константы перечислены явно.
 
-**Когда покрытие приходится замыкать вручную:** вход — открытый тип вроде `Object`, у которого бесконечно много подтипов. Компилятор не может доказать полноту сам, поэтому требует замкнуть её явно — веткой `default` либо тотальным шаблоном `case Object o`, который ловит весь остаток. И то и другое компилируется; `null` при этом не покрывает ни один из двух — для него нужен `case null`.
+**Когда покрытие приходится замыкать вручную.** Для открытого типа вроде `Object` несколько веток по конкретным подтипам оставляют непокрытые значения. Остаток можно покрыть веткой `default` или шаблоном `case Object o`. Можно выбрать один из этих способов. Совместное объявление `case Object o` для селектора `Object` и отдельного `default` запрещено как две метки, покрывающие весь остаток. Для `null` требуется `case null`.
 
 **Нюанс раздельной компиляции:** доказанная полнота — свойство момента компиляции. Если после неё в enum добавится константа или в `permits` — новый наследник, уже скомпилированный switch встретит значение, которого не покрывает. Молча провалиться ему нельзя, поэтому на JDK 21 он бросает `MatchException`. При перекомпиляции оба случая дают одну и ту же ошибку — «the switch expression does not cover all possible input values», так что enum и sealed здесь равноправны: разница не в надёжности, а в том, что состав вариантов у sealed задаётся списком наследников, а у enum — набором констант.
 
@@ -435,15 +562,31 @@ String colorName(Color c) {
 }
 ```
 
+В карточке первый вариант полон на момент компиляции, во втором нужен способ закрыть остаток. Для третьего старый switch, собранный под Java 21, бросает `MatchException` на `GREEN`. После пересборки с новым enum нужно обработать и `GREEN` либо закрыть остаток. [JLS 21, §14.11.1.1](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11.1.1), [§15.28.2](https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.28.2)
+
 ## Q11. Как pattern matching работает с generic types и type erasure?
 
-Из-за **type erasure** в рантайме у дженерика нет информации о параметре типа: `Box<String>` и `Box<Integer>` — это одинаковый `Box`. Поэтому в pattern matching работают только те проверки типа-параметра, которые компилятор может вывести статически; проверка вроде «это `Box` именно со `String`» в рантайме невозможна.
+```text
+Java 21 без preview. Рассматривайте условия A, B и C независимо.
 
-Как это проявляется:
+record Box<T>(T value) {}
+Box<String> box = new Box<>("hello");
+Object obj = box;
 
-- **`Box<?>(Object value)`** — wildcard всегда допустим: проверяется только сырой тип `Box`, компонент получаем как `Object`.
-- **`Box<String>(String value)`** — допустим, только когда параметр виден в типе самого выражения (переменная объявлена как `Box<String>`); тогда `value` сразу `String`. Из `Object` такой шаблон не скомпилируется: приведение было бы unchecked.
-- **Деконструкция выводит тип компонента,** а не проверяет его в рантайме: эрейзеру нечего проверять на уровне `<T>`.
+A: box instanceof Box<String>(String value)
+B: obj instanceof Box<String>(String value)
+C: obj instanceof Box<?>(Object value)
+
+Какие проверки допустимы и что именно можно выяснить о значении в рантайме?
+```
+
+Из-за стирания типов объект `Box` не несёт проверяемой в рантайме метки `Box<String>` или `Box<Integer>`. Компилятор отдельно проверяет допустимость самого record pattern по статическому типу селектора и применимость вложенного шаблона к типу компонента.
+
+- **A компилируется.** Селектор уже имеет тип `Box<String>`, поэтому `String value` применим к компоненту типа `String`. Можно написать `Box(var value)` и дать компилятору вывести аргумент типа и тип компонента.
+- **B не компилируется.** Для селектора `Object` проверка на `Box<String>` потребовала бы unchecked-приведения, даже если фактическое значение получено из переменной `box`.
+- **C компилируется.** `Box<?>` допускает любой аргумент типа, а компонент в этом фрагменте связывается как `Object`. Вложенный шаблон `String value` допустим и проверяет фактическое значение компонента. Например, `new Box<Object>("hi")` совпадёт с таким вложенным шаблоном и сохранит исходный параметр `Object` на уровне исходного кода.
+
+Формальное условие применимости основано на проверяемом приведении типов. Оно шире, чем совпадение объявленных типов селектора и шаблона. [JLS 21, §14.30.3](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.30.3), [JEP 440](https://openjdk.org/jeps/440)
 
 ```java
 // Деконструкция generic record
@@ -451,12 +594,12 @@ record Box<T>(T value) {}
 
 Object obj = new Box<String>("hello");
 
-// Generic type inference
+// Проверяемый wildcard
 if (obj instanceof Box<?>(Object value)) {
     System.out.println(value);  // Object
 }
 
-// Явный type parameter — только когда компилятор видит параметр в типе выражения
+// Статический тип селектора уже Box<String>
 Box<String> box = new Box<>("hello");
 if (box instanceof Box<String>(String value)) {
     System.out.println(value.toUpperCase());  // String methods
@@ -467,87 +610,125 @@ if (box instanceof Box<String>(String value)) {
 // В switch
 String describe(Box<?> box) {
     return switch (box) {
-        case Box(Integer i) -> "Integer box: " + i;  // аргумент типа выводится компилятором
-        case Box(String s) -> "String box: " + s;
-        case Box(Object value) -> "Generic box: " + value;
+        case Box(Integer i) -> "Integer value: " + i;
+        case Box(String s) -> "String value: " + s;
+        case Box(Object value) -> "Other value: " + value;
     };
 }
 ```
 
+Здесь `describe(new Box<Object>("hi"))` возвращает `"String value: hi"`, а `describe(new Box<String>(null))` возвращает `"Other value: null"`. В последней ветке `Object value` подходит для любого значения компонента `Box<?>`, в том числе `null`. Сам `null` в роли селектора потребовал бы отдельной метки.
+
 ## Q12. Какие практические применения pattern matching в production-коде?
 
-Самый частый сценарий — **обработка алгебраических типов данных**: sealed-иерархия описывает закрытый набор вариантов, а switch с record patterns разбирает каждый. Два типичных примера:
+```text
+Java 21 без preview. Один сервис владеет всеми вариантами двух моделей.
+1. JSON-дерево содержит строки, числа, логические значения, null, массивы и объекты. Массивы и объекты
+   хранят дочерние значения. Нужно обойти всё дерево.
+2. События заказа бывают OrderCreated, OrderCancelled и PaymentReceived. Для каждого
+   нужно вызвать отдельный обработчик. Добавление варианта должно выявлять пропуски
+   при пересборке обработчиков. Как организовать модель и обход в обоих случаях?
+```
 
-- **Рекурсивный обход дерева** (рендер/обход AST, JSON): варианты значения — sealed-интерфейс, обход — switch, рекурсивно вызывающий себя на вложенных узлах. Exhaustiveness гарантирует, что ни один вид узла не забыт.
-- **Диспетчеризация событий/команд:** доменные события — sealed-иерархия records, обработчик — switch по типу события с деконструкцией полей. Добавили новый тип события — компилятор заставит обработать его.
+Когда сервис владеет закрытым набором вариантов, sealed-интерфейс задаёт модель, а switch с record patterns разбирает каждый вариант. В дереве JSON операция рекурсивно обходит дочерние значения. В обработчике событий такой switch передаёт поля обработчикам. Добавление нового варианта обнаруживает пропущенные ветки при пересборке, если они не покрыты общим шаблоном или `default`.
 
 ```java
-// 1. Type dispatcher для JSON
+// Обход уже построенного дерева. Коллекции дочерних узлов заданы моделью.
 sealed interface JsonValue {}
 record JsonNull() implements JsonValue {}
+record JsonBoolean(boolean value) implements JsonValue {}
 record JsonNumber(double value) implements JsonValue {}
 record JsonString(String value) implements JsonValue {}
-record JsonArray(List<JsonValue> items) implements JsonValue {}
-record JsonObject(Map<String, JsonValue> fields) implements JsonValue {}
+record JsonArray(java.util.List<JsonValue> items) implements JsonValue {}
+record JsonObject(java.util.Map<String, JsonValue> fields) implements JsonValue {}
 
-String render(JsonValue json) {
+static long countNodes(JsonValue json) {
     return switch (json) {
-        case JsonNull n -> "null";
-        case JsonNumber(double v) -> String.valueOf(v);
-        case JsonString(String s) -> "\"" + s + "\"";
-        case JsonArray(var items) -> items.stream()
-            .map(this::render)
-            .collect(joining(",", "[", "]"));
-        case JsonObject(var fields) -> fields.entrySet().stream()
-            .map(e -> "\"" + e.getKey() + "\":" + render(e.getValue()))
-            .collect(joining(",", "{", "}"));
+        case JsonNull n -> 1;
+        case JsonBoolean(boolean v) -> 1;
+        case JsonNumber(double v) -> 1;
+        case JsonString(String s) -> 1;
+        case JsonArray(var items) ->
+            1 + items.stream().mapToLong(v -> countNodes(v)).sum();
+        case JsonObject(var fields) ->
+            1 + fields.values().stream().mapToLong(v -> countNodes(v)).sum();
     };
 }
+```
 
-// 2. Event handling
+Для массива с двумя примитивными значениями получается три узла: один массив и два значения. Обход предполагает конечное дерево без Java `null` в дочерних узлах. JSON-значение `null` представлено объектом `JsonNull`. Для рендера можно использовать тот же обход и передавать строки и ключи JSON-библиотеке, которая экранирует кавычки, обратную косую черту и управляющие символы.
+
+```java
 sealed interface DomainEvent {}
 record OrderCreated(String orderId, String customerId) implements DomainEvent {}
 record OrderCancelled(String orderId, String reason) implements DomainEvent {}
-record PaymentReceived(String orderId, BigDecimal amount) implements DomainEvent {}
+record PaymentReceived(String orderId, java.math.BigDecimal amount) implements DomainEvent {}
 
+// Методы обработчиков определены в сервисе.
 void handle(DomainEvent event) {
     switch (event) {
-        case OrderCreated(var id, var cust) -> sendConfirmationEmail(cust, id);
+        case OrderCreated(var id, var customer) -> sendConfirmationEmail(customer, id);
         case OrderCancelled(var id, var reason) -> logCancellation(id, reason);
-        case PaymentReceived(var id, var amt) -> updateOrderStatus(id, CONFIRMED);
+        case PaymentReceived(var id, var amount) -> applyPayment(id, amount);
     }
 }
 ```
 
+Внешнее событие сначала декодируют и проверяют. Неизвестный тип на входе обрабатывает эта граница, а внутренний `switch` работает с уже построенной моделью. В примере `applyPayment` получает фактическую сумму события, по которой доменная логика рассчитывает состояние заказа.
+
 ## Q13. В чём отличие Pattern Matching в Java от Scala/Kotlin?
 
-Pattern matching пришёл в Java позже, чем в Scala и Kotlin, и пока уступает им по выразительности — но ключевые возможности (деконструкция, guards, exhaustiveness по sealed) уже есть. Главные смысловые различия: в Scala матчинг — центральная конструкция языка с богатым набором шаблонов (включая list patterns), в Kotlin `when` ближе к Java по уровню, а деконструкция data-классов идёт через destructuring, а не через сам матчинг.
+```text
+Сравните Java 21 без preview, Scala 3 и Kotlin 2.2.
+Задача A: в одной ветке разобрать Point с целыми компонентами x и y и проверить x > 0.
+Задача B: сопоставить список, у которого есть хотя бы два элемента, с шаблоном,
+связывающим первые два элемента и допускающим произвольный хвост.
+Какие конструкции подходят в каждом языке?
+```
 
-| Критерий | Java 21+ | Scala | Kotlin |
-|----------|----------|-------|--------|
-| Базовое matching | `instanceof`, `switch` | `match` | `when` |
-| Record deconstruction | ✓ (Java 21) | case classes | data class (не матчится напрямую) |
-| Guards | `when` clause | `if` guards | `when (x) { is T -> if(...)` |
-| Exhaustiveness (sealed) | ✓ | ✓ | `sealed` + exhaustive `when` |
-| Type inference | Частично | Полно | Частично |
-| List patterns | ✗ | `List(a, b, _*)` | Только через destructuring |
-| Variable binding | `Point(int x, int y)` | `case Point(x, y)` | `when (p) { is Point -> p.x }` (smart cast) |
+В Java 21 шаблон `case Point(int x, int y) when x > 0` связывает компоненты record и проверяет условие в той же ветке. Scala 3 умеет сопоставлять case classes и последовательности. Для case class `Point` можно написать `case Point(x, y) if x > 0 => ...`, для списка с хвостом `case List(a, b, rest*) => ...`.
 
-**Итог:** Java закрыла основную потребность — деконструкцию records и exhaustive switch по sealed-типам, — но Scala остаётся богаче по набору шаблонов (например, list patterns с `_*`), а в Kotlin деконструкция структур идёт отдельным механизмом destructuring, а не внутри матчинга.
+В Kotlin 2.2 у `when` с селектором есть guard `is Point if p.x > 0`. В такой ветке тип `p` уточняется через smart cast. Компоненты data class можно связать отдельно через `val (x, y) = p`. Декларация `val (a, b) = xs` для списка берёт компоненты после отдельной проверки размера. Она не проверяет совпадение с шаблоном последовательности и не связывает хвост. В Java 21 для такого списка тоже нужны отдельная проверка длины и чтение элементов.
+
+| Критерий | Java 21 без preview | Scala 3 | Kotlin 2.2 |
+|----------|---------------------|---------|------------|
+| Основная конструкция | `instanceof`, `switch` | `match` | `when` |
+| Декомпозиция в метке | Record pattern | Case class pattern или extractor | Smart cast, затем отдельный destructuring |
+| Guard | `case Point(int x, int y) when x > 0` | `case Point(x, y) if x > 0` | `is Point if p.x > 0` при `when (p)` |
+| Полнота по закрытой иерархии | `switch` по sealed-типу | `match` по sealed-типу | `when` по sealed-типу |
+| Шаблон последовательности | Нет | `case List(a, b, rest*)` | Нет |
+
+[Scala 3, match expressions](https://docs.scala-lang.org/scala3/book/control-structures.html#match-expressions), [Scala 3, vararg patterns](https://docs.scala-lang.org/scala3/reference/changed-features/vararg-splices.html), [Kotlin 2.2, guards в when](https://kotlinlang.org/docs/whatsnew22.html#guard-conditions-in-when-with-a-subject), [декомпозиция в Kotlin](https://kotlinlang.org/docs/destructuring-declarations.html).
 
 ## Q14. Как pattern matching взаимодействует с unboxing в Java 21 без preview?
 
-Сам шаблон в Java 21 ничего не распаковывает. Тип, написанный в шаблоне, обязан быть **применим к объявленному типу компонента**: примитив совпадает с примитивом, ссылочный — со ссылочным. Распаковка, которую видно в коде, — обычный auto-unboxing в месте использования переменной, а не работа матчинга.
+```text
+Java 21 без preview. Рассматривайте условия A, B и C независимо.
+
+record Box(int value) {}
+record BoxI(Integer value) {}
+Object o = Integer.valueOf(42);
+Box b = new Box(42);
+BoxI bi = new BoxI(null);
+
+A: o instanceof Integer i, затем в ветке вычисляется i + 1
+B: b instanceof Box(int v), затем в ветке вычисляется v + 1
+C: bi instanceof BoxI(int v), затем в ветке вычисляется v + 1
+
+Что компилируется и где происходит распаковка? Что меняет BoxI(Integer v) в C?
+```
+
+Сам шаблон в Java 21 ничего не распаковывает. Тип, написанный в шаблоне, обязан быть **применим к объявленному типу компонента**: для примитивного шаблона нужен тот же примитивный тип. Для ссылочного требуется проверяемое приведение. Распаковка в показанном коде происходит при использовании связанной переменной в арифметике.
 
 Ключевые случаи:
 
 - **`instanceof Integer i`** → `i` имеет тип `Integer`; распаковка происходит уже в арифметике (`i + 1`) — это обычный auto-unboxing.
 - **Деконструкция `Box(int v)`**, где компонент объявлен как `int`, — `v` сразу примитив, потому что компонент и есть примитив; распаковывать нечего.
 - **Примитивный шаблон к обёртке не применить:** у `record BoxI(Integer value)` шаблон `BoxI(int v)` даёт `pattern of type int is not applicable at Integer`. Дженерики тут ни при чём — ошибка та же и без параметров типа, а примитивный компонент внутри параметризованной записи (`Pair<Integer>(Integer v, int n)`) связывается нормально.
-- **Примитивных type-шаблонов в 21 нет:** `o instanceof int i` — `unexpected type; required: class or array`.
+- **За пределами компонентов record:** `o instanceof int i` недопустим на Java 21. Расширение для примитивов в `instanceof`, `switch` и шаблонах появилось как preview в Java 23. [JEP 455](https://openjdk.org/jeps/455)
 
 ```java
-// Unboxing через pattern
+// Ссылочная переменная шаблона участвует в арифметике
 Object obj = Integer.valueOf(42);
 if (obj instanceof Integer i) {
     int j = i + 1;  // auto-unboxing
@@ -568,14 +749,26 @@ if (bi instanceof BoxI(Integer v)) { int j = v + 1; }   // распаковка 
 
 record Pair<T>(T value, int n) {}
 Pair<Integer> p = new Pair<>(5, 10);
-if (p instanceof Pair<Integer>(Integer v, int n)) { ... }  // примитивный компонент n связывается
-// Из Object параметризованный record pattern не пройдёт: параметр должен быть виден
-// в типе выражения
+if (p instanceof Pair<Integer>(Integer v, int n)) {
+    System.out.println(v + n);
+}
+// Из Object проверка на Pair<Integer> потребовала бы unchecked-приведения.
 ```
+
+В карточке A даёт `43` с распаковкой `i` в сложении, B даёт `43` с примитивной `v`, C отклоняет компилятор. Замена на `BoxI(Integer v)` позволяет сопоставить record и связать `v = null`. Следующее `v + 1` бросает `NullPointerException` при unboxing. [JLS 21, §14.30.3](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.30.3), [§5.1.8](https://docs.oracle.com/javase/specs/jls/se21/html/jls-5.html#jls-5.1.8)
 
 ## Q15. Когда стоит / не стоит использовать pattern matching?
 
-Базовый критерий выбора: **pattern matching — для данных, полиморфизм — для поведения**. Если объекты различаются структурой данных и над ними выполняются разные внешние операции (ADT-стиль), хорош pattern matching. Если объекты различаются поведением и хочется, чтобы каждый «знал, как себя вести» (OOP-стиль), уместнее виртуальные методы.
+```text
+Java 21 без preview. Сравните два независимых сценария.
+1. Перечень типов узлов AST контролирует одна команда. Внешние операции печати,
+   обхода и анализа добавляются чаще, чем новые виды узлов.
+2. Подключаемые обработчики платежа поставляют разные команды. Каждый обработчик
+   знает, как выполнить pay, а вызывающий код не должен меняться при регистрации
+   нового обработчика. Где подходит switch по типам, а где виртуальный метод?
+```
+
+Смотри, что чаще меняется и кто владеет расширением. Для закрытого AST с новыми внешними операциями удобен `switch` по структуре узлов. В системе плагинов увеличение числа реализаций без правки диспетчера поддерживает виртуальный метод `pay` в общем интерфейсе.
 
 **Стоит использовать:**
 
@@ -591,7 +784,11 @@ if (p instanceof Pair<Integer>(Integer v, int n)) { ... }  // примитивн
 - **OOP-иерархии с полиморфным поведением** — когда логику естественно держать в самих типах через виртуальные методы; switch по типам тогда нарушает OCP (новый подтип требует править все switch):
 
 ```java
-// ПЛОХО: pattern matching — нарушает OCP
+// Вариант с внешней операцией для закрытой модели
+sealed interface Shape permits Circle, Square {}
+record Circle(double radius) implements Shape {}
+record Square(double side) implements Shape {}
+
 double area(Shape shape) {
     return switch (shape) {
         case Circle c -> Math.PI * c.radius() * c.radius();
@@ -599,16 +796,20 @@ double area(Shape shape) {
     };
 }
 
-// ЛУЧШЕ: полиморфизм
-sealed interface Shape { double area(); }
-record Circle(double radius) implements Shape {
-    public double area() { return Math.PI * radius * radius; }
+// Отдельный вариант с открытым интерфейсом для реализаций оплаты
+record Payment(String orderId, long amountInCents) {}
+interface PaymentHandler {
+    void pay(Payment payment);
+}
+
+static void dispatch(Payment payment, PaymentHandler handler) {
+    handler.pay(payment);
 }
 ```
 
 - **Много вложенных guards** — switch становится трудночитаемым; выноси условия в именованные методы-предикаты.
 
-**Запомнить:** pattern matching — для структуры данных и диспетчеризации; для поведения — полиморфизм.
+Если состав моделей и операций меняется, можно совместить подходы. Например, виртуальный метод плагина принимает закрытую модель команды и внутри использует `switch` для разбора её полей.
 
 ## See also
 
