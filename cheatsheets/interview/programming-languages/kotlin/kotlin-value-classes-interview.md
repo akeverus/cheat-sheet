@@ -15,13 +15,13 @@ aliases:
 prerequisites:
   - "[[kotlin-value-classes]]"
 next: []
-updated: "2026-05-15"
+updated: "2026-12-13"
 ---
 # Вопросы на собеседовании: Value-классы Kotlin
 
-Здесь речь об однопольных `@JvmInline value class` на JVM в стабильном Kotlin 2.4. Это отдельные типы для компилятора, которые при прямом использовании могут представляться underlying-значением без отдельной обёртки. В generic-, interface- и nullable-позициях возможен boxing. Экспериментальные многопольные full value classes из Kotlin 2.5 Beta рассматриваются отдельно. Используются для `UserId`, `Email`, `Money` и других domain-типов.
+Примеры относятся к однопольным `@JvmInline value class` в Kotlin/JVM 2.4.10. В Kotlin 2.5.0 появился отдельный [экспериментальный режим full value classes](https://kotlinlang.org/docs/whatsnew25.html#full-value-classes) с `-Xfull-value-classes`. Выводы о JVM-представлении ниже относятся к показанным сигнатурам и настройкам компилятора.
 
-Дата последнего обновления: 2026-11-06
+Дата последнего обновления: 2026-12-13
 
 ## Полезные ссылки
 
@@ -37,517 +37,419 @@ updated: "2026-05-15"
 
 ## Q1. Что даёт однопольный @JvmInline value class на JVM?
 
-**Коротко:** `value class` (до Kotlin 1.5 — `inline class`) — это обёртка вокруг одного значения, которая существует в системе типов, а в прямом использовании на JVM обычно представлена underlying-значением. Компилятор подставляет underlying-значение (`String`, `Long` и т.п.) напрямую в место использования — этот процесс называется `inlining`. В результате вы получаете отдельный тип для проверки на этапе компиляции, часто избегая выделения отдельной обёртки в куче.
-
-Идея: взять «голый» примитив (`String`-идентификатор, `Long`-сумма в копейках) и одеть его в собственный тип, чтобы компилятор отличал один `String` от другого.
-
 ```kotlin
-@JvmInline
-value class UserId(val value: String)
-
-@JvmInline
-value class Money(val cents: Long)
-
-@JvmInline
-value class Email(val address: String) {
-    init {
-        require(address.contains("@")) { "Invalid email" }
-    }
-}
-
-// Использование
-val userId = UserId("user-123")
-val price = Money(9999)  // cents
-val email = Email("alice@example.com")
-```
-
-**Зачем нужны:**
-
-- **Типобезопасность с возможностью избежать обёртки.** `UserId` и `OrderId` компилятор не даст перепутать, хотя под капотом оба — `String`. С «голыми» `String` такую ошибку поймал бы только тест в рантайме (или прод).
-- **Валидация в `init`.** Инвариант проверяется в момент создания — невалидный `Email` (без `@`) просто невозможно сконструировать, дальше по коду он гарантированно корректен.
-- **Самодокументирующийся код.** `Money(9999)` сразу читается как «сумма», а `9999L` — просто число, смысл которого надо угадывать по контексту.
-
-**Главное отличие от обычного класса-обёртки:** `@JvmInline` может использовать underlying-значение без отдельного объекта. В generic-, interface- и nullable-позициях boxing возможен, но отдельный тип остаётся полезен для доменной модели.
-
-## Q2. Чем однопольный @JvmInline value class отличается от data class?
-
-**Коротко:** оба автогенерируют `equals`/`hashCode`/`toString`, но решают разные задачи (а вот `copy()` и `componentN()` — только `data class`). `data class` — это объектный тип для группы полей; JVM может оптимизировать конкретные аллокации. `value class` — это «тип-обёртка вокруг ровно одного значения», и в прямых позициях он может не создавать отдельный объект (значение инлайнится). Грубо: `data class` про удобство хранения данных, `value class` про дешёвую типобезопасность.
-
-| Критерий | data class | value class |
-|----------|-----------|-------------|
-| Количество полей | Любое | Ровно одно (в stable Kotlin) |
-| Представление в памяти | Объектный тип | Underlying-значение или boxed wrapper |
-| `equals/hashCode` | Автогенерация по всем полям | Автогенерация по единственному полю |
-| `copy()` | Да | Нет — компилятор генерирует только `equals`/`hashCode`/`toString` |
-| Destructuring | Да | Нет — `componentN()` не генерируется |
-| Наследование | Только от интерфейсов | Только от интерфейсов |
-| Overhead | Выделение объекта в куче | Обычно 0 (inline) |
-
-```kotlin
-// data class — объектный тип
-data class DataUserId(val value: String)
-val id1 = DataUserId("123")          // new Object
-val id2 = DataUserId("123")          // new Object
-id1 == id2                            // true, но разные instance
-
-// value class — обычно просто String в байт-коде
-@JvmInline
-value class UserId(val value: String)
-val id3 = UserId("123")               // без нового объекта (обычно)
-val id4 = UserId("123")               // тоже без
-id3 == id4                            // true
-```
-
-**Когда что брать:** несколько полей — только `data class` (в stable Kotlin у `value class` поле ровно одно). Одно значение, которому нужен отдельный доменный тип, — кандидат на `@JvmInline value class`; влияние boxing оценивайте по месту использования.
-
-## Q3. Как value class представлен в JVM байт-коде?
-
-**Коротко:** где это возможно, компилятор стирает обёртку и работает напрямую с underlying-значением, а имена функций, принимающих/возвращающих `value class`, искажает (`name mangling`) — добавляет суффикс-хеш. Манглинг нужен, чтобы две функции с одинаковой сигнатурой после инлайнинга (например, `fun f(x: UserId)` и `fun f(x: String)`) не сколлайдились в байт-коде и чтобы такой метод нельзя было случайно вызвать из Java как обычный.
-
-Ниже: `Celsius` исчезает, остаётся `double`.
-
-```kotlin
-@JvmInline
-value class Celsius(val value: Double)
-
-fun freezingPoint() = Celsius(0.0)
-
-fun isFreezing(temp: Celsius) = temp.value <= 0.0
-
-// После компиляции примерно:
-// fun freezingPoint(): double { return 0.0 }
-// fun isFreezing-ABC(double temp): boolean { return temp <= 0.0 }
-//                   ^^^ mangled name для overload resolution
-```
-
-**Когда inlining НЕ происходит (обёртку приходится боксить в реальный объект):**
-
-1. **Через интерфейс.** Когда `value class` передаётся как реализация интерфейса — нужен настоящий объект с таблицей методов.
-2. **В коллекциях.** `List<UserId>` хранит `Object`-ссылки, поэтому каждый `UserId` упаковывается в объект (boxing), а при доступе — распаковывается.
-3. **В generic-позициях.** Дженерики на JVM работают только со ссылочными типами, примитив туда не положить — снова бокс.
-4. **Nullable.** Если underlying — примитив (`Int`, `Double`), то `UserId?` боксится: у примитива `null` нет. Но для ссылочного underlying есть нюанс: `UserId?` на базе `String` может представляться как `String?` без боксинга — `null` помещается прямо в ссылку. Бокс становится обязательным, когда nullable сам underlying-тип (например, `value class W(val v: String?)`): иначе `W(null)` и `null` были бы неотличимы.
-
-Общий принцип: прямое использование часто сохраняет underlying-представление, а interface- и generic-позиции требуют boxing. Для nullable-позиции результат зависит от underlying-типа: например, `UserId?` над ненулевым `String` компилятор может передать как `String?`.
-
-```kotlin
-@JvmInline
-value class UserId(val value: String)
-
-fun process(ids: List<UserId>) {     // боксинг — ids хранит объекты
-    for (id in ids) id.value         // unboxing при доступе
-}
-```
-
-## Q4. Какие ограничения у однопольного @JvmInline value class?
-
-Все ограничения вытекают из одного факта: чтобы обёртку можно было заменить на underlying-значение, у неё не должно быть собственного состояния и идентичности помимо этого значения. Отсюда следующие правила.
-
-1. **Ровно одно `val` свойство в primary constructor** (в stable Kotlin; несколько значений — пока в preview). Подставить в место использования можно только одно значение, поэтому полей не может быть больше одного:
-
-```kotlin
-@JvmInline
-value class Point(val x: Double)      // OK
-
-@JvmInline
-value class Point2D(val x: Double, val y: Double)  // ОШИБКА (пока preview)
-```
-
-2. **Только `val`, никаких `var`.** Обёртка иммутабельна: менять underlying-значение «на месте» негде, ведь объекта может вообще не быть.
-
-```kotlin
-@JvmInline
-value class Counter(var count: Int)   // ОШИБКА
-```
-
-3. **Нельзя наследоваться от классов** (только реализовывать интерфейсы). Наследование требует реального объекта с предком в иерархии — это несовместимо с инлайнингом.
-
-```kotlin
-@JvmInline
-value class UserId(val value: String) : Any()  // ОШИБКА
-```
-
-4. **`init` — только для валидации, без побочных эффектов.** Конструктор `value class` может вызываться очень часто и неявно, поэтому логирование, I/O и прочие эффекты в `init` — анти-паттерн; оставляйте там только `require`/проверки инвариантов:
-
-```kotlin
-@JvmInline
-value class Age(val years: Int) {
-    init {
-        require(years >= 0)
-        println("Creating age")       // лучше избегать — выполняется часто
-    }
-}
-```
-
-5. **Нет backing fields** — дополнительных полей хранить негде, поэтому свойства допустимы только вычисляемые (через `get()`), они выводятся из underlying-значения:
-
-```kotlin
-@JvmInline
-value class UserId(val value: String) {
-    // val cached: String = ...       // ОШИБКА — backing field запрещён
-
-    val upperCase: String              // OK — computed property
-        get() = value.uppercase()
-}
-```
-
-6. **Запрещено сравнение по ссылке (`===`).** У `value class` нет стабильной идентичности: объекта в рантайме может вообще не быть, а при боксинге он создаётся заново. Поэтому компилятор запрещает `===` для value-типов — работает только структурное `==`. Частый follow-up на собеседовании: «а что вернёт `===`?» — ответ: «оно не скомпилируется».
-
-## Q5. Как value class работает с интерфейсами?
-
-**Коротко:** `value class` может реализовывать интерфейсы, но как только вы используете его *через* тип интерфейса, инлайнинг отключается и значение упаковывается в реальный объект (`boxing`). Причина: переменная типа `Identifier` хранит ссылку с виртуальной таблицей методов, а «плоское» underlying-значение такой ссылкой быть не может.
-
-```kotlin
-interface Identifier {
-    val id: String
-}
-
-@JvmInline
-value class UserId(override val id: String) : Identifier
-
-fun describe(identifier: Identifier) {
-    println(identifier.id)
-}
-
-val uid = UserId("user-1")
-describe(uid)  // здесь uid УПАКОВЫВАЕТСЯ в объект Identifier
-```
-
-В вызове `describe(uid)` `uid` поднимается из плоского `String` в объект `Identifier` — происходит `boxing`. Это ровно та аллокация, ради избавления от которой `value class` обычно и заводят: парадокс в том, что интерфейс возвращает её обратно.
-
-**Рекомендация:** если важна производительность горячего пути — не гоняйте `value class` через интерфейсы. Интерфейс уместен, когда типобезопасность важнее, чем экономия на аллокации.
-
-## Q6. В чём разница между @JvmInline value class и обычным typealias?
-
-**Коротко:** `typealias` — это лишь второе имя для уже существующего типа, новой проверки типов он не добавляет. `value class` — настоящий отдельный тип, который компилятор отличает от всех прочих. Поэтому `typealias UserId = String` и `String` взаимозаменяемы (компилятор пропустит подмену), а `value class UserId` и `String` — нет.
-
-```kotlin
-// typealias — просто синоним, никакой type safety
-typealias UserId = String
-typealias OrderId = String
-
-fun process(userId: UserId) { }
-
-val orderId: OrderId = "order-1"
-process(orderId)  // КОМПИЛИРУЕТСЯ! — они оба String
-```
-
-```kotlin
-// value class — type safe
+// Kotlin/JVM 2.4.10. Рассмотрите два вызова независимо.
 @JvmInline value class UserId(val value: String)
 @JvmInline value class OrderId(val value: String)
 
-fun process(userId: UserId) { }
+fun loadUser(id: UserId): String = id.value
 
-val orderId = OrderId("order-1")
-// process(orderId)  // ОШИБКА компиляции — UserId != OrderId
-process(UserId(orderId.value))  // явное преобразование
+fun probe() {
+    loadUser(UserId("17"))   // A
+    loadUser(OrderId("17"))  // B
+}
 ```
 
-**Эмпирическое правило:** нужна защита от перепутывания типов — `value class`. Нужно лишь сократить длинное имя для читаемости (например, `ConsumerRecord<String, String>` → `OrderEvent`), а проверка типов не важна — `typealias`.
+`UserId` и `OrderId` различаются в системе типов. A возвращает `"17"`, B не проходит проверку типов. Для прямого параметра `loadUser` компилятор Kotlin/JVM использует `String` и манглированное имя метода. Строка остаётся объектом JVM. Отдельная обёртка `UserId` на этом вызове не нужна. Wrapper-класс всё равно генерируется и используется на границах, где требуется boxing.
+
+`@JvmInline value class` подходит для идентификатора, суммы в минимальных денежных единицах или строки с проверяемым инвариантом. `init` запускается при обычном конструировании даже при передаче результата без обёртки. Например, `require(address.contains("@"))` проверяет наличие символа `@`. Для реального адреса почты потребуются правила конкретной системы. Inline-классы стали стабильными в [Kotlin 1.5](https://kotlinlang.org/docs/whatsnew15.html#inline-classes).
+
+## Q2. Чем однопольный @JvmInline value class отличается от data class?
+
+```kotlin
+// Kotlin/JVM 2.4.10. Сравните сгенерированный API и параметры JVM.
+data class DataUserId(val value: String)
+@JvmInline value class UserId(val value: String)
+
+fun data(id: DataUserId) = id.value
+fun inlineId(id: UserId) = id.value
+```
+
+Оба типа по умолчанию получают `equals`, `hashCode` и `toString`. Для `data class` в них участвуют свойства первичного конструктора. Он также получает `copy()` и `componentN()`. Например, `DataUserId("17").copy(value = "18")` создаёт экземпляр со значением `"18"`. Такой же вызов `copy` для `UserId` потребовал бы собственного метода.
+
+У `data` параметр JVM имеет тип `DataUserId`. У `inlineId` параметр имеет тип `String`, а имя манглировано. `DataUserId("17") == DataUserId("17")` даёт `true`, хотя это два разных экземпляра по семантике языка. В отдельных случаях JIT может устранить выделение обычного объекта. Для равных `UserId` структурное сравнение тоже даёт `true`, а сравнение двух операндов типа `UserId` через `===` компилятор отклоняет.
+
+Для нескольких компонентов в Kotlin 2.4 подходит обычный класс или `data class`. `data class` может расширять подходящий класс и реализовывать интерфейсы. Однопольный inline value class финален и может реализовывать интерфейсы. См. [Data classes](https://kotlinlang.org/docs/data-classes.html) и [Inline value classes](https://kotlinlang.org/docs/inline-classes.html).
+
+## Q3. Как value class представлен в JVM байт-коде?
+
+```kotlin
+// Kotlin/JVM 2.4.10, обычный backend. Какие параметры увидит javap?
+@JvmInline value class Celsius(val value: Double)
+@JvmInline value class UserId(val value: String)
+@JvmInline value class Nickname(val value: String?)
+@JvmInline value class Key<T>(val value: T)
+
+fun read(x: Celsius) = x.value
+fun read(x: Double) = x
+fun maybeTemp(x: Celsius?) = x?.value
+fun maybeUser(x: UserId?) = x?.value
+fun maybeNick(x: Nickname?) = x?.let { it.value ?: "(скрыт)" }
+fun key(x: Key<Int>) = x.value
+fun <T> pass(x: T) = x
+```
+
+В Kotlin/JVM 2.4.10 `read(Celsius)` принимает `double`, как и `read(Double)`. Компилятор добавляет хеш к имени перегрузки с `Celsius`. Так JVM различает методы с одинаковым дескриптором параметров. Суффикс можно увидеть через `javap -s -p`.
+
+| Параметр Kotlin | Параметр JVM в примере | Причина |
+|---|---|---|
+| `Celsius` | `double` | Прямое использование |
+| `Celsius?` | `Celsius` | Нужен способ представить `null` |
+| `UserId?` | `String` | `null` в ссылке обозначает отсутствие `UserId` |
+| `Nickname?` | `Nickname` | У `Nickname(null)` и отсутствующего `Nickname` разные значения |
+| `Key<Int>` | `Object` | Тип поля `T` стирается до верхней границы `Any?` |
+| `pass(UserId("17"))` | `Object` с обёрткой `UserId` | Значение передаётся как `T` |
+
+`maybeNick(null)` возвращает `null`, а `maybeNick(Nickname(null))` возвращает `"(скрыт)"`. Ненулевой `Nickname` сам может передаваться как `String` с допустимым `null`. У `Key<Int>` прямой вызов может обойтись без `Key`, хотя `Int` в `Object` передаётся как `Integer`. Если верхняя граница `T` задана, используется её JVM-представление. При вызове `pass(Key(42))` нужно представить уже сам `Key` как аргумент `T`. Аналогично `List<UserId>` хранит ссылки на `UserId`.
+
+Для Java можно дать отдельный метод с понятным именем и JVM-типами. `@JvmName` меняет имя, оставляя выбранное компилятором представление. `@JvmExposeBoxed` с Kotlin 2.2 позволяет явно открыть boxed API и требует opt-in в приведённой ветке. См. [правила отображения типов в KEEP](https://github.com/Kotlin/KEEP/blob/main/proposals/KEEP-0104-inline-classes.md) и [документацию Java interop](https://kotlinlang.org/docs/java-to-kotlin-interop.html#inline-value-classes).
+
+## Q4. Какие ограничения у однопольного @JvmInline value class?
+
+```kotlin
+// Kotlin/JVM 2.4.10. Проверяйте A, B, C и D в отдельных файлах.
+@JvmInline value class A(val x: Double, val y: Double)
+@JvmInline value class B(var count: Int)
+@JvmInline value class C(val raw: String) {
+    val size = raw.length
+}
+@JvmInline value class D(val raw: String) {
+    val size: Int get() = raw.length
+    init { require(raw.isNotEmpty()) }
+}
+```
+
+Компилируется D. У однопольного inline value class ровно одно свойство `val` в первичном конструкторе. A добавляет второе, B объявляет `var`, а C создаёт дополнительное поле хранения. У D `size` вычисляется из `raw`. `D("abc").size` даёт `3`, а `D("")` выбрасывает `IllegalArgumentException`.
+
+Тип финален и может реализовывать интерфейсы. Его нельзя унаследовать от обычного класса. Сравнение двух выражений такого типа через `===` запрещено. Приведение к `Any` позволяет сравнить ссылки уже на boxed объекты, но результат описывает конкретные обёртки.
+
+В `init` допустимы побочные эффекты, синтаксис их разрешает. Для доменной обёртки обычно достаточно проверки входа. Boxing существующего значения сам по себе повторно `init` не выполняет. Блоки `init` появились в Kotlin 1.4.30, вторичные конструкторы с телом стали доступны по умолчанию в 1.9. [История ограничений](https://kotlinlang.org/docs/whatsnew19.html#support-for-secondary-constructors-with-bodies-in-inline-value-classes)
+
+## Q5. Как value class работает с интерфейсами?
+
+```kotlin
+// Kotlin/JVM 2.4.10. Сравните два параметра и оба вызова.
+interface Identifier { val id: String }
+@JvmInline value class UserId(override val id: String) : Identifier
+
+fun direct(value: UserId) = value.id
+fun describe(value: Identifier) = value.id
+
+fun probe() {
+    val uid = UserId("user-1")
+    println(direct(uid))
+    println(describe(uid))
+}
+```
+
+Оба вызова печатают `user-1`. `direct` получает `String`. Для `describe` нужен объект, реализующий `Identifier`. Kotlin передаёт ссылку на boxed `UserId` и вызывает `Identifier.getId()` через интерфейс. Это видно в байт-коде вызывающего метода как `UserId.box-impl` перед `describe`.
+
+Прямой вызов метода у `UserId` сам по себе не требует перехода к интерфейсному типу. Причина boxing в этом примере связана с типом параметра. На горячем пути измеряйте аллокации отдельно, поскольку реальные выделения зависят и от оптимизаций JVM.
+
+## Q6. В чём разница между @JvmInline value class и обычным typealias?
+
+```text
+Два независимых варианта для Kotlin/JVM 2.4.10.
+
+A
+typealias UserId = String
+typealias OrderId = String
+
+B
+@JvmInline value class UserId(val value: String)
+@JvmInline value class OrderId(val value: String)
+
+В обоих файлах объявлен fun load(id: UserId): Unit = Unit.
+В A переменная order имеет тип OrderId и значение "o17".
+В B переменная order содержит OrderId("o17").
+Что произойдёт при вызове load(order) в каждом файле?
+```
+
+В A вызов компилируется. Оба псевдонима раскрываются в тип `String`. В B компилятор требует `UserId`. Одинаковый тип поля не создаёт неявного преобразования между обёртками.
+
+Явное `UserId(order.value)` технически возможно, но для реальной связи заказа и пользователя часто нужен поиск по заказу. Псевдоним подходит для сокращения длинного типа вроде `ConsumerRecord<String, String>`. Value class подходит, когда граница API должна различать типы. [Kotlin type aliases](https://kotlinlang.org/docs/type-aliases.html)
 
 ## Q7. Что проверить при использовании @JvmInline value class с JPA и Jackson?
 
-**Коротко:** на границе с инфраструктурой проверьте фактическую поддержку `@JvmInline` типа. Для обычного JPA-поля может понадобиться `AttributeConverter` (обёртка ↔ колонка). Jackson Kotlin module поддерживает десериализацию value class начиная с версии 2.17; отдельный сериализатор нужен лишь для неподдержанного формата или особого контракта JSON.
+```text
+Kotlin/JVM 2.4.10, Jakarta Persistence 3.2, FIELD access.
+@JvmInline value class CustomerId(val value: Long)
+Обычное persistent-свойство customerId: CustomerId имеет JVM-поле long.
+Предложен AttributeConverter<CustomerId, Long>. У Order отдельный @Id: Long.
+Провайдеру доступны только JVM-поля, без расширений для Kotlin.
 
-JPA-конвертер: разворачивает `CustomerId` в `Long` при записи и заворачивает обратно при чтении. Важная оговорка: спецификация JPA **запрещает** применять `AttributeConverter` к `@Id`-, `@Version`- и relationship-атрибутам — поэтому конвертер висит на обычном поле (`customerId`), а идентификатор сущности остаётся «голым» `Long`.
+Отдельный DTO OrderDto(val customerId: CustomerId) проходит через Jackson
+2.19.0 с зарегистрированным KotlinModule. Контракт JSON: {"customerId":17}.
+Какие проверки нужны для маппинга БД и для JSON round-trip?
+```
+
+Проверяйте тип, который действительно видит ORM. При `FIELD` доступе `long` уже представляет число. Конвертер `AttributeConverter<CustomerId, Long>` ожидает на входе `CustomerId`, поэтому он не подходит к такому полю. Для переносимого маппинга удобно хранить `Long` в сущности и создавать доменный тип при чтении.
 
 ```kotlin
-@JvmInline
-value class OrderId(val value: Long)
+import jakarta.persistence.Access
+import jakarta.persistence.AccessType
+import jakarta.persistence.Column
+import jakarta.persistence.Entity
+import jakarta.persistence.Id
 
-@JvmInline
-value class CustomerId(val value: Long)
+@JvmInline value class CustomerId(val value: Long)
 
 @Entity
-class Order(
-    @Id @GeneratedValue
-    val id: Long,  // @Convert на @Id запрещён спецификацией JPA
-    @Convert(converter = CustomerIdConverter::class)
-    val customerId: CustomerId
-)
+@Access(AccessType.FIELD)
+open class Order protected constructor() {
+    @field:Id
+    private var id: Long = 0
 
-@Converter(autoApply = false)
-class CustomerIdConverter : AttributeConverter<CustomerId, Long> {
-    override fun convertToDatabaseColumn(attribute: CustomerId?): Long? =
-        attribute?.value
+    @field:Column(name = "customer_id", nullable = false)
+    private var customerId: Long = 0
 
-    override fun convertToEntityAttribute(dbData: Long?): CustomerId? =
-        dbData?.let { CustomerId(it) }
+    constructor(id: Long, customerId: CustomerId) : this() {
+        this.id = id
+        this.customerId = customerId.value
+    }
+
+    open fun customer(): CustomerId = CustomerId(customerId)
 }
 ```
+
+Если фактический persistent-атрибут имеет подходящий ссылочный тип, `AttributeConverter<X, Y>` может переводить его в базовый тип колонки и обратно. Jakarta Persistence 3.2 не даёт переносимой гарантии для конвертации `@Id`, `@Version` и связей. Проверьте также выбранный тип доступа, конструктор сущности и контракт null. [Jakarta Persistence 3.2, `3.9](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2#a2019)
+
+Поддержка десериализации inline value classes добавлена в Jackson Kotlin module 2.17. Для указанного DTO и Jackson 2.19.0 можно проверить конкретный контракт в обе стороны.
 
 ```kotlin
-// В REST контроллере — автоматическая десериализация через Jackson
-@RestController
-class OrderController {
+import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import com.fasterxml.jackson.module.kotlin.readValue
 
-    @GetMapping("/orders/{id}")
-    fun getOrder(@PathVariable id: Long): Order {
-        return orderService.findById(OrderId(id))
-    }
+@JvmInline value class CustomerId(val value: Long)
+data class OrderDto(val customerId: CustomerId)
+
+fun main() {
+    val mapper = jacksonObjectMapper()
+    val dto = OrderDto(CustomerId(17))
+    val json = mapper.writeValueAsString(dto)
+    check(json == """{"customerId":17}""")
+    check(mapper.readValue<OrderDto>(json) == dto)
 }
-
-// Jackson Kotlin module: проверьте совместимую версию и конфигурацию ObjectMapper
-@Bean
-fun kotlinModule(): KotlinModule = KotlinModule.Builder().build()
 ```
 
-**Подводный камень:** проблема маппинга или сериализации обычно проявится при выполнении, а не при компиляции. Для JPA-поля проверьте конвертер и ограничения спецификации для `@Id`; для DTO проверьте версию Jackson Kotlin module и фактический JSON round-trip.
+Другие объявления, например nullable underlying-тип, и контракт в виде вложенного объекта стоит проверять отдельными тестами. Для параметра пути Spring MVC можно оставить `@PathVariable id: Long` и вызвать `OrderId(id)` явно. Привязка параметра пути и десериализация JSON-тела используют разные механизмы. [Jackson 2.17 release notes](https://github.com/FasterXML/jackson/wiki/Jackson-Release-2.17)
 
 ## Q8. Какие типичные применения value class?
 
-**Коротко:** все сценарии — это «domain primitives»: места, где у вас по факту лежит примитив, но семантически это не «просто `String`/`Long`/`Double`». `value class` превращает безымянное значение в осмысленный тип, который компилятор охраняет.
+```text
+В Kotlin/JVM 2.4.10 у сервиса два идентификатора на базе String.
+Расчёт тарифа получает расстояние и время в Double.
+Платёж в одной валюте хранится в минимальных единицах Long.
+Скидка принимает целые проценты от 0 до 100 включительно.
+Каким значениям нужен отдельный тип и какую ошибку он должен ловить?
+```
 
-Основные группы применений:
-
-- **Идентификаторы** (`UserId`, `OrderId`) — чтобы не подставить чужой id.
-- **Деньги** (`Cents`) — храним целые копейки вместо `double`, избегая ошибок округления; операторы делают арифметику безопасной.
-- **Единицы измерения** (`Meters`, `Seconds`) — нельзя случайно сложить метры с секундами.
-- **Значения с инвариантом** (`Percentage` 0..100, `NonEmptyString`) — некорректное значение невозможно создать.
-- **Domain-строки** (`IpAddress`, `Hostname`, `ApiKey`) — внешне все `String`, но перепутать их компилятор не даст.
+`UserId` и `OrderId` позволяют компилятору отличить два идентификатора. `Meters` и `Seconds` защищают от перестановки аргументов. `Percentage` проверяет диапазон при создании. В том же духе можно отличать `IpAddress`, `Hostname` и `ApiKey`. Для проверки формата у каждого из них нужны свои правила.
 
 ```kotlin
-// 1. Идентификаторы
-@JvmInline value class UserId(val value: String)
-@JvmInline value class OrderId(val value: Long)
-
-// 2. Деньги (избежать double со всеми известными проблемами)
-@JvmInline
-value class Cents(val value: Long) {
-    operator fun plus(other: Cents) = Cents(value + other.value)
-    operator fun minus(other: Cents) = Cents(value - other.value)
-    fun toDollars(): Double = value / 100.0
-}
-
-// 3. Единицы измерения
 @JvmInline value class Meters(val value: Double)
 @JvmInline value class Seconds(val value: Double)
 
-fun speed(distance: Meters, time: Seconds): Double =
-    distance.value / time.value
+fun speed(distance: Meters, time: Seconds): Double {
+    require(time.value.isFinite() && time.value > 0)
+    return distance.value / time.value
+}
 
-// 4. Параметры с ограничениями
-@JvmInline
-value class Percentage(val value: Int) {
+@JvmInline value class Percentage(val value: Int) {
     init { require(value in 0..100) }
 }
 
-@JvmInline
-value class NonEmptyString(val value: String) {
-    init { require(value.isNotEmpty()) }
+@JvmInline value class Cents(val value: Long) {
+    operator fun plus(other: Cents) = Cents(Math.addExact(value, other.value))
+    operator fun minus(other: Cents) = Cents(Math.subtractExact(value, other.value))
 }
 
-// 5. Обёртки для domain-specific строк
-@JvmInline value class IpAddress(val value: String)
-@JvmInline value class Hostname(val value: String)
-@JvmInline value class ApiKey(val value: String)
-
-fun connect(ip: IpAddress, port: Int) { }
-// connect(Hostname("localhost"), 8080)  // ОШИБКА — типы разные
+fun main() {
+    println(speed(Meters(100.0), Seconds(20.0)))
+    println(Percentage(20).value)
+    println((Cents(120) + Cents(30)).value)
+}
 ```
+
+Вывод по строкам `5.0`, `20` и `150`. Целые единицы позволяют точно складывать суммы одной валюты, а `Math.addExact` явно обнаруживает переполнение. Для смешанных валют нужна отдельная модель, которая хранит валюту вместе с суммой и проверяет допустимость операции.
 
 ## Q9. Чем однопольный @JvmInline value class Kotlin отличается от record Java 16+?
 
-**Коротко:** их часто сравнивают, но цели разные. Java `record` — это лаконичный объектный тип с фиксированными компонентами, которых может быть несколько. JVM вправе оптимизировать выделение конкретного объекта, но у record нет языкового inline-представления underlying-значения. Kotlin `value class` — это типобезопасная обёртка вокруг *одного* значения, которую компилятор по возможности инлайнит и не аллоцирует. Иначе говоря, ближайший аналог `record` в Kotlin — это `data class`, а не однопольный `@JvmInline value class`. Экспериментальные многопольные full value classes Kotlin 2.5 Beta относятся к другому режиму языка.
+```text
+Сравните два независимых API. Java 16+ и Kotlin/JVM 2.4.10.
 
-| Критерий | Kotlin `value class` | Java `record` |
-|----------|----------------------|---------------|
-| Количество полей | Одно (stable) | Любое |
-| JVM представление | Underlying-значение или boxed wrapper | Объектный класс |
-| Immutability | Да (только `val`) | Да (final поля) |
-| equals/hashCode | Автогенерация | Автогенерация |
-| Наследование | Только от интерфейса | Только `Record` + интерфейсы |
-| Destructuring | Нет — `componentN()` не генерируется | нет (есть pattern matching с Java 21) |
-| Основная цель | Доменный тип с возможным inlining | Компактный носитель данных |
+Java:
+record UserId(long value) {}
+static long read(UserId id) { return id.value(); } // метод в другом классе
 
-**Совместимость**: можно использовать оба в одном проекте.
+Kotlin:
+@JvmInline value class UserId(val value: Long)
+fun read(id: UserId): Long = id.value
+
+Что увидит JVM в параметре read и что язык обещает об идентичности?
+```
+
+У Java `read` принимает экземпляр `record UserId`. Два выражения `new UserId(17)` создают структурно равные по `equals` значения с разной ссылочной идентичностью. У Kotlin прямой `read` принимает `long`. Сравнение двух `UserId` через `===` запрещено. В ссылочных позициях компилятор может использовать boxed `UserId`. JVM также вправе оптимизировать конкретные аллокации record.
+
+Java record может иметь несколько компонентов или ни одного. Он финален, наследует `java.lang.Record` и может реализовывать интерфейсы. Record и inline-класс дают поверхностную неизменяемость: нельзя переназначить компонент или underlying-свойство, но содержимое переданного изменяемого объекта остаётся изменяемым. В Java 21 record pattern позволяет извлекать компоненты. В Kotlin 2.4 однопольный inline-класс сам по себе `componentN()` не получает. Для компактного носителя данных в Kotlin чаще подходит `data class`. [JLS 21, `8.10](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.10)
 
 ## Q10. Как value class взаимодействует с коллекциями?
 
-**Коротко:** в обычных коллекциях (`List`, `Set`, `Map`) `value class` теряет своё преимущество. Стандартные коллекции на JVM дженерик-параметризованы, а дженерики работают только со ссылочными типами — поэтому каждый элемент упаковывается в объект (`boxing`). Чтобы хранить много значений без боксинга, обходят коллекции стороной: используют специализированные массивы (`IntArray`, `ByteArray`) или собственную структуру поверх массива underlying-типа.
-
 ```kotlin
-@JvmInline
-value class UserId(val value: String)
-
-// При boxing'е в List теряется преимущество inlining
-val ids: List<UserId> = listOf(UserId("1"), UserId("2"))
-// Внутри: List<Object> с UserId-обёртками
-
-// Для примитивов — лучше Array или specialized-коллекции
+// Kotlin/JVM 2.4.10. Сравните JVM-хранилище и тип на границе API.
 @JvmInline value class Count(val value: Int)
 
-val counts: IntArray = intArrayOf(1, 2, 3)  // без boxing
-// val counts: Array<Count> = arrayOf(Count(1), Count(2))  // с boxing
+val list = listOf(Count(1), Count(2))
+val array = arrayOf(Count(1), Count(2))
+val raw = intArrayOf(1, 2)
 
-// Workaround для хранения множества без boxing — ByteArray/IntArray
-class UserIdBuffer(private val values: Array<String>) {
-    fun get(index: Int): UserId = UserId(values[index])
-    fun size(): Int = values.size
-}
+fun firstFromList(): Count = list[0]
+fun firstFromArray(): Count = array[0]
+fun firstFromRaw(): Count = Count(raw[0])
 ```
 
-**На практике:** для нескольких десятков элементов боксинг незаметен — берите обычный `List`, читаемость важнее. Заморачиваться с массивами underlying-типа стоит только на действительно горячих путях с большими объёмами данных.
+`List<Count>` хранит ссылки на boxed `Count`. `Array<Count>` тоже хранит ссылки, а его JVM-тип массива знает класс компонента `Count`. `IntArray` представлен `int[]`. В последнем случае обёртку можно оставить на уровне типов публичного API: `firstFromRaw()` возвращает underlying-значение `int` в байт-коде, Kotlin-клиент видит `Count`.
+
+Этот приём подходит и для ссылочного underlying-типа. Например, `UserIdBuffer` может держать закрытый `Array<String>` и возвращать `UserId(values[index])` из `get`. Массив всё равно хранит ссылки на строки. Ссылок на отдельные обёртки `UserId` в нём нет. Для коллекций, где нужен готовый API `List`, `Set` или `Map`, сохраняйте простую структуру, пока измерения не укажут на значимую стоимость boxing. [Kotlin arrays](https://kotlinlang.org/docs/arrays.html#primitive-type-arrays)
 
 ## Q11. Зачем однопольному value class на JVM нужна @JvmInline?
 
-**Коротко:** в стабильном Kotlin 2.4 для однопольного inline value class на JVM требуется `@JvmInline`: она задаёт JVM-представление через underlying-значение. Это правило относится к описанному здесь inline-варианту; экспериментальные full value classes Kotlin 2.5 Beta устроены иначе.
-
 ```kotlin
-// ОБЯЗАТЕЛЬНО для Kotlin 1.5+ на JVM
-@JvmInline
-value class UserId(val value: String)
-
-// БЕЗ @JvmInline — ОШИБКА компиляции
-value class UserId(val value: String)  // error: @JvmInline required
+// Kotlin 2.4.10, JVM backend. Соберите объявления независимо.
+value class A(val raw: String)
+@JvmInline value class B(val raw: String)
 ```
 
-`value class` — общее понятие, а `@JvmInline` задаёт inline-представление для JVM. Новые full value classes в экспериментальной ветке языка не следует смешивать с этим контрактом. На Kotlin/Native и Kotlin/JS своё представление value-типов, там аннотация не нужна.
+На JVM компилируется B. `@JvmInline` требуется для этого объявления и связано с его JVM ABI. Одиночное `value class` без аннотации JVM-компилятор в указанном режиме отклоняет. Проверять совместимость бинарных клиентов нужно при добавлении или снятии аннотации у опубликованного типа. В Kotlin 2.4 у JS и Native нет JVM-требования `@JvmInline`. В общем исходнике multiplatform аннотация доступна как optional expectation и действует для JVM.
+
+Kotlin 2.5.0 отдельно вводит экспериментальные [full value classes](https://kotlinlang.org/docs/whatsnew25.html#full-value-classes) с `-Xfull-value-classes`. Это другой режим, в котором возможны несколько свойств. См. также [API JvmInline](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.jvm/-jvm-inline/).
 
 ## Q12. Как передаётся прямой параметр @JvmInline value class простого suspend-метода на JVM?
 
-**Коротко:** в проверенном простом `suspend`-методе параметр `@JvmInline` передаётся как underlying-значение, а имя функции манглится. Это не гарантия отсутствия boxing во всех корутинных сценариях: результат, generic-позиция или сохранённое состояние требуют отдельной проверки. Ловушка та же, что и везде: как только тип попадает в дженерик-позицию (`List<UserId>`, `Map<UserId, User>`), он боксится.
-
 ```kotlin
-@JvmInline
-value class UserId(val value: String)
+// Kotlin/JVM 2.4.10, kotlinx-coroutines-core 1.10.2.
+import kotlinx.coroutines.delay
 
-suspend fun fetchUser(id: UserId): User {
-    delay(100)
-    return userRepo.findById(id.value)
+@JvmInline value class UserId(val value: String)
+
+suspend fun fetchUser(id: UserId): String {
+    delay(1)
+    return id.value
 }
-
-// Под капотом — mangled method name:
-// fun fetchUser-XYZ(id: String, continuation: Continuation): Object
-// в этом методе id передаётся как String без объекта-обёртки UserId
 ```
 
-**Ограничение:** `value class` в generic-позициях (`List<UserId>`, `Map<UserId, User>`) боксится. Типобезопасность при этом сохраняется; влияние на производительность оценивайте по конкретному вызову.
+В Kotlin/JVM 2.4.10 `javap -s -p` показывает манглированное имя и JVM-дескриптор `(Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;`. Первый аргумент передаётся как `String`. CPS-преобразование добавляет `Continuation`. JVM-результат имеет тип `Object`: вызов либо завершается с результатом, либо возвращает специальный маркер приостановки. `runBlocking { fetchUser(UserId("17")) }` возвращает `"17"`.
+
+Этот вывод относится к прямому параметру и конкретной сигнатуре. Можно отдельно проверить поля сгенерированной машины состояний, если значение живёт через точку приостановки. При передаче `List<UserId>` элементы коллекции остаются boxed. Для результата типа inline value class важны объявленный тип и путь передачи, например прямое завершение или передача через generic `Continuation`. Из дескриптора параметра вывод о представлении результата сделать нельзя. [Kotlin specification, CPS](https://kotlinlang.org/spec/asynchronous-programming-with-coroutines.html#continuation-passing-style)
 
 ## Q13. Как тестировать value class?
-
-**Коротко:** тестируется не «инфраструктура» обёртки (`equals`/`hashCode` сгенерированы компилятором и в проверке не нуждаются), а собственная логика типа: инварианты в `init` и поведение методов/операторов. То есть на каждый `require` пишут пару кейсов — «валидное значение принимается» и «невалидное бросает `IllegalArgumentException`» — а на операторы и computed-свойства проверяют результат.
 
 ```kotlin
 @JvmInline
 value class Age(val years: Int) {
-    init {
-        require(years in 0..150) { "Age must be 0..150, got $years" }
-    }
+    init { require(years in 0..150) }
+
+    fun nextBirthday(): Age = Age(years + 1)
 }
 
+// Для тестов доступны значения -1, 0, 149, 150 и 151.
+```
+
+Выберите примеры, которые проверяют бизнес-правило на обеих границах. `Age(0)` и `Age(150)` должны создаваться, `Age(-1)` и `Age(151)` должны завершаться `IllegalArgumentException`. Для метода `nextBirthday()` важны обычное увеличение и достижение границы. В этой реализации после `Age(150)` конструирование нового значения приводит к исключению.
+
+```kotlin
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+
 class AgeTest {
-
     @Test
-    fun `should accept valid age`() {
-        val age = Age(25)
-        assertThat(age.years).isEqualTo(25)
+    fun boundaries() {
+        assertEquals(0, Age(0).years)
+        assertEquals(150, Age(150).years)
+        assertFailsWith<IllegalArgumentException> { Age(-1) }
+        assertFailsWith<IllegalArgumentException> { Age(151) }
     }
 
     @Test
-    fun `should reject negative age`() {
-        assertThrows<IllegalArgumentException> {
-            Age(-1)
-        }
-    }
-
-    @Test
-    fun `should reject too large age`() {
-        val ex = assertThrows<IllegalArgumentException> {
-            Age(151)
-        }
-        assertThat(ex.message).contains("151")
-    }
-
-    @Test
-    fun `equals and hashCode work`() {
-        val a1 = Age(30)
-        val a2 = Age(30)
-        assertThat(a1).isEqualTo(a2)
-        assertThat(a1.hashCode()).isEqualTo(a2.hashCode())
+    fun birthday() {
+        assertEquals(150, Age(149).nextBirthday().years)
+        assertFailsWith<IllegalArgumentException> { Age(150).nextBirthday() }
     }
 }
 ```
 
-Итог: фокус тестов — граничные значения валидации (как `-1` и `151` выше) и корректность доменных операций, а не автогенерированные `equals`/`hashCode`.
+Проверка сгенерированных `equals` и `hashCode` сама по себе мало говорит об инварианте. Если важна семантика равенства в прикладном контракте, тестируйте её на границе, например на ключах кеша или после десериализации.
 
 ## Q14. Когда однопольный @JvmInline value class не подходит для модели?
 
-`@JvmInline value class` имеет смысл, когда отдельный доменный тип выражает полезное различие или инвариант. Boxing уменьшает выигрыш в производительности, но не отменяет типобезопасность. Откажитесь от обёртки, если она не уточняет модель или если нужна структура из нескольких полей.
+```text
+Kotlin/JVM 2.4.10. Три независимых задачи.
 
-1. **Нужно несколько полей** — это не задача для `value class` (в stable Kotlin поле одно); берите `data class`.
-
-2. **Постоянное использование через интерфейсы** — boxing может убрать выигрыш в аллокациях; если важен доменный тип, измерьте стоимость, прежде чем отказываться.
-
-3. **Большие коллекции** — элементы обычно боксятся, но выбор типа всё равно зависит от модели и измеренной стоимости.
-
-4. **JPA-идентификаторы сущностей** — стандартный `AttributeConverter` не применяется к `@Id`; проверьте возможности провайдера или используйте простой тип идентификатора в сущности.
-
-5. **Простые internal-хелперы, где типобезопасность не нужна** — это лишняя сложность, `typealias` достаточно:
-
-```kotlin
-// Over-engineering — typealias достаточно
-@JvmInline value class TaskHandler(val handler: (Task) -> Unit)
-
-// Лучше:
-typealias TaskHandler = (Task) -> Unit
+A. Цена хранит сумму и ISO-код валюты как два самостоятельных компонента.
+B. Название TaskHandler сокращает (Task) -> Unit. Все такие функции
+   по контракту взаимозаменяемы.
+C. OrderId и UserId различаются при вызове API. Библиотека принимает эти
+   идентификаторы через общий интерфейс, а каталог хранит List<OrderId>.
+Какая модель подходит в каждом случае и что меняет представление JVM?
 ```
 
-6. **Если критична прозрачность отладки** — из-за инлайнинга и манглинга `value class` в стектрейсах и отладчике выглядит менее очевидно, чем обычный класс.
+Для A подойдёт обычный класс или `data class` с суммой и валютой. Однопольный inline-класс может завернуть существующий составной класс. Сам составной объект при этом сохраняет своё представление.
+
+Для B достаточно `typealias TaskHandler = (Task) -> Unit`. Псевдоним сокращает запись типа. Обёртка добавила бы ограничение на взаимозаменяемость, которого здесь нет.
+
+В C отдельный `OrderId` полезен при вызове API. Интерфейс и `List<OrderId>` требуют boxed-представления, при этом различие типов для компилятора сохраняется. Решение о производительности опирается на измерения. У внешних интеграций тоже есть ограничения: например, для JPA `@Id` портируемее опираться на стандартный поддерживаемый тип. При отладке JVM учитывайте суффиксы методов и то, что значение в стеке может выглядеть как underlying-тип.
 
 ## Q15. Какие best practices при работе с value class?
 
-Главная мысль: `@JvmInline value class` — инструмент доменного моделирования, а не только микрооптимизация. Применяйте его, чтобы превратить «голые» примитивы в осмысленные типы с гарантированными инвариантами, и держите эти типы рядом с границами модуля, где они не боксятся понапрасну.
+```text
+Kotlin/JVM 2.4.10. Доменный API получает порт и email-токен из HTTP.
+Порт допустим в диапазоне 1..65535. Для учебного формата email-токена
+принимается одна строка вида local@domain. Краевые пробелы убираются,
+нижний регистр нужен только домену. Некорректный токен отклоняется.
+Для денег в одной валюте требуется сложение с обнаружением переполнения.
+Какие инварианты и контракты стоит закрепить в типах и на границе API?
+```
 
-1. **Заворачивайте domain primitives** — `UserId`, `Money`, `Email`, `Percentage` вместо «голых» `String`/`Long`.
-
-2. **Проверяйте инвариант в `init`** — тогда некорректное значение невозможно создать в принципе:
+Привязывайте обёртку к конкретному различию в модели. `Port` проверяет диапазон при обычном конструировании. Фабрика `Email.of` нормализует вход и возвращает `null` для неподходящего формата. Правило ниже описывает учебный токен и оставляет регистр локальной части без изменения.
 
 ```kotlin
-@JvmInline
-value class Port(val value: Int) {
+@JvmInline value class Port(val value: Int) {
     init { require(value in 1..65535) }
 }
-```
 
-3. **Добавляйте operator-функции для доменной арифметики** — тогда операции остаются типобезопасными (`Money + Money`, а не «складываем два `Long`»):
-
-```kotlin
-@JvmInline
-value class Money(val cents: Long) {
-    operator fun plus(other: Money) = Money(cents + other.cents)
-    operator fun times(multiplier: Int) = Money(cents * multiplier)
-    operator fun compareTo(other: Money): Int = cents.compareTo(other.cents)
-}
-```
-
-4. **Не натягивайте на большие структуры** — для группы полей это `data class`, а не `value class`.
-
-5. **Прячьте сложное создание за фабрикой** — приватный конструктор плюс `companion`-метод позволяют нормализовать/отклонить вход (здесь — вернуть `null` для невалидного email):
-
-```kotlin
-@JvmInline
-value class Email private constructor(val value: String) {
+@JvmInline value class Email private constructor(val value: String) {
     companion object {
-        fun of(raw: String): Email? =
-            if (raw.matches(EMAIL_REGEX)) Email(raw.trim().lowercase()) else null
+        private val token = Regex("""([^@\s]+)@([^@\s]+)""")
+
+        fun of(raw: String): Email? {
+            val match = token.matchEntire(raw.trim()) ?: return null
+            val (local, domain) = match.destructured
+            return Email("$local@${domain.lowercase()}")
+        }
     }
 }
+
+@JvmInline value class Money(val cents: Long) {
+    operator fun plus(other: Money) = Money(Math.addExact(cents, other.cents))
+    operator fun times(multiplier: Int) = Money(Math.multiplyExact(cents, multiplier.toLong()))
+    operator fun compareTo(other: Money) = cents.compareTo(other.cents)
+}
 ```
 
-6. **Проверяйте сериализацию** — для kotlinx.serialization используйте `@Serializable`, а с Jackson Kotlin module проверьте версию и round-trip. Собственный сериализатор нужен при особом JSON-контракте или неподдержанной конфигурации.
+`Email.of(" Alice@EXAMPLE.ORG ")` даёт `Alice@example.org`, а `Email.of("Alice")` возвращает `null`. `Port(65536)` отклоняется. `Money(Long.MAX_VALUE) + Money(1)` выбрасывает `ArithmeticException`.
 
-7. **Поясняйте намерение в комментарии** — зачем здесь именно `value class`, чтобы при рефакторинге его по незнанию не «упростили» до `typealias`, потеряв типобезопасность.
+На входе HTTP явно вызовите фабрику и переведите отказ в ошибку запроса. Для JSON закрепите форму и проверьте round-trip. С kotlinx.serialization используйте `@Serializable` вместе с плагином компилятора и проверьте запись и чтение выбранной версией библиотеки. Если инвариант задан только фабрикой, проверьте, что фактический путь десериализации проходит через эту проверку. При необходимости переводите DTO в доменный тип явно. [Поддержка value classes в kotlinx.serialization](https://github.com/Kotlin/kotlinx.serialization/blob/v1.9.0/docs/value-classes.md)
 
 ## See also
 
 - [Kotlin](kotlin-interview.md) — основы языка, classes, data classes
 - [Kotlin Sealed Classes](kotlin-sealed-classes-interview.md) — sealed + value classes для ADT
-- [Java Records](../java/java-records-interview.md) — Java аналог (но heap-allocated)
+- [Java Records](../java/java-records-interview.md) (объектные носители данных Java)
 - [Kotlin Serialization](kotlin-serialization-interview.md) — сериализация value classes
 - [Kotlin/Java Interop](kotlin-interop-java-interview.md) — как value classes выглядят из Java
 - [Kotlin Collections](kotlin-collections-interview.md) — value classes в коллекциях (boxing penalty)
-- [Kotlin Coroutines](kotlin-coroutines-interview.md) — value classes в corotines
+- [Kotlin Coroutines](kotlin-coroutines-interview.md) (suspend-функции и корутины)
 - [Kotlin + Spring](kotlin-spring-interview.md) — value classes как request/response DTO
 - [Domain-Driven Design](../../architecture/ddd-interview.md) — value objects паттерн
 - [Java Generics](../java/java-generics-interview.md) — boxing при generic params
