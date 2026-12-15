@@ -43,7 +43,7 @@ updated: "2026-05-14"
 **DAG и tasks**
 - [Q5. (!) Как написать простейший DAG?](#q5--как-написать-простейший-dag)
 - [Q6. (!) Что такое operator?](#q6--что-такое-operator)
-- [Q7. (!) Самые частые operators?](#q7--самые-частые-operators)
+- [Q7. (!) Какие операторы выбрать для shell-скрипта, SQL через Connection и запуска Spark job?](#q7--самые-частые-operators)
 - [Q8. Что такое TaskFlow API (Airflow 2.0+)?](#q8-что-такое-taskflow-api-airflow-20)
 - [Q9. (!) Зависимости между tasks?](#q9--зависимости-между-tasks)
 - [Q10. Как генерировать задачи динамически?](#q10-как-генерировать-задачи-динамически)
@@ -80,35 +80,37 @@ updated: "2026-05-14"
 
 ## Q1. (!) Что такое Apache Airflow?
 
-`Apache Airflow` — это **платформа оркестрации workflow**: она запускает задачи по расписанию, в правильном порядке, следит за их зависимостями и перезапускает упавшие. Сам код задач Airflow не выполняет — он дирижирует тем, *когда* и *в каком порядке* их запускать. Workflow описываются как **DAG (направленный ациклический граф)** обычным Python-кодом, поэтому пайплайн — это версионируемая программа, а не конфиг в UI.
+`Apache Airflow` оркестрирует workflow: планирует запуски, проверяет зависимости и повторяет упавшие задачи, если для них настроены retries. Воркеры Airflow могут исполнять пользовательский код. Например, `PythonOperator` вызывает Python-функцию в процессе задачи, а оператор запуска Spark передаёт вычисление внешнему движку. Airflow следит за результатом и решает, когда можно продолжить workflow.
 
-Ключевая идея: Airflow отвечает на вопрос «что за чем и когда», а саму обработку данных делают внешние системы (Spark, БД, скрипты), которые он дёргает.
+DAG описывают в коде и хранят под контролем версий. Основной интерфейс для Python доступен в `airflow.sdk`. В Airflow 3.4.0 экспериментальный Dag Importer также позволяет загружать определения на TypeScript, Go, Java и YAML при настройке соответствующего импортёра. [Релиз Airflow 3.4.0](https://airflow.apache.org/blog/airflow-3.4.0/)
 
 **Где применяют:**
-- **ETL/ELT-пайплайны** — извлечь данные, преобразовать, загрузить в хранилище
-- **Оркестрация data-задач** — последовательно запускать Spark/Flink-джобы
-- **ML-пайплайны** — обучение → оценка → деплой модели
-- **Регулярные операции** — бэкапы, отчёты, очистка данных по расписанию
 
-**Где не подходит** (и почему):
-- **Потоковая обработка в реальном времени** — Airflow планирует *батчи* по расписанию, у него нет модели непрерывного потока событий (бери Kafka Streams, Flink)
-- **Долгоживущие интерактивные workflow** — модель «запустил задачу → дождался завершения» плохо ложится на сценарии с ожиданием ввода пользователя
-- **Оркестрация внутри одной Spark-джобы** — управление стадиями внутри Spark — работа Spark scheduler, Airflow живёт уровнем выше
+- **ETL/ELT-пайплайны** с извлечением, преобразованием и загрузкой данных в хранилище
+- **Оркестрация data-задач** с запуском Spark или Flink jobs
+- **ML-пайплайны** с обучением, оценкой и развёртыванием модели
+- **Регулярные операции** вроде бэкапов, отчётов и очистки данных
+
+**Где нужны другие механизмы:**
+
+- **Потоковая обработка в реальном времени.** Для непрерывной обработки сообщений используют Flink или Kafka Streams. Airflow может оркестрировать запуск поточного приложения.
+- **Долгоживущие интерактивные workflow.** Модель запуска задач подходит хуже, если процесс регулярно ждёт ввода пользователя.
+- **Управление стадиями одной Spark job.** Внутренние стадии планирует сам Spark. Airflow управляет зависимостями между заданиями.
 
 ## Q2. (!) Что такое DAG?
 
-**DAG (Directed Acyclic Graph)** — это сам пайплайн: граф из **tasks**, связанных **направленными** рёбрами и **без циклов**. В Airflow один DAG = один Python-файл, который описывает задачи и порядок их выполнения.
+**DAG (Directed Acyclic Graph)** задаёт пайплайн как граф из **tasks** с направленными рёбрами и без циклов. Один Python-файл может объявлять несколько DAG. Определение DAG может использовать функции и классы из импортируемых модулей. [Загрузка DAG](https://airflow.apache.org/docs/apache-airflow/3.4.0/core-concepts/dags.html#loading-dags)
 
 ```mermaid
 graph LR
     A[extract_users] --> B[transform_users]
     A --> C[transform_orders]
-    B --> D[load_to_warehouse]
+    B --> D["load_to_warehouse (all_success)"]
     C --> D
     D --> E[send_notification]
 ```
 
-Почему именно такая структура:
+При `all_success` загрузка становится готовой к планированию после успеха обеих входящих задач. Если `transform_users` завершилась в 00:04, а `transform_orders` в 00:07, загрузка готова после 00:07. Фактический старт зависит от доступной ёмкости. [Trigger rules](https://airflow.apache.org/docs/apache-airflow/3.4.0/core-concepts/dags.html#trigger-rules)
 
 - **Directed (направленный)** — стрелка `A → B` означает «B не стартует, пока не завершится A». Так задаётся порядок и зависимости.
 - **Acyclic (без циклов)** — если бы граф зацикливался (`A → B → A`), порядок выполнения определить было бы невозможно: каждая задача ждала бы саму себя. Запрет циклов — это гарантия, что у пайплайна есть начало и конец.
@@ -117,30 +119,31 @@ graph LR
 
 ## Q3. Архитектура Airflow — компоненты?
 
-```mermaid
-flowchart LR
-    Bundle["Dag bundle · Airflow 3.4.0"] --> Processor[DAG Processor]
-    Processor --> DB[(Metadata DB)]
-    Scheduler <--> DB
-    Scheduler --> Executor
-    Executor -.-> Workers
-    Workers <-->|Execution API| API[API Server]
-    API <--> DB
-    UI[Web UI] <--> API
+```text
+Airflow 3.4.0. После обновления файла UI показывает новый граф DAG.
+Плановый run появился. Для новой задачи создан worker, но он не может
+получить контекст запуска и тело задачи ещё не начало выполняться.
+Какие компоненты уже отработали и какой участок проверить дальше?
 ```
 
-- **DAG Processor** читает Python-файлы из Dag bundle и сохраняет сериализованные определения DAG в Metadata DB.
+```text
+Dag bundle → DAG Processor → Metadata DB ↔ Scheduler → Executor → Workers
+                            Metadata DB ↔ API Server ↔ Web UI
+                                          API Server ↔ Workers (Execution API)
+```
+
+- **DAG Processor** читает определения из Dag bundle и сохраняет сериализованные определения DAG в Metadata DB.
 - **Scheduler** использует эти определения и состояние запусков, чтобы создавать DAG runs и передавать готовые task instances Executor'у.
 - **Executor** определяет, где и как запустить задачу. Например, LocalExecutor запускает локальные процессы, а KubernetesExecutor запускает задачи в подах.
 - **Workers** исполняют задачи. В Airflow 3 воркер запрашивает контекст и отправляет состояние задачи в API Server через Execution API. Коду задачи прямое подключение к Metadata DB для этого не нужно.
 - **API Server и Web UI** предоставляют доступ к состоянию DAG и операциям управления, например ручному запуску.
 - **Metadata DB** хранит определения и состояние запусков, а также, при стандартной конфигурации, Connections, Variables и XCom.
 
-Отдельные блоки на схеме обозначают роли. В односерверной установке несколько компонентов могут работать на одной машине. [Архитектура Airflow](https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/overview.html)
+Отдельные блоки на схеме обозначают роли. В односерверной установке несколько компонентов могут работать на одной машине. В описанном сбое обновление определения и планирование уже прошли. Сначала проверь ответы API Server и доступ воркера к Execution API. [Архитектура Airflow](https://airflow.apache.org/docs/apache-airflow/3.4.0/core-concepts/overview.html)
 
 ## Q4. Зачем metadata DB?
 
-Metadata DB — это **общая память Airflow**: в ней хранится всё состояние, через которое Scheduler, Executor, Workers и Web UI согласуют свою работу. Без неё компоненты не знали бы, какие задачи уже выполнены, а какие ждут запуска.
+**Metadata DB** хранит состояние, по которому Scheduler определяет, какие задачи уже выполнены и какие готовы к запуску. В Airflow 3 воркеры запрашивают контекст и передают состояние через Execution API. Его обслуживает API Server, который обращается к Metadata DB.
 
 Что именно хранится:
 
@@ -151,7 +154,7 @@ Metadata DB — это **общая память Airflow**: в ней храни
 - **Конфигурации пулов** — лимиты параллелизма для общих ресурсов
 - **Логи** — обычно хранятся *отдельно* (S3/файлы), в БД только ссылки и метаданные
 
-В production — **PostgreSQL** (рекомендуется) или MySQL: они держат конкурентные запросы от Scheduler и воркеров. **SQLite** — только для локальной разработки, так как не поддерживает параллельный доступ и работает лишь с SequentialExecutor.
+Для production используй поддерживаемую версию **PostgreSQL** или **MySQL**. В Airflow 3.4.0 для локальной разработки подходит **SQLite с LocalExecutor** в режиме WAL. Связка SQLite с SequentialExecutor относится к Airflow 2.x. SequentialExecutor удалён в 3.0. [Поддерживаемые базы](https://airflow.apache.org/docs/apache-airflow/3.4.0/howto/set-up-database.html) · [Удаление SequentialExecutor](https://airflow.apache.org/docs/apache-airflow/3.4.0/release_notes.html#sequentialexecutor-has-been-removed)
 
 ## Q5. (!) Как написать простейший DAG?
 
@@ -219,13 +222,15 @@ EmptyOperator(task_id='dummy')
 - **Transfer** — перекладывают данные из одной системы в другую (`S3ToGCSOperator`, `MySqlToHiveOperator`)
 - **Sensor** — особый вид: ждут наступления условия, прежде чем пропустить пайплайн дальше (`FileSensor`, `ExternalTaskSensor`)
 
-## Q7. (!) Самые частые operators?
+## Q7. (!) Какие операторы выбрать для shell-скрипта, SQL через Connection и запуска Spark job?
+
+<a id="q7--самые-частые-operators"></a>
 
 | Operator | Назначение |
 |----------|------------|
 | `PythonOperator` | Вызвать Python функцию |
 | `BashOperator` | Выполнить bash команду |
-| `SqlOperator` (DB-specific) | SQL query |
+| `SQLExecuteQueryOperator` | Выполнить SQL через Connection к поддерживаемой СУБД |
 | `KubernetesPodOperator` | Запустить под в K8s |
 | `SparkSubmitOperator` | Запустить Spark job |
 | `S3ToGCSOperator` | S3 → Google Cloud Storage |
@@ -236,7 +241,7 @@ EmptyOperator(task_id='dummy')
 | `TriggerDagRunOperator` | Запустить другой DAG |
 | `ExternalTaskSensor` | Дождаться task в другом DAG |
 
-Ядро Airflow содержит лишь базовые операторы (Python, Bash, Email, ветвление). Интеграции с внешними системами вынесены в **provider-пакеты** (`apache-airflow-providers-*`) — отдельно ставишь пакет для Snowflake, BigQuery, Redshift и т.д. и получаешь его операторы и hooks. Так ядро остаётся лёгким, а ставится только то, что нужно проекту.
+В Airflow 3.4.0 `BashOperator`, `PythonOperator` и `BranchPythonOperator` поставляются в **Standard Provider**. `SQLExecuteQueryOperator` входит в **Common SQL Provider** и использует hook, выбранный по типу Connection. `SparkSubmitOperator` поставляется в **Apache Spark Provider**. Для Snowflake, BigQuery и других интеграций устанавливают нужные `apache-airflow-providers-*`. [Перенос операторов в провайдеры](https://airflow.apache.org/docs/apache-airflow/3.4.0/release_notes.html#provider-refactor-standardization) · [SQLExecuteQueryOperator](https://airflow.apache.org/docs/apache-airflow-providers-postgres/stable/operators.html)
 
 ## Q8. Что такое TaskFlow API (Airflow 2.0+)?
 
@@ -286,59 +291,75 @@ TaskFlow подходит для собственной логики на Python
 ## Q9. (!) Зависимости между tasks?
 
 ```python
-# Через bitshift operators (классический)
+# Фрагменты 1–4 относятся к независимым DAG.
+# Суффиксы _a и _b обозначают разные задачи. Во фрагменте 4 функции декорированы @task.
+# Какие прямые рёбра задаёт каждый фрагмент?
+# 1
 extract >> transform >> load
 
-# Несколько tasks
+# 2
 extract >> [transform_a, transform_b] >> load
 
-# Эквивалентно
+# 3
 transform.set_upstream(extract)
 load.set_downstream(notify)
 
-# В TaskFlow API — через вызовы
+# 4
 data = extract()
-result = transform(data)  # неявная зависимость
+result = transform(data)
 load(result)
 ```
 
-Зависимости — это рёбра графа: они говорят Airflow, что одна задача должна завершиться раньше другой. Способы задать их эквивалентны, выбирай по читаемости:
+Зависимость задаёт прямое ребро графа. Trigger rule определяет, при каких состояниях upstream-задач downstream можно планировать.
 
-- **Bitshift-операторы `>>` / `<<`** — основной идиоматичный способ. `a >> b` читается «a, затем b» (`a << b` — то же наоборот). Список `[t1, t2]` означает параллельные ветки.
-- **`set_upstream` / `set_downstream`** — те же связи методами, многословнее.
-- **TaskFlow** — зависимость возникает *неявно* из передачи результата: раз `transform(data)` использует выход `extract()`, порядок выводится сам.
+- **1.** `extract → transform` и `transform → load`. Запись `a >> b` равносильна `b << a`.
+- **2.** `extract → transform_a`, `extract → transform_b`, `transform_a → load` и `transform_b → load`. Две ветки могут выполняться параллельно при наличии слотов.
+- **3.** `extract → transform` и `load → notify`. Методы задают те же направленные рёбра, что и операторы. Ребро к `notify` есть только в этом фрагменте.
+- **4.** `extract → transform` и `transform → load`. TaskFlow выводит зависимости из аргументов `XComArg`.
+
+[Зависимости задач](https://airflow.apache.org/docs/apache-airflow/3.4.0/core-concepts/dags.html#task-dependencies)
 
 ## Q10. Как генерировать задачи динамически?
 
-Иногда число task'ов заранее неизвестно — например, нужно обработать по задаче на каждый файл, а их количество выясняется только в рантайме. Есть два подхода: цикл при парсинге DAG (число задач фиксируется на момент сканирования файла) и Dynamic Task Mapping (число задач определяется во время выполнения).
-
 ```python
-# Статически
-for i in range(10):
-    task = PythonOperator(
-        task_id=f'task_{i}',
-        python_callable=process,
-        op_args=[i],
-    )
+# Airflow 3.4.0. Два DAG. Когда определится число задач в каждом?
+# Сколько экземпляров process_item выполнится после успеха get_items?
+from airflow.sdk import dag, task
 
-# Dynamic Task Mapping (Airflow 2.3+)
+
 @task
-def process_item(item):
+def process_static(item):
     return item * 2
 
-@task
-def get_items():
-    return [1, 2, 3, 4, 5]
 
-@dag(...)
-def my_dag():
-    items = get_items()
-    process_item.expand(item=items)  # создаст N tasks динамически
+@dag(schedule=None)
+def fixed_batch():
+    for item in range(10):
+        process_static.override(task_id=f"task_{item}")(item)
+
+
+@dag(schedule=None)
+def mapped_batch():
+    @task
+    def get_items():
+        return [1, 2, 3, 4, 5]
+
+    @task
+    def process_item(item):
+        return item * 2
+
+    process_item.expand(item=get_items())
+
+
+fixed_dag = fixed_batch()
+mapped_dag = mapped_batch()
 ```
 
-**Разница между подходами:**
-- **Цикл `for` при парсинге** — Scheduler фиксирует число задач в момент чтения DAG-файла. Подходит, когда количество известно на этапе парсинга (например, фиксированный список регионов).
-- **Dynamic Task Mapping** (`.expand()`, Airflow 2.3+) — задачи разворачиваются *во время выполнения* из значения, которое вернула предыдущая task. Подходит, когда **число задач неизвестно** до рантайма (например, столько задач, сколько файлов нашлось).
+Цикл в `fixed_batch` создаёт **десять определений задач** при разборе файла. Так можно построить граф для заранее известного списка регионов.
+
+В `mapped_batch` один mapped task разворачивается в **пять task instances** после того, как выполнится `get_items`. Dynamic Task Mapping доступен с Airflow 2.3. Он подходит, когда число элементов узнаём только во время выполнения, например из списка найденных файлов.
+
+Если список пуст, mapped task получает состояние `skipped`. Если список, возвращённый для mapping, превышает `[core] max_map_length`, задача, которая возвращает вход, завершается ошибкой. [Dynamic Task Mapping](https://airflow.apache.org/docs/apache-airflow/3.4.0/authoring-and-scheduling/dynamic-task-mapping.html)
 
 ## Q11. (!) Как работает scheduling в Airflow?
 
@@ -398,7 +419,8 @@ with DAG(
 ## Q13. Что такое backfill?
 
 ```bash
-# Airflow 3.4.0. Для my_dag задан CronDataIntervalTimetable("0 0 * * *", timezone="UTC").
+# Airflow 3.4.0. my_dag непартиционированный, ключи партиций не используются.
+# Расписание: CronDataIntervalTimetable("0 0 * * *", timezone="UTC").
 # start_date: 2025-01-01 00:00 UTC, end_date не задана.
 # Все пять периодов завершились. На каждую logical_date в 00:00 UTC не более одного run:
 # 01.01 success, 02.01 failed, 03.01 run отсутствует, 04.01 running, 05.01 queued.
@@ -412,13 +434,13 @@ airflow backfill create --dag-id my_dag \
 
 **Backfill** запускает или перезапускает обработку исторических периодов по расписанию DAG. Он нужен, например, чтобы рассчитать историю для нового DAG или обработать старые данные обновлённым кодом.
 
-На пересчёт попадут **2 и 3 января**. В Airflow 3.4.0 для этого непартиционированного DAG существующий `failed` run за 2 января переиспользуется: Airflow сбрасывает состояние его задач и ставит run в очередь backfill. Новая запись DAG run появится только за 3 января. `success` пропускается в режиме `failed`. Если последний run ещё `running` или `queued`, эта дата пропускается во всех трёх режимах.
+На пересчёт попадут **2 и 3 января**. В Airflow 3.4.0 для этого непартиционированного DAG существующий `failed` run за 2 января переиспользуется: Airflow сбрасывает состояние его задач и ставит run в очередь backfill. Новая запись DAG run появится только за 3 января. Число записей вырастет с четырёх до пяти. Общая страница Backfill описывает `failed` как создание нового запуска. В исходниках 3.4.0 маршруты различаются. Для непартиционированного DAG существующий run проходит через `_handle_clear_run` с прежним `run_id`, а партиционированная ветка при допустимом повторе создаёт новый run. `success` пропускается в режиме `failed`. Если последний run ещё `running` или `queued`, эта дата пропускается во всех трёх режимах.
 
 - `none` создаёт только недостающие run.
 - `failed` также позволяет повторить дату с последним `failed`.
 - `completed` также позволяет повторить дату с последним `success`.
 
-`catchup` управляет автоматической историей, а явный backfill выбирает диапазон и режим отдельно. Сделай запись идемпотентной по интервалу, чтобы повторный расчёт обновлял результат без дублей. [Режимы backfill](https://airflow.apache.org/docs/apache-airflow/3.4.0/core-concepts/backfill.html) · [Реализация повторного запуска в Airflow 3.4.0](https://github.com/apache/airflow/blob/3.4.0/airflow-core/src/airflow/models/backfill.py)
+`catchup` управляет автоматической историей, а явный backfill выбирает диапазон и режим отдельно. Сделай запись идемпотентной по интервалу, чтобы повторный расчёт обновлял результат без дублей. [Режимы backfill](https://airflow.apache.org/docs/apache-airflow/3.4.0/core-concepts/backfill.html) · [Ветки backfill в 3.4.0](https://github.com/apache/airflow/blob/3.4.0/airflow-core/src/airflow/models/backfill.py#L386) · [Сброс существующего run](https://github.com/apache/airflow/blob/3.4.0/airflow-core/src/airflow/models/backfill.py#L576)
 
 ## Q14. (!) Чем execution_date отличается от logical_date?
 
@@ -462,17 +484,17 @@ with DAG(
 
 ## Q15. (!) Какие executors бывают?
 
-Executor — это стратегия, *где и как* физически запускаются tasks. Выбор executor'а — главное архитектурное решение при деплое: от него зависит масштабируемость и изоляция задач. Линейка идёт от «всё на одной машине, по очереди» до «каждая задача — отдельный pod в кластере».
+Executor определяет, где и как запускаются task instances. От выбора зависят изоляция задач, масштабирование и сопровождение инфраструктуры.
 
-| Executor | Как запускает tasks | Когда использовать |
+| Executor в Airflow 3.4.0 | Как запускает задачи | Когда подходит |
 |----------|----------|----------|
-| **SequentialExecutor** | Один task за раз, без параллелизма | Только локальная отладка (с SQLite) |
-| **LocalExecutor** | Параллельно процессами на одной машине | Небольшие инсталляции |
-| **CeleryExecutor** | Распределённо: воркеры забирают tasks из брокера (Redis/RabbitMQ) | Средний и крупный масштаб |
-| **KubernetesExecutor** | Каждый task — отдельный pod в K8s | Cloud-native деплои |
-| **CeleryKubernetesExecutor** | Гибрид Celery + K8s | Смешанные нагрузки |
+| **LocalExecutor** | Параллельные процессы на хосте каждого Scheduler | Ёмкости локальных хостов хватает и отдельный пул воркеров не нужен |
+| **CeleryExecutor** | Долгоживущие воркеры получают задачи через брокер Redis или RabbitMQ | Очередь независимых задач и отдельное масштабирование пула |
+| **KubernetesExecutor** | Отдельный pod на task instance | Задачи требуют отдельных образов или ресурсных профилей |
 
-**Изменения в Airflow 3.0:** SequentialExecutor и DebugExecutor **удалены** — дефолтным локальным executor'ом стал LocalExecutor (он же работает с SQLite через WAL-режим). DaskExecutor вынесен из ядра ещё раньше. То есть в актуальной 3.x ветке дефолт — LocalExecutor, а SequentialExecutor больше не существует.
+**SequentialExecutor** в Airflow 2.x запускал одну задачу за раз. SequentialExecutor и DebugExecutor удалены в Airflow 3.0. Для локальной установки подходит LocalExecutor, в том числе с SQLite в режиме WAL. DaskExecutor ранее вынесли из ядра в провайдер.
+
+**CeleryKubernetesExecutor** поддерживался в Airflow 2.x. В Airflow 3.4.0 для смешанной нагрузки можно настроить несколько executor, например CeleryExecutor и KubernetesExecutor, и выбрать executor для задачи. [Executors Airflow 3.4.0](https://airflow.apache.org/docs/apache-airflow/3.4.0/core-concepts/executor/index.html) · [Переход с CeleryKubernetesExecutor](https://airflow.apache.org/docs/apache-airflow-providers-celery/stable/celery_kubernetes_executor.html)
 
 ## Q16. Чем SequentialExecutor отличается от LocalExecutor?
 
@@ -494,7 +516,7 @@ sql_alchemy_conn = postgresql+psycopg2://airflow:example@metadata-db/airflow
 
 ## Q17. (!) CeleryExecutor — как работает?
 
-`CeleryExecutor` распределяет tasks по **нескольким машинам** через очередь: Scheduler кладёт задачи в **брокер сообщений** (RabbitMQ или Redis), а отдельные **Celery-воркеры** разбирают их оттуда. Это снимает ограничение «одна машина» у LocalExecutor.
+`CeleryExecutor` распределяет tasks по **нескольким машинам** через очередь: Scheduler кладёт задачи в **брокер сообщений** (RabbitMQ или Redis), а отдельные **Celery-воркеры** разбирают их оттуда. Пул воркеров можно масштабировать отдельно от числа Scheduler. У каждого экземпляра LocalExecutor процессы выполняются на хосте соответствующего Scheduler (Q16).
 
 ```mermaid
 graph LR
@@ -510,7 +532,7 @@ graph LR
 airflow celery worker
 ```
 
-**Масштабирование** — линейное и простое: нужно больше пропускной способности — добавляешь воркеров.
+**Масштабирование.** Дополнительные воркеры помогают, если в очереди есть готовые независимые задачи, а узкое место в доступных слотах. Три последовательные задачи по минуте всё равно требуют минимум три минуты. До увеличения пула проверь ограничения Scheduler, брокера, пулов и внешних систем. [CeleryExecutor](https://airflow.apache.org/docs/apache-airflow-providers-celery/stable/celery_executor.html)
 
 **Минусы (плата за распределённость):**
 - **Сложнее в эксплуатации** — появляется ещё один компонент (брокер), который нужно поднимать, мониторить и держать живым
@@ -518,19 +540,15 @@ airflow celery worker
 
 ## Q18. (!) KubernetesExecutor — почему его рекомендуют?
 
-`KubernetesExecutor` запускает **каждый task** как **отдельный pod** в Kubernetes — под создаётся под задачу и уничтожается после её завершения. Из этой модели «один pod на task» вытекают все его плюсы и минусы.
+`KubernetesExecutor` запускает каждую task instance в отдельном pod. Executor запрашивает pod через Kubernetes API. После выполнения процесс задачи завершается, а очистка pod зависит от настроек executor.
 
-**Преимущества:**
-- **Полная изоляция между tasks** — у каждого пода свой образ, свои зависимости и лимиты CPU/памяти. Задачи не конфликтуют за библиотеки и не «отъедают» ресурсы друг у друга (в отличие от общих Celery-воркеров)
-- **Автомасштабирование** — кластер K8s сам поднимает ноды под пики нагрузки и убирает их в простое
-- **Нет постоянных воркеров** — поды живут только во время выполнения задачи, поэтому платишь ровно за используемые ресурсы, а не за простаивающий пул
-- **Cloud-native деплой** — естественно ложится на инфраструктуру в облаке
+**Что даёт эта модель:**
 
-**Недостатки** (обратная сторона создания пода под каждую задачу):
-- **Накладные расходы на старт пода** — поднять под занимает ~5–30 секунд
-- **Невыгоден для очень коротких tasks** — если задача работает 2 секунды, а запуск пода — 20, оверхед превышает полезную работу (для таких сценариев берут Celery или гибрид)
+- **Отдельное окружение задачи.** Образ, requests и limits можно подобрать под workload. Например, задаче обучения выделить больше памяти, чем проверке файла.
+- **Ёмкость по нагрузке.** Kubernetes размещает pod на доступной ноде. Добавление нод при нехватке ресурсов требует настроенного autoscaler и подходящей конфигурации нод. Без свободной ёмкости pod может остаться в `Pending`.
+- **Нет постоянного пула task workers.** Стоимость зависит от модели оплаты кластера. При оплате нод учитывай их простой, а также постоянные компоненты Airflow и хранилища.
 
-**Итог:** для облачных production-деплоев это рекомендуемый выбор — изоляция и эластичность перевешивают оверхед старта пода.
+**Компромисс** состоит во времени запуска pod. На задержку влияют планирование, загрузка образа и возможное добавление ноды. Если сама задача длится 2 секунды, а pod в конкретной установке стартует за 20 секунд, постоянный Celery worker может оказаться быстрее. Сравни задержку и стоимость на своём профиле нагрузки. [KubernetesExecutor](https://airflow.apache.org/docs/apache-airflow-providers-cncf-kubernetes/stable/kubernetes_executor.html) · [Масштабирование нод](https://kubernetes.io/docs/concepts/cluster-administration/node-autoscaling/)
 
 ## Q19. (!) XCom — что это?
 
@@ -583,7 +601,7 @@ def xcom_explicit():
 xcom_explicit()
 ```
 
-Стандартный backend хранит XCom в Metadata DB. Можно настроить другой backend, например хранить значения в объектном хранилище. Для крупных результатов ETL удобно сохранять данные в S3 или HDFS и передавать через XCom только путь, ID или небольшие метаданные. [XCom в Airflow 3.4.0](https://airflow.apache.org/docs/apache-airflow/3.4.0/core-concepts/xcoms.html)
+Стандартный backend хранит XCom в Metadata DB. Можно настроить другой backend, например хранить значения в объектном хранилище. Для крупных результатов ETL удобно сохранять данные в S3 или HDFS и передавать через XCom только путь, ID или небольшие метаданные. При повторной попытке Airflow очищает XCom, записанные неуспешной задачей. Для контрольной точки, которую нужно прочитать после retry, используй внешнее хранилище с ключом операции. [XCom в Airflow 3.4.0](https://airflow.apache.org/docs/apache-airflow/3.4.0/core-concepts/xcoms.html)
 
 ## Q20. Что такое Connections и Variables?
 
@@ -652,50 +670,79 @@ with DAG(dag_id="postgres_checks", schedule=None) as dag:
 
 ## Q22. (!) Что такое sensor?
 
-**Sensor** — это специальный task, который **блокирует пайплайн, пока не выполнится условие**: периодически проверяет «готово ли?» (появился ли файл, обновилась ли таблица, отработала ли задача в другом DAG) и пропускает дальше только когда условие истинно. Так пайплайн дожидается внешних событий, прежде чем продолжить.
-
 ```python
-from airflow.sensors.filesystem import FileSensor
+# Airflow 3.4.0, Standard Provider 1.22.1. File Connection fs_default настроен.
+# Каталог /data доступен воркерам.
+# Готовый CSV публикуется под именем input.csv после завершения записи.
+# Сначала файла нет, затем он появляется. Что будет с каждой веткой?
+from airflow.providers.standard.operators.empty import EmptyOperator
+from airflow.providers.standard.sensors.filesystem import FileSensor
+from airflow.sdk import DAG
 
-wait_for_file = FileSensor(
-    task_id='wait_file',
-    filepath='/data/input.csv',
-    poke_interval=60,    # проверять каждую минуту
-    timeout=3600,         # максимум 1 час
-)
+with DAG(dag_id="wait_for_input", schedule=None) as dag:
+    wait_for_file = FileSensor(
+        task_id="wait_file",
+        filepath="/data/input.csv",
+        deferrable=False,
+        poke_interval=60,
+        timeout=3600,
+    )
+    load = EmptyOperator(task_id="load", trigger_rule="all_success")
+    independent = EmptyOperator(task_id="independent")
+
+    wait_for_file >> load
 ```
 
+**Sensor** ждёт условие, например появление файла, успешный SQL-запрос или завершение задачи в другом DAG. В примере `FileSensor` проверяет путь со стороны воркера и завершится успешно, когда увидит файл. `load` ждёт успеха по ребру `wait_file → load`. У `independent` этого ребра нет, и она может стартовать раньше при наличии свободного слота.
+
+Появление файла само по себе ничего не говорит о полноте содержимого. Писатель может записать его под временным именем и опубликовать готовый результат переименованием в той же файловой системе, если она поддерживает атомарное переименование.
+
 **Частые сенсоры:**
-- `FileSensor`, `S3KeySensor` — ждут появления файла
-- `ExternalTaskSensor` — ждёт task в другом DAG
-- `SqlSensor` — ждёт выполнения SQL-условия
-- `HttpSensor` — ждёт HTTP-ответ
+
+- `FileSensor` и `S3KeySensor` проверяют файл и ключ объекта соответственно.
+- `ExternalTaskSensor` ждёт состояние задачи или запуска другого DAG.
+- `SqlSensor` проверяет SQL-условие, `HttpSensor` проверяет HTTP-ответ.
+
+[FileSensor из Standard Provider](https://airflow.apache.org/docs/apache-airflow-providers-standard/stable/_api/airflow/providers/standard/sensors/filesystem/index.html)
 
 ## Q23. Зачем reschedule mode для долгих sensor'ов?
 
-Проблема: по умолчанию сенсор в режиме `poke` **держит worker-слот занятым всё время ожидания**, даже когда просто спит между проверками. Если ждать нужно часами, такие сенсоры выедают все слоты — настоящим задачам выполняться негде. Режим `reschedule` решает это, освобождая слот между проверками.
-
 ```python
-sensor = FileSensor(
-    task_id='wait',
-    mode='reschedule',  # вместо 'poke' (default)
-    poke_interval=300,
-)
+# Airflow 3.4.0, Standard Provider 1.22.1. File Connection fs_default настроен.
+# Каталог /data доступен воркерам.
+# В 09:00 сенсор занимает последний слот воркера и пока не находит файл.
+# В 09:01 готова независимая задача. Файл появится в 09:02.
+# Что произойдёт со слотом сенсора и кто назначит следующую проверку?
+from airflow.providers.standard.sensors.filesystem import FileSensor
+from airflow.sdk import DAG
+
+with DAG(dag_id="wait_for_export", schedule=None) as dag:
+    sensor = FileSensor(
+        task_id="wait",
+        filepath="/data/export.csv",
+        deferrable=False,
+        mode="reschedule",
+        poke_interval=300,
+        timeout=3600,
+    )
 ```
 
-| Режим | Поведение | Цена |
-|------|-----------|------|
-| `poke` (default) | Слот воркера занят всё ожидание | Реакция мгновенная, но слот простаивает |
-| `reschedule` | Между проверками слот освобождается, задача «засыпает» до следующего poke | Слот свободен, но небольшой оверхед на перепланирование |
+После отрицательной проверки в 09:00 сенсор переходит в `up_for_reschedule` и освобождает слот. Его может занять независимая задача. Scheduler сможет снова поставить сенсор в очередь с 09:05, а воркер проверит файл, когда ему выделят ёмкость.
 
-**Рекомендация:** для долгих ожиданий (часы/дни) — всегда `reschedule`, иначе сенсоры заблокируют воркеры. Для коротких проверок (секунды) подойдёт и `poke`.
+| Режим | Что происходит в ожидании | Что учитывать |
+|------|-----------|------|
+| `poke` с `deferrable=False` | Воркер сохраняет слот и спит между проверками | Подходит для частых проверок и короткого ожидания при свободной ёмкости |
+| `reschedule` с `deferrable=False` | Воркер отдаёт слот, Scheduler планирует следующую проверку | Интервал влияет на задержку обнаружения и нагрузку на Scheduler и Metadata DB |
+| `deferrable=True` у поддерживаемого сенсора | После отрицательной проверки задача переходит в `deferred`, условие отслеживает Triggerer | Нужен работающий Triggerer с доступом к данным. Пул может учитывать deferred-задачи отдельно |
+
+У `FileSensor` значение `deferrable` по умолчанию зависит от `[operators] default_deferrable`. Здесь оно задано явно. Для долгого ожидания выбирай режим по допустимой задержке обнаружения, нагрузке на Scheduler и доступности Triggerer. [Ветки FileSensor.execute](https://airflow.apache.org/docs/apache-airflow-providers-standard/stable/_modules/airflow/providers/standard/sensors/filesystem.html#FileSensor.execute) · [FileSensor в Standard Provider 1.22.1](https://github.com/apache/airflow/blob/providers-standard/1.22.1/providers/standard/src/airflow/providers/standard/sensors/filesystem.py#L70) · [default_deferrable](https://airflow.apache.org/docs/apache-airflow/3.4.0/configurations-ref.html#default-deferrable)
 
 ## Q24. (!) Как развернуть Airflow в production?
 
 Главный выбор — **управляемый сервис против self-hosted**: managed снимает с команды эксплуатацию (обновления, БД, масштабирование) ценой денег и меньшей гибкости; self-hosted даёт полный контроль, но всю операционку держишь сам.
 
 **Управляемые варианты** (меньше эксплуатации):
-1. **Astronomer** — самый популярный SaaS поверх Airflow, кросс-облачный
+1. **Astronomer** предоставляет управляемую платформу на базе Airflow
 2. **MWAA** — Amazon Managed Workflows for Apache Airflow (внутри AWS)
 3. **Cloud Composer** — управляемый Airflow от Google (внутри GCP)
 
@@ -704,29 +751,29 @@ sensor = FileSensor(
 
 **Рекомендуемая production-архитектура** (и зачем каждый кусок):
 - **KubernetesExecutor** — эластичность и изоляция задач (см. Q18)
-- **PostgreSQL для metadata** — выдерживает конкурентную нагрузку от Scheduler и воркеров
+- **Внешний PostgreSQL для metadata** с резервными копиями. Scheduler, DAG Processor и API Server используют общую БД, воркеры передают состояние через Execution API.
 - **S3/GCS для логов** — поды эфемерны, локально логи не сохранить, нужно внешнее хранилище
 - **Secrets backend** (Vault, AWS Secrets Manager) — секреты вне metadata DB
 - **Sentry / DataDog** — мониторинг падений задач и алертинг
 
+После добавления Helm-репозитория `apache-airflow` эта команда выполняет **базовую установку с настройками chart по умолчанию**. Для production подготовь values с выбранным executor, отключи встроенный PostgreSQL, подключи внешнюю Metadata DB через Kubernetes Secret и настрой долговечное хранение логов. [Helm Production Guide](https://airflow.apache.org/docs/helm-chart/stable/production-guide.html)
+
 ```bash
+# Базовая установка. Helm-репозиторий apache-airflow уже добавлен.
 helm install airflow apache-airflow/airflow
 ```
 
 ## Q25. (!) Сколько DAG'ов и tasks потянет Airflow?
 
-Жёсткого предела нет — масштаб упирается в выбранный executor и в три узких места ниже. Ориентиры по executor'у:
+Ёмкость зависит от частоты запусков, числа task instances на один run, длительности задач и совпадения пиков. Сравни, например, 700 ежедневных DAG по три короткие задачи со сдвинутыми расписаниями и 30 DAG, каждый из которых создаёт 500 mapped instances в полночь. Оцени конфигурацию под типичной пиковой нагрузкой с целевой задержкой старта.
 
-- **LocalExecutor:** 50–200 DAG'ов, ~100 параллельных tasks (одна машина)
-- **CeleryExecutor:** 1000+ DAG'ов, тысячи параллельных tasks (горизонтальное масштабирование воркеров)
-- **KubernetesExecutor:** ограничено только ресурсами кластера K8s
+**Измеряй задержки по отдельным этапам:**
 
-**Где обычно упирается** (и почему):
-1. **Scheduler** — при тысячах DAG'ов он медленно перечитывает и парсит все файлы, и интервал между сканированиями растёт; запуски начинают опаздывать
-2. **Metadata DB** — все компоненты бьют в неё запросами; без индексов и регулярного vacuum она становится бутылочным горлышком
-3. **Сеть** — для распределённых executor'ов трафик между Scheduler, брокером и воркерами
+1. **Изменение файла → сериализованное определение.** Если растёт этот интервал, проверь очередь и время разбора в DAG Processor, тяжёлые импорты и запросы на верхнем уровне.
+2. **Срок запуска → созданный run и `scheduled → queued`.** Проверь Scheduler, запросы и блокировки Metadata DB, лимиты активных запусков и задач. Pool удерживает задачу от постановки в очередь, пока нет свободного pool slot.
+3. **`queued → running`.** Если p95 вырос до восьми минут при стабильных предыдущих этапах, проверь очередь Executor и время запуска. Для Celery посмотри на брокер, сетевые задержки и свободные слоты воркеров. Для Kubernetes проверь события `Pending`, доступные ноды и загрузку образов. Увеличение пула Airflow само по себе этот этап не ускоряет.
 
-**Решение на больших масштабах:** DAG'и **шардируют по нескольким инстансам Airflow** — каждый инстанс со своим Scheduler и БД обслуживает часть пайплайнов, снимая нагрузку с единого Scheduler.
+Настраивай ёмкость того компонента, который ограничивает поток. Если совместная Metadata DB или конкуренция между командами остаётся узким местом, разделение DAG по независимым установкам изолирует нагрузку. За это придётся сопровождать несколько контуров и их зависимости. [Scheduler Airflow 3.4.0](https://airflow.apache.org/docs/apache-airflow/3.4.0/administration-and-deployment/scheduler.html) · [Проверка пула перед постановкой задач в очередь](https://github.com/apache/airflow/blob/3.4.0/airflow-core/src/airflow/jobs/scheduler_job_runner.py#L675)
 
 ## Q26. Какие best practices для production-DAG?
 
@@ -734,14 +781,16 @@ helm install airflow apache-airflow/airflow
 
 1. **Идемпотентность** — повторный запуск за тот же период даёт тот же результат без дублей; основа всего остального
 2. **Атомарность** — task делает ровно одну вещь, чтобы при падении перезапустить только её, а не весь пайплайн
-3. **Не импортируй тяжёлые библиотеки на верхнем уровне DAG** — Scheduler парсит файл при каждом сканировании, и тяжёлые импорты замедляют весь scheduling
+3. **Не импортируй тяжёлые библиотеки на верхнем уровне DAG.** DAG Processor периодически разбирает файлы. Тяжёлые импорты увеличивают время обновления сериализованного DAG.
 4. **Конфигурацию — в Variables/Connections**, а не в код, чтобы менять значения без правки и редеплоя DAG
 5. **Pools** — ограничивают параллелизм к общему ресурсу (БД, внешний API), чтобы пайплайн не положил его всплеском запросов
 6. **Tags** — для навигации и фильтрации в UI (`tags=['etl', 'critical']`)
 7. **Retries** — задавать в `default_args`, чтобы временный сбой (сеть, таймаут) не валил весь run
-8. **SLA** — алерт, если task не уложился в срок (раннее обнаружение проблем)
+8. **Алерты по срокам.** Для DAG run можно задать контрольный момент, интервал и callback через Deadline Alerts. Механизм появился в Airflow 3.1 и в 3.4.0 остаётся экспериментальным. Для отслеживания сроков отдельных задач используй метрики и внешний алертинг. [Deadline Alerts](https://airflow.apache.org/docs/apache-airflow/3.4.0/howto/deadline-alerts.html)
 9. **Тестируй DAG'и** — `pytest` ловит ошибки парсинга и битые зависимости до деплоя
 10. **CI/CD** — деплой DAG'ов через git: версионирование, ревью, откат
+
+Например, задача записала результаты в БД, но воркер потерял связь после commit. Если Airflow повторит задачу за тот же интервал, запись по стабильному ключу или атомарная замена партиции сохранит один набор строк. Обычный append может создать дубли.
 
 ## Q27. (!) Чем Airflow отличается от Prefect и Dagster?
 
@@ -750,12 +799,13 @@ helm install airflow apache-airflow/airflow
 | Возраст | 2014 | 2018 | 2018 |
 | Статус | Apache top-level | Open-source | Open-source |
 | Описание workflow | DAG в Python | Tasks + Flows | Assets |
-| Система типов | Нет | Есть | Сильная (PEP 484) |
 | Локальная разработка | Сложная | Простая | Простая |
 | UI | Хороший | Современный | Современный |
 | Распространённость | Доминирует | Растёт | Растёт |
 
 Главное различие — в **модели описания пайплайна**: Airflow мыслит задачами в DAG (императивно: «выполни шаги в таком порядке»), Dagster — *ассетами* (декларативно: «какие данные должны существовать»), Prefect — гибкими flow с акцентом на удобство разработки и динамику.
+
+Сравнивай типизацию конкретного интерфейса. Например, Airflow проверяет входные значения `Param` по JSON Schema при ручном запуске DAG. Основные модели описаны в документации. [Airflow Params](https://airflow.apache.org/docs/apache-airflow/3.4.0/core-concepts/params.html) · [Prefect Flows](https://www.prefect.io/docs/v3/concepts/flows) · [Dagster Assets](https://dagster.io/docs/guides/build/assets)
 
 **Итог:**
 - **Airflow** — стандарт де-факто, огромное сообщество и экосистема провайдеров, но тяжелее в локальной разработке
@@ -767,13 +817,13 @@ helm install airflow apache-airflow/airflow
 
 Большинство недостатков — следствие его тяжеловесной батч-архитектуры: мощно для крупных регулярных пайплайнов, но громоздко для всего остального.
 
-1. **Медленная локальная разработка** — чтобы протестировать DAG, нужно поднять весь Airflow (БД, scheduler, executor); цикл правка→проверка долгий
+1. **Стоимость локальной проверки.** Чистую функцию можно проверить обычным unit-тестом. Проверка импорта отдельно выявляет ошибки в определении и зависимостях DAG. `dag.test()` выполняет настоящий локальный run. В Airflow 3.4.0 ему нужны инициализированная Metadata DB и файл DAG в настроенном bundle. По умолчанию задачи исполняются локально без отдельного production Scheduler. [Локальный dag.test()](https://airflow.apache.org/docs/apache-airflow/3.4.0/core-concepts/debug.html#testing-dags-with-dag-test)
 2. **Тяжёлый для мелких задач** — ради простого скрипта приходится держать metadata DB, scheduler, executor и web UI
 3. **Связанность кода с Airflow API** — задачи завязаны на контекст Airflow (`context`, XCom), поэтому их трудно покрыть обычными unit-тестами в изоляции
 4. **Лимит XCom** — не годится для передачи больших данных между задачами (см. Q19)
-5. **Оверхед парсинга DAG** — Scheduler перечитывает все файлы, и при сотнях DAG'ов scheduling замедляется (см. Q25)
+5. **Оверхед парсинга DAG.** DAG Processor регулярно перечитывает файлы. Тяжёлые импорты и запросы при разборе задерживают обновление сериализованных определений (см. Q25).
 6. **Масштабирование сенсоров** — `poke`-режим занимает воркеры на всё ожидание (см. Q23)
-7. **Только batch** — нет модели потоковой обработки в реальном времени
+7. **Потоковые задачи.** Airflow может запускать обработчики по расписанию или событиям. Длительную обработку потока выполняет отдельный движок
 8. **`execution_date` vs `logical_date`** — историческая двойственность имени стабильно путает (см. Q14)
 9. **Болезненные обновления** — мажорные версии меняют API и могут ломать существующие DAG'и
 
