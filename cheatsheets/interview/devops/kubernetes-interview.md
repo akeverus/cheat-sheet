@@ -922,6 +922,8 @@ spec:
 ```yaml
 # Настроенный контроллер обслуживает класс public-http. TLS Secret и оба
 # Service доступны в namespace Ingress, у Service есть готовые endpoints.
+# Рассматривайте стандартные правила networking.k8s.io/v1 Ingress.
+# Расширения контроллера не меняют сопоставление и приоритет путей.
 # Куда пойдут HTTPS-запросы к api.example.com на /api/v1/orders и /api/v10?
 apiVersion: networking.k8s.io/v1
 kind: Ingress
@@ -953,7 +955,9 @@ spec:
                   number: 80
 ```
 
-**Как выбирается маршрут.** Для хоста `api.example.com` запрос `/api/v1/orders` подходит под оба правила. Побеждает самый длинный подходящий путь, поэтому запрос идёт в `backend-svc`. Совпадение `Prefix` проверяется по сегментам пути, поэтому `/api/v10` попадёт в `frontend-svc`. Для одного и того же пути `Exact` имеет приоритет перед `Prefix`. Переписывание пути, ограничение частоты запросов и аутентификация зависят от возможностей контроллера.
+**Как выбирается маршрут.** Для хоста `api.example.com` запрос `/api/v1/orders` подходит под оба правила. Побеждает самый длинный подходящий путь, поэтому запрос идёт в `backend-svc`. Совпадение `Prefix` проверяется по сегментам пути, поэтому `/api/v10` попадёт в `frontend-svc`. При совпадении путей равной длины `Exact` имеет приоритет перед `Prefix`. Порядок записей в YAML сам по себе приоритет не задаёт. [Спецификация сопоставления путей Ingress](https://kubernetes.io/docs/concepts/services-networking/ingress/#path-types).
+
+**Граница реализации.** Сопоставление `ImplementationSpecific`, переписывание пути, ограничение частоты запросов и аутентификация зависят от контроллера. Например, у провайдера Kubernetes Ingress в Traefik 3.7 флаг `strictPrefixMatching` по умолчанию выключен. При посимвольном сопоставлении `/api/v10` тоже совпадёт с `/api/v1`. При стандартном для Traefik приоритете по длине правила и без переопределений оба запроса в этом случае пойдут в `backend-svc`. [Настройки провайдера Traefik 3.7](https://doc.traefik.io/traefik/v3.7/reference/install-configuration/providers/kubernetes/kubernetes-ingress/#configuration-options), [приоритет маршрутов Traefik 3.7](https://doc.traefik.io/traefik/v3.7/reference/routing-configuration/http/routing/rules-and-priority/#priority-calculation).
 
 **Выбор API и контроллера.** API Ingress стабилен, его развитие заморожено. Для новых конфигураций Kubernetes рекомендует Gateway API. Проект Kubernetes Ingress NGINX (`ingress-nginx`) завершил поддержку 24 марта 2026 года. Это жизненный цикл одной реализации. Выбор между Ingress и Gateway API разобран в Q47. [Ingress](https://kubernetes.io/docs/concepts/services-networking/ingress/) · [Ingress NGINX Retirement](https://kubernetes.io/blog/2026/03/30/kubernetes-v1-36-sneak-peek/#ingress-nginx-retirement)
 
@@ -1285,9 +1289,14 @@ spec:
 
 ## Q31. (!) Как работает `Horizontal Pod Autoscaler`?
 
-`HPA` в цикле сравнивает текущие метрики с целевыми. Базовая формула округляет вверх `текущие реплики × текущая метрика / цель`. Показатель вдвое выше цели даёт предварительную рекомендацию удвоить число реплик. Затем учитываются границы, tolerance, пропуски метрик, готовность Pod и правила масштабирования.
+`HPA` в каждом цикле рассчитывает рекомендацию отдельно для каждой метрики. Для ресурсной метрики при полных данных и готовых Pod он сравнивает отношение текущего значения к цели с допуском `tolerance`. Если отношение вне допуска, формула округляет вверх `число учитываемых Pod × текущая метрика / цель`. При пропусках метрик и неготовых Pod контроллер уточняет расчёт. После выбора максимальной рекомендации среди метрик HPA учитывает окно стабилизации, ограничения скорости масштабирования и диапазон реплик. [Расчёт рекомендации в Kubernetes 1.37](https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/controller/podautoscaler/replica_calculator.go#L80), [алгоритм HPA](https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/#algorithm-details).
 
 ```yaml
+# Kubernetes 1.37. У Deployment backend четыре готовых Pod, все учтены.
+# Метрики доступны, у контейнеров заданы requests CPU и памяти.
+# Текущая утилизация CPU 105%, памяти 100% от соответствующих requests.
+# Какую рекомендацию даст каждая метрика? В каком порядке HPA применит
+# допуск и правила масштабирования к этим данным?
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
@@ -1320,18 +1329,17 @@ spec:
       stabilizationWindowSeconds: 300
 ```
 
-```bash
-# Быстрое создание HPA
-kubectl autoscale deployment backend --min=2 --max=10 --cpu-percent=70
+**Вариант через CLI.** В Kubernetes 1.37 команда ниже создаёт HPA только по CPU. Используйте её вместо YAML-примера, если `backend-hpa` ещё не создан. В YAML заданы две метрики и отдельные настройки `behavior`. [Параметры kubectl autoscale в Kubernetes 1.37](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/kubectl/pkg/cmd/autoscale/autoscale.go).
 
-# Проверить состояние HPA
-kubectl get hpa
+```bash
+kubectl autoscale deployment backend --name=backend-hpa --min=2 --max=10 --cpu=70%
+kubectl get hpa backend-hpa
 kubectl describe hpa backend-hpa
 ```
 
-**Несколько метрик.** Для каждой метрики HPA рассчитывает своё число реплик и берёт максимум. Например, если из четырёх реплик CPU предлагает перейти на шесть, а память на пять, рекомендация до применения ограничений составляет шесть. Если метрику памяти получить не удалось, успешная рекомендация CPU на увеличение всё равно может сработать. Если CPU предлагает уменьшение, ошибка метрики памяти удержит текущее число реплик. [Алгоритм HPA](https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/#algorithm-details).
+**Несколько метрик.** При условиях из YAML отношения `105 / 70 = 1,5` для CPU и `100 / 80 = 1,25` для памяти выходят за допуск увеличения 5%. Для четырёх учитываемых Pod CPU даёт `ceil(4 × 1,5) = 6`, память даёт `ceil(4 × 1,25) = 5`. HPA выбирает шесть до проверки истории рекомендаций, скорости масштабирования и границ числа реплик. Если метрику памяти получить не удалось, успешная рекомендация CPU на увеличение всё равно может сработать. Если CPU предлагает уменьшение, ошибка метрики памяти удержит текущее число реплик. [Алгоритм HPA](https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/#algorithm-details).
 
-**Чувствительность к небольшому росту нагрузки.** При цели CPU 70% и текущем значении 75% отношение равно примерно 1,071. Если рассматривать только CPU и все нужные метрики получены, это отклонение попадает в стандартный кластерный допуск 10%. С `scaleUp.tolerance: 0.05` CPU уже может дать рекомендацию увеличить число реплик. Точное число зависит от округления, остальных метрик и правил HPA. Допуск задаёт порог отклонения метрики от цели, окно стабилизации учитывает историю рекомендаций, а политики ограничивают скорость изменения числа реплик.
+**Чувствительность к небольшому росту нагрузки.** При цели CPU 70% и текущем значении 75% отношение равно примерно 1,071. Если рассматривать только CPU и все нужные метрики получены, это отклонение попадает в стандартный кластерный допуск 10%. С `scaleUp.tolerance: 0.05` CPU уже может дать рекомендацию увеличить число реплик. Для тех же четырёх готовых Pod CPU рекомендует `ceil(4 × 75 / 70) = 5` до сопоставления с другими метриками и применения правил масштабирования. Допуск задаёт порог отклонения метрики от цели, окно стабилизации учитывает историю рекомендаций, а политики ограничивают скорость изменения числа реплик.
 
 В Kubernetes 1.35–1.36 настройка допуска для отдельного HPA была beta и включалась по умолчанию. В 1.37 она стала стабильной. Без явного значения для выбранного направления действует кластерная настройка `kube-controller-manager`, по умолчанию 10%. В примере настройка меняет только порог увеличения числа реплик. [Допуск HPA в Kubernetes 1.36](https://v1-36.docs.kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/#tolerance), [релиз Kubernetes 1.37](https://kubernetes.io/blog/2026/08/26/kubernetes-v1-37-release/), [алгоритм HPA](https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/#algorithm-details).
 
@@ -1755,11 +1763,15 @@ spec:
 ## Q41. (!) Как настроить `Spring Boot` приложение для работы в `Kubernetes`?
 
 ```text
-Spring Boot 3.5, Actuator подключён. HTTP-приложение слушает 8080,
-management-сервер на 9090 отвечает на health-запросы даже при сбое на 8080.
-Настройки приходят извне контейнера. При удалении Pod процесс должен
-начать штатную остановку по сигналу Kubernetes.
-Где проверять liveness и readiness и как запускать процесс Java?
+Spring Boot 3.5, Actuator подключён. Основной HTTP-сервер слушает 8080.
+Приложение уже принимает трафик, когда 8080 перестаёт принимать
+соединения из-за устойчивого локального сбоя.
+На отдельном порту 9090 стандартные группы liveness и readiness
+продолжают отдавать HTTP 200. Дополнительных health-индикаторов нет.
+Readiness должна вывести Pod из обычного трафика, а при устойчивом
+сбое liveness должна инициировать перезапуск контейнера.
+Настройки приходят извне. При удалении Pod Java должна получить сигнал
+остановки. Какие проверки настроить и как запустить процесс Java?
 ```
 
 Чтобы [Spring Boot](../frameworks/spring/spring-boot-interview.md)-приложение корректно жило в `Kubernetes`, его нужно подружить с механизмами кластера по четырём направлениям: health probes (чтобы K8s знал состояние приложения), конфигурация через env/ConfigMap, корректный Dockerfile и graceful shutdown. Ключевой момент — `Spring Boot Actuator` отдаёт **раздельные** эндпоинты liveness и readiness, которые точно ложатся на соответствующие probes K8s.
@@ -1883,7 +1895,7 @@ spec:
 
 По умолчанию readiness и liveness Spring Boot Actuator показывают состояние приложения без автоматического включения проверок БД или кеша. При необходимости добавь конкретный индикатор в `management.endpoint.health.group.readiness.include` вместе с `readinessState`. Liveness оставь независимой от внешних систем. JVM читает `JAVA_TOOL_OPTIONS` при старте, поэтому опция применяется и с exec-form `ENTRYPOINT`.
 
-В примере для Spring Boot 3.5 kubelet проверяет `/livez` и `/readyz` на порту приложения. Эти пути остаются на основном порту и при настройке отдельного `management.server.port`. Проверка на отдельном management-порту может пройти при недоступном основном HTTP-сервере. При собственной конфигурации Spring Security разрешите kubelet доступ к выбранным путям. [Spring Boot 3.5 Actuator probes](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
+В примере для Spring Boot 3.5 настройка `add-additional-paths` публикует `/livez` и `/readyz` на основном порту даже при отдельном `management.server.port`. При отказе принимать соединения на 8080 обе HTTP-пробы завершаются ошибкой. После достижения порога `readinessProbe` Pod перестаёт получать обычный трафик через Service. После достижения порога `livenessProbe` kubelet перезапускает контейнер Deployment. Такой рестарт оправдан при устойчивом локальном отказе, который можно исправить перезапуском процесса. Сбой общей БД может сделать бессмысленным одновременный рестарт всех реплик. В показанном Dockerfile exec-form запускает Java как PID 1, и она получает сигнал остановки напрямую. При собственной конфигурации Spring Security разрешите kubelet доступ к выбранным путям. [Spring Boot 3.5 Actuator probes](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
 
 ## Q42. Как настроить `Graceful Shutdown` в `Kubernetes`?
 
@@ -2146,7 +2158,7 @@ kubectl kustomize k8s/overlays/prod
 
 При плановом обслуживании `kubectl drain` помечает ноду недоступной для обычного планирования и пытается вытеснить её Pod через **Eviction API**. Для Pod, выбранных `PodDisruptionBudget` (PDB), API проверяет бюджет доступности; если очередное вытеснение нарушит `minAvailable` или `maxUnavailable`, API может вернуть `429 Too Many Requests` с объяснением причины. Сам статус 429 также возможен при ограничении частоты запросов. `drain` повторяет такие запросы и может ждать готовности замены или закончиться по таймауту.
 
-Например, у Deployment три готовые реплики и PDB `minAvailable: 2`. Первую реплику можно вытеснить; следующую здоровую реплику можно вытеснить после восстановления бюджета, например когда замена станет Ready. Удаление через Eviction API соблюдает `terminationGracePeriodSeconds` (см. Q42).
+Например, у Deployment три готовые реплики. Каждую из них выбирает ровно один PDB с `minAvailable: 2`. При актуальном бюджете и отсутствии других вытеснений первую реплику можно вытеснить. Следующую здоровую реплику можно вытеснить после восстановления бюджета, например когда замена станет Ready. Удаление через Eviction API соблюдает `terminationGracePeriodSeconds` (см. Q42).
 
 **Границы PDB:**
 
@@ -2156,6 +2168,8 @@ kubectl kustomize k8s/overlays/prod
 - PDB не создаёт запас ресурсов и не распределяет реплики по нодам. Если замене негде запуститься или она не проходит readiness, `drain` может застрять. Для устойчивости нужны достаточная ёмкость, распределение реплик и корректные probes.
 
 **Если drain ждёт.** Посмотрите `kubectl get pdb -n <namespace>` и сравните `ALLOWED DISRUPTIONS` с состоянием реплик. При нулевом бюджете проверьте события Pod и readiness замены. Для запущенного, но неготового Pod действует отдельная политика. По умолчанию `IfHealthyBudget` разрешает вытеснить такой Pod, когда число здоровых реплик не ниже требуемого. `AlwaysAllow` разрешает вытеснить неготовый Pod в фазе `Running` даже при исчерпанном бюджете. Здоровые Pod по-прежнему проходят проверку PDB.
+
+**Пересечение селекторов.** В Kubernetes 1.37 Eviction API возвращает HTTP 500, если один здоровый Pod одновременно выбирают несколько PDB. Положительный бюджет у каждого из них этот отказ не устраняет. Если в ответе API указано, что Pod охвачен несколькими PDB, сравните labels Pod с селекторами PDB в его namespace и исправьте пересечение. [Проверка PDB в Eviction API Kubernetes 1.37](https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/registry/core/pod/storage/eviction.go#L224-L230).
 
 Флаг `--force` позволяет продолжить при наличии Pod без контроллера. Флаг `--disable-eviction` переключает drain на прямое удаление, которое обходит PDB.
 
