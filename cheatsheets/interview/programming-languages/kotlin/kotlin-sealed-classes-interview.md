@@ -15,13 +15,13 @@ aliases:
 prerequisites:
   - "[[kotlin-sealed-classes]]"
 next: []
-updated: "2026-05-15"
+updated: "2026-12-13"
 ---
 # Вопросы на собеседовании: Sealed-классы Kotlin
 
-`Sealed classes` в Kotlin — ограниченные иерархии типов, известные компилятору полностью на этапе сборки. Позволяют реализовать Algebraic Data Types (ADT) с exhaustive pattern matching через `when`. Важная тема для функционального Kotlin.
+`sealed class` и `sealed interface` ограничивают набор прямых подтипов. Это помогает моделировать алгебраические типы данных (ADT) и проверять полноту `when`. Основная версия примеров: Kotlin/JVM 2.4.10.
 
-Дата последнего обновления: 2026-04-20
+Дата последнего обновления: 2026-12-13
 
 ## Полезные ссылки
 
@@ -37,7 +37,20 @@ updated: "2026-05-15"
 
 ## Q1. Что такое sealed class и какую проблему он решает?
 
-**Sealed class** — абстрактный класс с закрытым (известным компилятору на этапе сборки) набором прямых наследников. Иначе говоря, это способ сказать «у этого типа ровно вот столько форм, и других не будет».
+```kotlin
+// Kotlin/JVM 2.4.10. Все объявления находятся в одном файле.
+sealed class LoadResult
+class Data(val value: String) : LoadResult()
+object Loading : LoadResult()
+
+fun label(result: LoadResult) = when (result) {
+    is Data -> result.value
+    Loading -> "loading"
+}
+// Что изменится при замене sealed на abstract?
+```
+
+`sealed class` неявно абстрактен и ограничивает набор прямых подтипов. В карточке `label` компилируется с `sealed` и перестаёт компилироваться после замены на `abstract`: компилятор больше не может доказать, что двух веток достаточно. С `else` обе модели допустимы, но новый вариант может попасть в общую ветку.
 
 ```kotlin
 sealed class Result<out T> {
@@ -47,16 +60,19 @@ sealed class Result<out T> {
 }
 ```
 
-**Какую проблему решает.** Часто нужна иерархия с фиксированным набором вариантов — например, результат операции это ровно `Success`, `Error` или `Loading`. С обычным `abstract class` этот набор открыт: любой код может добавить ещё один подкласс, и компилятор не сможет ни проверить полноту обработки, ни предупредить о пропущенном случае.
+В `Result<T>` вариант `Success` хранит значение, `Error` хранит сообщение, а `Loading` представляет состояние без данных. При полной пересборке добавление новой непокрытой ветви даёт ошибку там, где компилятор требует исчерпывающий `when`. Граница для `when`-инструкций разобрана в Q3.
 
-`Sealed class` закрывает множество прямых наследников: компилятор знает их все. Из этого вытекают два главных эффекта:
-
-- **Exhaustive `when`** — в `when` по sealed-типу можно перечислить все варианты без ветки `else`, а при добавлении нового подкласса сборка упадёт там, где его забыли обработать (для `when`-выражения так было всегда; для `when`-инструкции — молча до Kotlin 1.6, предупреждение в 1.6, ошибка с 1.7, см. Q3).
-- **Контроль над иерархией** — извне не добавят новый *прямой* вариант. Косвенные наследники возможны, если прямой наследник сам расширяем: от `open` или `abstract` наследника можно наследоваться откуда угодно, от `sealed` — по-прежнему только внутри его модуля и пакета. В любом случае они попадают в уже существующую ветку `when`.
-
-**Где живут наследники.** `Sealed` гарантирует, что все прямые наследники объявлены в том же модуле и в том же пакете (до Kotlin 1.5 ограничение было жёстче — в том же файле). Сам sealed-класс неявно `abstract`: создать его экземпляр напрямую нельзя, а конструктор по умолчанию `protected` — виден наследникам. Закрытость держится не на видимости конструктора, а на правиле компилятора о месте объявления: попытка отнаследоваться из другого пакета даёт «a class can only extend a sealed class or interface declared in the same package».
+Прямые наследники объявляются в том же модуле и пакете и имеют полные имена. До Kotlin 1.5 действовало правило одного файла. Открытая прямая ветвь может иметь косвенных потомков в других модулях, если доступна. Проверка `is` по этой ветви покрывает и их. [Правила sealed-иерархий](https://kotlinlang.org/docs/sealed-classes.html)
 
 ## Q2. Чем sealed class отличается от enum?
+
+```text
+Kotlin/JVM 2.4.10. У заказа ровно три вида состояния.
+Pending не содержит данных. Для Confirmed нужен момент подтверждения,
+для Cancelled нужны причина и сумма возврата. В один момент в системе
+могут существовать два Confirmed с разными датами.
+Как сравнить модели enum и sealed для этого контракта?
+```
 
 Ключевое отличие: `enum` — это фиксированный набор **значений** одного и того же типа с одинаковой структурой, а `sealed class` — фиксированный набор **прямых наследников**, каждый со своей структурой и своим числом экземпляров.
 
@@ -68,15 +84,18 @@ sealed class Result<out T> {
 | Наследование | Снаружи не наследуется, класс не наследует, интерфейсы реализовать может | Подтипы наследуют сам sealed-тип и лежат в том же пакете и модуле; база может наследовать класс. Закрыт набор прямых наследников — не-final (`open`) подтип расширяем дальше |
 | Применение | Простые перечисления (статусы, типы) | Алгебраические типы данных (ADT) |
 
-**Практический критерий выбора.** Если всем вариантам нужны одни и те же поля (или полей нет вовсе) — берите `enum`: он легче и нагляднее. Как только разным вариантам нужны *разные* данные (у `Confirmed` — время, у `Cancelled` — причина и сумма возврата) — `enum` уже не подходит, нужен `sealed class`.
+**Практический критерий выбора.** `enum` подходит для словаря статусов, если данные конкретного заказа хранятся отдельно. В примере `Confirmed` и `Cancelled` сами несут данные конкретного заказа, а два подтверждения бывают сделаны в разные моменты. Для такого контракта подтипы позволяют дать каждому состоянию свой конструктор и обойтись без nullable-полей для чужих вариантов.
 
 ```kotlin
-// enum — одинаковая структура
+import java.math.BigDecimal
+import java.time.Instant
+
+// Словарь статусов
 enum class OrderStatus { PENDING, CONFIRMED, CANCELLED }
 
-// sealed — разная структура
+// Состояния с данными конкретного заказа
 sealed class OrderState {
-    data object Pending : OrderState()                     // без данных; data object даёт осмысленный toString (Kotlin 1.9+)
+    data object Pending : OrderState()
     data class Confirmed(val confirmedAt: Instant) : OrderState()
     data class Cancelled(val reason: String, val refund: BigDecimal) : OrderState()
 }
@@ -84,7 +103,30 @@ sealed class OrderState {
 
 ## Q3. Что такое exhaustive when и как его добиться?
 
-**Exhaustive `when`** — это `when`, в котором перечислены все варианты sealed-типа, поэтому ветка `else` не нужна. Если subject nullable (`Shape?`), одних веток по подтипам мало: нужна ещё ветка `null` (или `else`), либо nullable снимают до `when`. Ценность не в краткости, а в том, что компилятор *требует* полноты: добавили новый подкласс — и все `when`, где его забыли, перестают компилироваться. Так компилятор показывает точные места, куда нужно добавить обработку, вместо тихой ошибки в рантайме.
+```kotlin
+// Kotlin/JVM 2.4.10. Проверяем компиляцию двух функций независимо.
+sealed interface Shape
+class Circle : Shape
+sealed interface Polygon : Shape
+class Square : Polygon
+class Triangle : Polygon
+
+fun label(shape: Shape?): String = when (shape) {
+    is Circle -> "circle"
+    is Polygon -> "polygon"
+}
+
+fun log(shape: Shape) {
+    when (shape) {
+        is Circle -> println("circle")
+        is Polygon -> println("polygon")
+    }
+}
+```
+
+Исчерпывающий `when` покрывает все значения статического типа subject. В карточке `log` компилируется: `is Polygon` покрывает `Square` и `Triangle`. В `label` нужен ещё случай `null`. Вместо одной проверки `is Polygon` можно покрыть оба подтипа отдельно. Ветка `else` тоже делает `when` исчерпывающим, но позволяет новым вариантам попасть в общий исход. [Спецификация Kotlin](https://kotlinlang.org/spec/expressions.html#exhaustive-when-expressions)
+
+Следующий пример вычисляет площадь. При добавлении `Rectangle` пересборка потребует пересмотреть `area`.
 
 ```kotlin
 import kotlin.math.PI
@@ -108,16 +150,33 @@ fun area(shape: Shape): Double = when (shape) {  // все подтипы пер
 // 'when' expression must be exhaustive. Add the 'is Rectangle' branch or an 'else' branch.
 ```
 
-**Нужно ли что-то делать, чтобы проверка сработала.** С Kotlin 1.7 — нет: компилятор требует полноты от `when` по sealed-типу (а также по enum и `Boolean`), и неважно, используется он как *выражение* или как *statement* (значение отбрасывается). На произвольных типах вроде `String` или `Int` такого требования нет. Непокрытый вариант без `else` — ошибка компиляции. История вопроса: до Kotlin 1.6 неполный `when`-statement компилировался молча — отсюда старые приёмы вроде `.also { }`, `.let { }` или extension-property `.exhaustive`, превращавшие statement в выражение, чтобы включить проверку вручную. В 1.6 к такому statement добавилось предупреждение, а с 1.7 это ошибка компиляции, и приём стал не нужен.
+Начиная с Kotlin 1.7 полнота обязательна для `when`-инструкций с subject типа sealed, enum или `Boolean`. В Kotlin 1.6 обычный режим выдавал предупреждение, а progressive mode считал это ошибкой. До 1.6 такая инструкция могла быть неполной без диагностики. Поэтому в старом коде встречаются `.also { }`, `.let { }` и свойство `.exhaustive`: они заставляли использовать `when` как выражение. Для `when`-выражения, результат которого нужен вызывающему коду, полнота требуется и на других типах, например на `String`.
+
+[Граница изменения для when-statement в Kotlin 1.7](https://kotlinlang.org/docs/compatibility-guide-17.html#make-when-statements-with-enum-sealed-and-boolean-subjects-exhaustive-by-default)
 
 ## Q4. Чем sealed interface отличается от sealed class?
+
+```kotlin
+// Kotlin/JVM 2.4.10. Все объявления в одном пакете и модуле.
+sealed interface IOError
+sealed interface NetworkError
+data class TimeoutError(val seconds: Int) : NetworkError, IOError
+
+fun handle(error: Any): String = when (error) {
+    is IOError -> "IO"
+    is NetworkError -> "network"
+    else -> "other"
+}
+fun main() = println(handle(TimeoutError(5)))
+// Сравните с двумя sealed-базами, объявленными как class.
+```
 
 **Sealed interface** (Kotlin 1.5+) — интерфейс с закрытым набором прямых реализаций (компилятор знает непосредственных наследников; если сам наследник объявлен open, его ветка снаружи уже не закрыта): даёт ту же exhaustive-проверку в `when`, что и sealed class, но снимает ограничение одиночного наследования. Отличия от sealed class:
 
 - **Множественная реализация.** Класс может реализовать несколько sealed-интерфейсов сразу — то есть один тип способен принадлежать нескольким закрытым иерархиям одновременно. С sealed class так нельзя: наследоваться можно только от одного класса.
 - **Нет состояния.** Как у любого интерфейса, у sealed interface не может быть полей-конструктора и backing field: объявить общее свойство (`val code: Int`) он умеет, а хранить его — нет, хранение ложится на каждую реализацию. Нужны общие поля в базе — берите sealed class.
 
-Пример ниже показывает первый пункт: `TimeoutError` входит и в `NetworkError`, и в `IOError`.
+Карточка печатает `IO`: `TimeoutError` удовлетворяет обеим проверкам, и `when` выполняет первую подошедшую ветку. Оба sealed-интерфейса можно реализовать одновременно. Наследовать два класса Kotlin не разрешает. В расширенном примере с общей базой `AppError` специальная ветка для таймаута стоит первой.
 
 ```kotlin
 sealed interface AppError
@@ -148,104 +207,132 @@ fun handleIO(error: IOError): String = when (error) {
 }
 ```
 
-**Эмпирическое правило.** Разделитель — состояние, а не реализация: общую реализацию (дефолтные тела методов, свойства с `get()`) интерфейс несёт сам. Если вариантам не нужно общее *хранимое* состояние — берите sealed interface: он гибче за счёт множественной реализации. Sealed class оставляйте на случаи, когда базовому типу нужны собственные поля.
+Интерфейс может содержать готовую реализацию метода или свойства с вычисляемым `get()`. Базовый класс нужен, если сама база должна владеть хранимым состоянием или инициализировать его конструктором.
 
 ## Q5. Как реализовать паттерн Result с sealed class?
 
-`Result` — это sum type из двух вариантов: `Success` с полезным значением и `Failure` с ошибкой. Идея паттерна — сделать ошибку *значением*, а не исключением: когда результат разбирают `when`'ом, компилятор требует покрыть обе ветки (exhaustive when по sealed-типу), а при работе через `map`/`onSuccess`/`onFailure` ошибка никуда не девается — едет в обёртке до места разбора. Это убирает невидимые `throw` из сигнатур и делает обработку ошибок частью типа.
+```text
+Kotlin/JVM 2.4.10. Репозиторий вернул User("Ada") или ошибку NotFound("u1").
+Клиент хочет преобразовать успех в длину имени, а при NotFound передать
+причину выше. Переданная в map функция увеличивает счётчик вызовов.
+Как устроить результат, и что получит клиент в каждом случае?
+```
 
-Ключевые методы — `map`/`flatMap` (преобразовать успех, пробросив ошибку как есть) и `onSuccess`/`onFailure` (побочные действия без распаковки). Все они помечены `inline`, чтобы лямбды не создавали лишних объектов. Имя `Result` перекрывает `kotlin.Result` из автоимпортируемого пакета `kotlin` (там своя обёртка над значением или `Throwable`): компиляции это не ломает, но при чтении и импортах из других пакетов появляется двусмысленность — в проекте удобнее назвать тип `Either`/`Outcome` либо импортировать свой явно.
+В паттерне `Result` два варианта: `Success` хранит значение, `Failure` хранит типизированную ошибку. `map` запускает преобразование только для успеха. Для карточки это `Success(3)` и один вызов функции либо исходный `Failure(NotFound("u1"))` и ноль вызовов. `flatMap` продолжает операцией, которая сама возвращает результат. `onSuccess` и `onFailure` выполняют побочное действие и возвращают прежний результат.
+
+Операции реализованы как extension-функции. `inline` позволяет встроить их тела и лямбды в место вызова. Выделения зависят и от тела операции, например `map` над успехом создаёт новый `Success`. Исключения из преобразования выходят наружу, если API отдельно их не перехватывает. Имя `Result` может перекрывать автоматически импортируемый `kotlin.Result`, который представляет отказ через `Throwable`.
 
 ```kotlin
 sealed class Result<out T, out E> {
     data class Success<out T>(val value: T) : Result<T, Nothing>()
     data class Failure<out E>(val error: E) : Result<Nothing, E>()
+}
 
-    inline fun <R> map(transform: (T) -> R): Result<R, E> = when (this) {
-        is Success -> Success(transform(value))
-        is Failure -> this
+inline fun <T, E, R> Result<T, E>.map(transform: (T) -> R): Result<R, E> =
+    when (this) {
+        is Result.Success -> Result.Success(transform(value))
+        is Result.Failure -> this
     }
 
-    inline fun <R> flatMap(transform: (T) -> Result<R, @UnsafeVariance E>): Result<R, E> =
-        when (this) {
-            is Success -> transform(value)
-            is Failure -> this
-        }
+inline fun <T, E, R> Result<T, E>.flatMap(
+    transform: (T) -> Result<R, E>
+): Result<R, E> = when (this) {
+    is Result.Success -> transform(value)
+    is Result.Failure -> this
+}
 
-    inline fun onSuccess(action: (T) -> Unit): Result<T, E> = apply {
-        if (this is Success) action(value)
-    }
+inline fun <T, E> Result<T, E>.onSuccess(action: (T) -> Unit): Result<T, E> = apply {
+    if (this is Result.Success) action(value)
+}
 
-    inline fun onFailure(action: (E) -> Unit): Result<T, E> = apply {
-        if (this is Failure) action(error)
-    }
+inline fun <T, E> Result<T, E>.onFailure(action: (E) -> Unit): Result<T, E> = apply {
+    if (this is Result.Failure) action(error)
 }
 ```
 
 ```kotlin
-// Использование
-fun fetchUser(id: String): Result<User, UserError> = try {
-    Result.Success(userRepo.findById(id))
-} catch (e: NotFoundException) {
-    Result.Failure(UserError.NotFound(id))
-}
+data class User(val name: String)
+data class NotFound(val id: String)
 
-val result = fetchUser("123")
-    .map { it.name.uppercase() }
-    .onSuccess { println("Got: $it") }
-    .onFailure { println("Error: $it") }
+fun fetchUser(id: String): Result<User, NotFound> =
+    if (id == "u1") Result.Failure(NotFound(id))
+    else Result.Success(User("Ada"))
 
-// Финальный разбор: полноту веток Success/Failure проверяет компилятор
-val message = when (result) {
-    is Result.Success -> "Пользователь: ${result.value}"
-    is Result.Failure -> "Ошибка: ${result.error}"
+fun main() {
+    for (id in listOf("u0", "u1")) {
+        var calls = 0
+        val result = fetchUser(id)
+            .map { calls++; it.name.length }
+            .onSuccess { println("Length: $it") }
+            .onFailure { println("Missing: ${it.id}") }
+        val message = when (result) {
+            is Result.Success -> "ok"
+            is Result.Failure -> "missing"
+        }
+        println("$message: calls=$calls")
+    }
 }
 ```
 
 ## Q6. Что такое ADT (Algebraic Data Types) и как sealed class их реализует?
 
-**ADT (алгебраические типы данных)** — типы, которые конструируются из двух базовых операций. Их называют «алгебраическими», потому что число возможных значений типа считается арифметически: для product — *умножением*, для sum — *сложением* числа значений составных частей.
+```text
+Kotlin/JVM 2.4.10. Обозначим дерево JSON одним типом JsonValue.
+Каждый узел имеет одну форму: null, число, строка, массив или объект.
+Члены объекта представлены записями: у каждой есть имя и значение.
+Значения членов и элементы массива могут сами быть объектами или массивами.
+Где в этой модели нужны выбор варианта, сочетание полей и рекурсия?
+```
 
-- **Sum type («или»)**: значение принадлежит ровно одному из нескольких вариантов. В Kotlin sum type — это `sealed class` / `sealed interface`: `JsonValue` — это `Null` *или* `Bool` *или* `Num` и т.д.
-- **Product type («и»)**: значение объединяет несколько полей сразу. В Kotlin product type — это `data class`: `data class Point(val x: Int, val y: Int)` хранит `x` *и* `y` сразу. В примере ниже ветвь `Obj` вырождена до одного поля `fields` — произведение там не видно, оно проявляется, когда полей несколько.
+Алгебраические типы данных строятся из выбора варианта и сочетания полей. Для непересекающихся вариантов число значений складывается, а для независимых полей умножается. Например, у `Point(val x: Boolean, val y: Boolean)` четыре комбинации. У выбора из `Absent` и `Present(val value: Boolean)` три значения. Для модели суммы удобно делать конечные варианты непересекающимися. Сам модификатор `sealed` не запрещает классу реализовать два sealed-интерфейса, как в Q4.
 
-К этим двум операциям добавляется третий приём — рекурсивная ссылка типа на самого себя (`List<JsonValue>` внутри `Arr`, `Map<String, JsonValue>` внутри `Obj`). Вместе они дают выразительность: sealed-иерархия из data-классов описывает древовидную структуру (как JSON ниже), а exhaustive `when` гарантирует, что обработаны все её формы.
+В примере `JsonValue` задаёт выбор формы, `Member` объединяет ключ со значением, а `Arr` и `Obj` рекурсивно содержат узлы того же дерева. Модель ниже считает узлы. Для вывода JSON с экранированием ключей и строк используйте JSON-кодек.
 
 ```kotlin
-// Sum type: JsonValue - ЛИБО Null, Bool, Num, Str, Arr, Obj
-sealed class JsonValue {
-    object Null : JsonValue()
-    data class Bool(val value: Boolean) : JsonValue()
-    data class Num(val value: Double) : JsonValue()
-    data class Str(val value: String) : JsonValue()
-    data class Arr(val items: List<JsonValue>) : JsonValue()
-    data class Obj(val fields: Map<String, JsonValue>) : JsonValue()  // Product type внутри
+sealed interface JsonValue {
+    object Null : JsonValue
+    data class Bool(val value: Boolean) : JsonValue
+    data class Num(val value: Double) : JsonValue
+    data class Str(val value: String) : JsonValue
+    data class Arr(val items: List<JsonValue>) : JsonValue
+    data class Obj(val members: List<Member>) : JsonValue
 }
 
-// Pattern matching через exhaustive when
-fun render(json: JsonValue): String = when (json) {
-    is JsonValue.Null -> "null"
-    is JsonValue.Bool -> json.value.toString()
-    is JsonValue.Num -> json.value.toString()
-    is JsonValue.Str -> "\"${json.value}\""
-    is JsonValue.Arr -> json.items.joinToString(",", "[", "]", transform = ::render)
-    is JsonValue.Obj -> json.fields.entries.joinToString(",", "{", "}") {
-        "\"${it.key}\":${render(it.value)}"
-    }
+data class Member(val name: String, val value: JsonValue)
+
+fun nodeCount(value: JsonValue): Int = when (value) {
+    JsonValue.Null, is JsonValue.Bool, is JsonValue.Num, is JsonValue.Str -> 1
+    is JsonValue.Arr -> 1 + value.items.sumOf(::nodeCount)
+    is JsonValue.Obj -> 1 + value.members.sumOf { nodeCount(it.value) }
+}
+
+fun main() {
+    val tree = JsonValue.Obj(listOf(
+        Member("flags", JsonValue.Arr(listOf(JsonValue.Bool(true), JsonValue.Null)))
+    ))
+    println(nodeCount(tree))
 }
 ```
 
 **Контекст.** ADT — фундамент функционального программирования: на них держится моделирование данных в Haskell, Scala, Rust. Kotlin sealed classes — прямой аналог sum types из Scala и Haskell, поэтому те же приёмы (моделировать домен типами, а не флагами) переносятся в Kotlin почти один в один.
 
+Пример печатает `4`: объект, массив и два значения массива.
+
 ## Q7. Когда использовать sealed class vs interface?
 
-Решает один вопрос: нужны ли вариантам **общие хранимые данные** — параметры конструктора и backing fields? Метод с готовым телом умеет объявить и интерфейс, поэтому разделителем служит состояние, а не наличие реализации.
+```text
+Kotlin/JVM 2.4.10. Два независимых требования к моделям.
+Animal должен сам хранить name и age в базовом типе, а варианты передают
+их в конструктор. User и Team имеют свою модель данных и должны входить
+в два закрытых семейства Jsonable и Ranked. Как объявить базовые типы?
+```
 
-- **Sealed class** — да, нужны. У всех `Animal` есть `name` и `age`, которые кто-то должен хранить; `description()` уехал в базовый класс за компанию с полями, а не потому, что интерфейс не умеет тел методов.
-- **Sealed interface** — нет, хранимого состояния не требуется, зато один тип должен выступать сразу в нескольких ролях: собственные `Jsonable` и `Ranked` реализуются вместе, что при одиночном наследовании класса недоступно. Сам модификатор `sealed` тут отвечает не за множественную реализацию, а за закрытый набор наследников: они обязаны лежать в том же модуле и пакете, зато `when` по ним получается исчерпывающим.
+У `Animal` базовый класс владеет полями и принимает их в конструкторе. Для `Jsonable` и `Ranked` подходят sealed-интерфейсы: реализация может входить в оба семейства. Интерфейс может объявить свойство и вычисляемый getter. Хранилище для значения обеспечивает реализация.
 
 ```kotlin
-// Sealed class — когда вариантам нужны общие хранимые поля
+import kotlinx.serialization.json.JsonPrimitive
+
+// Общие хранимые поля Animal
 sealed class Animal(val name: String, val age: Int) {
     abstract fun makeSound(): String
     fun description() = "$name is $age years old"
@@ -267,12 +354,12 @@ sealed interface Ranked {
 
 // Класс может реализовать несколько sealed-интерфейсов
 data class User(val name: String) : Jsonable, Ranked {
-    override fun toJson() = "{\"name\":\"$name\"}"
+    override fun toJson() = "{\"name\":${JsonPrimitive(name)}}"
     override fun rank() = name.length
 }
 
 data class Team(val title: String) : Jsonable, Ranked {
-    override fun toJson() = "{\"title\":\"$title\"}"
+    override fun toJson() = "{\"title\":${JsonPrimitive(title)}}"
     override fun rank() = title.length
 }
 
@@ -283,41 +370,80 @@ fun label(item: Ranked): String = when (item) {
 }
 ```
 
+Листинг использует `kotlinx.serialization-json 1.9.0` для экранирования строк через `JsonPrimitive`. Само наследование от `Animal` и реализация обеих ролей от этой библиотеки не зависят.
+
 ## Q8. Какие ограничения у прямых наследников sealed class в Kotlin 1.5+?
 
-Все ограничения вытекают из одного требования: компилятор должен видеть *все* наследники, чтобы гарантировать exhaustive `when`.
+```text
+Kotlin/JVM 2.4.10. Модуль domain, пакет example.domain:
+в Base.kt объявлен public sealed class Base с конструктором по умолчанию.
+В Child.kt того же пакета объявляют open class Child : Base().
+Модуль app зависит от domain. Проверяйте каждое добавление независимо:
+1. В app и example.domain объявить class Direct : Base().
+2. В domain и example.other объявить class Direct : Base().
+3. В app и example.other объявить class Indirect : Child().
+4. В функции из domain и example.domain создать object : Base() {}.
+Какие объявления допустимы?
+```
 
-1. **Прямые наследники — в том же модуле и пакете.** До Kotlin 1.5 они были обязаны лежать в одном файле; с 1.5 их можно разложить по разным файлам, но пакет и модуль остаются общими. Код из другого модуля или пакета не может наследовать sealed-тип напрямую — иначе компилятор потерял бы контроль над списком вариантов. Косвенно — может: если в том же пакете объявлен `open class Child : Base()`, то `class GrandChild : Child()` компилируется откуда угодно, включая другой модуль. Exhaustive `when` от этого не страдает: он проверяется по прямым наследникам, а `GrandChild` попадает в ветку `Child`.
+`Child` допустим: отдельный файл в том же пакете и модуле разрешён начиная с Kotlin 1.5. Из четырёх добавлений в карточке компилируется только объявление `Indirect`. У него прямой родитель `Child`, который объявлен `open` и доступен. Для `when` по `Base` его покрывает ветка `is Child`. Два объявления `Direct` нарушают соответственно границу модуля и пакета. У анонимного класса нет полного имени. Именованный top-level или вложенный тип подходит при соблюдении остальных условий. [Kotlin 1.5](https://kotlinlang.org/docs/whatsnew15.html#package-wide-sealed-class-hierarchies)
 
-В multiplatform-проекте для обычного sealed-типа действует и граница source set; иерархии `expect`/`actual` имеют отдельные правила размещения наследников.
+Конструктор sealed-класса может быть `protected` (по умолчанию) или `private`. Даже в допустимом пакете и модуле для вызова `private` конструктора нужна соответствующая видимость. От sealed-класса можно унаследовать другой sealed-класс. Enum может реализовать sealed-интерфейс в тех же границах, а его базовый класс уже задан языком.
 
-2. **Наследник не может быть локальным или анонимным объектом** — только top-level или nested в другом именованном классе, интерфейсе или объекте, и у него должно быть полное имя. У локальных и анонимных типов нет стабильного имени, поэтому в закрытый список вариантов их не внести. Отдельная деталь: enum-класс не может наследоваться от sealed class, но реализовать sealed interface ему разрешено.
-
-3. **Конструкторы — только `protected` (по умолчанию) или `private`.** До 1.5 дефолтом был `private` — с раскладкой наследников по файлам пакета такой дефолт перестал работать, поэтому с 1.5 он `protected`. Сам sealed class абстрактен, экземпляр базового типа создать нельзя — только экземпляры наследников. А вот наследовать один sealed class от другого — можно: `sealed class B : A()` легален, и многоуровневые sealed-иерархии (под-семейства вариантов внутри общего типа) — нормальная практика.
+Для обычного sealed-типа в multiplatform-проекте есть также ограничение source set. Если база объявлена как `expect` и имеет `actual`, прямые подтипы могут быть в source set обеих деклараций и между ними в иерархической конфигурации. В общем коде `when` по `expect` sealed-типу требует `else`: platform-specific подтипы ещё неизвестны. [Мультиплатформенные ограничения](https://kotlinlang.org/docs/sealed-classes.html#inheritance-in-multiplatform-projects)
 
 ```kotlin
-// В Kotlin 1.5+
-// Файл a.kt
-package com.example.domain
+// domain, Base.kt
+package example.domain
 
 sealed class Base
+```
 
-// Файл b.kt — тот же пакет и модуль
-package com.example.domain
+```kotlin
+// domain, Child.kt
+package example.domain
 
-data class Child1(val id: Long) : Base()  // ОК
+open class Child : Base()
+```
 
-// Файл c.kt — другой пакет (то же самое и для другого модуля)
-package com.example.api
+```kotlin
+// app, Indirect.kt
+package example.other
 
-import com.example.domain.Base
+import example.domain.Child
 
-data class Forbidden(val id: Long) : Base()  // ОШИБКА
+class Indirect : Child()
+```
+
+```kotlin
+// domain, Direct.kt. Отдельная попытка компиляции.
+package example.other
+
+import example.domain.Base
+
+class Direct : Base()
 ```
 
 ## Q9. Как использовать sealed class в Kotlin DSL?
 
-Sealed class здесь — это **типобезопасный результат** работы DSL. Билдер собирает ошибки, а на выходе отдаёт `Validation`, который однозначно говорит «успех» (`Valid` со значением) или «провал» (`Invalid` со списком ошибок) — без `null` и без флагов.
+```kotlin
+// Kotlin/JVM 2.4.10. Нарушенные правила должны накапливаться.
+// Сообщения создаются только для неуспешных проверок.
+data class Address(val city: String)
+data class User(val age: Int, val email: String, val address: Address)
+
+val user = User(17, "ada@example.org", Address(""))
+val result = validate(user) {
+    require(target.age >= 18) { "Must be adult" }
+    require(target.email.contains("@")) { "Invalid email" }
+    validate(target.address) {
+        require(target.city.isNotBlank()) { "City required" }
+    }
+}
+// Какой тип результата даёт один контракт для успеха и списка ошибок?
+```
+
+Билдер возвращает типизированный результат `Validation`. Вариант `Valid` хранит значение, `Invalid` хранит список ошибок.
 
 В примере связка из трёх частей: sealed-тип `Validation` как результат, класс-билдер `ValidationBuilder` с методами `require` (условие плюс ленивое сообщение `() -> String`) и `validate` (вложенный блок с receiver'ом-билдером) и входная функция `validate(target) { ... }`, которая запускает блок и вызывает `build()`. Вложенный `validate` показывает, как DSL рекурсивно проверяет под-объекты, собирая их ошибки в общий список.
 
@@ -342,13 +468,16 @@ class ValidationBuilder<T>(val target: T) {
     }
 
     fun build(): Validation<T> = if (errors.isEmpty())
-        Validation.Valid(target) else Validation.Invalid(errors)
+        Validation.Valid(target) else Validation.Invalid(errors.toList())
 }
 
 fun <T> validate(target: T, block: ValidationBuilder<T>.() -> Unit): Validation<T> =
     ValidationBuilder(target).apply(block).build()
 
-// Использование
+data class Address(val city: String)
+data class User(val age: Int, val email: String, val address: Address)
+
+val user = User(17, "ada@example.org", Address(""))
 val result = validate(user) {
     require(target.age >= 18) { "Must be adult" }
     require(target.email.contains("@")) { "Invalid email" }
@@ -358,13 +487,43 @@ val result = validate(user) {
 }
 ```
 
+Результат карточки имеет тип `Validation<User>` и значение `Invalid([Must be adult, City required])`. Ковариантность позволяет вернуть `Validation<Nothing>` как `Validation<User>`. Сообщение про email не вычисляется. `toList()` отделяет список результата от последующих правок билдером.
+
 ## Q10. Как сериализовать sealed class с kotlinx.serialization?
 
-Пометьте `@Serializable` и сам sealed class, и каждый его подкласс. `kotlinx.serialization` поддерживает полиморфизм «из коробки»: для закрытой иерархии вариант определяется автоматически, отдельная регистрация (как для open-полиморфизма) не нужна.
+```kotlin
+// Kotlin/JVM 2.4.10 с плагином serialization, JSON 1.9.0, настройки Json.Default.
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 
-**Как работает дискриминатор.** Дискриминатор появляется тогда, когда работает сериализатор базового типа: статический тип значения — `Event` (как в примере ниже) или сериализатор передан явно, `Json.encodeToString(Event.serializer(), value)`. В этом случае в JSON добавляется служебное поле `type` со строкой-меткой подтипа, а при десериализации по нему восстанавливается нужный класс. Если же статический тип значения — подкласс (`Json.encodeToString(Event.UserCreated("u-1", "Alice"))`), возьмётся его собственный сериализатор, и поля `type` в JSON не будет. `@SerialName` задаёт значение этой метки: по умолчанию ею стало бы полное имя класса с пакетом и вложенностью — например, `com.example.Event.UserCreated`. При таком контракте переименование или переезд класса ломает совместимость формата, а явный `@SerialName` его фиксирует — поэтому в JSON стоит читаемое `"user_created"`, а не путь к классу.
+@Serializable
+sealed class Event {
+    @Serializable
+    @SerialName("user_created")
+    data class UserCreated(val userId: String, val name: String) : Event()
+}
+
+fun main() {
+    val concrete = Event.UserCreated("u-1", "Alice")
+    val event: Event = concrete
+    println(Json.encodeToString(event))
+    println(Json.encodeToString(concrete))
+}
+// Какие поля получатся и какой JSON можно прочитать как Event?
+```
+
+При `Json.Default` полиморфный сериализатор sealed-базы добавляет дискриминатор, а сериализатор конкретного подтипа пишет его собственные поля. В карточке первая строка содержит `"type":"user_created"`, `userId` и `name`. Во второй остаются `userId` и `name`. При чтении первой как `Event` восстанавливается `UserCreated`. У второй для такого чтения отсутствует дискриминатор. Её можно прочитать как `Event.UserCreated`.
+
+В обычной закрытой иерархии с плагином `org.jetbrains.kotlin.plugin.serialization` и `@Serializable` на базе и конкретных вариантах отдельная регистрация не нужна. Если ветвь оставлена открытой через обычный абстрактный подкласс, его дальнейшие конкретные подтипы нужно зарегистрировать для полиморфной сериализации через базу. [Полиморфизм kotlinx.serialization 1.9.0](https://github.com/Kotlin/kotlinx.serialization/blob/v1.9.0/docs/polymorphism.md)
+
+`@SerialName` задаёт значение метки. Без него библиотека использует имя сериализуемого класса, обычно с пакетом и вложенностью. Явная метка позволяет сохранить этот элемент формата при переименовании класса. Совместимость самих полей проверяется отдельно.
 
 ```kotlin
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
 @Serializable
 sealed class Event {
     @Serializable
@@ -386,18 +545,43 @@ val json = Json.encodeToString(event)
 // {"type":"user_created","userId":"u-1","name":"Alice"}
 
 val restored = Json.decodeFromString<Event>(json)
+val concreteJson = Json.encodeToString(Event.UserCreated("u-1", "Alice"))
+val concrete = Json.decodeFromString<Event.UserCreated>(concreteJson)
 ```
 
 Само *имя* поля-дискриминатора (по умолчанию `type`) тоже настраивается — через `Json { classDiscriminator = "_type" }`. Это удобно, когда формат на той стороне ожидает другое имя ключа.
 
 ## Q11. Как моделировать состояния UI с sealed class?
 
-Экран в каждый момент находится ровно в одном состоянии: грузится, показывает данные, пуст или в ошибке. Sealed-тип `UiState` делает эти состояния **взаимоисключающими по типу** — нельзя случайно держать одновременно `isLoading = true` и непустой список, как было бы с набором булевых флагов. Это устраняет целый класс рассинхронов в UI.
+```text
+Kotlin/JVM 2.4.10, Android ViewModel и Compose. Происходит одна загрузка.
+Пока она идёт, экран показывает индикатор без старого списка.
+Успех может вернуть пустой список или заказы; при сбое нужен текст ошибки.
+Отмена загрузки при закрытии экрана не должна становиться ошибкой UI.
+Что хранить в StateFlow и какие варианты должен различать экран?
+```
+
+Экран в каждый момент находится ровно в одном состоянии: грузится, показывает данные, пуст или в ошибке. Sealed-тип `UiState` делает эти состояния **взаимоисключающими по типу**. В примере один экран показывает один из четырёх вариантов. Если интерфейс должен одновременно показывать прежние данные и индикатор обновления, это отдельное допустимое состояние модели. Параллельные загрузки требуют своей политики отмены или проверки поколения запроса.
 
 Связка стандартная для Android/Compose: ViewModel хранит текущее состояние в `StateFlow<UiState<...>>`, а экран реагирует через exhaustive `when` — на каждое состояние своя ветка, и компилятор не даст забыть ни одну. Обратите внимание: `Loading`/`Empty` — варианты без данных, поэтому они синглтоны, а `Success`/`Error` — `data class`, потому что несут полезную нагрузку. С Kotlin 1.9 такие синглтоны идиоматично объявлять `data object`: тот же единственный экземпляр, но с человекочитаемым `toString()` («Loading» вместо имени класса с хэшем) — это и есть главное отличие от обычного `object`. Сгенерированные `equals`/`hashCode` добавляют предсказуемость в пограничных сценариях, где единственность экземпляра нарушается (десериализация, рефлексия), и дают симметрию с соседними data class-вариантами. Ещё одна деталь для листинга ниже: внутри `viewModelScope.launch` отмену не стоит превращать в `UiState.Error` — `CancellationException` пробрасывают дальше, иначе уход с экрана или повторный запрос покажет ошибку вместо тихого сворачивания работы.
 
 ```kotlin
-// Классический паттерн для Android/Compose
+import androidx.compose.runtime.Composable
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+data class Order(val id: String)
+
+interface OrderRepository {
+    suspend fun getOrders(): List<Order>
+}
+
 sealed class UiState<out T> {
     data object Loading : UiState<Nothing>()
     data class Success<T>(val data: T) : UiState<T>()
@@ -423,58 +607,76 @@ class OrdersViewModel(private val repo: OrderRepository) : ViewModel() {
     }
 }
 
-// В Composable
-when (val state = viewModel.state.collectAsState().value) {
-    UiState.Loading -> LoadingSpinner()
-    UiState.Empty -> EmptyPlaceholder()
-    is UiState.Success -> OrdersList(state.data)
-    is UiState.Error -> ErrorScreen(state.message, onRetry = viewModel::loadOrders)
+@Composable
+fun OrdersScreen(viewModel: OrdersViewModel) {
+    when (val state = viewModel.state.collectAsStateWithLifecycle().value) {
+        UiState.Loading -> LoadingSpinner()
+        UiState.Empty -> EmptyPlaceholder()
+        is UiState.Success -> OrdersList(state.data)
+        is UiState.Error -> ErrorScreen(state.message, onRetry = { viewModel.loadOrders() })
+    }
 }
 ```
+
+`LoadingSpinner`, `EmptyPlaceholder`, `OrdersList` и `ErrorScreen` обозначают компоненты приложения. В Android UI `collectAsStateWithLifecycle` доступна из `androidx.lifecycle:lifecycle-runtime-compose`. Для примера подходит AndroidX Lifecycle 2.8.7. `data object` стабилен с Kotlin 1.9 и генерирует `toString`, `equals` и `hashCode`. Сравнение для такого объекта выражает равенство значений через `==`. [AndroidX Lifecycle](https://developer.android.com/develop/ui/compose/state#other-supported-types), [data object в Kotlin 1.9](https://kotlinlang.org/docs/whatsnew19.html#stable-data-objects-for-symmetry-with-data-classes)
 
 ## Q12. Как sealed class помогает избежать null и "Stringly typed" код?
 
-«Stringly typed» — это когда вариант кодируется строкой (`"card"`, `"paypal"`), а связанные с ним данные передаются отдельными параметрами. Проблемы: опечатка в строке обнаруживается только в рантайме, а нерелевантные поля приходится тащить для всех типов — обычно как nullable-параметры, которые в каждой ветке разворачивают проверками или `!!`.
+```kotlin
+// Kotlin/JVM 2.4.10. Так выглядит текущая внутренняя сигнатура:
+interface Payments {
+    fun pay(kind: String, cardToken: String? = null, email: String? = null)
+}
 
-Sealed class превращает варианты в типы: у каждого свои поля (`Card` хранит `number`/`cvv`, `Crypto` — `walletAddress`/`currency`), причём поля обязательные и non-null — nullable-заглушки под чужие варианты уходят из модели. `when` без `else` становится exhaustive: для when-выражения полнота требовалась всегда, для when-оператора над sealed это warning в Kotlin 1.6 и ошибка компиляции начиная с Kotlin 1.7. Ветка `else`, наоборот, гасит проверку полноты: новый наследник молча уходит в неё вместо ошибки сборки. Компилятор закрывает набор прямых наследников в пределах модуля; `open`-наследник расширяем снаружи, но ветка `is Card` покрывает и его потомков. Невалидная строка просто не выразима — компилятор ловит ошибку до запуска.
+fun sample(payments: Payments) {
+    payments.pay("crad", cardToken = "tok_123")
+    payments.pay("card", email = "ada@example.org")
+}
+// Внутри домена разрешены только Card с токеном и PayPal с email.
+// Вход внешнего API по-прежнему приходит строкой. Что менять и где проверять?
+```
+
+Строковый тег и отдельные nullable-параметры дают выразить обе ошибки карточки: опечатку в теге и несовместимость тега с набором данных. В доменной модели каждый вариант получает собственные обязательные поля. После разбора входа `Card` хранит токен, `PayPal` хранит email. Внешний тег всё ещё может оказаться неизвестным. Проверка тега и полей происходит на границе API. Внутренний `when` проверяет покрытие доменных вариантов.
 
 ```kotlin
-// ПЛОХО: stringly typed
-fun processPayment(
-    paymentType: String,
-    amount: Double,
-    cardNumber: String? = null,
-    cvv: String? = null,
-    email: String? = null,
-    walletAddress: String? = null
-) {
-    when (paymentType) {
-        "card" -> ...
-        "paypal" -> ...
-        "crypto" -> ...
-        else -> throw IllegalArgumentException("Unknown type: $paymentType")
-    }
+sealed interface PaymentMethod {
+    data class Card(val token: String) : PaymentMethod
+    data class PayPal(val email: String) : PaymentMethod
+    data class Crypto(val address: String, val currency: String) : PaymentMethod
 }
 
-// ЛУЧШЕ: sealed class как type-safe замена
-sealed class PaymentMethod {
-    // CVV после авторизации не хранят — здесь он лишь показывает набор полей варианта
-    data class Card(val number: String, val cvv: String) : PaymentMethod()
-    data class PayPal(val email: String) : PaymentMethod()
-    data class Crypto(val walletAddress: String, val currency: String) : PaymentMethod()
-}
-
-fun processPayment(method: PaymentMethod, amount: Double) {
-    when (method) {
-        is PaymentMethod.Card -> chargeCard(method.number, method.cvv, amount)
-        is PaymentMethod.PayPal -> chargePayPal(method.email, amount)
-        is PaymentMethod.Crypto -> chargeCrypto(method.walletAddress, method.currency, amount)
-        // exhaustive — забытый вариант не соберётся; неизвестной строки внутри домена уже нет
+fun cardOrPayPal(kind: String, cardToken: String?, email: String?): PaymentMethod =
+    when (kind) {
+        "card" -> {
+            require(email == null)
+            PaymentMethod.Card(requireNotNull(cardToken))
+        }
+        "paypal" -> {
+            require(cardToken == null)
+            PaymentMethod.PayPal(requireNotNull(email))
+        }
+        else -> throw IllegalArgumentException("Unknown payment kind: $kind")
     }
+
+fun paymentRoute(method: PaymentMethod): String = when (method) {
+    is PaymentMethod.Card -> "card"
+    is PaymentMethod.PayPal -> "paypal"
+    is PaymentMethod.Crypto -> "crypto"
 }
 ```
 
+`Crypto` показывает дальнейшее расширение внутренней модели. Показанный парсер принимает только два варианта из контракта карточки. Проверка формата токена или email остаётся отдельной задачей. Отсутствие `else` в `paymentRoute` позволяет компилятору увидеть пропущенный вариант при пересборке.
+
 ## Q13. Как реализовать State Machine через sealed class?
+
+```text
+Kotlin/JVM 2.4.10. Начальное состояние заказа Pending.
+Confirm переводит Pending в Confirmed. Ship переводит Confirmed в Shipped.
+Deliver переводит Shipped в Delivered. Cancel(reason) допустим только
+из Pending и Confirmed. Из Delivered и Cancelled переходов нет.
+Недопустимый переход должен завершаться IllegalStateException.
+Как моделировать переходы и что дадут Pending → Confirm → Ship → Cancel?
+```
 
 State machine — это набор состояний и разрешённых переходов между ними по событиям. Sealed class моделирует обе оси: `OrderState` — закрытый набор состояний, `OrderEvent` — закрытый набор событий.
 
@@ -494,7 +696,7 @@ sealed class OrderState {
     abstract fun next(event: OrderEvent): OrderState
 
     object Pending : OrderState() {
-        override fun next(event: OrderEvent) = when (event) {
+        override fun next(event: OrderEvent): OrderState = when (event) {
             OrderEvent.Confirm -> Confirmed(Instant.now())
             is OrderEvent.Cancel -> Cancelled(event.reason)
             else -> throw IllegalStateException("Invalid transition from Pending")
@@ -502,7 +704,7 @@ sealed class OrderState {
     }
 
     data class Confirmed(val confirmedAt: Instant) : OrderState() {
-        override fun next(event: OrderEvent) = when (event) {
+        override fun next(event: OrderEvent): OrderState = when (event) {
             OrderEvent.Ship -> Shipped(Instant.now())
             is OrderEvent.Cancel -> Cancelled(event.reason)
             else -> throw IllegalStateException("Invalid transition from Confirmed")
@@ -510,7 +712,7 @@ sealed class OrderState {
     }
 
     data class Shipped(val shippedAt: Instant) : OrderState() {
-        override fun next(event: OrderEvent) = when (event) {
+        override fun next(event: OrderEvent): OrderState = when (event) {
             OrderEvent.Deliver -> Delivered(Instant.now())
             else -> throw IllegalStateException("Invalid transition from Shipped")
         }
@@ -528,12 +730,28 @@ sealed class OrderState {
 }
 ```
 
+`Pending.next(Confirm).next(Ship)` даёт `Shipped`. Попытка `next(Cancel("changed mind"))` из `Shipped` бросает `IllegalStateException`. Свободный порядок вызовов выражен сигнатурой `next(OrderEvent)`, поэтому эта конкретная модель проверяет допустимость пары во время выполнения.
+
 ## Q14. Что такое variance в sealed class (in/out)?
+
+```kotlin
+// Kotlin/JVM 2.4.10. Оба T сейчас инвариантны.
+sealed interface Result<T> {
+    fun value(): T
+}
+sealed interface Consumer<T> {
+    fun consume(value: T)
+}
+
+fun widened(result: Result<Int>): Result<Any> = result
+fun narrowed(consumer: Consumer<Any>): Consumer<Int> = consumer
+// Какие модификаторы нужны для обеих функций?
+```
 
 Variance отвечает на вопрос: если `Int` — подтип `Any`, то будет ли `Result<Int>` подтипом `Result<Any>`? Ответ зависит от того, как тип-параметр используется внутри, и задаётся модификаторами `out` (ковариантность) и `in` (контравариантность).
 
-- **`out T` (ковариантность).** `T` встречается только на «выходе» — в возвращаемых значениях, а не в параметрах. Тогда `Result<Int>` *является* `Result<Any>`: читая `Int`-результат как `Any`, мы ничего не нарушаем. Бонус: `object Empty : Result<Nothing>()` подходит под любой `Result<T>`, потому что `Nothing` — подтип всех типов.
-- **`in T` (контравариантность).** `T` встречается только на «входе» — в параметрах. Тогда направление подтипирования переворачивается: `Consumer<Any>` можно использовать как `Consumer<Int>` (потребитель «чего угодно» справится и с `Int`).
+- **`out T` (ковариантность).** В примере `value()` использует `T` в выходной позиции. `Result<Int>` можно использовать как `Result<Any>`. Ковариантность также позволяет вернуть `object Empty : Result<Nothing>()` в позиции `Result<T>` для любого `T`, поскольку `Nothing` является подтипом всех типов.
+- **`in T` (контравариантность).** В примере `consume(value: T)` использует `T` во входной позиции. Тогда направление подтипирования переворачивается: `Consumer<Any>` можно использовать как `Consumer<Int>` (потребитель «чего угодно» справится и с `Int`).
 
 ```kotlin
 // Covariant (out) — подтипы T можно использовать везде, где ожидается T
@@ -559,46 +777,62 @@ val anyConsumer: Consumer<Any> = Consumer.Printing
 val intConsumer: Consumer<Int> = anyConsumer  // ОК благодаря in
 ```
 
-**Эмпирическое правило.** `out` — для «производящих» типов, которые отдают значения наружу (`Result` с `Success`); `in` — для «потребляющих», которые принимают значения внутрь. Привычный пример потребителя — `Comparator`, но объявлен он инвариантно: `kotlin.Comparator` — это typealias для `java.util.Comparator`, а declaration-site variance в Java нет. Контравариантность там добавляется на месте использования: `fun <T> Iterable<T>.sortedWith(comparator: Comparator<in T>)`. Из объявленных контравариантными в stdlib — например, `kotlin.Function1<in P1, out R>`.
+`out` подходит производителю значений, `in` подходит потребителю. На JVM `kotlin.Comparator` является псевдонимом инвариантного `java.util.Comparator`. Для него контравариантность можно задать проекцией в месте использования, например в сигнатуре `Iterable<T>.sortedWith(comparator: Comparator<in T>)`. В `Function1<in P1, out R>` вариативность задана на объявлении обоих параметров.
+
+В карточке нужны `Result<out T>` и `Consumer<in T>`. Позиция зависит от типа целиком: `fun visit(action: (T) -> Unit)` допустима для `out T`, потому что вход функции принимает callback, у которого `T` тоже на входе. Эта двойная смена направления сохраняет выходную позицию. [Variance в Kotlin](https://kotlinlang.org/docs/generics.html#declaration-site-variance)
 
 ## Q15. Какие типичные ошибки при работе с sealed class?
 
-Большинство ошибок сводятся к одному: теряется главное преимущество sealed — проверка полноты компилятором.
-
-1. **Ветка `else` в `when` по sealed-типу** — теряете exhaustive-проверку. С Kotlin 1.7 компилятор требует полноты от любого `when` по sealed-типу — и как выражения, и как statement (в 1.6 неполный statement давал warning, до 1.6 диагностики не было). Но стоит написать `else`, и проверка отключается: новый подкласс молча проваливается в эту ветку:
-
 ```kotlin
-// ПЛОХО: else отключает exhaustive-проверку
-when (result) {
-    is Success -> println("ok")
-    else -> println("fail")
-    // добавили новый подкласс — он молча уйдёт в else
+// Kotlin/JVM 2.4.10. Сравните две функции после добавления object Loading : Status.
+sealed interface Status
+object Ready : Status
+object Failed : Status
+
+fun a(status: Status) = when (status) {
+    Ready -> "ready"
+    else -> "failed"
 }
 
-// ХОРОШО: все варианты перечислены явно, else не нужен
-val message = when (result) {
-    is Success -> "ok"
-    is Failure -> "fail"
+fun b(status: Status) = when (status) {
+    Ready -> "ready"
+    Failed -> "failed"
+}
+// Что произойдёт при полной пересборке каждой функции?
+```
+
+Решение о типе и форме веток влияет на то, какие изменения компилятор заметит при следующей пересборке.
+
+1. **Слишком широкая ветка.** При полной пересборке функция `a` из карточки остаётся исчерпывающей: `Loading` попадает в `else` и возвращает `"failed"`. Функции `b` не хватает покрытия `Loading`. Широкая типовая ветка может дать такой же эффект, если новый вариант входит в неё. Ветка `else` уместна, когда общий результат выбран намеренно. Граница для `when`-инструкций: ошибка с Kotlin 1.7, предупреждение в обычном режиме Kotlin 1.6.
+
+```kotlin
+// Этот вариант используют вместе с Status из условия после добавления Loading.
+fun label(status: Status) = when (status) {
+    Ready -> "ready"
+    Failed -> "failed"
+    Loading -> "loading"
 }
 ```
 
-2. **Забыть `object` для singleton-вариантов.** Вариант без данных (`Loading`) должен быть `object` — тогда это единственный экземпляр; с Kotlin 1.9 идиоматичнее `data object`: тот же singleton, но с читаемым `toString()` и корректным `equals` (полезно, например, после десериализации, когда может возникнуть второй экземпляр). С обычным `class` каждый вызов создаёт новый объект и ломает сравнение по ссылке:
+2. **Создавать экземпляры там, где нужна одна метка.** Для такого состояния подходит `object`. С Kotlin 1.9 можно выбрать `data object` с предсказуемыми `toString()`, `equals` и `hashCode`. Обычный класс без полей тоже допустим, если экземпляры имеют собственную идентичность.
 
 ```kotlin
-// ПЛОХО
-sealed class Status {
-    class Loading : Status()  // каждый вызов Loading() создаёт новый экземпляр: == и === для двух таких объектов дают false
-}
+class LoadingRequest
+object LoadingMarker
+data object LoadingState
 
-// ХОРОШО
-sealed class Status {
-    object Loading : Status()  // singleton
+fun main() {
+    println(LoadingRequest() == LoadingRequest())
+    println(LoadingMarker === LoadingMarker)
+    println(LoadingState)
 }
 ```
 
-3. **Sealed class там, где хватило бы enum.** Для простого перечисления без данных (статусы, типы) sealed — это over-engineering: enum легче и читается понятнее.
+Листинг печатает `false`, `true` и `LoadingState`. Здесь обычный класс сравнивает экземпляры по идентичности, обычный объект используется как синглтон, а `data object` даёт стабильное отображаемое имя.
 
-4. **Попытка «открыть» sealed через `open`.** Sealed-класс закрыт по своей природе: пометить его `open` компилятор не даёт ни в одной версии. В Kotlin 1.5 правила sealed, наоборот, ослабили — sealed interface стал стабильным, а наследников разрешили размещать в любом файле того же пакета и модуля. Не пытайтесь обойти закрытость — если набор вариантов должен быть открытым, sealed вам просто не подходит.
+3. **Сложная модель для простого словаря.** Для фиксированного списка меток `enum` даёт перебор значений и поиск по имени. Объявлять отдельные подклассы имеет смысл, когда варианты используют собственные данные, реализуют разные контракты или образуют вложенные семейства.
+
+4. **Смешивать закрытую базу и открытую ветвь.** Модификаторы `sealed` и `open` нельзя применить к одной декларации. Можно сделать одну прямую ветвь `open`. Внешние расширения тогда относятся к этой ветви, для которой остаётся один случай в `when`. Если плагины должны объявлять новые прямые варианты, базовый контракт должен разрешать прямое расширение.
 
 ## See also
 
