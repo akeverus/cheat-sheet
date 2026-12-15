@@ -335,14 +335,34 @@ void shouldThrowOnNull() {
 void shouldNotThrow() {
     assertDoesNotThrow(() -> service.validInput());
 }
+```
 
-// assertThrowsExactly — ТОЛЬКО указанный тип, без подклассов
-@Test
-void shouldThrowExactType() {
-    // код бросает NullPointerException:
-    assertThrows(RuntimeException.class, () -> someMethod());        // ПРОЙДЁТ: NPE — подкласс
-    assertThrowsExactly(RuntimeException.class, () -> someMethod()); // УПАДЁТ: тип не совпал точно
-    assertThrowsExactly(NullPointerException.class, () -> someMethod()); // ПРОЙДЁТ
+Запустите следующие три теста вместе. `acceptsSubtype` и `acceptsExactType` пройдут. `rejectsSubtypeInExactCheck` намеренно упадёт, потому что ожидает точный тип `RuntimeException`. Проверки находятся в отдельных тестах, поэтому этот сбой не прерывает остальные.
+
+```java
+import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertThrowsExactly;
+
+class ExceptionTypeTest {
+    @Test
+    void acceptsSubtype() {
+        assertThrows(RuntimeException.class, ExceptionTypeTest::someMethod);
+    }
+
+    @Test
+    void rejectsSubtypeInExactCheck() {
+        assertThrowsExactly(RuntimeException.class, ExceptionTypeTest::someMethod);
+    }
+
+    @Test
+    void acceptsExactType() {
+        assertThrowsExactly(NullPointerException.class, ExceptionTypeTest::someMethod);
+    }
+
+    private static void someMethod() {
+        throw new NullPointerException("input required");
+    }
 }
 ```
 
@@ -633,9 +653,9 @@ void requiresJava17() { }
 @EnabledIfEnvironmentVariable(named = "CI", matches = "true")
 void runOnlyInCi() { }
 
-// По системному свойству
+// Пропустить тест при os.arch=aarch64 или значении с префиксом arm
 @Test
-@DisabledIfSystemProperty(named = "os.arch", matches = ".*arm.*")
+@DisabledIfSystemProperty(named = "os.arch", matches = "aarch64|arm.*")
 void skipOnArm() { }
 
 // Опциональная локальная БД
