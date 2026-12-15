@@ -69,9 +69,9 @@ updated: 2026-11-08
 ```java
 @FunctionalInterface
 public interface Transformer<T> {
-    T transform(T input);  // единственный абстрактный метод
+    T transform(T input);
 
-    default Transformer<T> andThen(Transformer<T> after) {  // default — ок
+    default Transformer<T> andThen(Transformer<T> after) {
         return t -> after.transform(this.transform(t));
     }
 }
@@ -93,11 +93,13 @@ Transformer<String> ref = String::toUpperCase;  // method reference
 
 ```java
 @FunctionalInterface
-public interface BadInterface {
+public interface TwoActions {
     void first();
-    void second();  // COMPILE ERROR: Multiple non-overriding abstract methods
+    void second();
 }
 ```
+
+В `TwoActions` компилятор отклонит аннотированное объявление: `first()` и `second()` задают два разных абстрактных контракта.
 
 **Зачем она нужна:**
 - **Защищает от случайной поломки.** Кто-то добавит второй абстрактный метод — и сборка упадёт сразу на интерфейсе. Без аннотации ошибка всплыла бы позже и в чужом коде: «лямбда больше не подходит».
@@ -127,13 +129,22 @@ class Outer {
         Runnable anonymous = new Runnable() {
             @Override
             public void run() {
-                System.out.println(this);  // анонимный объект
+                System.out.println(this);
             }
         };
-        Runnable lambda = () -> System.out.println(this);  // объект Outer
+        Runnable lambda = () -> System.out.println(this);
+
+        anonymous.run();
+        lambda.run();
+    }
+
+    public static void main(String[] args) {
+        new Outer().demo();
     }
 }
 ```
+
+Первый `println` получает анонимный объект, второй получает экземпляр `Outer`. С унаследованным `Object.toString()` вывод начинается с `Outer$1@` и `Outer@` соответственно при компиляции `javac`. Часть после `@` зависит от экземпляра.
 
 JLS §15.27.4 не обещает ни отдельный объект при каждом вычислении лямбды, ни обязательное переиспользование объекта без захвата. Поэтому на результат сравнения объектов лямбд через `==` полагаться нельзя. Наличие `invokedynamic` и отдельных `.class`-файлов относится к способу трансляции конкретного компилятора, а не к определению лямбды в языке.
 
@@ -190,14 +201,14 @@ Supplier<List<String>> newList = ArrayList::new;
 | Пример | `forEach`, логирование | Фабрика, lazy init |
 
 ```java
-// Consumer — принимает, ничего не возвращает
 Consumer<String> logger = msg -> log.info("Event: {}", msg);
 List.of("a", "b").forEach(logger);
 
-// Supplier — ничего не принимает, возвращает
-Supplier<LocalDate> today = LocalDate::now;  // ленивое вычисление
+Supplier<LocalDate> today = LocalDate::now;
 Optional.<LocalDate>empty().orElseGet(today);
 ```
+
+Вызов `forEach` передаёт логгеру сначала `"a"`, затем `"b"`. У пустого `Optional` метод `orElseGet(today)` вызывает `today.get()` и получает дату. У заполненного `Optional` он возвращает уже имеющееся значение без вызова поставщика.
 
 Сигнатура `Supplier` не запрещает побочные эффекты и не требует создавать новый объект при каждом вызове. Основное отличие от `Consumer` — входные аргументы и возвращаемый тип, а не чистота реализации.
 
@@ -210,12 +221,11 @@ Optional.<LocalDate>empty().orElseGet(today);
 Зачем тогда отдельный интерфейс? Чтобы API мог требовать именно «T → T». Метод `List.replaceAll` принимает `UnaryOperator<E>`, а не `Function<E, R>` — так на уровне типов гарантируется, что элемент заменяется значением того же типа, а не превращается в другой.
 
 ```java
-Function<String, Integer> parser = Integer::parseInt;   // String → Integer
-UnaryOperator<String> trim = String::trim;              // String → String
+Function<String, Integer> parser = Integer::parseInt;
+UnaryOperator<String> trim = String::trim;
 
-// UnaryOperator удобен в коллекциях:
 List<String> names = new ArrayList<>(List.of("  Alice  ", " Bob "));
-names.replaceAll(String::trim);  // replaceAll принимает UnaryOperator<E>
+names.replaceAll(String::trim);
 ```
 
 Аналогично: `BinaryOperator<T>` — частный случай `BiFunction<T, T, T>` (оба аргумента и результат одного типа); используется, например, в `Stream.reduce`.
@@ -237,7 +247,7 @@ names.replaceAll(String::trim);  // replaceAll принимает UnaryOperator<
 Runnable r = () -> System.out.println("fire and forget");
 
 Callable<Integer> c = () -> {
-    Thread.sleep(100);   // throws Exception — OK
+    Thread.sleep(100);
     return 42;
 };
 Future<Integer> future = executor.submit(c);
@@ -256,7 +266,7 @@ Supplier<String> s = () -> "lazy value";
 
 ## Q8. (!) Какие 4 вида method references существуют?
 
-Method reference — это сокращённая запись лямбды, которая просто вызывает уже существующий метод или конструктор. В собеседовательной классификации выделяют четыре формы: они различаются статичностью, наличием заранее выбранного объекта-получателя (`receiver`) и созданием нового объекта.
+Method reference позволяет передать вызов метода, создание объекта или массива как реализацию функционального интерфейса. Четыре формы в примере различаются тем, как выбирается метод или конструктор и откуда берётся получатель вызова.
 
 | Вид | Синтаксис | Упрощённая форма вызова |
 |---|---|---|
@@ -270,27 +280,38 @@ Method reference — это сокращённая запись лямбды, к
 Для связанной ссылки `instance::method` выражение слева от `::` вычисляется сразу при создании ссылки. Запись `x -> instance.method(x)` показывает форму вызова, но при изменяемой переменной или `null` может отличаться моментом получения объекта и ошибки.
 
 ```java
-// 1. Статический метод
 Function<String, Integer> parser = Integer::parseInt;
-// эквивалентно: s -> Integer.parseInt(s)
 
-// 2. Метод на конкретном объекте
 String prefix = "Hello: ";
 Function<String, String> greet = prefix::concat;
-// эквивалентно: s -> prefix.concat(s)
 
-// 3. Метод на типе (первый аргумент — receiver)
 Function<String, String> upper = String::toUpperCase;
-// эквивалентно: s -> s.toUpperCase()
 
 Comparator<String> comp = String::compareTo;
-// эквивалентно: (s1, s2) -> s1.compareTo(s2)
 
-// 4. Конструктор
 Supplier<ArrayList<String>> factory = ArrayList::new;
 Function<Integer, ArrayList<String>> withCap = ArrayList::new;
-// эквивалентно: n -> new ArrayList<>(n)
 ```
+
+
+В примере `Integer::parseInt` соответствует `s -> Integer.parseInt(s)`, а `prefix::concat` вызывает `concat` на выбранной строке `prefix`.
+
+В показанных ссылках `ArrayList::new` целевой тип выбирает конструктор: `Supplier` вызывает `new ArrayList<>()`, а `Function<Integer, ArrayList<String>>` передаёт начальную ёмкость. У `IntFunction<int[]> f = int[]::new` выражение `f.apply(3)` создаёт массив из трёх `int`. Конструктор класса при этом не вызывается.
+
+```java
+class Holder {
+    String prefix = "A: ";
+}
+Holder holder = new Holder();
+Function<String, String> bound = holder.prefix::concat;
+Function<String, String> readField = s -> holder.prefix.concat(s);
+holder.prefix = "B: ";
+
+System.out.println(bound.apply("x"));      // A: x
+System.out.println(readField.apply("x"));  // B: x
+```
+
+Связанная ссылка сохранила строку `"A: "` при создании. Лямбда читает поле при каждом вызове. Если поле уже равно `null` при построении связанной ссылки, `NullPointerException` возникает сразу. В лямбде обращение к `null` произойдёт при вызове, если к тому моменту поле всё ещё равно `null`. [JLS §15.13](https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.13)
 
 ---
 
@@ -303,16 +324,15 @@ Function<Integer, ArrayList<String>> withCap = ArrayList::new;
 
 ```java
 Function<Integer, Integer> times2 = x -> x * 2;
-Function<Integer, Integer> plus3  = x -> x + 3;
+Function<Integer, Integer> plus3 = x -> x + 3;
 
-// andThen: this → затем other  (левый → правый)
-Function<Integer, Integer> times2ThenPlus3 = times2.andThen(plus3);
-times2ThenPlus3.apply(5);  // (5*2)+3 = 13
-
-// compose: other → затем this  (правый → левый)
-Function<Integer, Integer> plus3ThenTimes2 = times2.compose(plus3);
-plus3ThenTimes2.apply(5);  // (5+3)*2 = 16
+Function<Integer, Integer> a = times2.andThen(plus3);
+Function<Integer, Integer> b = times2.compose(plus3);
+int resultA = a.apply(5);
+int resultB = b.apply(5);
 ```
+
+Для `a.apply(5)` сначала получается `5 * 2 = 10`, затем `10 + 3 = 13`. Для `b.apply(5)` сначала получается `5 + 3 = 8`, затем `8 * 2 = 16`.
 
 Вызовы `compose` и `andThen` строят составную функцию; тела исходных функций выполняются при её `apply`. Для отдельных пар функций результаты двух порядков могут совпадать, но это не общее правило.
 
@@ -327,25 +347,32 @@ plus3ThenTimes2.apply(5);  // (5+3)*2 = 16
 ```java
 Predicate<String> notEmpty = s -> !s.isEmpty();
 Predicate<String> startsWithA = s -> s.startsWith("A");
-Predicate<String> longEnough = s -> s.length() > 5;
+List<String> lengthChecks = new ArrayList<>();
+Predicate<String> longEnough = s -> {
+    lengthChecks.add(s);
+    return s.length() > 5;
+};
 
-// and — оба условия истинны
 Predicate<String> valid = notEmpty.and(startsWithA);
-valid.test("Alice");  // true
-valid.test("Bob");    // false
+boolean alice = valid.test("Alice");
+boolean bob = valid.test("Bob");
 
-// or — хотя бы одно истинно
 Predicate<String> either = startsWithA.or(longEnough);
-either.test("Andrew"); // true (starts with A)
-either.test("Robert"); // true (length > 5)
+boolean andrew = either.test("Andrew");
+boolean robert = either.test("Robert");
 
-// negate — инверсия
 Predicate<String> empty = notEmpty.negate();
-empty.test("");  // true
+boolean emptyInput = empty.test("");
+System.out.println(lengthChecks);
+```
 
-// Полезно в Stream:
+Для `valid` получаются `true` на `"Alice"` и `false` на `"Bob"`. Оба вызова `either` возвращают `true`, но список `lengthChecks` содержит только `"Robert"`. Для `"Andrew"` первый предикат уже вернул `true`. Инверсия `notEmpty` возвращает `true` для пустой строки.
+
+В Stream можно объединять проверки в одном фильтре:
+
+```java
 List<String> result = names.stream()
-    .filter(notEmpty.and(startsWithA).and(longEnough))
+    .filter(notEmpty.and(startsWithA).and(s -> s.length() > 5))
     .collect(Collectors.toList());
 ```
 
@@ -376,10 +403,8 @@ List<String> nonEmpty = list.stream()
 | `XxxBinaryOperator` | `IntBinaryOperator`, `LongBinaryOperator` |
 
 ```java
-// Без специализации — boxing overhead:
 Function<Integer, Integer> square = x -> x * x;
 
-// Со специализацией — сигнатура не требует boxing:
 IntUnaryOperator squareInt = x -> x * x;
 IntStream.range(0, 1000).map(squareInt).sum();
 ```
@@ -393,13 +418,15 @@ IntStream.range(0, 1000).map(squareInt).sum();
 У локальной переменной без инициализатора допустимы присваивания на разных ветвях, если перед каждым из них она точно не присвоена. Перед использованием в лямбде значение должно быть точно присвоено. Например, `int x; if (flag) x = 1; else x = 2;` допускает последующий захват `x`, если других присваиваний нет.
 
 ```java
-String prefix = "Hello";  // effectively final
-Consumer<String> greeter = name -> System.out.println(prefix + name);  // OK
+String prefix = "Hello";
+Consumer<String> greeter = name -> System.out.println(prefix + name);
 
 String mutable = "Start";
-mutable = "Changed";  // больше не effectively final
-Consumer<String> bad = name -> System.out.println(mutable + name);  // COMPILE ERROR
+mutable = "Changed";
+Consumer<String> afterChange = name -> System.out.println(mutable + name);
 ```
+
+Захват `prefix` компилируется. Захват `mutable` отклоняется из-за повторного присваивания, хотя оно произошло до объявления `afterChange`.
 
 Правило задаётся языком и не зависит от конкретного размещения переменных в памяти. Захвачено значение локальной переменной; для ссылочного типа это ссылка на объект, а не копия его состояния. Неизменность ссылки не запрещает менять объект.
 
@@ -421,26 +448,72 @@ Checked-исключение может выйти из тела лямбды, �
 У `Function`, `Predicate`, `Consumer` и `Supplier` из `java.util.function` checked-исключения в сигнатурах не объявлены. В других пакетах есть подходящие функциональные интерфейсы с `throws`, например `Callable<T>` с методом `T call() throws Exception`.
 
 ```java
-// COMPILE ERROR: checked IOException
-Function<String, byte[]> reader = path -> Files.readAllBytes(Path.of(path));
-
-// Workaround 1: обернуть в RuntimeException
-Function<String, byte[]> reader = path -> {
-    try {
-        return Files.readAllBytes(Path.of(path));
-    } catch (IOException e) {
-        throw new UncheckedIOException(e);
-    }
-};
-
-// Workaround 2: собственный интерфейс с throws
-@FunctionalInterface
-public interface ThrowingFunction<T, R> {
-    R apply(T t) throws Exception;
+interface ThrowingFunction<T, R> {
+    R apply(T value) throws IOException;
 }
 
-ThrowingFunction<Path, byte[]> reader = Files::readAllBytes;
+Function<Path, byte[]> first = path -> Files.readAllBytes(path);
+ThrowingFunction<Path, byte[]> second = path -> Files.readAllBytes(path);
 ```
+
+Рассмотрите два присваивания по отдельности. Компилятор отклоняет `first`, поскольку `Function.apply` не объявляет `IOException`. У `second` тип исключения входит в контракт `apply`. Для этого же контракта подходит ссылка `Files::readAllBytes`. [JLS §11.2.3](https://docs.oracle.com/javase/specs/jls/se21/html/jls-11.html#jls-11.2.3)
+
+**Передать checked-исключение вызывающему коду.**
+
+```java
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+class CheckedRead {
+    @FunctionalInterface
+    interface ThrowingFunction<T, R> {
+        R apply(T value) throws IOException;
+    }
+
+    public static void main(String[] args) {
+        ThrowingFunction<Path, byte[]> checkedReader = Files::readAllBytes;
+        try {
+            byte[] bytes = checkedReader.apply(Path.of(args[0]));
+            System.out.println(bytes.length);
+        } catch (IOException e) {
+            System.out.println(e.getClass().getSimpleName());
+        }
+    }
+}
+```
+
+**Сохранить тип `Function` и исходную причину сбоя.** Перехват внутри лямбды позволяет обернуть `IOException` в `UncheckedIOException`. Вызывающий код может обработать обёртку и получить исходную причину через `getCause()`.
+
+```java
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.function.Function;
+
+class WrappedRead {
+    public static void main(String[] args) {
+        Function<Path, byte[]> wrappedReader = path -> {
+            try {
+                return Files.readAllBytes(path);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        };
+
+        try {
+            byte[] bytes = wrappedReader.apply(Path.of(args[0]));
+            System.out.println(bytes.length);
+        } catch (UncheckedIOException e) {
+            System.out.println(e.getClass().getSimpleName());
+            System.out.println(e.getCause().getClass().getSimpleName());
+        }
+    }
+}
+```
+
+Передайте каждому классу путь к существующему файлу, чтобы вывести длину в байтах. Для отсутствующего файла в обычной локальной файловой системе первый пример выведет `NoSuchFileException`, второй выведет `UncheckedIOException` и затем `NoSuchFileException`.
 
 Можно обработать checked-исключение внутри тела, при необходимости обернуть его в unchecked, выбрать существующий подходящий тип с `throws` или объявить собственный SAM-интерфейс. Внешний `try/catch` вокруг вызова не меняет контракт целевого функционального метода.
 
@@ -451,15 +524,31 @@ ThrowingFunction<Path, byte[]> reader = Files::readAllBytes;
 В простом случае объявите обычный интерфейс с **одним** абстрактным методом. Необязательная аннотация `@FunctionalInterface` включает проверку SAM-контракта компилятором. Такой тип можно реализовать подходящей лямбдой; ограничения наследования, `sealed` и обобщённого метода разобраны в Q1. Дальше по желанию добавляете `default`-методы для удобной композиции, как это сделано в стандартных `Predicate`/`Function`.
 
 ```java
+Validator<String> notEmpty = s -> !s.isEmpty();
+Validator<String> notTooLong = s -> s.length() <= 100;
+Validator<String> emailValid = s -> s.contains("@");
+
+Validator<String> allValid = notEmpty.and(notTooLong).and(emailValid);
+allValid.validate("user@example.com");
+Validator<String> emptyOrInvalid = notEmpty.negate().or(emailValid.negate());
+```
+
+Один из вариантов реализации:
+
+```java
+import java.util.Objects;
+
 @FunctionalInterface
 public interface Validator<T> {
     boolean validate(T value);
 
     default Validator<T> and(Validator<T> other) {
+        Objects.requireNonNull(other);
         return value -> this.validate(value) && other.validate(value);
     }
 
     default Validator<T> or(Validator<T> other) {
+        Objects.requireNonNull(other);
         return value -> this.validate(value) || other.validate(value);
     }
 
@@ -467,15 +556,9 @@ public interface Validator<T> {
         return value -> !this.validate(value);
     }
 }
-
-// Использование:
-Validator<String> notEmpty = s -> !s.isEmpty();
-Validator<String> notTooLong = s -> s.length() <= 100;
-Validator<String> emailValid = s -> s.contains("@");
-
-Validator<String> allValid = notEmpty.and(notTooLong).and(emailValid);
-allValid.validate("user@example.com");  // true
 ```
+
+Проверка `allValid.validate("user@example.com")` возвращает `true`. Композиции `and` и `or` сохраняют короткое замыкание благодаря `&&` и `||`. Вызовы `and(null)` и `or(null)` выбрасывают `NullPointerException` сразу при построении композиции, как у стандартного `Predicate`. [Java SE 21, Predicate](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/function/Predicate.html)
 
 **Когда создавать кастомный интерфейс:**
 - Нужна семантическая ясность (например, `Validator` или `Transformer` точнее описывает роль в конкретном домене)
