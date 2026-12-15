@@ -13,14 +13,14 @@ aliases:
   - "Тестирование на Kotlin (MockK, Kotest) вопросы"
 related:
   - "[[kotlin-testing]]"
-updated: "2026-06-25"
+updated: "2026-12-13"
 ---
 
 # Вопросы на собеседовании: `Тестирование на Kotlin (MockK, Kotest)`
 
 Тестовый стек Kotlin учитывает классы `final` по умолчанию, корутины, `suspend`-функции, top-level и extension-функции. MockK предлагает для них отдельный Kotlin API, а Kotest — стили спецификаций, matchers и property-based тесты. Mockito 5 тоже умеет мокать `final`-классы; выбор инструмента зависит от нужных операций и состава проекта.
 
-Дата последнего обновления: 2026-11-06
+Дата последнего обновления: 2026-12-13
 
 ## Полезные ссылки
 
@@ -70,11 +70,25 @@ updated: "2026-06-25"
 
 ## Q1. (!) Чем API MockK удобен для Kotlin и что уже умеет Mockito 5
 
+```text
+JVM, MockK 1.14.6 и Mockito 5 с inline mock maker.
+Сервис вызывает suspend-метод репозитория, Kotlin object и функцию уровня файла.
+Сравните, чем можно подменить эти зависимости и обычный final-класс.
+```
+
 `MockK` даёт отдельные операции для Kotlin-кода: `coEvery` и `coVerify` для `suspend`-методов, `mockkObject` для `object`, `mockkStatic` для top-level и module-wide extension-функций. Его DSL использует `every { } returns` и `verify { }`.
 
 Mockito 5 по умолчанию использует inline mock maker и умеет мокать `final`-классы. Mockito также поддерживает статические моки через `mockStatic`; Kotlin-обёртка Mockito-Kotlin поддерживает сценарии с `suspend`-методами. Поэтому сравнивать библиотеки стоит по нужному API, а не по прежнему ограничению на `final`.
 
 ```kotlin
+data class User(val id: Int, val name: String)
+interface UserRepository {
+    fun findById(id: Int): User
+}
+class UserService(private val repo: UserRepository) {
+    fun getName(id: Int) = repo.findById(id).name
+}
+
 val repo = mockk<UserRepository>()
 every { repo.findById(1) } returns User(1, "Алиса")
 
@@ -96,6 +110,12 @@ verify { repo.findById(1) }
 
 ## Q2. Как работают every / returns / verify в MockK
 
+```text
+MockK 1.14.6. calc.add(2, 3) возвращает 5, calc.divide с нулём бросает исключение.
+Тестируемый код один раз вызывает calc.add(2, 3) и ни разу calc.reset().
+Как задать ответы и проверить именно эти два факта о вызовах?
+```
+
 `MockK` строит работу вокруг двух фаз: настройка заглушек (stubbing) и проверка вызовов (verification).
 
 - `every { ... }` открывает блок настройки поведения. Внутри лямбды вызывается мокаемый метод.
@@ -103,11 +123,21 @@ verify { repo.findById(1) }
 - `verify { ... }` проверяет, что метод действительно вызывался. Можно ограничить кратность.
 
 ```kotlin
+interface Calculator {
+    fun add(a: Int, b: Int): Int
+    fun divide(a: Int, b: Int): Int
+    fun next(): Int
+    fun reset()
+}
+
 val calc = mockk<Calculator>()
 
 every { calc.add(2, 3) } returns 5
 every { calc.divide(any(), 0) } throws ArithmeticException()
 every { calc.next() } returnsMany listOf(1, 2, 3)
+
+check(calc.add(2, 3) == 5)
+check(listOf(calc.next(), calc.next()) == listOf(1, 2))
 
 // проверки
 verify { calc.add(2, 3) }                 // хотя бы раз
@@ -122,6 +152,12 @@ verifyOrder { calc.add(2, 3); calc.next() } // в этом порядке
 **Подвох:** для не-relaxed мока вызов метода, у которого нет `every`, бросит исключение `MockKException: no answer found`. Это намеренно: тест падает, если код пошёл неожиданным путём.
 
 ## Q3. Что такое relaxed mock и когда он нужен
+
+```text
+MockK 1.14.6. У зависимости есть record(key): Unit и count(key): Int.
+Ни один метод заранее не настроен. Сервис сначала вызывает record("load"),
+затем count("load"). Сравните relaxed = true и relaxUnitFun = true.
+```
 
 Relaxed mock не требует описывать поведение каждого метода. На незастабленные вызовы он возвращает значения по умолчанию; для подходящих объектных типов может создать вложенный мок. Для generic-методов возможны ограничения и `ClassCastException`, поэтому нужное поведение лучше стабить явно.
 
@@ -145,31 +181,51 @@ logger.info("сообщение") // ок, метод возвращает Unit
 
 ## Q4. Что делает spyk и чем спай отличается от мока
 
-`spyk` создаёт спай (частичный мок): реальный объект, у которого можно подменить поведение только отдельных методов, а остальные работают «по-настоящему».
-
 ```kotlin
-val service = spyk(RealService()) // оборачиваем настоящий объект
-
-// большинство методов работают реально
-service.compute(5) // выполнит настоящую логику
-
-// а этот метод подменяем
-every { service.getFromDb(any()) } returns "Замоканный результат"
-
-verify { service.getFromDb(1) } // проверки работают, как у мока
+class Counter(var value: Int) {
+    fun next(): Int = ++value
+    fun label(): String = "value=$value"
+}
+val original = Counter(10)
+val spy = spyk(original)
+// MockK 1.14.6. Что изменится после spy.next(), если стаба для next нет?
+// Можно ли отдельно подменить label() и что покажет original.value?
 ```
 
-Разница «мок vs спай»:
+`spyk(original)` в MockK 1.14.6 создаёт копию переданного объекта.
+Незастабленный вызов использует реальную реализацию на спае.
+Поля при копировании могут продолжать ссылаться на общие изменяемые объекты.
 
-| | `mockk()` | `spyk()` |
-|--|-----------|----------|
-| Базовое поведение | всё застаблено / падает | реальные методы вызываются |
-| Объект | пустышка | обёртка над настоящим |
-| Назначение | полная изоляция зависимости | подмена 1-2 методов в реальном классе |
+```kotlin
+class Counter(var value: Int) {
+    fun next(): Int = ++value
+    fun label(): String = "value=$value"
+}
 
-**Подвох:** при стабинге спая внутри `every { spy.foo() }` метод `foo()` реально вызовется один раз во время записи заглушки (record phase). Если у метода есть тяжёлые сайд-эффекты, используйте форму `every { spy.foo() } answers { callOriginal() }` осознанно. Спаи легко превращаются в «запах» — частая нужда в спае намекает, что класс делает слишком много и его стоит разбить.
+val original = Counter(10)
+val spy = spyk(original)
+check(spy.next() == 11)
+check(original.value == 10)
+
+every { spy.label() } returns "fixed"
+check(spy.label() == "fixed")
+verify(exactly = 1) { spy.label() }
+```
+
+Обычный строгий `mockk<Counter>()` требует явного ответа. Стаб
+`answers { callOriginal() }` вызывает оригинал при обращении к
+настроенному методу. Вызов незастабленного метода спая тоже может
+выполнить настоящий побочный эффект. Для `suspend`-методов спая
+у MockK есть известное ограничение.
+[MockK 1.14.6, spy](https://github.com/mockk/mockk/blob/1.14.6/README.md#spy)
 
 ## Q5. (!) Как захватывать аргументы через slot и capture
+
+```text
+MockK 1.14.6. register дважды вызывает save(user: User) с новыми объектами.
+У первого User email = "a@example.org", у второго "b@example.org".
+Нужно отдельно проверить поля последнего вызова и восстановить порядок обоих.
+```
 
 `slot` и `capture` нужны, когда надо проверить не сам факт вызова, а именно те аргументы, с которыми метод вызвали — особенно если аргумент собирается внутри тестируемого кода.
 
@@ -207,12 +263,29 @@ assertEquals("created", events.first().type)
 
 **Итог:** слот превращает мок из «проверки факта вызова» в «проверку содержимого аргумента» — это мост между mock-стилем и assertion-стилем.
 
+`captureNullable` позволяет захватить nullable-аргумент. Захват сохраняет ссылку. Для проверки состояния изменяемого объекта на момент вызова сделайте копию прямо в `answers`.
+
 ## Q6. (!) Как мокать suspend-функции через coEvery и coVerify
+
+```text
+MockK 1.14.6. У репозитория suspend fun fetchUser(id: Int): User.
+Тест вызывает service.loadName(1), который один раз обращается к fetchUser(1).
+Как настроить имя "Алиса" и проверить ровно один suspend-вызов?
+```
 
 `suspend`-функции нельзя вызывать вне корутины, поэтому обычные `every` / `verify` для них не годятся. MockK даёт co-префиксные аналоги, которые открывают корутинный контекст внутри блока.
 
 ```kotlin
-val repo = mockk<UserRepository>() // методы могут быть suspend
+data class User(val id: Int, val name: String)
+interface UserRepository {
+    suspend fun fetchUser(id: Int): User
+    suspend fun fetchAll(): List<User>
+}
+class UserService(private val repo: UserRepository) {
+    suspend fun loadName(id: Int) = repo.fetchUser(id).name
+}
+
+val repo = mockk<UserRepository>()
 
 coEvery { repo.fetchUser(1) } returns User(1, "Алиса")
 coEvery { repo.fetchAll() } throws IOException("сеть недоступна")
@@ -222,6 +295,8 @@ runTest {
     val name = service.loadName(1) // внутри вызывает suspend fetchUser
 
     assertEquals("Алиса", name)
+    val error = kotlin.test.assertFailsWith<IOException> { repo.fetchAll() }
+    assertEquals("сеть недоступна", error.message)
 }
 
 coVerify { repo.fetchUser(1) }
@@ -237,11 +312,18 @@ coVerify(exactly = 1) { repo.fetchAll() }
 | `verifyOrder` | `coVerifyOrder` |
 | `answers` | `coAnswers` |
 
-**Подвох:** если по ошибке написать `every` (без `co`) для `suspend`-метода, код не скомпилируется или поведёт себя некорректно — внутри лямбды `every` нет корутинного контекста. Сам тест при этом должен запускаться в `runTest`, чтобы было где исполнять `suspend`-вызовы тестируемого кода.
+Обычные `every` / `verify` не предоставляют suspend-контекст для прямой записи такого вызова. `coEvery` задаёт ответ мока, а `runTest` управляет исполнением теста. Проверка `fetchAll` здесь обращается прямо к зависимости. Чтобы проверить обработку ошибки в SUT, вызовите его публичный метод.
 
 ## Q7. Как подключить MockKExtension в JUnit 5
 
-`MockKExtension` интегрирует MockK с жизненным циклом JUnit 5: инициализирует моки по аннотациям и по умолчанию чистит их после тестового класса.
+```text
+JUnit Jupiter, MockK 1.14.6. В классе два теста и lateinit-поле с @MockK.
+Сравните обычный PER_METHOD и явно заданный PER_CLASS. Подмены глобальные,
+тесты последовательные, KeepMocks и RequireParallelTesting выключены.
+Как инициализировать поле и когда расширение вызовет очистку?
+```
+
+`MockKExtension` инициализирует моки по аннотациям при подготовке экземпляра теста. Время очистки зависит от жизненного цикла экземпляра и версии расширения.
 
 ```kotlin
 @ExtendWith(MockKExtension::class)
@@ -271,17 +353,25 @@ class UserServiceTest {
 
 - Аннотации `@MockK`, `@RelaxedMockK`, `@SpyK`, `@InjectMockKs` вместо ручного `mockk<>()` в `@BeforeEach`.
 - Моки можно объявлять и как параметры тест-функций.
-- В `@AfterAll` расширение само вызывает `unmockkAll` и `clearAllMocks`, оставляя окружение чистым.
+- В MockK 1.14.6 с `PER_METHOD` расширение вызывает `unmockkAll` и `clearAllMocks` в `afterEach`. При `PER_CLASS` это происходит в `afterAll`.
+- `@MockKExtension.KeepMocks` и `@MockKExtension.RequireParallelTesting` в этой версии выключают оба автоматических глобальных сброса. Для параллельных тестов всё равно нужно исключить одновременную подмену одного владельца.
 
-Альтернатива без расширения — `MockKAnnotations.init(this)` в `@BeforeEach`. Расширение чище: меньше boilerplate и гарантированная очистка.
+`MockKAnnotations.init(this)` может заменить автоматическую инициализацию. Тогда очистку глобальных подмен организует тест.
+[Исходник MockKExtension 1.14.6](https://github.com/mockk/mockk/blob/1.14.6/modules/mockk/src/jvmMain/kotlin/io/mockk/junit5/MockKExtension.kt)
 
 ## Q8. (!) Почему MockK и Mockito 5 могут мокать final-классы Kotlin
+
+```text
+Kotlin/JVM. class PaymentGateway { fun charge(amount: Int): Boolean = amount > 0 }
+Класс и метод объявлены без open. JVM разрешает агента, в Mockito 5 настройки
+mock maker не переопределены. Как MockK и Mockito могут подменить charge?
+```
 
 В Kotlin классы и методы по умолчанию `final` — чтобы сделать класс наследуемым, нужно явно писать `open`. Это сознательное решение языка (предпочтение композиции наследованию), но оно ломает классический мокинг.
 
 Mockito исторически мокал через генерацию подкласса в рантайме. Подкласс нельзя создать от `final`-класса, поэтому в Mockito 4.x требовалось отдельно включить inline mock maker, например через `mockito-inline`. Начиная с Mockito 5 inline mock maker используется в `mockito-core` по умолчанию.
 
-`MockK` изначально построен на инструментации байткода (агент/инлайн-mock-maker), поэтому `final` для него не препятствие — не нужны ни `open`, ни дополнительные зависимости.
+В JVM-сценарии MockK использует инструментацию. Обычный пользовательский `final`-класс можно мокать без `open`, если тестовая JVM разрешает агента. У Mockito 5 это делает встроенный inline mock maker. При явном выборе subclass mock maker ограничение на `final` сохраняется.
 
 ```kotlin
 class PaymentGateway {            // final по умолчанию
@@ -298,56 +388,78 @@ every { gateway.charge(100) } returns true   // работает без open
 
 ## Q9. Как мокать top-level, module-wide extension и Java static функции на JVM?
 
-Top-level функции и module-wide extension-функции на JVM компилируются в статические методы класса файла (обычно `<ИмяФайла>Kt`). Их мокают через `mockkStatic`. Extension, объявленную внутри класса или `object`, мокают через обычный `mockk` владельца. Для Java static тоже используют `mockkStatic` по классу.
+```kotlin
+// Kotlin/JVM, MockK 1.14.6. Labels.kt:
+@file:JvmName("Labels")
+package demo
 
-Top-level функция (например, в файле `Utils.kt`):
+fun banner() = "prod"
+fun String.decorate() = "[$this]"
+// В том же тесте нужен также статический JavaClock.now().
+// Все вызовы обычные, без inline. Как подменить их, сохранить оба стаба из
+// Labels.kt и восстановить реализации даже при падении теста?
+```
+
+Top-level функции и extension уровня файла компилируются в статические
+методы на JVM. Extension передаёт объект-получатель обычным аргументом.
+Владелец метода зависит от файла, `@file:JvmName` и организации multifile-класса.
+Если inline-вызов уже развёрнут в вызывающем коде, статического вызова
+для перехвата в этом месте нет.
 
 ```kotlin
-// Utils.kt
-fun currentTimeMillis(): Long = System.currentTimeMillis()
+@file:JvmName("Labels")
+package demo
+
+fun banner() = "prod"
+fun String.decorate() = "[$this]"
 ```
 
 ```kotlin
-mockkStatic("com.example.UtilsKt") // имя файла + суффикс Kt
-every { currentTimeMillis() } returns 1_700_000_000_000L
-```
-
-Module-wide extension, объявленная на верхнем уровне файла, мокается так же — по сгенерированному классу файла или ссылке на функцию. `@file:JvmName` и multifile class могут изменить имя этого класса, поэтому его нельзя всегда получать простым добавлением `Kt`.
-
-```kotlin
-class Ext {
-    fun String.decorate() = "[$this]"
+mockkStatic("demo.Labels") {
+    every { banner() } returns "test"
+    every { "x".decorate() } returns "{x}"
+    check(banner() == "test")
+    check("x".decorate() == "{x}")
 }
-
-val ext = mockk<Ext>()
-with(ext) {
-    every { "x".decorate() } returns "подмена"
-}
+check(banner() == "prod")
+check("x".decorate() == "[x]")
 ```
 
-В этом примере extension объявлена внутри `Ext`: `mockkStatic` для неё не нужен.
+Вместо имени класса можно дать ссылку `::banner` или `String::decorate`.
+Граница подмены проходит по классу. Повторный `mockkStatic` для того же
+владельца очищает предыдущие стабы в этом классе. Отдельный вызов для
+`String::decorate` поэтому может сбросить `banner`.
 
-`object` (синглтон) и его методы:
+Extension-член вызывает метод владельца. Создайте мок нужного экземпляра
+класса и настройте вызов в его области, например `with(ext) { every {
+"x".decorate() } returns "{x}" }`. Для extension-члена синглтона
+`object Ext` сначала вызовите `mockkObject(Ext)`.
+
+Для статического Java-метода укажите класс-владелец. Здесь исходный
+`JavaClock.now()` возвращает `10L`.
 
 ```kotlin
-object FeatureFlags {
-    fun isEnabled(name: String): Boolean = TODO()
+mockkStatic(JavaClock::class) {
+    every { JavaClock.now() } returns 20L
+    check(JavaClock.now() == 20L)
 }
-
-mockkObject(FeatureFlags)
-every { FeatureFlags.isEnabled("new-ui") } returns true
+check(JavaClock.now() == 10L)
 ```
 
-Java-статика:
-
-```kotlin
-mockkStatic(UUID::class)
-every { UUID.randomUUID() } returns UUID.fromString("...")
-```
-
-**Подвох:** статические и object-моки MockK затрагивают общее состояние — после теста снимайте их (`unmockkStatic`, `unmockkObject` или `unmockkAll`), иначе мок может повлиять на соседние тесты. Mockito предлагает статические моки через `mockStatic`, но использует другой API и область действия.
+Scoped-блок снимает подмену и при исключении. Он ограничивает время жизни
+подмены, но параллельный тест на той же JVM всё ещё может её увидеть.
+Mockito `mockStatic` действует в потоке, где был создан, и требует закрыть
+`MockedStatic`. Такой мок не переносится автоматически с корутиной на другой поток.
+[MockK 1.14.6, extension-функции](https://github.com/mockk/mockk/blob/1.14.6/README.md#extension-functions) и
+[Mockito 5.12.0, MockedStatic](https://github.com/mockito/mockito/blob/v5.12.0/src/main/java/org/mockito/MockedStatic.java).
 
 ## Q10. В чём разница clearAllMocks, unmockkAll и confirmVerified
+
+```text
+MockK 1.14.6. repo.load(7) застаблен, затем после load был вызван invalidate(7).
+Тест проверил только load. Отдельно установлен статический мок функции banner.
+Что проверит пропущенный вызов, что очистит стабы и что снимет саму подмену?
+```
 
 Три функции с похожими именами решают разные задачи — на собеседовании любят про это спросить.
 
@@ -358,23 +470,44 @@ every { UUID.randomUUID() } returns UUID.fromString("...")
 | `confirmVerified(mock)` | проверяет, что все вызовы мока были покрыты `verify` (нет «забытых») |
 
 ```kotlin
-@AfterEach
-fun tearDown() {
-    clearAllMocks()  // чистим состояние между тестами
+interface Repository {
+    fun load(id: Int): String
+    fun invalidate(id: Int)
 }
 
-// в конце теста — строгая проверка, что ничего не упустили
-verify { repo.save(any()) }
-confirmVerified(repo) // упадёт, если был ещё какой-то непроверенный вызов
+val repo = mockk<Repository>(relaxUnitFun = true)
+every { repo.load(7) } returns "cached"
+check(repo.load(7) == "cached")
+repo.invalidate(7)
+
+verify(exactly = 1) { repo.load(7) }
+check(runCatching { confirmVerified(repo) }.exceptionOrNull() is AssertionError)
+verify(exactly = 1) { repo.invalidate(7) }
+confirmVerified(repo, clear = true)
+verify(exactly = 0) { repo.load(7) }
+check(repo.load(7) == "cached")
 ```
 
 Ключевое различие: `clearAllMocks` работает с *состоянием* моков (поведение/история), а `unmockkAll` — с *самим фактом* подмены глобальных функций и объектов. После `mockkStatic`/`mockkObject` нужен именно `unmockkAll` (или точечный `unmockk*`), потому что `clearAllMocks` глобальную подмену не снимет.
 
 `confirmVerified` усиливает строгость: вместе с `verify` он гарантирует, что тест описал *все* взаимодействия с моком, а не только удобные.
 
+Вызов `unmockkAll()` охватывает также подмену конструкторов.
+`clearAllMocks(currentThreadOnly = true)` с 1.13.12 ограничивает очистку
+моками, созданными в текущем потоке. Это фильтр очистки и он не изолирует
+глобальные подмены. С 1.14.6 `confirmVerified(repo, clear = true)` после
+успешной проверки очищает историю и отметки верификации, сохраняя стабы.
+[MockK 1.14.6](https://github.com/mockk/mockk/blob/1.14.6/README.md#verification-confirmation)
+
 ## Q11. (!) Какие стили спецификаций есть в Kotest и чем они различаются
 
-`Kotest` уникален тем, что предлагает несколько стилей написания тестов (spec styles). Функциональной разницы между ними нет — это вопрос вкуса и читаемости; все поддерживают одинаковую конфигурацию (теги, lifecycle и т.д.).
+```text
+Kotest 6.0. Для проверки калькулятора одному проекту нужен плоский список
+коротких тестов, другому нужны вложенные группы, третьему сценарии
+«дано / когда / тогда». Как язык объявления тестов отвечает этим требованиям?
+```
+
+В Kotest 6.0 стили используют общий движок и matchers. DSL различаются по способу объявления тестов и вложенных контейнеров. Например, `StringSpec` даёт плоский список, а `FunSpec` позволяет группировать тесты через `context`. `BehaviorSpec` задаёт структуру `given / when / then`.
 
 ```kotlin
 // StringSpec — минимум синтаксиса: строка + лямбда
@@ -424,6 +557,12 @@ class CalcDescribeSpec : DescribeSpec({
 
 ## Q12. Как устроены matchers Kotest (shouldBe, shouldThrow)
 
+```text
+Kotest 6.0. parseAge("-5") бросает IllegalArgumentException с сообщением
+"Возраст не может быть отрицательным". parseAge("18") возвращает число 18.
+Нужно проверить и обычный результат, и тип и сообщение ошибки.
+```
+
 `Kotest` поставляет богатую библиотеку matchers — это инфикс-функции и расширения, читаемые как естественный язык. Их можно использовать даже без фреймворка Kotest, отдельно от JUnit.
 
 ```kotlin
@@ -437,7 +576,7 @@ value.shouldBeInstanceOf<User>()
 
 // числа, диапазоны
 score shouldBeGreaterThan 0
-ratio.shouldBeBetween(0.0, 1.0, tolerance = 0.001)
+ratio.shouldBeBetween(0.0, 1.0, 0.001)
 
 // исключения — shouldThrow возвращает само исключение
 val ex = shouldThrow<IllegalArgumentException> {
@@ -457,7 +596,15 @@ shouldNotThrowAny { service.healthCheck() }
 
 `shouldThrow<T>` лучше try/catch: он одновременно проверяет тип исключения и возвращает объект для дальнейших ассертов по сообщению или полям.
 
+В Kotest 6.0 `shouldThrow<T>` допускает подтип `T`. Для точного класса есть `shouldThrowExactly<T>`. [Исключения в Kotest 6.0](https://kotest.io/docs/6.0/framework/exceptions.html)
+
 ## Q13. (!) Что такое property-based testing и как его делать через checkAll и Arb
+
+```text
+Kotest 6.0. Проверяем разворот списка: повторный разворот должен дать исходный.
+Нужны списки разной длины со случайными значениями и воспроизводимый
+контрпример при провале. Как задать входы и что делает раннер после сбоя?
+```
 
 Property-based testing (PBT) проверяет не отдельные примеры, а *свойства*, которые должны выполняться для множества случайно сгенерированных входов. Вместо «для 2 и 3 функция вернёт 5» формулируется «для любых a и b сложение коммутативно».
 
@@ -489,11 +636,19 @@ class AdditionSpec : StringSpec({
 
 - По умолчанию каждый property-тест прогоняется на 1000 сгенерированных примеров.
 - `Arb` имеет фабрики: `Arb.int(2..10)`, `Arb.string()`, `Arb.list(Arb.int())`, `Arb.enum<Color>()`, плюс комбинаторы `map`, `filter`, `bind`.
-- При провале Kotest делает **shrinking** — сжимает упавший вход до минимального контрпримера (например, не «случайное 982347», а «0» или «-1»), что резко упрощает диагностику.
+- При провале Kotest пробует уменьшать вход с помощью shrinker генератора, сохраняя нарушение свойства. Цель состоит в более простом контрпримере. Глобальный минимум не гарантируется. Для повторного прогона полезны seed, контрпример и та же конфигурация генераторов.
 
 **Trade-off:** PBT хорош для алгоритмов, парсеров, сериализации (round-trip), инвариантов. Он не заменяет example-based тесты для конкретных бизнес-кейсов и сложнее в отладке флака из-за случайности (для воспроизводимости фиксируют seed).
 
+Для `abs(n) >= 0` на всех `Int` контрпримером служит `Int.MIN_VALUE`. Его модуль не помещается в `Int`. Пример с `n.toLong()` расширяет число до вычисления модуля.
+
 ## Q14. Как писать data-driven тесты через withData
+
+```text
+Kotest 6.0. У одной проверки три строки: ("a@b", true), ("ab", false),
+("", false). Требуется отдельное имя и результат каждой строки в отчёте,
+даже если в первой строке проверка упала. Как зарегистрировать сценарии?
+```
 
 Data-driven (table-driven) тесты прогоняют один и тот же сценарий на наборе фиксированных входных данных. В Kotest это `withData` — каждый элемент превращается в отдельный тест с собственным результатом в отчёте.
 
@@ -515,7 +670,7 @@ class IsEvenSpec : FunSpec({
                 "пустой"         to ("" to false),
             )
         ) { (email, expected) ->
-            isValidEmail(email) shouldBe expected
+            email.contains('@') shouldBe expected
         }
     }
 })
@@ -529,18 +684,29 @@ class IsEvenSpec : FunSpec({
 
 **Итог:** `withData` устраняет копипасту похожих тестов и даёт гранулярную отчётность, в отличие от `forEach`, который падает на первом же неверном кейсе и скрывает остальные.
 
+`withData` регистрируют на уровне спеки или контейнера. Второй пример проверяет учебный предикат с символом `@`. Полноценная проверка email требует отдельного контракта. В `FunSpecContainerScope` Kotest 6.0.0 строки этого `withData` представлены
+отдельными узлами `context`. Хуки листовых `test` для них не вызываются.
+[Реализация withData для FunSpec 6.0.0](https://github.com/kotest/kotest/blob/v6.0.0/kotest-framework/kotest-framework-engine/src/commonMain/kotlin/io/kotest/datatest/funSpecContainerScope.kt) и
+[документация data-driven тестов](https://kotest.io/docs/6.0/framework/datatesting/data-driven-testing.html).
+
 ## Q15. Какие lifecycle hooks есть в Kotest
+
+```text
+Kotest 6.0, FunSpec и SingleInstance, последовательный запуск. В спеке
+один context с двумя активными test без withData. Какие хуки выбрать для открытия
+общего ресурса, сброса перед каждым листом и наблюдения за всеми узлами?
+```
 
 `Kotest` даёт развитую систему хуков жизненного цикла на уровне спецификации и отдельных тестов — аналог `@BeforeEach`/`@AfterAll` из JUnit, но с большей гранулярностью.
 
 ```kotlin
 class RepoSpec : FunSpec({
 
-    beforeSpec { /* один раз перед всеми тестами спеки */ }
-    afterSpec  { /* один раз после всех тестов спеки */ }
+    beforeSpec { /* перед выполнением этого экземпляра спеки */ }
+    afterSpec  { /* после выполнения этого экземпляра спеки */ }
 
     beforeTest { testCase -> /* перед каждым тестом */ }
-    afterTest  { (testCase, result) -> /* после каждого, есть результат */ }
+    afterTest  { testCase, result -> /* после каждого, есть результат */ }
 
     beforeEach { /* перед каждым leaf-тестом */ }
     afterEach  { /* после каждого leaf-теста */ }
@@ -555,32 +721,53 @@ class RepoSpec : FunSpec({
 - Хуки можно выносить в `TestListener` / `Extension` и переиспользовать между спеками — например, общая очистка БД.
 - Для property-тестов есть отдельные `beforeProperty` / `afterProperty`.
 
-Размещать общую инициализацию (поднятие контейнера, очистка состояния) лучше в `beforeSpec`/`afterSpec`, чтобы не платить за неё на каждом тесте, а сброс изменяемого состояния — в `beforeTest`/`beforeEach`.
+При `SingleInstance` `beforeSpec` относится к одному экземпляру спеки. Если спека содержит `context` и два листовых `test`, `beforeTest` видит выполнение контейнера и листьев, а `beforeEach` получает только листья. Для фикстуры на один лист используйте `beforeEach`. Закрытие общего ресурса удобно привязать к `afterSpec` при явно выбранном режиме изоляции. Отключённые тесты не запускают свои хуки. [Вызов хуков в движке Kotest 6.0.0](https://github.com/kotest/kotest/blob/v6.0.0/kotest-framework/kotest-framework-engine/src/commonMain/kotlin/io/kotest/engine/test/TestExtensions.kt#L53-L75)
+
+В запуске обычного `FunSpec` с `context("fixture")` и листьями `two` и
+`three` хук `beforeTest` получил `fixture, two, three`, а `beforeEach`
+получил `two, three`. Если в этом контексте те же кейсы объявить через
+`withData` из Q14, в версии 6.0.0 это будут дочерние контейнеры.
+`beforeTest` по-прежнему их увидит, `beforeEach` не сработает.
 
 ## Q16. Какие возможности Kotest добавляет поверх запуска через JUnit Platform
 
-Kotest добавляет стили спецификаций, matchers и property-тесты. Его JVM-спецификации можно запускать через JUnit Platform.
+```text
+Gradle JVM, useJUnitPlatform(). В одном модуле есть @Test Jupiter
+и FunSpec Kotest 6.0. Оба должны запускаться одной задачей test.
+Кто обнаруживает каждый вид теста и какие возможности даёт сам Kotest?
+```
 
-| Критерий | Kotest | JUnit 5 |
-|----------|--------|---------|
-| Стили тестов | 10+ спецификаций (String/Fun/Behavior/Describe…) | один: классы с `@Test` |
-| Ассерты | встроенные matchers (`shouldBe`, `shouldThrow`) | `Assertions.assertEquals` или внешний AssertJ |
-| Property-based | встроено (`checkAll`, `Arb`, shrinking) | нет, нужен jqwik |
-| Data-driven | `withData` | `@ParameterizedTest` + провайдеры |
-| Корутины | нативно: тело теста — `suspend`-лямбда | нужен `runTest` вручную |
-| Экосистема | моложе, меньше интеграций | стандарт индустрии, max поддержки IDE/CI |
-| Многоплатформенность | Kotlin Multiplatform | только JVM |
+На JVM JUnit Platform обнаруживает и запускает тесты через реализации
+`TestEngine`. JUnit Jupiter и Kotest регистрируют разные движки. Один запуск
+Gradle через `useJUnitPlatform()` может выполнить `@Test` Jupiter и
+`FunSpec` Kotest, если оба движка присутствуют на runtime classpath.
 
-Когда что выбирать:
+| Возможность | Kotest 6.0 | JUnit Jupiter 5.13 |
+|---|---|---|
+| Описание тестов | `FunSpec`, `StringSpec`, BDD и другие DSL | `@Test`, `@Nested`, `@TestFactory` |
+| Ассерты | `shouldBe`, `shouldThrow` из модуля assertions | `Assertions` либо сторонние matchers |
+| Входные данные | `withData` и отдельный модуль property | `@ParameterizedTest`, источники аргументов |
+| Корутины | Тело теста допускает `suspend`-вызовы | Обычный метод может запускать `runTest` |
 
-- **Kotest** — чистый Kotlin-проект, нужны property-тесты и BDD-стили, KMP-таргеты.
-- **JUnit 5** — смешанный Java/Kotlin-код, упор на стабильность, максимум IDE/CI-интеграций и знакомство команды.
-
-Важно: они не взаимоисключающие. MockK работает и с Kotest, и с JUnit 5; Kotest умеет запускаться через JUnit Platform. Многие проекты берут JUnit 5 как раннер, а matchers и property-тесты подключают из Kotest-assertions.
+В Gradle JVM для этого сценария подключите
+`io.kotest:kotest-runner-junit5:6.0.0` и
+`org.junit.jupiter:junit-jupiter:5.13.4` как тестовые зависимости. В тесте
+Jupiter можно использовать `kotest-assertions-core` или независимый
+`kotest-property`. Если тесты написаны только на Jupiter, подключать
+движок Kotest лишь для `shouldBe` не требуется. Запуск `FunSpec` требует
+движка Kotest.
+[Kotest 6.0, настройка JVM](https://kotest.io/docs/6.0/framework/project-setup.html) и
+[JUnit 5.13.4, архитектура](https://docs.junit.org/5.13.4/user-guide/#overview).
 
 ## Q17. Что даёт kotlin.test и assertFailsWith
 
-`kotlin.test` — это тонкая стандартная библиотека ассертов от JetBrains. Её плюс — мультиплатформенность: одни и те же `assertEquals`/`assertTrue` работают на JVM, JS и Native, делегируя на нижележащий движок (JUnit, TestNG и т.д.).
+```text
+Один набор Kotlin-ассертов нужен в commonTest, JVM-тесты запускает JUnit Jupiter.
+parseAge("-5") бросает IllegalArgumentException. Нужно проверить тип и поле
+message, при нормальном возврате тест должен упасть. Что даёт kotlin.test?
+```
+
+`kotlin.test` даёт общие ассерты и тестовые аннотации для поддерживаемых платформ. На JVM с Jupiter используют `kotlin-test-junit5` и движок Jupiter. JS и Native используют собственную интеграцию. Наличие ассертов само по себе не запускает тесты.
 
 ```kotlin
 import kotlin.test.*
@@ -600,7 +787,7 @@ fun testAdd() {
 @Test
 fun testNegativeAge() {
     val ex = assertFailsWith<IllegalArgumentException> {
-        parseAge("-5")
+        require("-5".toInt() >= 0) { "Возраст не может быть отрицательным" }
     }
     assertEquals("Возраст не может быть отрицательным", ex.message)
 }
@@ -610,57 +797,113 @@ fun testNegativeAge() {
 
 **Когда брать:** `kotlin.test` уместен для лёгких или KMP-проектов, где не нужен богатый DSL Kotest, но хочется кроссплатформенные ассерты поверх любого раннера.
 
+`assertFailsWith` принимает также подтип ожидаемого исключения. Если блок вернулся нормально или бросил несовместимый тип, проверка падает. [API kotlin.test](https://kotlinlang.org/api/core/kotlin-test/kotlin.test/assert-fails-with.html)
+
 ## Q18. (!) Как тестировать корутины через runTest и TestDispatcher
 
-Для вызова `suspend`-кода нужен корутинный контекст. Библиотека `kotlinx-coroutines-test` даёт `runTest`, который запускает тело в `TestScope` и управляет виртуальным временем для задач на тестовых диспетчерах. Задержки на внешних диспетчерах и реальные операции могут ждать по-настоящему.
+```kotlin
+// kotlinx-coroutines-test 1.10.2, внутри runTest
+val worker = StandardTestDispatcher(testScheduler)
+val events = mutableListOf<String>()
+launch(worker) {
+    events += "start"
+    delay(1_000)
+    events += "done"
+}
+// Что в events сразу после launch, после advanceTimeBy(1_000)
+// и после runCurrent()? Что изменится при переходе worker на Dispatchers.IO?
+```
+
+`runTest` запускает тест в `TestScope`. Задачи на тестовых диспетчерах с
+одним `TestCoroutineScheduler` используют общую виртуальную шкалу.
+`delay` на `Dispatchers.IO` или `Default` не обслуживается этой шкалой.
+Если сервис переключает контекст, передайте диспетчер через конструктор
+и в тесте создайте `StandardTestDispatcher(testScheduler)`.
 
 ```kotlin
+@OptIn(ExperimentalCoroutinesApi::class)
 @Test
-fun testLoad() = runTest {
-    val service = DataService()
-    val result = service.loadWithDelay() // внутри delay(10_000) — виртуально
-    assertEquals("данные", result)       // тест мгновенный, не ждёт 10 секунд
+fun timing() = runTest {
+    val worker = StandardTestDispatcher(testScheduler)
+    val events = mutableListOf<String>()
+    launch(worker) {
+        events += "start"
+        delay(1_000)
+        events += "done"
+    }
+
+    check(events.isEmpty())
+    advanceTimeBy(1_000)
+    check(currentTime == 1_000L)
+    check(events == listOf("start"))
+    runCurrent()
+    check(events == listOf("start", "done"))
 }
 ```
 
-Два диспетчера определяют, как планируются дочерние корутины:
+`advanceTimeBy` выполняет задачи до целевой отметки, исключая задачи ровно
+на ней. `runCurrent` выполняет задачи на текущей отметке. Под
+`StandardTestDispatcher` дочерний `launch` ставится в очередь. Его можно
+дать выполнить при приостановке теста, например через `join`, или
+запустить через планировщик.
 
-| Диспетчер | Поведение |
-|-----------|-----------|
-| `StandardTestDispatcher` | дочерние корутины НЕ стартуют сразу; нужно явно продвинуть время |
-| `UnconfinedTestDispatcher` | дочерние стартуют немедленно (eager), удобно для простых тестов |
+При `runTest(UnconfinedTestDispatcher())` верхнеуровневый `launch` входит
+в тело сразу, до первой приостановки. Общий порядок
+возобновления нескольких корутин за пределами этой гарантии не задан.
 
-По умолчанию `runTest` использует `StandardTestDispatcher`, поэтому запланированные дочерние задачи можно «прокрутить»:
+`advanceUntilIdle()` дренирует запланированную работу, пока остаются задачи
+обычной тестовой области. Бесконечную задачу поместите в `backgroundScope`,
+если она должна жить до конца теста. Область автоматически отменится
+при выходе. `advanceUntilIdle()` останавливается, когда в очереди остаются
+только её задачи. Бесконечный обычный ребёнок помешает тесту завершиться.
+Например, здесь `advanceUntilIdle()` не меняет отметку `0`, когда остаётся
+только опрос в фоновой области.
 
 ```kotlin
+@OptIn(ExperimentalCoroutinesApi::class)
 @Test
-fun testFireAndForget() = runTest {
-    val vm = MyViewModel()
-    vm.startBackgroundWork() // launch внутри — ещё не выполнилось
-
-    advanceUntilIdle()       // прогоняет запланированные дочерние задачи
-
-    assertTrue(vm.isDone)
+fun backgroundPolling() = runTest {
+    var polls = 0
+    backgroundScope.launch {
+        while (true) {
+            polls++
+            delay(100)
+        }
+    }
+    runCurrent()
+    advanceUntilIdle()
+    check(currentTime == 0L && polls == 1)
+    advanceTimeBy(100)
+    runCurrent()
+    check(polls == 2)
 }
 ```
 
-Важные правила:
-
-- Когда тест использует несколько `TestDispatcher`, им нужен общий `TestCoroutineScheduler` для согласованного виртуального времени. Внутри `runTest` его берут из `testScheduler` и передают дополнительно создаваемым диспетчерам.
-- Продакшен-код не должен хардкодить `Dispatchers.IO`/`Default`. Внедряйте диспетчер (через конструктор), чтобы в тесте подставить `TestDispatcher` — иначе виртуальным временем не поуправляешь.
-- `advanceUntilIdle()` — выполнить запланированные задачи обычной тестовой области; `advanceTimeBy(ms)` — продвинуть на конкретный интервал; `runCurrent()` — выполнить уже запланированное на текущий момент. Бесконечную работу в `backgroundScope` этот вызов не прокручивает до завершения; область отменяется после теста.
-
-**Подвох:** старый API (`runBlockingTest`, `TestCoroutineDispatcher`) устарел — на собеседовании ждут `runTest` + `TestScope` (актуально с coroutines 1.6+).
+Старые `runBlockingTest` и `TestCoroutineDispatcher` заменяют на `runTest`
+и тестовые диспетчеры начиная с coroutines 1.6.
+[kotlinx-coroutines-test 1.10.2](https://github.com/Kotlin/kotlinx.coroutines/blob/1.10.2/kotlinx-coroutines-test/README.md) и
+[граница advanceTimeBy](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-test/kotlinx.coroutines.test/advance-time-by.html).
 
 ## Q19. (!) Как тестировать Flow с помощью Turbine
 
-Холодный `Flow` может завершиться, а `StateFlow` и `SharedFlow` работают иначе и часто не завершаются сами. `toList()` ждёт завершения потока, поэтому для проверки отдельных событий и бесконечных потоков удобен `Turbine` (`app.cash.turbine`). Он позволяет получать события по одному через suspend-функции.
+```kotlin
+// Turbine 1.2.1 и kotlinx-coroutines-test 1.10.2
+val finite = flowOf("один", "два")
+val state = MutableStateFlow(0)
+// В одном тесте проверяем два значения finite и его нормальный конец.
+// В другом после подписки и чтения первого значения меняем state.value на 1.
+// Какие события проверять и как завершить каждый тест?
+```
+
+Turbine собирает `Flow` в отдельной корутине и позволяет тесту читать события
+из очереди. `awaitItem()` ждёт следующее значение, `awaitComplete()` ждёт
+нормальное завершение, `awaitError()` возвращает ошибку потока. Эти
+операции проверяют вид очередного события. Сам источник при этом может
+уже эмитировать следующее значение.
 
 ```kotlin
-// зависимость: testImplementation("app.cash.turbine:turbine:...")
-
 @Test
-fun testFlow() = runTest {
+fun finiteFlow() = runTest {
     flowOf("один", "два").test {
         assertEquals("один", awaitItem())
         assertEquals("два", awaitItem())
@@ -669,67 +912,108 @@ fun testFlow() = runTest {
 }
 ```
 
-Ключевые функции внутри `test { }`:
-
-- `awaitItem()` — дождаться следующего значения и вернуть его.
-- `awaitComplete()` — дождаться нормального завершения потока.
-- `awaitError()` — дождаться и вернуть исключение.
-- `cancelAndIgnoreRemainingEvents()` — оборвать подписку, не проверяя хвост (для бесконечных потоков).
-- `expectNoEvents()` — убедиться, что эмиссий пока не было.
-
 ```kotlin
 @Test
-fun testStateFlow() = runTest {
-    val vm = CounterViewModel()
-    vm.state.test {
-        assertEquals(0, awaitItem())     // начальное состояние
-        vm.increment()
-        assertEquals(1, awaitItem())     // после события
-        cancelAndIgnoreRemainingEvents() // StateFlow бесконечен
+fun counterState() = runTest {
+    val state = MutableStateFlow(0)
+    state.test {
+        assertEquals(0, awaitItem())
+        state.value = 1
+        assertEquals(1, awaitItem())
+        cancelAndIgnoreRemainingEvents()
     }
 }
 ```
 
-Почему Turbine, а не `toList()`:
+`StateFlow` и `SharedFlow` штатно не завершаются. Для них проверяют нужные
+эмиссии и прекращают сбор. `take(n).toList()` подходит, если ожидаются
+ровно `n` доступных для сбора значений и дальнейшая подписка не нужна.
+`StateFlow` объединяет равные значения и может пропускать промежуточные
+состояния у медленного подписчика. В примере начальное значение
+прочитано до обновления.
 
-- Жёсткая модель: каждый ожидаемый `awaitItem`/`awaitComplete` строго проверяется. Если придёт не то событие или истечёт таймаут (по умолчанию 3 секунды) — тест падает с понятным `AssertionError`.
-- Работает с горячими и бесконечными потоками (`StateFlow`, `SharedFlow`), где `toList()` просто завис бы.
+`test { }` отменяет сбор при выходе и проверяет непрочитанные события,
+если тест их явно не проигнорировал. Для `testIn` используйте `turbineScope`.
+Передайте `backgroundScope` или завершайте сбор сами. Для `SharedFlow(replay = 0)` подпишитесь до действия,
+которое эмитирует событие. `expectNoEvents()` проверяет очередь в текущий
+момент, включая завершение и ошибки. Чтобы проверить отсутствие события за интервал, сначала
+прокрутите соответствующую работу тестового планировщика.
 
-**Итог:** Turbine делает тестирование Flow детерминированным и читаемым, особенно в связке с `runTest`, который контролирует виртуальное время.
+У `awaitItem()` и родственных операций Turbine 1.2.1 таймаут по реальному
+времени, по умолчанию три секунды. `runTest` отдельно управляет
+виртуальными задержками самого потока на тестовых диспетчерах.
+[Turbine 1.2.1](https://github.com/cashapp/turbine/blob/1.2.1/README.md) и
+[StateFlow](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines.flow/-state-flow/).
 
 ## Q20. Как использовать Testcontainers в Kotlin-тестах
 
-`Testcontainers` поднимает реальные зависимости (PostgreSQL, Kafka, Redis) в Docker-контейнерах на время тестов — это интеграционные тесты против настоящей БД, а не моков. В Kotlin есть пара идиоматичных приёмов.
+```text
+Kotlin/JVM, Testcontainers 1.21.0 и JUnit Jupiter. Два теста одного класса
+выполняются последовательно. Требуется один запуск PostgreSQL на класс.
+После тестов контейнер должен остановиться, данные тестов изолированы.
+Где объявить @Container и что в Kotlin становится доступным полем JVM?
+```
 
-Через JUnit 5 и `companion object`:
+Testcontainers запускает настоящую БД через Docker-совместимый runtime.
+В примере используются JUnit Jupiter 5.13.4, Testcontainers 1.21.0
+(модули `junit-jupiter` и `postgresql`), PostgreSQL JDBC и образ
+`postgres:16-alpine`. Для Testcontainers 2.x координаты модулей и import
+`PostgreSQLContainer` отличаются. [Изменения Testcontainers 2.0](https://github.com/testcontainers/testcontainers-java/releases/tag/2.0.0)
 
 ```kotlin
+import java.sql.DriverManager
+import org.junit.jupiter.api.Test
+import org.testcontainers.containers.PostgreSQLContainer
+import org.testcontainers.junit.jupiter.Container
+import org.testcontainers.junit.jupiter.Testcontainers
+
 @Testcontainers
 class UserRepositoryIT {
-
     companion object {
         @Container
-        @JvmField // важно: JUnit ищет static-поле с @Container
-        val postgres = PostgreSQLContainer("postgres:16-alpine")
+        @JvmField
+        val postgres = PostgreSQLContainer<Nothing>("postgres:16-alpine")
     }
 
     @Test
-    fun `сохраняет и читает пользователя`() {
-        val ds = dataSourceFor(postgres.jdbcUrl, postgres.username, postgres.password)
-        val repo = UserRepository(ds)
-        repo.save(User(1, "Алиса"))
-        assertEquals("Алиса", repo.findById(1)?.name)
+    fun storesUser() {
+        DriverManager.getConnection(
+            postgres.jdbcUrl, postgres.username, postgres.password
+        ).use { conn ->
+            conn.createStatement().use { sql ->
+                sql.execute("CREATE TEMP TABLE users (id INT PRIMARY KEY, name TEXT)")
+                sql.executeUpdate("INSERT INTO users VALUES (1, 'Алиса')")
+                sql.executeQuery("SELECT name FROM users WHERE id = 1").use { rows ->
+                    check(rows.next() && rows.getString(1) == "Алиса")
+                }
+            }
+        }
     }
 }
 ```
 
-Kotlin-нюансы:
+- Расширение стартует контейнер со статическим `@Container` перед тестами
+  класса и останавливает после них. `@JvmField` выставляет доступное
+  статическое поле. `@JvmStatic` на свойстве добавляет статический
+  аксессор. Расширение ищет аннотированное поле. Backing field свойства
+  `companion object` сам может уже быть статическим и доступным через
+  reflection, поэтому `@JvmField` здесь служит явным способом объявления,
+  а не универсальным условием обнаружения.
+- Поле `@Container` экземпляра участвует в запуске и остановке на каждом
+  тестовом методе. Статическое поле экономит запуски, а состояние БД
+  остаётся между методами. В примере временная таблица живёт до закрытия
+  соединения. Для общей схемы нужны транзакции с откатом или сброс данных.
+  Параллельное исполнение с JUnit-расширением Testcontainers не поддерживается.
+- Для общего контейнера на несколько классов можно управлять запуском
+  отдельно от JUnit-расширения. Не назначайте приложению и расширению
+  конкурирующие обязанности по остановке. Иначе расширение завершит
+  контейнер после класса, а кэшированный контекст другого класса сохранит
+  старый JDBC URL. Драйверный вариант `jdbc:tc:postgresql:16-alpine:///dbname`
+  управляет жизненным циклом сам по своим правилам.
 
-- `@Container` на статическом поле = **один контейнер на класс** (запускается раз, переиспользуется тестами). В Kotlin свойство объявляют в `companion object` с `@JvmField`, чтобы JUnit увидел static-поле; `@JvmStatic` создаёт метод доступа и не заменяет поле. На уровне instance-поля контейнер пересоздаётся для каждого теста — медленнее.
-- Специальный JDBC-URL `jdbc:tc:postgresql:16-alpine:///dbname` может поднять контейнер автоматически без явного `@Container`.
-- Часто заводят базовый абстрактный класс (`AbstractPostgresRepositoryTest`) с одним контейнером на JVM и `TRUNCATE` между тестами — это убирает накладные расходы на повторный старт.
-
-**Trade-off:** Testcontainers требуют запущенного Docker-демона и стартуют дольше unit-тестов (секунды на поднятие). Зато ловят то, что моки не видят: реальные SQL-диалекты, миграции, транзакции, ограничения БД. Это сдвиг по «пирамиде тестирования» вверх — таких тестов должно быть меньше, чем unit.
+[Жизненный цикл Jupiter](https://java.testcontainers.org/test_framework_integration/junit_5/),
+[контейнер на несколько классов](https://java.testcontainers.org/test_framework_integration/manual_lifecycle_control/)
+и [JDBC URL](https://java.testcontainers.org/modules/databases/jdbc/).
 
 ---
 
