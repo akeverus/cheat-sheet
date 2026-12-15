@@ -16,39 +16,42 @@ aliases:
   - "StepVerifier interview"
 prerequisites: []
 next: []
-updated: "2026-04-25"
+updated: "2026-12-15"
 ---
 # Вопросы на собеседовании: Тестирование реактивного кода
 
-Гид по вопросам тестирования реактивного кода для `Senior Java Developer`. Охватывает `StepVerifier`, `TestPublisher`, виртуальное время (`VirtualTimeScheduler`), `WebTestClient`, тестирование backpressure и распространённые ошибки при написании реактивных тестов.
-
-**Тестирование реактивных цепочек** — нетривиальная задача: нельзя просто вызвать метод и проверить результат, нужно подписаться на поток и верифицировать события. `Project Reactor` предоставляет `reactor-test` — специальную библиотеку с `StepVerifier` и `TestPublisher`.
+Разберём, как проверить последовательность сигналов, управлять спросом и временем, отличить ошибку приложения от зависания теста и проверить потоковый HTTP-ответ.
 
 ## Полезные ссылки
 
 ### Официальная документация
 
-- [Reactor Test Reference](https://projectreactor.io/docs/core/release/reference/#testing) — официальная документация по тестированию
-- [StepVerifier Javadoc](https://projectreactor.io/docs/test/release/api/) — API `StepVerifier`
+- [Reactor Test](https://projectreactor.io/docs/core/release/reference/testing.html)
+- [StepVerifier](https://projectreactor.io/docs/test/release/api/reactor/test/StepVerifier.html)
+- [TestPublisher](https://projectreactor.io/docs/test/release/api/reactor/test/publisher/TestPublisher.html)
+- [WebTestClient](https://docs.spring.io/spring-framework/reference/testing/webtestclient.html)
+- [Тестовые срезы Spring Boot](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html)
+- [Транзакции Spring TestContext](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html)
+- [TransactionalOperator](https://docs.spring.io/spring-framework/reference/data-access/transaction/programmatic.html)
 
 ### Статьи
 
-- [Testing Reactive Streams with StepVerifier and TestPublisher](https://www.baeldung.com/reactive-streams-step-verifier-test-publisher) — Baeldung
-- [Guide to WebTestClient](https://www.baeldung.com/spring-5-webclient) — тестирование HTTP
+- [Testing Reactive Streams with StepVerifier and TestPublisher](https://www.baeldung.com/reactive-streams-step-verifier-test-publisher) – Baeldung
+- [Guide to WebTestClient](https://www.baeldung.com/spring-5-webclient) – тестирование HTTP
 
 ## Содержание
 
 - [Полезные ссылки](#полезные-ссылки)
 - [See also](#see-also)
 
-**StepVerifier — основы**
+**StepVerifier – основы**
 - [Q1. Что такое StepVerifier и как он работает?](#q1-что-такое-stepverifier-и-как-он-работает)
 - [Q2. Как проверить элементы Flux через StepVerifier?](#q2-как-проверить-элементы-flux-через-stepverifier)
 - [Q3. Как проверить, что Mono завершился ошибкой?](#q3-как-проверить-что-mono-завершился-ошибкой)
 - [Q4. Как проверить, что поток пустой (empty)?](#q4-как-проверить-что-поток-пустой-empty)
 - [Q5. Что делает verifyComplete() vs verify()?](#q5-что-делает-verifycomplete-vs-verify)
 
-**StepVerifier — продвинутые сценарии**
+**StepVerifier – продвинутые сценарии**
 - [Q6. Как проверить элементы с помощью expectNextMatches?](#q6-как-проверить-элементы-с-помощью-expectnextmatches)
 - [Q7. Как проверить N элементов через expectNextCount?](#q7-как-проверить-n-элементов-через-expectnextcount)
 - [Q8. Как использовать assertNext для сложных проверок?](#q8-как-использовать-assertnext-для-сложных-проверок)
@@ -87,782 +90,550 @@ updated: "2026-04-25"
 
 ## Q1. Что такое StepVerifier и как он работает?
 
-`StepVerifier` — главный инструмент тестирования реактивного кода из `reactor-test`. Он позволяет описать **сценарий ожидаемых сигналов** декларативно, шаг за шагом, и проверить, что поток действительно их выдаёт.
-
-Почему он нужен: реактивную цепочку нельзя протестировать обычным `assertEquals` — это не значение, а поток событий во времени. `StepVerifier` подписывается на publisher, записывает приходящие сигналы (`onNext`, `onError`, `onComplete`) и сравнивает фактическую последовательность с ожидаемой.
-
-**Три шага сценария:**
-1. `StepVerifier.create(publisher)` — оборачивает publisher (но ещё не подписывается — цепочка ленивая).
-2. Цепочка `expectNext*` / `expectError*` / `expectComplete` — описывает, какие сигналы и в каком порядке должны прийти.
-3. `.verify()` или `.verifyComplete()` — **триггер**: подписывается, прогоняет поток и блокирует тест до завершения. Без этого вызова проверка не запустится.
+`StepVerifier` из `reactor-test` описывает сценарий для `Publisher`. Проверять можно значения и их порядок, успешное завершение, ошибку, отмену и время сигналов.
 
 ```java
-// Зависимость: io.projectreactor:reactor-test (test scope)
-
-Mono<String> greeting = Mono.just("Hello, Reactor!");
-
-StepVerifier.create(greeting)
-        .expectNext("Hello, Reactor!")
-        .verifyComplete();
+Mono<String> greeting = Mono.just("Привет");
 ```
+
+`StepVerifier.create(greeting)` создаёт сценарий. Шаг `expectNext("Привет")` описывает первый элемент. Вызов `verifyComplete()` запускает проверку и ждёт завершения. Несовпадение приводит к `AssertionError`.
+
+В примерах используется Reactor 3.9.0. Добавляйте `reactor-test` в тестовые зависимости той же версии, что и `reactor-core`. В примерах с `verify(limit)` переменная `limit` равна `Duration.ofSeconds(2)`. Это реальная граница ожидания теста.
 
 ## Q2. Как проверить элементы Flux через StepVerifier?
 
-`expectNext(...)` сверяет элементы **строго по порядку** — каждый ожидаемый элемент должен совпасть со следующим `onNext`. Можно перечислить элементы по одному или несколько в одном вызове. Преобразования (`map`, `filter`) применяются к самому publisher до `create`, а проверяется уже результат цепочки.
+`expectNext` сравнивает очередные значения по порядку. Перечислить несколько значений можно одним вызовом. Преобразования применяйте к самому источнику.
 
 ```java
-Flux<Integer> numbers = Flux.range(1, 5);
-
-StepVerifier.create(numbers)
-        .expectNext(1)
-        .expectNext(2)
-        .expectNext(3, 4, 5)  // несколько элементов за раз
-        .verifyComplete();
-
-// Проверить с преобразованием
-Flux<String> words = Flux.just("apple", "banana", "cherry");
-
-StepVerifier.create(words.map(String::toUpperCase))
-        .expectNext("APPLE", "BANANA", "CHERRY")
-        .verifyComplete();
+Flux<String> words = Flux.just("a", "b", "c").map(String::toUpperCase);
 ```
+
+Для этой цепочки подойдёт `StepVerifier.create(words).expectNext("A", "B", "C").verifyComplete()`. При перестановке B и C тест упадёт. Отдельное ожидание завершения обнаружит и четвёртое значение.
 
 ## Q3. Как проверить, что Mono завершился ошибкой?
 
-Ошибка в реактивном потоке — это сигнал `onError`, а не выброшенное исключение. Поэтому проверять её надо не через `try/catch`, а через семейство `expectError*` / `verifyError*`. У них четыре уровня строгости — выбирай по тому, что важно проверить:
-
-- **Только тип** — `verifyError(RuntimeException.class)` (короткая форма `expectError(...).verify()`).
-- **Тип и сообщение** — `expectErrorMessage("...")`.
-- **Произвольный предикат** — `expectErrorMatches(ex -> ...)`, когда нужна частичная проверка.
-- **Полноценные assertions** — `expectErrorSatisfies(ex -> ...)`, когда хочется использовать AssertJ/JUnit и проверить сразу несколько свойств.
+`Mono` может вернуть управление вызывающему коду и сообщить об ошибке только при подписке. Проверяйте сигнал `onError`.
 
 ```java
-Mono<String> failing = Mono.error(new RuntimeException("something went wrong"));
-
-// Проверить тип ошибки
-StepVerifier.create(failing)
-        .verifyError(RuntimeException.class);
-
-// Проверить тип и сообщение
-StepVerifier.create(failing)
-        .expectErrorMessage("something went wrong")
-        .verify();
-
-// Проверить через предикат
-StepVerifier.create(failing)
-        .expectErrorMatches(ex ->
-                ex instanceof RuntimeException &&
-                ex.getMessage().contains("wrong"))
-        .verify();
-
-// Проверить через consumer
-StepVerifier.create(failing)
-        .expectErrorSatisfies(ex -> {
-            assertThat(ex).isInstanceOf(RuntimeException.class);
-            assertThat(ex.getMessage()).contains("wrong");
-        })
-        .verify();
+Mono<String> result = Mono.error(new IllegalStateException("closed"));
+// Важны и тип, и точное сообщение.
 ```
+
+```java
+StepVerifier.create(result)
+    .expectErrorMatches(e -> e instanceof IllegalStateException
+        && "closed".equals(e.getMessage()))
+    .verify(limit);
+```
+
+`verifyError(IllegalStateException.class)` проверяет тип с учётом подтипов. `expectErrorMessage("closed").verify()` проверяет только сообщение. Для нескольких отдельных утверждений используйте `expectErrorSatisfies` с JUnit или AssertJ. Если метод бросает исключение ещё до возврата `Mono`, проверяйте сам вызов отдельно.
 
 ## Q4. Как проверить, что поток пустой (empty)?
 
-Пустой поток — это `onComplete` без единого `onNext`. Чтобы его проверить, описывают сценарий без `expectNext` и сразу вызывают `verifyComplete()`. Для `Flux` иногда явно пишут `expectNextCount(0)` — так намерение читается яснее. Тот же приём проверяет, что сработал `switchIfEmpty`: после фоллбэка поток уже не пустой и должен выдать подменное значение.
+Пустой результат означает `onComplete` без `onNext`. Ожидание завершения сразу после подписки обнаружит как неожиданное значение, так и ошибку.
 
 ```java
-// Mono.empty()
 Mono<String> empty = Mono.empty();
-
-StepVerifier.create(empty)
-        .verifyComplete(); // нет expectNext — только завершение
-
-// Flux.empty()
-Flux<Integer> emptyFlux = Flux.empty();
-
-StepVerifier.create(emptyFlux)
-        .expectNextCount(0)
-        .verifyComplete();
-
-// Проверить switchIfEmpty
-Mono<String> withFallback = Mono.<String>empty()
-        .switchIfEmpty(Mono.just("fallback"));
-
-StepVerifier.create(withFallback)
-        .expectNext("fallback")
-        .verifyComplete();
+Mono<String> fallback = empty.switchIfEmpty(Mono.just("запасной"));
 ```
+
+```java
+StepVerifier.create(empty).expectComplete().verify(limit);
+StepVerifier.create(fallback).expectNext("запасной").verifyComplete();
+```
+
+Можно явно записать `expectNextCount(0)`, но отсутствие данных до конца проверяет именно следующий шаг завершения. `Mono.never()` не завершится, поэтому для него важно ограничить ожидание.
 
 ## Q5. Что делает verifyComplete() vs verify()?
 
-Оба метода запускают поток, но `verifyComplete()` дополнительно встраивает ожидание успешного завершения:
+`verifyComplete()` эквивалентен `expectComplete().verify()`. Метод `verify()` выполняет ранее заданный сценарий, включая ожидание ошибки или команду отмены.
 
-- `verifyComplete()` — это сокращение `expectComplete().verify()`. Запускает поток **и** требует, чтобы он завершился сигналом `onComplete`. Если вместо этого пришла ошибка (или поток не завершился) — `AssertionError`.
-- `verify()` — просто запускает поток и выполняет уже описанный сценарий, не добавляя ничего своего. Применяют, когда финальный сигнал уже задан явно — через `.expectComplete()` или `.expectError()`.
+Например, `StepVerifier.create(Flux.just(1)).expectNext(1).verifyComplete()` требует успешного завершения после единицы. Для отказа подойдёт `StepVerifier.create(Mono.error(new IllegalStateException())).expectError(IllegalStateException.class).verify()`.
 
-**Эмпирическое правило:** для успешного завершения пиши `verifyComplete()`, для ошибки — `expectError(...).verify()` или `verifyError(...)`.
-
-```java
-// verifyComplete() = expectComplete() + verify()
-StepVerifier.create(flux)
-        .expectNext(1, 2, 3)
-        .verifyComplete();
-
-// Эквивалентно:
-StepVerifier.create(flux)
-        .expectNext(1, 2, 3)
-        .expectComplete()
-        .verify();
-
-// verify() используется явно с expectError
-StepVerifier.create(failingMono)
-        .expectError(IllegalStateException.class)
-        .verify();
-```
+Если сигнал не приходит, по умолчанию проверка может ждать бессрочно. Для отдельного теста задайте `verify(Duration.ofSeconds(2))` после терминального шага. Это ограничение теста не создаёт в приложении сигнал `onError`.
 
 ## Q6. Как проверить элементы с помощью expectNextMatches?
 
-`expectNextMatches(Predicate<T>)` проверяет один элемент через предикат: вернул `true` — шаг прошёл, `false` — `AssertionError`. Это спасает в двух случаях: когда у объекта нет `equals()` (или он сравнивает не те поля), и когда нужно проверить не всё значение целиком, а лишь часть его свойств. На каждый `onNext` — отдельный `expectNextMatches`.
+`expectNextMatches` применяет предикат к одному очередному значению. Если условие ложно, проверка завершается неудачей. Сравнение через `equals` необязательно.
 
 ```java
-Mono<UserDto> user = userService.findById(1L);
-
-StepVerifier.create(user)
-        .expectNextMatches(u ->
-                u.id() == 1L &&
-                u.name() != null &&
-                !u.name().isBlank())
-        .verifyComplete();
-
-// Для Flux
-Flux<OrderDto> orders = orderService.findAll();
-
-StepVerifier.create(orders)
-        .expectNextMatches(order -> order.status() == OrderStatus.PENDING)
-        .expectNextMatches(order -> order.status() == OrderStatus.PROCESSING)
-        .verifyComplete();
+Flux<Integer> sizes = Flux.just(12, 18);
 ```
+
+```java
+StepVerifier.create(sizes)
+    .expectNextMatches(n -> n > 0)
+    .expectNextMatches(n -> n % 2 == 0)
+    .verifyComplete();
+```
+
+Проверены положительность первого числа и чётность второго. Замена 12 на 13 не сломает этот тест. Если нужны точные значения, используйте `expectNext(12, 18)`.
 
 ## Q7. Как проверить N элементов через expectNextCount?
 
-`expectNextCount(n)` проверяет только **количество** элементов, не сверяя их значения. Это нужно, когда элементов много и важен лишь их объём, или когда конкретные значения непредсказуемы. Метод можно комбинировать: сначала пропустить пачку через `expectNextCount`, затем точечно проверить следующие элементы через `expectNext`. Чтобы досрочно оборвать бесконечный (или просто длинный) поток, ставят `thenCancel()` вместо ожидания завершения.
+`expectNextCount(n)` потребляет следующие `n` значений без проверки их содержимого. Что должно произойти дальше, определяет следующий шаг.
 
 ```java
-Flux<Integer> bigFlux = Flux.range(1, 1000);
-
-StepVerifier.create(bigFlux)
-        .expectNextCount(1000)
-        .verifyComplete();
-
-// Пропустить первые K, проверить следующие N
-StepVerifier.create(bigFlux)
-        .expectNextCount(500)              // пропустить 500
-        .expectNext(501, 502)              // проверить следующие 2
-        .thenCancel()                      // отменить подписку
-        .verify();
+Flux<Integer> numbers = Flux.range(1, 1000);
+// Нужно проверить позиции 501 и 502, хвост читать не требуется.
 ```
+
+```java
+StepVerifier.create(numbers)
+    .expectNextCount(500)
+    .expectNext(501, 502)
+    .thenCancel()
+    .verify(limit);
+```
+
+Для проверки общей длины используйте `expectNextCount(1000).verifyComplete()`. Отмена после тысячного элемента не обнаружила бы лишний хвост.
 
 ## Q8. Как использовать assertNext для сложных проверок?
 
-`assertNext(Consumer<T>)` отдаёт элемент в consumer, внутри которого можно использовать полноценные AssertJ/JUnit assertions. В отличие от `expectNextMatches` (возвращает `boolean` — при провале видишь лишь «predicate failed»), `assertNext` при ошибке даёт **внятное сообщение** от assertion-библиотеки: какое поле не совпало и какие были значения. Поэтому для сложных объектов с несколькими проверками предпочтительнее `assertNext`.
+`assertNext` передаёт очередное значение в `Consumer`. Внутри можно выполнить несколько утверждений. Добавляйте поле к сообщению об ошибке, если проверяете несколько свойств одного типа.
 
 ```java
-Mono<UserProfileDto> profile = profileService.getProfile(1L);
-
-StepVerifier.create(profile)
-        .assertNext(p -> {
-            assertThat(p.user().id()).isEqualTo(1L);
-            assertThat(p.orders()).isNotEmpty();
-            assertThat(p.orders()).allMatch(o ->
-                    o.userId().equals(1L));
-            assertThat(p.subscription()).isNotNull();
-        })
-        .verifyComplete();
+record Profile(long id, String name) {}
+Mono<Profile> profile = Mono.just(new Profile(7, "Анна"));
 ```
+
+```java
+StepVerifier.create(profile)
+    .assertNext(p -> {
+        assertThat(p.id()).as("id").isEqualTo(7L);
+        assertThat(p.name()).as("name").isEqualTo("Анна");
+    })
+    .verifyComplete();
+```
+
+В примере используется статический импорт `Assertions.assertThat` из AssertJ. Ошибка утверждения завершит тест. Два шага `assertNext` потребовали бы двух элементов. `consumeNextWith` даёт тот же способ проверить одно значение.
 
 ## Q9. Как тестировать сигналы с помощью recordWith?
 
-`recordWith(Supplier<Collection>)` вместе с `expectRecordedMatches` собирает **все** прошедшие элементы в коллекцию и проверяет их разом — как единое целое. Это удобно, когда порядок элементов не гарантирован или когда проверка относится ко всему набору (размер, агрегат, отсутствие дубликатов), а не к каждому элементу по отдельности. Типичная связка: `recordWith(...)` → `thenConsumeWhile(...)` (потребить элементы) → `expectRecordedMatches(...)`.
-
-Для проверки одного элемента подряд достаточно `consumeNextWith` — он работает как `assertNext`, но без агрегации.
+`recordWith` открывает запись значений в коллекцию. Затем сценарий должен потребить нужный участок и проверить накопленное через `expectRecordedMatches` или `consumeRecordedWith`.
 
 ```java
-Flux<Integer> numbers = Flux.range(1, 10)
-        .filter(n -> n % 2 == 0);
-
-List<Integer> collected = new ArrayList<>();
-
-StepVerifier.create(numbers)
-        .recordWith(() -> collected)
-        .thenConsumeWhile(n -> true)           // потребить все элементы
-        .expectRecordedMatches(list ->
-                list.size() == 5 &&
-                list.stream().allMatch(n -> n % 2 == 0))
-        .verifyComplete();
-
-// Или просто через consumeNextWith для одного элемента
-StepVerifier.create(Flux.just("a", "b"))
-        .consumeNextWith(s -> assertThat(s).isEqualTo("a"))
-        .consumeNextWith(s -> assertThat(s).isEqualTo("b"))
-        .verifyComplete();
+Flux<Integer> ids = Flux.just(3, 1, 2);
+// Ожидаем ровно 1, 2, 3 в произвольном порядке, без повторов.
 ```
+
+```java
+StepVerifier.create(ids)
+    .recordWith(ArrayList::new)
+    .expectNextCount(3)
+    .expectRecordedMatches(xs -> xs.size() == 3
+        && xs.containsAll(List.of(1, 2, 3)))
+    .verifyComplete();
+```
+
+Список сохраняет повторы. Если сразу писать в множество, повтор можно потерять. Для конечного источника неизвестной длины возможен `thenConsumeWhile(x -> true)`. На бесконечном потоке сначала ограничьте участок, иначе запись будет расти.
 
 ## Q10. Как тестировать Hot publishers через StepVerifier?
 
-Hot publisher излучает элементы независимо от подписчиков — события «текут» сами по себе, и опоздавший подписчик пропустит то, что прошло до него. Из-за этого нельзя просто `create()` и ждать: к моменту подписки эмиссия может уже закончиться.
-
-**Приём:** управлять эмиссией изнутри сценария через `.then(() -> ...)`. `StepVerifier` сначала подписывается, и только потом, шаг за шагом, мы сами вызываем `emitNext` в нужные моменты — так гонка между подпиской и эмиссией исключается. Источником служит `Sinks` (или `ConnectableFlux`).
+У горячего источника часть событий может возникнуть до подключения теста. Поведение опоздавшего слушателя зависит от буфера и режима повтора. Для проверки живой доставки управляйте моментом отправки.
 
 ```java
-// Тестирование через Sinks
-Sinks.Many<String> sink = Sinks.many().multicast().onBackpressureBuffer();
-
-Flux<String> hotFlux = sink.asFlux();
-
-StepVerifier.create(hotFlux)
-        .then(() -> sink.emitNext("event1", Sinks.EmitFailureHandler.FAIL_FAST))
-        .expectNext("event1")
-        .then(() -> sink.emitNext("event2", Sinks.EmitFailureHandler.FAIL_FAST))
-        .expectNext("event2")
-        .then(() -> sink.emitComplete(Sinks.EmitFailureHandler.FAIL_FAST))
-        .verifyComplete();
+Sinks.Many<String> bus = Sinks.many().multicast().directBestEffort();
 ```
+
+```java
+StepVerifier.create(bus.asFlux())
+    .expectSubscription()
+    .then(() -> bus.tryEmitNext("start").orThrow())
+    .expectNext("start")
+    .then(() -> bus.tryEmitComplete().orThrow())
+    .expectComplete()
+    .verify(limit);
+```
+
+В этом режиме до появления слушателя отправка вернёт `FAIL_ZERO_SUBSCRIBER`. Проверка результата отправки отличает отказ источника от ошибки ожидания. Для `ConnectableFlux` аналогично можно отложить `connect` до установки подписки.
 
 ## Q11. Что такое виртуальное время (Virtual Time) и зачем оно нужно?
 
-**Проблема:** операторы с задержками (`delay`, `interval`, `timeout`) планируют события на реальном времени. Тест, проверяющий таймаут в 30 секунд, честно прождёт 30 секунд — а тестов могут быть сотни.
-
-**Решение:** `VirtualTimeScheduler` подменяет планировщик: время становится управляемой шкалой, которую двигает сам тест. Метод `thenAwait(duration)` «проматывает» виртуальные часы мгновенно, заставляя все запланированные на этот интервал события сработать сразу. Реальное время при этом почти не тратится, а логика поведения проверяется честно.
+Виртуальное время даёт тесту управляемый планировщик `VirtualTimeScheduler`. Переход на пять секунд вперёд запускает задачи, срок которых наступил на этой шкале. Ждать пять реальных секунд не требуется.
 
 ```java
-// БЕЗ виртуального времени — тест выполняется 5 секунд
-StepVerifier.create(Mono.delay(Duration.ofSeconds(5)))
-        .expectNext(0L)
-        .verifyComplete();
-
-// С виртуальным временем — мгновенно
-StepVerifier.withVirtualTime(() -> Mono.delay(Duration.ofSeconds(5)))
-        .thenAwait(Duration.ofSeconds(5))  // "промотать" время
-        .expectNext(0L)
-        .verifyComplete();
+Duration delay = Duration.ofSeconds(5);
 ```
+
+```java
+StepVerifier.withVirtualTime(() -> Mono.delay(delay))
+    .expectSubscription()
+    .expectNoEvent(Duration.ofSeconds(4))
+    .thenAwait(Duration.ofSeconds(1))
+    .expectNext(0L)
+    .expectComplete()
+    .verify(limit);
+```
+
+`thenAwait` допускает события, `expectNoEvent` проверяет их отсутствие. Подписка тоже считается событием. В обычном сценарии без виртуального времени ожидание реальное. Подмена не ускоряет `Thread.sleep`, сеть или независимый планировщик.
 
 ## Q12. Как использовать StepVerifier.withVirtualTime?
 
-`withVirtualTime` принимает **`Supplier<Publisher>`** (лямбду), а не готовый publisher — и это не каприз API. Сначала `StepVerifier` подменяет планировщик на `VirtualTimeScheduler`, и только потом вызывает лямбду — поэтому операторы внутри неё привязываются к виртуальному времени.
-
-Если же создать publisher заранее (вне лямбды), его таймеры уже захватят настоящий планировщик до подмены — и `thenAwait` на них не подействует, тест зависнет на реальной задержке. Это самая частая ошибка при работе с виртуальным временем.
+Передайте фабрику, которая создаёт операторы с таймерами после установки виртуального планировщика.
 
 ```java
-// ПРАВИЛЬНО — Supplier создаёт publisher внутри
-StepVerifier.withVirtualTime(() ->
-        Flux.interval(Duration.ofSeconds(1)).take(3))
-        .thenAwait(Duration.ofSeconds(3))
-        .expectNext(0L, 1L, 2L)
-        .verifyComplete();
-
-// НЕПРАВИЛЬНО — publisher создан до withVirtualTime
-Flux<Long> alreadyCreated = Flux.interval(Duration.ofSeconds(1)).take(3); // НЕ ТАК
-StepVerifier.withVirtualTime(() -> alreadyCreated); // виртуальное время не работает
+Duration period = Duration.ofSeconds(1);
+Flux<Long> prepared = Flux.interval(period).take(3);
 ```
+
+```java
+StepVerifier.withVirtualTime(() -> Flux.interval(period).take(3))
+    .thenAwait(Duration.ofSeconds(3))
+    .expectNext(0L, 1L, 2L)
+    .expectComplete()
+    .verify(limit);
+```
+
+У `prepared` планировщик мог сохраниться ещё при сборке. Лямбда `() -> prepared` возвращает тот же объект. Перенесите сборку `interval` в фабрику. Для явно переданных планировщиков обеспечьте использование одних и тех же виртуальных часов.
 
 ## Q13. Как тестировать delayElements и interval?
 
-Оба оператора растягивают эмиссию во времени, поэтому тестируются под `withVirtualTime` с чередованием `thenAwait` и `expectNext`. Логика одинаковая: промотать время → проверить, что пришло.
-
-- `delayElements(d)` — задерживает **каждый** элемент на `d`. После первого `thenAwait` приходит первый элемент, после второго — второй, и так далее.
-- `interval(d)` — выдаёт счётчик `0, 1, 2, ...` каждые `d`. Можно промотать сразу весь интервал и проверить всю пачку.
+`delayElements(d)` задерживает выдачу каждого значения исходной последовательности. `Flux.interval(d)` сам генерирует числа типа `Long`, начиная с нуля через один период.
 
 ```java
-// delayElements — задержка каждого элемента
-StepVerifier.withVirtualTime(() ->
-        Flux.just("a", "b", "c")
-            .delayElements(Duration.ofSeconds(1)))
-        .thenAwait(Duration.ofSeconds(1))
-        .expectNext("a")
-        .thenAwait(Duration.ofSeconds(1))
-        .expectNext("b")
-        .thenAwait(Duration.ofSeconds(1))
-        .expectNext("c")
-        .verifyComplete();
-
-// interval — периодические события
-StepVerifier.withVirtualTime(() ->
-        Flux.interval(Duration.ofMinutes(1)).take(5))
-        .thenAwait(Duration.ofMinutes(5))
-        .expectNext(0L, 1L, 2L, 3L, 4L)
-        .verifyComplete();
+Duration tick = Duration.ofSeconds(1);
+// Сравниваем Flux.just("a", "b").delayElements(tick)
+// и Flux.interval(tick).take(2) при достаточном спросе.
 ```
+
+```java
+StepVerifier.withVirtualTime(() -> Flux.just("a", "b").delayElements(tick))
+    .thenAwait(tick).expectNext("a")
+    .thenAwait(tick).expectNext("b")
+    .expectComplete().verify(limit);
+
+StepVerifier.withVirtualTime(() -> Flux.interval(tick).take(2))
+    .thenAwait(tick.multipliedBy(2)).expectNext(0L, 1L)
+    .expectComplete().verify(limit);
+```
+
+Если тест обязан заметить преждевременную выдачу, добавьте `expectSubscription` и `expectNoEvent` на интервал до первого срока. Для неограниченного `interval` задайте отмену либо ограничьте число тиков.
 
 ## Q14. Как тестировать timeout с виртуальным временем?
 
-Оператор `timeout(d)` бросает `TimeoutException`, если источник молчит дольше `d`. Виртуальное время позволяет проверить оба сценария мгновенно:
-
-- **Таймаут сработал** — источник, который никогда не отвечает (`Mono.never()`), плюс промотка времени за порог таймаута. Ожидаем `TimeoutException`.
-- **Уложились в срок** — источник отдаёт значение раньше порога; промотка до момента эмиссии даёт нормальный результат без ошибки.
+Проверяйте отдельно молчание до истечения срока и ответ, который поступил раньше. Без запасного источника `timeout` сообщает о просрочке через `onError`.
 
 ```java
-// Тест: операция должна завершиться с TimeoutException
-StepVerifier.withVirtualTime(() ->
-        Mono.<String>never()           // никогда не завершается
-            .timeout(Duration.ofSeconds(10)))
-        .thenAwait(Duration.ofSeconds(10))  // промотать время до таймаута
-        .verifyError(TimeoutException.class);
-
-// Тест: операция завершается РАНЬШЕ таймаута
-StepVerifier.withVirtualTime(() ->
-        Mono.just("ok")
-            .delayElement(Duration.ofSeconds(3))
-            .timeout(Duration.ofSeconds(10)))
-        .thenAwait(Duration.ofSeconds(3))
-        .expectNext("ok")
-        .verifyComplete();
+Duration deadline = Duration.ofSeconds(10);
+// Один источник молчит, другой возвращает "ok" через три секунды.
 ```
+
+```java
+StepVerifier.withVirtualTime(() -> Mono.never().timeout(deadline))
+    .expectSubscription()
+    .expectNoEvent(Duration.ofSeconds(9))
+    .thenAwait(Duration.ofSeconds(1))
+    .expectError(TimeoutException.class)
+    .verify(limit);
+
+StepVerifier.withVirtualTime(() -> Mono.just("ok")
+        .delayElement(Duration.ofSeconds(3)).timeout(deadline))
+    .thenAwait(Duration.ofSeconds(3))
+    .expectNext("ok")
+    .expectComplete().verify(limit);
+```
+
+Здесь `TimeoutException` из `java.util.concurrent`. При `timeout(deadline, Mono.just("cached"))` в первом сценарии ожидайте запасное значение. В обоих случаях реальный предел `verify(limit)` защищает тест от зависания.
 
 ## Q15. Что такое TestPublisher и когда его использовать?
 
-`TestPublisher<T>` — это «ручной» источник, которым управляет тест: вы сами решаете, что и когда эмитировать. Если `StepVerifier` — это про проверку получателя сигналов, то `TestPublisher` — про точное управление их отправителем.
-
-**Сценарии применения:**
-- Подать асинхронное событие именно в тот момент, когда нужно по сценарию.
-- Проверить реакцию потребителя на конкретную, в том числе нештатную, последовательность сигналов.
-- Тестировать backpressure и нарушения спецификации Reactive Streams (см. Q17–Q18).
-
-Часто `TestPublisher` и `StepVerifier` работают в паре: первый эмитирует сигналы внутри `.then(...)`, второй их проверяет.
+`TestPublisher` позволяет вручную отправлять сигналы на вход проверяемой цепочки. `StepVerifier` наблюдает её выход. Так можно воспроизвести ошибку после конкретного элемента, проверить отмену или увидеть запросы оператора.
 
 ```java
-TestPublisher<String> publisher = TestPublisher.create();
-
-StepVerifier.create(publisher.flux().map(String::toUpperCase))
-        .then(() -> publisher.emit("hello", "world"))
-        .expectNext("HELLO", "WORLD")
-        .then(publisher::complete)
-        .verifyComplete();
+TestPublisher<String> input = TestPublisher.create();
+Flux<String> output = input.flux().map(String::toUpperCase);
 ```
+
+```java
+StepVerifier.create(output)
+    .then(() -> input.emit("a", "b"))
+    .expectNext("A", "B")
+    .expectComplete().verify(limit);
+```
+
+`emit` уже включает завершение. Для продолжения выдачи используйте `next`. По умолчанию `create()` даёт горячий источник, поэтому управляйте им после подписки.
 
 ## Q16. Как эмитировать элементы и ошибки через TestPublisher?
 
-У `TestPublisher` есть несколько методов эмиссии, и важно понимать, какой сигнал каждый из них шлёт:
-
-- `next(...)` — один или несколько `onNext`, поток остаётся открытым.
-- `complete()` — `onComplete`, успешное завершение.
-- `error(ex)` — `onError`, завершение с ошибкой.
-- `emit(...)` — сокращение: `next(...)` плюс `complete()` одним вызовом.
-
-В сценарии `StepVerifier` эти вызовы оборачивают в `.then(() -> ...)`, чтобы они срабатывали в нужный момент — уже после подписки.
+`next` посылает одно или несколько значений и оставляет источник открытым. `complete` завершает его успешно, `error` передаёт ошибку. `emit` объединяет выдачу значений и успешное завершение.
 
 ```java
-TestPublisher<Integer> publisher = TestPublisher.create();
-
-// Эмитировать элементы
-publisher.next(1);
-publisher.next(2, 3, 4);
-
-// Завершить успешно
-publisher.complete();
-
-// Завершить с ошибкой
-publisher.error(new RuntimeException("test error"));
-
-// emit = next + complete
-publisher.emit(1, 2, 3);
-
-// В StepVerifier
-StepVerifier.create(publisher.flux())
-        .then(() -> publisher.next(10))
-        .expectNext(10)
-        .then(() -> publisher.error(new IllegalStateException("oops")))
-        .verifyError(IllegalStateException.class);
+TestPublisher<Integer> input = TestPublisher.create();
+// Получатель должен увидеть 10 и затем IllegalStateException.
 ```
+
+```java
+StepVerifier.create(input.flux())
+    .then(() -> input.next(10))
+    .expectNext(10)
+    .then(() -> input.error(new IllegalStateException("closed")))
+    .expectError(IllegalStateException.class)
+    .verify(limit);
+```
+
+Для успешного случая создайте другой источник. Вызов `input.emit(10, 20)` на открытом источнике соответствует `input.next(10, 20).complete()`.
 
 ## Q17. Как тестировать backpressure через TestPublisher?
 
-Здесь `TestPublisher` решает две задачи. Первая — играть роль источника, у которого тест точно контролирует запросы: `StepVerifier.create(flux, n)` задаёт начальный `request(n)`, а `thenRequest(...)` досыпает спрос — так проверяется, что цепочка отдаёт ровно столько, сколько запрошено. Вторая — проверить **сам контракт спроса** методами `assertMinRequested` / `assertMaxRequested`: убедиться, что подписчик действительно запросил столько, сколько ожидалось.
-
-Если же нужно смоделировать **нарушителя** backpressure (источник эмитит больше запрошенного), берут `TestPublisher.Violation.REQUEST_OVERFLOW` через `createNoncompliant` (см. Q18) — так проверяют, что защитный оператор корректно реагирует на overflow.
+При прямой подписке задайте начальный спрос и измеряйте его остаток до отправки следующей порции. В стандартном `TestPublisher.create()` методы `assertMinRequested` и `assertMaxRequested` проверяют текущие границы у активных подписчиков.
 
 ```java
-// Проверить что оператор корректно обрабатывает backpressure
-TestPublisher<Integer> publisher = TestPublisher.create();
-
-StepVerifier.create(publisher.flux(), 1) // запросить только 1 элемент
-        .then(() -> publisher.next(1))
-        .expectNext(1)
-        .thenRequest(2)                  // затем ещё 2
-        .then(() -> publisher.next(2, 3))
-        .expectNext(2, 3)
-        .thenCancel()
-        .verify();
-
-// Проверить что подписчик сделал правильное число запросов
-publisher.assertMinRequested(1);
-publisher.assertMaxRequested(Long.MAX_VALUE);
+TestPublisher<Integer> input = TestPublisher.create();
+// Один слушатель. Сначала разрешено одно значение, после него ещё два.
 ```
+
+```java
+StepVerifier.create(input.flux(), 1)
+    .then(() -> input.assertMinRequested(1).assertMaxRequested(1))
+    .then(() -> input.next(1))
+    .expectNext(1)
+    .then(() -> input.assertMaxRequested(0))
+    .thenRequest(2)
+    .then(() -> input.assertMinRequested(2).assertMaxRequested(2))
+    .then(() -> input.next(2, 3))
+    .expectNext(2, 3)
+    .thenCancel().verify(limit);
+input.assertCancelled();
+```
+
+После отмены уже нельзя восстановить историю запросов этими двумя проверками. Для истории добавьте `doOnRequest` на интересующей границе. Оператор с предварительной выборкой может запросить больше, чем конечный получатель.
 
 ## Q18. Как создать TestPublisher без соблюдения спецификации Reactive Streams?
 
-По умолчанию `TestPublisher` сам соблюдает спецификацию `Reactive Streams` и бросает исключение, если попытаться её нарушить (эмитировать `null`, превысить спрос, продолжить после `complete`). Но иногда именно нарушитель и нужен — чтобы проверить, как поведёт себя ваш оператор, столкнувшись с некорректным источником.
+Для проверки защиты от некорректного источника выберите конкретные нарушения через `TestPublisher.createNoncompliant`.
 
-`TestPublisher.createNoncompliant(Violation...)` отключает соответствующие проверки. Доступные нарушения:
-- `ALLOW_NULL` — разрешить эмиссию `null`.
-- `REQUEST_OVERFLOW` — эмитировать больше, чем запрошено.
-- `DEFER_CANCELLATION` — игнорировать `cancel` и продолжать эмиссию, как будто отмена «не успела».
-- `CLEANUP_ON_TERMINATE` — слать терминальные сигналы (`complete`/`error`/`emit`) повторно.
+- `ALLOW_NULL` допускает значение `null`.
+- `REQUEST_OVERFLOW` допускает передачу сверх спроса.
+- `DEFER_CANCELLATION` моделирует запоздалую реакцию на отмену.
+- `CLEANUP_ON_TERMINATE` допускает повторные терминальные сигналы.
 
-```java
-// Нарушение: эмитировать null (обычно запрещено)
-TestPublisher<String> noncompliant = TestPublisher.createNoncompliant(
-        TestPublisher.Violation.ALLOW_NULL);
+Например, `TestPublisher.<Integer>createNoncompliant(TestPublisher.Violation.REQUEST_OVERFLOW)` позволяет отправить вторую запись после запроса одной. Проверьте реакцию оператора и наличие переполнения через `assertRequestOverflow`.
 
-// Нарушение: эмитировать больше чем запрошено (overflow)
-TestPublisher<Integer> overflowing = TestPublisher.createNoncompliant(
-        TestPublisher.Violation.REQUEST_OVERFLOW);
-
-// Нарушение: продолжить эмиссию после cancel
-TestPublisher<String> afterCancel = TestPublisher.createNoncompliant(
-        TestPublisher.Violation.DEFER_CANCELLATION);
-```
+У обычного горячего `TestPublisher.create()` попытка передать значение активному слушателю без спроса приводит к сигналу ошибки этому слушателю. Не рассчитывайте поймать все нарушения через `try/catch` вокруг `next`.
 
 ## Q19. Что такое WebTestClient?
 
-`WebTestClient` — реактивный тестовый HTTP-клиент для `Spring WebFlux`, аналог `MockMvc` из мира MVC. Он позволяет дёрнуть эндпоинт и проверить статус, заголовки и тело ответа через текучий (fluent) API, не блокируя поток.
+`WebTestClient` из Spring Test выполняет HTTP-запрос и предоставляет проверки статуса, заголовков и тела. Клиент использует WebClient. Тестовый вызов `exchange()` синхронно ожидает ответ с ограничением времени, а потоковое тело можно читать по мере поступления.
 
-Главное его удобство — выбор уровня изоляции под нужную скорость и достоверность теста:
-- **Без сервера, только контроллер** — `bindToController(...)`, `bindToRouterFunction(...)`. Быстро, для unit-тестов веб-слоя.
-- **Реальный сервер** — `bindToServer(...)`. Медленнее, но проверяет настоящий HTTP-стек.
-- **Полный контекст Spring Boot** — `@AutoConfigureWebTestClient`. Клиент уже сконфигурирован и готов к `@Autowired`.
+- `bindToController` и `bindToRouterFunction` подключают контроллер или маршруты без сетевого сервера.
+- `bindToApplicationContext` использует веб-конфигурацию контекста.
+- `bindToServer` направляет запросы на работающий сервер. Это способ проверить реальный транспорт.
+
+В Spring Boot можно воспользоваться автоконфигурацией тестового клиента через `@AutoConfigureWebTestClient` при наличии подходящего веб-контекста и тестового модуля. Для обычных запросов приложения используйте `WebClient`.
 
 ## Q20. Как настроить WebTestClient для тестирования WebFlux-контроллера?
 
-Самый частый подход — срез `@WebFluxTest(Controller.class)`: Spring поднимает **только** веб-слой (один контроллер), а зависимости подставляют `@MockitoBean` (бывший `@MockBean`: устарел с Boot 3.4, удалён в Boot 4). Это быстро и изолированно. `WebTestClient` при этом уже сконфигурирован — достаточно `@Autowired`.
-
-Альтернатива для функциональных эндпоинтов (`RouterFunction`) — собрать клиент вручную через `bindToRouterFunction(...)`, без контекста Spring вообще.
-
-Сценарий теста единообразный: настроить мок (`given(...)`) → `webTestClient.get()...exchange()` → проверить ответ.
+Для среза Spring Boot 4 с аннотированным контроллером используйте `@WebFluxTest`. Срез подключает веб-инфраструктуру и выбранные веб-компоненты. Зависимости сервиса можно заменить через `@MockitoBean` из Spring Framework. Аннотацию Boot `@MockBean` объявили устаревшей в 3.4 и убрали в 4.0.
 
 ```java
-// Вариант 1: без сервера — только контроллер
-@ExtendWith(SpringExtension.class)
-@WebFluxTest(UserController.class)
-class UserControllerTest {
+// Контракт контроллера и зависимость для теста без сетевого сервера
+record UserDto(long id, String name) {}
+interface UserService { Mono<UserDto> findById(long id); }
 
-    @Autowired
-    private WebTestClient webTestClient;
-
-    @MockitoBean
-    private UserService userService;
-
-    @Test
-    void findById_shouldReturnUser() {
-        UserDto user = new UserDto(1L, "Alice");
-        given(userService.findById(1L)).willReturn(Mono.just(user));
-
-        webTestClient.get()
-                .uri("/api/v1/users/1")
-                .exchange()
-                .expectStatus().isOk()
-                .expectBody(UserDto.class)
-                .isEqualTo(user);
+@RestController
+record UserController(UserService service) {
+    @GetMapping("/users/{id}")
+    Mono<UserDto> find(@PathVariable("id") long id) {
+        return service.findById(id);
     }
 }
+```
 
-// Вариант 2: функциональный роутер
-@Test
-void routerFunction_test() {
-    WebTestClient client = WebTestClient
-            .bindToRouterFunction(userRoutes(userHandler))
-            .build();
+```java
+@WebFluxTest(UserController.class)
+class UserControllerTest {
+    @Autowired WebTestClient client;
+    @MockitoBean UserService service;
 
-    client.get().uri("/api/v1/users")
-            .exchange()
-            .expectStatus().isOk();
+    @Test
+    void readsUser() {
+        var user = new UserDto(1L, "Alice");
+        given(service.findById(1L)).willReturn(Mono.just(user));
+        client.get().uri("/users/1").exchange()
+            .expectStatus().isOk()
+            .expectBody(UserDto.class).isEqualTo(user);
+    }
 }
 ```
+
+Тест предполагает доступный маршрут. Если включена защита, настройте тестового пользователя под правила приложения. Для функционального маршрута можно собрать `WebTestClient.bindToRouterFunction(routes).build()` с готовым объектом маршрутов.
 
 ## Q21. Как проверить тело ответа через WebTestClient?
 
-После `exchange()` тело проверяют одним из трёх способов — по тому, что важнее проверить:
+После `exchange()` проверьте статус и выберите способ сравнения тела. Для типизированного ответа подойдёт `expectBody(UserDto.class).isEqualTo(expectedUser)`. Для списка доступны `expectBodyList(UserDto.class).hasSize(3).contains(expectedUser)`. Эти проверки зависят от декодирования и равенства объектов.
 
-- **Типизированный объект** — `expectBody(Type.class)`, дальше `isEqualTo(...)` (сравнить целиком) или `value(obj -> ...)` (проверить отдельные поля через AssertJ).
-- **Список** — `expectBodyList(Type.class)` с проверками `hasSize`, `contains` и т.п.
-- **Сырой JSON** — `expectBody().jsonPath("$.field")...`, когда десериализовать в DTO не нужно или проверяется структура ошибки.
+```json
+{
+  "id": 1,
+  "name": "Alice"
+}
+```
 
-Статус ответа проверяют до тела: `expectStatus().isOk()`, `isNotFound()` и т.д.
+Если контракт требует ровно такой JSON, сравните весь документ в строгом режиме Spring Framework 6.2+.
 
 ```java
-// Проверить один объект
-webTestClient.get()
-        .uri("/api/v1/users/1")
-        .exchange()
-        .expectStatus().isOk()
-        .expectBody(UserDto.class)
-        .value(user -> {
-            assertThat(user.id()).isEqualTo(1L);
-            assertThat(user.name()).isEqualTo("Alice");
-        });
-
-// Проверить список
-webTestClient.get()
-        .uri("/api/v1/users")
-        .exchange()
-        .expectStatus().isOk()
-        .expectBodyList(UserDto.class)
-        .hasSize(3)
-        .contains(new UserDto(1L, "Alice"));
-
-// Проверить JSON напрямую
-webTestClient.get()
-        .uri("/api/v1/users/1")
-        .exchange()
-        .expectBody()
-        .jsonPath("$.id").isEqualTo(1)
-        .jsonPath("$.name").isEqualTo("Alice");
-
-// Проверить статус ошибки
-webTestClient.get()
-        .uri("/api/v1/users/999")
-        .exchange()
-        .expectStatus().isNotFound()
-        .expectBody()
-        .jsonPath("$.message").isEqualTo("User not found: 999");
+String expected = """
+    {"id":1,"name":"Alice"}
+    """;
+client.get().uri("/users/1").exchange()
+    .expectStatus().isOk()
+    .expectBody().json(expected, JsonCompareMode.STRICT);
 ```
+
+Используйте `org.springframework.test.json.JsonCompareMode` и библиотеку JSONassert в тестовых зависимостях. Строгий режим обнаружит лишние поля и перестановку элементов массива. Расположение полей объекта значения не имеет. Точечный `jsonPath("$.name").isEqualTo("Alice")` полезен, когда проверяют только имя. Он не проверяет остальные поля. Для ошибки аналогично задайте ожидаемый статус и документ ошибки.
 
 ## Q22. Как тестировать SSE через WebTestClient?
 
-SSE-эндпоинт (`text/event-stream`) возвращает **бесконечный** или долгоживущий поток, поэтому обычное `expectBody()` не подойдёт — оно ждало бы завершения, которого нет. Решение — получить тело как реактивный поток и подключить к нему `StepVerifier`:
+В долгоживущем SSE-ответе не ждите конца тела. Проверьте статус и тип содержимого, получите `Flux` декодированных событий и определите конечный сценарий теста.
 
-1. Запросить с `accept(MediaType.TEXT_EVENT_STREAM)`.
-2. После `exchange()` взять `returnResult(Type.class).getResponseBody()` — это `Flux` событий.
-3. Ограничить поток через `take(n)` и передать в `StepVerifier::create`.
-4. Проверить нужные события и обязательно завершить `thenCancel()` — иначе подписка повиснет на бесконечном потоке.
+```text
+GET /events
+Accept: text/event-stream
+
+data: ready
+
+data: updated
+
+Соединение остаётся открытым.
+```
 
 ```java
-@Test
-void streamEvents_shouldReturnSse() {
-    webTestClient.get()
-            .uri("/api/v1/events")
-            .accept(MediaType.TEXT_EVENT_STREAM)
-            .exchange()
-            .expectStatus().isOk()
-            .returnResult(String.class)
-            .getResponseBody()
-            .take(3)                     // взять первые 3 события
-            .as(StepVerifier::create)
-            .expectNextCount(3)
-            .thenCancel()
-            .verify();
-}
+Flux<String> events = client.get().uri("/events")
+    .accept(MediaType.TEXT_EVENT_STREAM)
+    .exchange()
+    .expectStatus().isOk()
+    .expectHeader().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM)
+    .returnResult(String.class).getResponseBody();
 
-// Тест SSE с проверкой содержимого
-@Test
-void priceStream_shouldReceivePrices() {
-    webTestClient.get()
-            .uri("/api/v1/prices")
-            .accept(MediaType.TEXT_EVENT_STREAM)
-            .exchange()
-            .returnResult(PriceDto.class)
-            .getResponseBody()
-            .take(5)
-            .as(StepVerifier::create)
-            .expectNextMatches(p -> p.amount().compareTo(BigDecimal.ZERO) > 0)
-            .expectNextCount(4)
-            .thenCancel()
-            .verify();
-}
+StepVerifier.create(events)
+    .expectNext("ready", "updated")
+    .thenCancel().verify(limit);
 ```
+
+Альтернативный сценарий для отдельного запроса использует `events.take(2)`, ожидает два значения и завершение. `take` сам отменит исходную подписку после второй записи. Если важны поля `id` и `event`, декодируйте `ServerSentEvent` с указанием параметра типа. Для проверки реального разрыва соединения понадобится тест с сервером.
 
 ## Q23. Как проверить, что publisher соблюдает backpressure?
 
-Идея проверки backpressure — **управлять спросом вручную** и убеждаться, что publisher отдаёт ровно столько, сколько запрошено, не больше.
-
-`StepVerifier.create(flux, initialRequest)` задаёт начальный `request(n)` (вместо безлимитного по умолчанию). Дальше `thenRequest(n)` досыпает спрос порциями, а `thenRequest(Long.MAX_VALUE)` снимает ограничение. Между запросами `expectNext` проверяет, что пришли именно те элементы. Для кастомного источника дополнительно подтверждают спрос через `TestPublisher.assertMinRequested(...)`.
+Проверьте, что источник выдаёт не больше запрошенного. Разрешённое число элементов может превышать фактическое, если источник завершился раньше.
 
 ```java
-Flux<Integer> flux = Flux.range(1, 10);
-
-StepVerifier.create(flux, 3)  // запросить только 3 элемента
-        .expectNext(1, 2, 3)
-        .thenRequest(2)        // запросить ещё 2
-        .expectNext(4, 5)
-        .thenRequest(Long.MAX_VALUE) // запросить всё остальное
-        .expectNext(6, 7, 8, 9, 10)
-        .verifyComplete();
-
-// Проверить, что кастомный publisher не отправляет лишнего
-TestPublisher<Integer> controlled = TestPublisher.create();
-StepVerifier.create(controlled.flux(), 1)
-        .then(() -> {
-            controlled.assertMinRequested(1);
-            controlled.next(1);
-        })
-        .expectNext(1)
-        .thenCancel()
-        .verify();
+Flux<Integer> source = Flux.range(1, 5);
+// Проверяем выдачу двумя порциями, сначала три числа, потом два.
 ```
+
+```java
+StepVerifier.create(source, 3)
+    .expectNext(1, 2, 3)
+    .thenRequest(2)
+    .expectNext(4, 5)
+    .expectComplete().verify(limit);
+```
+
+По умолчанию `create(source)` запрашивает `Long.MAX_VALUE`. Для паузы можно начать с нулевого спроса и вызвать `thenRequest` позже. У асинхронного источника добавьте проверку отсутствия преждевременных сигналов на известном интервале. Один сценарий не заменяет проверку совместимости собственного источника через TCK.
 
 ## Q24. Как тестировать onBackpressureDrop через StepVerifier?
 
-`onBackpressureDrop(consumer)` отбрасывает элементы, которые не помещаются в текущий спрос, и передаёт каждый отброшенный в callback. Отсюда стратегия теста: ограничить спрос, проверить, что получены **только** запрошенные элементы, а **всё остальное** попало в drop-callback.
-
-1. Завести список `dropped` и передать его как callback `onBackpressureDrop(dropped::add)`.
-2. Запросить ограниченное число элементов (`create(flux, 5)`), проверить их через `expectNext`, оборвать `thenCancel()`.
-3. После `verify()` — убедиться, что в `dropped` лежат именно отброшенные элементы.
+`onBackpressureDrop` запрашивает данные без ограничения у входа и отбрасывает значения при отсутствии выходного спроса. Проверьте оба набора и дождитесь завершения конечного входа.
 
 ```java
-@Test
-void backpressureDrop_shouldDropExcessElements() {
-    List<Integer> dropped = new ArrayList<>();
-
-    Flux<Integer> flux = Flux.range(1, 100)
-            .onBackpressureDrop(dropped::add);
-
-    StepVerifier.create(flux, 5)  // запросить только 5
-            .expectNext(1, 2, 3, 4, 5)
-            .thenCancel()
-            .verify();
-
-    // Элементы 6-100 должны быть сброшены
-    assertThat(dropped).containsExactlyElementsOf(
-            IntStream.rangeClosed(6, 100).boxed().toList());
-}
+List<Integer> dropped = new ArrayList<>();
+Flux<Integer> values = Flux.range(1, 100).onBackpressureDrop(dropped::add);
+// Получатель запросит только пять элементов.
 ```
+
+```java
+StepVerifier.create(values, 5)
+    .expectNext(1, 2, 3, 4, 5)
+    .expectComplete().verify(limit);
+assertThat(dropped).containsExactlyElementsOf(
+    IntStream.rangeClosed(6, 100).boxed().toList());
+```
+
+При `thenCancel()` сразу после пятёрки диапазон может вообще не произвести оставшиеся 95 значений. Пустой список в таком тесте не доказывает ошибку оператора.
 
 ## Q25. Почему нельзя вызывать block() в тестах Spring WebFlux?
 
-Потому что `block()` блокирует поток до завершения publisher, а в `WebFlux` всё крутится на нескольких потоках event loop (`Netty`, `reactor-http-nio-*`). Заблокировать такой поток — значит застопорить обработку всех остальных запросов. Поэтому потоки event loop помечены как `NonBlocking`, и `block()` на них Reactor пресекает сразу: `IllegalStateException: block()/blockFirst()/blockLast() are blocking, which is not supported in thread reactor-xxx`.
-
-Важный нюанс: сам поток JUnit — обычный, и `block()` прямо в тесте технически отработает без исключения. Плохим тест делает другое: `block()` вытаскивает одно значение, теряя сигналы (тип завершения, порядок, ошибки), виснет на бесконечных потоках и не дружит с виртуальным временем. А тот же код, оказавшись на `NonBlocking`-потоке (внутри реактивной цепочки или обработчика WebFlux), упадёт с исключением выше.
-
-**Правильно:** не извлекать значение через `block()`, а проверять поток как поток — через `StepVerifier`. Если блокирующее извлечение неизбежно внутри реактивной цепочки, его уводят с event loop на `Schedulers.boundedElastic()`.
+Вопрос сформулирован слишком категорично. На обычном потоке JUnit вызов `Mono.block(Duration)` допустим. Он подписывается, возвращает значение либо `null` при пустом завершении и пробрасывает ошибку. Каждый вызов может запустить работу повторно.
 
 ```java
-// ПЛОХО — block() отработает (поток JUnit обычный), но проверит лишь значение:
-// сигналы и тайминги мимо, а на NonBlocking-потоке такой вызов падает
-@Test
-void bad() {
-    UserDto user = userController.getById(1L).block();
-    assertThat(user.name()).isEqualTo("Alice");
-}
-
-// ПРАВИЛЬНО — через StepVerifier
-@Test
-void good() {
-    StepVerifier.create(userController.getById(1L))
-            .assertNext(user -> assertThat(user.name()).isEqualTo("Alice"))
-            .verifyComplete();
-}
-
-// Блокирующий шаг внутри реактивной цепочки уводят с event loop:
-// mono.publishOn(Schedulers.boundedElastic()).map(v -> blockingCall(v))
+Mono<Long> result = Mono.delay(Duration.ofMillis(10));
+// Сравниваем вызов result.block() в JUnit и внутри map на Schedulers.parallel().
 ```
+
+Блокирующее ожидание на потоке с признаком `NonBlocking`, например в цикле событий Reactor Netty, может привести к `IllegalStateException`. Ожидание мешало бы обрабатывать другие задачи. Оптимизированные источники с уже готовым значением могут обойтись без ожидания, поэтому пример с `Mono.just` не доказывает безопасность блокировки.
+
+Для композиции асинхронных операций используйте `flatMap`. Для неизбежного синхронного вызова подходит `Mono.fromCallable(() -> blockingCall()).subscribeOn(Schedulers.boundedElastic())`. Проверяйте сигналы через `StepVerifier` из тестового потока. Сам `verify` тоже ждёт результат.
 
 ## Q26. Что произойдёт, если не вызвать verify() / verifyComplete()?
 
-Тест **молча пройдёт, ничего не проверив** — и это коварнее, чем падение. Цепочка `StepVerifier` ленивая: до `verify()` / `verifyComplete()` подписки на publisher нет, а значит, нет ни прогона потока, ни сравнения сигналов. Все `expectNext` остаются лишь описанием, которое никто не выполнил.
-
-Опасность в том, что зелёный тест создаёт ложную уверенность: код может быть сломан, а тест этого не заметит. **Подводный камень:** последним звеном цепочки `StepVerifier` всегда должен быть терминальный вызов — `verify()`, `verifyComplete()`, `verifyError(...)` или `verifyErrorMessage(...)`.
+Рассмотрим тест, где нет ни одного запускающего вызова.
 
 ```java
-// НЕПРАВИЛЬНО — verify() не вызван, тест ничего не проверяет
-@Test
-void bad() {
-    StepVerifier.create(mono)
-            .expectNext("expected"); // создали верификатор, но не запустили!
-}
-
-// ПРАВИЛЬНО — обязательно завершить цепочку вызовом verify
-@Test
-void good() {
-    StepVerifier.create(mono)
-            .expectNext("expected")
-            .verifyComplete(); // обязательно!
-}
-
-// Также: verifyError(Class), verifyErrorMessage(String)
+Mono<String> result = Mono.defer(() -> Mono.just("actual"));
+StepVerifier.create(result).expectNext("expected").expectComplete();
 ```
+
+Этот сценарий только описан. Подписки и сравнения значений не будет. Завершите выражение вызовом `verify(limit)`, и тест покажет несовпадение. Формы `verifyComplete` и `verifyError` также запускают проверку.
+
+Отдельный случай даёт `verifyLater()`. Он начинает подписку без ожидания итога. Сохраните возвращённый объект и вызовите на нём `verify`, чтобы дождаться результата и получить ошибку проверки.
 
 ## Q27. Как тестировать реактивные методы с @Transactional?
 
-В реактивном стеке транзакция привязана к контексту подписки (Reactor Context), а не к потоку, поэтому нужен **реактивный** `TransactionManager` (`R2dbcTransactionManager`), а не классический потоко-локальный. Срез `@DataR2dbcTest` поднимает только слой данных и подставляет его автоматически, а `@Transactional` на тестовом классе откатывает изменения после каждого теста — БД остаётся чистой (реактивные транзакции в тестовом `@Transactional` поддерживаются со Spring Framework 6.1).
-
-**Подводный камень:** обычный `@Transactional` из JDBC-мира с блокирующим менеджером в реактивном коде не сработает — транзакция просто не «подхватится» цепочкой. Сам тест по-прежнему строится на `StepVerifier`.
+Различайте транзакцию сервиса и транзакцию тестового фреймворка. Реактивный метод Spring с `@Transactional` вызывайте через управляемый прокси и подпишитесь на результат. Для R2DBC нужен `ReactiveTransactionManager`, например `R2dbcTransactionManager`. Участники одной транзакции получают её через Reactor Context.
 
 ```java
-@DataR2dbcTest
-@Transactional
-class UserRepositoryTest {
-
-    @Autowired
-    private UserRepository userRepository;
-
-    @Test
-    void save_shouldPersistUser() {
-        User user = new User(null, "testuser", "test@example.com");
-
-        StepVerifier.create(
-                userRepository.save(user)
-                        .flatMap(saved -> userRepository.findById(saved.id()))
-        )
-                .assertNext(found -> {
-                    assertThat(found.username()).isEqualTo("testuser");
-                    assertThat(found.id()).isNotNull();
-                })
-                .verifyComplete();
-    }
+// Сервис работает с R2DBC. Требуется проверить собственный откат сервиса.
+interface Orders {
+    // После первой вставки вторая операция завершается ошибкой.
+    @Transactional
+    Mono<Void> savePair(String key);
 }
 ```
+
+Вызовите `StepVerifier.create(orders.savePair(key)).expectError(DuplicateKeyException.class).verify(limit)` на отдельном тестовом наборе с гарантированным конфликтом второй записи. Проверьте, что до вызова первой записи не было. После ошибки из независимой подписки убедитесь через `StepVerifier.create(repository.findByKey(key)).expectComplete().verify(limit)`, что первая запись отсутствует. Нужен сценарий, где первая операция действительно выполняется. Внешний принудительный откат замаскировал бы отсутствие транзакции сервиса.
+
+Для отдельной задачи, изоляции успешной проверки репозитория, можно явно пометить охватывающую транзакцию на откат.
+
+```java
+var tx = TransactionalOperator.create(reactiveManager);
+var check = tx.execute(status -> {
+    status.setRollbackOnly();
+    return repository.save(order)
+        .flatMap(saved -> repository.findByKey(saved.key()));
+});
+StepVerifier.create(check)
+    .assertNext(found -> assertThat(found.key()).isEqualTo(order.key()))
+    .expectComplete().verify(limit);
+```
+
+Проверьте отсутствие новой записи после завершения `check` отдельным чтением. Это предполагает общий менеджер, уникальный ключ и участие всех операций в одной транзакции. Отдельная подписка внутри сервиса или `REQUIRES_NEW` может нарушить это условие.
+
+`@DataR2dbcTest` загружает срез данных. Для сервиса добавьте нужную конфигурацию. Стандартный `TransactionalTestExecutionListener` ожидает `PlatformTransactionManager`. Аннотация `@Transactional` на самом тесте не даёт автоматического отката операций R2DBC.
 
 ## Q28. Как правильно замокать реактивные зависимости через Mockito?
 
-Реактивный метод возвращает не значение, а `Mono`/`Flux`, поэтому в `given(...).willReturn(...)` подставляют именно publisher, а не «голый» объект. Главное — выбрать правильный пустой/наполненный тип под сценарий:
-
-- найдено — `Mono.just(value)`;
-- не найдено — `Mono.empty()` (а не `null`! `null` сломает цепочку с NPE);
-- ошибка — `Mono.error(ex)`;
-- коллекция — `Flux.just(...)`.
-
-Результат всё равно проверяют через `StepVerifier`, а не `block()`. Дополнительных библиотек не нужно: Mockito работает с `Mono`/`Flux` как с обычными возвращаемыми объектами.
+Задайте возвращаемый объект того типа, который объявлен в контракте. Для метода поиска это может быть `Mono` со значением, пустым завершением или ошибкой. Для нескольких результатов подходит `Flux.just(a, b)`.
 
 ```java
-@ExtendWith(MockitoExtension.class)
-class UserServiceTest {
-
-    @Mock
-    private UserRepository userRepository;
-
-    @InjectMocks
-    private UserService userService;
-
-    @Test
-    void findById_shouldReturnUser() {
-        User user = new User(1L, "Alice", "alice@example.com");
-        given(userRepository.findById(1L)).willReturn(Mono.just(user));
-
-        StepVerifier.create(userService.findById(1L))
-                .assertNext(dto -> assertThat(dto.name()).isEqualTo("Alice"))
-                .verifyComplete();
-    }
-
-    @Test
-    void findById_whenNotFound_shouldReturnEmpty() {
-        given(userRepository.findById(999L)).willReturn(Mono.empty());
-
-        StepVerifier.create(userService.findById(999L))
-                .verifyComplete(); // ожидаем пустой Mono
-    }
-
-    @Test
-    void findAll_shouldReturnAllUsers() {
-        given(userRepository.findAll()).willReturn(
-                Flux.just(
-                        new User(1L, "Alice", "alice@example.com"),
-                        new User(2L, "Bob", "bob@example.com")
-                ));
-
-        StepVerifier.create(userService.findAll())
-                .expectNextCount(2)
-                .verifyComplete();
-    }
+interface UserRepository {
+    Mono<String> findName(long id);
 }
+// 1 найден, 2 отсутствует, для 3 хранилище недоступно.
 ```
+
+```java
+UserRepository repo = mock(UserRepository.class);
+given(repo.findName(1L)).willReturn(Mono.just("Alice"));
+given(repo.findName(2L)).willReturn(Mono.empty());
+given(repo.findName(3L)).willReturn(Mono.error(new IllegalStateException("offline")));
+
+StepVerifier.create(repo.findName(1L)).expectNext("Alice").verifyComplete();
+StepVerifier.create(repo.findName(2L)).verifyComplete();
+StepVerifier.create(repo.findName(3L)).verifyError(IllegalStateException.class);
+```
+
+В примере изолирован контракт заглушки. В тесте сервиса передайте ему этот репозиторий и проверяйте выход сервиса. `willThrow` моделирует исключение при вызове метода. `Mono.error` моделирует ошибку после подписки. Если важно доказать саму подписку, используйте `PublisherProbe`. Проверка Mockito фиксирует вызов метода, даже если возвращённый источник никто не прочитал.
 
 ## See also
 
