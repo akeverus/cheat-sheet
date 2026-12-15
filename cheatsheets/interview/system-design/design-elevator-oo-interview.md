@@ -13,24 +13,19 @@ aliases:
   - "Elevator OO design"
   - "Дизайн лифта собеседование"
   - "LLD Elevator System"
-updated: "2026-05-22"
+updated: "2026-12-15"
 ---
 
-# OO Design: Elevator System — Interview Cheatsheet
+# Объектная модель группы лифтов
 
-**Обновлено:** 2026-05-22
-
-Низкоуровневый объектно-ориентированный дизайн (LLD) банка лифтов: разбор требований, классы и их зоны ответственности, state machine для лифта и дверей, scheduling-алгоритмы (SCAN, LOOK, Nearest-Car, Group dispatching), потокобезопасность, edge cases (emergency, overload, fire mode) и применение паттернов GoF (State, Strategy, Observer, Command, Singleton).
+Спроектируем учебную симуляцию на Java 21. На каждом шаге диспетчер обрабатывает команды, затем кабины делают один шаг. Отделим назначение кабины от порядка её остановок. Листинги Q9, Q10 и Q25 образуют запускаемый пример без внешних библиотек. Модель не предназначена для управления оборудованием.
 
 ## Полезные ссылки
 
-- [System Design Interview](system-design-interview.md) — общий чек-лист LLD/HLD-собеседования.
-- [Design Parking Lot OO](design-parking-lot-oo-interview.md) — параллельная задача на OO-дизайн.
-- [Java Core](../programming-languages/java/java-core-interview.md) — interface, enum, sealed, equals/hashCode.
-- [Java Concurrency](../programming-languages/java/java-concurrency-interview.md) — `BlockingQueue`, `AtomicReference`, `ReentrantLock`.
-- [Clean Architecture](../architecture/clean-architecture-interview.md) — слои, dependency inversion.
-- [Algorithms](../algorithms/algorithms-interview.md) — disk scheduling (SCAN/LOOK как ОС-аналог).
-- [Design Patterns](../design-patterns/design-patterns-interview.md) — State, Strategy, Observer, Command, Singleton.
+- [Навигация по множеству в Java](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/NavigableSet.html)
+- [Очередь между потоками](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/BlockingQueue.html)
+- [Диаграммы классов Mermaid](https://mermaid.js.org/syntax/classDiagram.html)
+- [Сравнение SCAN и LOOK](https://www.cs.uic.edu/~jbell/CourseNotes/OperatingSystems/10_MassStorage.html)
 
 ## Содержание
 
@@ -39,11 +34,11 @@ updated: "2026-05-22"
 - [Q2. Какие нефункциональные требования: SLA, время ожидания, энергия](#q2-какие-нефункциональные-требования-sla-время-ожидания-энергия)
 - [Q3. Кто акторы системы и какие у них use cases](#q3-кто-акторы-системы-и-какие-у-них-use-cases)
 
-**Классы и их responsibilities**
+**Классы и их обязанности**
 - [Q4. (!) Какие сущности выделяем и почему](#q4--какие-сущности-выделяем-и-почему)
 - [Q5. (!) Elevator: атрибуты, методы, инварианты](#q5--elevator-атрибуты-методы-инварианты)
 - [Q6. Как устроены Floor, Display, Door и Request](#q6-как-устроены-floor-display-door-и-request)
-- [Q7. (!) ElevatorController и Scheduler — разделение ответственности](#q7--elevatorcontroller-и-scheduler--разделение-ответственности)
+- [Q7. (!) ElevatorController и Scheduler (разделение ответственности)](#q7--elevatorcontroller-и-scheduler--разделение-ответственности)
 
 **UML class diagram**
 - [Q8. (!) Как выглядит class diagram целиком](#q8--как-выглядит-class-diagram-целиком)
@@ -56,7 +51,7 @@ updated: "2026-05-22"
 
 **Scheduling algorithms**
 - [Q13. (!) Чем отличаются SCAN и LOOK](#q13--чем-отличаются-scan-и-look)
-- [Q14. Как работает Nearest-Car — простое правило назначения](#q14-как-работает-nearest-car--простое-правило-назначения)
+- [Q14. Как работает Nearest-Car (простое правило назначения)](#q14-как-работает-nearest-car--простое-правило-назначения)
 - [Q15. Что такое group dispatching и destination dispatching](#q15-что-такое-group-dispatching-и-destination-dispatching)
 - [Q16. (!) Как алгоритмы соотносятся между собой (таблица компромиссов)](#q16--как-алгоритмы-соотносятся-между-собой-таблица-компромиссов)
 
@@ -80,750 +75,551 @@ updated: "2026-05-22"
 
 ## Q1. Какие функциональные требования у системы лифтов
 
-Первым делом на собеседовании фиксируют **функциональные требования** — что система обязана уметь. Без этого оценка класс-дизайна повиснет в воздухе: непонятно, под какие сценарии вы вообще проектируете. Десять базовых требований:
+```text
+В холле этажа 4 только кнопки UP и DOWN. Пассажир нажимает UP,
+садится в кабину 2 и там выбирает 9. Какие данные доступны
+при каждом из двух вызовов?
+```
 
-| # | Требование | Комментарий |
-|---|-----------|-------------|
-| 1 | Multi-elevator | банк из `N` лифтов в здании |
-| 2 | Multiple floors | от `MIN_FLOOR` (например `-2`) до `MAX_FLOOR` (например `40`) |
-| 3 | External request | пассажир жмёт `UP`/`DOWN` на этаже |
-| 4 | Internal request | внутри кабины жмёт номер этажа |
-| 5 | Direction selection | лифт сам выбирает оптимальное направление |
-| 6 | Capacity / weight | максимальный вес/число пассажиров |
-| 7 | Doors | open / close, sensors на препятствие |
-| 8 | Emergency stop | красная кнопка, останов и сигнал |
-| 9 | Maintenance mode | вывод из строя по запросу обслуживания |
-| 10 | Display | этаж + направление на каждом этаже и в кабине |
+Сначала появляется `HallCall(4, UP)`. На этом этапе нужно выбрать кабину и добавить ей остановку на четвёртом. После посадки приходит `CarCall(2, 9)`. Кабина уже известна. Второй раз выбирать её среди всего банка нельзя.
 
-**Ключевая тонкость:** external request **не содержит destination** — пассажир на этаже жмёт только направление (`UP`/`DOWN`), а не «куда едет». Этаж назначения он указывает уже внутри кабины, internal-кнопкой, после посадки. Это разделение и определяет два разных типа Request. В современных destination-dispatching системах схему переворачивают — destination называется ещё на этаже (см. [Q15](#q15-group-dispatching-и-destination-dispatching)).
+На собеседовании уточните, сколько кабин в группе (банке), какие этажи они обслуживают, есть ли подземные уровни и пересадки. Задайте правила выбора направления и объединения остановок, ограничения вместимости, работу дверей и табло. Отдельно договоритесь о режиме обслуживания и обработке исключительных событий в модели.
 
----
+Направление вызова описывает намерение пассажира. Свободная кабина с шестого этажа может сначала спуститься к четвёртому. При [раннем вводе назначения](#q15-что-такое-group-dispatching-и-destination-dispatching) диспетчер заранее знает ещё и конечный этаж.
 
 ## Q2. Какие нефункциональные требования: SLA, время ожидания, энергия
 
-Нефункциональные требования (NFR) задают **качество** сервиса: насколько быстро назначается лифт, как долго ждёт пассажир, как система ведёт себя при отказе. Именно по ним проверяют, что ваш дизайн не разваливается под нагрузкой. Ключевые атрибуты и как их достигаем:
+```text
+За смену завершилось 100 вызовов. У 94 ожидание составило 10 с,
+у остальных шести ровно 40 с. SLA требует p95 строго меньше 30 с.
+Берём элемент с номером ceil(0,95 × N) в ряду по возрастанию,
+нумерация с единицы. Каковы среднее и результат проверки SLA?
+```
 
-| Атрибут | Цель | Как достигаем |
-|---------|------|---------------|
-| Latency assignment | назначить лифт за `< 200 ms` | in-memory `Scheduler`, без БД на горячем пути |
-| Average waiting time | минимизировать (SLA: P95 < 30 s) | SCAN/LOOK + group dispatching |
-| Throughput | обслужить N запросов/мин | bank из нескольких лифтов |
-| Energy efficiency | не гонять пустой лифт | idle-park strategy + LOOK (не доезжать до краёв) |
-| Availability | один лифт offline — банк работает | independent state per elevator |
-| Safety | doors не давят, weight не превышается | sensors + interlocks в state machine |
-| Observability | metrics (avg wait, utilization) | Observer на state changes |
+Среднее ожидание равно `(94 × 10 + 6 × 40) / 100 = 11,8 с`. На позиции 95 уже стоит 40 с. Цель p95 нарушена. Среднее удобно для сравнения суммарных затрат времени, процентиль показывает границу для выбранной доли вызовов.
 
----
+Определите, от какого события считать время. Здесь ожидание начинается с нажатия и заканчивается открытием у пассажира. Время назначения, например до 200 мс, измеряйте отдельно до выбора кабины. Быстрое вычисление в памяти не сокращает путь автоматически.
+
+Ещё полезны завершённые поездки в минуту, число необслуженных заявок, доступность при исключении одной кабины и доля холостого пробега. Если сравниваете энергию, задайте модель затрат на движение, остановки и простой. Одно расстояние даёт лишь приближение. Собирайте метрики по событиям и явно учитывайте незавершённые поездки на границе окна.
 
 ## Q3. Кто акторы системы и какие у них use cases
 
-**Акторы** — это внешние роли, которые взаимодействуют с системой. Выделение акторов нужно, чтобы не пропустить ни одного сценария: у каждого актора свой набор действий и свои права.
+```text
+По правилам симулятора пассажир подаёт вызовы, техник меняет
+доступность кабин, администратор выбирает стратегию, мониторинг
+только читает состояние. Техник исключил пустую кабину A.
+Осталась доступная B. Как обработать новый вызов из холла?
+```
 
-- **Passenger** — нажимает кнопки на этаже и внутри кабины. Основной актор.
-- **Maintenance** (обслуживающий персонал) — переводит лифт в режим обслуживания.
-- **Admin / building monitoring** — собирает метрики и настраивает стратегию диспетчеризации.
+Пассажир по-прежнему может подать вызов. Контроллер исключает A из кандидатов и передаёт планировщику B, если она подходит для этого этажа. Система наблюдения видит результат без права назначать кабину. Техник отдельно возвращает A в работу.
 
-**Сценарии (use cases):**
-
-1. **External request:** пассажир жмёт `UP`/`DOWN` на этаже `F` → controller выбирает свободный лифт → лифт едет к `F`.
-2. **Internal request:** пассажир внутри лифта `E` жмёт этаж `D` → `E` добавляет `D` в свой stop-set.
-3. **Maintenance:** обслуживающий переводит лифт в `MAINTENANCE` → controller перестаёт назначать ему новые запросы.
-4. **Emergency:** пассажир жмёт красную кнопку → лифт плавно тормозит и открывает двери на ближайшем этаже.
-5. **Fire mode:** срабатывает пожарная сигнализация здания → все лифты едут на первый этаж и блокируются.
-
----
+Актор означает внешнюю роль. Один человек может выступать пассажиром и техником в разных сценариях. Внутренний Scheduler остаётся частью приложения. В расширенной модели источником внешнего события может быть и система здания. Договоритесь об обработке таких событий отдельно от обычного вызова.
 
 ## Q4. (!) Какие сущности выделяем и почему
 
-Доменные классы вытаскивают из требований **анализом существительных**: «лифт», «этаж», «запрос», «дверь» — это кандидаты в классы, а глаголы вокруг них («жмёт кнопку», «открывает двери») — кандидаты в методы. Получившийся набор:
+```text
+Табло меняет язык и формат номера этажа. Правила движения остаются
+прежними. Переходы двери дорабатывает другая команда. Как разделить
+обязанности, чтобы форматирование не попало в доменную модель?
+```
 
-| Класс | Зона ответственности (SRP) |
-|-------|---------------------------|
-| `Elevator` | состояние одной кабины: floor, direction, state, doors, internal-stops |
-| `Floor` | UI-узел этажа: кнопки UP/DOWN, display |
-| `Request` | команда «отвези с `src` на `dst` в направлении `dir`» |
-| `ElevatorController` | оркестратор: принимает Request → делегирует Scheduler → ставит в очередь нужного лифта |
-| `Scheduler` (interface) | политика выбора лифта (SCAN/LOOK/Nearest/Group) |
-| `Door` | подсостояние дверей, обработка obstruction |
-| `Display` | отображение текущего этажа и направления (Observer) |
-| `MaintenanceMode` | флаг + правило: не получать новых запросов, доехать до ground |
-| `Building` | агрегатор: список Floor + ElevatorController |
+Начните с существительных в сценарии и проверьте, у кого находятся данные для каждого действия. Например, «кабина достигла этажа» меняет её состояние, а «показать этаж» требует форматирования. Эти правила меняются независимо.
 
-Главный принцип здесь — **одна причина для изменения = один класс** (SRP). Поэтому `Door` и `Display` вынесены из `Elevator`: их логика меняется независимо от логики движения кабины. Добавили новый сенсор в дверь — правим только `Door`, `Elevator` не трогаем. Если бы двери были полем-`boolean` внутри `Elevator`, любое изменение в их поведении тянуло бы за собой правки в классе лифта.
+| Объект | Ответственность |
+|---|---|
+| Building и Floor | Состав здания, доступные направления и панели |
+| Request | Неизменяемые данные конкретного вызова |
+| ElevatorController | Очередь и применение решений к своему банку |
+| Scheduler | Выбор кандидата для внешней заявки |
+| Elevator | Текущий этаж, маршрут, загрузка и режим обслуживания |
+| Door | Переходы между состояниями двери |
+| Display | Отображение полученного снимка |
 
----
+Табло может показать уровень −1 как B1, тогда как кабина продолжит сравнивать числа. Правило доступности кабины остаётся в модели. Отдельный класс для каждой кнопки полезен только при собственном поведении кнопок.
 
 ## Q5. (!) Elevator: атрибуты, методы, инварианты
 
-`Elevator` — центральный класс, хранящий всё состояние одной кабины: текущий этаж, направление, состояние, загрузку и набор этажей-остановок. Обратите внимание на типы: изменяемые поля — `volatile` или `AtomicReference` (несколько потоков читают/пишут состояние одновременно), а stop-set разбит на два отсортированных множества — `upStops` и `downStops` — чтобы лифт мог обслуживать остановки строго по направлению.
-
-```java
-public class Elevator {
-    private final int id;
-    private final int minFloor;
-    private final int maxFloor;
-    private final int maxCapacityKg;
-
-    private volatile int currentFloor;
-    private final AtomicReference<Direction> direction;   // UP, DOWN, IDLE
-    private final AtomicReference<ElevatorState> state;   // IDLE, MOVING, STOPPED, MAINTENANCE
-    private volatile int currentLoadKg;
-
-    private final Door door;
-    private final Display display;
-
-    // Stop-set: floors elevator должен посетить, отсортированный по направлению.
-    private final NavigableSet<Integer> upStops   = new ConcurrentSkipListSet<>();
-    private final NavigableSet<Integer> downStops = new ConcurrentSkipListSet<>(Comparator.reverseOrder());
-
-    public void addStop(int floor, Direction reqDir) { /* кладём в up/down по правилу */ }
-    public void step()                              { /* один тик симуляции */ }
-    public boolean canAccept(Request r)             { /* invariant-проверки */ }
-    public void enterMaintenance()                  { /* drain stops + перевод в MAINTENANCE */ }
-}
+```text
+В симуляторе предел 600 кг. При открытой двери масса стала 620 кг.
+При превышении предела модель должна сохранить измерение и запретить
+движение. Как выразить инвариант без потери исходного значения?
 ```
 
-**Инварианты** — это правила, которые класс обязан удерживать в любом состоянии. Их стоит проговорить на собеседовании: они показывают, что вы думаете о корректности, а не только о happy path.
+Сохраните 620 кг и удерживайте дверь открытой. Проверяемое утверждение имеет вид `MOVING ⇒ load <= capacity && door == CLOSED`. Условие `load <= capacity` само по себе нельзя требовать во всех состояниях, иначе модель не сможет представить перегруз.
 
-- `minFloor <= currentFloor <= maxFloor` — лифт не может оказаться вне шахты.
-- В режиме `MAINTENANCE` любой `addStop` падает — лифт, выведенный на обслуживание, новых остановок не принимает.
-- Если `direction == UP`, то все элементы `upStops >= currentFloor` — нельзя ехать вверх к этажу, который уже позади.
-- `currentLoadKg <= maxCapacityKg` — при перегрузе двери не закроются (см. сценарий overload в [Q21](#q21-edge-cases-emergency-overload-fire-power-outage)).
-- Дверь открывается **только** на остановке (`STOPPED`, `direction == IDLE`) или в момент прибытия. Открыть дверь на ходу нельзя — это interlock-инвариант безопасности.
+Ещё три полезных ограничения для учебного класса.
 
----
+- Текущий этаж и каждая остановка входят в заданный диапазон. Добавление недопустимой цели не меняет маршрут.
+- В режиме MAINTENANCE новые остановки запрещены. В компактном примере вход возможен только у пустой свободной кабины с закрытой дверью.
+- При ровно 600 кг внешние вызовы исключаются из назначения для этой кабины, но уже выбранные внутренние цели остаются. Равенство и превышение здесь означают разное.
+
+Маршрут можно хранить в двух множествах для разных направлений или в одном упорядоченном наборе целей. В Q9 выбран второй вариант. Направление влияет на поиск следующего этажа, а повтор одной цели не создаёт вторую остановку.
 
 ## Q6. Как устроены Floor, Display, Door и Request
 
-Вспомогательные классы вокруг `Elevator`. У каждого — узкая зона ответственности:
+```text
+Здание с этажами 1–12. В холле верхнего этажа доступен вызов
+в существующем направлении. Табло подписано на события назначения и снимки состояния.
+Сразу после нажатия диспетчер ещё не выбрал кабину.
+Какое событие создаёт Floor и откуда Display узнает о выборе?
+```
 
-- **`Floor`** — узел этажа: кнопки UP/DOWN (на крайних этажах одна из них отсутствует) и дисплей. Нажатие публикует external Request.
-- **`Display`** реализует `ElevatorListener` (Observer) — не опрашивает лифт, а получает уведомление об изменении состояния и перерисовывается.
-- **`Door`** держит своё подсостояние (`DoorState`) и сенсор препятствия; вся логика open/close инкапсулирована здесь.
-- **`Request`** — неизменяемый value-object (команда «отвези с `src` на `dst`»).
+Верхняя панель создаёт `HallCall(12, DOWN)`. Контроллер публикует результат назначения с идентификатором выбранной кабины, а Display показывает её состояние по снимкам. Снимок положения сам по себе не связывает кабину с конкретным вызовом. В расширенной версии добавьте requestId и время создания для корреляции и метрик.
+
+Внизу доступен UP, на промежуточном этаже возможны оба направления. Внутренняя панель знает ID кабины. Разные виды Request позволяют обойтись без вымышленного этажа назначения. Поля record здесь содержат числа и enum. Если добавить изменяемый список, одной неизменяемой ссылки будет недостаточно.
+
+Door отвечает за свой переход. Табло получает уже согласованное представление View. В листингах Q9–Q10 показано ядро без пользовательских панелей и рассылки событий. Адаптер интерфейса может наблюдать решение контроллера и читать снимок у владельца состояния.
+
+<a id="q7--elevatorcontroller-и-scheduler--разделение-ответственности"></a>
+
+## Q7. (!) ElevatorController и Scheduler (разделение ответственности)
+
+```text
+Нужно сравнивать назначения двух стратегий на одних входах
+без изменения маршрутов при расчёте. Остановку разрешено добавить
+ровно один раз после выбора. Как разделить выбор и его применение?
+```
+
+Передайте Scheduler внешний вызов и неизменяемые снимки подходящих кабин. Пусть он вернёт выбранный снимок либо пустой результат. Контроллер владеет очередью, проверяет результат и один раз применяет решение выбранной стратегии. Вторую можно запустить на том же входе только для сравнения.
 
 ```java
-public class Floor {
-    private final int number;
-    private final boolean hasUpButton;     // верхний этаж — false
-    private final boolean hasDownButton;   // нижний этаж — false
-    private final Display display;
-    public void pressUp()   { /* публикует External Request UP */ }
-    public void pressDown() { /* публикует External Request DOWN */ }
-}
-
-public class Display implements ElevatorListener {
-    @Override public void onStateChange(Elevator e) {
-        render(e.getCurrentFloor(), e.getDirection());
-    }
-}
-
-public class Door {
-    private final AtomicReference<DoorState> state =
-        new AtomicReference<>(DoorState.CLOSED);
-    private final ObstructionSensor sensor;
-    public void open()  { /* CLOSED→OPENING→OPEN */ }
-    public void close() { /* OPEN→CLOSING→CLOSED; если sensor.detected() → reopen */ }
-}
-
-public final class Request {                  // value object (Command)
-    private final UUID requestId;
-    private final int sourceFloor;
-    private final Integer destinationFloor;    // null для external
-    private final Direction direction;
-    private final Instant createdAt;
-    private final RequestType type;            // EXTERNAL, INTERNAL
+interface Scheduler {
+    Optional<View> choose(HallCall call, List<View> candidates);
 }
 ```
 
-`Request` сделан неизменяемым (`final`-поля, без сеттеров) намеренно: его читают сразу несколько потоков, и неизменяемость снимает целый класс гонок — объект нельзя случайно «подкрутить» после создания. Бонусом — простое логирование и безопасное помещение в очередь.
+Пустой список означает, что сейчас назначить некого. Верните исходный вызов вызывающему коду для отложенной попытки или явно отклоните его по правилам приложения. Бесконечное повторение в том же тике помешает кабинам изменить состояние. Внутренний выбор этажа обходит Scheduler.
 
----
-
-## Q7. (!) ElevatorController и Scheduler — разделение ответственности
-
-Ответственность делят так: `ElevatorController` **координирует** (принимает запросы, владеет банком лифтов и очередью), а `Scheduler` **решает, какому лифту отдать запрос**. Это два разных вопроса, и смешивать их в одном классе — ошибка.
-
-`ElevatorController` — фасад/Singleton: единая точка входа для всех запросов. `Scheduler` вынесен в **отдельный интерфейс** (паттерн Strategy), и это даёт три выгоды:
-
-- **менять алгоритм без правок controller** — добавляешь новую реализацию `Scheduler`, controller не трогаешь (OCP);
-- **тестировать scheduler изолированно** — он чистая функция «запрос + лифты → лифт», без зависимостей от очереди и потоков;
-- **A/B-тестировать стратегии на проде** — просто подменив реализацию через DI.
-
-```java
-public final class ElevatorController {
-    private final List<Elevator> elevators;          // banks
-    private final Scheduler scheduler;               // injected strategy
-    private final BlockingQueue<Request> incoming;   // FIFO с приоритетом
-
-    public void submit(Request r) { incoming.offer(r); }
-
-    /** Один шаг однопоточного цикла диспетчеризации (целиком — в Q10). */
-    private void dispatchOne(Request r) {
-        Elevator chosen = scheduler.dispatch(r, elevators);
-        chosen.addStop(r.getSourceFloor(), r.getDirection());
-        if (r.getDestinationFloor() != null) {
-            chosen.addStop(r.getDestinationFloor(), r.getDirection());
-        }
-    }
-}
-
-public interface Scheduler {
-    Elevator dispatch(Request request, List<Elevator> elevators);
-}
-```
-
-Суть разделения: controller **ничего не знает** про SCAN, LOOK или ML — всю эту специфику инкапсулирует конкретная реализация `Scheduler`. Controller лишь дёргает `dispatch(...)` и ставит остановку выбранному лифту.
-
----
+Стратегию удобно передавать в конструктор. Для смены во время работы нужна отдельная операция между решениями. Одно внедрение зависимости при старте не даёт такой возможности.
 
 ## Q8. (!) Как выглядит class diagram целиком
 
-Диаграмма связывает все классы из Q4–Q7. На собеседовании её рисуют, чтобы показать **отношения** между сущностями (композиция, агрегация, зависимость), а не просто список классов.
+```text
+Какие отношения владения и реализации интерфейсов показаны на схеме?
+Рассматривается здание с одним банком.
+```
 
 ```mermaid
 classDiagram
-    class Building {
-        +List~Floor~ floors
-        +ElevatorController controller
-    }
-    class Floor {
-        +int number
-        +boolean hasUpButton
-        +boolean hasDownButton
-        +Display display
-        +pressUp()
-        +pressDown()
-    }
-    class ElevatorController {
-        +List~Elevator~ elevators
-        +Scheduler scheduler
-        +BlockingQueue~Request~ incoming
-        +submit(Request) void
-    }
     class Scheduler {
         <<interface>>
-        +dispatch(Request, List~Elevator~) Elevator
-    }
-    class ScanScheduler
-    class LookScheduler
-    class NearestCarScheduler
-    class GroupDispatchScheduler
-
-    class Elevator {
-        +int id
-        +int currentFloor
-        +Direction direction
-        +ElevatorState state
-        +int currentLoadKg
-        +Door door
-        +addStop(int, Direction)
-        +step()
-        +canAccept(Request) boolean
-    }
-    class Door {
-        +DoorState state
-        +ObstructionSensor sensor
-        +open()
-        +close()
-    }
-    class Display {
-        +render(int, Direction)
-    }
-    class Request {
-        <<value>>
-        +UUID requestId
-        +int sourceFloor
-        +Integer destinationFloor
-        +Direction direction
-        +Instant createdAt
+        +choose(HallCall, List) Optional
     }
     class ElevatorListener {
         <<interface>>
-        +onStateChange(Elevator)
+        +onStateChange(View)
     }
-
+    class Elevator {
+        +addStop(int)
+        +step(boolean)
+        +view() View
+    }
+    class ElevatorController {
+        +submit(Request) boolean
+        +dispatchOne() Optional
+    }
     Building "1" *-- "*" Floor
     Building "1" *-- "1" ElevatorController
-    ElevatorController "1" o-- "*" Elevator
-    ElevatorController "1" --> "1" Scheduler
-    Scheduler <|.. ScanScheduler
-    Scheduler <|.. LookScheduler
-    Scheduler <|.. NearestCarScheduler
-    Scheduler <|.. GroupDispatchScheduler
-    Elevator "1" *-- "1" Door
-    Elevator "1" o-- "*" ElevatorListener
     Floor "1" *-- "1" Display
+    ElevatorController "1" o-- "*" Elevator
+    ElevatorController --> Scheduler
+    Scheduler <|.. NearestCar
+    Scheduler <|.. GroupDispatch
+    Elevator "1" *-- "1" Door
+    Elevator ..> View
     Display ..|> ElevatorListener
-    ElevatorController ..> Request : consumes
+    ElevatorController ..> Request
+    Request <|.. HallCall
+    Request <|.. CarCall
 ```
 
-Как читать ключевые отношения (это и спросят на ревью диаграммы):
+**Как читать связи.** В этом варианте у здания один банк. Закрашенный ромб у Elevator показывает композицию с Door. Состояние двери принадлежит конкретной кабине. Пустой ромб у контроллера показывает агрегацию. Состав банка передаётся ему извне, и при замене контроллера можно использовать прежние объекты кабин.
 
-- **Композиция** (`*--`, «ромб закрашен»): `Building` владеет `Floor` и `ElevatorController`, `Elevator` владеет `Door`. Часть не живёт без целого — нет лифта, нет и его двери.
-- **Агрегация** (`o--`): `ElevatorController` агрегирует `Elevator`. Лифты существуют сами по себе, controller лишь ссылается на них.
-- **Зависимость через интерфейс** (`-->`): `ElevatorController` зависит от **интерфейса** `Scheduler`, а не от конкретного класса — это и есть DIP, точка подмены стратегии.
-- **Реализация** (`..|>`): `Display` реализует `ElevatorListener` — связь Observer.
-
----
+Пунктир с треугольником указывает на реализацию интерфейса. Display реализует ElevatorListener. Контроллер знает контракт Scheduler. NearestCar и GroupDispatch предлагают разные реализации. Стрелка зависимости к Request показывает использование команд. [Обозначения Mermaid](https://mermaid.js.org/syntax/classDiagram.html) описывают модель, а фактические границы изменения данных задаёт код.
 
 ## Q9. Полная реализация Elevator и Door на Java
 
-Здесь собрана рабочая реализация. Главное, на что смотреть: метод `canAccept` кодирует основное правило SCAN/LOOK (брать запрос только если он по пути в текущем направлении или лифт свободен), `step()` — один тик симуляции (шаг к ближайшей цели), а `nextStopInCurrentDir` использует `ceiling`/`floor` отсортированных множеств, чтобы за `O(log n)` найти следующую остановку.
+```java
+NavigableSet<Integer> down = new TreeSet<>(Comparator.reverseOrder());
+down.addAll(List.of(2, 5, 9));
+System.out.println(down.floor(7));
+down.remove(9);
+System.out.println(down.floor(7));
+```
+
+Фрагмент выведет `9` и `null`. В [NavigableSet](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/NavigableSet.html) отношение «не больше» задаёт компаратор. Для обратного порядка числам ниже семи соответствует другая сторона поиска. Здесь `down.ceiling(7)` даёт 5.
+
+Ниже полная модель кабины и двери для дискретной симуляции на Java 21. Сохраните её как `Elevator.java`. У всех изменяемых данных один владелец. Остановки лежат в [TreeSet](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeSet.html) с естественным порядком. Для уже достигнутого этажа отдельная проверка. Выше него ищем через higher, ниже через lower.
 
 ```java
-public enum Direction { UP, DOWN, IDLE }
-public enum ElevatorState { IDLE, MOVING, STOPPED, MAINTENANCE }
-public enum DoorState { CLOSED, OPENING, OPEN, CLOSING }
+import java.util.*;
 
-public class Elevator {
-    private final int id;
-    private final int minFloor;
-    private final int maxFloor;
-    private final int maxCapacityKg;
-    private final Door door;
-    private final List<ElevatorListener> listeners = new CopyOnWriteArrayList<>();
+enum Direction { UP, DOWN, IDLE }
+enum DoorState { CLOSED, OPENING, OPEN, CLOSING }
+enum ElevatorState { IDLE, MOVING, STOPPED, MAINTENANCE }
 
-    private volatile int currentFloor;
-    private final AtomicReference<Direction> direction =
-        new AtomicReference<>(Direction.IDLE);
-    private final AtomicReference<ElevatorState> state =
-        new AtomicReference<>(ElevatorState.IDLE);
-    private volatile int currentLoadKg = 0;
+final class Door {
+    private DoorState state = DoorState.CLOSED;
 
-    private final NavigableSet<Integer> upStops =
-        new ConcurrentSkipListSet<>();
-    private final NavigableSet<Integer> downStops =
-        new ConcurrentSkipListSet<>(Comparator.reverseOrder());
+    DoorState state() { return state; }
 
-    public Elevator(int id, int min, int max, int capKg, Door door) {
-        this.id = id; this.minFloor = min; this.maxFloor = max;
-        this.maxCapacityKg = capKg; this.door = door;
-        this.currentFloor = min;
+    void open() {
+        state = DoorState.OPENING;
     }
 
-    public synchronized void addStop(int floor, Direction reqDir) {
-        if (state.get() == ElevatorState.MAINTENANCE)
-            throw new IllegalStateException("in maintenance");
-        if (floor < minFloor || floor > maxFloor)
-            throw new IllegalArgumentException("floor out of range");
-        if (reqDir == Direction.UP)   upStops.add(floor);
-        else if (reqDir == Direction.DOWN) downStops.add(floor);
-        else                                upStops.add(floor); // internal без dir
-        notifyListeners();
+    void step(boolean blocked) {
+        state = switch (state) {
+            case CLOSED -> DoorState.CLOSED;
+            case OPENING -> DoorState.OPEN;
+            case OPEN -> blocked ? DoorState.OPEN : DoorState.CLOSING;
+            case CLOSING -> blocked ? DoorState.OPENING : DoorState.CLOSED;
+        };
     }
-
-    public boolean canAccept(Request r) {
-        if (state.get() == ElevatorState.MAINTENANCE) return false;
-        if (currentLoadKg >= maxCapacityKg)           return false;
-        // same direction OR idle — главное правило SCAN/LOOK
-        Direction d = direction.get();
-        if (d == Direction.IDLE) return true;
-        if (d != r.getDirection()) return false;
-        return (d == Direction.UP   && r.getSourceFloor() >= currentFloor)
-            || (d == Direction.DOWN && r.getSourceFloor() <= currentFloor);
-    }
-
-    /** Один тик симуляции: двигаемся к ближайшей цели в текущем направлении. */
-    public synchronized void step() {
-        if (state.get() == ElevatorState.MAINTENANCE) return;
-
-        Integer next = nextStopInCurrentDir();
-        if (next == null) {            // в направлении больше нечего — реверс
-            reverseOrIdle();
-            return;
-        }
-        if (next == currentFloor) {
-            arriveAt(currentFloor);
-        } else {
-            state.set(ElevatorState.MOVING);
-            currentFloor += (next > currentFloor) ? 1 : -1;
-        }
-        notifyListeners();
-    }
-
-    private Integer nextStopInCurrentDir() {
-        if (direction.get() == Direction.UP)
-            return upStops.ceiling(currentFloor);
-        if (direction.get() == Direction.DOWN)
-            return downStops.floor(currentFloor);
-        // IDLE: берём что есть
-        Integer u = upStops.ceiling(currentFloor);
-        Integer d = downStops.floor(currentFloor);
-        if (u == null) return d;
-        if (d == null) return u;
-        return Math.abs(u - currentFloor) <= Math.abs(d - currentFloor) ? u : d;
-    }
-
-    private void reverseOrIdle() {
-        if (!upStops.isEmpty())   direction.set(Direction.UP);
-        else if (!downStops.isEmpty()) direction.set(Direction.DOWN);
-        else { direction.set(Direction.IDLE); state.set(ElevatorState.IDLE); }
-    }
-
-    private void arriveAt(int floor) {
-        state.set(ElevatorState.STOPPED);
-        // Этаж обслужен — снимаем его из обоих множеств. Снять только из одного
-        // нельзя: при direction == IDLE остановка могла лежать в upStops, и тогда
-        // лифт открыл бы двери на этом этаже второй раз.
-        upStops.remove(floor);
-        downStops.remove(floor);
-        door.open();
-        // …timeout boarding…
-        door.close();
-        reverseOrIdle();
-    }
-
-    public void enterMaintenance() {
-        upStops.clear(); downStops.clear();
-        direction.set(Direction.IDLE);
-        state.set(ElevatorState.MAINTENANCE);
-        notifyListeners();
-    }
-
-    public void addListener(ElevatorListener l) { listeners.add(l); }
-    private void notifyListeners() { listeners.forEach(l -> l.onStateChange(this)); }
-
-    // getters omitted for brevity
 }
 
-public class Door {
-    private final AtomicReference<DoorState> state =
-        new AtomicReference<>(DoorState.CLOSED);
-    private final ObstructionSensor sensor;
+record View(int id, int floor, Direction direction, ElevatorState state,
+            DoorState door, int load, int capacity) {}
 
-    public Door(ObstructionSensor sensor) { this.sensor = sensor; }
+final class Elevator {
+    private final int id, min, max, capacity;
+    private final Door door = new Door();
+    private final NavigableSet<Integer> stops = new TreeSet<>();
+    private int floor, load;
+    private Direction direction = Direction.IDLE;
+    private ElevatorState state = ElevatorState.IDLE;
 
-    public void open() {
-        state.set(DoorState.OPENING);
-        // animation… 
-        state.set(DoorState.OPEN);
+    Elevator(int id, int min, int max, int floor, int capacity) {
+        if (min > floor || floor > max || capacity <= 0)
+            throw new IllegalArgumentException();
+        this.id = id;
+        this.min = min;
+        this.max = max;
+        this.floor = floor;
+        this.capacity = capacity;
     }
 
-    public void close() {
-        state.set(DoorState.CLOSING);
-        while (sensor.isObstructed()) {
-            state.set(DoorState.OPENING);
-            // re-open polling
-            state.set(DoorState.OPEN);
-            state.set(DoorState.CLOSING);
+    View view() {
+        return new View(id, floor, direction, state, door.state(), load, capacity);
+    }
+
+    void load(int kg) {
+        if (kg < 0 || door.state() != DoorState.OPEN)
+            throw new IllegalStateException();
+        load = kg;
+    }
+
+    boolean serves(int target) {
+        return min <= target && target <= max;
+    }
+
+    boolean canAccept(int source, Direction requested) {
+        if (!serves(source) || state == ElevatorState.MAINTENANCE || load >= capacity)
+            return false;
+        if (requested == Direction.UP && source == max
+                || requested == Direction.DOWN && source == min) return false;
+        return switch (direction) {
+            case IDLE -> true;
+            case UP -> requested == Direction.UP && source >= floor;
+            case DOWN -> requested == Direction.DOWN && source <= floor;
+        };
+    }
+
+    void addStop(int target) {
+        if (!serves(target)) throw new IllegalArgumentException();
+        if (state == ElevatorState.MAINTENANCE) throw new IllegalStateException();
+        stops.add(target);
+    }
+
+    void maintenance(boolean enabled) {
+        if (enabled && (load != 0 || !stops.isEmpty() || door.state() != DoorState.CLOSED))
+            throw new IllegalStateException();
+        if (enabled) state = ElevatorState.MAINTENANCE;
+        else if (state == ElevatorState.MAINTENANCE) state = ElevatorState.IDLE;
+    }
+
+    void step(boolean blocked) {
+        if (state == ElevatorState.MAINTENANCE) return;
+        if (door.state() != DoorState.CLOSED) {
+            door.step(blocked || load > capacity);
+            if (door.state() == DoorState.CLOSED && stops.isEmpty()) {
+                direction = Direction.IDLE;
+                state = ElevatorState.IDLE;
+            }
+            return;
         }
-        state.set(DoorState.CLOSED);
+        if (stops.isEmpty()) return;
+        if (!stops.contains(floor)) {
+            Integer up = stops.higher(floor);
+            Integer down = stops.lower(floor);
+            boolean goUp = down == null || (up != null && switch (direction) {
+                case UP -> true;
+                case DOWN -> false;
+                case IDLE -> (long) up - floor <= (long) floor - down;
+            });
+            direction = goUp ? Direction.UP : Direction.DOWN;
+            state = ElevatorState.MOVING;
+            floor += goUp ? 1 : -1;
+        }
+        if (stops.remove(floor)) {
+            state = ElevatorState.STOPPED;
+            door.open();
+        }
     }
-
-    public DoorState current() { return state.get(); }
 }
 ```
 
----
+Пока впереди есть цель, кабина сохраняет направление. При равном расстоянии из покоя выбран верхний этаж. За один тик этаж изменяется максимум на единицу. При достижении цели начинается OPENING. Следующие тики обрабатывают дверь. Повторный вызов уже после снятия цели считается новой остановкой.
+
+Модель объединяет остановки по этажу. Для раздельной посадки по направлениям понадобятся ещё ожидающие группы UP и DOWN. Вызов из холла выбирает кабину по направлению, а свободной кабине разрешён подъезд с любой стороны. Ограничения на допустимые этажи проверяются до помещения цели в маршрут.
 
 ## Q10. Полная реализация ElevatorController и Request на Java
 
-Controller владеет банком лифтов и **однопоточным циклом диспетчеризации**: `dispatchLoop` забирает запросы из `BlockingQueue` по одному и назначает лифт. Один поток здесь не для производительности, а для корректности — он сериализует выбор лифта и исключает гонку «два диспетчера назначили один и тот же лифт двум запросам».
+```text
+Кабина 1 стоит на 8, кабина 2 на 4. Обе доступны.
+Пассажир внутри кабины 2 нажимает 9. Контракт CarCall(carId, destination).
+Планировщик выбирает ближайшую к источнику кабину для вызовов из холла.
+Кто получит остановку и сколько раз вызывается Scheduler?
+```
+
+Остановку 9 получит кабина 2. Планировщик не вызывается. У пассажира уже есть конкретная кабина, и близость кабины 1 к цели не меняет этот факт.
+
+Сохраните `ElevatorController.java` рядом с Q9. Несколько производителей могут вызывать submit. Один владелец вызывает dispatchOne, делает шаги кабин и меняет их режимы. Это позволяет отделить ожидание входных событий от изменений модели без фонового потока в конструкторе.
 
 ```java
-public final class Request {
-    public enum Type { EXTERNAL, INTERNAL }
-    private final UUID requestId;
-    private final int sourceFloor;
-    private final Integer destinationFloor;     // null для EXTERNAL
-    private final Direction direction;
-    private final Type type;
-    private final Instant createdAt;
+import java.util.*;
+import java.util.concurrent.ArrayBlockingQueue;
 
-    // ctor + getters; equals/hashCode на requestId
+sealed interface Request permits HallCall, CarCall {}
+record HallCall(int source, Direction direction) implements Request {
+    HallCall {
+        Objects.requireNonNull(direction);
+        if (direction == Direction.IDLE) throw new IllegalArgumentException();
+    }
+}
+record CarCall(int carId, int destination) implements Request {}
+
+interface Scheduler {
+    Optional<View> choose(HallCall call, List<View> candidates);
 }
 
-public final class ElevatorController {
-    private static volatile ElevatorController INSTANCE;
+final class NearestCar implements Scheduler {
+    public Optional<View> choose(HallCall call, List<View> candidates) {
+        return candidates.stream().min(Comparator
+            .comparingLong((View v) -> Math.abs((long) v.floor() - call.source()))
+            .thenComparingInt(View::id));
+    }
+}
 
-    private final List<Elevator> elevators;
+enum Outcome { ASSIGNED, RETRY, REJECTED }
+record Decision(Request request, Outcome outcome) {}
+
+final class ElevatorController {
+    private final Map<Integer, Elevator> cars = new TreeMap<>();
     private final Scheduler scheduler;
-    private final BlockingQueue<Request> incoming = new LinkedBlockingQueue<>();
-    private final ExecutorService dispatcherPool =
-        Executors.newSingleThreadExecutor();   // sequential dispatch loop
+    private final ArrayBlockingQueue<Request> incoming;
 
-    private ElevatorController(List<Elevator> es, Scheduler s) {
-        this.elevators = List.copyOf(es);
-        this.scheduler = s;
-        dispatcherPool.submit(this::dispatchLoop);
+    ElevatorController(List<Elevator> bank, Scheduler scheduler, int limit) {
+        this.scheduler = Objects.requireNonNull(scheduler);
+        incoming = new ArrayBlockingQueue<>(limit);
+        for (Elevator car : bank) {
+            if (cars.putIfAbsent(car.view().id(), car) != null)
+                throw new IllegalArgumentException("duplicate car");
+        }
     }
 
-    public static ElevatorController init(List<Elevator> es, Scheduler s) {
-        if (INSTANCE == null) {
-            synchronized (ElevatorController.class) {
-                if (INSTANCE == null) INSTANCE = new ElevatorController(es, s);
-            }
-        }
-        return INSTANCE;
+    boolean submit(Request request) {
+        return incoming.offer(request);
     }
-    public static ElevatorController instance() { return INSTANCE; }
 
-    public void submit(Request r) { incoming.offer(r); }
+    Optional<Decision> dispatchOne() {
+        return Optional.ofNullable(incoming.poll())
+            .map(request -> new Decision(request, dispatch(request)));
+    }
 
-    private void dispatchLoop() {
-        while (!Thread.currentThread().isInterrupted()) {
-            try {
-                Request r = incoming.take();   // blocks
-                Elevator chosen = scheduler.dispatch(r, elevators);
-                chosen.addStop(r.getSourceFloor(), r.getDirection());
-                if (r.getDestinationFloor() != null) {
-                    chosen.addStop(r.getDestinationFloor(), r.getDirection());
-                }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
+    private Outcome dispatch(Request request) {
+        if (request instanceof CarCall call) {
+            Elevator car = cars.get(call.carId());
+            if (car == null || !car.serves(call.destination())
+                    || car.view().state() == ElevatorState.MAINTENANCE)
+                return Outcome.REJECTED;
+            car.addStop(call.destination());
+            return Outcome.ASSIGNED;
         }
+        HallCall call = (HallCall) request;
+        List<View> candidates = cars.values().stream()
+            .filter(car -> car.canAccept(call.source(), call.direction()))
+            .map(Elevator::view).toList();
+        Optional<View> choice = scheduler.choose(call, candidates);
+        if (choice.isEmpty()) return Outcome.RETRY;
+        if (!candidates.contains(choice.get())) throw new IllegalStateException();
+        cars.get(choice.get().id()).addStop(call.source());
+        return Outcome.ASSIGNED;
     }
 }
 ```
 
-Два момента, которые стоит назвать вслух:
+При переполнении submit возвращает false. Пустой Optional из dispatchOne означает отсутствие команды. RETRY содержит исходную команду для отложенной попытки, REJECTED сообщает о некорректном или недопустимом внутреннем вызове. Внешние вызовы до отправки проверяет панель здания. Для произвольного внешнего клиента добавьте такую же валидацию на границе API, иначе неизвестный этаж может бесконечно возвращать RETRY.
 
-- **Singleton** — на здание нужна ровно одна точка координации банка; double-checked locking с `volatile INSTANCE` обеспечивает потокобезопасную ленивую инициализацию.
-- **Два разных потока** — диспетчеризация (выбор лифта) и симуляция движения разведены: `dispatchLoop` сериализует назначения, а `step()` каждого лифта крутится в отдельном пуле по таймеру. Смешивать их нельзя — это вернуло бы гонки.
-
----
+В этой версии нет долговременной очереди, идентификаторов повтора и фонового запуска. Неизменяемая команда и безопасная передача в очереди сами по себе не обеспечивают однократное выполнение. При переходе к нескольким банкам передавайте каждому его набор кабин.
 
 ## Q11. (!) Как устроена state machine лифта
 
-Состояния лифта моделируют конечным автоматом, а не россыпью флагов. Причина — безопасность и предсказуемость: каждый переход явный, запрещённые переходы (например, начать движение с открытыми дверями) физически невозможны. Это и есть паттерн State.
-
-```mermaid
-stateDiagram-v2
-    [*] --> IDLE
-    IDLE --> MOVING_UP    : addStop above
-    IDLE --> MOVING_DOWN  : addStop below
-    IDLE --> MAINTENANCE  : enterMaintenance()
-    MOVING_UP --> STOPPED : arriveAt(target)
-    MOVING_DOWN --> STOPPED : arriveAt(target)
-    STOPPED --> DOOR_OPENING : door.open()
-    DOOR_OPENING --> DOOR_OPEN
-    DOOR_OPEN --> DOOR_CLOSING : timeout / pressClose
-    DOOR_CLOSING --> STOPPED : doors closed
-    STOPPED --> MOVING_UP   : more upStops & dir==UP
-    STOPPED --> MOVING_DOWN : more downStops & dir==DOWN
-    STOPPED --> IDLE        : no stops
-    MAINTENANCE --> IDLE    : exitMaintenance()
-    state EMERGENCY {
-        [*] --> SAFE_STOP
-    }
-    MOVING_UP --> EMERGENCY : red button
-    MOVING_DOWN --> EMERGENCY : red button
-    STOPPED --> EMERGENCY : red button
-    EMERGENCY --> STOPPED : resume by operator
+```text
+Учебный автомат. Кабина остановилась, дверь OPEN, впереди
+есть цель на два этажа выше. Помех и перегруза нет. Один тик
+делает либо один переход двери (OPEN → CLOSING → CLOSED),
+либо шаг движения. Когда впервые изменится этаж?
 ```
 
-Три правила, которые держат автомат корректным:
+На третьем тике. Первые два заканчиваются в CLOSING и CLOSED. Ветвь обработки двери возвращает управление, даже если на этом тике дверь уже закрылась. На третьем начинается движение к следующей цели.
 
-- **Между `DOOR_OPEN` и `MOVING` нет прямого перехода** — перед началом движения двери обязаны быть `CLOSED`. Это interlock: главная гарантия безопасности.
-- **`MAINTENANCE` — состояние-ловушка (sink-state):** войти можно, новые запросы не принимаются, выйти — только вручную оператором.
-- **`EMERGENCY` достижим из любого `MOVING`/`STOPPED`** — по красной кнопке лифт плавно тормозит до ближайшего этажа. Выход — только resume оператором.
+| Состояние | Событие | Результат в симуляторе |
+|---|---|---|
+| IDLE | Есть удалённая цель | Шаг к цели, при достижении сразу STOPPED |
+| MOVING | Достигнут этаж из набора | Снять остановку, перейти в STOPPED и открыть цикл двери |
+| STOPPED | Дверь закрылась без оставшихся целей | IDLE |
+| STOPPED | Дверь закрылась, цели остались | Выбор направления при очередном шаге |
+| IDLE | Пустая кабина без целей выведена из работы | MAINTENANCE |
+| MAINTENANCE | Явная команда возврата | IDLE |
 
----
+В расширенной модели отдельно задайте события исключительных режимов из Q21. Описание переходов позволяет проверять достижимость состояний. Одно перечисление enum не доказывает соблюдение переходов и не превращает автомат в реализацию паттерна State.
 
 ## Q12. (!) Как state machine двери обрабатывает препятствие
 
-У двери собственный автомат из четырёх состояний (`CLOSED → OPENING → OPEN → CLOSING`). Самая важная его часть — реакция на препятствие во время закрытия: именно она отвечает за то, чтобы дверь не зажала пассажира.
-
-```mermaid
-stateDiagram-v2
-    [*] --> CLOSED
-    CLOSED --> OPENING : open()
-    OPENING --> OPEN
-    OPEN --> CLOSING   : close() or timeout
-    CLOSING --> CLOSED : doors fully closed
-    CLOSING --> OPENING : sensor.obstruction == true
-    OPEN --> OPEN      : sensor.obstruction == true (hold)
+```text
+Перед первым тиком дверь CLOSING. На этом тике замечена помеха,
+на следующих двух её уже нет. В модели переход при помехе ведёт
+к началу повторного открытия. Каждая фаза занимает отдельный тик.
+Какие три состояния увидит наблюдатель после этих тиков?
 ```
 
-**Правило препятствия:** во время `CLOSING` любая сработка сенсора немедленно возвращает дверь в `OPENING` (и далее в `OPEN`). Это инвариант безопасности — дверь физически не может дозакрыться, пока в проёме что-то есть.
+Получится `OPENING → OPEN → CLOSING`. На первом шаге закрытие прервано, второй завершает открытие, третий начинает следующую попытку. До CLOSED нужен ещё один тик без помех.
 
-**Автозакрытие:** в состоянии `OPEN` работает таймаут (например, 5 секунд) → по нему вызывается `close()`. Если сенсор всё ещё держит препятствие, таймер сбрасывается и стартует заново — дверь не начнёт закрываться, пока проём не освободится.
-
----
+Если сигнал остаётся активным, открытая дверь остаётся в OPEN. В варианте с таймаутом можно отсчитывать несколько свободных тиков подряд и сбрасывать отсчёт при новой помехе. Цикл ожидания внутри step заблокировал бы обработку следующих событий тем же потоком. В симуляторе важно вернуть управление после одного перехода.
 
 ## Q13. (!) Чем отличаются SCAN и LOOK
 
-И SCAN, и LOOK — это про то, **как один лифт обходит свои остановки**. Оба алгоритма пришли из disk scheduling (планирование головки жёсткого диска — см. [algorithms-interview](../algorithms/algorithms-interview.md)), и идея у них одна: двигаться в одном направлении, обслуживая всё по пути, прежде чем развернуться. Разница — только в точке разворота.
-
-**SCAN («elevator algorithm»):**
-- лифт идёт в одном направлении **до самого края шахты** (верхний или нижний этаж);
-- по дороге обслуживает все остановки этого направления;
-- упёршись в край — разворачивается.
-
-**LOOK:**
-- то же самое, но **разворот происходит на последней остановке**, а не на краю — лифт не едет дальше, если выше/ниже запросов нет.
-- За счёт этого меньше холостой пробег → ниже расход энергии и короче среднее ожидание.
-
-Проще говоря: SCAN всегда доезжает до стены, LOOK останавливается там, где кончились заявки. LOOK — почти всегда лучше.
-
-```mermaid
-stateDiagram-v2
-    direction LR
-    state SCAN {
-        [*] --> Up
-        Up --> Top : reach max floor
-        Top --> Down
-        Down --> Bottom : reach min floor
-        Bottom --> Up
-    }
-    state LOOK {
-        [*] --> UpL
-        UpL --> ReverseAtLast : no more up-stops
-        ReverseAtLast --> DownL
-        DownL --> ReverseAtLastDown : no more down-stops
-        ReverseAtLastDown --> UpL
-    }
+```text
+Этажи 1–12. Кабина на 5 движется вверх, цели 3, 7 и 9.
+Новых команд нет. Используем классические SCAN и LOOK
+из дискового планирования. На каких этажах первый разворот
+и каков путь до 3 в межэтажных интервалах?
 ```
 
-В реальных лифтах работает именно **LOOK** (или его вариация): нет смысла гнать кабину на 40-й этаж, если последняя заявка была на 30-м. На собеседовании достаточно показать, что вы понимаете эту разницу и почему LOOK предпочтительнее.
+SCAN дойдёт до 12 и вернётся к 3. Это `(12 − 5) + (12 − 3) = 16` интервалов. LOOK развернётся у последней верхней заявки 9 и пройдёт `(9 − 5) + (9 − 3) = 10` интервалов. Обе стратегии обслужат 7 и 9 по пути.
 
----
+Сравнение пришло из [планирования дисковых запросов](https://www.cs.uic.edu/~jbell/CourseNotes/OperatingSystems/10_MassStorage.html). Варианты названий встречаются разные, поэтому проговорите правило разворота. Если добавить вызов на 12 до прохождения 9, обе траектории могут совпасть. Разница в пути на фиксированном наборе не обещает такой же выигрыш по энергии или среднему ожиданию на другом потоке.
 
-## Q14. Как работает Nearest-Car — простое правило назначения
+<a id="q14-как-работает-nearest-car--простое-правило-назначения"></a>
 
-SCAN/LOOK решают, как ходит **один** лифт. Но когда лифтов несколько (банк из `N`), появляется второй вопрос: **какому из них** отдать external request? Самый простой ответ — назначить ближайший подходящий лифт. Это и делает `NearestCarScheduler`: для каждого лифта считает «стоимость» (расстояние до источника заявки) и берёт минимум.
+## Q14. Как работает Nearest-Car (простое правило назначения)
 
-```java
-public class NearestCarScheduler implements Scheduler {
-    @Override
-    public Elevator dispatch(Request r, List<Elevator> elevators) {
-        return elevators.stream()
-            .filter(e -> e.canAccept(r))
-            .min(Comparator.comparingInt(e -> score(e, r)))
-            .orElseThrow(() -> new IllegalStateException("no elevator available"));
-    }
-
-    private int score(Elevator e, Request r) {
-        int distance = Math.abs(e.getCurrentFloor() - r.getSourceFloor());
-        // штраф за движение в противоположную сторону
-        if (e.getDirection() != Direction.IDLE && e.getDirection() != r.getDirection()) {
-            distance += 1000;   // де-факто запрет
-        }
-        return distance;
-    }
-}
+```text
+Вызов с этажа 6 вверх. A на 5 движется вниз, B свободна на 3,
+C на 8 движется вверх, D свободна на 10. Все в рабочем режиме
+с запасом вместимости. Допустимы свободные либо попутные,
+ещё не проехавшие источник. Выбираем минимум расстояния до вызова.
 ```
 
-Обратите внимание на `score`: движение в противоположную сторону штрафуется на `+1000` — фактически такой лифт исключается из выбора, чтобы не разворачивать едущую кабину ради одной заявки.
+Подходит B с расстоянием 3. A ближе, но движется в другом направлении. C идёт вверх, но уже выше 6. Свободная D может спуститься за пассажиром, однако ей надо пройти четыре интервала. Сначала определите допустимость, затем минимизируйте стоимость среди оставшихся.
 
-- **Плюсы:** `O(N)` на запрос, логика понятна и легко объясняется на доске.
-- **Минусы:** алгоритм близорук — смотрит только на текущее расстояние, игнорируя будущие заявки и загрузку других лифтов. При высокой нагрузке это даёт неоптимальное распределение; тогда нужен group dispatching ([Q15](#q15-group-dispatching-и-destination-dispatching)).
+В Q10 NearestCar при равенстве выбирает меньший ID. Один проход по N снимкам требует O(N) сравнений при постоянной стоимости оценки. Когда список пуст, заявка возвращается для повторной попытки. Большой конечный штраф не равен исключению. Если других вариантов нет, кандидат со штрафом всё ещё может победить.
 
----
+Это локальная эвристика. Кабина с тремя промежуточными остановками может прибыть позже свободной с большего расстояния. Для оценки времени учитывайте движение, обслуживание дверей и текущие обязательства.
 
 ## Q15. Что такое group dispatching и destination dispatching
 
-Это два следующих уровня диспетчеризации после простого Nearest-Car — они смотрят на банк как на единое целое, а не на каждый лифт отдельно.
-
-**Group dispatching** — координация всего банка ради глобального оптимума, а не локально-лучшего выбора для одной заявки. Цели:
-- минимизировать **среднее** ожидание по всем pending-заявкам, а не только для текущей;
-- балансировать загрузку лифтов, чтобы один не перегружался, пока другие простаивают;
-- учитывать время суток (утром поток идёт вверх — паттерн «morning peak», см. [Q22](#q22-predictive-scheduling-и-historical-traffic-patterns)).
-
-**Destination dispatching** (коммерческие системы Schindler PORT, KONE Polaris, Otis Compass) меняет сам интерфейс:
-- пассажир называет этаж назначения **ещё на этаже**, до входа в кабину;
-- система группирует людей с близкими destination в один лифт, сокращая число остановок за поездку;
-- даёт **20–30 % прироста throughput** против обычного SCAN — именно за счёт меньшего числа остановок.
-
-Реализуют это уже не эвристикой, а оптимизацией:
-- jobshop scheduling;
-- reinforcement learning на исторических данных;
-- mixed-integer programming для поиска точного оптимума.
-
-**Главное для собеседования:** при всей сложности математики в коде это по-прежнему **просто другая реализация `Scheduler`** — архитектура из Q7 не меняется, меняется тело `dispatch`:
-
-```java
-public class GroupDispatchScheduler implements Scheduler {
-    private final TrafficPredictor predictor;
-    @Override
-    public Elevator dispatch(Request r, List<Elevator> elevators) {
-        // глобальная оптимизация: для каждого elevator считаем cost
-        // как сумму (wait time прибавленного к pending requests).
-        return elevators.stream()
-            .filter(e -> e.canAccept(r))
-            .min(Comparator.comparingDouble(e -> totalCost(e, r, predictor)))
-            .orElseThrow();
-    }
-}
+```text
+В холле три пассажира хотят на этажи 9, 10 и 35. Система должна
+сгруппировать их по близости целей до посадки. Сейчас все три
+внешних вызова содержат только исходный этаж и UP.
+Какие данные нужны и как это связано с оптимизацией всего банка?
 ```
 
----
+При **destination dispatching** пассажир сообщает назначение до выбора кабины. Добавьте в панель ввод цели, в команду пару этажей, в ответ обозначение назначенной кабины. Теперь можно предложить пассажирам до 9 и 10 одну кабину, до 35 другую. Обычная кнопка UP не позволяет восстановить их точные цели.
+
+**Group dispatching** координирует несколько кабин. Например, планировщик оценивает, сколько времени новая остановка добавит каждому уже ожидающему пассажиру. Такая оценка возможна и при неизвестных назначениях, если прогнозировать их распределение. Подходы можно совмещать.
+
+Для небольшой задачи достаточно эвристики. Для сравнения на коротких сценариях можно построить эталон перебором или целочисленной оптимизацией. Модели расписаний и обучение с подкреплением требуют отдельного определения цели, ограничений и проверки на новых потоках. Выигрыш нельзя назвать заранее без измерения.
 
 ## Q16. (!) Как алгоритмы соотносятся между собой (таблица компромиссов)
 
-Сводка всех стратегий из Q13–Q15 в одном месте — чтобы держать в голове, что за что платится. Чем умнее алгоритм, тем лучше время ожидания и энергия, но тем выше сложность реализации:
+```text
+На одинаковом потоке без пропусков вариант A дал среднее ожидание
+14 с, p95 29 с и 110 пустых интервалов. B дал 12 с, p95 35 с
+и 90 пустых интервалов. Обязательное условие p95 < 30 с.
+Среди допустимых вариантов минимизируем среднее. Что выбрать?
+```
 
-| Алгоритм | Среднее ожидание | Энергия | Сложность | Где используется |
-|----------|---------|--------|-----------|------------------|
-| FCFS | плохо | плохо | O(1) | учебный пример |
-| SCAN | средне | средне (до края) | O(log n) с TreeSet | базовый «elevator algorithm» |
-| LOOK | лучше SCAN | лучше SCAN | O(log n) | большинство реальных лифтов |
-| Nearest-Car | хорошо при низкой нагрузке | средне | O(N) per request | small banks (2-4 лифта) |
-| Group dispatching | лучшее | лучшее | O(N · M) или ML inference | большие здания, бизнес-центры |
-| Destination dispatching | best | best (учёт peak) | сложно (modelling) | premium-системы (Schindler/KONE/Otis) |
+Выбираем A. Сначала исключаем B за превышение обязательного порога. Если изменить порог на 36 секунд, обе стратегии пройдут и по среднему выиграет B. Пустой пробег можно использовать как отдельную метрику, он не определяет точный расход энергии.
 
-**Эмпирическое правило:** на собеседовании достаточно уверенно объяснить связку **LOOK (как ходит лифт) + Nearest-Car (кому отдать заявку)** и упомянуть, что в премиум-системах поверх этого работает group/destination dispatching. Это покрывает 90 % вопросов по алгоритму.
+| Подход | Какое решение принимает | Цена или ограничение |
+|---|---|---|
+| FCFS | Кто пришёл первым | Простая очередь, возможны частые развороты |
+| SCAN | Где закончить проход | Доходит до края даже без заявки там |
+| LOOK | Когда развернуться по целям | Нужен поиск ближайшей цели в направлении |
+| Nearest-Car | Какой кабине передать вызов | Один проход по кандидатам, без прогноза задержек |
+| Group dispatching | Как назначение повлияет на банк | При оценке M заявок для N кабин потребуются N × M оценок |
+| Destination dispatching | Кого объединить по целям | Требует ввода назначения до посадки |
 
----
+Методы действуют на разных уровнях. Например, Nearest-Car выбирает кабину, а LOOK упорядочивает её маршрут. Сравнивайте комбинации на одинаковой трассе с одинаковыми правилами посадки.
 
 ## Q17. (!) Где применяются State, Strategy, Observer, Command, Singleton
 
-Задача про лифт хороша тем, что в неё естественно ложатся сразу пять паттернов GoF — и это любимый предмет вопросов. Важно не просто назвать паттерн, а сказать, **какую проблему он решает именно здесь**:
+```text
+Правило выбора кабины передают через конструктор и заменяют между
+прогонами. Табло и сборщик метрик независимо подписаны на изменения.
+Какая пара паттернов описывает именно эти две связи по порядку?
+```
 
-| Паттерн | Где применён | Зачем |
-|---------|--------------|-------|
-| **State** | `ElevatorState`, `DoorState` | избавиться от больших `if/else` и обеспечить инварианты переходов |
-| **Strategy** | `Scheduler` (SCAN/LOOK/Nearest/Group) | менять алгоритм назначения без правок controller |
-| **Observer** | `Display`, metrics-collector подписаны на `Elevator` | разделить state-mutation и UI/мониторинг |
-| **Command** | `Request` как value-object + dispatcher loop | encapsulate request as object — можно ставить в очередь, логировать, повторять |
-| **Singleton** | `ElevatorController` | одна точка координации всего банка лифтов |
-| **Factory** (опц.) | `SchedulerFactory.create(strategyName)` | конфигурация через property |
+Заменяемый алгоритм назначения представляет **Strategy**. Получатели уведомлений используют **Observer**. В первом случае контроллер запрашивает решение у одной политики, во втором источник сообщает факт нескольким слушателям.
 
-**Что считается обязательным минимумом:** State (для состояний лифта/двери), Strategy (для scheduler) и Observer (для дисплея). Назвать эти три — значит закрыть вопрос. Command (Request как объект) и Singleton (controller) — приятный бонус, который выделит вас среди кандидатов.
-
----
+- **State** полезен, когда объект делегирует поведение текущему состоянию и при переходе меняет его. В Q9 достаточно конечного автомата с enum и switch.
+- **Command** позволяет передавать действие как объект. В примере Request хранит данные команды, исполнитель живёт в контроллере. В классическом варианте объект команды может сам реализовать execute.
+- **Singleton** ограничивает число экземпляров в определённой области. Для двух банков полезнее создать два независимых контроллера. Один объект на банк можно передать явно без глобального доступа.
+- **Factory** имеет смысл, когда действительно нужно собрать разные стратегии из конфигурации. Одну заранее выбранную реализацию проще создать в точке сборки.
 
 ## Q18. Как принципы SOLID проявляются в дизайне лифта
 
-SOLID — это тот же дизайн из предыдущих вопросов, разложенный по пяти принципам. Полезно уметь привязать каждый принцип к конкретному классу системы: это показывает, что разделение ответственности у вас не случайное, а осознанное.
+```text
+Контракт Scheduler требует вернуть элемент входного списка,
+если он непустой, и Optional.empty() для пустого списка.
+Клиенты не ловят исключения при отсутствии кандидатов.
+Новая стратегия сохраняет сигнатуру. Как проверить подстановку?
+```
 
-| Принцип | Применение |
-|---------|-----------|
-| **SRP** | `Door`, `Elevator`, `Display` — каждый отвечает за свой аспект; `Scheduler` отделён от `Controller` |
-| **OCP** | новый scheduling-алгоритм добавляется как новый класс, реализующий `Scheduler`; `Controller` не меняется |
-| **LSP** | любая реализация `Scheduler` подставима — контракт `dispatch(Request, List<Elevator>) → Elevator` |
-| **ISP** | `ElevatorListener` узкий — только `onStateChange`; Display не зависит от методов движения |
-| **DIP** | `Controller` зависит от **интерфейса** `Scheduler`, не от конкретного класса; конкретика — через DI |
+Проверьте оба исхода на всех реализациях. На пустом списке исключение вместо пустого результата нарушит LSP. На непустом допустим другой выбор, если он принадлежит списку и соблюдает остальные условия. При равной стоимости B может выбрать другой ID, если контракт не фиксирует порядок разрешения ничьей.
 
----
+| Принцип | Проверка на модели |
+|---|---|
+| SRP | Изменение формата табло не затрагивает переходы двери |
+| OCP | Новая стратегия с прежним набором входов подключается без правки алгоритма контроллера |
+| LSP | Реализации сохраняют допустимые входы и гарантии результата |
+| ISP | Слушатель получает снимок и не обязан реализовывать управление маршрутом |
+| DIP | Контроллер получает абстракцию Scheduler через конструктор |
+
+Если стратегия требует нового обязательного параметра, например пункта назначения, старый вызов из холла придётся изменить. Один интерфейс не устранит недостаток данных.
 
 ## Q19. (!) Как обеспечить потокобезопасность при одновременных запросах
 
-Заявки приходят параллельно — несколько этажей жмут кнопки в один и тот же момент, плюс отдельный поток двигает каждый лифт. Чтобы не словить гонки, под каждый разделяемый кусок состояния подбирают подходящий потокобезопасный примитив:
+```text
+Два потока добавляют команды. Сейчас диспетчер проверяет доступность
+кабины, другой поток переводит её в обслуживание, затем диспетчер
+добавляет остановку. Нужно сделать проверку и назначение неделимыми
+относительно смены режима и шага. Как организовать владение состоянием?
+```
 
-1. **Очередь запросов** — `BlockingQueue<Request>`: потокобезопасна по контракту JDK, и `take()` блокирует consumer, пока очередь пуста.
-2. **Состояние лифта** — `AtomicReference<ElevatorState>` и `AtomicReference<Direction>`: переходы через CAS, без блокировок.
-3. **Stop-sets** — `ConcurrentSkipListSet<Integer>`: даёт и потокобезопасность, и сортированные операции `ceiling`/`floor`, нужные для SCAN/LOOK. Сортированный concurrent-вариант в JDK не единственный — рядом стоит `ConcurrentSkipListMap` с `ceilingKey`/`floorKey`, его берут, когда к этажу нужно привязать значение.
-4. **Listeners** — `CopyOnWriteArrayList`: подписчиков читают на каждом тике, а пишут редко — копирование при записи здесь дешевле блокировки.
-5. **Цикл диспетчеризации** — однопоточный consumer (`newSingleThreadExecutor`): сериализует выбор лифта и исключает гонку «два диспетчера назначили один и тот же лифт двум заявкам».
-6. **`Elevator.addStop` и `step`** — `synchronized` на инстансе лифта: мутация stop-set и логика разворота должны выполняться атомарно.
+Передавайте все изменения, включая смену режима и тики, одному владельцу. Только он читает живые поля, проверяет кандидатов и меняет маршрут. Другие потоки отправляют неизменяемые команды и получают опубликованные снимки. В Q10 параллельным сделан только submit. Служебные изменения в расширенной версии должны попадать в тот же порядок событий.
 
-**Подводные камни** (типичные ошибки, которые тут же ломают потокобезопасность):
-- хранить состояние в обычных `int`/`enum` без `volatile` → один поток не увидит запись другого (нарушена видимость по JMM);
-- использовать `ArrayList` для stop-set и итерировать без копии → `ConcurrentModificationException`;
-- класть лифты в обычный `HashMap<elevatorId, Elevator>` без concurrent-обёртки.
+[BlockingQueue](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/BlockingQueue.html) обеспечивает видимость действий до помещения объекта для потока, получившего элемент. Она не охватывает последующие изменения объекта. У ограниченной очереди offer может вернуть false. Метод take блокируется при пустой очереди, поэтому для цикла с тиками удобно poll или отдельные события времени.
 
-**Прикидка пропускной способности** (полезно назвать на собеседовании): даже наивная реализация выдержит десятки тысяч запросов в секунду — узкое место не в синхронизации данных, а в физической симуляции движения кабины.
+Альтернатива при нескольких писателях состоит в общей критической секции на нужной области состояния. Если выбор сделан по старому снимку, повторно проверьте доступность под блокировкой перед добавлением. Для решения по всему банку придётся согласовать и состояние остальных кабин.
 
----
+- volatile обеспечивает видимость отдельной записи. AtomicReference с CAS может заменить единый неизменяемый снимок, если он охватывает все согласуемые поля.
+- ConcurrentSkipListSet даёт конкурентную навигацию, ConcurrentSkipListMap связывает этаж с данными. Отдельные вызовы к ним не объединяют проверку режима и изменение маршрута.
+- CopyOnWriteArrayList подходит для редких изменений подписок и частого обхода. Не запускайте медленную отрисовку в критической секции.
 
 ## Q20. Как выглядят sequence-диаграммы основных потоков
-
-Диаграммы последовательности показывают, **кто кому шлёт сообщения во времени** — это дополняет class diagram (структуру) динамикой. Ниже три ключевых потока: внешний вызов, внутренний вызов и обработка препятствия в дверях.
-
-**External request — вызов с этажа:**
 
 ```mermaid
 sequenceDiagram
@@ -832,202 +628,209 @@ sequenceDiagram
     participant C as ElevatorController
     participant S as Scheduler
     participant E as Elevator
-    participant D as Door
-
-    P->>F: pressUp()
-    F->>C: submit(Request{src=F, dir=UP, type=EXTERNAL})
-    C->>S: dispatch(r, elevators)
-    S-->>C: chosenElevator (E)
-    C->>E: addStop(F, UP)
-    loop until currentFloor == F
-        E->>E: step()
+    P->>F: UP at 4
+    F->>C: submit HallCall
+    C->>S: choose
+    S-->>C: View of car 2
+    C->>E: addStop(4)
+    loop ticks until boarding
+        E->>E: step
     end
-    E->>D: open()
-    D-->>E: OPEN
-    Note over P,E: passenger boards
-    E->>D: close()
-    D-->>E: CLOSED
+    P->>C: submit CarCall(2, 9)
 ```
 
-**Internal request — вызов из кабины:**
+```text
+На схеме пропущены вызовы потока симуляции. После посадки
+внутренний вызов уже в очереди. Контроллер владеет изменениями,
+Scheduler выбирает кабину только для внешних вызовов.
+Как продолжить трассу до начала пути на 9?
+```
+
+Владелец цикла извлекает команду. Контроллер находит кабину 2 по ID и вызывает addStop(9). Шаги симуляции завершают посадку и продолжают маршрут. Повторного выбора между кабинами нет.
 
 ```mermaid
 sequenceDiagram
-    actor P as Passenger
-    participant Panel as InsidePanel
+    participant T as Simulation
+    participant C as ElevatorController
     participant E as Elevator
     participant D as Door
-
-    P->>Panel: pressFloor(7)
-    Panel->>E: addStop(7, INTERNAL)
-    Note over E: stop добавлен в up/down-set
-    loop step
-        E->>E: step()
+    T->>C: dispatchOne()
+    C->>E: addStop(9)
+    loop boarding
+        T->>E: step(blocked)
+        E->>D: step(blocked)
+        alt obstruction while closing
+            D-->>E: OPENING
+        else completed closing
+            D-->>E: CLOSED
+        else intermediate phase
+            D-->>E: OPEN or CLOSING
+        end
     end
-    E->>D: open()
-    D-->>P: OPEN, passenger leaves
+    T->>E: step(false)
 ```
 
-**Door obstruction — препятствие при закрытии:**
-
-```mermaid
-sequenceDiagram
-    participant D as Door
-    participant S as ObstructionSensor
-    D->>D: state = CLOSING
-    S-->>D: obstructed = true
-    D->>D: state = OPENING (re-open)
-    D->>D: state = OPEN
-    Note over D: ждём timeout, пробуем close снова
-    D->>D: state = CLOSING
-    S-->>D: obstructed = false
-    D->>D: state = CLOSED
-```
-
----
+Диаграмма классов отвечает за связи типов. Диаграмма последовательности фиксирует порядок сообщений одного сценария. Например, успешный submit ещё не означает, что команда извлечена или кабина прибыла.
 
 ## Q21. Какие граничные случаи нужно обработать: emergency, overload, fire, power outage
 
-Граничные случаи — это то, что отличает «игрушечный» дизайн от продакшен-готового, и именно их любят спрашивать. Каждый сценарий — это не разбросанный по коду `if`, а **явный переход в state machine**:
+```text
+Учебная модель получает независимые признаки перегруза и потери
+телеметрии. Каждый исключает кабину из новых назначений.
+Оба признака активны. Событие сняло только перегруз.
+Как сохранить причину недоступности и вычислить допуск?
+```
 
-| Сценарий | Реакция системы |
-|----------|-----------------|
-| **Emergency button** (red) | Текущее движение → плавный SAFE_STOP на ближайшем этаже, doors open, сигнал на пульт. Все pending stops в этой кабине отменяются. |
-| **Overload** (weight > max) | Doors **не закрываются**, на дисплее warning, лифт не движется. Пассажир должен выйти. |
-| **Fire mode** | Building alarm → `ElevatorController` переводит весь bank в `FIRE_MODE`: каждый лифт едет на ground floor, открывает doors, блокируется. Internal requests игнорируются. |
-| **Power outage** | UPS/battery держит control logic. Лифты совершают controlled descent до ближайшего этажа, opens doors, freezes. |
-| **Sensor failure** | Doors fail-open (никогда не закрывать без подтверждения, что препятствий нет). |
-| **Stuck between floors** | Watchdog detects: state == MOVING > T → переход в STUCK → alert maintenance. |
-| **Bumper request** (заявка вниз с этажа позади лифта, идущего вверх) | `canAccept` отбрасывает — направление не совпадает; controller назначит другой лифт банка. Лифт в `IDLE` такую заявку, наоборот, принял бы. |
+Храните множество активных причин. Уберите OVERLOAD, оставьте TELEMETRY_LOST. Пока набор непуст, кабина не входит в список кандидатов. Один общий флаг, который сбрасывает каждый обработчик, потеряет вторую причину.
 
-Ключевая мысль, которую стоит подчеркнуть: все эти ветки — **переходы в state machine**, а не разбросанные по бизнес-коду `if`. Тогда добавление нового сценария (например, землетрясение) — это новое состояние и его переходы, а не правки в десятке мест.
+Для симуляции определите контракты отдельно.
 
----
+| Событие | Что проверять в модели |
+|---|---|
+| Emergency | Обычная обработка прервана, событие и незавершённые заявки зафиксированы |
+| Overload | Измерение сохранено, обычный шаг движения запрещён |
+| Fire | Событие имеет область здания, обычное назначение приостановлено |
+| Power outage | Отсутствующие данные не выданы за подтверждение прибытия |
+| Отказ датчика | Неизвестное состояние отличается от подтверждённого отсутствия помехи |
+| Нет прогресса | Наблюдатель фиксирует превышение заданного числа тиков и сообщает об этом |
+
+Для встречного вызова позади движущейся кабины достаточно обычного правила доступности. Можно выбрать другую кабину либо отложить вызов. Это отдельная ситуация от аварийного события.
+
+Таблица описывает данные учебной симуляции. Физические действия, этаж возврата и порядок восстановления реального оборудования из этих условий не следуют.
 
 ## Q22. Что такое predictive scheduling и исторические паттерны трафика
 
-Это уровень оптимизации поверх обычной диспетчеризации: вместо того чтобы реагировать на заявки, система **предугадывает** их по типичным паттернам загрузки в течение дня и заранее паркует лифты в нужных местах. Основные паттерны:
+```text
+Вечером 80 из 100 вызовов начинаются на 20 и заканчиваются на 1.
+Остальные 20 идут с 1 на 20. Свободная кабина может ждать на 1
+или 20. Минимизируем ожидаемый путь до источника следующего вызова.
+Стоимость предварительного перемещения в этот показатель не входит.
+```
 
-| Паттерн | Время суток | Стратегия |
-|---------|------------|-----------|
-| Morning peak | 08:00-10:00 | большинство лифтов parked на ground, едут up |
-| Evening peak | 17:00-19:00 | parked на верхних этажах, едут down |
-| Lunch | 12:00-14:00 | inter-floor, two-way |
-| Off-peak | ночь | один лифт активен, остальные idle |
+Если распределение повторится, выбирайте 20. Оттуда ожидаемый путь к пассажиру равен `0,2 × 19 = 3,8` интервала. От первого этажа он составит `0,8 × 19 = 15,2`. Прогноз касается места посадки.
 
-**Как это реализуют:** через `IdleParkingPolicy` — свободный лифт паркуется не там, где остановился, а на «прогнозном» этаже по историческим данным (например, утром заранее съезжает на первый, чтобы встретить входящий поток). ML-модель (скажем, gradient boosting по признакам time-of-day, day-of-week, события в здании) предсказывает наиболее вероятный следующий этаж вызова.
+Политика IdleParkingPolicy может учитывать час, день недели и события в здании. Утром в офисном сценарии часто преобладают входящие поездки, днём возможен обмен между этажами. Начните с частот по интервалам времени. Сравнивайте более сложный прогноз, например градиентный бустинг, на последующих днях без доступа к будущим вызовам.
 
-**Метрики для настройки:** average waiting time (AWT) и average journey time (AJT) — это KPI, по которым подбирают и сравнивают стратегии. Без них «улучшение» не измеришь.
-
----
+Сопоставьте среднее ожидание до посадки (AWT), длительность поездки по согласованным границам (AJT), p95 и пустой пробег. Если учитывать стоимость перегона заранее, иногда выгоднее остаться на месте. При наличии ожидающей заявки сначала определите её приоритет относительно прогноза.
 
 ## Q23. Как устроены раздельные банки для low-rise и high-rise
 
-В небоскрёбах один общий банк лифтов неэффективен: лифт с первого до сорокового этажа собирает слишком много остановок по пути. Поэтому шахты делят на **раздельные банки**, каждый обслуживает свою зону этажей:
-
-- `LOW_BANK` — этажи 1–20.
-- `HIGH_BANK` — этаж 1 и 20–40 (express без остановок до 20-го, дальше местные остановки).
-- иногда `SHUTTLE` — только 1 ↔ 20 (быстрый челнок до пересадочного этажа, skylobby).
-
-**Зачем так:**
-- меньше остановок за поездку → выше throughput всего здания;
-- меньше шахт занимают площадь этажа (shaft footprint), которую можно отдать под аренду.
-
-**В коде** это отдельные инстансы `ElevatorController`, каждый со своим банком и подмножеством этажей. Над ними стоит `BuildingDispatcher`, который по этажу назначения решает, в какой банк отправить заявку:
-
-```java
-public class BuildingDispatcher {
-    private final ElevatorController lowBank;
-    private final ElevatorController highBank;
-    public void submit(Request r) {
-        // У external-заявки destination ещё неизвестен (Q1), поэтому банк выбираем
-        // по уже известному этажу: destination, если он есть, иначе source.
-        int floor = r.getDestinationFloor() != null
-            ? r.getDestinationFloor()
-            : r.getSourceFloor();
-        if (floor >= 20) highBank.submit(r);
-        else             lowBank.submit(r);
-    }
-}
+```text
+LOW обслуживает этажи 1–20. HIGH обслуживает 1 и 20–40.
+SHUTTLE останавливается только на 1 и 20. Пассажир едет с 7 на 31.
+Разрешена одна пересадка. Минимизируем число пройденных интервалов.
+Какой маршрут выбрать?
 ```
 
----
+Поезжайте на LOW с 7 до 20, затем на HIGH с 20 до 31. Получается 13 + 11 = 24 интервала. Пересадка на 1 тоже возможна, но даёт 6 + 30 = 36. Прямой рейс отсутствует. У челнока нет остановки на 7 или 31.
+
+Представьте каждый банк множеством обслуживаемых этажей. Для прямого пути проверьте обе точки, для пересадки рассмотрите пересечение множеств. В здании с общим вестибюлем одного признака UP на первом этаже мало для выбора зоны. Нужна панель конкретного банка или ранний ввод цели.
+
+BuildingDispatcher соединяет несколько контроллеров с разными зонами. Экспресс пропускает промежуточные остановки, а sky lobby служит местом пересадки. Выигрыш по времени зависит от ожидания второго рейса, по площади от планировки шахт. Непрерывного диапазона min/max из Q9 недостаточно для HIGH с разрывом.
 
 ## Q24. Какой External API нужен для интеграции с building monitoring
 
-Чтобы система мониторинга здания и админ-панель могли управлять лифтами и снимать метрики, `ElevatorController` выставляет небольшой REST/gRPC API. Набор эндпоинтов покрывает три задачи: подача заявок, наблюдение за состоянием и администрирование:
+```text
+Панель мониторинга только читает. Ей нужен начальный снимок,
+затем изменения без опроса. Последовательные номера событий банка
+идут без пропусков. Снимок получен на версии 80, к моменту
+подписки уже записаны 81 и 82. Журнал их хранит. Как избежать разрыва?
+```
 
-| Метод | Что делает |
-|-------|-----------|
-| `POST /requests` | submit external/internal request (для тестов и интеграций) |
-| `GET /elevators` | snapshot: floor, direction, state, load для каждого лифта |
-| `GET /elevators/{id}/events` | SSE/WebSocket стрим state changes |
-| `PUT /elevators/{id}/maintenance` | вход/выход из maintenance mode |
-| `PUT /scheduler` | смена стратегии scheduling (admin only) |
-| `GET /metrics` | Prometheus: avg_wait_seconds, utilization, requests_total |
+Верните согласованный снимок с версией 80. Запросите поток после 80 с воспроизведением 81 и 82. Сервер должен согласовать переход от чтения журнала к новым событиям. Клиент пропускает уже применённые версии и при разрыве запрашивает продолжение. Если журнал уже очищен, нужен новый снимок.
 
-**Авторизация делится по ролям:** admin/maintenance-маршруты (смена стратегии, перевод в обслуживание) защищены JWT с проверкой роли — это управляющие операции. Маршрут пассажира (`POST /requests`) делают публичным или закрывают аутентификацией по NFC-карте сотрудника — вызвать лифт должно быть просто.
+| Интерфейс симулятора | Роль |
+|---|---|
+| GET /banks/{id}/elevators | Снимок состояния и версия |
+| GET /banks/{id}/events?after=80 | Поток SSE с продолжением по версии |
+| GET /metrics | Счётчики вызовов, загрузка и распределение ожидания |
+| POST /requests | Команда от панели пассажира |
+| PUT /elevators/{id}/maintenance | Изменение доступности техником |
+| PUT /banks/{id}/scheduler | Выбор установленной стратегии администратором |
 
----
+Разделяйте права наблюдения, подачи заявки и изменения настроек. Проверяйте полномочия в обработчике операции. REST, gRPC и WebSocket описывают транспорт, а доступность истории и порядок событий задаёт контракт приложения.
 
 ## Q25. Как тестировать систему: simulation framework
 
-Тестировать на реальном железе дорого и медленно — нельзя гонять настоящий лифт сто раз ради проверки утреннего пика. Поэтому строят **симулятор**: подменяют физику движения тиками `step()`, а время — управляемым `Clock`, и прогоняют сценарии нагрузки программно.
+```text
+Java 21. События с абсолютными номерами тиков 0 и 2.
+На каждом тике сначала добавляют запланированную команду,
+затем обрабатывают очередь и делают один шаг каждой кабины.
+Нужно воспроизвести все тики от 0 до 12 включительно без сна.
+Как продвигать время и сколько раз вызвать step каждой кабины?
+```
+
+Счётчик принимает 13 значений. На каждом из них сделайте шаг даже при отсутствии заявок. Если тестируется API с метками времени, вычисляйте `start.plusSeconds(tick)` и передавайте время явно либо через управляемый источник. У [Clock](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/Clock.html) нет метода advance. Clock.fixed возвращает один и тот же момент.
+
+Сохраните этот пример как `Simulation.java` рядом с Q9 и Q10. В этой трассе на каждом тике не больше одной заявки, поэтому одного dispatchOne достаточно.
 
 ```java
-public class ElevatorSimulator {
-    private final ElevatorController controller;
-    private final Clock clock;                 // Clock.fixed / mutable
+import java.util.*;
 
-    public void runScenario(List<TimedRequest> requests) {
-        for (TimedRequest tr : requests) {
-            clock.advance(tr.atOffset);
-            controller.submit(tr.request);
+class Simulation {
+    public static void main(String[] args) {
+        Elevator a = new Elevator(1, 1, 12, 7, 600);
+        Elevator b = new Elevator(2, 1, 12, 4, 600);
+        ElevatorController bank = new ElevatorController(List.of(a, b), new NearestCar(), 2);
+        Map<Integer, Request> events = Map.of(
+            0, new HallCall(5, Direction.UP),
+            2, new CarCall(2, 8));
+        for (int tick = 0; tick < 13; tick++) {
+            Request event = events.get(tick);
+            if (event != null && !bank.submit(event)) throw new AssertionError("queue");
+            bank.dispatchOne().ifPresent(decision -> {
+                if (decision.outcome() != Outcome.ASSIGNED) throw new AssertionError(decision);
+            });
+            a.step(false);
+            b.step(tick == 3);
+            System.out.println(tick + " " + b.view().floor() + " " + b.view().door());
         }
-        clock.advance(Duration.ofMinutes(5));   // drain
-        for (Elevator e : controller.elevators()) e.step(); // tick loop
+        if (a.view().floor() != 7 || b.view().floor() != 8
+                || b.view().state() != ElevatorState.IDLE) throw new AssertionError();
     }
-
-    public Metrics measure() { /* AWT, AJT, energy */ }
 }
 ```
 
-**Сценарии, которые стоит покрыть** (каждый проверяет свою часть дизайна):
-- **Morning peak** — 100 заявок с первого этажа на разные за 5 минут: проверка диспетчеризации под пиковой нагрузкой.
-- **Single passenger** на 30-й этаж при простаивающем банке: проверка nearest-car.
-- **Concurrent requests на одном этаже** — выбран ровно один лифт, никаких гонок (валидирует Q19).
-- **Door obstruction** — корректный re-open и повторная попытка закрытия (валидирует Q12).
-- **Maintenance mid-flight** — лифт доезжает до ближайшей цели и только потом встаёт на обслуживание.
+```sh
+javac --release 21 Elevator.java ElevatorController.java Simulation.java
+java Simulation
+```
 
-**Ключ к воспроизводимости** — детерминированные часы (Java `Clock`/`InstantSource`): без них тесты с таймаутами дверей и пиками станут флакающими.
+На тике 0 вторая кабина прибывает на 5, на тике 2 получает внутреннюю цель 8. На тике 3 помеха возвращает дверь в OPENING. На тике 9 кабина достигает 8. В конце тика 11 дверь ещё CLOSING, в конце 12 уже CLOSED.
 
----
+Для воспроизводимого утреннего пика зафиксируйте 100 заявок, порядок событий с одной меткой и правило разрешения ничьих. Отдельно проверьте одиночный вызов, две заявки одного этажа, полный буфер, отсутствие кандидатов и попытку включить обслуживание в пути. Многопоточный приём команд проверяйте отдельным тестом. Детерминированный прогон одного владельца не доказывает отсутствие гонок на входе.
 
 ## Q26. Какие анти-паттерны встречаются в дизайне лифта
 
-Это чек-лист типичных ошибок — по сути обратная сторона всех предыдущих решений. Знать их полезно вдвойне: проговорив анти-паттерн и его исправление, вы показываете, что понимаете не только «как надо», но и «почему именно так, а не иначе».
+```text
+Производитель передаёт в очередь изменяемый объект с целью 7.
+После успешного offer он меняет в том же объекте цель на 9
+для следующего пассажира. Первый потребитель ещё не читал команду.
+Нужно гарантировать, что первое назначение сохранит 7. Что изменить?
+```
 
-| Анти-паттерн | Чем плох | Как правильно |
-|--------------|---------|---------------|
-| Door как поле-`boolean` внутри Elevator | нет инвариантов (двери открыли при движении), нарушение SRP | отдельный класс `Door` с State |
-| `if/else` цепочки вместо state machine | пропущенные переходы, баги при добавлении нового состояния | enum `ElevatorState` + table-driven transitions |
-| Жёсткая привязка `Controller` к `SCAN` | нельзя поменять алгоритм без правки controller | интерфейс `Scheduler` + Strategy |
-| Глобальные мутации без `synchronized`/`Atomic` | гонки, дубли назначений лифту | `BlockingQueue`, `AtomicReference`, `ConcurrentSkipListSet` |
-| `Display` напрямую дергает Elevator каждые 100 ms | tight coupling + лишняя нагрузка | Observer — pull на event |
-| Один Singleton-mega-class для всего здания | god object, не масштабируется | `Building`, `ElevatorController`, `Elevator` с чёткими границами |
-| Hard-coded floor range | при изменении высоты здания — chase changes | через конструктор / config |
-| Lazy-init Singleton без double-checked locking | гонка при старте | `synchronized` + `volatile` либо enum-singleton |
-| Игнорирование sensor.obstructed в close-loop | реальная безопасность под угрозой | always-check + fail-open |
-| `Request` mutable | shared mutability через потоки → баги | final fields, immutable value-object |
+Создавайте отдельный неизменяемый CarCall на каждое действие. Очередь передаёт ссылку на объект. Последующее изменение цели способно затронуть уже поставленную команду. Если команда содержит коллекцию, снимок должен защитить и нужные элементы.
+
+| Симптом | Последствие | Исправление |
+|---|---|---|
+| Один флаг двери при нескольких фазах | Теряется переход при помехе во время закрытия | Явные состояния и тесты переходов |
+| Проверки режима рассыпаны по обработчикам | Одна ветка принимает запрещённую остановку | Единое правило допуска у владельца состояния |
+| Контроллер содержит все варианты стоимости | Для сравнения стратегий меняется обработка очереди | Выделить заменяемую политику выбора |
+| Глобальный Singleton для всех банков | Зоны и тесты делят состояние | Явный экземпляр на банк |
+| Табло постоянно читает изменяемые поля | Видит этаж и направление от разных тиков | Публиковать согласованный снимок |
+| Границы этажей скопированы в несколько классов | Панель и контроллер расходятся в допустимых целях | Общая конфигурация зоны |
+| Ленивая инициализация без безопасной публикации | Конкурирующие потоки могут наблюдать некорректное состояние | Создать заранее или применить согласованную синхронизацию |
+
+В double-checked locking для обычной ленивой публикации используют volatile и повторную проверку под блокировкой. Глобальный доступ, даже потокобезопасный, не решает вопроса о том, сколько независимых владельцев нужно зданию.
 
 ---
 
 ## See also
 
-- [System Design Interview](system-design-interview.md) — общая методология LLD/HLD.
-- [Design Parking Lot OO](design-parking-lot-oo-interview.md) — параллельная OO-задача.
-- [Java Core](../programming-languages/java/java-core-interview.md) — enum, interface, sealed.
-- [Java Concurrency](../programming-languages/java/java-concurrency-interview.md) — Atomic, BlockingQueue, executors.
-- [Clean Architecture](../architecture/clean-architecture-interview.md) — слои и dependency inversion.
-- [Algorithms](../algorithms/algorithms-interview.md) — disk scheduling (SCAN/LOOK) аналог.
-- [Design Patterns](../design-patterns/design-patterns-interview.md) — State, Strategy, Observer, Command, Singleton.
+- [System Design Interview](system-design-interview.md), общая методология LLD/HLD.
+- [Design Parking Lot OO](design-parking-lot-oo-interview.md), параллельная OO-задача.
+- [Java Core](../programming-languages/java/java-core-interview.md), enum, interface, sealed.
+- [Java Concurrency](../programming-languages/java/java-concurrency-interview.md), Atomic, BlockingQueue, executors.
+- [Clean Architecture](../architecture/clean-architecture-interview.md), слои и dependency inversion.
+- [Algorithms](../algorithms/algorithms-interview.md), disk scheduling (SCAN/LOOK) аналог.
+- [Design Patterns](../design-patterns/design-patterns-interview.md), State, Strategy, Observer, Command, Singleton.
