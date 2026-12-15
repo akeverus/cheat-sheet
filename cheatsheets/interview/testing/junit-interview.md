@@ -170,7 +170,7 @@ Jupiter 5.14.5. Нужен один тест длины строки с отде
 - **`@EnumSource`** — без фильтров перебирает все константы enum, включая добавленные. `names`/`mode` ограничивают набор, поэтому при фильтрации охват новых констант нужно проверять отдельно.
 - **`@MethodSource`** — метод вычисляет аргументы во время запуска; `Stream<Arguments>` — частая, но не единственная форма. Поддерживаются также подходящие коллекции, массивы, `Iterable`, `Iterator` и примитивные streams. Источник внутри класса обычно `static`; при `PER_CLASS` допустим нестатический, внешний источник всегда `static`.
 
-`@CsvSource` даст три отдельных вызова для пар, а `@EnumSource(OrderStatus.class)` без фильтра охватит все константы. Для Maven нужен `junit-jupiter-params`, который входит в агрегат `junit-jupiter`. [Источники аргументов](https://docs.junit.org/5.14.5/writing-tests/parameterized-classes-and-tests.html)
+`@CsvSource` даст три отдельных вызова для пар, а `@EnumSource(OrderStatus.class)` без фильтра охватит все константы. Если записать все шесть значений в одну CSV-запись, при двух индексированных параметрах настройка по умолчанию даст один вызов с первой парой. Режим `argumentCountValidation = ArgumentCountValidationMode.STRICT` отклонит лишние аргументы. Для Maven нужен `junit-jupiter-params`, который входит в агрегат `junit-jupiter`. [Источники аргументов](https://docs.junit.org/5.14.5/writing-tests/parameterized-classes-and-tests.html)
 
 ```java
 class ValidationTest {
@@ -201,7 +201,15 @@ class ValidationTest {
     // @EnumSource — все значения enum
     @ParameterizedTest
     @EnumSource(OrderStatus.class)
-    void shouldHandleAllStatuses(OrderStatus status) { }
+    void shouldHandleAllStatuses(OrderStatus status) {
+        Map<OrderStatus, Boolean> expected = Map.of(
+            OrderStatus.PENDING, true,
+            OrderStatus.CONFIRMED, true,
+            OrderStatus.SHIPPED, false
+        );
+        assertTrue(expected.containsKey(status), () -> "Нет ожидания для " + status);
+        assertEquals(expected.get(status).booleanValue(), statusPolicy.canCancel(status));
+    }
 
     // @MethodSource — сложные объекты через метод
     @ParameterizedTest
@@ -219,6 +227,8 @@ class ValidationTest {
     }
 }
 ```
+
+В примере `statusPolicy` проверяет право отмены заказа. После добавления, например, `RETURNED` его вызов теста упадёт на проверке таблицы ожиданий, пока команда явно не задаст правило для нового статуса.
 
 <a id="q4"></a>
 ## Q4. Что такое assertAll и когда его использовать?
@@ -268,9 +278,24 @@ void shouldCreateUser() {
 ## Q5. Как проверять исключения?
 
 ```java
-// Jupiter 5.14.5. Проверяем только register(null).
-// Сравните проверку на IllegalArgumentException с проверкой точного типа.
-// Как дополнительно проверить сообщение?
+// Jupiter 5.14.5. Рассмотрите два теста по отдельности.
+// Каков результат каждого? Как дополнительно проверить сообщение исключения?
+import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertThrowsExactly;
+
+class RegistrationTest {
+    @Test
+    void firstCheck() {
+        assertThrows(IllegalArgumentException.class, () -> Registration.register(null));
+    }
+
+    @Test
+    void secondCheck() {
+        assertThrowsExactly(IllegalArgumentException.class, () -> Registration.register(null));
+    }
+}
+
 class Registration {
     static void register(String id) {
         if (id == null) throw new MissingIdException("id required");
@@ -288,7 +313,7 @@ class Registration {
 - **`assertThrowsExactly`** — строго указанный тип; подкласс не пройдёт.
 - **`assertDoesNotThrow`** — код отработал без исключений (полезно для регрессионных проверок).
 
-В примере `assertThrows(IllegalArgumentException.class, ...)` вернёт `MissingIdException`. Можно проверить `getMessage()` на `id required`. Строгая проверка на `IllegalArgumentException.class` упадёт, а на `MissingIdException.class` пройдёт. [JUnit Assertions](https://docs.junit.org/5.14.5/api/org.junit.jupiter.api/org/junit/jupiter/api/Assertions.html)
+В примере `assertThrows(IllegalArgumentException.class, ...)` вернёт `MissingIdException`. Вызов `assertEquals("id required", ex.getMessage())` проверит текст исключения. Третий аргумент `assertThrows` или `assertThrowsExactly` задаёт сообщение диагностики при падении ассерта. Строгая проверка на `IllegalArgumentException.class` упадёт, а на `MissingIdException.class` пройдёт. [JUnit Assertions](https://docs.junit.org/5.14.5/api/org.junit.jupiter.api/org/junit/jupiter/api/Assertions.html)
 
 ```java
 // ПЛОХО (JUnit 4 стиль)
@@ -344,39 +369,63 @@ class NestedOrderTest {
 В дереве запуска путь теста проходит через `NestedOrderTest` и `InvalidOrder`. Тест выводит `open`, `amount`, `reject` в таком порядке. [Вложенные тесты](https://docs.junit.org/5.14.5/writing-tests/nested-tests.html)
 
 ```java
+import org.junit.jupiter.api.*;
+import static org.junit.jupiter.api.Assertions.*;
+
 @DisplayName("OrderService")
 class OrderServiceTest {
-
-    OrderService service;
+    private Order order;
 
     @BeforeEach
-    void setUp() { service = new OrderService(); }
-
-    @Nested
-    @DisplayName("when order is valid")
-    class ValidOrder {
-        @Test
-        @DisplayName("should create successfully")
-        void shouldCreate() { ... }
-
-        @Test
-        @DisplayName("should charge payment")
-        void shouldCharge() { ... }
+    void setUp() {
+        order = new Order(5_000);
     }
 
     @Nested
-    @DisplayName("when order is invalid")
+    @DisplayName("when order has a positive amount")
+    class ValidOrder {
+        @Test
+        @DisplayName("should submit successfully")
+        void shouldSubmit() {
+            assertEquals(5_000, order.submit());
+        }
+    }
+
+    @Nested
+    @DisplayName("when order has a zero amount")
     class InvalidOrder {
-        @Test void shouldRejectEmpty() { ... }
-        @Test void shouldRejectNegative() { ... }
+        @BeforeEach
+        void setZeroAmount() {
+            order.amountInCents = 0;
+        }
+
+        @Test
+        void shouldRejectZero() {
+            assertThrows(IllegalArgumentException.class, order::submit);
+        }
+    }
+
+    private static class Order {
+        private int amountInCents;
+
+        Order(int amountInCents) {
+            this.amountInCents = amountInCents;
+        }
+
+        int submit() {
+            if (amountInCents <= 0) {
+                throw new IllegalArgumentException("amount must be positive");
+            }
+            return amountInCents;
+        }
     }
 }
 ```
 
 **Зачем это нужно:**
 - Разбивает длинный плоский тест-класс на смысловые секции.
-- У каждого nested-класса свой `@BeforeEach`: общий setup идёт во внешнем классе, а узкий — во вложенном. `@BeforeEach` внешнего класса выполняется и для вложенных тестов.
-- В дереве запуска виден контекст `OrderService › when order is valid › should create successfully`. Формат отображения зависит от инструмента.
+- Внешний `@BeforeEach` создаёт заказ на 5 000 копеек для каждого теста. Хук `InvalidOrder` затем обнуляет сумму в этом же объекте, и `shouldRejectZero` проверяет отказ.
+- В дереве запуска виден контекст `OrderService › when order has a positive amount › should submit successfully`. Формат отображения зависит от инструмента.
 
 <a id="q7"></a>
 ## Q7. Как JUnit 5 интегрируется с Mockito?
@@ -385,8 +434,9 @@ class OrderServiceTest {
 JDK 17, Jupiter 5.14.5, Mockito 5.11.0 (mockito-junit-jupiter).
 OrderService имеет единственный конструктор с OrderRepository и EmailService.
 Поля репозитория и рассылки помечены @Mock, поле сервиса помечено @InjectMocks.
-Как подключить инициализацию полей? Что будет при неиспользованной заглушке
-в успешном тесте со стандартной строгостью?
+Действует стандартный STRICT_STUBS. Обычная заглушка when(...).thenReturn(...)
+не использована, локального lenient нет. Подготовка, тело и очистка теста
+завершаются без ошибок. Как инициализировать поля и какой будет итог теста?
 ```
 
 Интеграция идёт через расширение `@ExtendWith(MockitoExtension.class)`. Оно перед каждым тестом инициализирует поля с `@Mock`. `@InjectMocks` поручает Mockito подобрать зависимости для конструктора, сеттеров или полей. Ручной вызов `MockitoAnnotations.openMocks()` при подключённом расширении избыточен. Дальше работаете как обычно: `when(...).thenReturn(...)` задаёт поведение мока, `verify(...)` проверяет, что метод был (или не был) вызван.
@@ -429,7 +479,7 @@ class OrderServiceTest {
 }
 ```
 
-При стандартном `STRICT_STUBS` успешное тело теста с лишней строгой заглушкой приводит к `UnnecessaryStubbingException` при завершении проверки Mockito. [Настройки MockitoExtension 5.11.0](https://javadoc.io/static/org.mockito/mockito-junit-jupiter/5.11.0/org/mockito/junit/jupiter/MockitoSettings.html)
+В этом сценарии `MockitoExtension` завершает сессию в `afterEach` и передаёт в неё известную ошибку выполнения, если она есть. При отсутствии такой ошибки лишняя строгая заглушка приводит к `UnnecessaryStubbingException`. Локальный `lenient().when(...)` исключает конкретную заглушку из этой проверки. [Завершение сессии Mockito 5.11.0](https://raw.githubusercontent.com/mockito/mockito/v5.11.0/subprojects/junit-jupiter/src/main/java/org/mockito/junit/jupiter/MockitoExtension.java#L158) [Настройки MockitoExtension 5.11.0](https://javadoc.io/static/org.mockito/mockito-junit-jupiter/5.11.0/org/mockito/junit/jupiter/MockitoSettings.html)
 
 <a id="q8"></a>
 ## Q8. Что такое Dynamic Tests?
@@ -490,8 +540,10 @@ Collection<DynamicTest> dynamicTestsFromCollection() {
 
 ```text
 Jupiter 5.14.5. В тесте нужен аргумент TestId, который фреймворк сам не создаёт.
-В том же тесте нужно замерить время тела метода. Подготовка @BeforeEach
-и очистка @AfterEach в измерение не входят. Как встроить обе задачи?
+Нужен диагностический замер вызова тестового метода. В интервал входят
+разрешение аргументов этого метода и его выполнение. Пользовательские
+@BeforeEach и @AfterEach остаются за пределами интервала.
+Как передать аргумент и где поставить отметки времени?
 ```
 
 Extensions — единый механизм, через который в жизненный цикл теста встраивают чужую логику: инициализацию моков, поднятие Spring-контекста, замер времени. В JUnit 4 для этого было два разных механизма (`@Rule` и `@RunWith`), причём раннер мог быть только один. В JUnit 5 эти роли выполняют расширения, и несколько расширений можно подключить через `@ExtendWith`.
@@ -501,9 +553,9 @@ Extensions — единый механизм, через который в жи�
 - `ParameterResolver` — подставляет аргументы в тест-методы (так работает внедрение `TestInfo`, мок-объектов и т.п.).
 - `TestExecutionExceptionHandler` — перехватывает исключения из теста.
 
-Несколько совместимых расширений можно перечислить в `@ExtendWith`, например `@ExtendWith({MockitoExtension.class, TimingExtension.class})`. Ниже отдельный пример без Spring и Mockito:
+Несколько совместимых расширений можно перечислить в `@ExtendWith`, например `@ExtendWith({MockitoExtension.class, TimingExtension.class})`.
 
-Одно расширение может реализовать `ParameterResolver` для `TestId`, второе может замерять время с помощью callbacks до и после тела теста. При двух резолверах, поддерживающих один параметр, Jupiter сообщит о конфликте. [Регистрация и callbacks расширений](https://docs.junit.org/5.14.5/extensions.html)
+Одно расширение может реализовать `ParameterResolver` для `TestId`, второе может измерять интервал между `BeforeTestExecutionCallback` и `AfterTestExecutionCallback`. При двух резолверах, поддерживающих один параметр, Jupiter сообщит о конфликте. [Регистрация и callbacks расширений](https://docs.junit.org/5.14.5/extensions.html)
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -519,23 +571,29 @@ class TimingTest {
 // Кастомное расширение для вывода времени
 class TimingExtension implements BeforeTestExecutionCallback, AfterTestExecutionCallback {
 
+    private static final Namespace NAMESPACE = Namespace.create(TimingExtension.class);
     private static final String START_TIME = "start time";
 
     @Override
     public void beforeTestExecution(ExtensionContext context) {
-        context.getStore(Namespace.create(TimingExtension.class)).put(START_TIME, System.nanoTime());
+        context.getStore(NAMESPACE).put(START_TIME, System.nanoTime());
     }
 
     @Override
     public void afterTestExecution(ExtensionContext context) {
-        long start = context.getStore(Namespace.create(TimingExtension.class)).remove(START_TIME, Long.class);
+        Long start = context.getStore(NAMESPACE).remove(START_TIME, Long.class);
+        if (start == null) {
+            return;
+        }
         long duration = (System.nanoTime() - start) / 1_000_000;
         System.out.printf("%s took %dms%n", context.getRequiredTestMethod().getName(), duration);
     }
 }
 ```
 
-Отметка времени лежит в Store контекста конкретного тестового вызова, а namespace отделяет данные расширения от других расширений в этом контексте. `Namespace.GLOBAL` сам по себе не означает Store корневого контекста. Эти callbacks окружают исполнение тестового метода: пользовательские `@BeforeEach`/`@AfterEach` в этот интервал не входят. Это простой диагностический замер, не benchmark; динамические дети фабрики не получают отдельный такой lifecycle (см. Q8).
+Отметка времени лежит в Store контекста конкретного тестового вызова, а namespace отделяет данные расширения от других расширений в этом контексте. `Namespace.GLOBAL` сам по себе не означает Store корневого контекста. Пользовательские `@BeforeEach` и `@AfterEach` находятся за пределами интервала. Jupiter разрешает аргументы тестового метода внутри измеряемого участка. Если резолвер занимает около 80 мс, а тело около 5 мс, замер покажет около 85 мс плюс накладные расходы. Другие callbacks и перехватчики могут добавить время в зависимости от порядка вызова. Для измерения строго внутри тела поставьте отметки `System.nanoTime()` в самом методе, при необходимости снимите вторую в `finally`. Такой замер подходит для диагностики. Динамические дети фабрики не получают отдельный такой интервал (см. Q8). [Вызов метода в Jupiter 5.14.5](https://raw.githubusercontent.com/junit-team/junit-framework/r5.14.5/junit-jupiter-engine/src/main/java/org/junit/jupiter/engine/execution/InterceptingExecutableInvoker.java#L72)
+
+Если более ранний `BeforeTestExecutionCallback` завершится ошибкой, Jupiter может пропустить старт таймера и всё равно вызвать финишный callback. `Store.remove` вернёт `null` при отсутствии отметки. Таймер в таком случае пропускает измерение, и в отчёте остаётся исходная ошибка. [Порядок callbacks в Jupiter 5.14.5](https://raw.githubusercontent.com/junit-team/junit-framework/r5.14.5/junit-jupiter-engine/src/main/java/org/junit/jupiter/engine/descriptor/CallbackSupport.java#L23)
 
 <a id="q10"></a>
 ## Q10. Что такое Conditional Test Execution?
@@ -557,7 +615,7 @@ class BuildConditionTest {
 
 Зачем это нужно вместо `@Disabled`: `@Disabled` глушит тест всегда, а условные аннотации включают его именно там, где он должен работать (например, тест с реальной БД — только в CI, где БД поднята).
 
-В первой вставке `CI=false` не соответствует выражению `true`. Jupiter пометит метод пропущенным. В примере с БД ниже метод условия сам превращает `SQLException` в `false`. [Условный запуск](https://docs.junit.org/5.14.5/writing-tests/conditional-test-execution.html)
+В первой вставке `CI=false` не соответствует выражению `true`. Jupiter пометит метод пропущенным. В примере ниже локальная БД опциональна: метод условия превращает `SQLException` в `false`, и тест пропускается. Ошибку подключения к обязательной БД в CI нужно показать как сбой проверки окружения. [Условный запуск](https://docs.junit.org/5.14.5/writing-tests/conditional-test-execution.html)
 
 ```java
 // Запускать только на Linux
@@ -580,16 +638,27 @@ void runOnlyInCi() { }
 @DisabledIfSystemProperty(named = "os.arch", matches = ".*arm.*")
 void skipOnArm() { }
 
-// Кастомное условие
+// Опциональная локальная БД
 @Test
-@EnabledIf("isDatabaseAvailable")
-void withDatabase() { }
+@EnabledIf("isLocalDatabaseAvailable")
+void withLocalDatabase() { }
 
-static boolean isDatabaseAvailable() {
+static boolean isLocalDatabaseAvailable() {
     try (Connection c = DriverManager.getConnection(TEST_URL)) {
         return true;
     } catch (SQLException e) {
         return false;
+    }
+}
+```
+
+Для обязательного интеграционного набора включите тесты в CI и выполните проверку готовности в `@BeforeAll`. При ошибке подключения исключение выйдет из хука и запуск класса завершится ошибкой. В примере три константы берутся из конфигурации тестового окружения.
+
+```java
+@BeforeAll
+static void checkRequiredDatabase() throws SQLException {
+    try (Connection connection = DriverManager.getConnection(CI_URL, CI_USER, CI_PASSWORD)) {
+        assertTrue(connection.isValid(5), "БД обязательна для интеграционных тестов");
     }
 }
 ```
@@ -694,7 +763,8 @@ class ParallelTest {
 Spring Boot 3.3.2, Jupiter из spring-boot-starter-test.
 OrderController зависит от обычного @Service OrderService.
 Первый тест проверяет маршрут и JSON через MockMvc с подменой сервиса.
-Второй проверяет JPA-репозиторий на H2 с откатом после теста.
+Второй проверяет запись и повторное чтение поля заказа через JPA-репозиторий
+на H2. Операции выполняются в одной тестовой транзакции с откатом после теста.
 Как ограничить контексты и нужен ли явный SpringExtension?
 ```
 
@@ -706,6 +776,8 @@ OrderController зависит от обычного @Service OrderService.
 - **`@DataJpaTest`** — JPA-срез с репозиториями и `EntityManager`; тесты по умолчанию транзакционны и откатываются после выполнения. В Boot 3.3.2 по умолчанию применяется замена DataSource встроенной тестовой БД, для которой нужна зависимость, например H2. Это поведение можно изменить через `@AutoConfigureTestDatabase`; JPA-пример ниже предполагает JPA-зависимости, которых JDBC-код этого проекта не использует.
 
 В первом тесте нужен MVC-срез с подменой зависимости, во втором JPA-срез. Spring Boot регистрирует `SpringExtension` в обеих аннотациях. [`@WebMvcTest` в Boot 3.3](https://docs.spring.io/spring-boot/3.3/api/java/org/springframework/boot/test/autoconfigure/web/servlet/WebMvcTest.html) · [`@DataJpaTest` в Boot 3.3](https://docs.spring.io/spring-boot/3.3/api/java/org/springframework/boot/test/autoconfigure/orm/jpa/DataJpaTest.html)
+
+В примере маршрут `GET /orders/42` доступен без аутентификации, Spring Security в зависимостях нет. Контроллер сериализует заказ, который возвращает мок сервиса. Пример с H2 проверяет сохранение `customerCode`. Сущность `OrderEntity` имеет генерируемый ID, кэш сущностей второго уровня отключён.
 
 ```java
 // Полный контекст Spring Boot
@@ -719,13 +791,33 @@ class ApplicationIntegrationTest {
 class OrderControllerTest {
     @Autowired MockMvc mvc;
     @MockBean OrderService service;   // org.springframework.boot.test.mock.mockito
+
+    @Test
+    void returnsOrderJson() throws Exception {
+        when(service.findById(42L)).thenReturn(new OrderDto(42L, "c-17"));
+
+        mvc.perform(get("/orders/{id}", 42L))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.customerCode").value("c-17"));
+    }
 }
 
 // Только JPA-слой; для встроенной БД нужна зависимость, например H2
-@DataJpaTest
+@DataJpaTest(properties = "spring.jpa.properties.hibernate.cache.use_second_level_cache=false")
 class OrderRepositoryTest {
     @Autowired OrderRepository repository;
     @Autowired TestEntityManager em;
+
+    @Test
+    void reloadsCustomerCode() {
+        OrderEntity saved = repository.save(new OrderEntity("c-17"));
+        em.flush();
+        Long id = saved.getId();
+        em.clear();
+
+        OrderEntity reloaded = repository.findById(id).orElseThrow();
+        assertEquals("c-17", reloaded.getCustomerCode());
+    }
 }
 
 // Явно заданная конфигурация Spring Test; это ещё не автоматический Boot-срез
@@ -733,6 +825,8 @@ class OrderRepositoryTest {
 @ContextConfiguration(classes = TestConfig.class)
 class SliceTest { }
 ```
+
+`flush()` синхронизирует изменения с БД внутри открытой транзакции, позволяя заметить ошибки записи до отката. Фиксации транзакции при этом нет. `clear()` отсоединяет управляемые сущности. В Spring Data JPA 3.3.2 обычный `findById` делегирует в `EntityManager.find`. С очищенным контекстом и отключённым кэшем второго уровня он прочитает строку из H2. Пример проверяет значение поля в пределах тестовой транзакции. Откат покрывает её операции. Проверка видимости после коммита требует отдельного сценария с фиксацией и чтением в другой транзакции. [Jakarta Persistence 3.1](https://jakarta.ee/specifications/persistence/3.1/jakarta-persistence-spec-3.1) · [SimpleJpaRepository 3.3.2](https://raw.githubusercontent.com/spring-projects/spring-data-jpa/3.3.2/spring-data-jpa/src/main/java/org/springframework/data/jpa/repository/support/SimpleJpaRepository.java#L289)
 
 **Версия проекта:** здесь используется Spring Boot 3.3.2, поэтому пример применяет `@MockBean` из `spring-boot-test`. В Spring Boot 3.4 `@MockBean` объявили устаревшей в пользу `@MockitoBean` из Spring Framework 6.2. Boot 4 её удалил. При миграции также проверьте модули и пакеты тестовых срезов. [Руководство по переходу на Boot 4](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.0-Migration-Guide)
 
@@ -796,7 +890,7 @@ class PerClassTest {
 ## Q15. Какие типичные ошибки в юнит-тестах?
 
 ```text
-Публичный createOrder возвращает заказ на 100.00 для заданной корзины.
+Корзина содержит два товара по 50.00. Публичный createOrder возвращает заказ на 100.00.
 Тест через рефлексию вызывает calculateTotalInternal и проверяет ту же сумму.
 Команда хочет вынести расчёт в отдельный класс, сохранив контракт createOrder.
 Какой тест сохранит смысл при таком рефакторинге?
@@ -813,9 +907,10 @@ class PerClassTest {
     assertThat(total).isEqualByComparingTo("100.00");
 }
 
-// ХОРОШО — через публичный API
+// Проверка суммы через публичный API
 @Test void shouldReturnCorrectTotal() {
-    Order order = orderService.createOrder(...);
+    Cart cart = new Cart(List.of(new BigDecimal("50.00"), new BigDecimal("50.00")));
+    Order order = orderService.createOrder(cart);
     assertThat(order.total()).isEqualByComparingTo("100.00");
 }
 ```
@@ -832,13 +927,25 @@ class ServiceTest {
 
 3. **Проверка вызовов моков вместо результата.** Если контракт описывает сохранённый заказ, тест может проверить итоговое состояние или возвращённое значение. `verify` уместен, когда само взаимодействие входит в контракт, например при публикации события, отправке письма или требовании выполнить внешний вызов один раз.
 
-```java
-// ПЛОХО — тест узнаёт детали реализации
-verify(repository).save(any());  // хрупко
+Когда контракт обещает сохранить заказ, можно создать пустой репозиторий в памяти для одного теста и прочитать из него заказ по ID, полученному от `createOrder`. Проверка размера сама по себе пропустит сценарий, в котором единственная запись уже была в репозитории до вызова.
 
-// ЛУЧШЕ — проверка состояния/результата
-assertThat(service.getAllOrders()).hasSize(1);
+```java
+@Test void savesCreatedOrder() {
+    var repository = new InMemoryOrderRepository();
+    var service = new OrderService(repository);
+    var cart = new Cart(List.of(new BigDecimal("50.00"), new BigDecimal("50.00")));
+
+    assertThat(repository.findAll()).isEmpty();
+    Order created = service.createOrder(cart);
+
+    Order stored = repository.findById(created.id()).orElseThrow();
+    assertThat(repository.findAll()).hasSize(1);
+    assertThat(stored.id()).isEqualTo(created.id());
+    assertThat(stored.total()).isEqualByComparingTo("100.00");
+}
 ```
+
+Сравнение суммы через `isEqualByComparingTo` проверяет числовое равенство. Если контракт требует также два десятичных знака, проверьте `stored.total().scale()` отдельно.
 
 4. **Flaky tests** — нестабильность из-за зависимости от текущего времени, порядка запуска или случайных данных. Лечится фиксированным `Clock`, отказом от общего state и сидами для генераторов.
 
