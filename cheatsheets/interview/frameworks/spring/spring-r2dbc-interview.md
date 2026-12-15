@@ -125,10 +125,11 @@ public ConnectionFactory connectionFactory() {
 ```text
 Таблица orders отображается на Order с идентификатором Long.
 Нужны CRUD, поиск заказов по customerId и запрос по total > minTotal и совпадению status.
-Для последнего запроса команда хочет задать SQL вручную. Объявите контракт репозитория.
+Для последнего запроса требуется SQL, написанный вручную. Какого объявления интерфейса достаточно
+для штатного прокси Spring Data R2DBC 3.5? Собственный фрагмент и реализация запрещены.
 ```
 
-Достаточно объявить интерфейс-наследник `ReactiveCrudRepository<T, ID>`: Spring Data создаст прокси репозитория. Для выборки одного объекта репозиторий обычно возвращает `Mono<T>`, для нескольких объектов `Flux<T>`. Операция с БД запускается при подписке.
+Достаточно объявить интерфейс-наследник `ReactiveCrudRepository<T, ID>`: Spring Data создаст прокси репозитория. Для выборки одного объекта репозиторий обычно возвращает `Mono<T>`, для нескольких объектов `Flux<T>`. Операция с БД запускается при подписке. Обе выборки из условия можно объявить в интерфейсе. При другом контракте собственный фрагмент также может реализовать эти методы, например через `DatabaseClient`. [Методы запросов Spring Data R2DBC 3.5](https://docs.spring.io/spring-data/relational/reference/3.5/r2dbc/query-methods.html)
 
 Способы задать запрос (от простого к гибкому):
 - **Derived query** — Spring выводит SQL из имени метода (`findByCustomerId`, `findByStatusOrderByCreatedAtDesc`). Подходит для простых выборок.
@@ -237,12 +238,13 @@ public class OrderQueryService {
 ```text
 Spring Framework 6.2. Внешней транзакции нет, вызов processOrder идёт через Spring-прокси.
 Метод возвращает Mono<Order>, сначала сохраняет заказ, затем вызывает reserve в flatMap.
-Обе операции используют одну ConnectionFactory, метод помечен @Transactional,
-выбран R2dbcTransactionManager. reserve завершился RuntimeException.
+Обе операции выполняются через Spring Data R2DBC с одной ConnectionFactory.
+Метод помечен @Transactional, выбран R2dbcTransactionManager на этой же фабрике.
+reserve завершился RuntimeException.
 Что произойдёт с заказом? Что изменится при отдельном subscribe() для reserve?
 ```
 
-При работе с `R2dbcTransactionManager` соединение соответствующей `ConnectionFactory` связано с контекстом подписчика Reactor. Смена потока сама по себе не разрывает транзакцию. Репозиторий и `DatabaseClient` могут участвовать в одной транзакции, если используют ту же фабрику и работают в одной составной цепочке. Отдельный ручной `subscribe()` создаёт отдельную подписку, а прямой `ConnectionFactory.create()` не использует привязку Spring.
+При работе с `R2dbcTransactionManager` соединение соответствующей `ConnectionFactory` связано с контекстом подписчика Reactor. Смена потока сама по себе не разрывает транзакцию. Репозиторий и `DatabaseClient` могут участвовать в одной транзакции, если используют ту же фабрику и работают в одной составной цепочке. Отдельный ручной `subscribe()` создаёт отдельную подписку, а прямой `ConnectionFactory.create()` получает соединение в обход привязки Spring. Например, INSERT на таком соединении с включённым autocommit может пережить ошибку `reserve`. [R2dbcTransactionManager в Spring Framework 6.2](https://docs.spring.io/spring-framework/docs/6.2.14/javadoc-api/org/springframework/r2dbc/connection/R2dbcTransactionManager.html)
 
 - **Декларативный вариант.** В proxy-режиме вызов `@Transactional`-метода должен пройти через Spring-прокси. Используется реактивный менеджер транзакций. `onError` приводит к откату, если ошибка подходит под правила rollback. По умолчанию это `RuntimeException` и `Error`. Для checked-исключений правило можно задать явно.
 - **Программный вариант.** `TransactionalOperator` оборачивает составную цепочку. Оператор откатывает свою транзакцию при ошибке или отмене подписки. Если внутри границы заменить ошибку успешным завершением, транзакционное управление увидит успех. Состояние самой транзакции при этом может не позволить коммит, например после ошибки SQL в PostgreSQL.
@@ -338,9 +340,12 @@ WHERE o.customer_id = :customerId
 ## Q7. Как настроить Connection Pool?
 
 ```text
-Шесть экземпляров приложения обращаются к PostgreSQL. При всплеске запросов
-каждый экземпляр должен держать не более 20 соединений и ждать свободное до 5 секунд.
-Соединение можно закрыть после 30 минут простоя. Какие настройки задают эти ограничения?
+Spring Boot 3.5.0, r2dbc-pool 1.0.2.RELEASE. Шесть экземпляров приложения,
+у каждого один пул к PostgreSQL. Лимит одного пула составляет 20 соединений.
+На получение соединения от подписки до результата выделено всего 5 секунд,
+включая возможные повторы пула. После 30 минут простоя соединение можно закрыть.
+В тесте все соединения заняты, первое освобождается на седьмой секунде.
+Какие настройки обеспечат нужное поведение при обычной работе таймеров?
 ```
 
 Пул создаётся через `r2dbc-pool`: «голую» `ConnectionFactory` драйвера оборачивают в `ConnectionPool`, который переиспользует физические соединения вместо открытия нового на каждый запрос. Переиспользование сокращает накладные расходы на открытие соединения и аутентификацию.
@@ -363,7 +368,8 @@ public ConnectionFactory connectionFactory() {
             .initialSize(5)
             .maxSize(20)
             .maxIdleTime(Duration.ofMinutes(30))
-            .maxAcquireTime(Duration.ofSeconds(5))  // таймаут ожидания соединения
+            .maxAcquireTime(Duration.ofSeconds(5))
+            .acquireRetry(0)
             .validationQuery("SELECT 1")
             .build()
     );
@@ -371,33 +377,55 @@ public ConnectionFactory connectionFactory() {
 ```
 
 Основные параметры пула:
-- `initialSize`: начальный целевой размер пула. Если нужна явная предварительная инициализация, можно подписаться на `ConnectionPool.warmup()`
-- `maxSize` — максимальный размер пула
-- `maxIdleTime` — время простоя до закрытия соединения
-- `maxAcquireTime` — максимальное время ожидания соединения из пула
+- `initialSize` задаёт начальный целевой размер пула. Для явного прогрева можно подписаться на `ConnectionPool.warmup()`. В опубликованной 1.0.2.RELEASE при одном `initialSize(20)` builder по умолчанию вычислит `maxSize` как `max(10, initialSize)`, то есть 20. Явная пара `initialSize(20)` и `maxSize(10)` отклоняется при `build()`.
+- `maxSize` ограничивает размер одного пула. Шесть пулов по 20 дают до 120 соединений приложения.
+- `maxIdleTime` задаёт порог простоя, после которого соединение подлежит удалению из пула. Момент фактического закрытия зависит от проверки при работе пула и фоновой очистки.
+- `maxAcquireTime` ограничивает одну попытку получения соединения, включая ожидание и подготовку перед выдачей. При истечении времени пул выдаёт `R2dbcTimeoutException`. В 1.0.2.RELEASE `acquireRetry` по умолчанию равен 1, и повтор получает собственные пять секунд. Поэтому при первом таймауте на пятой секунде без `acquireRetry(0)` соединение может быть выдано на седьмой.
+
+В листинге пул делает одну попытку с таймаутом в пять секунд. Эта настройка действует на одну подписку на получение соединения при штатной работе таймера. Она не включает внешние повторы, время до подписки и выполнение SQL. Если внешние повторы допустимы в рамках общего бюджета, поставьте таймаут снаружи повторяемой операции получения соединения. [BOM Spring Boot 3.5.0](https://github.com/spring-projects/spring-boot/blob/v3.5.0/spring-boot-project/spring-boot-dependencies/build.gradle#L1894), [таймаут и повторы в r2dbc-pool 1.0.2.RELEASE](https://github.com/r2dbc/r2dbc-pool/blob/v1.0.2.RELEASE/src/main/java/io/r2dbc/pool/ConnectionPool.java#L128), [архив исходников r2dbc-pool 1.0.2.RELEASE](https://repo.maven.apache.org/maven2/io/r2dbc/r2dbc-pool/1.0.2.RELEASE/r2dbc-pool-1.0.2.RELEASE-sources.jar)
 
 ## Q8. Как тестировать Spring Data R2DBC?
 
 ```text
-Spring Boot 3.5. Требуется проверить запрос и маппинг OrderRepository на PostgreSQL,
-без загрузки контроллеров и сервисов. Контейнер и схема доступны.
+Spring Boot 3.5.0. Требуется проверить запрос и маппинг OrderRepository на PostgreSQL,
+без загрузки контроллеров и сервисов. Доступен Docker и есть тестовый SQL для создания схемы.
 Как запустить такой тест и проверить, что сохранённый заказ читается и Mono успешно завершается?
 ```
 
-Срез или полный контекст определяют охват Spring-теста. Тестовую БД выбирают отдельно:
-- `@DataR2dbcTest`: срезовый тест: поднимает только R2DBC-слой (репозитории, `R2dbcEntityTemplate`), без `@Service` и `@Controller`. Позволяет изолированно проверить запросы и маппинг. В срез можно подключить PostgreSQL через Testcontainers. Аннотация сама не выбирает H2. Схему готовят миграциями или тестовым SQL. Для варианта с PostgreSQL можно применить настройки контейнера из второго примера в таком же срезе.
-- **`@SpringBootTest` + Testcontainers**: полный контекст на настоящей БД в контейнере. Ловит то, что не видно на H2: специфику диалекта Postgres, ограничения и особенности маппинга конкретного драйвера.
+`@DataR2dbcTest` загружает срез с репозиториями и `R2dbcEntityTemplate`. Обычные сервисы и контроллеры в него не входят. Базу можно выбрать независимо от охвата контекста. Контейнер PostgreSQL позволяет проверить диалект, ограничения и маппинг рабочего драйвера. `@SpringBootTest` имеет смысл, когда нужна проверка взаимодействия с остальными слоями. [Срез R2DBC в Spring Boot 3.5](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html#testing.spring-boot-applications.autoconfigured-spring-data-r2dbc)
 
-Ключевой инструмент проверки в обоих случаях: `StepVerifier` из reactor-test: он подписывается на `Mono`/`Flux`, по шагам сверяет эмитированные элементы (`assertNext`) и завершение (`verifyComplete`). Обычный `assertThat` на реактивном типе бесполезен: без подписки цепочка не выполнится.
+В примере нужны рабочие зависимости R2DBC из Q2, `spring-boot-starter-test`, `reactor-test` и модули Testcontainers `junit-jupiter` и `postgresql`. Тест использует `Order` и `OrderRepository` из Q3. Предполагается свежая база контейнера и инициализация только этим скриптом, без Flyway и Liquibase. Свойство `spring.sql.init.mode=always` включает запуск SQL для PostgreSQL. [Инициализация БД в Spring Boot 3.5](https://docs.spring.io/spring-boot/3.5/how-to/data-initialization.html)
+
+```sql
+-- src/test/resources/orders-test-schema.sql
+CREATE TABLE orders (
+    id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    customer_id text NOT NULL,
+    total numeric(12, 2) NOT NULL,
+    status varchar(32) NOT NULL,
+    created_at timestamp without time zone NOT NULL
+);
+```
 
 ```java
-// В test runtime есть r2dbc-h2, а src/test/resources/schema.sql создаёт orders.
-@DataR2dbcTest
-@TestPropertySource(properties = {
-    "spring.r2dbc.url=r2dbc:h2:mem:///orders_test",
-    "spring.sql.init.mode=always"
+@DataR2dbcTest(properties = {
+    "spring.sql.init.mode=always",
+    "spring.sql.init.schema-locations=classpath:orders-test-schema.sql"
 })
+@Testcontainers
 class OrderRepositoryTest {
+
+    @Container
+    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:15");
+
+    @DynamicPropertySource
+    static void databaseProperties(DynamicPropertyRegistry registry) {
+        registry.add("spring.r2dbc.url",
+            () -> "r2dbc:postgresql://" + postgres.getHost() + ":"
+                + postgres.getMappedPort(5432) + "/" + postgres.getDatabaseName());
+        registry.add("spring.r2dbc.username", postgres::getUsername);
+        registry.add("spring.r2dbc.password", postgres::getPassword);
+    }
 
     @Autowired
     private OrderRepository repository;
@@ -405,15 +433,16 @@ class OrderRepositoryTest {
     @Test
     void shouldSaveAndFindOrder() {
         Order order = new Order(null, "customer-1", new BigDecimal("99.99"),
-            OrderStatus.PENDING, LocalDateTime.now());
+            OrderStatus.PENDING, LocalDateTime.of(2026, 5, 11, 15, 0));
 
-        StepVerifier.create(
-                repository.save(order)
-                    .flatMap(saved -> repository.findById(saved.id()))
-            )
+        StepVerifier.create(repository.save(order)
+                .flatMap(saved -> repository.findById(saved.id())))
             .assertNext(found -> {
-                assertThat(found.customerId()).isEqualTo("customer-1");
-                assertThat(found.status()).isEqualTo(OrderStatus.PENDING);
+                assertThat(found.id()).isNotNull();
+                assertThat(found.customerId()).isEqualTo(order.customerId());
+                assertThat(found.total()).isEqualByComparingTo(order.total());
+                assertThat(found.status()).isEqualTo(order.status());
+                assertThat(found.createdAt()).isEqualTo(order.createdAt());
             })
             .expectComplete()
             .verify(Duration.ofSeconds(5));
@@ -421,27 +450,7 @@ class OrderRepositoryTest {
 }
 ```
 
-```java
-// Альтернативная конфигурация полного контекста с PostgreSQL.
-// Предполагается совместимый schema.sql и отсутствие Flyway/Liquibase в этом тесте.
-@SpringBootTest
-@Testcontainers
-class OrderIntegrationTest {
-
-    @Container
-    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:15");
-
-    @DynamicPropertySource
-    static void props(DynamicPropertyRegistry registry) {
-        registry.add("spring.r2dbc.url",
-            () -> "r2dbc:postgresql://" + postgres.getHost() + ":"
-                + postgres.getMappedPort(5432) + "/" + postgres.getDatabaseName());
-        registry.add("spring.r2dbc.username", postgres::getUsername);
-        registry.add("spring.r2dbc.password", postgres::getPassword);
-        registry.add("spring.sql.init.mode", () -> "always");
-    }
-}
-```
+`StepVerifier` подписывается на цепочку, проверяет одну строку и её поля, затем ждёт успешного завершения. Срез сам не откатывает записи после каждого теста. Для нескольких тестов на одном контейнере подготовьте изоляцию или очистку данных.
 
 ## Q9. Когда использовать R2DBC, а когда JPA?
 
@@ -474,8 +483,10 @@ OrderNotFoundException. Как различить сигналы и в како�
 
 - `switchIfEmpty` обрабатывает успешное завершение без значения. Здесь оно превращается в доменную ошибку отсутствия заказа.
 - `retryWhen` повторно подписывается на источник. Ниже повторяется чтение при `TransientDataAccessException`, максимум три раза после первой попытки. Для записи нужно оценивать идемпотентность и возможность того, что изменение уже принято БД. Повтор всей транзакционной операции можно разместить снаружи её границы, чтобы новая подписка начала новую транзакцию.
-- `onErrorMap` переводит известное исключение в доменное. Дубликат определяют по конкретному ограничению или коду ошибки.
+- `onErrorMap` переводит известное исключение в доменное. Для дубликата заказа проверяют и SQLSTATE, и конкретное ограничение.
 - `@RestControllerAdvice` может сопоставить доменный конфликт с HTTP 409. В ответе достаточно стабильного сообщения без деталей драйвера.
+
+Для записи рассмотрим `UNIQUE (customer_id, external_id)` с именем `orders_customer_external_id_key`. Если у `customer-1` уже есть заказ `req-17`, повторный INSERT получает `23505` с этим именем. В Spring Framework 6.2.7 у переведённого `DuplicateKeyException` сохраняется причина драйвера. В `r2dbc-postgresql` 1.0.7.RELEASE имя ограничения доступно в `PostgresqlException.getErrorDetails()`. Проверяем структурированные поля. Ошибка `23505` для `orders_pkey` или нарушение внешнего ключа с `23503` сохраняют исходный сигнал. [Коды ошибок PostgreSQL](https://www.postgresql.org/docs/18/errcodes-appendix.html), [перевод исключений в Spring Framework 6.2.7](https://github.com/spring-projects/spring-framework/blob/v6.2.7/spring-r2dbc/src/main/java/org/springframework/r2dbc/connection/ConnectionFactoryUtils.java#L224), [ErrorDetails в драйвере 1.0.7.RELEASE](https://github.com/pgjdbc/r2dbc-postgresql/blob/v1.0.7.RELEASE/src/main/java/io/r2dbc/postgresql/api/ErrorDetails.java#L185)
 
 ```java
 public Mono<Order> findOrThrow(Long id) {
@@ -491,6 +502,21 @@ public Mono<Order> findWithRetry(Long id) {
         .switchIfEmpty(Mono.error(new OrderNotFoundException(id)));
 }
 
+// На границе записи. insertOrder выполняет INSERT с заданным external_id.
+public Mono<Order> createOrder(CreateOrderCommand command) {
+    return insertOrder(command)
+        .onErrorMap(DuplicateKeyException.class, error -> {
+            if (error.getCause() instanceof R2dbcException sqlError
+                    && sqlError instanceof PostgresqlException pgError
+                    && "23505".equals(sqlError.getSqlState())
+                    && pgError.getErrorDetails().getConstraintName()
+                        .filter("orders_customer_external_id_key"::equals).isPresent()) {
+                return new DuplicateOrderException(error);
+            }
+            return error;
+        });
+}
+
 // Метод в @RestControllerAdvice
 @ExceptionHandler(DuplicateOrderException.class)
 public ResponseEntity<ErrorDto> handleDuplicateOrder(DuplicateOrderException e) {
@@ -503,13 +529,16 @@ public ResponseEntity<ErrorDto> handleDuplicateOrder(DuplicateOrderException e) 
 ```text
 PostgreSQL. В таблице orders есть customer_id, total и created_at (timestamp без зоны).
 Отчёт содержит customerId, число заказов и сумму по каждому покупателю.
-Обе граничные даты входят в диапазон. Как выполнить параметризованный SQL
-и отобразить строки в OrderSummary без отображения отчёта на таблицу?
+Входные даты from и to заданы как LocalDate. Обе даты входят в диапазон.
+SQL-шаблон разрешает только прямые сравнения created_at с параметрами timestamp.
+Арифметика дат и преобразования в SQL запрещены.
+Заказы от 11 мая в 15:00 и от 12 мая в 00:00 проверяют верхнюю границу при to = 11 мая.
+Что привязать к параметрам и как получить OrderSummary без привязки DTO к таблице?
 ```
 
-`DatabaseClient` — самый низкоуровневый из трёх API: вы пишете SQL целиком, привязываете параметры через `.bind(...)` и сами маппите каждую строку в объект через `(row, meta) -> ...`. Это уровень ниже `R2dbcEntityTemplate`, где маппинг в сущность и построение запроса делаются за вас.
+`DatabaseClient` работает ближе к SQL, чем другие API в этой теме. Вы задаёте SQL и привязываете параметры через `.bind(...)`. Для строк можно задать ручной маппер `(row, meta) -> ...` или выбрать автоматический маппинг проекции. Это уровень ниже `R2dbcEntityTemplate`, где маппинг в сущность и построение запроса делаются за вас.
 
-В примере PostgreSQL поле `created_at` имеет тип `timestamp without time zone`. Обе даты включены. SQL выбирает полуинтервал от начала `from` до начала дня после `to`.
+В примере PostgreSQL поле `created_at` имеет тип `timestamp without time zone`. Обе даты включены. Для неизменного SQL-шаблона границы вычисляются в Java. SQL выбирает полуинтервал от начала `from` до начала дня после `to`. Например, для дат 10 и 11 мая нижний порог равен 10 мая в 00:00 включительно, а верхний равен 12 мая в 00:00 исключительно. Заказ 11 мая в 15:00 входит в отчёт, а заказ 12 мая в 00:00 уже находится за его границей. Если контракт разрешает арифметику в SQL, привязка полуночи 11 мая с предикатом `created_at < (:to + INTERVAL '1 day')` даёт ту же верхнюю границу для этого типа колонки. [Операторы даты и времени PostgreSQL](https://www.postgresql.org/docs/18/functions-datetime.html)
 
 Берут его, когда результат **не ложится на модель сущности**: агрегаты (`COUNT`, `SUM`, `GROUP BY`), произвольные проекции, оконные функции, БД-специфичный SQL. В примере ниже запрос возвращает не `Order`, а сводку `OrderSummary` по покупателям — отдельный класс под форму ответа.
 
@@ -540,6 +569,8 @@ public class ReportService {
     }
 }
 ```
+
+Начиная со Spring Framework 6.1 вместо ручного маппера можно вызвать `.mapProperties(OrderSummary.class).all()`. Например, для record `OrderSummary(String customerId, Long orderCount, BigDecimal totalAmount)` подойдут алиасы `customer_id`, `order_count` и `total_amount` при совместимых типах колонок. [DatabaseClient.GenericExecuteSpec в Spring Framework 6.2.7](https://docs.spring.io/spring-framework/docs/6.2.7/javadoc-api/org/springframework/r2dbc/core/DatabaseClient.GenericExecuteSpec.html#mapProperties(java.lang.Class))
 
 ## Q12. Как работают custom converters в R2DBC?
 
@@ -595,7 +626,7 @@ PostgreSQL. Нужно вставить 1200 новых заказов порц�
 
 `repository.saveAll(...)` вызывает сохранение отдельных сущностей. Для новых это отдельные INSERT, для существующих возможны UPDATE. Операция не превращает список в один SQL INSERT со множеством строк.
 
-В PostgreSQL можно привязать несколько наборов параметров к одному `Statement` через `add()`. После последнего набора `add()` не нужен. Число сетевых обменов зависит от драйвера. Для массовой вставки также можно сравнить многорядный INSERT и возможности конкретной БД.
+В PostgreSQL можно привязать несколько наборов параметров к одному `Statement` через `add()`. Пример с 1200 строками даёт три порции по 500, 500 и 200 строк. В `r2dbc-postgresql` 1.0.7.RELEASE вызов `add()` после последнего набора создаёт пустой набор привязок, на котором `execute()` завершится ошибкой до отправки INSERT. [PostgresqlStatement в драйвере 1.0.7.RELEASE](https://github.com/pgjdbc/r2dbc-postgresql/blob/v1.0.7.RELEASE/src/main/java/io/r2dbc/postgresql/PostgresqlStatement.java#L80) Число сетевых обменов зависит от драйвера. Для массовой вставки также можно сравнить многорядный INSERT и возможности конкретной БД.
 
 Пример выполняет порции последовательно на одном соединении и потребляет счётчики из каждого `Result` внутри `inConnectionMany`. Здесь `status` хранит имя enum. Для атомарности всех порций оберните цепочку в транзакцию на той же `ConnectionFactory`.
 
@@ -639,7 +670,7 @@ Spring Boot 3.5. Приложение получает рабочие соеди
 
 Flyway и Liquibase используют JDBC. В Spring Boot 3.5 можно выполнить миграции при старте через отдельное JDBC-подключение, а R2DBC использовать для рабочих запросов. Для PostgreSQL добавьте `flyway-core`, `flyway-database-postgresql` и JDBC-драйвер `org.postgresql:postgresql`. Оба URL указывают на одну БД. Скрипты лежат в `classpath:db/migration`, а мигратор имеет права менять схему.
 
-Boot создаёт подключение для Flyway по `spring.flyway.url` и вызывает `migrate()`. Свойство `spring.datasource.url` само по себе не создаёт JDBC-бин `DataSource` при наличии `ConnectionFactory`: стандартная JDBC-автоконфигурация отступает. Миграции можно запустить отдельным шагом деплоя до запуска приложения.
+Boot создаёт подключение для Flyway по `spring.flyway.url` и вызывает `migrate()`. Свойство `spring.datasource.url` само по себе не создаёт JDBC-бин `DataSource` при наличии `ConnectionFactory`: стандартная JDBC-автоконфигурация отступает. В Boot 3.5.0 автоконфигурация Flyway требует `JdbcUtils` из `spring-jdbc`. Обычный стартер Spring Data R2DBC уже подтягивает этот модуль. Если вручную собирать приложение только с `spring-r2dbc`, проверьте наличие `spring-jdbc` отдельно. Миграции можно запустить отдельным шагом деплоя до запуска приложения. [FlywayAutoConfiguration 3.5.0](https://github.com/spring-projects/spring-boot/blob/v3.5.0/spring-boot-project/spring-boot-autoconfigure/src/main/java/org/springframework/boot/autoconfigure/flyway/FlywayAutoConfiguration.java#L118), [зависимости Spring Data R2DBC 3.5.0](https://github.com/spring-projects/spring-data-relational/blob/3.5.0/spring-data-r2dbc/pom.xml#L78)
 
 ```yaml
 spring:
