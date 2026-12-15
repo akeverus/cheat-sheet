@@ -19,7 +19,7 @@ aliases:
   - "Профилирование приложений"
 prerequisites: []
 next: []
-updated: "2026-05-14"
+updated: "2026-12-12"
 ---
 # Вопросы на собеседовании: Профилирование приложений
 
@@ -29,17 +29,23 @@ updated: "2026-05-14"
 
 ### Официальная документация
 
-- [Java Flight Recorder](https://docs.oracle.com/javase/9/troubleshoot/diagnostic-tools.htm#JSTGD356) — диагностика JVM через встроенный рекордер
-- [JVM Tool Interface (JVMTI)](https://docs.oracle.com/javase/9/docs/specs/jvmti.html) — низкоуровневый API для инструментирования JVM
-- [async-profiler GitHub](https://github.com/async-profiler/async-profiler) — низко-overhead профайлер для Linux/macOS
-- [JDK Mission Control](https://www.oracle.com/java/technologies/jdk-mission-control.html) — GUI-анализатор JFR-записей
-- [Eclipse MAT](https://eclipse.dev/mat/) — анализатор heap dump
-- [Datadog Continuous Profiler](https://docs.datadoghq.com/profiler/) — APM с continuous profiling
-- [Pyroscope](https://grafana.com/oss/pyroscope/) — open-source continuous profiling (Grafana)
-- [Monitoring Java Applications with Flight Recorder](https://www.baeldung.com/java-flight-recorder-monitoring) — JFR для мониторинга Java-приложений
-- [A Guide to Java Profilers](https://www.baeldung.com/java-profilers) — обзор профайлеров Java
-- [Diagnosing a Running JVM](https://www.baeldung.com/running-jvm-diagnose) — диагностика работающей JVM
-- [JFR View Command in Java](https://www.baeldung.com/java-flight-recorder-view) — использование команды jfr view
+- [Команды jcmd в JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html)
+- [Чтение записей через jfr](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jfr.html)
+- [Режимы async-profiler](https://github.com/async-profiler/async-profiler/blob/master/docs/ProfilingModes.md)
+- [Flame graphs у Брендана Грегга](https://www.brendangregg.com/flamegraphs.html)
+- [JVM Tool Interface](https://docs.oracle.com/en/java/javase/27/docs/specs/jvmti.html)
+- [async-profiler GitHub](https://github.com/async-profiler/async-profiler) – низко-overhead профайлер для Linux/macOS
+- [JDK Mission Control](https://www.oracle.com/java/technologies/jdk-mission-control.html) – GUI-анализатор JFR-записей
+- [Eclipse MAT](https://eclipse.dev/mat/) – анализатор heap dump
+- [Datadog Continuous Profiler](https://docs.datadoghq.com/profiler/) – APM с continuous profiling
+- [Pyroscope](https://grafana.com/oss/pyroscope/) – open-source continuous profiling (Grafana)
+
+### Дополнительные материалы
+
+- [Monitoring Java Applications with Flight Recorder](https://www.baeldung.com/java-flight-recorder-monitoring)
+- [A Guide to Java Profilers](https://www.baeldung.com/java-profilers) – обзор профайлеров Java
+- [Diagnosing a Running JVM](https://www.baeldung.com/running-jvm-diagnose) – диагностика работающей JVM
+- [JFR View Command in Java](https://www.baeldung.com/java-flight-recorder-view) – использование команды jfr view
 
 ## Содержание
 
@@ -95,19 +101,19 @@ updated: "2026-05-14"
 - [Q28. Как профилировать сервис в Kubernetes/Docker?](#q28-как-профилировать-сервис-в-kubernetesdocker)
 - [Q29. Как связать profiling с Prometheus/Grafana и алертингом?](#q29-как-связать-profiling-с-prometheusgrafana-и-алертингом)
 
-**Heap dump и flame graphs — практика**
+**Heap dump и flame graphs – практика**
 - [Q33. (!) Как анализировать heap dump с Eclipse MAT: практический сценарий?](#q33--как-анализировать-heap-dump-с-eclipse-mat-практический-сценарий)
 - [Q34. Как читать flame graph и находить проблемы?](#q34-как-читать-flame-graph-и-находить-проблемы)
 
 **Продвинутые темы профилирования**
-- [Q35. Async Profiler vs JFR — когда что выбирать, отличия](#q35-async-profiler-vs-jfr--когда-что-выбирать-отличия)
-- [Q36. Profiling в production — low-overhead инструменты](#q36-profiling-в-production--low-overhead-инструменты)
-- [Q37. Heap Dump анализ — MAT, VisualVM, утечки памяти](#q37-heap-dump-анализ--mat-visualvm-утечки-памяти)
-- [Q38. Thread Dump анализ — deadlock detection, jstack](#q38-thread-dump-анализ--deadlock-detection-jstack)
+- [Q35. Async Profiler vs JFR – когда что выбирать, отличия](#q35-async-profiler-vs-jfr--когда-что-выбирать-отличия)
+- [Q36. Profiling в production – low-overhead инструменты](#q36-profiling-в-production--low-overhead-инструменты)
+- [Q37. Heap Dump анализ – MAT, VisualVM, утечки памяти](#q37-heap-dump-анализ--mat-visualvm-утечки-памяти)
+- [Q38. Thread Dump анализ – deadlock detection, jstack](#q38-thread-dump-анализ--deadlock-detection-jstack)
 - [Q39. CPU-профилирование: чем отличаются sampling и instrumentation?](#q39-cpu-профилирование-чем-отличаются-sampling-и-instrumentation)
 - [Q40. Профилирование аллокаций: что такое TLAB и allocation rate?](#q40-профилирование-аллокаций-что-такое-tlab-и-allocation-rate)
 - [Q41. Профилирование запросов к БД: slow query log и EXPLAIN](#q41-профилирование-запросов-к-бд-slow-query-log-и-explain)
-- [Q42. Profiling реактивных приложений — особенности Project Reactor](#q42-profiling-реактивных-приложений--особенности-project-reactor)
+- [Q42. Profiling реактивных приложений – особенности Project Reactor](#q42-profiling-реактивных-приложений--особенности-project-reactor)
 
 **Практика и Anti-patterns**
 - [Q30. Какие anti-patterns в profiling чаще всего встречаются?](#q30-какие-anti-patterns-в-profiling-чаще-всего-встречаются)
@@ -118,7 +124,7 @@ updated: "2026-05-14"
 
 ## Q1. (!) Что такое profiling и чем он отличается от мониторинга?
 
-`Profiling` измеряет реальное поведение приложения на уровне отдельных методов и стек-трейсов: где именно тратится CPU, как аллоцируется память, где потоки блокируются. Мониторинг отвечает на вопрос «есть ли проблема», профилирование — «где именно она внутри кода».
+`Profiling` измеряет реальное поведение приложения на уровне отдельных методов и стек-трейсов: где именно тратится CPU, как аллоцируется память, где потоки блокируются. Мониторинг отвечает на вопрос «есть ли проблема», профилирование – «где именно она внутри кода».
 
 **Ключевое отличие от мониторинга:**
 
@@ -126,11 +132,11 @@ updated: "2026-05-14"
 |--------|-----------|----------------|
 | Гранулярность | Метрики на уровне сервиса (p99, CPU%) | Стек-трейсы на уровне методов |
 | Когда | Постоянно (24/7) | По запросу или continuous |
-| Overhead | Минимальный (<1%) | Низкий-средний (1-5%) |
+| Стоимость | Зависит от числа рядов и частоты измерений | Зависит от событий, частоты и глубины стеков |
 | Цель | Обнаружение проблемы | Локализация root cause |
 | Пример | "p99 latency вырос до 500ms" | "60% CPU тратится в `JsonParser.parse()`" |
 
-Профилирование не заменяет метрики, а дополняет их: его включают **после** сигнала о деградации или при адресной оптимизации критичного сценария. Метрики дёшевы и работают всегда; профиль дороже, поэтому снимается прицельно.
+После алерта сопоставьте метрики с профилем за то же окно. Если запись не велась, воспроизведите нагрузку. Профиль, снятый после окончания инцидента, может показывать уже другой режим работы.
 
 ```mermaid
 graph LR
@@ -147,17 +153,9 @@ graph LR
 
 ## Q2. (!) Как выбрать между sampling и instrumentation?
 
-Это два фундаментально разных способа собрать данные: `sampling` периодически «фотографирует» стеки, а `instrumentation` вшивает замеры в каждый метод. Разница в том, **что мы жертвуем ради точности**.
+`Sampling` собирает выборку стеков. При CPU-семплировании частота попадания пути отражает его вклад в процессорную работу. Короткий редкий вызов можно пропустить. Миллион коротких вызовов вместе могут занять значительную часть выборки. Примеры инструментов включают async-profiler, JFR и perf.
 
-**`Sampling` (выборочный)** — статистическая выборка. Профайлер каждые N мс снимает стек-трейсы всех потоков, и чем чаще метод попадает на «фото», тем дороже он по ресурсу.
-- Низкий overhead (~1–5%) — пригоден для production.
-- Картина вероятностная: очень короткие методы могут не попасть ни в один снимок.
-- Инструменты: `async-profiler`, `JFR`, `perf`.
-
-**`Instrumentation` (инструментальный)** — измерение каждого вызова. Профайлер вставляет код до и после метода, поэтому видит точный счётчик вызовов и время.
-- Высокий overhead (10–50%+) искажает саму картину — это «observer effect»: измерение меняет измеряемое.
-- Зато ловит даже редкие короткоживущие методы.
-- Инструменты: `JProfiler` (instrumentation mode), `YourKit`, `BTrace`.
+`Instrumentation` добавляет замер в выбранные точки. Счётчик без пропусков на входе даёт число входов. Таймер вокруг метода включает ожидание и работу дочерних методов. Вставки меняют стоимость вызова и могут влиять на оптимизации JIT. Такой режим предлагают, например, JProfiler и YourKit.
 
 ```java
 // Instrumentation по сути добавляет такой код в каждый метод:
@@ -171,47 +169,37 @@ public void processOrder(Order order) {
 }
 ```
 
-**Рекомендация:** в production — только `sampling` (`JFR`, `async-profiler`). `Instrumentation` оставляйте для dev/test и только на конкретных классах, когда действительно нужен точный счётчик вызовов.
+Для поиска горячего пути начните с выборки. Если нужен точный счётчик, инструментируйте конкретную границу и измерьте накладные расходы под нагрузкой.
 
 ## Q3. Что такое safepoint bias и как он влияет на точность профилирования?
 
-`Safepoint bias` — это систематическое искажение профиля у стандартных JVM-профайлеров: они «видят» не реальный горячий код, а ближайшие к нему `safepoint`-ы. `Safepoint` — это точки в коде, где состояние потока полностью определено и JVM может безопасно снять его стек (например, перед вызовом метода или на back-edge цикла).
-
-**В чём проблема:** стандартный `JVM TI GetStackTrace()` снимает стек только в `safepoint`. Если поток выполняет длинный цикл без safepoint-а, профайлер вынужден дождаться выхода из цикла — и в итоге «припишет» время не тому коду:
+Если профилировщик получает стек только в определённых безопасных точках JVM, между запросом снимка и наблюдением проходит время. Часто наблюдаемый кадр может оказаться ближайшей удобной точкой остановки. Такое систематическое смещение называют `safepoint bias`. Конкретное поведение зависит от механизма снятия стека и скомпилированного кода.
 
 ```java
-// counted loop традиционно не содержит safepoint-poll внутри тела;
-// loop strip mining (JDK 10+, по умолчанию) ограничивает time-to-safepoint
+// Если внутри участка нет опроса safepoint, наблюдение может сместиться.
 for (int i = 0; i < array.length; i++) {
-    sum += array[i]; // safepoint bias — профайлер не покажет этот код
+    sum += array[i];
 }
 ```
 
-**Решение:** `async-profiler` использует `AsyncGetCallTrace` — недокументированный API, который снимает стек прямо из обработчика сигнала, не дожидаясь safepoint. Поэтому он показывает честную картину, включая код внутри циклов.
-
-| Профайлер | Safepoint bias | Точность |
-|-----------|---------------|----------|
-| `VisualVM` (sampling) | Да | Низкая |
-| `JProfiler` (sampling) | Да | Низкая |
-| `JFR` (execution sample) | Минимальный | Высокая |
-| `async-profiler` | Нет | Высокая |
+Асинхронный сбор по сигналу позволяет наблюдать код и между такими точками. Сравните результаты с другим режимом, проверьте число пропущенных стеков и долю неизвестных кадров. Более длинная запись снижает случайный разброс, но сама по себе не исправляет систематическое смещение.
 
 ## Q4. Какие метрики обязательно связать с профилем?
 
 Профиль без контекста метрик легко толкует неверно, поэтому к нему всегда привязывают минимальный набор показателей. Они отвечают на вопрос «насколько вообще больно пользователю и под какой нагрузкой снят этот профиль»:
 
-- **Latency** p50/p95/p99 — основной SLI: что чувствует пользователь.
-- **Throughput** (RPS) — под какой нагрузкой снимался профиль.
-- **CPU utilization** — общая загрузка и распределение по ядрам.
-- **GC pauses** — частота и длительность пауз (см. [Memory Management](memory-management-interview.md)).
-- **Error rate** — процент ошибок.
-- **Heap usage** — утилизация памяти.
+- **Latency** p50/p95/p99 – основной SLI: что чувствует пользователь.
+- **Throughput** (RPS) – под какой нагрузкой снимался профиль.
+- **CPU utilization** – общая загрузка и распределение по ядрам.
+- **GC pauses** – частота и длительность пауз (см. [Memory Management](memory-management-interview.md)).
+- **Error rate** – процент ошибок.
+- **Heap usage** – утилизация памяти.
 
-**Зачем это нужно:** «горячий» метод в профиле не обязательно и есть причина деградации. Классический пример — `GC` занимает 30% CPU, но если его паузы не влияют на p99, оптимизировать его бессмысленно: вы потратите время, а пользователь разницы не заметит. Метрики не дают принять симптом за корень.
+Сравните одинаковые окна, версии, лимиты CPU и состав запросов. Даже короткие паузы GC при высоком расходе CPU могут снижать пропускную способность. Для проверки измерьте CPU на завершённый запрос и длину очереди.
 
 ## Q5. (!) Что такое JFR и как он работает?
 
-`Java Flight Recorder (JFR)` — встроенный прямо в JVM механизм сбора событий с минимальным overhead (<1% в production-конфигурации). Его сила в том, что он не подключается извне, а пишет данные из самой виртуальной машины, поэтому почти ничего не стоит по производительности. С `JDK 11` бесплатен (раньше требовал коммерческой лицензии `Oracle JDK`).
+Java Flight Recorder (JFR) собирает события внутри JVM. В OpenJDK он доступен с JDK 11. Состав событий, пороги и стеки определяются настройками конкретной записи.
 
 **Архитектура JFR:**
 
@@ -229,13 +217,13 @@ graph TB
 ```
 
 **Почему overhead такой низкий:**
-- Каждый поток пишет в **свой** thread-local буфер — нет борьбы за общий lock.
-- Буферы периодически сбрасываются в глобальный пул, а оттуда — на диск, не блокируя рабочие потоки.
+- Каждый поток пишет в **свой** thread-local буфер – нет борьбы за общий lock.
+- Буферизация уменьшает частоту обращений к общему хранилищу. При перегрузке возможна потеря событий.
 
 **Ключевые особенности:**
-- **Событийная модель** — JFR пишет не только стеки CPU, но и GC-события, I/O, monitor enter, exceptions и десятки других типов. Это даёт цельную картину «что вообще происходит в JVM», а не только CPU.
-- **Два встроенных профиля:** `default` (~1% overhead) и `profile` (~2% overhead, больше деталей, включая allocation events).
-- **Circular buffer** — может работать непрерывно, перезаписывая самые старые данные, поэтому годится для постоянной записи в production.
+- **Событийная модель** – JFR пишет не только стеки CPU, но и GC-события, I/O, monitor enter, exceptions и десятки других типов. Это даёт цельную картину «что вообще происходит в JVM», а не только CPU.
+- `default` подходит для длительной записи. `profile` обычно даёт больше подробностей и требует замера стоимости.
+- Для записи на диск задайте `maxage` и `maxsize`. При интенсивном потоке данных старые фрагменты могут исчезнуть раньше заданного срока.
 
 ## Q6. Как запустить JFR и какие настройки использовать?
 
@@ -244,20 +232,19 @@ JFR запускают тремя способами: флагом при ста
 **1. При старте JVM** (когда можно перезапустить):
 
 ```bash
-# С default-профилем (production-safe)
+# Базовая запись
 java -XX:StartFlightRecording=duration=60s,filename=recording.jfr \
      -jar myapp.jar
 
 # С расширенным профилем
-java -XX:StartFlightRecording=settings=profile,duration=300s,\
-     filename=detailed.jfr -jar myapp.jar
+java -XX:StartFlightRecording=settings=profile,duration=300s,filename=detailed.jfr -jar myapp.jar
 
 # Continuous recording с maxsize
-java -XX:StartFlightRecording=disk=true,maxsize=500m,maxage=1h \
+java -XX:StartFlightRecording=name=continuous,disk=true,maxsize=500m,maxage=1h \
      -jar myapp.jar
 ```
 
-**2. На работающем приложении через `jcmd`** (когда перезапуск недоступен — типичный production-кейс):
+**2. На работающем приложении через `jcmd`** (когда перезапуск недоступен – типичный production-кейс):
 
 ```bash
 # Найти PID
@@ -267,10 +254,11 @@ jcmd | grep myapp
 jcmd <PID> JFR.start name=profile settings=profile duration=60s \
      filename=/tmp/recording.jfr
 
-# Dump текущего continuous recording
-jcmd <PID> JFR.dump name=default filename=/tmp/dump.jfr
+# Проверить имя и выгрузить активную запись до её окончания
+jcmd <PID> JFR.check
+jcmd <PID> JFR.dump name=profile filename=/tmp/dump.jfr
 
-# Остановить
+# При необходимости завершить досрочно
 jcmd <PID> JFR.stop name=profile
 ```
 
@@ -281,18 +269,18 @@ try (Recording recording = new Recording(Configuration.getConfiguration("profile
     recording.setMaxAge(Duration.ofMinutes(5));
     recording.setDestination(Path.of("/tmp/recording.jfr"));
     recording.start();
-    
+
     // ... выполнение нагрузки ...
-    
+
     recording.stop();
 }
 ```
 
 ## Q7. Как анализировать JFR-записи?
 
-`.jfr`-файл — это бинарный поток событий. Анализировать его можно тремя способами: быстрый CLI для разовых проверок, GUI-инструмент JMC для глубокого разбора и программный API для автоматизации.
+`.jfr`-файл – это бинарный поток событий. Анализировать его можно тремя способами: быстрый CLI для разовых проверок, GUI-инструмент JMC для глубокого разбора и программный API для автоматизации.
 
-**1. CLI-инструмент `jfr` (JDK 12+; подкоманда `jfr view` — с JDK 21)** — для быстрых проверок прямо в терминале:
+**1. CLI-инструмент `jfr` (JDK 12+; подкоманда `jfr view` – с JDK 21)** – для быстрых проверок прямо в терминале:
 
 ```bash
 # Вывод сводки
@@ -301,18 +289,18 @@ jfr summary recording.jfr
 # Просмотр конкретных событий
 jfr print --events jdk.ExecutionSample recording.jfr
 
-# Фильтрация по времени
+# Вывести события пауз в JSON
 jfr print --events jdk.GCPhasePause --json recording.jfr | jq .
 
-# Получение flame graph через jfr-datasource
+# Распечатать до 64 сохранённых кадров каждого стека
 jfr print --events jdk.ExecutionSample --stack-depth 64 recording.jfr
 ```
 
-**2. JDK Mission Control (JMC)** — лучший инструмент для комплексного разбора:
+**2. JDK Mission Control (JMC)** – лучший инструмент для комплексного разбора:
 - GUI с heat map, histogram, dependency view.
-- Automated Analysis — автоматически прогоняет правила и подсвечивает подозрительные места (высокий allocation rate, длинные паузы, lock contention), так что не нужно знать заранее, что искать.
+- Automated Analysis – автоматически прогоняет правила и подсвечивает подозрительные места (высокий allocation rate, длинные паузы, lock contention), так что не нужно знать заранее, что искать.
 
-**3. Программный доступ (JDK 11+)** — когда анализ нужно автоматизировать (например, в CI):
+**3. Программный доступ (JDK 11+)** – когда анализ нужно автоматизировать (например, в CI):
 
 ```java
 try (RecordingFile file = new RecordingFile(Path.of("recording.jfr"))) {
@@ -320,8 +308,9 @@ try (RecordingFile file = new RecordingFile(Path.of("recording.jfr"))) {
         RecordedEvent event = file.readEvent();
         if (event.getEventType().getName().equals("jdk.ExecutionSample")) {
             RecordedStackTrace stack = event.getStackTrace();
+            if (stack == null || stack.getFrames().isEmpty()) continue;
             RecordedMethod topMethod = stack.getFrames().get(0).getMethod();
-            System.out.println(topMethod.getType().getName() 
+            System.out.println(topMethod.getType().getName()
                 + "." + topMethod.getName());
         }
     }
@@ -332,29 +321,28 @@ try (RecordingFile file = new RecordingFile(Path.of("recording.jfr"))) {
 
 | Событие | Категория | Что показывает |
 |---------|----------|----------------|
-| `jdk.ExecutionSample` | CPU | Стек-трейсы активных потоков (CPU profiling) |
-| `jdk.ObjectAllocationInNewTLAB` | Memory | Аллокации в новый TLAB |
+| `jdk.ExecutionSample` | Выполнение | Статистическая выборка стеков, без точного учёта CPU каждого потока |
+| `jdk.ObjectAllocationSample` | Память | Выборка аллокаций с весом в байтах |
+| `jdk.ObjectAllocationInNewTLAB` | Память | Объект, ради которого выдан новый TLAB, и размер буфера |
 | `jdk.ObjectAllocationOutsideTLAB` | Memory | Аллокации вне TLAB (медленный путь) |
 | `jdk.GCPhasePause` | GC | Длительность GC-пауз |
 | `jdk.GarbageCollection` | GC | Общая информация о GC-циклах |
-| `jdk.JavaMonitorEnter` | Locks | Ожидание synchronized-блоков (>20ms) |
+| `jdk.JavaMonitorEnter` | Locks | Конкуренция при входе в монитор с учётом порога записи |
 | `jdk.JavaMonitorWait` | Locks | `Object.wait()` вызовы |
-| `jdk.ThreadPark` | Locks | `LockSupport.park()` — concurrent locks |
+| `jdk.ThreadPark` | Locks | `LockSupport.park()` – concurrent locks |
 | `jdk.FileRead` / `jdk.FileWrite` | I/O | Файловые операции с длительностью |
 | `jdk.SocketRead` / `jdk.SocketWrite` | I/O | Сетевые операции |
 | `jdk.JavaExceptionThrow` | Errors | Выброшенные исключения со стеками |
 
-Главная ценность этой таблицы — понимать, под какую проблему какое событие смотреть: CPU-боттлнек → `ExecutionSample`, давление на GC → `ObjectAllocation*`, зависания на блокировках → `JavaMonitorEnter` / `ThreadPark`, медленный I/O → `Socket*` / `File*`.
+Главная ценность этой таблицы – понимать, под какую проблему какое событие смотреть: CPU-боттлнек → `ExecutionSample`, давление на GC → `ObjectAllocation*`, зависания на блокировках → `JavaMonitorEnter` / `ThreadPark`, медленный I/O → `Socket*` / `File*`.
 
-**Рекомендация:** в production держите `default`-профиль, но для диагностики аллокаций переключитесь на `profile` — только он включает `ObjectAllocationInNewTLAB`.
+Проверьте фактический шаблон в `$JAVA_HOME/lib/jfr/profile.jfc` и настройки активной записи через `JFR.check verbose=true`. В [шаблоне OpenJDK](https://github.com/openjdk/jdk/blob/master/src/jdk.jfr/share/conf/jfr/profile.jfc) есть отдельные настройки выборки и событий TLAB. Включение `profile` само по себе не обещает каждое событие.
 
 ## Q9. (!) Как работает async-profiler и чем он лучше стандартных инструментов?
 
-`async-profiler` — open-source профайлер для JVM на Linux и macOS, главное преимущество которого в том, что он не страдает от `safepoint bias` и показывает честную картину горячего кода. Достигается это двумя механизмами:
+async-profiler собирает Java-стеки асинхронно. Один из механизмов HotSpot, `AsyncGetCallTrace`, позволяет получить кадры из обработчика сигнала между safepoint. Схема ниже иллюстрирует этот вариант.
 
-**1. `AsyncGetCallTrace`** — недокументированный API OpenJDK, который снимает Java-стек в произвольный момент по сигналу, не дожидаясь safepoint. Именно это устраняет искажение профиля.
-
-**2. `perf_events`** (Linux) — ядерный механизм аппаратных счётчиков. Благодаря ему async-profiler сшивает native-стеки (JIT, GC, ядро) с Java-стеками в одном flame graph — видно даже то, что происходит ниже уровня байт-кода.
+На Linux `perf_events` даёт доступ к программным и аппаратным событиям. При наличии прав, информации для раскрутки стека и символов можно связать Java, JNI и системные кадры. Если стек оборван, доля видимого вызывающего метода может быть завышена.
 
 ```mermaid
 graph TB
@@ -370,15 +358,15 @@ graph TB
 ```
 
 **Преимущества:**
-- Нет `safepoint bias` — видит код даже внутри counted loops, который стандартные профайлеры пропускают.
+- Сбор по сигналу снижает зависимость от расположения safepoint.
 - Объединяет Java + native стеки в одном графе (видно JNI, GC, компилятор).
-- Overhead ~1–2% в sampling mode — пригоден для production.
+- Частоту выборки можно подобрать под допустимые накладные расходы.
 - Один инструмент закрывает несколько режимов: CPU, allocation, lock, wall-clock.
-- Встроенная генерация `flame graph` в HTML/SVG — не нужны внешние конвертеры.
+- Можно получить интерактивный HTML с flame graph.
 
 ## Q10. Как использовать async-profiler на практике?
 
-На практике всё сводится к выбору режима через флаг `-e` (событие, по которому семплируем) и длительности `-d`. Ключевая идея — под разную проблему берётся разное событие: `cpu` для процессора, `alloc` для памяти, `lock` для блокировок, `wall` для ожиданий.
+На практике всё сводится к выбору режима через флаг `-e` (событие, по которому семплируем) и длительности `-d`. Ключевая идея – под разную проблему берётся разное событие: `cpu` для процессора, `alloc` для памяти, `lock` для блокировок, `wall` для ожиданий.
 
 **Базовые команды:**
 
@@ -397,22 +385,19 @@ graph TB
 
 # С фильтрацией по потокам
 ./asprof -d 30 -e cpu -t -f cpu-per-thread.html <PID>
-
-# Только конкретные потоки (по имени)
-./asprof -d 30 -e cpu --filter "http-nio-*" -f http-threads.html <PID>
+# В отчёте с -t выберите интересующую группу потоков.
 ```
 
 **Запуск как Java-agent:**
 
 ```bash
-java -agentpath:/path/to/libasyncProfiler.so=start,event=cpu,\
-     file=profile.html,duration=60 -jar myapp.jar
+java -agentpath:/path/to/libasyncProfiler.so=start,event=cpu,file=profile.html -jar myapp.jar
 ```
 
-**Программный API (JDK):**
+**Программный API библиотеки async-profiler**
 
 ```java
-// Через Attach API
+// В приложении с подключённой библиотекой и доступным нативным агентом
 AsyncProfiler profiler = AsyncProfiler.getInstance();
 profiler.execute("start,event=cpu,file=profile.html");
 // ... нагрузка ...
@@ -421,53 +406,41 @@ profiler.execute("stop");
 
 ## Q11. Когда использовать JFR, а когда async-profiler?
 
-| Критерий | JFR | async-profiler |
-|----------|-----|----------------|
-| Встроенность | Часть JDK | Внешняя библиотека |
-| ОС | Любая | Linux, macOS |
-| CPU profiling | Хорошо (минимальный bias) | Отлично (без bias) |
-| Allocation | Только TLAB events | Точный alloc sampling |
-| Lock profiling | Monitor events | lock + wall-clock |
-| Native стеки | Нет | Да (Java + native) |
-| GC/IO events | Да (богатая модель) | Нет |
-| Continuous mode | Да | Ограниченно |
-| Flame graphs | Через конвертацию | Встроенные |
+Когда причина неизвестна, начните с JFR. Сопоставьте в одном окне паузы GC, сетевые операции, ожидания мониторов и выборки исполнения. Уточните, какие события были включены и с какими порогами.
 
-Короткий ответ: это не «или–или», а два инструмента в связке. `JFR` даёт широкий контекст (GC, I/O, exceptions, мониторы) и работает на любой ОС без доустановки; `async-profiler` даёт точную, без safepoint bias, детализацию CPU/allocation и видит native-стеки, но требует Linux/macOS и отдельного агента.
-
-**Рекомендация:** сначала снимите `JFR` — понять, в чём вообще проблема (GC? I/O? CPU?). Затем, если узкое место в CPU или аллокациях, добейте его `async-profiler`-ом с честными стеками.
+Если путь уходит в JNI, снимите CPU-профиль async-profiler с нативными кадрами. Для сравнения времени выполнения и ожидания пригодится режим `wall`. Оба инструмента умеют собирать выборки аллокаций. Проверяйте единицу веса и потери при сборе.
 
 ## Q12. (!) Как читать flame graph корректно?
 
-`Flame graph` (изобретён Brendan Gregg) — это визуализация тысяч стек-трейсов, схлопнутых в одну картинку: чем шире блок, тем больше ресурса (CPU, аллокаций, ожиданий) на него приходится. Читается он не слева направо во времени, а «по ширине»: ищем самые широкие блоки. Правила чтения:
+`Flame graph` (изобретён Brendan Gregg) – это визуализация тысяч стек-трейсов, схлопнутых в одну картинку: чем шире блок, тем больше ресурса (CPU, аллокаций, ожиданий) на него приходится. Читается он не слева направо во времени, а «по ширине»: ищем самые широкие блоки. Правила чтения:
 
 ```mermaid
 graph TB
-    subgraph "Flame Graph — как читать"
+    subgraph "Flame Graph – как читать"
         direction TB
-        A["main() — ширина = 100% CPU"]
-        A --> B["handleRequest() — 70%"]
-        A --> C["healthCheck() — 30%"]
-        B --> D["processData() — 40%"]
-        B --> E["serializeResponse() — 30%"]
-        D --> F["parseJson() — 25%"]
-        D --> G["validate() — 15%"]
+        A["main() – ширина = 100% CPU"]
+        A --> B["handleRequest() – 70%"]
+        A --> C["healthCheck() – 30%"]
+        B --> D["processData() – 40%"]
+        B --> E["serializeResponse() – 30%"]
+        D --> F["parseJson() – 25%"]
+        D --> G["validate() – 15%"]
     end
 ```
 
 **Ключевые принципы:**
 - **Ширина блока** = доля ресурса (времени CPU / аллокаций / lock waits)
 - **Высота** = глубина стека вызовов
-- **Горизонтальный порядок** — алфавитный (НЕ хронологический!)
-- Искать нужно **широкие "плато"** — методы, занимающие значительную долю
+- **Горизонтальный порядок** – алфавитный (НЕ хронологический!)
+- Искать нужно **широкие "плато"** – методы, занимающие значительную долю
 
 **Типичные ошибки:**
-1. **Оптимизировать верхний helper-метод** вместо настоящей причины ниже по дереву (верх — это лишь то, где поток находился в момент снимка).
-2. **Принимать ширину за абсолютное время** — это доля от общего ресурса, а не миллисекунды.
-3. **Думать, что порядок слева направо = порядок выполнения** — он алфавитный, не временной.
-4. **Игнорировать `[unknown]` фреймы** — за ними могут скрываться JIT stubs или native-код, и иногда именно там проблема.
+1. **Оптимизировать верхний helper-метод** вместо настоящей причины ниже по дереву (верх – это лишь то, где поток находился в момент снимка).
+2. **Принимать ширину за абсолютное время** – это доля от общего ресурса, а не миллисекунды.
+3. **Думать, что порядок слева направо = порядок выполнения** – он алфавитный, не временной.
+4. **Игнорировать `[unknown]` фреймы** – за ними могут скрываться JIT stubs или native-код, и иногда именно там проблема.
 
-**Рекомендация:** для сравнения «до/после» оптимизации используйте **differential flame graph** — он подсвечивает красным/зелёным изменения между двумя профилями, так что сразу видно, помогла правка или нет.
+**Рекомендация:** для сравнения «до/после» оптимизации используйте **differential flame graph** – он подсвечивает красным/зелёным изменения между двумя профилями, так что сразу видно, помогла правка или нет.
 
 ## Q13. Какие типы flame graph существуют и когда каждый полезен?
 
@@ -477,20 +450,19 @@ graph TB
 | Allocation flame graph | Bytes allocated | Где создаются объекты (memory pressure) |
 | Off-CPU flame graph | Wall-clock wait time | Где потоки ждут (I/O, locks) |
 | Wall-clock flame graph | Wall time | Полная картина (on-CPU + off-CPU) |
-| Differential flame graph | Разница двух профилей | Сравнение до/после оптимизации |
-| Icicle graph | Инвертированная ось Y | Анализ bottom-up (от листьев к корню) |
+| Differential flame graph | Вес в опорном профиле, цвет показывает изменение по легенде | Сравнить одинаковую нагрузку до и после |
+| Icicle graph | Вес выбранного события | Корень расположен сверху |
 
-Главное — тип flame graph задаётся **осью X**, то есть тем, что мы откладываем по ширине. CPU-граф меряет процессорное время, allocation — байты, off-CPU/wall — время ожидания. Один и тот же код на разных графах выглядит совершенно по-разному, поэтому под вопрос «где медленно» сначала выбирают правильный тип.
+Ширина зависит от выбранного события. Wall-clock включает выполнение и ожидания всех наблюдаемых потоков. При параллелизме сумма их времени может превышать длительность запроса.
 
 **Генерация flame graph:**
 
 ```bash
-# async-profiler — встроенная генерация
+# async-profiler – встроенная генерация
 ./asprof -d 30 -f flamegraph.html <PID>
 
-# Из JFR через конвертер
-jfr print --events jdk.ExecutionSample --stack-depth 64 recording.jfr \
-  | java -jar converter.jar > flamegraph.html
+# Для просмотра стеков в JFR откройте запись в JMC или выведите их текстом
+jfr print --events jdk.ExecutionSample --stack-depth 64 recording.jfr
 
 # Из perf через FlameGraph tools (Brendan Gregg)
 perf script | stackcollapse-perf.pl | flamegraph.pl > perf-flamegraph.svg
@@ -500,7 +472,7 @@ perf script | stackcollapse-perf.pl | flamegraph.pl > perf-flamegraph.svg
 
 CPU-bottleneck профилируют по чёткому циклу из четырёх шагов: зафиксировать окно деградации по метрикам → снять CPU-профиль → разобрать flame graph → исправить и перепроверить. Хаотичное «давайте просто попрофилируем» обычно ведёт к оптимизации не того места.
 
-**1. Зафиксировать окно деградации** — связать с метриками (см. [метрики и трассировка](../monitoring/metrics-tracing-interview.md)):
+**1. Зафиксировать окно деградации** – связать с метриками (см. [метрики и трассировка](../monitoring/metrics-tracing-interview.md)):
 
 ```bash
 # Быстрая проверка: что делает JVM прямо сейчас
@@ -543,11 +515,11 @@ jcmd <PID> JFR.start name=cpu settings=profile duration=60s \
 
 ## Q15. Что такое on-CPU и off-CPU анализ, и зачем оба?
 
-Поток в каждый момент либо что-то считает на процессоре (**on-CPU**), либо ждёт (**off-CPU**). Это два непересекающихся источника latency, и обычный CPU-профайлер видит только первый — поэтому нужны оба анализа.
+Поток в каждый момент либо что-то считает на процессоре (**on-CPU**), либо ждёт (**off-CPU**). Это два непересекающихся источника latency, и обычный CPU-профайлер видит только первый – поэтому нужны оба анализа.
 
-**`on-CPU`** — поток реально выполняет код на процессоре (вычисления, парсинг, сериализация).
+**`on-CPU`** – поток реально выполняет код на процессоре (вычисления, парсинг, сериализация).
 
-**`off-CPU`** — поток ничего не считает, а ждёт: lock, I/O, sleep, park, сетевой вызов. CPU при этом простаивает, но запрос всё равно тормозит.
+**off-CPU** включает как ожидание I/O, таймера или блокировки, так и время готового к исполнению потока в очереди планировщика. В это время ядро может обслуживать другой поток.
 
 ```mermaid
 graph LR
@@ -560,46 +532,45 @@ graph LR
 ```
 
 **Почему мало одного on-CPU:** самые частые причины медленных сервисов вообще не нагружают процессор, и CPU-профиль их «не видит»:
-- Поток ждёт ответа от БД — off-CPU.
-- Поток заблокирован на `synchronized` — off-CPU.
-- Поток ждёт DNS resolution — off-CPU.
+- Поток ждёт ответа от БД – off-CPU.
+- Поток заблокирован на `synchronized` – off-CPU.
+- Поток ждёт DNS resolution – off-CPU.
 
 ```bash
 # Wall-clock profiling покажет ОБА типа
 ./asprof -d 30 -e wall -t -f wall.html <PID>
 
-# Только off-CPU (async-profiler 3.0+)
-./asprof -d 30 -e wall --wall-filter off-cpu -f offcpu.html <PID>
+# Чтобы выделить именно off-CPU интервалы, сопоставьте переключения контекста ОС.
 ```
 
-**Эмпирическое правило:** если приложение «медленное, но CPU низкий» — проблема почти всегда off-CPU, и искать её надо wall-clock-профилем, а не CPU.
+При низком среднем CPU проверьте ожидания, насыщение одного ядра и ограничение CPU контейнера. В wall-профиле отделите фоновые потоки и свободных работников пула.
 
 ## Q16. Как интерпретировать профиль и не ошибиться с root cause?
 
-Главная ошибка — принять верхний горячий метод за root cause и сразу его чинить. Чтобы не оптимизировать симптом, профиль прогоняют через три проверки:
+Главная ошибка – принять верхний горячий метод за root cause и сразу его чинить. Чтобы не оптимизировать симптом, профиль прогоняют через три проверки:
 
-**1. Воспроизводимость** — картина повторяется в нескольких прогонах, а не была разовым артефактом?
+**1. Воспроизводимость** – картина повторяется в нескольких прогонах, а не была разовым артефактом?
 
-**2. Корреляция с метриками** — горячий метод действительно двигает пользовательскую latency, а не просто «много CPU где-то в фоне»?
+**2. Корреляция с метриками** – горячий метод действительно двигает пользовательскую latency, а не просто «много CPU где-то в фоне»?
 
 ```bash
 # Сопоставить timestamp профиля с метриками
 # В Grafana: наложить window профилирования на график latency/CPU
 ```
 
-**3. Подтверждение гипотезы** — после изменения кода метрика реально улучшилась? Если нет — вы лечили симптом.
+**3. Подтверждение гипотезы** – после изменения кода метрика реально улучшилась? Если нет – вы лечили симптом.
 
 **Подводные камни** (метод в top ≠ виновник):
-- `Thread.sleep()` / `Object.wait()` в CPU-профиле — это ожидание, а не нагрузка на CPU.
-- Горячий `HashMap.get()` — обычно проблема не в самом get, а в размере map или hash collision.
-- `GC` в top — настоящая причина не в GC, а в аллокациях: смотрите allocation profile.
-- `JIT compilation` в начале записи — это warm-up, а не steady-state; такой профиль нерепрезентативен.
+- Кадр `park` в wall-профиле может принадлежать свободному работнику пула.
+- У `HashMap.get` проверьте частоту вызовов, стоимость хеширования и сравнения ключей.
+- Для GC сопоставьте темп выделения, объём живых данных и запас памяти.
+- Отделите прогрев JIT от устойчивой нагрузки, если исследуете именно её.
 
-Итог: если изменение кода не подтвердилось улучшением метрики — найденное было симптомом, а не root cause.
+Если целевой показатель остался прежним, проверьте размер эффекта, шум и другие ограничения пути запроса.
 
 ## Q17. (!) Как профилировать allocation и memory pressure?
 
-Суть allocation profiling — найти, где код создаёт больше всего объектов, потому что именно темп аллокаций (а не размер heap) определяет давление на `GC`. Чем быстрее код «мусорит», тем чаще запускается сборщик, тем больше пауз и хуже latency. Подробнее о влиянии GC — в [Memory Management](memory-management-interview.md).
+Профиль аллокаций показывает, какие пути создают основной объём данных. На нагрузку GC также влияют размер кучи, доля выживших объектов и выбранный сборщик. Сопоставьте байты в секунду и на запрос с [метриками памяти](memory-management-interview.md).
 
 **Инструменты:**
 
@@ -610,13 +581,11 @@ graph LR
 # JFR: включить allocation events
 jcmd <PID> JFR.start settings=profile duration=60s \
      filename=/tmp/alloc.jfr
-# profile-настройки включают ObjectAllocationInNewTLAB
+# После окончания записи проверьте наличие событий
+jfr summary /tmp/alloc.jfr
 ```
 
-**Что искать в allocation flame graph:**
-- **Allocation hotspots** — самые широкие блоки: где создаётся больше всего объектов по байтам.
-- **Churn** — объекты, которые создаются и тут же умирают (temporary objects); их много, и они зря гоняют Young GC.
-- **Promotion** — объекты, которые «дожили» до перевода в Old Gen; они опаснее всего, потому что провоцируют дорогие Full GC.
+На графике с весом в байтах ищите широкие пути. Чтобы отличить краткоживущие объекты (churn) от переживших сборку, добавьте данные о живом наборе и переносе объектов в старое поколение (promotion). Место создания объекта не сообщает его срок жизни.
 
 **Типичные находки и решения:**
 
@@ -627,28 +596,26 @@ for (Order order : orders) {
     cache.get(key);
 }
 
-// РЕШЕНИЕ: StringBuilder или предвычисленные ключи
-StringBuilder sb = new StringBuilder(32);
+// Если идентификатор неизменяем, ключ можно вычислить при создании Order.
+// Оцените, сколько дополнительной памяти займут сохранённые строки.
 for (Order order : orders) {
-    sb.setLength(0);
-    sb.append("order:").append(order.getId()).append(":status");
-    cache.get(sb.toString());
+    cache.get(order.getStatusCacheKey());
 }
 ```
 
 ```java
 // ПРОБЛЕМА: autoboxing в горячем пути
 Map<Long, Integer> scores = new HashMap<>(); // autoboxing Long, Integer
-scores.put(userId, score); // 2 объекта на каждый put
+scores.put(userId, score); // возможна упаковка примитивов, часть значений кешируется
 
 // РЕШЕНИЕ: примитивные коллекции (Eclipse Collections, fastutil)
-LongIntHashMap scores = new LongIntHashMap(); // нет autoboxing
-scores.put(userId, score);
+LongIntHashMap primitiveScores = new LongIntHashMap();
+primitiveScores.put(userId, score);
 ```
 
 ## Q18. Как снять и проанализировать heap dump?
 
-`Heap dump` — это полный снимок содержимого Java Heap (формат HPROF): все живые объекты, их поля и ссылки на момент снятия. По нему отвечают на вопрос «что именно занимает память и кто это удерживает».
+`Heap dump` – это полный снимок содержимого Java Heap (формат HPROF): все живые объекты, их поля и ссылки на момент снятия. По нему отвечают на вопрос «что именно занимает память и кто это удерживает».
 
 **Снятие heap dump:**
 
@@ -666,22 +633,22 @@ java -XX:+HeapDumpOnOutOfMemoryError \
 
 **Анализ в Eclipse MAT:**
 1. Открыть dump → Leak Suspects Report (автоматический анализ)
-2. Dominator Tree — кто удерживает больше всего памяти
-3. Histogram — количество и размер объектов по классам
-4. Path to GC Roots — цепочка ссылок от объекта до root
+2. Dominator Tree – кто удерживает больше всего памяти
+3. Histogram – количество и размер объектов по классам
+4. Path to GC Roots – цепочка ссылок от объекта до root
 
 **Ключевые термины** (без них heap dump не прочитать):
-- **Shallow size** — размер самого объекта без того, на что он ссылается. Часто обманчиво мал.
-- **Retained size** — сколько памяти реально освободится, если удалить объект **и всё, что держится только через него**. Именно это число показывает «вес» утечки.
-- **Dominator** — объект, через который проходят все пути от GC root к группе других объектов; удалив его, освобождаешь всю группу.
+- **Shallow size** – размер самого объекта без того, на что он ссылается. Часто обманчиво мал.
+- **Retained size** учитывает объект и всё, что станет недостижимым при исчезновении всех путей через него. Это оценка по снимку, без обещания немедленно вернуть память ОС.
+- **Dominator** лежит на каждом пути от корней к рассматриваемому объекту.
 
-**Подводный камень:** снятие heap dump вызывает `STW`-паузу, пропорциональную размеру heap — на 8 GB это 5–10 секунд полной остановки. В production обязательно согласуйте окно с SRE.
+`jcmd GC.heap_dump` по умолчанию запрашивает полную сборку. Опция `-all` включает и недостижимые объекты. Обе операции могут надолго остановить приложение. Оцените свободное место, согласуйте окно и ограничьте доступ к файлу с пользовательскими данными.
 
 ## Q19. Как найти memory leak с помощью профилирования?
 
-`Memory leak` в Java — это не «потерянная» память, как в C, а объекты, которые уже не нужны логически, но GC не может их собрать, потому что на них остаётся живая ссылка. Поэтому суть поиска утечки — найти **эту лишнюю ссылку**.
+`Memory leak` в Java – это не «потерянная» память, как в C, а объекты, которые уже не нужны логически, но GC не может их собрать, потому что на них остаётся живая ссылка. Поэтому суть поиска утечки – найти **эту лишнюю ссылку**.
 
-**Стратегия поиска** — сравнить два снимка во времени и посмотреть, что растёт:
+**Стратегия поиска** – сравнить два снимка во времени и посмотреть, что растёт:
 
 ```mermaid
 graph TD
@@ -705,21 +672,21 @@ sleep 300
 # 3. Снять второй dump
 jcmd <PID> GC.heap_dump /tmp/heap2.hprof
 
-# 4. Сравнить в MAT: File → Compare Heap Dumps
+# 4. Сравнить гистограммы снимков в MAT
 ```
 
-**Типичные причины утечек** (всё это — «забытые» живые ссылки):
-- `static` коллекции без eviction — кэши без `maxSize` / TTL растут бесконечно.
+**Типичные причины утечек** (всё это – «забытые» живые ссылки):
+- `static` коллекции без eviction – кэши без `maxSize` / TTL растут бесконечно.
 - Listeners/callbacks, которые подписали, но не отписали при закрытии.
-- `ThreadLocal` без `remove()` в пуле потоков — поток живёт долго и держит значение вечно (классический MDC leak).
-- `ClassLoader` leak — особенно при hot redeploy: старый класслоадер не выгружается.
-- `InputStream` / `Connection` без закрытия — формально не leak в heap, но держат native-ресурсы и файловые дескрипторы.
+- `ThreadLocal` без `remove()` в пуле потоков – поток живёт долго и держит значение вечно (классический MDC leak).
+- `ClassLoader` leak – особенно при hot redeploy: старый класслоадер не выгружается.
+- `InputStream` / `Connection` без закрытия – формально не leak в heap, но держат native-ресурсы и файловые дескрипторы.
 
 ## Q20. (!) Как снять и анализировать thread dump?
 
-`Thread dump` — это мгновенный снимок всех потоков JVM с их стек-трейсами и состояниями. Он отвечает на вопрос «чем сейчас заняты потоки и не застряли ли они»: один dump показывает срез, а несколько dump-ов подряд — что зависло (повторяющийся стек) против того, что просто работает.
+Снимок потоков фиксирует стеки и состояния на момент сбора. В JDK 27 `Thread.print` охватывает платформенные и смонтированные виртуальные потоки. Для обзора виртуальных потоков с JDK 21 используйте `jcmd <PID> Thread.dump_to_file -format=json /tmp/threads.json`. Набор сведений о блокировках у этих форматов различается.
 
-**Снятие** (любой способ даёт один и тот же текст):
+**Способы получения снимков**
 
 ```bash
 # Через jcmd (рекомендуемый способ)
@@ -728,7 +695,7 @@ jcmd <PID> Thread.print > /tmp/threads.txt
 # Через jstack
 jstack <PID> > /tmp/threads.txt
 
-# Через kill (Unix) — не убивает процесс
+# HotSpot в Unix со штатным обработчиком SIGQUIT
 kill -3 <PID>   # вывод в stdout JVM
 
 # Несколько снимков с интервалом (для анализа тренда)
@@ -740,21 +707,21 @@ for i in 1 2 3; do jcmd <PID> Thread.print > /tmp/td_$i.txt; sleep 5; done
 | Состояние | Значение | На что обратить внимание |
 |-----------|---------|--------------------------|
 | `RUNNABLE` | Выполняется | Горячий код или I/O (может быть и off-CPU) |
-| `BLOCKED` | Ждёт монитора | Lock contention — кто держит lock? |
+| `BLOCKED` | Ждёт монитора | Lock contention – кто держит lock? |
 | `WAITING` | `Object.wait()` / `LockSupport.park()` | Ожидание условия |
 | `TIMED_WAITING` | `sleep()` / `wait(timeout)` | Polling или timeout |
 
 **Что искать** (по убыванию частоты на собеседовании):
 1. **Много потоков в `BLOCKED` на одном мониторе** → lock contention; дальше ищем, кто этот монитор `locked`.
-2. **Потоки застряли в одном методе** в нескольких dump-ах подряд → deadlock или бесконечный цикл.
-3. **Все потоки пула заняты** → исчерпание пула; проверить его размер и долгие операции внутри.
+2. Повторяющийся стек требует проверки прогресса. Для deadlock найдите цикл зависимостей между владельцами и ожидающими.
+3. При занятых работниках проверьте длину очереди и время ожидания задачи.
 
 ```
 // Пример: lock contention в thread dump
 "http-nio-8080-exec-15" BLOCKED
     at com.example.CacheService.get(CacheService.java:42)
     - waiting to lock <0x00000007a4c8e8d0> (a java.util.HashMap)
-    
+
 "http-nio-8080-exec-3" RUNNABLE
     at com.example.CacheService.put(CacheService.java:58)
     - locked <0x00000007a4c8e8d0> (a java.util.HashMap)
@@ -762,19 +729,19 @@ for i in 1 2 3; do jcmd <PID> Thread.print > /tmp/td_$i.txt; sleep 5; done
 
 ## Q21. Как находить lock contention через профилирование?
 
-Lock contention — это когда потоки бóльшую часть времени не работают, а стоят в очереди за общим lock-ом. Профилирование тут отвечает на два вопроса: **на каком именно lock-е** копится очередь и **кто его держит**.
+Конкуренция возникает, когда поток ждёт ресурс, занятый другим потоком. Измерьте время ожидания, найдите конкретный монитор или синхронизатор и установите владельца.
 
 **Сигналы lock contention:**
 - Много потоков в `BLOCKED` / `WAITING` в thread dump.
 - Рост времени в monitor/lock событиях.
-- **Negative scalability** — добавили потоков, а throughput упал: верный признак, что упёрлись в общий lock.
+- Падение throughput при добавлении потоков может означать конкуренцию, насыщение CPU или перегрузку внешнего сервиса.
 
 **Инструменты:**
 
 ```bash
 # async-profiler: lock profiling
 ./asprof -d 30 -e lock -f lock.html <PID>
-# Показывает: на каких lock-ах потоки ждут и кто их держит
+# Стеки ожидающих дополните снимком с информацией о владельцах.
 
 # JFR: monitor events
 jcmd <PID> JFR.start settings=profile duration=60s \
@@ -782,17 +749,17 @@ jcmd <PID> JFR.start settings=profile duration=60s \
 # Анализ jdk.JavaMonitorEnter, jdk.ThreadPark событий
 ```
 
-**Типичные решения** (общая идея — дробить или убирать общий lock):
-- `synchronized HashMap` → `ConcurrentHashMap` (lock striping — блокировка не на всю map, а на сегмент).
+**Типичные решения** (общая идея – дробить или убирать общий lock):
+- Для независимых операций по ключам рассмотрите `ConcurrentHashMap`. Составной инвариант по нескольким ключам требует отдельной координации.
 - Один глобальный lock → lock per partition (разнести данные по независимым lock-ам).
 - `synchronized` → `ReadWriteLock`, если чтений сильно больше записей.
-- `Lock` → lock-free структуры (`AtomicReference`, `LongAdder`), где можно обойтись без блокировок вовсе.
+- Для счётчиков под нагрузкой рассмотрите `LongAdder`. Его `sum()` не даёт атомарного снимка при параллельных изменениях.
 
 ```java
 // ПРОБЛЕМА: один lock на все операции
 public class MetricsCollector {
     private final Map<String, Long> counters = new HashMap<>();
-    
+
     public synchronized void increment(String key) { // global lock
         counters.merge(key, 1L, Long::sum);
     }
@@ -800,10 +767,10 @@ public class MetricsCollector {
 
 // РЕШЕНИЕ: ConcurrentHashMap + LongAdder
 public class MetricsCollector {
-    private final ConcurrentHashMap<String, LongAdder> counters = 
+    private final ConcurrentHashMap<String, LongAdder> counters =
         new ConcurrentHashMap<>();
-    
-    public void increment(String key) { // lock-free
+
+    public void increment(String key) {
         counters.computeIfAbsent(key, k -> new LongAdder()).increment();
     }
 }
@@ -811,7 +778,7 @@ public class MetricsCollector {
 
 ## Q22. (!) Как анализировать GC и связать его с профилированием?
 
-Ключевая мысль: GC почти никогда не «причина» — это следствие высокого темпа аллокаций. Поэтому анализ GC связывают с allocation-профилем: сперва смотрят, как часто и надолго встают паузы, а затем профилем находят код, который их провоцирует. Детальная настройка GC — в [Memory Management](memory-management-interview.md) и [JVM Performance Tuning](jvm-performance-tuning-interview.md); здесь — связка с profiling.
+Сопоставьте паузы и работу конкурентных фаз с темпом выделения, объёмом выживших объектов, лимитом CPU и запасом памяти. В [разделе о настройке JVM](jvm-performance-tuning-interview.md) разобраны параметры сборщика. Схема ниже показывает один возможный сценарий для поколенческого GC.
 
 **Включение GC-логов:**
 
@@ -829,7 +796,7 @@ graph LR
     B -->|promotion| C[Рост Old Gen]
     C -->|full| D[Full GC / Long Pause]
     D -->|p99 spike| E[Пользовательская деградация]
-    
+
     style D fill:#f66,color:#fff
 ```
 
@@ -848,20 +815,20 @@ jfr print --events "jdk.GarbageCollection,jdk.GCPhasePause" recording.jfr
 ```
 
 **Инструменты визуализации:**
-- [GCEasy](https://gceasy.io) — онлайн-анализатор GC-логов
-- [GCViewer](https://github.com/chewiebug/GCViewer) — десктопный анализатор
-- JMC → GC tab — анализ GC из JFR-записи
-- Grafana + `jmx_exporter` — realtime GC-дашборд
+- [GCEasy](https://gceasy.io) – онлайн-анализатор GC-логов
+- [GCViewer](https://github.com/chewiebug/GCViewer) – десктопный анализатор
+- JMC → GC tab – анализ GC из JFR-записи
+- Grafana + `jmx_exporter` – realtime GC-дашборд
 
 ## Q23. Как профилировать GC pauses и их влияние на latency?
 
 **Связь GC pauses с latency:**
 
-GC-паузы (`STW` — Stop-The-World) добавляются к latency запроса напрямую: пока сборщик держит мир остановленным, запрос просто ждёт. Поэтому если p99 = 100ms, а самая длинная GC-пауза = 80ms — именно GC и есть главный виновник хвоста latency, а не код обработки.
+Сравните интервалы STW с критическим путём запросов на той же JVM. Если p99 равен 100 мс, а максимум паузы составляет 80 мс, эти величины могут относиться к разным запросам. Пауза с 10:00:00.010 до 10:00:00.090 целиком перекрывается с ожиданием внешнего ответа до 10:00:00.120. В этом случае прямой задержки обработки ответа может не быть. Проверьте также очередь после паузы.
 
 ```bash
-# Быстрый скрипт: извлечь паузы >50ms из GC-лога
-grep "pause" gc.log | awk '$NF > 50 {print}'
+# Пример для строк HotSpot, заканчивающихся длительностью в ms
+awk '/Pause/ && $NF ~ /^[0-9.]+ms$/ && $NF+0 > 50' gc.log
 ```
 
 **Профилирование аллокаций → снижение GC pressure:**
@@ -881,38 +848,25 @@ public List<OrderDTO> toDto(List<Order> orders) {
         .collect(toList());                    // новый ArrayList
 }
 
-// РЕШЕНИЕ: переиспользование, pre-sized collections
-public List<OrderDTO> toDto(List<Order> orders) {
-    List<OrderDTO> result = new ArrayList<>(orders.size()); // pre-sized
+// Вариант для сравнения с тем же преобразованием данных
+public List<OrderDTO> toDtoPresized(List<Order> orders) {
+    List<OrderDTO> result = new ArrayList<>(orders.size());
     for (Order o : orders) {
-        result.add(orderDtoPool.acquire(o)); // object pool для hot path
+        result.add(new OrderDTO(o.getId(), formatDate(o.getCreated()),
+            formatMoney(o.getTotal()), o.getItems().stream()
+                .map(ItemDTO::from).collect(toList())));
     }
     return result;
 }
 ```
 
-**Выбор GC-коллектора** — это компромисс между паузой и throughput: чем короче целевая пауза, тем больше CPU коллектор тратит на фоновую работу.
-
-| Коллектор | Цель по паузе | Когда использовать |
-|-----------|--------------|-------------------|
-| `G1GC` | <200ms | Универсальный (default с JDK 9) |
-| `ZGC` | <1ms | Низкая latency, большой heap |
-| `Shenandoah` | <10ms | Низкая latency, RedHat/OpenJDK |
-| `Parallel GC` | throughput | Batch-задачи, не критична latency |
+Предварительный размер списка может сократить копирование массива. Измерьте эффект на реальных размерах заказов. При выборе сборщика сравните G1, ZGC, Shenandoah при наличии в сборке и Parallel GC на одной нагрузке. Учитывайте p99, throughput, потребление CPU и памяти. Целевое время паузы не задаёт верхнюю границу.
 
 ## Q24. (!) Что такое APM и как он дополняет профилирование?
 
-`APM (Application Performance Management)` — это платформа, которая сводит в одном UI трассировку, метрики, профилирование и логи. Главная ценность для профилирования — она перекидывает мост от «какой запрос медленный» (distributed trace) к «какой код в нём медленный» (profile), чего по отдельности ни мониторинг, ни профайлер не дают.
+`APM (Application Performance Management)` – это платформа, которая сводит в одном UI трассировку, метрики, профилирование и логи. Главная ценность для профилирования – она перекидывает мост от «какой запрос медленный» (distributed trace) к «какой код в нём медленный» (profile), чего по отдельности ни мониторинг, ни профайлер не дают.
 
-**Популярные APM-решения:**
-
-| APM | Профилирование | Трассировка | Особенности |
-|-----|---------------|-------------|-------------|
-| `Datadog` | Continuous Profiler | Distributed traces | Корреляция traces → profiles |
-| `New Relic` | Thread Profiler | Distributed traces | Code-level visibility |
-| `Dynatrace` | PurePath | Полная трассировка | AI-driven root cause |
-| `Elastic APM` | Есть (JFR-based) | Distributed traces | Open source core |
-| `Grafana` + `Pyroscope` | Continuous profiling | Tempo | Полностью open source |
+Для примера рассмотрим сервис с трассировкой и включённым профилированием. На схеме предполагается, что агент связывает выборки с контекстом span.
 
 **Ключевая интеграция APM с профилированием:**
 
@@ -923,22 +877,22 @@ graph TB
     C --> D[Profile для этого span]
     D --> E[Горячий метод]
     E --> F[Оптимизация]
-    
+
     style C fill:#ff9,color:#333
     style D fill:#9f9,color:#333
 ```
 
-**Сценарий применения:** в `Datadog` кликаешь на медленный span в trace — и сразу видишь CPU profile именно этого запроса. Раньше пришлось бы вручную воспроизводить нагрузку и угадывать окно профилирования; APM делает связь «медленный запрос → горячий метод» мгновенной.
+Если агент сохранил контекст span в выборке, можно отобрать связанные с ним кадры. Если есть только версия, экземпляр и интервал, профиль включает соседние запросы. Короткий span может вообще не попасть в выборку.
 
 ## Q25. (!) Что такое continuous profiling и зачем он нужен?
 
-`Continuous profiling` — это постоянное (24/7) low-overhead профилирование, работающее в production всегда. Принципиальное отличие от ad-hoc профилирования: профиль не нужно успеть снять во время инцидента — он уже записан и доступен ретроспективно.
+`Continuous profiling` – это постоянное (24/7) low-overhead профилирование, работающее в production всегда. Принципиальное отличие от ad-hoc профилирования: профиль не нужно успеть снять во время инцидента – он уже записан и доступен ретроспективно.
 
 **Зачем нужен** (всё крутится вокруг «профиль был снят заранее»):
-- Проблема случилась вчера в 3:00 и больше не повторяется — профиль того момента уже есть.
+- Проблема случилась вчера в 3:00 и больше не повторяется – профиль того момента уже есть.
 - Можно diff-ить профили между версиями и деплоями: что изменилось после релиза.
-- **Regression detection** — ловит постепенные деградации, которые незаметны на одном снимке.
-- **Cost attribution** — CPU flame graph показывает, например, что 20% процессора уходит в логирование, то есть в живые деньги на инфраструктуру.
+- **Regression detection** – ловит постепенные деградации, которые незаметны на одном снимке.
+- **Cost attribution** – CPU flame graph показывает, например, что 20% процессора уходит в логирование, то есть в живые деньги на инфраструктуру.
 
 **Архитектура:**
 
@@ -955,32 +909,19 @@ graph LR
 
 **Инструменты:**
 
-| Инструмент | Тип | Overhead | Хранение |
-|-----------|-----|---------|----------|
-| `Datadog Continuous Profiler` | SaaS | ~1% | Cloud |
-| `Pyroscope` (Grafana) | OSS/Cloud | ~1% | Local/Cloud |
-| `Parca` | OSS | ~1% | Local |
-| `JFR` + custom pipeline | DIY | ~1% | Custom |
-| `async-profiler` + custom | DIY | ~1-2% | Custom |
+Команда может хранить записи JFR и async-profiler у себя или использовать системы непрерывного профилирования, например Pyroscope, Parca или Datadog. Проверьте период хранения, потери при отправке и стоимость сбора.
 
-**Пример: интеграция Pyroscope с Spring Boot:**
+Пример для [Java-агента Pyroscope](https://grafana.com/docs/pyroscope/latest/configure-client/language-sdks/java/) и доступного внутреннего коллектора.
 
-```java
-// build.gradle
-implementation 'io.pyroscope:agent:0.13.0'
-
-// application.yml
-pyroscope:
-  application-name: order-service
-  server-address: http://pyroscope:4040
-  profiling-event: cpu,alloc,lock
-  profiling-interval: 10ms
-  upload-interval: 15s
+```bash
+export PYROSCOPE_APPLICATION_NAME=order-service
+export PYROSCOPE_SERVER_ADDRESS=http://pyroscope:4040
+java -javaagent:/opt/pyroscope.jar -jar myapp.jar
 ```
 
 ## Q26. Как работает Datadog Continuous Profiler?
 
-`Datadog Continuous Profiler` — промышленное SaaS-решение для постоянного профилирования в production. Подключается одним Java-agent-ом, после чего профиль собирается непрерывно и связывается с трейсами того же сервиса.
+Подключите [Java-агент Datadog](https://docs.datadoghq.com/profiler/enabling/java/) и настройте отправку в доступный Datadog Agent. Укажите одинаковые теги сервиса, окружения и версии в профилях и трассах. Проверьте приём данных.
 
 **Подключение:**
 
@@ -988,7 +929,7 @@ pyroscope:
 # Подключение Java-agent
 java -javaagent:/opt/dd-java-agent.jar \
      -Ddd.profiling.enabled=true \
-     -Ddd.profiling.allocation.enabled=true \
+     -Ddd.trace.enabled=true \
      -Ddd.service=order-service \
      -Ddd.env=production \
      -Ddd.version=1.2.3 \
@@ -996,29 +937,29 @@ java -javaagent:/opt/dd-java-agent.jar \
 ```
 
 **Ключевые возможности:**
-- **Trace → Profile** корреляция — из медленного span сразу открыть профиль конкретного запроса.
-- **Endpoint profiling** — агрегированный flame graph по конкретному HTTP-эндпоинту, а не по всему сервису.
-- **Version comparison** — diff flame graph между версиями (например, v1.2.2 и v1.2.3): видно, какой метод подорожал после релиза.
-- **Cost attribution** — перевод CPU-времени метода в деньги: «этот метод стоит $X/месяц в cloud».
-- **Timeline view** — CPU, allocation, lock profiling на единой временной оси.
+- Сопоставление trace и профиля при наличии связанных выборок.
+- **Endpoint profiling** – агрегированный flame graph по конкретному HTTP-эндпоинту, а не по всему сервису.
+- **Version comparison** – diff flame graph между версиями (например, v1.2.2 и v1.2.3): видно, какой метод подорожал после релиза.
+- Для оценки затрат дополните долю CPU данными о загрузке и тарифе инфраструктуры.
+- **Timeline view** – CPU, allocation, lock profiling на единой временной оси.
 
-**Типы профилей:**
-- CPU time — где тратится CPU
-- Wall time — общее время (on-CPU + off-CPU)
-- Allocations — где создаются объекты
-- Heap live objects — что сейчас живёт в heap
-- Lock contention — ожидание на lock-ах
-- Thrown exceptions — откуда летят исключения
+**Возможные типы профилей зависят от версии агента, JVM и настроек**
+- CPU time – где тратится CPU
+- Wall time – общее время (on-CPU + off-CPU)
+- Allocations – где создаются объекты
+- Heap live objects – что сейчас живёт в heap
+- Lock contention – ожидание на lock-ах
+- Thrown exceptions – откуда летят исключения
 
 ## Q27. (!) Как профилировать production безопасно?
 
-Безопасное production-профилирование держится на одном принципе: overhead должен быть незаметен для пользователя, а любое действие — обратимо. Отсюда конкретные правила:
+Безопасное production-профилирование держится на одном принципе: overhead должен быть незаметен для пользователя, а любое действие – обратимо. Отсюда конкретные правила:
 
-1. **Короткие сессии** — 30–60 секунд: достаточно для статистики, мало для влияния на нагрузку.
-2. **Sampling, а не instrumentation** — overhead держим <2%.
-3. **Минимально достаточный набор событий** — не включать всё сразу, каждое событие стоит overhead.
-4. **Чёткий rollback-план** — заранее знать команду stop, если пойдёт не так.
-5. **Согласовать с SRE** — кто включает, кто анализирует, где хранятся артефакты.
+1. Начните с короткой записи на одной реплике. Сравните p99, CPU и ошибки с контрольной репликой.
+2. Задайте пределы нагрузки и условия досрочной остановки. Если выборка мала, пересмотрите длительность и частоту.
+3. **Минимально достаточный набор событий** – не включать всё сразу, каждое событие стоит overhead.
+4. **Чёткий rollback-план** – заранее знать команду stop, если пойдёт не так.
+5. **Согласовать с SRE** – кто включает, кто анализирует, где хранятся артефакты.
 
 **Чеклист перед production profiling:**
 
@@ -1031,25 +972,16 @@ java -javaagent:/opt/dd-java-agent.jar \
 - [ ] Не снимать heap dump без крайней необходимости (STW пауза!)
 ```
 
-**Безопасные инструменты для production:**
-
-| Инструмент | Overhead | Безопасность |
-|-----------|---------|-------------|
-| `JFR` (default profile) | <1% | Максимально safe |
-| `async-profiler` (cpu) | ~1% | Safe |
-| `async-profiler` (alloc) | ~2% | Safe |
-| `jcmd Thread.print` | Мгновенный | Safe |
-| `jmap heap dump` | STW пауза | Осторожно! |
-| Instrumentation agents | 10-50% | Не для production |
+Проверяйте размер файлов и частоту снятия стеков. Даже `Thread.print` может быть дорогим при большом числе потоков. Для heap dump оцените паузу отдельно. Храните артефакты в закрытом каталоге с ограниченным сроком хранения.
 
 ## Q28. Как профилировать сервис в Kubernetes/Docker?
 
-Профилирование в контейнере отличается от профилирования на «голой» машине тремя вещами: изоляцией, эфемерностью pod-ов и cgroup-лимитами. Если их не учесть, либо не подключишься к процессу, либо потеряешь артефакт, либо сделаешь неверные выводы. Подробнее о `Kubernetes` — в [Kubernetes](../devops/kubernetes-interview.md).
+Профилирование в контейнере отличается от профилирования на «голой» машине тремя вещами: изоляцией, эфемерностью pod-ов и cgroup-лимитами. Если их не учесть, либо не подключишься к процессу, либо потеряешь артефакт, либо сделаешь неверные выводы. Подробнее о `Kubernetes` – в [Kubernetes](../devops/kubernetes-interview.md).
 
 **Проблемы:**
-- **`cgroup` limits** — JVM может не видеть реальные лимиты CPU/memory и считать, что у неё все ядра хоста.
-- **Ephemeral pods** — файл профиля исчезнет вместе с pod при рестарте, поэтому его надо успеть скопировать наружу.
-- **Network isolation** — к процессу не всегда можно подключиться извне через `jcmd`; обычно работают через `kubectl exec`.
+- Проверьте лимиты CPU и памяти, которые реально видит процесс.
+- Файл в слое контейнера может исчезнуть при его перезапуске. Том emptyDir переживает перезапуск контейнера в том же pod, но не удаление pod.
+- Для локального attach нужны утилита, доступ к целевой JVM и подходящие права. В примере JVM имеет PID 1, в образе есть JDK и tar.
 
 **Решения:**
 
@@ -1058,7 +990,7 @@ java -javaagent:/opt/dd-java-agent.jar \
 kubectl exec -it <pod> -- jcmd 1 JFR.start duration=60s \
     filename=/tmp/recording.jfr
 
-# 2. Скопировать файл
+# 2. После завершения записи скопировать файл
 kubectl cp <pod>:/tmp/recording.jfr ./recording.jfr
 
 # 3. async-profiler в Docker (нужны capabilities)
@@ -1068,17 +1000,7 @@ kubectl exec -it <pod> -- /opt/async-profiler/asprof -d 30 \
     -f /tmp/profile.html 1
 ```
 
-**Docker security requirements для async-profiler:**
-
-```yaml
-# В Kubernetes: добавить securityContext
-securityContext:
-  capabilities:
-    add:
-      - SYS_PTRACE    # для attach к процессу
-  # или для perf_events:
-  # privileged: true  # крайний случай
-```
+Проверьте доступность perf_events и ограничения контейнера. Если требуемый режим запрещён, используйте разрешённую запись JFR. Для регулярной диагностики заранее подготовьте каталог с квотой и выгрузкой в защищённое хранилище.
 
 **Учёт cgroup limits:**
 
@@ -1090,11 +1012,11 @@ jcmd 1 VM.info | grep "container"
 # Memory Limit: 4096M (container limited)
 ```
 
-**Подводный камень:** снять профиль локально (8 CPU, 32 GB RAM) и перенести выводы на pod (2 CPU, 4 GB RAM). При других лимитах меняется и поведение GC, и количество доступных потоков, и горячие места — профиль будет нерепрезентативным.
+**Подводный камень:** снять профиль локально (8 CPU, 32 GB RAM) и перенести выводы на pod (2 CPU, 4 GB RAM). При других лимитах меняется и поведение GC, и количество доступных потоков, и горячие места – профиль будет нерепрезентативным.
 
 ## Q29. Как связать profiling с Prometheus/Grafana и алертингом?
 
-Идея в том, чтобы профилирование запускалось не вручную «когда вспомнили», а автоматически — по алерту от метрик. Prometheus детектит деградацию, по типу проблемы триггерится нужный профиль, результат прилетает в Grafana как flame graph (см. [метрики и трассировка](../monitoring/metrics-tracing-interview.md)):
+Prometheus оценивает правило. Alertmanager отправляет уведомление обработчику, который выбирает нужную реплику и выгружает запись. Для просмотра в Grafana нужен источник профилей. Для редких сбоев полезна уже работающая запись с ограниченным окном.
 
 ```mermaid
 graph TD
@@ -1113,33 +1035,26 @@ graph TD
 
 **Автоматический trigger профилирования:**
 
-```java
-// Spring Boot Actuator + custom endpoint
-@Component
-public class ProfilingTrigger {
-    
-    @EventListener
-    public void onHighCpu(HighCpuEvent event) {
-        // Автоматически запустить JFR при CPU > 80%
-        Runtime.getRuntime().exec(new String[]{
-            "jcmd", "1", "JFR.start",
-            "name=auto-cpu", "duration=60s",
-            "filename=/tmp/auto-" + Instant.now() + ".jfr"
-        });
-    }
-}
+Пример логики обработчика уведомлений в псевдокоде.
+
+```text
+если алерт закрыт или его fingerprint уже обработан, завершить
+найти реплику по service, instance и времени инцидента
+проверить лимит частоты и свободное место в хранилище
+выгрузить окно непрерывной записи, включающее начало деградации
+сохранить ссылку, версию, интервал и результат выгрузки
 ```
 
 **Grafana + Pyroscope** для continuous profiling:
 - Встроенный flame graph panel в Grafana
-- Annotations на графиках — когда был деплой, когда снят профиль
+- Annotations на графиках – когда был деплой, когда снят профиль
 - Exemplar links: из метрики → в trace → в profile
 
 Так профилирование становится частью операционного цикла, а не "разовой магией".
 
 ## Q30. Какие anti-patterns в profiling чаще всего встречаются?
 
-Почти все ошибки профилирования сводятся к одному: данные снимаются в нерепрезентативных условиях или выводы делаются без проверки. Ниже — самые частые из них.
+Почти все ошибки профилирования сводятся к одному: данные снимаются в нерепрезентативных условиях или выводы делаются без проверки. Ниже – самые частые из них.
 
 | Anti-pattern | Почему плохо | Правильный подход |
 |-------------|-------------|-------------------|
@@ -1154,19 +1069,19 @@ public class ProfilingTrigger {
 
 ## Q31. Как построить системный процесс профилирования в команде?
 
-Зрелость процесса профилирования проходит три уровня — от реактивного «тушим пожар» до встроенного в CI/CD. Цель — сдвинуть команду от ручного профилирования по факту инцидента к автоматическому обнаружению регрессий ещё до релиза.
+Зрелость процесса профилирования проходит три уровня – от реактивного «тушим пожар» до встроенного в CI/CD. Цель – сдвинуть команду от ручного профилирования по факту инцидента к автоматическому обнаружению регрессий ещё до релиза.
 
 ```mermaid
 graph TB
     subgraph "Level 1: Reactive"
         A[Инцидент] --> B[Ad-hoc profiling]
     end
-    
+
     subgraph "Level 2: Proactive"
         C[Continuous profiling в prod] --> D[Regression detection]
         D --> E[Automatic alerts]
     end
-    
+
     subgraph "Level 3: Integrated"
         F[Profile в CI/CD pipeline] --> G[Performance budgets]
         G --> H[Block merge если деградация]
@@ -1175,12 +1090,12 @@ graph TB
 
 **Практические шаги:**
 
-1. **Инструментарий** — выбрать и стандартизировать инструменты (`JFR` + `async-profiler` + APM)
-2. **Runbook** — документировать: как снять профиль, где хранить, как интерпретировать
-3. **Continuous profiling** — развернуть `Pyroscope` или подключить `Datadog Profiler`
-4. **Baseline** — зафиксировать "нормальный" профиль для ключевых сценариев
-5. **Performance tests** — интегрировать профилирование в нагрузочные тесты
-6. **Review** — на post-mortem всегда включать анализ профиля
+1. **Инструментарий** – выбрать и стандартизировать инструменты (`JFR` + `async-profiler` + APM)
+2. **Runbook** – документировать: как снять профиль, где хранить, как интерпретировать
+3. **Continuous profiling** – развернуть `Pyroscope` или подключить `Datadog Profiler`
+4. **Baseline** – зафиксировать "нормальный" профиль для ключевых сценариев
+5. **Performance tests** – интегрировать профилирование в нагрузочные тесты
+6. **Review** – на post-mortem всегда включать анализ профиля
 
 ## Q32. (!) Как ответить про profiling на senior-раунде за 1 минуту?
 
@@ -1190,21 +1105,21 @@ graph TB
 
 **2. Диагностика:** "По метрикам в [Grafana](../monitoring/observability-interview.md) нашли окно деградации, сняли `JFR` + `async-profiler`".
 
-**3. Находка:** "Lock contention в connection pool + лишние аллокации в сериализации JSON".
+**3. Находка.** В учебном примере стеки ожидания ведут к пулу соединений. По трассам видно, что сервис держит соединение во время внешнего HTTP-вызова.
 
-**4. Решение/результат:** "Переделали синхронизацию на `ConcurrentHashMap`, закэшировали `ObjectMapper`, p99 −35%, CPU −15%".
+**4. Проверка.** Для сценария, где это допускает транзакционная семантика, вынесли HTTP-вызов за пределы транзакции. При тех же 500 RPS p99 снизился с 400 до 260 мс. Время удержания соединения уменьшилось, доля ошибок не выросла.
 
 **Ключевые моменты для senior:**
 - Показать **системный подход**: метрики → гипотеза → профиль → подтверждение
 - Упомянуть конкретные инструменты: `JFR`, `async-profiler`, `flame graphs`
 - Знать разницу `sampling` vs `instrumentation`, `on-CPU` vs `off-CPU`
 - Понимать `safepoint bias` и почему `async-profiler` точнее
-- Говорить об **измеримом результате** — "CPU −X%, p99 −Y%"
-- Показать, что profiling — часть операционного процесса, а не разовая акция
+- Говорить об **измеримом результате** – "CPU −X%, p99 −Y%"
+- Показать, что profiling – часть операционного процесса, а не разовая акция
 
 ## Q33. (!) Как анализировать heap dump с Eclipse MAT: практический сценарий?
 
-**Eclipse MAT** (`Memory Analyzer Tool`) — де-факто стандарт для анализа Java heap dump; тянет файлы от сотен MB до десятков GB. Практический сценарий — это конвейер из четырёх инструментов внутри MAT: Leak Suspects → Dominator Tree → OQL → Histogram. Каждый отвечает на свой вопрос, и идти по ним стоит именно в этом порядке.
+**Eclipse MAT** (`Memory Analyzer Tool`) – де-факто стандарт для анализа Java heap dump; тянет файлы от сотен MB до десятков GB. Практический сценарий – это конвейер из четырёх инструментов внутри MAT: Leak Suspects → Dominator Tree → OQL → Histogram. Каждый отвечает на свой вопрос, и идти по ним стоит именно в этом порядке.
 
 **Получение heap dump:**
 ```bash
@@ -1212,10 +1127,10 @@ graph TB
 -XX:+HeapDumpOnOutOfMemoryError
 -XX:HeapDumpPath=/tmp/heapdump.hprof
 
-# 2. Вручную без остановки процесса
+# 2. Вручную с возможной длительной паузой
 jmap -dump:format=b,file=/tmp/heapdump.hprof <PID>
 
-# 3. Через jcmd (предпочтительнее, live=true только живые объекты)
+# 3. Через jcmd с запросом полной сборки
 jcmd <PID> GC.heap_dump /tmp/heapdump.hprof
 
 # 4. В Kubernetes (сначала exec в pod)
@@ -1223,15 +1138,15 @@ kubectl exec -it my-pod -- jcmd 1 GC.heap_dump /tmp/heapdump.hprof
 kubectl cp my-pod:/tmp/heapdump.hprof ./heapdump.hprof
 ```
 
-**Анализ в Eclipse MAT — шаги:**
+**Анализ в Eclipse MAT – шаги:**
 
-**1. Leak Suspects Report** — первый шаг всегда
+**1. Leak Suspects Report** – первый шаг всегда
 ```
 File → Open Heap Dump → Reports → Leak Suspects
 ```
 MAT автоматически ищет объекты с аномально большим retained heap.
 
-**2. Dominator Tree** — кто удерживает больше всего памяти
+**2. Dominator Tree** – кто удерживает больше всего памяти
 ```
 Window → Heap Dump Details → Dominator Tree
 ```
@@ -1240,31 +1155,31 @@ Window → Heap Dump Details → Dominator Tree
 ```
 # Пример вывода Dominator Tree:
 Class                          Shallow Heap   Retained Heap
-HashMap$Entry[]                    1.2 MB        287 MB  ← проблема!
-  └─ SomeCache.cache                  32 B        287 MB
-      └─ HashMap                      48 B        287 MB
+SomeCache                           32 B        287 MB
+  └─ HashMap                        48 B        287 MB
+      └─ HashMap$Node[]           1.2 MB        287 MB
 ```
 
-**3. OQL (Object Query Language)** — SQL для heap
+**3. OQL (Object Query Language)** – SQL для heap
 ```sql
 -- Найти все HashMap с размером > 10000 записей
 SELECT * FROM java.util.HashMap h WHERE h.size > 10000
 
--- Найти все String, содержащие "password" (поиск утечки секретов)
-SELECT s FROM java.lang.String s WHERE s.toString().contains("password")
+-- Найти крупные массивы байтов
+SELECT * FROM byte[] b WHERE b.@length > 1048576
 
 -- Найти все экземпляры кастомного класса
 SELECT * FROM com.company.app.service.OrderService
 ```
 
-**4. Histogram** — сколько объектов каждого типа
+**4. Histogram** – сколько объектов каждого типа
 ```
 Window → Heap Dump Details → Histogram
 
-Наиболее опасные признаки:
-- Много byte[] → буферы не освобождены (FileInputStream, ByteArrayOutputStream)
-- Много char[] или String → строки накапливаются (кэши, логи в памяти)
-- Много ThreadLocal → MDC leak через thread pools
+Примеры гипотез для проверки по путям к корням
+- byte[] могут принадлежать буферам, строкам или кешу
+- String могут храниться в истории событий
+- ThreadLocalMap$Entry может сохранять данные завершённых задач
 ```
 
 **Типичный сценарий: ThreadLocal leak**
@@ -1281,13 +1196,13 @@ executor.submit(() -> {
 ```
 
 **Рекомендации:**
-- Используйте `jcmd GC.heap_dump` вместо `jmap` — он безопаснее для production.
-- Флаг `live=true` (в jcmd) снимает только живые объекты — dump меньше и анализируется быстрее.
-- Качайте dump на свою машину и анализируйте локально: MAT прожорлив по памяти и нагрузит production-сервер.
+- В [дереве доминаторов](https://help.eclipse.org/latest/topic/org.eclipse.mat.ui.help/concepts/dominatortree.html) вложенность означает обязательность пути. Для конкретного поля смотрите входящие ссылки.
+- В `finally` восстановите прежний MDC или очистите контекст на границе задачи. Перезапись одного ключа на фиксированном пуле сама по себе не доказывает неограниченный рост.
+- Разбирайте дамп на выделенном защищённом узле с достаточным объёмом памяти.
 
 ## Q34. Как читать flame graph и находить проблемы?
 
-**Flame graph** — визуализация тысяч стектрейсов, схлопнутых в одну фигуру: ширина блока = доля ресурса, высота = глубина стека. Цель чтения — найти самый широкий блок (где «горит» ресурс) и спуститься до конкретного метода-виновника.
+**Flame graph** – визуализация тысяч стектрейсов, схлопнутых в одну фигуру: ширина блока = доля ресурса, высота = глубина стека. Цель чтения – найти самый широкий блок (где «горит» ресурс) и спуститься до конкретного метода-виновника.
 
 **Правила чтения:**
 ```
@@ -1301,101 +1216,68 @@ executor.submit(() -> {
 ```
 
 **Что искать:**
-1. **Широкие плоские вершины** — метод дорог сам по себе (а не из-за вызовов внутри него) → это bottleneck.
-2. **Тонкие высокие башни** — глубокая рекурсия или длинная цепочка вызовов → кандидат на упрощение.
-3. **Неожиданные методы наверху** — например, `ObjectMapper.writeValue` занимает 40% → значит, его пересоздают на каждый запрос → кэшировать ObjectMapper.
+1. Широкая вершина показывает большой собственный вес кадра, если стек не обрезан.
+2. Высокая узкая ветвь означает большую глубину при малом весе.
+3. Широкий `ObjectMapper.writeValue` может отражать объём данных. Для проверки пересоздания экземпляров найдите стеки конструкторов в профиле аллокаций.
 
 **Типы flame graphs в async-profiler:**
 ```bash
-# CPU flame graph (on-CPU — что реально выполнялось)
-./profiler.sh -e cpu -d 30 -f cpu.html <PID>
+# CPU flame graph (on-CPU – что реально выполнялось)
+./asprof -e cpu -d 30 -f cpu.html <PID>
 
 # Allocation flame graph (что выделяло память)
-./profiler.sh -e alloc -d 30 -f alloc.html <PID>
+./asprof -e alloc -d 30 -f alloc.html <PID>
 
 # Lock contention (что ждало мьютексов)
-./profiler.sh -e lock -d 30 -f lock.html <PID>
+./asprof -e lock -d 30 -f lock.html <PID>
 
 # Wall clock (on-CPU + off-CPU, видны блокировки IO)
-./profiler.sh -e wall -d 30 -f wall.html <PID>
+./asprof -e wall -d 30 -f wall.html <PID>
 ```
 
-**Практический анализ: пример из production**
-```
-Симптом: p99 latency 2s при нагрузке 500 RPS
+**Учебный пример при 500 RPS и p99 в две секунды**
 
-Flame graph показал:
-  processOrder (100%)
-  └─ getConnectionFromPool (65%)   ← занимает 65% времени!
-      └─ HikariPool.getConnection (65%)
-          └─ AbstractQueuedSynchronizer.acquireSharedInterruptibly (65%)
-
-Root cause: пул соединений = 10, но 100 потоков ждут → deadlock-подобная ситуация
-
-Решение:
-hikari.maximum-pool-size: 50
-hikari.connection-timeout: 3000
-
-Результат: p99 200ms → 95ms
+```text
+Wall-clock, выборки работников на пути processOrder
+processOrder (100%)
+  ├─ getConnectionFromPool (65%)
+  │    └─ HikariPool.getConnection (65%)
+  └─ остальная работа (35%)
 ```
 
-**Ключевые паттерны:**
-- `GC` в верхушке flame graph → много allocation, нужен alloc-профиль
-- `park` / `wait` / `sleep` в верхушке → off-CPU паузы → используй wall clock профиль
-- `Unsafe.park` → потоки ждут Lock → используй lock-профиль
+Сверьте число ожидающих, длительность выдачи и удержания соединения, тайм-ауты и загрузку базы. Доля выборок на пути получения соединения не равна доле p99. Если долго выполняется SQL, увеличение пула может усилить перегрузку. Если виден `park`, по вызывающим кадрам отличите ожидание соединения от простоя свободного работника.
 
 ---
 
-## Q35. Async Profiler vs JFR — когда что выбирать, отличия
+## Q35. Async Profiler vs JFR – когда что выбирать, отличия
 
-Коротко: JFR берут за широту контекста и нулевой деплой, async-profiler — за точность CPU/allocation без safepoint bias. Это не конкуренты, а связка для разных задач.
+При расследовании всплеска p99 возьмите временную шкалу JFR. Если медленные запросы совпали с компиляцией, сравните прогретые реплики. Если CPU вырос на переходе в JNI, откройте смешанные стеки async-profiler и проверьте доступность символов.
 
-**Java Flight Recorder (JFR)** — «штатный регистратор» JVM:
-- Встроен в JDK (с Java 11 — бесплатно), не требует доустановки.
-- Низкий overhead: ~1–2% для профиля по умолчанию.
-- Собирает широкий контекст: GC, I/O, locks, JIT, network, allocation — а не только CPU.
-- Sampling идёт через safepoints → есть **safepoint bias**: методы, редко доходящие до safepoint, недооцениваются.
-- **Лучший выбор:** «что вообще происходит в JVM», непрерывная запись в production.
-
-**async-profiler** — «точный CPU-микроскоп»:
-- Работает через `perf_events` (Linux) и `AsyncGetCallTrace` — не привязан к safepoints, поэтому без bias.
-- Видит «застрявшие» методы, которые JFR пропускает: native, системные вызовы, JNI.
-- Поддерживает CPU, allocation, wall clock, lock, `perf`-события (cache misses и др.).
-- Требует Linux для полного функционала, прав на perf_events или `CAP_SYS_ADMIN`, отдельного агента.
-- **Лучший выбор:** точный CPU bottleneck, allocation hotspot, разбор нативного кода.
-
+У JFR есть разные механизмы выборки. [JEP 509](https://openjdk.org/jeps/509) описывает экспериментальное CPU-time профилирование в JDK 25 на Linux. Не переносите его свойства на обычное событие `jdk.ExecutionSample`. Проверьте набор событий и настройки именно установленной JVM.
 ```bash
-# JFR — запуск
+# JFR – запуск
 java -XX:StartFlightRecording=duration=60s,filename=profile.jfr,settings=profile MyApp
 
-# async-profiler — запуск
-./profiler.sh -e cpu -d 60 -f profile.html <PID>         # CPU
-./profiler.sh -e alloc -d 60 -f alloc.html <PID>          # Allocation
-./profiler.sh -e wall -d 60 -f wall.html <PID>            # Wall clock (on+off CPU)
+# async-profiler – запуск
+./asprof -e cpu -d 60 -f profile.html <PID>         # CPU
+./asprof -e alloc -d 60 -f alloc.html <PID>          # Allocation
+./asprof -e wall -d 60 -f wall.html <PID>            # Wall clock (on+off CPU)
 ```
 
-| Критерий | JFR | async-profiler |
-|---|---|---|
-| Safepoint bias | Есть | Нет |
-| Overhead | ~1-2% | ~1-5% (зависит от rate) |
-| Нативный код | Частично | Да (`perf_events`) |
-| Контекст | Богатый (GC, IO, etc.) | CPU/alloc/lock |
-| ОС | Любая | Linux (полный), macOS (CPU only) |
-| Деплой | Встроен в JDK | Отдельный агент |
+Перед сравнением убедитесь, что в обоих отчётах совпадают единицы, фильтры потоков, период прогрева и нагрузка. Записи в формате JFR могут быть получены разными сборщиками.
 
 ---
 
-## Q36. Profiling в production — low-overhead инструменты
+## Q36. Profiling в production – low-overhead инструменты
 
-**Главное правило:** инструмент для production обязан укладываться в overhead < 3%, не блокировать рабочие потоки и не раздувать latency больше чем на ~5%. Под этот бюджет подходят только sampling-инструменты, спроектированные для непрерывной работы.
+Определите допустимые изменения p99, CPU и частоты ошибок для своего сервиса. На контрольной и экспериментальной репликах сравните одинаковый трафик. Измерьте также скорость роста записи и стоимость выгрузки.
 
 **Инструменты low-overhead profiling:**
 
 **1. JFR (Continuous Recording):**
 ```bash
-# Постоянная запись с rolling-окном 1 час
-java -XX:StartFlightRecording=name=continuous,settings=profile,disk=true,\
-  maxage=1h,maxsize=500m MyApp
+# Хранить до часа с дополнительным ограничением по размеру
+java -XX:StartFlightRecording=name=continuous,settings=default,disk=true,maxage=1h,maxsize=500m MyApp
 
 # Скачать дамп по требованию (без остановки)
 jcmd <PID> JFR.dump name=continuous filename=/tmp/dump.jfr
@@ -1403,64 +1285,46 @@ jcmd <PID> JFR.dump name=continuous filename=/tmp/dump.jfr
 
 **2. async-profiler с низким rate:**
 ```bash
-# Низкочастотный sampling (100 samples/sec вместо 1000)
-./profiler.sh start -e cpu --interval 10000000 <PID>  # 10ms interval
+# Интервал 10 мс, длительность 30 секунд
+./asprof -e cpu -i 10ms -d 30 -f cpu.html <PID>
 ```
 
-**3. Datadog / Pyroscope (Continuous Profiling):**
-```yaml
-# Datadog Java Agent — включить профилирование
-DD_PROFILING_ENABLED=true
-DD_PROFILING_CPU_ENABLED=true
-DD_PROFILING_ALLOCATION_ENABLED=true
-# Overhead: ~2-5%
-```
+**3. Datadog и Pyroscope**
 
-**4. Micrometer + JFR метрики:**
-```java
-// Экспортировать JFR события в Prometheus
-@Bean
-public JfrMeterRegistry jfrMeterRegistry(JfrConfig config) {
-    return new JfrMeterRegistry(config, Clock.SYSTEM);
-}
-```
+Для подключённого Java-агента Datadog можно задать `DD_PROFILING_ENABLED=true`. Для Pyroscope см. Q25. Перед расширением на весь сервис проверьте поступление записей и их метки.
 
-**Подводные камни (нельзя в production):**
-- `jstack` в tight loop — каждый вызов это Stop-the-World, в цикле кладёт latency.
-- instrumentation-профайлер (YourKit, JProfiler) с полным трассированием — overhead 50–200%.
-- heap dump без предупреждения — остановка JVM на секунды/минуты.
+**4. Сопоставление с Micrometer**
 
-**Что можно:**
-- JFR profile recording (`settings=profile`, не `default` — чуть дороже, зато данных больше).
-- async-profiler с низким rate на короткое время (30–60 секунд).
-- Continuous profiling агенты (Datadog, Pyroscope) — изначально спроектированы под production.
+Сравните таймер запросов и паузы из метрик JVM с событиями `jdk.GCPhasePause` в том же интервале. Не добавляйте стеки и идентификаторы запросов в метки метрик. Если требуется программное чтение событий, используйте `jdk.jfr.consumer.RecordingStream`.
+
+Избегайте частого вызова jstack в цикле и инструментирования каждого метода. Для снятия heap dump заранее оцените паузу и свободное место.
 
 ---
 
-## Q37. Heap Dump анализ — MAT, VisualVM, утечки памяти
+## Q37. Heap Dump анализ – MAT, VisualVM, утечки памяти
 
-**Heap dump** — снимок всего состояния памяти JVM в формате `.hprof`: все объекты, ссылки и классы на момент снятия. По нему ищут утечки, отвечая на вопрос «какие объекты накопились и кто мешает их собрать GC».
+HPROF содержит граф объектов Java-кучи. В VisualVM можно посмотреть экземпляры и их ссылки, в MAT удобно исследовать удерживаемые поддеревья. Рост RSS при стабильной куче требует отдельных данных о нативной памяти.
 
 **Как получить heap dump:**
 ```bash
 # 1. Автоматически при OutOfMemoryError
 java -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/tmp/heapdump.hprof MyApp
 
-# 2. По требованию (без остановки приложения — кратковременная пауза)
+# 2. По требованию, возможна долгая остановка обработки
 jcmd <PID> GC.heap_dump /tmp/heapdump.hprof
 jmap -dump:format=b,file=/tmp/heapdump.hprof <PID>  # устаревший способ
 
-# 3. Через JFR (менее полный, но менее инвазивный)
+# Для поиска долгоживущих объектов JFR даёт отдельные выборки OldObjectSample. Это не HPROF.
 ```
 
-**Eclipse MAT (Memory Analyzer Tool) — основные операции:**
+**Eclipse MAT (Memory Analyzer Tool) – основные операции:**
 
 ```
 1. Open heap dump → MAT строит Object Graph
 2. Leak Suspects Report → автоматически находит подозрительные accumulation points
 3. Dominator Tree → объекты, удерживающие больше всего памяти
 4. OQL (Object Query Language):
-   SELECT * FROM java.util.HashMap$Entry WHERE key.toString().startsWith("SESSION_")
+   SELECT * FROM java.util.HashMap h WHERE h.size > 10000
 5. Retained Heap → сколько памяти освободится, если удалить объект
 ```
 
@@ -1468,48 +1332,49 @@ jmap -dump:format=b,file=/tmp/heapdump.hprof <PID>  # устаревший сп�
 
 ```
 Утечка 1: Static Map без ограничения размера
-Dominator Tree: HashMap → удерживает 800MB → ключи — никогда не очищаемые Session ID
+Dominator Tree: HashMap → удерживает 800MB → ключи – никогда не очищаемые Session ID
 
 Утечка 2: ThreadLocal без remove()
-Shallow heap ThreadLocalMap$Entry: много объектов с expired thread refs
+Живой поток → ThreadLocalMap → Entry → value. Даже при очищенном слабом ключе значение может оставаться до очистки записи.
 
 Утечка 3: Listeners/Callbacks не отписаны
 OutgoingReferences: EventBus → List<Listener> → 10k объектов → все живые
 ```
 
-**Практический checklist** (порядок не случаен — от «что весит» к «почему не собирается»):
+**Практический checklist** (порядок не случаен – от «что весит» к «почему не собирается»):
 1. Открыть Dominator Tree → найти топ-10 по Retained Heap (кто держит больше всего).
-2. Для подозреваемого посмотреть Path to GC Roots — почему объект не собирается GC.
+2. Для подозреваемого посмотреть Path to GC Roots – почему объект не собирается GC.
 3. Запустить Leak Suspects Report для автоматических подсказок.
-4. Проверить Duplicate Strings — нередко 30–50% heap съедают дубликаты строк.
+4. Оценить долю дубликатов строк и проверить, какие структуры их удерживают.
 
 ---
 
-## Q38. Thread Dump анализ — deadlock detection, jstack
+## Q38. Thread Dump анализ – deadlock detection, jstack
 
-**Thread dump** — мгновенный снимок состояния всех потоков JVM. Его основное применение — найти deadlock (jstack помечает его сам) и понять, чем заняты потоки: считают, ждут lock или висят в пуле.
+Для поиска взаимной блокировки платформенных потоков сопоставьте идентификаторы ожидаемых и захваченных мониторов в одном снимке. Диагностика JVM умеет распознавать ряд таких циклов. Отсутствие сообщения не исключает логическую зависимость задач, ожидание ресурсов или цикл с виртуальными потоками.
 
 **Как получить:**
 ```bash
-# jstack — классический способ
+# jstack – классический способ
 jstack <PID> > thread_dump.txt
 jstack -l <PID>  # с блокировками (-l = long listing)
 
-# jcmd — современный способ
+# jcmd – современный способ
 jcmd <PID> Thread.print > thread_dump.txt
 
-# kill -3 (SIGQUIT) — дамп в stdout приложения
+# kill -3 (SIGQUIT) – дамп в stdout приложения
 kill -3 <PID>
 
-# JFR — включить запись состояния потоков
+# Снимок с виртуальными потоками, JDK 21+
+jcmd <PID> Thread.dump_to_file -format=json /tmp/threads.json
 ```
 
 **Состояния потоков:**
 ```
-RUNNABLE      — выполняется или ожидает CPU
-BLOCKED       — ждёт монитора (synchronized)
-WAITING       — Object.wait(), LockSupport.park() без таймаута
-TIMED_WAITING — Thread.sleep(), wait(timeout), park(timeout)
+RUNNABLE      – выполняется или ожидает CPU
+BLOCKED       – ждёт монитора (synchronized)
+WAITING       – Object.wait(), LockSupport.park() без таймаута
+TIMED_WAITING – Thread.sleep(), wait(timeout), park(timeout)
 ```
 
 **Обнаружение deadlock:**
@@ -1519,67 +1384,57 @@ TIMED_WAITING — Thread.sleep(), wait(timeout), park(timeout)
 ← jstack автоматически выводит "Found 1 deadlock"
 ```
 
-**Анализ thread dump — паттерны:**
+**Анализ thread dump – паттерны:**
 ```
 # Много потоков в состоянии BLOCKED на одном мониторе
 → Contention: один поток держит synchronized слишком долго
 
 # Все потоки в WAITING на HikariPool
 "at com.zaxxer.hikari.pool.HikariPool.getConnection(HikariPool.java:213)"
-→ Pool exhaustion: увеличить pool size или найти долгие транзакции
+→ Сверить очередь, активные соединения и длительность транзакций.
 
 # Потоки в TIMED_WAITING на sleep()
-→ Проверить, нет ли busy-wait антипаттерна
+→ Проверить интервал опроса и задержку пробуждения. Сам sleep освобождает CPU.
 
 # Много потоков RUNNABLE, высокое CPU
 → CPU-intensive работа или tight loop без park/sleep
 ```
 
-**Совет:** для тысяч потоков не читайте dump глазами — он группирует одинаковые стеки. Используйте анализаторы: fastThread.io (онлайн), встроенный в IntelliJ IDEA, IBM Thread and Monitor Dump Analyzer, VisualVM Threads view.
+Сгруппируйте одинаковые стеки локально в IntelliJ IDEA или VisualVM. Проверьте владельцев и динамику по нескольким снимкам.
 
 ---
 
 ## Q39. CPU-профилирование: чем отличаются sampling и instrumentation?
 
-Это два полюса по оси «точность vs накладные расходы»: sampling дёшев и пригоден для production, но статистичен; instrumentation точен, но неприемлемо дорог. Для собеседования важно объяснить именно этот компромисс.
-
-**Sampling profiling** — периодические «снимки» стеков:
-- С заданной частотой (например, 1000 раз/сек) прерывает каждый поток и записывает его стектрейс.
-- Overhead зависит от частоты сэмплирования, а не от числа методов — поэтому он предсказуем.
-- **Safepoint bias (у JVMTI-based):** прерывание ловится только в safepoint → код между safepoints невидим.
-- **async-profiler** обходит это через `AsyncGetCallTrace`, работая вне safepoints.
+Сравним две задачи. Для оценки доли CPU у сериализации нужны выборки исполняемых стеков. Для подсчёта обращений к сериализатору нужен счётчик на границе вызова. В первом случае влияет частота выборки и качество раскрутки стека, во втором стоимость растёт с числом срабатываний.
 
 ```bash
-# async-profiler — sampling CPU (10ms interval = 100 samples/sec)
-./profiler.sh -e cpu --interval 10000000 -d 30 -f cpu.html <PID>
+# Интервал выборки CPU 10 мс
+./asprof -e cpu -i 10ms -d 30 -f cpu.html <PID>
 
-# JFR — sampling CPU
+# JFR – sampling CPU
 java -XX:StartFlightRecording=duration=30s,settings=profile,filename=cpu.jfr MyApp
-# JFR по умолчанию: 10ms sampling rate
+# Посмотрите фактические настройки событий в profile.jfc.
 ```
 
-**Instrumentation profiling** — замер каждого вызова:
-- В каждый метод вшивается байт-код для замера времени.
-- 100% покрытие — видны все вызовы и точное время, даже у короткоживущих методов.
-- Overhead 10–200× — неприемлемо для production.
-- Применяют в разработке и тест-окружении, когда нужен точный анализ конкретного метода.
+Пример отдельного эксперимента JMH для сравнения сериализаторов. Поля `objectMapper` и `payload` подготовлены в состоянии бенчмарка. Он измеряет операцию на тестовых данных и не подсчитывает её вызовы в работающем сервисе.
 
 ```java
-// Ручная инструментация (micro-benchmark)
+@Benchmark
 @BenchmarkMode(Mode.AverageTime)
 @Warmup(iterations = 5)
 @Measurement(iterations = 10)
-public void benchmarkJsonSerialization(Blackhole bh) {
+public void benchmarkJsonSerialization(Blackhole bh) throws Exception {
     bh.consume(objectMapper.writeValueAsString(payload));
 }
-// JMH — Java Microbenchmark Harness — правильный способ измерять
+// JMH – Java Microbenchmark Harness – правильный способ измерять
 ```
 
 **Когда что:**
 | Ситуация | Инструмент |
 |---|---|
 | Production CPU hotspot | async-profiler sampling |
-| Точное время метода в dev | JMH + instrumentation |
+| Число входов в метод | Счётчик без выборки |
 | Регрессия между версиями | JMH benchmark |
 | Нативный код + Java | async-profiler + perf_events |
 
@@ -1587,82 +1442,71 @@ public void benchmarkJsonSerialization(Blackhole bh) {
 
 ## Q40. Профилирование аллокаций: что такое TLAB и allocation rate?
 
-Allocation profiling отвечает на вопрос «какой код создаёт больше всего объектов» — а это и есть главный драйвер нагрузки на GC. Чтобы понимать его метрики, нужны два понятия: TLAB и allocation rate.
+TLAB (Thread-Local Allocation Buffer) представляет собой участок кучи, выделенный потоку для быстрых аллокаций сдвигом указателя. При нехватке места JVM может выдать новый буфер либо разместить объект вне TLAB. В `ObjectAllocationInNewTLAB` различайте размер выданного буфера и размер конкретного объекта.
 
-**TLAB (Thread-Local Allocation Buffer)** — персональный буфер потока в young generation. Аллокация в нём — это просто сдвиг указателя, без синхронизации, поэтому она почти бесплатна. Именно по событиям заполнения TLAB профайлеры и считают аллокации.
-
-**Allocation rate** — сколько байт/объектов выделяется в секунду. Цепочка проста: высокий allocation rate → частые minor GC → рост GC pressure → паузы и просадка latency.
+Allocation rate в байтах в секунду оценивают по изменению счётчика выделенных байтов за интервал. Для выборки `jdk.ObjectAllocationSample` суммируйте веса по стекам. Число записей не равно числу объектов.
 
 **Как профилировать allocation:**
 
 ```bash
-# async-profiler — allocation profiling (TLAB events)
-./profiler.sh -e alloc -d 30 -f alloc.html <PID>
+# Выборочный профиль аллокаций
+./asprof -e alloc -d 30 -f alloc.html <PID>
 # Показывает: какие методы аллоцируют больше всего байт
 
-# JFR — allocation sampling
-java -XX:StartFlightRecording=duration=30s,\
-  +jdk.ObjectAllocationInNewTLAB#enabled=true,\
-  +jdk.ObjectAllocationOutsideTLAB#enabled=true,\
-  filename=alloc.jfr MyApp
+# JFR – allocation sampling
+java -XX:StartFlightRecording=duration=30s,settings=profile,filename=alloc.jfr MyApp
+jfr summary alloc.jfr
 ```
 
 **Интерпретация allocation flame graph:**
 ```
 processOrder (100% allocation)
-├── JsonSerializer.serialize (60%)   ← много временных String объектов
-│   └── String.format (40%)          ← заменить на StringBuilder
-└── Hibernate.buildQuery (30%)       ← много QueryImpl объектов → query cache
+├── JsonSerializer.serialize (60%)
+│   └── String.format (40% от общего веса)
+├── Hibernate.buildQuery (30%)
+└── Прочее (10%)
 ```
 
 **Типичные проблемы и решения:**
 ```java
 // ПРОБЛЕМА: String.format в hot path → много String objects
-log.debug("Processing order {} for customer {}", String.format("(%d, %s)", id, name));
-// РЕШЕНИЕ: Lazy logging + прямая конкатенация
-log.debug("Processing order ({}, {}) for customer", id, name);
+log.debug("Order {}", String.format("(%d, %s)", id, name));
+// Параметризованный вызов откладывает форматирование до проверки уровня
+log.debug("Order ({}, {})", id, name);
 
-// ПРОБЛЕМА: new ArrayList<>() внутри цикла
+// Если копия не нужна и данные стабильны, можно обойти исходные элементы
 for (Order order : orders) {
-    List<Item> items = new ArrayList<>();  // N аллокаций
-    items.addAll(order.getItems());
+    for (Item item : order.getItems()) {
+        process(item);
+    }
 }
-// РЕШЕНИЕ: переиспользование или stream
-orders.stream().flatMap(o -> o.getItems().stream()).collect(toList());
-
-// Мониторинг allocation rate через JMX / Micrometer
-Gauge.builder("jvm.gc.allocation.rate", ...)
 ```
 
-**Эмпирическое правило:** для сервиса с умеренной нагрузкой allocation rate > 500 MB/s — повод присмотреться: почти наверняка где-то льются временные объекты в hot path.
+Например, при 500 МБ/с и 1 000 запросов/с на запрос в среднем приходится 500 КБ, включая фоновую работу. Сравните с базовым периодом при таком же составе нагрузки и проверьте паузы GC.
 
 ---
 
 ## Q41. Профилирование запросов к БД: slow query log и EXPLAIN
 
-Профилирование БД-запросов идёт в два этапа: сначала находим «кто медленный» (slow query log и `pg_stat_statements`), затем разбираем «почему медленный» (`EXPLAIN ANALYZE`). Лезть в `EXPLAIN` до того, как нашли проблемный запрос, — пустая трата времени.
+Профилирование БД-запросов идёт в два этапа: сначала находим «кто медленный» (slow query log и `pg_stat_statements`), затем разбираем «почему медленный» (`EXPLAIN ANALYZE`). Лезть в `EXPLAIN` до того, как нашли проблемный запрос, – пустая трата времени.
 
-**1. Найти медленные запросы — slow query log в PostgreSQL:**
+**1. Найти медленные запросы – slow query log в PostgreSQL:**
+В [конфигурации PostgreSQL](https://www.postgresql.org/docs/current/runtime-config-logging.html) параметр `log_min_duration_statement = 100` включает журналирование завершённых операторов длительностью от 100 мс. Учитывайте конфиденциальность SQL и объём журнала. Если `pg_stat_statements` уже настроен, сравните среднее и суммарное время за период наблюдения.
+
 ```sql
--- postgresql.conf (или ALTER SYSTEM)
-log_min_duration_statement = 100   -- логировать запросы дольше 100ms
-log_duration = on
-log_statement = 'all'              -- осторожно: очень много логов в production
-
--- pg_stat_statements — агрегированная статистика
-CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
-
 SELECT query,
        calls,
        round(total_exec_time::numeric / calls, 2) AS avg_ms,
        round(total_exec_time::numeric, 2) AS total_ms,
-       rows / calls AS avg_rows
+       rows::numeric / calls AS avg_rows
 FROM pg_stat_statements
 ORDER BY avg_ms DESC
 LIMIT 20;
 ```
 
-**2. Понять причину — `EXPLAIN ANALYZE`:**
+**2. Понять причину – `EXPLAIN ANALYZE`:**
+[EXPLAIN ANALYZE](https://www.postgresql.org/docs/current/using-explain.html) выполняет запрос. Используйте изолированный стенд с репрезентативными данными. Для оценки плана без выполнения опустите ANALYZE.
+
 ```sql
 EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT)
 SELECT o.*, c.name
@@ -1671,16 +1515,16 @@ JOIN customers c ON c.id = o.customer_id
 WHERE o.status = 'PENDING' AND o.created_at > now() - interval '1 day';
 
 -- Что искать:
--- Seq Scan на большой таблице → нет индекса → CREATE INDEX
--- Nested Loop с большим числом строк → рассмотреть Hash Join
--- "Rows Removed by Filter" большое → selectivity индекса низкая
--- "Buffers: shared hit=X read=Y" → read >> hit → много disk I/O
--- actual time >> estimated time → устаревшая статистика → ANALYZE
+-- Seq Scan может быть выгоден при чтении большой части таблицы.
+-- Для Nested Loop проверьте число повторений внутреннего узла.
+-- Сравните оценку rows с actual rows на один проход и учтите loops.
+-- shared read может обслужить кеш ОС.
+-- cost задан в единицах планировщика, actual time указан в миллисекундах.
 ```
 
-**Индексы — быстрый checklist:**
+**Индексы – быстрый checklist:**
 ```sql
--- Найти таблицы без индексов или с редко используемыми индексами
+-- Частые последовательные сканирования за период статистики
 SELECT relname, seq_scan, idx_scan,
        round(100.0 * idx_scan / NULLIF(seq_scan + idx_scan, 0), 1) AS idx_pct
 FROM pg_stat_user_tables
@@ -1693,20 +1537,20 @@ FROM pg_stat_user_indexes
 WHERE idx_scan = 0 AND indexrelname NOT LIKE 'pg_%';
 ```
 
-**Spring/Hibernate — включить логирование запросов:**
+**Spring и Hibernate 6+ на тестовых данных.** Значения параметров могут содержать персональные данные.
 ```yaml
 # application.yml
 spring.jpa.show-sql: false  # в production не включать!
 logging.level.org.hibernate.SQL: DEBUG       # SQL
 logging.level.org.hibernate.orm.jdbc.bind: TRACE  # параметры
 
-# p6spy — профилирование с временем выполнения
-# datasource-proxy — для детальных метрик
+# p6spy – профилирование с временем выполнения
+# datasource-proxy – для детальных метрик
 ```
 
 ---
 
-## Q42. Profiling реактивных приложений — особенности Project Reactor
+## Q42. Profiling реактивных приложений – особенности Project Reactor
 
 Главная проблема профилирования реактивных приложений: классические инструменты привязаны к потоку, а в реактивной модели один поток (обычно по одному на CPU) обслуживает множество запросов, перескакивая между ними. Поэтому thread dump и CPU-профиль «по потокам» не отвечают на вопрос «к какому запросу относится этот стек».
 
@@ -1719,23 +1563,21 @@ Thread-1 (reactor-http-nio-1): RUNNABLE
 
 **Reactor Debugger Agent:**
 ```java
-// Включить в dev/test — overhead до 100%, не для production!
-ReactorDebugAgent.init();  // из io.projectreactor:reactor-tools
+// Вариант 1. Инструментация классов до запуска приложения
+ReactorDebugAgent.init();
 
-// Или через блокирующий debugger
-Hooks.onOperatorDebug();  // аналогично, overhead высокий
+// Вариант 2. Глобальный сбор стеков при сборке цепочек, обычно дороже
+Hooks.onOperatorDebug();
 ```
 
 **Reactor Context для трассировки:**
 ```java
-// Micrometer Tracing + Reactor
-// spring-boot-starter-actuator + reactor-core + micrometer-tracing
-Flux<Order> orders = orderService.getOrders()
-    .contextWrite(Context.of("traceId", traceId));
-// Трейс пробрасывается через Context, виден в Zipkin/Jaeger
+// Значение доступно через ContextView внутри подписки
+Mono<String> currentId = Mono.deferContextual(ctx -> Mono.just(ctx.get("traceId")));
+currentId.contextWrite(Context.of("traceId", traceId)).subscribe(this::logTraceId);
 ```
 
-**Checkpoint — найти "где в цепочке проблема":**
+**Checkpoint – найти "где в цепочке проблема":**
 ```java
 orderFlux
     .map(this::enrich)
@@ -1747,31 +1589,30 @@ orderFlux
 
 **async-profiler + wall clock для реактивных приложений:**
 ```bash
-# Wall clock профиль — видит on-CPU И off-CPU (ожидание I/O)
-./profiler.sh -e wall -d 30 --wall-sampling-interval 10ms -f wall.html <PID>
-# Позволяет увидеть, где реально тратится время (в т.ч. ожидание БД)
+# Wall clock профиль – видит on-CPU И off-CPU (ожидание I/O)
+./asprof -e wall -d 30 -f wall.html <PID>
+# Время асинхронного запроса к БД измеряйте отдельным span.
 ```
 
 **Метрики для реактивных приложений:**
-```yaml
-# application.yml
-management.metrics.enable.reactor: true
-# Экспортирует: reactor.flow.duration, reactor.flow.errors, pending requests
+```java
+// reactor-core-micrometer и настроенный MeterRegistry
+orderFlux.name("orders").tap(Micrometer.metrics(registry)).subscribe();
 ```
 
-**Ключевые метрики реактивного сервиса** (на них смотрят в первую очередь): event loop utilization — главный индикатор, > 80% означает, что event loop стал bottleneck; pending count — длина очереди необработанных запросов; upstream latency через r2dbc/WebClient — где реально ждём внешние системы.
+[Метрики Reactor](https://projectreactor.io/docs/core/release/reference/metrics.html) отражают жизненный цикл подписки. Для трассировки подключите Observation с обработчиком трасс и экспортом. Запись произвольной строки в Context не создаёт span. Изучите задержки внешних вызовов, очередь event loop и стеки блокирующих операций. [Checkpoint и агент отладки](https://projectreactor.io/docs/core/release/reference/debugging.html) помогают восстановить место сборки цепочки при ошибке.
 
 ---
 
 ## See also
 
-- [JVM Performance Tuning](jvm-performance-tuning-interview.md) — настройка JVM-параметров
-- [Memory Management](memory-management-interview.md) — управление памятью и GC
-- [JVM Fundamentals](../jvm/jvm-interview.md) — основы JVM
-- [Метрики и трассировка](../monitoring/metrics-tracing-interview.md) — Prometheus, distributed tracing
-- [Observability](../monitoring/observability-interview.md) — наблюдаемость систем
-- [Kubernetes](../devops/kubernetes-interview.md) — оркестрация контейнеров
-- [Caching Performance](caching-performance-interview.md) — стратегии кеширования
-- [Database Performance](database-performance-interview.md) — оптимизация БД-запросов
-- [Network Performance](network-performance-interview.md) — сетевая производительность
-- [Performance Testing](performance-testing-interview.md) — нагрузочное тестирование
+- [JVM Performance Tuning](jvm-performance-tuning-interview.md) – настройка JVM-параметров
+- [Memory Management](memory-management-interview.md) – управление памятью и GC
+- [JVM Fundamentals](../jvm/jvm-interview.md) – основы JVM
+- [Метрики и трассировка](../monitoring/metrics-tracing-interview.md) – Prometheus, distributed tracing
+- [Observability](../monitoring/observability-interview.md) – наблюдаемость систем
+- [Kubernetes](../devops/kubernetes-interview.md) – оркестрация контейнеров
+- [Caching Performance](caching-performance-interview.md) – стратегии кеширования
+- [Database Performance](database-performance-interview.md) – оптимизация БД-запросов
+- [Network Performance](network-performance-interview.md) – сетевая производительность
+- [Performance Testing](performance-testing-interview.md) – нагрузочное тестирование
