@@ -199,7 +199,7 @@ graph TB
 В типичной установке Kubernetes API server использует `etcd` для хранения объектов API, в том числе спецификаций и статусов Pod, Secret, ConfigMap и Lease. `etcd` — распределённое хранилище «ключ — значение». Его реплики используют Raft для согласования записей. Снимок etcd возвращает сохранённые объекты API. Данные приложений на томах и во внешних базах требуют собственного резервного копирования.
 
 - **Согласованность.** Линейризуемое чтение etcd учитывает завершившиеся записи. Контроллеры Kubernetes работают с API server, обычно через list/watch и локальный кэш. Состояние кэша может отставать.
-- **Изменения.** Revision в etcd упорядочивает изменения хранилища. На уровне Kubernetes `resourceVersion` используется по контракту API и обрабатывается как непрозрачное значение.
+- **Изменения.** Revision в etcd упорядочивает изменения хранилища. Передавая `resourceVersion` обратно в Kubernetes API, сохраняйте строку без изменений. В Kubernetes 1.35+ версии объектов одной группы и одного типа от одного API-сервера сравниваются как десятичные целые произвольной длины. Например, можно сравнить версии Deployment в разных namespace. Для пары Pod и Deployment API такого порядка не задаёт. `resourceVersion` используется по контракту API Kubernetes и сам по себе не даёт клиенту доступа к ревизии MVCC etcd. [Версии ресурсов Kubernetes](https://kubernetes.io/docs/reference/using-api/api-concepts/#resource-versions).
 - **Восстановление.** Snapshot сохраняет данные на момент снимка. После восстановления старого снимка клиенты Kubernetes могут помнить более свежие ревизии. В etcd 3.6 при восстановлении через `etcdutl snapshot restore` параметр `--bump-revision` поднимает ревизию выше уже наблюдавшихся значений, если выбран достаточный запас. Параметр `--mark-compacted` помечает историю до поднятой ревизии как уплотнённую, чтобы подписки со старых ревизий завершились и клиенты перечитали объекты. Подъём ревизии не восстанавливает записи, сделанные после снимка. [etcd 3.6 — восстановление после сбоя](https://etcd.io/docs/v3.6/op-guide/recovery/#restoring-with-revision-bump) · [Kubernetes — эксплуатация etcd](https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/).
 
 ```bash
@@ -222,21 +222,11 @@ ETCDCTL_API=3 etcdctl snapshot save /backup/etcd-snapshot.db \
 
 ## Q4. (!) Чем виртуализация отличается от контейнеризации?
 
-**Уровень изоляции отличается.** Гипервизор предоставляет виртуальной машине виртуальное оборудование, на котором работает собственное гостевое ядро. Обычный Linux-контейнер запускает процессы на общем ядре хоста. Namespaces определяют, какие объекты видит процесс, а cgroups учитывают и ограничивают потребление ресурсов. Ограничения доступа также задают, например, через capabilities и seccomp.
-
-| Критерий | Виртуальная машина | Обычный Linux-контейнер |
-|----------|--------------------|------------------------|
-| Что запускается | Гостевая ОС и приложение | Процессы приложения |
-| Граница изоляции | Гипервизор и отдельное гостевое ядро | Изоляция процессов средствами общего ядра |
-| Размер и время старта | Зависят от гостевой ОС, способа загрузки и приложения | Зависят от образа, наличия слоёв в кеше и инициализации приложения |
-
-**Пример.** Если сервису нужны возможности конкретного ядра, запуск контейнера с другим пользовательским окружением сам по себе версию ядра не меняет. ВМ позволяет загрузить отдельное ядро. В Kubernetes также можно выбрать поддерживаемый кластером runtime через `RuntimeClass`, например для запуска с дополнительной изоляцией.
-
 ```mermaid
 flowchart LR
     host["Один физический сервер"]
-    host --> vm["Вариант A: два сервиса в отдельных ВМ"]
-    host --> ct["Вариант B: два сервиса в отдельных обычных Linux-контейнерах"]
+    host --> vm["Сценарий 1: два сервиса в отдельных ВМ"]
+    host --> ct["Сценарий 2: два сервиса в отдельных обычных Linux-контейнерах"]
     vm --- task["Что изолировано и какие компоненты используют оба сервиса?"]
     ct --- task
 ```
@@ -311,7 +301,7 @@ spec:
 
 ```mermaid
 flowchart TD
-    p["API принял Pod с restartPolicy: Never"]
+    p["API принял Pod с restartPolicy: Never<br/>Все контейнеры наследуют политику Pod.<br/>Индивидуальных restartPolicyRules нет."]
     p --> a["Снимок A: узел ещё не назначен"]
     p --> b["Снимок B: все контейнеры созданы, приложение работает"]
     p --> c["Снимок C: все контейнеры завершились с кодом 0"]
@@ -374,7 +364,7 @@ spec:
 
 **Обычные init-контейнеры:**
 - Выполняются последовательно до успешного завершения. Обычные init-контейнеры не поддерживают probes.
-- При сбое kubelet обычно повторяет этот init-контейнер. Если у Pod задано `restartPolicy: Never`, сбой init-контейнера завершает Pod неуспешно.
+- В сценарии Q7 все контейнеры наследуют политику Pod и у них нет индивидуальных `restartPolicyRules`. При этих условиях с `restartPolicy: Never` сбой обычного init-контейнера завершает Pod неуспешно. При `Always` или `OnFailure` kubelet повторяет этот init-контейнер.
 
 Native sidecar задают в `initContainers` с `restartPolicy: Always`. Kubelet продолжает инициализацию после запуска процесса sidecar либо после успеха его startup probe, если она настроена. Sidecar работает вместе с основными контейнерами и может иметь probes. [Init containers](https://kubernetes.io/docs/concepts/workloads/pods/init-containers/) · [Sidecar containers](https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/).
 
@@ -480,17 +470,21 @@ flowchart LR
 | **BestEffort** | Нет CPU и memory requests или limits |
 
 ```yaml
-# Ресурсы одного контейнера, удовлетворяющие условию Guaranteed
-resources:
-  requests:
-    cpu: "500m"
-    memory: "512Mi"
-  limits:
-    cpu: "500m"
-    memory: "512Mi"
+# Итоговая спецификация после admission. Ресурсов уровня Pod
+# и init-контейнеров нет. К какому классу QoS относится Pod?
+spec:
+  containers:
+    - name: app
+      resources:
+        requests: {cpu: "500m", memory: "512Mi"}
+        limits: {cpu: "500m", memory: "512Mi"}
+    - name: sidecar
+      resources:
+        requests: {cpu: "100m", memory: "64Mi"}
+        limits: {cpu: "100m", memory: "128Mi"}
 ```
 
-В Pod с несколькими контейнерами этот пример даёт `Guaranteed`, если условие выполнено для каждого контейнера. Проверяйте итоговую спецификацию после применения умолчаний. Например, если задан только limit и admission не подставил request, Kubernetes копирует limit в request для этого ресурса. [Управление ресурсами контейнеров](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/).
+В примере пары ресурсов `app` равны, а у `sidecar` memory request меньше memory limit. Поэтому весь Pod получает `Burstable`. При равенстве всех положительных пар у обоих контейнеров класс был бы `Guaranteed`. Если убрать все CPU и memory requests и limits и admission их не добавит, класс будет `BestEffort`. Проверяйте итоговую спецификацию после применения умолчаний. Например, если задан только limit и admission не подставил request, Kubernetes копирует limit в request для этого ресурса. [Управление ресурсами контейнеров](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/).
 
 При использовании `spec.resources` на уровне Pod действует отдельное правило. Начиная с Kubernetes 1.34, `PodLevelResources` находится в beta и включён по умолчанию. Pod с такими настройками получает `Guaranteed`, если на уровне Pod заданы положительные CPU и memory requests и limits и для каждого ресурса они равны. [Классы QoS](https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/#guaranteed).
 
@@ -571,14 +565,14 @@ spec:
 
 ### Встроенные стратегии
 
-**1. `RollingUpdate`** (по умолчанию) постепенно заменяет Pod. `maxSurge` ограничивает дополнительные реплики при обновлении, а `maxUnavailable` задаёт допустимое число недоступных реплик. При `maxSurge: 1` и `maxUnavailable: 0` контроллер стремится сохранять заданное число доступных реплик. Для этого нужны свободные ресурсы и корректные readiness-проверки. При заданном `minReadySeconds` новый Pod должен оставаться готовым указанное время, прежде чем Deployment посчитает его доступным. Завершающиеся Pod могут ещё занимать ресурсы, поэтому фактическое число Pod во время раскатки может превышать `replicas + maxSurge`. [Rolling Update](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-update-deployment).
+**1. `RollingUpdate`** (по умолчанию) постепенно заменяет Pod. `maxSurge` ограничивает дополнительные реплики при обновлении, а `maxUnavailable` задаёт допустимое число недоступных реплик. При `maxSurge: 1` и `maxUnavailable: 0` контроллер стремится сохранять заданное число доступных реплик. Этот параметр ограничивает действия контроллера. Отказ узла или сбой readiness всё равно может сократить число доступных реплик. Для раскатки нужны свободные ресурсы и корректные readiness-проверки. При заданном `minReadySeconds` новый Pod должен оставаться готовым указанное время, прежде чем Deployment посчитает его доступным. Завершающиеся Pod могут ещё занимать ресурсы, поэтому фактическое число Pod во время раскатки может превышать `replicas + maxSurge`. [Rolling Update](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-update-deployment).
 
 ```yaml
 strategy:
   type: RollingUpdate
   rollingUpdate:
-    maxSurge: 1        # запас реплик для раскатки сверх replicas
-    maxUnavailable: 0   # при раскатке контроллер сохраняет число доступных реплик
+    maxSurge: 1
+    maxUnavailable: 0
 ```
 
 **2. `Recreate`** — при обновлении Deployment контроллер дожидается завершения старых Pod и запускает новые. Возможен простой. При ручном удалении отдельного Pod его ReplicaSet может создать замену, пока удаляемый Pod ещё завершается.
@@ -601,7 +595,9 @@ strategy:
 ## Q15. Как выполнить откат `Deployment`?
 
 ```bash
-# История backend содержит ревизию 3. Как восстановить именно её?
+# Deployment backend активен, текущая ревизия 5. Ревизия 3 сохранена
+# и содержит другой шаблон Pod. Параллельных обновлений нет.
+# Как восстановить шаблон ревизии 3?
 kubectl rollout history deployment/backend
 ```
 
@@ -622,7 +618,7 @@ kubectl rollout pause deployment/backend
 kubectl rollout resume deployment/backend
 ```
 
-`kubectl rollout undo` восстанавливает шаблон Pod из сохранённой ревизии. Контроллер затем раскатывает этот шаблон. Подам может понадобиться загрузить образ и пройти readiness. Перед откатом приостановленного Deployment сначала выполните `kubectl rollout resume`.
+`kubectl rollout undo` восстанавливает шаблон Pod из сохранённой ревизии. Контроллер затем раскатывает этот шаблон. Подам может понадобиться загрузить образ и пройти readiness. Перед откатом приостановленного Deployment сначала выполните `kubectl rollout resume`. Контроллер присваивает восстановленному шаблону новый номер ревизии. Как узнать этот номер и наблюдать именно его, разобрано в Q37.
 
 `spec.revisionHistoryLimit` (по умолчанию 10) ограничивает число старых ReplicaSet, сохраняемых после завершения раскатки. Если ReplicaSet ревизии удалён, откат к ней через `rollout undo` недоступен. [Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
 
@@ -633,7 +629,7 @@ kubectl rollout resume deployment/backend
 - **Стабильные сетевые идентификаторы** — порядковые имена Pod сохраняются при пересоздании. Стабильные DNS-имена опираются на управляющий headless Service, указанный в `serviceName`.
 - **Стабильное хранилище** — каждому поду через `volumeClaimTemplates` выделяется собственный `PersistentVolumeClaim`, который переживает перезапуск и привязан именно к этому индексу
 - **Упорядоченное развёртывание** — при политике `OrderedReady` Pod запускаются от младшего индекса к старшему после готовности предыдущих, а при масштабировании вниз удаляются в обратном порядке. `Parallel` снимает это ожидание при масштабировании.
-- **Обновление** зависит от стратегии. При стандартном `RollingUpdate` контроллер обновляет Pod от старших индексов к младшим, а при `OnDelete` новый шаблон применяется после удаления Pod.
+- **Обновление** зависит от стратегии. При стандартном `RollingUpdate` контроллер обновляет Pod от старших индексов к младшим, а при `OnDelete` новый шаблон применяется после удаления Pod. В Kubernetes 1.37 также есть alpha-стратегия `Recreate`: контроллер ждёт завершения всех старых Pod перед созданием Pod новой ревизии. Для её выбора нужен выключенный по умолчанию feature gate `StatefulSetRecreateStrategy`. [StatefulSet API](https://kubernetes.io/docs/reference/kubernetes-api/apps/stateful-set-v1/), [контроллер 1.37](https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/controller/statefulset/stateful_set_control.go#L754).
 
 Упорядоченность полезна, если приложению важна последовательность запуска. Настройка ролей и репликации остаётся задачей приложения или оператора.
 
@@ -642,6 +638,9 @@ kubectl rollout resume deployment/backend
 В Kubernetes 1.37 `spec.updateStrategy.rollingUpdate.maxUnavailable` остаётся в beta и снова включён по умолчанию. Значение по умолчанию — 1. При `podManagementPolicy: Parallel` и значении 2 контроллер может обновлять несколько Pod, а новые Pod могут стать готовыми в разном порядке. Уже недоступная реплика расходует часть этого бюджета, даже если её индекс ниже `partition`. Перед увеличением бюджета проверьте, выдержит ли приложение одновременную потерю нескольких реплик: готовность Pod сама по себе не подтверждает наличие кворума БД. [StatefulSet Rolling Updates](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#rolling-updates), [изменения Kubernetes 1.37](https://kubernetes.io/blog/2026/08/26/kubernetes-v1-37-release/#maxunavailable-for-statefulsets-back-on-by-default).
 
 ```yaml
+# Headless Service postgres-headless и Secret postgres-init с непустым
+# ключом password уже есть в этом namespace. Для каждого Pod доступен
+# свежий том, на котором подкаталог PGDATA ещё не инициализирован.
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -660,6 +659,17 @@ spec:
       containers:
         - name: postgres
           image: postgres:16
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-init
+                  key: password
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-h", "127.0.0.1"]
           ports:
             - containerPort: 5432
           volumeMounts:
@@ -677,7 +687,7 @@ spec:
 
 **Примеры использования:** базы данных (`PostgreSQL`, `MySQL`), брокеры сообщений (`Kafka`, `RabbitMQ`), кеши (`Redis Cluster`), `Elasticsearch`, `ZooKeeper`.
 
-Для примера нужно отдельно создать управляющий Service `postgres-headless` с `clusterIP: None` и подходящим selector. [StatefulSets](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/).
+У управляющего Service `postgres-headless` задайте `clusterIP: None` и селектор `app: postgres`. При инициализации пустого `PGDATA` в показанном режиме образ `postgres:16` требует непустой `POSTGRES_PASSWORD`. Без пароля в этой конфигурации `postgres-0` завершится с ошибкой, а `OrderedReady` будет ждать его готовности. Проверка по TCP ждёт сервера, который слушает сетевые соединения. Три экземпляра инициализируют отдельные БД. Для репликации нужна дополнительная настройка. [Официальный образ PostgreSQL](https://github.com/docker-library/docs/blob/master/postgres/content.md#postgres_password), [StatefulSets](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/).
 
 ## Q17. В чём разница между `Deployment` и `StatefulSet`?
 
@@ -785,7 +795,9 @@ spec:
 |-------------------------------|-----------|
 | `Allow` | Параллельное выполнение задач |
 | `Forbid` | Не создавать Job параллельно с активным Job этого CronJob |
-| `Replace` | Остановить текущую и запустить новую |
+| `Replace` | Запросить удаление активного Job, затем создать новый после успешного запроса удаления |
+
+В Kubernetes 1.37 удаление при `Replace` фоновое. Старый Pod может ещё писать отчёт, когда новый уже запущен. Если параллельная работа недопустима, задачи должны брать общую блокировку на время критической секции. Чтобы исключить повторную публикацию, можно сохранять эффект атомарно с ключом отчёта, например уникальным ключом периода. [Контроллер CronJob 1.37](https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/controller/cronjob/cronjob_controllerv2.go#L553), [политика удаления](https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/controller/cronjob/injection.go#L97).
 
 **Пример с опозданием.** Отчёт запланирован на 02:00 UTC. Если предыдущий Job всё ещё работает, `Forbid` откладывает создание нового. Если предыдущий Job завершится в 02:10, контроллер ещё может создать новый. После 02:15 окно создания для этого запуска закрывается. `startingDeadlineSeconds` ограничивает опоздание при создании Job, а длительность его работы задаётся отдельно через `jobTemplate.spec.activeDeadlineSeconds`.
 
@@ -809,7 +821,7 @@ graph LR
 |-----|------------|-----------|
 | `ClusterIP` | Только внутри кластера | Межсервисное взаимодействие |
 | `NodePort` | Внешний доступ через порт узла (диапазон по умолчанию 30000–32767) | Прямой доступ или внешний балансировщик |
-| `LoadBalancer` | Внешний балансировщик (облачный) | Production — внешний трафик |
+| `LoadBalancer` | Балансировщик предоставляется реализацией кластера | Доступ извне кластера из частной сети или интернета, в зависимости от настройки |
 | `ExternalName` | DNS CNAME на внешний сервис | Интеграция с внешними системами |
 
 Headless Service задаётся через `clusterIP: None`. У такого Service нет виртуального ClusterIP. Для Service с selector контроллер формирует `EndpointSlice` по подходящим Pod. Kubernetes и клиенты используют эти сведения о конечных точках, в том числе о готовности.
@@ -818,23 +830,25 @@ Headless Service задаётся через `clusterIP: None`. У такого 
 
 ```mermaid
 graph TB
-    Internet[🌐 Internet]
+    Client["Клиент вне кластера"]
+    Task["Показана одна реализация. Какие свойства гарантирует API для каждого типа Service?"]
 
     subgraph Cluster
         subgraph Node1["Node 1"]
-            NP1["NodePort :30080"]
+            NP1["NodePort backend-lb :30081"]
             P1[Pod A]
         end
         subgraph Node2["Node 2"]
-            NP2["NodePort :30080"]
+            NP2["NodePort backend-lb :30081"]
             P2[Pod B]
         end
         CIP["ClusterIP<br/>10.96.0.100:80"]
     end
 
-    LB["☁️ Cloud LoadBalancer<br/>203.0.113.10:80"]
+    LB["backend-lb: узловой режим<br/>externalTrafficPolicy: Cluster"]
 
-    Internet --> LB
+    Client --> LB
+    Client -.- Task
     LB --> NP1
     LB --> NP2
     NP1 --> P1
@@ -846,7 +860,8 @@ graph TB
 ```
 
 ```yaml
-# ClusterIP (по умолчанию)
+# Показаны три Service. Схема иллюстрирует узловой режим backend-lb.
+# Сравните гарантии API для разных поддерживаемых реализаций.
 apiVersion: v1
 kind: Service
 metadata:
@@ -880,20 +895,22 @@ metadata:
   name: backend-lb
 spec:
   type: LoadBalancer
+  externalTrafficPolicy: Cluster
   selector:
     app: backend
   ports:
     - port: 80
       targetPort: 8080
+      nodePort: 30081
 ```
 
-`ClusterIP` выделяет внутренний виртуальный IP. `NodePort` добавляет порт на узлах. Для `LoadBalancer` Kubernetes обычно выделяет NodePort, но реализация балансировщика может маршрутизировать напрямую. Если она это поддерживает, можно указать `spec.allocateLoadBalancerNodePorts: false`. [Service](https://kubernetes.io/docs/concepts/services-networking/service/).
+`ClusterIP` выделяет внутренний виртуальный IP. `NodePort` добавляет порт на узлах. По умолчанию Kubernetes выделяет NodePort для `LoadBalancer`. Для реализации, которая доставляет трафик непосредственно в Pod, можно отключить выделение через `spec.allocateLoadBalancerNodePorts: false`. При изменении этого поля у существующего Service ранее выделенные порты нужно убрать отдельно. [Service](https://kubernetes.io/docs/concepts/services-networking/service/).
 
-На практике в production одиночный `LoadBalancer` на сервис дорог (каждый — отдельный облачный балансировщик), поэтому внешний HTTP-трафик обычно заводят через один `Ingress` (Q22), а сервисы оставляют `ClusterIP`.
+Доступность балансировщика из интернета зависит от реализации и настроек сети. Например, внутренний балансировщик AKS обслуживает частную сеть. Когда нескольким HTTP-сервисам нужен общий вход, можно использовать `Ingress` (Q22), а backend-сервисы оставить с типом `ClusterIP`. [Внутренний балансировщик AKS](https://learn.microsoft.com/en-us/azure/aks/internal-lb).
 
-Схема показывает балансировщик с NodePort и стандартной политикой `externalTrafficPolicy: Cluster`. Узел может передать пакет подходящему endpoint на другом узле. При таком переходе адрес источника может быть заменён через SNAT.
+Схема показывает балансировщик с отдельным NodePort `30081` и политикой `externalTrafficPolicy: Cluster`. Узел может передать пакет подходящему endpoint на другом узле. При таком переходе адрес источника может быть заменён через SNAT.
 
-**Сценарий на собеседовании.** Pod приложения работает только на узле A. Внешний пакет поступает на NodePort узла B. При `Cluster` kube-proxy может передать его на A. При `externalTrafficPolicy: Local` узел B обслуживает внешний трафик только через свои endpoint и без них отбрасывает пакет. Узел A может передать пакет своему Pod с сохранением полученного адреса источника. Если внешний балансировщик сам терминирует соединение, приложение может увидеть IP балансировщика. Поэтому для `LoadBalancer` отдельно проверяют способ доставки пакетов и проверку здоровья узлов. [Политики трафика Service](https://kubernetes.io/docs/reference/networking/virtual-ips/#traffic-policies) · [Сохранение IP источника](https://kubernetes.io/docs/tutorials/services/source-ip/).
+**Сценарий на собеседовании.** Pod приложения готов и работает только на узле A. У B нет локальных конечных точек, включая подходящие завершающиеся. Внешний пакет поступает на NodePort узла B. При `Cluster` kube-proxy может передать его на A. При `externalTrafficPolicy: Local` узел B обслуживает внешний трафик только через свои endpoint и без них отбрасывает пакет. Узел A может передать пакет своему Pod с сохранением полученного адреса источника. Если внешний балансировщик сам терминирует соединение, приложение может увидеть IP балансировщика. Поэтому для `LoadBalancer` отдельно проверяют способ доставки пакетов и проверку здоровья узлов. [Политики трафика Service](https://kubernetes.io/docs/reference/networking/virtual-ips/#traffic-policies) · [Сохранение IP источника](https://kubernetes.io/docs/tutorials/services/source-ip/).
 
 
 ## Q22. (!) Что такое `Ingress`?
@@ -903,6 +920,9 @@ spec:
 В примере класс `public-http` уже создан и обслуживается контроллером. Для TLS он использует `tls-secret`, а backend указан по имени и порту Service. Сервисы и Secret находятся в том же namespace, что и Ingress.
 
 ```yaml
+# Настроенный контроллер обслуживает класс public-http. TLS Secret и оба
+# Service доступны в namespace Ingress, у Service есть готовые endpoints.
+# Куда пойдут HTTPS-запросы к api.example.com на /api/v1/orders и /api/v10?
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -935,7 +955,7 @@ spec:
 
 **Как выбирается маршрут.** Для хоста `api.example.com` запрос `/api/v1/orders` подходит под оба правила. Побеждает самый длинный подходящий путь, поэтому запрос идёт в `backend-svc`. Совпадение `Prefix` проверяется по сегментам пути, поэтому `/api/v10` попадёт в `frontend-svc`. Для одного и того же пути `Exact` имеет приоритет перед `Prefix`. Переписывание пути, ограничение частоты запросов и аутентификация зависят от возможностей контроллера.
 
-**Выбор API и контроллера.** API Ingress стабилен, его развитие заморожено. Для новых конфигураций Kubernetes рекомендует Gateway API. Проект Kubernetes Ingress NGINX (`ingress-nginx`) завершил поддержку в марте 2026 года. Это жизненный цикл одной реализации. Выбор между Ingress и Gateway API разобран в Q47. [Ingress](https://kubernetes.io/docs/concepts/services-networking/ingress/) · [Ingress NGINX Retirement](https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/)
+**Выбор API и контроллера.** API Ingress стабилен, его развитие заморожено. Для новых конфигураций Kubernetes рекомендует Gateway API. Проект Kubernetes Ingress NGINX (`ingress-nginx`) завершил поддержку 24 марта 2026 года. Это жизненный цикл одной реализации. Выбор между Ingress и Gateway API разобран в Q47. [Ingress](https://kubernetes.io/docs/concepts/services-networking/ingress/) · [Ingress NGINX Retirement](https://kubernetes.io/blog/2026/03/30/kubernetes-v1-36-sneak-peek/#ingress-nginx-retirement)
 
 ## Q23. В чём разница между `targetPort`, `port` и `nodePort`?
 
@@ -1147,9 +1167,14 @@ spec:
 | Файлы в томе | Конфигурационные файлы и сертификаты. Downward API также может публиковать метаданные и сведения о ресурсах |
 
 ```yaml
+# Kubernetes 1.37. Фрагмент Pod с доступными ConfigMap и Secret.
+# Какое значение получит CPU_LIMIT_MILLICORES при старте?
 spec:
   containers:
     - name: app
+      resources:
+        limits:
+          cpu: 250m
       env:
         # Из ConfigMap
         - name: APP_ENV
@@ -1176,7 +1201,7 @@ spec:
               divisor: 1m
 ```
 
-В примере `fieldRef` берёт имя Pod, а `resourceFieldRef` — лимит CPU контейнера `app`. С `divisor: 1m` лимит `250m` передаётся строкой `"250"`. С делителем по умолчанию `1` Kubernetes делит значение на одно ядро и округляет вверх, поэтому тот же лимит даст `"1"`. [Преобразование значений CPU в Kubernetes 1.37](https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/api/v1/resource/helpers.go#L94-L136). Доступность поля зависит от способа доставки. Например, `status.podIP` можно передать через env, а полный набор меток Pod — файлом через `downwardAPI` volume. Если лимит CPU не задан, для `limits.cpu` kubelet подставляет allocatable CPU узла.
+В примере `fieldRef` берёт имя Pod. Через `resourceFieldRef` kubelet передаёт лимит CPU контейнера `app`. С `divisor: 1m` лимит `250m` передаётся строкой `"250"`. С делителем по умолчанию `1` Kubernetes делит значение на одно ядро и округляет вверх, поэтому тот же лимит даст `"1"`. [Преобразование значений CPU в Kubernetes 1.37](https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/api/v1/resource/helpers.go#L94-L136). Доступность поля зависит от способа доставки. Например, `status.podIP` можно передать через env, а полный набор меток Pod доступен в файле тома `downwardAPI`. Для `limits.cpu` в Kubernetes 1.37 kubelet сначала использует ненулевой лимит контейнера. Если он отсутствует или равен нулю, при включённом `PodLevelResources` используется положительный лимит CPU всего Pod. В остальных случаях используется allocatable CPU узла. Например, без лимита контейнера при лимите Pod `500m` и allocatable в 8 CPU тот же `divisor: 1m` даст строку `"500"`. Если убрать и лимит Pod, получится `"8000"`. [Kubelet 1.37](https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/kubelet/kubelet_resources.go#L28).
 
 **Сценарий.** Приложение выбирает размер пула при старте на основе `CPU_LIMIT_MILLICORES`. Если Kubernetes изменит лимит на месте при работающем контейнере, переменная сохранит исходное значение. В Kubernetes 1.35 изменение CPU и памяти на месте стало стабильным. Чтобы приложение могло реагировать на такой resize без перезапуска, передайте значение через `downwardAPI` volume и предусмотрите перечитывание файла и изменение размера пула. [Downward API](https://kubernetes.io/docs/concepts/workloads/pods/downward-api/).
 
@@ -1188,16 +1213,15 @@ spec:
 Pod указывает имя PVC в своём namespace. Драйвер и конкретное хранилище выбираются отдельно от шаблона Pod. Это упрощает развёртывание приложения в разных кластерах, если там подготовлены одноимённые заявки с подходящими свойствами. У уже привязанной заявки смена класса по умолчанию не переключает том и не переносит данные. Для миграции можно создать PVC в целевом классе, согласованно перенести данные и переключить workload на новую заявку. Перед удалением старой заявки проверьте политику освобождения PV. При `Retain` хранилище остаётся для ручного обслуживания, а при `Delete` поддерживающий драйвер удаляет его.
 
 ```mermaid
-graph LR
-    Pod -->|"volumes: claimName"| PVC[PersistentVolumeClaim]
-    PVC -->|bind| PV[PersistentVolume]
-    PV -->|ссылается на| Storage["💾 NFS / EBS / GCE PD / Ceph"]
-    SC[StorageClass] -.->|выбирает| Provisioner[Provisioner]
-    Provisioner -->|создаёт| PV
+flowchart LR
+    pod["Pod app: /data ссылается на app-data"] --- claim["PVC app-data: 5Gi, ReadWriteOnce"]
+    claim --- task["Что будет с данными, если заменить Pod, сохранив PVC?"]
 ```
 
 ```yaml
-# PersistentVolumeClaim (динамическое создание PV)
+# В кластере есть StorageClass standard с зональным CSI-драйвером.
+# Что будет с данными при замене Pod с тем же claimName, если PVC сохранён?
+# Когда выделится том для нового PVC при WaitForFirstConsumer?
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -1227,6 +1251,8 @@ spec:
       persistentVolumeClaim:
         claimName: app-data
 ```
+
+**Замена Pod.** Если новый Pod с тем же `claimName: app-data` успешно смонтирует том из сохранённого PVC, в `/data` останутся записанные на этот том данные. Содержимое файловой системы старого контейнера за пределами смонтированного тома при такой замене не переносится.
 
 **Привязка с учётом топологии.** Если в `StorageClass` не задан `volumeBindingMode`, применяется `Immediate`. Зональный том может появиться раньше Pod и оказаться в зоне, в которой для него нет подходящего узла. С `WaitForFirstConsumer` при поддержке выбранного драйвера привязка или выделение тома ждёт первого Pod и учитывает ограничения его планирования. Например, при требовании зоны B планировщик и provisioner могут согласовать узел и том в B. PVC в состоянии `Pending` до появления потребителя в этом режиме ожидаем. Для выбора узла используйте `nodeSelector` или affinity. Указанный вручную `nodeName` обходит планировщик и может оставить PVC в `Pending`. [Storage Classes](https://kubernetes.io/docs/concepts/storage/storage-classes/#volume-binding-mode).
 
@@ -1333,12 +1359,11 @@ VPA меняет объём ресурсов на Pod, HPA меняет числ
 **KEDA** передаёт HPA внешние метрики для масштабирования реплик, например отставание потребителя Kafka. При разрешённом масштабировании до нуля KEDA управляет активацией нагрузки из нуля. [KEDA Scaling Deployments](https://keda.sh/docs/latest/concepts/scaling-deployments/).
 
 ```mermaid
-graph LR
-    KEDA["KEDA"] -->|внешняя метрика| HPA["HPA"]
-    HPA -->|число реплик| Pod["Pod"]
-    VPA["VPA"] -->|requests по политике| Pod
-    Pod -->|не удаётся запланировать| CA["Cluster Autoscaler"]
-    CA -->|при наличии подходящей группы| Node["Новый узел"]
+flowchart LR
+    a["Сценарий 1: у работающих Pod высокая загрузка CPU. Все Pod размещены."]
+    b["Сценарий 2: новый Pod не помещается по CPU request.<br/>Группа может добавить узел, который удовлетворяет всем ограничениям Pod."]
+    a --- task["Какая задача у каждого autoscaler в этих сценариях?"]
+    b --- task
 ```
 
 ## Q33. (!) Что такое `RBAC` в `Kubernetes`?
@@ -1573,8 +1598,9 @@ spec:
 
 ```text
 Deployment: backend в текущем namespace
-Ситуация: после раскатки обнаружилась регрессия.
-Предыдущая ревизия сохранена. Как вернуть её и проверить состояние раскатки?
+После раскатки ревизии 5 обнаружилась регрессия. Deployment активен.
+Предыдущая ревизия 4 сохранена и содержит другой шаблон Pod.
+Параллельных обновлений нет. Как вернуть прежний шаблон и проверить раскатку?
 ```
 
 `kubectl` — CLI-клиент, который шлёт запросы к `kube-apiserver`. Команды удобно держать в голове по группам: посмотреть состояние (`get`/`describe`), отладить (`logs`/`exec`/`port-forward`), изменить (`apply`/`scale`/`edit`), управлять раскаткой (`rollout`) и переключать контекст. Для диагностики сначала проверь текущий контекст и namespace. В примерах без `-n` используется namespace текущего контекста.
@@ -1618,6 +1644,10 @@ kubectl config get-contexts                 # Список контекстов
 kubectl config use-context prod-cluster     # Переключить контекст
 kubectl config set-context --current --namespace=production  # Задать namespace
 ```
+
+Если откат восстановил шаблон ревизии 4 после ревизии 5, контроллер назначает восстановленному шаблону новый номер, например 6. Дождитесь обработки изменения контроллером и проверьте номер в `kubectl rollout history deployment/backend` и в аннотации `deployment.kubernetes.io/revision` Deployment. Затем выполните `kubectl rollout status deployment/backend --revision=6`, подставив полученный номер. Без `--revision` команда следит за последней раскаткой и переключится на более новую, если запустится другое обновление. [kubectl rollout status](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_rollout/kubectl_rollout_status/).
+
+`kubectl create -f deployment.yaml` создаёт объект и вернёт ошибку, если он уже существует. `kubectl apply -f deployment.yaml` создаёт объект или обновляет существующий согласно декларации. [kubectl](https://kubernetes.io/docs/reference/kubectl/).
 
 **Пример.** Контейнер `app` в `production/my-pod` перезапускается. Выполни `kubectl -n production describe pod my-pod`, чтобы увидеть причину последнего завершения и события. Затем запроси `kubectl -n production logs my-pod -c app --previous`. Команда читает предыдущий экземпляр контейнера в этом же Pod, если его логи доступны. Если контроллер уже заменил Pod, ищи историю в централизованном хранилище логов (Q38).
 
@@ -1714,6 +1744,14 @@ spec:
 
 ## Q41. (!) Как настроить `Spring Boot` приложение для работы в `Kubernetes`?
 
+```text
+Spring Boot 3.5, Actuator подключён. HTTP-приложение слушает 8080,
+management-сервер на 9090 отвечает на health-запросы даже при сбое на 8080.
+Настройки приходят извне контейнера. При удалении Pod процесс должен
+начать штатную остановку по сигналу Kubernetes.
+Где проверять liveness и readiness и как запускать процесс Java?
+```
+
 Чтобы [Spring Boot](../frameworks/spring/spring-boot-interview.md)-приложение корректно жило в `Kubernetes`, его нужно подружить с механизмами кластера по четырём направлениям: health probes (чтобы K8s знал состояние приложения), конфигурация через env/ConfigMap, корректный Dockerfile и graceful shutdown. Ключевой момент — `Spring Boot Actuator` отдаёт **раздельные** эндпоинты liveness и readiness, которые точно ложатся на соответствующие probes K8s.
 
 ### 1. Зависимости (build.gradle)
@@ -1734,6 +1772,8 @@ tasks.named('bootJar') {
 
 ```yaml
 management:
+  server:
+    port: 9090
   endpoints:
     web:
       exposure:
@@ -1876,7 +1916,7 @@ flowchart LR
     pod --- task["Перестанут ли все клиенты направлять запросы в Pod к моменту его остановки?"]
 ```
 
-Согласуй бюджет Kubernetes с длительностью `preStop`, временем graceful shutdown Spring Boot и запасом для других фаз остановки. `timeout-per-shutdown-phase` задаёт бюджет отдельной фазы Spring, а не всего Pod.
+При штатной остановке из 60 секунд после пятисекундного хука остаётся около 55 секунд. Настройка Spring Boot в примере даёт до 30 секунд на отдельную фазу остановки. В остаток общего бюджета должны уложиться и другие фазы процесса. Если маршрутизация обновится лишь на седьмой секунде, между завершением хука и обновлением ещё могут поступать запросы в завершающийся Pod.
 
 См. [Pod termination](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-termination), [условия EndpointSlice](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/#conditions) и [Spring Boot 3.5 Graceful Shutdown](https://docs.spring.io/spring-boot/3.5/reference/web/graceful-shutdown.html).
 
@@ -1960,6 +2000,11 @@ graph TB
 **`LimitRange`** проверяет ресурсы отдельного объекта при допуске в API. В зависимости от типа правила он задаёт значения по умолчанию для контейнера и проверяет границы для контейнера, Pod или PVC. **`ResourceQuota`** ограничивает суммарные значения или число объектов по заданным ключам в namespace. Например, `requests.cpu` учитывает объявленные запросы CPU, а не текущее потребление.
 
 ```yaml
+# Новый Pod в production, один контейнер, ресурсов уровня Pod нет.
+# В запросе на создание отсутствуют requests.cpu и limits.cpu.
+# По действующей ResourceQuota осталось 50m по ключу requests.cpu.
+# Других ограничений, мешающих допуску этого Pod, нет.
+# Какой CPU request получит контейнер и допустит ли API создание Pod?
 apiVersion: v1
 kind: LimitRange
 metadata:
@@ -1989,7 +2034,7 @@ spec:
         storage: "10Gi"
 ```
 
-**Пример.** Если у нового контейнера отсутствует CPU request, приведённый `LimitRange` подставит `100m`. Квота `requests.cpu` учтёт этот запрос. Если по квоте осталось только `50m`, API отклонит создание Pod с `403 Forbidden`. Если сам контейнер запросит больше `2` CPU, запрос нарушит ограничение `LimitRange` независимо от свободной квоты. Размер PVC в этом примере ограничен отдельно значением `10Gi`.
+**Пример.** Если отсутствуют оба поля CPU, приведённый `LimitRange` подставит request `100m` и limit `500m`. Квота `requests.cpu` учтёт `100m`. При остатке `50m` API отклонит создание Pod с `403 Forbidden`. Если в исходном запросе уже задан `limits.cpu: 500m`, а `requests.cpu` отсутствует, Kubernetes подставит `500m` в request до применения умолчаний `LimitRange`. При остатке квоты `300m` Pod без обоих полей прошёл бы проверку CPU, а Pod с явным лимитом будет отклонён. [Умолчания CPU](https://kubernetes.io/docs/tasks/administer-cluster/manage-resources/cpu-default-namespace/#what-if-you-specify-a-container-s-limit-but-not-its-request). Если сам контейнер запросит больше `2` CPU, запрос нарушит ограничение `LimitRange` независимо от свободной квоты. Размер PVC в этом примере ограничен отдельно значением `10Gi`.
 
 Добавление или изменение `LimitRange` не меняет ресурсы уже созданных Pod. Если в namespace несколько `LimitRange` задают разные значения по умолчанию, выбор конкретного значения не гарантирован. При давлении на узел действуют отдельные правила вытеснения (Q11).
 
