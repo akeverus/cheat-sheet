@@ -69,18 +69,34 @@ assert first == again;
 Hibernate обнаруживает изменения изменяемых управляемых сущностей через dirty checking. Setter меняет объект в памяти; SQL синхронизирует состояние при **flush**. Flush не равен commit: изменения в БД ещё могут откатиться вместе с транзакцией. Момент flush зависит от режима; в AUTO он возможен перед подходящим запросом и перед commit, а также по явному вызову.
 
 ```java
+// Hibernate ORM 6.6. Обычный EntityManager, активная транзакция.
+// User(1) существует, доступен для записи, исходное имя Carol.
+// Перед первым find контекст пуст. Других запросов и refresh нет.
 User first = em.find(User.class, 1L);
 first.setName("Alice");
 User again = em.find(User.class, 1L);
-assert first == again;
-again.setName("Bob"); // изменён тот же управляемый объект
+again.setName("Bob");
+em.flush();
+
+// Совпадают ли ссылки? Какое имя у first перед flush?
+// На каком шаге Hibernate отправит UPDATE?
 ```
+
+Второй `find` возвращает тот же объект, поэтому `first == again` и перед `flush()` обе ссылки дают имя Bob. В этом сценарии Hibernate отправляет `UPDATE` со значением Bob при явном `flush()`. Как чтение из контекста, так и синхронизация с БД описаны в руководстве Hibernate ORM 6.6. [Persistence context](https://docs.hibernate.org/orm/6.6/userguide/html_single/#pc), [Flushing](https://docs.hibernate.org/orm/6.6/userguide/html_single/#flushing)
 
 Для обычного статического UPDATE Hibernate может включать все отображённые обновляемые столбцы сущности. `@DynamicUpdate` ограничивает динамический UPDATE изменёнными столбцами; это не утверждение о записи буквально каждой колонки таблицы. Read-only и immutable сущности имеют особые правила dirty checking.
 
 После `close()` контекст больше не управляет объектами, хотя ссылки на сами Java-объекты могут остаться как detached. `clear()`/`detach()` также меняют состав контекста. HTTP-границы задаёт приложение; L1 не является общим кэшем всех сессий.
 
 ## Q3. Как настроить L2 cache?
+
+```text
+Приложение использует Hibernate ORM 6.6 и планирует подключить Ehcache 3.11
+через JCache. Для User нужен L2-регион users со стратегией READ_WRITE
+и лимитом 10 000 записей в heap. Политика региона ещё отсутствует,
+префикс имён регионов не задан. Кэш результатов запросов не требуется.
+Какие зависимости, mapping и настройки обеспечат эти требования?
+```
 
 Пример настройки для Hibernate ORM 6.6 через **JCache**:
 
@@ -92,10 +108,24 @@ again.setName("Bob"); // изменён тот же управляемый об�
 hibernate.cache.region.factory_class=jcache
 hibernate.cache.use_second_level_cache=true
 hibernate.javax.cache.provider=org.ehcache.jsr107.EhcacheCachingProvider
+hibernate.javax.cache.uri=ehcache.xml
+hibernate.javax.cache.missing_cache_strategy=fail
 jakarta.persistence.sharedCache.mode=ENABLE_SELECTIVE
 ```
 
-Конфигурацию Hibernate можно передать через свойства выбранного bootstrap. Политики expiry и ёмкости регионов задаёт провайдер — например XML-конфигурация Ehcache или его программный API. Универсального Hibernate-параметра, заменяющего TTL любого провайдера, нет. При использовании JCache URI конкретной конфигурации передают свойством `hibernate.javax.cache.uri`; нужно проверить, что ресурс доступен выбранному провайдеру.
+Передайте свойства через выбранный bootstrap. Hibernate ищет ресурс `ehcache.xml` в classpath и передаёт его URI провайдеру. Поместите файл в корень ресурсов приложения. Алиас совпадает с именем региона из mapping, поскольку префикс региона не задан. [JCacheRegionFactory в Hibernate 6.6](https://github.com/hibernate/hibernate-orm/blob/6.6/hibernate-jcache/src/main/java/org/hibernate/cache/jcache/internal/JCacheRegionFactory.java), [настройка XML в Ehcache 3.11](https://www.ehcache.org/documentation/3.11/xml.html)
+
+```xml
+<config xmlns="http://www.ehcache.org/v3">
+    <cache alias="users">
+        <resources>
+            <heap unit="entries">10000</heap>
+        </resources>
+    </cache>
+</config>
+```
+
+Ёмкость и expiry задаются в конфигурации провайдера. Стратегия `fail` завершает запуск с ошибкой, если Hibernate запрашивает отсутствующий регион. При стандартной `create-warn` Hibernate может создать его с настройками по умолчанию и записать предупреждение. Лимит из задачи действует благодаря явной конфигурации `users`. Если приложение использует другие регионы, при `fail` их также нужно объявить. [Hibernate 6.6, отсутствующие кэши JCache](https://docs.hibernate.org/orm/6.6/userguide/html_single/#caching-provider-jcache-missing-cache-strategy)
 
 ```java
 @Entity
@@ -178,9 +208,17 @@ class User {
 
 ## Q7. Какие провайдеры L2 cache существуют?
 
+```text
+Сервис работает на Hibernate ORM 6.6. Два экземпляра сервиса читают
+и обновляют одни и те же данные. Для региона нужен READ_WRITE,
+а изменения должны учитываться при чтении с обоих экземпляров.
+Рассматриваются Ehcache, Infinispan и Redisson для Redis.
+Что проверить в выбранной интеграции и её конфигурации перед внедрением?
+```
+
 Примеры провайдеров и интеграций L2: **Ehcache** через JCache, **Infinispan** через совместимый Hibernate-модуль, **Redis** через Redisson. JCache (JSR-107) — стандартный API, которому нужна реализация; это не самостоятельное хранилище.
 
-При выборе проверяют совместимость версий модуля и Hibernate, поддерживаемые concurrency strategies, конфигурацию регионов, требования к топологии и согласованию изменений. Несколько узлов не означают автоматически один конкретный продукт, а разные провайдеры сами по себе не обмениваются инвалидацией.
+При выборе проверяют совместимость версий модуля и Hibernate, поддерживаемые concurrency strategies, конфигурацию регионов, требования к топологии и согласованию изменений. При запуске на нескольких узлах проверяют, как выбранная конфигурация согласует изменения между экземплярами сервиса. Совпадающие имена локальных регионов отдельных процессов такой связи не создают. Например, для Hibernate ORM 6.6 руководство Infinispan указывает `infinispan-hibernate-cache-v66`, а руководство Redisson указывает `redisson-hibernate-6`. Поддержку выбранной стратегии и топологии сверяют для конкретного выпуска интеграции. [Infinispan Hibernate 2LC](https://infinispan.org/docs/stable/titles/hibernate/hibernate.html), [Redisson Hibernate Cache](https://redisson.pro/docs/cache-api-implementations/#hibernate-cache)
 
 Распределённое хранение добавляет передачу данных и их кодирование; локальные кэши тоже могут использовать сериализацию при отдельных способах хранения. Обычно передаются cache entries, а не обязательно целые entity-объекты. Требование Serializable к классу entity нельзя вывести только из слова «распределённый».
 
@@ -211,6 +249,17 @@ Eviction не является транзакционным commit. Если у�
 
 ## Q9. Какие метрики кэша нужно отслеживать?
 
+```text
+Hibernate ORM 6.6. Нужно оценить эффект настройки L2 за окно нагрузки.
+Сняты два накопленных снимка L2 одной SessionFactory.
+                     hits  misses
+Начало окна           900     100
+Конец окна            920     180
+
+Сбросов статистики и перезапусков не было. SQL и p95 ещё не сравнивали.
+Какова доля попаданий за это окно? Что ещё измерить, чтобы судить об ускорении?
+```
+
 В Hibernate 6.6 сбор `Statistics` по умолчанию выключен. Его включают через `hibernate.generate_statistics=true` или API; расходы измерения тоже учитывают.
 
 ```java
@@ -223,7 +272,7 @@ double ratio = hits + misses == 0 ? Double.NaN
     : hits / (double) (hits + misses);
 ```
 
-Это накопленные счётчики L2 для entity и collection-данных. Для сравнения временных окон берут приращения; сброс счётчиков учитывают отдельно. При отсутствии обращений hit ratio не определён. Query cache имеет отдельные `getQueryCacheHitCount()` и `getQueryCacheMissCount()`; статистику регионов смотрят через соответствующий API, чтобы агрегат не скрывал различия.
+Код показывает долю за весь период накопления счётчиков одной `SessionFactory`. Счётчики L2 относятся к entity и collection-данным. [Hibernate 6.6, Statistics](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/stat/Statistics.html) Для сравнения временных окон берут приращения; сброс счётчиков учитывают отдельно. При отсутствии обращений hit ratio не определён. Query cache имеет отдельные `getQueryCacheHitCount()` и `getQueryCacheMissCount()`; статистику регионов смотрят через соответствующий API, чтобы агрегат не скрывал различия.
 
 Например, в начале интервала было 900 попаданий и 100 промахов, в конце 920 и 180. Без перезапуска и сброса статистики доля попаданий за интервал равна 20 / (20 + 80) = 20%. Деление итоговых счётчиков даст около 84% за всё время сбора и скроет ухудшение в последнем интервале.
 
@@ -297,16 +346,25 @@ User user = session.bySimpleNaturalId(User.class)
 
 ## Q14. Как решить N+1 проблему с кэшем?
 
+```java
+// Hibernate ORM 6.6. Новый контекст, холодный L2, query cache выключен.
+// User.profile: @ManyToOne(fetch = LAZY, optional = true). Других eager-связей нет.
+// Из 40 пользователей у 39 разные профили, у одного профиль отсутствует.
+List<User> users = em.createQuery("select u from User u", User.class)
+    .getResultList();
+// Сервису сразу нужны данные всех имеющихся профилей.
+// Как загрузить их одним SELECT и сохранить всех 40 пользователей?
+```
+
 N+1 — исходная выборка с множеством последующих загрузок, например по одной для связанных entity. Кэш уменьшает SQL при попаданиях, но холодный L2 не устраняет проблему автоматически.
 
 ```java
-// Загружаем нужную to-one связь вместе с пользователями:
 List<User> users = em.createQuery(
     "select u from User u left join fetch u.profile", User.class)
     .getResultList();
 ```
 
-Fetch join не требует L2. Вид join выбирают по нужной семантике; загрузка множества коллекций и пагинация требуют отдельной проверки плана.
+Для показанной to-one связи Hibernate загружает пользователей и существующие профили одним `SELECT` с левым соединением. В выдаче остаются 40 пользователей, у одного `profile == null`. Внутренний fetch join вернул бы 39 пользователей. Fetch join работает и при выключенном L2. Загрузка нескольких коллекций и пагинация требуют отдельной проверки плана. [Hibernate 6.6, association fetching](https://docs.hibernate.org/orm/6.6/querylanguage/html_single/Hibernate_Query_Language.html#association-fetching)
 
 Для batch fetching entity размер задают на целевом классе:
 
