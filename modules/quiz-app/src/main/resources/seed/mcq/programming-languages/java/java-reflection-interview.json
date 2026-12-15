@@ -11,50 +11,50 @@
             {
               "label": "A",
               "order": 0,
-              "text": "Рефлексия исследует и меняет структуру классов, методов и полей в рантайме, когда тип заранее неизвестен.",
-              "correct": true,
+              "text": "Раннер читает метаданные через `Class` и находит `@Test`. Для вызова найденного метода ему всё равно нужна статическая ссылка на тип плагина при сборке.",
+              "correct": false,
               "sections": {
-                "explanation": "Рефлексия работает поверх метаданных, которые компилятор кладёт в `.class`, уже после компиляции.",
-                "example": "JUnit находит `@Test`-методы в рантайме, не зная ваших классов на момент своей сборки.",
-                "when_to_apply": "Когда типы объектов заранее неизвестны — это фундамент почти всех фреймворков.",
-                "edge_cases": "Lombok использует ту же идею анализа метаданных, но на этапе компиляции (APT), а не рефлексией.",
-                "related": "Точка входа — объект `Class<?>`, доступный после загрузки типа класслоадером."
+                "what_actually": "`Method.invoke` вызывает доступный метод на подходящем объекте. В исходниках раннера достаточно типов API рефлексии и общего типа аннотации.",
+                "source_of_confusion": "Компилятор проверяет обычный вызов `plugin.test()` по объявленному типу выражения. Эту проверку легко перенести по аналогии на `Method.invoke`.",
+                "if_it_were_true": "Если бы компилятор требовал статически знать класс цели, раннер пришлось бы пересобирать после установки каждого плагина.",
+                "how_it_should_be": "Передавайте раннеру `Class<?>` или экземпляр плагина. Проверяйте сигнатуры тестов при обнаружении и вызывайте их через найденные `Method`."
               }
             },
             {
               "label": "B",
               "order": 1,
-              "text": "Рефлексия разрешает имена типов ещё на этапе компиляции, поэтому метаданные `.class` в рантайме ей не нужны.",
+              "text": "Раннер читает `@Test` через `Class` и вызывает найденные методы через `Method`. Через тот же API он может добавить метод-адаптер в уже загруженный класс плагина.",
               "correct": false,
               "sections": {
-                "what_actually": "Рефлексия работает именно в рантайме, когда код уже скомпилирован, и читает метаданные `.class`.",
-                "source_of_confusion": "Обычный код действительно привязан к типам на компиляции — рефлексия снимает это ограничение.",
-                "if_it_were_true": "Тогда исчез бы весь смысл рефлексии — работать с типами, неизвестными при сборке.",
-                "how_it_should_be": "Метаданные `.class` доступны как `Class<?>` именно во время выполнения."
+                "what_actually": "Core Reflection предоставляет описания членов и операции над существующими членами. У `Class` и `Method` нет операции добавления нового метода в загруженный тип.",
+                "source_of_confusion": "Запись нового значения через `Field.set` меняет состояние экземпляра или статического поля. Слово «изменение» здесь легко принять за изменение объявления класса.",
+                "if_it_were_true": "Если бы API менял состав типа, после добавления адаптера следующий `getDeclaredMethod` нашёл бы новое имя на том же `Class`.",
+                "how_it_should_be": "Храните адаптер в раннере или в отдельном типе. Генерация классов и инструментирование принадлежат другим API со своими ограничениями."
               }
             },
             {
               "label": "C",
               "order": 2,
-              "text": "Рефлексия умеет лишь читать структуру классов; менять поля и вызывать методы через неё нельзя.",
-              "correct": false,
+              "text": "Раннер исследует загруженный тип через `Class`, читает `@Test` и вызывает существующие методы через `Method`. Состав членов класса при этом остаётся прежним.",
+              "correct": true,
               "sections": {
-                "what_actually": "Рефлексия и читает структуру, и вызывает методы, и меняет значения полей у объектов.",
-                "source_of_confusion": "Слово «исследовать» подсказывает лишь чтение, но API умеет и изменять.",
-                "if_it_were_true": "Тогда ни Hibernate, ни Jackson не смогли бы через рефлексию заполнять поля.",
-                "how_it_should_be": "API позволяет и самоанализ, и изменение структуры и состояния."
+                "explanation": "Загрузчик даёт раннеру объект `Class<?>`. У каждого объявленного метода можно проверить доступную в рантайме аннотацию, затем вызвать подходящий метод с учётом доступа, параметров и получателя.",
+                "example": "Для уже созданного `plugin` доступного класса следующий проход вызывает его объявленные публичные тесты без аргументов. При двух подходящих методах каждый будет вызван по одному разу, порядок API поиска не обещает.\n\n```java\nfor (var method : plugin.getClass().getDeclaredMethods()) {\n    if (method.isAnnotationPresent(Test.class)\n            && java.lang.reflect.Modifier.isPublic(method.getModifiers())\n            && method.getParameterCount() == 0) {\n        method.invoke(plugin);\n    }\n}\n```",
+                "when_to_apply": "Подход уместен, когда инфраструктура знает контракт расширения, а конкретные классы получает после сборки. Если для всех плагинов известен один интерфейс с методом запуска, обычный вызов по интерфейсу проще.",
+                "edge_cases": "При `RetentionPolicy.CLASS` аннотация может остаться в файле класса, а `isAnnotationPresent` её не обнаружит. Видимый `@Test` также не гарантирует, что найденный метод можно вызвать с указанным получателем и аргументами.",
+                "related": "Spring использует аналогичное обнаружение для точек внедрения, а Jackson для маппинга. Lombok создаёт члены при компиляции. После сборки такие члены можно исследовать тем же Reflection API."
               }
             },
             {
               "label": "D",
               "order": 3,
-              "text": "Lombok обрабатывает аннотации через рефлексию в рантайме, ровно как это делают Spring и Hibernate.",
+              "text": "Раннер читает `@Test` через `Class` и получает описания методов. Сам вызов выполняет JVM автоматически при обнаружении аннотации с `RetentionPolicy.RUNTIME`.",
               "correct": false,
               "sections": {
-                "what_actually": "Lombok — это annotation processor (APT), он работает на компиляции, а не рефлексией в рантайме.",
-                "source_of_confusion": "Lombok анализирует те же метаданные, поэтому кажется рефлексией.",
-                "if_it_were_true": "Тогда сгенерированные методы появлялись бы в рантайме, а не в байткоде при сборке.",
-                "how_it_should_be": "Через рефлексию в рантайме работают Spring, Hibernate, Jackson, JUnit — но не Lombok."
+                "what_actually": "`RUNTIME` определяет доступность аннотации при выполнении. Каждый вызов теста инициирует раннер, например через `Method.invoke`.",
+                "source_of_confusion": "Для пользователя тестового фреймворка одной аннотации часто достаточно. Действие раннера скрыто за командой запуска и может выглядеть функцией JVM.",
+                "if_it_were_true": "Если бы JVM сама исполняла аннотированные методы, простой просмотр метаданных или загрузка плагина могла бы запустить тесты без раннера.",
+                "how_it_should_be": "Отдельно задайте правила обнаружения и выполнения. Аннотация служит меткой для отбора, а жизненный цикл, порядок и обработку исключений определяет раннер."
               }
             }
           ]
@@ -71,50 +71,50 @@
             {
               "label": "A",
               "order": 0,
-              "text": "Единственный способ получить `Class<?>` — это литерал `.class`; по строковому имени класса `forName` применить нельзя.",
-              "correct": false,
+              "text": "`Plugin.class` не печатает `init`. `Class.forName(name)` печатает, перегрузка с `false` не печатает. `instance.getClass()` возвращает класс объекта без нового запуска блока.",
+              "correct": true,
               "sections": {
-                "what_actually": "Получить `Class` по строке можно — именно для этого есть `Class.forName(\"имя\")`.",
-                "source_of_confusion": "Литерал `.class` самый привычный, поэтому кажется единственным.",
-                "if_it_were_true": "Тогда нельзя было бы загрузить класс, чьё имя пришло из конфига.",
-                "how_it_should_be": "По строковому имени работает `Class.forName`, а также `ClassLoader.loadClass`."
+                "explanation": "Литерал получает объект `Class` без активной инициализации. Одноаргументный `forName` запрашивает её, а явный `false` позволяет получить класс без неё. У уже созданного экземпляра `getClass()` даёт его фактический тип.",
+                "example": "Запустите проверки отдельно. Тогда только второй вызов печатает `init`, а повторный `forName(name)` в том же запуске блок заново не выполняет.\n\n```java\nClass<?> literal = demo.Plugin.class;\nClass<?> active = Class.forName(\"demo.Plugin\");\nClass<?> metadata = Class.forName(\"demo.Plugin\", false, Demo.class.getClassLoader());\nClass<?> actual = instance.getClass();\n```",
+                "when_to_apply": "Используйте литерал для известного типа, `getClass` для экземпляра и загрузчик с именем из конфигурации для подключаемого класса. Запрашивайте инициализацию явно, если нужны её побочные эффекты, как при исторической регистрации JDBC-драйвера.",
+                "edge_cases": "Отсутствующее имя в `forName(name)` приводит к `ClassNotFoundException`. Исключение из статического инициализатора может проявиться как `ExceptionInInitializerError`. Одинаковое бинарное имя у классов от разных определяющих загрузчиков ещё не делает их одним типом.",
+                "related": "`ClassLoader.loadClass(name)` сам инициализацию не запрашивает. `Class.forName(module, name)` также её не выполняет и возвращает `null`, если класс с таким именем в модуле не найден. [Class, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html)."
               }
             },
             {
               "label": "B",
               "order": 1,
-              "text": "Через литерал `.class`, через `getClass()` экземпляра или по имени через `Class.forName` — он ещё и инициализирует класс.",
-              "correct": true,
+              "text": "`Plugin.class` и `Class.forName(name)` печатают `init`, перегрузка с `false` не печатает. `instance.getClass()` возвращает класс объекта без нового запуска блока.",
+              "correct": false,
               "sections": {
-                "explanation": "`.class` — на компиляции, `getClass()` — реальный тип экземпляра, `forName` — по строковому имени.",
-                "example": "`Class.forName(\"org.postgresql.Driver\")` регистрировал JDBC-драйвер через свой статический блок.",
-                "when_to_apply": "Когда имя класса известно лишь строкой — из конфига или по имени драйвера — берут `forName`.",
-                "edge_cases": "Если инициализация не нужна, есть перегрузка `Class.forName(name, false, classLoader)`.",
-                "related": "`forName` может бросить `ClassNotFoundException`, если класса нет в classpath."
+                "what_actually": "В этой группе литерал и `forName(name)` ведут себя по-разному. Литерал разрешает ссылку на тип без запуска его статического блока.",
+                "source_of_confusion": "Доступ к статическому полю, которое не является константой времени компиляции, обычно инициирует класс. Синтаксис `Plugin.class` напоминает такое обращение.",
+                "if_it_were_true": "Если бы литерал был активным использованием, даже регистрация `Plugin.class` в каталоге типов запускала бы код плагина.",
+                "how_it_should_be": "Для просмотра метаданных используйте литерал или `forName` с `false`. Создание экземпляра и активное использование статического API планируйте отдельно."
               }
             },
             {
               "label": "C",
               "order": 2,
-              "text": "Вызов `Class.forName(name)` только загружает класс, но статический инициализатор `<clinit>` при этом не выполняет.",
+              "text": "`Plugin.class` и обе формы `Class.forName` не печатают `init`. `instance.getClass()` возвращает класс объекта без нового запуска блока.",
               "correct": false,
               "sections": {
-                "what_actually": "`forName(name)` не просто загружает, но и инициализирует класс — выполняет `<clinit>`.",
-                "source_of_confusion": "Загрузка и инициализация кажутся одним шагом, но это разные фазы.",
-                "if_it_were_true": "Старый паттерн регистрации JDBC-драйвера через статический блок не сработал бы.",
-                "how_it_should_be": "Чтобы пропустить инициализацию, берут `Class.forName(name, false, classLoader)`."
+                "what_actually": "Одноаргументный `Class.forName(name)` запрашивает инициализацию. Для свежего `Plugin` его статический блок выполнится в этом вызове.",
+                "source_of_confusion": "У `ClassLoader.loadClass` и `Class.forName` похожая задача поиска по имени, но запрос инициализации у одноаргументного `forName` входит в контракт.",
+                "if_it_were_true": "Если бы `forName(name)` ограничивался поиском, старый способ регистрации JDBC-драйвера его статическим блоком не срабатывал бы при таком вызове.",
+                "how_it_should_be": "Для диагностики используйте свежий запуск: в уже инициализированном типе повторная операция не печатает сообщение и не позволяет различить перегрузки."
               }
             },
             {
               "label": "D",
               "order": 3,
-              "text": "Метод `getClass()` возвращает тип, известный на этапе компиляции, а не фактический текущий класс объекта.",
+              "text": "`Plugin.class` не печатает `init`. `Class.forName(name)` печатает, перегрузка с `false` не печатает. `instance.getClass()` возвращает тип переменной, через которую вызывают метод.",
               "correct": false,
               "sections": {
-                "what_actually": "`getClass()` даёт именно фактический тип объекта в рантайме — для прокси и подклассов реальный класс.",
-                "source_of_confusion": "`.class` действительно compile-time, и `getClass()` путают с ним.",
-                "if_it_were_true": "Тогда для прокси-объекта нельзя было бы узнать его настоящий класс.",
-                "how_it_should_be": "`getClass()` — рантайм-тип; для compile-time берут литерал `.class`."
+                "what_actually": "Результат `getClass()` определяется объектом. В выражении `Object instance = new Plugin()` вызов возвращает `Plugin.class`, хотя объявление переменной использует `Object`.",
+                "source_of_confusion": "Статический тип переменной ограничивает доступные в исходнике методы. Этот эффект легко перепутать с тем, какой объект `Class` вернёт метод.",
+                "if_it_were_true": "Если бы результат зависел от объявления переменной, присваивание объекта из `Plugin` в `Object` меняло бы результат `getClass()` для той же ссылки.",
+                "how_it_should_be": "Для реального класса вызывайте `getClass()`. Если нужен именно тип контракта, храните отдельный литерал, например `PluginApi.class`."
               }
             }
           ]
@@ -131,50 +131,50 @@
             {
               "label": "A",
               "order": 0,
-              "text": "Вызов `getDeclaredFields` отдаёт все поля класса, включая унаследованные от любого класса-родителя выше.",
+              "text": "`Class` показывает иерархию и модификаторы. Среди указанных членов `getMethods()` даёт `run` и `close`, `getDeclaredMethods()` добавляет `reset`. `getFields()` не даёт ни одного поля, `getDeclaredFields()` даёт `state`.",
               "correct": false,
               "sections": {
-                "what_actually": "`getDeclaredFields` видит только объявленные в этом классе поля, без унаследованных.",
-                "source_of_confusion": "Слово «Declared» путают с «полным списком, включая родителя».",
-                "if_it_were_true": "Тогда не пришлось бы подниматься по `getSuperclass()`, чтобы дойти до полей родителя.",
-                "how_it_should_be": "Унаследованные `public`-члены отдаёт `getFields`, а не `getDeclaredFields`."
+                "what_actually": "`reset` объявлен в `Parent`. У `Child` его нет среди объявленных методов, а среди публичных его нет из-за `protected`.",
+                "source_of_confusion": "`Declared` снимает фильтр по публичности для текущего класса. Можно решить, что это вдобавок расширяет обход всей цепочки родителей.",
+                "if_it_were_true": "Если бы список объявленных методов поднимался по иерархии, `Child.class.getDeclaredMethods()` показывал бы `reset`, даже когда компилятор не записал этот метод в `Child`.",
+                "how_it_should_be": "Для анализа `reset` запросите `Parent.class.getDeclaredMethod(\"reset\")`. Для общего сканера осознанно обходите `getSuperclass()`."
               }
             },
             {
               "label": "B",
               "order": 1,
-              "text": "Объект `Class<?>` даёт лишь имя и пакет типа; поля и методы через него недоступны.",
+              "text": "`Class` показывает иерархию и модификаторы. Среди указанных членов `getMethods()` даёт только `close`, `getDeclaredMethods()` тоже даёт `close`. `getFields()` не даёт ни одного поля, `getDeclaredFields()` даёт `state`.",
               "correct": false,
               "sections": {
-                "what_actually": "Через `Class<?>` доступны и члены (поля, методы, конструкторы), и аннотации — не только имя.",
-                "source_of_confusion": "`Class` называют «паспортом типа», что звучит как только идентификация.",
-                "if_it_were_true": "Тогда фреймворки не смогли бы находить ваши поля и методы через `Class`.",
-                "how_it_should_be": "Имена, иерархию, поля, методы и аннотации — всё это достают именно через `Class<?>`."
+                "what_actually": "`getMethods()` включает подходящие унаследованные публичные методы. `run` объявлен в `Parent` как `public` и войдёт в результат для `Child`.",
+                "source_of_confusion": "`run` отсутствует в исходнике `Child`. Если читать `getMethods` как список строк из этого исходника, легко потерять унаследованный API.",
+                "if_it_were_true": "При таком поведении инструмент инспекции по `Child.class` не находил бы рабочий публичный метод `run()`, который обычный вызов на `Child` видит.",
+                "how_it_should_be": "Используйте `getMethods()` для публичного API с учётом наследования и `getDeclaredMethods()` для локальных объявлений любой видимости."
               }
             },
             {
               "label": "C",
               "order": 2,
-              "text": "Метод `getFields` даёт `public`-члены вместе с унаследованными, а `getDeclaredFields` — все члены только этого класса.",
-              "correct": true,
+              "text": "`Class` показывает иерархию и модификаторы. Среди указанных членов `getMethods()` даёт `run` и `close`, `getDeclaredMethods()` даёт `close`. `state` присутствует в обоих списках полей.",
+              "correct": false,
               "sections": {
-                "explanation": "`getXxx` — только `public`, зато с наследованием; `getDeclaredXxx` — любая видимость, но лишь этот класс.",
-                "example": "`getDeclaredFields()` вернёт и `private`-поля класса, но не унаследованные от родителя.",
-                "when_to_apply": "Когда нужны только `public`-члены с учётом иерархии — берут `getFields`.",
-                "edge_cases": "То же правило действует для `getMethods`/`getDeclaredMethods` и конструкторов.",
-                "related": "Через `Class<?>` доступны также `getSuperclass()`, `getInterfaces()` и модификаторы."
+                "what_actually": "`state` виден только в `getDeclaredFields()`. `getFields()` выбирает публичные поля, независимо от того, объявлено ли поле в текущем классе.",
+                "source_of_confusion": "Схема наследования для публичного поиска легко запоминается без второго критерия. Для проверки `state` важна его видимость.",
+                "if_it_were_true": "Если бы `getFields()` включал приватные поля своего класса, `getField(\"state\")` тоже выглядел бы подходящим способом найти описание приватного поля.",
+                "how_it_should_be": "Для публичных полей берите `getFields()`, для схемы хранения текущего типа берите `getDeclaredFields()`. Право чтения или записи проверяйте после поиска."
               }
             },
             {
               "label": "D",
               "order": 3,
-              "text": "Метод `getFields` возвращает все поля только этого класса, а `getDeclaredFields` — лишь `public` вместе с унаследованными.",
-              "correct": false,
+              "text": "`Class` показывает иерархию и модификаторы. Среди указанных членов `getMethods()` даёт `run` и `close`, `getDeclaredMethods()` даёт `close`. `getFields()` не даёт ни одного поля, `getDeclaredFields()` даёт `state`.",
+              "correct": true,
               "sections": {
-                "what_actually": "Всё наоборот: `getFields` — `public` с наследованием, `getDeclaredFields` — все члены этого класса.",
-                "source_of_confusion": "Два ортогональных ограничения — видимость и наследование — легко перепутать местами.",
-                "if_it_were_true": "Тогда `getFields` возвращал бы и `private`-поля, чего он не делает.",
-                "how_it_should_be": "`getFields` = `public` + унаследованные; `getDeclaredFields` = все, только этот класс."
+                "explanation": "Публичный поиск включает унаследованный `run` и объявленный `close`. Поиск объявленных членов ограничен `Child` и включает его приватное поле. `reset` не удовлетворяет ни публичному фильтру, ни критерию объявления в `Child`.",
+                "example": "`Child.class.getSuperclass()` возвращает `Parent.class`, а `getInterfaces()` у `Child` содержит непосредственно объявленный `AutoCloseable`. `Runnable` нужно искать по цепочке типов либо проверить через `Runnable.class.isAssignableFrom(Child.class)`.",
+                "when_to_apply": "При описании публичного контракта используйте публичные списки. При поиске членов для маппинга проверяйте объявленные поля каждого нужного типа, чтобы учесть приватные объявления родителей.",
+                "edge_cases": "Наборы могут содержать дополнительные члены: например, `getMethods()` увидит публичные методы `Object`, а `getDeclaredMethods()` может включать bridge-методы. Порядок в массивах не гарантирован.",
+                "related": "`Class` также представляет аннотации, пакет, модуль и конструкторы. Конструкторы не наследуются. `getConstructors()` и `getDeclaredConstructors()` отличаются видимостью внутри представленного класса. [Class, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html)."
               }
             }
           ]
@@ -191,50 +191,50 @@
             {
               "label": "A",
               "order": 0,
-              "text": "Приватное поле можно писать `field.set` сразу после `getDeclaredField`, а вызывать `setAccessible(true)` вовсе не требуется.",
+              "text": "`age` читаем через `getField` с `user`. `name` пишем через `getDeclaredField` с `user` сразу после поиска, `count` пишем через `getField` с `null`.",
               "correct": false,
               "sections": {
-                "what_actually": "Для `private`-поля `setAccessible(true)` обязателен, без него — `IllegalAccessException`.",
-                "source_of_confusion": "`getDeclaredField` находит приватное поле, поэтому кажется, что доступ уже открыт.",
-                "if_it_were_true": "Тогда инкапсуляция не защищала бы `private`-поля вообще.",
-                "how_it_should_be": "После `getDeclaredField` для `private` всегда нужен `setAccessible(true)`."
+                "what_actually": "`getDeclaredField(\"name\")` находит приватное объявление, но обычная проверка доступа в `Field.set` для отдельного класса не проходит. Остальные две операции выполнимы.",
+                "source_of_confusion": "Набор объявленных членов включает `private`. Расширенный поиск легко принять за разрешение на использование всего найденного.",
+                "if_it_were_true": "При верности гипотезы любой код, получивший `User.class`, мог бы записать приватное поле без участия правил доступа.",
+                "how_it_should_be": "В данном class path включите подавление проверки на найденном `Field` через `setAccessible(true)`. Для модульного приложения сначала выясните, допускается ли такой доступ к пакету."
               }
             },
             {
               "label": "B",
               "order": 1,
-              "text": "Даже для открытого `public`-поля, полученного через `getField`, нужно сначала обязательно вызвать `setAccessible(true)`.",
-              "correct": false,
+              "text": "`age` читаем через `getField` с `user`. `name` пишем через `getDeclaredField` с `user` после `setAccessible(true)`, `count` пишем через `getField` с `null`.",
+              "correct": true,
               "sections": {
-                "what_actually": "Для `public`-поля через `getField` доступ открывать не нужно — пишут и читают сразу.",
-                "source_of_confusion": "`setAccessible(true)` ассоциируется со всеми полями, а не только с закрытыми.",
-                "if_it_were_true": "Тогда работа с открытыми полями была бы бессмысленно усложнена.",
-                "how_it_should_be": "`setAccessible(true)` нужен лишь для `private`, а не для `public`."
+                "explanation": "У `age` обычный доступ разрешён, поэтому `getInt(user)` возвращает `30`. Для `name` из отдельного верхнеуровневого класса нужно подавить проверку. `count` принадлежит типу, и `Field.setInt` игнорирует получателя.",
+                "example": "На показанном `user` можно выполнить операции в таком порядке. Повторное чтение через те же объекты `Field` даст `Alice` и `1`.\n\n```java\nint age = User.class.getField(\"age\").getInt(user);\nvar name = User.class.getDeclaredField(\"name\");\nname.setAccessible(true);\nname.set(user, \"Alice\");\nvar count = User.class.getField(\"count\");\ncount.setInt(null, 1);\n```",
+                "when_to_apply": "Так работает инфраструктурное заполнение известных полей, когда тип приходит во время выполнения, а поле допускает запись. Если класс предоставляет метод изменения с проверкой инвариантов, вызов этого метода сохранит его правила.",
+                "edge_cases": "`Field.get` упакует `int` в `Integer`. Запись `Long` в `int` через `set` потребовала бы сужения и даст `IllegalArgumentException`. Для статического поля даже ненулевой объект игнорируется, для поля экземпляра неверный тип получателя даёт ошибку.",
+                "related": "`getDeclaredField` отвечает за поиск, `canAccess` позволяет проверить доступ для данного члена, `trySetAccessible` пытается подавить проверку и возвращает статус. Для `canAccess` статического поля передают именно `null`. [Field, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Field.html)."
               }
             },
             {
               "label": "C",
               "order": 2,
-              "text": "Для статического поля в `field.get` и `field.set` всё равно передают любой экземпляр этого самого класса.",
+              "text": "`age` читаем через `getField` с `user`. `name` пишем через `getDeclaredField` с `user` после `setAccessible(true)`, `count` пишем через `getField` с обязательным `user`.",
               "correct": false,
               "sections": {
-                "what_actually": "Для статического поля экземпляр не нужен — в `get`/`set` передают `null`.",
-                "source_of_confusion": "Обычные поля требуют объект, и статические ошибочно считают такими же.",
-                "if_it_were_true": "Тогда нельзя было бы прочитать статическое поле, не создав объект.",
-                "how_it_should_be": "Статическое поле принадлежит классу — получателем идёт `null`."
+                "what_actually": "Для записи в `count` экземпляр не нужен. Переданный `user` сработает, но его наличие ничего не меняет: значение общее для класса.",
+                "source_of_confusion": "У `setInt` одна и та же сигнатура для статического поля и поля экземпляра. Первый параметр выглядит обязательным объектом для обоих случаев.",
+                "if_it_were_true": "Если бы `count` требовал `User`, запись с `null` падала бы, и получить доступ к статическому счётчику до создания объекта было бы нельзя.",
+                "how_it_should_be": "Смотрите на `Modifier.isStatic(field.getModifiers())`. Для статического поля используйте `null` и передавайте экземпляр для нестатического."
               }
             },
             {
               "label": "D",
               "order": 3,
-              "text": "Значение поля читают и пишут через объект `Field`, а для закрытого берут `getDeclaredField` и обязательный `setAccessible(true)`.",
-              "correct": true,
+              "text": "`age` читаем через `getField` с `null`, поскольку поле публичное. `name` пишем через `getDeclaredField` с `user` после `setAccessible(true)`, `count` пишем через `getField` с `null`.",
+              "correct": false,
               "sections": {
-                "explanation": "Алгоритм один: получить `Field`, при нужде открыть доступ, затем `get`/`set` значения.",
-                "example": "`getDeclaredField(\"name\")` плюс `setAccessible(true)` — и `private`-поле доступно на чтение и запись.",
-                "when_to_apply": "Когда поле `private`, обязателен `setAccessible(true)`, иначе будет `IllegalAccessException`.",
-                "edge_cases": "В Java 17+ `setAccessible(true)` для закрытого модуля бросит `InaccessibleObjectException`.",
-                "related": "Для статического поля объект-получатель не нужен — передают `null`."
+                "what_actually": "`age` публичное, но нестатическое. `getInt(null)` даст `NullPointerException`, потому что требуется объект, где хранится его значение.",
+                "source_of_confusion": "Публичность снимает препятствие для доступа, а параметр получателя определяет место хранения. Это две независимые проверки одной операции.",
+                "if_it_were_true": "Если бы публичному `age` получатель был не нужен, невозможно было бы выбрать между значениями `30` и `31` у двух разных `User`.",
+                "how_it_should_be": "Различайте оси `public/private` и `static/instance`. Используйте `getInt(user)` для допускаемого к чтению поля экземпляра."
               }
             }
           ]
@@ -251,50 +251,50 @@
             {
               "label": "A",
               "order": 0,
-              "text": "Метод `getField` возвращает и `private`-поля, если только они объявлены в этом же самом классе.",
+              "text": "На `Child.class` вызов `getField` найдёт `parentField`, а `getDeclaredField` найдёт `childField` и `parentPrivate`. Достаточно искать все три имени от `Child.class`.",
               "correct": false,
               "sections": {
-                "what_actually": "`getField` возвращает только `public`-поля; `private` он не отдаёт даже в своём классе.",
-                "source_of_confusion": "«Field без Declared» кажется универсальным доступом к любому полю.",
-                "if_it_were_true": "Тогда `getField` и `getDeclaredField` не различались бы по видимости.",
-                "how_it_should_be": "Любое `private`-поле достаётся через `getDeclaredField`, а не `getField`."
+                "what_actually": "`getDeclaredField` ограничен классом, на котором его вызвали. Для `parentPrivate` на `Child.class` он выдаст `NoSuchFieldException`.",
+                "source_of_confusion": "Поиск объявленных полей включает приватные объявления. Это правило легко распространить на приватные объявления всех родителей.",
+                "if_it_were_true": "Если бы поиск поднимался по цепочке, одноимённые приватные поля на разных уровнях пришлось бы разрешать по правилу приоритета, даже при вызове `getDeclaredField`.",
+                "how_it_should_be": "Запрашивайте `parentPrivate` у `Parent.class`. Если родитель неизвестен, обходите `getSuperclass()` с явным правилом для совпадающих имён."
               }
             },
             {
               "label": "B",
               "order": 1,
-              "text": "Метод `getField` видит только `public`, зато с унаследованными, а `getDeclaredField` — любую видимость, но лишь в классе.",
-              "correct": true,
+              "text": "На `Child.class` вызов `getField` найдёт `parentField` и `childField`, а `getDeclaredField` найдёт только `childField`. Для `parentPrivate` нужен `Parent.class.getDeclaredField`.",
+              "correct": false,
               "sections": {
-                "explanation": "Это два ортогональных ограничения: видимость у `getField`, локальность у `getDeclaredField`.",
-                "example": "`getField(\"childField\")` на приватном поле бросит `NoSuchFieldException` — оно не `public`.",
-                "when_to_apply": "Когда нужно приватное поле самого класса — берут `getDeclaredField`.",
-                "edge_cases": "То же правило действует для `getMethod`/`getDeclaredMethod` и конструкторов.",
-                "related": "Чтобы дойти до приватного поля родителя, поднимаются по `getSuperclass()` в цикле."
+                "what_actually": "Публичный поиск пропустит `childField`, потому что это приватное поле, хотя оно объявлено в самом `Child`.",
+                "source_of_confusion": "`getField` действительно начинает с текущего класса. Можно спутать порядок поиска с отсутствием фильтра видимости на первом шаге.",
+                "if_it_were_true": "Если бы в своём классе `getField` включал `private`, им можно было бы перечислить локальный публичный API только после дополнительной фильтрации результатов.",
+                "how_it_should_be": "Для `childField` используйте `getDeclaredField`. Разрешение на чтение и запись найденного поля проверяется отдельно."
               }
             },
             {
               "label": "C",
               "order": 2,
-              "text": "Метод `getField` видит любую видимость в самом классе, а `getDeclaredField` — только `public` с наследованием.",
+              "text": "На `Child.class` вызов `getField` найдёт только `childField`, а `getDeclaredField` найдёт `parentField`. Для `parentPrivate` нужен `Parent.class.getDeclaredField`.",
               "correct": false,
               "sections": {
-                "what_actually": "Наоборот: `getField` — только `public` с наследованием, `getDeclaredField` — любая видимость в классе.",
-                "source_of_confusion": "Видимость и наследование — два разных ограничения, их легко поменять местами.",
-                "if_it_were_true": "Тогда `getField` доставал бы `private`-поля, чего он не умеет.",
-                "how_it_should_be": "`getField` = `public` + унаследованные; `getDeclaredField` = все, только этот класс."
+                "what_actually": "Здесь перепутаны две оси. Первый API находит публичный `parentField` через иерархию. Второй находит локальный приватный `childField`.",
+                "source_of_confusion": "Названия обоих методов похожи, и «объявленное» иногда понимают как «доступное по наследованию».",
+                "if_it_were_true": "Если бы подбор работал так, `getDeclaredFields()` на `Child` пропустил бы собственное приватное поле, а `getFields()` показывал бы его в публичном наборе.",
+                "how_it_should_be": "Сначала определите нужный класс объявления, затем решите, нужен ли публичный набор с наследованием или все локальные объявления."
               }
             },
             {
               "label": "D",
               "order": 3,
-              "text": "Вызов `getDeclaredField` находит в том числе и унаследованные приватные поля любого класса-родителя.",
-              "correct": false,
+              "text": "На `Child.class` вызов `getField` найдёт только `parentField`, а `getDeclaredField` найдёт только `childField`. Для `parentPrivate` нужен `Parent.class.getDeclaredField`.",
+              "correct": true,
               "sections": {
-                "what_actually": "`getDeclaredField` не видит унаследованные приватные поля — только объявленные в этом классе.",
-                "source_of_confusion": "Кажется, что «Declared» охватывает всю иерархию, но это лишь текущий класс.",
-                "if_it_were_true": "Тогда не пришлось бы в цикле подниматься по `getSuperclass()` за полем родителя.",
-                "how_it_should_be": "Приватное поле родителя достают, спускаясь по иерархии `getSuperclass()`."
+                "explanation": "`getField` ищет публичные поля с обходом иерархии. `getDeclaredField` допускает любую видимость и ограничен классом, которому адресован поиск. Поэтому единственный способ из перечисленных найти `parentPrivate` состоит в обращении к его объявляющему типу.",
+                "example": "Проверка `getDeclaringClass()` показывает, откуда взялось найденное описание. Первое и третье поля принадлежат `Parent`, второе принадлежит `Child`.\n\n```java\nvar inherited = Child.class.getField(\"parentField\");\nvar local = Child.class.getDeclaredField(\"childField\");\nvar hidden = Parent.class.getDeclaredField(\"parentPrivate\");\n```",
+                "when_to_apply": "Для известной схемы маппинга обращайтесь к нужному классу напрямую. Общий маппер может подниматься по `getSuperclass()` и пробовать `getDeclaredField` на каждом уровне, как в `ReflectionUtils.findField`.",
+                "edge_cases": "Если `Child` объявит собственное публичное `parentField`, поиск начнётся с него. `Parent.class.getField(\"parentField\")` всё ещё даёт отдельно хранимое поле родителя, доступное на совместимом экземпляре `Child`.",
+                "related": "`getMethod` и `getDeclaredMethod` имеют сходное разделение области поиска. Для конструкторов сравнение видимости сохраняется, а унаследованных конструкторов нет. [Class.getField, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html#getField(java.lang.String))."
               }
             }
           ]
@@ -311,50 +311,50 @@
             {
               "label": "A",
               "order": 0,
-              "text": "Если вызванный метод бросит исключение, `invoke` пробросит его напрямую, безо всякой обёртки.",
-              "correct": false,
+              "text": "Найти `getMethod(\"add\", int.class, int.class)` и вызвать `invoke(calc, 5, 3)`. Для `(-1, 3)` будет `InvocationTargetException` с причиной `IllegalStateException`, для `(5L, 3L)` будет `IllegalArgumentException`.",
+              "correct": true,
               "sections": {
-                "what_actually": "Исключение из тела метода `invoke` оборачивает в `InvocationTargetException`.",
-                "source_of_confusion": "Ожидают, что исключение просто «пролетит» наверх как при обычном вызове.",
-                "if_it_were_true": "Тогда нельзя было бы отличить сбой метода от сбоя самого вызова.",
-                "how_it_should_be": "Оригинал достают через `getCause()` у `InvocationTargetException`."
+                "explanation": "Точные типы параметров выбирают перегрузку до вызова. `invoke` распаковывает `Integer` для параметров `int` и упаковывает возвращённый `int`. Отрицательный аргумент проходит адаптацию и запускает тело. Для `Long` понадобилось бы запрещённое сужение, поэтому тело не начнётся.",
+                "example": "Для реализации, где успешная ветвь возвращает `a + b`, первый вызов даёт `Integer(8)`. Во втором видна причина `IllegalStateException(\"negative\")`. Каждый вызов здесь рассматривается отдельно.\n\n```java\nvar add = Calculator.class.getMethod(\"add\", int.class, int.class);\nint result = (Integer) add.invoke(calc, 5, 3);\ntry {\n    add.invoke(calc, -1, 3);\n} catch (java.lang.reflect.InvocationTargetException e) {\n    System.out.println(e.getCause().getMessage()); // negative\n}\n```",
+                "when_to_apply": "Если адаптер выбирает операцию по конфигурации, фиксируйте имя и типы параметров при настройке. На границе вызова обрабатывайте ошибку поиска, несовместимые аргументы и сбой цели по-разному.",
+                "edge_cases": "Экземплярный виртуальный метод может выполнить переопределение на классе `calc`. У `void` результат `invoke` равен `null`. Для `void addAll(String... xs)` ищите параметр `String[].class` и передавайте массив как один аргумент, например `(Object) new String[]{\"a\", \"b\"}`.",
+                "related": "`IllegalAccessException` сообщает о запрете на использование найденного члена. Для передачи ошибки самого метода вызывающему слою используют `getCause()` и согласуют проброс с контрактом этого слоя. [Method.invoke, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Method.html#invoke(java.lang.Object,java.lang.Object...))."
               }
             },
             {
               "label": "B",
               "order": 1,
-              "text": "Исключение, брошенное телом вызванного метода, приходит из `invoke` наверх именно как `IllegalAccessException`.",
+              "text": "Найти `getMethod(\"add\", int.class, int.class)` и вызвать `invoke(calc, 5, 3)`. Для `(-1, 3)` выйдет сама `IllegalStateException`, для `(5L, 3L)` будет `IllegalArgumentException`.",
               "correct": false,
               "sections": {
-                "what_actually": "Сбой тела метода — это `InvocationTargetException`; `IllegalAccessException` — про отсутствие доступа.",
-                "source_of_confusion": "Оба исключения относятся к `invoke`, поэтому их путают.",
-                "if_it_were_true": "Тогда причину падения метода нельзя было бы отделить от проблем доступа.",
-                "how_it_should_be": "`IllegalAccessException` = нет доступа; `InvocationTargetException` = метод бросил исключение."
+                "what_actually": "`IllegalStateException` из тела целевого метода доступна как причина `InvocationTargetException`. Несовместимое сужение `long → int` остаётся ошибкой вызова до входа в тело.",
+                "source_of_confusion": "Обычный вызов `calc.add` передаёт ошибку из тела напрямую. `Method.invoke` вводит отдельную границу между ошибкой вызова и ошибкой приложения.",
+                "if_it_were_true": "Если бы отражённый вызов пробрасывал причину напрямую, обработчик `catch (InvocationTargetException e)` не перехватил бы сбой для `(-1, 3)`.",
+                "how_it_should_be": "В слое, который должен повторить контракт обычного вызова, поймайте `InvocationTargetException` и обработайте или пробросьте `getCause()`."
               }
             },
             {
               "label": "C",
               "order": 2,
-              "text": "Ищут метод по имени и типам параметров, затем `method.invoke(target, args)`; исключение из тела приходит в `InvocationTargetException`.",
-              "correct": true,
+              "text": "Найти `getMethod(\"add\", int.class, int.class)` и вызвать `invoke(calc, 5, 3)`. Для `(-1, 3)` будет `IllegalAccessException` из тела, для `(5L, 3L)` будет `IllegalArgumentException`.",
+              "correct": false,
               "sections": {
-                "explanation": "Сигнатура нужна, чтобы отличить перегрузки; результат `invoke` приходит как `Object`.",
-                "example": "`getMethod(\"add\", int.class, int.class)` и `invoke(calc, 5, 3)` дают 8.",
-                "when_to_apply": "В обработчике почти всегда разворачивают причину через `getCause()`.",
-                "edge_cases": "`IllegalAccessException` — забыли `setAccessible(true)`; `IllegalArgumentException` — не те аргументы.",
-                "related": "Обёртка отделяет «метод упал» от «не смогли вызвать метод»."
+                "what_actually": "У вызывающего кода есть доступ к показанному публичному методу. Исключение из тела попадает в `InvocationTargetException` с исходной причиной.",
+                "source_of_confusion": "Оба исключения объявлены рефлективным API. Если ориентироваться только на сигнатуру `invoke`, легко принять отказ в доступе за общий сигнал сбоя цели.",
+                "if_it_were_true": "Такое поведение сделало бы одинаковыми два события: запрет вызвать член вообще и отказ действующего метода принять отрицательное число.",
+                "how_it_should_be": "Если стек показывает `IllegalAccessException`, исследуйте доступ к члену. Если это `InvocationTargetException`, сначала прочитайте причину и диагностируйте уже код цели."
               }
             },
             {
               "label": "D",
               "order": 3,
-              "text": "Метод находят только по имени; типы параметров не нужны даже при наличии перегрузок.",
+              "text": "Найти `getMethod(\"add\", int.class, int.class)` и вызвать `invoke(calc, 5, 3)`. Для `(-1, 3)` будет `InvocationTargetException`, для `(5L, 3L)` автоматически выберется перегрузка `long`.",
               "correct": false,
               "sections": {
-                "what_actually": "Без типов параметров рефлексия не отличит перегрузки — сигнатура обязательна.",
-                "source_of_confusion": "У метода с одним вариантом имя кажется достаточным.",
-                "if_it_were_true": "Тогда для перегруженного метода `getMethod` не знал бы, какой из них вернуть.",
-                "how_it_should_be": "`Method` ищут по имени и типам параметров."
+                "what_actually": "`Method` уже закрепил сигнатуру `add(int, int)`. Два `Long` потребовали бы сужения, поэтому `invoke` выдаст `IllegalArgumentException`.",
+                "source_of_confusion": "Компилятор подбирает перегрузку по аргументам обычного вызова `calc.add(5L, 3L)`. Рефлективный вызов получает уже выбранный метод.",
+                "if_it_were_true": "Если бы `invoke` повторно выбирал перегрузку, один и тот же `Method` мог бы запускать методы с разными формальными параметрами в зависимости от входных объектов.",
+                "how_it_should_be": "Для `long` сначала получите отдельный `getMethod(\"add\", long.class, long.class)`. При наличии только имени подпись надо определить на этапе построения адаптера."
               }
             }
           ]
@@ -371,50 +371,50 @@
             {
               "label": "A",
               "order": 0,
-              "text": "Статическому методу в `invoke` всё равно нужен экземпляр класса первым аргументом.",
+              "text": "Вызвать `square.invoke(MathUtils.class, 5)`. Первый аргумент должен быть объектом `Class`, по которому `invoke` определит владельца статического метода.",
               "correct": false,
               "sections": {
-                "what_actually": "Статическому методу экземпляр не нужен — первым аргументом идёт `null`.",
-                "source_of_confusion": "Методы экземпляра требуют объект, и статические ошибочно считают такими же.",
-                "if_it_were_true": "Тогда пришлось бы создавать объект лишь ради статического вызова.",
-                "how_it_should_be": "Получателем статического метода служит `null`."
+                "what_actually": "Такой вызов с `MathUtils.class` вернёт `25`, поскольку первый аргумент игнорируется. Объявляющий класс уже известен из найденного `Method`.",
+                "source_of_confusion": "Статический метод вызывают через имя класса в обычном Java-коде. Объект `Class` поэтому кажется рефлективной заменой имени владельца.",
+                "if_it_were_true": "Если бы владелец определялся этим аргументом, `square.invoke(null, 5)` не смог бы найти цель, а `Object.class` отвергался бы как другой класс.",
+                "how_it_should_be": "Для статического вызова передавайте `null`. Владельца при диагностике можно получить отдельно через `square.getDeclaringClass()`."
               }
             },
             {
               "label": "B",
               "order": 1,
-              "text": "Первым аргументом `invoke` здесь передают объект `Class`, например сам `MathUtils.class`, а не `null`.",
+              "text": "Вызвать `square.invoke(new MathUtils(), 5)`. Первый аргумент должен быть экземпляром `MathUtils`, хотя метод `square` не читает его состояние.",
               "correct": false,
               "sections": {
-                "what_actually": "Первым аргументом передают `null`, а не объект `Class` вроде `MathUtils.class`.",
-                "source_of_confusion": "Статика связана с классом, поэтому туда «просится» объект `Class`.",
-                "if_it_were_true": "Тогда `invoke` ожидал бы `Class` там, где на деле стоит получатель метода.",
-                "how_it_should_be": "`invoke(null, args)` — вместо получателя стоит `null`, а не `Class`."
+                "what_actually": "Экземпляр при `invoke` статического метода не требуется. Переданный объект игнорируется, поэтому создавать его специально не нужно.",
+                "source_of_confusion": "Первый параметр `Method.invoke` действительно представляет получателя экземплярного метода. Сигнатура API остаётся той же для статического.",
+                "if_it_were_true": "Если бы получатель был обязателен, рефлексивно вызвать утилитный статический метод было бы нельзя без доступного конструктора.",
+                "how_it_should_be": "Вызов статического метода оформляйте через `invoke(null, 5)`. Подходящий экземпляр передавайте только для нестатической цели."
               }
             },
             {
               "label": "C",
               "order": 2,
-              "text": "Статические методы через рефлексию вызвать нельзя — только методы конкретного экземпляра.",
-              "correct": false,
+              "text": "Вызвать `square.invoke(null, 5)`. Первый аргумент занимает место получателя и игнорируется у статической цели, а `5` передаётся параметру `n`.",
+              "correct": true,
               "sections": {
-                "what_actually": "Статические методы прекрасно вызываются рефлексией — с `null` вместо получателя.",
-                "source_of_confusion": "Без экземпляра вызов кажется невозможным.",
-                "if_it_were_true": "Тогда рефлексия не смогла бы вызвать, например, `Math.max`.",
-                "how_it_should_be": "Статический вызов — это `invoke(null, args)`."
+                "explanation": "Найденный `Method` уже описывает `MathUtils.square(int)`. При вызове статического метода `invoke` игнорирует получателя и распаковывает аргумент `Integer` в `int`.",
+                "example": "Выражение `int result = (Integer) square.invoke(null, 5)` даёт `25`. Замена `null` на `new Object()` в этом примере сохранит результат, хотя `null` яснее передаёт смысл вызова.",
+                "when_to_apply": "Для динамического запуска утилит без экземпляра проверьте `Modifier.isStatic(square.getModifiers())`. Отдельно передайте аргументы, которые ожидает выбранный метод.",
+                "edge_cases": "Вызов может инициализировать ещё не инициализированный объявляющий класс. Сбой инициализатора может дать `ExceptionInInitializerError`, а исключение из тела метода оборачивается в `InvocationTargetException`.",
+                "related": "Если в собственной обёртке вызываете `canAccess` перед `invoke`, для статической цели передайте `null`: у этой проверки отдельный контракт о получателе. [Method.invoke, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Method.html#invoke(java.lang.Object,java.lang.Object...))."
               }
             },
             {
               "label": "D",
               "order": 3,
-              "text": "Так же, как обычный, но первым аргументом `invoke` передают `null` вместо экземпляра.",
-              "correct": true,
+              "text": "Вызвать `square.invoke(5)`. Для статической цели первый аргумент сразу считается значением `n` и отдельное место под получателя не требуется.",
+              "correct": false,
               "sections": {
-                "explanation": "Статическому методу объект-получатель не нужен: он принадлежит классу, а не экземпляру.",
-                "example": "`getMethod(\"square\", int.class)` и `invoke(null, 5)` возвращают 25.",
-                "when_to_apply": "Всегда, когда метод статический — получателем идёт `null`.",
-                "edge_cases": "Сам `Method` получают тем же `getMethod`, что и для методов экземпляра.",
-                "related": "`invoke(null, args)` читается как «вызвать без получателя»."
+                "what_actually": "В Java-сигнатуре `invoke(Object obj, Object... args)` значение `5` займёт `obj`. Аргументы цели окажутся пустыми, и вызов завершится `IllegalArgumentException`.",
+                "source_of_confusion": "Смысл «нет получателя» можно спутать с отсутствием обязательного формального параметра в универсальном API.",
+                "if_it_were_true": "Если бы `invoke(5)` сдвигал аргументы для статических методов, одинаковый вызов Java сопоставлялся бы с разными формальными параметрами `invoke` в зависимости от содержимого `Method`.",
+                "how_it_should_be": "Оставьте слот получателя в вызове и заполните его `null`. Затем передайте `5` как единственный аргумент цели."
               }
             }
           ]
@@ -431,50 +431,50 @@
             {
               "label": "A",
               "order": 0,
-              "text": "Метод ищут через `getDeclaredMethod` и перед `invoke` вызывают `setAccessible(true)`, иначе JVM бросит ошибку доступа.",
-              "correct": true,
+              "text": "В `demo.app` найти метод через `getMethod`, открыть доступ и вызвать на `service`. В `demo.tool` тот же поиск сработает, но подавление проверки потребует `opens`.",
+              "correct": false,
               "sections": {
-                "explanation": "Отличие от обычного вызова одно: `getDeclaredMethod` плюс `setAccessible(true)`.",
-                "example": "`getDeclaredMethod(\"generateToken\", String.class)`, `setAccessible(true)`, затем `invoke`.",
-                "when_to_apply": "Когда метод `private` — открытие доступа обязательно перед `invoke`.",
-                "edge_cases": "В Spring-тестах то же делает хелпер `ReflectionTestUtils.invokeMethod`.",
-                "related": "Без `setAccessible(true)` вызов упадёт с `IllegalAccessException`."
+                "what_actually": "`getMethod` ищет публичные методы. Он выдаст `NoSuchMethodException` и внутри `demo.app`, и из `demo.tool`.",
+                "source_of_confusion": "Правила модуля действительно влияют на допуск к операции. Фильтр публичности у семейства `getMethod` работает независимо от этих правил.",
+                "if_it_were_true": "Если бы `getMethod` находил `generateToken`, поиск публичного API смешивался бы с поиском внутренних объявлений класса.",
+                "how_it_should_be": "Сначала примените `getDeclaredMethod(\"generateToken\", String.class)`. После поиска отдельно решите, вправе ли вызывающий код подавить проверку доступа."
               }
             },
             {
               "label": "B",
               "order": 1,
-              "text": "Приватный метод находят обычным поиском по имени, как и публичный, без `getDeclaredMethod`.",
-              "correct": false,
+              "text": "В `demo.app` найти метод через `getDeclaredMethod`, открыть доступ и вызвать на `service`. В `demo.tool` поиск сработает, но для открытия доступа требуется `opens`.",
+              "correct": true,
               "sections": {
-                "what_actually": "`getMethod` видит только `public`; приватный метод достаёт `getDeclaredMethod`.",
-                "source_of_confusion": "`getMethod` кажется универсальным для любых методов.",
-                "if_it_were_true": "Тогда `getMethod` возвращал бы и закрытые методы, чего он не делает.",
-                "how_it_should_be": "Для `private` берут `getDeclaredMethod`, а не `getMethod`."
+                "explanation": "`getDeclaredMethod` возвращает описание приватного метода. У кода из того же модуля есть право подавить проверку. После переноса в другой модуль `exports` оставляет доступ к публичному API, а `setAccessible(true)` для приватного члена бросит `InaccessibleObjectException`.",
+                "example": "Для заданного получателя вызов передаст строку `user-123` в тело и вернёт результат метода. Следующий фрагмент работает из `demo.app`, где доступ можно открыть.\n\n```java\nvar generate = SecretService.class.getDeclaredMethod(\"generateToken\", String.class);\ngenerate.setAccessible(true);\nString token = (String) generate.invoke(service, \"user-123\");\n```",
+                "when_to_apply": "Прямой доступ к приватному методу применим для инфраструктуры с согласованным контрактом доступа. В тестах обычно проверяют публичное поведение. Для legacy-кода `ReflectionTestUtils.invokeMethod` удобен, если модуль уже разрешает доступ.",
+                "edge_cases": "При одном `exports` из `demo.tool` вызов с обычной проверкой даёт `IllegalAccessException`, а `trySetAccessible()` возвращает `false`. Квалифицированное `opens demo.internal to demo.tool` или соответствующий `--add-opens` разрешает подавить проверку.",
+                "related": "`MethodHandles.privateLookupIn` позволяет получить другой механизм вызова. Для перехода между модулями у него тоже есть предпосылки, включая читабельность модуля и открытость пакета. [AccessibleObject, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AccessibleObject.html)."
               }
             },
             {
               "label": "C",
               "order": 2,
-              "text": "Вызов `getDeclaredMethod` уже сам даёт право позвать закрытый `private`-метод, так что `setAccessible(true)` здесь лишний.",
+              "text": "В `demo.app` найти метод через `getDeclaredMethod` и сразу вызвать на `service`. В `demo.tool` достаточно повторить поиск и вызов, поскольку метод уже найден.",
               "correct": false,
               "sections": {
-                "what_actually": "Без `setAccessible(true)` JVM бросит `IllegalAccessException` даже после `getDeclaredMethod`.",
-                "source_of_confusion": "Раз метод найден, кажется, что его уже можно звать.",
-                "if_it_were_true": "Тогда модификатор `private` не защищал бы метод от вызова рефлексией.",
-                "how_it_should_be": "Перед `invoke` приватного метода обязателен `setAccessible(true)`."
+                "what_actually": "Найденный `Method` сам по себе сохраняет обычную проверку доступа. Для внешнего кода приватность остаётся препятствием при `invoke`.",
+                "source_of_confusion": "Метаданные уже содержат имя и типы аргументов. Можно принять существование этого описания за подтверждение права его использовать.",
+                "if_it_were_true": "Если бы получение описания давало право вызова, любой доступ к `SecretService.class` позволял бы исполнить `generateToken` без открытия пакета.",
+                "how_it_should_be": "Внутри модуля включите `setAccessible(true)` на используемом `Method`. При внешнем вызове согласуйте открытие пакета или используйте публичную операцию."
               }
             },
             {
               "label": "D",
               "order": 3,
-              "text": "Дёргать `private`-методы из тестов рефлексией — рекомендуемая практика вместо публичного контракта.",
+              "text": "В `demo.app` найти метод через `getDeclaredMethod`, открыть доступ и вызвать на `service`. В `demo.tool` тот же порядок сработает благодаря `exports`.",
               "correct": false,
               "sections": {
-                "what_actually": "Тест приватных методов рефлексией — обычно запах дизайна; проверяют публичный контракт.",
-                "source_of_confusion": "Хочется протестировать логику напрямую, минуя публичный API.",
-                "if_it_were_true": "Тогда тесты завязывались бы на детали, которые автор не обещал сохранять.",
-                "how_it_should_be": "Приватную логику лучше выделить в отдельный класс с публичным API."
+                "what_actually": "Для `demo.app` порядок подходит. В `demo.tool` экспорт позволяет работать с публичными членами в экспортированном пакете, но `setAccessible(true)` для `generateToken` завершится исключением.",
+                "source_of_confusion": "В обоих случаях публичный класс виден. Легко перенести право обращения к типу на доступ ко всем его членам.",
+                "if_it_were_true": "Если бы экспорт разрешал подавлять проверку для `private`, у автора модуля не было бы способа отдельно открыть публичный API и сохранить детали реализации закрытыми.",
+                "how_it_should_be": "Для deep reflection добавляйте квалифицированное `opens` в сторону фактического вызывающего модуля. Проверяйте возможность открытия через `trySetAccessible()`, если отказ предусмотрен рабочим сценарием."
               }
             }
           ]
@@ -491,50 +491,50 @@
             {
               "label": "A",
               "order": 0,
-              "text": "Вызов `Constructor.newInstance()` для абстрактного класса или любого интерфейса всё равно успешно создаст объект.",
+              "text": "Найти конструктор с `String.class` и `BigDecimal.class`, передать ссылку и сумму. При `-1` наружу сразу выйдет `IOException`, а `Class.newInstance()` вызывает только конструктор без параметров.",
               "correct": false,
               "sections": {
-                "what_actually": "Для абстрактного класса или интерфейса `newInstance` бросит `InstantiationException` — объект не создаётся.",
-                "source_of_confusion": "Кажется, что раз конструктор вызван, объект как-нибудь да получится.",
-                "if_it_were_true": "Тогда ошибку инстанцирования было бы легко пропустить.",
-                "how_it_should_be": "Невозможность создать объект сигнализируется исключением."
+                "what_actually": "Параметризованный конструктор найден верно. Его `IOException` становится причиной `InvocationTargetException`, потому что объект создаётся через `Constructor.newInstance`.",
+                "source_of_confusion": "`Class.newInstance()` исторически пропускал исключение из тела конструктора напрямую. Легко перенести это поведение на одноимённый метод объекта `Constructor`.",
+                "if_it_were_true": "Если бы вызов через `Constructor` пробрасывал `IOException` напрямую, код с обработкой `InvocationTargetException` пропустил бы ошибку отрицательной суммы.",
+                "how_it_should_be": "Обрабатывайте `InvocationTargetException` и читайте `getCause()`. Отдельно решите, пробрасывает ли адаптер `IOException` или переводит её в ошибку создания заказа."
               }
             },
             {
               "label": "B",
               "order": 1,
-              "text": "JPA-провайдеру не важно наличие у `@Entity` пустого конструктора без аргументов для `newInstance`.",
+              "text": "Найти конструктор с `String.class` и `BigDecimal.class`, передать ссылку и сумму. При `-1` будет `InvocationTargetException`, а `Class.newInstance()` умеет выбрать тот же конструктор по аргументам.",
               "correct": false,
               "sections": {
-                "what_actually": "JPA требует у `@Entity` no-arg constructor: Hibernate создаёт «голый» объект, потом заполняет поля.",
-                "source_of_confusion": "Раз есть конструктор с полями, пустой кажется необязательным.",
-                "if_it_were_true": "Тогда Hibernate не смог бы инстанцировать сущность перед заполнением.",
-                "how_it_should_be": "Пустой конструктор нужен — через него провайдер создаёт объект."
+                "what_actually": "Ветка с `Constructor` описана верно. У `Class.newInstance()` нет параметров для выбора сигнатуры или передачи данных. На показанном `Order` он вызовет `Order()`.",
+                "source_of_confusion": "Совпадение имени `newInstance` маскирует то, что один объект описывает весь класс, а другой конкретный конструктор.",
+                "if_it_were_true": "Если бы `Class.newInstance()` умел выбрать этот конструктор, ему понадобился бы источник для `ref-001` и `99.99`. В показанном API его нет.",
+                "how_it_should_be": "Выберите сигнатуру через `getConstructor` до вызова. Для старого кода, который использовал конструктор без аргументов, замена выглядит как `getDeclaredConstructor().newInstance()` при наличии доступа."
               }
             },
             {
               "label": "C",
               "order": 2,
-              "text": "Объект создают через `getDeclaredConstructor(типы).newInstance(аргументы)`, а старый `Class.newInstance()` объявлен deprecated с Java 9.",
+              "text": "Найти конструктор с `String.class` и `BigDecimal.class`, передать ссылку и сумму. При `-1` будет `InvocationTargetException` с причиной `IOException`, а `Class.newInstance()` вызывает только конструктор без параметров.",
               "correct": true,
               "sections": {
-                "explanation": "`Constructor.newInstance` лишён проблем `Class.newInstance`: тот умел только no-arg и «протаскивал» checked-исключения.",
-                "example": "`getDeclaredConstructor(String.class, BigDecimal.class).newInstance(\"ref-001\", ...)` создаёт объект.",
-                "when_to_apply": "Всегда, когда объект инстанцируют рефлексией — берут `Constructor.newInstance`.",
-                "edge_cases": "Для абстрактного класса или интерфейса будет `InstantiationException`.",
-                "related": "Hibernate создаёт `@Entity` через no-arg constructor, затем заполняет поля."
+                "explanation": "`getConstructor` ищет публичный конструктор по точным типам его параметров. `Constructor.newInstance` передаёт значения в тело и при исключении из тела сообщает о сбое через `InvocationTargetException`. Устаревший с Java 9 `Class.newInstance()` использует доступный конструктор без аргументов и может пропустить его исключение непосредственно.",
+                "example": "Первый вызов ниже создаёт заказ с `ref-001` и суммой `99.99`. Во второй независимой попытке строка выводит `IOException`, а нового заказа вызывающий код не получает.\n\n```java\nvar ctor = Order.class.getConstructor(String.class, java.math.BigDecimal.class);\nOrder order = ctor.newInstance(\"ref-001\", new java.math.BigDecimal(\"99.99\"));\ntry {\n    ctor.newInstance(\"ref-002\", java.math.BigDecimal.valueOf(-1));\n} catch (java.lang.reflect.InvocationTargetException e) {\n    System.out.println(e.getCause().getClass().getSimpleName());\n}\n```",
+                "when_to_apply": "Подход уместен в фабрике, куда тип и сигнатура приходят из настроек. Согласуйте ожидаемые параметры и проверьте доступ при выборе конструктора. Если тип статически известен, обычный `new` даёт компилятору проверить и аргументы, и checked-исключения.",
+                "edge_cases": "Отсутствующую сигнатуру отражает `NoSuchMethodException`, несовместимое значение отражает `IllegalArgumentException`. Найденный конструктор абстрактного класса приводит к `InstantiationException` при вызове. У интерфейса конструкторов нет.",
+                "related": "Jakarta Persistence 3.2 требует у сущности публичного или защищённого конструктора без аргументов. Jackson может выбрать конструктор или фабрику с параметрами, например через `@JsonCreator`. Это контракты конкретных инструментов. [Constructor.newInstance, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Constructor.html#newInstance(java.lang.Object...))."
               }
             },
             {
               "label": "D",
               "order": 3,
-              "text": "Современный способ — `Class.newInstance()`, ведь он поддерживает конструкторы с 1 и более аргументами.",
+              "text": "Найти конструктор с `String.class` и `BigDecimal.class`, передать ссылку и сумму. При `-1` будет `IllegalArgumentException` от рефлексии, а `Class.newInstance()` вызывает только конструктор без параметров.",
               "correct": false,
               "sections": {
-                "what_actually": "`Class.newInstance()` deprecated с Java 9: умеет лишь no-arg и плохо обходится с checked-исключениями.",
-                "source_of_confusion": "Имя `newInstance` короче и кажется основным способом.",
-                "if_it_were_true": "Тогда его не пометили бы устаревшим в пользу `Constructor.newInstance`.",
-                "how_it_should_be": "Современно объект создают через `getDeclaredConstructor(...)` и затем `newInstance(...)`."
+                "what_actually": "`BigDecimal` со значением `-1` соответствует типу параметра. Запрет отрицательной суммы реализован в теле, поэтому рефлексия обернёт `IOException` в `InvocationTargetException`.",
+                "source_of_confusion": "Словосочетание «неверный аргумент» относится и к бизнес-ограничению, и к ошибке вызова. При рефлексии важно, на каком этапе сработала проверка.",
+                "if_it_were_true": "Если бы API сам отклонял отрицательное значение, код конструктора до проверки `signum()` вообще не дошёл бы.",
+                "how_it_should_be": "Различайте неподходящий тип, например `String` вместо `BigDecimal`, и неподходящее значение правильного типа. Только первое приводит здесь к `IllegalArgumentException` от API."
               }
             }
           ]
@@ -551,50 +551,50 @@
             {
               "label": "A",
               "order": 0,
-              "text": "Без явного `@Retention` аннотация по умолчанию `RUNTIME` и потому сразу видна рефлексии.",
+              "text": "`getAnnotation` видит `Tag` и `Marker` на `Parent`, а на `Child` видит `Tag`. `getDeclaredAnnotation` сохраняет результат на `Parent` и возвращает `null` для всех трёх на `Child`.",
               "correct": false,
               "sections": {
-                "what_actually": "По умолчанию политика `CLASS`, а не `RUNTIME`: она есть в байткоде, но рефлексии не видна.",
-                "source_of_confusion": "Раз аннотация «есть в классе», кажется, что она и в рантайме.",
-                "if_it_were_true": "Тогда любую аннотацию можно было бы читать без явного `@Retention`.",
-                "how_it_should_be": "Для чтения рефлексией нужен явный `@Retention(RUNTIME)`."
+                "what_actually": "Без `@Retention` действует `CLASS`. `Marker` может храниться в class-файле, но штатные методы чтения аннотаций через `Class` его не вернут даже на `Parent`.",
+                "source_of_confusion": "Тип аннотации виден в исходнике, а байткод может хранить само применение. Наличие в class-файле легко принять за доступность в рантайм-API.",
+                "if_it_were_true": "Если бы политика по умолчанию была `RUNTIME`, `Parent.class.getAnnotation(Marker.class)` сразу вернул бы значение без изменения объявления `Marker`.",
+                "how_it_should_be": "Для маркера, который читает runtime-сканер, объявите `@Retention(RUNTIME)` и убедитесь, что читаете элемент, на котором он применён."
               }
             },
             {
               "label": "B",
               "order": 1,
-              "text": "Даже `SOURCE`-аннотация вроде `@Override` доступна для чтения через рефлексию в рантайме.",
+              "text": "`getAnnotation` видит только `Tag` на обоих классах. `getDeclaredAnnotation` также видит `Tag` на обоих, потому что `@Inherited` копирует аннотацию при объявлении подкласса.",
               "correct": false,
               "sections": {
-                "what_actually": "`SOURCE`-аннотация в `.class` вообще не попадает — рефлексия её не увидит.",
-                "source_of_confusion": "`@Override` привычна, поэтому кажется доступной везде.",
-                "if_it_were_true": "Тогда `SOURCE` не отличалась бы от `RUNTIME` по видимости.",
-                "how_it_should_be": "`SOURCE` живёт лишь до компиляции; рефлексии доступна только `RUNTIME`."
+                "what_actually": "`Child` не объявляет `Tag`. Поиск через `getAnnotation` добирается до суперкласса, а `getDeclaredAnnotation` проверяет непосредственное наличие.",
+                "source_of_confusion": "Слово «унаследованная» может звучать как «переписанная в метаданные подкласса».",
+                "if_it_were_true": "Если бы происходило копирование, сканер локальных объявлений `Child` видел бы `Tag` даже без явной метки на классе.",
+                "how_it_should_be": "Используйте `getDeclaredAnnotation` для локальных меток, `getAnnotation` для политики с возможным наследованием по суперклассам."
               }
             },
             {
               "label": "C",
               "order": 2,
-              "text": "Политика `@Retention` никак не влияет на то, увидит ли рефлексия эту аннотацию в рантайме.",
+              "text": "`getAnnotation` видит `Tag` и `Draft` на `Parent`, а на `Child` видит `Tag`. `getDeclaredAnnotation` сохраняет результат на `Parent` и возвращает `null` для всех трёх на `Child`.",
               "correct": false,
               "sections": {
-                "what_actually": "`@Retention` определяет всё: рефлексии доступна только политика `RUNTIME`.",
-                "source_of_confusion": "Аннотацию воспринимают как всегда видимую, независимо от политики.",
-                "if_it_were_true": "Тогда `@Override` читалась бы рефлексией наравне с `@Entity`.",
-                "how_it_should_be": "Видимость аннотации в рантайме задаёт именно `@Retention`."
+                "what_actually": "`SOURCE`-аннотация `Draft` не переносится в class-файл. Оба рефлективных метода вернут для неё `null` в обоих классах.",
+                "source_of_confusion": "Средства обработки исходников могут видеть `SOURCE` во время сборки. Из этого легко сделать лишний вывод о рантайме.",
+                "if_it_were_true": "Если бы `Draft` виделась через `getAnnotation`, JVM могла бы вернуть значение, которое компилятор не записал в метаданные класса.",
+                "how_it_should_be": "Читайте `SOURCE` в обработчике аннотаций на этапе компиляции. Для обработки после загрузки класса требуется `RUNTIME`."
               }
             },
             {
               "label": "D",
               "order": 3,
-              "text": "Читают их методом `getAnnotation`, но лишь при условии, что аннотация объявлена с политикой `@Retention(RUNTIME)`.",
+              "text": "`getAnnotation` видит только `Tag` на обоих классах. `getDeclaredAnnotation` видит `Tag` только на `Parent`. Для `Marker` и `Draft` оба способа возвращают `null`.",
               "correct": true,
               "sections": {
-                "explanation": "Только `RUNTIME` доживает до рантайма; `SOURCE` и `CLASS` рефлексии недоступны.",
-                "example": "`@Entity`, `@Autowired`, `@Test` помечены `RUNTIME` — потому и читаются рефлексией.",
-                "when_to_apply": "Если своя аннотация «не читается» — первым делом проверяют `@Retention`.",
-                "edge_cases": "Методы `getAnnotation`/`isAnnotationPresent` есть у `Class`, `Field`, `Method`, `Parameter`.",
-                "related": "`getAnnotations()` возвращает все, включая унаследованные с `@Inherited`."
+                "explanation": "`Tag` доступна в рантайме и наследуется по цепочке суперклассов. У `Child` её на собственном объявлении нет. `Marker` по умолчанию имеет политику `CLASS`, а `Draft` с `SOURCE` исчезает при компиляции.",
+                "example": "`Parent.class.getDeclaredAnnotation(Tag.class)` возвращает экземпляр аннотации, `Child.class.isAnnotationPresent(Tag.class)` возвращает `true`, а `Child.class.getDeclaredAnnotation(Tag.class)` возвращает `null`. Это отличает проверку наличия от проверки места объявления.",
+                "when_to_apply": "При написании сканера сначала определите нужный элемент: `Class`, `Field`, `Method`, `Constructor` или `Parameter`. Для локального правила берите declared-метод. Для аннотации класса с наследуемой политикой используйте обычный поиск.",
+                "edge_cases": "`@Inherited` не переносит аннотацию с интерфейса на реализующий класс или с метода родителя на переопределение. Повторяемые аннотации читайте через `getAnnotationsByType`, если нужны отдельные экземпляры.",
+                "related": "Аннотации использования типа, например `List<@NonNull String>`, ищут через `AnnotatedType`. Аннотация параметра метода берётся с соответствующего `Parameter`. [AnnotatedElement, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AnnotatedElement.html)."
               }
             }
           ]
@@ -611,50 +611,50 @@
             {
               "label": "A",
               "order": 0,
-              "text": "Через `getGenericType()` и каст к `ParameterizedType`, затем `getActualTypeArguments()`, а сигнатуры полей переживают type erasure.",
-              "correct": true,
+              "text": "`getGenericType()` всех трёх полей возвращает `Class`, поскольку стирание удаляет аргументы. У обычного `ArrayList` объектный параметр `String` тоже недоступен.",
+              "correct": false,
               "sections": {
-                "explanation": "Erasure стирает типы не везде: объявления полей и сигнатуры хранятся в атрибуте `Signature`.",
-                "example": "`getGenericType()` поля `List<String>` через `getActualTypeArguments()[0]` даёт `String`.",
-                "when_to_apply": "Когда нужен параметр типа поля или суперкласса — читают generic-сигнатуру.",
-                "edge_cases": "Jackson применяет тот же приём в `new TypeReference<List<User>>() {}` через `getGenericSuperclass()`.",
-                "related": "Для значений erasure реальна: `new ArrayList<String>()` в рантайме просто `ArrayList`."
+                "what_actually": "У обычного экземпляра действительно нет привязанного к нему `String`. Однако атрибут `Signature` хранит параметризованные объявления `names` и `cache`, и отражение полей возвращает `ParameterizedType`.",
+                "source_of_confusion": "Единое представление `List` в сигнатуре JVM можно принять за отсутствие любых дополнительных сведений о типах в class-файле.",
+                "if_it_were_true": "Если бы объявления тоже теряли аргументы полностью, сериализатор видел бы только `Map` и не смог бы выбрать маппинг значения `List<Integer>` по полю.",
+                "how_it_should_be": "Для объявления вызывайте `Field.getGenericType()` и проверяйте вид `Type`. Для значения без такого контекста передавайте схему типа отдельно."
               }
             },
             {
               "label": "B",
               "order": 1,
-              "text": "Из-за type erasure generic-типы объявленных полей в рантайме прочитать вообще нельзя.",
-              "correct": false,
+              "text": "`getGenericType()` полей `names` и `cache` даёт `ParameterizedType` с аргументами объявления, а у `raw` возвращает `List.class`. Обычный экземпляр `ArrayList` не даёт аргумент `String`.",
+              "correct": true,
               "sections": {
-                "what_actually": "Erasure стирает не везде: generic поля читаются через `getGenericType()`.",
-                "source_of_confusion": "Про type erasure помнят как про «стирает всё».",
-                "if_it_were_true": "Тогда Jackson не смог бы разбирать `TypeReference<List<User>>`.",
-                "how_it_should_be": "Сигнатуры полей и суперкласса сохраняются в метаданных."
+                "explanation": "`Signature` сохраняет сведения об объявлении. `getActualTypeArguments()` у `names` даёт `String.class`, а у `cache` значение карты представлено ещё одним `ParameterizedType`, у которого можно извлечь `Integer.class`.",
+                "example": "На показанных полях результат следующий. Если заменить `cache` на `raw`, проверка `instanceof` не войдёт в блок.\n\n```java\nvar field = UserRepository.class.getDeclaredField(\"cache\");\nif (field.getGenericType() instanceof java.lang.reflect.ParameterizedType map\n        && map.getActualTypeArguments()[1] instanceof java.lang.reflect.ParameterizedType list) {\n    System.out.println(list.getActualTypeArguments()[0]); // class java.lang.Integer\n}\n```",
+                "when_to_apply": "Читайте generic-метаданные при построении сериализатора или маппера, когда доступно исходное объявление. У метода аналогичный источник для формальных параметров даёт `getGenericParameterTypes()`.",
+                "edge_cases": "Описание типа переменной `T` может быть `TypeVariable`, аргумент `? extends Number` может быть `WildcardType`, а `T[]` может быть `GenericArrayType`. Даже вложенные аргументы проверяйте по фактическому виду `Type`.",
+                "related": "Анонимный подкласс `new TypeReference<List<User>>() {}` сохраняет конкретный аргумент в объявлении generic-суперкласса. Jackson извлекает его через `getGenericSuperclass()`. [Field.getGenericType, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Field.html#getGenericType())."
               }
             },
             {
               "label": "C",
               "order": 2,
-              "text": "У созданного значения `new ArrayList<String>()` в рантайме якобы сохраняется и его параметр типа `String`.",
+              "text": "`getGenericType()` полей `names` и `cache` даёт `ParameterizedType`, а у `raw` возвращает `List.class`. Сам экземпляр `ArrayList<String>` тоже хранит `String` для чтения через `getClass()`.",
               "correct": false,
               "sections": {
-                "what_actually": "Для значений erasure реальна: у `new ArrayList<String>()` в рантайме просто `ArrayList`.",
-                "source_of_confusion": "Раз generic-типы полей читаются, кажется, что и у значений тоже.",
-                "if_it_were_true": "Тогда не понадобился бы трюк `TypeReference` для передачи типа.",
-                "how_it_should_be": "Параметр сохраняется у объявлений полей и сигнатур, но не у значений."
+                "what_actually": "`instance.getClass()` возвращает `ArrayList.class`. Например, `getTypeParameters()` у этого класса показывает формальную переменную `E`, общую для всех параметризаций.",
+                "source_of_confusion": "Параметр `String` проверен компилятором в выражении `new`. Это не создаёт отдельную форму класса для каждого аргумента.",
+                "if_it_were_true": "Если бы привязка хранилась в объекте, `new ArrayList<String>()` и `new ArrayList<Integer>()` позволили бы восстановить разные типы элементов даже до вставки первого значения.",
+                "how_it_should_be": "Передавайте `Type` явно или берите конкретное объявление поля, параметра либо generic-суперкласса. Не выводите тип пустого списка по исследованию самого объекта."
               }
             },
             {
               "label": "D",
               "order": 3,
-              "text": "Чтобы получить параметр, результат `getGenericType()` кастуют к `Class`, а не к `ParameterizedType`.",
+              "text": "`getGenericType()` всех трёх полей можно привести к `ParameterizedType`. У `raw` массив аргументов будет пустым, а обычный `ArrayList` не даёт параметр `String`.",
               "correct": false,
               "sections": {
-                "what_actually": "Результат `getGenericType()` кастуют к `ParameterizedType`, а не к `Class`.",
-                "source_of_confusion": "Привычно каждое поле связывать с объектом `Class`.",
-                "if_it_were_true": "Тогда `getActualTypeArguments()` было бы неоткуда вызвать.",
-                "how_it_should_be": "Каст идёт к `ParameterizedType`, у него и берут аргументы типа."
+                "what_actually": "Для `raw` возвращается `List.class`, который реализует `Type`, но не `ParameterizedType`. Прямое приведение здесь завершится `ClassCastException`.",
+                "source_of_confusion": "Название `getGenericType` может создать ожидание одного конкретного подтипа результата. Контракт возвращает общий интерфейс `Type`.",
+                "if_it_were_true": "Если бы raw-тип описывался как параметризованный с пустым массивом, один путь обработки параметров подходил бы всем трём полям.",
+                "how_it_should_be": "Сначала распознайте `ParameterizedType` и только потом вызовите `getActualTypeArguments()`. Отдельная ветка для `Class<?>` может хранить raw-тип без сведений об аргументах."
               }
             }
           ]
@@ -671,50 +671,50 @@
             {
               "label": "A",
               "order": 0,
-              "text": "Каждому методу прокси назначают свой отдельный обработчик вызовов, а не один общий.",
-              "correct": false,
+              "text": "`Proxy` реализует `OrderService`. Один `InvocationHandler` получает метод и аргументы, логирует и делегирует. `clearCache()` у прокси отсутствует, поскольку он не входит в интерфейс.",
+              "correct": true,
               "sections": {
-                "what_actually": "Все вызовы прокси идут в один `InvocationHandler.invoke`, а не в отдельные обработчики.",
-                "source_of_confusion": "Разное поведение методов подсказывает мысль о разных обработчиках.",
-                "if_it_were_true": "Тогда терялся бы смысл единой точки перехвата вызовов.",
-                "how_it_should_be": "Один `InvocationHandler` принимает `method` и разводит логику внутри."
+                "explanation": "Прокси создают из списка интерфейсов и присоединяют к нему обработчик. При `createOrder` обработчик получает `Method` интерфейса и аргумент `ref`, а уже он вызывает реальный сервис. Класс реализации не определяет набор интерфейсных методов прокси.",
+                "example": "Обработчик ниже пишет имя метода, вызывает цель и возвращает её идентификатор заказа. Если цель бросит `IOException`, клиент получит именно её, поскольку интерфейс объявляет этот тип, а обработчик разворачивает обёртку.\n\n```java\nOrderService proxy = (OrderService) java.lang.reflect.Proxy.newProxyInstance(\n    OrderService.class.getClassLoader(),\n    new Class<?>[] { OrderService.class },\n    (self, method, args) -> {\n        System.out.println(method.getName());\n        try {\n            return method.invoke(realOrderService, args);\n        } catch (java.lang.reflect.InvocationTargetException e) {\n            throw e.getCause();\n        }\n    });\nString id = proxy.createOrder(\"ref-001\");\n```",
+                "when_to_apply": "Выбирайте интерфейсный прокси, когда клиенты работают через интерфейс и одно место должно обрабатывать логирование или другую сквозную логику. Загрузчик должен видеть переданные интерфейсы.",
+                "edge_cases": "`equals`, `hashCode` и `toString` тоже направляются в обработчик. Для default-метода можно явно выбрать `InvocationHandler.invokeDefault`. Checked-исключение вне контракта интерфейса приводит к `UndeclaredThrowableException`. [Proxy, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Proxy.html).",
+                "related": "Классовый прокси Spring AOP использует подкласс. `final`-класс нельзя наследовать, `final`-метод нельзя перехватить через переопределение. В Spring Boot 3.5 по умолчанию выбираются классовые AOP-прокси. При подходящем интерфейсе `spring.aop.proxy-target-class=false` позволяет выбрать JDK-прокси. [Spring Boot 3.5, AOP](https://docs.spring.io/spring-boot/3.5/reference/features/aop.html)."
               }
             },
             {
               "label": "B",
               "order": 1,
-              "text": "Создаёт объект, реализующий интерфейсы, и шлёт вызовы в `InvocationHandler.invoke`, но работает лишь с интерфейсами.",
-              "correct": true,
+              "text": "`Proxy` наследует `RealOrderService` и реализует `OrderService`. Один `InvocationHandler` логирует и делегирует. `clearCache()` доступен как унаследованный метод реализации.",
+              "correct": false,
               "sections": {
-                "explanation": "Прокси добавляет поведение (логирование, транзакции) без правки исходного кода — основа AOP.",
-                "example": "`Proxy.newProxyInstance(loader, new Class<?>[]{OrderService.class}, handler)` создаёт прокси.",
-                "when_to_apply": "Когда у цели есть интерфейс — Spring AOP по умолчанию берёт JDK-прокси.",
-                "edge_cases": "Класс без интерфейса проксируют через CGLIB — наследованием.",
-                "related": "Отсюда ограничение CGLIB: `final`-классы и `final`-методы переопределить нельзя."
+                "what_actually": "У JDK-прокси суперкласс `java.lang.reflect.Proxy`. Методы цели не наследуются, а `RealOrderService` нужен только в коде делегирования.",
+                "source_of_confusion": "Классовые прокси действительно получают методы через наследование. Название «прокси» используется и там, и в API интерфейсных прокси.",
+                "if_it_were_true": "Если бы прокси наследовал `RealOrderService`, приведение к этому классу и вызов `clearCache()` были бы возможны.",
+                "how_it_should_be": "Если операцию должны видеть клиенты, добавьте управляемый интерфейс и включите его в список прокси. Возможность классового проксирования зависит от ограничений наследования."
               }
             },
             {
               "label": "C",
               "order": 2,
-              "text": "JDK-прокси через `Proxy` оборачивает любой класс, даже если у того нет ни одного интерфейса.",
+              "text": "`Proxy` реализует `OrderService` и сам делегирует его методы реальному сервису. `InvocationHandler` только логирует, а `clearCache()` остаётся доступен лишь в реализации.",
               "correct": false,
               "sections": {
-                "what_actually": "JDK-прокси работает только с интерфейсами; класс без интерфейса им не обернуть.",
-                "source_of_confusion": "Прокси кажется универсальной обёрткой для любого объекта.",
-                "if_it_were_true": "Тогда CGLIB был бы не нужен для классов без интерфейсов.",
-                "how_it_should_be": "Для класса без интерфейса Spring использует CGLIB."
+                "what_actually": "`Proxy.newProxyInstance` получает обработчик, интерфейсы и загрузчик. Объект реального сервиса API не получает. Выбор цели и возврат результата определяет обработчик.",
+                "source_of_confusion": "В конфигурации Spring целевой бин часто задают отдельно, поэтому автоматическое делегирование можно ошибочно приписать базовому JDK API.",
+                "if_it_were_true": "Если бы вызов цели был встроен в `Proxy`, даже обработчик, который только пишет событие и возвращает `null`, всё равно создал бы заказ.",
+                "how_it_should_be": "Сохраните ссылку на цель в замыкании обработчика и верните результат `method.invoke(realOrderService, args)`. Для declared checked-исключений разворачивайте причину."
               }
             },
             {
               "label": "D",
               "order": 3,
-              "text": "Прокси через CGLIB свободно оборачивает даже `final`-классы и спокойно переопределяет их `final`-методы.",
+              "text": "`Proxy` реализует `OrderService` и передаёт вызовы обработчику для логирования и делегирования. `clearCache()` отсутствует в интерфейсе, но прокси опубликует его для рефлективного вызова.",
               "correct": false,
               "sections": {
-                "what_actually": "CGLIB порождает наследника, поэтому `final`-классы и `final`-методы проксировать нельзя.",
-                "source_of_confusion": "CGLIB мощнее JDK-прокси, отсюда иллюзия «может всё».",
-                "if_it_were_true": "Тогда `final` не мешал бы переопределению методов.",
-                "how_it_should_be": "`final`-класс не наследуется, а `final`-метод не переопределяется."
+                "what_actually": "Рефлексия на классе прокси не увидит `clearCache`, потому что генерируемая реализация не объявляет этот метод. Для объекта цели операция по-прежнему существует.",
+                "source_of_confusion": "Обработчик держит ссылку на реализацию и может вызвать её дополнительные операции из собственного кода. Это не добавляет такие операции классу прокси.",
+                "if_it_were_true": "Если бы прокси публиковал методы делегата, `proxy.getClass().getMethod(\"clearCache\")` нашёл бы `Method`, хотя целевая реализация вообще не передаётся в `newProxyInstance`.",
+                "how_it_should_be": "Отдельно определите внешний контракт прокси и объект делегирования. Для доступного клиенту `clearCache` нужен интерфейс, который этот метод объявляет, либо другой объект."
               }
             }
           ]
@@ -731,50 +731,50 @@
             {
               "label": "A",
               "order": 0,
-              "text": "Reflective-вызов по скорости не отличается от прямого — JIT инлайнит его точно так же.",
+              "text": "Повторное использование `Method` убирает поиск, поэтому выигрыш в JDK 25 можно вычислить по времени поиска в JDK 17. На целевой JDK достаточно измерить только прямой вызов.",
               "correct": false,
               "sections": {
-                "what_actually": "`method.invoke()` в 20-100 раз медленнее: его нельзя инлайнить, JIT не «схлопывает» вызов.",
-                "source_of_confusion": "Кажется, что после разогрева JVM разница исчезает.",
-                "if_it_were_true": "Тогда рефлексию можно было бы звать в любом горячем цикле.",
-                "how_it_should_be": "Reflective-вызов заметно дороже прямого и не инлайнится."
+                "what_actually": "Переиспользование действительно убирает повторный поиск. Но цена поиска и вызова, а также оптимизация всего пути могут измениться при переносе между JDK.",
+                "source_of_confusion": "Разделить поиск и вызов полезно для эксперимента. Это не делает их стоимость константой между версиями и формами хранения метаданных.",
+                "if_it_were_true": "Если бы стоимость поиска переносилась без изменений, замеры этого этапа на разных JDK при одинаковой нагрузке всегда давали бы одинаковое значение.",
+                "how_it_should_be": "Измерьте оба пути целиком на JDK 25 и отдельно исследуйте поиск и вызов. Числа с JDK 17 оставьте базой для сравнения миграции."
               }
             },
             {
               "label": "B",
               "order": 1,
-              "text": "Ошибки в именах и типах рефлексия ловит заранее, ещё на этапе компиляции кода.",
+              "text": "Повторное использование `Method` сохраняет поиск по имени внутри каждого `invoke`. На JDK 25 достаточно один раз измерить вызов, поскольку варианты выполняют одинаковую работу.",
               "correct": false,
               "sections": {
-                "what_actually": "У рефлексии нет проверок на компиляции — ошибки в именах и типах вылезают в рантайме.",
-                "source_of_confusion": "Привыкли, что компилятор ловит опечатки в вызовах.",
-                "if_it_were_true": "Тогда переименование метода IDE не ломало бы reflective-код молча.",
-                "how_it_should_be": "Обращение по строковому имени проверяется только в рантайме."
+                "what_actually": "`Method` уже описывает выбранную цель. `invoke` сохраняет затраты своей формы вызова, но заново вызывать `getMethod` по строке этот путь не обязан.",
+                "source_of_confusion": "Вызов по-прежнему проверяет совместимость аргументов и участвует в диспетчеризации. Эти операции легко спутать с поиском метода по имени.",
+                "if_it_were_true": "Если бы повторный поиск оставался, трасса второго пути продолжала бы показывать поиск `getMethod` на каждый запрос, даже когда код сохранил результат заранее.",
+                "how_it_should_be": "Отдельно считайте операции разрешения имени и операции вызова. Сравнивайте пути на одинаковых входах после прогрева и учитывайте выбранную форму хранения `Method`."
               }
             },
             {
               "label": "C",
               "order": 2,
-              "text": "Рефлексию нормально применять в hot path бизнес-логики, где метод зовётся миллионы раз.",
+              "text": "Повторное использование `Method` убирает повторный поиск, а горячий вызов JDK 25 гарантированно сравняется с прямым. Для оценки достаточно замерить только поиск по строковому имени.",
               "correct": false,
               "sections": {
-                "what_actually": "В hot path рефлексию не применяют — там она недопустимо медленна.",
-                "source_of_confusion": "Раз фреймворки её используют, кажется, что можно везде.",
-                "if_it_were_true": "Тогда миллионы reflective-вызовов не били бы по производительности.",
-                "how_it_should_be": "Во фреймворках тяжёлый самоанализ делается однократно и кешируется."
+                "what_actually": "JDK 25 может хорошо оптимизировать некоторые формы вызова, но гарантии совпадения с прямым вызовом нет. Стоимость зависит, например, от того, может ли JIT считать отражённый объект константой.",
+                "source_of_confusion": "JEP 416 перевёл core reflection на method handles. Из общих внутренних механизмов легко вывести равную производительность всех точек вызова.",
+                "if_it_were_true": "Если бы равенство было гарантировано, способ хранения `Method` и профиль разогрева не влияли бы на разницу с прямым вызовом.",
+                "how_it_should_be": "Замерьте прямой вызов и вызов сохранённого `Method` на JDK 25 с одинаковым результатом. Отдельно измерьте вариант, который ищет метод каждый раз."
               }
             },
             {
               "label": "D",
               "order": 3,
-              "text": "Медленнее прямого вызова, без проверок типов и хрупкая, во фреймворках терпима благодаря кешированию.",
+              "text": "Повторное использование `Method` убирает поиск на каждом запросе. Численный выигрыш и стоимость отражённого вызова нужно измерить на целевой JDK с тем же телом и формой вызова.",
               "correct": true,
               "sections": {
-                "explanation": "Рефлексия жертвует производительностью, типобезопасностью и читаемостью ради гибкости.",
-                "example": "`method.invoke()` в 20-100 раз медленнее прямого вызова: lookup плюс упаковка аргументов.",
-                "when_to_apply": "Уместна во фреймворках и точечно в тестах, но не в горячей бизнес-логике.",
-                "edge_cases": "В GraalVM native image reflective-вызовы теряются без `reflect-config.json`.",
-                "related": "Переименование поля рефакторингом IDE молча ломает обращение по строковому имени."
+                "explanation": "Повторный `getMethod` по имени и типам представляет отдельную работу. После её удаления остаётся `invoke` с адаптацией аргументов и собственными проверками. Начиная с JDK 18 реализация OpenJDK использует method handles, поэтому механически переносить оценки с JDK 17 нельзя. [JEP 416](https://openjdk.org/jeps/416).",
+                "example": "В простом эксперименте JMH сравните три операции над одним `Calculator`: прямой `add`, `cached.invoke` и `getMethod(...).invoke`. Используйте результат в бенчмарке и запускайте каждый вариант с прогревом. В первой и второй операциях поиска по строке в коде нет, а замер покажет фактическую разницу между всеми путями.",
+                "when_to_apply": "Кешируйте метаданные, если повторяется одна сигнатура и жизненный цикл кеша согласован с жизненным циклом типа. Из строкового имени ошибка после переименования может попасть только в рантайм. Разрешение ссылок при старте помогает обнаружить её раньше.",
+                "edge_cases": "Стабильный `static final Method` и `Method` из изменяемой таблицы могут оптимизироваться по-разному. Долгоживущая сильная ссылка на метаданные способна удержать загрузчик выгружаемого плагина. Проверьте владельца кеша при проектировании.",
+                "related": "При сборке Native Image для некоторых динамических обращений нужны reachability metadata или поддержка сборочного инструмента. Профиль обычной JVM не проверяет доступность класса или члена в таком образе. [GraalVM JDK 25, Reachability Metadata](https://www.graalvm.org/jdk25/reference-manual/native-image/metadata/)."
               }
             }
           ]
@@ -791,50 +791,50 @@
             {
               "label": "A",
               "order": 0,
-              "text": "Метод `AccessibleObject` снимает проверку модификаторов доступа, а в Java 9+ без открытого пакета бросит `InaccessibleObjectException`.",
-              "correct": true,
+              "text": "Для `age` все операции успешны. Для `name` одного `exports` тоже хватает: `setAccessible(true)` и `trySetAccessible()` откроют запись, а `opens` ничего не изменит.",
+              "correct": false,
               "sections": {
-                "explanation": "`AccessibleObject` — родитель `Field`, `Method`, `Constructor`; метод снимает проверку доступа.",
-                "example": "После `field.setAccessible(true)` можно читать и писать закрытое поле.",
-                "when_to_apply": "В модулях Java 9+ для закрытого пакета нужен `--add-opens` или `open module`.",
-                "edge_cases": "Обход доступа позволяет менять даже `final`-поля — это риск в недоверенной среде.",
-                "related": "Поиск члена и `setAccessible` недёшевы, поэтому фреймворки кешируют результат."
+                "what_actually": "Экспорт покрывает показанный публичный `age`. У `name` обычная запись даёт `IllegalAccessException`, подавление проверки через `setAccessible(true)` бросает `InaccessibleObjectException`, а пробный метод возвращает `false`.",
+                "source_of_confusion": "Если класс публичен и доступен в исходнике, хочется считать его пакет доступным и для чтения всех внутренних деталей. JPMS даёт разные настройки публичного и глубокого доступа.",
+                "if_it_were_true": "Если бы экспорт позволял открыть `name`, автор `demo.domain` не мог бы предоставить публичный `User` и одновременно закрыть его private-поля для стороннего модуля.",
+                "how_it_should_be": "Оставьте `exports` для публичного API. Для приватного поля используйте `opens demo.model to demo.tool`, если владелец пакета намеренно разрешает этот доступ."
               }
             },
             {
               "label": "B",
               "order": 1,
-              "text": "Вызов `setAccessible(true)` разрешает лишь чтение `private`-полей, но не запись и не вызов методов.",
-              "correct": false,
+              "text": "Для `age` запись доступна сразу, оба способа подавления проверки сработают. Для `name` при одном `exports` запись и `setAccessible(true)` дадут разные ошибки, `trySetAccessible()` вернёт `false`. После `opens` можно открыть доступ и записать.",
+              "correct": true,
               "sections": {
-                "what_actually": "`setAccessible(true)` открывает и запись полей, и вызов `private`/`protected`-методов.",
-                "source_of_confusion": "«Accessible» звучит как «доступный для чтения».",
-                "if_it_were_true": "Тогда через рефлексию нельзя было бы вызвать закрытый метод.",
-                "how_it_should_be": "Метод снимает проверку доступа целиком — и на чтение/запись, и на вызов."
+                "explanation": "`age` публичен в публичном классе экспортированного пакета. Для `name` обычный `Field.set` выдаёт `IllegalAccessException`. Попытка подавить проверку через `setAccessible(true)` даёт `InaccessibleObjectException`, а через `trySetAccessible()` возвращает `false`. Квалифицированное `opens` позволяет подавить проверку именно вызывающему модулю.",
+                "example": "Из `demo.tool` следующий код пишет `31` в обоих запусках. При одном `exports` приватное поле остаётся прежним. После добавления `opens` оно получит `Alice`.\n\n```java\nvar age = User.class.getField(\"age\");\nvar name = User.class.getDeclaredField(\"name\");\nage.setInt(user, 31);\nif (name.trySetAccessible()) {\n    name.set(user, \"Alice\");\n}\n```",
+                "when_to_apply": "Подавление проверки уместно для согласованного маппинга, когда владелец модуля разрешил доступ определённому инструменту. Точечное открытие задаётся дескриптором или флагом `--add-opens demo.domain/demo.model=demo.tool`. Такое открытие позволяет обходить инварианты, защищённые публичными методами.",
+                "edge_cases": "В Java 25 открытие поля не разрешает запись в `static final` и `final`-поля record или скрытого класса. Для обычных изменяемых через reflection экземплярных `final` действуют отдельные условия. В JDK 26 по JEP 500 запись обычного `final` без нужного разрешения по умолчанию вызывает предупреждение. Одного `--add-opens` для разрешённой мутации недостаточно. [JEP 500](https://openjdk.org/jeps/500).",
+                "related": "`AccessibleObject` описывает подавление проверки для конкретного `Field`, `Method` или `Constructor`. `canAccess` проверяет доступ с учётом получателя. JEP 403 убрал массовое открытие внутренних пакетов JDK через `--illegal-access`, сохранив точечный `--add-opens`. [AccessibleObject, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AccessibleObject.html)."
               }
             },
             {
               "label": "C",
               "order": 2,
-              "text": "В Java 9+ `setAccessible(true)` открывает любой пакет любого модуля без каких-либо ограничений.",
+              "text": "Для `age` запись и оба способа подавления проверки потребуют `opens`. Для `name` при одном `exports` всё закрыто, а после `opens` можно открыть доступ к обоим полям.",
               "correct": false,
               "sections": {
-                "what_actually": "Если модуль не открыл пакет, `setAccessible(true)` бросит `InaccessibleObjectException`.",
-                "source_of_confusion": "Раньше `setAccessible` действительно открывал почти всё.",
-                "if_it_were_true": "Тогда система модулей Java 9+ не давала бы никакой изоляции.",
-                "how_it_should_be": "Для закрытого пакета нужен явный `--add-opens`."
+                "what_actually": "При одном `exports` публичный `age` уже доступен из `demo.tool`. `setAccessible(true)` для такого члена также разрешён, а `trySetAccessible()` вернёт `true`.",
+                "source_of_confusion": "Для приватного поля открытие пакета нужно. Ошибка возникает при переносе этой предпосылки на публичный член публичного типа из экспортированного пакета.",
+                "if_it_were_true": "Если бы и `age` зависел от `opens`, обычная запись через `Field` была бы закрыта даже для члена, который клиент вправе записывать по публичному контракту.",
+                "how_it_should_be": "Оценивайте видимость каждого члена отдельно. Публичный `age` в этом сценарии меняйте напрямую через `Field.setInt`, а для записи `name` проверьте открытие пакета."
               }
             },
             {
               "label": "D",
               "order": 3,
-              "text": "Полученные объекты `Field` и `Method` заметно дешевле пересоздавать заново на каждый вызов, чем однажды кешировать.",
+              "text": "Для `age` запись доступна сразу, оба способа подавления проверки сработают. Для `name` при одном `exports` доступ закрыт. После `opens` можно открыть чтение `name`, но запись всегда останется запрещена из-за `private`.",
               "correct": false,
               "sections": {
-                "what_actually": "Поиск члена и `setAccessible` дороги, поэтому `Field`/`Method` кешируют и переиспользуют.",
-                "source_of_confusion": "Пересоздание объекта кажется дешевле хранения ссылки.",
-                "if_it_were_true": "Тогда рефлексия была бы недопустимо медленной под нагрузкой.",
-                "how_it_should_be": "Найденные объекты кладут, например, в `ConcurrentHashMap`."
+                "what_actually": "После квалифицированного `opens` можно включить подавление проверки и записать показанное обычное поле `name`. `private` сам по себе не сохраняет запрет записи после успешного открытия.",
+                "source_of_confusion": "У некоторых `final`-полей действительно возможен рефлективный доступ только для чтения. Это отдельное свойство поля, а не общее поведение для `private`.",
+                "if_it_were_true": "Если бы подавление проверки давало только чтение, `name.get(user)` с открытым доступом работал бы, а `name.set(user, \"Alice\")` всегда завершался бы отказом в доступе.",
+                "how_it_should_be": "После успешного открытия проверьте изменяемость поля и совместимость значения. Если доступ нужен только для чтения, поддерживайте это ограничение в вызывающем API."
               }
             }
           ]
@@ -851,50 +851,50 @@
             {
               "label": "A",
               "order": 0,
-              "text": "Найденные объекты `Method` и `Field` фреймворк не кеширует, а ищет заново при каждом обращении.",
+              "text": "Spring рефлексивно находит и меняет поле для каждого prototype-объекта, потому что `InjectionMetadata` привязан к экземпляру. Геттер Lombok уже сгенерирован при сборке.",
               "correct": false,
               "sections": {
-                "what_actually": "Фреймворк кеширует найденные `Method`/`Field`, иначе рефлексия была бы слишком медленной.",
-                "source_of_confusion": "Раз поиск делается динамически, кажется, что он повторяется всякий раз.",
-                "if_it_were_true": "Тогда каждый вызов бина требовал бы дорогого повторного поиска.",
-                "how_it_should_be": "`ReflectionUtils` хранит найденное в `ConcurrentHashMap`."
+                "what_actually": "Кеш процессора связан с именем бина или резервным ключом на основе класса, а не с каждым экземпляром. Поле можно найти один раз и переиспользовать метаданные при следующем создании.",
+                "source_of_confusion": "У prototype каждый вызов даёт новый экземпляр. Независимость объектов легко принять за обязанность повторить сканирование их одинакового класса.",
+                "if_it_were_true": "Если бы метаданные были уникальны для каждого объекта, второе создание при той же конфигурации вновь обходило бы поля класса в поисках `@Autowired`.",
+                "how_it_should_be": "Переиспользуйте план внедрения по типу или определению бина. Применяйте этот план к каждому новому объекту и передавайте актуальную зависимость."
               }
             },
             {
               "label": "B",
               "order": 1,
-              "text": "Фреймворк по аннотациям находит точки расширения и подключается рефлексией, а самоанализ однократен и кешируется.",
-              "correct": true,
+              "text": "Spring кеширует метаданные поля и записывает зависимость только в первый prototype. Второй получает готовое значение благодаря запомненному `Field`. Геттер Lombok уже сгенерирован при сборке.",
+              "correct": false,
               "sections": {
-                "explanation": "Общий паттерн: по аннотациям найти точки расширения и подключиться к ним рефлексией.",
-                "example": "Для `@Autowired` Spring в цикле по полям вызывает `setAccessible(true)` и `field.set(bean, dep)`.",
-                "when_to_apply": "При старте контекста, когда бины связываются и маппинги строятся один раз.",
-                "edge_cases": "Найденные `Method`/`Field` `ReflectionUtils` кеширует в `ConcurrentHashMap`.",
-                "related": "Lombok и MapStruct решают задачу иначе — генерацией кода при сборке (APT)."
+                "what_actually": "`Field` описывает член, а значение поля хранится в каждом экземпляре. `AutowiredAnnotationBeanPostProcessor` применяет внедрение и ко второму объекту.",
+                "source_of_confusion": "Если зависимость singleton, оба экземпляра могут получить одну ссылку. Это легко принять за автоматическое наследование записанного значения.",
+                "if_it_were_true": "При такой гипотезе второй объект с начальным `null` либо остался бы без зависимости, либо стал бы разделять хранилище поля первого объекта.",
+                "how_it_should_be": "Различайте кеш метаданных, разрешение зависимости и присваивание. У одинакового `Field` меняется получатель операции, поэтому каждый новый экземпляр заполняется отдельно."
               }
             },
             {
               "label": "C",
               "order": 2,
-              "text": "Spring выполняет рефлективный самоанализ бинов заново на каждый входящий запрос, а не при старте.",
-              "correct": false,
+              "text": "Spring может переиспользовать `InjectionMetadata` с найденным полем и выполняет внедрение для каждого prototype-объекта. Геттер Lombok появляется при компиляции.",
+              "correct": true,
               "sections": {
-                "what_actually": "Самоанализ Spring делает однократно при старте контекста, а не на каждый запрос.",
-                "source_of_confusion": "Кажется, что связывание бинов идёт при каждом обращении.",
-                "if_it_were_true": "Тогда рефлексия убивала бы производительность на каждом запросе.",
-                "how_it_should_be": "Найденные `Method`/`Field` кешируются и переиспользуются в рантайме."
+                "explanation": "`AutowiredAnnotationBeanPostProcessor` в Spring 6.2.19 отделяет поиск точек внедрения от их использования. Для одного имени бина и того же класса метаданные можно взять из кеша. Процессор получает зависимость и устанавливает значение в поле каждого нового экземпляра. [AutowiredAnnotationBeanPostProcessor 6.2.19](https://github.com/spring-projects/spring-framework/blob/v6.2.19/spring-beans/src/main/java/org/springframework/beans/factory/annotation/AutowiredAnnotationBeanPostProcessor.java).",
+                "example": "Если дважды вызвать `context.getBean(\"worker\", Worker.class)` для prototype `worker` с полем `@Autowired Clock clock`, будут два разных `Worker` с заполненным `clock`. При singleton-зависимости обе ссылки на `Clock` могут быть одинаковыми, хотя присваивания произошли для двух объектов.",
+                "when_to_apply": "При разборе поведения контейнера отдельно смотрите момент построения метаданных и момент создания объекта. Первый запрос prototype может прийти после старта. Кеш на уровне определения помогает не искать одно и то же поле всякий раз.",
+                "edge_cases": "Переиспользование метаданных не фиксирует область жизни зависимости. Если сама зависимость имеет prototype scope и при каждом разрешении создаётся заново, два внедрения могут получить разные объекты. Контейнер также может разрешать зависимость по кешированному описанию или короткому пути.",
+                "related": "Lombok и MapStruct создают код во время сборки. Hibernate и Jackson могут исследовать метаданные в рантайме, а момент и область кеширования зависят от подсистемы. [Lombok, Getter/Setter](https://projectlombok.org/features/GetterSetter)."
               }
             },
             {
               "label": "D",
               "order": 3,
-              "text": "Lombok подключается к вашим классам через рефлексию в рантайме, наравне со Spring и Hibernate.",
+              "text": "Spring кеширует метаданные поля и применяет внедрение к каждому prototype. Lombok создаёт геттер при первом вызове с помощью отражения и затем тоже кеширует его описание.",
               "correct": false,
               "sections": {
-                "what_actually": "Lombok — это APT-процессор: нужный код он генерирует при сборке, а не достаёт рефлексией.",
-                "source_of_confusion": "Lombok обрабатывает те же аннотации, поэтому кажется рефлексией.",
-                "if_it_were_true": "Тогда сгенерированные Lombok методы возникали бы во время работы программы, а не при её компиляции.",
-                "how_it_should_be": "Рефлексией в рантайме пользуются Spring и Hibernate; Lombok встраивает код при сборке."
+                "what_actually": "Часть про Spring соответствует сценарию. Геттер Lombok присутствует в скомпилированном классе, и обычный вызов не добавляет метод во время выполнения.",
+                "source_of_confusion": "Оба инструмента читают аннотации и уменьшают объём ручного кода. Различие состоит в этапе, на котором это происходит.",
+                "if_it_were_true": "Если бы геттер появлялся лишь после первого вызова приложения, компилятор другого класса не мог бы проверить обращение к нему заранее по готовому типу.",
+                "how_it_should_be": "Проверяйте генерацию геттера по результату сборки, например через `javap`. Обнаружение `@Autowired` в JVM разбирайте в постпроцессоре Spring."
               }
             }
           ]
@@ -911,50 +911,50 @@
             {
               "label": "A",
               "order": 0,
-              "text": "Механизм `MethodHandle` на деле заметно медленнее обычной рефлексии и совсем не поддаётся JIT-оптимизации.",
+              "text": "В `a` и `c` будет `\"Hel\"`, а `b` получит `WrongMethodTypeException`. Доступ к цели проверяется при поиске и повторно при каждом вызове.",
               "correct": false,
               "sections": {
-                "what_actually": "`MethodHandle` близок к прямому вызову после разогрева и может быть инлайнен JVM.",
-                "source_of_confusion": "Низкоуровневый API кажется медленнее удобной рефлексии.",
-                "if_it_were_true": "Тогда его не выбирали бы для горячего пути.",
-                "how_it_should_be": "JVM рассматривает `MethodHandle` как то, что можно оптимизировать."
+                "what_actually": "Исходы трёх строк верны. Проверка доступа к `String.substring` происходит при получении handle через `Lookup`. Последующий вызов проверяет соответствие типа точки вызова, а право на саму цель заново не проверяет.",
+                "source_of_confusion": "У `Method.invoke` обычная проверка доступа относится к использованию отражённого члена. Легко перенести это правило на уже созданный `MethodHandle`.",
+                "if_it_were_true": "Если бы доступ перепроверялся на каждом вызове, переданный другому коду handle на private-цель мог бы отказать именно из-за другого вызывающего класса.",
+                "how_it_should_be": "Ограничивайте права объекта `Lookup` при создании handle и контролируйте, кому передаёте готовый handle. Для ошибки вызова отдельно проверяйте `h.type()`."
               }
             },
             {
               "label": "B",
               "order": 1,
-              "text": "Работает только с нетипизированным `Object` и вовсе не требует описывать сигнатуру вызова через `MethodType`.",
+              "text": "Во всех трёх строках будет `\"Hel\"`, поскольку результат цели можно присвоить `Object`. Доступ к целевому методу проверяется при создании handle.",
               "correct": false,
               "sections": {
-                "what_actually": "`MethodHandle` типизирован через `MethodType`, а рефлексия отдаёт нетипизированный `Object`.",
-                "source_of_confusion": "Оба механизма вызывают методы, поэтому их type safety уравнивают.",
-                "if_it_were_true": "Тогда пропало бы преимущество `MethodHandle` в безопасности типов.",
-                "how_it_should_be": "Сигнатуру задают `MethodType`, и вызов типобезопасен."
+                "what_actually": "`b` завершится `WrongMethodTypeException`: тип результата точки вызова равен `Object`, а `invokeExact` требует `String`. Возможная адаптация результата применяется только в строке с `invoke`.",
+                "source_of_confusion": "Обычный Java-вызов метода, возвращающего `String`, можно сразу присвоить `Object`. Signature-polymorphic `invokeExact` связывает цель по полному типу самого вызова.",
+                "if_it_were_true": "Если бы совместимость по присваиванию подходила для `invokeExact`, типы `(String, int, int)Object` и `(String, int, int)String` считались бы одинаковыми, и различие между `a` и `b` исчезло бы.",
+                "how_it_should_be": "Для `invokeExact` добавьте явное `(String)` на выражение вызова, затем можете присвоить полученный результат в `Object`. Либо вызывайте `invoke`, если нужна разрешённая адаптация."
               }
             },
             {
               "label": "C",
               "order": 2,
-              "text": "Быстрая типизированная альтернатива рефлексии — доступ проверяется раз при `Lookup`, не на каждом вызове.",
+              "text": "В `a` и `c` будет `\"Hel\"`, а `b` получит `WrongMethodTypeException`. Доступ к целевому методу проверяется при создании handle.",
               "correct": true,
               "sections": {
-                "explanation": "`MethodHandle` (Java 7) — «прямая ссылка на код»: цель ищут раз, дальше вызовы почти как обычные.",
-                "example": "`lookup.findVirtual(String.class, \"substring\", ...)` и `mh.invoke(\"Hello\", 0, 5)` дают \"Hello\".",
-                "when_to_apply": "На горячем пути, где один вызов повторяется многократно, — его можно «разогреть».",
-                "edge_cases": "`VarHandle` (Java 9) — родственный механизм для полей с управлением memory ordering.",
-                "related": "`MethodHandle` — низкоуровневая основа `invokedynamic`, через который реализованы лямбды."
+                "explanation": "`findVirtual` создал handle типа `(String, int, int)String`, где первый `String` служит получателем. В `a` явное приведение задаёт `String` как результат точки вызова. В `b` результат точки вызова `Object`, а `invokeExact` требует точного совпадения полного типа. `invoke` в `c` адаптирует `String` до `Object`.",
+                "example": "Если вызвать `Object ok = (String) h.invokeExact(\"Hello\", 0, 3)`, явное приведение задаст дескриптор с `String`, после чего обычное присваивание запишет `\"Hel\"` в `ok`. Если передать `Object s = \"Hello\"` как первый аргумент в `invokeExact(s, 0, 3)`, тип в точке вызова будет `Object` независимо от фактического значения.",
+                "when_to_apply": "Выбирайте `MethodHandle`, когда инфраструктуре нужна операция с явным `MethodType` и возможностью адаптировать или связать аргументы заранее. Сравнительную стоимость с `Method.invoke` измеряйте на целевой JVM с той же нагрузкой и прогревом.",
+                "edge_cases": "`invoke` адаптирует вызов по правилам `asType`, поэтому произвольное несовпадение типов всё равно может дать `WrongMethodTypeException`. Исключение из тела цели идёт непосредственно. `privateLookupIn` при переходе между модулями требует подходящего исходного `Lookup`, читабельности целевого модуля и открытого пакета. [MethodHandle, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandle.html).",
+                "related": "Method handles появились в Java 7 и используются при связывании `invokedynamic`. `VarHandle` с Java 9 применяют для полей и элементов массивов, в том числе для атомарных операций и режимов упорядочивания памяти."
               }
             },
             {
               "label": "D",
               "order": 3,
-              "text": "Каждый вызов `MethodHandle` заново проверяет права доступа к самой цели, точно как рефлексия.",
+              "text": "В `a` будет `\"Hel\"`, а `b` и `c` получат `WrongMethodTypeException`, поскольку оба требуют `Object`. Доступ к целевому методу проверяется при создании handle.",
               "correct": false,
               "sections": {
-                "what_actually": "Проверка доступа у `MethodHandle` проходит один раз при `Lookup`, а не на каждом вызове.",
-                "source_of_confusion": "Рефлексия проверяет доступ всякий раз, и это переносят на `MethodHandle`.",
-                "if_it_were_true": "Тогда исчезло бы преимущество `MethodHandle` в скорости.",
-                "how_it_should_be": "Права проверяются в момент `Lookup` — по контексту, где он создан."
+                "what_actually": "`b` требует точного совпадения и падает. В `c` обычный `invoke` применяет адаптацию, допустимую через `asType`, и возвращает ту же строку как `Object`.",
+                "source_of_confusion": "Оба вызова проверяют дескриптор точки вызова. Сам факт проверки не говорит, что оба API требуют точного совпадения.",
+                "if_it_were_true": "Если бы `invoke` также требовал идентичный результат, `h.invoke(\"Hello\", 0, 3)` в `c` вёл бы себя как `invokeExact` и не смог бы адаптировать тип.",
+                "how_it_should_be": "Используйте `invokeExact` с заранее согласованным `MethodType`. Если нужен стабильный альтернативный дескриптор, подготовьте `h.asType(...)` один раз либо используйте `invoke` в подходящей точке."
               }
             }
           ]
