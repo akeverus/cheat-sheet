@@ -17,14 +17,14 @@ updated: "2026-05-22"
 
 # System Design: Дизайн `Instagram`
 
-`Instagram` — сервис обмена фото и видео с 2B пользователей, 500M DAU, 100M фото/день. Преобладает чтение (соотношение чтение/запись ≈ 100:1), огромный объём медиа (петабайты хранилища), нужна лента с низкой задержкой и сложный ML для explore page. Один из самых популярных system design вопросов уровня senior/staff.
+Учебный дизайн сервиса обмена фото и видео. Для расчётов примем 2 млрд зарегистрированных пользователей, 500 млн активных в сутки и 100 млн загрузок в сутки. Числа описывают заданный сценарий.
 
 ## Полезные ссылки
 
 - [Instagram Engineering Blog](https://instagram-engineering.com/)
 - [Scaling Instagram Infrastructure (F8)](https://www.youtube.com/watch?v=hnpzNAPiC0E)
 - [Designing Instagram — System Design Primer](https://github.com/donnemartin/system-design-primer/blob/master/solutions/system_design/instagram/README.md)
-- [Cassandra at Instagram](https://instagram-engineering.com/open-sourcing-pgbouncer-rr-replication-and-routing-modifications-150549a8b7c2)
+- [PgBouncer RR в Instagram](https://instagram-engineering.com/open-sourcing-pgbouncer-rr-replication-and-routing-modifications-150549a8b7c2)
 - [Instagram Stories — backend story (High Scalability)](http://highscalability.com/blog/2017/12/11/how-instagram-stories-uses-machine-learning-to-build-better.html)
 - [CloudFront image optimization at edge](https://aws.amazon.com/cloudfront/)
 
@@ -80,6 +80,10 @@ updated: "2026-05-22"
 
 ## Q1. (!) Functional и non-functional requirements?
 
+```text
+Сервис поддерживает публикацию фото, асимметричные подписки, ленту, stories и личные сообщения. Целевой p99 ленты 200 мс, годовая доступность 99,95%. Отчёты и реклама вне задачи. Какие требования описывают функции, а какие задают качество сервиса?
+```
+
 **Функциональные**:
 
 - Загрузка фото/видео (одиночное или carousel до 10 медиа).
@@ -99,11 +103,11 @@ updated: "2026-05-22"
 | Всего пользователей | 2B |
 | DAU | 500M |
 | Загрузки | 100M фото/день |
-| Чтения (просмотры ленты) | ~50B/день (чтение:запись ≈ 100:1) |
-| Доступность | 99.95% (≈ 4.5 часа простоя/год) |
+| Чтения (просмотры ленты) | 25 млрд просмотров отдельных фото в сутки. Запросы ленты считаются отдельно (Q2) |
+| Доступность | 99.95% (≈ 4,38 часа простоя за 365 дней) |
 | Задержка чтения (лента) | p99 < 200ms |
 | Задержка загрузки | p99 < 2s (до presigned URL) |
-| Консистентность | eventual для ленты, strong для лайков того же пользователя |
+| Консистентность | задержка обновления ленты допустима. Автор лайка видит результат своего действия |
 | Долговечность | 11 девяток для медиа (S3) |
 
 **Вне области охвата** (типичный объём для интервью): реалтайм-аналитика, реклама, специфика IGTV/Reels, Shop.
@@ -112,64 +116,33 @@ updated: "2026-05-22"
 
 ## Q2. (!) Оценка нагрузки: QPS, объём хранилища, bandwidth?
 
-Считаем «на салфетке», чтобы обосновать архитектуру числами. Главный вывод — нагрузка резко read-heavy (~290k чтений/сек против ~1.2k записей/сек) и медиа растёт на десятки PB в год. Отсюда и приоритеты: агрессивное кеширование на чтении, CDN, дешёвое object storage. Множитель пиковости ×3 — запас на всплески.
-
-**QPS на запись**:
-
-```
-100M uploads/day = 100_000_000 / 86_400 ≈ 1_157 uploads/sec
-Peak (×3) ≈ 3_500 uploads/sec
+```text
+За сутки 100 млн загрузок (80% фото по 350 KB, 20% видео по 1 MB с производными). 500 млн DAU просматривают по 50 фото, по 20 фото за запрос ленты. CDN отдаёт 50 KB на просмотр. Год 365 суток, пик ×3, единицы десятичные. Оцените потоки, прирост медиа и трафик.
 ```
 
-**QPS на чтение** (лента):
+В модели один запрос ленты возвращает в среднем 20 просмотренных фото. Суточные средние делим на 86 400 секунд. Множитель пика ×3 применяется к среднему.
 
-```
-500M DAU × ~50 photos/day = 25B feed-photo-views/day
-≈ 290_000 reads/sec
-Peak (×3) ≈ 870_000 reads/sec
-```
+| Поток | Среднее | Пик ×3 |
+|--------|---------|--------|
+| 100 млн загрузок/сутки | 1 157 загрузок/с | 3 472 загрузки/с |
+| 500 млн × 50 просмотров фото/сутки | 289 352 фото/с | 868 056 фото/с |
+| 25 млрд просмотров / 20 фото на запрос | 14 468 запросов ленты/с | 43 403 запроса/с |
 
-**Хранилище** (за год, только медиа):
+Размеры десятичные. 80 млн фото × 350 KB дают 28 TB/сутки, а 20 млн видео × 1 MB дают 20 TB/сутки. Итого **48 TB/сутки и 17,52 PB за 365 дней** без удаления. В 350 KB входят оригинал (200 KB) и производные (150 KB). 1 MB для видео в этой модели включает оригинал и результаты обработки.
 
-```
-Original photo (compressed JPEG): ~200 KB
-Thumbnails (3 sizes: 150/320/1080): ~150 KB
-Total per photo: ~350 KB
+Метаданные по 1 KB на загрузку дают 100 GB/сутки и 36,5 TB/год до индексов и реплик. При отдельной полной копии медиа в другом регионе получаем 35,04 PB полезных данных за год. Внутреннюю избыточность S3 отдельно не умножаем.
 
-Per day: 100M × 350 KB ≈ 35 TB/day
-Per year: 35 TB × 365 ≈ 12.7 PB/year (только новый контент)
-
-С video (≈ 20% от загрузок, ~1 MB в среднем после сжатия): ещё +20 TB/day = +7 PB/year
-Total: ≈ 20 PB/year
-```
-
-С учётом репликации (3× в S3) и multi-region: фактический объём ≈ 60-80 PB/year.
-
-**Метаданные** (PostgreSQL):
-
-```
-~1 KB per photo metadata × 100M = 100 GB/day = 36 TB/year
-```
-
-**Исходящий трафик** (через CDN):
-
-```
-500M DAU × 50 фото × ~50 KB (среднее, многие в маленьком разрешении)
-= 1.25 PB/day = ~120 Gbps среднее
-Peak: ~300-400 Gbps
-```
-
-**Серверы**:
-
-- App tier (stateless): ~10_000 инстансов при 5K QPS на инстанс.
-- Кэш (Redis): ~1_000 нод × 100 GB = 100 TB горячего кэша.
-- БД (sharded Postgres): ~500 шардов.
+25 млрд × 50 KB дают **1,25 PB/сутки** исходящего трафика CDN. Это 115,74 Gbit/s в среднем и 347,22 Gbit/s в пик. Доля попаданий в CDN нужна отдельно для оценки трафика origin. Видео зрителей и служебные запросы в этой оценке не учтены. Число инстансов из пропускной способности считаем в Q26.
 
 ---
 
 ## Q3. API design: основные endpoints?
 
-API REST-style и группируется по доменам: загрузка (двухэтапная — сначала presigned URL, потом finalize), лента, stories, социальные действия, DM (с WebSocket для realtime), поиск и explore. Два сквозных решения: пагинация всегда cursor-based (стабильна при меняющемся наборе), аутентификация — OAuth 2.0 bearer-token.
+```text
+Клиент отправляет крупный файл, затем передаёт подпись к фото и проверяет статус обработки. У ленты порядок по (created_at, photo_id), сверху появляются новые записи. DM нужны входящие события в реальном времени. Какие интерфейсы подойдут?
+```
+
+API REST-style и группируется по доменам: загрузка (двухэтапная – сначала presigned URL, потом finalize), лента, stories, социальные действия, DM (с WebSocket для realtime), поиск и explore. Два сквозных решения: пагинация всегда по курсору с полным ключом порядка, аутентификация – OAuth 2.0 bearer-token.
 
 ```http
 # Upload (2-этапный: получить presigned URL, потом upload в S3)
@@ -179,7 +152,10 @@ POST /api/v1/photos/upload-url
 
 POST /api/v1/photos/{photoId}/finalize
   Body: { caption, location, tags: ["@user1", "#hashtag"] }
-  Response: 201 { photoId, urls: {small, medium, large} }
+  Response: 202 { photoId, status: "PROCESSING" }
+
+GET /api/v1/photos/{photoId}
+  Response: { photoId, status, urls /* только при READY и наличии доступа */ }
 
 # Feed
 GET /api/v1/feed?cursor=<token>&limit=20
@@ -206,7 +182,7 @@ GET  /api/v1/search?q=<term>&type=user|hashtag|place
 GET  /api/v1/explore                            # персонализированная лента
 ```
 
-**Пагинация**: cursor-based (не offset) — стабильно при изменяющемся наборе данных.
+**Пагинация**: курсор по полному ключу порядка, например `(created_at, photo_id)` для хронологии. При изменяемом ранге может потребоваться закреплённая версия выдачи. Курсор сам по себе не фиксирует снимок.
 
 **Аутентификация**: OAuth 2.0 bearer token, refresh token в HttpOnly cookie. Rate limit на токен и IP.
 
@@ -214,12 +190,26 @@ GET  /api/v1/explore                            # персонализирова
 
 ## Q4. (!) Upload flow: presigned URL и почему НЕ через app server?
 
+```text
+Клиенту нужно загрузить 200 MB. Сервер приложения должен ограничить разрешение одним ключом на 10 минут и связать объект с аккаунтом. Публикация появится после проверки и обработки. Какие запросы проходят через API и какие несут байты?
+```
+
+```mermaid
+sequenceDiagram
+    participant C as Клиент
+    participant A as API
+    participant S as Хранилище
+    C->>A: запрос на загрузку 200 MB
+    Note over C,S: объект записан, публикация ещё недоступна
+    Note over A,S: впереди фиксация и проверка
+```
+
 Клиент грузит медиа **напрямую в S3** по короткоживущему presigned URL, а app server лишь подписывает запрос и сохраняет метаданные. Байты файла через бэкенд не проходят — это снимает с него весь media-трафик.
 
 **Почему не гнать файл через app server** (клиент → app server → S3):
 
 - App server становится узким местом по media-трафику (терабайты в час).
-- Удваивается исходящий трафик: client→server + server→S3.
+- При проксировании сервер приложения принимает и пересылает каждый байт файла.
 - App server тратит CPU просто на перекачку байт.
 
 **Как работает presigned URL** — клиент напрямую в S3:
@@ -236,16 +226,17 @@ sequenceDiagram
 
     C->>API: POST /upload-url (contentType, size)
     API->>API: validate user, rate-limit, allocate photoId
-    API->>S3: getSignedUrl(PUT, photoId.bin, exp=10min)
+    API->>API: sign PUT for allocated key, TTL 10 min
     API-->>C: { uploadUrl, photoId }
 
     C->>S3: PUT uploadUrl + binary body
     S3-->>C: 200 OK
 
     C->>API: POST /photos/{photoId}/finalize (caption, tags)
-    API->>API: insert metadata (status=PROCESSING)
-    API->>Q: emit PhotoUploaded(photoId, s3Key)
+    API->>S3: check staging object and resolve version
+    API->>API: commit metadata PROCESSING + outbox
     API-->>C: 202 Accepted (photoId)
+    API->>Q: relay delivers event from outbox
 
     W->>Q: consume PhotoUploaded
     W->>S3: GET original
@@ -280,31 +271,38 @@ public class PresignedUrlService {
             .putObjectRequest(objectRequest)
             .build();
 
-        URL url = presigner.presignPutObject(presignRequest).url();
-        return new PresignedUploadResponse(url.toString(), photoId);
+        var signed = presigner.presignPutObject(presignRequest);
+        return new PresignedUploadResponse(
+            signed.url().toString(), photoId, signed.signedHeaders());
     }
 }
 ```
 
 **Преимущества**:
 
-- App server обрабатывает только небольшие JSON-метаданные → 100× меньше CPU/RAM.
+- App server обрабатывает только небольшие JSON-метаданные. Выигрыш измеряют на своей нагрузке.
 - S3 масштабирует загрузку параллельно без вмешательства.
-- Multipart upload работает прозрачно для клиента (для файлов > 5 MB).
+- Multipart upload для больших файлов требует отдельного протокола (Q6).
+
+В учебной конфигурации staging-бакет закрыт и использует S3 Versioning. `finalize` проверяет принадлежность upload-сессии и связывает метаданные с конкретной версией объекта. Ожидаемые размер и контрольную сумму проверяют по контракту сессии. Воркер читает закреплённую версию. Заголовки, участвующие в подписи, должны соответствовать запросу клиента. Пример возвращает сведения о подписанных заголовках для клиента, который может сформировать требуемый PUT. Для браузера отдельно проверяют ограничения Fetch, CORS и подпись с учётом заголовков, которые браузер выставляет сам. Успех PUT подтверждает запись объекта. `202` подтверждает принятие метаданных в обработку. Доступность для зрителя начинается после `READY` и проверки прав. [Presigned URL в Amazon S3](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html)
 
 ---
 
 ## Q5. Асинхронная обработка медиа: thumbnails, transcoding, модерация?
 
-Обработка медиа вынесена из upload-запроса: загрузка завершается сразу, а тяжёлые этапы (ресайз, транскодинг, модерация) идут асинхронно. После загрузки app server кладёт событие в Kafka, и **media-worker** выполняет конвейер шаг за шагом — пользователь не ждёт.
+```text
+Объект принят в staging. Видео требует нескольких вариантов, обязательная модерация ещё не завершена. API не ждёт транскодинга. Воркер может упасть после записи производных, Kafka повторяет событие. Как вести состояние публикации и обработку?
+```
+
+API фиксирует метаданные и запись outbox о принятом объекте одной транзакцией. Kafka доставляет событие воркеру. Он готовит производные и проверяет правила модерации. До завершения обязательных этапов файлы недоступны зрителям.
 
 **Конвейер обработки фото**:
 
 | Этап | Инструмент | Назначение |
 |------|------|------------|
 | Декодирование | libjpeg/libheif | Поддержка HEIC из iOS |
-| Ресайз | ImageMagick / libvips (быстрее в 5×) | 4 размера: 150, 320, 720, 1080 |
-| Формат | Кодирование в JPEG/WebP/AVIF | AVIF для современных браузеров (на 50% меньше) |
+| Ресайз | ImageMagick / libvips | 4 размера: 150, 320, 720, 1080 |
+| Формат | Кодирование в JPEG/WebP/AVIF | Формат по поддержке клиента. Размер и качество измеряют на своей выборке |
 | EXIF | exiftool | Вырезать GPS, серийный номер камеры |
 | ML | TensorFlow Serving | NSFW, насилие, спам, классификация контента |
 | OCR | Tesseract | Текст на картинках для модерации/поиска |
@@ -314,28 +312,31 @@ public class PresignedUrlService {
 **Видео** (более тяжёлый pipeline):
 
 ```bash
-# Transcoding в несколько битрейтов для adaptive streaming (HLS)
+# Пример для исходного видео 16:9 с аудио
 ffmpeg -i input.mp4 \
-  -c:v libx264 -profile:v main -level 3.1 \
-  -b:v:0 400k -s:v:0 426x240 \
-  -b:v:1 800k -s:v:1 640x360 \
-  -b:v:2 1500k -s:v:2 854x480 \
-  -b:v:3 3000k -s:v:3 1280x720 \
-  -hls_time 4 -hls_playlist_type vod \
-  -master_pl_name master.m3u8 \
-  output_%v.m3u8
+  -map 0:v:0 -map 0:a:0 -map 0:v:0 -map 0:a:0 \
+  -c:v libx264 -c:a aac -b:a 96k \
+  -s:v:0 640x360 -b:v:0 800k -s:v:1 1280x720 -b:v:1 3000k \
+  -force_key_frames 'expr:gte(t,n_forced*4)' \
+  -f hls -hls_time 4 -hls_playlist_type vod \
+  -var_stream_map 'v:0,a:0 v:1,a:1' \
+  -master_pl_name master.m3u8 -hls_segment_filename 'seg_%v_%03d.ts' output_%v.m3u8
 ```
 
 **Пропускная способность**:
 
-- 100M фото/день → ~1200/sec → каждый worker 5 фото/sec → ~240 workers.
-- Видео: в 10× дороже по CPU → отдельный пул GPU-нод для transcoding.
+- 80 млн фото/сутки при 5 фото/с на воркер требуют 186 воркеров под средний поток и 556 под пик ×3 без запаса (Q2).
+- Видео обрабатывает отдельный пул. Мощность зависит от длительности, кодека и профилей выхода.
 
-**Идемпотентность**: каждый job ключуется по `photoId`. Worker сначала проверяет `status` в БД — если `READY`, пропускает.
+Job привязан к версии исходника и версии конвейера. Результаты записываются под детерминированными ключами. После завершения обязательных шагов воркер условно переводит запись в READY и добавляет событие публикации в той же транзакции. Сбой после записи файлов допускает повтор обработки. Сбой после коммита приводит к повторной доставке уже завершённой работы. [FFmpeg HLS](https://ffmpeg.org/ffmpeg-formats.html#hls-2)
 
 ---
 
 ## Q6. Resumable upload для больших видео?
+
+```text
+Видео разбито на четыре части по 8 MiB. Сервер подтвердил части 1 и 2. При передаче части 3 связь оборвалась. Upload ID сохранён, последний ответ не получен. Что нужно отправить при возобновлении и что требуется для сборки объекта?
+```
 
 Большой файл бьётся на части, и каждая загружается отдельным запросом — при обрыве сети докачиваются только недостающие части, а не весь файл заново. Стандартные механизмы: **S3 Multipart Upload** или **протокол TUS**.
 
@@ -345,11 +346,12 @@ CreateMultipartUploadResponse init = s3.createMultipartUpload(b -> b
     .bucket("uploads").key(key));
 String uploadId = init.uploadId();
 
-// Каждая часть >= 5MB (кроме последней)
+// Каждая часть от 5 MiB (кроме последней)
 for (int partNum = 1; partNum <= totalParts; partNum++) {
     UploadPartRequest req = UploadPartRequest.builder()
         .bucket("uploads").key(key)
         .uploadId(uploadId).partNumber(partNum).build();
+    byte[] chunk = readPart(partNum);
     UploadPartResponse resp = s3.uploadPart(req, RequestBody.fromBytes(chunk));
     completedParts.add(CompletedPart.builder()
         .partNumber(partNum).eTag(resp.eTag()).build());
@@ -362,29 +364,33 @@ s3.completeMultipartUpload(b -> b
 
 **Что даёт**:
 
-- При обрыве WiFi клиент дозагружает оставшиеся parts (списком ETag из локального состояния).
+- Клиент сохраняет upload ID и пары номер/ETag подтверждённых частей. Часть с потерянным ответом можно отправить с тем же номером. При завершении передаётся упорядоченный список частей. Мобильному клиенту можно выдавать подписанные URL для частей. Пример SDK показывает отдельные команды протокола.
 - Параллельная загрузка частей → быстрее полная загрузка.
-- TTL для незавершённых загрузок: 7 дней (lifecycle rule в S3), потом авто-очистка.
+- Например, правило lifecycle очищает незавершённые части после 7 дней с момента начала загрузки.
 
-**Компромисс**: минимум 5 MB на part → не подходит для маленьких фото; для них одиночный PUT.
+Для небольших фото обычно проще одиночный PUT. AbortIncompleteMultipartUpload очищает незавершённые части. За завершённый объект отвечает отдельная политика (Q24). [Amazon S3 Multipart Upload](https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuoverview.html)
 
 ---
 
 ## Q7. (!) Storage architecture: метаданные vs media files?
+
+```text
+Оригиналы и варианты изображения весят мегабайты. По владельцу нужны транзакционные обновления метаданных. Лента читает последние 20 ID, чат читает страницы сообщений в разговоре. Какие свойства хранилищ нужны этим потокам?
+```
 
 Единого хранилища нет: под каждый тип данных выбирается своё, исходя из паттерна доступа. Бинарное медиа лежит в object storage (S3), структурированные метаданные — в реляционной БД, лента и счётчики — в Redis. Так каждое хранилище решает ровно одну задачу и масштабируется независимо.
 
 | Данные | Хранилище | Почему |
 |--------|---------|--------|
 | Метаданные фото (id, user, caption, tags, location, timestamp) | PostgreSQL (sharded) | ACID, индексы, joins |
-| Оригинал + транскодированные медиа (binary) | S3 + CloudFront | дешёвое object storage, 11 девяток долговечности |
-| Лента (предрассчитанный timeline) | Redis (sorted set ZADD) | range-запросы O(log N), задержка в мс |
-| Stories | Redis (TTL 24h) | авто-истечение, эфемерность |
-| Direct Messages | Cassandra | много записей, partition по conversation_id |
+| Оригинал + транскодированные медиа (binary) | S3 + CloudFront | долговечное объектное хранилище и доставка через CDN |
+| Лента (предрассчитанный timeline) | Redis (sorted set ZADD) | O(log N + M) для выдачи M элементов, задержка в мс |
+| Stories | Метаданные и объект + активный индекс в Redis | expires_at и быстрый просмотр |
+| Direct Messages | Cassandra | много записей, partition по (conversation_id, bucket) |
 | Social graph (follows) | Sharded Postgres ИЛИ Cassandra | много чтений, простой поиск по ключу |
 | Поисковый индекс | Elasticsearch | full-text, edge n-grams для автодополнения |
 | Эмбеддинги (ML) | Faiss / Milvus / PG pgvector | ANN-поиск для explore |
-| Счётчик лайков | Redis INCR + Kafka → Postgres async | избегает конкуренции за горячую строку |
+| Счётчик лайков | Долговечные реакции + агрегат в Redis/PostgreSQL | избегает конкуренции за горячую строку |
 | Горячий кэш (популярные фото) | Redis + репликация на edge | ответ < 1 мс |
 
 **Принцип**: разделять хранилища по **паттерну доступа**, а не по domain entity.
@@ -392,6 +398,10 @@ s3.completeMultipartUpload(b -> b
 ---
 
 ## Q8. (!) Sharding strategy для photos и feed?
+
+```text
+Основной запрос к каталогу перечисляет публикации автора. В ленте читатель получает последние 20 входящих ссылок. У одного автора 100 млн подписчиков. Как выбрать ключи шардирования и не перегрузить запись одной публикации?
+```
 
 Ключ шардирования выбирается под главный запрос: фото шардируются по `user_id` (профиль = один shard), а лента — по `follower_id` (чтение ленты = один Redis-node). Разные сущности шардируются по разным ключам, потому что у них разные паттерны доступа.
 
@@ -409,7 +419,7 @@ SELECT * FROM photos WHERE user_id = ? AND photo_id = ?
 Почему по `user_id`:
 
 - Запросы «фото пользователя X» (профиль) → один shard.
-- Лента пользователя обращается ко всем shards followee → решается предрасчётом ленты.
+- Для поиска по одному photo_id нужен маршрут к шарду владельца, например отображение photo_id → user_id.
 
 **Лента** — шардирование по `follower_id`:
 
@@ -423,14 +433,18 @@ SELECT * FROM photos WHERE user_id = ? AND photo_id = ?
 
 **Проблема горячего шарда** (hot shard): один пост знаменитости порождает миллионы записей в ленты подписчиков, разбросанные по всем shards.
 
-- Знаменитость (например, @cristiano с 600M followers) → не делаем fan-out по всем shards.
+- Знаменитость (например, учебный автор с 100 млн подписчиков) → не делаем fan-out по всем shards.
 - Решение: для аккаунтов выше celebrity-порога (~100k подписчиков, см. Q11) — pull-модель (на чтении ленты обращаемся к их inbox), для остальных — push (fan-out на запись).
 
-**Решардинг**: consistent hashing с 1024 виртуальными bucket-ами → при добавлении ноды перемещается всего 1/1024 данных, а не половина, как при `hash % N`.
+При фиксированных 1024 логических бакетах карта bucket → узел позволяет перенести только переназначенные бакеты. Их долю задаёт ребалансировка. Redis Cluster использует карту из 16 384 hash slots. [Спецификация Redis Cluster](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/)
 
 ---
 
 ## Q9. Схема таблиц: User, Photo, Follow, Like, Comment?
+
+```text
+A подписан на B. B может подписаться на A независимо. Нужны запросы «на кого подписан A», «кто подписан на B» и «последние публикации A». Одному фото соответствует несколько хештегов. Какие ключи и индексы обслужат эти запросы?
+```
 
 Ядро — пять сущностей в PostgreSQL. Главные приёмы: социальный граф асимметричен (две строки нужны для взаимной подписки, поэтому ключ `(follower_id, followee_id)` плюс обратный индекс по `followee_id`), а связи many-to-many (хештеги) выносятся в junction-таблицу. Под каждый частый запрос заводится составной индекс.
 
@@ -460,7 +474,7 @@ CREATE TABLE photos (
     height       INT,
     media_type   VARCHAR(8)                          -- PHOTO, VIDEO, CAROUSEL
 );
-CREATE INDEX idx_photos_user_ts ON photos(user_id, created_at DESC);
+CREATE INDEX idx_photos_user_ts ON photos(user_id, created_at DESC, photo_id DESC);
 
 -- Hashtag — many-to-many через junction
 CREATE TABLE photo_hashtags (
@@ -504,18 +518,33 @@ CREATE INDEX idx_comments_photo_ts ON comments(photo_id, created_at);
 ```cql
 CREATE TABLE messages (
     conversation_id  UUID,
-    message_id       TIMEUUID,           -- bucket by time, sorted DESC
+    bucket           INT,
+    message_id       TIMEUUID,
     sender_id        BIGINT,
     body             TEXT,
     media_url        TEXT,
     delivered        BOOLEAN,
-    PRIMARY KEY (conversation_id, message_id)
+    PRIMARY KEY ((conversation_id, bucket), message_id)
 ) WITH CLUSTERING ORDER BY (message_id DESC);
 ```
+
+При взаимной подписке A и B получаем (A, B) и (B, A). Обратный индекс обслуживает поиск подписчиков. Ограничение UNIQUE на отдельных шардах не обеспечивает глобальную уникальность имени. При шардировании пользователей по user_id можно хранить отдельный согласованный реестр имён.
 
 ---
 
 ## Q10. (!) High-level архитектура?
+
+```text
+Мобильный клиент читает 20 карточек с медиа. p99 API ограничен 200 мс, транскодинг занимает секунды, одно фото может вызвать массовый fan-out. Какие компоненты оказываются на синхронном пути, а какие работают отдельно?
+```
+
+```mermaid
+flowchart LR
+    U[Клиент] --> F[Выдача ленты: p99 200 мс]
+    U --> P[Публикация медиа]
+    P -.- T[Транскодинг занимает секунды]
+    P -.- N[Публикация может затронуть миллионы подписчиков]
+```
 
 Система делится на пять слоёв: edge (DNS + CDN), API gateway (auth, rate-limit), stateless-микросервисы по доменам, асинхронная шина Kafka с воркерами (media, ML, fan-out) и гетерогенное хранилище. Главный приём — синхронный путь делает минимум (валидация + запись метаданных), а всё тяжёлое уходит в Kafka и обрабатывается воркерами в фоне.
 
@@ -564,7 +593,8 @@ flowchart TB
     GW --> UPL & FEED & STORY & SOC & SEARCH & EXPL & NOTIF & DM
 
     UPL -->|presigned URL| S3
-    UPL -.->|finalize| KAFKA
+    UPL -->|metadata + outbox| PG
+    PG -.->|outbox relay| KAFKA
     KAFKA --> MEDIAW --> S3
     KAFKA --> MLW --> VEC
     KAFKA --> FANOUT --> REDIS
@@ -577,7 +607,7 @@ flowchart TB
     EXPL --> VEC
     EXPL --> REDIS
     DM --> CASS
-    NOTIF --> KAFKA
+    KAFKA --> NOTIF
 
     S3 --> CDN
 ```
@@ -594,17 +624,28 @@ flowchart TB
 
 ## Q11. (!) Генерация ленты: fan-out on write или гибрид?
 
-Instagram использует **гибрид**: для обычных авторов лента собирается на запись (push), а посты знаменитостей подмешиваются на чтении (pull). Чистый push разваливается на аккаунтах с миллионами подписчиков, чистый pull — на дорогом чтении; гибрид берёт сильную сторону каждого.
+```text
+Обычный автор имеет 200 подписчиков, популярный 2 млн. Лента нужна за 200 мс. Публикации кандидатов упорядочены по паре (время, ID), а один ID может прийти двумя путями. Как распределить работу записи и чтения?
+```
+
+```mermaid
+flowchart LR
+    A[Автор A: 200 подписчиков] --- U[Читатель F подписан на обоих]
+    B[Автор B: 2 млн подписчиков] --- U
+    U --- S[Лента: p99 меньше 200 мс]
+```
+
+В учебной модели используется гибрид. Для обычных авторов публикация добавляется в ленты подписчиков. Для авторов с дорогим fan-out последние публикации автора подмешиваются на чтении. Порог зависит от стоимости записи, доли активных читателей и допустимой задержки.
 
 Базовые подходы (детально в [Design Feed System](design-feed-system-interview.md)):
 
 | Подход | Плюсы | Минусы |
 |--------|------|------|
-| **Push (fan-out on write)** | чтение O(1), быстро | дорого для знаменитостей (write × N followers) |
+| **Push (fan-out on write)** | ограниченная выборка из готового списка | дорого для знаменитостей (write × N followers) |
 | **Pull (fan-out on read)** | дешёвая запись | дорогое чтение: join по N followees |
 | **Hybrid** | лучшее из обоих | сложнее логика |
 
-**Гибрид Instagram** (упрощённо):
+**Гибрид для учебного проекта**:
 
 ```
 WHEN user_X публикует photo:
@@ -617,7 +658,7 @@ WHEN user_X публикует photo:
         celebrity_inbox:{X}.append(photo_id)
 
 WHEN follower F открывает feed:
-    base = ZREVRANGE feed:{F} 0 N        // push-приходы
+    base = ZREVRANGE feed:{F} 0 (N - 1)        // push-приходы
     celeb_posts = []
     FOR each celebrity C followed by F:
         celeb_posts += recent_inbox:{C}    // pull
@@ -634,8 +675,8 @@ sequenceDiagram
     participant R as Redis ZSET<br/>feed:{follower}
     participant V as Viewer
 
-    U->>FS: POST /photos finalize
-    FS->>K: PhotoPublished(photoId, authorId)
+    U->>FS: публикация перешла в READY
+    FS->>K: PhotoPublished(photoId, authorId) из outbox
     FO->>K: consume
     FO->>FO: load followers(authorId)
     alt followers < 100k
@@ -647,7 +688,7 @@ sequenceDiagram
     end
 
     V->>FS: GET /feed
-    FS->>R: ZREVRANGE feed:{viewerId} 0 20
+    FS->>R: ZREVRANGE feed:{viewerId} 0 19
     FS->>R: для celebrities: ZREVRANGE celeb_inbox:{C}
     FS->>FS: merge + ML rank
     FS-->>V: feed items
@@ -660,129 +701,87 @@ KEY: feed:{viewerId}
 VALUE: ZSET, score = ts_micros, member = photo_id
 TTL:   30 days (старее уходит в paginated DB fetch)
 
-CACHE SIZE: 500M users × 500 items × 50 bytes ≈ 12 TB hot
-SHARDING: hash(viewerId) % redis_clusters
+CACHE SIZE: 500M users × 500 items × 50 bytes = 12,5 TB полезных данных без накладных расходов
+SHARDING: slot ключа feed:{viewerId}
 ```
 
 **Обрезка (trim)**: фид в Redis ограничен ~1000 последними элементами, иначе ZSET рос бы безгранично; что старее — догружается пагинацией через Postgres.
+
+Объедините ветки по общему ключу порядка, уберите повторы по photo_id и проверьте актуальную видимость. При смене стратегии автора ветки могут временно пересекаться. Для стабильной пагинации по меняющемуся рангу закрепите версию выдачи.
 
 ---
 
 ## Q12. Stories: 24h TTL и read-heavy паттерн?
 
-Stories — эфемерный контент: живёт 24 часа и читается на порядок чаще, чем пишется. Ключевая идея — переложить истечение на хранилище: всё кладётся в Redis с TTL 86400 сек, и просроченные записи исчезают сами, без отдельного фонового сборщика.
+```text
+Две stories одного автора опубликованы в 12:00 и 12:30. Каждая доступна 24 часа. В 12:15 следующего дня обе записи ещё есть в индексе Redis. Для обычного автора нужен список зрителей, для популярного достаточно оценки числа. Как обслужить чтение?
+```
 
-**Нагрузка и особенности**:
-
-- 500M пользователей × ~5 просмотров stories/день → ~2.5B чтений/день на stories.
-- TTL ровно 24 часа от момента публикации.
-- Отслеживание просмотров: каждый просмотр — отдельная запись (для «кто смотрел?»).
-
-**Хранилище**:
+Срок story отсчитывается от публикации. Запишите `expires_at = published_at + 24h` в авторитетных метаданных. При чтении проверяйте время и право просмотра. Redis ускоряет чтение активного набора. У ZSET нет TTL на отдельного члена. Истечение ключа удалит весь индекс автора.
 
 ```redis
-# Story metadata
-SET story:{storyId} '{"userId":..., "s3Key":..., "createdAt":...}' EX 86400
-
-# User active stories (sorted by ts)
-ZADD user_stories:{userId} <ts> <storyId>      # с TTL 24h на ZSET члена
-EXPIRE user_stories:{userId} 86400
-
-# Stories feed (для просмотра): какие из followees имеют активные stories
-# Считается lazy на read из user_stories:{followee} for each followee
+SET story:s1 "<metadata>" EXAT 1760000000
+ZADD user_stories:7 1760000000 s1
+ZADD user_stories:7 1760001800 s2
+ZRANGEBYSCORE user_stories:7 (1760000000 +inf
+ZREMRANGEBYSCORE user_stories:7 -inf 1760000000
 ```
 
-**Флаг просмотра (watched)**:
+В примере время чтения 1760000000 в секундах Unix. Запрос выбирает только s2. Метаданные s2 хранятся отдельным ключом до своего дедлайна. `SET EXAT` доступен в Redis 6.2+. При ранней потере ключа метаданные можно восстановить из источника. Поздняя запись с тем же абсолютным дедлайном не продлевает story. Выдача медиа также учитывает дедлайн и полномочия. [Redis SET](https://redis.io/docs/latest/commands/set/) · [Redis EXPIRE](https://redis.io/docs/latest/commands/expire/)
 
-```
-SADD story_viewers:{storyId} <viewerId>
-EXPIRE story_viewers:{storyId} 86400 * 2       # TTL дольше, чем сама story
-```
-
-Если зрителей > 100k (знаменитость) — переход на HyperLogLog для приблизительного подсчёта:
-
-```
-PFADD story_viewers_hll:{storyId} <viewerId>
-PFCOUNT story_viewers_hll:{storyId}            # ≈ count, 0.81% error
-```
-
-**Поток чтения**:
-
-```java
-public StoriesFeed getStoriesFeed(long viewerId) {
-    List<Long> followees = socialGraph.followees(viewerId);
-    return followees.parallelStream()
-        .map(f -> redis.zrevrange("user_stories:" + f, 0, -1))
-        .flatMap(List::stream)
-        .map(this::fetchStoryMeta)
-        .filter(Objects::nonNull)              // expired стало null
-        .sorted(comparing(Story::ts).reversed())
-        .collect(toList());
-}
-```
-
-**Граничные случаи**:
-
-- Расхождение времени между нодами Redis → TTL может «съесть» story раньше 24h. Решение: хранить явный `expires_at` и фильтровать на чтении (не полагаться только на TTL).
-- Повторный просмотр: после прочтения, при повторном открытии — story показывается с тёмным кругом (без отметки непросмотренного).
+500 млн зрителей при 5 просмотренных stories в сутки дают 2,5 млрд просмотров. Для точного списка используется множество зрителей (`SADD`) с отдельным сроком хранения. Если нужен только приблизительный размер аудитории, `PFADD` и `PFCOUNT` дают оценку кардинальности с относительной стандартной ошибкой около 0,81%. HyperLogLog не позволяет перечислить зрителей. [Redis HyperLogLog](https://redis.io/docs/latest/develop/data-types/probabilistic/hyperloglogs/)
 
 ---
 
 ## Q13. Likes counter: hot photos и write-behind?
 
-Счётчик лайков ведётся в Redis (`INCR`), а в Postgres сбрасывается батчами раз в несколько секунд (write-behind). Так тысячи лайков в секунду на одно фото не упираются в блокировку одной строки БД.
+```text
+Вирусное фото получает 10 000 изменений реакций/с. Пользователь должен сразу видеть свой лайк, агрегат может отставать. Журнал доставляет повторы. После unlike проекция получает значения 100/v41, 99/v42 и повтор 100/v41. Как сохранять реакции и счётчик?
+```
 
-**Проблема**: вирусное фото набирает 10_000 лайков/сек → UPDATE одной строки в Postgres = конкуренция за блокировку (row lock), лаг репликации.
+```mermaid
+sequenceDiagram
+    participant S as Журнал проекции
+    participant P as Воркер
+    S->>P: v41, count=100
+    S->>P: v42, count=99 после unlike
+    S->>P: повтор v41, count=100
+```
 
-**Решение** — write-behind через Redis:
+Отделите долговечную реакцию пользователя от агрегата. Подтверждение лайка означает, что реакция сохранена. Счётчик может запаздывать. Изменение реакции и событие outbox записывают одной транзакцией. Повтор без изменения состояния не создаёт дельту.
 
 ```mermaid
 flowchart LR
-    User -->|POST /like| API
-    API -->|INCR like_count:photo| Redis
-    API -->|SADD likers:photo userId| Redis
-    Redis -.->|Kafka stream<br/>каждые N ms| Flusher
-    Flusher -->|batch UPDATE| Postgres
+    API[Like API] --> TX[Реакция и outbox в одной транзакции]
+    TX --> K[Kafka]
+    K --> C[Проекция по бакетам с дедупликацией событий]
+    C --> R[Счётчик в Redis]
+    C --> P[Пакетная фиксация версий агрегата в PostgreSQL]
 ```
 
-```java
-public void like(UUID photoId, long userId) {
-    if (!redis.sadd("likers:" + photoId, userId)) {
-        return;                                // уже лайкнул, idempotent
-    }
-    long newCount = redis.incr("like_count:" + photoId);
-    kafka.send("photo-likes", new LikeEvent(photoId, userId, newCount));
-}
-```
+Для горячего фото распределите реакции по бакетам на основе user_id. Воркеры пакетно применяют +1 и −1. Фиксация дельты и отметки обработки event_id должна быть атомарной в долговечной проекции. Альтернатива состоит в повторном построении состояния из журнала с согласованного checkpoint. Redis можно заполнить из проекции. Сбой между отдельными `SADD` и `INCR` оставил бы неверный счётчик даже при повторе, поскольку `SADD` уже принял пользователя. [Transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html)
 
-Flusher (сброс раз в 5 сек или каждые 100 событий):
-
-```java
-@KafkaListener(topics = "photo-likes")
-public void flush(List<LikeEvent> batch) {
-    Map<UUID, Long> latestCount = batch.stream()
-        .collect(toMap(LikeEvent::photoId, LikeEvent::count,
-                       (a, b) -> Math.max(a, b)));
-    jdbc.batchUpdate("UPDATE photos SET like_count = ? WHERE photo_id = ?",
-        latestCount.entrySet().stream()
-            .map(e -> new Object[]{e.getValue(), e.getKey()})
-            .toList());
-}
-```
-
-**Компромисс**:
-
-- Eventual consistency: счётчик в Postgres отстаёт от Redis на ~5 сек.
-- Приемлемо: пользователи читают счётчик из Redis (он свежий), Postgres нужен лишь как долговечный бэкап.
-- При сбоях Redis счётчик теряется, но восстанавливается из Postgres + повтор событий из Kafka.
-
-Для приблизительного подсчёта (топ-хештеги, вирусные счётчики) — HyperLogLog или Count-Min Sketch: точное число там не нужно, зато память константна.
+Пусть счётчик равен 100 в версии 41. После unlike приходит 99 в версии 42, а затем повторяется версия 41. Пакетная запись применяет 42 и игнорирует старую версию. Максимум значений ошибочно оставил бы 100. Версии независимых бакетов сравнивают отдельно. Состояние «я поставил лайк» читается по реакции пользователя с требуемой гарантией read-your-writes.
 
 ---
 
 ## Q14. (!) Direct Messages: WebSocket и Cassandra?
 
-Доставка сообщений в реальном времени держится на двух опорах: **WebSocket** даёт постоянное двунаправленное соединение для мгновенного push, а **Cassandra** хранит историю — её модель «много записей, partition по conversation_id» идеальна под чат. Между ними Kafka разносит сообщение на тот gateway, к которому подключён получатель.
+```text
+Участники чата подключены к разным gateway, получатель иногда офлайн. Сообщение после accepted должно пережить падение gateway. При повторе сохраняется client_message_id. Историю читают страницами одного разговора. Как организовать доставку и восстановление?
+```
+
+```mermaid
+sequenceDiagram
+    participant A as Отправитель
+    participant G as Gateway A
+    participant B as Получатель на другом gateway
+    A->>G: команда m7
+    G-->>A: accepted
+    Note over G,B: gateway A падает, B переподключается
+```
+
+Доставка сообщений в реальном времени держится на двух опорах: **WebSocket** даёт постоянное двунаправленное соединение для мгновенного push, а **Cassandra** хранит историю – партиции разделены по разговору и временному бакету. Между ними Kafka разносит сообщение на тот gateway, к которому подключён получатель.
 
 Архитектура чата (детально в [Design Chat System](design-chat-system-interview.md)), полный flow ниже:
 
@@ -802,16 +801,16 @@ sequenceDiagram
     LB->>GW1: route by hash(userA)
     GW1->>REDIS: SET session:A → GW1
 
-    A->>GW1: send msg(convId, to=B, body)
-    GW1->>K: produce ChatMessage
-    GW1->>CASS: INSERT (convId, msgId, ...)
-    GW1-->>A: ack(msgId)
-
-    K->>GW2: consume (B's gateway shard)
-    GW2->>REDIS: LOOKUP session:B → GW2
+    A->>GW1: send msg(convId, clientMessageId, body)
+    GW1->>K: append message with stable client ID
+    K-->>GW1: durable append acknowledged
+    GW1-->>A: accepted(msgId)
+    K->>CASS: materializer writes message idempotently
+    K->>GW2: route using live session map
+    GW2->>REDIS: check session generation
     GW2->>B: push via WS
     B->>GW2: ack delivered
-    GW2->>CASS: UPDATE delivered=true
+    GW2->>CASS: persist receipt separately
 ```
 
 **Схема Cassandra**:
@@ -838,8 +837,8 @@ CREATE TABLE user_conversations (
 
 **Почему Cassandra**:
 
-- Много записей: миллионы сообщений/сек.
-- Partition по `(conv_id, bucket)` распределяет нагрузку.
+- История принимает много вставок и обслуживает диапазон по ключу раздела. Горячий разговор требует отдельного расчёта.
+- Partition по `(conv_id, bucket)` ограничивает объём раздела. Для очень активного разговора одного дневного бакета может быть слишком много.
 - TTL: можно задать retention (например, 1 год).
 - Multi-DC репликация для гео-доступности.
 
@@ -850,9 +849,17 @@ CREATE TABLE user_conversations (
 - Sticky-маршрутизация через consistent hash по `userId`.
 - При смерти gateway-ноды — клиент переподключается (auto-reconnect), экспоненциальный backoff.
 
+Подтверждение accepted относится к долговечной записи в Kafka. История Cassandra может догнать позже. При переподключении клиент дочитывает пропуски по курсору, а при лаге проекции продолжает синхронизацию. Повтор клиентской команды использует прежний ID. Одно сообщение не должно породить два эффекта. Для порядка внутри разговора команды маршрутизируются в одну партицию Kafka, а материализатор сохраняет позицию или последовательный номер. Receipt хранится на получателя или устройство по контракту продукта.
+
+Модель порядка и границы гарантии доставки описаны в документации Kafka. [Kafka 4.3, Design](https://kafka.apache.org/43/design/design/)
+
 ---
 
 ## Q15. Push notifications: APNs/FCM и Kafka pipeline?
+
+```text
+За минуту фото собрало 1000 лайков. Пользователь разрешил одно сводное уведомление на окно. Kafka повторяет отдельные события, отправитель видит временный отказ провайдера или позднюю ошибку устаревшей регистрации. Как вести очередь и результаты?
+```
 
 События (лайк, комментарий, follow, DM) проходят через Kafka в NotificationService, который фильтрует их по настройкам пользователя и батчит, а затем отдаёт в платформенные шлюзы — APNs для iOS и FCM для Android. Асинхронный конвейер нужен, чтобы всплеск событий не ронял отправку и позволял схлопывать спам в одно уведомление.
 
@@ -873,7 +880,7 @@ APNs (iOS) / FCM (Android) / WebPush
 ```java
 @KafkaListener(topics = "user-events")
 public void handle(UserEvent event) {
-    UserPrefs prefs = prefs.load(event.targetUserId());
+    UserPrefs prefs = preferenceService.load(event.targetUserId());
     if (prefs.muted(event.type())) return;
 
     if (event.type() == LIKE) {
@@ -892,19 +899,25 @@ public void handle(UserEvent event) {
 **APNs**:
 
 - HTTP/2, мультиплексированное постоянное соединение.
-- 100-1000 нотификаций/сек на соединение → пул соединений.
+- Соединения переиспользуют. Параллелизм и пропускную способность определяют по ответам провайдера и измерениям.
 - Истёк push-токен → очистка.
 
 **Сбои**:
 
-- APNs возвращает `BadDeviceToken` → удалить токен из БД, не ретраить.
-- Rate limit от Apple → экспоненциальный backoff.
+- APNs `BadDeviceToken` требует проверить токен и окружение. `Unregistered` относится к регистрации из запроса. Поздняя ошибка не должна отключить уже обновлённую регистрацию.
+- На временный отказ применяют правила провайдера и дедлайн сообщения. Для FCM учитывают Retry-After, если он передан. [APNs](https://developer.apple.com/documentation/usernotifications/handling-notification-responses-from-apns) · [FCM](https://firebase.google.com/docs/cloud-messaging/error-codes)
+
+Код иллюстрирует фильтрацию и агрегацию. Повтор события не должен добавлять ещё один лайк в пачку. Для этого нужны устойчивый event_id и долговечное состояние пачки. После потери ответа провайдера исход отправки может остаться неизвестным. Приём запроса провайдером и доставка на устройство учитываются отдельно.
 
 ---
 
 ## Q16. (!) Поиск: hashtag, username, автодополнение?
 
-Поиск строится на **Elasticsearch**: full-text по username/bio/хештегам, а автодополнение «по мере набора» — на edge n-grams, которые заранее режут `cristiano` на префиксы `cr`, `cri`, `cris`… Релевантность подкручивается популярностью аккаунта (число подписчиков). Индекс наполняется из Postgres через CDC, отставая на ~1 секунду.
+```text
+В поиске есть cristiano и crystal. При вводе crist первый подходит, совпадения только по cr недостаточно. Требуются поиск по username, хештеги и обновление индекса с допустимым отставанием. Как построить индекс и анализ запроса?
+```
+
+Поиск строится на **Elasticsearch**: full-text по username/bio/хештегам, а автодополнение «по мере набора» – на edge n-grams, которые заранее режут `cristiano` на префиксы `cr`, `cri`, `cris`… Релевантность подкручивается популярностью аккаунта (число подписчиков). Индекс наполняется из Postgres через CDC, с измеряемой задержкой от коммита до видимости в поиске.
 
 **Elasticsearch** (см. [Elasticsearch](../databases/elasticsearch-interview.md)):
 
@@ -915,7 +928,7 @@ PUT /users
 {
   "mappings": {
     "properties": {
-      "username":      { "type": "text", "analyzer": "username_analyzer" },
+      "username":      { "type": "text", "analyzer": "username_analyzer", "search_analyzer": "username_search" },
       "username_kw":   { "type": "keyword" },
       "display_name":  { "type": "text" },
       "bio":           { "type": "text" },
@@ -925,6 +938,7 @@ PUT /users
   "settings": {
     "analysis": {
       "analyzer": {
+        "username_search": { "tokenizer": "keyword", "filter": ["lowercase"] },
         "username_analyzer": {
           "tokenizer": "edge_ngram_tokenizer",
           "filter": ["lowercase"]
@@ -960,27 +974,40 @@ GET /users/_search
 }
 ```
 
-Здесь `function_score` × log(followers) — повышение релевантности для популярных аккаунтов.
+В примере `log1p` использует десятичный логарифм. В режиме по умолчанию функция умножает исходный балл совпадения. При followers = 0 множитель будет нулевым. Для продуктового ранжирования можно добавить ненулевую базу или выбрать другой способ комбинирования.
 
 Здесь `username_analyzer` на edge n-grams позволяет находить аккаунт уже по первым 2 символам ввода.
 
 **Поиск по хештегам**:
 
 - Индекс `hashtags` со счётчиком постов.
-- Trending: поток через Kafka + Count-Min Sketch для top-K за последний час (точный подсчёт по всем хештегам не нужен — важен лишь топ).
+- Trending можно строить на оконном потоке Kafka, поддерживая набор кандидатов и оценивая их частоты через Count-Min Sketch. Сам sketch отвечает на запрос частоты по ключу, поэтому набор кандидатов ведут отдельно.
 
 **Конвейер индексации**:
 
 ```
 Postgres CDC (Debezium) → Kafka → Elasticsearch indexer
-Latency: ~1 sec eventually consistent
+Lag: измерять время от коммита до видимости в поиске
 ```
+
+Префиксы строятся при индексации. При вводе crist поисковый анализатор оставляет целый нормализованный токен. Совпадения только по cr недостаточно. Для ввода длиннее max_gram нужен запасной путь. Закрытие доступа проверяют по актуальной политике поверх индекса. [Elastic edge n-gram tokenizer](https://www.elastic.co/docs/reference/text-analysis/analysis-edgengram-tokenizer) · [Elastic function score](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-function-score-query)
 
 ---
 
 ## Q17. (!) Explore page: ML pipeline и offline batch?
 
-Explore работает в две ступени: **ночной batch** заранее отбирает топ-500 кандидатов на каждого пользователя (collaborative filtering + content-based по эмбеддингам), а **онлайн-ранжирование** на каждый запрос пересортировывает их моделью и отдаёт топ-30. Тяжёлый отбор кандидатов вынесен в офлайн, чтобы на чтении оставалась лишь быстрая дешёвая пересортировка.
+```text
+Explore должен вернуть до 30 позиций за 100 мс. Поиск по всему каталогу на запрос не укладывается в бюджет. Есть недорогая оценка ограниченного набора со свежими сигналами и отдельная задача холодного старта. Где выполнять этапы?
+```
+
+```mermaid
+flowchart LR
+    U[Открыть Explore] --> P[До 30 результатов за 100 мс]
+    C[Полный каталог] --- B[Полный проход дороже бюджета]
+    E[Свежие реакции] --- P
+```
+
+В учебной модели ночной batch заготавливает до 500 кандидатов на пользователя. На запросе модель пересортировывает кандидатов по свежим признакам и возвращает до 30. Пул можно дополнять онлайн. Meta описывает многоступенчатый Explore с retrieval и несколькими проходами ранжирования. [Engineering at Meta](https://engineering.fb.com/2023/08/09/ml-applications/scaling-instagram-explore-recommendations-system/)
 
 Архитектура и алгоритм ниже:
 
@@ -1005,7 +1032,7 @@ flowchart TB
     USER --> API
     API --> REDIS
     API --> EMB
-    EMB -.real-time rerank.-> API
+    EMB -.->|real-time features| API
 ```
 
 **Двухступенчатая модель**:
@@ -1026,11 +1053,17 @@ flowchart TB
 
 **Разнообразие**: после ранжирования применяется reranker (MMR — Maximal Marginal Relevance), чтобы не показывать 20 фото кошек подряд.
 
+Свежий рейтинг не исправит пустой пул кандидатов. Дополнительный retrieval помогает с новым контентом и холодным стартом. Перед показом применяют актуальную видимость, модерацию и удаление к кандидатам из всех источников.
+
 ---
 
 ## Q18. Модерация контента: ML + human-in-loop?
 
-Модерация — каскад из четырёх уровней, отсортированный по скорости и стоимости: сначала мгновенный hash-match по известному запрещённому контенту, затем ML-классификаторы, OCR-проверка текста на картинке и лишь в пограничных случаях (confidence 0.5–0.9) — живой ревьюер. ML фильтрует основной поток за миллисекунды, человек разбирает только спорное.
+```text
+Нужна проверка больших объёмов медиа до показа. Известный запрещённый материал можно сопоставлять по отпечаткам. Модель даёт оценки, пограничные случаи требуют человека, ручной ресурс ограничен. Как организовать проверки и очередь?
+```
+
+Каскад использует совпадения с известным набором, классификаторы медиа, OCR и ручную проверку пограничных случаев. Задержки и пороги в примере иллюстративны. Их выбирают по валидации модели, правилам продукта и мощности очереди.
 
 **Уровни**:
 
@@ -1039,19 +1072,19 @@ flowchart TB
 | L1: hash-match | PhotoDNA hash для известного CSAM, террористического контента | < 1 сек |
 | L2: ML-классификатор | NSFW, насилие, hate speech, спам | 100-500 мс |
 | L3: OCR + текстовый классификатор | Текст на картинках → токсичные формулировки | 1-2 сек |
-| L4: Человек-ревьюер | Попадает в очередь ревьюеров, если confidence 0.5-0.9 | минуты—часы |
+| L4: Человек-ревьюер | Попадает в очередь ревьюеров, если максимальный score попал в диапазон 0,50–0,95 включительно | минуты–часы |
 
 **Pipeline**:
 
 ```
 PhotoUploaded → ML worker
     ↓ (parallel)
-    score_nsfw, score_violence, score_spam
+    score_nsfw, score_violence, score_spam, score_text
     ↓
     IF max_score > 0.95:
         BLOCK + notify user
-    ELIF max_score > 0.5:
-        SHADOW (показывать только автору) + send to human queue
+    ELIF max_score >= 0.5:
+        KEEP PRIVATE + send to human queue
     ELSE:
         PUBLISH
 ```
@@ -1059,8 +1092,7 @@ PhotoUploaded → ML worker
 **Очередь на ручную проверку**:
 
 - Kafka topic `moderation-queue`.
-- 50_000+ модераторов по всему миру (через подрядчиков).
-- SLA: 95% проверено в течение 24h.
+- Пример цели: 95% решений за 24 часа. Мощность ручной очереди рассчитывают по доле пограничных случаев.
 
 **Ложные срабатывания**: процесс апелляций — пользователь может оспорить, второй ревьюер пересматривает.
 
@@ -1068,14 +1100,18 @@ PhotoUploaded → ML worker
 
 ## Q19. (!) Стратегия CDN: CloudFront, edge resize, HTTP/3?
 
-Раздача медиа полностью лежит на CDN: фото кешируются на edge-POP-ах рядом с пользователем, отдаются за десятки миллисекунд, а origin (S3) трогается только при cache miss. Ключевые приёмы — ресайз и выбор формата (AVIF/WebP) прямо на edge и HTTP/3 для медленных мобильных сетей.
+```text
+Публичное фото отдают в 150, 320 и 1080 px и в JPEG или AVIF. Готовые варианты неизменяемы. Один размер и формат должны повторно использовать общий CDN-кэш. Что входит в выбор и ключ варианта, как участвуют edge и HTTP/3?
+```
+
+CDN кеширует публичные варианты изображения рядом со зрителем. В учебной схеме CloudFront Function выбирает путь заранее подготовленного варианта, а отсутствующие варианты при необходимости создаёт отдельный обработчик. Разные размеры и форматы должны давать разные ключи. Для закрытых файлов действуют отдельные правила доступа.
 
 Поток получения фото:
 
 ```
 Client request: GET /p/abc123_320.jpg
     ↓
-CloudFront edge (POP в 300+ городах)
+CloudFront edge
     ├─ HIT: ответ за ~20-50 мс
     └─ MISS:
         ↓ Origin Shield (regional cache)
@@ -1084,110 +1120,95 @@ CloudFront edge (POP в 300+ городах)
 
 **Оптимизация изображений на edge**:
 
-- CloudFront Functions / Lambda@Edge перехватывают запрос.
-- При URL `?w=320` → ресайз на edge через слой обработки изображений.
-- Кеширует результат: один URL = один ресайз.
+- Viewer-request функция переводит параметры запроса в нормализованный путь варианта. Вычисление байтов выполняет media worker или сервис преобразования.
+- В примере клиент запрашивает формат явно. Путь включает размер и формат, а cache policy исключает обработанные параметры из ключа.
 
 ```javascript
-// CloudFront Function (Viewer Request)
 function handler(event) {
     var req = event.request;
-    var w = req.querystring.w && req.querystring.w.value;
-    if (w) {
-        req.uri = req.uri.replace('.jpg', '_' + w + '.jpg');
-    }
-    // Accept: image/avif → перенаправить на .avif вариант
-    var accept = req.headers.accept && req.headers.accept.value;
-    if (accept && accept.indexOf('image/avif') >= 0) {
-        req.uri = req.uri.replace('.jpg', '.avif');
-    }
+    var widths = { "150": true, "320": true, "1080": true };
+    var formats = { "jpg": true, "avif": true };
+    var width = req.querystring.w && req.querystring.w.value;
+    var format = req.querystring.fmt && req.querystring.fmt.value;
+    width = Object.prototype.hasOwnProperty.call(widths, width) ? width : "320";
+    format = Object.prototype.hasOwnProperty.call(formats, format) ? format : "jpg";
+    req.uri = req.uri.replace(/\.jpg$/, "_" + width + "." + format);
+    req.querystring = {};
     return req;
 }
 ```
 
 **HTTP/3 (QUIC)**:
 
-- Уменьшает head-of-line blocking на мобильных (где плохой WiFi).
-- Более быстрый handshake (0-RTT для возвращающихся клиентов).
+- Потеря пакета одного потока QUIC может задержать этот поток, пока другие продолжаются. Общий контроль перегрузки всё равно влияет на все потоки.
+- Повторное QUIC-соединение может использовать 0-RTT при поддержке со стороны сервера и клиента. Это возможность транспорта, сроки ответа зависят от сети и кэша.
 
-**Cache key**: `Host + URI + Accept-Header (для avif/webp)`. Cookie игнорируются (картинки не персонализированы).
+**Cache key**: путь уже содержит размер и формат. При выборе формата из Accept нормализуйте результат в путь аналогично. Для публичных общих вариантов cookie не входят в ключ.
 
 **TTL**:
 
 - Медиафайлы: 30 дней (immutable, URL содержит hash).
 - HTML/JSON-ответы API: NO-CACHE или 5-30 сек (через CloudFront для GET).
 
-Подробнее — [CDN interview](../architecture/cdn-interview.md).
+Формат события функции, политика ключа и транспорт описаны в документации. [CloudFront Functions](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/functions-event-structure.html) · [Cache key](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/controlling-the-cache-key.html) · [HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html)
+
+Подробнее: [CDN interview](../architecture/cdn-interview.md).
 
 ---
 
 ## Q20. Viral photo: hot key и prefetch?
 
-Вирусное фото создаёт hot key — концентрированную нагрузку на один S3-prefix, один регион origin и метаданные в Redis. Лечится распределением (рандомный суффикс ключа, multi-region origin) и упреждающим прогревом: при публикации знаменитости фото проактивно заливается на все POP-ы, пока трафик ещё не пришёл.
-
-**Проблемы**:
-
-1. Один S3 prefix → throttling (лимит S3: 5500 GET/sec на prefix).
-2. Origin Shield (один регион) перегружен.
-3. Холодные POP-ы далеко от региона публикации.
-
-**Решения**:
-
-- **Случайный суффикс** на S3-ключах → распределение по физическим shards внутри S3.
-- **CloudFront Origin Shield** + multi-region origins.
-- **Предиктивный прогрев**: при публикации знаменитости → фоновый worker делает GET по всем 300+ POP-ам (curl с разных IP или через CloudFront API).
-- **Адаптивное кеширование**: фото с > 1000 RPS получает более длинный TTL и репликацию по соседним POP-ам.
-
-```java
-@EventListener(PhotoPublishedEvent.class)
-public void prewarm(PhotoPublishedEvent event) {
-    if (event.authorFollowers() > 1_000_000) {
-        edgeWarmer.prewarmAllPops(event.photoId());
-    }
-}
+```text
+Публичное изображение с одним URL выходит одновременно в нескольких регионах. Всплеск трафика ожидается через минуту, edge-кэши холодны, origin видит повторные GET за тем же объектом. Чем уменьшить число запросов к origin и когда полезен прогрев?
 ```
 
-**Горячий путь в Redis** (для метаданных): репликация горячих ключей через `READONLY`-команды к read-репликам, плюс локальный L1-кэш в app server (Caffeine, TTL 30 сек).
+Сначала различите нагрузку на edge, запросы к origin и чтения метаданных. Один популярный объект остаётся одним ключом, даже если к его имени добавить случайный суффикс. Разнести по префиксам можно набор разных объектов. Пропускная способность S3 на partitioned prefix описывает масштабирование, а не универсальный жёсткий предел для одного ключа. При внезапном росте AWS допускает временные 503 Slow Down. [Производительность Amazon S3](https://docs.aws.amazon.com/AmazonS3/latest/userguide/optimizing-performance.html)
 
-Подробнее — [Caching strategies](../architecture/caching-strategies-interview.md).
+Для публичной версии с неизменяемыми байтами используйте общий нормализованный cache key, подходящий TTL и схлопывание одновременных промахов через Origin Shield. Origin Shield помогает собрать запросы за одним объектом из разных edge-кэшей. Его эффект проверяют по origin request rate и задержке. [CloudFront Origin Shield](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/origin-shield.html)
+
+Ограниченный прогрев из нескольких важных регионов может снизить число холодных промахов перед известным пиком. Отдельный GET не даёт гарантии наполнения всех POP. Для отказоустойчивости origin можно задать резерв и измерить задержку репликации. Для горячих метаданных подходят короткий L1 и чтения с реплик там, где допустима задержка. Проверки доступа используют актуальный источник.
 
 ---
 
 ## Q21. Cache invalidation при delete photo?
 
-Глобально инвалидировать CDN дорого и медленно, поэтому удаление решают на уровне источника, а не CDN: фото помечается `deleted=true` в метаданных, перестаёт показываться в ленте/профиле, а сам файл удаляется из S3 фоновым job-ом через 30 дней. Прямой `create-invalidation` оставляют на редкие исключения.
+```text
+Пост удалён и исчез из выдачи API. В CDN ещё свежа публичная копия, у читателя есть старый прямой URL. После ACK новые запросы в управляемой сети не должны получать байты. Как спроектировать такой контракт и что можно сделать со ссылками, уже выданными публично?
+```
 
-**Стратегии**:
+Удаление влияет на видимость поста, выдачу байтов по старому URL и физическую очистку. Обновление метаданных скрывает пост в новых ответах ленты после проверки актуального состояния. Свежий cache hit по прямому публичному URL способен выдать старые байты без обращения к origin.
 
-1. **Immutable URLs** (best practice): URL содержит хеш контента, при удалении файл просто перестают раздавать. CDN отдаёт 403 после того, как origin помечает объект удалённым, либо контент остаётся (для удалённого пользователя нечего показывать).
+Если после ACK старые ссылки обязаны перестать работать, правила раздачи должны проверять право и актуальный статус перед выдачей, в том числе при попадании в кэш. Для уже выданного публичного URL закройте путь на origin и инвалидируйте варианты на CDN. Инвалидация распространяется асинхронно. Копии за пределами управляемой сети вернуть нельзя. [CloudFront Invalidation](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/Invalidation.html)
 
-2. **CloudFront Invalidation**:
-   - `aws cloudfront create-invalidation --paths "/p/abc123*"` → дорого ($0.005 за path сверх 1000/месяц) и медленно (10-15 минут).
-   - Подходит для редких случаев.
-
-3. **Soft delete на стороне origin**: помечаем в метаданных `deleted=true`, файл S3 остаётся, но при GET через app — 404. CDN кеширует ответ 404 на короткий TTL (5 минут).
-
-4. **Версионированный путь**: `/v2/p/abc123.jpg` — на удалении инкрементим версию.
-
-**Что Instagram делает в реальности** (предположение):
-
-- Soft delete в метаданных.
-- CDN сохраняет контент для cache hit, но в профиле/ленте он не показывается.
-- Полное удаление из S3 через batch lifecycle job спустя 30 дней (GDPR-compliant).
-
-**GDPR, право быть забытым**:
+Версионированные URL помогают при замене изображения, но старые пути живут по своей политике. Для удаления соберите оригинал, миниатюры и профили видео, реплики, версии объектов и поисковые записи. Срок очистки определяет продуктовая политика хранения. Например, фоновое удаление через 30 дней возможно в системе, где такое окно задано явно и доступ прекращается раньше.
 
 ```sql
-UPDATE users SET deleted_at = now(), pii_redacted = true WHERE user_id = ?;
--- Тёгер: cascade soft-delete всех photos + invalidate CDN paths
--- Через 30 дней: hard delete с S3
+UPDATE photos
+SET status = 'DELETED'
+WHERE photo_id = :photo_id AND user_id = :owner_id AND status <> 'DELETED';
+-- В той же транзакции запланировать очистку известных путей через outbox.
 ```
 
 ---
 
 ## Q22. (!) Multi-region deployment и consistency?
 
-Каждый пользователь привязан к home-региону (по IP при регистрации): туда идут все его записи, чтения берутся из локальной реплики. Между регионами — асинхронная репликация с лагом ~100ms–1s, поэтому консистентность eventual. Локальная задержка важнее мгновенной глобальной согласованности.
+```text
+У каждого шарда один владелец записи. Читатель в ЕС только что записал данные в домашнем регионе, его локальная реплика отстаёт. При потере связи оба региона остаются доступны клиентам. Как дать read-your-writes и безопасно сменить владельца?
+```
+
+```mermaid
+sequenceDiagram
+    participant A as Регион записи
+    participant C as Клиент
+    participant B as Локальная реплика клиента
+    C->>A: запись k
+    A-->>C: подтверждение
+    Note over A,B: реплика не догнала k, связь пропала
+    C->>B: чтение k
+```
+
+В примере у каждого шарда один активный регион записи. Реплики других регионов догоняют асинхронно. Обычные чтения идут в ближайшую пригодную реплику. Для операций, которым нужны собственная запись или актуальные права, маршрут зависит от позиции репликации и гарантий операции.
 
 Архитектура ниже:
 
@@ -1209,9 +1230,9 @@ flowchart TB
         APREDIS[(Redis cluster)]
     end
 
-    USPG <-->|async repl<br/>cross-region| EUPG
-    EUPG <-->|async repl| APPG
-    APPG <-->|async repl| USPG
+    USPG -->|async| EUREPL[(Replica of US shard in EU)]
+    EUPG -->|async| APREPL[(Replica of EU shard in APAC)]
+    APPG -->|async| USREPL[(Replica of APAC shard in US)]
     S3GLOBAL[(S3 with cross-region replication)]
     USAPP --> S3GLOBAL
     EUAPP --> S3GLOBAL
@@ -1223,24 +1244,28 @@ flowchart TB
 - Каждый пользователь приписан к региону при регистрации (по IP).
 - Все записи пользователя идут в его home-регион (низкая задержка).
 - Чтения предпочитают локальную реплику.
-- Cross-region асинхронная репликация (Postgres logical replication, лаг ~100ms-1s).
+- Cross-region асинхронная репликация (например PostgreSQL logical replication для выбранных таблиц). Лаг измеряется, при отказе он может расти.
 
 **Модель консистентности**:
 
-- **AP** (eventual): лента может отставать на 1-2 секунды между регионами. Приемлемо.
-- **CP-like** для лайков одного пользователя: read-your-own-writes через привязку сессии к home-региону.
-- **Strong** для финансовых операций (если есть, например Instagram Shop): один регион на транзакцию.
+- Для ленты допустимо отставание в пределах заданного бюджета свежести.
+- Для read-your-writes после подтверждения чтение идёт на текущего владельца записи или на реплику, догнавшую нужную позицию.
+- Глобально уникальное имя требует единственного авторитетного владельца ключа или согласованного кворума.
 
 **Failover**:
 
-- При падении us-east — DNS переключает на us-west (health check Route53).
-- Записи ставятся в очередь Kafka до возврата primary, либо переключаемся на реплику → promote.
+- DNS может перенаправить трафик после health check. Перед сменой владельца записи требуется fencing старого писателя и выбор реплики с учётом RPO.
+- Асинхронная копия может потерять часть подтверждённых записей при аварии. Если данные нельзя потерять, политика подтверждения должна покрывать отказ региона. Отложенный приём в очередь использует отдельное состояние операции и устойчивый ключ повтора.
 
 См. также [CAP theorem](../architecture/cap-theorem-interview.md) и [Consistency patterns](../architecture/consistency-patterns-interview.md).
 
 ---
 
 ## Q23. Rate limiting: загрузки и API?
+
+```text
+Один IP предъявляет много запросов. Один аккаунт загружает файлы напрямую в объектное хранилище и делает много подписок. Для этих действий заданы разные лимиты. Сбой клиента возможен между увеличением счётчика и установкой TTL. Как разделить лимиты?
+```
 
 Лимиты накладываются на нескольких уровнях — по IP, по пользователю и по конкретному действию — потому что разные злоупотребления требуют разных ограничений: DDoS режется на IP/edge, спам-подписки — на пользователе. Счётчики живут в Redis с TTL, алгоритм (token bucket / sliding window) подбирается под уровень.
 
@@ -1250,20 +1275,18 @@ flowchart TB
 |---------|-------|----------|
 | Глобально на IP | 1000 req/min | Token bucket в Redis |
 | Загрузка фото на пользователя | 100/day | Counter + TTL |
-| Загрузка story на пользователя | 50/day | |
+| Загрузка story на пользователя | 50/day | Counter + TTL |
 | Лайки на пользователя | 60/min | Sliding window |
-| Подписки на пользователя | 200/day (антиспам) | |
+| Подписки на пользователя | 200/day (антиспам) | Counter + TTL |
 | Поиск на IP | 100/min | Edge (CloudFront) |
 
-```java
-public boolean allow(String key, int limit, Duration window) {
-    String redisKey = "rl:" + key + ":" + Instant.now().getEpochSecond() / window.toSeconds();
-    long count = redis.incr(redisKey);
-    if (count == 1) {
-        redis.expire(redisKey, window.toSeconds());
-    }
-    return count <= limit;
-}
+```lua
+-- Redis Lua. KEYS[1] включает номер окна. ARGV[1] задан целым числом секунд.
+local count = redis.call('INCR', KEYS[1])
+if count == 1 then
+    redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1]))
+end
+return count
 ```
 
 **Защита от ботов**:
@@ -1277,50 +1300,50 @@ public boolean allow(String key, int limit, Duration window) {
 - Мягкий: показать предупреждение, троттлинг на 1 сек — не блокируем, лишь притормаживаем.
 - Жёсткий: 429 Too Many Requests, временный shadow ban.
 
+Вызывающий код сравнивает count с лимитом. Атомарная команда устраняет сбой клиента между INCR и EXPIRE. Ключ фиксированного окна включает номер окна. У границы два всплеска могут пройти почти подряд. Для скользящего ограничения подойдёт sliding window или token bucket с заданным размером всплеска. При прямой загрузке дополнительно нужны квота на выдаваемые сессии, ограничение размера объекта и срока подписи.
+
 ---
 
 ## Q24. Failed uploads и idempotency?
 
-В распределённой загрузке ретраи и сбои неизбежны, поэтому каждый шаг сделан идемпотентным: повторный `finalize` не создаёт дубль (Idempotency-Key + `ON CONFLICT DO NOTHING`), оборванная загрузка докачивается через multipart, а недозавершённые файлы в S3 чистит lifecycle-rule. Цель — чтобы повтор любой операции давал тот же результат, что и первый вызов.
+```text
+Первый finalize мог закоммитить метаданные, но клиент потерял ответ. Повтор приходит с тем же аккаунтом, photo_id, ключом и данными. Воркер может получить повтор события после записи файлов. Что сохранять и когда подтверждать каждый шаг?
+```
 
-**Сценарии**:
-
-1. **Обрыв сети посреди загрузки** → возобновление multipart (см. Q6).
-2. **Падение worker при обработке** → exactly-once через Kafka offset + идемпотентный INSERT (с `ON CONFLICT DO NOTHING`).
-3. **Двойной вызов finalize (retry)** → idempotency key:
+Если ответ на `finalize` потерян после коммита, повтор должен вернуть сохранённую операцию для того же пользователя, ключа и запроса. Привяжите ключ к владельцу, операции и хешу значащих полей. Повтор ключа с другим запросом отклоняйте. Для первой попытки метаданные, результат принятия и outbox сохраняются одной транзакцией. Уникальный ключ защищает и от двух одновременных попыток.
 
 ```java
 @PostMapping("/photos/{photoId}/finalize")
-public Photo finalize(
+public ResponseEntity<FinalizeAccepted> finalizeUpload(
+    Principal principal,
     @PathVariable UUID photoId,
-    @RequestHeader("Idempotency-Key") String idempKey,
-    @RequestBody FinalizeRequest req
+    @RequestHeader("Idempotency-Key") String key,
+    @RequestBody FinalizeRequest request
 ) {
-    // INSERT ... ON CONFLICT (photo_id) DO NOTHING
-    // если уже есть, возвращаем существующую запись
-    return photoService.finalizeIdempotent(photoId, idempKey, req);
+    var accepted = photoService.finalizeIdempotent(principal.getName(), photoId, key, request);
+    return ResponseEntity.accepted().body(accepted);
 }
 ```
 
-4. **Повторная загрузка одного и того же фото** → опционально хеш контента (perceptual hash):
+Метод сервиса разрешает конфликт в БД и возвращает результат только после коммита. `ON CONFLICT DO NOTHING` сам по себе не возвращает прежний результат. При PostgreSQL READ COMMITTED после проигранной вставки можно прочитать запись отдельным SQL-оператором с новым снимком и проверить отпечаток запроса. Историю состояния клиент получает через отдельный GET. Если первая транзакция откатилась, повтор может выполнить операцию.
 
-```java
-String pHash = perceptualHash(photoBytes);
-Optional<Photo> existing = photoRepo.findByUserAndPHash(userId, pHash);
-if (existing.isPresent()) {
-    return existing.get();   // duplicate detection
-}
-```
+У воркера отдельная идемпотентность. Используйте детерминированные имена файлов для версии обработки и условное завершение состояния с outbox. Kafka offset продвигается после фиксации нужного результата. Offset не связывает транзакцией запись в Kafka, БД и S3. [Transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html)
 
-5. **Очистка «осиротевших» загрузок**: фото загружено в S3, но finalize не пришёл → S3 lifecycle rule удаляет файлы с префиксом `uploads/...` старше 24 часов.
+Обрыв посередине возобновляется по upload ID (Q6). Незавершённые multipart uploads очищает lifecycle. Завершённые осиротевшие объекты удаляет сборщик после проверки отсутствия ссылки и окончания сессии. Политику по staging-префиксу можно применять, если принятые оригиналы уже перенесены из него или сохранены отдельно. Если повторно загружено то же изображение с новым ключом, perceptual hash подходит для поиска похожего содержимого. Идемпотентность команды определяется её ключом и данными.
+
+[PostgreSQL 19, Read Committed и ON CONFLICT](https://www.postgresql.org/docs/19/transaction-iso.html#XACT-READ-COMMITTED)
 
 ---
 
 ## Q25. AP vs CP: какой trade-off выбирает Instagram?
 
-Instagram выбирает **AP** (Availability + Partition tolerance): соцсеть должна оставаться доступной всегда, а несколько секунд рассинхрона ленты или лайков пользователь даже не заметит. Strong consistency включают точечно — там, где цена ошибки высока (пароль, уникальность username, платежи).
+```text
+Два региона потеряли связь. Лента может быть на несколько секунд старее. Оба региона получили запрос регистрации одного username, который должен принадлежать только одному аккаунту. Какие операции могут ответить локально?
+```
 
-**Instagram — AP**:
+Выбор при сетевом разделении относится к операции. Для ленты можно отвечать из отстающей проекции. Для регистрации уникального имени сторона без связи с владельцем или кворумом отклоняет подтверждение. Это сохраняет единственность имени во время разделения.
+
+**Операции с допустимым отставанием**:
 
 - Лента может показать устаревшие данные на несколько секунд → OK.
 - Лайки видны не мгновенно во всех регионах → OK.
@@ -1328,23 +1351,23 @@ Instagram выбирает **AP** (Availability + Partition tolerance): соцс
 
 **Когда CP всё-таки нужен**:
 
-- Изменение пароля / 2FA → строгая консистентность (один регион).
+- Проверка отзыва доступа после подтверждённой смены пароля требует актуального состояния. При потере авторитетного источника чувствительный запрос может завершиться отказом.
 - Уникальность username → распределённая блокировка либо запись в один регион.
 - Финансовые операции (Instagram Shop, реклама) → ACID-транзакции.
 
 **Практический микс**:
 
 ```
-read-your-own-writes: session sticky на home region pgreplica
-monotonic reads:      кэширование меток в Redis (last_write_ts per user)
-causal consistency:   через vector clock или dependency tracking в metadata
+read-your-own-writes: читать с владельца или дождаться позиции записи
+monotonic reads:      передавать нижнюю границу уже прочитанной позиции
+causal consistency:   проверять зависимости перед показом результата
 ```
 
 Trade-offs:
 
 | Решение | Плюс | Минусы |
 |---------|-----|------|
-| Денормализация ленты | чтение O(1) | хранилище в 1000× больше, fan-out на запись дорогой |
+| Денормализация ленты | быстрая выборка готового списка | дополнительные записи и место зависят от fan-out |
 | Eventual consistency | высокая доступность | сбивает с толку пользователей (только что лайкнул — не видно) |
 | Активное кеширование | низкая задержка | сложная инвалидация кэша |
 | Уникальность username в одном регионе | простой constraint | задержка для дальних регионов |
@@ -1353,13 +1376,17 @@ Trade-offs:
 
 ## Q26. Capacity planning: число серверов и рост?
 
-Это перевод нагрузки из Q2 в железо: stateless app-tier масштабируется горизонтально (~10k инстансов в Kubernetes), под медиа и ML — отдельные CPU/GPU-пулы, под хранилища — sharded Postgres, Cassandra, Redis, ES. Главные рычаги стоимости — многоуровневое хранилище (hot S3 → cold Glacier) и сжатие на edge; запас по мощности держат +50% от пика под вирусные всплески.
+```text
+У Feed API пиковые 43 403 запроса/с. Нагрузочный тест дал 500 запросов/с на инстанс при целевом p99. Требуется 50% запаса от пика. Сколько инстансов нужно и какие дополнительные данные нужны для оценки очереди, хранилищ и отказа зоны?
+```
 
-**Сейчас** (приближение):
+Для учебного app tier берём пик 43 403 запросов ленты/с из Q2. Один инстанс выдерживает 500 таких запросов/с при целевом p99. При запасе 50% от пика нужно округлить вверх 43 403 × 1,5 / 500, получаем 131 инстанс. Это расчёт только ленты. Для отказа зоны проверьте, что оставшиеся инстансы выдержат пик в заданном SLO.
+
+**Учебная инвентаризация компонентов**. Кроме Feed API, числа ниже иллюстрируют бюджеты из разных сценариев. Их нельзя вывести из одного QPS или считать оценкой действующего Instagram.
 
 | Компонент | Кол-во | Заметка |
 |-----------|--------|---------|
-| App tier (stateless) | 10_000 | автомасштабирование в Kubernetes |
+| Feed API | 131 | пример по измеренной пропускной способности инстанса и запасу |
 | Media workers | 500 | ресайз/транскодинг с большой нагрузкой на CPU |
 | ML workers (GPU) | 200 | модерация + эмбеддинги |
 | Postgres shards | 1_024 логических / 64 физических хоста | |
@@ -1370,20 +1397,16 @@ Trade-offs:
 | S3 / Glacier | 500+ PB | lifecycle: hot 90d, cold > 90d |
 | CDN POPs | 300+ | CloudFront |
 
-**Рост**:
-
-- Пользователи: ~10% в год.
-- Хранилище: ~30% в год (видео растёт быстрее фото).
-- Вычисления: ~25% в год.
+**Учебный прогноз на год**. Можно сценарно заложить +10% пользователей, +30% хранилища и +25% вычислений, затем отдельно проверить долю видео и изменение среднего размера объекта.
 
 **Оптимизация стоимости**:
 
-- Многоуровневое хранилище: hot → S3 Standard, cold (> 90 дней) → Glacier Deep Archive (на 90% дешевле).
+- Многоуровневое хранилище сравнивают по профилю обращений, цене восстановления и времени до доступности. Медиа, которое API обязано отдать сразу, должно оставаться в пригодном классе.
 - Spot-инстансы для асинхронных workers.
 - Reserved-инстансы для базового app tier.
-- Сжатие на edge (WebP/AVIF) экономит 30-50% исходящего трафика.
+- WebP/AVIF могут уменьшить трафик. Выигрыш проверяют на своей выборке при сопоставимом качестве.
 
-**Запас по мощности**: всегда +50% от пика, чтобы пережить вирусные события (например, публикация знаменитости → 10× обычной нагрузки).
+Запас 50% задан для расчёта. Отдельно проверьте переживание отказа зоны, всплески одного ключа, рост очереди при остановке воркеров и стоимость холодного архива.
 
 См. [Latency numbers](../architecture/latency-numbers-interview.md) для оценки реалистичных времён.
 
@@ -1391,12 +1414,16 @@ Trade-offs:
 
 ## Q27. Главные lessons и pitfalls дизайна?
 
+```text
+В пик замедляется транскодинг, у популярного автора растёт очередь fan-out, при повторной доставке появляются дубли. Срок отзыва доступа ограничен отдельно. Какие решения помогут по каждой причине и какие гарантии следует назвать?
+```
+
 **Уроки**:
 
 1. **Чтение и запись — разные системы**. Не пытаться сделать одну БД на всё.
 2. **Асинхронность по умолчанию**. Любое тяжёлое действие (миниатюры, модерация, fan-out) → Kafka + worker.
-3. **Предзагрузка важнее инвалидации кэша**. Толкать свежие данные в Redis при записи, а не гнаться за ними на чтении.
-4. **Гео-близость важнее консистентности**. Eventual consistency между регионами — приемлемая цена.
+3. **У проекций есть бюджет свежести**. Прогрев уменьшает холодные промахи. Отзыв видимости требует отдельной гарантии.
+4. **Согласованность задаётся по операции**. Лента может использовать локальную проекцию, а отзыв доступа требует актуальной авторизации.
 5. **Идемпотентность везде**. На каждой точке входа — Idempotency-Key или естественный ключ.
 
 **Подводные камни** при проектировании на интервью:
@@ -1405,8 +1432,8 @@ Trade-offs:
 - Положить медиафайлы в Postgres BLOB → убийца I/O.
 - Одно хранилище на всё → не работает при смешанной нагрузке: много чтений + много записей + поиск.
 - Игнорировать **холодный старт** (новые пользователи, новые регионы).
-- Не учесть стоимость — полная репликация S3 3× в трёх регионах = 9× затрат.
-- Строгая консистентность для лайков → не выдерживает QPS.
+- Не учесть стоимость – каждая явно созданная региональная копия добавляет хранение и передачу данных.
+- Обновлять общий счётчик каждого горячего фото в одной строке на каждый лайк.
 - Игнорировать модерацию — продукт не пройдёт legal/compliance.
 
 **Что обязательно проговорить на интервью**:
@@ -1439,5 +1466,5 @@ Trade-offs:
 - [Redis](../databases/redis-interview.md) — feed cache, counters, stories TTL
 - [Embeddings](../ai-ml/embeddings-interview.md) — для explore page
 - [Kafka](../messaging/kafka-interview.md) — async event bus
-- [CAP theorem](../architecture/cap-theorem-interview.md) — почему Instagram AP
+- [CAP theorem](../architecture/cap-theorem-interview.md) – выбор гарантий по операциям
 - [Consistency patterns](../architecture/consistency-patterns-interview.md) — eventual, read-your-writes
