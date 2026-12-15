@@ -14,36 +14,42 @@ aliases:
   - "Project Reactor собеседование"
 prerequisites: []
 next: []
-updated: "2026-04-25"
+updated: "2026-12-15"
 ---
 # Вопросы на собеседовании: `Project Reactor`
 
 Комплексное руководство по вопросам собеседования на тему `Project Reactor` для `Senior Java Developer`. Охватывает реактивное программирование, `Mono`/`Flux`, операторы трансформации, backpressure, `Schedulers`, `Context`, тестирование с `StepVerifier`, отладку и интеграцию со `Spring WebFlux`.
 
-**`Project Reactor`** — реактивная библиотека для `JVM`, реализующая спецификацию `Reactive Streams`. Является фундаментом `Spring WebFlux` и широко применяется для построения неблокирующих, высоконагруженных приложений. Библиотека предоставляет два основных типа: `Mono` (0 или 1 элемент) и `Flux` (0 или N элементов).
+**Project Reactor** реализует Reactive Streams на JVM. Примеры рассчитаны на Reactor Core и reactor-test 3.9.0. Фрагменты с репозиториями и сервисами показывают альтернативы в разных методах. Время подписки, момент запуска операции и поток выполнения могут различаться.
 
 ## Полезные ссылки
 
 ### Официальная документация
 
-- [Project Reactor Reference Guide](https://projectreactor.io/docs/core/release/reference/) — полная документация по `Reactor Core`
-- [Reactor API Javadoc](https://projectreactor.io/docs/core/release/api/) — API Javadoc
-- [Reactive Streams Specification](https://www.reactive-streams.org/) — спецификация `Reactive Streams`
-- [Marble Diagrams](https://rxmarbles.com/) — интерактивные marble-диаграммы операторов
+- [Project Reactor Reference Guide](https://projectreactor.io/docs/core/release/reference/) – полная документация по `Reactor Core`
+- [Reactor API Javadoc](https://projectreactor.io/docs/core/release/api/) – API Javadoc
+- [Reactive Streams Specification](https://www.reactive-streams.org/) – спецификация `Reactive Streams`
+- [Marble Diagrams](https://rxmarbles.com/) для визуализации последовательностей
+- [Программное создание источников](https://projectreactor.io/docs/core/release/reference/coreFeatures/programmatically-creating-sequence.html)
+- [Планировщики и потоки](https://projectreactor.io/docs/core/release/reference/coreFeatures/schedulers.html)
+- [Перенос контекста](https://projectreactor.io/docs/core/release/reference/advanced-contextPropagation.html)
+- [Тестирование](https://projectreactor.io/docs/core/release/reference/testing.html) и [отладка](https://projectreactor.io/docs/core/release/reference/debugging.html)
+- [Модель выполнения WebFlux](https://docs.spring.io/spring-framework/reference/web/webflux/new-framework.html)
+- [RxJava 3](https://reactivex.io/RxJava/3.x/javadoc/io/reactivex/rxjava3/core/package-summary.html)
 
 ### Статьи Baeldung
 
-- [Intro To Reactor Core](https://www.baeldung.com/reactor-core) — введение в `Reactor Core`
-- [Handling Exceptions in Project Reactor](https://www.baeldung.com/reactor-exceptions) — обработка исключений
-- [Backpressure Mechanism in Spring WebFlux](https://www.baeldung.com/spring-webflux-backpressure) — backpressure
-- [Testing Reactive Streams Using StepVerifier and TestPublisher](https://www.baeldung.com/reactive-streams-step-verifier-test-publisher) — тестирование
-- [Project Reactor: map() vs flatMap()](https://www.baeldung.com/java-reactor-map-flatmap) — операторы трансформации
-- [Combining Publishers in Project Reactor](https://www.baeldung.com/reactor-combine-streams) — комбинирование потоков
-- [Debugging Reactive Streams in Spring 5](https://www.baeldung.com/spring-debugging-reactive-streams) — отладка
-- [Programmatically Creating Sequences with Project Reactor](https://www.baeldung.com/flux-sequences-reactor) — создание последовательностей
-- [Parallel Flux vs Flux in Project Reactor](https://www.baeldung.com/reactor-flux-vs-parallel-flux) — параллельная обработка
-- [Mono just() vs defer() vs create()](https://www.baeldung.com/reactive-mono-just-defer-create) — создание `Mono`
-- [Concurrency in Spring WebFlux](https://www.baeldung.com/spring-webflux-concurrency) — конкурентность
+- [Intro To Reactor Core](https://www.baeldung.com/reactor-core) – введение в `Reactor Core`
+- [Handling Exceptions in Project Reactor](https://www.baeldung.com/reactor-exceptions) – обработка исключений
+- [Backpressure Mechanism in Spring WebFlux](https://www.baeldung.com/spring-webflux-backpressure) – backpressure
+- [Testing Reactive Streams Using StepVerifier and TestPublisher](https://www.baeldung.com/reactive-streams-step-verifier-test-publisher) – тестирование
+- [Project Reactor: map() vs flatMap()](https://www.baeldung.com/java-reactor-map-flatmap) – операторы трансформации
+- [Combining Publishers in Project Reactor](https://www.baeldung.com/reactor-combine-streams) – комбинирование потоков
+- [Debugging Reactive Streams in Spring 5](https://www.baeldung.com/spring-debugging-reactive-streams) – отладка
+- [Programmatically Creating Sequences with Project Reactor](https://www.baeldung.com/flux-sequences-reactor) – создание последовательностей
+- [Parallel Flux vs Flux in Project Reactor](https://www.baeldung.com/reactor-flux-vs-parallel-flux) – параллельная обработка
+- [Mono just() vs defer() vs create()](https://www.baeldung.com/reactive-mono-just-defer-create) – создание `Mono`
+- [Concurrency in Spring WebFlux](https://www.baeldung.com/spring-webflux-concurrency) – конкурентность
 
 ## Содержание
 
@@ -130,17 +136,17 @@ updated: "2026-04-25"
 
 ## Q1. (!) Что такое реактивное программирование?
 
-**Реактивное программирование** — это парадигма работы с асинхронными потоками данных, где компоненты **реагируют** на события (новый элемент, ошибка, завершение), а не блокируются в ожидании результата. В основе лежит паттерн `Observer`: потребитель подписывается на источник и получает данные по мере их появления.
+**Реактивное программирование** – это парадигма работы с асинхронными потоками данных, где компоненты **реагируют** на события (новый элемент, ошибка, завершение), а не блокируются в ожидании результата. В основе лежит паттерн `Observer`: потребитель подписывается на источник и получает данные по мере их появления.
 
-**Зачем это нужно.** Классический блокирующий код держит поток занятым, пока ждёт ответ от БД или сети. Под нагрузкой это упирается в число потоков. Реактивный подход освобождает поток на время ожидания, поэтому небольшой пул потоков обслуживает тысячи параллельных запросов — отсюда выигрыш в throughput на I/O-нагрузке.
+Пока неблокирующий драйвер ждёт ответа, поток может обслуживать другие запросы. Выигрыш зависит от нагрузки и доступных ресурсов. Синхронный `Flux.range` может отдать всё на вызывающем потоке, а JDBC внутри `map` по-прежнему блокирует его.
 
-Идеологию задаёт [Reactive Manifesto](https://www.reactivemanifesto.org/) — четыре свойства реактивной системы:
-- **Responsive** — отвечает быстро и предсказуемо
-- **Resilient** — сохраняет отзывчивость при сбоях (изоляция, репликация)
-- **Elastic** — масштабируется под нагрузку вверх и вниз
-- **Message Driven** — компоненты общаются асинхронными сообщениями, что и даёт первые три свойства
+Идеологию задаёт [Reactive Manifesto](https://www.reactivemanifesto.org/) – четыре свойства реактивной системы:
+- **Responsive** – отвечает быстро и предсказуемо
+- **Resilient** – сохраняет отзывчивость при сбоях (изоляция, репликация)
+- **Elastic** – масштабируется под нагрузку вверх и вниз
+- **Message Driven** – компоненты общаются асинхронными сообщениями, что и даёт первые три свойства
 
-Ключевое отличие от императивного стиля: реактивный код **декларативен** — он описывает, *что* произойдёт с данными по мере поступления, а не пошагово *как* их извлечь:
+Ключевое отличие от императивного стиля: реактивный код **декларативен** – он описывает, *что* произойдёт с данными по мере поступления, а не пошагово *как* их извлечь:
 
 ```java
 // Императивный подход (блокирующий)
@@ -157,7 +163,7 @@ return userRepository.findById(id)          // Mono<User>
 
 ## Q2. (!) Что такое спецификация Reactive Streams?
 
-**Reactive Streams** — это стандарт (спецификация + набор интерфейсов) для асинхронной обработки потоков данных с обязательной поддержкой backpressure. Главная цель — дать разным реактивным библиотекам (`Reactor`, `RxJava`, `Akka Streams`) общий контракт, чтобы они совместимо работали друг с другом. Включена в `JDK 9` как `java.util.concurrent.Flow`.
+**Reactive Streams** задаёт протокол обмена сигналами с неблокирующим управлением спросом. Он позволяет соединять источники и подписчиков разных библиотек. Интерфейсы `java.util.concurrent.Flow` в JDK 9+ семантически эквивалентны `org.reactivestreams`, но для перехода между типами нужен адаптер.
 
 Спецификация сводится к 4 интерфейсам:
 
@@ -178,11 +184,11 @@ Publisher                Subscriber
    |                         |
    |<-- request(n) ----------|  backpressure!
    |                         |
-   |--- onNext(item) ------->|  (повторяется n раз)
+   |--- onNext(item) ------->|  от 0 до n раз при одном запросе
    |--- onComplete() ------->|  или onError()
 ```
 
-Суть протокола: подписчик не пассивно «получает» данные, а явно **запрашивает** их через `request(n)`. Это и есть точка, где встроен backpressure, — производитель не имеет права отдать больше, чем запрошено.
+Положительные запросы складываются. После `request(2)` и `request(3)` допустимо до пяти элементов суммарно. Источник может завершиться раньше. Для `onError` и `onComplete` спрос не требуется. После терминального сигнала новых сигналов быть не должно.
 
 `Project Reactor` полностью реализует эту спецификацию: `Flux` и `Mono` реализуют интерфейс `Publisher<T>`, поэтому совместимы с любым `Subscriber`, написанным под `Reactive Streams`.
 
@@ -190,7 +196,7 @@ Publisher                Subscriber
 
 ## Q3. Что такое Project Reactor и чем он отличается от RxJava?
 
-**`Project Reactor`** — реактивная библиотека для `JVM` от команды `Spring/Pivotal`, реализующая спецификацию `Reactive Streams`. Это фундамент `Spring WebFlux`: весь реактивный стек Spring построен на `Mono`/`Flux`.
+**`Project Reactor`** – реактивная библиотека для `JVM` от команды `Spring/Pivotal`, реализующая спецификацию `Reactive Streams`. Это фундамент `Spring WebFlux`: весь реактивный стек Spring построен на `Mono`/`Flux`.
 
 И `Reactor`, и `RxJava` решают одну задачу, но различаются API и философией. Ключевые различия:
 
@@ -199,19 +205,19 @@ Publisher                Subscriber
 | Основные типы | `Mono<T>`, `Flux<T>` | `Single`, `Maybe`, `Observable`, `Flowable` |
 | Backpressure | Встроен во все типы | Только `Flowable` |
 | Интеграция со Spring | Нативная | Через адаптер |
-| Nullable | Не допускает `null` | Зависит от типа |
+| Значение `null` в `onNext` | Запрещено | Запрещено |
 | Java версия | Java 8+ | Java 8+ |
 | `Context` | Есть (`Context`) | Отсутствует аналог |
 
-**Когда что выбирать.** Если проект на Spring — берите `Reactor`: он нативно интегрирован с `Spring WebFlux`, `Spring Data Reactive`, `Spring Security` и не требует адаптеров. `RxJava` исторически популярен на Android и в проектах вне Spring; его сильная сторона — богатый набор типов под каждый кейс (`Single`, `Maybe`, `Completable`). API двух библиотек во многом похож, поэтому переход между ними не составляет большого труда.
+**Когда что выбирать.** Если проект на Spring – берите `Reactor`: он нативно интегрирован с `Spring WebFlux`, `Spring Data Reactive`, `Spring Security` и не требует адаптеров. `RxJava` исторически популярен на Android и в проектах вне Spring; его сильная сторона – богатый набор типов под каждый кейс (`Single`, `Maybe`, `Completable`). API двух библиотек во многом похож, поэтому переход между ними не составляет большого труда.
 
 ---
 
 ## Q4. (!) Что такое backpressure и почему это важно?
 
-**Backpressure** — это механизм, позволяющий потребителю (`Subscriber`) контролировать скорость, с которой производитель (`Publisher`) отдаёт данные. Грубо говоря, потребитель говорит «дай мне ровно N элементов, не больше», и производитель обязан это соблюдать.
+**Backpressure** позволяет подписчику ограничить число элементов, которые источник вправе передать. `request(5)` разрешает до пяти следующих `onNext`. Время их доставки не задано.
 
-**Какую проблему решает.** Если производитель генерирует данные быстрее, чем потребитель успевает их обрабатывать, элементы где-то копятся. Без обратной связи они оседают в буферах, и под нагрузкой это приводит к `OutOfMemoryError` или к потере данных. Backpressure убирает эту проблему в корне: производитель просто не отправляет больше, чем у него запросили.
+Когда обработка отстаёт, ограничение спроса помогает не перегрузить потребителя. Внешняя система может продолжить производство. Для такого источника отдельно определяют размер очереди и действие при переполнении.
 
 ```
 Без backpressure:
@@ -224,7 +230,7 @@ Producer ----[1]---[2]---[3]-------> Consumer
              request(1) → обработал → request(1) → ...
 ```
 
-В `Reactive Streams` это реализовано через метод `Subscription.request(n)`: подписчик запрашивает ровно столько элементов, сколько готов принять. Чаще всего backpressure работает прозрачно — операторы сами пробрасывают запросы вверх по цепочке. Но при необходимости его можно контролировать вручную через `BaseSubscriber`:
+В `Reactive Streams` это реализовано через метод `Subscription.request(n)`: подписчик запрашивает ровно столько элементов, сколько готов принять. Чаще всего backpressure работает прозрачно – операторы сами пробрасывают запросы вверх по цепочке. Но при необходимости его можно контролировать вручную через `BaseSubscriber`:
 
 ```java
 // Явный контроль backpressure через BaseSubscriber
@@ -246,40 +252,40 @@ flux.subscribe(new BaseSubscriber<String>() {
 
 ## Q5. (!) В чём разница между Mono и Flux?
 
-Оба типа — это `Publisher`, разница только в **количестве элементов**, которое они обещают.
+Оба типа – это `Publisher`, разница только в **количестве элементов**, которое они обещают.
 
-**`Mono<T>`** представляет **0 или 1 элемент** — асинхронный аналог `Optional`/`CompletableFuture`. Поток завершается сигналом `onComplete` (с одним элементом или без него) либо `onError`.
+`Mono<T>` передаёт максимум один элемент. При успехе возможны `onNext → onComplete` и пустой `onComplete`. Ошибка исключает выдачу значения. `Mono.never()` не передаёт даже терминального сигнала.
 
-**`Flux<T>`** представляет **0 или N элементов** (поток может быть и бесконечным). После произвольного числа сигналов `onNext` поток завершается через `onComplete` или `onError`.
+`Flux<T>` может передать сколько угодно элементов, включая ноль. Возможны ошибка после части данных и бесконечная последовательность.
 
-Эта разница не косметическая: тип в сигнатуре метода сразу сообщает контракт. `Mono<User>` — «вернётся максимум один пользователь», `Flux<User>` — «вернётся список, возможно пустой».
+`Flux<User>` позволяет обрабатывать пользователей по одному. `Mono<List<User>>` передаёт список целиком. `collectList()` на пустом успешном источнике выдаёт пустой список, а на бесконечном накапливает данные без выдачи результата.
 
 ```java
-// Mono — один результат
+// Mono – один результат
 Mono<User> userMono = userRepository.findById(42L);
 
-// Flux — коллекция результатов
+// Flux – коллекция результатов
 Flux<User> usersFlux = userRepository.findAll();
 
-// Mono из Flux — сворачивание потока
+// Mono из Flux – сворачивание потока
 Mono<List<User>> listMono = usersFlux.collectList();
 
-// Flux из Mono — разворачивание
+// Flux из Mono – разворачивание
 Flux<String> flux = Mono.just("hello").flux();
 ```
 
 **Когда что использовать:**
-- `Mono` — поиск по ID, сохранение одной сущности, единичный HTTP-запрос, подсчёт (`count()`)
-- `Flux` — список результатов, стриминг событий, чтение файла построчно, Server-Sent Events
+- `Mono` – поиск по ID, сохранение одной сущности, единичный HTTP-запрос, подсчёт (`count()`)
+- `Flux` – список результатов, стриминг событий, чтение файла построчно, Server-Sent Events
 
 ---
 
 ## Q6. Какие способы создания Mono существуют?
 
-Фабричные методы `Mono` делятся на три группы: **из готового значения** (`just`, `empty`, `error`), **ленивые/обёртки над вычислением** (`defer`, `fromCallable`, `fromFuture`) и **ручное управление эмиссией** (`create`). Главное различие — момент вычисления: `just` вычисляет значение сразу при сборке, остальные откладывают его до подписки.
+`just` сохраняет готовое значение, `empty` и `error` задают завершение. `defer` вызывает фабрику при каждой подписке. `fromCallable` откладывает вычисление до получения спроса и трактует `null` как пустой результат. `create` позволяет связать обратный вызов с `MonoSink`. В `fromFuture(asyncOperation())` Java вызывает метод сразу. Для нового будущего на каждую подписку передайте `Mono.fromFuture(() -> asyncOperation())`.
 
 ```java
-// Уже готовое значение (eager — вычисляется немедленно)
+// Уже готовое значение (eager – вычисляется немедленно)
 Mono<String> just = Mono.just("value");
 
 // Пустой Mono (только onComplete)
@@ -313,7 +319,7 @@ Mono<String> create = Mono.create(sink -> {
 
 ## Q7. Какие способы создания Flux существуют?
 
-Способы создания `Flux` группируются так: **из конечных данных** (`just`, `fromIterable`, `fromArray`, `range`), **специальные сигналы** (`empty`, `error`), **временны́е/бесконечные** (`interval`) и **программная генерация** (`generate` для синхронного источника, `create` — для асинхронного с произвольным числом элементов).
+Способы создания `Flux` группируются так: **из конечных данных** (`just`, `fromIterable`, `fromArray`, `range`), **специальные сигналы** (`empty`, `error`), **временны́е/бесконечные** (`interval`) и **программная генерация** (`generate` для синхронного источника, `create` – для асинхронного с произвольным числом элементов).
 
 ```java
 // Из элементов vararg
@@ -360,50 +366,44 @@ Flux<String> create = Flux.create(sink -> {
 
 ## Q8. (!) В чём разница между Mono.just() и Mono.defer()?
 
-Разница — в **моменте вычисления значения**.
+Разница – в **моменте вычисления значения**.
 
-**`Mono.just(value)`** вычисляет значение **сразу при создании** `Mono`, ещё до какой-либо подписки. Аргумент — это уже готовое значение: выражение в скобках выполняется в точке вызова `just()`. Если в нём есть побочный эффект (запрос, `LocalDateTime.now()`), он произойдёт немедленно и зафиксируется навсегда.
+Java вычисляет аргумент `Mono.just(value)` до вызова фабрики. Подписчики получают одну и ту же ссылку. Если объект изменяемый, его состояние может меняться.
 
-**`Mono.defer(supplier)`** откладывает вычисление: переданный `Supplier<Mono<T>>` вызывается **при каждой новой подписке**. Поэтому каждый подписчик получает свежий, заново посчитанный `Mono`.
+`Mono.defer(supplier)` вызывает фабрику для каждого подписчика. Свежесть результата зависит от самой фабрики. Например, `Mono.defer(() -> cached)` может каждый раз возвращать один и тот же кэшированный источник.
 
 ```java
-// just — значение фиксируется при создании
-Mono<LocalDateTime> eagerTime = Mono.just(LocalDateTime.now());
-// При первой подписке через 5 секунд — вернёт время создания, не подписки!
-
-// defer — значение вычисляется при каждой подписке
-Mono<LocalDateTime> lazyTime = Mono.defer(() -> Mono.just(LocalDateTime.now()));
-// Каждый подписчик получает актуальное время подписки
-
-// Практический пример — кэш с инвалидацией
-Mono<User> userMono = Mono.defer(() ->
-    cache.getUser(id)
-        .switchIfEmpty(repository.findById(id))
-);
+AtomicInteger calls = new AtomicInteger();
+Mono<Integer> first = Mono.just(calls.incrementAndGet());
+Mono<Integer> second = Mono.defer(() -> Mono.just(calls.incrementAndGet()));
+first.subscribe(System.out::println);
+first.subscribe(System.out::println);
+second.subscribe(System.out::println);
+second.subscribe(System.out::println);
 ```
 
-**Эмпирическое правило:** если значение должно вычисляться заново при каждой подписке — потому что у него есть побочный эффект или оно зависит от текущего состояния (времени, кэша) — используйте `defer()`. Для константы или уже полученного значения достаточно `just()`.
+В консоли будут 1, 1, 2, 3. Так же ведёт себя `LocalDateTime.now()` в аргументе `just` и внутри фабрики `defer`. Для проверки кэша при подписке и вызова метода репозитория только при промахе используйте `Mono.defer(() -> cache.getUser(id)).switchIfEmpty(Mono.defer(() -> repository.findById(id)))`.
 
-**Подводный камень:** `Mono.just(blockingCall())` выполнит `blockingCall()` немедленно и заблокирует поток сборки цепочки, даже если на `Mono` никто не подпишется. Для отложенного блокирующего вызова используйте `Mono.fromCallable()` или `defer()`.
+`Mono.just(blockingCall())` блокирует уже при сборке. Чтобы отложить вызов и вынести его с потока обработки событий, используйте `Mono.fromCallable(this::blockingCall).subscribeOn(Schedulers.boundedElastic())`.
 
 ---
 
 ## Q9. Что такое Flux.create() и Flux.push() и когда их использовать?
 
-Оба оператора — мост между «миром callback-ов» (события приходят извне: event bus, WebSocket, callback-based API) и реактивным потоком. Вы получаете `FluxSink`, в который вручную пушите элементы через `sink.next()`. Разница — в том, из скольких потоков можно безопасно вызывать `sink`.
+Оба оператора – мост между «миром callback-ов» (события приходят извне: event bus, WebSocket, callback-based API) и реактивным потоком. Вы получаете `FluxSink`, в который вручную пушите элементы через `sink.next()`. Разница – в том, из скольких потоков можно безопасно вызывать `sink`.
 
-**`Flux.create(consumer)`** допускает **многопоточную** генерацию: `FluxSink` потокобезопасен, его можно вызывать из разных потоков. Поддерживает `OverflowStrategy` — что делать, если данные приходят быстрее, чем подписчик их запрашивает.
+**`Flux.create(consumer)`** допускает **многопоточную** генерацию: `FluxSink` потокобезопасен, его можно вызывать из разных потоков. Поддерживает `OverflowStrategy` – что делать, если данные приходят быстрее, чем подписчик их запрашивает.
 
-**`Flux.push(consumer)`** — облегчённый вариант для **однопоточной** генерации (классическая push-модель: один источник callback-ов). Дешевле `create()`, но не потокобезопасен.
+`Flux.push` рассчитан на одного производителя, который последовательно передаёт сигналы. Оба адаптера поддерживают стратегию переполнения. Для долгоживущего слушателя зарегистрируйте снятие подписки через `sink.onDispose`, иначе после отмены источник может удерживать слушателя.
 
 ```java
-// create() — многопоточная генерация
+// create() – многопоточная генерация
 Flux<String> multiThreadFlux = Flux.create(sink -> {
     eventBus.subscribe(event -> sink.next(event)); // из разных потоков
     eventBus.onClose(() -> sink.complete());
 }, FluxSink.OverflowStrategy.BUFFER);
 
-// push() — однопоточная генерация (обёртка над callback-based API)
+// push() – однопоточная генерация (обёртка над callback-based API)
 Flux<String> callbackFlux = Flux.push(sink -> {
     asyncApi.onData(sink::next);
     asyncApi.onError(sink::error);
@@ -412,19 +412,19 @@ Flux<String> callbackFlux = Flux.push(sink -> {
 ```
 
 **Стратегии `OverflowStrategy`** (что делать, если подписчик не успевает):
-- `BUFFER` — копить лишние элементы в буфере (по умолчанию; риск роста памяти)
-- `DROP` — отбрасывать **новые** элементы при переполнении
-- `LATEST` — хранить только **последний** элемент
-- `ERROR` — сигнализировать `IllegalStateException`
-- `IGNORE` — полностью игнорировать backpressure (нарушает спецификацию, на свой риск)
+- `BUFFER` – копить лишние элементы в буфере (по умолчанию; риск роста памяти)
+- `DROP` – отбрасывать **новые** элементы при переполнении
+- `LATEST` – хранить только **последний** элемент
+- `ERROR` – сигнализировать `IllegalStateException`
+- `IGNORE` – полностью игнорировать backpressure (нарушает спецификацию, на свой риск)
 
 ---
 
 ## Q10. Что такое Flux.generate() и чем он отличается от Flux.create()?
 
-**`Flux.generate()`** строит поток через **синхронный** генератор с состоянием. На каждый запрос подписчика генератор вызывается ровно один раз и обязан вызвать **ровно один** `sink.next()` (плюс при необходимости `sink.complete()`/`sink.error()`).
+`Flux.generate` вызывает синхронную функцию по мере спроса. За один вызов разрешён максимум один `next`. Можно завершиться через `complete` или `error` без значения. Просто вернуться без сигнала нельзя.
 
-**Почему ровно один `next()` за вызов.** Именно это ограничение даёт `generate()` встроенный backpressure: подписчик запросил один элемент — генератор произвёл один. Поэтому `generate()` идеален для синхронных, потенциально бесконечных последовательностей (числа Фибоначчи, генератор ID), где элементы дёшево считать «по требованию».
+Один `request(3)` может вызвать генератор трижды. Например, первые два вызова дают значения, третий сообщает об исчерпании данных. Объект `SynchronousSink` нельзя сохранять для асинхронного ответа. Для этого подходит `Flux.create`.
 
 ```java
 // Генерация последовательности Фибоначчи
@@ -445,8 +445,8 @@ fibonacci.take(10).subscribe(System.out::println);
 
 | | `generate()` | `create()` |
 |--|--------------|-----------|
-| Потоков | Однопоточный | Многопоточный |
-| Вызовов sink.next() за итерацию | Ровно 1 | Любое количество |
+| Производители | Последовательные вызовы | Допустимы конкурентные вызовы |
+| Вызовов `next` | Не более одного за шаг | Произвольное число |
 | Backpressure | Встроен (pull-based) | Через `OverflowStrategy` |
 | Применение | Синхронные генераторы | Async/callback-based API |
 
@@ -454,39 +454,29 @@ fibonacci.take(10).subscribe(System.out::println);
 
 ## Q11. (!) В чём разница между map() и flatMap()?
 
-Главное различие — в типе результата функции: `map` ждёт **готовое значение**, `flatMap` — **другой реактивный поток**.
+Главное различие – в типе результата функции: `map` ждёт **готовое значение**, `flatMap` – **другой реактивный поток**.
 
 **`map(Function<T, R>)`** выполняет **синхронную** трансформацию «значение → значение»: каждый `T` превращается в `R` прямо здесь и сейчас. Подходит для дешёвых преобразований без обращений к БД/сети.
 
-**`flatMap(Function<T, Publisher<R>>)`** выполняет **асинхронную** трансформацию «значение → поток»: каждый элемент превращается в `Publisher<R>` (например, в результат запроса), а `flatMap` **сливает** все эти внутренние потоки в один. Подписки на внутренние `Publisher` происходят **одновременно (конкурентно)** — поэтому несколько запросов уходят параллельно.
+`Flux.flatMap` подписывается на внутренние `Publisher` и объединяет их элементы. Лимит `concurrency` регулирует число активных внутренних подписок. Для синхронной работы на одном потоке фактического перекрытия может не быть. `Mono.flatMap` принимает функцию, возвращающую `Mono`. Для нескольких результатов из одного значения есть `Mono.flatMapMany`.
 
-Простое правило выбора: если функция возвращает `Mono`/`Flux` — нужен `flatMap`; если обычное значение — `map`. Использовать `map` там, где нужен `flatMap`, — частая ошибка (см. пример ниже).
+Если нужен сам объект `Publisher` как значение, подходит `map`. Если нужны его данные, выбирайте оператор, который подпишется на него.
 
 ```java
-// map — синхронная трансформация
-Flux<String> upperCase = Flux.just("hello", "world")
-    .map(String::toUpperCase); // String → String
-
-// flatMap — асинхронная трансформация (конкурентная)
-Flux<Order> orders = Flux.just(user1, user2, user3)
-    .flatMap(user -> orderService.findByUser(user)); // User → Flux<Order>
-    // Запросы к orderService выполняются параллельно!
-
-// Ловушка: map с Mono внутри — НЕПРАВИЛЬНО
-Flux<Mono<Order>> wrong = userFlux.map(user -> orderService.findByUser(user));
-// Это Flux<Mono<Order>>, а не Flux<Order>!
-
-// Правильно:
-Flux<Order> correct = userFlux.flatMap(user -> orderService.findByUser(user));
+Flux<Integer> ids = Flux.just(1, 2, 3);
+Function<Integer, Mono<String>> load = id -> Mono.just("order-" + id);
+Flux<String> names = ids.map(id -> "order-" + id);
+Flux<Mono<String>> tasks = ids.map(load);
+Flux<String> orders = ids.flatMap(load, 2);
 ```
 
-**Подводный камень:** `flatMap()` **не сохраняет порядок** элементов в результирующем потоке — внутренние потоки выполняются конкурентно, и кто первым отдал результат, тот первым и попал в выход. Если порядок важен, нужен `concatMap()` или `flatMapSequential()` (см. далее).
+**Подводный камень:** `flatMap()` **не сохраняет порядок** элементов в результирующем потоке – внутренние потоки выполняются конкурентно, и кто первым отдал результат, тот первым и попал в выход. Если порядок важен, нужен `concatMap()` или `flatMapSequential()` (см. далее).
 
 ---
 
 ## Q12. (!) В чём разница между flatMap(), concatMap() и switchMap()?
 
-Все три принимают одну и ту же функцию `Function<T, Publisher<R>>` (значение → поток), но по-разному управляют **конкурентностью и порядком** внутренних подписок. Выбор между ними — это выбор компромисса «скорость против порядка против актуальности»:
+Все три принимают одну и ту же функцию `Function<T, Publisher<R>>` (значение → поток), но по-разному управляют **конкурентностью и порядком** внутренних подписок. Выбор между ними – это выбор компромисса «скорость против порядка против актуальности»:
 
 | Оператор | Подписки | Порядок | Применение |
 |----------|----------|---------|------------|
@@ -496,50 +486,42 @@ Flux<Order> correct = userFlux.flatMap(user -> orderService.findByUser(user));
 
 ```java
 Flux<String> source = Flux.just("A", "B", "C");
-
-// flatMap — конкурентно, порядок может нарушиться
-source.flatMap(s -> slowOperation(s))
-// Результат: B, A, C (зависит от скорости операций)
-
-// concatMap — последовательно, порядок сохранён
-source.concatMap(s -> slowOperation(s))
-// Результат: A, B, C (всегда)
-
-// switchMap — при появлении "B" отменяет обработку "A"
-source.switchMap(s -> slowOperation(s))
-// Результат: C (только последний успел завершиться)
+Function<String, Mono<String>> load = s ->
+    Mono.delay(Duration.ofMillis(s.equals("A") ? 100 : 10)).thenReturn(s);
+Flux<String> merged = source.flatMap(load, 2);
+Flux<String> serial = source.concatMap(load);
+Flux<String> latest = source.switchMap(load);
 ```
 
-Коротко о сути каждого: `flatMap` — «запусти всё сразу, порядок не важен»; `concatMap` — «по очереди, строго по порядку»; `switchMap` — «важен только самый свежий запрос, старые отменяй». Последнее идеально для typeahead-поиска, где промежуточные запросы уже неактуальны.
+При достаточном спросе `flatMap` может выдать B раньше A. `concatMap` дождётся завершения A перед подпиской на B. Если все три входа пришли до ответа A или B, `switchMap` выдаст только C. Уже переданные данные он не отзывает. Отмена подписки не гарантирует отмену записи на сервере.
 
-Практический пример `switchMap` — поиск с дебаунсом:
+Практический пример `switchMap` – поиск с дебаунсом:
 ```java
 inputFlux
-    .debounce(Duration.ofMillis(300))
+    .sampleTimeout(query -> Mono.delay(Duration.ofMillis(300)))
     .switchMap(query -> searchService.search(query));
-// Если пользователь быстро набирает, предыдущие запросы отменяются
 ```
 
 ---
 
 ## Q13. Что такое flatMapSequential()?
 
-**`flatMapSequential()`** берёт лучшее от обоих операторов: внутренние `Publisher` подписываются **одновременно** (параллелизм, как у `flatMap`), но их результаты буферизуются и отдаются на выход **в исходном порядке** (как у `concatMap`).
+`flatMapSequential` допускает несколько активных подписок, но передаёт результаты группами в порядке исходных элементов. Порядок внутри каждой группы сохраняется.
 
-**Чем отличается от `concatMap`.** `concatMap` запускает следующий внутренний поток только после завершения предыдущего — медленно, но порядок естественный. `flatMapSequential` запускает все сразу и лишь придерживает готовые результаты, ожидая, пока подойдёт очередь более ранних. Цена этого — буфер: если первый элемент обрабатывается долго, результаты остальных копятся в памяти, ожидая его.
+Например, при `maxConcurrency = 2` запрос B может завершиться раньше A. Его данные останутся в очереди, пока A не завершится. Если A бесконечен, B так и не попадёт на выход. Для строгой очередности запуска нужен `concatMap`.
 
 ```java
-// flatMapSequential — параллельные запросы + сохранение порядка
 Flux.range(1, 5)
-    .flatMapSequential(i -> fetchFromDB(i)) // запросы параллельны
-    .subscribe(System.out::println);        // но результат: 1, 2, 3, 4, 5
+    .flatMapSequential(i -> Mono.delay(Duration.ofMillis(60 - i * 10L))
+        .thenReturn(i), 2)
+    .subscribe(System.out::println);
 ```
 
-| Оператор | Скорость | Порядок |
-|----------|----------|---------|
-| `flatMap()` | Быстрый | Не гарантирован |
-| `concatMap()` | Медленный | Гарантирован |
-| `flatMapSequential()` | Быстрый | Гарантирован |
+| Оператор | Активные внутренние подписки | Порядок групп |
+|----------|------------------------------|---------------|
+| `flatMap` | До лимита | Произвольный |
+| `concatMap` | Одна | Исходный |
+| `flatMapSequential` | До лимита | Исходный |
 
 ---
 
@@ -549,7 +531,7 @@ Flux.range(1, 5)
 
 **`transform(Function<Flux<T>, Publisher<V>>)`** применяет функцию-трансформер ко всей цепочке **один раз при сборке** (а не при каждой подписке). Это удобно, чтобы вынести типовой набор операторов (`filter` + `map` + `timeout`) в переменную и применять его к разным потокам. Если нужно, чтобы трансформер пересобирался для каждого подписчика, есть вариант `transformDeferred`.
 
-**`as(Function<Flux<T>, P>)`** конвертирует весь `Flux` в **другой тип** — например, свернуть его в `Mono<List<T>>` через `Flux::collectList` или передать в сторонний адаптер. По сути это просто синтаксис «применить функцию к потоку как к целому».
+**`as(Function<Flux<T>, P>)`** конвертирует весь `Flux` в **другой тип** – например, свернуть его в `Mono<List<T>>` через `Flux::collectList` или передать в сторонний адаптер. По сути это просто синтаксис «применить функцию к потоку как к целому».
 
 ```java
 // Переиспользуемый трансформер
@@ -561,7 +543,7 @@ Function<Flux<String>, Flux<String>> applyCommonOps = flux -> flux
 Flux<String> stream1 = Flux.just("a", " b ", "c")
     .transform(applyCommonOps);
 
-// as() — конвертация типа
+// as() – конвертация типа
 Mono<List<String>> list = Flux.just("a", "b", "c")
     .as(flux -> flux.collectList());
 
@@ -574,9 +556,9 @@ Mono<List<String>> list2 = Flux.just("a", "b", "c")
 
 ## Q15. Что делают операторы doOnNext(), doOnComplete(), doOnError()?
 
-Операторы `doOn*` — это операторы **побочных эффектов**: они выполняют действие в ответ на сигнал, но **никак не меняют** сами данные и сигналы потока, а возвращают тот же `Flux`/`Mono`. Их основное назначение — логирование, метрики, трассировка, отладка — то есть всё, что нужно «подсмотреть» в потоке, не вмешиваясь в него.
+Операторы `doOn*` добавляют действие при определённом сигнале. Они возвращают декорированный источник. Если обработчик отработал нормально, исходный сигнал проходит дальше. Исключение из самого обработчика может изменить результат. Например, при обычной обработке ошибок исключение из `doOnNext` прерывает выдачу.
 
-**Важный нюанс:** `doOn*` не обрабатывают событие, а только реагируют на него. Например, `doOnError()` залогирует ошибку, но **не погасит** её — поток всё равно завершится с этой ошибкой. Чтобы её обработать, нужен `onErrorResume()`/`onErrorReturn()`.
+**Важный нюанс:** `doOn*` не обрабатывают событие, а только реагируют на него. Например, `doOnError()` залогирует ошибку, но **не погасит** её – поток всё равно завершится с этой ошибкой. Чтобы её обработать, нужен `onErrorResume()`/`onErrorReturn()`.
 
 ```java
 Flux.just(1, 2, 3)
@@ -588,7 +570,7 @@ Flux.just(1, 2, 3)
     .subscribe();
 ```
 
-Полный список side-effect операторов:
+Примеры операторов наблюдения для `Flux`. У `Mono` успешное завершение можно наблюдать через `doOnSuccess`, который получает `null` при пустом результате.
 
 | Оператор | Событие |
 |----------|---------|
@@ -600,61 +582,61 @@ Flux.just(1, 2, 3)
 | `doOnCancel()` | При отмене подписки |
 | `doOnTerminate()` | При завершении или ошибке |
 | `doFinally()` | В любом случае (завершение, ошибка, отмена) |
-| `doOnEach()` | При любом сигнале |
+| `doOnEach()` | Значение, ошибка или успешное завершение |
 
 ---
 
 ## Q16. Какие операторы фильтрации предоставляет Project Reactor?
 
-Фильтрующие операторы решают одну задачу — **пропустить часть элементов**, — но по разным критериям: по предикату (`filter`, `filterWhen`), по уникальности (`distinct`, `distinctUntilChanged`), по количеству/позиции (`take`, `skip`, `elementAt`) и по условию-границе (`takeWhile`, `skipWhile`). Отдельно стоит `filterWhen` — единственный **асинхронный** фильтр: его предикат возвращает `Mono<Boolean>`, что позволяет проверять элемент запросом к БД или сервису.
+`filter` проверяет синхронный предикат. `filterWhen` последовательно подписывается на результаты проверок типа `Publisher<Boolean>`. Учитывается первое значение. Пустая проверка или `false` отбрасывает элемент. `distinct` помнит все встреченные ключи в рамках подписки, `distinctUntilChanged` сравнивает соседние. На бесконечном потоке с растущим числом ключей первый вариант требует всё больше памяти.
 
 ```java
 Flux<Integer> numbers = Flux.range(1, 10);
 
-// filter — базовый фильтр по предикату
-numbers.filter(n -> n % 2 == 0) // 2, 4, 6, 8, 10
+// filter – базовый фильтр по предикату
+numbers.filter(n -> n % 2 == 0); // 2, 4, 6, 8, 10
 
-// filterWhen — асинхронный фильтр (предикат возвращает Mono<Boolean>)
-numbers.filterWhen(n -> isAllowed(n)) // асинхронная проверка
+// filterWhen – асинхронный фильтр (предикат возвращает Mono<Boolean>)
+numbers.filterWhen(n -> isAllowed(n)); // асинхронная проверка
 
-// distinct — уникальные элементы
-Flux.just(1, 2, 1, 3, 2).distinct() // 1, 2, 3
+// distinct – уникальные элементы
+Flux.just(1, 2, 1, 3, 2).distinct(); // 1, 2, 3
 
-// distinctUntilChanged — убирает последовательные дубликаты
-Flux.just(1, 1, 2, 2, 1).distinctUntilChanged() // 1, 2, 1
+// distinctUntilChanged – убирает последовательные дубликаты
+Flux.just(1, 1, 2, 2, 1).distinctUntilChanged(); // 1, 2, 1
 
-// take — первые N элементов
-numbers.take(3) // 1, 2, 3
+// take – первые N элементов
+numbers.take(3); // 1, 2, 3
 
-// takeLast — последние N элементов
-numbers.takeLast(3) // 8, 9, 10
+// takeLast – последние N элементов
+numbers.takeLast(3); // 8, 9, 10
 
-// takeWhile — пока условие истинно
-numbers.takeWhile(n -> n < 5) // 1, 2, 3, 4
+// takeWhile – пока условие истинно
+numbers.takeWhile(n -> n < 5); // 1, 2, 3, 4
 
-// skip — пропустить первые N
-numbers.skip(7) // 8, 9, 10
+// skip – пропустить первые N
+numbers.skip(7); // 8, 9, 10
 
-// skipWhile — пропускать пока условие истинно
-numbers.skipWhile(n -> n < 5) // 5, 6, 7, 8, 9, 10
+// skipWhile – пропускать пока условие истинно
+numbers.skipWhile(n -> n < 5); // 5, 6, 7, 8, 9, 10
 
-// ignoreElements — только завершение/ошибка
-numbers.ignoreElements() // Mono<Integer> (empty)
+// ignoreElements – только завершение/ошибка
+numbers.ignoreElements(); // Mono<Integer> (empty);
 
-// elementAt — элемент по индексу
-numbers.elementAt(4) // Mono<Integer>(5)
+// elementAt – элемент по индексу
+numbers.elementAt(4); // Mono<Integer>(5);
 ```
 
 ---
 
 ## Q17. Что делает оператор switchIfEmpty()?
 
-**`switchIfEmpty(Publisher<T>)`** — это реактивный аналог `Optional.orElseGet()`: если исходный `Mono`/`Flux` завершился **пустым** (ни одного `onNext`, только `onComplete`), оператор вместо него подписывается на альтернативный `Publisher`. Типичный сценарий — каскад источников: «нет в кэше → возьми из БД → нет и там → ошибка».
+`switchIfEmpty` подписывается на запасной источник, только если основной завершился без единого элемента. Сам аргумент Java вычисляет при сборке. Если даже создание запасного источника выполняет работу, оберните его в `defer`.
 
 ```java
-// Поиск в кэше, при промахе — в БД
+// Поиск в кэше, при промахе – в БД
 Mono<User> user = cacheRepository.findById(id)
-    .switchIfEmpty(dbRepository.findById(id))  // fallback при пустом кэше
+    .switchIfEmpty(Mono.defer(() -> dbRepository.findById(id)))
     .switchIfEmpty(Mono.error(new UserNotFoundException(id))); // или ошибка
 
 // Flux-вариант
@@ -662,37 +644,37 @@ Flux<Product> products = cache.getProducts()
     .switchIfEmpty(database.loadProducts());
 ```
 
-**Подводный камень:** `switchIfEmpty` реагирует только на **пустоту**, но не на **ошибку**. Если источник упал с `onError`, fallback не сработает — для этого нужен `onErrorResume()`. Пустой результат и ошибка — это два разных терминальных сигнала, и операторы их не путают.
+**Подводный камень:** `switchIfEmpty` реагирует только на **пустоту**, но не на **ошибку**. Если источник упал с `onError`, fallback не сработает – для этого нужен `onErrorResume()`. Пустой результат и ошибка – это два разных терминальных сигнала, и операторы их не путают.
 
 ---
 
 ## Q18. Что делают операторы take() и skip()?
 
-`take()` и `skip()` — зеркальная пара: первый **берёт** элементы (и отбрасывает остальное), второй **пропускает** элементы (и пропускает остальное дальше). У обоих есть удобные перегрузки: по количеству (`take(n)`), по времени (`take(Duration)`), по условию (`takeWhile`/`takeUntil`) и по внешнему сигналу (`takeUntilOther`). Особенно полезен `take(n)` на бесконечных потоках: набрав `n` элементов, он сам отменяет подписку на источник, поэтому `Flux.range(1, 100).take(5)` не вычисляет лишнего.
+`take(n)` передаёт до n первых элементов и при достижении лимита отменяет подписку на источник. `skip(n)` отбрасывает первые n и передаёт остаток. При досрочном завершении короткого источника `skip` может ничего не выдать. До получения отмены источник мог уже выполнить работу, например из-за предварительной выборки соседнего оператора.
 
 ```java
-// take(n) — взять первые n элементов, затем отменить подписку
-Flux.range(1, 100).take(5) // 1, 2, 3, 4, 5
+// take(n) – взять первые n элементов, затем отменить подписку
+Flux.range(1, 100).take(5); // 1, 2, 3, 4, 5
 
-// take(duration) — брать элементы в течение указанного времени
-Flux.interval(Duration.ofMillis(100)).take(Duration.ofSeconds(1))
+// take(duration) – брать элементы в течение указанного времени
+Flux.interval(Duration.ofMillis(100)).take(Duration.ofSeconds(1));
 
-// takeUntil(predicate) — брать до выполнения условия (включительно)
-Flux.range(1, 10).takeUntil(n -> n == 5) // 1, 2, 3, 4, 5
+// takeUntil(predicate) – брать до выполнения условия (включительно)
+Flux.range(1, 10).takeUntil(n -> n == 5); // 1, 2, 3, 4, 5
 
-// takeWhile(predicate) — брать пока условие истинно (исключая нарушившее)
-Flux.range(1, 10).takeWhile(n -> n < 5) // 1, 2, 3, 4
-
-// takeUntilOther(publisher) — брать до первого элемента другого publisher
+// takeWhile(predicate) – брать пока условие истинно (исключая нарушившее)
+Flux.range(1, 10).takeWhile(n -> n < 5); // 1, 2, 3, 4
+// takeUntilOther реагирует и на завершение сигнального источника
+// Сигнал stopSignal завершается без значения.
 Flux<String> data = Flux.interval(Duration.ofMillis(100)).map(Object::toString);
 Mono<Void> stopSignal = Mono.delay(Duration.ofSeconds(1)).then();
 data.takeUntilOther(stopSignal);
 
-// skip(n) — пропустить первые n элементов
-Flux.range(1, 10).skip(7) // 8, 9, 10
+// skip(n) – пропустить первые n элементов
+Flux.range(1, 10).skip(7); // 8, 9, 10
 
-// skip(duration) — пропускать элементы в течение указанного времени
-Flux.interval(Duration.ofMillis(100)).skip(Duration.ofSeconds(1))
+// skip(duration) – пропускать элементы в течение указанного времени
+Flux.interval(Duration.ofMillis(100)).skip(Duration.ofSeconds(1));
 ```
 
 ---
@@ -701,46 +683,46 @@ Flux.interval(Duration.ofMillis(100)).skip(Duration.ofSeconds(1))
 
 Это три способа «соединить» несколько потоков в один, и различаются они тем, **как именно** элементы источников попадают в результат:
 
-- `merge()` — **чередует** элементы по мере поступления (как слияние двух очередей);
-- `concat()` — **склеивает** потоки встык: сначала весь первый, затем весь второй;
-- `zip()` — **спаривает** элементы по индексу: i-й из первого с i-м из второго.
+- `merge()` – **чередует** элементы по мере поступления (как слияние двух очередей);
+- `concat()` – **склеивает** потоки встык: сначала весь первый, затем весь второй;
+- `zip()` – **спаривает** элементы по индексу: i-й из первого с i-м из второго.
 
 | Оператор | Подписка | Порядок | Завершение |
 |----------|----------|---------|------------|
-| `merge()` | Одновременно | Перемешивается | Когда все завершились |
-| `concat()` | Последовательно | Сохранён | Когда все завершились |
-| `zip()` | Одновременно | По парам | Как только самый короткий |
+| `merge()` | Возможны перекрытия | По готовности | После всех источников |
+| `concat()` | По очереди | Сначала первый источник | После всех источников |
+| `zip()` | По мере подключения источников | По индексам | Когда очередной набор уже не собрать |
 
 ```java
 Flux<String> fast = Flux.just("F1", "F2").delayElements(Duration.ofMillis(100));
 Flux<String> slow = Flux.just("S1", "S2").delayElements(Duration.ofMillis(300));
 
-// merge — смешивает элементы по мере поступления
-Flux.merge(fast, slow)
+// merge – смешивает элементы по мере поступления
+Flux.merge(fast, slow);
 // Возможный результат: F1, F2, S1, S2
 
-// concat — сначала все элементы первого, потом второго
-Flux.concat(fast, slow)
+// concat – сначала все элементы первого, потом второго
+Flux.concat(fast, slow);
 // Всегда: F1, F2, S1, S2
 
-// zip — объединяет попарно
-Flux.zip(fast, slow)
-// Результат: [F1,S1], [F2,S2] — Tuple2
+// zip – объединяет попарно
+Flux.zip(fast, slow);
+// Результат: [F1,S1], [F2,S2] – Tuple2
 
 // zip с функцией комбинирования
-Flux.zip(fast, slow, (f, s) -> f + "+" + s)
+Flux.zip(fast, slow, (f, s) -> f + "+" + s);
 // Результат: "F1+S1", "F2+S2"
 ```
 
-**Когда что:** `concat()` — когда важна строгая последовательность (сначала загрузить A, потом B); `merge()` — когда нужно как можно быстрее собрать всё из нескольких независимых источников; `zip()` — когда результат собирается из соответствующих частей разных потоков (например, объединить ответы двух сервисов в один DTO). Помните про `zip`: он завершается, как только закончился **самый короткий** источник, — лишние элементы длинных потоков отбрасываются.
+Для последовательной загрузки частей файла подходит `concat`. Независимые обновления удобно получать через `merge`. Для двух частей одного DTO подходит `zip`. Если первый источник выдал F1 и F2 и завершился, эти значения ещё могут дождаться S1 и S2. Третьей пары уже не будет. Пустой источник может завершить объединение до подписки на остальные. При ошибке обычные варианты операторов завершаются с ошибкой.
 
 ---
 
 ## Q20. Что такое combineLatest() и когда его использовать?
 
-**`combineLatest(publisher1, publisher2, combinator)`** — при появлении нового элемента из **любого** источника берёт его и **последние известные** значения остальных источников, прогоняет через `combinator` и эмитирует результат. То есть он всегда оперирует «текущим снимком» всех входов.
+`combineLatest` ждёт хотя бы одного значения от каждого источника. Затем любое обновление запускает комбинацию с последними значениями остальных. При порядке A1, A2, B1, B2 получатся пары (A2, B1), (A2, B2). Если источник завершился пустым, собрать даже первую пару нельзя.
 
-Типичный сценарий — UI или конфигурация, зависящая от нескольких независимо меняющихся параметров: поменялся любой из них — пересчитываем результат с актуальными значениями всех.
+Типичный сценарий – UI или конфигурация, зависящая от нескольких независимо меняющихся параметров: поменялся любой из них – пересчитываем результат с актуальными значениями всех.
 
 ```java
 // Реальный пример: фильтрация по нескольким критериям
@@ -752,12 +734,12 @@ Flux<SearchResult> results = Flux.combineLatest(
     selectedCategory,
     (query, category) -> searchService.search(query, category)
 ).flatMap(mono -> mono);
-// При изменении query ИЛИ category — немедленно новый поиск с текущими значениями обоих
+// После первого значения с каждой стороны запрос запускается при любом изменении.
 ```
 
 Отличие от `zip()`:
-- `zip()` — ждёт **нового элемента** от **каждого** источника (попарное соответствие)
-- `combineLatest()` — реагирует на любое обновление, используя последние значения
+- `zip()` – ждёт **нового элемента** от **каждого** источника (попарное соответствие)
+- `combineLatest()` – реагирует на любое обновление, используя последние значения
 
 ---
 
@@ -767,22 +749,21 @@ Flux<SearchResult> results = Flux.combineLatest(
 
 **`zipWith(other)`** работает **симметрично и попарно**: i-й элемент основного потока ждёт i-й элемент `other`. Если один источник быстрее, он притормаживает и ждёт пару. Подходит, когда оба потока поставляют равноправные части одного результата.
 
-**`withLatestFrom(other, combinator)`** **асимметричен**: ведущим является основной `Flux`, а `other` лишь поставляет «последнее известное значение». Каждый элемент основного потока комбинируется с тем, что было в `other` на этот момент. Если `other` ещё ничего не эмитировал — элемент основного потока **просто пропускается**. Применяется, когда один поток задаёт ритм (тики, события), а другой — фоновое состояние.
+**`withLatestFrom(other, combinator)`** **асимметричен**: ведущим является основной `Flux`, а `other` лишь поставляет «последнее известное значение». Каждый элемент основного потока комбинируется с тем, что было в `other` на этот момент. Если `other` ещё ничего не эмитировал – элемент основного потока **просто пропускается**. Применяется, когда один поток задаёт ритм (тики, события), а другой – фоновое состояние.
 
 ```java
 Flux<Integer> ticks = Flux.interval(Duration.ofSeconds(1)).map(Long::intValue);
 Flux<String> updates = externalService.getUpdates(); // нерегулярный поток
 
-// withLatestFrom — каждый тик берёт последний апдейт
-ticks.withLatestFrom(updates, (tick, update) -> tick + ": " + update)
-// Если updates пуст — элементы ticks пропускаются
+// withLatestFrom – каждый тик берёт последний апдейт
+ticks.withLatestFrom(updates, (tick, update) -> tick + " " + update);
 ```
 
 ---
 
 ## Q22. (!) Какие операторы используются для обработки ошибок в Project Reactor?
 
-В реактивном коде нельзя обернуть цепочку в `try/catch` — ошибка приходит как сигнал `onError` и завершает поток. Поэтому `Reactor` даёт набор операторов, каждый из которых перехватывает `onError` и решает его по-своему. Их удобно разделить по стратегии:
+`try/catch` вокруг сборки может поймать исключение из вычисления аргумента. Асинхронный `onError` придёт позже. Он завершает исходную последовательность, а дальнейшее поведение зависит от операторов ниже места сбоя.
 
 - **подменить результат:** `onErrorReturn` (статическое значение), `onErrorResume` (целый запасной поток), `onErrorComplete` (тихо завершить без ошибки);
 - **переписать ошибку:** `onErrorMap` (заменить тип/обернуть);
@@ -811,28 +792,30 @@ Mono<User> result = userService.findUser(id)
     .timeout(Duration.ofSeconds(5));
 ```
 
+Если сработает последний `timeout`, расположенный выше `onErrorReturn` эту ошибку не получит. Чтобы обработать и таймаут, поставьте соответствующий обработчик после `timeout`.
+
 ---
 
 ## Q23. В чём разница между onErrorReturn() и onErrorResume()?
 
 Оба заменяют упавший поток на запасной результат, но различаются гибкостью fallback-а.
 
-**`onErrorReturn(T)`** подставляет заранее известное **статическое значение** и завершает поток успешно. Это «значение по умолчанию» — никакой логики, никаких новых асинхронных вызовов.
+**`onErrorReturn(T)`** подставляет заранее известное **статическое значение** и завершает поток успешно. Это «значение по умолчанию» – никакой логики, никаких новых асинхронных вызовов.
 
 **`onErrorResume(Function<Throwable, Publisher<T>>)`** переключается на **целый запасной `Publisher`**, который можно построить динамически, исходя из самой ошибки. Так реализуется настоящий fallback: сходить в резервный сервис, в кэш, вернуть результат другого запроса.
 
-**Эмпирическое правило:** нужна простая константа — `onErrorReturn`; нужно выполнить ещё одну асинхронную операцию или выбрать fallback по типу ошибки — `onErrorResume`.
+**Эмпирическое правило:** нужна простая константа – `onErrorReturn`; нужно выполнить ещё одну асинхронную операцию или выбрать fallback по типу ошибки – `onErrorResume`.
 
 ```java
-// onErrorReturn — простая замена на значение по умолчанию
+// onErrorReturn – простая замена на значение по умолчанию
 Mono<String> result1 = apiCall()
     .onErrorReturn("default");
 
-// onErrorReturn с типом — только для конкретного типа ошибки
+// onErrorReturn с типом – только для конкретного типа ошибки
 Mono<String> result2 = apiCall()
     .onErrorReturn(TimeoutException.class, "timeout-default");
 
-// onErrorResume — динамический fallback
+// onErrorResume – динамический fallback
 Mono<String> result3 = primaryService.call()
     .onErrorResume(ex -> {
         log.warn("Primary failed: {}", ex.getMessage());
@@ -861,7 +844,7 @@ userRepository.findById(id)
     .onErrorMap(TimeoutException.class,
         ex -> new ServiceUnavailableException("DB timeout", ex));
 
-// Без типа — любая ошибка
+// Без типа – любая ошибка
 Mono<User> result = operation()
     .onErrorMap(ex -> new CustomException("Operation failed", ex));
 ```
@@ -870,18 +853,16 @@ Mono<User> result = operation()
 
 ## Q25. (!) Как работают операторы retry() и retryWhen()?
 
-Оба оператора при ошибке **заново подписываются** на источник. Ключевое слово — «заново»: повторяется весь `Publisher` с самого начала, а не «с места падения».
+`retry()` заново подписывается после ошибки без лимита повторов. `retry(n)` допускает до n повторных подписок сверх исходной, без встроенной паузы. `retry(3)` при постоянных сбоях даёт четыре подписки.
 
-**`retry(n)`** — простейший вариант: до `n` повторов **немедленно, без паузы**. Годится разве что для быстрых идемпотентных операций; против перегруженного сервиса вреден — будет долбить его без передышки.
-
-**`retryWhen(RetrySpec)`** — продакшен-вариант: позволяет задать задержку между попытками, экспоненциальный backoff, случайный разброс (jitter), лимит попыток и фильтр по типу ошибки (повторять только временные сбои, а не, скажем, `IllegalArgumentException`).
+`retryWhen(Retry)` делегирует решение стратегии. Сигнал значения от управляющей последовательности вызывает новую подписку, завершение поглощает ошибку, а ошибка этой последовательности передаётся дальше. `Retry.backoff` поддерживает задержки, случайный разброс и отбор временных ошибок.
 
 ```java
-// retry(n) — простой retry без задержки
+// retry(n) – простой retry без задержки
 Mono<String> result = apiCall()
     .retry(3); // до 3 повторных попыток
 
-// retryWhen — продвинутая стратегия (экспоненциальный backoff)
+// retryWhen – продвинутая стратегия (экспоненциальный backoff)
 Mono<String> result2 = apiCall()
     .retryWhen(Retry.backoff(3, Duration.ofMillis(100))
         .maxBackoff(Duration.ofSeconds(5))
@@ -895,7 +876,7 @@ Mono<String> result3 = apiCall()
     .retryWhen(Retry.fixedDelay(3, Duration.ofSeconds(1)));
 ```
 
-**Подводный камень:** ретрай повторяет источник **целиком**. Для `Mono` это нормально, а для `Flux`, который уже успел отдать часть элементов, повтор означает повторную выдачу **всей** последовательности с нуля — это надо учитывать, особенно если у элементов есть побочные эффекты. И всегда ретраить только **идемпотентные** операции.
+У холодного `Flux` повтор может заново выдать уже обработанный префикс. У горячего источника подписка может увидеть только будущие события. Повтор подписки на один уже завершившийся `CompletableFuture` не перезапустит запрос. Для нового вызова применяйте `defer` или фабрику будущего. Для записи требуется идемпотентность или дедупликация по ключу операции.
 
 ---
 
@@ -903,36 +884,36 @@ Mono<String> result3 = apiCall()
 
 **Проблема.** Лямбды операторов (`map`, `filter`, …) не объявляют `throws`, поэтому из них нельзя пробросить checked-исключение вроде `IOException` напрямую. Приходится оборачивать его в unchecked.
 
-**Решение.** `Exceptions.propagate(Throwable)` оборачивает checked-исключение в `RuntimeException` (а `Error`/`RuntimeException` пробрасывает как есть). Внутри цепочки `Reactor` сам распознаёт такую обёртку и доставляет исходное исключение как сигнал `onError`. На приёмной стороне его разворачивают обратно через `Exceptions.unwrap()`.
+`Exceptions.propagate` возвращает `RuntimeException`, который можно бросить из лямбды. Обычное непроверяемое исключение сохраняется, проверяемое получает обёртку. Фатальные ошибки Reactor пробрасывает отдельно. Если для решения важен исходный тип, применяйте `Exceptions.unwrap`. Для функции с `throws` часто проще использовать `fromCallable`.
 
 ```java
-// Проблема — нельзя бросить IOException из лямбды
-Flux.just("file.txt")
+Mono<String> result = Mono.just("file.txt")
     .map(filename -> {
         try {
-            return Files.readString(Path.of(filename)); // throws IOException
+            return Files.readString(Path.of(filename));
         } catch (IOException e) {
-            throw Exceptions.propagate(e); // оборачиваем в RuntimeException
+            throw Exceptions.propagate(e);
         }
-    });
+    })
+    .subscribeOn(Schedulers.boundedElastic());
 
-// Распаковка в catch-блоке
-try {
-    result.block();
-} catch (RuntimeException e) {
-    if (Exceptions.unwrap(e) instanceof IOException ioEx) {
-        // обработка IOException
+result.subscribe(System.out::println, error -> {
+    Throwable cause = Exceptions.unwrap(error);
+    if (cause instanceof IOException io) {
+        System.err.println(io.getMessage());
+    } else {
+        cause.printStackTrace();
     }
-}
+});
 ```
 
 ---
 
 ## Q27. (!) Как Project Reactor реализует backpressure?
 
-`Project Reactor` реализует backpressure через протокол `Reactive Streams`: подписчик задаёт скорость, вызывая `Subscription.request(n)`, а операторы пробрасывают этот запрос вверх по цепочке к источнику.
+У каждого звена своя подписка и свой счётчик спроса. `Subscription.request(n)` разрешает до n дополнительных элементов. Оператор может изменить запрос к предыдущему звену даже на том же потоке. Например, `buffer(5)` при запросе двух полных списков запрашивает десять значений.
 
-**Как это работает на практике.** В пределах одного потока механизм действует автоматически — каждый оператор запрашивает у предыдущего ровно столько, сколько нужно ниже по цепочке. Когда цепочка пересекает границу потоков (оператор `publishOn`), между потоками появляется внутренний буфер (`SpscArrayQueue`): он развязывает производителя и потребителя, но при этом сам ограничен по размеру и тоже соблюдает backpressure, не давая буферу разрастаться бесконтрольно.
+`publishOn` может запрашивать элементы заранее и держать их в очереди. Поэтому ограничение конечного подписчика нельзя напрямую переносить на число прочитанных строк или на память всей цепочки.
 
 ```java
 // Управление скоростью через BaseSubscriber
@@ -952,7 +933,7 @@ Flux.range(1, 1000)
         }
     });
 
-// limitRate — автоматическое управление backpressure
+// limitRate – автоматическое управление backpressure
 Flux.range(1, 1000)
     .limitRate(100) // запрашивать не более 100 элементов за раз
     .publishOn(Schedulers.boundedElastic())
@@ -963,17 +944,17 @@ Flux.range(1, 1000)
 
 ## Q28. Какие стратегии backpressure существуют?
 
-Не каждый источник умеет притормаживать по запросу `request(n)`. Hot publisher (события UI, тики таймера, Kafka) и callback-based API эмитируют данные в своём темпе, игнорируя готовность потребителя. Для таких случаев `Reactor` даёт семейство операторов `onBackpressure*`, которые описывают, **что делать с лишними элементами**, когда подписчик не успевает:
+Внешний источник событий не всегда можно остановить. Операторы `onBackpressure*` запрашивают у предыдущего звена неограниченный объём и локально решают, что делать при недостаточном спросе ниже. Для управляемого источника сначала рассмотрите ограничение запроса.
 
-- `onBackpressureBuffer` — **копить** в буфере (надёжно, но грозит ростом памяти);
-- `onBackpressureDrop` — **выбрасывать новые** элементы;
-- `onBackpressureLatest` — хранить только **самый свежий**;
-- `onBackpressureError` — **падать** с ошибкой переполнения.
+- `onBackpressureBuffer` – **копить** в буфере (надёжно, но грозит ростом памяти);
+- `onBackpressureDrop` – **выбрасывать новые** элементы;
+- `onBackpressureLatest` – хранить только **самый свежий**;
+- `onBackpressureError` – **падать** с ошибкой переполнения.
 
-Выбор — это компромисс между полнотой данных и безопасностью по памяти:
+Выбор – это компромисс между полнотой данных и безопасностью по памяти:
 
 ```java
-// onBackpressureBuffer — буферизует все элементы (риск OOM)
+// Ограниченный буфер. При переполнении ошибка дойдёт после выдачи накопленного.
 Flux.interval(Duration.ofMillis(1))
     .onBackpressureBuffer(1000) // максимальный размер буфера
     .publishOn(Schedulers.boundedElastic())
@@ -986,13 +967,13 @@ hotFlux.onBackpressureBuffer(
     BufferOverflowStrategy.DROP_OLDEST
 );
 
-// onBackpressureDrop — отбрасывает новые элементы при переполнении
+// onBackpressureDrop – отбрасывает новые элементы при переполнении
 hotFlux.onBackpressureDrop(dropped -> log.warn("Dropped: {}", dropped));
 
-// onBackpressureLatest — хранит только последний непрочитанный элемент
+// onBackpressureLatest – хранит только последний непрочитанный элемент
 hotFlux.onBackpressureLatest();
 
-// onBackpressureError — бросает OverflowException
+// onBackpressureError – бросает OverflowException
 hotFlux.onBackpressureError();
 ```
 
@@ -1000,9 +981,9 @@ hotFlux.onBackpressureError();
 
 ## Q29. Что делает оператор limitRate()?
 
-**`limitRate(n)`** ограничивает backpressure сверху: даже если подписчик ниже по цепочке запрашивает неограниченно (`request(Long.MAX_VALUE)`), `limitRate` дробит это на запросы по `n` элементов. Чтобы не возникало пауз, он не ждёт полного исчерпания партии, а делает упреждающий запрос (prefetch) уже при потреблении 75% — следующая порция подгружается заранее.
+`limitRate(highTide)` ограничивает размер запросов к предыдущему звену. При большом спросе после потребления примерно 75% партии оператор пополняет запас. Например, для `Flux.range(1, 13).hide().doOnRequest(System.out::println).limitRate(8).blockLast()` в Reactor 3.9.0 видны запросы 8, 6, 6. Последний запрос может превышать число оставшихся значений.
 
-**Зачем нужен.** Многие подписчики (особенно `subscribe()` без явного управления) запрашивают «всё сразу». Если источник большой, это сводит backpressure на нет. `limitRate` навязывает порционность и защищает память и нижестоящие операторы.
+`limitRate(8, 0)` запрашивает следующую полную партию после исчерпания предыдущей. Для ограничения числа операций в секунду нужен отдельный механизм с часами. Размер запроса сам по себе не задаёт скорость или суммарную память всех очередей.
 
 ```java
 // Запрашивать данные порциями по 50
@@ -1011,7 +992,7 @@ Flux.range(1, 10000)
     .publishOn(Schedulers.boundedElastic())
     .subscribe(this::process);
 
-// limitRate(highTide, lowTide) — явное управление replenish-порогом
+// limitRate(highTide, lowTide) – явное управление replenish-порогом
 Flux.range(1, 10000)
     .limitRate(100, 50) // запрашивать по 100, пополнять при потреблении 50
     .subscribe(this::process);
@@ -1021,7 +1002,7 @@ Flux.range(1, 10000)
 
 ## Q30. (!) Какие Schedulers существуют в Project Reactor?
 
-`Scheduler` — это абстракция над пулом потоков: он определяет, **в каком потоке** выполняются операторы реактивной цепочки. `Reactor` поставляет несколько готовых планировщиков, каждый заточен под свой тип нагрузки. Главное при выборе — **не смешивать блокирующие и неблокирующие задачи**: блокирующий вызов на `parallel`-планировщике способен застопорить все CPU-потоки.
+`Scheduler` планирует выполнение задач и служит источником времени. Он может использовать текущий поток, пул или отдельный поток на задачу. Блокирующая операция на общем `parallel` отнимает ресурс у других вычислений.
 
 | Scheduler | Описание | Применение |
 |-----------|----------|------------|
@@ -1033,7 +1014,7 @@ Flux.range(1, 10000)
 | `Schedulers.newSingle(name)` | Новый одиночный поток | Изолированные задачи |
 | `Schedulers.newParallel(name)` | Новый параллельный пул | Изолированные параллельные задачи |
 
-**Ключевое разграничение двух самых частых:** `parallel()` — для **CPU-bound** работы (вычисления), число потоков ≈ числу ядер, и блокировать их нельзя. `boundedElastic()` — для **блокирующих I/O** (JDBC, файлы, legacy-API): он держит большой пул и очередь, чтобы заблокированный поток не мешал остальной системе. Это «безопасная гавань» для блокирующего кода в реактивном приложении.
+Указаны стандартные настройки. У `boundedElastic` ограничены и параллелизм, и очередь. При насыщении задачи могут быть отклонены. Начиная с Reactor 3.6 на Java 21+ свойство `reactor.schedulers.defaultBoundedElasticOnVirtualThreads=true` позволяет использовать виртуальные потоки для общего `boundedElastic()`. Размер пула соединений JDBC по-прежнему ограничивает число одновременных обращений к БД.
 
 ```java
 // boundedElastic для блокирующих операций
@@ -1055,11 +1036,11 @@ Flux.range(1, 1000)
 
 Оба переключают поток выполнения, но действуют на **разные части цепочки** и в разном направлении. Это одна из самых частых тем на собеседовании, поэтому важно понять механику.
 
-**`subscribeOn(Scheduler)`** задаёт поток, в котором **запускается подписка и работает источник** — то есть влияет на всё, что **выше** по цепочке (upstream), вплоть до места создания данных. Позиция в цепочке не важна: достаточно одного `subscribeOn`, и он определяет поток с самого начала. Повторные `subscribeOn` ниже игнорируются — побеждает ближайший к источнику.
+`subscribeOn` планирует подписку на предшествующий участок. У синхронного источника его вычисление обычно произойдёт там же. Порядок важен для побочных действий во время подписки. Ближайший к источнику `subscribeOn` задаёт место подписки на него, а остальные могут добавить переключения. Таймер или внешний обратный вызов может выдавать данные на собственном потоке.
 
 **`publishOn(Scheduler)`** переключает поток **для операторов, идущих после него** (downstream). В отличие от `subscribeOn`, позиция здесь критична, и таких переключателей может быть несколько: каждый `publishOn` начинает новый «участок» цепочки в указанном планировщике.
 
-Короткая мнемоника: `subscribeOn` отвечает на вопрос «**где стартует** поток данных», `publishOn` — «**куда переключиться** дальше по ходу».
+Короткая мнемоника: `subscribeOn` отвечает на вопрос «**где стартует** поток данных», `publishOn` – «**куда переключиться** дальше по ходу».
 
 ```
 subscribeOn влияет на: [SOURCE] → [op1] → [op2] → subscribeOn → [op3]
@@ -1070,7 +1051,7 @@ publishOn влияет на:  [SOURCE] → [op1] → publishOn → [op2] → [op
 ```
 
 ```java
-Flux.just(1, 2, 3)                          // Поток: main
+Flux.just(1, 2, 3)
     .map(i -> i * 2)                          // Поток: boundedElastic (из subscribeOn)
     .subscribeOn(Schedulers.boundedElastic()) // Устанавливает поток для источника
     .publishOn(Schedulers.parallel())         // Меняет поток для следующих операторов
@@ -1088,9 +1069,9 @@ Mono.fromCallable(() -> blockingDbCall())
 
 ## Q32. Что такое ParallelFlux и когда его использовать?
 
-**`ParallelFlux<T>`** — особая разновидность `Flux`, которая распределяет элементы по нескольким «рельсам» (rails), и каждая рельса обрабатывается своим потоком параллельно. Создаётся вызовом `flux.parallel()`, а после параллельного участка поток собирают обратно через `sequential()`.
+`ParallelFlux` представляет несколько логических каналов (rails). `parallel(4)` распределяет элементы по четырём каналам. Для параллельной обработки синхронных вычислений назначьте `runOn` с достаточным числом рабочих потоков. На одном рабочем потоке задачи будут конкурировать за одну очередь.
 
-**Важно:** сам по себе `parallel()` лишь делит элементы по рельсам, но не задаёт потоки. Реальный параллелизм включается только после `runOn(Scheduler)` — без него рельсы выполнятся всё равно последовательно.
+`sequential()` объединяет каналы в обычный `Flux`. Исходный порядок при этом не гарантируется. Если он важен, рассмотрите `flatMapSequential` с запланированными отдельно вычислениями.
 
 ```java
 // Параллельная обработка элементов
@@ -1113,21 +1094,21 @@ Flux<Integer> result = Flux.range(1, 1000)
 ```
 
 **`ParallelFlux` vs `flatMap` + `Scheduler`:**
-- `ParallelFlux` — явное распределение данных по фиксированному числу рельс; параллелизм предсказуем и ограничен числом рельс. Хорош для CPU-bound обработки большого набора элементов.
-- `flatMap` + `Scheduler` — гибче (степень конкурентности задаётся параметром `concurrency`), но параллелизм менее жёстко предсказуем. Привычнее для I/O-bound задач, где каждый элемент порождает асинхронный запрос.
+- `ParallelFlux` – явное распределение данных по фиксированному числу рельс; параллелизм предсказуем и ограничен числом рельс. Хорош для CPU-bound обработки большого набора элементов.
+- `flatMap` + `Scheduler` – гибче (степень конкурентности задаётся параметром `concurrency`), но параллелизм менее жёстко предсказуем. Привычнее для I/O-bound задач, где каждый элемент порождает асинхронный запрос.
 
-**Эмпирическое правило:** тяжёлые вычисления над коллекцией — `parallel().runOn(...)`; множество независимых асинхронных запросов — `flatMap`.
+**Эмпирическое правило:** тяжёлые вычисления над коллекцией – `parallel().runOn(...)`; множество независимых асинхронных запросов – `flatMap`.
 
 ---
 
 ## Q33. (!) Что такое Context в Project Reactor?
 
-**`Context`** — неизменяемая (immutable) карта пар ключ-значение, привязанная к **подписке** (а не к потоку). Это реактивная замена `ThreadLocal`.
+**`Context`** – неизменяемая (immutable) карта пар ключ-значение, привязанная к **подписке** (а не к потоку). Это реактивная замена `ThreadLocal`.
 
 **Почему не `ThreadLocal`.** В реактивном коде один логический поток данных свободно «перескакивает» между потоками ОС (через `publishOn`/`subscribeOn`), поэтому `ThreadLocal` теряется на границе потоков. `Context` же привязан к подписке и путешествует вместе с ней независимо от того, какой поток сейчас выполняет операторы.
 
 **Ключевые особенности:**
-- Распространяется **снизу вверх** — от `subscriber` к `source` (upstream). Это контринтуитивно, но логично: контекст пишется при подписке (внизу) и должен быть виден операторам выше, которые исполнятся уже после подписки.
+- Распространяется **снизу вверх** – от `subscriber` к `source` (upstream). Это контринтуитивно, но логично: контекст пишется при подписке (внизу) и должен быть виден операторам выше, которые исполнятся уже после подписки.
 - **Неизменяем:** `put()` не меняет карту, а возвращает новый `Context`.
 - Читается через `Mono.deferContextual()` / `Flux.deferContextual()` или оператор `transformDeferredContextual()`.
 
@@ -1136,32 +1117,32 @@ Source ←--- Context --- Operator ←--- Context --- Subscriber
        (Context читается здесь)              (Context пишется здесь)
 ```
 
-**Типичное применение:** сквозные данные запроса — `userId`, `traceId`, `locale`, токен авторизации, — которые нужны глубоко в цепочке, но которые не хочется тащить параметром через каждый метод.
+**Типичное применение:** сквозные данные запроса – `userId`, `traceId`, `locale`, токен авторизации, – которые нужны глубоко в цепочке, но которые не хочется тащить параметром через каждый метод.
 
 ---
 
 ## Q34. Как записывать и читать данные из Context?
 
-**Запись** — оператором `contextWrite()`, **чтение** — через `deferContextual()` или `transformDeferredContextual()`. Из-за того что `Context` идёт снизу вверх, есть важное правило размещения: `contextWrite()` должен стоять в цепочке **ниже** (то есть позже) тех операторов, которые этот контекст читают. Иначе на момент чтения значение ещё «не дописано».
+**Запись** – оператором `contextWrite()`, **чтение** – через `deferContextual()` или `transformDeferredContextual()`. Из-за того что `Context` идёт снизу вверх, есть важное правило размещения: `contextWrite()` должен стоять в цепочке **ниже** (то есть позже) тех операторов, которые этот контекст читают. Иначе на момент чтения значение ещё «не дописано».
 
 ```java
-// Запись — при подписке через contextWrite()
+// Запись – при подписке через contextWrite()
 Mono<String> result = service.process()
     .contextWrite(ctx -> ctx.put("userId", "user-123"))
     .contextWrite(ctx -> ctx.put("traceId", UUID.randomUUID().toString()));
 
-// Чтение — через deferContextual()
+// Чтение – через deferContextual()
 Mono<String> withContext = Mono.deferContextual(ctx -> {
     String userId = ctx.get("userId");
     return userService.findUser(userId);
 });
 
-// Чтение — через transformDeferredContextual()
+// Чтение – через transformDeferredContextual()
 Flux<String> data = sourceFlux
     .transformDeferredContextual((flux, ctx) ->
         flux.map(item -> ctx.getOrDefault("prefix", "") + item));
 
-// Полный пример — MDC-логирование
+// Полный пример – MDC-логирование
 public Mono<Response> handle(Request request) {
     return processRequest(request)
         .contextWrite(ctx -> ctx
@@ -1173,8 +1154,14 @@ public Mono<Response> handle(Request request) {
 Mono<String> loggedOperation() {
     return Mono.deferContextual(ctx ->
         Mono.fromCallable(() -> {
-            MDC.put("traceId", ctx.getOrDefault("traceId", "unknown"));
-            return doWork();
+            String previous = MDC.get("traceId");
+            try {
+                MDC.put("traceId", ctx.getOrDefault("traceId", "unknown"));
+                return doWork();
+            } finally {
+                if (previous == null) MDC.remove("traceId");
+                else MDC.put("traceId", previous);
+            }
         })
     );
 }
@@ -1186,9 +1173,9 @@ Mono<String> loggedOperation() {
 
 Разница в том, **привязана ли генерация данных к подписке**.
 
-**Cold publisher** — **ленивый**: ничего не происходит, пока на него не подписались. Каждая новая подписка запускает поток заново и получает **полную независимую** копию данных с самого начала. Классический пример — HTTP-запрос: каждый подписчик инициирует свой собственный запрос.
+**Холодный источник** запускает работу отдельно для каждого подписчика. Повторный HTTP-запрос может вернуть уже другие данные. Отдельная подписка не гарантирует глубокую копию результата.
 
-**Hot publisher** — **активный**: данные генерируются **сами по себе**, вне зависимости от наличия подписчиков. Подписчик подключается к уже идущему потоку и видит только то, что было эмитировано **после** его подписки; всё, что было раньше, он пропускает. Примеры — котировки акций, события UI, сообщения из Kafka-топика.
+**Горячий источник** может разделять один запуск или уже полученные данные. У трансляции без истории поздний подписчик пропустит прошлые события. `replay` или `cache` позволяют вернуть ему сохранённые значения.
 
 ```
 Cold publisher:
@@ -1202,50 +1189,50 @@ Hot publisher (поток уже идёт):
 ```
 
 ```java
-// Cold — HTTP-запрос (каждая подписка = новый запрос)
+// Cold – HTTP-запрос (каждая подписка = новый запрос)
 Mono<Response> coldMono = webClient.get().retrieve().bodyToMono(Response.class);
 
-// Hot — WebSocket, Kafka-топик, UI-события
+// Hot – WebSocket, Kafka-топик, UI-события
 Flux<StockPrice> hotFlux = stockService.priceStream(); // уже работает
 ```
 
-**По умолчанию все `Flux`/`Mono` в `Project Reactor` — Cold.** Hot-поведение нужно включать явно — операторами `share()`, `publish()`, `cache()` и т.п. (см. следующий вопрос).
+По одному типу `Flux` или `Mono` режим не определить. `just` захватывает значение при сборке, `defer` вызывает фабрику при подписке. `share` может разделять выполнение только на время присутствия подписчиков.
 
 ---
 
 ## Q36. Как преобразовать Cold publisher в Hot?
 
-Превратить Cold в Hot — значит сделать поток **мультикастовым**: один запуск источника, общий для всех подписчиков. Способы различаются тем, **когда источник стартует** и **что видят опоздавшие** подписчики:
+Превратить Cold в Hot – значит сделать поток **мультикастовым**: один запуск источника, общий для всех подписчиков. Способы различаются тем, **когда источник стартует** и **что видят опоздавшие** подписчики:
 
-- `share()` — самый простой мультикаст: стартует при первой подписке, останавливается при последней (под капотом — `publish().refCount(1)`);
-- `publish().connect()` — ручной контроль момента старта;
-- `publish().autoConnect(n)` — старт автоматически при `n` подписчиках;
-- `publish().refCount(n)` — `autoConnect` + автоостановка, когда подписчиков снова стало 0;
-- `cache()` — мультикаст с «памятью»: переигрывает (replay) ранее эмитированные элементы новым подписчикам.
+- `share()` – самый простой мультикаст: стартует при первой подписке, останавливается при последней (под капотом – `publish().refCount(1)`);
+- `publish().connect()` – ручной контроль момента старта;
+- `publish().autoConnect(n)` – старт автоматически при `n` подписчиках;
+- `publish().refCount(n)` подключается при наличии n активных подписчиков и отключается после ухода последнего. `autoConnect(n)` считает подписки и сам соединение при уходе слушателей не закрывает.
+- `cache()` запоминает и значения, и завершение или ошибку. Для бесконечного источника задайте размер истории или время хранения.
 
 ```java
 Flux<String> coldFlux = Flux.interval(Duration.ofMillis(500))
     .map(i -> "item-" + i);
 
-// Способ 1: share() — multicast + автоподключение
+// Способ 1: share() – multicast + автоподключение
 Flux<String> hotFlux = coldFlux.share();
 // Первая подписка активирует источник, последняя отменяет
 
-// Способ 2: publish().connect() — ручное управление
+// Способ 2: publish().connect() – ручное управление
 ConnectableFlux<String> connectable = coldFlux.publish();
 connectable.subscribe(sub1); // не запускает ещё
 connectable.subscribe(sub2); // не запускает ещё
 connectable.connect();       // запускает источник для всех
 
-// Способ 3: publish().autoConnect(n) — автозапуск при n подписчиках
+// Способ 3: publish().autoConnect(n) – автозапуск при n подписчиках
 Flux<String> autoHot = coldFlux.publish().autoConnect(2);
 // Запустится, когда подпишутся 2 подписчика
 
-// Способ 4: publish().refCount(n) — autoConnect + автоотключение
+// Способ 4: publish().refCount(n) – autoConnect + автоотключение
 Flux<String> refCounted = coldFlux.publish().refCount(1);
 // Запускается при 1 подписчике, останавливается когда их 0
 
-// Способ 5: cache() — replay + hot (кэширует все элементы)
+// Способ 5: cache() – replay + hot (кэширует все элементы)
 Flux<String> cached = coldFlux.cache();
 Flux<String> cached3 = coldFlux.cache(3); // последние 3 элемента
 ```
@@ -1254,9 +1241,9 @@ Flux<String> cached3 = coldFlux.cache(3); // последние 3 элемент
 
 ## Q37. Что такое ConnectableFlux?
 
-**`ConnectableFlux<T>`** — разновидность `Flux`, которая **откладывает запуск источника до явного вызова `connect()`**. Возвращается методом `publish()`. Его главное назначение — **мультикаст**: дать нескольким подписчикам разделить одну-единственную подписку на источник вместо того, чтобы каждый запускал его заново.
+`ConnectableFlux` отделяет регистрацию подписчиков от подключения к источнику. `publish()` позволяет разделить живой поток, `replay(n)` дополнительно хранит историю. Можно вызвать `connect()` вручную или настроить автоматическое подключение. При `publish` подписчик без спроса может задержать выдачу остальным.
 
-**Зачем нужна задержка через `connect()`.** Она позволяет сначала подписать всех потребителей, а уже потом одним вызовом запустить поток — так гарантируется, что никто из них не пропустит начальные элементы. Это тонкий контроль над моментом старта, которого нет у `share()`.
+**Зачем нужна задержка через `connect()`.** Она позволяет сначала подписать всех потребителей, а уже потом одним вызовом запустить поток – так гарантируется, что никто из них не пропустит начальные элементы. Это тонкий контроль над моментом старта, которого нет у `share()`.
 
 ```java
 Flux<Long> source = Flux.interval(Duration.ofSeconds(1)).take(5);
@@ -1266,41 +1253,41 @@ ConnectableFlux<Long> connectable = source.publish();
 connectable.subscribe(i -> System.out.println("A: " + i));
 connectable.subscribe(i -> System.out.println("B: " + i));
 
-// Теперь запускаем — оба подписчика получат одинаковые данные
+// Теперь запускаем – оба подписчика получат одинаковые данные
 Disposable connection = connectable.connect();
 
-// Отключаем
-connection.dispose();
+// Вызвать при остановке сервиса, если источник ещё активен.
+Runnable stop = connection::dispose;
 ```
 
 Методы `ConnectableFlux`:
-- `connect()` — запуск, возвращает `Disposable`
-- `autoConnect(n)` — автозапуск при `n` подписчиках
-- `refCount(n)` — автозапуск/автоостановка
+- `connect()` – запуск, возвращает `Disposable`
+- `autoConnect(n)` – автозапуск при `n` подписчиках
+- `refCount(n)` – автозапуск/автоостановка
 
 ---
 
 ## Q38. Какие операторы для работы со временем предоставляет Project Reactor?
 
-Временны́е операторы делятся по назначению: **порождение по времени** (`interval` — периодические тики), **задержки** (`delayElements`, `delaySubscription`, `delayElement`), **ограничение по времени** (`timeout`) и **измерение времени** (`elapsed`, `timestamp`). Все они по умолчанию работают на `Schedulers.parallel()`, поэтому не блокируют поток, в котором собрана цепочка.
+`interval` создаёт тики, `delayElements` откладывает значения, `delaySubscription` переносит подписку. `timeout` ограничивает ожидание. `elapsed` измеряет интервал от подписки или предыдущего значения, `timestamp` добавляет метку времени. Чтение часов само по себе не переключает поток. Для таймеров есть перегрузки с явным планировщиком.
 
 ```java
-// interval — периодический поток
+// interval – периодический поток
 Flux<Long> ticks = Flux.interval(Duration.ofSeconds(1)); // 0, 1, 2, 3...
 
-// delayElements — задержка между каждым элементом
+// delayElements – задержка между каждым элементом
 Flux.just("a", "b", "c")
     .delayElements(Duration.ofMillis(500));
 
-// delaySubscription — задержка перед подпиской
+// delaySubscription – задержка перед подпиской
 Flux.range(1, 5)
     .delaySubscription(Duration.ofSeconds(2));
 
-// delay — Mono: задержка перед эмиссией
+// delay – Mono: задержка перед эмиссией
 Mono.just("result")
     .delayElement(Duration.ofSeconds(1));
 
-// timeout — прерывает если нет элементов за указанное время
+// timeout – прерывает если нет элементов за указанное время
 Mono<String> withTimeout = apiCall()
     .timeout(Duration.ofSeconds(5));
 
@@ -1308,24 +1295,24 @@ Mono<String> withTimeout = apiCall()
 Mono<String> withFallback = apiCall()
     .timeout(Duration.ofSeconds(5), Mono.just("fallback"));
 
-// elapsed — добавляет время с последнего элемента
+// elapsed – добавляет время с последнего элемента
 Flux.interval(Duration.ofMillis(100))
-    .elapsed() // Flux<Tuple2<Long, Long>> — (прошло мс, значение)
+    .elapsed() // Flux<Tuple2<Long, Long>> – (прошло мс, значение)
     .take(5)
     .subscribe(t -> System.out.println(t.getT1() + "ms: " + t.getT2()));
 
-// timestamp — добавляет timestamp
-Flux.just("a", "b").timestamp()
-// Flux<Tuple2<Long, String>> — (Unix ms, значение)
+// timestamp – добавляет timestamp
+Flux.just("a", "b").timestamp();
+// Flux<Tuple2<Long, String>> – (Unix ms, значение)
 ```
 
 ---
 
 ## Q39. Что делает оператор timeout()?
 
-**`timeout(Duration)`** — страховка от «зависания»: если очередной элемент не пришёл за отведённое время, оператор прерывает ожидание, отменяет подписку на источник и сигнализирует `TimeoutException`.
+**`timeout(Duration)`** – страховка от «зависания»: если очередной элемент не пришёл за отведённое время, оператор прерывает ожидание, отменяет подписку на источник и сигнализирует `TimeoutException`.
 
-**Важный нюанс для `Flux`:** таймаут отсчитывается **между соседними элементами**, а не на весь поток. Каждый новый `onNext` сбрасывает таймер. То есть `timeout(5s)` на `Flux` означает «не больше 5 секунд между двумя элементами», а не «весь поток за 5 секунд».
+Первый срок начинается с подписки. У `Flux` каждый `onNext` запускает новый отсчёт. Поток с элементами каждые четыре секунды может работать часами при `timeout(Duration.ofSeconds(5))`. Если раньше срока пришло завершение или ошибка, ожидание заканчивается. Альтернативный источник в перегрузке с резервом заменяет ошибку таймаута.
 
 ```java
 // Базовый timeout
@@ -1336,7 +1323,7 @@ Mono<User> user = userService.findById(id)
 Mono<User> userWithFallback = userService.findById(id)
     .timeout(Duration.ofSeconds(3), Mono.just(User.anonymous()));
 
-// timeout для Flux — таймаут ожидания КАЖДОГО следующего элемента
+// timeout для Flux – таймаут ожидания КАЖДОГО следующего элемента
 Flux<Data> stream = dataSource.stream()
     .timeout(Duration.ofSeconds(5)); // 5 сек на каждый элемент
 
@@ -1351,9 +1338,9 @@ Mono<Response> result = apiCall()
 
 ## Q40. (!) Что такое StepVerifier и как его использовать?
 
-**`StepVerifier`** — основной инструмент тестирования реактивных потоков из модуля `reactor-test`. Идея проста: вы описываете **ожидаемый сценарий** сигналов (`onNext` со значениями, затем `onComplete` или `onError`), а `StepVerifier` подписывается на поток и пошагово сверяет реальность с ожиданием.
+**`StepVerifier`** – основной инструмент тестирования реактивных потоков из модуля `reactor-test`. Идея проста: вы описываете **ожидаемый сценарий** сигналов (`onNext` со значениями, затем `onComplete` или `onError`), а `StepVerifier` подписывается на поток и пошагово сверяет реальность с ожиданием.
 
-**Почему нельзя просто `assertEquals`.** Реактивный поток асинхронен и «ленив» — пока на него не подписались, ничего не происходит. Терминальный вызов `.verify()` как раз и **запускает** подписку и **дожидается** завершения потока, после чего проваливает тест при первом расхождении.
+Сравнение объектов `Flux` не проверяет доставленные сигналы. `verify()` подписывается и сверяет сценарий до ожидаемого завершения, ошибки или отмены. Установите `verify(Duration)`, чтобы отсутствие сигнала не привело к бессрочному ожиданию.
 
 ```java
 // Зависимость
@@ -1382,7 +1369,7 @@ void testError() {
 }
 
 // Более детальная проверка ошибки
-StepVerifier.create(failingMono)
+StepVerifier.create(Mono.error(new RuntimeException("oops")))
     .expectErrorMatches(ex ->
         ex instanceof RuntimeException && ex.getMessage().equals("oops"))
     .verify();
@@ -1405,15 +1392,15 @@ StepVerifier.create(Flux.range(1, 100))
 
 ## Q41. Как тестировать потоки, зависящие от времени?
 
-**Проблема.** Поток с `interval(1h)` или `timeout(5s)` в обычном тесте заставил бы тест реально ждать — час или пять секунд. Это недопустимо.
+**Проблема.** Поток с `interval(1h)` или `timeout(5s)` в обычном тесте заставил бы тест реально ждать – час или пять секунд. Это недопустимо.
 
-**Решение — `StepVerifier.withVirtualTime()`.** Он подменяет планировщик на виртуальный, где время **перематывается мгновенно** командами `thenAwait(Duration)` и `expectNoEvent(Duration)`. Тест временны́х операторов выполняется за миллисекунды, оставаясь детерминированным.
+`StepVerifier.withVirtualTime` устанавливает виртуальный планировщик перед вызовом фабрики. `thenAwait` продвигает часы, `expectNoEvent` заодно проверяет отсутствие сигналов. Подписка тоже считается событием. Виртуальные часы не ускорят сетевой запрос, `Thread.sleep` или заранее созданный независимый планировщик.
 
 ```java
-// Без виртуального времени тест занял бы 1 час:
+// Без виртуального времени три тика займут три часа.
 // Flux.interval(Duration.ofHours(1)).take(3)
 
-// С виртуальным временем — мгновенно
+// С виртуальным временем – мгновенно
 @Test
 void testWithVirtualTime() {
     StepVerifier.withVirtualTime(() ->
@@ -1442,15 +1429,15 @@ void testTimeout() {
 }
 ```
 
-**Подводный камень:** в `withVirtualTime()` поток передаётся именно `Supplier`-ом (лямбдой `() -> ...`), а не готовым значением. Это не прихоть API: `StepVerifier` должен сначала установить виртуальный планировщик, и только затем собрать поток внутри лямбды — иначе операторы захватят реальный планировщик и виртуальное время не сработает.
+**Подводный камень:** в `withVirtualTime()` поток передаётся именно `Supplier`-ом (лямбдой `() -> ...`), а не готовым значением. Это не прихоть API: `StepVerifier` должен сначала установить виртуальный планировщик, и только затем собрать поток внутри лямбды – иначе операторы захватят реальный планировщик и виртуальное время не сработает.
 
 ---
 
 ## Q42. Что такое TestPublisher?
 
-**`TestPublisher<T>`** — управляемый источник из `reactor-test`: в тесте вы **вручную** решаете, когда и какой сигнал отправить (`next`, `error`, `complete`). Это противоположность готовому `Flux.just(...)`, где последовательность фиксирована заранее.
+**`TestPublisher<T>`** – управляемый источник из `reactor-test`: в тесте вы **вручную** решаете, когда и какой сигнал отправить (`next`, `error`, `complete`). Это противоположность готовому `Flux.just(...)`, где последовательность фиксирована заранее.
 
-**Когда нужен.** Когда тестируется реакция на **точную хореографию** событий: «пришло два элемента, затем ошибка», «долгая пауза, потом завершение». Также `TestPublisher.createNoncompliant(...)` умеет намеренно **нарушать** спецификацию `Reactive Streams` (например, слать `null`) — чтобы проверить, как ваш код держит удар от некорректного источника.
+**Когда нужен.** Когда тестируется реакция на **точную хореографию** событий: «пришло два элемента, затем ошибка», «долгая пауза, потом завершение». Также `TestPublisher.createNoncompliant(...)` умеет намеренно **нарушать** спецификацию `Reactive Streams` (например, слать `null`) – чтобы проверить, как ваш код держит удар от некорректного источника.
 
 ```java
 @Test
@@ -1483,7 +1470,7 @@ void testErrorHandling() {
         .verify();
 }
 
-// Nonconforming publisher — нарушает Reactive Streams spec (для тестирования устойчивости)
+// Nonconforming publisher – нарушает Reactive Streams spec (для тестирования устойчивости)
 TestPublisher<String> nonConforming = TestPublisher.createNoncompliant(
     TestPublisher.Violation.ALLOW_NULL);
 ```
@@ -1494,7 +1481,7 @@ TestPublisher<String> nonConforming = TestPublisher.createNoncompliant(
 
 **Главная сложность отладки.** Сборка цепочки и её выполнение разнесены во времени: операторы создаются в одном месте, а ошибка возникает позже, при подписке, в другом потоке. Поэтому стандартный стек-трейс показывает внутренности `Reactor`, а не ту строку вашего кода, где «настоящая» проблема. `Reactor` даёт несколько инструментов, чтобы вернуть в трейс смысл:
 
-**1. `log()` — логирование всех сигналов:**
+**1. `log()` – логирование всех сигналов:**
 ```java
 Flux.just(1, 2, 3)
     .log("MyFlux") // логирует onSubscribe, request, onNext, onComplete
@@ -1503,25 +1490,24 @@ Flux.just(1, 2, 3)
     .subscribe();
 ```
 
-**2. `checkpoint()` — именованная точка для стек-трейсов:**
+**2. `checkpoint()` – именованная точка для стек-трейсов:**
 ```java
 Flux.just(1, 2, 3)
     .map(i -> i / 0) // ArithmeticException
     .checkpoint("after-map") // добавляет к стек-трейсу
-    .subscribe();
-// Стек-трейс будет содержать "Assembly site of checkpoint after-map"
+    .subscribe(System.out::println, Throwable::printStackTrace);
 ```
 
-**3. `Hooks.onOperatorDebug()` — полные стек-трейсы для всех операторов:**
+**3. `Hooks.onOperatorDebug()` – полные стек-трейсы для всех операторов:**
 ```java
 // В тестах или при запуске (влияет на производительность!)
 Hooks.onOperatorDebug();
 
-// Альтернатива: ReactorDebugAgent (агент без overhead в продакшене)
+// Для инструментирования байткода есть ReactorDebugAgent.
 // ReactorDebugAgent.init();
 ```
 
-**4. `doOnEach()` — полный трейсинг каждого сигнала:**
+**4. `doOnEach()` – полный трейсинг каждого сигнала:**
 ```java
 Flux.just(1, 2, 3)
     .doOnEach(signal -> {
@@ -1534,28 +1520,25 @@ Flux.just(1, 2, 3)
 
 ## Q44. Что такое checkpoint() и как он помогает при отладке?
 
-**`checkpoint(description)`** — помечает место в цепочке именованной «точкой сборки». Если ниже по цепочке возникнет ошибка, `Reactor` допишет в её трассировку запись «Assembly site of checkpoint ...», и по этой метке сразу видно, **какой участок** цепочки оказался проблемным.
+`checkpoint(description)` добавляет метку к диагностике ошибки, которая прошла через этот оператор от источника к подписчику. Если деление упало в `map`, ошибку увидит метка после него. Метка перед `map` её не увидит.
 
-**Чем удобнее `Hooks.onOperatorDebug()`.** `checkpoint` — точечный и **дешёвый**: он расставляется вручную в подозрительных местах и не замедляет всё приложение. Глобальный дебаг-хук собирает трейсы для каждого оператора и потому тяжёл. Поэтому в продакшене предпочитают `checkpoint` (или `ReactorDebugAgent`).
+Описание без полного стека дешевле, чем захват стека при сборке. Для точного места вызова используйте `checkpoint()` или `checkpoint("division", true)`. Диагностика прикрепляется как подавленное исключение. Одного `getMessage()` для её просмотра недостаточно.
 
 ```java
-// Без checkpoint — стек-трейс нечитаем
+// Без checkpoint – стек-трейс нечитаем
 Flux.just(1, 2, 0, 3)
     .map(i -> 10 / i)
     .subscribe(System.out::println, System.err::println);
 // Error: ArithmeticException, но непонятно где в цепочке
 
-// С checkpoint — понятно где произошла ошибка
+// С checkpoint – понятно где произошла ошибка
 Flux.just(1, 2, 0, 3)
     .checkpoint("before-division")
     .map(i -> 10 / i)
     .checkpoint("after-division")
-    .subscribe(System.out::println, ex -> {
-        System.err.println(ex.getMessage());
-        // Стек-трейс содержит "Assembly site of checkpoint after-division"
-    });
+    .subscribe(System.out::println, Throwable::printStackTrace);
 
-// checkpoint(description, forceStackTrace) — принудительный полный стек-трейс
+// checkpoint(description, forceStackTrace) – принудительный полный стек-трейс
 Flux.just(1, 0).map(i -> 10 / i)
     .checkpoint("division", true);
 ```
@@ -1564,19 +1547,20 @@ Flux.just(1, 0).map(i -> 10 / i)
 
 ## Q45. Что такое Hooks и как использовать Hooks.onOperatorDebug()?
 
-**`Hooks`** — класс для **глобальной** настройки поведения `Reactor`. В отличие от точечных `log()`/`checkpoint()`, хуки влияют сразу на все операторы во всём приложении и позволяют централизованно перехватывать диагностические события.
+**`Hooks`** – класс для **глобальной** настройки поведения `Reactor`. В отличие от точечных `log()`/`checkpoint()`, хуки влияют сразу на все операторы во всём приложении и позволяют централизованно перехватывать диагностические события.
 
 **`Hooks.onOperatorDebug()`** включает сбор полного стек-трейса сборки для **каждого** оператора. Это мощно, но дорого: на каждом операторе захватывается стек, что заметно бьёт по производительности. Поэтому его держат включённым только при отладке.
 
-Помимо отладки, `Hooks` ловят «потерянные» сигналы: `onErrorDropped` — ошибки, которые некому было доставить (например, пришли после отмены), `onNextDropped` — отброшенные элементы. Эти хуки полезны, чтобы такие ситуации не уходили в тишину, а попадали в лог.
+Включайте диагностику до сборки изучаемой цепочки. Сброс влияет на будущую сборку. `onErrorDropped` и `onNextDropped` предназначены для сигналов, которые уже нельзя доставить, например после завершения. Для освобождения ресурсов штатно отфильтрованных значений у поддерживающих операторов есть `doOnDiscard`.
 
 ```java
-// Включить полные стек-трейсы для ВСЕХ операторов
-// Вызывать один раз при старте (влияет на производительность!)
 Hooks.onOperatorDebug();
-
-// Сбросить дебаг-хук
-Hooks.resetOnOperatorDebug();
+try {
+    Flux.just(1, 0).map(i -> 10 / i)
+        .subscribe(System.out::println, Throwable::printStackTrace);
+} finally {
+    Hooks.resetOnOperatorDebug();
+}
 
 // Перехват ошибок для глобального логирования
 Hooks.onErrorDropped(ex -> log.error("Unhandled error in Reactor", ex));
@@ -1584,7 +1568,7 @@ Hooks.onErrorDropped(ex -> log.error("Unhandled error in Reactor", ex));
 // Перехват отброшенных элементов
 Hooks.onNextDropped(item -> log.warn("Dropped item: {}", item));
 
-// Альтернатива для продакшена — ReactorDebugAgent (Java Agent)
+// Альтернатива для продакшена – ReactorDebugAgent (Java Agent)
 // В pom.xml: io.projectreactor:reactor-tools
 // В коде:
 ReactorDebugAgent.init();
@@ -1592,13 +1576,13 @@ ReactorDebugAgent.init();
 // -javaagent:reactor-tools.jar
 ```
 
-**Рекомендация для продакшена:** вместо `Hooks.onOperatorDebug()` используйте `ReactorDebugAgent` (модуль `reactor-tools`). Он даёт ту же информацию о месте сборки, но инструментирует байткод один раз при загрузке классов, поэтому накладные расходы во время работы минимальны.
+`ReactorDebugAgent` из `reactor-tools` инструментирует байткод. Инициализируйте его до загрузки прикладных классов. Покрытие и накладные расходы стоит измерить на своём приложении.
 
 ---
 
 ## Q46. (!) Как Project Reactor интегрируется со Spring WebFlux?
 
-`Spring WebFlux` построен **поверх** `Project Reactor` — `Mono`/`Flux` являются «родным языком» всего реактивного стека Spring. Это значит, что реактивные типы проходят сквозь все слои без преобразований: от веб-слоя до доступа к данным. Интеграция охватывает четыре ключевые точки:
+WebFlux понимает `Mono` и `Flux` как асинхронные результаты. Контроллер возвращает цепочку. Подпиской и записью HTTP-ответа управляет фреймворк. Потоковую выдачу определяют также медиатип и кодек. Для событий выберите `text/event-stream`. Реактивный тип результата сам по себе не делает вызов JDBC неблокирующим.
 
 **Контроллеры** возвращают `Mono`/`Flux`:
 ```java
@@ -1624,7 +1608,7 @@ public class UserController {
 }
 ```
 
-**`WebClient`** — реактивный HTTP-клиент:
+**`WebClient`** – реактивный HTTP-клиент:
 ```java
 WebClient client = WebClient.create("http://api.example.com");
 
@@ -1634,7 +1618,7 @@ Mono<User> user = client.get()
     .bodyToMono(User.class);
 ```
 
-**`R2DBC`** — реактивный доступ к БД:
+**`R2DBC`** – реактивный доступ к БД:
 ```java
 public interface UserRepository extends ReactiveCrudRepository<User, Long> {
     Flux<User> findByActiveTrue();
@@ -1654,71 +1638,78 @@ public Mono<ResponseEntity<ErrorResponse>> handleNotFound(UserNotFoundException 
 
 ## Q47. Почему нельзя вызывать block() в WebFlux-приложении?
 
-**`block()`** синхронно **останавливает** вызывающий поток до завершения реактивного потока. В `WebFlux` это разрушает саму основу реактивной модели и опасно по двум причинам:
+`block()` создаёт подписку и синхронно ждёт результат. В обработчике WebFlux это особенно опасно на потоке цикла событий. Например, на Reactor Netty один такой поток обслуживает множество соединений. Его остановка задерживает другие запросы.
 
-1. **Деградация производительности (главная причина).** `WebFlux` обслуживает все запросы небольшим пулом event-loop-потоков `Netty` (по числу ядер). Реактивная модель эффективна именно потому, что поток не простаивает в ожидании I/O. `block()` же занимает один из этих немногочисленных потоков «вхолостую» — и пропускная способность сервера резко падает.
-2. **Возможный дедлок.** Если заблокировать event-loop-поток, а результат, которого он ждёт, должен прийти на том же самом потоке, — система встаёт намертво.
+Если получение результата требует работы того же занятого потока, возможно взаимное ожидание. Некоторые блокирующие операции Reactor обнаруживает раньше и отклоняет.
 
 ```java
-// НЕПРАВИЛЬНО — вызов block() в reactive chain
+// НЕПРАВИЛЬНО – вызов block() в reactive chain
 @GetMapping("/users/{id}")
 public Mono<User> getUser(@PathVariable Long id) {
     User user = userService.findById(id).block(); // ДЕДЛОК ВОЗМОЖЕН!
     return Mono.just(transform(user));
 }
 
-// ПРАВИЛЬНО — полная реактивная цепочка
+// ПРАВИЛЬНО – полная реактивная цепочка
 @GetMapping("/users/{id}")
 public Mono<User> getUser(@PathVariable Long id) {
     return userService.findById(id)
         .map(this::transform);
 }
 
-// Если нужна блокирующая операция — изолируем в boundedElastic
+// Если нужна блокирующая операция – изолируем в boundedElastic
 Mono<Result> result = Mono.fromCallable(() -> blockingOperation())
     .subscribeOn(Schedulers.boundedElastic());
 ```
 
-Именно поэтому `Spring WebFlux` выбрасывает `IllegalStateException: block()/blockFirst()/blockLast() are blocking, which is not supported in thread xxx` — это встроенная защита, которая ловит случайный `block()` на event-loop-потоке. Если же блокирующий вызов действительно неизбежен (legacy-API, JDBC), его нужно изолировать на `Schedulers.boundedElastic()`, как показано выше, чтобы он не трогал потоки `Netty`.
+При попытке блокирующего ожидания на потоке с признаком `NonBlocking` сам Reactor может выбросить `IllegalStateException`. Эта защита не обнаруживает произвольный JDBC-вызов. Перенос подписки через `subscribeOn` не меняет поток, на котором вызывается `block()`. Возвращайте цепочку фреймворку. Для неизбежного синхронного вызова ограничьте конкурентность и выделите ресурс через `boundedElastic`.
 
 ---
 
 ## Q48. (!) Как пробросить `ThreadLocal`-контекст в реактивную цепочку (context-propagation)?
 
-В реактивном коде операторы выполняются на разных потоках, поэтому обычный `ThreadLocal` (MDC для логов, `SecurityContext`, контекст трейсинга) «теряется» между шагами. Решение — библиотека `io.micrometer:context-propagation`, мост между `ThreadLocal` и `Reactor Context`.
+В реактивном коде операторы выполняются на разных потоках, поэтому обычный `ThreadLocal` (MDC для логов, `SecurityContext`, контекст трейсинга) «теряется» между шагами. Решение – библиотека `io.micrometer:context-propagation`, мост между `ThreadLocal` и `Reactor Context`.
 
 Механизм:
 
-- `ThreadLocalAccessor` — описывает, как читать/писать конкретный `ThreadLocal`; регистрируется в `ContextRegistry`.
-- `ContextSnapshot` — захватывает значения зарегистрированных `ThreadLocal` и восстанавливает их вокруг выполнения.
+- `ThreadLocalAccessor` – описывает, как читать/писать конкретный `ThreadLocal`; регистрируется в `ContextRegistry`.
+- `ContextSnapshot` – захватывает значения зарегистрированных `ThreadLocal` и восстанавливает их вокруг выполнения.
 
-В `Reactor` это подключается оператором `contextCapture()` или глобально:
+Начиная с Reactor 3.5 для интеграции с Micrometer доступен `contextCapture`. Он считывает зарегистрированные значения с потока подписки и помещает их в контекст для вышестоящих операторов. В стандартном режиме восстановление ограничено, в частности операторами `handle` и `tap`. Автоматический режим доступен с 3.5.3 для новых подписок.
 
 ```java
-Hooks.enableAutomaticContextPropagation(); // один раз на старте приложения
+ThreadLocal<String> trace = new ThreadLocal<>();
+ContextRegistry.getInstance().registerThreadLocalAccessor(
+    "traceId", trace::get, trace::set, trace::remove);
+Hooks.enableAutomaticContextPropagation();
 
-Mono.deferContextual(ctx -> service.call())
-    .contextCapture(); // захватит зарегистрированные ThreadLocal в Reactor Context
+trace.set("req-42");
+try {
+    Mono.delay(Duration.ofMillis(10))
+        .map(tick -> trace.get())
+        .contextCapture()
+        .subscribe(System.out::println);
+} finally {
+    trace.remove();
+}
 ```
 
-Типовые применения: `traceId` в MDC через всю цепочку логов, `SecurityContext` Spring Security в WebFlux, спаны Micrometer/OpenTelemetry через async-границы.
-
-**Итог:** `context-propagation` связывает императивный `ThreadLocal`-мир с `Reactor Context`. Без неё MDC и `SecurityContext` пропадают при первом же переключении потока в реактивной цепочке.
+Регистрацию и глобальный хук выполняют один раз при старте. В примере подписка создаётся до очистки `ThreadLocal`, и в автоматическом режиме обработчик таймера получает `req-42`. Если значение изначально известно в реактивной цепочке, запишите его через `contextWrite`. Для реактивного контекста Spring Security есть `ReactiveSecurityContextHolder`. Копировать весь контекст безопасности в произвольный поток не требуется.
 
 ---
 
 ## See also
 
-- [RxJava](rxjava-interview.md) — альтернативная реактивная библиотека, похожая концепция `Observable`/`Flowable`
-- [Spring WebFlux](../frameworks/spring/spring-webflux-interview.md) — реактивный веб-стек на основе `Project Reactor`
-- [Java Concurrency](../programming-languages/java/java-concurrency-interview.md) — основы многопоточности и асинхронного программирования в `Java`
-- [Java Stream API](../programming-languages/java/java-stream-interview.md) — синхронный аналог для работы с коллекциями, схожий API
-- [Apache Kafka](../messaging/kafka-interview.md) — типичный источник данных для реактивных приложений
-- [Spring Boot](../frameworks/spring/spring-boot-interview.md) — экосистема, в которой используется `Spring WebFlux`
-- [Spring Data JPA](../frameworks/spring/spring-data-jpa-interview.md) — сравнение с реактивными репозиториями `R2DBC`
-- [Java 8](../programming-languages/java/java-8-interview.md) — `CompletableFuture` как альтернативный подход к асинхронности
-- [Kotlin Coroutines](../programming-languages/kotlin/kotlin-coroutines-interview.md) — сравнение с корутинами как альтернативой реактивному программированию
-- [Распределённые системы](../architecture/distributed-systems-interview.md) — реактивное программирование в контексте микросервисов
+- [RxJava](rxjava-interview.md) – альтернативная реактивная библиотека, похожая концепция `Observable`/`Flowable`
+- [Spring WebFlux](../frameworks/spring/spring-webflux-interview.md) – реактивный веб-стек на основе `Project Reactor`
+- [Java Concurrency](../programming-languages/java/java-concurrency-interview.md) – основы многопоточности и асинхронного программирования в `Java`
+- [Java Stream API](../programming-languages/java/java-stream-interview.md) – синхронный аналог для работы с коллекциями, схожий API
+- [Apache Kafka](../messaging/kafka-interview.md) – типичный источник данных для реактивных приложений
+- [Spring Boot](../frameworks/spring/spring-boot-interview.md) – экосистема, в которой используется `Spring WebFlux`
+- [Spring Data JPA](../frameworks/spring/spring-data-jpa-interview.md) – сравнение с реактивными репозиториями `R2DBC`
+- [Java 8](../programming-languages/java/java-8-interview.md) – `CompletableFuture` как альтернативный подход к асинхронности
+- [Kotlin Coroutines](../programming-languages/kotlin/kotlin-coroutines-interview.md) – сравнение с корутинами как альтернативой реактивному программированию
+- [Распределённые системы](../architecture/distributed-systems-interview.md) – реактивное программирование в контексте микросервисов
 
 - [Reactive Patterns](reactive-patterns-interview.md)
 - [Reactive Streams](reactive-streams-interview.md)
@@ -1726,4 +1717,4 @@ Mono.deferContextual(ctx -> service.call())
 - [RxJava](rxjava-interview.md)
 - [Spring WebFlux](webflux-interview.md)
 - [AI Agents](../ai-ml/ai-agents-interview.md)
-- [Cats Effect и ZIO](../programming-languages/scala/scala-effects-interview.md) — эффект-системы Scala с fibers и structured concurrency
+- [Cats Effect и ZIO](../programming-languages/scala/scala-effects-interview.md) – эффект-системы Scala с fibers и structured concurrency
