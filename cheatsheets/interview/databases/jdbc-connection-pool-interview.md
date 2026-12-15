@@ -54,6 +54,16 @@ try (Connection connection = dataSource.getConnection()) {
 
 ## Q2. Как закрывать Connection, Statement и ResultSet?
 
+```text
+Java 25. Внешний try-with-resources объявляет Connection и PreparedStatement
+в порядке получения. Во вложенном try-with-resources открывается ResultSet.
+Все три ресурса получены. Вызов rows.next() выбрасывает SQLException readError.
+Вызов rows.close() выбрасывает другой SQLException closeError.
+При закрытии остальных ресурсов ошибок нет.
+
+В каком порядке Java вызовет close() и как вызывающий код увидит обе ошибки?
+```
+
 `Connection`, `Statement` и `ResultSet` — ресурсы с `close()`. В самостоятельном JDBC-коде используйте `try-with-resources` и ограничивайте их время жизни: результат закрывайте до statement, statement до connection. Контракт JDBC автоматически закрывает `ResultSet`, когда породивший его `Statement` закрывается или повторно исполняется. Явное закрытие результата освобождает ресурс сразу и делает границу чтения очевидной; на GC полагаться нельзя.
 
 ```java
@@ -71,7 +81,7 @@ try (Connection connection = dataSource.getConnection();
 
 Параметры `PreparedStatement` связываются через `setXxx`, а не конкатенацией данных в SQL. Пример выше — для собственного JDBC-кода. В Spring-managed транзакции предпочтите `JdbcTemplate`; если используете `DataSourceUtils.getConnection()`, освобождайте его через `DataSourceUtils.releaseConnection(connection, dataSource)`: эта пара учитывает привязку к транзакции. [Connection API](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/Connection.html), [Statement API](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/Statement.html), [ResultSet API](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/ResultSet.html), [Spring `DataSourceUtils`](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/jdbc/datasource/DataSourceUtils.html).
 
-**Ошибка при чтении и закрытии.** В примере выше `rows.next()` выбрасывает `SQLException`, а при выходе из блока `rows.close()` выбрасывает другое исключение. Наружу выходит ошибка чтения, а ошибку закрытия можно увидеть через `getSuppressed()`. Java всё равно попытается закрыть `statement` и `connection`. Если чтение прошло успешно, наружу выйдет первая ошибка закрытия, а последующие ошибки закрытия будут добавлены к ней как подавленные. Для диагностики передавайте в лог сам объект исключения. У JDBC есть также цепочка дополнительных ошибок через `SQLException.getNextException()`, которую драйвер может заполнить независимо от подавленных исключений. [JLS §14.20.3](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.20.3) · [JDBC SQLException](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/SQLException.html#getNextException()).
+**Ошибка при чтении и закрытии.** В сценарии Java вызовет `close()` сначала на `rows`, затем на `statement` и `connection`. Вызывающий код получит `readError`. Ошибка `closeError` будет доступна в `readError.getSuppressed()`. Если чтение прошло успешно, наружу выйдет первая ошибка закрытия, а последующие ошибки закрытия будут добавлены к ней как подавленные. Для диагностики передавайте в лог сам объект исключения. У JDBC есть также цепочка дополнительных ошибок через `SQLException.getNextException()`, которую драйвер может заполнить независимо от подавленных исключений. [JLS §14.20.3](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.20.3) · [JDBC SQLException](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/SQLException.html#getNextException()).
 
 **SQL NULL при чтении результата.** В примере выше `id` — идентификатор заказа с ограничением `NOT NULL`. Если добавить в выборку nullable-столбец `discount_cents`, то `getLong("discount_cents")` вернёт `0` и для скидки в ноль центов, и для SQL `NULL`. Проверьте `wasNull()` сразу после чтения этого столбца, до вызова следующего геттера: он относится к последнему прочитанному значению.
 
@@ -91,12 +101,24 @@ Long discountCents = rows.wasNull() ? null : Long.valueOf(value);
 
 ## Q3. Как управлять autocommit и откатом без потери соединения?
 
+```text
+HikariCP 7.0.2. Сервис сам управляет транзакцией на одном выданном соединении,
+auto-commit выключен. Перевод между счетами должен быть атомарным.
+Списание обновило одну строку. Следующее зачисление выбросило SQLException
+до фиксации перевода. Соединение всё ещё у сервиса.
+
+Как завершить транзакцию и обработать соединение, если завершение тоже даст сбой?
+Какое исключение должен получить вызывающий код?
+```
+
 JDBC `Connection` по умолчанию в auto-commit: каждое завершённое SQL-выражение фиксируется отдельно. Пул может настроить другое начальное состояние, поэтому для собственного кода проверяйте контракт полученного соединения. Для атомарной группы отключите auto-commit, выполните операции и явно вызовите `commit()`; при ошибке попробуйте `rollback()` и сохраните исходное исключение. Возврат connection в пул без явного завершения транзакции — плохой контракт: поведение `close()` при активной транзакции зависит от реализации.
 
 По контракту JDBC момент завершения зависит от команды. Для обычного `UPDATE` без возвращаемого набора строк это конец исполнения. Для `SELECT` контракт связывает завершение с закрытием `ResultSet`. У вызова с несколькими результатами нужно закрыть все наборы строк и получить все счётчики обновления и выходные параметры, если они есть. Возврат из `executeQuery()` сам по себе не даёт переносимой гарантии о моменте фиксации. Буферизация и момент, когда сервер закончил работу, зависят от драйвера. Например, положительный `fetchSize` при включённом auto-commit не включает серверный курсор pgJDBC. [JDBC `setAutoCommit`](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/Connection.html#setAutoCommit(boolean)), [pgJDBC — cursor-based results](https://jdbc.postgresql.org/documentation/query/#getting-results-based-on-a-cursor).
 
+В листинге `hikariDataSource` имеет тип `HikariDataSource`.
+
 ```java
-try (Connection connection = dataSource.getConnection()) {
+try (Connection connection = hikariDataSource.getConnection()) {
     connection.setAutoCommit(false);
     try {
         debit(connection, fromId, amount);
@@ -105,15 +127,28 @@ try (Connection connection = dataSource.getConnection()) {
     } catch (SQLException | RuntimeException | Error failure) {
         try {
             connection.rollback();
-        } catch (SQLException rollbackFailure) {
-            failure.addSuppressed(rollbackFailure);
+        } catch (SQLException | RuntimeException | Error rollbackFailure) {
+            if (rollbackFailure != failure) {
+                failure.addSuppressed(rollbackFailure);
+            }
+            try {
+                if (!connection.isClosed()) {
+                    hikariDataSource.evictConnection(connection);
+                }
+            } catch (SQLException | RuntimeException | Error evictionFailure) {
+                if (evictionFailure != failure) {
+                    failure.addSuppressed(evictionFailure);
+                }
+            }
         }
         throw failure;
     }
 }
 ```
 
-Пример пытается откатить собственную транзакцию и при `Error`, затем пробрасывает исходный сбой. Если `rollback()` сам выбросил `SQLException`, она сохраняется как suppressed у исходного исключения.
+Пример пытается откатить собственную транзакцию даже при `Error` и пробрасывает исходный сбой. Ошибка отката сохраняется в `getSuppressed()` исходной ошибки. Если прокси к этому моменту ещё открыт, вызовите `evictConnection(connection)` у того же `HikariDataSource`, пока соединение выдано вашему коду. Если HikariCP уже вывел его из обращения при обработке ошибки связи, прокси закрыт и повторная выбраковка не нужна.
+
+Обычный `close()` в HikariCP 7.0.2 может повторить откат незавершённой транзакции. Если повторный откат тоже упадёт и политика не признает эту ошибку основанием для выбраковки, `finally` всё равно передаст запись в `recycle()`. Пул может снова выдать сессию с неподтверждённым состоянием транзакции. Явная выбраковка до `close()` выводит ещё выданное соединение из обращения. [HikariCP 7.0.2, evictConnection](https://github.com/brettwooldridge/HikariCP/blob/HikariCP-7.0.2/src/main/java/com/zaxxer/hikari/HikariDataSource.java#L322-L334) · [Закрытие прокси](https://github.com/brettwooldridge/HikariCP/blob/HikariCP-7.0.2/src/main/java/com/zaxxer/hikari/pool/ProxyConnection.java#L240-L269) · [Возврат в пул](https://github.com/brettwooldridge/HikariCP/blob/HikariCP-7.0.2/src/main/java/com/zaxxer/hikari/pool/HikariPool.java#L434-L448).
 
 При переводе соединения из ручного режима в auto-commit JDBC фиксирует активную транзакцию. Например, если списание прошло, зачисление завершилось ошибкой и откат тоже не удался, безусловный вызов `setAutoCommit(true)` в `finally` может зафиксировать списание, если транзакция осталась активной и соединение принимает команды. Восстанавливайте режим только после подтверждённого завершения транзакции. При сбое отката используйте предусмотренный пулом способ вывести соединение из обращения. [Connection.setAutoCommit](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/Connection.html#setAutoCommit(boolean)).
 
@@ -145,13 +180,27 @@ try (Connection connection = dataSource.getConnection()) {
 
 ## Q5. Как читать большой ResultSet без предположения о настоящем streaming?
 
-Цикл `while (rows.next())` обрабатывает строки по одной в приложении, но **не доказывает**, что драйвер не загрузил весь результат в память. `Statement.setFetchSize(n)` — подсказка JDBC, её реальное действие зависит от драйвера, режима курсора, транзакции и настроек соединения. Например, pgJDBC по умолчанию собирает весь результат; для курсорного чтения нужны положительный fetch size, выключенный auto-commit, forward-only `ResultSet` и один SQL statement в запросе, без нескольких команд через точку с запятой. Connector/J предлагает другие режимы, включая `useCursorFetch` с положительным fetch size. Проверяйте документацию своего драйвера и измеряйте память, сеть и время удержания соединения.
+```text
+CSV-экспорт читает 2 млн заказов из PostgreSQL одним SELECT с ORDER BY id.
+Драйвер pgJDBC 42.7.8. Полный результат не помещается в heap приложения.
+Приложение пишет строки по мере чтения, HTTP-клиент иногда читает медленно.
+В обоих запусках auto-commit выключен, ResultSet имеет TYPE_FORWARD_ONLY
+и CLOSE_CURSORS_AT_COMMIT, fetchSize = 500. Транзакция открыта до конца чтения.
+Запуск A использует preferQueryMode=extended, запуск B использует simple.
+
+В каком запуске драйвер будет получать строки порциями?
+Что остаётся занятым, пока клиент медленно принимает CSV?
+```
+
+Цикл `while (rows.next())` обрабатывает строки по одной в приложении, но **не доказывает**, что драйвер не загрузил весь результат в память. `Statement.setFetchSize(n)` – подсказка JDBC, её реальное действие зависит от драйвера, режима курсора, транзакции и настроек соединения. Например, pgJDBC по умолчанию собирает весь результат; для курсорного чтения нужны положительный fetch size, выключенный auto-commit, forward-only `ResultSet` и один SQL statement в запросе, без нескольких команд через точку с запятой.
+
+В pgJDBC 42.7.8 для показанного запроса задайте `preferQueryMode=extended`. В запуске A драйвер читает строки порциями через портал. В запуске B ветка `simple` отправляет команду до создания портала, поэтому `fetchSize=500` не включает порционную выдачу, и драйвер буферизует результат целиком. Connector/J предлагает собственные режимы. [pgJDBC 42.7.8, preferQueryMode](https://github.com/pgjdbc/pgjdbc/blob/REL42.7.8/pgjdbc/src/main/java/org/postgresql/PGProperty.java#L486-L492) · [Выбор протокола и портала](https://github.com/pgjdbc/pgjdbc/blob/REL42.7.8/pgjdbc/src/main/java/org/postgresql/core/v3/QueryExecutorImpl.java#L1937-L1981). Проверяйте документацию своего драйвера и измеряйте память, сеть и время удержания соединения.
 
 Держите `ResultSet` и его `Statement` открытыми только пока читаете данные. Долгий экспорт занимает connection из пула, а медленный downstream может задержать транзакцию; для больших выгрузок иногда лучше keyset pagination или отдельный поток экспорта. При выборке нескольких страниц нужен стабильный порядок и понимание изменений данных между запросами. [Statement.setFetchSize](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/Statement.html#setFetchSize(int)), [pgJDBC cursor mode](https://jdbc.postgresql.org/documentation/query/), [Connector/J result sets](https://dev.mysql.com/doc/connector-j/en/connector-j-connp-props-performance-extensions.html).
 
-**Потоковое чтение в MySQL Connector/J.** По умолчанию драйвер буферизует весь результат. У него есть два режима чтения больших выборок. Для получения порций включите `useCursorFetch=true` и задайте положительный `fetchSize`, например 500. Для построчного режима создайте оператор с `TYPE_FORWARD_ONLY` и `CONCUR_READ_ONLY` и установите `setFetchSize(Integer.MIN_VALUE)`. Это специальное значение Connector/J. В построчном режиме, если во время обхода CSV-экспорта запустить запрос за метаданными на том же соединении, драйвер выбросит исключение при стандартных настройках. Прочитайте метаданные до начала экспорта либо выполните следующий запрос после полного чтения или закрытия потокового результата. Если нужен второй запрос прямо во время обхода, отдельное соединение потребует ещё одного слота пула и имеет собственный транзакционный контекст. [Connector/J — ResultSet](https://dev.mysql.com/doc/connector-j/en/connector-j-reference-implementation-notes.html) · [Connector/J — useCursorFetch](https://dev.mysql.com/doc/connector-j/en/connector-j-connp-props-performance-extensions.html).
+**Потоковое чтение в MySQL Connector/J.** По умолчанию драйвер буферизует весь результат. У него есть два режима чтения больших выборок. Для получения порций включите `useCursorFetch=true` и задайте положительный `fetchSize`, например 500. Для построчного режима создайте оператор с `TYPE_FORWARD_ONLY` и `CONCUR_READ_ONLY` и установите `setFetchSize(Integer.MIN_VALUE)`. Это специальное значение Connector/J. При `useCursorFetch` порционная передача ограничивает буферизацию у клиента. MySQL 9.7 материализует серверный курсор во внутренней временной таблице, поэтому порционная передача сама по себе не снижает объём серверной работы до размера порции. [MySQL 9.7, серверные курсоры](https://dev.mysql.com/doc/refman/9.7/en/cursor-restrictions.html). В построчном режиме, если во время обхода CSV-экспорта запустить запрос за метаданными на том же соединении, драйвер выбросит исключение при стандартных настройках. Прочитайте метаданные до начала экспорта либо выполните следующий запрос после полного чтения или закрытия потокового результата. Если нужен второй запрос прямо во время обхода, отдельное соединение потребует ещё одного слота пула и имеет собственный транзакционный контекст. [Connector/J – ResultSet](https://dev.mysql.com/doc/connector-j/en/connector-j-reference-implementation-notes.html) · [Connector/J – useCursorFetch](https://dev.mysql.com/doc/connector-j/en/connector-j-connp-props-performance-extensions.html).
 
-**Можно ли зафиксировать транзакцию в середине чтения?** В JDBC это зависит от режима удержания результата (holdability). При `CLOSE_CURSORS_AT_COMMIT` открытый результат закрывается на `commit()`. При поддерживаемом `HOLD_CURSORS_OVER_COMMIT` результат остаётся открытым, но JDBC не обещает способ хранения строк. Например, в pgJDBC 42.7.8 выбор `HOLD_CURSORS_OVER_COMMIT` отключает курсорный путь даже с положительным `fetchSize`, выключенным auto-commit и forward-only результатом. Поэтому фиксация после каждой порции не сохраняет свойства потокового экспорта. Для курсорного чтения завершайте транзакцию после чтения и закрытия результата. Если допустимы отдельные снимки на страницы, используйте короткие транзакции с keyset-пагинацией. [JDBC ResultSet, holdability](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/ResultSet.html#HOLD_CURSORS_OVER_COMMIT) · [Исходник pgJDBC 42.7.8](https://github.com/pgjdbc/pgjdbc/blob/REL42.7.8/pgjdbc/src/main/java/org/postgresql/jdbc/PgStatement.java#L421-L425).
+**Можно ли зафиксировать транзакцию в середине чтения?** В JDBC это зависит от режима удержания результата (holdability). При `CLOSE_CURSORS_AT_COMMIT` открытый результат закрывается на `commit()`. При поддерживаемом `HOLD_CURSORS_OVER_COMMIT` результат остаётся открытым, но JDBC не обещает способ хранения строк. Например, в pgJDBC 42.7.8 выбор `HOLD_CURSORS_OVER_COMMIT` отключает курсорный путь даже с положительным `fetchSize`, выключенным auto-commit и forward-only результатом. Поэтому фиксация после каждой порции не сохраняет свойства потокового экспорта. Для курсорного чтения завершайте транзакцию после чтения и закрытия результата. Если допустимы отдельные снимки на страницы, используйте короткие транзакции с keyset-пагинацией. [JDBC ResultSet, holdability](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/ResultSet.html#HOLD_CURSORS_OVER_COMMIT) · [Исходник pgJDBC 42.7.8](https://github.com/pgjdbc/pgjdbc/blob/REL42.7.8/pgjdbc/src/main/java/org/postgresql/jdbc/PgStatement.java#L453-L459).
 
 **Пример с медленным получателем.** Экспорт из PostgreSQL читает данные курсором и сразу пишет CSV в HTTP-ответ. Если клиент читает медленно, приложение дольше держит соединение и транзакцию даже при небольшом `fetchSize`. Пока старый снимок нужен курсору, он может задерживать очистку версий строк, которые остаются видимыми этому снимку. Сопоставьте ожидание в пуле с возрастом транзакции (`pg_stat_activity.xact_start`) и горизонтом `backend_xmin` экспортной сессии. Если нужен единый снимок, можно формировать файл отдельным заданием и закрыть транзакцию до скачивания. Это убирает зависимость её длительности от клиента, но чтение в задании по-прежнему занимает соединение. Если допустима видимость изменений между страницами, keyset-выборка с короткой транзакцией на страницу сокращает время удержания каждого снимка. [PostgreSQL 18: pg_stat_activity](https://www.postgresql.org/docs/18/monitoring-stats.html#MONITORING-PG-STAT-ACTIVITY-VIEW) · [PostgreSQL 18: таймауты сессии](https://www.postgresql.org/docs/18/runtime-config-client.html#GUC-IDLE-IN-TRANSACTION-SESSION-TIMEOUT).
 
@@ -159,19 +208,34 @@ try (Connection connection = dataSource.getConnection()) {
 
 ## Q6. Как отличить исчерпание пула HikariCP от потерянного соединения?
 
-Таймаут `getConnection()` означает, что HikariCP не выдал connection за `connectionTimeout`; это другой симптом, чем ошибка связи во время SQL. Причина не обязательно в занятом пуле: новое физическое соединение могло не создаться из-за БД или сети. Сопоставьте active, idle, total и pending, ошибки создания, время ожидания, длительность транзакций и состояние БД. Когда total достиг `maximumPoolSize`, active заняты и pending растёт, ищите длинные запросы, удержание или нехватку ёмкости. Если во время повторяющихся таймаутов `total` устойчиво ниже лимита, проверьте длительность и ошибки создания физических соединений. На старте или при всплеске трафика рост пула может ещё идти. Увеличение размера без анализа может перегрузить БД.
+```text
+HikariCP 7.0.2, maximumPoolSize = 20. Два независимых инцидента.
+В обоих случаях getConnection() завершался по таймауту до запуска SQL.
+Повторные замеры за несколько минут и журнал того же пула:
+
+A: total = 20, active = 20, idle = 0, pending растёт.
+   Есть длительное удержание выданных соединений. Ошибок открытия нет.
+B: total = 8–10, active = 8–10, idle = 0, pending растёт.
+   В журнале повторяются таймауты TCP при открытии соединений к БД.
+
+Как различить причины и что проверять в каждом случае?
+```
+
+Таймаут `getConnection()` означает, что HikariCP исчерпал бюджет ожидания кандидатов и не выдал соединение. Ошибка связи во время SQL возникает после выдачи и требует отдельной диагностики. Причина не обязательно в занятом пуле: новое физическое соединение могло не создаться из-за БД или сети. Сопоставьте active, idle, total и pending, ошибки создания, время ожидания, длительность транзакций и состояние БД. Когда total достиг `maximumPoolSize`, active заняты и pending растёт, ищите длинные запросы, удержание или нехватку ёмкости. Если во время повторяющихся таймаутов `total` устойчиво ниже лимита, проверьте длительность и ошибки создания физических соединений. На старте или при всплеске трафика рост пула может ещё идти. Увеличение размера без анализа может перегрузить БД.
 
 **Как читать метрики.** Каждый счётчик JMX снимается отдельно. Например, при `maximumPoolSize=20` один опрос может показать `active=20`, `idle=1` и `total=20`, если между чтениями вернулось соединение. По такому опросу нельзя установить, был ли свободный слот в момент таймаута. Сопоставьте динамику по одному пулу за интервал инцидента с временем ожидания и журналом ошибок. Устойчивое сочетание `active≈total≈maximumPoolSize`, `idle≈0` и очереди ожидающих указывает на насыщение. Устойчиво низкий `total` вместе с ошибками подключения указывает на проблему пополнения пула. [HikariCP — мониторинг JMX](https://github.com/brettwooldridge/HikariCP/wiki/MBean-%28JMX%29-Monitoring-and-Management).
 
 
-`maxLifetime` задаёт срок плановой ротации физического соединения. По истечении срока HikariCP удаляет занятое соединение после возврата в пул. Например, если экспорт из Q5 всё ещё читает строки в момент истечения `maxLifetime`, эта настройка сама по себе не прервёт чтение и не освободит слот для ожидающего запроса. `connectionTimeout` ограничивает ожидание выдачи соединения, а ожидание на уже полученном соединении ограничивают отдельно. HikariCP рекомендует выбирать `maxLifetime` короче внешних лимитов БД и сети. `keepaliveTime` проверяет idle connection и должен быть меньше `maxLifetime`; он не спасает уже потерянный выполняющийся запрос. `leakDetectionThreshold` сообщает о возможной утечке при долгом удержании, но не закрывает connection и не доказывает утечку. После простоя отличайте stale connection от pool exhaustion и сверяйте таймауты с драйвером и инфраструктурой. [HikariCP configuration](https://github.com/brettwooldridge/HikariCP#configuration-knobs-baby), [HikariCP JMX](https://github.com/brettwooldridge/HikariCP/wiki/MBean-%28JMX%29-Monitoring-and-Management), [MySQL Connector/J troubleshooting](https://dev.mysql.com/doc/connector-j/en/connector-j-usagenotes-troubleshooting.html).
+`maxLifetime` задаёт срок плановой ротации физического соединения. По истечении срока HikariCP удаляет занятое соединение после возврата в пул. Например, если экспорт из Q5 всё ещё читает строки в момент истечения `maxLifetime`, эта настройка сама по себе не прервёт чтение и не освободит слот для ожидающего запроса. Ожидание на уже полученном соединении ограничивают отдельно. HikariCP рекомендует выбирать `maxLifetime` короче внешних лимитов БД и сети. `keepaliveTime` проверяет idle connection и должен быть меньше `maxLifetime`; он не спасает уже потерянный выполняющийся запрос. `leakDetectionThreshold` сообщает о возможной утечке при долгом удержании, но не закрывает connection и не доказывает утечку. После простоя отличайте stale connection от pool exhaustion и сверяйте таймауты с драйвером и инфраструктурой. [HikariCP configuration](https://github.com/brettwooldridge/HikariCP#configuration-knobs-baby), [HikariCP JMX](https://github.com/brettwooldridge/HikariCP/wiki/MBean-%28JMX%29-Monitoring-and-Management), [MySQL Connector/J troubleshooting](https://dev.mysql.com/doc/connector-j/en/connector-j-usagenotes-troubleshooting.html).
 **Сценарий с `REQUIRES_NEW`.** Все слоты пула заняты внешними транзакциями. Каждый запрос через Spring-прокси вызывает внутреннюю транзакцию `REQUIRES_NEW`. Для неё нужно отдельное соединение, а приостановленная внешняя транзакция удерживает своё. В этом случае `pending` растёт, а стеки ожидающих потоков указывают на получение соединения при входе во внутреннюю транзакцию. В журнале БД может не быть медленного запроса: внутренний SQL ещё не начал выполняться. Сопоставьте стеки с метриками пула и учтите глубину вложенности и остальную нагрузку перед изменением размера пула. [Spring — propagation](https://docs.spring.io/spring-framework/reference/6.2/data-access/transaction/declarative/tx-propagation.html), [Транзакции БД, Q34](database-transactions-interview.md#q34-какие-проблемы-возникают-при-неправильном-управлении-соединениями-в-транзакциях).
 
 **Таймаут выдачи, запроса и сети.** Если приложение получило соединение за 20 мс, а запрос затем ждёт блокировку, HikariCP `connectionTimeout` уже выполнил свою роль. JDBC `Statement.setQueryTimeout(2)` задаёт ожидание выполнения оператора в секундах. При превышении срока драйвер пытается отменить оператор. При сетевом сбое отмена может не дойти до сервера. Например, pgJDBC отправляет сигнал отмены через отдельное соединение. Параметр `cancelSignalTimeout` задаёт таймауты подключения и чтения для этого канала в секундах. Поэтому `setQueryTimeout(2)` сам по себе не гарантирует ни возврат управления через две секунды, ни остановку SQL к этому моменту. [pgJDBC — параметры подключения](https://jdbc.postgresql.org/documentation/use/#connection-parameters). JDBC `Connection.setNetworkTimeout(executor, 5000)` при поддержке драйвером ограничивает ожидание ответа от БД в миллисекундах. При его срабатывании драйвер помечает соединение закрытым. Для вызовов с несколькими обменами точная граница зависит от драйвера, поэтому 5000 мс не задают общий бюджет обработки запроса приложения. Даже если JDBC-соединение после отмены оператора остаётся пригодным, текущее состояние транзакции определяет СУБД. Например, PostgreSQL после ошибки отмены в явной транзакции требует отката транзакции или отката к ранее созданной точке сохранения. [JDBC Statement](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/Statement.html#setQueryTimeout(int)) · [JDBC Connection](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/Connection.html#setNetworkTimeout(java.util.concurrent.Executor,int)) · [PostgreSQL — транзакции](https://www.postgresql.org/docs/19/tutorial-transactions.html).
 
 **Ошибка SQL после выдачи соединения.** В HikariCP 7.0.2 без переопределения политики исключение с SQLSTATE класса `08`, например `08006`, помечает соединение как сломанное. Пул выводит его из обращения и передаёт ошибку вызывающему коду. PostgreSQL `23505` означает нарушение уникальности и сам по себе такую реакцию не вызывает. В явной транзакции после `23505` всё равно нужен откат или возврат к точке сохранения из Q3. При диагностике проверьте и цепочку `SQLException.getNextException()`: HikariCP учитывает первые десять исключений, а также отдельные SQLSTATE, коды драйвера и настроенный `SQLExceptionOverride`. Замена соединения восстанавливает ёмкость пула. Решение о повторе операции принимает приложение с учётом возможного результата предыдущей попытки, особенно если ответ на `commit()` потерян. [HikariCP 7.0.2 — ProxyConnection](https://github.com/brettwooldridge/HikariCP/blob/HikariCP-7.0.2/src/main/java/com/zaxxer/hikari/pool/ProxyConnection.java) · [PostgreSQL — SQLSTATE](https://www.postgresql.org/docs/19/errcodes-appendix.html).
 
-**Проверка соединения после простоя.** Если после сетевого сбоя `getConnection()` завершается по таймауту при числе активных соединений ниже `maximumPoolSize`, проверьте журнал пула и создание новых физических соединений. Пул мог обнаружить, что часть соединений перестала отвечать, и не успеть выдать рабочую замену. `validationTimeout` ограничивает проверку жизнеспособности соединения и по документации HikariCP должен быть меньше `connectionTimeout`. `connectionTimeout` относится к ожиданию выдачи из пула. Настройки подключения и чтения у драйвера действуют на сетевой обмен, а таймаут SQL задаётся отдельно. [HikariCP — параметры пула](https://github.com/brettwooldridge/HikariCP#configuration-knobs-baby).
+**Проверка соединения после простоя.** Если после сетевого сбоя `getConnection()` завершается по таймауту при числе активных соединений ниже `maximumPoolSize`, проверьте журнал пула и создание новых физических соединений. Пул мог обнаружить, что часть соединений перестала отвечать, и не успеть выдать рабочую замену. [HikariCP, параметры пула](https://github.com/brettwooldridge/HikariCP#configuration-knobs-baby).
+
+**Бюджет ожидания и длительность вызова.** В HikariCP 7.0.2 `connectionTimeout` задаёт начальный бюджет ожидания кандидатов. После неудачной проверки пул вычитает всё прошедшее время перед следующей попыткой. Уже начатая проверка использует собственную настройку `validationTimeout` с учётом возможностей драйвера, без уменьшения до оставшегося бюджета выдачи. Например, при `connectionTimeout=1000` мс и `validationTimeout=500` мс три давно простаивающих кандидата доступны сразу. Каждый проваливает проверку примерно за 400 мс. Третья начинается около 800 мс, а ошибка выдачи приходит около 1200 мс, если остальными затратами можно пренебречь. Поэтому дедлайн приложения должен учитывать длительность полного вызова `getConnection()` и последующих операций. Таймауты подключения и чтения драйвера, проверка кандидата и таймаут SQL управляют разными этапами. [HikariCP 7.0.2, цикл выдачи](https://github.com/brettwooldridge/HikariCP/blob/HikariCP-7.0.2/src/main/java/com/zaxxer/hikari/pool/HikariPool.java#L151-L183) · [Проверка соединения](https://github.com/brettwooldridge/HikariCP/blob/HikariCP-7.0.2/src/main/java/com/zaxxer/hikari/pool/PoolBase.java#L157-L188).
 
 ---
 
