@@ -40,11 +40,20 @@ updated: "2026-11-05"
 <a id="q1"></a>
 ## Q1. Что такое JUnit 5 и как он структурирован?
 
-**JUnit 5** — это не один артефакт, а зонтик из трёх независимых sub-проектов. Такое разделение позволяет, например, IDE и сборщикам работать с тестами через стабильный Platform API, не завязываясь на конкретный API написания тестов.
+```text
+Сборка на JDK 17 переезжает с JUnit 4.13.2 на JUnit 5.14.5.
+Старый класс использует org.junit.Test, новый использует org.junit.jupiter.api.Test.
+IDE должна запускать оба класса через один интерфейс запуска.
+Кто предоставляет этот интерфейс, API новых тестов и поддержку старых тестов?
+```
 
-- **JUnit Platform** — фундамент для запуска тестов: определяет `TestEngine` SPI, через который IDE и Maven/Gradle находят и запускают тесты. Сам тесты не пишет.
+**JUnit 5** состоит из трёх подпроектов. IDE и сборщики обращаются к Platform, а она делегирует обнаружение и исполнение подключённым движкам.
+
+- **JUnit Platform** предоставляет `Launcher` для инструментов запуска и интерфейс `TestEngine` для реализации движков.
 - **JUnit Jupiter** — новый API + движок для написания тестов (`@Test`, `@BeforeEach`, `assertThrows` и др.). Это то, что в обиходе и называют «JUnit 5».
 - **JUnit Vintage** — движок-мост, позволяющий запускать старые тесты JUnit 3/4 на той же Platform. Нужен на время миграции.
+
+В миграционном сценарии к `junit-jupiter` добавляют `junit-vintage-engine` и оставляют JUnit 4.13.2. Vintage требует JUnit 4.12 или новее. В JUnit 5.14.5 версии Platform, Jupiter и Vintage составляют 1.14.5, 5.14.5 и 5.14.5.
 
 ```xml
 <dependency>
@@ -60,11 +69,30 @@ updated: "2026-11-05"
 **Главные отличия от JUnit 4** (часто спрашивают на собеседовании):
 - Аннотации жизненного цикла переименованы яснее: `@Before` → `@BeforeEach`, `@BeforeClass` → `@BeforeAll`.
 - `@Ignore` → `@Disabled`, а громоздкий `@RunWith` заменён на композируемый `@ExtendWith` — расширений можно навесить несколько, в JUnit 4 раннер был один.
-- Требует Java 8+, что позволяет передавать ассерты как lambda (`assertThrows(..., () -> ...)`) и работать со streams в `@MethodSource`. Следующая мажорная линия, JUnit 6, поднимает планку до Java 17 — на 5.x это не влияет.
+- Для запуска JUnit 5.14.5 нужен Java 8 или новее. JUnit 6.1.3 требует Java 17 или новее. В ветке 6 у Platform, Jupiter и Vintage единый номер версии, а Vintage объявлен устаревшим. Минимальная Java для отдельного примера также зависит от синтаксиса и библиотек в нём. [JUnit 5.14.5](https://docs.junit.org/5.14.5/overview.html) · [JUnit 6.1.3](https://docs.junit.org/6.1.3/overview.html)
 - Выразительнее API ассертов: `assertThrows` возвращает само исключение для проверки сообщения, `assertAll` группирует проверки.
 
 <a id="q2"></a>
 ## Q2. Какие основные аннотации в JUnit 5?
+
+```java
+// Jupiter 5.14.5, стандартный lifecycle, один последовательный запуск.
+// Сколько раз выполнятся prepare() и reset()? Что попадёт в отчёт?
+import org.junit.jupiter.api.*;
+
+class LifecycleHooksTest {
+    @BeforeAll static void prepare() { System.out.println("prepare"); }
+    @BeforeEach void reset() { System.out.println("reset"); }
+
+    @RepeatedTest(2)
+    void create(RepetitionInfo info) {
+        System.out.println(info.getCurrentRepetition());
+    }
+
+    @Test @Disabled("OPS-17")
+    void cancel() { }
+}
+```
 
 Базовый набор делится на три группы: **жизненный цикл** (когда выполнять код), **сам тест** (что считать тестом) и **управление выполнением** (пропуск, повтор, таймаут).
 
@@ -72,9 +100,11 @@ updated: "2026-11-05"
 - `@BeforeAll` / `@AfterAll` — выполняются один раз на класс (по умолчанию должны быть `static`).
 - `@BeforeEach` / `@AfterEach` — выполняются перед/после **каждого** теста; сюда выносят повторяющийся setup.
 - `@Disabled` — временно отключает тест; в скобках указывают причину (видно в отчёте).
-- `@Timeout` — валит тест, если он не уложился в срок.
+- `@Timeout` ограничивает время аннотированного метода. При `SAME_THREAD` Jupiter прерывает поток теста при превышении срока. Чтобы быстро остановиться, код должен реагировать на прерывание. Лимит на `@RepeatedTest` применяется к каждому повтору. [Таймауты](https://docs.junit.org/5.14.5/writing-tests/timeouts.html)
 - `@RepeatedTest(n)` — запускает один тест n раз (полезно для нестабильных сценариев); `RepetitionInfo` даёт номер повтора.
 - `@Nested` — группирует связанные тесты во вложенный класс (см. Q6).
+
+Первая вставка выводит `prepare → reset → 1 → reset → 2`. Метод `cancel` пропущен с причиной `OPS-17`. Отключение метода исключает его тело и callbacks уровня метода, но по-прежнему допускает создание экземпляра класса. [Контракт `@Disabled`](https://docs.junit.org/5.14.5/api/org.junit.jupiter.api/org/junit/jupiter/api/Disabled.html)
 
 ```java
 class OrderServiceTest {
@@ -105,7 +135,7 @@ class OrderServiceTest {
 
     @RepeatedTest(10)
     void shouldWorkRepeatedly(RepetitionInfo info) {
-        log.info("Repetition {} of {}", info.getCurrentRepetition(), info.getTotalRepetitions());
+        System.out.printf("Repetition %d of %d%n", info.getCurrentRepetition(), info.getTotalRepetitions());
     }
 
     @Nested
@@ -124,6 +154,13 @@ class OrderServiceTest {
 <a id="q3"></a>
 ## Q3. Как использовать параметризованные тесты?
 
+```text
+Jupiter 5.14.5. Нужен один тест длины строки с отдельным результатом для каждой пары:
+("hello", 5), ("world", 5), ("java", 4).
+Другой тест должен проверить каждый OrderStatus, включая будущие константы.
+Как объявить тесты и выбрать источники данных?
+```
+
 Параметризованный тест прогоняет **один** метод на наборе входных данных — вместо копипасты пяти почти одинаковых `@Test`. Метод помечают `@ParameterizedTest` (вместо `@Test`) и добавляют источник данных. Каждый набор аргументов — отдельный прогон в отчёте.
 
 Какой источник выбрать:
@@ -133,6 +170,8 @@ class OrderServiceTest {
 - **`@EnumSource`** — без фильтров перебирает все константы enum, включая добавленные. `names`/`mode` ограничивают набор, поэтому при фильтрации охват новых констант нужно проверять отдельно.
 - **`@MethodSource`** — метод вычисляет аргументы во время запуска; `Stream<Arguments>` — частая, но не единственная форма. Поддерживаются также подходящие коллекции, массивы, `Iterable`, `Iterator` и примитивные streams. Источник внутри класса обычно `static`; при `PER_CLASS` допустим нестатический, внешний источник всегда `static`.
 
+`@CsvSource` даст три отдельных вызова для пар, а `@EnumSource(OrderStatus.class)` без фильтра охватит все константы. Для Maven нужен `junit-jupiter-params`, который входит в агрегат `junit-jupiter`. [Источники аргументов](https://docs.junit.org/5.14.5/writing-tests/parameterized-classes-and-tests.html)
+
 ```java
 class ValidationTest {
 
@@ -140,7 +179,7 @@ class ValidationTest {
     @ParameterizedTest
     @ValueSource(strings = {"", " ", "\t"})
     void shouldRejectBlankStrings(String input) {
-        assertThat(isBlank(input)).isTrue();
+        assertThat(input.isBlank()).isTrue();
     }
 
     // @CsvSource — несколько параметров
@@ -184,7 +223,25 @@ class ValidationTest {
 <a id="q4"></a>
 ## Q4. Что такое assertAll и когда его использовать?
 
+```java
+// Jupiter 5.14.5. Нужно видеть все независимые расхождения за один прогон.
+// Сравните код с передачей каждой проверки отдельной лямбдой в assertAll.
+import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
+
+class UserFieldsTest {
+    @Test void fields() {
+        String name = "bob";
+        int age = 18;
+        assertEquals("alice", name);
+        assertEquals(25, age);
+    }
+}
+```
+
 `assertAll` выполняет переданные `Executable`, собирая обычные исключения и assertion failures в `MultipleFailuresError`: падение одной лямбды не отменяет соседние. Невосстановимая ошибка, например `OutOfMemoryError`, прерывает выполнение сразу. Обычные ассерты работают по принципу fail-fast: первый же `assertEquals` бросает исключение, и про остальные проверки вы не узнаете, пока не почините первую и не перезапустите тест.
+
+В первой вставке последовательные ассерты сообщат только о несовпадении имени. С отдельными лямбдами в `assertAll` ошибка будет содержать оба несовпадения.
 
 ```java
 @Test
@@ -210,11 +267,28 @@ void shouldCreateUser() {
 <a id="q5"></a>
 ## Q5. Как проверять исключения?
 
-В JUnit 5 исключение проверяют через `assertThrows`: он принимает ожидаемый тип и lambda с проверяемым кодом, **возвращает само исключение** и валит тест, если оно не выброшено. Это сразу решает две проблемы старого стиля `@Test(expected=...)`: можно проверить сообщение/поля исключения и точно знать, что упала именно нужная строка, а не случайный код в начале метода.
+```java
+// Jupiter 5.14.5. Проверяем только register(null).
+// Сравните проверку на IllegalArgumentException с проверкой точного типа.
+// Как дополнительно проверить сообщение?
+class Registration {
+    static void register(String id) {
+        if (id == null) throw new MissingIdException("id required");
+    }
+
+    static class MissingIdException extends IllegalArgumentException {
+        MissingIdException(String message) { super(message); }
+    }
+}
+```
+
+В JUnit 5 исключение проверяют через `assertThrows`: он принимает ожидаемый тип и lambda с проверяемым кодом, **возвращает само исключение** и валит тест, если оно не выброшено. Это сразу решает две проблемы старого стиля `@Test(expected=...)`: можно проверить сообщение/поля исключения и ограничить ожидаемое исключение телом лямбды. Для проверки именно целевого вызова оставьте его единственной операцией внутри.
 
 - **`assertThrows`** — выброшено исключение указанного типа **или его подкласса**.
 - **`assertThrowsExactly`** — строго указанный тип; подкласс не пройдёт.
 - **`assertDoesNotThrow`** — код отработал без исключений (полезно для регрессионных проверок).
+
+В примере `assertThrows(IllegalArgumentException.class, ...)` вернёт `MissingIdException`. Можно проверить `getMessage()` на `id required`. Строгая проверка на `IllegalArgumentException.class` упадёт, а на `MissingIdException.class` пройдёт. [JUnit Assertions](https://docs.junit.org/5.14.5/api/org.junit.jupiter.api/org/junit/jupiter/api/Assertions.html)
 
 ```java
 // ПЛОХО (JUnit 4 стиль)
@@ -250,7 +324,24 @@ void shouldThrowExactType() {
 <a id="q6"></a>
 ## Q6. Что такое @Nested и зачем оно нужно?
 
+```java
+// Jupiter 5.14.5. Выбран только тест reject(). Как будет выглядеть его запуск?
+import org.junit.jupiter.api.*;
+
+class NestedOrderTest {
+    @BeforeEach void openOrder() { System.out.println("open"); }
+
+    @Nested
+    class InvalidOrder {
+        @BeforeEach void setAmount() { System.out.println("amount"); }
+        @Test void reject() { System.out.println("reject"); }
+    }
+}
+```
+
 `@Nested` помечает внутренний (нестатический) класс, тесты которого JUnit запускает как часть внешнего. Это способ сгруппировать тесты по контексту — например, «когда заказ валиден» и «когда невалиден» — внутри одного тест-класса, не разнося их по разным файлам.
+
+В дереве запуска путь теста проходит через `NestedOrderTest` и `InvalidOrder`. Тест выводит `open`, `amount`, `reject` в таком порядке. [Вложенные тесты](https://docs.junit.org/5.14.5/writing-tests/nested-tests.html)
 
 ```java
 @DisplayName("OrderService")
@@ -285,12 +376,22 @@ class OrderServiceTest {
 **Зачем это нужно:**
 - Разбивает длинный плоский тест-класс на смысловые секции.
 - У каждого nested-класса свой `@BeforeEach`: общий setup идёт во внешнем классе, а узкий — во вложенном. `@BeforeEach` внешнего класса выполняется и для вложенных тестов.
-- Иерархия отражается в отчёте: `OrderService › when order is valid › should create successfully` — по имени теста сразу понятен контекст.
+- В дереве запуска виден контекст `OrderService › when order is valid › should create successfully`. Формат отображения зависит от инструмента.
 
 <a id="q7"></a>
 ## Q7. Как JUnit 5 интегрируется с Mockito?
 
-Интеграция идёт через расширение `@ExtendWith(MockitoExtension.class)`. Оно перед каждым тестом создаёт моки по полям с `@Mock` и внедряет их в объект с `@InjectMocks` — вручную вызывать `MockitoAnnotations.openMocks()` уже не нужно. Дальше работаете как обычно: `when(...).thenReturn(...)` задаёт поведение мока, `verify(...)` проверяет, что метод был (или не был) вызван.
+```text
+JDK 17, Jupiter 5.14.5, Mockito 5.11.0 (mockito-junit-jupiter).
+OrderService имеет единственный конструктор с OrderRepository и EmailService.
+Поля репозитория и рассылки помечены @Mock, поле сервиса помечено @InjectMocks.
+Как подключить инициализацию полей? Что будет при неиспользованной заглушке
+в успешном тесте со стандартной строгостью?
+```
+
+Интеграция идёт через расширение `@ExtendWith(MockitoExtension.class)`. Оно перед каждым тестом инициализирует поля с `@Mock`. `@InjectMocks` поручает Mockito подобрать зависимости для конструктора, сеттеров или полей. Ручной вызов `MockitoAnnotations.openMocks()` при подключённом расширении избыточен. Дальше работаете как обычно: `when(...).thenReturn(...)` задаёт поведение мока, `verify(...)` проверяет, что метод был (или не был) вызван.
+
+Для обоих параметров конструктора в сценарии есть моки. В общем случае при выборе наибольшего конструктора Mockito может передать `null` для неразрешённого аргумента. `@InjectMocks` стоит использовать с понятным набором зависимостей. [Контракт `@InjectMocks` в Mockito 5.11.0](https://javadoc.io/static/org.mockito/mockito-core/5.11.0/org/mockito/InjectMocks.html)
 
 ```java
 @ExtendWith(MockitoExtension.class)
@@ -328,14 +429,38 @@ class OrderServiceTest {
 }
 ```
 
-**Нюанс:** по умолчанию `MockitoExtension` работает в strict-режиме — если на мок задан `when(...)`, который тест ни разу не вызвал, тест упадёт с `UnnecessaryStubbingException`. Это помогает чистить мёртвые заглушки.
+При стандартном `STRICT_STUBS` успешное тело теста с лишней строгой заглушкой приводит к `UnnecessaryStubbingException` при завершении проверки Mockito. [Настройки MockitoExtension 5.11.0](https://javadoc.io/static/org.mockito/mockito-junit-jupiter/5.11.0/org/mockito/junit/jupiter/MockitoSettings.html)
 
 <a id="q8"></a>
 ## Q8. Что такое Dynamic Tests?
 
-Dynamic tests — это тесты, которые генерируются **во время выполнения**, а не объявляются методами на этапе компиляции. Метод помечают `@TestFactory`: он возвращает `Stream`, `Collection`, `Iterable`, `Iterator` или массив `DynamicNode`. Узлы бывают `DynamicTest` с именем и выполняемым телом, а также `DynamicContainer` с дочерними узлами. JUnit прогоняет их как отдельные тесты.
+```java
+// Jupiter 5.14.5, последовательный запуск. Сколько раз выполнится setup()
+// и какие значения выведут дочерние тесты?
+import java.util.List;
+import org.junit.jupiter.api.*;
+import static org.junit.jupiter.api.DynamicTest.dynamicTest;
+
+class FactoryTest {
+    int counter;
+
+    @BeforeEach void setup() { counter = 0; }
+
+    @TestFactory
+    List<DynamicTest> cases() {
+        return List.of(
+            dynamicTest("first", () -> System.out.println(++counter)),
+            dynamicTest("second", () -> System.out.println(++counter))
+        );
+    }
+}
+```
+
+Динамические тесты генерируются **во время выполнения**. Метод помечают `@TestFactory`: он может вернуть один `DynamicNode` либо `Stream`, `Collection`, `Iterable`, `Iterator` или массив узлов. Узлы бывают `DynamicTest` с именем и выполняемым телом, а также `DynamicContainer` с дочерними узлами. JUnit прогоняет их как отдельные тесты.
 
 У `@ParameterizedTest` одно тело метода вызывается с аргументами, которые тоже могут вычисляться во время запуска, например через `@MethodSource`. `@TestFactory` создаёт узлы с собственными именами и выполняемыми телами. Различие — в модели тестов, а не в наличии runtime-данных.
+
+В первой вставке `setup()` выполняется один раз. Дочерние тесты печатают `1` и `2`, поскольку используют одно поле одного экземпляра. [Lifecycle динамических тестов](https://docs.junit.org/5.14.5/writing-tests/dynamic-tests.html)
 
 ```java
 @TestFactory
@@ -358,10 +483,16 @@ Collection<DynamicTest> dynamicTestsFromCollection() {
 
 **Сценарий применения:** нужно построить дерево проверок с отдельными телами и именами. Строки CSV и вычисляемые входы также подходят для параметризованных тестов — сами по себе они не требуют `@TestFactory`.
 
-**Lifecycle:** в Jupiter 5.10.3 `@BeforeEach`/`@AfterEach` и соответствующие extension callbacks вызываются для фабрики, а не для каждого созданного `DynamicTest`. Захваченное состояние между дочерними проверками автоматически не сбрасывается. Для отдельного setup каждого случая его организуют внутри выполняемого тела либо выбирают параметризованный тест.
+**Lifecycle:** в Jupiter 5.14.5 `@BeforeEach`/`@AfterEach` и соответствующие extension callbacks вызываются для фабрики, а не для каждого созданного `DynamicTest`. Захваченное состояние между дочерними проверками автоматически не сбрасывается. Для отдельного setup каждого случая его организуют внутри выполняемого тела либо выбирают параметризованный тест.
 
 <a id="q9"></a>
 ## Q9. Что такое JUnit Extensions?
+
+```text
+Jupiter 5.14.5. В тесте нужен аргумент TestId, который фреймворк сам не создаёт.
+В том же тесте нужно замерить время тела метода. Подготовка @BeforeEach
+и очистка @AfterEach в измерение не входят. Как встроить обе задачи?
+```
 
 Extensions — единый механизм, через который в жизненный цикл теста встраивают чужую логику: инициализацию моков, поднятие Spring-контекста, замер времени. В JUnit 4 для этого было два разных механизма (`@Rule` и `@RunWith`), причём раннер мог быть только один. В JUnit 5 эти роли выполняют расширения, и несколько расширений можно подключить через `@ExtendWith`.
 
@@ -371,6 +502,8 @@ Extensions — единый механизм, через который в жи�
 - `TestExecutionExceptionHandler` — перехватывает исключения из теста.
 
 Несколько совместимых расширений можно перечислить в `@ExtendWith`, например `@ExtendWith({MockitoExtension.class, TimingExtension.class})`. Ниже отдельный пример без Spring и Mockito:
+
+Одно расширение может реализовать `ParameterResolver` для `TestId`, второе может замерять время с помощью callbacks до и после тела теста. При двух резолверах, поддерживающих один параметр, Jupiter сообщит о конфликте. [Регистрация и callbacks расширений](https://docs.junit.org/5.14.5/extensions.html)
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -395,7 +528,7 @@ class TimingExtension implements BeforeTestExecutionCallback, AfterTestExecution
 
     @Override
     public void afterTestExecution(ExtensionContext context) {
-        long start = context.getStore(Namespace.create(TimingExtension.class)).remove(START_TIME, long.class);
+        long start = context.getStore(Namespace.create(TimingExtension.class)).remove(START_TIME, Long.class);
         long duration = (System.nanoTime() - start) / 1_000_000;
         System.out.printf("%s took %dms%n", context.getRequiredTestMethod().getName(), duration);
     }
@@ -407,9 +540,24 @@ class TimingExtension implements BeforeTestExecutionCallback, AfterTestExecution
 <a id="q10"></a>
 ## Q10. Что такое Conditional Test Execution?
 
+```java
+// Jupiter 5.14.5. В окружении CI="false". Других условий и ошибок нет.
+// Будет ли вызван метод и каким будет статус?
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+
+class BuildConditionTest {
+    @Test
+    @EnabledIfEnvironmentVariable(named = "CI", matches = "true")
+    void checksDatabaseContract() { throw new AssertionError("database unavailable"); }
+}
+```
+
 Условные аннотации решают, запускать ли тест: встроенные условия учитывают ОС, JDK, переменные и системные свойства, а собственное `@EnabledIf`/`ExecutionCondition` может вычислять более общее условие. Это решение о запуске, не assertion результата. Штатно отключённый тест считается skipped; исключение при вычислении условия — ошибка, а не обычный пропуск.
 
 Зачем это нужно вместо `@Disabled`: `@Disabled` глушит тест всегда, а условные аннотации включают его именно там, где он должен работать (например, тест с реальной БД — только в CI, где БД поднята).
+
+В первой вставке `CI=false` не соответствует выражению `true`. Jupiter пометит метод пропущенным. В примере с БД ниже метод условия сам превращает `SQLException` в `false`. [Условный запуск](https://docs.junit.org/5.14.5/writing-tests/conditional-test-execution.html)
 
 ```java
 // Запускать только на Linux
@@ -449,6 +597,13 @@ static boolean isDatabaseAvailable() {
 <a id="q11"></a>
 ## Q11. Как работает AssertJ и чем он лучше встроенных assertions JUnit?
 
+```text
+Jupiter 5.14.5, AssertJ Core 3.25.3. findRecent() вернул два заказа.
+Контракт требует три заказа и заданный порядок статусов.
+Сейчас тест использует assertTrue(orders.size() == 3).
+Что изменится в форме проверки и диагностике при переходе на AssertJ?
+```
+
 AssertJ — сторонняя библиотека ассертов с fluent-API: одна точка входа `assertThat(actual)`, дальше цепочка проверок через автодополнение IDE. Она не заменяет JUnit, а дополняет — JUnit запускает тесты, AssertJ проверяет результат выразительнее, чем встроенные `assertEquals`/`assertTrue`.
 
 Ключевая идея — читаемость и точные сообщения об ошибке: `assertThat(orders).hasSize(3)` при провале сам напишет, какой размер был на самом деле, тогда как `assertTrue(orders.size() == 3)` скажет лишь «expected true but was false».
@@ -484,16 +639,25 @@ void assertjExample() {
 **Плюсы над встроенными ассертами:**
 - Цепочки проверок на одном объекте без повтора `assertThat`.
 - Понятные сообщения об ошибке «из коробки».
-- Специализированные ассерты под типы: коллекции (`extracting`, `containsExactly`), даты, `Optional`, исключения (`assertThatThrownBy`). Для `BigDecimal` числовое равенство без учёта scale проверяет `isEqualByComparingTo`; обычный `isEqualTo` различает `1.0` и `1.00`.
+- Специализированные ассерты под типы: коллекции (`extracting`, `containsExactly`), даты, `Optional`, исключения (`assertThatThrownBy`). Для `BigDecimal` числовое равенство без учёта scale проверяет `isEqualByComparingTo`; при стандартном сравнении `isEqualTo` различает `1.0` и `1.00`. [AssertJ Core 3.25.3](https://javadoc.io/static/org.assertj/assertj-core/3.25.3/org/assertj/core/api/AbstractBigDecimalAssert.html)
 
 У JUnit `assertEquals(expected, actual)` тоже есть expected/actual в диагностике. Преимущество `hasSize` в примере видно относительно `assertTrue(size == n)`, а не всех встроенных assertions.
 
 <a id="q12"></a>
 ## Q12. Как параллельно выполнять тесты?
 
+```text
+Jupiter 5.14.5, одна JVM, один запуск через Platform. Настроек параллельности нет.
+В двух независимых классах по тесту с @Execution(CONCURRENT).
+Оба теста меняют один и тот же ресурс. Будут ли они выполняться параллельно?
+Как разрешить параллелизм для остальных тестов и развести эти два изменения?
+```
+
 Параллельный запуск в JUnit 5 включается **флагом конфигурации**, а не аннотацией: по умолчанию он выключен. Параметр `junit.jupiter.execution.parallel.enabled=true` включает механизм, а execution modes отдельно разрешают конкурентное выполнение узлов. Параметры можно передать через `junit-platform.properties`, Launcher API или настройки JVM/сборщика. Пример ниже использует файл ресурсов; он не обязателен. `fixed` задаёт желаемый parallelism явно, `dynamic` вычисляет его по числу доступных процессоров.
 
 Гранулярность управляется отдельно для методов и для классов, а на уровне конкретного теста/класса режим переопределяют аннотацией `@Execution`.
+
+В исходном запуске обе аннотации сами по себе не включают параллелизм. После его включения оба писателя объявляют один ключ `@ResourceLock` с режимом `READ_WRITE`. Тогда они выполнятся по очереди относительно друг друга. [Параллельный запуск и блокировки ресурсов](https://docs.junit.org/5.14.5/writing-tests/parallel-execution.html)
 
 ```properties
 # src/test/resources/junit-platform.properties
@@ -521,17 +685,27 @@ class ParallelTest {
 
 **Общий ресурс:** все обращающиеся к нему тесты должны согласованно объявить одинаковый ключ `@ResourceLock`. `READ` совместим с другими читателями, `READ_WRITE` — исключительный доступ относительно объявивших этот ключ тестов Jupiter. Блокировка охватывает соответствующие `@BeforeEach`/`@AfterEach`, но не защищает от неаннотированного кода или внешних процессов. `SAME_THREAD` означает поток родительского узла, а не глобальную блокировку ресурса.
 
-В Jupiter 5.10.3 `fixed.parallelism=4` задаёт желаемую параллельность, а не жёсткий предел потоков: ForkJoinPool может создавать дополнительные потоки при блокировках. Максимальный размер пула настраивается отдельно, например `junit.jupiter.execution.parallel.config.fixed.max-pool-size`; его значение должно быть не меньше parallelism. Классы с `PER_CLASS` или заданным `MethodOrderer` требуют отдельного внимания к `@Execution(CONCURRENT)` для конкурентного выполнения методов и безопасности состояния.
+В Jupiter 5.14.5 `fixed.parallelism=4` задаёт желаемую параллельность, а не жёсткий предел потоков: ForkJoinPool может создавать дополнительные потоки при блокировках. Максимальный размер пула настраивается отдельно, например `junit.jupiter.execution.parallel.config.fixed.max-pool-size`; его значение должно быть не меньше parallelism. Классы с `PER_CLASS` или заданным `MethodOrderer` требуют отдельного внимания к `@Execution(CONCURRENT)` для конкурентного выполнения методов и безопасности состояния.
 
 <a id="q13"></a>
 ## Q13. Как Spring Boot интегрируется с JUnit 5?
 
-Связующее звено — расширение `SpringExtension`: оно поднимает Spring-контекст и внедряет бины в тест через `@Autowired`. Явно его указывать почти не нужно — оно уже зашито в `@SpringBootTest` и тестовые срезы.
+```text
+Spring Boot 3.3.2, Jupiter из spring-boot-starter-test.
+OrderController зависит от обычного @Service OrderService.
+Первый тест проверяет маршрут и JSON через MockMvc с подменой сервиса.
+Второй проверяет JPA-репозиторий на H2 с откатом после теста.
+Как ограничить контексты и нужен ли явный SpringExtension?
+```
+
+`SpringExtension` связывает Jupiter со Spring TestContext Framework. Загрузку контекста и внедрение зависимостей выполняет Spring Test. Boot регистрирует расширение через метааннотацию `@ExtendWith` на `@SpringBootTest` и стандартных срезах.
 
 Главное на собеседовании — понимать разницу между **полным контекстом и срезами (test slices)**. Срез ограничивает конфигурацию и обычно уменьшает стоимость старта; фактическое время зависит от состава контекста:
 - **`@SpringBootTest`** — загружает конфигурацию приложения для проверки взаимодействия слоёв. По умолчанию `webEnvironment=MOCK`, реальный HTTP-сервер не запускается. Для HTTP-проверки нужен, например, `RANDOM_PORT`.
 - **`@WebMvcTest`** — MVC-компоненты и `MockMvc`. Обычные `@Service`/`@Repository` не включаются сканированием среза. Нужную зависимость контроллера можно подменить через `@MockBean` в Boot 3.3.2 или осознанно добавить через `@Import`.
 - **`@DataJpaTest`** — JPA-срез с репозиториями и `EntityManager`; тесты по умолчанию транзакционны и откатываются после выполнения. В Boot 3.3.2 по умолчанию применяется замена DataSource встроенной тестовой БД, для которой нужна зависимость, например H2. Это поведение можно изменить через `@AutoConfigureTestDatabase`; JPA-пример ниже предполагает JPA-зависимости, которых JDBC-код этого проекта не использует.
+
+В первом тесте нужен MVC-срез с подменой зависимости, во втором JPA-срез. Spring Boot регистрирует `SpringExtension` в обеих аннотациях. [`@WebMvcTest` в Boot 3.3](https://docs.spring.io/spring-boot/3.3/api/java/org/springframework/boot/test/autoconfigure/web/servlet/WebMvcTest.html) · [`@DataJpaTest` в Boot 3.3](https://docs.spring.io/spring-boot/3.3/api/java/org/springframework/boot/test/autoconfigure/orm/jpa/DataJpaTest.html)
 
 ```java
 // Полный контекст Spring Boot
@@ -560,16 +734,35 @@ class OrderRepositoryTest {
 class SliceTest { }
 ```
 
-**Версия проекта:** здесь используется Spring Boot 3.3.2, поэтому пример применяет `@MockBean` из `spring-boot-test`. Начиная с Spring Boot 3.4 эта аннотация устарела в пользу `@MockitoBean` из `spring-test`; при переходе на более новую версию пример нужно обновить.
+**Версия проекта:** здесь используется Spring Boot 3.3.2, поэтому пример применяет `@MockBean` из `spring-boot-test`. В Spring Boot 3.4 `@MockBean` объявили устаревшей в пользу `@MockitoBean` из Spring Framework 6.2. Boot 4 её удалил. При миграции также проверьте модули и пакеты тестовых срезов. [Руководство по переходу на Boot 4](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.0-Migration-Guide)
 
 **Кэш контекста:** переиспользование происходит внутри одного процесса при совпадении ключа конфигурации: классов/ресурсов контекста, профилей, свойств, context customizers (в том числе подмен бинов) и других параметров. Не любая новая аннотация означает новый контекст. `@DirtiesContext`, вытеснение из кэша и отдельные fork-процессы ограничивают переиспользование.
 
 <a id="q14"></a>
 ## Q14. Что такое Test Lifecycle и PER_CLASS vs PER_METHOD?
 
+```java
+// Jupiter 5.14.5, последовательный запуск. Глобальный lifecycle не переопределён.
+// Сравните этот класс с вариантом под @TestInstance(PER_CLASS).
+// Статическое поле начинается с нуля в каждом запуске. Какие пары увидим?
+import org.junit.jupiter.api.Test;
+
+class CountersTest {
+    int local;
+    static int shared;
+
+    @Test void first() { print(); }
+    @Test void second() { print(); }
+
+    void print() { System.out.printf("%d/%d%n", ++local, ++shared); }
+}
+```
+
 Lifecycle определяет, **сколько экземпляров тест-класса** создаёт JUnit. Стандартный default — `PER_METHOD`: для каждого обычного тестового вызова создаётся новый экземпляр класса. Default можно изменить параметром `junit.jupiter.testinstance.lifecycle.default`; локальная `@TestInstance` задаёт режим явно. Новый экземпляр заново инициализирует его обычные поля, но не сбрасывает static, общие объекты по ссылкам, Spring singleton или внешнюю БД и не гарантирует независимости от порядка. Для dynamic tests действует lifecycle фабрики (Q8).
 
 Режим `PER_CLASS` (`@TestInstance(Lifecycle.PER_CLASS)`) создаёт **один** экземпляр на весь класс. Поля становятся общими между тестами, зато `@BeforeAll`/`@AfterAll` больше не обязаны быть `static` — у них есть доступ к полям инстанса.
+
+При `PER_METHOD` пары равны `1/1`, `1/2`. При `PER_CLASS` получим `1/1`, `2/2`. Какой метод печатает первым, в условии не задано. [Жизненный цикл экземпляра](https://docs.junit.org/5.14.5/writing-tests/test-instance-lifecycle.html)
 
 ```java
 // PER_METHOD (default)
@@ -602,6 +795,13 @@ class PerClassTest {
 <a id="q15"></a>
 ## Q15. Какие типичные ошибки в юнит-тестах?
 
+```text
+Публичный createOrder возвращает заказ на 100.00 для заданной корзины.
+Тест через рефлексию вызывает calculateTotalInternal и проверяет ту же сумму.
+Команда хочет вынести расчёт в отдельный класс, сохранив контракт createOrder.
+Какой тест сохранит смысл при таком рефакторинге?
+```
+
 Одна из причин хрупкости — привязка теста к внутреннему устройству кода вместо наблюдаемого поведения. Такой тест ломается при рефакторинге, хотя поведение не изменилось. Есть и другие ошибки: нестабильные данные, общее изменяемое состояние и внешние зависимости в unit-тестах.
 
 1. **Тестирование реализации, а не поведения** — проверяют приватные методы (часто через рефлексию). Тестируйте через публичный API: пока контракт цел, внутренности можно переписывать без правки тестов.
@@ -630,7 +830,7 @@ class ServiceTest {
 }
 ```
 
-3. **Проверка вызовов моков вместо результата** — `verify(repository).save(...)` фиксирует деталь реализации и хрупок. Где можно, проверяйте итоговое состояние или возвращённое значение; `verify` оставляйте для взаимодействий без наблюдаемого результата (отправка письма, публикация события).
+3. **Проверка вызовов моков вместо результата.** Если контракт описывает сохранённый заказ, тест может проверить итоговое состояние или возвращённое значение. `verify` уместен, когда само взаимодействие входит в контракт, например при публикации события, отправке письма или требовании выполнить внешний вызов один раз.
 
 ```java
 // ПЛОХО — тест узнаёт детали реализации
