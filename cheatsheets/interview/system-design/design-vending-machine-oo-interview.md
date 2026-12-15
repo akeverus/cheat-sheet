@@ -26,7 +26,7 @@ updated: "2026-05-22"
 - [GoF Design Patterns (книга)](https://en.wikipedia.org/wiki/Design_Patterns)
 - [Java BigDecimal — почему не float для денег](https://docs.oracle.com/javase/8/docs/api/java/math/BigDecimal.html)
 - [Change-making problem (Wikipedia)](https://en.wikipedia.org/wiki/Change-making_problem)
-- [Canonical coin systems (Pearson)](https://arxiv.org/abs/0809.0400)
+- [Canonical coin systems (Xuan Cai)](https://arxiv.org/abs/0809.0400)
 
 ## Содержание
 
@@ -78,6 +78,11 @@ updated: "2026-05-22"
 
 ## Q1. Функциональные и нефункциональные требования (!)
 
+```text
+Для автомата договорились о трёх условиях: он продаёт товары за наличные и по карте, подтверждает ввод на панели за 1 секунду, а для онлайн-авторизации отводит 5 секунд. Ответ шлюза может опоздать.
+Какие условия описывают возможности автомата, какие задают качество, и что должен увидеть покупатель, пока шлюз отвечает?
+```
+
 Сначала фиксируем границы задачи. Это запускает любое LLD-собеседование: показать, что вы отделяете *что* система делает (функции) от того, *насколько хорошо* она это делает (нефункциональные ограничения). У автомата продаж эти ограничения непривычно жёсткие — он работает с реальными деньгами и физическим товаром, поэтому ошибка стоит денег, а не просто 500-й ответ.
 
 **Функциональные требования (что машина делает):**
@@ -95,7 +100,7 @@ updated: "2026-05-22"
 
 **Нефункциональные требования** — здесь и проявляется специфика именно автомата:
 
-- **Отклик в реальном времени.** Локальные шаги (выбор слота, приём монеты, выдача, отмена) — меньше секунды: это hardware-устройство, пользователь стоит у машины и ждёт реакции мгновенно. Онлайн-авторизация карты в этот бюджет не укладывается — на неё закладывают несколько секунд, индикатор прогресса и таймаут, по которому сессия откатывается.
+- **Отклик в реальном времени.** В примере панель подтверждает ввод в течение 1 секунды. Это бюджет отклика интерфейса. Для онлайн-авторизации отведено 5 секунд. До этого машина показывает прогресс. После таймаута она закрывает ожидание покупателя и сверяет исход по идентификатору операции. Позднюю авторизацию уже отменённой покупки снимают. Сам таймаут исход оплаты не устанавливает.
 - **Не отдавать товар без оплаты в покупательском режиме** — главный инвариант. Его нарушение = прямой убыток, поэтому проверяется на доменном уровне, а не только в UI. Выдача без платежа существует только в явно выделенных режимах (free-vend, сервисная тестовая выдача, компенсация сбоя) — под аутентификацией и с отдельной записью в журнале.
 - **Точная сдача** — арифметика с float запрещена: ошибка округления на копейку при тысячах транзакций превращается в недостачу кассы.
 - **Журнал транзакций** — нужен для сверки кассы (reconciliation) и выявления мошенничества (fraud detection).
@@ -105,6 +110,21 @@ updated: "2026-05-22"
 ---
 
 ## Q2. Действующие лица и сценарии использования
+
+```text
+Покупатель и сотрудник сервиса могут запросить выдачу товара. У покупателя это обычная продажа с оплатой. Сотруднику нужен тест механизма без оплаты. Пополнение выполняет сотрудник сервиса, цены меняет администратор.
+Как разделить эти вызовы и права на них?
+```
+
+```mermaid
+flowchart LR
+    C[Покупатель] --> P[Лицевая панель]
+    S[Сотрудник сервиса] --> M[Локальный сервисный вход]
+    A[Администратор] --> R[Удалённый служебный вход]
+    P --> V[Торговый автомат]
+    M --> V
+    R --> V
+```
 
 С системой работают три разных типа пользователей, и наборы операций у них почти не пересекаются. Развести их важно: наборы действий пересекаются только в сервисных сценариях (test vend, проверка монетоприёмника), а разводятся не сами операции, а канал вызова и права на них — это и задаёт границу между публичным и admin-API.
 
@@ -128,6 +148,11 @@ flowchart LR
 
 ## Q3. Ключевые сущности: VendingMachine, Product, Inventory, Slot
 
+```text
+В ячейках A3 и B2 лежит товар с SKU COKE. В A3 осталась одна банка, в B2 пять. Покупатель выбрал A3 и получил банку именно из A3. Нужно сохранить единое название товара и раздельные остатки.
+Как распределить данные и изменение остатков между четырьмя сущностями?
+```
+
 Скелет дизайна — четыре класса с чётко разведёнными зонами ответственности. `VendingMachine` играет роль Context в паттерне State: он не содержит логики переходов, а делегирует каждое событие текущему состоянию. Состояние одной покупки (выбранный товар, накопленный баланс, выбранная стратегия оплаты) живёт прямо в Context, потому что оно общее для всех состояний и переживает их смену.
 
 Обратите внимание на разделение `Product` и `Slot`. Это типичная ошибка — слить их в одно. Но `Product` (SKU, имя, цена) — это *что* продаётся, а `Slot` (`"A3"`, количество) — это *где физически лежит* товар: один и тот же `Product` может занимать несколько слотов, а слот привязан к конкретной ячейке автомата.
@@ -150,14 +175,14 @@ public class VendingMachine {                    // Context (State pattern)
         this.inventory = inventory;
         this.changeDispenser = cd;
         this.auditLog = log;
-        this.currentState = new IdleState(this);  // Context всегда стартует в Idle
+        this.currentState = new IdleState(this);  // Новая покупка начинается после сверки при запуске
     }
 
     // Делегирование событий текущему состоянию
     public void selectProduct(String slotId) { currentState.onSelectProduct(slotId); }
     public void insertMoney(Money m)         { currentState.onInsertMoney(m); }
     public void cancel()                     { currentState.onCancel(); }
-    public void dispense()                   { currentState.onDispense(); }
+    // Запуск мотора и обработка датчика доступны внутреннему координатору.
 
     void setState(State next) { this.currentState = next; }
     // ... getters для состояний
@@ -177,17 +202,17 @@ public final class Slot {           // физический слот в авто
     public Slot(String slotId, Product product, int quantity) {
         this.slotId = slotId; this.product = product; this.quantity = quantity;
     }
-    // ... геттеры, setQuantity
+    // Внутренние операции Inventory. Внешний API возвращает снимок.
 }
 
 public class Inventory {
     private final Map<String, Slot> slots;  // slotId → Slot
 
-    public Inventory(Map<String, Slot> slots) { this.slots = slots; }
+    // slots создаётся и остаётся внутри Inventory.
 
-    public Optional<Slot> getSlot(String id)   { ... }
+    public Optional<SlotSnapshot> getSlot(String id)   { ... }
     public boolean isAvailable(String id)      { ... }
-    public synchronized void decrement(String id) { ... }
+    public synchronized boolean tryReserve(String id) { ... }
     public synchronized void refill(String id, int qty) { ... }
 }
 ```
@@ -196,7 +221,12 @@ public class Inventory {
 
 ## Q4. Деньги: Coin, Note, способ оплаты (!)
 
-Деньги моделируются типобезопасно, а не «числом и строкой». Номиналы — это `enum`: множество монет и банкнот фиксировано и известно на этапе компиляции, поэтому «монету в 7 центов» невозможно *смоделировать* — физически вставить можно что угодно, но неопознанный жетон отсекает валидатор на границе, и в домен он не попадает. Само платёжное средство — `sealed interface Money` с тремя реализациями (монета, банкнота, списание с карты): sealed-иерархия гарантирует, что компилятор знает полный список вариантов и `switch` по ним проверяется на полноту.
+```text
+В Java 21 автомат принимает монеты и банкноты только из фиксированных списков. В карту и NFC не поступают физические деньги. Валидатор сообщает о принятой наличности, а платёжный шлюз сообщает об исходе операции.
+Как описать номиналы, платёжные средства и поведение способов оплаты?
+```
+
+Допустимые номиналы фиксируют в `enum Coin` и `enum Note`. Физический валидатор проверяет номинал до приёма денег. `sealed interface Money` объединяет данные о монете, банкноте и карточной операции. Для показанных конечных реализаций компилятор может проверить полноту pattern `switch`. Sealed-типы доступны без preview с Java 17, а pattern matching для `switch` стал финальным в Java 21. `CardCharge` описывает данные. Исход операции приходит от шлюза. [JLS 21, полнота switch](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11.1.1)
 
 Способ оплаты вынесен в отдельную ось — паттерн **Strategy**. Это разводит два независимых вопроса: *чем* платят (кэш / карта / NFC) и *что* при этом происходит с балансом. Добавить новый способ оплаты можно, не трогая `VendingMachine` (см. Q13, Q18).
 
@@ -213,6 +243,7 @@ public enum Coin {
 
 public enum Note {
     ONE(new BigDecimal("1")),
+    TWO(new BigDecimal("2")),
     FIVE(new BigDecimal("5")),
     TEN(new BigDecimal("10")),
     TWENTY(new BigDecimal("20"));
@@ -229,7 +260,9 @@ public record NoteMoney(Note note) implements Money { ... }
 public record CardCharge(BigDecimal amount, String tokenizedCard) implements Money { ... }
 ```
 
-**Payment method (Strategy):**
+**Payment method (Strategy)**
+
+Фрагмент показывает границу адаптера. Для авторизации с отдельным capture интерфейсу нужны соответствующие операции, а для отмены до capture нужна операция снятия авторизации. NFC описывает взаимодействие с терминалом и может пользоваться той же стратегией, что и контактная карта.
 
 ```java
 public interface PaymentStrategy {
@@ -261,7 +294,20 @@ public class NfcPaymentStrategy implements PaymentStrategy { ... }
 
 ## Q5. Почему деньги — это BigDecimal/центы, а не float (!)
 
-Коротко: `float` и `double` точно хранят только дроби со знаменателем — степенью двойки (0.5, 0.25, 0.125), а цены состоят ровно из других (0.1, 0.2, 0.01). Причина — представление **IEEE 754 binary**: дробь `0.1` в двоичной системе бесконечна и периодична, поэтому уже её запись даёт погрешность.
+```java
+import java.math.BigDecimal;
+
+class PriceCheck {
+    public static void main(String[] args) {
+        double paid = 0.70 + 0.10;
+        var exact = new BigDecimal("0.70").add(new BigDecimal("0.10"));
+        System.out.println(paid >= 0.80);
+        System.out.println(exact.compareTo(new BigDecimal("0.80")) >= 0);
+    }
+}
+```
+
+Конечное точное двоичное представление имеет дробь, знаменатель которой после сокращения является степенью двойки. Для конкретного типа также должны хватить точности и диапазона. Например, 0.25 представимо точно, а 0.1, 0.2 и 0.01 записываются с округлением. В двоичном представлении IEEE 754 число `0.1` округляется, поскольку соответствующая дробь бесконечна и периодична.
 
 ```java
 double a = 0.1 + 0.2;          // 0.30000000000000004 ❗
@@ -274,22 +320,45 @@ BigDecimal b = new BigDecimal("0.1").add(new BigDecimal("0.2"));  // 0.3 ✓
 
 | Подход | Плюсы | Минусы |
 |---|---|---|
-| `BigDecimal` со scale=2 | Точно, читабельно, есть MathContext | Чуть медленнее, нужен явный `.setScale(2, RoundingMode.HALF_UP)` |
+| `BigDecimal` со scale=2 | Точно, читабельно, есть MathContext | Масштаб зависит от валюты. Для USD лишние дробные знаки можно отклонить через `setScale(2, RoundingMode.UNNECESSARY)` |
 | `long cents` (целые центы) | Быстро, ложится в БД нативно | Нет защиты от смешения валют, ручное форматирование |
 | `Money` value-object (Joda Money / Moneta) | Типобезопасно, валюта внутри типа | Внешняя зависимость |
 | `double` / `float` | — | **Для сумм к оплате, сдачи и остатков — никогда.** Допустимы разве что аналитические агрегаты, где цент не единица учёта |
 
-**Эмпирическое правило:** на собеседовании сразу объявите `BigDecimal` со scale=2 и явным `RoundingMode` под правило домена — `HALF_UP` для розничной цены, `HALF_EVEN` для бухгалтерских агрегатов — он зашит в готовые `MathContext.DECIMAL32/64/128`, тогда как `new MathContext(precision)` берёт `HALF_UP`. Это маркер senior-уровня — интервьюер видит, что вы знаете о проблеме до того, как она выстрелит.
+В коде карточки выводятся `false` и `true` соответственно. Точные суммы передавайте строкой или в минорных единицах. `compareTo` считает 0.8 и 0.80 равными по величине. Правило округления задаёт платёжный или расчётный контракт. Для целых центов учитывайте диапазон `long` и проверяйте переполнение. [Java SE 21, BigDecimal](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/BigDecimal.html)
+
 
 ---
 
 ## Q6. UML-диаграмма классов
 
+```text
+Inventory и ChangeDispenser принадлежат одному аппарату, и их жизненный цикл совпадает с его жизненным циклом. Стратегия оплаты передаётся извне. Слот принадлежит одному Inventory, а две ячейки могут ссылаться на одну карточку Product.
+Как выразить эти отношения и реализацию интерфейсов на диаграмме классов?
+```
+
+```mermaid
+classDiagram
+    class VendingMachine
+    class State {
+        <<interface>>
+    }
+    class IdleState
+    class Inventory
+    class Slot
+    class Product
+    class ChangeDispenser
+    class PaymentStrategy {
+        <<interface>>
+    }
+```
+
 Диаграмма собирает воедино всё, что обсуждалось выше. Главное, на что смотреть при чтении, — тип связей:
 
-- **Композиция** (закрашенный ромб, `*--`): `VendingMachine` владеет `Inventory`, `ChangeDispenser` и `AuditLog` — эти части не живут без машины.
-- **Агрегация** (пустой ромб, `o--`): `State`, `PaymentStrategy` и набор `InventoryObserver` подключаются извне и заменяемы — объект состояния подставляется через `setState`, стратегия оплаты выбирается на транзакцию. Сюда же `Inventory o-- Product`: карточка товара принадлежит каталогу и переиспользуется несколькими слотами.
-- **Реализация** (`<|..`): шесть конкретных состояний реализуют `State`, три стратегии — `PaymentStrategy`.
+- **Композиция** (закрашенный ромб) обозначает владение частью с тем же жизненным циклом. В этом примере Inventory и ChangeDispenser принадлежат VendingMachine, а Slot принадлежит Inventory.
+- **Ассоциация** подходит для ссылки Slot на Product, который переиспользуется другими слотами. AuditLog также показан ссылкой на отдельный журнал, чьи записи переживают замену контроллера.
+- **Агрегация** (пустой ромб) в схеме отмечает подключаемые объекты. Возможность заменить ссылку сама по себе ещё не определяет вид связи.
+- **Реализация** показывает, какие классы реализуют State и PaymentStrategy.
 
 Именно эти связи позволяют расширять систему через новые классы, а не правки существующих (см. OCP в Q18).
 
@@ -304,8 +373,7 @@ classDiagram
         +selectProduct(slotId)
         +insertMoney(Money)
         +cancel()
-        +dispense()
-        +setState(State)
+        ~setState(State)
     }
 
     class State {
@@ -313,7 +381,7 @@ classDiagram
         +onSelectProduct(slotId)
         +onInsertMoney(Money)
         +onCancel()
-        +onDispense()
+        +onDispenseResult(result)
     }
 
     class IdleState
@@ -327,6 +395,11 @@ classDiagram
         -id
         -name
         -BigDecimal price
+    }
+
+    class Slot {
+        -slotId
+        -quantity
     }
 
     class Inventory {
@@ -370,9 +443,10 @@ classDiagram
     State <|.. OutOfServiceState
     VendingMachine *-- Inventory
     VendingMachine *-- ChangeDispenser
-    VendingMachine *-- AuditLog
+    VendingMachine --> AuditLog
     VendingMachine o-- PaymentStrategy
-    Inventory o-- Product
+    Inventory *-- Slot
+    Slot --> Product
     PaymentStrategy <|.. CashPaymentStrategy
     PaymentStrategy <|.. CardPaymentStrategy
     PaymentStrategy <|.. NfcPaymentStrategy
@@ -383,406 +457,262 @@ classDiagram
 
 ## Q7. Состояния и переходы (Idle → ProductSelected → ...) (!)
 
-Это ядро задачи. Автомат — конечный автомат (FSM): в каждый момент он ровно в одном состоянии, и набор допустимых действий полностью определяется этим состоянием. Сначала рисуют диаграмму переходов — она становится спецификацией, по которой потом пишется код состояний (Q8) и тесты переходов (Q23).
+```text
+A3 стоит 125 центов. Слот доступен, обычная продажа, наличные держатся до начала выдачи. После выбора покупатель вносит 100, затем 25 центов. При первых 100 он ещё может отменить покупку, а после запуска выдачи отмена закрыта.
+Какие состояния и эффекты следуют за событиями, если датчик подтвердил выдачу?
+```
 
-Читайте диаграмму как контракт: стрелка — это разрешённый переход с указанием события и, при необходимости, сторожевого условия. Переходов, которых на диаграмме нет, быть не должно: часть таких вызовов — идемпотентный no-op (повторный `cancel()` в `Idle`), остальные падают с `IllegalStateException` (Q9), а неверный аргумент — это отдельный случай `IllegalArgumentException`. Обратите внимание на «петли»: `AcceptingPayment → AcceptingPayment` при `balance < price` означает, что машина копит баланс, пока его не хватит на товар.
+```mermaid
+flowchart LR
+    A["Idle, A3 доступен, цена 125"] --> B["Выбор A3"]
+    B --> C["Внесено 100 центов"]
+    C --> D["Внесено ещё 25 центов"]
+    D --> E["Датчик подтвердил выдачу"]
+```
+
+Состояние определяет, какие события обрабатывает автомат. В базовой модели шесть состояний. Операции с неизвестным исходом и ошибки оборудования блокируют новые продажи через `OutOfService`. Незавершённая покупка при этом остаётся в журнале.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Idle
-    Idle --> ProductSelected : selectProduct (in stock)
-    Idle --> Idle : selectProduct (out of stock / invalid)
-    Idle --> OutOfService : admin maintenance
-
-    ProductSelected --> AcceptingPayment : insertMoney (1st coin)
-    ProductSelected --> Idle : cancel
-    ProductSelected --> Idle : timeout (30s)
-
-    AcceptingPayment --> AcceptingPayment : insertMoney (balance < price)
-    AcceptingPayment --> Dispensing : balance >= price
-    AcceptingPayment --> Idle : cancel (refund balance)
-    AcceptingPayment --> Idle : timeout (refund)
-
-    Dispensing --> ReturningChange : product released, change > 0
-    Dispensing --> Idle : product released, exact amount
-    Dispensing --> OutOfService : mechanical failure
-
-    ReturningChange --> Idle : change dispensed
-    ReturningChange --> OutOfService : insufficient coins for change
-
-    OutOfService --> Idle : admin resolves
+    [*] --> Idle: восстановление закончено
+    Idle --> ProductSelected: доступный слот
+    Idle --> OutOfService: переход в обслуживание
+    ProductSelected --> AcceptingPayment: частичная оплата
+    ProductSelected --> Dispensing: покупка готова к выдаче
+    AcceptingPayment --> AcceptingPayment: сумма меньше цены
+    AcceptingPayment --> Dispensing: покупка готова к выдаче
+    ProductSelected --> Idle: отмена или таймаут
+    AcceptingPayment --> Idle: возврат подтверждён
+    AcceptingPayment --> OutOfService: исход возврата неизвестен
+    Dispensing --> ReturningChange: товар выдан, сдача нужна
+    Dispensing --> Idle: товар выдан, расчёт точный
+    Dispensing --> OutOfService: сбой или неизвестный результат
+    ReturningChange --> Idle: сдача выдана
+    ReturningChange --> OutOfService: сбой или неизвестный результат
+    OutOfService --> Idle: сервис и сверка завершены
 ```
 
-**Ключевые переходы** (событие и условие → побочный эффект):
+Вход в `Dispensing` разрешён после подтверждения оплаты, резерва товара и, если требуется, резерва точной сдачи. Одна первая монета тоже может покрыть цену. Состояния описывают режим приёма команд, а внутри операции могут ждать подтверждения терминала или механизма. При ожидании отмена и запуск выдачи должны пройти через одного координатора, чтобы решение о каждом шаге принималось один раз.
 
-| Переход | Событие / условие | Побочный эффект |
-|---|---|---|
-| `Idle → ProductSelected` | `selectProduct(slotId)` валиден | сохранить `selectedProduct` |
-| `ProductSelected → AcceptingPayment` | `insertMoney(m)` | `balance += m.amount()` |
-| `AcceptingPayment → Dispensing` | `insertMoney(m)` при `balance >= price` | списать оплату, уменьшить остаток слота |
-| `ProductSelected → Idle` | `cancel()` | возвращать нечего, баланс ещё нулевой |
-| `AcceptingPayment → Idle` | `cancel()` | вернуть `currentBalance` |
-| `Dispensing → *` | товар выдан | записать транзакцию в журнал (обе ветки — со сдачей и под расчёт) |
-| `Dispensing → ReturningChange` | товар выдан, `change > 0` | посчитать монеты сдачи |
-| `ReturningChange → Idle` | сдача выдана | завершить транзакцию |
+В карточке после выбора устанавливается `ProductSelected`. На 100 центах машина переходит в `AcceptingPayment`. Последние 25 позволяют запустить выдачу, после подтверждения уменьшается остаток A3, покупка закрывается и автомат возвращается в `Idle`. Сдача равна нулю. Если покупатель отменит на 100 центах, автомат возвращает принятую сумму, снимает резерв и завершает сессию сразу после подтверждения возврата.
+
+Повтор отмены в `Idle` в этой модели отклоняется как недопустимая команда. Повтор сообщения от устройства с тем же идентификатором обрабатывается идемпотентно.
 
 ---
 
 ## Q8. State pattern: интерфейс + 6 конкретных классов (!)
 
-Теперь переводим диаграмму из Q7 в код. Каждое состояние — отдельный класс, реализующий общий интерфейс `State`. Классов шесть — по одному на каждое состояние диаграммы Q7. Самый короткоживущий из них `ReturningChangeState`: машина проходит его между выдачей товара и выдачей сдачи. Ключевой приём — **default-методы в интерфейсе бросают `IllegalStateException`**: состоянию достаточно переопределить только те операции, которые в нём разрешены, а все остальные автоматически становятся запрещёнными. Это убирает горы шаблонного кода и делает «запрещено по умолчанию» поведением, а не тем, о чём надо помнить.
+```text
+Автомат на Java 21 должен поддержать шесть режимов. В Idle разрешён выбор товара, в AcceptingPayment разрешены внесение денег и отмена, а в Dispensing покупательские команды запрещены. У контекста одна точка входа на каждую покупательскую команду.
+Где разместить разрешения, реакции на событие и запуск физических операций?
+```
 
-**Интерфейс State (default-методы бросают `IllegalStateException`):**
+Каждый класс `State` реализует реакции на события своего режима. Контекст передаёт ему событие и координирует эффекты через склад, платёжный адаптер и устройство выдачи. Публичные команды отделены от подтверждений оборудования. В примере имена и типы доменные, код показывает контракт диспетчеризации.
 
 ```java
-public interface State {
-    default void onSelectProduct(String slotId) { illegal("selectProduct"); }
-    default void onInsertMoney(Money m)         { illegal("insertMoney"); }
-    default void onCancel()                     { illegal("cancel"); }
-    default void onDispense()                   { illegal("dispense"); }
+interface State {
+    default void select(String slotId) { throw new IllegalStateException(); }
+    default void moneyAccepted(Money money) { throw new IllegalStateException(); }
+    default void cancel() { throw new IllegalStateException(); }
+    default void timeout(long sessionId) { throw new IllegalStateException(); }
+    default void productResult(DeviceResult result) { throw new IllegalStateException(); }
+    default void changeResult(DeviceResult result) { throw new IllegalStateException(); }
+}
 
-    default void illegal(String op) {
-        throw new IllegalStateException(op + " not allowed in " + getClass().getSimpleName());
+final class AcceptingPaymentState implements State {
+    private final PurchaseCoordinator purchase;
+
+    AcceptingPaymentState(PurchaseCoordinator purchase) {
+        this.purchase = purchase;
+    }
+
+    @Override public void moneyAccepted(Money money) {
+        purchase.acceptAndAdvanceIfReady(money);
+    }
+
+    @Override public void cancel() {
+        purchase.cancelAndReturnFunds();
+    }
+
+    @Override public void timeout(long sessionId) {
+        purchase.cancelIfInactive(sessionId);
     }
 }
 ```
 
-**Idle:**
+| Класс | Реакция |
+|---|---|
+| `IdleState` | Выбор доступного слота создаёт сессию. При пустом слоте показывает сообщение. |
+| `ProductSelectedState` | Первый взнос запускает проверку готовности к выдаче. Отмена до внесения денег освобождает выбранный товар. |
+| `AcceptingPaymentState` | Принимает подтверждённые взносы, отмену или действующий таймаут. |
+| `DispensingState` | Принимает подтверждение результата текущей команды мотору. На успехе завершает продажу или переходит к выдаче сдачи. |
+| `ReturningChangeState` | Учитывает фактический результат размена по резерву, созданному перед запуском мотора. |
+| `OutOfServiceState` | Сообщает о недоступности. Сервисный вход разрешает новые покупки после сверки. |
 
-```java
-public class IdleState implements State {
-    private final VendingMachine vm;
-    public IdleState(VendingMachine vm) { this.vm = vm; }
-
-    @Override
-    public void onSelectProduct(String slotId) {
-        var slot = vm.getInventory().getSlot(slotId)
-            .orElseThrow(() -> new InvalidSlotException(slotId));
-        if (slot.getQuantity() == 0) {
-            vm.showMessage("Sold out: " + slotId);
-            return;     // остаёмся в Idle
-        }
-        vm.setSelectedSlot(slotId);              // списывать будем именно этот слот
-        vm.setSelectedProduct(slot.getProduct());
-        vm.setState(new ProductSelectedState(vm));
-        vm.showMessage("Selected: " + slot.getProduct().getName()
-                       + ". Price: " + slot.getProduct().getPrice());
-    }
-    // onInsertMoney/onCancel/onDispense → IllegalStateException (default)
-}
-```
-
-**ProductSelected:**
-
-```java
-public class ProductSelectedState implements State {
-    private final VendingMachine vm;
-    public ProductSelectedState(VendingMachine vm) { this.vm = vm; }
-
-    @Override
-    public void onInsertMoney(Money m) {
-        vm.addToBalance(m.amount());
-        vm.setState(new AcceptingPaymentState(vm));
-        checkAndAdvance();
-    }
-
-    @Override
-    public void onCancel() {
-        vm.clearSelection();
-        vm.setState(new IdleState(vm));
-    }
-
-    @Override
-    public void onSelectProduct(String slotId) {
-        // переключение выбора до оплаты — разрешено
-        vm.setState(new IdleState(vm));
-        vm.getState().onSelectProduct(slotId);
-    }
-
-    private void checkAndAdvance() {
-        if (vm.getCurrentBalance().compareTo(vm.getSelectedProduct().getPrice()) >= 0) {
-            vm.setState(new DispensingState(vm));
-            vm.getState().onDispense();
-        }
-    }
-}
-```
-
-**AcceptingPayment:**
-
-```java
-public class AcceptingPaymentState implements State {
-    private final VendingMachine vm;
-    public AcceptingPaymentState(VendingMachine vm) { this.vm = vm; }
-
-    @Override
-    public void onInsertMoney(Money m) {
-        vm.addToBalance(m.amount());
-        if (vm.getCurrentBalance().compareTo(vm.getSelectedProduct().getPrice()) >= 0) {
-            vm.setState(new DispensingState(vm));
-            vm.getState().onDispense();
-        }
-    }
-
-    @Override
-    public void onCancel() {
-        vm.getPaymentStrategy().refund(vm.getCurrentBalance());
-        vm.clearTransaction();
-        vm.setState(new IdleState(vm));
-    }
-}
-```
-
-**Dispensing:**
-
-```java
-public class DispensingState implements State {
-    private final VendingMachine vm;
-    public DispensingState(VendingMachine vm) { this.vm = vm; }
-
-    @Override
-    public void onDispense() {
-        var product  = vm.getSelectedProduct();
-        var price    = product.getPrice();
-        var balance  = vm.getCurrentBalance();
-        var change   = balance.subtract(price);
-
-        // 1) charge для card payment
-        vm.getPaymentStrategy().charge(price);
-        // 2) физически выдать
-        vm.releaseProduct(product);
-        // 3) списать остаток того слота, из которого выдали
-        vm.getInventory().decrement(vm.getSelectedSlotId());
-
-        vm.getAuditLog().record(new TransactionRecord(
-            Instant.now(), product, price, vm.getPaymentStrategy().method(), change));
-
-        if (change.compareTo(BigDecimal.ZERO) > 0) {
-            vm.setState(new ReturningChangeState(vm, change));
-            vm.getState().onDispense();   // self-trigger
-        } else {
-            vm.clearTransaction();
-            vm.setState(new IdleState(vm));
-        }
-    }
-}
-```
-
-**ReturningChange:**
-
-```java
-public class ReturningChangeState implements State {
-    private final VendingMachine vm;
-    private final BigDecimal amount;
-    public ReturningChangeState(VendingMachine vm, BigDecimal amount) {
-        this.vm = vm; this.amount = amount;
-    }
-
-    @Override
-    public void onDispense() {
-        try {
-            var coins = vm.getChangeDispenser().computeChange(amount);
-            vm.getChangeDispenser().dispense(coins);
-            vm.clearTransaction();
-            vm.setState(new IdleState(vm));
-        } catch (InsufficientCoinsException e) {
-            // сдачу вернуть нечем — довести транзакцию до конца, а не бросить баланс висеть
-            vm.getPaymentStrategy().refund(amount);
-            vm.notifyAdmin("Cannot make change: " + amount);
-            vm.clearTransaction();
-            vm.setState(new OutOfServiceState(vm));
-        }
-    }
-}
-```
-
-**OutOfService:**
-
-```java
-public class OutOfServiceState implements State {
-    private final VendingMachine vm;
-    public OutOfServiceState(VendingMachine vm) { this.vm = vm; }
-
-    @Override
-    public void onSelectProduct(String slotId) {
-        vm.showMessage("Out of service. Please use another machine.");
-    }
-    public void resolve() {  // вызывается admin-ом
-        vm.setState(new IdleState(vm));
-    }
-}
-```
+Общий метод готовности используют первое и последующие внесения. Он проверяет оплату и резервы, долговечно запоминает команду, затем инициирует физическое действие. Если кассета откажет при выдаче уже зарезервированной сдачи, сохраняется обязательство вернуть остаток. Успех возврата фиксируется по факту. Перед диспетчеризацией обратного вызова координатор сверяет идентификатор покупки и команды.
 
 ---
 
 ## Q9. Защита от недопустимых действий: что блокировать в каждом состоянии
 
-Эта таблица — обратная сторона диаграммы переходов: на каждом пересечении «состояние × действие» видно, разрешена операция или нет. Если ячейка помечена ❌, машина обязана отвергнуть действие, а не сделать вид, что ничего не произошло.
+```text
+В AcceptingPayment внесено 100 центов из 125. Покупатель успел отправить команду выбора другого слота через старый экран. Во время Dispensing поступила команда отмены. Предусмотрен также внутренний callback датчика выдачи.
+Как должны отработать домен и интерфейс в каждом случае?
+```
 
-| Состояние | onSelect | onInsertMoney | onCancel | onDispense |
+Домен проверяет допустимость команды в текущем состоянии. Панель делает те же ограничения видимыми для покупателя. У мотора нет покупательской кнопки запуска, а подтверждения приходят со стороны оборудования.
+
+| Состояние | Выбор | Приём денег | Отмена | Событие оборудования |
 |---|---|---|---|---|
-| `Idle` | OK | ❌ illegal | ❌ illegal | ❌ illegal |
-| `ProductSelected` | OK (re-select) | → AcceptingPayment | refund (0) | ❌ illegal |
-| `AcceptingPayment` | ❌ illegal | OK | refund balance | (internal trigger) |
-| `Dispensing` | ❌ illegal | ❌ illegal | ❌ illegal | (internal trigger) |
-| `OutOfService` | message | ❌ illegal | ❌ illegal | ❌ illegal |
+| `Idle` | Доступный слот | Закрыт | Запрещена | Нет ожидаемого результата выдачи |
+| `ProductSelected` | Сначала отменить текущий выбор | Открыт по правилам оплаты | Разрешена | Подтверждённый взнос |
+| `AcceptingPayment` | Запрещён | Открыт по правилам оплаты | Разрешена до запуска выдачи | Подтверждённый взнос или возврат |
+| `Dispensing` | Запрещён | Закрыт | Запрещена | Результат команды мотору |
+| `ReturningChange` | Запрещён | Закрыт | Запрещена | Результат выдачи сдачи |
+| `OutOfService` | Сообщение о недоступности | Закрыт | Новых покупательских отмен нет | Результаты незавершённых эффектов для сверки |
 
-**Принцип:** недопустимые операции → `IllegalStateException` (через default-метод интерфейса). Это подход **fail-fast**: баг в логике вскрывается сразу и громко, а не приводит к загадочному поведению где-то дальше по коду.
-
-Важный момент про слои: UI должен гасить кнопки по состоянию — выбор товара недоступен во время оплаты и в `OutOfService`, отмена не предлагается в `Idle`, — но домен всё равно проверяет сам. Самой кнопки «выдать» в этой модели нет: выдачу запускает внутренний триггер домена, когда баланс покрыл цену. Это **эшелонированная защита** (defence in depth) — нельзя полагаться на то, что «снаружи» всё проверили правильно, потому что к домену можно обратиться и в обход UI (например, через сервисный порт).
+В сценарии карточки домен отклоняет выбор нового слота и сохраняет 100 центов в текущей покупке. Отмена после старта мотора тоже отклоняется. Подтверждение от датчика принимается для ожидаемой команды этой покупки. Запрещённое действие в Java API может давать `IllegalStateException`. На панели это превращается в понятное сообщение. Монетоприёмнику отдельно запрещают физически принимать монеты, когда внесение денег закрыто.
 
 ---
 
 ## Q10. Основной сценарий: выбор → оплата → выдача → сдача
 
-Диаграмма последовательности показывает, как объекты обмениваются сообщениями в успешном сценарии. Главное наблюдение — в `VendingMachine` (Context) нет ни одного условия вида «если состояние такое-то»: он принимает команду от покупателя и делегирует её текущему состоянию (`S`). Решение о переходе принимает состояние, а физические операции — списание в `Inventory`, выдачу, сдачу через `ChangeDispenser` и запись в `AuditLog` — по его команде выполняет сам контекст.
+```text
+Контракт наличной продажи: перед запуском мотора должна быть подтверждена оплата и доступность точной сдачи. A3 стоит 125 центов, остаток 5. Сначала покупатель вносит 25 центов, затем 100. Во втором прогоне вместо 100 он вносит 200 одной банкнотой. Автомат принимает оба номинала банкнот, в кассетах есть 4 монеты по 25 центов. Выдача исправна.
+Что должны сделать контекст, состояние, склад и разменник, и сколько получит покупатель во втором прогоне?
+```
 
 ```mermaid
 sequenceDiagram
-    actor C as Customer
+    actor Buyer as Покупатель
+    participant VM as Автомат
+    Buyer->>VM: Выбор A3
+    Buyer->>VM: Внесено 25 центов
+    alt Прогон 1
+        Buyer->>VM: Внесено 100 центов
+    else Прогон 2
+        Buyer->>VM: Внесено 200 центов
+    end
+```
+
+Контекст передаёт команды объекту текущего состояния. Покупка резервирует товар и план сдачи до команды мотору. Списание складского остатка происходит после подтверждения фактической выдачи, а резерв становится недоступен другим операциям сразу.
+
+```mermaid
+sequenceDiagram
+    actor C as Покупатель
     participant VM as VendingMachine
-    participant S as State
+    participant S as Текущее State
     participant Inv as Inventory
     participant CD as ChangeDispenser
     participant Log as AuditLog
-
-    C->>VM: selectProduct("A3")
-    VM->>S: onSelectProduct("A3")
-    S->>Inv: getSlot("A3")
-    Inv-->>S: Slot(Coke, $1.25, qty=5)
-    S->>VM: setState(ProductSelectedState)
-    S-->>C: "Selected Coke, $1.25"
-
-    C->>VM: insertMoney(Quarter)
-    VM->>S: onInsertMoney(0.25)
-    S->>VM: balance = 0.25
-    S->>VM: setState(AcceptingPaymentState)
-
-    C->>VM: insertMoney(Dollar)
-    VM->>S: onInsertMoney(1.00)
-    S->>VM: balance = 1.25
-    Note over S: balance >= price → Dispensing
-    S->>VM: setState(DispensingState)
-    S->>VM: onDispense()
-
-    VM->>Inv: decrement("A3")
-    VM->>VM: releaseProduct(Coke)
-    VM->>Log: record(TransactionRecord)
-    alt change > 0
-        VM->>CD: computeChange(0.75)
-        CD-->>VM: [Quarter, Quarter, Quarter]
-        VM->>CD: dispense(coins)
-    else exact amount
-        Note over VM: change = 1.25 - 1.25 = 0
+    C->>VM: selectProduct(A3)
+    VM->>S: select(A3)
+    S->>Inv: резерв A3 и цена 125
+    C->>VM: принято 25 центов
+    VM->>S: moneyAccepted(25)
+    C->>VM: принят следующий взнос
+    VM->>S: moneyAccepted(100 или 200)
+    S->>CD: зарезервировать 0 или 100 центов
+    S->>Log: долговечно записать намерение выдачи
+    S->>VM: запустить выдачу A3
+    VM-->>S: результат: товар выдан
+    S->>Inv: подтвердить списание A3
+    alt Сдача 100 центов
+        S->>CD: выдать 4 монеты по 25
+        CD-->>S: подтверждение выдачи сдачи
     end
-    VM->>VM: setState(IdleState)
-    VM-->>C: Product dispensed
+    S->>Log: завершить продажу
+    VM-->>C: покупка завершена
 ```
 
-**Вариант со сдачей** показан веткой `alt`: вставь покупатель $2, сдача составила бы $0.75, машина ушла бы в `ReturningChangeState`, и по его решению контекст попросил бы `ChangeDispenser` посчитать монеты (3×Quarter) и выдать их. В сценарии выше сумма ровная, поэтому отрабатывает ветка `else`.
+В обоих прогонах остаток уменьшается с 5 до 4. При `25 + 100 = 125` результат проходит из `Dispensing` в `Idle`. Во втором прогоне принято `25 + 200 = 225` и машина выдаёт `225 − 125 = 100` центов сдачи через `ReturningChange`. Журнал связывает входную сумму, товар и подтверждённую сдачу с одной покупкой.
 
 ---
 
 ## Q11. Отмена в середине оплаты — возврат денег
 
-Покупатель вправе передумать, пока машина принимает оплату: после захвата платежа (capture) и начала выдачи отмена уже не принимается. До этого момента карточная оплата держится холдом, и отмена сводится к его снятию. Обработчик `onCancel` живёт в `AcceptingPaymentState`: он возвращает накопленный баланс и сбрасывает транзакцию обратно в `Idle`. Принципиально, что *перед* возвратом в `Idle` фиксируется запись в журнал — отмена тоже событие, которое должно сойтись при сверке кассы.
-
-```java
-// В AcceptingPaymentState
-public void onCancel() {
-    BigDecimal toRefund = vm.getCurrentBalance();
-    if (toRefund.compareTo(BigDecimal.ZERO) > 0) {
-        if (vm.getPaymentStrategy().isCashless()) {
-            vm.getPaymentStrategy().voidAuthorization();      // снять холд, наличных тут нет
-        } else {
-            var returned = vm.getCoinAcceptor().returnEscrow();   // те же монеты — обратно
-            var rest = toRefund.subtract(returned);
-            if (rest.compareTo(BigDecimal.ZERO) > 0) {            // за ушедшую в стекер банкноту
-                vm.getChangeDispenser().dispense(
-                    vm.getChangeDispenser().computeChange(rest));
-            }
-        }
-    }
-    vm.getAuditLog().record(TransactionRecord.cancelled(toRefund));
-    vm.clearTransaction();
-    vm.setState(new IdleState(vm));
-}
+```text
+Отмена принята до запуска мотора. В наличной сессии внесено 125 центов. Монета 25 в возвратном escrow, а банкнота 100 уже в стекере. Автомат при её приёме зарезервировал 4 монеты по 25 для компенсации. В отдельной карточной сессии получена авторизация с ручным capture, но capture ещё не запускался.
+Что и каким способом нужно вернуть до закрытия каждой сессии?
 ```
 
-**Граничный случай — способ возврата зависит от способа оплаты:**
+Покупательская отмена разрешена до начала выдачи. Координатор блокирует новые взносы, фиксирует намерение отмены и удерживает состояние покупки до подтверждения возврата. В наличной сессии `cancel` опирается на реально принятые деньги и место их хранения. В карточной сессии он опирается на статус операции шлюза.
 
-- **Карта / NFC:** до подтверждения продажи денег ещё не списали — автомат держит холд (pre-auth), поэтому отмена сводится к снятию холда, а не к возврату. Полноценный `refund` нужен, только если платёж уже захвачен (capture) — например, машина подтвердила продажу, а выдача сорвалась.
-- **Наличные:** монеты покупателя лежат в escrow монетоприёмника и при отмене штатно возвращаются через coin return — в кассу и трубки размена они уходят только после завершения продажи. Банкнота, успевшая уйти в стекер, обратно не выдаётся: за неё возвращают эквивалент монетами из разменного фонда, и вот здесь уже важно, есть ли в фонде подходящие номиналы (см. Q17).
+```text
+CASH: escrow вернуть 25 центов, дождаться подтверждения
+CASH: выдать из зарезервированного фонда 4 × 25 центов
+CARD: отменить подтверждённую авторизацию с ручным capture
+SUCCESS: зафиксировать результат, освободить товар, перейти в Idle
+UNKNOWN: сохранить незавершённый возврат, сверить исход
+```
+
+Для наличных покупатель получает 125 центов. Банкнота в стекере остаётся внутри, её сумма компенсируется из фонда. Если устройство не умеет вернуть деньги из отдельного приёмника, возможность такой компенсации проверяют до окончательного приёма банкноты. В карточном примере снимают холд. Если после захваченного платежа сорвалась выдача, нужна отдельная операция возврата по исходному платежу. [Stripe PaymentIntent, статусы](https://docs.stripe.com/payments/paymentintents/lifecycle)
+
+Локальная запись о намерении помогает восстановиться после сбоя. При потерянном ответе от оборудования или шлюза повторяют проверку по идентификатору эффекта. Возврат фиксируют по подтверждённой сумме.
 
 ---
 
 ## Q12. Нет товара и недостаточно денег
 
-Два разных «неудачных» пути, и обрабатываются они принципиально по-разному.
-
-**Товар закончился (на этапе выбора):** машина просто остаётся в `Idle` и сообщает об этом. Это не ошибка состояния — состояние не меняется, денег ещё не было.
-
-```java
-// IdleState.onSelectProduct
-if (slot.getQuantity() == 0) {
-    vm.showMessage("Sold out");
-    return;     // остаёмся в Idle, no state change
-}
+```text
+Сценарий 1: Idle, A3 пуст, покупатель выбирает A3.
+Сценарий 2: другая покупка, в B2 есть товар за 125 центов. Покупатель внёс 25 центов, возврат исправен. От последнего принятого события отсчитано 30 секунд бездействия.
+Что меняется в состоянии, балансе, остатке и сообщении в каждом случае?
 ```
 
-**Денег недостаточно** — главная опасность в том, что покупатель ушёл, оставив в машине баланс меньше цены. Деньги нельзя «зависнуть» в автомате навсегда. Решение — таймаут бездействия (30 сек), который живёт в `VendingMachine` и покрывает оба состояния незавершённой сессии: по нему машина сама выполняет cancel — с возвратом баланса, если он ненулевой, и просто откатом в `Idle`, если денег ещё не было.
+Если A3 пуст, выбор из `Idle` оставляет машину в `Idle`: товар не резервируется, баланс остаётся нулевым. Панель показывает «Товар закончился». При 25 центах из 125 в B2 машина остаётся в режиме приёма оплаты. По истечении 30 секунд бездействия она возвращает 25 центов и освобождает резерв B2. Остаток товара не меняется в обоих сценариях.
+
+Таймер привязывают к покупке и последнему принятому событию. Его callback обрабатывается тем же координатором, что и платёж. Опоздавший таймер старой сессии и таймер, уже заменённый новым после взноса, игнорируются.
 
 ```java
-// Scheduler в VendingMachine
-public void onUserInactive() {
-    if (currentState instanceof AcceptingPaymentState
-            || currentState instanceof ProductSelectedState) {
-        currentState.onCancel();
+// Фрагмент координатора. Вызывается в той же очереди, что и взносы.
+void onUserInactive(long sessionId, long timerVersion) {
+    if (currentPurchase != null
+            && currentPurchase.id() == sessionId
+            && currentPurchase.timerVersion() == timerVersion) {
+        currentState.timeout(sessionId);
     }
 }
 ```
 
-**Гонка за последним товаром** возникает между двумя одновременными покупками (пополнение счётчик только увеличивает). Одного синхронизированного `decrement` для неё мало: проверка остатка и списание должны быть одной атомарной операцией — `boolean tryReserve(slotId)` целиком под тем же монитором, что и `refill` (подробнее в Q19).
+Взнос на границе срока проверяется по правилам переходов. После запуска выдачи таймер покупательской отмены уже не применяется. Резерв последней единицы делают атомарным вместе с проверкой доступности (Q19).
 
 ---
 
 ## Q13. Паттерны GoF (!)
 
+```text
+Режимы меняют допустимые команды. Автомат выбирает наличный или карточный способ расчёта для продажи. Администратору нужен сигнал о низком остатке, а часть сервисных операций требуется ставить в очередь и журналировать.
+Какие паттерны помогают выполнить каждое требование и какие здесь необязательны?
+```
+
 Сильный ответ — не просто перечислить паттерны, а привязать каждый к конкретной проблеме в этом дизайне. State и Strategy здесь несущие, остальные — опциональные расширения, которые стоит назвать, чтобы показать кругозор, но не тащить в базовое решение без необходимости.
 
 | Паттерн | Где | Зачем |
 |---|---|---|
-| **State** (главный) | `VendingMachine` + `State` интерфейс + 5 концретов | Убрать `switch/if` по состоянию, добавлять состояния без правки Context |
+| **State** (главный) | `VendingMachine` + `State` интерфейс + 6 конкретных классов | Убрать `switch/if` по состоянию, добавлять состояния без правки Context |
 | **Strategy** | `PaymentStrategy` (Cash/Card/NFC) | Подменять способ оплаты, добавлять новые без правки VM |
 | **Observer** | `InventoryObserver` слушает `Inventory.decrement` | Low-stock алерт админу, dashboard updates |
 | **Command** | `AdminCommand`: `RefillCommand`, `SetPriceCommand`, `EnterMaintenanceCommand` | Очередь admin-действий и их запись в audit log; для undo интерфейсу нужен ещё `undo()` и снимок состояния |
-| **Singleton** | `VendingMachine` (один на физический автомат) | Hardware bound — один контроллер на машину |
+| **Singleton** | `VendingMachine` (один на физический автомат) | Один контроллер на физическое устройство задаёт область жизни объекта. Глобальный Singleton для этого не нужен. |
 | **Factory Method** | `StateFactory.create(StateType, vm)` | Если состояний много и они с зависимостями. Статический `create` со switch — это Simple Factory, идиома, а не паттерн из каталога GoF |
 | **Template Method** | `AbstractPaymentStrategy.process()` = validate → charge → log | Общий каркас для всех payment-стратегий |
 
 **Observer — пример:**
 
 ```java
-public interface InventoryObserver {
+interface InventoryObserver {
     void onLowStock(String slotId, int remaining);
-    default void onOutOfStock(String slotId) { }
+    default void onOutOfStock(String slotId) {}
 }
 
-public class AdminDashboard implements InventoryObserver {
-    @Override public void onLowStock(String slotId, int remaining) {
-        sendAlert("Low stock " + slotId + ": " + remaining + " left");
-    }
-}
-
-// в Inventory
-public synchronized void decrement(String slotId) {
-    var slot = slots.get(slotId);
-    if (slot.getQuantity() <= 0) throw new OutOfStockException(slotId);
-    slot.setQuantity(slot.getQuantity() - 1);
-    if (slot.getQuantity() == 0) {
-        observers.forEach(o -> o.onOutOfStock(slotId));
-    } else if (slot.getQuantity() <= LOW_THRESHOLD) {
-        observers.forEach(o -> o.onLowStock(slotId, slot.getQuantity()));
+// Операция изменения остатков возвращает неизменяемый снимок.
+// Вызовы observer происходят после выхода из блокировки Inventory.
+void notifyStock(InventoryObserver observer, SlotSnapshot slot) {
+    if (slot.quantity() == 0) {
+        observer.onOutOfStock(slot.id());
+    } else if (slot.quantity() <= LOW_THRESHOLD) {
+        observer.onLowStock(slot.id(), slot.quantity());
     }
 }
 ```
@@ -807,7 +737,12 @@ public record EnterMaintenanceCommand() implements AdminCommand { ... }
 
 ## Q14. Почему State, а не switch-case (!)
 
-Частый встречный вопрос интервьюера: «зачем городить пять классов, если можно одним `switch` по состоянию?» Ответ — наивный `switch` приводит к одной и той же конструкции в *каждом* методе, и поведение размазывается. Покажем антипаттерн и чем именно он плох.
+```text
+У автомата несколько команд и шесть состояний. У каждой команды свой switch по одному и тому же состоянию. Добавляется калибровка: в неё можно войти из режима обслуживания, покупательские команды в ней запрещены.
+Какие места меняются в двух дизайнах и когда достаточно одного switch по переходам?
+```
+
+В показанном дизайне `switch` по состоянию повторяется в каждом обработчике. Чтобы прочитать поведение одного режима, приходится сопоставлять ветки разных методов.
 
 **Антипаттерн (наивный подход):**
 
@@ -839,19 +774,26 @@ public void insertMoney(Money m) {
 - **Дублирование** — один и тот же `switch` по состоянию в каждом из ~5 методов.
 - **Нарушение OCP** — новое состояние требует правок во *всех* методах сразу, легко что-то забыть.
 - **Состояние трудно протестировать изолированно** — сначала надо привести весь объект в нужное состояние, и тест тянет за собой всю логику класса, а не одну ветку.
-- **Высокая когнитивная нагрузка** — поведение размазано по 5×5 = 25 веткам `switch`, целостную картину одного состояния в голове не собрать.
+- Правила одного режима приходится искать в нескольких обработчиках.
 
 **Как State это лечит:**
 
 - Каждое состояние — отдельный класс, всё его поведение собрано в одном месте.
 - Добавление состояния = новый класс; править приходится только те состояния, из которых в новое есть переход (или фабрику состояний), а не все методы сразу (OCP).
-- Юнит-тест на каждое состояние пишется независимо от остальных.
+- Реакцию отдельного состояния можно проверить с тестовым координатором. Сквозные переходы и эффекты всё равно требуют тестов всей машины.
+
+Для небольшой стабильной FSM достаточно одной таблицы переходов или одного `switch` над состоянием и событием. Выигрыш State в примере появляется, когда ветки размножаются по разным обработчикам. Добавление калибровки требует изменить также точку входа из обслуживания и выход из нового режима.
 
 ---
 
 ## Q15. Жадный алгоритм для канонических систем монет (US/EUR) (!)
 
-Сдача — это задача «набрать сумму минимальным числом монет». Жадный (greedy) алгоритм — берём самый крупный номинал, который ещё помещается, и повторяем. Он простой и быстрый, но даёт оптимум *не всегда* — только для так называемых канонических систем монет и только при неограниченном запасе каждого номинала. Реальные валюты (доллар, евро) каноничны, а вот кассеты автомата конечны, поэтому жадность со `hasInStock` — уже эвристика: она может выдать неминимальный набор или сообщить о невозможности размена там, где он существует (см. Q17).
+```text
+Требуется выдать 30 центов минимальным числом монет. Номиналы 1, 5, 10 и 25. Сравните два фонда: неограниченный, и кассеты с одной монетой 25, тремя по 10 и без монет по 1 и 5.
+Что даст жадный выбор в каждой кассе и существует ли допустимая выдача?
+```
+
+Если нужно выдать минимум монет, greedy последовательно выбирает самый крупный номинал, который помещается в остаток. Каноничность набора даёт гарантию оптимума при неограниченном запасе. Для конечных кассет это эвристика, которая может не найти существующий размен или выдать больше монет (Q17). В эскизе `availableInDraft` и `reserveInDraft` работают с временным планом.
 
 ```java
 public List<Coin> computeChangeGreedy(BigDecimal amount) {
@@ -870,7 +812,7 @@ public List<Coin> computeChangeGreedy(BigDecimal amount) {
     if (remaining.compareTo(BigDecimal.ZERO) > 0) {
         throw new InsufficientCoinsException(amount, remaining);   // склад не тронут
     }
-    commitDraft(result);   // списываем монеты, только когда сумма набрана целиком
+    // Вернуть план. Резерв создаётся отдельно по актуальному состоянию кассет.
     return result;
 }
 ```
@@ -882,50 +824,55 @@ public List<Coin> computeChangeGreedy(BigDecimal amount) {
 - EUR (1, 2, 5, 10, 20, 50 центов) — каноническая.
 - **Контрпример** (неканоническая система): номиналы {1, 3, 4} и сдача 6 — жадный возьмёт `4+1+1 = 3 монеты`, а оптимум `3+3 = 2 монеты`. Именно из-за таких систем жадность нельзя применять вслепую.
 
+В карточке при неограниченном запасе получается `25 + 5`. В ограниченных кассетах greedy берёт 25 и не может набрать ещё 5. Точное решение `10 + 10 + 10` существует. Даже успешный greedy на ограниченном фонде может использовать больше монет, чем оптимум. Например, для 30 центов при одной монете 25, трёх по 10, пяти по 1 и без монет по 5 он выдаёт шесть монет. Если требуется минимум, проверяйте ответ точным алгоритмом. [Исследование канонических систем, Xuan Cai](https://arxiv.org/abs/0809.0400)
+
 **Сложность:** `O(n + k)`, где `n` — число номиналов (внешний цикл), `k` — число выданных монет: внутренние `while` суммарно дают ровно `k` итераций. На практике выполняется мгновенно.
 
 ---
 
 ## Q16. Алгоритм DP для произвольных номиналов
 
+```text
+Номиналы 1, 3 и 4 цента, запас каждого не ограничен, целевая сумма 6. Требуется вернуть минимальное число монет и сами номиналы. Для другой кассы есть только номиналы 5 и 10, целевая сумма 3.
+Как таблица DP и восстановление ответа работают на этих двух входах?
+```
+
 Если система монет неканоническая (или нужна гарантия оптимума при любом наборе номиналов), на смену жадности приходит динамическое программирование. Идея: `dp[i]` — минимальное число монет, чтобы набрать сумму `i`; считаем снизу вверх от 0 до целевой суммы, перебирая для каждой суммы все номиналы. Массив `prev` хранит, какой монетой пришли в каждую сумму, — по нему потом восстанавливается сам набор монет. Считать удобнее в целых центах, чтобы уйти от дробей.
 
 ```java
-public List<Coin> computeChangeDP(BigDecimal amount) {
-    // Конвертируем в cents для integer DP
-    int target = amount.movePointRight(2).intValueExact();
-    int[] coins = {25, 10, 5, 1};   // или любые
-
-    // dp[i] = минимум монет для суммы i
+// Фрагмент для положительных номиналов и небольшого target >= 0.
+static Optional<List<Integer>> minimumCoins(int target, int[] coins) {
     int[] dp = new int[target + 1];
-    int[] prev = new int[target + 1];   // для восстановления решения
+    int[] prev = new int[target + 1];
     Arrays.fill(dp, Integer.MAX_VALUE);
     dp[0] = 0;
-
     for (int i = 1; i <= target; i++) {
-        for (int c : coins) {
-            if (i - c >= 0 && dp[i - c] != Integer.MAX_VALUE && dp[i - c] + 1 < dp[i]) {
-                dp[i] = dp[i - c] + 1;
-                prev[i] = c;
+        for (int coin : coins) {
+            if (coin <= i && dp[i - coin] != Integer.MAX_VALUE
+                    && dp[i - coin] + 1 < dp[i]) {
+                dp[i] = dp[i - coin] + 1;
+                prev[i] = coin;
             }
         }
     }
-    // недостижимо только для наборов без монеты минимального шага (например {25,10,5} и target = 3)
-    if (dp[target] == Integer.MAX_VALUE) throw new ChangeNotRepresentableException(target);
+    if (dp[target] == Integer.MAX_VALUE) return Optional.empty();
 
-    // Восстановление
-    var result = new ArrayList<Coin>();
-    for (int i = target; i > 0; i -= prev[i]) result.add(centsToCoin(prev[i]));
-    return result;
+    var result = new ArrayList<Integer>();
+    for (int i = target; i > 0; i -= prev[i]) {
+        result.add(prev[i]);
+    }
+    return Optional.of(result);
 }
 ```
+
+Для `{1, 3, 4}` при цели 6 получаем `dp[6] = 2` и путь `6 → 3 → 0`, то есть две монеты по 3. Для `{5, 10}` при цели 3 остаётся маркер недостижимости. Нулевой цели соответствует успешный пустой список. Неограниченный DP работает за `O(target × n)` времени и хранит `O(target)` чисел. Верхнюю границу суммы задают на входе: расход памяти зависит от величины суммы в центах.
 
 **Сравнение:**
 
 | Алгоритм | Сложность | Когда |
 |---|---|---|
-| **Greedy** | `O(n + k)` | Canonical coin system (US, EUR) при достаточном запасе монет |
-| **DP unbounded knapsack** | `O(target × n)` | Arbitrary denominations, либо unbounded coins |
+| **Greedy** | `O(n + k)` | Canonical coin system (US, EUR) в модели неограниченного запаса |
+| **DP unbounded knapsack** | `O(target × n)` | Произвольные положительные номиналы с неограниченным запасом |
 | **DP bounded (limited stock)** | `O(target × n × max_stock)` | Учёт реального запаса монет каждого номинала |
 
 **Эмпирическое правило для реального автомата:** жадный алгоритм с проверкой остатка монет, а запасной вариант — **bounded**-DP из третьей строки таблицы, который учитывает реальный запас каждого номинала. Листинг выше решает соседнюю задачу — произвольные номиналы при неограниченном запасе, — поэтому подставлять его как фолбэк при нехватке монет нельзя: он вернёт набор, которого в кассетах физически нет.
@@ -934,51 +881,38 @@ public List<Coin> computeChangeDP(BigDecimal amount) {
 
 ## Q17. Режим «только без сдачи» и граничные случаи
 
-Тонкий момент, который отличает продуманное решение: в фонде может физически не хватить монет нужных номиналов, чтобы выдать сдачу. Это надо обнаружить *заранее*, а не после того, как товар уже выдан. Отсюда две вещи: метод `canMakeChange` для предварительной проверки — точный, по реальным остаткам кассет, а не жадный, — и режим «exact change only» (ровная сумма), который машина включает, когда разменный фонд опустел.
+```text
+Автомат в режиме «только без сдачи», товар стоит 125 центов. Уже приняты 100 центов, они доступны к возврату. Последнюю монету валидатор пока держит до решения. Рассмотрите предложения по 25 и 50 центов. В кассетах нет способа выдать остаток 25 центов.
+Как меняются баланс и доступность выдачи в обоих случаях?
+```
 
-**Нехватка монет для сдачи:**
+Режим «только без сдачи» ограничивает допустимые итоговые взносы. Он зависит от цены и фактического набора кассет. Самый крупный принимаемый номинал минус самая дешёвая цена не описывает все суммы, достижимые несколькими взносами.
+
+В карточке монета в 25 центов даёт ровно 125, сдача нулевая, автомат может начать выдачу при выполнении остальных условий. Монета в 50 центов дала бы 150 и потребовала бы 25 сдачи. Валидатор возвращает эту монету до подтверждения приёма, баланс остаётся 100. Покупатель может внести подходящий номинал или отменить покупку и получить ранее внесённые деньги.
 
 ```java
-public class ChangeDispenser {
-    public List<Coin> computeChange(BigDecimal amount) {
-        var result = tryGreedy(amount);
-        if (result == null) result = boundedDp(amount);   // точный перебор по остаткам кассет
-        if (result == null) throw new InsufficientCoinsException(amount);
-        return result;
-    }
-
-    // Точная проверка выполнимости: bounded coin change по реальным остаткам кассет.
-    // Жадности тут недостаточно — она даёт ложное «нельзя»: для 30 при пустых пятёрках
-    // greedy возьмёт 25 и упрётся в остаток 5, хотя 10+10+10 разменивает сумму.
-    public boolean canMakeChange(BigDecimal amount) {
-        return boundedDp(amount) != null;
-    }
+// Фрагмент правила для монеты, которую валидатор ещё может вернуть.
+long proposedBalance = Math.addExact(acceptedBalance, offeredCoin);
+long change = proposedBalance - price;
+if (change > 0 && !changeDispenser.tryReserveExact(change, purchaseId)) {
+    coinValidator.rejectOfferedCoin();
+} else {
+    coinValidator.acceptOfferedCoin();
 }
 ```
 
-**В IdleState — pre-check:**
+Реализация резервирует сдачу с учётом конечных остатков. Для проверки выполнимости подходит bounded DP. Greedy можно использовать как быстрый путь к допустимому набору с проверкой результата. После отказа greedy поиск продолжают, чтобы не исключить размен из трёх монет по 10 в примере Q15. Резерв по идентификатору покупки защищает от одновременной инкассации или другого расходования монет. При неуспехе приёма текущей монеты резерв освобождают после установления исхода.
 
-```java
-// худшая возможная сдача = самый крупный принимаемый номинал минус самый дешёвый товар
-if (!changeDispenser.canMakeChange(maxNote.subtract(minPrice))) {
-    vm.showMessage("EXACT CHANGE ONLY");
-}
-```
-
-**Что делать, если сдачу выдать нечем — варианты:**
-
-| Стратегия | Плюсы | Минусы |
-|---|---|---|
-| Отказать в транзакции | Никаких убытков | Покупатель недоволен |
-| Округлить вниз (выдать меньше) | Транзакция проходит | Юридически нельзя без согласия покупателя |
-| Купон / кредит на следующую покупку | Покупатель возвращается | Нужна персистентность |
-| Перейти в `OutOfService` | Честно по отношению к клиенту | Прибыль = 0 до пополнения |
-
-**Рекомендация:** при невозможности выдать сдачу **отменить транзакцию до выдачи товара** — вернуть деньги, товар не выдавать. Это не нарушает главный инвариант (не отдать товар без полной корректной оплаты). Перевод в `OutOfService` оправдан только при критической нехватке монет, когда машина в принципе не может корректно работать.
+Если оборудование уже переместило деньги туда, откуда их нельзя выдать, автомату нужен заранее обеспеченный способ возврата. Сбой при возврате или выдаче уже зарезервированной сдачи оставляет незавершённое денежное обязательство в журнале. Режим обслуживания нужен при неисправности или невозможности корректно продолжать продажи.
 
 ---
 
 ## Q18. Применение принципов SOLID
+
+```text
+VendingMachine напрямую создаёт StripeClient. Для локального теста нужно воспроизвести успешную оплату и отказ без сети. Наличные при этом должны оставаться отдельным способом оплаты. Административные команды приходят через отдельный вход.
+Как провести границу зависимостей и какие принципы SOLID задействованы?
+```
 
 State и Strategy в этом дизайне — не самоцель, а способ выполнить SOLID. Полезно уметь явно показать, какой принцип закрывает каждое решение: интервьюер часто спрашивает «а где здесь SOLID?», и ответ «вот эти классы дают вот эти свойства» звучит куда сильнее общих слов.
 
@@ -989,11 +923,11 @@ State и Strategy в этом дизайне — не самоцель, а сп�
 - `ChangeDispenser` — выдача сдачи.
 - `AuditLog` — логирование.
 
-**OCP (открытость/закрытость)** — добавить новое состояние (например, `MaintenanceCalibrationState`) = написать новый класс, не трогая обработку событий ни в `VendingMachine`, ни в остальных состояниях. Править придётся ровно одну точку — ту, откуда в новое состояние переходят. Система открыта для расширения, но закрыта для изменения.
+**OCP (открытость/закрытость).** Для `MaintenanceCalibrationState` добавляют класс и меняют правила входа и выхода из этого режима. Обработчики `VendingMachine` продолжают делегировать события через общий интерфейс.
 
 **LSP (подстановка Лисков)** — все реализации `State` взаимозаменяемы, потому что контракт объявлен явно: операция, недопустимая в текущем режиме, завершается `IllegalStateException`. Раз это часть контракта супертипа, а не сюрприз конкретной реализации, вызывающий код одинаково работает с любым состоянием. Default-метод при этом лишь задаёт поведение по умолчанию — переопределить его реализация вправе.
 
-**ISP (разделение интерфейсов)** — интерфейс `State` узкий (4 метода), а не «толстый» с примесью admin-методов. Admin-операции идут отдельным входом `VendingMachine.adminCommand(...)`, который лишь делегирует их в `AdminController`, — состояния лишних зависимостей не тащат.
+**ISP (разделение интерфейсов).** `State` ограничен событиями покупки. У административных операций есть отдельный вход с проверкой прав, поэтому состояния покупки не зависят от интерфейса администрирования.
 
 **DIP (инверсия зависимостей)** — `VendingMachine` зависит от абстракции `PaymentStrategy`, а не от конкретного `StripeClient`. Благодаря этому тесты подставляют `FakePaymentStrategy` без сети и реального платёжного шлюза.
 
@@ -1001,19 +935,23 @@ State и Strategy в этом дизайне — не самоцель, а сп�
 
 ## Q19. Параллельное пополнение и покупка: synchronized / ReentrantLock (!)
 
+```text
+В Java 21 покупка и пополнение используют один объект Inventory. У A3 остаток 1. Одна подтверждённая продажа уменьшает остаток на 1, одно пополнение добавляет 10. В обеих операциях изменение состоит из чтения и записи.
+Как защитить инвариант, и каким будет итог при любом порядке двух успешных операций?
+```
+
 Опасность в том, что чтение и запись счётчика остатка — не атомарная операция. Если покупка (`decrement`) и пополнение (`refill`) выполнятся вперемешку, одно из обновлений потеряется (lost update), и физический остаток разойдётся с учётным. Лечится сериализацией доступа к слоту: под одним монитором должны быть все мутирующие операции — и `decrement`, и `refill`, — иначе взаимного исключения между ними не возникает. Ниже три уровня решения — от простого к тонкому.
 
 **Сценарий:** покупатель берёт Coke (`A3`, qty=1), и в тот же момент админ вызывает `refill("A3", 10)`.
 
 ```java
 public class Inventory {
-    private final Map<String, Slot> slots = new ConcurrentHashMap<>();
+    private final Map<String, Slot> slots = new HashMap<>();
 
     public synchronized boolean decrement(String slotId) {
         var slot = slots.get(slotId);
         if (slot == null || slot.getQuantity() == 0) return false;
         slot.setQuantity(slot.getQuantity() - 1);
-        notifyObservers(slot);
         return true;
     }
 
@@ -1027,7 +965,9 @@ public class Inventory {
 }
 ```
 
-**Альтернатива — `ReentrantLock`** даёт более тонкий контроль (таймаут, `tryLock`): можно не блокироваться навечно, а отказать, если слот занят дольше заданного времени.
+Обе операции над одним объектом дают итог `1 − 1 + 10 = 10` при любом порядке. Для второго этапа продажи атомарно резервируют доступную единицу и отдельно учитывают подтверждение датчика. Чтение снимков остатка защищают тем же монитором. Вызовы внешних обработчиков и механики выполняют за пределами монитора.
+
+**Альтернатива с `ReentrantLock`** даёт более тонкий контроль (таймаут, `tryLock`): можно не блокироваться навечно, а отказать, если слот занят дольше заданного времени.
 
 ```java
 private final ReentrantLock lock = new ReentrantLock();
@@ -1040,6 +980,8 @@ public boolean decrement(String slotId) throws InterruptedException {
     } finally { lock.unlock(); }   // unlock только там, где лок реально взят
 }
 ```
+
+`tryLock` с таймаутом позволяет отказаться от ожидания. `refill` должен брать тот же экземпляр `lock`. Такой же результат на отдельных независимых счётчиках не защищает составные инварианты. [Java SE 21, ReentrantLock](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html)
 
 **Lock-free вариант** — на `AtomicInteger` и CAS-цикле (compare-and-set): обновляем счётчик без блокировки, повторяя попытку, если кто-то опередил.
 
@@ -1065,46 +1007,33 @@ public class Slot {
 
 ## Q20. Сбой питания при выдаче, замятие монет, мошенничество
 
-Это вопрос на устойчивость к сбоям физического устройства — то, чего нет в чисто софтверных задачах. Главный принцип всех трёх случаев один: деньги уже взяты, поэтому при любом сбое система обязана либо завершить транзакцию, либо вернуть средства, но никогда не «потерять» их молча.
-
-**Сбой питания во время выдачи** — самый коварный случай: товар мог выйти, а мог застрять.
-
-- **Сохранение состояния:** текущая транзакция пишется в энергонезависимую память (EEPROM/flash) *до* физической выдачи. Тогда после перезагрузки факт незавершённой покупки не теряется.
-- Датчик выдачи моментальный (оптический барьер в зоне падения товара или датчик home-position мотора), состояния он не хранит — поэтому его срабатывание пишут в ту же энергонезависимую память сразу по факту. При перезагрузке `VendingMachine.recover()` читает последнюю транзакцию вместе с этой отметкой и либо помечает покупку завершённой, либо инициирует возврат денег.
-
-```java
-public void recover() {
-    var pending = auditLog.findLastPendingTransaction();
-    if (pending == null) return;
-    if (pending.deliveryConfirmed()) {          // отметка датчика, записанная в момент выдачи
-        auditLog.markComplete(pending);
-    } else {
-        auditLog.markFailed(pending);
-        scheduleRefund(pending);
-    }
-}
+```text
+Перед запуском мотора долговечно записано намерение покупки v17, оплата подтверждена. Питание пропало, после старта нет записи о выдаче. Датчик прохода импульсный, независимого долговечного счётчика нет. Отключение могло случиться до выхода товара или между выходом и записью результата.
+Какие выводы допустимы и какое действие безопасно до сверки?
 ```
 
-**Замятие монеты (money jam):**
+Намерение операции записывают до команды исполнительному устройству. У записи есть идентификаторы покупки и команды, выпущенный резерв, принятая сумма и ожидаемый эффект. Результат датчика тоже фиксируют долговечно. Между физическим выходом товара и записью результата остаётся окно сбоя.
 
-- Если датчик не сработал в течение таймаута → переход в `OutOfService` + оповещение админа.
-- Со стороны покупателя ключевое правило: пока валидатор приёма не подтвердил, что монета принята, баланс **не** увеличивается. Иначе застрявшую монету засчитали бы как оплату.
+| Доказательство после запуска | Действие |
+|---|---|
+| Подтверждён выход товара | Учесть выдачу один раз, проверить оплату и остаток сдачи. |
+| Достоверно известно, что товар не выдан | Освободить резерв и оформить отмену или возврат по исходной оплате. |
+| Результат неизвестен | Сохранить незавершённую операцию и заблокировать повтор выдачи до сверки. |
 
-**Распознавание подделок (counterfeit detection):**
+В карточке возможны оба физических исхода. Отсутствие отметки не доказывает, что товар остался в ячейке. Импульсный датчик не воспроизводит потерянное событие после питания. Сверку можно усилить долговечной телеметрией устройства с идентификатором команды. Если такой функции нет, нужен регламент ручной сверки товара, кассы и записи платежа. Идемпотентность записи в БД защищает учёт. Для безопасного повтора физической команды отдельная гарантия нужна от самого устройства.
 
-- Проверка физическая и разная для купюр и монет: купюроприёмник смотрит IR/UV, магнитные метки краски и оптический образ, монетоприёмник — индуктивные катушки (сплав), диаметр, толщину и вес. Отклонённое в баланс не идёт.
-- Атака «монета на нитке» (string pull — монету втягивают обратно после засчёта) парируется на уровне железа (anti-pullback).
-- На уровне софта: ограничение частоты (rate limiting — десяток вбросов за 10 секунд для живого покупателя аномально быстро) и журнал всех событий для разбора.
+При замятии баланс увеличивают только после аппаратного подтверждения приёма. Если положение монеты неизвестно, закрывают приём, сохраняют событие для сверки и вызывают обслуживание. Валидатор проверяет номинал и подлинность до зачисления, а контроллер связывает каждый подтверждённый взнос с одной покупкой.
 
-**Мошенничество с картой:**
-
-- Токенизация (PCI DSS): PAN на стороне автомата не хранится, наружу уходит токен — это резко сокращает область действия стандарта. Остаточный риск остаётся: токен без ограничения по мерчанту всё ещё чего-то стоит.
-- Операция у автомата — card-present (EMV/NFC на терминале), поэтому 3DS здесь не применяется: он для card-not-present, то есть для e-commerce. На терминале работают contactless-лимиты и офлайн-риск-менеджмент EMV.
-- Контроль частоты (velocity check): одна и та же карта 10 раз за минуту → блокировка.
+Для безналичной оплаты используют сертифицированный терминал и идентификаторы операции провайдера. Домен продажи и журнал обходятся без PAN, PIN и данных дорожки. Точные требования к терминалу, хранению и обработке определяет договор интеграции. Для лимитов и отказов важен результат терминала или процессинга. [Stripe Terminal, приём карт](https://docs.stripe.com/terminal/payments/collect-card-payment)
 
 ---
 
 ## Q21. Журнал транзакций (audit log)
+
+```text
+Начало смены: 2000 центов наличными во всех кассетах. За смену автомат принял 750, выдал 125 сдачи и 100 наличного возврата. Сотрудник инкассировал 500. Картой захвачено ещё 900 центов.
+Что ожидается при пересчёте наличных, и какие записи нужны для сверки продажи с картой и с физической выдачей?
+```
 
 Журнал — это не «логирование для дебага», а финансовая необходимость. Каждая транзакция (успех, отмена, отказ, возврат) фиксируется записью с суммами и статусом, и в конце дня всё это должно сойтись с наличными в кассе. Без журнала сверка, расследование пропаж и восстановление после сбоя из Q20 держатся на косвенных источниках — необнуляемых счётчиках монетоприёмника (MDB/DEX) и выписке эквайера, — а связать их с конкретной продажей уже нечем.
 
@@ -1129,83 +1058,52 @@ public interface AuditLog {
 }
 ```
 
-**Где хранить:**
+Для каждого эффекта журнал хранит идентификаторы покупки и операции, время, сумму и подтверждённый или неизвестный исход. `TransactionRecord` в листинге показывает итоговый снимок. Изменения оплаты, выдачи и кассы хранятся как отдельные записи.
 
-- **Локально:** SQLite на контроллере автомата. WAL даёт быстрые записи и целостность базы, но переживание внезапного обесточивания обеспечивает не он, а fsync-политика: для `recover()` из Q20 нужен `PRAGMA synchronous=FULL`, иначе при `NORMAL` последние коммиты теряются.
+**Где хранить**
+
+- **Локально.** В SQLite с `journal_mode=WAL` и `synchronous=FULL` выполняется дополнительная синхронизация WAL при каждом коммите. При `NORMAL` последние коммиты могут быть потеряны при обесточивании. Гарантия опирается на корректную синхронизацию хранилища. Физическая выдача остаётся отдельным эффектом (Q20). [SQLite, synchronous](https://sqlite.org/pragma.html#pragma_synchronous)
 - **Синхронизация:** периодическая выгрузка в центральную систему для бухгалтерии и сверки.
-- **Сверка (reconciliation):** наличные в кассе на конец дня = начальный размен + `sum(paid по method=CASH)` − `sum(change)` − `sum(наличных возвратов)`. Безналичные оплаты в кассу не попадают и сверяются с выпиской эквайера отдельно. Если не сходится — журнал покажет, где разошлось.
+- **Сверка (reconciliation).** Остаток по всем наличным отсекам равен начальному остатку плюс подтверждённые поступления и пополнения, минус подтверждённые сдача, возвраты и инкассация. В карточке ожидаются `2000 + 750 − 125 − 100 − 500 = 2025` центов. Карточные 900 сверяют по идентификатору операции и выписке эквайера. Возвраты и повторные события коррелируют с исходной покупкой, чтобы сумма учитывалась один раз. Для восстановления отдельно записывают намерения и результаты выдачи, сдачи и возврата.
 
 ---
 
 ## Q22. Расширения: безналичная оплата, лояльность, корзина, динамическое ценообразование
 
-Финал собеседования — показать, что дизайн расширяемый. Сила базового решения в том, что почти все эти фичи добавляются через уже заложенные точки расширения (Strategy, состояния), а не переписыванием ядра.
+```text
+Покупатель согласился на цену 125 центов за товар. После выбора система обновила цену до 150. В расширенной версии в корзине две позиции, и после оплаты выдана только первая. Для карты шлюз может вернуть промежуточный статус.
+Что должно оставаться неизменным, и какие новые исходы должен поддержать жизненный цикл покупки?
+```
 
-**Безналичная оплата (Strategy + Adapter):** новый способ оплаты — это ещё одна реализация `PaymentStrategy`, обёрнутая вокруг SDK провайдера (Stripe). Ядро автомата про Stripe ничего не знает.
+На этапе выбора цены стратегия формирует предложение для покупателя. Снимок цены, валюты, позиции и скидки живёт вместе с покупкой. В карточке согласованная цена остаётся 125 центов в пределах срока действия предложения. Цена 150 применяется к новому предложению. Если предложению можно истечь до оплаты, правила пересогласования видны покупателю.
+
+**Безналичная оплата (Strategy + Adapter).** В автомате с терминалом адаптер связывает состояние покупки со статусом операции провайдера. Например, Stripe Terminal работает с PaymentIntent. Для USD в запрос передают целую сумму в центах. В режиме ручного capture авторизация означает готовность к capture, тогда как промежуточный статус `processing` требует дождаться окончательного исхода. При потере ответа сохраняют неизвестный результат, сверяют ту же операцию и используют стабильный ключ идемпотентности для повтора запроса в пределах контракта провайдера. [Stripe Terminal](https://docs.stripe.com/terminal/payments/collect-card-payment) · [Минорные единицы](https://docs.stripe.com/currencies#minor-units) · [Обработка сетевых ошибок](https://docs.stripe.com/error-low-level)
 
 ```java
-public class StripeCardPaymentStrategy implements PaymentStrategy {
-    private final StripeClient stripe;
-    private final String paymentMethodId;
+// Java 21. USD, цены уже зафиксированы для каждой позиции.
+record CartLine(String slotId, long unitPriceCents, int quantity) {}
 
-    public StripeCardPaymentStrategy(StripeClient stripe, String paymentMethodId) {
-        this.stripe = stripe; this.paymentMethodId = paymentMethodId;
+static long cartTotal(List<CartLine> lines) {
+    long total = 0;
+    for (var line : lines) {
+        total = Math.addExact(total, Math.multiplyExact(line.unitPriceCents(), line.quantity()));
     }
-
-    @Override
-    public PaymentResult charge(BigDecimal amount) {
-        try {
-            var params = PaymentIntentCreateParams.builder()
-                .setAmount(amount.setScale(2, RoundingMode.HALF_UP)
-                                 .movePointRight(2).longValueExact())   // минорные единицы
-                .setCurrency("usd")
-                .setConfirm(true)
-                .setPaymentMethod(paymentMethodId)
-                .build();
-            var intent = stripe.paymentIntents().create(params);
-            return switch (intent.getStatus()) {
-                case "succeeded" -> PaymentResult.success(intent.getId());
-                // 3-D Secure и асинхронная обработка — это не отказ, а «ждём»
-                case "requires_action", "processing" -> PaymentResult.pending(intent.getId());
-                default -> PaymentResult.failure(intent.getLastPaymentError());
-            };
-        } catch (StripeException e) {          // checked-исключение SDK
-            return PaymentResult.failure(e.getMessage());
-        }
-    }
+    return total;
 }
 ```
 
-**Программа лояльности:**
+**Лояльность и динамическая цена.** `LoyaltyAccount` хранит баллы, `PricingStrategy` применяет условия акции по времени, остатку или спросу. Фиксируйте итог рядом с позициями. Списание баллов привязывают к исходу покупки, чтобы повтор сообщения не потратил их второй раз.
 
-- `LoyaltyAccount` — отдельная сущность, привязывается через скан карты или мобильное приложение.
-- Скидка применяется на этапе `IdleState.onSelectProduct` — там вычисляется `effectivePrice` с учётом баллов, и дальше вся машина работает с уже скорректированной ценой.
-
-**Корзина из нескольких товаров:**
-
-```java
-// Расширение: вместо selectedProduct — корзина
-public class VendingMachine {
-    private final List<Product> cart = new ArrayList<>();
-
-    public BigDecimal cartTotal() {
-        return cart.stream().map(Product::price)
-                   .reduce(BigDecimal.ZERO, BigDecimal::add);
-    }
-}
-// State machine та же, но Dispensing → multiple dispenses
-```
-
-**Динамическое ценообразование** — цена зависит от условий:
-
-- По времени суток (happy hour −20%).
-- По остатку (последние 2 шт → +10%).
-- По спросу (популярный товар → +5%).
-- **Реализация:** ещё одна Strategy — `PricingStrategy`, вызывается в `IdleState.onSelectProduct`. Логика «как считать цену» снова вынесена за пределы ядра, и правила можно менять, не трогая state machine.
+**Корзина.** Каждая позиция резервируется и получает отдельный результат физической выдачи. Если из двух оплаченных позиций выдана одна, автомат сохраняет результат по обеим, освобождает резерв невыданной позиции, когда исход известен, и выполняет частичный возврат по правилам расчёта. При неопределённом результате нужна сверка. Верхнеуровневые состояния можно переиспользовать, а протокол выдачи, обработки частичного успеха и возврата расширяется.
 
 ---
 
 ## Q23. Подход к тестированию: переходы состояний + property-based
+
+```text
+Тестовая модель считает наличные во всех кассетах и в escrow. В начале там 200 центов. В одном прогоне автомат принял 150 и выдал 25 сдачи, в другом получил 100 и вернул их после отмены. Пополнения кассы и инкассации в прогоне нет.
+Какие проверки нужны на отдельных переходах и какой инвариант годится для случайных последовательностей?
+```
 
 Конечный автомат удобно тестировать именно потому, что он формально описан. Диаграмма переходов из Q7 напрямую превращается в матрицу тест-кейсов «из состояния X по событию Y → ожидаем состояние Z». А самое ценное свойство (деньги не теряются) проверяется property-based тестом, который сам генерирует случайные последовательности действий.
 
@@ -1224,7 +1122,7 @@ void stateTransition(State from, Event event, Class<? extends State> expectedTo)
 static Stream<Arguments> stateTransitionMatrix() {
     return Stream.of(
         Arguments.of(idle(), selectProduct("A3"), ProductSelectedState.class),
-        Arguments.of(productSelected(), insertMoney(0.25), AcceptingPaymentState.class),
+        Arguments.of(productSelected(), insertMoney(25), AcceptingPaymentState.class),
         Arguments.of(acceptingPayment(), cancel(), IdleState.class),
         // полная матрица переходов
     );
@@ -1242,58 +1140,81 @@ void insertMoney_inIdle_throwsIllegalState() {
 }
 ```
 
-**3. Property-based (jqwik):** вместо ручных примеров формулируем инвариант, а фреймворк сам прогоняет сотни случайных последовательностей событий, пытаясь его сломать. Здесь проверяется главное финансовое свойство — деньги не возникают и не пропадают: внесённое равно выданному наружу плюс то, что осталось внутри машины (незавершённый эскроу и выручка кассы, куда как раз и попадает стоимость выданных товаров).
+**3. Property-based (jqwik).** Генерируем последовательности команд, а тестовый адаптер независимо фиксирует подтверждённый приём и выдачу денег. Проверяем начальную сумму плюс реально принятые деньги минус реально выданные. В обоих сценариях считаем все наличные отсеки вместе, включая escrow. При успехе остаётся `200 + 150 − 25 = 325`, при отмене `200 + 100 − 100 = 200`. Снаружи наблюдаем сдачу и возврат; выручка уже входит в итоговый остаток.
 
 ```java
-// Invariant: внесено = выдано наружу + осталось внутри машины (эскроу + касса)
+// HardwareFixture моделирует все наличные отсеки и журнал устройств.
 @Property
-void noMoneyLoss(@ForAll("eventSequences") List<Event> events) {
-    var vm = new VendingMachine();
-    BigDecimal cashIn = BigDecimal.ZERO;
-    BigDecimal cashOut = BigDecimal.ZERO;
-    for (var e : events) {
-        try {
-            e.applyTo(vm);
-            // деньги засчитываем только если событие реально прошло:
-            // InsertMoney в Idle отвергается, монета в машину не попадает
-            if (e instanceof InsertMoney im) cashIn = cashIn.add(im.amount());
-        } catch (IllegalStateException ignored) {}
-        cashOut = cashOut.add(vm.flushDispensedChange());
+void cashIsConserved(@ForAll("eventSequences") List<Event> events) {
+    var fixture = HardwareFixture.withChangeFund(200);
+    for (var event : events) {
+        fixture.drive(event);
+        assertThat(fixture.cashInsideCents()).isEqualTo(
+            200 + fixture.acceptedCents() - fixture.paidOutCents());
     }
-    // isEqualByComparingTo, а не isEqualTo: у BigDecimal equals учитывает scale.
-    // Стоимость выданного уже сидит в выручке машины, второй раз её прибавлять нельзя.
-    assertThat(cashIn).isEqualByComparingTo(
-        cashOut.add(vm.currentEscrow()).add(vm.collectedRevenue()));
 }
 
 @Provide
-Arbitrary<List<Event>> eventSequences() {   // jqwik не сгенерирует свой тип сам
-    return Arbitraries.of(selectProduct("A3"), insertMoney(0.25), cancel())
+Arbitrary<List<Event>> eventSequences() {
+    return Arbitraries.of(selectProduct("A3"), insertMoney(25), cancel())
                       .list().ofMaxSize(20);
 }
 ```
 
+В тестах подаются события отдельного тестового стенда. Ожидаемый отказ команды тоже проверяют: внёс ли валидатор деньги, возникла ли команда мотору, был ли освобождён резерв. Одного сравнения типа состояния недостаточно. Отдельные тесты моделируют потерю подтверждения и поздний callback.
+
 **4. Тесты на конкурентность:** нагружаем `Inventory` множеством потоков и проверяем, что обновления не теряются (lost update из Q19) — итоговый остаток сходится.
 
 ```java
+// Java 21. Inventory в фикстуре содержит слот A3 с остатком 100.
 @Test
-void concurrentDecrementAndRefill_noLostUpdate() throws Exception {
-    var inventory = new Inventory();
-    var threads = 10;
-    inventory.refill("A3", threads * 100);   // ровно столько, сколько будет декрементов
-    var executor = Executors.newFixedThreadPool(threads);
-    var latch = new CountDownLatch(threads * 100);
-    for (int i = 0; i < threads * 100; i++) {
-        executor.submit(() -> { inventory.decrement("A3"); latch.countDown(); });
+void purchaseAndRefillPreserveQuantity() throws Exception {
+    var inventory = inventoryWithStock("A3", 100);
+    var start = new CountDownLatch(1);
+    try (var executor = Executors.newFixedThreadPool(2)) {
+        var sales = executor.submit(() -> {
+            start.await();
+            for (int i = 0; i < 100; i++) {
+                assertThat(inventory.decrement("A3")).isTrue();
+            }
+            return null;
+        });
+        var refills = executor.submit(() -> {
+            start.await();
+            for (int i = 0; i < 100; i++) {
+                inventory.refill("A3", 10);
+            }
+            return null;
+        });
+        start.countDown();
+        sales.get(5, TimeUnit.SECONDS);
+        refills.get(5, TimeUnit.SECONDS);
     }
-    latch.await();
-    assertThat(inventory.getSlot("A3").get().getQuantity()).isZero();
+    assertThat(inventory.snapshot("A3").quantity()).isEqualTo(1000);
 }
 ```
 
 ---
 
 ## Q24. Антипаттерны: гигантский switch, деньги во float, открытое изменяемое состояние
+
+```java
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
+
+class InventoryView {
+    static class Slot { int quantity = 1; }
+
+    public static void main(String[] args) {
+        Map<String, Slot> original = new HashMap<>();
+        original.put("A3", new Slot());
+        var view = Collections.unmodifiableMap(original);
+        view.get("A3").quantity = 0;
+        System.out.println(original.get("A3").quantity);
+    }
+}
+```
 
 Эта таблица — чек-лист того, чего интервьюер ждёт, что вы *не* сделаете. Каждая строка — частая ошибка и её правильная альтернатива из нашего дизайна. Пройтись по ней в конце ответа — хороший способ показать зрелость: вы не только знаете, как делать, но и понимаете, как делать не надо.
 
@@ -1302,13 +1223,15 @@ void concurrentDecrementAndRefill_noLostUpdate() throws Exception {
 | `switch (state)` в каждом методе | Дублирование, нарушение OCP | State pattern |
 | `double price` | Ошибки floating-point | `BigDecimal` + scale=2 |
 | `String state` («idle», «paid») | Тип-как-строка: опечатки молча проходят компиляцию | Enum или классы State |
-| Публичный `vm.setState(SomeState)` | Любой код может сломать автомат | `setState()` package-private, вызывают только классы State |
+| Публичный `vm.setState(SomeState)` | Любой код может сломать автомат | Непубличный переход через контроллер с проверкой состояния |
 | Бизнес-логика в UI | Тесты тянут за собой UI-обвязку: медленно и хрупко, headless спасает лишь частично | Домен отделён, UI лишь делегирует |
 | `Map<String, Integer>` вместо inventory | Нет инкапсуляции, гонки | Класс `Inventory` с synchronized-методами |
-| Хранение PAN в открытом виде (а CVV, дорожку и PIN — вообще) | Открытый PAN нарушает PCI DSS, а CVV/track/PIN хранить запрещено в любом виде | Токенизация: наружу и в журнал уходит токен |
+| Чувствительные карточные данные в журнале | Расширяется доступ к данным карты | Для сверки используют идентификатор платежа провайдера |
 | `Thread.sleep` для таймаута | Блокирует поток | `ScheduledExecutorService` + отмена задачи |
 | Один гигантский метод `process()` | God-метод | Каждая операция = отдельный метод State |
-| `vm.getInventory().getSlots()` отдаёт изменяемую `Map` | Вызывающий код может сломать инварианты | `Collections.unmodifiableMap` или DTO |
+| `vm.getInventory().getSlots()` отдаёт изменяемую `Map` | Вызывающий код может сломать инварианты | Неизменяемые DTO, скопированные под блокировкой |
+
+В Java-примере выводится `0`: `unmodifiableMap` запрещает менять состав отображения через обёртку. Она оставляет тот же изменяемый объект `Slot` доступным по ключу. Неизменяемый снимок должен содержать и неизменяемые значения, например `SlotSnapshot` с идентификатором и числом единиц. [Java SE 21, Collections.unmodifiableMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collections.html#unmodifiableMap(java.util.Map))
 
 **Запах кода — «много `instanceof`»:**
 
