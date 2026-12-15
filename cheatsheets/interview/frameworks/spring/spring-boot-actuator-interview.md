@@ -137,7 +137,7 @@ updated: "2026-10-05"
 
 ```text
 Проект на Spring Boot 3.5 уже использует starter-web.
-Actuator в зависимостях отсутствует. Нужен стандартный эндпоинт проверки
+Actuator в зависимостях отсутствует. Настройки Actuator остаются стандартными. Нужен стандартный эндпоинт проверки
 состояния приложения. В проектах используются Gradle или Maven.
 ```
 
@@ -197,6 +197,12 @@ dependencies {
 ---
 
 ## Q4. Что такое discovery endpoint?
+
+```text
+Boot 3.5.16. По HTTP экспонированы health, info и metrics. Env доступен только по JMX.
+Клиент может запросить GET /actuator, но прямой GET /actuator/metrics даёт 403.
+Какую информацию должен вернуть корневой запрос?
+```
 
 **Discovery endpoint** — это корневой эндпоинт `/actuator`, который возвращает каталог эндпоинтов, экспонированных по HTTP в виде HATEOAS-ссылок. По сути это «оглавление» Actuator: клиент (например, Spring Boot Admin) обращается к `/actuator` и узнаёт, какие эндпоинты экспонированы по HTTP и по каким URL они доступны, не зная их заранее.
 
@@ -270,6 +276,7 @@ management:
 ```text
 GET /actuator/health и GET /actuator/info уже доступны на порту приложения.
 Оба эндпоинта нужно перенести под префикс /management с сохранением их ID.
+Префикс /management свободен. Контекстного пути и индивидуальных маппингов нет.
 Прочие HTTP-маршруты приложения должны остаться на прежних путях.
 ```
 
@@ -345,13 +352,13 @@ management:
 management:
   endpoints:
     access:
-      default: read-only              # по умолчанию только чтение
-      max-permitted: read-only        # максимально допустимый уровень
+      default: read-only
+      max-permitted: read-only
   endpoint:
     shutdown:
-      access: unrestricted            # shutdown требует полного доступа
+      access: unrestricted
     loggers:
-      access: unrestricted            # изменение уровня логирования
+      access: unrestricted
 ```
 
 Уровни доступа — это дополнительный слой защиты поверх [Spring Security](spring-security-interview.md), а не замена ему: они ограничивают, какие операции в принципе разрешены эндпоинту, тогда как Security отвечает за то, кто имеет право их вызывать. `max-permitted` удобно выставить в `read-only` глобально, чтобы гарантированно запретить любые write-операции на весь сервис.
@@ -361,6 +368,11 @@ management:
 ---
 
 ## Q9. (!) Как работает эндпоинт /health?
+
+```text
+Boot 3.5.16, штатные настройки здоровья. Индикаторы db и diskSpace возвращают UP,
+а redis возвращает DOWN. Как сформируются общий статус и HTTP-ответ?
+```
 
 Общий `/actuator/health` агрегирует состояние приложения и зарегистрированных зависимостей. Liveness и readiness в Kubernetes обычно направляют на отдельные группы `/actuator/health/liveness` и `/actuator/health/readiness`.
 
@@ -372,8 +384,18 @@ management:
 management:
   endpoint:
     health:
-      show-details: always       # always | when-authorized | never
-      show-components: always    # показать компоненты без деталей
+      show-details: never
+      show-components: always
+```
+
+Эта настройка показывает имена и статусы компонентов без их полей `details`. Чтобы показать оба уровня клиенту с доступом к маршруту, конфигурация выглядит так.
+
+```yaml
+management:
+  endpoint:
+    health:
+      show-details: always
+      show-components: always
 ```
 
 **Пример ответа с деталями:**
@@ -412,6 +434,20 @@ management:
 | `DOWN` | 503 | Компонент недоступен |
 | `OUT_OF_SERVICE` | 503 | Компонент выведен из обслуживания |
 | `UNKNOWN` | 200 | Статус неизвестен |
+
+Пользовательские `status.http-mapping` заменяют стандартные соответствия для `DOWN` и `OUT_OF_SERVICE`. Если нужен новый `FATAL`, задайте все три кода. Чтобы `FATAL` участвовал в агрегации, добавьте его также в порядок статусов.
+
+```yaml
+management:
+  endpoint:
+    health:
+      status:
+        order: fatal,down,out-of-service,up,unknown
+        http-mapping:
+          fatal: 503
+          down: 503
+          out-of-service: 503
+```
 
 HTTP-проба Kubernetes считает успехом коды 200–399. После порога неудачных проверок liveness или startup kubelet перезапускает контейнер. Неудачная readiness меняет готовность Pod без перезапуска. [Kubernetes Probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/).
 
@@ -506,18 +542,21 @@ public class ExternalServiceHealthIndicator implements HealthIndicator {
 Оркестратор проверяет, жив ли процесс. Балансировщик проверяет, можно ли
 направлять запросы в экземпляр, которому для работы нужны PostgreSQL и Redis.
 Оба потребителя обращаются к одному приложению и должны получать результаты
-разных наборов проверок. Как настроить их и какие URL будут доступны?
+разных наборов проверок. Индикаторы db и redis уже зарегистрированы.
+Как настроить группы и какие URL будут доступны?
 ```
 
 **Health Groups** объединяют выбранные индикаторы под одним именем. Если `health` экспонирован по HTTP, при стандартном префиксе и без дополнительного контекстного пути группа доступна по адресу `/actuator/health/<group>`.
 
-Liveness проверяет, нужен ли процессу перезапуск. Внешние зависимости в эту проверку не включают, чтобы их сбой не вызвал каскад перезапусков. Readiness показывает, готов ли экземпляр принимать запросы. В примере ниже в readiness включены зависимости, обязательные для обработки запросов. Все перечисленные индикаторы должны быть зарегистрированы.
+Liveness проверяет, нужен ли процессу перезапуск. Внешние зависимости в эту проверку не включают, чтобы их сбой не вызвал каскад перезапусков. Readiness показывает, готов ли экземпляр принимать запросы. В примере ниже в readiness включены зависимости, обязательные для обработки запросов. Автоконфигурации JDBC и Redis создали индикаторы `db` и `redis` для настроенных `DataSource` и `RedisConnectionFactory`. Все перечисленные индикаторы должны быть зарегистрированы. Флаг `probes.enabled` включает индикаторы состояний и при запуске вне Kubernetes.
 
 ### Пример конфигурации
 
     management:
       endpoint:
         health:
+          probes:
+            enabled: true
           group:
             liveness:
               include: livenessState,ping
@@ -541,20 +580,26 @@ Liveness проверяет, нужен ли процессу перезапус
 
 ## Q12. Какие встроенные Health Indicators есть в Spring Boot?
 
-`Spring Boot` не заставляет писать health-проверки вручную для стандартных зависимостей — он подключает готовые индикаторы автоматически по принципу автоконфигурации: **есть бин-клиент к ресурсу в контексте — появляется и его индикатор**. Например, добавили `spring-boot-starter-data-redis` — и `RedisHealthIndicator` сам начнёт пинговать Redis в `/health`.
+```text
+В приложении Boot 3.5.16 есть DataSource и RedisConnectionFactory. Классы обеих
+автоконфигураций доступны, пользовательских индикаторов нет.
+Сравните стандартный запуск и запуск с management.health.redis.enabled=false.
+```
 
-| Индикатор | Условие активации |
+Spring Boot создаёт встроенные проверки при выполнении условий автоконфигурации. Учитываются классы в classpath, нужные бины, включённость индикатора и наличие пользовательской замены. Например, `RedisConnectionFactory` может быть доступен бизнес-коду и при выключенном Redis-indicator.
+
+| Индикатор | Одно из условий автоконфигурации |
 |---|---|
 | `DataSourceHealthIndicator` | Есть `DataSource` в контексте |
-| `DiskSpaceHealthIndicator` | Всегда активен |
+| `DiskSpaceHealthIndicator` | Проверка `diskspace` включена, штатно включена по умолчанию |
 | `RedisHealthIndicator` | Есть `RedisConnectionFactory` |
 | `MongoHealthIndicator` | Есть `MongoTemplate` |
 | `RabbitHealthIndicator` | Есть `RabbitTemplate` |
 
 | `ElasticsearchRestClientHealthIndicator` | Есть `RestClient` (Elasticsearch) |
-| `MailHealthIndicator` | Есть `JavaMailSender` |
-| `LdapHealthIndicator` | Есть `LdapTemplate` |
-| `CassandraHealthIndicator` | Есть `CassandraTemplate` |
+| `MailHealthIndicator` | Есть `JavaMailSenderImpl` |
+| `LdapHealthIndicator` | Есть `LdapOperations` |
+| `CassandraDriverHealthIndicator` | Есть `CqlSession` |
 | `Neo4jHealthIndicator` | Есть `Driver` (Neo4j) |
 
 Любой автоматический индикатор можно отключить — это полезно, когда зависимость некритична и её сбой не должен ронять `/health` всего сервиса:
@@ -565,6 +610,8 @@ management:
     redis:
       enabled: false
 ```
+
+При одной и той же фабрике соединений `enabled: true` позволяет штатной Redis-автоконфигурации зарегистрировать проверку, а `false` исключает её из `/health` без отключения клиента. [Redis health в Boot 3.5](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/actuate/autoconfigure/data/redis/RedisHealthContributorAutoConfiguration.html) · [Проверка диска](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/actuate/autoconfigure/system/DiskSpaceHealthContributorAutoConfiguration.html)
 
 Spring Boot 3.5 не поставляет встроенный `KafkaHealthIndicator`. Для Kafka нужна отдельная проверка, если она требуется приложению.
 
@@ -624,11 +671,16 @@ management:
 @Component
 public class CustomInfoContributor implements InfoContributor {
 
+    private final Environment environment;
+
+    public CustomInfoContributor(Environment environment) {
+        this.environment = environment;
+    }
+
     @Override
     public void contribute(Info.Builder builder) {
         builder.withDetail("uptime", ManagementFactory.getRuntimeMXBean().getUptime());
-        builder.withDetail("activeProfiles",
-            List.of("prod", "metrics"));
+        builder.withDetail("activeProfiles", environment.getActiveProfiles());
     }
 }
 ```
@@ -648,20 +700,28 @@ management:
   endpoint:
     env:
       show-values: when-authorized   # never | when-authorized | always
-      roles: ADMIN                   # роль для просмотра значений
+      roles: ADMIN                   # роль для HTTP
 ```
 
-| Режим | Поведение |
+| Режим | Поведение по HTTP |
 |---|---|
 | `never` | Все значения скрыты (`******`) |
 | `when-authorized` | Видны только авторизованным пользователям с нужной ролью |
 | `always` | Все значения видны (опасно для prod!) |
+
+В Boot 3.5 проверка `when-authorized` для JMX считается пройденной. Роль `ADMIN` в примере относится к HTTP. Если значения нужны только через HTTP, держите `env` вне JMX-экспозиции, например задайте `management.endpoints.jmx.exposure.exclude=env` при широком списке включения.
 
 В Spring Boot 3.5 режим `always` разрешает показывать значения, если их не маскирует применимая `SanitizingFunction`. На автоматическую фильтрацию по словам `password` или `token` полагаться нельзя. [Spring Boot 3.5 Sanitization](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.sanitizing).
 
 ---
 
 ## Q15. Что показывают эндпоинты /beans и /mappings?
+
+```text
+Сервис запустился. Бин userController зависит от userService, а запрос
+GET /api/users/42 даёт 404. Нужно узнать, какие бины реально созданы
+и какие предикаты маршрутов зарегистрированы в MVC.
+```
 
 Оба эндпоинта — инструменты интроспекции контекста для отладки: они показывают, что Spring собрал на старте. На production их обычно держат закрытыми (раскрывают внутреннюю структуру), а используют локально или в dev.
 
@@ -685,9 +745,11 @@ management:
 }
 ```
 
-Тесно связан с механизмом автоконфигурации (см. [Spring Boot](spring-boot-interview.md)): через `/beans` видно, какие именно auto-configuration бины реально попали в контекст.
+Сопоставьте `/beans` с `/conditions`. Первый показывает уже созданные бины, второй объясняет срабатывание условий автоконфигурации. `/beans` тесно связан с механизмом автоконфигурации (см. [Spring Boot](spring-boot-interview.md)): через `/beans` видно, какие именно auto-configuration бины реально попали в контекст.
 
-**`/mappings`** — карта всех зарегистрированных `@RequestMapping`-маршрутов (включая маршруты из [Spring MVC](spring-mvc-interview.md)) с указанием HTTP-метода, шаблона URL и метода-обработчика. Удобно, чтобы за секунду увидеть полный список ручек приложения или найти конфликт двух маппингов на один путь. Структура ответа:
+**`/mappings`** показывает карту зарегистрированных `@RequestMapping`-маршрутов (включая маршруты из [Spring MVC](spring-mvc-interview.md)) с указанием HTTP-метода, шаблона URL и метода-обработчика. Удобно, чтобы за секунду увидеть полный список ручек приложения или проверить предикаты работающих маршрутов при 404. При регистрации разных методов с одинаковым предикатом в одном MVC handler mapping Spring выдаёт `Ambiguous mapping` ещё на старте. В этом случае снимок работающего приложения недоступен. [Регистрация маппингов в Spring MVC 6.2.19](https://github.com/spring-projects/spring-framework/blob/v6.2.19/spring-webmvc/src/main/java/org/springframework/web/servlet/handler/AbstractHandlerMethodMapping.java#L619)
+
+Структура ответа:
 
 ```json
 {
@@ -811,6 +873,21 @@ public class FeaturesEndpoint {
 
 `@Selector` превращает параметр в path-переменную: `/actuator/features/{name}`.
 
+Для HTTP-примера с обычным префиксом и клиентом, которому разрешены операции, задайте:
+
+```yaml
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,features
+  endpoint:
+    features:
+      access: unrestricted
+```
+
+В `POST /actuator/features/dark-mode` передайте `Content-Type: application/json` и тело `{"enabled":true}`. `dark-mode` приходит из пути, а `enabled` из одноимённого поля JSON. При ручной настройке компиляции включите `-parameters` для привязки аргументов. [Параметры операций в Boot 3.5](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.implementing-custom.input)
+
 Аннотация `@Endpoint` определяет операции. Доступность по HTTP и JMX дополнительно зависит от access и exposure.
 
 ---
@@ -830,15 +907,23 @@ public class FeaturesEndpoint {
 @WebEndpoint(id = "web-status")
 public class WebStatusEndpoint {
 
+    private final HikariDataSource dataSource;
+
+    public WebStatusEndpoint(HikariDataSource dataSource) {
+        this.dataSource = dataSource;
+    }
+
     @ReadOperation
     public Map<String, Object> getStatus() {
         return Map.of(
             "timestamp", Instant.now(),
-            "activeConnections", getActiveConnections()
+            "activeConnections", dataSource.getHikariPoolMXBean().getActiveConnections()
         );
     }
 }
 ```
+
+Пример получает метрику из уже запущенного пула HikariCP. Для проверки через HTTP добавьте `web-status` в web exposure и разрешите чтение.
 
 Также есть `@EndpointWebExtension` для расширения существующих эндпоинтов web-специфичными данными.
 
@@ -849,6 +934,7 @@ public class WebStatusEndpoint {
 ## Q19. Как расширить существующий эндпоинт?
 
 ```text
+Spring Boot 3.5.16. InfoEndpoint создан, info экспонирован по HTTP и JMX.
 GET /actuator/info возвращает {"app":{"name":"orders"}}.
 Нужно сохранить исходные поля и добавить serverTime в ответ HTTP.
 Ответ для клиентов JMX должен остаться прежним.
@@ -858,6 +944,7 @@ GET /actuator/info возвращает {"app":{"name":"orders"}}.
 
 ```java
 @Component
+@Profile("info-extensions")
 @EndpointWebExtension(endpoint = InfoEndpoint.class)
 public class InfoWebExtension {
 
@@ -877,34 +964,64 @@ public class InfoWebExtension {
 }
 ```
 
+Профиль `info-extensions` включает и web-расширение, и настройки его делегата. Для сравнения транспортов сохраните следующие свойства в `application-info-extensions.yml`. Клиенту отдельно требуется доступ к выбранному транспорту.
+
+```yaml
+spring:
+  jmx:
+    enabled: true
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+    jmx:
+      exposure:
+        include: health,info
+  info:
+    env:
+      enabled: true
+  endpoint:
+    info:
+      access: read-only
+info:
+  app:
+    name: orders
+```
+
+В Spring Boot 3.5.16 штатный делегат создаётся при доступности `info`. Если профиль устанавливает `access: none`, ограничивает все операции через `max-permitted: none` или убирает `info` из экспозиции обоих транспортов, бин может отсутствовать и обязательная инъекция сорвёт старт. В таком профиле не активируйте расширение. [InfoEndpointAutoConfiguration 3.5.16](https://raw.githubusercontent.com/spring-projects/spring-boot/v3.5.16/spring-boot-project/spring-boot-actuator-autoconfigure/src/main/java/org/springframework/boot/actuate/autoconfigure/info/InfoEndpointAutoConfiguration.java)
+
 ---
 
 ## Q20. (!) Что такое Micrometer и как он связан с Actuator?
 
-**`Micrometer`** — это вендоронезависимый фасад для метрик, по той же идее, что `SLF4J` для логирования. Ваш код пишет метрики через единый API Micrometer и **ничего не знает о конкретной системе мониторинга**; куда они в итоге попадут — в Prometheus, Datadog или InfluxDB — определяет лишь то, какой `MeterRegistry` подключён в classpath.
+```text
+Прикладной код измеряет число заказов и задержку. В профиле A данные уходят
+в Prometheus, в профиле B используются другой реестр и бэкенд. Ещё нужны
+показатели JVM и HTTP-запросов. Какие части системы за это отвечают?
+```
 
-Зачем это нужно: сменить бэкенд мониторинга (например, мигрировать с Datadog на Prometheus) можно заменой одной зависимости, не трогая код инструментации. Именно через Micrometer `Actuator` собирает все метрики.
+`Micrometer` даёт прикладному коду общий API метрик. Конкретный `MeterRegistry` определяет способ регистрации и выдачи метрик для своего бэкенда.
+
+При смене бэкенда вызовы Micrometer обычно сохраняются. Вместе с зависимостью реестра меняются настройки адресов, push или scrape, авторизации, имён серий и агрегации. У Prometheus, Datadog, InfluxDB и JMX есть свои реестры. В Boot 3.5 Actuator настраивает реестры и регистрирует встроенные метрики. [Spring Boot 3.5 Metrics](https://docs.spring.io/spring-boot/3.5/reference/actuator/metrics.html)
 
 ```mermaid
-graph TB
-    A[Application Code] --> B[Micrometer API]
-    B --> C[MeterRegistry]
-    C --> D[PrometheusMeterRegistry]
-    C --> E[DatadogMeterRegistry]
-    C --> F[InfluxMeterRegistry]
-    C --> G[JmxMeterRegistry]
-    D --> H[Prometheus]
-    E --> I[Datadog]
-    F --> J[InfluxDB]
-    G --> K[JMX Console]
-    H --> L[Grafana]
+flowchart LR
+    A["Код сервиса"]
+    B["Профиль A: Prometheus"]
+    C["Профиль B: Datadog"]
+    D["Другой профиль: InfluxDB или JMX"]
+    A --- B
+    A --- C
+    A --- D
 ```
 
 `Spring Boot Actuator` автоматически настраивает `Micrometer` и из коробки регистрирует основные метрики приложения — их не нужно писать вручную:
 - **JVM** — память, GC, потоки, загрузка классов
 - **HTTP** — количество запросов, время ответа, коды ответов
 - **DataSource** — активные/idle соединения, время ожидания
-- **Cache** — hits, misses, evictions
+- **Cache**: hits, misses и evictions при поддержке провайдера и регистрации кэша
+- **Tomcat**: метрики коннекторов и пулов при `server.tomcat.mbeanregistry.enabled=true`
 - **Система** — CPU, файловые дескрипторы, uptime
 
 Подробнее о метриках и трейсинге — в [Observability](../../monitoring/observability-interview.md).
@@ -1009,13 +1126,15 @@ public class CacheMetrics implements MeterBinder {
 
     @Override
     public void bindTo(MeterRegistry registry) {
-        Gauge.builder("cache.entries.count",
+        Gauge.builder("cache.regions.count",
                 cacheManager, cm -> cm.getCacheNames().size())
             .description("Number of cache regions")
             .register(registry);
     }
 }
 ```
+
+Два кэша по тысяче записей дадут значение `cache.regions.count=2`. Этот Gauge измеряет число имён в `CacheManager`.
 
 Для `@Timed` на методе Spring-бина нужна инструментация аннотаций, например `TimedAspect` и вызов через AOP-прокси. Метрики, записываемые непосредственно через `MeterRegistry`, такой настройки не требуют.
 
@@ -1041,6 +1160,8 @@ public class UserService {
 
 **Главный подвох на собеседовании:** `@Timed` сам по себе не работает на обычных бинах — нужен бин `TimedAspect`, который и реализует AOP-обёртку. Без него аннотация просто игнорируется (метрика не появится), и это частая причина «почему метрика пустая»:
 
+В примере на Boot 3.5 подключите `implementation 'org.springframework.boot:spring-boot-starter-aop'` вместе с Actuator. Вызовите `findById` из другого бина через Spring-прокси. Вызов внутри самого `UserService` минует этот прокси. [Spring Boot 3.5 Observability](https://docs.spring.io/spring-boot/3.5/reference/actuator/observability.html)
+
 ```java
 @Configuration
 public class MetricsConfig {
@@ -1054,7 +1175,7 @@ public class MetricsConfig {
 
 В Spring Boot 3 встроенное измерение HTTP-запросов через Observation даёт `http.server.requests`. Прежний `WebMvcMetricsFilter` удалён. Для отдельного таймера метода контроллера через `@Timed` можно подключить `TimedAspect` и выбрать другое имя метрики. [Spring Boot 3.0 Migration Guide](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-3.0-Migration-Guide).
 
-Результат доступен через `/actuator/metrics/users.find.time`:
+После HTTP-экспозиции `metrics` и при наличии доступа результат можно прочитать через `/actuator/metrics/users.find.time`:
 
 ```json
 {
@@ -1075,9 +1196,15 @@ public class MetricsConfig {
 
 ## Q24. (!) Как интегрировать Spring Boot с Prometheus?
 
+```text
+Приложение my-app работает на app-host:8080 с Actuator. Prometheus находится
+на отдельном сервере и должен собирать метрики каждые 15 секунд.
+Что настроить на каждой стороне? Что произойдёт при недоступности app-host?
+```
+
 Интеграция строится на **pull-модели**: приложение не отправляет метрики само, а лишь выставляет эндпоинт `/actuator/prometheus`, а сервер Prometheus периодически приходит и забирает (scrape) их сам. Поэтому настройка делится на две стороны — приложение и Prometheus.
 
-**Шаг 1 — добавить зависимость.** Именно `micrometer-registry-prometheus` подключает `PrometheusMeterRegistry` и автоматически активирует эндпоинт `/actuator/prometheus`:
+**Шаг 1. Подключение зависимости.** Зависимость `micrometer-registry-prometheus` позволяет Boot настроить `PrometheusMeterRegistry`. Для пути `/actuator/prometheus` дополнительно нужны доступ и web-экспозиция:
 
 ```groovy
 dependencies {
@@ -1089,6 +1216,9 @@ dependencies {
 **Шаг 2 — открыть prometheus endpoint:**
 
 ```yaml
+spring:
+  application:
+    name: my-app
 management:
   endpoints:
     web:
@@ -1099,7 +1229,7 @@ management:
       application: ${spring.application.name}
 ```
 
-Тег `application` здесь критичен: он добавляется ко всем метрикам и потом позволяет в Grafana отличить метрики этого сервиса от других.
+Общий тег `application` позволяет фильтровать серии этого приложения в Grafana. В примере его значение `my-app` берётся из имени приложения.
 
 **Шаг 3 — настроить scrape на стороне `Prometheus` (prometheus.yml)** — указать, откуда и как часто забирать метрики:
 
@@ -1117,22 +1247,25 @@ scrape_configs:
 ```
 # HELP jvm_memory_used_bytes The amount of used memory
 # TYPE jvm_memory_used_bytes gauge
-jvm_memory_used_bytes{area="heap",id="G1 Eden Space"} 2.5165824E7
-jvm_memory_used_bytes{area="heap",id="G1 Old Gen"} 1.2582912E7
+jvm_memory_used_bytes{application="my-app",area="heap",id="G1 Eden Space"} 2.5165824E7
+jvm_memory_used_bytes{application="my-app",area="heap",id="G1 Old Gen"} 1.2582912E7
 
 # HELP http_server_requests_seconds Duration of HTTP server request handling
 # TYPE http_server_requests_seconds summary
-http_server_requests_seconds_count{method="GET",uri="/api/users",status="200"} 150
-http_server_requests_seconds_sum{method="GET",uri="/api/users",status="200"} 12.345
+http_server_requests_seconds_count{application="my-app",method="GET",uri="/api/users",status="200"} 150
+http_server_requests_seconds_sum{application="my-app",method="GET",uri="/api/users",status="200"} 12.345
 ```
 
 ```mermaid
 graph LR
-    A[Spring Boot App] -->|"/actuator/prometheus"| B[Prometheus]
-    B -->|"PromQL queries"| C[Grafana]
-    C --> D[Dashboard]
-    C --> E[Alerts]
+    A["Приложение my-app"]
+    B["Prometheus"]
+    C["Grafana"]
+    A --- B
+    B --- C
 ```
+
+Если цель недоступна на очередном scrape, Prometheus отмечает попытку `up=0`. История уже собранных значений сохраняется по правилам хранения Prometheus. [Prometheus и серия up](https://prometheus.io/docs/concepts/jobs_instances/#automatically-generated-labels-and-time-series)
 
 В Spring Boot 3.5 встроенные HTTP-метрики появляются через Observation. Для PromQL по сериям `_bucket` отдельно включите публикацию гистограммы для нужной метрики.
 
@@ -1142,10 +1275,11 @@ graph LR
 
 Дашборд для Spring Boot не обязательно строить с нуля — комьюнити уже подготовило готовые шаблоны под стандартные метрики Micrometer. Их импортируют в Grafana по числовому ID с grafana.com, после чего остаётся лишь указать источник данных (Prometheus).
 
-**Готовые дашборды** — наиболее популярные ID для импорта:
-- **4701** — JVM (Micrometer) — метрики JVM, GC, потоки
-- **12900** — Spring Boot Statistics — HTTP, Tomcat, DataSource
-- **11378** — Spring Boot Observability — комплексный дашборд
+Готовые дашборды для импорта:
+
+- [4701 JVM (Micrometer)](https://grafana.com/grafana/dashboards/4701-jvm-micrometer/) ожидает метку `application`.
+- [12900 SpringBoot APM Dashboard](https://grafana.com/grafana/dashboards/12900-springboot-apm-dashboard/) рассчитан на Kubernetes.
+- [11378 Spring Boot 2.1 System Monitor](https://grafana.com/grafana/dashboards/11378-justai-system-monitor/) проверяйте на совместимость с именами и метками серий выбранной версии.
 
 **Ключевые PromQL-запросы:**
 
@@ -1173,6 +1307,13 @@ jvm_threads_live_threads{application="my-app"}
 
 ## Q26. (!) Как защитить эндпоинты Actuator с помощью Spring Security?
 
+```text
+Boot 3.5.16, Servlet MVC и Spring Security. Нужны открытые health и info,
+доступ к prometheus для MONITORING, к shutdown для ADMIN, к остальным
+management-маршрутам для ACTUATOR. Обычные URL требуют входа.
+Доступ к операциям и HTTP-экспозиция уже настроены. Как задать авторизацию?
+```
+
 В Spring Boot 3.5 при наличии Spring Security и отсутствии собственной `SecurityFilterChain` автоконфигурация защищает Actuator-эндпоинты, кроме `health`. `info`, если экспонирован, по умолчанию тоже защищён. После объявления собственной цепочки автоматические правила уступают место вашим.
 
 Ключевая идея — **специальный matcher `EndpointRequest`**: он адресует эндпоинты по их id, а не по «зашитым» URL. Это устойчиво к смене `base-path` или `path-mapping` (см. Q6): правило `EndpointRequest.to("health")` продолжит работать, даже если health переехал на другой путь.
@@ -1184,6 +1325,7 @@ jvm_threads_live_threads{application="my-app"}
 public class ActuatorSecurityConfig {
 
     @Bean
+    @Order(1)
     public SecurityFilterChain actuatorSecurityFilterChain(HttpSecurity http)
             throws Exception {
         http
@@ -1201,6 +1343,16 @@ public class ActuatorSecurityConfig {
             .httpBasic(Customizer.withDefaults());
         return http.build();
     }
+
+    @Bean
+    @Order(2)
+    public SecurityFilterChain applicationSecurityFilterChain(HttpSecurity http)
+            throws Exception {
+        return http
+            .authorizeHttpRequests(auth -> auth.anyRequest().authenticated())
+            .httpBasic(Customizer.withDefaults())
+            .build();
+    }
 }
 ```
 
@@ -1210,7 +1362,7 @@ public class ActuatorSecurityConfig {
 
 > На production нередко используют отдельный порт для Actuator (Q27), что позволяет закрыть его на уровне сети.
 
-Для цепочки с `EndpointRequest.toAnyEndpoint()` задайте приоритет на методе-бине, например `@Order(1)`. Отдельная цепочка должна определять правила для остального приложения. [Spring Boot 3.5 Actuator Security](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.security).
+Для цепочки с `EndpointRequest.toAnyEndpoint()` задайте приоритет на методе-бине, например `@Order(1)`. Вторая цепочка без `securityMatcher` охватывает остальные URL. В примере для них требуется аутентификация. CSRF остаётся включённым в обеих цепочках. [Spring Boot 3.5 Actuator Security](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.security).
 
 ---
 
@@ -1252,9 +1404,18 @@ management:
 
 **Доступ из внутренней сети.** Удалённому Prometheus и HTTP-пробам kubelet по IP Pod нужен сервер, слушающий доступный извне адрес. Для Pod с IPv4 можно задать `management.server.address: 0.0.0.0` и направить клиентов на IP Pod и порт 9090. Ограничьте сетевой доступ и настройте авторизацию management-маршрутов. Для Prometheus дополнительно нужны registry и экспозиция соответствующего эндпоинта. [Настройка management-сервера](https://docs.spring.io/spring-boot/3.5/reference/actuator/monitoring.html).
 
+Если проверка должна идти через прикладной коннектор, задайте `management.endpoint.health.probes.add-additional-paths=true`. При включённых группах Boot добавит `/livez` и `/readyz` на основном порту 8080. Management-ответ может оставаться успешным при отказе прикладного коннектора. Prometheus по-прежнему может использовать отдельный management-порт. [Boot 3.5 Kubernetes Probes](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes)
+
 ---
 
 ## Q28. (!) Что такое production readiness и какие практики рекомендуются?
+
+```text
+Сервис работает в Kubernetes. Дежурным нужны диагностические данные и алерты.
+Management доступен только служебным клиентам. При завершении экземпляра
+он должен прекратить принимать новые запросы и дать завершиться принятым.
+Как подготовить сервис к эксплуатации?
+```
 
 `Production readiness` — это готовность сервиса к промышленной эксплуатации: его можно мониторить, безопасно деплоить и обновлять, диагностировать инциденты и корректно гасить. `Actuator` — центральный инструмент для большинства этих задач, и на собеседовании ждут, что кандидат назовёт не отдельные свойства, а **связный набор практик** и объяснит, зачем каждая.
 
@@ -1262,17 +1423,17 @@ management:
 
 | Аспект | Настройка |
 |---|---|
-| Health checks | `/health` с кастомными индикаторами для всех зависимостей |
+| Health checks | `/health` с индикаторами по эксплуатационным требованиям |
 | Kubernetes probes | Health groups: `liveness` и `readiness` |
 | Метрики | `Micrometer` + `Prometheus` + `Grafana` |
-| Безопасность | Отдельный порт / Spring Security |
+| Безопасность | Ограниченная экспозиция, авторизация и сетевые правила |
 | Graceful shutdown | `server.shutdown=graceful` |
 | Экспозиция | Минимальный набор: `health`, `info`, `metrics`, `prometheus` |
 | Sanitization | `show-values: never` для `/env` и `/configprops` |
 | CORS | Настроен или отключён для Actuator |
 | Алерты | PromQL-правила в Prometheus/Grafana |
 
-**Минимальная production-конфигурация:**
+**Фрагмент настроек Actuator и завершения работы:**
 
 ```yaml
 management:
@@ -1297,30 +1458,38 @@ server:
   shutdown: graceful
 
 spring:
+  application:
+    name: my-app
   lifecycle:
     timeout-per-shutdown-phase: 30s
 ```
 
-В примере порт должен быть доступен kubelet и системе сбора метрик. Loopback подходит только клиенту из того же сетевого пространства.
+Если kubelet и сборщик метрик используют этот порт, разрешите им сетевой доступ. Loopback подходит только клиенту из того же сетевого пространства. Правила авторизации и сети задаются отдельно, см. Q26 и Q41. В Boot 3.5 graceful shutdown включён по умолчанию. В листинге свойство указано для явности. [Graceful Shutdown](https://docs.spring.io/spring-boot/3.5/reference/web/graceful-shutdown.html)
 
 ---
 
 ## Q29. Что такое Spring Boot Admin и как его настроить?
 
-**`Spring Boot Admin`** (SBA) — open-source веб-UI для мониторинга и управления `Spring Boot`-приложениями. Сам он метрик не собирает: это просто красивая «морда» поверх уже существующих `Actuator`-эндпоинтов. Архитектура клиент-серверная — есть **сервер** (отдельное приложение с дашбордом) и **клиенты** (ваши сервисы, которые регистрируются у сервера и отдают ему свои Actuator-данные).
+```text
+Три приложения на Boot 3.5 уже имеют Actuator. Нужен один экран для их
+состояния, метрик и управления логированием. Часть сервисов регистрируется
+сама, часть доступна через discovery. Как связать приложения и дашборд?
+```
+
+`Spring Boot Admin` (SBA) предоставляет веб-интерфейс для мониторинга и управления приложениями на Spring Boot. Дашборд читает данные из опубликованных `Actuator`-эндпоинтов клиентских приложений. Сервер показывает дашборд, а клиенты регистрируют свои адреса и предоставляют Actuator API.
 
 **Возможности:**
 - Визуализация health-статуса всех сервисов
 - Просмотр метрик, логов, environment
 - Изменение уровня логирования на лету
 - Уведомления (email, Slack, Telegram)
-- JMX-операции через UI
+- JMX-операции через UI при наличии Jolokia и HTTP-экспозиции `jolokia` на servlet-клиенте
 
-**Настройка сервера SBA:**
+**Пример для Spring Boot 3.5.x и Spring Boot Admin 3.5.7. Настройка сервера:**
 
 ```groovy
 dependencies {
-    implementation 'de.codecentric:spring-boot-admin-starter-server:3.3.4'
+    implementation 'de.codecentric:spring-boot-admin-starter-server:3.5.7'
 }
 ```
 
@@ -1338,7 +1507,7 @@ public class AdminServerApplication {
 
 ```groovy
 dependencies {
-    implementation 'de.codecentric:spring-boot-admin-starter-client:3.3.4'
+    implementation 'de.codecentric:spring-boot-admin-starter-client:3.5.7'
 }
 ```
 
@@ -1350,7 +1519,10 @@ spring:
         url: http://admin-server:8080
         instance:
           service-url: http://my-app:8080
+          management-url: http://my-app:8081/actuator
 ```
+
+`service-url` обозначает прикладной адрес. `management-url` указывает серверу SBA, где читать Actuator при отдельном management-порте. Для JMX через UI подключите на servlet-клиенте `org.jolokia:jolokia-support-spring`, экспонируйте `jolokia` и ограничьте доступ. [Параметры клиента SBA 3.5.7](https://docs.spring-boot-admin.com/3.5.7/docs/client/properties/) · [Возможности клиента SBA 3.5.7](https://docs.spring-boot-admin.com/3.5.7/docs/client/client-features/)
 
 Также поддерживается обнаружение через `Spring Cloud Discovery` (`Eureka`, `Consul`, `Kubernetes`) — SBA автоматически находит все зарегистрированные сервисы. Подробнее — в [Spring Cloud](spring-cloud-interview.md).
 
@@ -1475,6 +1647,12 @@ management:
 
 ## Q32. (!) Как настроить `/actuator/info` с версией из `Git` и `Gradle`?
 
+```text
+Сервис собирают Gradle, затем запускают из JAR без Git checkout. По HTTP нужно
+увидеть версию сборки, ветку и коммит. Gradle-свойство env может отсутствовать.
+Как собрать и опубликовать эти сведения в Boot 3.5?
+```
+
 Практическая задача: чтобы по `/actuator/info` сразу было видно, **какая сборка и какой коммит** крутятся на инстансе. Для этого нужно собрать данные из трёх источников и включить соответствующие info-контрибьюторы.
 
 Механизм такой: build-плагин на этапе сборки кладёт в jar файлы `build-info.properties` и `git.properties`, а в рантайме `BuildInfoContributor` и `GitInfoContributor` подхватывают их и добавляют в ответ `/info`. То есть половина работы — это конфигурация Gradle/Maven, а не Spring.
@@ -1507,7 +1685,7 @@ springBoot {
         properties {
             additional = [
                 'description': 'My Application',
-                'environment': project.property('env') ?: 'local'
+                'environment': project.findProperty('env') ?: 'local'
             ]
         }
     }
@@ -1522,7 +1700,7 @@ plugins {
 }
 
 gitProperties {
-    keys = ['git.branch', 'git.commit.id', 'git.commit.id.abbrev',
+    keys = ['git.branch', 'git.commit.id',
             'git.commit.time', 'git.commit.message.short']
 }
 ```
@@ -1534,35 +1712,46 @@ gitProperties {
 public class AppInfoContributor implements InfoContributor {
 
     private final Environment environment;
+    private final Instant startupTime;
+
+    public AppInfoContributor(Environment environment, ApplicationContext context) {
+        this.environment = environment;
+        this.startupTime = Instant.ofEpochMilli(context.getStartupDate());
+    }
 
     @Override
     public void contribute(Info.Builder builder) {
         builder.withDetail("app", Map.of(
             "name", "cheat-sheet-quiz",
             "profile", Arrays.toString(environment.getActiveProfiles()),
-            "startupTime", Instant.now().toString()
+            "startupTime", startupTime.toString()
         ));
     }
 }
 ```
 
-**Пример ответа `/actuator/info`:**
+Поле `startupTime` хранит время запуска контекста приложения, одинаковое для повторных запросов к этому контексту. `findProperty` позволяет применить `local` при отсутствии свойства Gradle. [Gradle Project.findProperty](https://docs.gradle.org/current/javadoc/org/gradle/api/Project.html#findProperty(java.lang.String))
+
+**Фрагмент ответа `/actuator/info`:**
 
 ```json
 {
   "app": {
     "name": "cheat-sheet-quiz",
-    "profile": "[prod]"
+    "profile": "[prod]",
+    "startupTime": "2026-04-13T10:01:00Z"
   },
   "build": {
     "artifact": "quiz-app",
     "version": "1.5.2",
+    "description": "My Application",
+    "environment": "local",
     "time": "2026-04-13T10:00:00Z"
   },
   "git": {
     "branch": "main",
     "commit": {
-      "id": "a1b2c3d",
+      "id": "a1b2c3d4e5f6789001234567890abcdef12345678",
       "time": "2026-04-12T18:30:00Z",
       "message": { "short": "fix: batch job timeout" }
     }
@@ -1571,6 +1760,12 @@ public class AppInfoContributor implements InfoContributor {
 ```
 
 ## Q33. (!) Как работает `/actuator/prometheus` и что экспортируется?
+
+```text
+Boot 3.5, Spring Batch 5.2. Между двумя запросами к /actuator/prometheus число
+обработанных HTTP-запросов выросло со 142 до 157. Где хранится история этих
+значений, как выбирается формат и какие метрики входят в снимок?
+```
 
 `/actuator/prometheus` отдаёт метрики, зарегистрированные в Prometheus registry. Формат зависит от заголовка `Accept`: например, текстовый Prometheus или OpenMetrics. Сервер Prometheus периодически собирает показатели через scrape.
 
@@ -1585,6 +1780,9 @@ implementation 'io.micrometer:micrometer-registry-prometheus'
 ```
 
 ```yaml
+spring:
+  application:
+    name: quiz-app
 management:
   endpoints:
     web:
@@ -1596,21 +1794,22 @@ management:
       environment: ${spring.profiles.active:local}
 ```
 
-**Пример ответа `/actuator/prometheus`:**
+**Фрагмент ответа в текстовом формате Prometheus для Boot 3.5 и Spring Batch 5.2.** Здесь нет настроенных бакетов или клиентских квантилей для этих таймеров.
 
 ```
 # HELP jvm_memory_used_bytes The amount of used memory
 # TYPE jvm_memory_used_bytes gauge
-jvm_memory_used_bytes{application="quiz-app",area="heap",id="G1 Eden Space",...} 5.24288E7
+jvm_memory_used_bytes{application="quiz-app",area="heap",environment="local",id="G1 Eden Space"} 5.24288E7
 
 # HELP http_server_requests_seconds Duration of HTTP server request handling
 # TYPE http_server_requests_seconds summary
-http_server_requests_seconds_count{exception="None",method="GET",outcome="SUCCESS",...} 142.0
-http_server_requests_seconds_sum{...} 3.456
+http_server_requests_seconds_count{application="quiz-app",environment="local",error="none",exception="none",method="GET",outcome="SUCCESS",status="200",uri="/api/users"} 142
+http_server_requests_seconds_sum{application="quiz-app",environment="local",error="none",exception="none",method="GET",outcome="SUCCESS",status="200",uri="/api/users"} 3.456
 
-# HELP spring_batch_job_seconds_sum Spring Batch Job duration
-# TYPE spring_batch_job_seconds_sum gauge
-spring_batch_job_seconds_sum{job="importJob",status="COMPLETED"} 45.2
+# HELP spring_batch_job_seconds Job duration
+# TYPE spring_batch_job_seconds summary
+spring_batch_job_seconds_count{application="quiz-app",environment="local",spring_batch_job_name="importJob",spring_batch_job_status="COMPLETED"} 2
+spring_batch_job_seconds_sum{application="quiz-app",environment="local",spring_batch_job_name="importJob",spring_batch_job_status="COMPLETED"} 45.2
 ```
 
 **Автоматически экспортируемые метрики:**
@@ -1622,7 +1821,9 @@ spring_batch_job_seconds_sum{job="importJob",status="COMPLETED"} 45.2
 | JDBC | `hikaricp_connections_*`, `jdbc_connections_*` |
 | Cache | `cache_gets_total`, `cache_evictions_total` |
 | Spring Batch | `spring_batch_job_*`, `spring_batch_step_*` |
-| Tomcat | `tomcat_threads_*`, `tomcat_sessions_*` |
+| Tomcat | `tomcat_threads_*`, `tomcat_sessions_*` при `server.tomcat.mbeanregistry.enabled=true` |
+
+`spring.batch.job` в Batch 5.2 является таймером. В текстовом формате `_count` и `_sum` относятся к одной семье и используют одинаковые метки. Экспортёр преобразует точки в именах меток в подчёркивания. В стандартной Observation-конвенции метка статуса берётся из exit code задания, поэтому в примере указан `COMPLETED`. [Конвенция Batch 5.2.6](https://github.com/spring-projects/spring-batch/blob/v5.2.6/spring-batch-core/src/main/java/org/springframework/batch/core/observability/DefaultBatchJobObservationConvention.java) [Метрики Spring Batch 5.2](https://docs.spring.io/spring-batch/reference/5.2/monitoring-and-metrics.html) · [Имена тегов Batch 5](https://github.com/spring-projects/spring-batch/wiki/Spring-Batch-5.0-Migration-Guide#observability-updates) · [Метрики Tomcat в Boot 3.5](https://docs.spring.io/spring-boot/3.5/reference/actuator/metrics.html#actuator.metrics.supported.tomcat)
 
 **Настройка `prometheus.yml` для scraping:**
 
@@ -1641,16 +1842,17 @@ scrape_configs:
 Map<String, Boolean> features = {"newUI": false, "betaSearch": true}
 Map<String, Boolean> getAllFeatures()
 Boolean getFeature(String featureName)
-void toggleFeature(String featureName, boolean enabled)
+toggleFeature(String featureName, boolean enabled)
 void removeFeature(String featureName)
-Требуется HTTP-управление флагами через Actuator.
+Требуется HTTP-управление флагами через Actuator. Изменение действует только
+на существующий флаг. Для отсутствующего имени клиент должен получить 404.
 ```
 
 `@Endpoint` описывает операции, которые Boot может экспонировать по HTTP и JMX. Поведение задаётся тремя видами операций, которые маппятся на HTTP-методы предсказуемо: `@ReadOperation` → `GET`, `@WriteOperation` → `POST`, `@DeleteOperation` → `DELETE`. Параметр, помеченный `@Selector`, становится сегментом пути (`/actuator/features/{name}`), а остальные параметры write-операции читаются из тела запроса.
 
 ```java
 @Component
-@Endpoint(id = "features")  // доступен как /actuator/features
+@Endpoint(id = "features")
 public class FeatureFlagEndpoint {
 
     private final Map<String, Boolean> features = new ConcurrentHashMap<>(Map.of(
@@ -1669,11 +1871,9 @@ public class FeatureFlagEndpoint {
     }
 
     @WriteOperation
-    public void toggleFeature(@Selector String featureName, boolean enabled) {
-        if (!features.containsKey(featureName)) {
-            throw new IllegalArgumentException("Unknown feature: " + featureName);
-        }
-        features.put(featureName, enabled);
+    public WebEndpointResponse<Void> toggleFeature(@Selector String featureName, boolean enabled) {
+        Boolean previous = features.replace(featureName, enabled);
+        return new WebEndpointResponse<>(previous == null ? 404 : 204);
     }
 
     @DeleteOperation
@@ -1682,6 +1882,8 @@ public class FeatureFlagEndpoint {
     }
 }
 ```
+
+`replace` обновляет только существующий ключ одной атомарной операцией. Если удаление произошло первым, запись не создаётся и POST возвращает 404. При успешной замене POST возвращает 204. В Q17 у `setFeature` другой контракт: он может создавать флаг. [ConcurrentHashMap.replace в Java 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html#replace(K,V))
 
 **Экспозиция для HTTP-примеров:**
 
@@ -1697,6 +1899,8 @@ management:
     cache-control:
       access: unrestricted
 ```
+
+Q17 и Q34 показывают альтернативные реализации одного ID `features`. Для этого примера зарегистрируйте только бин из Q34.
 
 **HTTP-запросы к эндпоинту:**
 
@@ -1725,6 +1929,10 @@ public class CacheControlEndpoint {
 
     private final CacheManager cacheManager;
 
+    public CacheControlEndpoint(CacheManager cacheManager) {
+        this.cacheManager = cacheManager;
+    }
+
     @ReadOperation(produces = MediaType.APPLICATION_JSON_VALUE)
     public List<String> listCaches() {
         return new ArrayList<>(cacheManager.getCacheNames());
@@ -1743,7 +1951,8 @@ public class CacheControlEndpoint {
 ```text
 Spring Boot 3.5 с Actuator слушает порт 8080. Отдельного management-порта нет.
 Нужно различить проверку работоспособности процесса и готовности принимать трафик
-после прогрева. Те же HTTP-проверки должны работать в Kubernetes и при локальном запуске.
+только после успешной загрузки обязательных данных в кэш. Прогрев может продолжаться,
+когда HTTP-сервер уже отвечает. Те же проверки нужны в Kubernetes и при локальном запуске.
 ```
 
 `Spring Boot Actuator` из коробки умеет отдавать раздельные эндпоинты для двух проб Kubernetes — `/actuator/health/liveness` и `/actuator/health/readiness` — реализованные как преднастроенные health-группы. Под капотом за них отвечают `ApplicationAvailability` и состояния `LivenessState`/`ReadinessState`, которые приложение может менять в том числе программно (например, переводить readiness в `REFUSING_TRAFFIC` на время прогрева).
@@ -1764,7 +1973,7 @@ management:
 
 При запуске в распознанной среде Kubernetes Spring Boot включает эти группы автоматически. Флаг в примере включает их и при локальном запуске.
 
-**Обязательный прогрев при старте.** Синхронный `ApplicationRunner` выполняется до автоматического перехода Boot в `ACCEPTING_TRAFFIC`. Если прогрев обязателен, дайте его ошибке прервать запуск. Если прогрев идёт асинхронно, добавьте его состояние отдельным индикатором в readiness-группу, поскольку переход Boot не ждёт фоновой задачи. Для изменения состояния уже работающего приложения предусмотрен `AvailabilityChangeEvent.publish(context, ReadinessState.REFUSING_TRAFFIC)`. [Spring Boot 3.5 Application Availability](https://docs.spring.io/spring-boot/3.5/reference/features/spring-application.html#features.spring-application.application-availability).
+**Обязательный прогрев при старте.** Синхронный `ApplicationRunner` выполняется до автоматического перехода Boot в `ACCEPTING_TRAFFIC`. В примере `preloadCache()` возвращает управление только после загрузки обязательных данных и выбрасывает исключение при ошибке, чтобы запуск завершился сбоем. Если прогрев идёт асинхронно, добавьте его состояние отдельным индикатором в readiness-группу, поскольку переход Boot не ждёт фоновой задачи. Для изменения состояния уже работающего приложения предусмотрен `AvailabilityChangeEvent.publish(context, ReadinessState.REFUSING_TRAFFIC)`. [Spring Boot 3.5 Application Availability](https://docs.spring.io/spring-boot/3.5/reference/features/spring-application.html#features.spring-application.application-availability).
 
 ```java
 @Bean
@@ -1799,13 +2008,20 @@ readinessProbe:
 |-------|----------|-----------------|
 | Liveness | `/health/liveness` | Контейнер перезапускается |
 | Readiness | `/health/readiness` | Трафик не направляется на pod |
-| Startup | `/health/liveness` | Даёт время на старт |
+| Startup | `/health/liveness`, если проверяем фазу liveness | После порога ошибок kubelet перезапускает контейнер |
 
 ## Q36. Как управлять уровнями логирования через `/actuator/loggers` в production?
 
+```text
+Boot 3.5.16, Logback. У логгера приложения configuredLevel=WARN, у его родителя
+INFO. Во время инцидента нужен DEBUG только для этого логгера.
+После диагностики нужно восстановить прежнее состояние. Кто может писать
+в эндпоинт и какой результат проверки подтвердит точный откат?
+```
+
 `/actuator/loggers` позволяет читать и динамически менять уровень логирования без перезапуска — незаменимо при диагностике инцидента в production, когда нужно временно поднять детализацию логов конкретного пакета. Это расширенная версия Q16 с акцентом на безопасную эксплуатацию.
 
-**Production-сценарий целиком:** через `POST` точечно включаем `DEBUG`/`TRACE` для проблемного пакета → воспроизводим проблему и собираем логи → сбрасываем явно заданный уровень пустым JSON `{}`. Ниже — полный набор операций и обязательная защита доступа.
+Перед диагностикой сохраните `configuredLevel` конкретного логгера из GET. Временно включите `DEBUG` или `TRACE`, соберите данные, восстановите прежний явный уровень и подтвердите результат повторным GET.
 
 **Включение:**
 
@@ -1851,22 +2067,26 @@ GET /actuator/loggers/com.cheatsheet.quiz.service
 
 **Изменение уровня логирования (POST):**
 
+Тот же запрос с `TRACE` подходит для более подробной диагностики, если её стоимость допустима.
+
 ```bash
 # Включить DEBUG для конкретного пакета
 curl -X POST http://localhost:8080/actuator/loggers/com.cheatsheet.quiz.service \
   -H "Content-Type: application/json" \
   -d '{"configuredLevel": "DEBUG"}'
 
-# Включить TRACE для Spring Security
-curl -X POST http://localhost:8080/actuator/loggers/org.springframework.security \
+# Вариант отката, если до диагностики configuredLevel был WARN
+curl -X POST http://localhost:8080/actuator/loggers/com.cheatsheet.quiz.service \
   -H "Content-Type: application/json" \
-  -d '{"configuredLevel": "TRACE"}'
+  -d '{"configuredLevel": "WARN"}'
 
-# Сбросить к настройкам по умолчанию
+# Другой вариант отката, если прежний configuredLevel был null
 curl -X POST http://localhost:8080/actuator/loggers/com.cheatsheet.quiz.service \
   -H "Content-Type: application/json" \
   -d '{}'
 ```
+
+Выберите одну из двух команд отката по сохранённому значению. Если до диагностики у логгера был явный `WARN`, а у родителя `INFO`, пустое тело в форме `{}` оставит логгер на `INFO`. При повторном GET проверьте `configuredLevel` и `effectiveLevel`.
 
 **Защита через Spring Security:**
 
@@ -1884,16 +2104,22 @@ curl -X POST http://localhost:8080/actuator/loggers/com.cheatsheet.quiz.service 
 
 ## Q37. Что нового в Observability Spring Boot 3 — Micrometer Tracing и @Observed?
 
+```text
+Метод createOrder с @Observed вызывается из другого Spring-бина.
+Нужно измерить длительность в registry и увидеть span в бэкенде трассировки.
+Какие компоненты отвечают за оба сигнала в Spring Boot 3.5?
+```
+
 Главное изменение в `Spring Boot 3`: трассировка переехала из `Spring Cloud Sleuth` (deprecated) в **`Micrometer Tracing`**, который стал стандартным механизмом. Вместе с ним появилась концепция `Observation` и аннотация `@Observed`, объединяющая метрики и трейсинг.
 
-**Зачем единый `Observation` API:** раньше метрику и span приходилось писать отдельно. Теперь один `@Observed`-метод порождает сразу обе сигнала — и таймер-метрику, и трейс-span — из одной точки инструментации. Это ключевая идея observability в Spring Boot 3: «измерил один раз — получил и метрику, и трейс».
+Один вызов метода с `@Observed` через Spring AOP создаёт Observation. Зарегистрированные обработчики могут использовать её для таймера и span. Набор сигналов определяется конфигурацией `ObservationRegistry`.
 
 ### Ключевые изменения:
 
 | Spring Boot 2 + Sleuth | Spring Boot 3 + Micrometer Tracing |
 |---|---|
 | `spring-cloud-starter-sleuth` | `micrometer-tracing-bridge-otel` |
-| `spring-cloud-sleuth-zipkin` | `opentelemetry-exporter-zipkin` |
+| `spring-cloud-sleuth-zipkin` | Экспортёр по протоколу коллектора, например `opentelemetry-exporter-otlp` для OTLP |
 | Ручная инструментация | `@Observed` + AOP |
 | `Tracer` из Brave | `Tracer` из Micrometer |
 
@@ -1901,15 +2127,18 @@ curl -X POST http://localhost:8080/actuator/loggers/com.cheatsheet.quiz.service 
 
 ```groovy
 implementation 'org.springframework.boot:spring-boot-starter-actuator'
-implementation 'io.micrometer:micrometer-tracing-bridge-otel'         // OTel bridge
-implementation 'io.opentelemetry.instrumentation:opentelemetry-spring-boot-starter'
-implementation 'io.micrometer:micrometer-registry-prometheus'          // Метрики
+implementation 'org.springframework.boot:spring-boot-starter-aop'
+implementation 'io.micrometer:micrometer-tracing-bridge-otel'
+implementation 'io.opentelemetry:opentelemetry-exporter-otlp'
+runtimeOnly 'io.micrometer:micrometer-registry-prometheus'
 ```
 
-### @Observed — декларативная инструментация:
+Этот вариант использует версии из BOM Boot 3.5. Настройте `management.otlp.tracing.endpoint=http://otel-collector:4318/v1/traces` и доступность OTLP/HTTP приёмника. [Boot 3.5 Tracing](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html)
+
+### Декларативная инструментация с @Observed
 
 ```java
-// Включить ObservationRegistry в контексте
+// ObservationRegistry предоставляет автоконфигурация Actuator
 @Configuration
 public class ObservabilityConfig {
     @Bean
@@ -1949,7 +2178,7 @@ public class PaymentService {
 }
 ```
 
-**Результат:** каждый `@Observed` метод создаёт **и трейс-спан, и метрику** (`{name}.seconds` timer). Данные доступны через `/actuator/metrics` и в Jaeger/Zipkin.
+С обработчиком метрик таймер называется `order.create` в registry и доступен по `/actuator/metrics/order.create` при экспозиции `metrics`. Prometheus преобразует имя отдельно, например в `order_create_seconds_count`. При активном обработчике трассировки и подходящем sampling span можно увидеть в бэкенде, настроенном за Collector.
 
 `ObservedAspect` требует Spring AOP и вызова через прокси. Какие данные появятся, зависит от зарегистрированных `ObservationHandler`. Метрики и трейсы требуют своих обработчиков, а экспорт span также зависит от sampling. [Spring Boot 3.5 Observability](https://docs.spring.io/spring-boot/3.5/reference/actuator/observability.html).
 
@@ -1957,20 +2186,44 @@ public class PaymentService {
 
 ## Q38. Как работают /actuator/heapdump и /actuator/threaddump в production?
 
+```text
+Boot 3.5.16 на Java 21. В первом инциденте занятая куча растёт после GC,
+во втором запросы зависают и есть подозрение на блокировку.
+Какой диагностический снимок нужен в каждом случае и что он покажет?
+```
+
 ### /actuator/heapdump
+
+В профиле диагностики Boot 3.5.16 разрешите чтение и экспонируйте оба ID. Пример использует отдельный порт 8081 на loopback для клиента в том же сетевом пространстве. Для обоих маршрутов задайте роль `ACTUATOR_ADMIN` в цепочке Q26. В штатной конфигурации Boot 3.5.16 доступ к `heapdump` по умолчанию равен `none`. [Свойства Boot 3.5](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/index.html)
+
+```yaml
+management:
+  server:
+    port: 8081
+    address: 127.0.0.1
+  endpoints:
+    web:
+      exposure:
+        include: health,heapdump,threaddump
+  endpoint:
+    heapdump:
+      access: read-only
+    threaddump:
+      access: read-only
+```
 
 Отдаёт бинарный дамп кучи. Формат зависит от JVM: HPROF на HotSpot, PHD на OpenJ9. [Actuator Heap Dump API](https://docs.spring.io/spring-boot/3.5/api/rest/actuator/heapdump.html).
 
 ```bash
 # Скачать heapdump
-curl -O http://localhost:8080/actuator/heapdump
+curl --fail --user ops -o heapdump http://127.0.0.1:8081/actuator/heapdump
 # Результат: heapdump (файл ~размер heap)
 
 # Анализ в Eclipse Memory Analyzer (MAT) или VisualVM
 ```
 
 **Когда использовать:**
-- OOM (OutOfMemoryError) уже произошёл или близко
+- `OutOfMemoryError` близок или уже был, но JVM и HTTP-эндпоинт ещё доступны
 - Подозрение на memory leak
 - При наличии алёрта на heap usage > 85%
 
@@ -1981,20 +2234,20 @@ curl -O http://localhost:8080/actuator/heapdump
 
 **Настройка безопасности:**
 ```java
-// Только для ADMIN через отдельный порт
-.requestMatchers("/actuator/heapdump").hasRole("ACTUATOR_ADMIN")
+.requestMatchers(EndpointRequest.to("heapdump", "threaddump"))
+    .hasRole("ACTUATOR_ADMIN")
 ```
 
 ### /actuator/threaddump
 
-Возвращает снимок состояния всех потоков JVM со стек-трейсами — то же, что даёт `jstack`, но по HTTP. Формат — текст (для чтения человеком) или JSON (для инструментов). Снятие thread dump обычно требует меньше ресурсов, чем дамп кучи.
+Возвращает снимок стеков и состояний платформенных потоков в текстовом формате или JSON. Boot 3.5.16 использует `ThreadMXBean.dumpAllThreads()`, а в Java 21 этот вызов охватывает платформенные потоки. Для расследования с виртуальными потоками используйте `jcmd <pid> Thread.dump_to_file -format=json <file>`. Снятие thread dump обычно требует меньше ресурсов, чем дамп кучи. [ThreadDumpEndpoint 3.5.16](https://raw.githubusercontent.com/spring-projects/spring-boot/v3.5.16/spring-boot-project/spring-boot-actuator/src/main/java/org/springframework/boot/actuate/management/ThreadDumpEndpoint.java) · [Java 21 ThreadMXBean](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/ThreadMXBean.html) · [JEP 444](https://openjdk.org/jeps/444#Observing-virtual-threads)
 
 ```bash
 # Текстовый формат (для человека)
-curl -H "Accept: text/plain" http://localhost:8080/actuator/threaddump
+curl --fail --user ops -H "Accept: text/plain" http://127.0.0.1:8081/actuator/threaddump
 
 # JSON формат
-curl -H "Accept: application/json" http://localhost:8080/actuator/threaddump
+curl --fail --user ops -H "Accept: application/json" http://127.0.0.1:8081/actuator/threaddump
 ```
 
 **Когда использовать:**
@@ -2010,10 +2263,10 @@ curl -H "Accept: application/json" http://localhost:8080/actuator/threaddump
 ## Q39. Как реализовать CompositeHealthContributor для группировки индикаторов?
 
 ```text
-У платёжного сервиса уже есть проверки PaymentGatewayHealthIndicator,
-FraudDetectionHealthIndicator и PaymentDatabaseHealthIndicator.
-В общем health-ответе они должны появиться под родителем paymentSystem.
-Имена дочерних проверок: gateway, fraud, database.
+У платёжного сервиса есть клиенты шлюза, антифрода и БД. Для них нужны проверки.
+В общем health-ответе проверки должны появиться только под веткой paymentSystem.
+Имена дочерних проверок: gateway, fraud, database. Каждую проверку выполняют
+один раз на запрос к общему health.
 ```
 
 `CompositeHealthContributor` собирает несколько индикаторов под одним родительским именем, создавая в `/health` вложенную структуру (`paymentSystem` → `gateway`, `fraud`, `database`). Это нужно, когда у вас есть логическая подсистема из нескольких зависимостей: вместо плоского списка из десятка компонентов получается осмысленная группировка, а статус подсистемы агрегируется автоматически по порядку статусов `StatusAggregator`.
@@ -2021,37 +2274,24 @@ FraudDetectionHealthIndicator и PaymentDatabaseHealthIndicator.
 ### Пример — группировка зависимостей Payment-сервиса:
 
 ```java
-@Component("paymentSystem")
-public class PaymentSystemHealthContributor implements CompositeHealthContributor {
+@Configuration(proxyBeanMethods = false)
+class PaymentHealthConfiguration {
 
-    private final Map<String, HealthContributor> contributors;
-
-    public PaymentSystemHealthContributor(
-            PaymentGatewayHealthIndicator gateway,
-            FraudDetectionHealthIndicator fraud,
-            PaymentDatabaseHealthIndicator db) {
-        this.contributors = Map.of(
-            "gateway",   gateway,
-            "fraud",     fraud,
-            "database",  db
-        );
-    }
-
-    @Override
-    public HealthContributor getContributor(String name) {
-        return contributors.get(name);
-    }
-
-    @Override
-    public Iterator<NamedContributor<HealthContributor>> iterator() {
-        return contributors.entrySet().stream()
-            .map(e -> NamedContributor.of(e.getKey(), e.getValue()))
-            .iterator();
+    @Bean("paymentSystem")
+    CompositeHealthContributor paymentSystem(
+            PaymentGatewayClient gateway, FraudClient fraud, PaymentDatabaseClient database) {
+        return CompositeHealthContributor.fromMap(Map.of(
+            "gateway", new PaymentGatewayHealthIndicator(gateway),
+            "fraud", new FraudDetectionHealthIndicator(fraud),
+            "database", new PaymentDatabaseHealthIndicator(database)
+        ));
     }
 }
 ```
 
-### Результат в /actuator/health:
+Классы индикаторов принимают обычных клиентов в конструкторах и реализуют `HealthIndicator`. Сами индикаторы создаются внутри композита и отдельно как бины не регистрируются.
+
+**Ответ `/actuator/health`**, если `paymentSystem` единственный корневой contributor и клиенту видны компоненты и детали:
 
 ```json
 {
@@ -2069,7 +2309,7 @@ public class PaymentSystemHealthContributor implements CompositeHealthContributo
 }
 ```
 
-Родитель агрегирует дочерние статусы по заданному порядку. Если дочерние индикаторы объявлены отдельными бинами `HealthContributor`, Boot может зарегистрировать их также на верхнем уровне. Пример JSON показывает вложенную часть ответа.
+Родитель агрегирует дочерние статусы по заданному порядку. Если дочерние индикаторы объявлены отдельными бинами `HealthContributor`, Boot может зарегистрировать их также на верхнем уровне. Тогда запрос к корню может выполнить ту же проверку и в верхнеуровневой записи, и в композите. В приложении со стандартными проверками, например `diskSpace`, появятся и другие допустимые корневые ветки.
 
 ### Кастомная стратегия агрегации:
 
@@ -2085,6 +2325,13 @@ public StatusAggregator statusAggregator() {
 
 ## Q40. Как использовать @Timed и MeterRegistry для экспорта метрик в Prometheus?
 
+```text
+Для сервиса нужны длительность чтения заказа, число успешных созданий
+и текущий остаток. При ошибке создания счётчик успехов расти не должен.
+Остаток сначала равен 12, затем 7. Все показатели собирает один Prometheus.
+Как записывать и публиковать эти три величины?
+```
+
 Этот вопрос объединяет два подхода к инструментации (декларативный `@Timed` и программный `MeterRegistry`) и показывает, как результат доезжает до Prometheus. Выбор подхода: `@Timed` — для простого замера времени методов; `MeterRegistry` — когда нужны счётчики, gauge или динамические теги из бизнес-данных.
 
 ### @Timed — декларативная запись времени:
@@ -2096,7 +2343,6 @@ public class OrderController {
     @GetMapping("/orders/{id}")
     @Timed(value = "order.fetch",
            description = "Time to fetch order",
-           percentiles = {0.5, 0.95, 0.99},
            histogram = true,
            extraTags = {"component", "order-controller"})
     public Order getOrder(@PathVariable Long id) {
@@ -2124,18 +2370,17 @@ public class OrderService {
     private final MeterRegistry meterRegistry;
 
     public Order createOrder(CreateOrderRequest request) {
-        // Counter — счётчик событий
+        Order order = Timer.builder("order.processing.time")
+            .description("Order processing duration")
+            .tag("region", request.getRegion())
+            .publishPercentileHistogram()
+            .register(meterRegistry)
+            .record(() -> processOrder(request));
+
         meterRegistry.counter("orders.created",
             "status", "success",
             "payment_method", request.getPaymentMethod()).increment();
-
-        // Timer — измерение времени
-        return Timer.builder("order.processing.time")
-            .description("Order processing duration")
-            .tag("region", request.getRegion())
-            .publishPercentiles(0.5, 0.95, 0.99)
-            .register(meterRegistry)
-            .record(() -> processOrder(request));
+        return order;
     }
 
     private final AtomicInteger inventoryLevel = new AtomicInteger();
@@ -2152,7 +2397,9 @@ public class OrderService {
 }
 ```
 
-### Prometheus scrape:
+Счётчик измеряет успешные возвраты `processOrder`. Если фактический commit происходит позже, для метрики подтверждённых заказов инкремент нужен после подтверждения транзакции. Для общего p95 по репликам суммируйте скорости классических бакетов по `le` и применяйте `histogram_quantile`. Для Prometheus Java Client 1.x используйте в этой серии histogram без клиентских квантилей под тем же именем. [Micrometer Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html)
+
+### Prometheus scrape
 
 ```yaml
 # prometheus.yml
@@ -2182,11 +2429,18 @@ management:
         "[http.server.requests]": 50ms, 100ms, 200ms, 500ms
 ```
 
-Зарегистрируйте Gauge один раз при инициализации. Он читает локальное значение без обращения к БД во время scrape. Идентификатор товара создавал бы отдельный временной ряд для каждого значения, поэтому его здесь нет.
+Зарегистрируйте Gauge один раз при инициализации. Он читает локальное значение без обращения к БД во время scrape. После `recordInventoryLevel(12)` и затем `recordInventoryLevel(7)` следующий scrape отдаст `inventory_level 7`. Идентификатор товара создавал бы отдельный временной ряд для каждого значения, поэтому его здесь нет.
 
 ---
 
 ## Q41. Как настроить безопасность Actuator-эндпоинтов в production (whitelist)?
+
+```text
+Boot 3.5.16. Приложение слушает 8080, management слушает 8081.
+Пробам нужны только два health-маршрута, сборщику нужна выдача метрик,
+оператору нужны info и управление логгерами. Остальные management-данные
+не должны быть доступны по HTTP. Какие настройки нужны на каждом уровне?
+```
 
 Защита Actuator в production строится по принципу **эшелонированной обороны (defense-in-depth)** — несколько независимых слоёв, каждый из которых страхует остальные:
 
@@ -2196,27 +2450,30 @@ management:
 
 Экспозиция, авторизация и сетевые правила применяются независимо.
 
-### Минимальный whitelist для production:
+### Пример списка HTTP-экспозиции
 
 ```yaml
 management:
   endpoints:
     web:
       exposure:
-        # Только необходимые эндпоинты
         include: health, info, prometheus, loggers
-        # НЕ открывать: env, beans, mappings, heapdump, shutdown, configprops
   endpoint:
     health:
       show-details: when-authorized
       show-components: when-authorized
+      roles: ACTUATOR_ADMIN
+      probes:
+        enabled: true
     loggers:
       access: unrestricted
   server:
-    port: 8081  # Actuator на отдельном порту (закрытом снаружи)
+    port: 8081
 ```
 
-### Spring Security конфигурация:
+Порт 8081 выделен для Actuator. Границу доступа задают сетевые правила и авторизация.
+
+### Цепочка Spring Security для Actuator
 
 ```java
 @Configuration
@@ -2229,16 +2486,16 @@ public class ActuatorSecurityConfig {
         http
             .securityMatcher(EndpointRequest.toAnyEndpoint())
             .authorizeHttpRequests(auth -> auth
-                // Kubernetes probes — без аутентификации
-                .requestMatchers(EndpointRequest.to(
-                    HealthEndpoint.class)).permitAll()
-                // Prometheus scrape — network-level защита или basic auth
+                .requestMatchers(HttpMethod.GET,
+                    "/actuator/health/liveness", "/actuator/health/readiness")
+                    .permitAll()
+                // Prometheus требует отдельной роли
                 .requestMatchers(EndpointRequest.to(
                     PrometheusScrapeEndpoint.class)).hasRole("PROMETHEUS")
                 // Изменение логгеров — только admin
                 .requestMatchers(HttpMethod.POST,
                     "/actuator/loggers/**").hasRole("ACTUATOR_ADMIN")
-                // Остальные эндпоинты — только ops-команда
+                // Остальные маршруты, включая корневой health, требуют роли
                 .anyRequest().hasRole("ACTUATOR_ADMIN")
             )
             .httpBasic(Customizer.withDefaults());
@@ -2247,11 +2504,11 @@ public class ActuatorSecurityConfig {
 }
 ```
 
-### Защита через network policy (Kubernetes):
+Здесь анонимно открыты только два точных пути проб при стандартном префиксе и без контекстного пути. `EndpointRequest.to(HealthEndpoint.class).permitAll()` охватил бы все маршруты `health`. Роль для деталей задаёт свойство `management.endpoint.health.roles`. При смене путей обновите правила для проб и POST к логгерам. [Boot 3.5 Health Security](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.health.security)
+
+### Сетевые правила Kubernetes
 
 ```yaml
-# Actuator-порт 8081 закрыт для ingress-трафика
-# Допускает Pod из namespace с нужной меткой
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -2260,20 +2517,31 @@ spec:
   podSelector:
     matchLabels:
       app: my-app
+  policyTypes: [Ingress]
   ingress:
-    - ports: [{port: 8080}]  # App port — открыт всем
-    - ports: [{port: 8081}]  # Actuator — от Pod разрешённого namespace
+    - ports: [{port: 8080}]
+    - ports: [{port: 8081}]
       from:
         - namespaceSelector:
             matchLabels:
-              name: monitoring
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app: prometheus
 ```
 
-Для остальных URL нужна отдельная цепочка. CSRF остаётся включённым. Для POST к `loggers` учитывайте CSRF-токен или настройте узкое исключение после выбора модели аутентификации. Один `namespaceSelector` разрешает доступ всем подходящим Pod в namespace. Для ограничения конкретными Pod добавьте `podSelector` в тот же элемент `from`.
+Для остальных URL нужна отдельная цепочка. CSRF остаётся включённым. Для POST к `loggers` учитывайте CSRF-токен или настройте узкое исключение после выбора модели аутентификации. Правила действуют при поддержке NetworkPolicy сетевым плагином. Создайте политику в namespace приложения, где целевые Pod имеют метку `app: my-app`. Для 8081 в одном элементе `from` пересекаются namespace `monitoring` и метка Pod `app: prometheus`. Правило разрешает вход на 8080 без ограничения источника. Политики складываются: другое правило для тех же Pod может дополнительно разрешить 8081. Стандарт отдельно допускает вход с узла, на котором работает Pod, что важно для kubelet. Проверьте маршрутизацию и ограничения с реальными клиентами в кластере. [Kubernetes NetworkPolicy](https://kubernetes.io/docs/concepts/services-networking/network-policies/)
 
 ---
 
 ## Q42. Liveness vs Readiness vs Startup проба Kubernetes — в чём разница?
+
+```text
+Pod на Boot 3.5.16 запускается медленно. HTTP-сервер начинает отвечать,
+пока обязательный прогрев ещё идёт. После допуска трафика возможны
+временная неготовность и зависание процесса. Какую реакцию kubelet
+нужно задать для каждой фазы?
+```
 
 Все три пробы Kubernetes отвечают на разные вопросы и приводят к разным действиям — путать их опасно. Главное различие: **liveness после порога ошибок приводит к перезапуску контейнера, readiness меняет готовность Pod, а startup откладывает две другие пробы до успешного запуска.**
 
@@ -2285,13 +2553,13 @@ spec:
 | **Readiness** | Готов ли принимать трафик? | Исключить из Service endpoints | После старта, всё время |
 | **Startup** | Запустился ли? | Перезапуск контейнера после `failureThreshold` | Только при старте |
 
-**Типичная ошибка:** включать проверку внешних зависимостей (БД, соседний сервис) в **liveness**. Если БД ненадолго недоступна, liveness начнёт падать и Kubernetes перезапустит все pod'ы — каскадный рестарт вместо ожидания. Внешние зависимости — это про **readiness** (временно не принимаем трафик), а liveness должна проверять только «жив ли сам процесс».
+**Типичная ошибка:** включать проверку внешних зависимостей (БД, соседний сервис) в **liveness**. При общем отказе БД такая проверка может вызвать каскадный перезапуск контейнеров. Для readiness решите, способен ли экземпляр обслуживать запросы при отказе. При рабочем fallback общая БД может не влиять на готовность. Если включить общую БД в readiness, один отказ может одновременно убрать из балансировки все реплики.
 
 **Зачем startup-проба:** у медленно стартующих приложений liveness с большим `initialDelaySeconds` либо убивает их слишком рано, либо слишком долго не замечает реальные зависания. Startup-проба решает дилемму: она «держит» liveness/readiness до успешного старта, а после — отдаёт управление им с короткими интервалами.
 
 ### Spring Boot Actuator и Kubernetes:
 
-`Spring Boot` автоматически активирует `/health/liveness` и `/health/readiness` при запуске в Kubernetes (`KUBERNETES_SERVICE_HOST` env var) или через:
+Boot 3.5 автоматически включает группы liveness и readiness при обнаружении Kubernetes. Следующий фрагмент включает группы также локально и добавляет `/livez` и `/readyz` на прикладном порту.
 
 ```yaml
 management:
@@ -2299,14 +2567,12 @@ management:
     health:
       probes:
         enabled: true
-  health:
-    livenessstate:
-      enabled: true
-    readinessstate:
-      enabled: true
+        add-additional-paths: true
 ```
 
-### Kubernetes deployment конфигурация:
+Пробы на отдельном management-порту могут успешно отвечать, когда прикладной коннектор недоступен. Поэтому здесь kubelet проверяет основной порт 8080, а management остаётся на 8081. Если настроена Spring Security, разрешите kubelet доступ к двум путям на основном порту. [Boot 3.5 Kubernetes Probes](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes)
+
+### Фрагмент конфигурации Pod
 
 ```yaml
 spec:
@@ -2318,23 +2584,23 @@ spec:
 
       startupProbe:             # Даёт время на инициализацию
         httpGet:
-          path: /actuator/health/liveness
-          port: 8081
-        failureThreshold: 30    # 30 * 10s = 5 минут максимум
+          path: /livez
+          port: 8080
+        failureThreshold: 30    # бюджет порядка 5 минут
         periodSeconds: 10
 
-      livenessProbe:            # После старта — проверяем живость
+      livenessProbe:            # Проверка живости после startup
         httpGet:
-          path: /actuator/health/liveness
-          port: 8081
-        initialDelaySeconds: 0  # Startup probe уже убедился что стартовал
+          path: /livez
+          port: 8080
+        initialDelaySeconds: 0
         periodSeconds: 10
         failureThreshold: 3
 
       readinessProbe:           # Готовность принимать трафик
         httpGet:
-          path: /actuator/health/readiness
-          port: 8081
+          path: /readyz
+          port: 8080
         initialDelaySeconds: 0
         periodSeconds: 5
         failureThreshold: 3
@@ -2344,15 +2610,22 @@ spec:
 
 ```java
 @Service
-@RequiredArgsConstructor
 public class WarmupService implements ApplicationRunner {
+
+    private final DataLoader dataLoader;
+
+    public WarmupService(DataLoader dataLoader) {
+        this.dataLoader = dataLoader;
+    }
 
     @Override
     public void run(ApplicationArguments args) throws Exception {
-        warmUpCache(); // Boot выставит ACCEPTING_TRAFFIC после завершения runners
+        dataLoader.preloadCache();
     }
 }
 ```
+
+Boot переводит liveness в `CORRECT` до вызова runners. Поэтому startup на `/livez` может пройти, пока `preloadCache()` ещё выполняется. `/readyz` остаётся неуспешной до завершения синхронного прогрева и перехода readiness в `ACCEPTING_TRAFFIC`. Если startup должна ждать именно прогрева, используйте маршрут, который проверяет его завершение, и задайте ему соответствующий бюджет. [Порядок событий запуска в Boot 3.5](https://docs.spring.io/spring-boot/3.5/reference/features/spring-application.html#features.spring-application.application-events-and-listeners)
 
 HTTP-проба считает успехом статусы 200–399. Readiness отмечает Pod как неготовый, когда достигнут порог ошибок, без перезапуска контейнера. [Kubernetes Probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/).
 
@@ -2423,10 +2696,11 @@ Spring Boot App
 ## Q44. Как найти медленный этап запуска через ApplicationStartup и /actuator/startup?
 
 ```text
-Spring Boot 3.5 запускает сервис 40 секунд. Нужна разбивка по шагам запуска.
-Отдельный сценарий диагностики: шаги уже накоплены, startup экспонирован
-по HTTP, GET и POST к /actuator/startup разрешены для клиента. Запросы
-выполняются последовательно: GET, POST, GET. Других обращений к эндпоинту и новых шагов между запросами нет.
+Spring Boot 3.5.16 запускает сервис 40 секунд. Нужна разбивка по шагам запуска.
+Отдельный сценарий: буфер уже содержит шаги. GET и POST к /actuator/startup разрешены.
+management.endpoint.startup.cache.time-to-live=0s
+Запросы выполняются последовательно: GET, POST, GET. Новых шагов и других
+обращений к эндпоинту между запросами нет. Что вернёт каждый запрос?
 ```
 
 `ApplicationStartup` записывает **шаги запуска** (`StartupStep`) с временем и тегами. По умолчанию реализация Spring Framework не сохраняет эти шаги, поэтому одного Actuator недостаточно. Для JSON-диагностики настройте `BufferingApplicationStartup` **до** вызова `run()` и откройте эндпоинт `startup`:
@@ -2440,9 +2714,12 @@ app.run(args);
 ```properties
 management.endpoints.web.exposure.include=health,startup
 management.endpoint.startup.access=unrestricted
+management.endpoint.startup.cache.time-to-live=0s
 ```
 
 `GET /actuator/startup` возвращает снимок накопленных шагов, `POST /actuator/startup` возвращает их и **очищает буфер**. Первый GET и следующий POST в условии возвращают один набор шагов, а последний GET возвращает пустой список событий. В примере `unrestricted` разрешает операции чтения и записи, если глобальный `max-permitted` их не ограничивает. При `read-only` доступен GET, а POST отсутствует среди операций. Экспозиция открывает маршрут. Авторизация и, если применяется, CSRF проверяются отдельно. [Уровни доступа Actuator](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.access).
+
+**Отдельный сценарий с положительным TTL.** При `time-to-live=10s` первый GET кеширует снимок. POST возвращает и удаляет шаги из буфера, запись кеша GET сохраняется. Второй GET в пределах TTL вернёт первый снимок, хотя буфер уже пуст. После истечения TTL GET покажет пустой список, если новых шагов не было. [StartupEndpoint 3.5.16](https://raw.githubusercontent.com/spring-projects/spring-boot/v3.5.16/spring-boot-project/spring-boot-actuator/src/main/java/org/springframework/boot/actuate/startup/StartupEndpoint.java#L52) · [Кеширование READ в 3.5.16](https://raw.githubusercontent.com/spring-projects/spring-boot/v3.5.16/spring-boot-project/spring-boot-actuator/src/main/java/org/springframework/boot/actuate/endpoint/invoker/cache/CachingOperationInvokerAdvisor.java#L37)
 
 В ответе есть длительность шага, его имя, `id`/`parentId` и теги: так можно найти, например, дорогую инициализацию бина или сканирование пакетов. Буфер ограничен ёмкостью: когда она исчерпана, новые шаги не записываются. Эндпоинт по умолчанию не открыт по HTTP (обычно открыт только `health`); доступ к деталям запуска надо защищать как к диагностическим данным. [Spring Boot: Application Startup tracking](https://docs.spring.io/spring-boot/reference/features/spring-application.html), [Actuator startup API](https://docs.spring.io/spring-boot/api/rest/actuator/startup.html).
 
