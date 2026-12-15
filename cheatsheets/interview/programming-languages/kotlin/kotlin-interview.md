@@ -15,11 +15,13 @@ aliases:
 prerequisites:
   - "[[kotlin-basics]]"
 next: []
-updated: "2026-11-05"
+updated: "2026-12-13"
 ---
 # Вопросы на собеседовании: `Kotlin`
 
 Комплексное руководство по вопросам собеседования на тему `Kotlin` для `Senior Java/Kotlin Developer`. Включает детальные объяснения концепций, практические примеры на `Kotlin/JVM`, best practices и troubleshooting.
+
+Основные примеры рассчитаны на Kotlin/JVM 2.4.10 с обычными опциями компилятора. Сравнение с Java использует Java 21. Для корутин используется `kotlinx.coroutines` 1.10.2. Другие режимы и версии указаны в самих заданиях.
 
 ## Полезные ссылки
 
@@ -116,7 +118,15 @@ updated: "2026-11-05"
 
 ## Q1. (!) Что такое `Kotlin` и почему он стал популярен?
 
-`Kotlin` — статически типизированный язык от `JetBrains`, компилируемый под несколько платформ: `JVM`, `JavaScript` и `Native`. С 2019 года Google рекомендует его как основной язык для Android-разработки.
+```text
+Сервис скидок на Java 21 уже публикует интерфейс Discount. Команда хочет реализовать
+один тариф на Kotlin/JVM 2.4.10 и оставить Java-клиента. Другой модуль нужен в
+браузере и iOS. Что можно перенести по частям и какие цели компиляции доступны?
+```
+
+**Разбор примера.** Например, Java-интерфейс `Discount` с методом `int apply(int amount)` может реализовать `class Fixed : Discount { override fun apply(amount: Int) = amount - 5 }`. Прежний Java-клиент вызывает `new Fixed().apply(100)` и получает `95`. Сборка должна включать Kotlin и требуемые runtime-зависимости, а байткод должен подходить целевой JVM. Для браузера есть Kotlin/JS и Kotlin/Wasm, для iOS используется Kotlin/Native. Общий код ограничен API выбранных целей. [Java interop](https://kotlinlang.org/docs/java-to-kotlin-interop.html), [цели Kotlin Multiplatform](https://kotlinlang.org/docs/multiplatform/multiplatform-dsl-reference.html#targets), [Android Kotlin-first](https://developer.android.com/kotlin/first).
+
+`Kotlin`, статически типизированный язык от JetBrains, поддерживает цели `JVM`, `JavaScript`, `Native` и `WebAssembly`. С 2019 года Google рекомендует его как основной язык для Android-разработки.
 
 Популярность языка объясняется сочетанием прагматичных решений: nullable-типы, лаконичные конструкции и возможность постепенно внедрять Kotlin в проекты на JVM. Эти средства снижают риск отдельных ошибок, но не устраняют их автоматически. Главные причины:
 
@@ -126,11 +136,19 @@ updated: "2026-11-05"
 | **Лаконичность** | Вывод типов, свойства и data-классы сокращают повторяющийся код |
 | **Интероп с Java** | Код Kotlin/JVM может вызывать Java-код и наоборот; границы API нужно проверять |
 | **Корутины** | Язык поддерживает `suspend`; большинство средств запуска даёт `kotlinx.coroutines` |
-| **Multiplatform** | Один код для JVM, JS, iOS, Desktop |
+| **Multiplatform** | Общий код для выбранных целей, отдельный код для платформенных API |
 
 Ключевой практический аргумент — постепенная миграция. `Kotlin/JVM` компилируется в байткод JVM и поддерживает двусторонние вызовы с Java ([Spring Boot](../../frameworks/spring/spring-boot-interview.md), `Hibernate`, `Gradle` с Kotlin DSL). Kotlin-классы можно добавлять по одному, проверяя совместимость публичного API и nullability.
 
 ## Q2. (!) В чём ключевые отличия Kotlin от Java?
+
+```text
+Сравните Kotlin/JVM 2.4.10 и Java 21. У пользователя обязательное имя и необязательная
+почта. Записи сравнивают по данным, иногда нужен другой экземпляр с новым именем.
+Java позволяет использовать record и аннотации nullability. Что меняет каждый язык?
+```
+
+**Разбор примера.** В Kotlin `data class User(val name: String, val email: String?)` различает типы статически и даёт `user.copy(name = "Lin")`. В Java 21 `record User(String name, String email) {}` тоже получает сравнение по компонентам и аксессоры. Для обязательного имени можно добавить проверку `Objects.requireNonNull(name)` в компактный конструктор, а для копии вызвать конструктор с новым именем и прежним `user.email()`. Аннотации помогают внешнему анализу Java. [Data classes](https://kotlinlang.org/docs/data-classes.html), [JLS 21, record](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.10).
 
 Kotlin добавляет nullable-типы и smart cast, сокращает повторяющийся код через свойства и data-классы, а также поддерживает функции расширения и `suspend`. Эти механизмы отличаются от Java по контрактам, а не только по синтаксису.
 
@@ -143,19 +161,41 @@ Kotlin добавляет nullable-типы и smart cast, сокращает п
 | Проверка типа | Smart cast после проверки при стабильном значении | Pattern matching для ряда проверок типа |
 | По умолчанию | Классы `final`, свойства с `val` или `var` | Обычные классы не `final`, поля зависят от объявления |
 | Scope-функции | `let`, `run`, `apply`, `also`, `with` | Нет |
-| Singleton | `object` declaration | Ручная реализация |
+| Singleton | `object` declaration | Например, enum с одной константой |
 
-```kotlin
-// Kotlin: 1 строка
-data class User(val name: String, val age: Int)
+```text
+Kotlin: data class User(val name: String, val email: String?)
 
-// Java: ~50 строк (без record/lombok)
-// equals, hashCode, toString, getters, constructor...
+Java 21: record User(String name, String email) {
+    User { java.util.Objects.requireNonNull(name); }
+}
+
+У обеих записей есть равенство по данным. При копировании с новым именем
+Kotlin подставляет прежнюю почту, если параметр email не передан в copy().
 ```
 
 Подробнее о совместимости — [интероп Kotlin и Java](kotlin-interop-java-interview.md).
 
 ## Q3. Какова система типов в Kotlin?
+
+```kotlin
+fun stop(): Nothing = error("missing")
+fun label(input: String?): String = input ?: stop()
+fun note(): Unit = Unit
+fun accept(x: Any?) = x
+// Какие из accept(1), accept(null), accept(note()) допустимы?
+// Почему тело label подходит для String? Примет ли параметр Any значение null?
+```
+
+```mermaid
+graph LR
+    A["1"] --> P["accept(x: Any?)"]
+    B["null"] --> P
+    C["note()"] --> P
+    D["input: String?"] --> L["label(input)"]
+```
+
+**Разбор примера.** Все три вызова `accept` допустимы. `Any` принимает `1` и `Unit`, а для `null` нужен `Any?`. Если `input` равен `null`, `stop()` бросает исключение, поэтому у `label` любой нормально возвращённый результат имеет тип `String`. На JVM `Int` в параметре `Any?` представлен объектом, а в обычном параметре `Int` может быть `int`. [Система типов](https://kotlinlang.org/spec/type-system.html), [числа на JVM](https://kotlinlang.org/docs/numbers.html#boxing-and-caching-numbers-on-the-java-virtual-machine).
 
 Система типов Kotlin не разделяет «примитивы» и «объекты» так, как Java: `Int`, `Boolean` и `Char` участвуют в общей системе типов. `Any` — верхний тип для ненулевых значений, `Any?` включает также `null`. На JVM представление может быть примитивным или объектным в зависимости от контекста, поэтому стоимость упаковки нужно учитывать отдельно.
 
@@ -166,7 +206,7 @@ graph TD
     Any --> String
     Any --> Boolean
     Any --> Char
-    Any --> Unit["Unit (аналог void)"]
+    Any --> Unit["Unit (одно значение)"]
     Number --> Int
     Number --> Long
     Number --> Double
@@ -174,7 +214,7 @@ graph TD
     Any --> Collection
     Collection --> List
     Collection --> Set
-    Collection --> Map
+    Any --> Map
     Nothing["Nothing — подтип всех типов"]
 ```
 
@@ -183,17 +223,29 @@ graph TD
 - **`Any`** — верхний тип для ненулевых значений; для nullable-значений используют `Any?`. Это не прямой эквивалент всего API `java.lang.Object`.
 - **`Unit`** — аналог `void`, но это полноценный тип-singleton с единственным значением. Благодаря этому функцию, возвращающую `Unit`, можно подставлять туда, где ожидается значение (например, в обобщённый код).
 - **`Nothing`** — подтип сразу всех типов. Функция, возвращающая `Nothing`, никогда не завершается нормально (`throw` или бесконечный цикл). Это позволяет компилятору понимать, что после вызова такой функции код недостижим — отсюда смарт-каст в примере ниже.
-- **Nullable-типы** — `String` и `String?` это два разных типа: `String?` = «либо `String`, либо `null`». Различие проверяется компилятором, а не в рантайме.
+- **Nullable-типы.** `String?` допускает строки и `null`. У `String` такого значения нет. Компилятор проверяет использование этих типов. На границах JVM возможны также проверки во время выполнения.
 
 ```kotlin
 fun fail(message: String): Nothing {
     throw IllegalArgumentException(message)
 }
 
-val result: String = input ?: fail("input is null") // компилируется!
+fun demand(input: String?): String = input ?: fail("input is null")
 ```
 
 ## Q4. (!) Как реализована null-safety в Kotlin?
+
+```kotlin
+class Box(var text: String?)
+fun fromBox(b: Box): Int {
+    if (b.text != null) return b.text.length
+    return 0
+}
+// Kotlin/JVM 2.4.10. Сравните с таким же if для локального параметра s: String?.
+// Что компилируется и как сохранить контракт fromBox?
+```
+
+**Разбор примера.** У локального параметра `s` проверка `s != null` позволяет читать `s.length` в ветви. `b.text` является изменяемым свойством. Его повторное чтение может дать другое значение, поэтому компилятор отклонит smart cast. `return b.text?.length ?: 0` читает свойство один раз. Для более сложной ветви сохраните значение в локальном `val` и проверяйте его. [Smart cast prerequisites](https://kotlinlang.org/docs/typecasts.html#smart-cast-prerequisites).
 
 Nullability входит в статическую систему типов: `String` не допускает `null`, а `String?` допускает. Потенциально nullable-значение нельзя напрямую использовать как ненулевой receiver, например читать его `length`. Нужны доказательство ненулевости для smart cast, безопасный вызов `?.` либо явное утверждение `!!`, которое проверяется уже во время выполнения.
 
@@ -229,6 +281,15 @@ Null-safety снижает риск NPE, но не исключает его п�
 
 ## Q5. В чём разница между `?.` и `!!`?
 
+```kotlin
+fun first(s: String?) = s?.take(1)
+fun second(s: String?) = s!!.take(1)
+// Kotlin/JVM 2.4.10. Вызовите каждую функцию отдельно с null и "Ada".
+// Какие результаты, типы и исключения получатся?
+```
+
+**Разбор примера.** С `"Ada"` обе функции возвращают `"A"`. Тип результата `first` равен `String?`, а `second` возвращает `String` при успешном завершении. Для `null` первая возвращает `null`, вторая бросает `NullPointerException` до вызова `take`.
+
 Оба оператора применяют к значению, которое может быть `null`. `?.` пропускает вызов при `null` и возвращает `null`; `!!` утверждает, что значение не `null`, и при ошибочном предположении выбрасывает исключение.
 
 **Оператор безопасного вызова `?.`** — если объект `null`, выражение возвращает `null` без исключений:
@@ -249,6 +310,17 @@ println(name!!.length)   // NullPointerException!
 Выбирайте `?.`, когда отсутствие значения — нормальный сценарий. `!!` уместен, если ненулевое значение гарантирует инвариант, который компилятор не может доказать, и нарушение инварианта должно немедленно обнаружиться. Когда нужно явно описать ошибку или запасной путь, используйте `?:`, `requireNotNull`, `checkNotNull` либо ранний `return`. [Kotlin Null safety](https://kotlinlang.org/docs/null-safety.html), [Kotlin 1.4](https://kotlinlang.org/docs/whatsnew14.html).
 
 ## Q6. Что такое оператор Элвис `?:` и `let` для работы с null?
+
+```kotlin
+fun probe(s: String?) {
+    println(s.let { println("plain"); it?.takeIf(String::isNotBlank) })
+    println(s?.let { println("safe"); it.takeIf(String::isNotBlank) }
+        ?: run { println("fallback"); "?" })
+}
+// Проследите вызовы probe(null), probe(" "), probe("Ada") по отдельности.
+```
+
+**Разбор примера.** `probe(null)` печатает `plain → null → fallback → ?`, `probe(" ")` печатает `plain → null → safe → fallback → ?`, `probe("Ada")` печатает `plain → Ada → safe → Ada`. Обычный `let` выполняется во всех трёх случаях. При пробеле безопасный вызов выполняет блок, но его результат тоже приводит к запасной ветви.
 
 `?:` выбирает левое значение, если оно не null, иначе вычисляет правое выражение. Правая часть вычисляется **только при null слева**; это может быть запасное значение, `throw` или ранний `return`.
 
@@ -286,6 +358,15 @@ fun main() {
 
 ## Q7. (!) Что такое лямбда-выражения и функциональные типы?
 
+```kotlin
+val twice: (Int) -> Int = { it * 2 }
+val suffix: StringBuilder.() -> Unit = { append("!") }
+// Чему равен listOf(2, 3).map(twice)? Что напечатает b после b.suffix(),
+// если b = StringBuilder("Hi")? Что доступно в каждом блоке?
+```
+
+**Разбор примера.** `map(twice)` возвращает `[4, 6]`. `twice` принимает `Int`, доступный как `it`. `suffix` получает `StringBuilder` как `this` и возвращает `Unit`. После вызова `b.suffix()` строка в буфере равна `Hi!`. [Функциональные типы](https://kotlinlang.org/docs/lambdas.html#function-types).
+
 Лямбда-выражение — это анонимная функция, записанная как значение, которое можно сохранить в переменную, передать в другую функцию или вернуть из неё. Это возможно потому, что в Kotlin функции — **граждане первого класса**: у функций есть собственные типы (функциональные типы вида `(Int, Int) -> Int`), и переменная такого типа хранит вызываемое значение.
 
 ```kotlin
@@ -306,7 +387,7 @@ val positives = listOf(-1, 2, -3, 4).filter(::isPositive)
 Функциональный тип с `receiver` — основа для DSL (подробнее в [DSL в Kotlin](kotlin-dsl-interview.md)):
 
 ```kotlin
-// Тип: String.() -> Unit — лямбда с receiver String
+// Тип: StringBuilder.() -> Unit
 fun buildGreeting(block: StringBuilder.() -> Unit): String {
     return StringBuilder().apply(block).toString()
 }
@@ -318,6 +399,16 @@ val greeting = buildGreeting {
 ```
 
 ## Q8. Что такое функции высшего порядка?
+
+```kotlin
+fun evaluate(x: Int, f: (Int) -> Int) = f(x)
+fun scale(factor: Int): (Int) -> Int = { it * factor }
+fun sum(x: Int, y: Int) = x + y
+// Какие функции относятся к высшему порядку?
+// Что даст evaluate(5, scale(3)) и откуда берётся множитель?
+```
+
+**Разбор примера.** `evaluate` принимает функциональное значение, `scale` его возвращает, а `sum` работает только с числами. `scale(3)` возвращает лямбду, захватывающую `factor = 3`, поэтому `evaluate(5, scale(3))` даёт `15`.
 
 Функция высшего порядка (higher-order function, HOF) — это функция, которая принимает другую функцию как параметр или возвращает функцию. Возможно это благодаря тому, что функции в Kotlin — значения первого класса (см. Q7). HOF — основа декларативного стиля: вместо ручного цикла вы описываете «что сделать с элементом», а как именно его обойти, решает сама функция.
 
@@ -340,13 +431,25 @@ println(triple(5))  // 15
 
 ## Q9. (!) Что такое функции расширения и как они работают?
 
+```kotlin
+open class Shape { open fun draw() = "base" }
+class Circle : Shape() { override fun draw() = "round" }
+fun Shape.name() = "shape"
+fun Circle.name() = "circle"
+val s: Shape = Circle()
+val c = Circle()
+// Что вернут s.name(), c.name() и s.draw()?
+```
+
+**Разбор примера.** `s.name()` равно `"shape"`, `c.name()` равно `"circle"`. При выборе перегрузки расширения компилятор использует статический тип receiver. `s.draw()` равно `"round"` благодаря виртуальному вызову члена `Circle`. [Extensions](https://kotlinlang.org/docs/extensions.html#extensions-are-resolved-statically).
+
 Функции расширения (extension functions) позволяют «дописать» новый метод к уже существующему классу — **без изменения его исходного кода** и **без наследования**. Это лишь синтаксический сахар: внутри `this` указывает на объект-получатель, но реального доступа к внутренностям класса функция не получает. Главная польза — вызывать утилитарную логику в естественном виде `obj.helper()` вместо `Helper.process(obj)`.
 
 ```kotlin
 // Расширение для String
-fun String.wordCount(): Int = this.split("\\s+".toRegex()).size
+fun String.wordCount(): Int = trim().split("\\s+".toRegex()).count { it.isNotEmpty() }
 
-println("Hello Kotlin World".wordCount()) // 3
+fun main() = println("Hello Kotlin World".wordCount()) // 3
 
 // Расширение для коллекций
 fun <T> List<T>.secondOrNull(): T? = if (size >= 2) this[1] else null
@@ -370,11 +473,23 @@ val shape: Shape = Circle()
 println(shape.name()) // "Shape" — не "Circle"!
 ```
 
-2. **Не могут обращаться к `private`/`protected` членам** класса
-3. **Компилируются в статические методы** — `fun String.foo()` станет `public static void foo(String $this)`
-4. Член класса имеет приоритет над extension с тем же именем
+2. Расширение само по себе не даёт прав доступа к закрытым членам receiver. Права определяет место объявления.
+3. Top-level-расширение на JVM обычно компилируется в статический метод с receiver как первым параметром. У member-расширения есть также объект, в котором оно объявлено. Переопределение такого расширения может зависеть от типа этого объекта, а перегрузка по extension receiver выбирается статически.
+4. Применимый член класса имеет приоритет перед одноимённым расширением. Если сигнатура члена не подходит, применимое расширение может быть вызвано.
 
 ## Q10. (!) Что такое `inline` функции и зачем они нужны?
+
+```kotlin
+inline fun <T> once(block: () -> T): T = block()
+fun result(): Int {
+    once { return 7 }
+    return 9
+}
+// Что вернёт result()? Рассмотрите по отдельности замену block
+// на crossinline block и на noinline block в объявлении once.
+```
+
+**Разбор примера.** `return 7` выходит из `result`. В обоих отдельных вариантах с `crossinline` и `noinline` компилятор отклоняет нелокальный `return`. Локальный `return@once` возвращает значение из лямбды. Возможность убрать функциональный объект касается конкретной формы вызова и не гарантирует, что весь код обойдётся без аллокаций. [Inline functions](https://kotlinlang.org/docs/inline-functions.html).
 
 `inline` встраивает тело функции в место вызова и обычно встраивает переданные ей лямбды. Это может убрать создание функционального объекта и вызов через него, но зависит от формы лямбды: параметр `noinline` не встраивается. Код на месте вызова при этом увеличивается, поэтому выгоду оценивают по конкретному случаю.
 
@@ -386,11 +501,10 @@ inline fun <T> measureTime(block: () -> T): T {
     return result
 }
 
-// При компиляции тело measureTime подставляется inline
-val data = measureTime { loadFromDatabase() }
+fun main() { println(measureTime { (1..3).sum() }) }
 ```
 
-Дополнительный бонус: только из inline-лямбды разрешён нелокальный `return` (выход из внешней функции), а из inline-функции можно делать `reified` type-параметры (см. Q25).
+У подходящего inline-параметра разрешён нелокальный `return` из функции, содержащей вызов. Для `noinline` и `crossinline` он запрещён. Inline-функция также может объявлять `reified`-параметр типа (см. Q25).
 
 **Когда использовать**: прежде всего для небольших функций с лямбда-параметрами, когда важны накладные расходы на их вызов или нужны `reified` и допустимый нелокальный `return`. Стандартные scope-функции (`let`, `run`, `apply`, `also`, `with`) объявлены `inline`. Для функций без встраиваемых лямбд и `reified` компилятор предупреждает, что инлайнинг, вероятно, невыгоден.
 
@@ -410,10 +524,19 @@ inline fun runInThread(crossinline block: () -> Unit) {
 
 ## Q11. Что такое `infix` функции?
 
-`infix` — модификатор, который разрешает вызывать функцию в инфиксной форме, без точки и скобок: `a power b` вместо `a.power(b)`. Цель — читаемость кода, близкого к естественному языку (отсюда `1 to "a"`, `5 in 1..10`). Модификатор применим, только если функция: (1) является членом класса или extension-функцией и (2) принимает ровно один параметр.
+```kotlin
+infix fun Int.shiftBy(n: Int): Int = this shl n
+// Сравните 1 shiftBy 1 + 1 и 1.shiftBy(1) + 1.
+// Допустимы ли n: Int = 1 или vararg n: Int у infix-функции?
+```
+
+**Разбор примера.** В `1 shiftBy 1 + 1` сначала вычисляется `1 + 1`, результат равен `4`. В `1.shiftBy(1) + 1` сначала выполняется вызов с аргументом `1`, результат равен `3`. Единственный параметр `infix` не может быть `vararg` или иметь значение по умолчанию. [Infix notation](https://kotlinlang.org/docs/functions.html#infix-notation).
+
+Модификатор `infix` разрешает вызов без точки и скобок, например `a power b` вместо `a.power(b)`. Стандартная библиотека использует эту форму для `1 to "a"`. Модификатор применим, только если функция: (1) является членом класса или extension-функцией и (2) принимает ровно один параметр, без `vararg` и default-значения.
 
 ```kotlin
 infix fun Int.power(exp: Int): Int {
+    require(exp >= 0)
     var result = 1
     repeat(exp) { result *= this }
     return result
@@ -423,11 +546,22 @@ val result = 2 power 10   // 1024 (вместо 2.power(10))
 
 // Стандартные infix-функции:
 val pair = "key" to "value"       // Pair
-val check = 5 in 1..10            // contains
 val result2 = true and false      // Boolean
 ```
 
+В `power` отрицательные степени исключены, результат ограничен диапазоном `Int`. Запись `5 in 1..10` использует оператор `contains`, который из-за своего синтаксиса не требует `infix`.
+
 ## Q12. (!) Что такое scope-функции (`let`, `run`, `with`, `apply`, `also`)?
+
+```kotlin
+class Config(var port: Int)
+val c = Config(80)
+// В c.let, c.run, with(c), c.apply и c.also нужно прочитать port
+// и последним выражением блока вычислить port + 1.
+// Как обратиться к c и какой тип и значение вернёт каждый вызов?
+```
+
+**Разбор примера.** В `let` и `also` порт доступен через `it.port`, в `run`, `with` и `apply` через `port` или `this.port`. `let`, `run` и `with` возвращают `81` типа `Int`. `apply` и `also` возвращают тот же `Config`, его порт остаётся `80`. [Scope functions](https://kotlinlang.org/docs/scope-functions.html).
 
 Scope-функции — пять стандартных функций, выполняющих блок кода «в контексте» объекта, чтобы обращаться к нему компактно, без повторения имени переменной. Они различаются всего по двум осям, и именно их и спрашивают: **как объект доступен внутри** (`this` или `it`) и **что функция возвращает** (сам объект или результат лямбды). Из этих двух осей и выводится выбор нужной функции.
 
@@ -435,7 +569,7 @@ Scope-функции — пять стандартных функций, вып�
 |---------|-----------|-----------|----------------------|
 | `let` | `it` | результат лямбды | null-check, преобразование |
 | `run` | `this` | результат лямбды | конфигурация + вычисление |
-| `with` | `this` | результат лямбды | группировка вызовов (не extension) |
+| `with` | `this` | результат лямбды | группировка вызовов с объектом как первым аргументом |
 | `apply` | `this` | сам объект | конфигурация объекта (builder) |
 | `also` | `it` | сам объект | побочные эффекты (логирование) |
 
@@ -467,9 +601,22 @@ with(canvas) {
 }
 ```
 
+У `run` есть также перегрузка без receiver, `run { ... }`.
+
 **На собеседовании** удобно держать в голове связку «возвращает → используй»: нужен сам объект (конфигурация, side-effect) — бери `apply`/`also`; нужен результат вычисления — бери `let`/`run`/`with`. А `this`-вариант (`run`, `apply`, `with`) удобен, когда внутри много вызовов методов объекта, а `it`-вариант (`let`, `also`) — когда объект передаётся как аргумент или есть риск спутать его с внешним `this`.
 
 ## Q13. (!) Что такое `data class`?
+
+```kotlin
+data class User(val id: Int, val roles: MutableList<String>) {
+    var note: String = "new"
+}
+// У a = User(7, mutableListOf("reader")) меняем note на "edited".
+// Затем b = a.copy() и b.roles.add("writer").
+// Чему равны a == b, a.roles === b.roles и b.note?
+```
+
+**Разбор примера.** `a == b` и `a.roles === b.roles` дают `true`, у `b.note` значение `"new"`. Сгенерированный `copy` заново вызывает конструктор с теми же ссылками на свойства, если аргументы не заменили явно. Список `roles` общий, а свойство из тела инициализируется заново. [Data classes, shallow copy](https://kotlinlang.org/docs/data-classes.html#copying).
 
 `data class` — класс для хранения данных. Компилятор генерирует `copy()` и `componentN()` по свойствам первичного конструктора, а также `equals()`, `hashCode()` и `toString()`, если их не задали явно и не унаследовали как `final`. Такое поведение сокращает повторяющийся код; конкретная семантика равенства зависит от доступной реализации `equals()`.
 
@@ -495,10 +642,9 @@ println(user1 == User("Alice", "alice@mail.com", 30)) // true
 
 **Ограничения и нюансы:**
 - Должен иметь хотя бы один параметр в primary constructor
-- Параметры конструктора — `val` или `var` (рекомендуется `val` для иммутабельности)
+- Параметры конструктора объявляют с `val` или `var`. `val` защищает свойство от повторного присваивания.
 - Не может быть `abstract`, `open`, `sealed` или `inner`
-- `equals`/`hashCode` учитывают **только** свойства из primary constructor
-- Свойства в `body` класса **не участвуют** в `equals`/`hashCode` — частый источник багов
+- Сгенерированные `equals` и `hashCode` учитывают свойства первичного конструктора. Свойства тела могут участвовать в вашей собственной реализации.
 
 ```kotlin
 data class Tricky(val id: Int) {
@@ -508,7 +654,27 @@ data class Tricky(val id: Int) {
 
 ## Q14. (!) Что такое `sealed class` и `sealed interface`?
 
-`sealed class` — абстрактный класс с известным компилятору набором прямых наследников. Все они должны лежать в том же модуле и пакете (с Kotlin 1.5+; раньше требовался тот же файл). При обработке `when` по sealed-типу `else` не требуется, если ветви исчерпывают все возможные варианты. Это удобно для моделирования замкнутого множества состояний (результат запроса, события UI, узлы AST).
+```kotlin
+sealed interface Result
+data class Ok(val body: String) : Result
+data class Failed(val code: Int) : Result
+fun label(r: Result?): String = when (r) {
+    is Ok -> r.body
+    is Failed -> r.code.toString()
+}
+// Kotlin/JVM 2.4.10, один пакет и модуль. Достаточно ли ветвей?
+// Что изменится, если параметр объявлен как Result без знака ?
+```
+
+```mermaid
+graph TD
+    R["Result"] --> O["Ok(body: String)"]
+    R --> F["Failed(code: Int)"]
+```
+
+**Разбор примера.** Для `Result?` нужно покрыть также `null`, например `null -> "no result"`. Для `Result` обеих ветвей достаточно. Если добавить новый прямой вариант `object Pending : Result`, нужно обработать и его. Если прямой наследник открыт для расширения, ветка с проверкой его типа покрывает и его потомков. [Sealed classes](https://kotlinlang.org/docs/sealed-classes.html), [исчерпываемость when](https://kotlinlang.org/spec/expressions.html#exhaustive-when-expressions).
+
+`sealed class` объявляет абстрактный класс с известным компилятору набором прямых наследников. Все они должны лежать в том же модуле и пакете в обычной Kotlin/JVM-компиляции. Эти правила действуют с Kotlin 1.5, раньше требовался тот же файл. В Multiplatform дополнительно действуют ограничения source set. [Kotlin 1.5](https://kotlinlang.org/docs/whatsnew15.html#sealed-interfaces), [Sealed classes, Multiplatform](https://kotlinlang.org/docs/sealed-classes.html#inheritance-in-multiplatform-projects). При обработке `when` по sealed-типу `else` не требуется, если ветви исчерпывают все возможные варианты. Это удобно для моделирования замкнутого множества состояний (результат запроса, события UI, узлы AST).
 
 ```kotlin
 sealed class NetworkResult<out T> {
@@ -532,7 +698,6 @@ graph TD
     Sealed --> Success["data class Success"]
     Sealed --> Error["data class Error"]
     Sealed --> Loading["data object Loading"]
-    style Sealed fill:#f9f,stroke:#333
 ```
 
 **Sealed vs Enum:**
@@ -547,13 +712,24 @@ graph TD
 
 ## Q15. (!) В чём разница между `class`, `object` и `companion object`?
 
-Кратко: `class` — это шаблон, по которому создают много экземпляров; `object` — синглтон, единственный экземпляр которого создаёт сам язык; `companion object` — это `object`, привязанный к конкретному классу и заменяющий «статические» члены из Java. Разберём по порядку.
+```kotlin
+class Ticket(val id: Int) {
+    companion object Factory { fun issue(id: Int) = Ticket(id) }
+}
+object Desk
+// Kotlin/JVM, один загрузчик, без @JvmStatic. Сравните Ticket.issue(1) и Ticket(1)
+// по ===, затем Desk и Desk. Как Java вызовет issue?
+```
+
+**Разбор примера.** `Ticket.issue(1) === Ticket(1)` даёт `false`, `Desk === Desk` даёт `true`. `Factory` является объектом-компаньоном. Java вызывает `Ticket.Factory.issue(1)`. Для безымянного компаньона имя по умолчанию `Companion`. [Object declarations](https://kotlinlang.org/docs/object-declarations.html#companion-objects).
+
+`class` задаёт тип, для которого можно создавать экземпляры. `object` объявляет один экземпляр. `companion object` объявляет объект-компаньон, члены которого Kotlin позволяет вызывать через имя класса.
 
 ```kotlin
 // 1. class — обычный класс, можно создавать экземпляры
 class UserService(private val repo: UserRepository)
 
-// 2. object — синглтон (один экземпляр на весь процесс)
+// 2. object: один экземпляр в данном загрузчике
 object DatabaseConfig {
     val url = "jdbc:postgresql://localhost/db"
     fun connect() { /* ... */ }
@@ -571,11 +747,26 @@ val user = User.create("Alice")   // вызов через имя класса
 ```
 
 **Ключевые отличия:**
-- `object` — глобальный синглтон, потокобезопасная ленивая инициализация
+- На JVM `object` имеет потокобезопасную инициализацию при первом обращении для данного загрузчика класса
 - `companion object` — привязан к классу, может реализовывать интерфейсы, может использоваться как factory
-- В JVM `companion object` компилируется во вложенный класс `Companion`
+- На JVM компаньон представлен вложенным классом с именем из объявления, например `Factory`, и доступным экземпляром. Без явного имени используется `Companion`.
 
 ## Q16. Какие типы конструкторов есть в Kotlin?
+
+```kotlin
+class Guest {
+    val events = mutableListOf("property")
+    init { events += "init" }
+    constructor(name: String) { events += name }
+}
+class Member(val id: Int) {
+    constructor() : this(0)
+}
+// Какие конструкторы есть у каждого класса?
+// Что покажут Guest("secondary").events и Member().id?
+```
+
+**Разбор примера.** `Guest` объявляет только вторичный конструктор. Список событий равен `[property, init, secondary]`. У `Member` первичный принимает `id`, а вторичный делегирует ему и устанавливает `id = 0`.
 
 В Kotlin есть **первичный** конструктор в заголовке класса и **вторичные** конструкторы с ключевым словом `constructor` в его теле. У обычного класса может не быть первичного конструктора.
 
@@ -640,6 +831,15 @@ fun main() {
 
 ## Q17. Что такое `enum class` и чем он отличается от `sealed class`?
 
+```text
+У протокола HTTP фиксированные именованные статусы, каждый с code: Int.
+У клиента возможны Ok с телом, Rejected с кодом и Offline без данных.
+Код разбора каждого набора должен проверяться на полноту компилятором.
+Как объявить оба набора и что именно фиксируется в каждом?
+```
+
+**Разбор примера.** HTTP-статусы представимы как `enum class HttpStatus(val code: Int)`. Для исходов удобно объявить `sealed interface Outcome` и варианты `data class Ok(val body: String)`, `data class Rejected(val code: Int)` и `data object Offline`. `when` проверит полноту при покрытии всех вариантов. `Enum.entries` и `data object` стабильны с Kotlin 1.9. [Kotlin 1.9](https://kotlinlang.org/docs/whatsnew19.html).
+
 `enum class` задаёт фиксированный набор именованных констант одного enum-типа; каждой можно приписать данные и поведение. У констант общий набор свойств enum-класса, хотя отдельные константы могут переопределять поведение. Наследники `sealed class` могут быть разными типами с разными данными.
 
 ```kotlin
@@ -662,7 +862,18 @@ HttpStatus.entries.forEach { println(it) } // итерация
 
 ## Q18. Что такое `value class` (inline class)?
 
-`value class` (ранее `inline class`) задаёт отдельный тип с одним свойством в первичном конструкторе. На JVM значение часто представлено непосредственно обёрнутым значением, но в некоторых контекстах боксируется, например при использовании как nullable-типа или через интерфейс. Отсутствие аллокации не гарантировано для каждого использования.
+```kotlin
+@JvmInline value class UserId(val raw: Long)
+@JvmInline value class OrderId(val raw: Long)
+fun raw(id: UserId): Long = id.raw
+fun isUser(x: Any): Boolean = x is UserId
+// Kotlin/JVM 2.4.10. Сравните raw(UserId(1)), raw(OrderId(1))
+// и isUser(UserId(1)). Последний вызов пересекает границу Any.
+```
+
+**Разбор примера.** `raw(UserId(1))` возвращает `1L`. `raw(OrderId(1))` не компилируется даже при совпадающем JVM-представлении. `isUser(UserId(1))` возвращает `true`. В байткоде прямая функция `raw` принимает `long`, а передача `UserId` как `Any` требует wrapper. Это свойство представления, а не измерение фактических аллокаций после JIT. [Inline value classes](https://kotlinlang.org/docs/inline-classes.html), [Kotlin 1.5](https://kotlinlang.org/docs/whatsnew15.html#inline-classes).
+
+Однопараметрический `value class` (ранее `inline class`) в Kotlin/JVM 2.4.10 задаёт отдельный тип с одним свойством в первичном конструкторе. На JVM значение часто представлено непосредственно обёрнутым значением, но в некоторых контекстах боксируется, например при использовании как nullable-типа или через интерфейс. Отсутствие аллокации не гарантировано для каждого использования.
 
 ```kotlin
 @JvmInline
@@ -673,19 +884,32 @@ value class Email(val value: String) {
 @JvmInline
 value class UserId(val id: Long)
 
-// Компилятор использует Long напрямую, без создания объекта
-fun findUser(id: UserId): User = repository.findById(id.id)
+fun rawValue(id: UserId): Long = id.id
+fun main() = println(rawValue(UserId(1)))
 ```
 
-**Сценарий применения**: type-safety без аллокаций. В сигнатуре `fun send(to: Email, from: Email)` параметры нельзя перепутать местами, а в `fun send(to: String, from: String)` — легко (компилятор не заметит). Важный нюанс: обёртка всё же боксируется обратно в объект там, где нужен ссылочный тип — например, когда значение кладётся в nullable-переменную или коллекцию `List<Email>`.
+**Сценарий применения**: различить доменные типы с одним базовым представлением. Два параметра одного типа `Email` компилятор по роли не различает. `UserId` с базовым `Long` боксируется, например, при передаче как `Any` или как `UserId?`. Для обёрток с другим базовым типом точное JVM-представление нужно проверять отдельно.
 
 ## Q19. (!) В чём разница между `var`, `val` и `const val`?
+
+```kotlin
+const val LIMIT = 2
+class Counter {
+    var n = 0
+    val current get() = n
+    val samples = mutableListOf<Int>()
+}
+// Что из этого является константой? После n++ и samples.add(7)
+// что прочитает клиент и какие имена можно переприсвоить?
+```
+
+**Разбор примера.** `LIMIT` является compile-time константой. После изменений `n` и `current` равны `1`, а `samples` содержит `[7]`. Переприсвоить можно `n`. `current` вычисляется при чтении, `samples` разрешает изменять содержимое списка через его API. [Properties](https://kotlinlang.org/docs/properties.html#compile-time-constants).
 
 Эти объявления задают разные правила присваивания: `var` допускает повторную запись, `val` — только чтение через это имя, а `const val` требует константного значения времени компиляции. `val` не делает объект глубоко неизменяемым; пользовательский getter может вычислять значение при каждом чтении.
 
 | | `var` | `val` | `const val` |
 |---|---|---|---|
-| Изменяемость | Mutable | Read-only (immutable reference) | Compile-time constant |
+| Изменяемость | Mutable | Только чтение через это имя | Compile-time constant |
 | Инициализация | По правилам свойства или локальной переменной | При объявлении, в `init` или через getter/делегат | Константное выражение при объявлении |
 | Тип | Любой | Любой | Примитивы и `String` |
 | Где | Везде | Везде | Top-level, `object`, `companion object` |
@@ -701,7 +925,7 @@ list.add(4)               // OK — содержимое мутабельно
 const val MAX_SIZE = 100  // подставляется как литерал при компиляции
 ```
 
-**Важно**: `val` — **не** константа. Это read-only ссылка. Custom getter может возвращать разные значения:
+Свойство `val` с вычисляемым getter может возвращать разные значения:
 
 ```kotlin
 val currentTime: Long
@@ -709,6 +933,22 @@ val currentTime: Long
 ```
 
 ## Q20. (!) В чём разница между `lazy` и `lateinit`?
+
+```kotlin
+class State {
+    var attempts = 0
+    val message by lazy {
+        attempts++
+        check(attempts > 1)
+        "ready"
+    }
+    lateinit var name: String
+}
+// Один поток. В отдельных try/catch читаем name до присваивания,
+// затем message трижды, затем присваиваем name = "Ada" и читаем name.
+```
+
+**Разбор примера.** Первое чтение `name` даёт `UninitializedPropertyAccessException`. Чтения `message` дают `IllegalStateException`, затем `"ready"` дважды при `attempts == 2`. Явное присваивание `name` независимо от делегата, следующее чтение возвращает `"Ada"`.
 
 **`lazy`** — библиотечная функция, создающая `Lazy<T>`: стандартный делегат свойства `val` вычисляет значение при чтении и сохраняет **успешный результат**. Если initializer бросил исключение, значение ещё не получено и следующая попытка чтения повторит вычисление.
 
@@ -781,18 +1021,39 @@ fun main() {
 
 ## Q21. Что такое `Visibility Modifiers` в Kotlin?
 
-Модификаторы видимости управляют тем, откуда виден объявленный элемент. В Kotlin их четыре, и по умолчанию всё `public`. Главное отличие от Java — наличие `internal` (видимость в пределах модуля) вместо `package-private`.
+```text
+Kotlin/JVM, две обычные Gradle-компиляции core и app, без friend paths.
+В core файл Token.kt в пакете demo объявляет top-level internal fun load()
+и private fun parse(). В том же пакете есть второй файл core и файл app.
+Кто из них может вызвать каждую функцию из Kotlin? Что с top-level protected?
+```
+
+**Разбор примера.** Второй файл `core` видит `load`, но `parse` доступна на уровне исходника только из `Token.kt`. Файл `app` не видит обе функции, даже в пакете `demo`. `protected` на верхнем уровне недопустим. `internal` задаёт границу компиляции Kotlin, его не следует использовать как ограничение доступа для Java или reflection. [Visibility modifiers](https://kotlinlang.org/docs/visibility-modifiers.html), [видимость Java API](https://kotlinlang.org/docs/java-to-kotlin-interop.html#visibility).
+
+Модификаторы видимости управляют тем, откуда виден объявленный элемент. В Kotlin их четыре. У обычных top-level объявлений и новых членов класса по умолчанию `public`. Переопределение без собственного модификатора сохраняет видимость переопределяемого члена. `internal` ограничивает видимость модулем компиляции.
 
 | Модификатор | Класс / Top-level | Член класса |
 |---|---|---|
 | `public` (по умолчанию) | Виден везде | Виден везде |
 | `internal` | Виден в модуле | Виден в модуле |
-| `protected` | Недоступен для top-level | Виден в подклассах |
+| `protected` | Недоступен для top-level | Виден в объявляющем классе и подклассах |
 | `private` | Виден в файле | Виден в классе |
 
-**Отличие от Java**: в Kotlin нет `package-private` (по умолчанию в Java). Вместо этого — `internal` (видимость модуля), что лучше подходит для мультимодульных проектов. По умолчанию в Kotlin всё `public`.
+У объявлений Java без модификатора доступа видимость обычно ограничена пакетом. В Kotlin `internal` допускает обращения из других пакетов того же модуля.
 
 ## Q22. Что такое ключевое слово `open` и почему классы по умолчанию `final`?
+
+```kotlin
+open class Base {
+    open fun draw() = "base"
+    fun reset() = Unit
+}
+open class Mid : Base() { override fun draw() = "mid" }
+// Compiler plugins выключены. Разберите отдельно override для draw и reset
+// в классе Child : Mid(). Что изменит final override в Mid?
+```
+
+**Разбор примера.** `Child` может переопределить `draw`. `reset` остаётся final. После `final override` в `Mid` потомок больше не может переопределить и `draw`.
 
 Обычный класс, объявленный через `class`, по умолчанию `final`: от него нельзя унаследоваться. `open class` разрешает наследование, но **не открывает автоматически все члены**. Для нового переопределяемого метода или свойства нужен `open`; в наследнике реализацию отмечают `override`.
 
@@ -823,6 +1084,22 @@ fun main() {
 `all-open` открывает подходящие классы и члены на этапе компиляции по настроенным аннотациям; `kotlin-spring` — готовый preset для Spring-аннотаций. Это полезно для прокси через подкласс: final class нельзя унаследовать, final method нельзя перехватить переопределением. Но плагин не является обязательным для любого Spring AOP: JDK-прокси работают через интерфейсы, и целевой класс может оставаться final. Выбор механизма проксирования и конкретного API важен. [Inheritance](https://kotlinlang.org/docs/inheritance.html), [abstract classes](https://kotlinlang.org/docs/classes.html#abstract-classes), [All-open](https://kotlinlang.org/docs/all-open-plugin.html), [Spring proxying](https://docs.spring.io/spring-framework/reference/core/aop/proxying.html).
 
 ## Q23. Как работают пользовательские геттеры и сеттеры?
+
+```kotlin
+class Thermometer {
+    var writes = 0
+    var c = -300.0
+        set(value) {
+            require(value >= -273.15)
+            writes++
+            field = value
+        }
+    val f get() = c * 9 / 5 + 32
+}
+// Что прочитаем сразу после создания и после присваивания c = 100.0?
+```
+
+**Разбор примера.** Сразу `c = -300.0`, `f = -508.0` и `writes = 0`. Инициализатор записывает поле напрямую. Присваивание `100.0` пройдёт проверку, после чего `f = 212.0` и `writes = 1`. Если отрицательная граница обязательна уже при создании, проверяйте начальное значение отдельно.
 
 Свойство — API чтения и, для `var`, записи, а не просто поле. Пользовательский `get()` вычисляет результат при чтении; `set(value)` выполняется при присваивании и может проверять значение или менять другие свойства. Инициализатор свойства **не вызывает setter**, поэтому проверка в setter сама по себе не валидирует начальное значение.
 
@@ -858,9 +1135,21 @@ fun main() {
 
 **Когда есть хранилище:** default-accessor может требовать неявного backing field, даже если в тексте свойства нет слова `field`. Например, у `updateCount` оно есть. Custom-accessor, использующий `field`, тоже требует хранилище. У `fahrenheit` только вычисляемый getter, и собственного поля для результата нет. Поэтому формула «нет явного field — нет хранилища» неверна.
 
-`private set` ограничивает внешнюю запись, сохраняя доступный getter; это не отдельное неизменяемое значение. Для `val` setter отсутствует. В актуальной документации отдельно описаны explicit backing fields и их ограничения; их следует отличать от показанных обычных accessor-объявлений и backing properties. [Properties: custom accessors](https://kotlinlang.org/docs/properties.html#custom-getters-and-setters), [backing fields](https://kotlinlang.org/docs/properties.html#backing-fields), [explicit backing fields](https://kotlinlang.org/docs/properties.html#explicit-backing-fields).
+`private set` ограничивает внешнюю запись, сохраняя доступный getter; это не отдельное неизменяемое значение. Для `val` setter отсутствует. В Kotlin 2.4 explicit backing fields стали стабильными; их следует отличать от показанных обычных accessor-объявлений и backing properties. [Properties: custom accessors](https://kotlinlang.org/docs/properties.html#custom-getters-and-setters), [backing fields](https://kotlinlang.org/docs/properties.html#backing-fields), [explicit backing fields](https://kotlinlang.org/docs/properties.html#explicit-backing-fields).
 
 ## Q24. (!) Что такое `Generics` и как работает вариантность (`in`, `out`)?
+
+```kotlin
+open class Animal
+class Cat : Animal()
+interface Source<out T> { fun next(): T }
+interface Sink<in T> { fun put(x: T) }
+// Есть Source<Cat>, Sink<Animal>, Array<Cat>.
+// Какие из них подходят для Source<Animal>, Sink<Cat> и Array<out Animal>
+// соответственно? Можно ли записать в массив через ссылку с проекцией?
+```
+
+**Разбор примера.** Все три передачи разрешены: источник расширяется до `Animal`, потребитель `Animal` справится с `Cat`, а проекция массива сохраняет безопасное чтение. В `Array<out Animal>` записать даже `Cat()` через эту ссылку нельзя. Исходный `Array<Cat>` остаётся изменяемым через собственную ссылку.
 
 **Generics** параметризуют типы и функции типами, например `Box<T>`. **Вариантность** описывает отношения между обобщёнными типами: из `Cat : Animal` не следует автоматически `Box<Cat> : Box<Animal>`. Параметр без `in`/`out` по умолчанию инвариантен.
 
@@ -930,28 +1219,38 @@ fun main() {
 
 ## Q25. Что такое `reified` type parameters?
 
+```kotlin
+inline fun <reified T> matches(x: Any): Boolean = x is T
+// Kotlin/JVM. Разберите matches<String>(1) и matches<List<String>>(listOf(1)).
+// Что именно проверяется у списка? Скомпилируется ли то же тело в обычной fun <T>?
+```
+
+**Разбор примера.** `matches<String>(1)` даёт `false`, а `matches<List<String>>(listOf(1))` даёт `true`. Проверка распознаёт сам `List`, но не проверяет элементы. В обычной `fun <T>` выражение `x is T` отклоняется. `typeOf<T>()` может передать описание типа с аргументами в API, которое умеет его интерпретировать. `T::class.java` даёт только класс. [Type erasure](https://kotlinlang.org/docs/generics.html#type-erasure), [typeOf](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.reflect/type-of.html).
+
 Из-за стирания типов (type erasure) на JVM обобщённый параметр `T` в обычной функции в рантайме недоступен — нельзя написать `T::class` или `value is T`. Модификатор `reified` решает это для inline-функций: поскольку их тело подставляется в место вызова, компилятор знает конкретный тип на месте и «материализует» его. Поэтому `reified` доступен только вместе с `inline`.
 
 ```kotlin
-// Без reified — нужен Class<T> параметр
-fun <T> toJson(obj: T, clazz: Class<T>): String = mapper.writeValueAsString(obj)
+inline fun <reified T> matchesType(value: Any?): Boolean = value is T
 
-// С reified — тип доступен как T
-inline fun <reified T> fromJson(json: String): T {
-    return mapper.readValue(json, T::class.java)  // T::class доступен!
+fun main() {
+    println(matchesType<String>("hello"))           // true
+    println(matchesType<List<String>>(listOf(1)))   // true
 }
-
-// Проверка типа
-inline fun <reified T> isInstance(value: Any): Boolean = value is T
-
-// Использование
-val user = fromJson<User>("""{"name":"Alice"}""")
-println(isInstance<String>("hello"))  // true
 ```
 
 Без `reified` выражения `T::class` и `value is T` не компилируются из-за стирания типов.
 
 ## Q26. Что такое `Type Inference`?
+
+```kotlin
+fun twice(x: Int) = x * 2
+val codes = listOf(1, 2)
+val n: Number = twice(codes.first())
+// Каковы типы codes, twice(1) и n? Можно ли передать n в fun use(i: Int)
+// без отдельного приведения или проверки типа?
+```
+
+**Разбор примера.** `codes` имеет тип `List<Int>`, `twice(1)` тип `Int`, `n` объявлен как `Number`. `use(n)` не компилируется. Вывод типов учитывает ожидаемые типы и аргументы, а явное объявление позволяет скрыть детали реализации. [Type inference](https://kotlinlang.org/spec/type-inference.html).
 
 Вывод типов (type inference) — это способность компилятора сам определить тип переменной, выражения или возвращаемого значения по контексту, чтобы его не приходилось писать руками. При этом язык остаётся статически типизированным: тип фиксируется на компиляции, просто его не нужно дублировать в коде.
 
@@ -969,7 +1268,24 @@ fun createService(): UserService = UserServiceImpl()
 
 **Когда указывать тип явно**: public API (для читаемости и стабильности), сложные выражения, где тип неочевиден.
 
+Для функции с блочным телом возвращаемое значение типа, отличного от `Unit`, объявляют явно. Вывод типа возвращаемого значения в `twice` использует тело-выражение. [Типы возвращаемых значений](https://kotlinlang.org/docs/functions.html#explicit-return-types).
+
 ## Q27. (!) Что такое делегирование классов и свойств?
+
+```kotlin
+interface Speaker { fun label(): String; fun speak(): String }
+class Base : Speaker {
+    override fun label() = "base"
+    override fun speak() = label()
+}
+class Decorated(delegate: Speaker) : Speaker by delegate {
+    override fun label() = "outer"
+    val note by lazy { label() }
+}
+// Сравните Decorated(Base()).speak() и Decorated(Base()).note.
+```
+
+**Разбор примера.** `speak()` возвращает `"base"`, потому что выполняется на делегате `Base` и вызывает его `label`. `note` вычисляется на `Decorated` и возвращает `"outer"`. Переопределение в оболочке не подменяет вызовы внутри делегата. Для `by lazy` чтение свойства обращается к делегату через `getValue`. [Delegation](https://kotlinlang.org/docs/delegation.html), [Delegated properties](https://kotlinlang.org/docs/delegated-properties.html).
 
 Делегирование — это «передача работы другому объекту», и Kotlin встраивает этот паттерн прямо в язык через ключевое слово `by`. Есть два независимых вида: делегирование реализации интерфейса (класс перепоручает методы другому объекту вместо наследования) и делегирование свойств (его `get`/`set` обрабатывает объект-делегат). Оба избавляют от ручного шаблонного кода — «композиция вместо наследования» получается почти бесплатно.
 
@@ -995,8 +1311,9 @@ class UserService(private val logger: Logger) : Logger by logger {
 **Делегирование свойств** — get/set делегируются объекту-делегату:
 
 ```kotlin
-// Стандартные делегаты
-val lazyValue: String by lazy { computeExpensiveValue() }
+import kotlin.properties.Delegates
+
+val lazyValue: String by lazy { "ready" }
 var observed: String by Delegates.observable("initial") { _, old, new ->
     println("Changed from $old to $new")
 }
@@ -1015,6 +1332,9 @@ val config = Config(mapOf("host" to "localhost", "port" to 8080))
 **Кастомный делегат:**
 
 ```kotlin
+import kotlin.properties.ReadWriteProperty
+import kotlin.reflect.KProperty
+
 class Trimmed : ReadWriteProperty<Any?, String> {
     private var value = ""
     override fun getValue(thisRef: Any?, property: KProperty<*>) = value
@@ -1030,11 +1350,28 @@ class Form {
 
 ## Q28. Что такое выражение `when` и чем оно лучше `switch`?
 
+```kotlin
+fun label(x: Any): String = when (x) {
+    is String -> "len=" + x.length
+    is Int -> if (x in 1..10) "small" else "other"
+    else -> "other"
+}
+fun grade(n: Int) = when {
+    n > 0 -> "positive"
+    n > 5 -> "large"
+    else -> "other"
+}
+// Что вернут label("7"), label(7) и grade(7)? Сравните с Java 21.
+```
+
+**Разбор примера.** Результаты по порядку равны `"len=1"`, `"small"` и `"positive"`. У `when` без субъекта условие первой подходящей ветви достаточно. Java 21 тоже поддерживает ветви с типами и охранными условиями в `switch`, а форма `->` не проваливается в следующую ветвь. У `when` без субъекта условия записываются напрямую. [When](https://kotlinlang.org/docs/control-flow.html#when-expressions-and-statements), [JLS 21, switch](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11).
+
 `when` может возвращать значение и проверять тип, диапазон или произвольное условие. Его ветви не проваливаются друг в друга. Сравнение с Java зависит от версии и формы `switch`: современный `switch` тоже бывает выражением, поддерживает pattern matching и при записи со стрелками не имеет fall-through.
 
 ```kotlin
-// Как выражение (возвращает значение)
-val result = when (status) {
+enum class HttpStatus { OK, NOT_FOUND, INTERNAL_ERROR }
+
+fun describeStatus(status: HttpStatus): String = when (status) {
     HttpStatus.OK -> "Success"
     HttpStatus.NOT_FOUND -> "Not found"
     HttpStatus.INTERNAL_ERROR -> "Server error"
@@ -1051,6 +1388,7 @@ fun describe(obj: Any): String = when (obj) {
 // Диапазоны и условия
 fun classify(n: Int) = when {
     n < 0      -> "Negative"
+    n == 0     -> "Zero"
     n in 1..10 -> "Small"
     n in 11..100 -> "Medium"
     else       -> "Large"
@@ -1068,9 +1406,22 @@ fun area(shape: Shape): Double = when (shape) {
 }
 ```
 
-**Практический выбор:** `when` объединяет эти формы условий в одном синтаксисе. Исчерпываемость по sealed/enum проверяется для выражения при покрытии всех вариантов; аналогичные возможности современного Java `switch` нужно оценивать отдельно.
+**Практический выбор:** `when` объединяет эти формы условий в одном синтаксисе. Компилятор проверяет полноту ветвей у `when`-выражения. С Kotlin 1.7 `when` над `Boolean`, enum и sealed требует полноты и при использовании в качестве инструкции. С Kotlin 2.2 стабильны охранные условия у `when` с субъектом. [Kotlin 1.7, compatibility guide](https://kotlinlang.org/docs/compatibility-guide-17.html#make-when-statements-with-enum-sealed-and-boolean-subjects-exhaustive-by-default), [Kotlin 2.2](https://kotlinlang.org/docs/whatsnew22.html#stable-guard-conditions-in-when-with-a-subject).
 
 ## Q29. Что такое перегрузка операторов?
+
+```kotlin
+data class Counter(val n: Int) {
+    operator fun plus(other: Counter) = Counter(n + other.n)
+    operator fun contains(value: Int) = value == n
+}
+val a = Counter(2)
+val b = Counter(3)
+// Какие вызовы и результат у a + b и 2 in a? Можно ли заменить plus
+// на operator fun combine с той же сигнатурой и сохранить знак +?
+```
+
+**Разбор примера.** `a + b` вызывает `a.plus(b)` и возвращает `Counter(5)`. `2 in a` вызывает `a.contains(2)` и возвращает `true`. `combine` не является допустимым операторным именем для `+`.
 
 Перегрузка операторов задаёт поведение поддерживаемых операторных выражений для своих типов. Используются member-функции или функции расширения с предусмотренными языком именами и сигнатурами: например, `a + b` соответствует вызову `a.plus(b)`. Нельзя ввести произвольный новый оператор или изменить приоритет символов.
 
@@ -1098,6 +1449,16 @@ fun main() {
 Выбирайте операторную запись, когда её смысл естественен для типа: например, сложение векторов. Имя `plus` определяет способ вызова, но само по себе не доказывает математические свойства вашей реализации. [Kotlin Operator overloading](https://kotlinlang.org/docs/operator-overloading.html).
 
 ## Q30. В чём разница между `==` и `===`?
+
+```kotlin
+fun eqDouble(a: Double?, b: Double?) = a == b
+fun eqAny(a: Any?, b: Any?) = a == b
+data class Point(val x: Int)
+// Kotlin/JVM. Сравните результаты обеих функций для пары NaN и пары -0.0, 0.0.
+// Два отдельно созданных Point(1) сравните операторами == и ===.
+```
+
+**Разбор примера.** Для пары NaN `eqDouble` возвращает `false`, `eqAny` возвращает `true`. Для знаковых нулей результаты `true` и `false`. Два разных `Point(1)` равны по `==` и различаются по `===`.
 
 `==` проверяет равенство значений, а `===` — идентичность: ссылаются ли операнды на один объект. Для обычных объектов `==` использует `equals`; это не означает автоматическое сравнение полей любого класса. Если обычный класс не переопределил `equals`, он наследует от `Any` сравнение идентичности.
 
@@ -1134,6 +1495,20 @@ fun main() {
 
 ## Q31. Как работает деструктуризация (`destructuring declarations`)?
 
+```kotlin
+data class Person(val given: String, val family: String)
+fun main() {
+    val p = Person("Ada", "Lovelace")
+    val (family, given) = p
+    println(family + "/" + given)
+}
+// Kotlin 2.4.10. Какие значения в family и given при обычных опциях
+// и при -Xname-based-destructuring=complete? Что делает "_" в позиции
+// при обычных опциях, если componentN() имеет побочный эффект?
+```
+
+**Разбор примера.** Обычный режим даёт `family = "Ada"` и `given = "Lovelace"`. В `complete` имена совпадают со свойствами, поэтому `family = "Lovelace"` и `given = "Ada"`. В позиционном режиме `_` пропускает вызов соответствующего компонента.
+
 Деструктуризация объявляет несколько переменных из одного значения. В стандартной позиционной форме, без экспериментального name-based режима, запись `val (a, b) = value` использует `operator fun component1()` и `component2()`: имена новых переменных не участвуют в выборе компонентов. Функции могут быть членами типа или расширениями; механизм не ограничен `data class`. Для data class компилятор генерирует `componentN()` по порядку свойств первичного конструктора.
 
 ```kotlin
@@ -1166,11 +1541,22 @@ fun main() {
 
 `_` пропускает не только создание переменной, но и вызов соответствующего `componentN()`. В lambda `{ (a, b) -> ... }` это один параметр, разбитый на компоненты; `{ a, b -> ... }` объявляет два отдельных параметра.
 
-**Экспериментальный name-based режим:** `-Xname-based-destructuring=only-syntax` включает явную форму сопоставления по именам свойств, не меняя существующий синтаксис. Режим `complete` меняет краткую форму в круглых скобках на сопоставление по именам; для позиционной формы тогда используются квадратные скобки. Поэтому перед переносом кода проверяйте compiler options: приведённое выше описание и пример относятся к обычной позиционной форме, а не ко всем экспериментальным режимам. [Режимы name-based destructuring](https://kotlinlang.org/docs/destructuring-declarations.html#name-based-destructuring).
+**Экспериментальный name-based режим:** В 2.4.10 `only-syntax` сохраняет позиционную краткую форму в круглых скобках. Поимённый разбор можно записать явно, например `(val family, val given) = p`. Экспериментальный `name-mismatch` сохраняет позиционный порядок и предупреждает о несовпадении имён. Явная поимённая форма стала стабильной в Kotlin 2.5.0. [Версии языковых возможностей](https://kotlinlang.org/docs/kotlin-language-features-and-proposals.html). Режим `complete` меняет краткую форму в круглых скобках на сопоставление по именам; для позиционной формы тогда используются квадратные скобки. Поэтому перед переносом кода проверяйте compiler options: приведённое выше описание и пример относятся к обычной позиционной форме, а не ко всем экспериментальным режимам. [Режимы name-based destructuring](https://kotlinlang.org/docs/destructuring-declarations.html#name-based-destructuring).
 
 **Риск изменения порядка:** позиционная связь может сломать код. Если компоненты имеют одинаковые типы, перестановка может остаться незамеченной компилятором: две `String`-переменные получат чужие значения. Если новые типы компонентов несовместимы с явными типами переменных или дальнейшим использованием, возникнет ошибка компиляции. Поэтому неверны обе универсальные гарантии: «перестановка всегда будет поймана» и «все перестановки всегда пройдут молча». [Destructuring declarations](https://kotlinlang.org/docs/destructuring-declarations.html), [data class и порядок componentN](https://kotlinlang.org/docs/data-classes.html).
 
 ## Q32. (!) В чём разница между `List` и `MutableList`?
+
+```kotlin
+class User(var name: String)
+val data = mutableListOf(User("Ada"))
+val view: List<User> = data
+val copy: List<User> = data.toList()
+// После data.add(User("Lin")) и data[0].name = "A" сравните размеры и
+// имена первых элементов. Доступен ли view.add через эту ссылку?
+```
+
+**Разбор примера.** `view.size` равно `2`, `copy.size` равно `1`. Оба первых элемента имеют `name == "A"`. Вызов `view.add(...)` через статический тип `List` не компилируется.
 
 `List<T>` предоставляет операции чтения: доступ по индексу, обход и проверку размера. `MutableList<T>` расширяет `List<T>` операциями изменения: `add`, `remove`, заменой элемента через `set` и другими. Тип параметра `List` ограничивает доступные через него операции; он не доказывает, что объект никогда не изменяется.
 
@@ -1200,6 +1586,15 @@ fun main() {
 `val` запрещает переприсвоить переменную, но не мешает изменять `MutableList`, на который она ссылается. `List` ковариантен, `MutableList` инвариантен; причины и ограничения рассмотрены в [Q24](#q24--что-такое-generics-и-как-работает-вариантность-in-out). [Интерфейсы коллекций](https://kotlinlang.org/docs/collections-overview.html#read-only-and-mutable-collections), [копирование коллекций](https://kotlinlang.org/docs/constructing-collections.html#copy), [подробнее о коллекциях](kotlin-collections-interview.md).
 
 ## Q33. В чём разница между `Sequence` и `Iterable`?
+
+```text
+Вход 1..10. Сравните цепочки filter { it % 2 == 0 }.map { it * 10 }.take(2)
+на IntRange и на (1..10).asSequence(). Оба блока считают число вызовов.
+Снимите счётчики при построении каждой цепочки и после её toList().
+Какими будут счётчики и итоговые списки?
+```
+
+**Разбор примера.** Обе цепочки дают `[20, 40]`. Для `Iterable` счётчики `10 / 5` уже после построения. Для `Sequence` сначала `0 / 0`, после `toList()` получаем `4 / 2`.
 
 Оба интерфейса позволяют обходить элементы через `iterator()`. Сам `Iterable` не требует заранее хранить все элементы или вычислять их жадно: реализация итератора может производить их по запросу. Различается поведение стандартных **цепочек операций**: `Iterable.filter` и `map` сразу обходят вход и возвращают списки результатов, а `Sequence.filter` и `map` откладывают обработку до потребления результата.
 
@@ -1237,6 +1632,15 @@ fun main() {
 
 ## Q34. В чём разница между `map` и `flatMap`?
 
+```kotlin
+data class Post(val tags: List<String>)
+val posts = listOf(Post(listOf("jvm", "kt")), Post(emptyList()), Post(listOf("kt")))
+// Каковы типы и элементы posts.map { it.tags } и posts.flatMap { it.tags }?
+// Что будет с пустым списком и повтором "kt"?
+```
+
+**Разбор примера.** `map` возвращает `List<List<String>>` со значениями `[[jvm, kt], [], [kt]]`, `flatMap` возвращает `List<String>` со значениями `[jvm, kt, kt]`. Пустая коллекция даёт ноль элементов при раскрытии, повтор сохраняется. [Collection transformations](https://kotlinlang.org/docs/collection-transformations.html#flatten).
+
 `map` преобразует каждый элемент один к одному, а `flatMap` — один ко многим с последующим «раскрытием» вложенных коллекций в один плоский список.
 
 ```kotlin
@@ -1247,7 +1651,7 @@ val lengths = words.map { it.length }   // [11, 15]
 
 // flatMap: List<T> -> List<R> (1 ко многим, результат «раскрывается»)
 val chars = words.flatMap { it.toList() }
-// [H, e, l, l, o, ' ', W, o, r, l, d, K, o, t, l, i, n, ...]
+// Первые четыре элемента: H, e, l, l
 
 // Пример: получить все теги всех постов
 data class Post(val tags: List<String>)
@@ -1259,6 +1663,21 @@ val uniqueTags = allTags.toSet()         // [kotlin, jvm, spring]
 `flatMap` = `map` + `flatten`. Используется когда из каждого элемента получается коллекция, и нужен плоский результат.
 
 ## Q35. (!) Что такое корутины и чем они отличаются от потоков?
+
+```text
+Kotlin/JVM, kotlinx.coroutines 1.10.2. Первый launch начинает работу раньше второго в одном runBlocking
+на одном потоке и без смены диспетчера. Первый пишет "start", ждёт 100 мс
+и пишет "end". Второй пишет "peer". Сравните ожидание через delay(100)
+и Thread.sleep(100). Какие строки сосед сможет вывести во время ожидания?
+```
+
+```mermaid
+graph LR
+    T["Поток runBlocking"] --> A["Первая задача: start → ожидание → end"]
+    T --> B["Вторая задача: peer"]
+```
+
+**Разбор примера.** С `delay` порядок `start → peer → end`, с `Thread.sleep` порядок `start → end → peer`. `runBlocking` блокирует поток вызова до своего завершения, но его внутренний event loop может исполнять другие корутины во время `delay`. [runBlocking](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/run-blocking.html), [delay](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/delay.html).
 
 Корутина — вычисление, которое может приостановиться и возобновиться позже. При вызове действительно приостанавливающей операции поток освобождается для другой работы; обычный блокирующий вызов внутри корутины всё равно занимает поток. Корутины позволяют выполнять много ожидающих задач на ограниченном числе потоков, но количество и стоимость зависят от нагрузки. Подробные вопросы — в [Kotlin Coroutines](kotlin-coroutines-interview.md).
 
@@ -1281,7 +1700,7 @@ graph LR
 
 ```kotlin
 suspend fun fetchUser(): User {
-    // Предполагается suspend-метод клиента: обычный блокирующий вызов занял бы поток.
+    // Схематично: API клиента должен реально приостанавливать вызов.
     val response = httpClient.get("https://api.example.com/user")
     return response.body()
 }
@@ -1296,13 +1715,43 @@ scope.launch {
 }
 ```
 
+```kotlin
+import kotlinx.coroutines.*
+
+fun trace(blocking: Boolean) = runBlocking {
+    val events = mutableListOf<String>()
+    val first = launch {
+        events += "start"
+        if (blocking) Thread.sleep(100) else delay(100)
+        events += "end"
+    }
+    val second = launch { events += "peer" }
+    joinAll(first, second)
+    events
+}
+
+fun main() {
+    println(trace(blocking = false)) // [start, peer, end]
+    println(trace(blocking = true))  // [start, end, peer]
+}
+```
+
 ## Q36. Что такое `CoroutineScope`, `Job` и `Dispatcher`?
+
+```text
+Kotlin/JVM, kotlinx.coroutines 1.10.2. Сервис владеет scope с SupervisorJob
+и Dispatchers.Default. Две его дочерние задачи приостановились на delay,
+а третья запущена в независимом scope с тем же Default. Сервис закрывается
+и отменяет свой scope. Что произойдёт с задачами и какую роль играет диспетчер?
+```
+
+**Разбор примера.** Обе дочерние задачи получают отмену через родительский `Job`. Независимый scope продолжает работу. `SupervisorJob` изолирует обычный сбой одной дочерней задачи от других, но явная отмена родителя всё равно распространяется вниз. Общий `Dispatchers.Default` не делает задачи родственными. [CoroutineScope](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/-coroutine-scope/), [SupervisorJob](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/-supervisor-job.html).
 
 `CoroutineScope` задаёт контекст и область жизни запущенных в нём корутин. `Job` представляет их состояние, иерархию и отмену, а `CoroutineDispatcher` определяет, где и как запланировать продолжение работы. Это не закрепление корутины за одним потоком: после приостановки она может возобновиться на другом потоке, если диспетчер это допускает.
 
 | Компонент | Назначение |
 |---|---|
-| **`CoroutineScope`** | Определяет жизненный цикл корутин. Отмена scope отменяет все дочерние корутины |
+| `CoroutineScope` | Владеет контекстом. Отмена его `Job` распространяется на дочерние задачи |
 | **`Job`** | «Ручка» корутины — можно проверить статус, дождаться завершения, отменить |
 | **`Dispatcher`** | Планирует выполнение корутины на потоке или пуле; не закрепляет её за одним потоком |
 
@@ -1310,7 +1759,7 @@ scope.launch {
 
 | Dispatcher | Пул потоков | Использование |
 |---|---|---|
-| `Dispatchers.Default` | Общие рабочие потоки | CPU-bound задачи |
+| `Dispatchers.Default` | Общий пул рабочих потоков | CPU-bound задачи |
 | `Dispatchers.IO` | Потоки для блокирующего I/O; использует общие ресурсы с Default | Блокирующие операции ввода-вывода |
 | `Dispatchers.Main` | Поток UI, если платформенный модуль его предоставляет | Обновление UI |
 | `Dispatchers.Unconfined` | Не закрепляет выполнение за определённым потоком | Специальные случаи |
@@ -1319,35 +1768,44 @@ scope.launch {
 
 ## Q37. В чём разница между `launch` и `async`?
 
+```text
+Kotlin/JVM, kotlinx.coroutines 1.10.2. Внутри coroutineScope один блок
+отправляет метрику и завершается, другой вычисляет число 42. Число нужно
+вызывающему, а отправку нужно дождаться. Что возвращают launch и async?
+Что будет, если дочерний async бросит IllegalStateException до await?
+```
+
+**Разбор примера.** `launch` возвращает `Job`, его `join()` ждёт завершения. `async` возвращает `Deferred<Int>`, его `await()` отдаёт `42`. Обычный `coroutineScope` ждёт дочерние задачи при выходе. Необработанный `IllegalStateException` из дочернего `async` запускает отмену родителя и соседей без ожидания `await()`. При `supervisorScope` можно изолировать сбой ребёнка и обработать исключение из `await()` внутри области. [async](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/async.html), [обработка исключений](https://kotlinlang.org/docs/exception-handling.html).
+
 Оба билдера запускают корутину, но различаются результатом. `launch` возвращает `Job` для ожидания завершения и отмены, но не отдаёт вычисленное значение. `async` возвращает `Deferred<T>` с результатом; `await()` приостанавливает вызывающую корутину до готовности. Оба билдера следует использовать в управляемой области, чтобы ошибки и отмена не терялись.
 
 ```kotlin
-val scope = CoroutineScope(Dispatchers.IO)
+import kotlinx.coroutines.*
 
-// launch возвращает Job; время жизни задачи связано со scope
-val job: Job = scope.launch {
-    doSomething() // результат не нужен
+suspend fun measuredResult(): Int = coroutineScope {
+    val metric: Job = launch { println("metric") }
+    val result: Deferred<Int> = async { 42 }
+    metric.join()
+    result.await()
 }
 
-// async — возвращает Deferred<T>, результат можно получить через await()
-val deferred: Deferred<User> = scope.async {
-    fetchUser()
-}
-// Внутри suspend-функции:
-val user: User = deferred.await() // приостанавливает до получения результата
-
-// Параллельное выполнение
-coroutineScope {
-    val user = async { fetchUser() }
-    val orders = async { fetchOrders() }
-    // Запросы могут выполняться конкурентно
-    processData(user.await(), orders.await())
+fun main() = runBlocking {
+    println(measuredResult()) // metric, затем 42
 }
 ```
 
-**`launch`** — когда не нужен результат (отправка события, логирование). **`async`** — когда нужен результат и параллельное выполнение.
+`launch` удобен для действия, а `async` для вычисления значения. Независимые вычисления могут идти конкурентно. Реальный параллелизм зависит от диспетчера и задач.
 
 ## Q38. (!) Какая польза от `@JvmStatic`, `@JvmOverloads` и `@JvmField`?
+
+```text
+Kotlin/JVM. У Config есть companion-фабрика make(), свойство VERSION: String
+со стандартным getter и backing field в том же companion и метод connect(host: String, port: Int = 8080).
+Java-клиенту нужны Config.make(), Config.VERSION как поле и connect("host")
+без ручных мостов. Какие объявления надо аннотировать и что станет доступно?
+```
+
+**Разбор примера.** `@JvmStatic` ставится на `make`, `@JvmField` на `VERSION` с backing field и стандартным getter, `@JvmOverloads` на `connect`. Java получает статический метод и поле, а у экземпляра две сигнатуры `connect(String, int)` и `connect(String)`. Метод на companion сохраняется.
 
 Эти аннотации управляют Java API, который Kotlin-компилятор выдаёт на JVM. У них разные задачи:
 
@@ -1396,6 +1854,15 @@ public class JavaClient {
 `@JvmField` требует backing field и не применяется к private, open/override, const или delegated property. Для конструктора, у которого все параметры имеют defaults, Kotlin/JVM может предоставить public zero-argument constructor и без `@JvmOverloads`; правило «из Java только полная сигнатура без аннотации» нужно ограничивать обычными методами. [Calling Kotlin from Java](https://kotlinlang.org/docs/java-to-kotlin-interop.html), [JvmStatic](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.jvm/-jvm-static/), [JvmOverloads](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.jvm/-jvm-overloads/), [JvmField](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.jvm/-jvm-field/).
 
 ## Q39. Что такое плагины `allOpen` и `noArg`?
+
+```text
+Kotlin/JVM и compiler plugins 2.4.10. class Model(val name: String)
+помечен @ModelMarker, у name нет default. Framework хочет создать подкласс,
+переопределить обычный метод и вызвать рефлексией конструктор без аргументов.
+Marker можно настроить у обоих плагинов. Какие преобразования нужны?
+```
+
+**Разбор примера.** `all-open` открывает класс и подходящие члены, `no-arg` генерирует отдельный конструктор без аргументов. В настройках ниже параметр `invokeInitializers` определяет, запустится ли инициализация из этого конструктора. Конструктор сам по себе не передаёт корректное значение обязательного `name`.
 
 Это compiler plugins с разными преобразованиями для классов с настроенными аннотациями:
 
@@ -1447,34 +1914,50 @@ fun main() {
 
 При `invokeInitializers=true` тот же generated constructor выполняет initializers: пример напечатает `7` и `1`. Это не обычный вызов primary constructor с корректными обязательными аргументами: framework ещё должен заполнить состояние объекта. Не следует считать «без аргументов» обещанием пустого тела или обычной инициализации.
 
-В Kotlin 2.4.10 generated constructor скрыт от прямого Kotlin-вызова `Model()`, но доступен из Java и через reflection; не называйте его безусловно недоступным для Java source. `kotlin-spring` — preset над all-open для Spring-аннотаций. По актуальной документации `kotlin-jpa` настраивает **no-arg и all-open** для JPA-аннотаций; это шире одного no-arg преобразования. Версии compiler plugins должны соответствовать версии Kotlin. [All-open](https://kotlinlang.org/docs/all-open-plugin.html), [No-arg](https://kotlinlang.org/docs/no-arg-plugin.html), [kotlin-spring](https://kotlinlang.org/docs/kotlin-spring-plugin.html), [kotlin-jpa](https://kotlinlang.org/docs/kotlin-jpa-plugin.html), [Spring proxying](https://docs.spring.io/spring-framework/reference/core/aop/proxying.html).
+В Kotlin 2.4.10 сгенерированный конструктор в этом примере скрыт от Kotlin-вызова `Model()`. Java-код и reflection могут его вызвать. В Java-компиляции возможна диагностика об устаревшем API. `kotlin-spring` настраивает all-open для Spring-аннотаций. С Kotlin 2.3.20 Gradle-плагин `kotlin-jpa` автоматически настраивает **no-arg и all-open** для JPA-аннотаций. Прежний preset настраивал `no-arg`. [Kotlin 2.3.20](https://kotlinlang.org/docs/whatsnew2320.html#improved-jpa-support-in-the-kotlin-plugin-jpa-plugin). Версии compiler plugins должны соответствовать версии Kotlin. [All-open](https://kotlinlang.org/docs/all-open-plugin.html), [No-arg](https://kotlinlang.org/docs/no-arg-plugin.html), [kotlin-spring](https://kotlinlang.org/docs/kotlin-spring-plugin.html), [kotlin-jpa](https://kotlinlang.org/docs/kotlin-jpa-plugin.html), [Spring proxying](https://docs.spring.io/spring-framework/reference/core/aop/proxying.html).
 
 ## Q40. Что такое `Reflection API` в Kotlin?
+
+```kotlin
+data class User(val name: String, val email: String?)
+// Kotlin/JVM 2.4.10, kotlin-reflect подключён. Известно имя "email" только
+// во время исполнения. Нужно получить значение для User("Ada", null)
+// и узнать, допускает ли тип свойства null. Какие метаданные искать?
+```
+
+**Разбор примера.** `User::class.memberProperties.single { it.name == "email" }` находит свойство. У `returnType.isMarkedNullable` значение `true`, а `get(User("Ada", null))` возвращает `null`. Это метаданные объявления и конкретное значение соответственно. Порядок перечисления свойств не нужен. [Reflection](https://kotlinlang.org/docs/reflection.html), [KType.isMarkedNullable](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.reflect/-k-type/is-marked-nullable.html).
 
 Reflection — API для изучения структуры класса и вызова его членов во время выполнения. Библиотека `kotlin-reflect` представляет Kotlin-типы, свойства и функции с учётом особенностей языка, включая nullability. Некоторые библиотеки сериализации и DI используют рефлексию; другие работают без неё.
 
 ```kotlin
-import kotlin.reflect.full.*
+import kotlin.reflect.full.memberProperties
 
-data class User(val name: String, val age: Int)
+data class User(val name: String, val email: String?)
 
-// KClass — аналог java.lang.Class
-val kClass = User::class
-println(kClass.simpleName)         // "User"
-println(kClass.memberProperties)   // [val User.age, val User.name]
-
-// Ссылки на свойства и функции
-val nameProp = User::name
-println(nameProp.get(User("Alice", 30)))  // "Alice"
-
-// Доступ к private через Java Reflection
-val field = User::class.java.getDeclaredField("name")
-field.isAccessible = true
+fun main() {
+    val user = User("Ada", null)
+    val property = User::class.memberProperties.single { it.name == "email" }
+    println(property.returnType.isMarkedNullable) // true
+    println(property.get(user))                  // null
+    println(User::name.get(user))                // Ada
+}
 ```
 
-**Зачем**: динамический анализ типов, вызовы по метаданным и инструменты, которым недоступна статическая информация. Для Kotlin Reflection на JVM обычно подключают отдельную зависимость `kotlin-reflect`.
+**Зачем**: динамический анализ типов, вызовы по метаданным и инструменты, которым недоступна статическая информация. Для Kotlin Reflection на JVM нужна библиотека `kotlin-reflect`, например `implementation(kotlin("reflect"))` в Gradle. Для обычной ссылки `User::name` с прямым вызовом `get` или Java reflection такой обход метаданных не требуется.
 
 ## Q41. Как работает интерполяция строк (string templates)?
+
+```kotlin
+fun main() {
+    val name = "Ada"
+    println("Hi $name ${name.length}\t!")
+    println("""Hi $name ${name.length}\t!""")
+    println("Price: ${'$'}9")
+}
+// Где будет табуляция, а где два отдельных символа \ и t? Что подставится?
+```
+
+**Разбор примера.** Обе первые строки подставляют `Ada` и `3`. В обычной строке `\t` становится табуляцией, в raw-строке остаётся двумя символами. Третья строка равна `Price: $9`. Kotlin 2.2 стабилизировал также отдельную форму multi-dollar interpolation, которой в примере нет. [Strings](https://kotlinlang.org/docs/strings.html#string-templates), [Kotlin 2.2](https://kotlinlang.org/docs/whatsnew22.html).
 
 Строковые шаблоны позволяют вставлять значения переменных и выражений прямо в строковый литерал: `$name` для простой переменной и `${...}` для выражения. Они улучшают читаемость, но сами по себе не экранируют данные для SQL, HTML или других форматов. Способ сборки строки на JVM зависит от версии компилятора и целевой платформы.
 
@@ -1505,29 +1988,49 @@ println("Price: ${'$'}9.99")  // Price: $9.99
 
 ## Q42. Что такое `contracts` в Kotlin?
 
+```text
+Kotlin/JVM 2.4.10. Есть top-level fun present(s: String?): Boolean,
+чьё тело возвращает s != null. Клиент с параметром s: String? пишет
+if (present(s)) println(s.length). Можно ли это скомпилировать?
+Как меняется анализ при корректном объявленном контракте функции?
+```
+
+**Разбор примера.** Обычный вызов `present(s)` не сообщает анализатору факт ненулевости. Контракт `returns(true) implies (s != null)` позволяет анализатору считать стабильный параметр `s` ненулевым в ветви `if`. Компилятор использует декларацию при анализе, а реализация обязана соблюдать её при каждом вызове. [Kotlin contracts](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.contracts/).
+
 Contracts (экспериментальная фича) — это способ «подсказать» компилятору неочевидную связь между результатом функции и её аргументами, чтобы он мог точнее делать smart cast и анализ потока. Без контракта компилятор не знает, что внутри функции вы проверили аргумент на null; с контрактом — учитывает это после вызова. По сути вы декларируете гарантию вида «если функция вернула `true`, то аргумент точно не null».
 
 ```kotlin
-import kotlin.contracts.*
+import kotlin.contracts.ExperimentalContracts
+import kotlin.contracts.contract
 
 @OptIn(ExperimentalContracts::class)
-fun String?.isNotNullOrEmpty(): Boolean {
-    contract {
-        returns(true) implies (this@isNotNullOrEmpty != null)
-    }
-    return this != null && this.isNotEmpty()
+fun present(s: String?): Boolean {
+    contract { returns(true) implies (s != null) }
+    return s != null
 }
 
-// Благодаря контракту компилятор знает: если вернулось true, то значение не null
-val name: String? = getName()
-if (name.isNotNullOrEmpty()) {
-    println(name.length)  // Smart cast: String? -> String
+fun report(s: String?) {
+    if (present(s)) println(s.length)
+}
+
+fun main() {
+    report(null)
+    report("Ada") // 3
 }
 ```
 
-Стандартные функции `require`, `check`, `let`, `run` и т.д. уже используют contracts внутри.
+`require` и `check` описывают условие нормального возврата. `let` и `run` описывают вызов переданной лямбды через `callsInPlace`. Это разные эффекты, нужные анализу потока.
 
 ## Q43. (!) Какие best practices при написании идиоматичного Kotlin-кода?
+
+```text
+API принимает List<String> и возвращает все непустые после trim строки
+в верхнем регистре, в исходном порядке. Источник может быть изменяемым,
+но эта функция менять его не должна. Результат нужен целиком, профиля замеров нет.
+Как выразить преобразование и где действительно нужен var?
+```
+
+**Разбор примера.** `fun normalize(items: List<String>): List<String> = items.map { it.trim() }.filter { it.isNotEmpty() }.map { it.uppercase() }`. Для `[" a ", "", " B"]` результат `["A", "B"]`, исходный список сохраняется. Реализация обходится без `var`. Если потребуется уменьшить число промежуточных списков, можно рассмотреть `mapNotNull` и проверить результат и стоимость на нужной нагрузке. [Coding conventions](https://kotlinlang.org/docs/coding-conventions.html).
 
 Идиоматичный Kotlin помогает выразить контракт коротко и понятно. Выбор конструкции зависит от задачи и границ API:
 
@@ -1543,26 +2046,32 @@ if (name.isNotNullOrEmpty()) {
 10. **Корутины** — когда библиотека и модель жизненного цикла позволяют приостанавливать задачи
 
 ```kotlin
-// Анти-паттерн
-fun process(list: List<String>): List<String> {
-    val result = mutableListOf<String>()
-    for (item in list) {
-        if (item.isNotBlank()) {
-            result.add(item.uppercase())
-        }
-    }
-    return result
-}
-
-// Идиоматичный Kotlin
-fun process(list: List<String>): List<String> =
-    list.filter { it.isNotBlank() }
+fun normalize(items: List<String>): List<String> =
+    items.map { it.trim() }
+        .filter { it.isNotEmpty() }
         .map { it.uppercase() }
+
+fun main() {
+    val input = mutableListOf(" a ", "", " B")
+    println(normalize(input)) // [A, B]
+    check(input == listOf(" a ", "", " B"))
+}
 ```
 
 ## Q44. Что такое `typealias` и когда его использовать?
 
-`typealias` вводит более короткое или говорящее имя для уже существующего типа. Это именно псевдоним, а не новый тип: на уровне JVM `typealias UserId = String` и `String` — полностью взаимозаменяемы, поэтому никакой дополнительной типобезопасности он не даёт. Его задача — читаемость, а не защита от ошибок.
+```kotlin
+typealias UserId = String
+typealias OrderId = String
+fun findUser(id: UserId): String = id
+val order: OrderId = "o-7"
+// Скомпилируется ли findUser(order)?
+// Можно ли объявить две перегрузки find(UserId) и find(OrderId)?
+```
+
+**Разбор примера.** `findUser(order)` компилируется и возвращает `"o-7"`. Две перегрузки конфликтуют уже в Kotlin: после раскрытия обоих псевдонимов сигнатура принимает `String`. Для отдельных доменных типов подойдут два `value class`. [Type aliases](https://kotlinlang.org/docs/type-aliases.html).
+
+`typealias` даёт существующему типу дополнительное имя. После объявления `typealias UserId = String` оба имени обозначают один и тот же тип в исходном Kotlin.
 
 ```kotlin
 // Упрощение сложных типов
@@ -1586,6 +2095,8 @@ val result = findUsers(byName)
 - **Функциональные типы** — именование `(Event) -> Unit` для читаемости
 - **Псевдонимы для сторонних типов** — упрощение перехода между библиотеками
 
+Вложенные aliases стабильны с Kotlin 2.3. Такой alias не может захватывать параметры типа внешнего класса. [Kotlin 2.3](https://kotlinlang.org/docs/whatsnew23.html#stable-features), [ограничения type aliases](https://kotlinlang.org/docs/type-aliases.html#nested-type-aliases).
+
 **Отличие от `value class`:** `typealias` не даёт type-safety (компилятор принимает оригинальный тип вместо псевдонима). `value class` — это новый тип.
 
 ```kotlin
@@ -1597,13 +2108,24 @@ fun findUser(id: UserId) { /* ... */ }
 val productId: ProductId = "prod-1"
 findUser(productId)  // Компилируется! — нет type-safety
 
-// Для type-safety нужен value class:
-@JvmInline value class UserId(val value: String)
-@JvmInline value class ProductId(val value: String)
-// findUser(ProductId("x"))  — ошибка компиляции ✅
+// Два отдельных типа, если нужно проверять назначение идентификатора:
+@JvmInline value class TypedUserId(val value: String)
+@JvmInline value class TypedProductId(val value: String)
+fun findTypedUser(id: TypedUserId) = id.value
+// findTypedUser(TypedProductId("x")) вызывает ошибку компиляции.
 ```
 
 ## Q45. Что такое `object expression` (анонимный объект) и чем отличается от `object declaration`?
+
+```kotlin
+object Desk
+fun make() = object { val code = 7 }
+// make публичная. Вызовите make() дважды и сравните результаты по ===.
+// Отдельно сравните Desk === Desk. Доступен ли make().code клиенту
+// и доступен ли code у такого же локального анонимного объекта?
+```
+
+**Разбор примера.** Два результата `make()` дают `false` по `===`, `Desk === Desk` даёт `true`. Публичная функция без указанного суперкласса или интерфейса раскрывает анонимный тип как `Any`, поэтому `make().code` недоступен. У локальной переменной с выведенным анонимным типом `code` доступен. [Object expressions](https://kotlinlang.org/docs/object-declarations.html#object-expressions).
 
 Оба используют ключевое слово `object`, но это разные вещи. `object declaration` (`object Foo { }`) — именованный синглтон, инициализируемый при первом обращении в рамках соответствующей загрузки класса. `object expression` (`object : Interface { }`) создаёт анонимный объект при выполнении выражения. Первый подходит для общего экземпляра, второй — для локальной реализации.
 
@@ -1632,7 +2154,7 @@ println(point.x)  // 10 (доступно в локальном контекст
 | | `object declaration` | `object expression` |
 |---|---|---|
 | Синтаксис | `object MySingleton { }` | `object : Interface { }` |
-| Создание | Singleton — один экземпляр на всё время | Новый объект при каждом вызове |
+| Создание | Один экземпляр на JVM в пределах загрузчика класса | Новый объект при каждом вычислении выражения |
 | Имя | Именованный | Анонимный |
 | Инициализация | Lazy (при первом обращении) | Немедленно |
 | Применение | Синглтоны, утилиты, factory | Реализация интерфейса на месте |
@@ -1649,7 +2171,7 @@ button.addClickListener(object : ClickListener {
     override fun onClick() { doSomething() }
 })
 
-// В Kotlin предпочтительнее SAM-конверсия (если интерфейс один метод):
+// В Kotlin предпочтительнее SAM-конверсия (если это Java SAM или Kotlin fun interface):
 button.addClickListener { doSomething() }
 ```
 
