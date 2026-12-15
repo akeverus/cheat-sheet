@@ -193,11 +193,13 @@ Feature: Перевод денег между счетами
 
 ## Q5. Что такое Background и когда его применять?
 
-`Background` задаёт общие видимые шаги для применимых сценариев своей `Feature` или `Rule`. Они выполняются заново после `Before` hooks и перед собственными шагами сценария; у `Scenario Outline` — для каждого запуска по строке Examples. Это не однократная подготовка файла. [Gherkin Background](https://cucumber.io/docs/gherkin/reference/#background).
+`Background` задаёт общие видимые шаги для применимых сценариев своей `Feature` или `Rule`. Cucumber включает их в каждый запуск сценария, в том числе в каждый запуск по строке `Examples`. При успешной подготовке обработчики Background выполняются после `@Before` и перед собственными шагами сценария. [Gherkin Background](https://cucumber.io/docs/gherkin/reference/#background).
 
 ```gherkin
 Feature: Корзина покупок
-  # Оба сценария выбраны. Когда Cucumber выполнит общие шаги и сколько раз?
+  # Cucumber JVM 8.1.0 запускает оба сценария в обычном режиме.
+  # Обработчики найдены, хуки подготовки и шаги проходят успешно.
+  # Когда и сколько раз Cucumber вызовет обработчики общих шагов?
 
   Background:
     Given пользователь авторизован
@@ -212,6 +214,8 @@ Feature: Корзина покупок
     When пользователь очищает корзину
     Then корзина пуста
 ```
+
+В примере Background выполняется дважды, по одному разу перед собственными шагами каждого сценария. Если во втором сценарии `@Before` завершается ошибкой, его запуск по-прежнему включает шаги Background, но Cucumber помечает их как пропущенные и не вызывает их обработчики. Тогда оба общих обработчика фактически вызваны только в первом сценарии. [TestCase 8.1.0](https://github.com/cucumber/cucumber-jvm/blob/v8.1.0/cucumber-core/src/main/java/io/cucumber/core/runner/TestCase.java), [ExecutionMode 8.1.0](https://github.com/cucumber/cucumber-jvm/blob/v8.1.0/cucumber-core/src/main/java/io/cucumber/core/runner/ExecutionMode.java).
 
 Когда применять:
 
@@ -260,7 +264,7 @@ Feature: Корзина покупок
 
 Декларативный стиль предпочтителен: сценарий говорит на языке бизнеса и не привязан к деталям интерфейса. При перерисовке формы текст сценария обычно сохраняется, но реализацию step definitions или page object может потребоваться изменить.
 
-Если селекторы вписаны в текст сценария, замена формы потребует обновить и этот текст, и код обработчиков.
+Меняются те места, где зафиксирован старый селектор. Если шаг получает `#login` из feature-файла и передаёт его универсальному драйверу, переход на `#email` может потребовать правки только feature-файла. Если локатор хранится в page object, правку можно ограничить им.
 
 Если само поведение интерфейса входит в требование, например поле ошибки должно получить фокус, этот наблюдаемый результат уместен в сценарии.
 
@@ -328,9 +332,15 @@ public class TransferSteps {
 
 ```text
 Cucumber JVM 8.1.0, Java glue. Нужны два отдельных определения шага.
-Первое получает название счёта в кавычках и целую сумму, например "A" и 1000.
-Второе принимает код из трёх букв, дефиса и четырёх цифр, например ABC-0042.
-Как задать шаблоны и сохранить код вместе с ведущими нулями?
+
+счёт "Основной счёт", сумма 1000
+счёт "A", сумма 1000
+код ABC-0042
+
+Первый обработчик должен получить имя счёта без внешних кавычек, сохраняя
+пробелы внутри имени, и целую сумму. В коде разрешены ровно три заглавные
+латинские буквы ASCII, дефис и четыре цифры ASCII. Обработчик должен
+сохранить код в исходном виде, включая ведущие нули. Как задать шаблоны?
 ```
 
 Шаблон в step definition можно писать двумя способами: как регулярное выражение или как `Cucumber Expression`. Это альтернатива с более простым синтаксисом.
@@ -362,7 +372,9 @@ public void accountBecomes(Status status) {
 
 В Java оба вида шаблонов записываются строкой. Для явного regex обычно используют `^...$`; Cucumber Expressions используют `{int}` и другие parameter types. Их синтаксисы не смешивают в одном expression. Тип аргумента regex-группы согласуют с сигнатурой обработчика и зарегистрированными parameter types: само наличие `(\d+)` не является универсальным обещанием типа `int`. [Expression syntax и Java heuristics](https://cucumber.io/docs/cucumber/cucumber-expressions/).
 
-Для счёта и суммы подойдёт выражение `счёт {string}, сумма {int}`. Для кода условие можно выразить Java-строкой `"^код ([A-Z]{3}-[0-9]{4})$"` и принять группу как `String`. Для шага `код ABC-0042` метод получит строку `ABC-0042`. Если такой формат повторяется, его можно вынести в собственный parameter type.
+Для счёта и суммы подойдёт выражение `счёт {string}, сумма {int}`. В первом примере метод получает строку `Основной счёт` без внешних кавычек и число `1000`. Для кода подойдёт Java-строка `"^код ([A-Z]{3}-[0-9]{4})$"` с параметром `String`. Она принимает `ABC-0042` и отклоняет `abc-0042` и `АБВ-0042`. Если такой формат повторяется, его можно вынести в собственный parameter type.
+
+Обычная конкатенация префикса `ABC-` с числом `42` даёт `ABC-42`. При гарантированной ширине в четыре ASCII-цифры числовую часть можно восстановить. Например, `String.format(Locale.ROOT, "%04d", 42)` возвращает `0042`. Если ширина может отличаться, одно число уже не различает исходные строки `042` и `0042`. Захват готового кода строкой сохраняет исходный формат напрямую. [Java SE 17, Formatter](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Formatter.html#syntax).
 
 <a id="q9"></a>
 
@@ -445,15 +457,17 @@ public void importProducts(DataTable table) {
 ## Q11. Какие бывают hooks и в каком порядке они выполняются?
 
 ```text
-Cucumber JVM 8.1.0. Сценарий содержит шаг Background и два своих шага.
-Есть @Before(order = 1), @Before(order = 2), по одному @BeforeStep и @AfterStep,
-а также @After(order = 1) и @After(order = 2). Ошибка возникает в теле первого
-собственного шага. Какие методы выполнятся и в каком порядке?
+Cucumber JVM 8.1.0, обычный запуск. Сценарий содержит шаг Background и два своих шага.
+К сценарию применимы @Before(order = 1), @Before(order = 2), по одному
+@BeforeStep и @AfterStep, а также @After(order = 1) и @After(order = 2).
+Все вызванные хуки и шаг Background завершаются успешно. В теле первого
+собственного шага (импорт товара) падает проверка с AssertionError.
+Какие методы выполнятся и в каком порядке?
 ```
 
 ```mermaid
 flowchart LR
-    BG["Background: каталог готов"] --> S1["Шаг: импорт товара завершается ошибкой"]
+    BG["Background: каталог готов"] --> S1["Шаг: при импорте падает проверка"]
     S1 --> S2["Следующий шаг в feature: сверка каталога"]
 ```
 
@@ -561,7 +575,7 @@ JUnit Platform. Подключён cucumber-java, glue лежит в com.example
 
 Модуль `cucumber-junit-platform-engine` предоставляет нативный Cucumber `TestEngine` для JUnit Platform. `cucumber-java` даёт Java glue, но не заменяет engine и launcher. Ниже пример для **Cucumber JVM 7.34.9** и **JUnit Platform 1.14.2** (линейка JUnit 5.14.2). У Cucumber JVM 8.1.0 нативный движок рассчитан на JUnit Platform 6.1.3. При переходе согласуйте версии движка, suite и launcher по BOM. В примере для 8.1.0 каталог `features` на classpath удобно выбрать через `@SelectPackages("features")`. [POM движка 7.34.9](https://github.com/cucumber/cucumber-jvm/blob/v7.34.9/cucumber-junit-platform-engine/pom.xml), [POM движка 8.1.0](https://github.com/cucumber/cucumber-jvm/blob/v8.1.0/cucumber-junit-platform-engine/pom.xml).
 
-Фрагмент Maven dependencies: предполагается `cucumber.version=7.34.9` и уже импортированный `org.junit:junit-bom:5.14.2`, согласующий версии JUnit, включая suite 1.14.2. Сборке также нужен test runner с поддержкой JUnit Platform.
+Фрагмент Maven dependencies: предполагается `cucumber.version=7.34.9` и уже импортированный `org.junit:junit-bom:5.14.2`, согласующий версии JUnit, включая suite 1.14.2. Для Maven ниже показана конфигурация Surefire 3.5.4 с поддержкой JUnit Platform.
 
 ```xml
 <dependencies>
@@ -585,7 +599,21 @@ JUnit Platform. Подключён cucumber-java, glue лежит в com.example
 </dependencies>
 ```
 
-Suite выбирает engine и ресурсы явно. Предполагаются `.feature`-файлы в `src/test/resources/features` и скомпилированный glue в `com.example.steps`:
+Добавьте Surefire в `build/plugins` и убедитесь, что компиляция тестов настроена на Java 17. При стандартных шаблонах Surefire обнаружит класс `RunCucumberTest` по суффиксу `Test`. [Surefire 3.5.4, JUnit Platform](https://maven.apache.org/surefire-archives/surefire-3.5.4/maven-surefire-plugin/examples/junit-platform.html).
+
+```xml
+<build>
+    <plugins>
+        <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-surefire-plugin</artifactId>
+            <version>3.5.4</version>
+        </plugin>
+    </plugins>
+</build>
+```
+
+Suite выбирает engine и ресурсы явно. Пример предполагает `.feature`-файлы в `src/test/resources/features` и скомпилированный glue в `com.example.steps`.
 
 ```java
 import org.junit.platform.suite.api.*;
@@ -599,10 +627,12 @@ import static io.cucumber.junit.platform.engine.Constants.*;
     value = "com.example.steps")
 @ConfigurationParameter(
     key = PLUGIN_PROPERTY_NAME,
-    value = "pretty,html:target/cucumber.html")
+    value = "pretty")
 public class RunCucumberTest {
 }
 ```
+
+Для HTML-отчёта добавьте формат `html:target/cucumber.html` и используйте JSON-библиотеку, совместимую с выбранной версией Cucumber. В Q3 показан пример для 8.1.0.
 
 `junit-platform.properties` на test classpath задаёт configuration parameters, но сам файл не является универсальной заменой discovery/selectors. Запуск без Suite возможен, если launcher выбирает поддерживаемые ресурсы, например через Console Launcher. README **7.34.9** отдельно описывает обходы ограничений Surefire/Gradle для non-class tests; для своей сборки проверяйте число реально найденных и выполненных сценариев. [Native engine README 7.34.9](https://github.com/cucumber/cucumber-jvm/blob/v7.34.9/cucumber-junit-platform-engine/README.md).
 
@@ -613,10 +643,11 @@ public class RunCucumberTest {
 ## Q14. Как интегрировать Cucumber со Spring и шарить состояние между шагами?
 
 ```text
-Cucumber JVM 8.1.0, Spring Framework 7.0.10. Два glue-класса в пакете шагов:
+Cucumber JVM 8.1.0, Spring Framework 7.0.10. Мост cucumber-spring уже настроен
+через Spring TestContext. Оба glue-класса участвуют в запуске.
 AccountSteps записывает ID созданного счёта, TransferSteps читает его позже
-в том же сценарии. Сценарии используют один Spring ApplicationContext,
-но в новом сценарии ID ещё не задан. Как настроить подключение Spring и хранение ID?
+в том же сценарии. Сценарии используют один Spring ApplicationContext.
+В начале каждого сценария ID должен быть ещё не задан. Как хранить и передавать ID?
 ```
 
 В **Cucumber JVM 8.1.0** `cucumber-spring` связывает Java glue со Spring TestContext. Модуль этой версии объявляет зависимости Spring Framework 7.0.10. [POM cucumber-spring 8.1.0](https://github.com/cucumber/cucumber-jvm/blob/v8.1.0/cucumber-spring/pom.xml). В Java step definition обычно представляет собой метод-обработчик. Один glue-класс может объявлять несколько таких методов. Поля разных классов не становятся общими только потому, что их методы участвуют в одном сценарии.
