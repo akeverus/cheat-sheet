@@ -71,7 +71,7 @@ updated: "2026-11-02"
 
 **Logging**
 - [Q20. (!) log/slog (structured logging) — что это?](#q20--logslog-structured-logging--что-это)
-- [Q21. Чем выбрать логгер: log vs slog vs zap vs logrus?](#q21-чем-выбрать-логгер-log-vs-slog-vs-zap-vs-logrus)
+- [Q21. Как выбрать логгер: log vs slog vs zap vs logrus?](#q21-чем-выбрать-логгер-log-vs-slog-vs-zap-vs-logrus)
 
 **database/sql**
 - [Q22. (!) Как работает database/sql?](#q22--как-работает-databasesql)
@@ -191,7 +191,10 @@ func withMiddleware(handler http.Handler) http.Handler {
     return Logging(RequireRequestID(handler))
 }
 
-// server.Handler = withMiddleware(mux) // mux из Q2
+// mux обслуживает GET /users и считает вызовы конечного обработчика.
+// В mux передают запрос через withMiddleware(mux).
+// Запрос GET /users приходит без X-Request-ID.
+// Каковы статус, число вызовов и порядок логирования?
 ```
 
 Middleware в Go — это **функция, которая оборачивает один handler в другой**: принимает `http.Handler` и возвращает новый `http.Handler`. Внутри она делает свою работу (логирование, проверка токена) и решает, звать ли `next.ServeHTTP` дальше по цепочке.
@@ -202,7 +205,29 @@ Middleware в Go — это **функция, которая оборачива�
 - Чтобы прервать запрос, `RequireRequestID` пишет `400` и возвращается без вызова `next`: маршрутизатор и конечный handler не запускаются.
 - В `Logging(RequireRequestID(handler))` сначала входит `Logging`, затем `RequireRequestID`. Даже при отказе внутренней проверки управление вернётся в `Logging`, и его код после `next` запишет длительность. Если `next` паникует, обычный код после вызова не выполняется; для безусловного завершающего действия используйте `defer`.
 
-Не запускайте `next.ServeHTTP(w, r)` в отдельной горутине и не возвращайтесь раньше неё: после завершения `ServeHTTP` использовать `ResponseWriter` нельзя. Оборачивать можно и отдельный handler, и весь mux; для теста цепочки передайте готовый `http.Handler` в `httptest.NewRecorder` (Go Testing Q14). [net/http: Handler](https://pkg.go.dev/net/http#Handler), [HandlerFunc](https://pkg.go.dev/net/http#HandlerFunc), [ResponseWriter](https://pkg.go.dev/net/http#ResponseWriter).
+Не запускайте `next.ServeHTTP(w, r)` в отдельной горутине и не возвращайтесь раньше неё: после завершения `ServeHTTP` использовать `ResponseWriter` нельзя. Оборачивать можно и отдельный handler, и весь mux. В тесте передайте recorder и запрос в `ServeHTTP` обёрнутого mux (Go Testing Q14).
+
+```go
+// В тесте с импортами net/http, net/http/httptest и testing.
+func TestMissingRequestID(t *testing.T) {
+    calls := 0
+    mux := http.NewServeMux()
+    mux.HandleFunc("/users", func(w http.ResponseWriter, r *http.Request) {
+        calls++
+        w.WriteHeader(http.StatusNoContent)
+    })
+
+    rr := httptest.NewRecorder()
+    req := httptest.NewRequest("GET", "/users", nil)
+    withMiddleware(mux).ServeHTTP(rr, req)
+
+    if rr.Code != http.StatusBadRequest || calls != 0 {
+        t.Fatalf("status = %d, handler calls = %d", rr.Code, calls)
+    }
+}
+```
+
+Тест проверяет статус `400` и ноль вызовов конечного обработчика. Внешний `Logging` всё равно пишет длительность. [httptest.NewRecorder](https://pkg.go.dev/net/http/httptest#NewRecorder) [net/http: Handler](https://pkg.go.dev/net/http#Handler), [HandlerFunc](https://pkg.go.dev/net/http#HandlerFunc), [ResponseWriter](https://pkg.go.dev/net/http#ResponseWriter).
 
 ## Q4. (!) HTTP client: timeout и повторное использование соединений?
 
@@ -215,8 +240,20 @@ import (
     "time"
 )
 
-// Создать один раз и передавать вызывающему коду.
-var client = &http.Client{Timeout: 5 * time.Second}
+// Один GET без редиректов. Контекст вызывающего кода активен
+// до конца опыта. Через 100 мс после получения запроса сервер
+// передаёт все заголовки 200 OK через Flush и задерживает тело на 6 с.
+// Что вернут Do и чтение тела? Где находится пул соединений?
+var client = newClient()
+
+func newClient() *http.Client {
+    transport := http.DefaultTransport.(*http.Transport).Clone()
+    transport.ResponseHeaderTimeout = time.Second
+    return &http.Client{
+        Transport: transport,
+        Timeout:   5 * time.Second,
+    }
+}
 
 func fetch(ctx context.Context, endpoint string) ([]byte, error) {
     req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
@@ -246,7 +283,7 @@ func fetch(ctx context.Context, endpoint string) ([]byte, error) {
 
 `Client.Timeout` ограничивает весь запрос: получение соединения, редиректы и чтение `Response.Body`. Таймер продолжает работать после возврата `Do`; нулевое значение означает отсутствие **общего** срока. У `http.DefaultClient`, который используют пакетные `http.Get` и `http.Post`, `Timeout` равен нулю. При этом у его транспорта есть отдельные таймауты этапов: отсутствие общего срока не означает, что каждый этап бесконечен. `NewRequestWithContext` связывает запрос с отменой вызывающего кода; действует более раннее из двух ограничений.
 
-**Сценарий с задержкой тела ответа.** Сервер сразу отправил заголовки с `200 OK`, а затем перестал передавать данные. `Transport.ResponseHeaderTimeout` отсчитывается после полной отправки запроса, включая его тело, и ограничивает ожидание заголовков. В этом случае `Do` может вернуть успешный ответ, а `resp.Body.Read` продолжит ждать данные. Для короткого запроса задайте общий срок через `Client.Timeout` или контекст запроса и обрабатывайте ошибку чтения. Для долгоживущего потока общий срок завершает чтение даже при регулярном поступлении данных. Если требуется обрывать только зависший поток, ограничивайте паузу между данными отдельно. [Go — Transport и Client](https://pkg.go.dev/net/http#Transport).
+**Сценарий с задержкой тела ответа.** Сервер передал строку статуса и все заголовки через 100 мс, поэтому `Do` возвращает ответ со статусом `200` без ошибки. Секундный `ResponseHeaderTimeout` отсчитывается после полной отправки запроса, включая его тело, и ограничивает ожидание всех заголовков. Сервер задерживает тело на 6 секунд, поэтому в примере `io.ReadAll` возвращает ошибку по общему сроку `Client.Timeout` примерно через 5 секунд с начала запроса. Для короткого запроса задайте общий срок через `Client.Timeout` или контекст запроса и обрабатывайте ошибку чтения. Для долгоживущего потока общий срок завершает чтение даже при регулярном поступлении данных. Если требуется обрывать только зависший поток, ограничивайте паузу между данными отдельно. [Go — Transport и Client](https://pkg.go.dev/net/http#Transport).
 
 `Client` безопасен для одновременного использования. Пул соединений хранит **`Transport`**: если `Client.Transport == nil`, применяется общий `http.DefaultTransport`, который уже повторно использует соединения и поддерживает HTTP/2. Поэтому новый `Client` на каждый запрос сам по себе не уничтожает общий пул при `Transport == nil`, но обычный путь — переиспользовать настроенный клиент. Создавать новый `Transport` на каждый запрос нельзя, если нужен его пул. При необходимости настройки клонируйте `http.DefaultTransport.(*http.Transport).Clone()` один раз и меняйте поля до первого запроса. `MaxIdleConns` и `MaxIdleConnsPerHost` ограничивают **простаивающие**, а `MaxConnsPerHost` — все соединения с хостом, включая активные; `IdleConnTimeout` закрывает долго простаивающие. Для простого случая отдельный `Transport` не нужен.
 
@@ -314,11 +351,31 @@ import "encoding/json"
 type User struct {
     Name string `json:"name"`
     Age  int    `json:"age"`
+    note string `json:"note"`
 }
 
+func compareJSON() {
+    original := User{Name: "Alice", Age: 30, note: "staff"}
+    data, marshalErr := json.Marshal(original)
+
+    input := []byte(`{"name":"Alice","age":30,"extra":true}`)
+    var byValue, byAddress User
+    valueErr := json.Unmarshal(input, byValue)
+    addressErr := json.Unmarshal(input, &byAddress)
+
+    // Сравните data, ошибки и состояния byValue и byAddress.
+    _, _, _, _ = data, marshalErr, valueErr, addressErr
+}
+```
+
+В первом фрагменте `Marshal` выдаёт `{"name":"Alice","age":30}` и не включает `note`. Вызов с `byValue` возвращает `*json.InvalidUnmarshalError`, и `byValue` остаётся нулевым. Вызов с `&byAddress` заполняет `Name` и `Age`, игнорируя незнакомый ключ `extra`. [json.Unmarshal](https://pkg.go.dev/encoding/json#Unmarshal)
+
+Рабочий пример записи и чтения той же модели:
+
+```go
 func roundTripUser() (User, error) {
     original := User{Name: "Alice", Age: 30}
-    data, err := json.Marshal(original) // {"name":"Alice","age":30}
+    data, err := json.Marshal(original)
     if err != nil {
         return User{}, err
     }
@@ -652,7 +709,17 @@ func parseUTC(value string) (string, error) {
 
 ## Q15. Часовые пояса и UTC?
 
+```text
+Задание запускается каждый день в 09:00 по местному времени
+America/New_York. Это правило действует круглый год.
+Сравните запуски 15 января и 15 июля 2025 года.
+Что сохранить для повторов и каким будет время запусков в UTC?
+Как сравнить момент запуска с его представлением в другом поясе?
+```
+
 `time.Time` представляет момент времени и связанную с ним `Location`. Метод `In` меняет календарное представление момента, но не сам момент. Для сравнения моментов используйте `Equal`: оператор `==` дополнительно сравнивает `Location` и монотонную часть времени.
+
+Для 15 января смещение равно −05:00 и запуск приходится на `14:00 UTC`. Для 15 июля смещение равно −04:00 и запуск приходится на `13:00 UTC`. `FixedZone` сохраняет одно и то же смещение и не отражает сезонные изменения. Для каждого календарного дня постройте `time.Date` с локальным временем и загруженной зоной, затем преобразуйте результат через `UTC()`. [time.FixedZone](https://pkg.go.dev/time#FixedZone)
 
 ```go
 func zoneExample() error {
@@ -661,14 +728,17 @@ func zoneExample() error {
         return err
     }
 
-    utc := time.Date(2025, time.April, 18, 14, 30, 0, 0, time.UTC)
-    local := utc.In(loc)
-    fmt.Println(local.Format(time.RFC3339)) // 2025-04-18T10:30:00-04:00
-    fmt.Println(utc.Equal(local))            // true
-    fmt.Println(utc == local)                 // false: Location отличается
+    for _, month := range []time.Month{time.January, time.July} {
+        local := time.Date(2025, month, 15, 9, 0, 0, 0, loc)
+        utc := local.UTC()
+        fmt.Println(utc.Format(time.RFC3339))
+        fmt.Println(utc.Equal(local), utc == local)
+    }
     return nil
 }
 ```
+
+Код печатает `2025-01-15T14:00:00Z` и `2025-07-15T13:00:00Z`. Для каждого запуска строка сравнения содержит `true false`: момент совпадает, а `Location` различается.
 
 `time.Now()` берёт текущий момент и возвращает его в системной `time.Local`; `UTC()` меняет представление этого же момента. Разный пояс серверов сам по себе не меняет момент, но меняет строковое представление. Для обмена моментами между сервисами и хранения timestamp удобно использовать UTC или формат с явным смещением. Если правило задано местным временем («каждый день в 09:00 в Нью-Йорке»), сохраните и IANA-зону: одного UTC-момента или фиксированного смещения недостаточно для будущих повторений.
 
@@ -753,15 +823,17 @@ func (e *ValidationError) Error() string {
 
 func errorExample() {
     wrapped := fmt.Errorf("lookup: %w", ErrNotFound)
-    fmt.Println(errors.Is(wrapped, ErrNotFound)) // true
+    fmt.Println(errors.Is(wrapped, ErrNotFound))
 
     validation := fmt.Errorf("input: %w", &ValidationError{Field: "age"})
     var fieldErr *ValidationError
     if errors.As(validation, &fieldErr) {
-        fmt.Println(fieldErr.Field) // age
+        fmt.Println(fieldErr.Field)
     }
 }
 ```
+
+Пример печатает `true` и `age`.
 
 `errors.New` при каждом вызове возвращает отдельную ошибку, даже если текст одинаков. Поэтому известную ошибку объявляют один раз как sentinel. `errors.Is(err, target)` сравнивает узлы дерева с `target` и учитывает пользовательский метод `Is(error) bool`; это шире проверки «один и тот же указатель». `errors.As(err, &fieldErr)` ищет подходящий тип и записывает найденное значение в `fieldErr`; для указательного типа ошибки нужен адрес переменной (`**ValidationError`). Проверка одного текста ошибки ненадёжна.
 
@@ -777,11 +849,13 @@ func joinExample() {
     closeErr := errors.New("close failed")
     joined := errors.Join(readErr, nil, closeErr)
 
-    fmt.Println(errors.Is(joined, readErr), errors.Is(joined, closeErr)) // true true
-    fmt.Println(errors.Unwrap(joined) == nil)                           // true
-    fmt.Println(joined) // read failed, затем close failed с новой строки
+    fmt.Println(errors.Is(joined, readErr), errors.Is(joined, closeErr))
+    fmt.Println(errors.Unwrap(joined) == nil)
+    fmt.Println(joined)
 }
 ```
+
+Пример печатает `true true`, затем `true` и сообщения `read failed` и `close failed` на отдельных строках.
 
 Для `Join` обычная `errors.Unwrap(joined)` возвращает `nil`: эта функция раскрывает только одиночный `Unwrap() error`. Используйте `Is`/`As` для поиска внутри объединения. Например, накопленные ошибки валидации можно вернуть одной строкой `return errors.Join(errs...)`; пустой срез даст `nil`. `As` при нескольких подходящих причинах вернёт первую при обходе в глубину, поэтому порядок аргументов может влиять на выбранное значение.
 
@@ -820,7 +894,9 @@ func main() {
 
 `InfoContext` передаёт `ctx` обработчику; **стандартные** `TextHandler` и `JSONHandler` сами не извлекают из него trace ID. Для этого нужен собственный обработчик либо явный атрибут из контекста. Отмена `ctx` не подавляет запись. Если код использует пакетные вызовы `slog.Info`, можно настроить `slog.SetDefault(logger)` при запуске приложения; это также перенаправит вызовы стандартного `log.Print` в обработчик нового логгера. Если логгер передают в компоненты явно, глобальная настройка не обязательна. [log/slog](https://pkg.go.dev/log/slog), [Go blog: Structured Logging with slog](https://go.dev/blog/slog).
 
-## Q21. Чем выбрать логгер: log vs slog vs zap vs logrus?
+<a id="q21-чем-выбрать-логгер-log-vs-slog-vs-zap-vs-logrus"></a>
+
+## Q21. Как выбрать логгер: log vs slog vs zap vs logrus?
 
 | Пакет | Возможности и причина выбора |
 |-------|-----------------------------|
@@ -942,6 +1018,13 @@ return tx.Commit()
 
 ## Q26. (!) io.Reader, io.Writer интерфейсы?
 
+```text
+Копирование из io.Reader в io.Writer идёт через буфер на 8 байт.
+Последний Read(buf) записал "abc" в начало буфера и вернул (3, io.EOF).
+Что будет записано, если цикл сразу выйдет на EOF, не используя n?
+Как обработать этот результат чтения?
+```
+
 ```go
 type Reader interface {
     Read(p []byte) (n int, err error)
@@ -954,7 +1037,7 @@ type Writer interface {
 
 `io.Reader` и `io.Writer` — базовые интерфейсы чтения и записи байтов, по одному методу в каждом. Функция, принимающая эти интерфейсы, работает с файлом, сетью или буфером без привязки к их конкретным типам.
 
-`Read(p)` возвращает число прочитанных байтов и ошибку. Он может заполнить только часть `p` без ошибки или вернуть данные вместе с `io.EOF`; сначала обработайте `p[:n]`, затем `err`. Если нужно ровно `len(p)` байтов, используйте `io.ReadFull`. `Write(p)` при записи меньше `len(p)` обязан вернуть ненулевую ошибку.
+`Read(p)` возвращает число прочитанных байтов и ошибку. Он может заполнить только часть `p` без ошибки или вернуть данные вместе с `io.EOF`; сначала обработайте `p[:n]`, затем `err`. В показанном сценарии немедленный выход при `io.EOF` потеряет все три байта `abc`. Запишите `buf[:3]` и обработайте ошибку записи, затем завершите чтение по EOF. Если нужно ровно `len(p)` байтов, используйте `io.ReadFull`. `Write(p)` при записи меньше `len(p)` обязан вернуть ненулевую ошибку.
 
 Один и тот же интерфейс реализуют совершенно разные вещи:
 
@@ -1125,6 +1208,23 @@ func main() {
 
 ## Q31. Когда выбрать encoding/json/v2 и как мигрировать с encoding/json?
 
+```text
+Go 1.27, стандартная сборка без GOEXPERIMENT=nojsonv2.
+Цель каждого чтения: новая структура Request с полем ID string и тегом json:"id".
+
+Два разных изменения: обновить Go с сохранением импорта encoding/json
+или сменить импорт на encoding/json/v2. Что изменится в каждом случае?
+Как выбрать API для одного тела из io.Reader и для потока JSON-значений?
+
+Проверьте независимо, с настройками по умолчанию:
+{"id":"first","id":"second"}
+{"ID":"x"}
+
+Что произойдёт с повтором имени и несовпадением регистра в каждом API?
+Какие настройки потребуются, если надо допускать повторы или отклонять
+поля, которые не сопоставились со структурой?
+```
+
 С **Go 1.27** `encoding/json/v2` — отдельный API для типизированного JSON с настраиваемыми `Options`; `encoding/json/jsontext` — нижний уровень для чтения и записи синтаксических `Token`/`Value`. Если обычный `encoding/json` уже соответствует контракту API, переписывать код ради новой версии не требуется: в Go 1.27 он работает поверх новой реализации с сохранением прежней семантики (текст ошибок может измениться). При проблеме совместимости со старым импортом Go 1.27 временно позволяет вернуть прежнюю реализацию флагом сборки `GOEXPERIMENT=nojsonv2`. Это способ локализовать регрессию при обновлении Go. При включённом opt-out сборка с прямым импортом `encoding/json/v2` завершится ошибкой. Переход на импорт `encoding/json/v2` меняет правила API и требует отдельной проверки.
 
 ```go
@@ -1147,6 +1247,8 @@ func decodeRequest(r io.Reader) (Request, error) {
 `UnmarshalRead` читает **одно** JSON-значение и весь `io.Reader` до EOF; лишнее значение после первого вызовет ошибку. Это подходит для одного тела HTTP-запроса, но не для NDJSON или соединения, где EOF пока не наступил. Для последовательности значений создайте `jsontext.Decoder` и вызывайте `jsonv2.UnmarshalDecode` по одному значению; `MarshalEncode` аналогично пишет в `jsontext.Encoder`. `MarshalWrite` пишет одно значение в `io.Writer`, а для готовых `[]byte` есть `Marshal`/`Unmarshal`. Если нужно самостоятельно разбирать синтаксис по токенам, используйте `jsontext.Decoder`/`Encoder` напрямую. См. также Q9 о потоковом API v1.
 
 **Проверка миграции:** у v2 по умолчанию имена полей сопоставляются с учётом регистра, дублирующиеся ключи и некорректный UTF-8 отклоняются. Совместимость с дублирующимися именами можно включить явно через `jsontext.AllowDuplicateNames(true)`, но тогда позднее значение заменит или дополнит раннее в зависимости от Go-типа. Неизвестные поля по умолчанию по-прежнему игнорируются: `RejectUnknownMembers(true)` включает отказ явно. При кодировании nil slice/map v2 выдаёт `[]`/`{}` вместо `null` (для `[]byte` действует отдельное правило строки); опции `FormatNilSliceAsNull` и `FormatNilMapAsNull` возвращают `null`. `omitempty` ориентируется на пустое **JSON-значение**, поэтому для числового `0` и `false` поведение может отличаться от v1. Если нужен Go zero value, рассмотрите `omitzero`. Проверьте реальные входные payload и golden JSON, особенно регистр ключей, дубликаты, nil и теги, прежде чем менять импорт. [Go 1.27 release notes](https://go.dev/doc/go1.27#jsonv2), [json/v2 package](https://pkg.go.dev/encoding/json/v2), [jsontext package](https://pkg.go.dev/encoding/json/jsontext).
+
+**Два входа из условия.** У `encoding/json.Unmarshal` повтор поля `id` в этой структуре оставляет строку `"second"`, а ключ `ID` заполняет поле строкой `"x"`. У `jsonv2.Unmarshal` с настройками по умолчанию первый документ возвращает ошибку повторного имени, а второй читается без ошибки с пустым `ID`: ключ не совпал по регистру и был проигнорирован. Для первого документа `jsontext.AllowDuplicateNames(true)` разрешает повтор, и поле получит `"second"`. Для второго `jsonv2.RejectUnknownMembers(true)` возвращает ошибку неизвестного поля. Если контракт требует принимать оба регистра, `jsonv2.MatchCaseInsensitiveNames(true)` сопоставляет `ID` с тегом `id`. [Опции v2](https://pkg.go.dev/encoding/json/v2#Options), [AllowDuplicateNames](https://pkg.go.dev/encoding/json/jsontext#AllowDuplicateNames).
 
 **Поле с тегом `,string`.** Если старый клиент ожидает `{"active":"true"}` для поля `Active bool` с тегом `json:"active,string"`, при смене импорта на v2 вызов `Marshal` в Go 1.27 вернёт ошибку: тег `,string` допустим только для поля, которое без этой опции кодировалось бы JSON-числом. Удаление тега даст `{"active":true}` и изменит контракт. Для `int64` с таким тегом число по-прежнему передаётся строкой. Если строковый контракт для булева поля нужно сохранить, оставьте v1 для этого API либо явно задайте преобразование в транспортной модели. При поэтапном переходе можно также передать `json.StringifyWithLegacySemantics(true)` из `encoding/json` в вызовы `jsonv2.Marshal` и `jsonv2.Unmarshal`. Эта опция возвращает прежнее поведение тега для затронутых полей, а остальные настройки v2 остаются в силе. [Опция совместимости](https://pkg.go.dev/encoding/json#StringifyWithLegacySemantics). [Тег в v1](https://pkg.go.dev/encoding/json#Marshal), [тег в v2](https://pkg.go.dev/encoding/json/v2#StringifyNumbers).
 
