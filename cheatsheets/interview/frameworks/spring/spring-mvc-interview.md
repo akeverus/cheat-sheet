@@ -177,8 +177,8 @@ public class MyComponent implements ServletContextAware {
 
 ```text
 Браузер передаёт Accept-Language: en.
-Пользователь открывает /profile?lang=ru и затем /orders без параметра lang.
-Обе страницы должны использовать выбранный язык в пределах одной HTTP-сессии.
+Сначала пользователь открывает /profile, затем /profile?lang=ru и /orders без lang.
+Все запросы идут в одной HTTP-сессии. После смены языка обе страницы должны его сохранять.
 ```
 
 Локализация (i18n) — адаптация приложения к языку и региону пользователя: тексты, форматы дат и чисел подбираются под его локаль. В `Spring MVC` это собирается из четырёх частей, которые работают вместе:
@@ -194,7 +194,7 @@ public class LocaleConfig implements WebMvcConfigurer {
     @Bean
     public LocaleResolver localeResolver() {
         var resolver = new SessionLocaleResolver();
-        resolver.setDefaultLocale(Locale.forLanguageTag("ru"));
+        resolver.setDefaultLocale(Locale.ENGLISH);
         return resolver;
     }
 
@@ -207,7 +207,9 @@ public class LocaleConfig implements WebMvcConfigurer {
 }
 ```
 
-В шаблонах `Thymeleaf` обращаются к ключу: `th:text="#{welcome.message}"` — `Spring` сам подставит строку из файла ресурсов для текущей локали.
+Положите в корень classpath `messages.properties` со строкой `welcome.message=Welcome` и `messages_ru.properties` со строкой `welcome.message=Добро пожаловать`. При автоконфигурации Spring Boot 3.5 базовый файл нужен даже при наличии файлов для отдельных языков. [Ресурсы локализации в Spring Boot](https://docs.spring.io/spring-boot/3.5/reference/features/internationalization.html).
+
+Если обе страницы выводят `th:text="#{welcome.message}"`, последовательность запросов в одной сессии даст `Welcome → Добро пожаловать → Добро пожаловать`. Последний запрос сохраняет `Accept-Language: en` и идёт без `lang`. Русский текст на нём показывает, что смена локали сохранилась.
 
 ## Q5. (!) Что такое `Interceptor`?
 
@@ -329,19 +331,16 @@ public ModelAndView list() {
 
 `Model` предоставляет `addAttribute()`. Для `put()` нужна переменная типа `ModelMap` или другого подходящего `Map`.
 
-- **`put(key, value)`** — метод интерфейса `Map`; примет любой ключ, включая `null` (а `null`-ключ в модели — это скрытый баг)
-- **`addAttribute(name, value)`** — метод интерфейса `Model`: бросает исключение на `null`-ключе, возвращает сам `Model` (можно строить цепочку вызовов), а перегрузка `addAttribute(value)` сама придумывает имя по типу объекта
-
 ```java
-Model model = new ExtendedModelMap();
-model.addAttribute("user", user)
-     .addAttribute("roles", roles);
-
-ModelMap modelMap = new ModelMap();
-modelMap.put("user", user);
+// Что вернёт каждый вызов и какое значение останется под ключом "user"?
+ModelMap model = new ModelMap("user", "old");
+var first = model.put("user", "new");
+var second = model.addAttribute("user", "updated");
 ```
 
-**Рекомендация:** используйте `addAttribute()` — он защищает от `null`-ключей и даёт fluent-интерфейс.
+Оба вызова заменяют значение под ключом `user`. `put` возвращает старое значение `"old"`, а `addAttribute` возвращает тот же `ModelMap`. В конце под ключом хранится `"updated"`. Возврат модели позволяет продолжить цепочку вызовов. У `addAttribute(value)` есть перегрузка, которая выводит имя из типа переданного объекта.
+
+Конкретный `ModelMap` наследует `put` у `LinkedHashMap` и принимает ключ `null`. Другие реализации `Map` могут его запрещать. `ModelMap.addAttribute(null, value)` сразу выбрасывает `IllegalArgumentException`, поэтому именованные атрибуты модели удобно добавлять через `addAttribute`. [ModelMap в Spring 6.2.19](https://github.com/spring-projects/spring-framework/blob/v6.2.19/spring-context/src/main/java/org/springframework/ui/ModelMap.java).
 
 ## Q9. Что такое связывание форм?
 
@@ -791,9 +790,11 @@ spring:
 ## Q22. Что такое `@InitBinder`?
 
 ```text
-Контроллер принимает атрибут user из HTML-формы.
-Из свойств name, email и role клиенту разрешено изменять только name и email.
-В отдельной форме заказа дата передаётся в формате yyyy-MM-dd и требует настройки.
+Spring MVC 6.2. Контроллер получает уже созданный UserForm как атрибут user
+и привязывает параметры HTML-формы через сеттеры.
+У объекта есть name, email и role. Клиенту можно менять только name и email.
+Вторая форма привязывается к атрибуту order. Её поле deliveryDate типа Date
+принимает yyyy-MM-dd. Настройки двух форм не должны влиять друг на друга.
 ```
 
 Метод с `@InitBinder` запускается при инициализации подходящего `WebDataBinder`. Он настраивает привязку свойств, преобразование типов и валидаторы. [InitBinder](https://docs.spring.io/spring-framework/reference/6.2/web/webmvc/mvc-controller/ann-initbinder.html).
@@ -802,27 +803,26 @@ spring:
 @Controller
 public class UserController {
 
-    @InitBinder
-    public void initBinder(WebDataBinder binder) {
-        // Защита от mass assignment — разрешаем только нужные поля
+    @InitBinder("user")
+    public void initUserBinder(WebDataBinder binder) {
         binder.setAllowedFields("name", "email");
-
-        // Регистрация кастомного форматтера
-        binder.registerCustomEditor(Date.class,
-            new CustomDateEditor(new SimpleDateFormat("yyyy-MM-dd"), true));
-
-        // Регистрация валидатора
         binder.addValidators(new UserValidator());
     }
 
-    @InitBinder("order") // только для аргумента с именем "order"
+    @InitBinder("order")
     public void initOrderBinder(WebDataBinder binder) {
-        binder.setDisallowedFields("id");
+        binder.setAllowedFields("deliveryDate");
+        var format = new SimpleDateFormat("yyyy-MM-dd");
+        format.setLenient(false);
+        binder.registerCustomEditor(Date.class, "deliveryDate",
+            new CustomDateEditor(format, false, 10));
     }
 }
 ```
 
-**Область действия:** `@InitBinder` без `value` применяется ко всем привязываемым аргументам контроллера; с `value("order")` — только к аргументу с именем `order`.
+Без указания имени настройки применяются ко всем подходящим binder в контроллере. `@InitBinder("order")` ограничивает настройки атрибутом `order`. В примере `role=ADMIN` попадает в список подавленных полей, а существующее значение `role` сохраняется.
+
+`setAllowedFields` ограничивает привязку свойств. Если MVC создаёт объект и привязывает параметры к аргументам конструктора, список разрешённых свойств этот этап не ограничивает. Для такой формы подойдёт отдельный DTO, в котором конструктор и свойства содержат только редактируемые поля. [Правила привязки модели](https://docs.spring.io/spring-framework/reference/6.2/web/webmvc/mvc-controller/ann-methods/modelattrib-method-args.html).
 
 ## Q23. (!) Как происходит обработка исключений в веб-приложениях?
 
@@ -883,12 +883,13 @@ Spring MVC 6.2. Из GET /orders/42 может выйти ResourceNotFoundExcept
 public class GlobalExceptionHandler {
 
     @ExceptionHandler(value = ResourceNotFoundException.class, produces = "application/json")
-    @ResponseStatus(HttpStatus.NOT_FOUND)
-    public ProblemDetail handleNotFound(ResourceNotFoundException ex) {
+    public ResponseEntity<ProblemDetail> handleNotFound(ResourceNotFoundException ex) {
         ProblemDetail pd = ProblemDetail.forStatus(HttpStatus.NOT_FOUND);
         pd.setTitle("Ресурс не найден");
         pd.setDetail(ex.getMessage());
-        return pd;
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+            .contentType(MediaType.APPLICATION_JSON)
+            .body(pd);
     }
 
     @ExceptionHandler(value = ResourceNotFoundException.class, produces = "text/html")
@@ -913,7 +914,7 @@ public class GlobalExceptionHandler {
 
 `ProblemDetail` (Spring 6+ / Spring Boot 3+) — встроенная реализация этого формата: media type `application/problem+json`, поля `type`, `title`, `status`, `detail`, `instance` + произвольные свойства. Актуальный номер стандарта — RFC 9457: в июле 2023 года он заменил RFC 7807, добавив уточнения и реестр типов ошибок, но набор полей остался тем же. В обиходе и в имени класса стандарт до сих пор часто называют «7807».
 
-**Подводный камень:** в одном `@ControllerAdvice` нельзя объявить два обработчика для одного и того же типа исключения — `Spring` не поймёт, какой выбрать.
+До Spring 6.2 у `@ExceptionHandler` отсутствовал атрибут `produces`. В 6.2 конфликт при регистрации возникает у двух методов одного класса с одинаковой парой «тип исключения и медиатип». `application/json` и `application/problem+json` являются разными медиатипами. В примере выше конкретный `Content-Type: application/json` задан явно. Чтобы отдельно поддержать `Accept: application/problem+json`, включите этот медиатип в контракт маппинга и отдавайте его в соответствующем ответе.
 
 Для встроенной валидации Spring MVC 6.2 учитывайте и `HandlerMethodValidationException`. `MethodArgumentNotValidException` описывает ошибки отдельного аргумента, а `HandlerMethodValidationException` предоставляет результаты по параметрам или возвращаемому значению. [MVC Validation](https://docs.spring.io/spring-framework/reference/6.2/web/webmvc/mvc-controller/ann-validation.html).
 
@@ -1026,7 +1027,7 @@ public void delete(@PathVariable Long id) { ... }
 ```text
 Spring MVC 6.2, Bean Validation в classpath.
 POST /users принимает JSON с name, email и password.
-Имя обязательно, email должен быть корректным, пароль содержит хотя бы 8 символов.
+Имя, email и пароль обязательны. Email должен быть корректным, пароль содержит хотя бы 8 символов.
 Для неверного ввода API должен вернуть HTTP 400 с ошибками по полям.
 ```
 
@@ -1041,8 +1042,10 @@ graph LR
 ```mermaid
 graph LR
     DTO["DTO с аннотациями<br/>@NotBlank, @Size, @Email"] --> Valid["@Valid / @Validated<br/>в контроллере"]
-    Valid --> BR["BindingResult<br/>или исключение"]
-    BR --> Advice["@ControllerAdvice<br/>→ 400 + JSON ошибок"]
+    Valid --> BR["Соседний BindingResult"]
+    BR --> Ctrl["Контроллер проверяет ошибки"]
+    Valid --> Ex["MethodArgumentNotValidException<br/>без соседнего BindingResult"]
+    Ex --> Advice["@ControllerAdvice<br/>→ 400 + JSON ошибок"]
     Custom["Кастомный<br/>ConstraintValidator"] --> DTO
     Group["Validation Groups<br/>OnCreate, OnUpdate"] --> Valid
 ```
@@ -1052,7 +1055,7 @@ graph LR
 public record UserCreateDto(
     @NotBlank String name,
     @Email @NotBlank String email,
-    @Size(min = 8) String password
+    @NotNull @Size(min = 8) String password
 ) {}
 
 // 2. Контроллер с @Valid
@@ -1076,8 +1079,10 @@ public class ValidationAdvice {
 }
 ```
 
+`@Size` считает `null` допустимым значением, поэтому обязательность пароля задаёт `@NotNull`. При `"password": null` и валидных остальных полях запрос получит 400 с ошибкой `password`. [Контракт Jakarta Validation для Size](https://jakarta.ee/specifications/platform/10/apidocs/jakarta/validation/constraints/Size.html).
+
 **Когда стандартных аннотаций мало:**
-- **Своё правило** — собственная аннотация + `ConstraintValidator` (например, проверка уникальности email в БД).
+- Для своего правила используйте аннотацию и `ConstraintValidator`. Проверка занятости email даёт раннюю диагностику. При двух одновременных запросах обе проверки могут пройти, поэтому уникальность гарантирует ограничение БД. Конфликт записи можно вернуть как 409 (Q36).
 - **Разные правила для создания и обновления** — группы валидации и `@Validated(OnCreate.class)`.
 
 При встроенной проверке всего метода обработайте также `HandlerMethodValidationException`. Для ошибки входного параметра стандартный статус — 400, для нарушения ограничения на возвращаемом значении — 500. [MVC Validation](https://docs.spring.io/spring-framework/reference/6.2/web/webmvc/mvc-controller/ann-validation.html).
@@ -1102,9 +1107,12 @@ graph TB
 ```mermaid
 graph TB
     Req["HTTP Request"] --> CN["ContentNegotiationManager"]
-    CN --> S1["Заголовок Accept<br/>Accept: application/xml"]
-    CN --> S2["Параметр запроса<br/>?format=xml"]
-    CN --> Conv["HttpMessageConverter"]
+    CN --> S1["1. Параметр ?format=xml"]
+    S1 -->|нет предпочтения| S2["2. Заголовок Accept"]
+    S2 -->|нет предпочтения| S3["3. Медиатип по умолчанию"]
+    S1 -->|формат определён| Conv["HttpMessageConverter"]
+    S2 -->|формат определён| Conv
+    S3 --> Conv
     Conv --> JSON["Jackson<br/>→ JSON"]
     Conv --> XML["JAXB / Jackson XML<br/>→ XML"]
 ```
@@ -1126,7 +1134,7 @@ public class WebConfig implements WebMvcConfigurer {
 }
 ```
 
-По умолчанию учитывается `Accept`. В примере включён параметр `format`: настроенная стратегия параметра проверяется перед стратегией заголовка. Для XML нужен зарегистрированный XML-конвертер, например Jackson XML. [Content Negotiation](https://docs.spring.io/spring-framework/reference/6.2/web/webmvc/mvc-config/content-negotiation.html).
+По умолчанию учитывается `Accept`. В примере включён параметр `format`: настроенная стратегия параметра проверяется перед стратегией заголовка. Поэтому при `GET /users/42?format=xml` и `Accept: application/json` эта конфигурация выбирает XML, если маппинг допускает его и конвертер может записать `UserDto`. [Content Negotiation](https://docs.spring.io/spring-framework/reference/6.2/web/webmvc/mvc-config/content-negotiation.html).
 
 ## Q30. Как тестировать контроллеры с помощью `MockMvc`?
 
@@ -1140,7 +1148,8 @@ UserController зависит от UserService. Цепочка разрешае�
 **MockMvc** прогоняет запросы через настоящий `DispatcherServlet`, но без поднятия HTTP-сервера и сети. За счёт этого проверяется весь веб-слой (маршрутизация, биндинг, валидация, сериализация, обработка ошибок), а тесты остаются быстрыми и детерминированными.
 
 ```java
-@WebMvcTest(UserController.class) // поднимает только веб-слой
+@WebMvcTest(UserController.class)
+@Import(ApiSecurityConfig.class)
 class UserControllerTest {
 
     @Autowired
@@ -1184,7 +1193,9 @@ class UserControllerTest {
 
 **Полезное:** `@WithMockUser` — тесты с [аутентификацией](spring-security-interview.md). Подробнее — [модульное тестирование](../../testing/unit-testing-interview.md) и [интеграционное тестирование](../../testing/integration-testing-interview.md).
 
-Пример POST предполагает `spring-security-test`, запрос с ролью, которой цепочка разрешает этот маршрут, и включённый CSRF. `csrf()` добавляет токен, чтобы тест дошёл до проверки DTO.
+`ApiSecurityConfig` в примере объявляет прикладной бин `SecurityFilterChain`: оба маршрута требуют `ROLE_USER`, CSRF включён. `@Import` подключает этот класс, если обычная конфигурация оказалась за пределами MVC-среза. Со стандартной цепочкой Boot успешный GET с аутентифицированным пользователем сам по себе не подтверждает проверку роли. Для проверки запрета можно дополнить тест GET-запросом от роли `GUEST` с ожидаемым 403. [Spring Boot 3.5, конфигурация в тестовых срезах](https://docs.spring.io/spring-boot/3.5/how-to/testing.html).
+
+Пример POST предполагает `spring-security-test`, роль `USER` и валидный токен CSRF. `csrf()` добавляет токен, чтобы тест дошёл до проверки DTO.
 
 ## Q31. (!) Как устроен pipeline обработки запроса в `DispatcherServlet`?
 
@@ -1294,10 +1305,12 @@ public class UserController {
     @GetMapping({"/me", "/current"})
     public UserDto getCurrentUser(Authentication auth) { /* ... */ }
 
-    // Матрица переменных: GET /api/v1/users/search;city=Moscow;age=30
-    @GetMapping("/search")
-    public List<UserDto> search(@MatrixVariable String city,
-                                @MatrixVariable(required = false) Integer age) { /* ... */ }
+    // GET /api/v1/users/search/all;city=Moscow;age=30
+    @GetMapping("/search/{scope}")
+    public List<UserDto> search(
+            @MatrixVariable(name = "city", pathVar = "scope") String city,
+            @MatrixVariable(name = "age", pathVar = "scope", required = false)
+            Integer age) { /* ... */ }
 }
 ```
 
@@ -1310,6 +1323,8 @@ public class UserController {
 - `headers` — обязательные заголовки
 
 В Spring MVC 6.2 по умолчанию используются `PathPattern`: `*` работает внутри сегмента, `**` и `{*path}` допускаются в конце паттерна. Если приложение явно переключено на `AntPathMatcher`, его правила отличаются. `consumes` ограничивает медиатип входа, `produces` участвует в согласовании выхода. [Request Mapping](https://docs.spring.io/spring-framework/reference/6.2/web/webmvc/mvc-controller/ann-requestmapping.html).
+
+В показанном запросе `PathPattern` извлекает `city=Moscow` и `age=30` из сегмента `{scope}`. У буквального `/search` такой привязки нет. Если включить и `format=csv`, и `X-API-Version: 2` в одном запросе списка, оба специальных маппинга совпадут. При равном пути и HTTP-методе в Spring MVC 6.2.19 условие `params` сравнивается раньше `headers`, поэтому выбран будет экспорт. [Извлечение сегмента](https://github.com/spring-projects/spring-framework/blob/v6.2.19/spring-web/src/main/java/org/springframework/web/util/pattern/CaptureVariablePathElement.java), [сравнение маппингов](https://github.com/spring-projects/spring-framework/blob/v6.2.19/spring-webmvc/src/main/java/org/springframework/web/servlet/mvc/method/RequestMappingInfo.java#L424).
 
 ## Q33. (!) Как работает `HandlerInterceptor` и чем отличается от `Filter`?
 
@@ -1550,62 +1565,59 @@ POST /api/users может завершиться ошибкой проверк�
 Нескольким REST-контроллерам нужен единый JSON-формат ошибок.
 ```
 
-`@ControllerAdvice` превращает класс в глобальный перехватчик для всех контроллеров и собирает в одном месте `@ExceptionHandler`, `@InitBinder` и `@ModelAttribute`. Для обработки ошибок идея проста: завести по `@ExceptionHandler` на каждый класс исключений и отдавать единый формат ответа с правильным HTTP-кодом — клиент всегда получает предсказуемую структуру, а не случайную 500-ю.
+`@ControllerAdvice` позволяет вынести `@ExceptionHandler`, `@InitBinder` и `@ModelAttribute` в общий класс для нескольких контроллеров. Ниже REST API добавляет свои ошибки 404 и 409 и использует `ResponseEntityExceptionHandler` для стандартных исключений Spring MVC 6.2. Все ответы этого advice содержат `code` и `message`. `errors` содержит ошибки полей, когда их можно показать клиенту.
 
 ```java
-@RestControllerAdvice  // = @ControllerAdvice + @ResponseBody
-public class GlobalExceptionHandler {
+@RestControllerAdvice
+public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
-    // 404 — бизнес-объект не найден
     @ExceptionHandler(ResourceNotFoundException.class)
-    @ResponseStatus(HttpStatus.NOT_FOUND)
-    public ErrorResponse handleNotFound(ResourceNotFoundException ex) {
-        return new ErrorResponse("NOT_FOUND", ex.getMessage());
+    public ResponseEntity<ApiError> handleNotFound(ResourceNotFoundException ex) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+            .body(new ApiError("NOT_FOUND", "Ресурс не найден", Map.of()));
     }
 
-    // 400 — ошибки валидации Bean Validation
-    @ExceptionHandler(MethodArgumentNotValidException.class)
-    @ResponseStatus(HttpStatus.BAD_REQUEST)
-    public ValidationErrorResponse handleValidation(MethodArgumentNotValidException ex) {
-        Map<String, String> errors = ex.getBindingResult()
-            .getFieldErrors().stream()
-            .collect(Collectors.toMap(
-                FieldError::getField,
-                fe -> Objects.requireNonNullElse(fe.getDefaultMessage(), "invalid"),
-                (a, b) -> a  // дублирующиеся поля
-            ));
-        return new ValidationErrorResponse("VALIDATION_ERROR", errors);
-    }
-
-    // Пример обработки ConstraintViolationException из AOP-валидации
-    @ExceptionHandler(ConstraintViolationException.class)
-    @ResponseStatus(HttpStatus.BAD_REQUEST)
-    public ErrorResponse handleConstraintViolation(ConstraintViolationException ex) {
-        String message = ex.getConstraintViolations().stream()
-            .map(cv -> cv.getPropertyPath() + ": " + cv.getMessage())
-            .collect(Collectors.joining("; "));
-        return new ErrorResponse("CONSTRAINT_VIOLATION", message);
-    }
-
-    // 409 — конфликт (например, дублирующийся email)
     @ExceptionHandler(DuplicateResourceException.class)
-    @ResponseStatus(HttpStatus.CONFLICT)
-    public ErrorResponse handleDuplicate(DuplicateResourceException ex) {
-        return new ErrorResponse("DUPLICATE", ex.getMessage());
+    public ResponseEntity<ApiError> handleDuplicate(DuplicateResourceException ex) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+            .body(new ApiError("DUPLICATE", "Ресурс уже существует", Map.of()));
     }
 
-    // 500 — всё неожиданное
-    @ExceptionHandler(Exception.class)
-    @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
-    public ErrorResponse handleGeneric(Exception ex, HttpServletRequest request) {
-        log.error("Unhandled exception for {}: {}", request.getRequestURI(), ex.getMessage(), ex);
-        return new ErrorResponse("INTERNAL_ERROR", "Внутренняя ошибка сервера");
+    @Override
+    protected ResponseEntity<Object> handleExceptionInternal(
+            Exception ex, Object body, HttpHeaders headers,
+            HttpStatusCode status, WebRequest request) {
+
+        ApiError error;
+        if (ex instanceof MethodArgumentNotValidException invalid) {
+            var fields = new LinkedHashMap<String, String>();
+            addFieldErrors(fields, invalid.getBindingResult().getFieldErrors());
+            error = new ApiError("VALIDATION_ERROR", "Проверьте поля запроса", fields);
+        } else if (ex instanceof HandlerMethodValidationException invalid
+                && !invalid.isForReturnValue()) {
+            var fields = new LinkedHashMap<String, String>();
+            invalid.getBeanResults()
+                .forEach(result -> addFieldErrors(fields, result.getFieldErrors()));
+            error = new ApiError("VALIDATION_ERROR", "Проверьте параметры запроса", fields);
+        } else if (ex instanceof HttpMessageNotReadableException) {
+            error = new ApiError("INVALID_BODY", "Не удалось прочитать тело запроса", Map.of());
+        } else if (status.is5xxServerError()) {
+            error = new ApiError("INTERNAL_ERROR", "Внутренняя ошибка сервера", Map.of());
+        } else {
+            error = new ApiError("HTTP_" + status.value(), "Запрос отклонён", Map.of());
+        }
+
+        return super.handleExceptionInternal(ex, error, headers, status, request);
+    }
+
+    private static void addFieldErrors(
+            Map<String, String> target, List<FieldError> errors) {
+        errors.forEach(error -> target.putIfAbsent(error.getField(),
+            Objects.requireNonNullElse(error.getDefaultMessage(), "invalid")));
     }
 }
 
-// DTO ответа
-public record ErrorResponse(String code, String message) {}
-public record ValidationErrorResponse(String code, Map<String, String> errors) {}
+public record ApiError(String code, String message, Map<String, String> errors) {}
 ```
 
 **Сужение области действия:** если совет нужен не всем контроллерам (например, отдельный формат ошибок для версии API), ограничьте его по пакету или по конкретным классам:
@@ -1615,7 +1627,9 @@ public record ValidationErrorResponse(String code, Map<String, String> errors) {
 @ControllerAdvice(assignableTypes = {UserController.class, OrderController.class})
 ```
 
-Если для API нужен единый формат ошибок, обработайте обе ветки валидации MVC (Q11): `MethodArgumentNotValidException` и `HandlerMethodValidationException`. Для ошибки валидации метода различайте вход и возвращаемое значение. В полном advice сопоставьте стандартные ошибки MVC до универсального обработчика `Exception`. Иначе универсальный метод может присвоить им статус 500 вместо их собственного статуса.
+Пример рассчитан на JSON API. Базовый advice передаёт в `handleExceptionInternal` выбранные MVC статус и заголовки. Синтаксически неверный JSON получает 400 с `INVALID_BODY`. Нарушение ограничения DTO или входного параметра получает 400 с `VALIDATION_ERROR`. Для простого параметра вроде `@Min @RequestParam` сообщение остаётся общим, а `errors` пуст. Нарушение ограничения возвращаемого значения получает 500 с `INTERNAL_ERROR`, без деталей о результате. [ResponseEntityExceptionHandler в Spring 6.2](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/web/servlet/mvc/method/annotation/ResponseEntityExceptionHandler.html).
+
+Для AOP-валидации с `ConstraintViolationException` выясните источник нарушения перед назначением статуса. Входное ограничение, ошибка сервисного инварианта и ошибка результата требуют разных решений. Ошибки фильтров Security и ошибки вне обработки MVC требуют собственной настройки, если клиент и там должен получить тот же JSON.
 
 ## Q37. Что такое `@ModelAttribute` на уровне метода и как он взаимодействует с моделью?
 
@@ -1692,14 +1706,17 @@ public class GlobalModelEnricher {
 ## Q38. (!) Как устроен lifecycle DispatcherServlet — инициализация и выбор HandlerMapping?
 
 ```text
-Spring MVC 6.2. При старте обновляется WebApplicationContext сервлета.
-При GET /reports один и тот же запрос сопоставляют два бина HandlerMapping
-со значениями Ordered.getOrder() 0 и 5. Других подходящих маппингов нет.
+Spring Framework 6.2.19. При старте обновляется WebApplicationContext сервлета.
+В фактическом списке HandlerMapping этого DispatcherServlet есть бины reportsA и reportsB.
+Оба реализуют Ordered, ни один не реализует PriorityOrdered.
+reportsA.getOrder() возвращает 0, reportsB.getOrder() возвращает 5.
+Для GET /reports каждый из этих двух бинов при вызове вернёт свой HandlerExecutionChain.
+Других подходящих маппингов нет. Как сервлет выберет обработчик?
 ```
 
 `DispatcherServlet` инициализирует стратегии по конфигурации контекста, затем выбирает обработчик и адаптер на каждом запросе.
 
-Сервлет может инициализироваться на старте или при первом запросе. `initStrategies()` вызывается при инициализации MVC-контекста и при соответствующем refresh. Сервлет использует настроенные стратегии или стандартные варианты. Иерархия root/child в схеме — один из вариантов конфигурации.
+Сервлет может инициализироваться на старте или при первом запросе. `initStrategies()` вызывается при инициализации MVC-контекста и при соответствующем refresh. Сервлет использует настроенные стратегии или стандартные варианты. Схема показывает один из вариантов иерархии root/child с включённым поиском всех бинов `HandlerMapping` и `HandlerAdapter`.
 
 ```
 ContextLoaderListener → WebApplicationContext (Root)
@@ -1715,7 +1732,9 @@ onRefresh() → initStrategies()
     └── initLocaleResolver()
 ```
 
-**Выбор HandlerMapping при запросе.** На каждый запрос `doDispatch()` перебирает зарегистрированные `HandlerMapping` по приоритету (`@Order`) и берёт первый, который сопоставил запрос с обработчиком; затем подбирает подходящий `HandlerAdapter`:
+**Выбор HandlerMapping при запросе.** При поиске всех бинов `initHandlerMappings()` сортирует найденные стратегии через `AnnotationAwareOrderComparator`. Компаратор сначала учитывает `PriorityOrdered`, а внутри одной группы сравнивает значения порядка по возрастанию. Для бина с `Ordered` значение берётся из `getOrder()`. [Исходник DispatcherServlet 6.2.19](https://github.com/spring-projects/spring-framework/blob/v6.2.19/spring-webmvc/src/main/java/org/springframework/web/servlet/DispatcherServlet.java#L561-L585) · [AnnotationAwareOrderComparator](https://docs.spring.io/spring-framework/docs/6.2.19/javadoc-api/org/springframework/core/annotation/AnnotationAwareOrderComparator.html) · [OrderComparator](https://docs.spring.io/spring-framework/docs/6.2.19/javadoc-api/org/springframework/core/OrderComparator.html)
+
+Для `GET /reports` сервлет вызовет `reportsA` с порядком `0` раньше `reportsB` с порядком `5`. `getHandler()` завершит поиск на первой возвращённой цепочке, поэтому до `reportsB` вызов в этом запросе не дойдёт. Затем `doDispatch()` подберёт `HandlerAdapter` для выбранного обработчика. [Исходник getHandler()](https://github.com/spring-projects/spring-framework/blob/v6.2.19/spring-webmvc/src/main/java/org/springframework/web/servlet/DispatcherServlet.java#L1196-L1205)
 
 ```
 HTTP Request
@@ -1752,9 +1771,15 @@ public HandlerMapping subdomainHandlerMapping() {
 ## Q39. (!) Как работают @RequestBody и @ResponseBody через цепочку HttpMessageConverter?
 
 ```text
-Spring MVC 6.2. POST /users передаёт JSON и Accept: application/xml.
-Обработчик принимает @RequestBody UserCreateDto и возвращает User через @ResponseBody.
-Доступны конвертеры JSON и XML для соответствующих Java-типов. Параметр format не настроен.
+Spring MVC 6.2, стандартное согласование через Accept.
+POST /users
+Content-Type: application/json
+Accept: application/xml
+Тело: {"name":"Ada","email":"ada@example.org"}, валидное для UserCreateDto.
+Маппинг принимает JSON и допускает JSON и XML в ответе. Метод возвращает User
+через @ResponseBody и не задаёт Content-Type ответа заранее.
+Конвертеры умеют читать этот DTO из JSON и записывать User в JSON и XML.
+Какие форматы использует MVC при чтении тела запроса и записи ответа?
 ```
 
 `HttpMessageConverter` — это мост между байтами HTTP и Java-объектами, и обе аннотации работают через него:
@@ -1762,7 +1787,7 @@ Spring MVC 6.2. POST /users передаёт JSON и Accept: application/xml.
 - **`@RequestBody`** — `Spring` десериализует тело запроса в объект.
 - **`@ResponseBody`** — `Spring` сериализует объект в тело ответа.
 
-На входе проверяются тип аргумента и `Content-Type`. На выходе MVC сначала согласует медиатип с учётом стратегии и `produces`, затем перебирает зарегистрированные конвертеры для записи. [Message Conversion](https://docs.spring.io/spring-framework/reference/6.2/web/webmvc/message-converters.html).
+На входе проверяются тип аргумента и `Content-Type`. На выходе MVC учитывает конкретный `Content-Type`, если он уже выставлен. В обычной ветке согласования MVC сопоставляет предпочтения клиента с доступными медиатипами, учитывает `produces` и ищет конвертер, способный записать объект. В показанном запросе DTO читается из JSON, а `User` записывается в XML. Если тот же метод объявить с `produces = "application/json"`, запрос с `Accept: application/xml` получит 406 при подборе маппинга, до вызова контроллера. [Выбор конвертера в Spring 6.2.19](https://github.com/spring-projects/spring-framework/blob/v6.2.19/spring-webmvc/src/main/java/org/springframework/web/servlet/mvc/method/annotation/AbstractMessageConverterMethodProcessor.java), [условия маппинга](https://docs.spring.io/spring-framework/reference/6.2/web/webmvc/mvc-controller/ann-requestmapping.html).
 
 **Процесс выбора конвертера (`Content Negotiation`):**
 
@@ -1770,21 +1795,18 @@ Spring MVC 6.2. POST /users передаёт JSON и Accept: application/xml.
 @RequestBody:
     Content-Type: application/json
         ↓
-    перебор List<HttpMessageConverter> (в порядке регистрации)
-        ├── ByteArrayHttpMessageConverter     — application/octet-stream
-        ├── StringHttpMessageConverter         — text/plain, text/*
-        ├── ResourceHttpMessageConverter       — */*
-        ├── MappingJackson2HttpMessageConverter — application/json ✓
-        └── ...
+    проверка canRead для UserCreateDto и application/json
         ↓
-    Jackson.readValue(requestBody, TargetClass.class)
+    первый подходящий конвертер в порядке регистрации
+        ↓
+    JSON-конвертер читает тело в UserCreateDto
 
 @ResponseBody:
-    Согласованный медиатип, например application/json
+    Согласованный медиатип: application/xml
         ↓
     выбор по canWrite(returnType, mediaType)
         ↓
-    Jackson.writeValueAsBytes(returnValue) → response body
+    XML-конвертер записывает returnValue в response body
 ```
 
 ```java
@@ -1892,12 +1914,14 @@ spring:
 public class FileUploadExceptionHandler {
 
     @ExceptionHandler(MaxUploadSizeExceededException.class)
-    public ResponseEntity<String> handleMaxSize(MaxUploadSizeExceededException e) {
+    public ResponseEntity<String> handleMaxSize() {
         return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE)
-            .body("File too large. Max size: " + e.getMaxUploadSize());
+            .body("Multipart request exceeds an upload limit");
     }
 }
 ```
+
+При стандартном Servlet-разборе multipart точный лимит в исключении может быть неизвестен. В Spring 6.2.19 в таком случае `getMaxUploadSize()` возвращает `-1`. Сообщение выше подходит при превышении как лимита файла, так и лимита всего запроса. [Servlet multipart в Spring 6.2.19](https://github.com/spring-projects/spring-framework/blob/v6.2.19/spring-web/src/main/java/org/springframework/web/multipart/support/StandardMultipartHttpServletRequest.java#L106).
 
 Все пути загрузки используют проверку фактического содержимого и сохраняют файл под серверным именем. Исходное имя и заявленный `Content-Type` не используются как путь или подтверждение формата (Q34).
 
@@ -1932,10 +1956,9 @@ public Callable<ResponseEntity<String>> asyncCallable() {
 public DeferredResult<ResponseEntity<String>> asyncDeferred() {
     DeferredResult<ResponseEntity<String>> result = new DeferredResult<>(5000L);  // timeout 5s
 
-    // Отдаём result другому потоку/событию для завершения
-    eventBus.subscribe(event -> {
-        result.setResult(ResponseEntity.ok(event.getData()));
-    });
+    Runnable unsubscribe = eventBus.subscribe(event ->
+        result.setResult(ResponseEntity.ok(event.getData())));
+    result.onCompletion(unsubscribe);
 
     result.onTimeout(() ->
         result.setErrorResult(ResponseEntity.status(408).body("Timeout")));
@@ -1943,6 +1966,8 @@ public DeferredResult<ResponseEntity<String>> asyncDeferred() {
     return result;
 }
 ```
+
+В примере `eventBus.subscribe` возвращает потокобезопасное действие, которое снимает подписку. `onCompletion` вызывается и при обычном завершении, и после таймаута или сетевой ошибки. Если несколько событий придут почти одновременно, только первое успешное присваивание результата учитывается. Поздний `setResult` вернёт `false`. [DeferredResult в Spring 6.2](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/web/context/request/async/DeferredResult.html).
 
 **3. `@Async` на сервисном методе:**
 
@@ -1994,7 +2019,8 @@ public class AsyncConfig implements WebMvcConfigurer {
 | Подход | Применение | Управление потоком |
 |--------|-----------|-------------------|
 | `Callable` | Простые фоновые задачи | Spring AsyncTaskExecutor |
-| `DeferredResult` | События, push, SSE | Внешний код/поток |
+| `DeferredResult` | Один HTTP-ответ после внешнего события | Внешний код завершает результат |
+| `SseEmitter` | Несколько событий в одном SSE-ответе | Приложение вызывает `send` для каждого события и завершает поток |
 | `@Async` | Асинхронный вызов сервиса. Если контроллер возвращает полученный `CompletionStage`, MVC завершает HTTP-ответ после обработки его исхода | Исполнитель, выбранный для `@Async` |
 
 `@Async` отправляет сервисный вызов в выбранный исполнитель. Servlet async MVC запускает, когда контроллер возвращает поддерживаемый результат, например `CompletionStage`, `Callable` или `DeferredResult`. `setTaskExecutor` принимает `AsyncTaskExecutor` и настраивает исполнение MVC, а `@Async` имеет собственный выбор исполнителя. [MVC Async Requests](https://docs.spring.io/spring-framework/reference/6.2/web/webmvc/mvc-ann-async.html).
