@@ -15,21 +15,24 @@ aliases:
 prerequisites:
   - "[[micrometer]]"
 next: []
-updated: "2026-04-25"
+updated: "2026-12-12"
 ---
 # Вопросы на собеседовании: `Micrometer`
 
-`Micrometer` — библиотека инструментирования метрик для JVM, аналог `SLF4J` для метрик: предоставляет единый API и работает с 25+ мониторинговыми системами. Активно используется в `Spring Boot` начиная с версии 2.0 и спрашивается на собеседованиях в контексте observability.
-
-Дата последнего обновления: 2026-04-20
+Micrometer даёт JVM-приложениям единый API для записи метрик. Примеры рассчитаны на Micrometer 1.18 и Spring Boot 4.2 с обычными соглашениями Micrometer. Для Prometheus разбираем классические гистограммы.
 
 ## Полезные ссылки
 
 ### Официальная документация
 
-- [Micrometer Concepts](https://docs.micrometer.io/micrometer/reference/concepts.html) — официальный гайд по концепциям
-- [Micrometer Spring Boot](https://docs.micrometer.io/micrometer/reference/implementations/prometheus.html) — интеграция с Prometheus
-- [Baeldung: Micrometer](https://www.baeldung.com/micrometer) — практическое введение
+- [Реестры Micrometer](https://docs.micrometer.io/micrometer/reference/concepts/registry.html)
+- [Gauge и время жизни объекта](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html)
+- [Timer и единицы времени](https://docs.micrometer.io/micrometer/reference/concepts/timers.html)
+- [Гистограммы и перцентили](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html)
+- [Фильтры метрик](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html)
+- [Spring Boot Actuator и метрики](https://docs.spring.io/spring-boot/reference/actuator/metrics.html)
+- [Поддержка аннотаций в Spring Boot](https://docs.spring.io/spring-boot/reference/actuator/observability.html)
+- [Расчёт долей и квантилей в Prometheus](https://prometheus.io/docs/practices/histograms/)
 
 ## Содержание
 
@@ -70,34 +73,20 @@ updated: "2026-04-25"
 
 ## Q1. (!) Что такое Micrometer и зачем он нужен?
 
-`Micrometer` — это фасад (facade) над клиентскими библиотеками метрик. Ты пишешь инструментирование один раз, через единый API, а конкретный бэкенд (Prometheus, Datadog, …) подключаешь зависимостью и конфигурацией. Та же роль, что у `SLF4J` для логирования: общий интерфейс, сменный реализатор.
-
-**Главная проблема, которую он решает — vendor lock-in.** Если писать напрямую в клиент Prometheus, то переезд на Datadog означает переписать весь код инструментирования: другие классы, другой API, другие имена метрик. С Micrometer код остаётся прежним — меняется только зависимость `micrometer-registry-*` и пара строк конфигурации.
-
-**Поддерживаемые системы (25+):**
-- `Prometheus`, `Grafana`
-- `Datadog`, `New Relic`, `Dynatrace`
-- `CloudWatch`, `Stackdriver`
-- `InfluxDB`, `Graphite`, `JMX`
-- `OpenTelemetry Protocol (OTLP)` и ещё 20+
+Micrometer отделяет код измерения от способа публикации. Подобно SLF4J для логов, он сокращает зависимость от API конкретного поставщика. Сервис регистрирует счётчик через `MeterRegistry`. Для Prometheus и Datadog можно подключить разные реализации реестра.
 
 ```java
-// С Micrometer — один код, любой бэкенд
 Counter counter = Counter.builder("orders.created")
     .tag("region", "eu-west")
     .register(registry);
 counter.increment();
 ```
 
-**Итог:** Micrometer — это SLF4J для метрик. Инструментируешь код один раз, бэкенд меняешь конфигурацией.
+При миграции проверь единицы, экспортируемые имена, поддержку гистограмм и запросы дашбордов. Grafana может строить графики по данным Prometheus.
 
 ## Q2. Что такое MeterRegistry?
 
-`MeterRegistry` — центральный компонент Micrometer и фабрика всех метрик: любой `Counter`, `Gauge` или `Timer` создаётся через него и им же владеет. Реестр решает две задачи:
-- хранит все зарегистрированные метрики (Meter-ы) в одном месте;
-- публикует их в мониторинговую систему — либо периодически push-ом (Datadog, InfluxDB), либо отдавая снимок по запросу при pull-е (Prometheus scrape).
-
-Реализация реестра определяет, **куда** уходят метрики. Поэтому весь код инструментирования работает с абстрактным `MeterRegistry`, а конкретный класс выбирается зависимостью.
+`MeterRegistry` создаёт и хранит измерители. Имя и набор тегов после фильтрации определяют идентичность внутри реестра. Повторный запрос того же счётчика возвращает существующий объект. Другой тип с тем же идентификатором приводит к конфликту. Конкретный реестр определяет, будут ли данные храниться в памяти, отдаваться по запросу или отправляться периодически.
 
 **Основные реализации:**
 
@@ -120,7 +109,7 @@ Metrics.globalRegistry.counter("my.counter").increment();
 
 ## Q3. Как работает CompositeMeterRegistry?
 
-`CompositeMeterRegistry` объединяет несколько реестров за единым фасадом: метрику регистрируешь один раз через composite, а под капотом она создаётся и обновляется во всех вложенных реестрах сразу. Это нужно, когда метрики надо отправлять одновременно в несколько систем — например, в Prometheus для прода и в локальный `SimpleMeterRegistry` для отладки.
+`CompositeMeterRegistry` объединяет несколько реестров за единым фасадом: метрику регистрируешь один раз через composite, а под капотом она создаётся и обновляется во всех вложенных реестрах сразу. Это нужно, когда метрики надо отправлять одновременно в несколько систем – например, в Prometheus для прода и в локальный `SimpleMeterRegistry` для отладки.
 
 ```java
 CompositeMeterRegistry composite = new CompositeMeterRegistry();
@@ -131,11 +120,11 @@ Counter counter = composite.counter("requests");
 counter.increment(); // записывается в оба реестра
 ```
 
-**В Spring Boot:** именно `CompositeMeterRegistry` используется по умолчанию. Spring Boot всегда отдаёт через `@Autowired` composite-реестр и автоматически добавляет в него все найденные в classpath реализации (Prometheus, Datadog и т.д.). Поэтому твой код работает одинаково независимо от того, один бэкенд подключён или несколько.
+Если создать счётчик в пустом composite, его приращения до подключения первого реестра пропадут. Новый реестр получает уже зарегистрированные измерители без истории. В Spring Boot внедряй `MeterRegistry`. Конкретный класс зависит от конфигурации и доступных бинов.
 
 ## Q4. (!) Какие типы метрик поддерживает Micrometer?
 
-Все типы — это специализации общего интерфейса `Meter`. Различаются они тем, как ведёт себя значение во времени: монотонно растёт (`Counter`), произвольно колеблется (`Gauge`) или собирается в распределение (`Timer`, `DistributionSummary`). Выбор типа определяет, какие запросы и агрегации будут доступны в мониторинге.
+Все типы – это специализации общего интерфейса `Meter`. Различаются они тем, как ведёт себя значение во времени: монотонно растёт (`Counter`), произвольно колеблется (`Gauge`) или собирается в распределение (`Timer`, `DistributionSummary`). Выбор типа определяет, какие запросы и агрегации будут доступны в мониторинге.
 
 | Тип | Описание | Когда использовать |
 |---|---|---|
@@ -157,7 +146,7 @@ graph TD
 
 ## Q5. (!) Как работает Counter?
 
-`Counter` — монотонно возрастающее число. Его можно только **увеличивать**; decrement не поддерживается намеренно. Это правильный тип для подсчёта событий, которые произошли: запросов, ошибок, отправленных сообщений. Само абсолютное значение счётчика обычно неинтересно — важна скорость его роста.
+`Counter` – монотонно возрастающее число. Его можно только **увеличивать**; decrement не поддерживается намеренно. Это правильный тип для подсчёта событий, которые произошли: запросов, ошибок, отправленных сообщений. Само абсолютное значение счётчика обычно неинтересно – важна скорость его роста.
 
 ```java
 // Создание
@@ -178,11 +167,11 @@ double total = counter.count(); // получить значение
 registry.counter("cache.misses", "cache", "users").increment();
 ```
 
-**Подводный камень.** При перезапуске приложения счётчик обнуляется. Поэтому в дашбордах смотрят не на само значение, а на производную — `rate(counter[5m])` в PromQL даёт «событий в секунду» и корректно обрабатывает рестарты (сброс считается за переполнение, а не за резкое падение).
+В Prometheus `rate(cache_misses_total[5m])` оценивает число промахов в секунду и учитывает наблюдаемые сбросы при рестарте. Сначала вычисляй скорость каждого ряда, затем суммируй. В step-реестре значение может относиться к последнему интервалу публикации.
 
 ## Q6. (!) Как работает Gauge?
 
-`Gauge` — мгновенное значение, которое может расти и падать: размер очереди, число соединений, занятая память. Ключевая особенность: ты не «устанавливаешь» значение, а **привязываешь gauge к объекту**. Micrometer хранит слабую ссылку (weak reference) на источник и сам вызывает функцию извлечения в момент сбора метрик. Поэтому источник всегда должен жить дольше gauge — иначе значение «застрянет» или метрика исчезнет.
+`Gauge` читает текущее состояние объекта при сборе. В форме `Gauge.builder(name, object, function)` реестр по умолчанию хранит слабую ссылку. Держи объект в поле живого компонента или осознанно включи `strongReference(true)`. После сборки объекта метрика может исчезнуть или вернуть `NaN`. Пик между двумя опросами можно пропустить.
 
 ```java
 // Привязка к коллекции (авто-обновление размера)
@@ -203,13 +192,13 @@ Gauge.builder("cache.size", cache, c -> c.size())
 - `Counter` только растёт; в запросах берут `rate()`, чтобы получить динамику.
 - `Gauge` показывает текущее состояние; в запросах его значение используют напрямую (а тренд считают через `delta()`/`deriv()`).
 
-**Подводный камень:** функция извлечения вызывается при scrape, поэтому она должна быть быстрой и без побочных эффектов — никаких походов в БД или блокировок.
+**Подводный камень:** функция извлечения вызывается при scrape, поэтому она должна быть быстрой и без побочных эффектов – никаких походов в БД или блокировок.
 
 ## Q7. (!) Как работает Timer?
 
-`Timer` измеряет длительность коротких операций и заодно считает, сколько раз они выполнялись. То есть одной метрикой получаешь сразу и латентность, и частоту (throughput) — это главный инструмент для HTTP-запросов и вызовов сервисов.
+`Timer` измеряет длительность коротких операций и заодно считает, сколько раз они выполнялись. То есть одной метрикой получаешь сразу и латентность, и частоту (throughput) – это главный инструмент для HTTP-запросов и вызовов сервисов.
 
-Записывать длительность можно тремя способами — выбор зависит от того, есть ли у тебя готовый `Duration` или нужно обернуть выполнение кода:
+Записывать длительность можно тремя способами – выбор зависит от того, есть ли у тебя готовый `Duration` или нужно обернуть выполнение кода:
 
 ```java
 Timer timer = Timer.builder("http.request.duration")
@@ -230,19 +219,13 @@ Timer.Sample sample = Timer.start(registry);
 sample.stop(timer);
 ```
 
-`Timer.Sample` нужен, когда начало и конец измерения разнесены по коду (например, старт в одном методе, стоп — в callback-е): сэмпл фиксирует момент старта и завершает замер при `stop()`.
+`Timer.Sample` нужен, когда начало и конец измерения разнесены по коду (например, старт в одном методе, стоп – в callback-е): сэмпл фиксирует момент старта и завершает замер при `stop()`.
 
-**Что хранит Timer:**
-- `count` — количество событий;
-- `totalTime` — суммарное время (из него и count выводится среднее);
-- `max` — максимальное время;
-- перцентили (если настроены через `publishPercentiles`).
-
-**Подводный камень:** среднее (`totalTime / count`) маскирует хвосты — медленные запросы. Для SLA смотри на p95/p99, а не на mean.
+`Timer` даёт число записей и суммарную длительность. При ненулевом числе записей их отношение даёт среднее. Во многих реализациях максимум относится к скользящему окну и может обнулиться при простое. Чтобы увидеть хвост распределения, настрой перцентили или гистограмму (Q16).
 
 ## Q8. Что такое DistributionSummary?
 
-`DistributionSummary` устроен как `Timer` (count, total, max, перцентили, гистограммы), но измеряет **произвольную величину, а не время**. По сути `Timer` — это частный случай `DistributionSummary`, у которого единица измерения зафиксирована как секунды.
+`DistributionSummary` собирает число, сумму и распределение неотрицательных величин, например размеров сообщений. `Timer` имеет отдельный API для времени. При записи укажи длительность, а базовую единицу экспорта выберет реестр. Для Prometheus это секунды.
 
 ```java
 DistributionSummary summary = DistributionSummary.builder("request.payload.size")
@@ -257,11 +240,11 @@ double mean = summary.mean();
 double count = summary.count();
 ```
 
-**Когда применять:** размер payload, количество строк в batch, размер загружаемых файлов — везде, где интересно не просто среднее, а распределение значений (медиана, хвосты). Для простого «текущего размера» хватит `Gauge`; `DistributionSummary` нужен, когда важна история отдельных замеров.
+**Когда применять:** размер payload, количество строк в batch, размер загружаемых файлов – везде, где интересно не просто среднее, а распределение значений (медиана, хвосты). Для простого «текущего размера» хватит `Gauge`; `DistributionSummary` нужен, когда важна история отдельных замеров.
 
 ## Q9. Когда использовать LongTaskTimer?
 
-`LongTaskTimer` нужен для долгих задач (минуты, часы), за которыми хочется наблюдать **прямо во время выполнения**, не дожидаясь конца. Классический пример: batch-джоба зависла на 40 минут — обычный `Timer` не покажет ничего, пока она не завершится, а `LongTaskTimer` в каждый scrape сообщает, что задача всё ещё активна и сколько уже работает.
+`LongTaskTimer` нужен для долгих задач (минуты, часы), за которыми хочется наблюдать **прямо во время выполнения**, не дожидаясь конца. Классический пример: batch-джоба зависла на 40 минут – обычный `Timer` не покажет ничего, пока она не завершится, а `LongTaskTimer` в каждый scrape сообщает, что задача всё ещё активна и сколько уже работает.
 
 ```java
 LongTaskTimer taskTimer = LongTaskTimer.builder("batch.job")
@@ -275,18 +258,18 @@ try {
     sample.stop();
 }
 
-// Пока задача выполняется, можно получить:
-taskTimer.activeTasks();     // количество активных задач
-taskTimer.duration(SECONDS); // суммарное время активных задач
+// Из другого потока, пока processBatch() ещё работает
+taskTimer.activeTasks();
+taskTimer.duration(TimeUnit.SECONDS);
+taskTimer.max(TimeUnit.SECONDS);
 ```
 
 **Отличие от Timer:**
-- `Timer` фиксирует замер только в момент `stop()` — пока операция идёт, в метриках её нет.
-- `LongTaskTimer` виден сразу после `start()`: показывает число активных задач и накопленное время. Это позволяет завести алерт «джоба выполняется дольше N минут» ещё до её завершения.
+Обычный `Timer` получает длительность после завершения операции. `LongTaskTimer` показывает активные задачи с момента старта. Для двух задач возрастом 4 и 7 минут сумма равна 11 минутам, максимум равен 7. Для оповещения о любой задаче старше 10 минут нужен максимум. После `stop()` задача исчезает из активных.
 
 ## Q10. (!) Что такое Tags и зачем они нужны?
 
-`Tags` — пары ключ-значение, которые превращают одну метрику в **многомерную**. Вместо отдельных счётчиков `http.requests.get.200`, `http.requests.post.500` ты держишь один `http.requests` с тегами `method` и `status` и фильтруешь/группируешь данные в запросе. В терминах мониторинга каждая уникальная комбинация значений тегов — это отдельный временной ряд (time series).
+Теги задают измерения метрики. Например, `method` и `status` позволяют группировать запросы по методу и коду ответа. Каждая наблюдаемая комбинация образует отдельный идентификатор. Один таймер может породить несколько рядов, включая счётчики корзин.
 
 ```java
 // Тег при создании метрики
@@ -297,7 +280,7 @@ Counter.builder("http.requests")
     .register(registry);
 ```
 
-**Общие теги (common tags)** — добавляются ко всем метрикам реестра. Так помечают принадлежность приложению, региону, версии, чтобы потом отличать метрики разных инстансов в общем Prometheus:
+**Общие теги (common tags)** – добавляются ко всем метрикам реестра. Так помечают принадлежность приложению, региону, версии, чтобы потом отличать метрики разных инстансов в общем Prometheus:
 ```java
 registry.config()
     .commonTags("application", "order-service")
@@ -314,41 +297,15 @@ management:
       environment: production
 ```
 
-**Подводный камень — кардинальность.** Не клади в теги значения с высокой кардинальностью (user ID, request ID, email). Каждое уникальное значение порождает новый временной ряд, а их произведение по всем тегам — это «cardinality explosion»: память Prometheus и память самого приложения растут линейно числу рядов, и мониторинг может лечь. Эмпирическое правило: значение тега должно иметь ограниченный, заранее известный набор вариантов (метод, статус-код, имя эндпоинта — да; идентификатор сущности — нет).
+Для двух методов и трёх статусов возможно до шести комбинаций на экземпляр при прочих равных. Используй шаблон `/orders/{id}`. Конкретный ID заказа оставь в трассировке. Задавай общие теги до регистрации измерителей.
 
 ## Q11. Какие соглашения по именованию метрик?
 
-Micrometer задаёт имена через точку (**dot-separated**): `http.requests.total`, `jvm.memory.used`. Это «нейтральный» внутренний формат — писать имена нужно именно так, независимо от целевого бэкенда.
-
-При экспорте каждый бэкенд сам конвертирует имя в свой стиль, поэтому одно и то же имя выглядит по-разному в разных системах:
-- Prometheus: `http_requests_total` (snake_case)
-- Datadog: `http.requests.total` (dot-notation)
-- Graphite: `http.requests.total`
-
-```java
-// Правильно — dot-notation
-Counter.builder("orders.created").register(registry);
-Counter.builder("payment.failed").register(registry);
-
-// Неправильно — snake_case (для Micrometer)
-Counter.builder("orders_created").register(registry);
-```
-
-**Рекомендуемые суффиксы** (Prometheus naming convention):
-- `_total` — для счётчиков (Counter)
-- `_seconds` — для времени (Timer)
-- `_bytes` — для размеров
+Micrometer рекомендует строчные слова через точку. Например, `registry.counter("orders.created")` в стандартном экспорте Prometheus даёт `orders_created_total`. Для таймера `orders.lookup` ищи `orders_lookup_seconds_count` и `orders_lookup_seconds_sum`. Суффиксы формирует соглашение реестра. В `/actuator/metrics` используй исходное имя Micrometer.
 
 ## Q12. (!) Как Micrometer интегрирован в Spring Boot?
 
-Micrometer — это «движок метрик» внутри Spring Boot Actuator, поэтому отдельно его подключать не нужно: `spring-boot-starter-actuator` тянет ядро Micrometer, а зависимость `micrometer-registry-*` добавляет конкретный бэкенд. Дальше auto-configuration делает всё сама.
-
-При наличии реализации (например, `micrometer-registry-prometheus`) Spring Boot **автоматически**:
-
-1. Создаёт `CompositeMeterRegistry` и складывает в него все найденные реестры.
-2. Регистрирует JVM-метрики (память, GC, потоки).
-3. Инструментирует HTTP-запросы (`http.server.requests`).
-4. Добавляет метрики пулов и контейнера (HikariCP, Tomcat).
+Actuator подключает ядро Micrometer. Spring Boot настраивает реестры по зависимостям, свойствам и пользовательским бинам. Если внешнего реестра нет, возможен резервный `SimpleMeterRegistry`. Проверь отдельно создание реестра, доступность HTTP-эндпоинта и сетевой доступ к нему.
 
 **Зависимости:**
 ```xml
@@ -369,9 +326,9 @@ management:
     web:
       exposure:
         include: health,info,metrics,prometheus
-  metrics:
-    export:
-      prometheus:
+  prometheus:
+    metrics:
+      export:
         enabled: true
 ```
 
@@ -385,43 +342,42 @@ public class OrderService {
         this.orderCounter = registry.counter("orders.created");
     }
 
-    public void createOrder() {
+    public void onOrderCreated() {
         orderCounter.increment();
-        // ...
     }
 }
 ```
 
 ## Q13. Какие метрики Spring Boot регистрирует автоматически?
 
-Spring Boot из коробки регистрирует целый набор готовых метрик через `MeterBinder`-ы — то есть базовая наблюдаемость приложения есть сразу, без единой строки кода инструментирования. Покрываются четыре уровня: JVM, веб-слой, инфраструктура (пулы, контейнер) и логирование.
+Набор зависит от библиотек, бинов и настроек. Например, для HTTP нужна обработка запросов, для метрик пула нужен сам пул. Некоторые серии появляются только после первого события.
 
 **JVM:**
-- `jvm.memory.used` / `jvm.memory.max` — heap/non-heap по регионам
-- `jvm.gc.pause` — время GC пауз
+- `jvm.memory.used` / `jvm.memory.max` – heap/non-heap по регионам
+- `jvm.gc.pause` – время GC пауз
 - `jvm.threads.live` / `jvm.threads.daemon`
 - `jvm.classes.loaded`
 
 **HTTP (Spring MVC / WebFlux):**
-- `http.server.requests` — по методу, URI, статусу, исключению
+- `http.server.requests` – по методу, URI, статусу, исключению
 
 **HikariCP (connection pool):**
 - `hikaricp.connections.active` / `hikaricp.connections.idle`
-- `hikaricp.connections.acquire` — время получения соединения
+- `hikaricp.connections.acquire` – время получения соединения
 
-**Tomcat:**
+**Tomcat** (для встроенного Tomcat включи `server.tomcat.mbeanregistry.enabled=true`):
 - `tomcat.threads.busy` / `tomcat.threads.current`
 - `tomcat.sessions.active.current`
 
 **Logback:**
-- `logback.events` — по уровню (ERROR, WARN, INFO...)
+- `logback.events` – по уровню (ERROR, WARN, INFO...)
 
 **Cache (Caffeine, EhCache):**
 - `cache.gets` / `cache.puts` / `cache.evictions`
 
 ## Q14. Как создать кастомную метрику в Spring Boot?
 
-Есть два подхода. **Прямая инжекция реестра** — для метрик, тесно связанных с бизнес-логикой конкретного сервиса. **`MeterBinder`** — для инструментирования, которое хочется оформить как переиспользуемый компонент (см. Q20). Общее правило: создавай метрики один раз при инициализации бина и держи ссылки в полях, а не вызывай `registry.counter(...)` на каждый запрос.
+Внедри `MeterRegistry` в сервис для бизнес-событий. Сохрани счётчики с фиксированными тегами в полях. В примере успешным считаем обычный возврат, ошибкой считаем исключение `RuntimeException`. Таймер учитывает оба исхода. Для общей очереди вынеси регистрацию в `MeterBinder`.
 
 **Вариант 1: инжекция MeterRegistry в конструктор (рекомендуется):**
 ```java
@@ -448,7 +404,7 @@ public class PaymentService {
                 PaymentResult result = doProcess(payment);
                 successCounter.increment();
                 return result;
-            } catch (Exception e) {
+            } catch (RuntimeException e) {
                 failureCounter.increment();
                 throw e;
             }
@@ -463,6 +419,10 @@ public class PaymentService {
 public class OrderQueueMetrics implements MeterBinder {
     private final BlockingQueue<Order> queue;
 
+    public OrderQueueMetrics(BlockingQueue<Order> queue) {
+        this.queue = queue;
+    }
+
     @Override
     public void bindTo(MeterRegistry registry) {
         Gauge.builder("orders.queue.size", queue, Queue::size)
@@ -474,24 +434,25 @@ public class OrderQueueMetrics implements MeterBinder {
 
 ## Q15. Что такое аннотация @Timed?
 
-`@Timed` навешивает `Timer` на метод декларативно, через AOP: вместо ручного `timer.record(...)` ты просто помечаешь метод аннотацией, а AOP-аспект оборачивает вызов замером. Удобно для точечного тайминга отдельных методов, когда не хочется засорять код вызовами Micrometer.
+`@Timed` задаёт параметры таймера. Для обычного сервиса со Spring AOP вызов должен проходить через прокси. В Spring Boot 4.2 можно включить `management.observations.annotations.enabled=true` при наличии `aspectjweaver` (например, через `spring-boot-starter-aspectj`).
 
 ```java
-@RestController
-public class OrderController {
+@Service
+public class OrderLookup {
+    private final OrderRepository repository;
 
-    @GetMapping("/orders/{id}")
-    @Timed(value = "orders.get",
-           description = "Time to get order by ID",
-           percentiles = {0.5, 0.95, 0.99},
-           histogram = true)
-    public Order getOrder(@PathVariable Long id) {
-        return orderService.findById(id);
+    public OrderLookup(OrderRepository repository) {
+        this.repository = repository;
+    }
+
+    @Timed(value = "orders.get", histogram = true)
+    public Order getOrder(Long id) {
+        return repository.findById(id).orElseThrow();
     }
 }
 ```
 
-**Требование:** аннотация работает только если зарегистрирован бин `TimedAspect` — без него `@Timed` просто игнорируется:
+При ручной настройке Spring AOP вместо автоматической регистрации аспекта можно объявить бин:
 ```java
 @Bean
 public TimedAspect timedAspect(MeterRegistry registry) {
@@ -499,37 +460,34 @@ public TimedAspect timedAspect(MeterRegistry registry) {
 }
 ```
 
-**Подводный камень:** это обычный AOP proxy, поэтому он не срабатывает при self-invocation — когда метод с `@Timed` вызывается из другого метода того же бина, минуя прокси (подробнее в [Spring AOP](../frameworks/spring/spring-aop-interview.md)).
+**Подводный камень:** это обычный AOP proxy, поэтому он не срабатывает при self-invocation – когда метод с `@Timed` вызывается из другого метода того же бина, минуя прокси (подробнее в [Spring AOP](../frameworks/spring/spring-aop-interview.md)).
 
 ## Q16. (!) Как настроить перцентили и гистограммы?
 
-У `Timer` и `DistributionSummary` есть два принципиально разных способа получить перцентили, и их легко перепутать — на собеседовании это любят спрашивать. Разница в том, **где** считается перцентиль: в приложении или в Prometheus.
-
-**Client-side percentiles** — приложение само считает p50/p95/p99 и публикует готовые числа:
+`publishPercentiles` вычисляет квантили локально для конкретного идентификатора. Так можно получить p95 одного процесса.
 ```java
 Timer.builder("http.request.duration")
     .publishPercentiles(0.5, 0.95, 0.99)  // p50, p95, p99
     .register(registry);
 ```
-- **Плюс:** работает с любым бэкендом, готовые перцентили сразу видны.
-- **Минус:** перцентили нельзя складывать между инстансами. Среднее от p99 двух подов — это не p99 кластера, поэтому корректной общей цифры по сервису не получить.
-
-**Histogram (server-side percentiles)** — приложение публикует «корзины» (buckets), а перцентиль вычисляет Prometheus запросом `histogram_quantile()`:
+Среднее двух p95 не восстанавливает общий p95. Для группы реплик выбери второй способ. Опубликуй одинаковые границы корзин и агрегируй их в Prometheus.
 ```java
 Timer.builder("http.request.duration")
     .publishPercentileHistogram(true)  // отдаёт buckets, Prometheus вычисляет histogram_quantile()
     .register(registry);
 ```
-- **Плюс:** buckets аддитивны, поэтому перцентиль можно корректно посчитать по всему кластеру.
-- **Минус:** перцентиль не приходит готовым — нужен PromQL-запрос и поддержка гистограмм на стороне Prometheus; точность зависит от ширины корзин.
+Для классической гистограммы сохрани `le` при суммировании. Точность оценки зависит от границ корзин.
 
-**Через `application.yml`:**
+```promql
+histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket[5m])))
+```
+
+В примере предполагается один сервис. Для нескольких сервисов добавь фильтр или группировку по сервису. Ниже конфигурация гистограммы встроенного HTTP-таймера. Для одного имени в Prometheus используй согласованный тип экспорта во всех репликах.
 ```yaml
 management:
   metrics:
     distribution:
-      percentiles:
-        http.server.requests: 0.5,0.95,0.99
+      # Границы SLO дополняют стандартные корзины.
       percentiles-histogram:
         http.server.requests: true
       slo:
@@ -538,7 +496,7 @@ management:
 
 ## Q17. Что такое SLO (Service Level Objective) в Micrometer?
 
-SLO здесь — это набор пороговых значений, на которых ты хочешь видеть распределение. Micrometer заводит отдельную bucket для каждого порога, и по этим корзинам можно посчитать, какая доля запросов уложилась в цель (например, «99% быстрее 200 мс»). По сути это явное управление границами гистограммы: вместо автоматических корзин ты задаёшь те, что совпадают с твоими целевыми порогами латентности.
+Цель может звучать так. За пять минут не менее 99% запросов должны завершиться за 100 мс включительно. `serviceLevelObjectives` задаёт границы накопительных корзин. Проверку целевой доли выполняет запрос или правило оповещения.
 
 ```java
 Timer.builder("http.request.duration")
@@ -553,27 +511,28 @@ Timer.builder("http.request.duration")
 В Prometheus это превращается в:
 ```
 http_request_duration_seconds_bucket{le="0.05"} 1234
-http_request_duration_seconds_bucket{le="0.10"} 5678
-http_request_duration_seconds_bucket{le="0.20"} 9012
+http_request_duration_seconds_bucket{le="0.1"} 5678
+http_request_duration_seconds_bucket{le="0.2"} 9012
 ```
 
-**Запрос в PromQL:**
+Для одного сервиса при ненулевом трафике сложи скорости по всем репликам. Так метки числителя и знаменателя совпадут. Проверь запись значения `le` в своём Prometheus. При отсутствии запросов отдельно определи поведение оповещения.
+
 ```promql
-# Процент запросов быстрее 100ms
-rate(http_request_duration_seconds_bucket{le="0.10"}[5m])
-  / rate(http_request_duration_seconds_count[5m])
+# Процент запросов за 100 мс или быстрее
+100 * sum(rate(http_request_duration_seconds_bucket{le="0.1"}[5m]))
+  / sum(rate(http_request_duration_seconds_count[5m]))
 ```
 
 ## Q18. Что такое MeterFilter?
 
-`MeterFilter` — перехватчик, который срабатывает в момент **регистрации** метрики и решает её судьбу: пропустить, запретить, переименовать, добавить/убрать теги, ограничить кардинальность. Это центральная точка контроля над тем, какие метрики вообще попадут в мониторинг, — особенно полезно, чтобы отрезать шумные авто-метрики или обуздать взрывной рост тегов (см. кардинальность в Q10).
+`MeterFilter` меняет идентификатор, решает, разрешить ли регистрацию, и может настроить распределение. Добавляй фильтры до регистрации. При отказе код получает пустой измеритель. В примере после 100 разных `uri` новые значения отклоняются. Уже принятые маршруты продолжают учитываться. Другие теги могут умножать число рядов.
 
 ```java
 @Bean
 public MeterRegistryCustomizer<MeterRegistry> metricsCustomizer() {
     return registry -> registry.config()
         // запретить метрики по паттерну
-        .meterFilter(MeterFilter.deny(id -> 
+        .meterFilter(MeterFilter.deny(id ->
             id.getName().startsWith("jvm.buffer")))
         // ограничить кардинальность тега uri
         .meterFilter(MeterFilter.maximumAllowableTags(
@@ -584,16 +543,14 @@ public MeterRegistryCustomizer<MeterRegistry> metricsCustomizer() {
 ```
 
 **Встроенные фильтры:**
-- `MeterFilter.deny()` — запрещает регистрацию
-- `MeterFilter.accept()` — разрешает явно
-- `MeterFilter.ignoreTags(...)` — удаляет теги
-- `MeterFilter.maximumAllowableTags(...)` — ограничивает кардинальность
+- `MeterFilter.deny()` – запрещает регистрацию
+- `MeterFilter.accept()` – разрешает явно
+- `MeterFilter.ignoreTags(...)` – удаляет теги
+- `MeterFilter.maximumAllowableTags(...)` – ограничивает кардинальность
 
 ## Q19. (!) Как настроить экспорт метрик в Prometheus?
 
-Prometheus работает по pull-модели: приложение не отправляет метрики само, а отдаёт их по HTTP-эндпоинту, который Prometheus периодически опрашивает (scrape). Поэтому настройка состоит из двух частей — открыть эндпоинт на стороне приложения и прописать его в конфиге Prometheus.
-
-**1. Зависимости:**
+Prometheus периодически запрашивает метрики. Потребуются Actuator из Q12 и реестр Prometheus. В Boot 3 и 4 свойство экспорта называется `management.prometheus.metrics.export.enabled`. Старый путь `management.metrics.export.prometheus.enabled` относится к Boot 2.
 ```xml
 <dependency>
     <groupId>io.micrometer</groupId>
@@ -608,15 +565,16 @@ management:
     web:
       exposure:
         include: prometheus
-  metrics:
-    export:
-      prometheus:
+  prometheus:
+    metrics:
+      export:
         enabled: true
+  metrics:
     tags:
       application: ${spring.application.name}
 ```
 
-**3. Endpoint:** `GET /actuator/prometheus` — возвращает метрики в формате text/plain для Prometheus.
+При стандартных путях проверь `GET /actuator/prometheus` из сети сборщика. Разреши доступ только доверенным клиентам. В примере приложение и сборщик доступны друг другу через localhost. Для разных контейнеров укажи доступный адрес приложения.
 
 **4. prometheus.yml (настройка scraping):**
 ```yaml
@@ -632,39 +590,31 @@ scrape_configs:
 
 ## Q20. Что такое MeterBinder?
 
-`MeterBinder` — это контракт (SPI) для **переиспользуемого** инструментирования: класс реализует единственный метод `bindTo(MeterRegistry)`, в котором регистрирует свой набор метрик. Идея в том, чтобы упаковать инструментирование какого-то ресурса (пула, кэша, очереди) в отдельный компонент и переиспользовать его. Именно так Spring Boot поставляет готовые метрики JVM, HikariCP, Caffeine и других — каждая группа оформлена как `MeterBinder`.
+`MeterBinder` группирует регистрацию измерителей ресурса. Spring Boot при включённой автоконфигурации метрик вызывает `bindTo(MeterRegistry)` у таких бинов. При сборе вызываются функции чтения уже зарегистрированных метрик. Для очереди с фиксированной ёмкостью можно наблюдать и заполненность, и свободные места.
 
 ```java
-@Component
-public class DatabaseHealthMetrics implements MeterBinder {
-    private final DataSource dataSource;
-
-    @Override
-    public void bindTo(MeterRegistry registry) {
-        Gauge.builder("db.pool.active", dataSource,
-                ds -> ((HikariDataSource) ds).getHikariPoolMXBean().getActiveConnections())
-            .description("Active DB connections")
+@Bean
+MeterBinder queueMetrics(BlockingQueue<Order> queue) {
+    return registry -> {
+        Gauge.builder("orders.queue.depth", queue, Queue::size)
             .register(registry);
-
-        Gauge.builder("db.pool.idle", dataSource,
-                ds -> ((HikariDataSource) ds).getHikariPoolMXBean().getIdleConnections())
-            .description("Idle DB connections")
+        Gauge.builder("orders.queue.remaining", queue, BlockingQueue::remainingCapacity)
             .register(registry);
-    }
+    };
 }
 ```
 
-**Преимущество:** любой бин типа `MeterBinder` Spring Boot находит и применяет к реестру автоматически — `bindTo()` вызывать руками не нужно. Достаточно пометить класс `@Component`.
+Очередь должна жить вместе с сервисом. Если несколько очередей используют одно имя метрики, различай их ограниченным тегом `queue`. В тесте без Spring вызови `bindTo` вручную с `SimpleMeterRegistry` и проверь значения до и после добавления заказа.
 
 ## See also
 
-- [Observability](observability-interview.md) — три столпа наблюдаемости: метрики, логи, трейсинг
-- [Prometheus и Grafana](prometheus-grafana-interview.md) — Prometheus scraping, PromQL, Grafana дашборды
-- [OpenTelemetry](opentelemetry-interview.md) — стандарт CNCF для трассировки, метрик и логов
-- [Spring Boot Actuator](../frameworks/spring/spring-boot-actuator-interview.md) — health checks, info, metrics endpoint
-- [Spring Boot](../frameworks/spring/spring-boot-interview.md) — auto-configuration, starter dependencies
-- [Spring AOP](../frameworks/spring/spring-aop-interview.md) — механизм @Timed annotation (AOP proxy)
-- [JVM Performance Tuning](../performance/jvm-performance-tuning-interview.md) — JVM метрики: GC, heap, threads
-- [Database Performance](../performance/database-performance-interview.md) — метрики пулов соединений HikariCP
-- [Jaeger и Zipkin](jaeger-zipkin-interview.md) — распределённый трейсинг рядом с метриками
-- [Шпаргалка: Micrometer](../../monitoring/metrics/micrometer.md) — теория
+- [Observability](observability-interview.md) – три столпа наблюдаемости: метрики, логи, трейсинг
+- [Prometheus и Grafana](prometheus-grafana-interview.md) – Prometheus scraping, PromQL, Grafana дашборды
+- [OpenTelemetry](opentelemetry-interview.md) – стандарт CNCF для трассировки, метрик и логов
+- [Spring Boot Actuator](../frameworks/spring/spring-boot-actuator-interview.md) – health checks, info, metrics endpoint
+- [Spring Boot](../frameworks/spring/spring-boot-interview.md) – auto-configuration, starter dependencies
+- [Spring AOP](../frameworks/spring/spring-aop-interview.md) – механизм @Timed annotation (AOP proxy)
+- [JVM Performance Tuning](../performance/jvm-performance-tuning-interview.md) – JVM метрики: GC, heap, threads
+- [Database Performance](../performance/database-performance-interview.md) – метрики пулов соединений HikariCP
+- [Jaeger и Zipkin](jaeger-zipkin-interview.md) – распределённый трейсинг рядом с метриками
+- [Шпаргалка: Micrometer](../../monitoring/metrics/micrometer.md) – теория
