@@ -54,9 +54,16 @@ updated: 2026-11-05
 
 ## Q2. Как настроить Spring AI 2.0.2 для работы с OpenAI?
 
+```text
+Spring Boot 4.1.2, Spring AI 2.0.2. Нужен один автонастроенный OpenAI ChatModel.
+Ключ уже передан через OPENAI_API_KEY. Требуется выбрать gpt-4o и использовать
+автонастроенный ChatClient.Builder. Как настроить это без устаревших свойств
+и без ручного создания SDK-клиента или модели?
+```
+
 Для **Spring AI 2.0.2** подключите актуальный OpenAI starter, задайте ключ и параметры модели, затем создайте `ChatClient` из автонастроенного `ChatClient.Builder`. Версию Spring AI задавайте через BOM проекта. См. [OpenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html) и [Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html).
 
-**Шаг 1. Зависимость.** В ветке 2.x имя starter изменилось. Он включает автоконфигурацию OpenAI `ChatModel` и `EmbeddingModel`; Spring Boot также создаёт `ChatClient.Builder`. Старое имя `spring-ai-openai-spring-boot-starter` относится к прежним выпускам.
+**Шаг 1. Зависимость.** Starter `spring-ai-starter-model-openai` использовался уже в Spring AI 1.0. Он включает автоконфигурацию OpenAI `ChatModel` и `EmbeddingModel`. При одном подходящем `ChatModel` и включённой автоконфигурации Spring Boot предоставляет `ChatClient.Builder`. Старое имя `spring-ai-openai-spring-boot-starter` относится к прежним выпускам. [OpenAI starter в Spring AI 1.0](https://docs.spring.io/spring-ai/reference/1.0/api/chat/openai-chat.html).
 
 ```xml
 <dependency>
@@ -79,6 +86,8 @@ spring:
       embedding:
         model: text-embedding-3-small
 ```
+
+В 2.0.2 `spring.ai.openai.chat.options.model` по-прежнему связывается. Устаревший `Options.setModel(...)` вызывает setter основного `OpenAiChatProperties`. Для новой конфигурации используйте `spring.ai.openai.chat.model`. Ручная сборка уместна, если приложению нужны собственные экземпляры модели или особая конфигурация SDK. [OpenAiChatProperties 2.0.2](https://github.com/spring-projects/spring-ai/blob/v2.0.2/auto-configurations/models/spring-ai-autoconfigure-model-openai/src/main/java/org/springframework/ai/model/openai/autoconfigure/OpenAiChatProperties.java).
 
 **Шаг 3. Использование.** Инжектируем `ChatClient` и работаем через fluent API: `prompt()` начинает запрос, `user()` задаёт сообщение пользователя, `call()` отправляет синхронно, `content()` достаёт текст ответа.
 
@@ -111,6 +120,26 @@ public ChatClient chatClient(ChatClient.Builder builder) {
 
 ## Q3. Как использовать Prompt Templates и получать структурированный ответ?
 
+```java
+import java.util.List;
+import org.springframework.ai.chat.client.ChatClient;
+
+class ReviewTask {
+    record CodeReview(List<String> issues, List<String> suggestions,
+                      int score, String summary) {}
+
+    static ChatClient.ChatClientRequestSpec draft(ChatClient client, String language, String code) {
+        // Spring AI 2.0.2. Например, language = "Java", code = "class A {}".
+        // Как привязать параметры в обоих сообщениях и получить CodeReview?
+        // Завершённый ответ может содержать summary: [] вместо строки.
+        // Как проверить схему и обработать такое нарушение?
+        return client.prompt()
+            .system("You are a senior {language} developer. Be concise.")
+            .user("Review this {language} code:\n{code}");
+    }
+}
+```
+
 **Prompt Template** — это промпт с плейсхолдерами `{name}`, которые подставляются через `.param()`. Именованные параметры сохраняют промпт читаемым и позволяют вынести его в ресурс. Подстановка не делает недоверенный текст безопасным от prompt injection: границы доступа к данным и инструментам проверяет приложение.
 
 В примере ниже `{language}` используется в system- и user-шаблонах. Значение задаётся отдельно для каждого сообщения; внутри одного шаблона плейсхолдер можно повторять.
@@ -127,7 +156,7 @@ public class ReviewService {
         return chatClient.prompt()
             .system(s -> s.text("You are a senior {language} developer. Be concise.")
                 .param("language", language))
-            .user(u -> u.text("Review this code:\n```{language}\n{code}\n```")
+            .user(u -> u.text("Review this {language} code:\n{code}")
                 .param("code", code)
                 .param("language", language))
             .call()
@@ -191,7 +220,7 @@ public class EmbeddingService {
 }
 ```
 
-Для поиска не нужно вручную вычислять косинусную формулу: `VectorStore.similaritySearch(...)` из Q5 использует метрику конкретного хранилища. Косинусное сходство — один из вариантов сравнения векторов; формула требует одинаковой размерности и ненулевых векторов. Применения: семантический поиск, поиск похожих документов и RAG (Q6). [Understanding Vectors](https://docs.spring.io/spring-ai/reference/api/vectordbs/understand-vectordbs.html).
+Для поиска не нужно вручную вычислять косинусную формулу: `VectorStore.similaritySearch(...)` из Q5 использует метрику конкретного хранилища. Косинусное сходство сравнивает ненулевые векторы одинаковой размерности. Применения включают семантический поиск, RAG (Q6), поиск дублей по порогу близости и кластеризацию документов. Дубли и кластеры проверяйте на размеченных данных: одна метрика может использоваться в разных задачах с разными порогами. [Understanding Vectors](https://docs.spring.io/spring-ai/reference/api/vectordbs/understand-vectordbs.html).
 
 ## Q5. Как использовать VectorStore с PGvector в Spring AI 2.0.2 и что меняется в 2.1.0-RC1?
 
@@ -267,7 +296,7 @@ public class DocumentService {
 
 **Пример.** Запрос с `topK=10` и фильтром по редкой теме возвращает три документа, хотя в хранилище их больше десяти и порог похожести выключен. Если PostgreSQL выбрал общий приближённый индекс HNSW, он проверяет условие по теме на кандидатах, найденных индексом. Часть подходящих документов могла не попасть в эту выборку. Сначала проверьте план через `EXPLAIN (ANALYZE, BUFFERS)`. Начиная с pgvector 0.8.0, итеративное сканирование HNSW может продолжить поиск кандидатов до набора достаточного числа строк или достижения лимита сканирования. Для редкой темы можно сравнить результат и задержку с точным поиском по отфильтрованным строкам. [pgvector: фильтрация и итеративное сканирование](https://github.com/pgvector/pgvector#filtering).
 
-Общий интерфейс помогает менять хранилище, но при переходе с PGvector на Pinecone нужно проверить схему метаданных, размерность, тип индекса, поддержку фильтра и поведение поиска. В предварительной ветке **Spring AI 2.1**, начиная с [2.1.0-M1](https://spring.io/blog/2026/09/25/spring-ai-2-1-0-M1-available-now/), появился `VectorStore.upsert(List<EmbeddedDocument>)` для уже вычисленных векторов; он не вызывает настроенный `EmbeddingModel` и реализован не во всех хранилищах. В `2.1.0-RC1` PGvector поддерживает этот метод, но на 05.11.2026 ветка 2.1 ещё предварительная. Обычный `add()` по-прежнему вычисляет вектор текста. [Анонс и пример `upsert`](https://spring.io/blog/2026/10/28/spring-ai-upsert-own-embeddings/).
+Общий интерфейс помогает менять хранилище, но при переходе с PGvector на Pinecone нужно проверить схему метаданных, размерность, тип индекса, поддержку фильтра и поведение поиска. В предварительной ветке **Spring AI 2.1**, начиная с [2.1.0-M1](https://spring.io/blog/2026/09/25/spring-ai-2-1-0-M1-available-now/), появился `VectorStore.upsert(List<EmbeddedDocument>)` для уже вычисленных векторов; он не вызывает настроенный `EmbeddingModel` и реализован не во всех хранилищах. В `2.1.0-RC1` PGvector уже поддерживал этот метод. Возможность вошла в стабильную [Spring AI 2.1.0](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/), выпущенную 20.11.2026. Обычный `add()` по-прежнему вычисляет вектор текста. [Анонс и пример `upsert`](https://spring.io/blog/2026/10/28/spring-ai-upsert-own-embeddings/).
 
 ## Q6. Как построить RAG-pipeline в Spring AI?
 
@@ -323,7 +352,7 @@ public ChatClient ragChatClient(ChatClient.Builder builder, VectorStore vectorSt
 }
 ```
 
-`QuestionAnswerAdvisor` реализует простой RAG. Когда нужны переписывание запроса, фильтрация или повторное ранжирование фрагментов, Spring AI предлагает `RetrievalAugmentationAdvisor` из отдельного модуля `spring-ai-rag`. Качество проверяют на реальных вопросах: настраивают чанки (Q12), `topK`, порог и метаданные, оценивают найденные фрагменты и ответы. Найденный текст остаётся недоверенным вводом: инструкция в документе может попытаться изменить поведение модели. При отсутствии подходящих документов нужен явный сценарий отказа; показанный ручной вариант делает это до вызова модели, а настройки встроенных advisors следует проверять отдельно. [RAG reference](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html#retrievalaugmentationadvisor).
+`QuestionAnswerAdvisor` реализует простой RAG. Когда нужны переписывание запроса, фильтрация или повторное ранжирование фрагментов, Spring AI предлагает `RetrievalAugmentationAdvisor` из отдельного модуля `spring-ai-rag`. Качество проверяют на реальных вопросах: настраивают чанки (Q12), `topK`, порог и метаданные, оценивают найденные фрагменты и ответы. Найденный текст остаётся недоверенным вводом: инструкция в документе может попытаться изменить поведение модели. Если поиск вернул пустой список, показанный ручной код отвечает сразу, без обращения к модели. В 2.0.2 `QuestionAnswerAdvisor` подставляет пустой контекст и продолжает цепочку. Если продукт требует остановиться при пустой выдаче, задайте это поведение явно. [QuestionAnswerAdvisor 2.0.2](https://github.com/spring-projects/spring-ai/blob/v2.0.2/advisors/spring-ai-vector-store-advisor/src/main/java/org/springframework/ai/chat/client/advisor/vectorstore/QuestionAnswerAdvisor.java). [RAG reference](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html#retrievalaugmentationadvisor).
 
 ## Q7. Что такое Function Calling и как его использовать?
 
@@ -331,7 +360,7 @@ public ChatClient ragChatClient(ChatClient.Builder builder, VectorStore vectorSt
 
 Важно понимать, что **модель не выполняет код** — она лишь возвращает «вызови `getWeather` с такими аргументами». В Spring AI 2.0.2 `ChatClient` автоматически включает `ToolCallingAdvisor`: тот обрабатывает запросы модели, передаёт их `ToolCallingManager`, возвращает результат модели и обычно повторяет цикл до ответа без вызова инструмента. Инструмент с `returnDirect = true` может вернуть результат вызывающему коду без нового обращения к модели. Цикл поддерживает и `.call()`, и `.stream()`; прямой вызов `ChatModel` с инструментами не запускает его автоматически. Приложение остаётся владельцем кода и его прав доступа. [Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html#the-tool-calling-loop), [Return Direct](https://docs.spring.io/spring-ai/reference/api/tools.html#return-direct).
 
-Инструмент объявляют методом с аннотацией `@Tool`. Ключевой элемент — `description`: модель по этому тексту понимает, **когда** инструмент звать, поэтому описание должно быть осмысленным. Типы аргументов и результата (record-ы) Spring AI превращает в JSON-схему для модели.
+Инструмент объявляют методом с аннотацией `@Tool`. В `description` укажите, в каких случаях модели стоит запрашивать этот инструмент. Spring AI строит входную JSON Schema по параметрам метода. Когда метод возвращает record, его значение сериализуется для передачи результата вызова. Сам тип результата не публикует модели выходную JSON Schema. [Tool Calling 2.0](https://docs.spring.io/spring-ai/reference/2.0/api/tools.html).
 
 ```java
 // Определяем инструмент как @Tool-метод в Spring-бине
@@ -403,8 +432,10 @@ public class ChatController {
     private final StreamingChatService streamingChatService;
 
     @GetMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public Flux<String> streamChat(@RequestParam String question) {
-        return streamingChatService.streamAnswer(question);
+    public Flux<ServerSentEvent<String>> streamChat(@RequestParam String question) {
+        return streamingChatService.streamAnswer(question)
+            .map(chunk -> ServerSentEvent.builder(chunk).event("delta").build())
+            .concatWithValues(ServerSentEvent.builder("ok").event("done").build());
     }
 }
 ```
@@ -415,11 +446,13 @@ public class ChatController {
 
 **Повтор после частичного ответа.** Клиент уже получил по SSE начало ответа, а поток от модели оборвался. Если просто добавить `retry(1)` к потоку генерации, Reactor повторно подпишется на источник. Если подписка запускает новый запрос к модели, она начнёт новую генерацию. Уже отправленный текст останется у клиента, а следующие фрагменты могут повторить начало или продолжить его несовместимым текстом. Для простого протокола повторяйте подходящие временные ошибки только до первого отправленного фрагмента. После частичной выдачи завершайте попытку как прерванную. Если клиент может начать новую попытку, пусть он отображает её отдельно или явно заменяет предыдущий текст. [Reactor Reference — Retrying](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html#_retrying).
 
+Допустим, приложение ведёт одну генерацию на SSE-подключение без возобновления с позиции. В примере `done` приходит только при нормальном завершении потока. Нативный `EventSource` может переподключиться после закрытия соединения, а повторный GET запустит генерацию заново. Клиент закрывает `EventSource` по `done`, а в `onerror` закрывает его и помечает попытку без `done` как прерванную. При явном повторе клиент открывает новое подключение с новым локальным ID попытки и хранит её текст отдельно. Такой ID не дедуплицирует запись пользовательского хода в памяти на сервере (Q10). [HTML Standard: EventSource](https://html.spec.whatwg.org/dev/server-sent-events.html).
+
 ## Q9. Как работают Advisors в Spring AI 2.0.2?
 
 **Advisors** добавляют сквозную логику к вызову `ChatClient`: память диалога, RAG, логирование или проверку запроса. Они образуют цепочку вокруг обращения к модели; advisor может изменить запрос, обработать ответ или завершить вызов раньше модели. В Spring AI 2.0.2 `CallAdvisor` работает с `.call()`, `StreamAdvisor` — с `.stream()`. Для обоих важны `getName()` и `getOrder()`; меньший order выполняется раньше на входе, порядок регистрации сам по себе не задаёт порядок выполнения. [Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html).
 
-Готовые advisors можно зарегистрировать через `defaultAdvisors` для всех вызовов данного клиента; для одного вызова есть `.advisors(...)`. В сочетании памяти и RAG memory advisor должен получить историю до поискового advisor, чтобы поиск мог учитывать продолжение разговора. При вызове с памятью обязательно передавать `ChatMemory.CONVERSATION_ID` (Q10). [ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html).
+Готовые advisors можно зарегистрировать через `defaultAdvisors` для всех вызовов данного клиента; для одного вызова есть `.advisors(...)`. В сочетании памяти и RAG отдельно определите, какую историю получает модель и какой текст получает поиск. При вызове с памятью обязательно передавать `ChatMemory.CONVERSATION_ID` (Q10). [ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html).
 
 ```java
 @Bean
@@ -432,7 +465,7 @@ public ChatClient chatClient(ChatClient.Builder builder, VectorStore vectorStore
 }
 ```
 
-В этой конфигурации memory advisor идёт перед `QuestionAnswerAdvisor`; точный порядок определяется `getOrder()`, поэтому при своей конфигурации его нужно проверять. Для `QuestionAnswerAdvisor` нужен модуль `spring-ai-vector-store-advisor` (Q6).
+В этой конфигурации memory advisor идёт перед `QuestionAnswerAdvisor` по `getOrder()` и добавляет историю как список сообщений. В 2.0.2 `QuestionAnswerAdvisor` берёт для `SearchRequest.query(...)` текст последнего user-сообщения. После «Как вернуть куртку?» поиск по «А сколько дней?» всё ещё получит «А сколько дней?». Если поиск должен учитывать историю, сформируйте из неё отдельный запрос, например «Сколько дней даётся на возврат куртки?», и передайте его в `SearchRequest.query(...)` в ручном pipeline Q6. При генерации сохраните исходный вопрос пользователя и найденные фрагменты. Для `QuestionAnswerAdvisor` нужен модуль `spring-ai-vector-store-advisor`. [MessageChatMemoryAdvisor 2.0.2](https://github.com/spring-projects/spring-ai/blob/v2.0.2/spring-ai-client-chat/src/main/java/org/springframework/ai/chat/client/advisor/MessageChatMemoryAdvisor.java), [QuestionAnswerAdvisor 2.0.2](https://github.com/spring-projects/spring-ai/blob/v2.0.2/advisors/spring-ai-vector-store-advisor/src/main/java/org/springframework/ai/chat/client/advisor/vectorstore/QuestionAnswerAdvisor.java).
 
 Свой `CallAdvisor` может вернуть ответ без `chain.nextCall(request)`. Ниже политика `ModerationPolicy` считается прикладным сервисом; пример показывает контракт advisor, а не реализацию правил модерации. Для потоковых вызовов нужен также `StreamAdvisor` с `adviseStream(...)`: реализация только `CallAdvisor` не защищает путь `.stream()`.
 
@@ -471,7 +504,7 @@ public class ModerationAdvisor implements CallAdvisor {
 
 ## Q10. Как реализовать многоходовой диалог с Chat Memory в Spring AI 2.0.2?
 
-**Модель не хранит историю между вызовами.** В Spring AI 2.0.2 `MessageChatMemoryAdvisor` читает сообщения из `ChatMemory`, добавляет их к запросу и сохраняет новые сообщения после ответа. `MessageWindowChatMemory` решает, какие сообщения оставить, а `ChatMemoryRepository` хранит их. Выберите repository по требованиям к сохранности: `InMemoryChatMemoryRepository` исчезает при рестарте; JDBC и другие постоянные реализации используют внешнее хранилище. [Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html).
+**Модель не хранит историю между вызовами.** В Spring AI 2.0.2 `MessageChatMemoryAdvisor` читает сообщения из `ChatMemory` и добавляет их к запросу. Новое user-сообщение записывается в `before`, а полученные ответы сохраняются в `after`. Если модель завершилась ошибкой, в истории может остаться запрос без ответа. Даже повтор до первого SSE-фрагмента может записать этот запрос ещё раз. Если приложению нужна гарантия одного хода, идентифицируйте ход устойчивым ID и управляйте записью, повтором и очисткой незавершённых ходов на стороне приложения. [MessageChatMemoryAdvisor 2.0.2](https://github.com/spring-projects/spring-ai/blob/v2.0.2/spring-ai-client-chat/src/main/java/org/springframework/ai/chat/client/advisor/MessageChatMemoryAdvisor.java). `MessageWindowChatMemory` решает, какие сообщения оставить, а `ChatMemoryRepository` хранит их. Выберите repository по требованиям к сохранности: `InMemoryChatMemoryRepository` исчезает при рестарте; JDBC и другие постоянные реализации используют внешнее хранилище. [Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html).
 
 ```java
 @Bean
@@ -506,9 +539,9 @@ public class ConversationService {
 
 **Два запроса к одному диалогу.** В Spring AI 2.0.2 `MessageWindowChatMemory.add()` читает историю, добавляет сообщения и сохраняет всё окно через `saveAll()`. В `InMemoryChatMemoryRepository` этот вызов заменяет список по ключу. Если запросы A и B прочитали одинаковую историю H и записали H+A и H+B по очереди, запись B может вытеснить сообщения A. Потокобезопасная карта защищает отдельные операции. Для последовательных ходов обрабатывайте запросы одного `conversationId` по очереди до сохранения ответа. Если приложение работает в нескольких экземплярах, порядок должен соблюдаться между ними. [MessageWindowChatMemory 2.0.2](https://raw.githubusercontent.com/spring-projects/spring-ai/v2.0.2/spring-ai-model/src/main/java/org/springframework/ai/chat/memory/MessageWindowChatMemory.java) · [InMemoryChatMemoryRepository 2.0.2](https://raw.githubusercontent.com/spring-projects/spring-ai/v2.0.2/spring-ai-model/src/main/java/org/springframework/ai/chat/memory/InMemoryChatMemoryRepository.java).
 
-`maxMessages(N)` ограничивает размер окна; значение по умолчанию — 20. При вытеснении память сохраняет `SystemMessage` и удаляет целые ходы, поэтому фактическое число обычных сообщений может быть меньше N. Окно ограничивает расходы на повторную передачу истории, но не служит долговременным архивом. По умолчанию memory advisor находится снаружи цикла `ToolCallingAdvisor` и сохраняет итоговые user/assistant сообщения, а не промежуточные tool calls. Если перемещать его внутрь цикла ради полного transcript, сначала проверьте поддержку этих типов сообщений выбранным repository. [Message window](https://docs.spring.io/spring-ai/reference/api/chat-memory.html#message-window-chat-memory), [Tool Calling: memory](https://docs.spring.io/spring-ai/reference/api/tools.html#memory-and-the-tool-loop).
+`maxMessages(N)` ограничивает размер окна. Значение по умолчанию равно 20. При вытеснении память сохраняет `SystemMessage` и удаляет целые ходы, поэтому фактическое число обычных сообщений может быть меньше N. Окно ограничивает расходы на повторную передачу истории, но не служит долговременным архивом. По умолчанию memory advisor находится снаружи цикла `ToolCallingAdvisor` и сохраняет итоговые user/assistant сообщения, а не промежуточные tool calls. Если перемещать его внутрь цикла, проверьте поддержку промежуточных сообщений выбранным repository. [Message window](https://docs.spring.io/spring-ai/reference/api/chat-memory.html#message-window-chat-memory), [Tool Calling: memory](https://docs.spring.io/spring-ai/reference/api/tools.html#memory-and-the-tool-loop).
 
-В **2.0.2**, если полная история вызовов инструментов нужна между пользовательскими ходами, разместите `MessageChatMemoryAdvisor` **внутри** цикла с `order` больше `ToolCallingAdvisor.DEFAULT_ORDER` (например, `HIGHEST_PRECEDENCE + 400`). Тогда memory видит запросы модели к инструментам и их ответы. Из встроенных `ChatMemoryRepository` этот набор сообщений сохраняют `InMemoryChatMemoryRepository`, `RedisChatMemoryRepository` и `Neo4jChatMemoryRepository`; JDBC его отбрасывает. Поддержка tool messages не равна автоматической авторизации доступа к истории: `conversationId` по-прежнему проверяет приложение. [Tool Calling: memory and backend compatibility](https://docs.spring.io/spring-ai/reference/api/tools.html#memory-and-the-tool-loop), [Chat Memory: JDBC](https://docs.spring.io/spring-ai/reference/api/chat-memory.html#jdbcchatmemoryrepository).
+В **2.0.2**, если промежуточные сообщения нужны между пользовательскими ходами в пределах окна, разместите `MessageChatMemoryAdvisor` **внутри** цикла с `order` больше `ToolCallingAdvisor.DEFAULT_ORDER` (например, `HIGHEST_PRECEDENCE + 400`). Тогда memory видит запросы модели к инструментам и их ответы. Из встроенных `ChatMemoryRepository` этот набор сообщений сохраняют `InMemoryChatMemoryRepository`, `RedisChatMemoryRepository` и `Neo4jChatMemoryRepository`; JDBC его отбрасывает. `maxMessages` вытесняет ходы даже в repository с поддержкой tool messages. Для полного долговременного журнала сохраняйте события отдельно. При доступе к истории приложение по-прежнему проверяет `conversationId`. [Tool Calling: memory and backend compatibility](https://docs.spring.io/spring-ai/reference/api/tools.html#memory-and-the-tool-loop), [Chat Memory: JDBC](https://docs.spring.io/spring-ai/reference/api/chat-memory.html#jdbcchatmemoryrepository).
 
 Например, при `ChatClient` с автоматически добавленным `ToolCallingAdvisor` достаточно вложить memory advisor с нужным порядком:
 
@@ -525,7 +558,16 @@ ChatClient client = ChatClient.builder(chatModel)
 
 В предварительной **Spring AI 2.1.0-RC1** появилась session memory с журналом событий и compaction по границам ходов; `ChatMemory` и связанные реализации там помечены deprecated для удаления в 3.0.0. Для стабильной 2.0.2 приведённый выше `ChatMemory` остаётся действующим API. [Анонс RC1 от 23.10.2026](https://spring.io/blog/2026/10/23/spring-ai-2-1-0-RC1-available-now/).
 
+Session API, session memory и compaction вошли в стабильную [Spring AI 2.1.0](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/).
+
 ## Q11. Как тестировать приложение на Spring AI 2.0.2?
+
+```text
+Spring AI 2.0.2. ReviewService из Q3 получил language = Java и code = class A {}.
+В ответе сервиса ожидается строка Review complete. Подозрение: в user-сообщение
+попал код без языка. Как проверить фактически собранный промпт без сетевого
+запроса, а качество ответа модели проверить отдельно?
+```
 
 **Разделяйте проверку своего кода и проверку качества модели.** В быстрых тестах сервиса подмените `ChatModel`, оставив настоящий `ChatClient`: так можно проверить сборку промпта, передачу параметров и обработку ответа без сетевого вызова. В Spring AI 2.0.2 `ChatModel.call(Prompt)` возвращает `ChatResponse`; ответ содержит `Generation` с `AssistantMessage`. [ChatModel API](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/chat/model/ChatModel.html), [ChatResponse API](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/chat/model/ChatResponse.html).
 
@@ -573,12 +615,7 @@ public class DocumentIndexingService {
     private final VectorStore vectorStore;
 
     public void indexPdfDocuments(Resource pdfFile) {
-        DocumentReader reader = new PagePdfDocumentReader(pdfFile,
-            PdfDocumentReaderConfig.builder()
-                .withPageExtractedTextFormatter(ExtractedTextFormatter.builder()
-                    .withNumberOfBottomTextLinesToDelete(3)
-                    .build())
-                .build());
+        DocumentReader reader = new PagePdfDocumentReader(pdfFile);
 
         TextSplitter splitter = TokenTextSplitter.builder()
                 .withChunkSize(512)
@@ -599,13 +636,15 @@ public class DocumentIndexingService {
 }
 ```
 
+Пример с 2.0.2 рассчитан на доверенный PDF с текстовым слоем. По умолчанию сохраняйте весь извлечённый текст. Если макет заранее известен и последние три текстовые строки каждой страницы всегда относятся к колонтитулу, можно настроить `withPageExtractedTextFormatter(...)` и `withNumberOfBottomTextLinesToDelete(3)`. Перед индексированием проверьте короткие страницы и исключения из макета. Для недоверенных PDF используйте выпуск с исправлением, например 2.0.3 в ветке 2.0. [Spring Security Advisory](https://spring.io/security/cve-2026-59340/).
+
 `MarkdownDocumentReader` требует конфигурацию при передаче `Resource`; `withAdditionalMetadata(metadata)` добавляет метаданные ко всем прочитанным документам без их пересоздания; при совпадении ключей проверьте итоговые значения. Оба reader требуют отдельных модулей `spring-ai-pdf-document-reader` и `spring-ai-markdown-document-reader`. Размер чанка, метаданные, качество извлечения и результаты поиска проверяют на собственном наборе документов; само индексирование не гарантирует релевантный ответ. [MarkdownDocumentReader Javadoc](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/reader/markdown/MarkdownDocumentReader.html), [Markdown config](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/reader/markdown/config/MarkdownDocumentReaderConfig.Builder.html).
 
 `TokenTextSplitter` в 2.0.2 по умолчанию считает токены в кодировке `CL100K_BASE`; через `withEncodingType(...)` можно выбрать, например, `O200K_BASE`. Эти токены не следует без проверки приравнивать к токенам любой выбранной embedding- или chat-модели. `chunkSize` — цель разбиения, а не доказательство, что сумма найденных чанков, инструкций и истории поместится в контекст генерации. Сверяйте фактический размер запросов и качество извлечения с конкретными моделями. [ETL: TokenTextSplitter](https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html#tokentextsplitter), [RAG reference](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html).
 
 При повторном индексировании изменённого файла сохраняйте в метаданных каждого чанка идентификатор источника и версию. Например, передайте `Map.of("source_id", sourceId, "version", version)` в показанный выше `indexMarkdown`. Иначе новый `add(chunks)` может оставить в поиске старые чанки рядом с новыми: контракт `VectorStore.add()` не обещает замену всех частей источника и допускает ошибку при дублирующихся ID в зависимости от реализации. В 2.0.2 старую версию можно удалить по сохранённым ID через `delete(List<String>)` или по метаданным через `delete(Filter.Expression)`; поиск и удаление ограничивайте тем же источником и областью доступа. Для обновления без промежутка с пустым индексом запишите новую версию, переключите фильтр поиска на неё и затем удалите старую, но согласованность переключения и поведение хранилища проверяйте отдельно: общий `VectorStore` не обещает атомарной замены набора чанков. [VectorStore API 2.0.2](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/vectorstore/VectorStore.html), [Vector Stores: delete and updates](https://docs.spring.io/spring-ai/reference/api/vectordbs.html#deleting-documents-from-vector-store).
 
-В стабильной **2.0.2** builder `TokenTextSplitter` не содержит настройки overlap. В предварительной **2.1.0-RC1** перекрытие добавлено как опция с нулевым значением по умолчанию; этот API не следует показывать как доступный в 2.0.2. [Анонс RC1 от 23.10.2026](https://spring.io/blog/2026/10/23/spring-ai-2-1-0-RC1-available-now/).
+В стабильной **2.0.2** builder `TokenTextSplitter` не содержит настройки overlap. В **2.1.0-RC1** появился `withChunkOverlap(...)` с нулевым значением по умолчанию. Опция вошла в стабильную [2.1.0](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/). В 2.0.2 её нет. [TokenTextSplitter 2.1.0](https://github.com/spring-projects/spring-ai/blob/v2.1.0/spring-ai-commons/src/main/java/org/springframework/ai/transformer/splitter/TokenTextSplitter.java). [Анонс RC1 от 23.10.2026](https://spring.io/blog/2026/10/23/spring-ai-2-1-0-RC1-available-now/).
 
 ## Q13. Чем Spring AI отличается от прямого использования OpenAI SDK?
 
@@ -623,9 +662,19 @@ public class DocumentIndexingService {
 
 ## Q14. Как управлять стоимостью и токенами в Spring AI 2.0.2?
 
+```text
+Spring AI 2.0.2.
+OpenAI: сервис отправляет длинную историю и получает поток текста. Нужно измерить
+расход по ответу и понять, что делать при обрыве потока до итогового usage.
+Anthropic: два запроса к одной модели идут подряд с одинаковыми длинными system-
+инструкциями и определениями tools, но с разными user-вопросами. Префикс
+достаточно длинный для кеширования. Что может переиспользоваться и какие
+счётчики позволят проверить, произошла ли запись или чтение кеша?
+```
+
 **Сначала измерьте расход по конкретной модели и тарифу, затем ограничивайте ненужный контекст и длину ответа.** Для обычных текстовых вызовов OpenAI входные и выходные токены тарифицируются отдельно; стоимость также зависит от модели, кешированных токенов, режима обслуживания и дополнительных инструментов. Число токенов нельзя надёжно переводить в слова одним коэффициентом. [OpenAI API pricing](https://developers.openai.com/api/docs/pricing).
 
-`ChatResponse` может содержать `Usage`: `getPromptTokens()`, `getCompletionTokens()` и `getTotalTokens()`. В 2.0.2 метода `getGenerationTokens()` нет. Перед учётом проверьте наличие ответа и метаданных; для потокового OpenAI-вызова получение итогового usage зависит от `spring.ai.openai.chat.stream-usage` и завершения потока. [Usage API 2.0.2](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/chat/metadata/Usage.html), [OpenAI Chat properties](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html#configuration-properties).
+`ChatResponse` может содержать `Usage`: `getPromptTokens()`, `getCompletionTokens()` и `getTotalTokens()`. В 2.0.2 метода `getGenerationTokens()` нет. Перед учётом проверьте наличие ответа и метаданных; для потокового OpenAI-вызова в 2.0.2 включите `spring.ai.openai.chat.stream-options.include-usage=true` либо задайте `StreamOptions` в опциях запроса. Для учёта читайте события `ChatResponse` через `.stream().chatResponse()`: `Flux<String>` из `.content()` содержит только текст. Учитывайте итоговый usage один раз на запрос. Если поток оборвался до его получения, пометьте расход как неизвестный и сверяйте его с данными провайдера. [OpenAiChatProperties 2.0.2](https://github.com/spring-projects/spring-ai/blob/v2.0.2/auto-configurations/models/spring-ai-autoconfigure-model-openai/src/main/java/org/springframework/ai/model/openai/autoconfigure/OpenAiChatProperties.java), [OpenAiChatModel 2.0.2](https://github.com/spring-projects/spring-ai/blob/v2.0.2/models/spring-ai-openai/src/main/java/org/springframework/ai/openai/OpenAiChatModel.java). [Usage API 2.0.2](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/chat/metadata/Usage.html), [OpenAI Chat properties](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html#configuration-properties).
 
 ```java
 ChatResponse response = chatClient.prompt().user(question).call().chatResponse();
@@ -654,42 +703,61 @@ spring:
 
 **Prompt caching переиспользует обработанный префикс запроса, а не готовый ответ.** У Anthropic в Spring AI можно выбрать `AnthropicCacheStrategy` и TTL; нативный `Usage` показывает `cacheCreationInputTokens` и `cacheReadInputTokens`. В общем интерфейсе `Usage` есть `getCacheWriteInputTokens()` и `getCacheReadInputTokens()`, но они могут вернуть `null`, если провайдер не сообщает эти данные. У OpenAI механизм и тариф отличаются: для поддерживаемых моделей кеширование управляется провайдером, а доступные показатели кеша смотрят в его usage. Сохраняйте стабильный префикс, проверяйте фактический hit, срок жизни и цену записи/чтения по выбранному провайдеру. [Spring AI Anthropic caching](https://docs.spring.io/spring-ai/reference/api/chat/anthropic-chat.html#prompt-caching), [OpenAI prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching).
 
+**Пример Anthropic.** Выбрана стратегия `SYSTEM_ONLY`, один cache breakpoint стоит на system-блоке. Префикс идёт в порядке `tools → system → messages`, поэтому изменение определений tools может сбросить попадание даже при том же system-тексте. В Anthropic Messages API допускается до четырёх точек на запрос. Допустим, первый вызов сообщил 200 обычных входных токенов, 5 000 записи и 0 чтения. Второй вызов с тем же подходящим префиксом до истечения TTL сообщил 200 обычных, 0 записи и 5 000 чтения. Это два завершённых синхронных запроса. Каждый обработал 5 200 входных токенов. Стоимость входа считается по трём отдельным ставкам. В 2.0.2 `getPromptTokens()` для Anthropic вернёт 200 на каждом вызове, а в 2.0.3 вернёт 5 200. После обновления нельзя прибавлять к этому итогу кешированные категории ещё раз. [Anthropic caching в Spring AI 2.0](https://docs.spring.io/spring-ai/reference/2.0/api/chat/anthropic-chat.html#prompt-caching), [Claude Messages API: prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching), [Изменение счётчиков в 2.0.3](https://github.com/spring-projects/spring-ai/pull/7273).
+
 ## Q15. Как реализовать AI-агента на Spring AI?
 
 **Агент** — это приложение, в котором модель может последовательно запрашивать инструменты для достижения цели. Модель выбирает следующий вызов и аргументы, но код выполняет приложение через цикл `ToolCallingAdvisor` (Q7); такой цикл можно организовать в стиле **ReAct** («рассуждение → действие → наблюдение»). Один только system-промпт не гарантирует соблюдения бизнес-правил.
 
-System-промпт здесь — это инструкция агенту: какие инструменты есть и как ими пользоваться. Дальше модель сама выбирает, что и в каком порядке звать:
+Пример для Spring AI 2.0.2 с моделью, которая поддерживает tool calling, и включённым автоматическим `ToolCallingAdvisor`. Серверный обработчик передаёт `authenticatedCustomer` после аутентификации и определения аккаунта на сервере. Приложение передаёт идентификаторы клиента в `ToolContext` отдельно от аргументов инструмента, которые генерирует модель. Эти идентификаторы из контекста Spring AI передаёт только коду инструмента. Сервис заказов проверяет доступ и ограничивает запрос одновременно арендатором и клиентом. Если аутентифицирован клиент 42, а модель передала клиент 77, до репозитория запрос не дойдёт. [Tool Context в Spring AI 2.0](https://docs.spring.io/spring-ai/reference/2.0/api/tools.html#tool-context).
 
 ```java
-// Простой агент с инструментами
 @Service
 @RequiredArgsConstructor
-public class AgentService {
+class AgentService {
     private final ChatClient chatClient;
     private final OrderTools orderTools;
 
-    public String runAgent(String task) {
+    ChatResponse runAgent(String task, CustomerIdentity authenticatedCustomer) {
         return chatClient.prompt()
-            .system("""
-                You help customers find their orders.
-                Use searchOrders when a customer ID is provided.
-                """)
+            .system("Help the signed-in customer find their own orders.")
             .user(task)
             .tools(orderTools)
+            .toolContext(Map.of("customer", authenticatedCustomer))
             .call()
-            .content();
+            .chatResponse();
     }
 }
 
-// ReAct pattern — цикл рассуждений
+record CustomerIdentity(String tenantId, long customerId) {}
+record OrderSearchRequest(long customerId) {}
+
 @Component
 @RequiredArgsConstructor
-public class OrderTools {
-    private final OrderRepository orderRepository;
+class OrderTools {
+    private final CustomerOrderService orders;
 
-    @Tool(description = "Search orders by customer ID")
-    public OrderSearchResult searchOrders(OrderSearchRequest req) {
-        return new OrderSearchResult(orderRepository.findByCustomerId(req.customerId()));
+    @Tool(description = "Search orders belonging to the signed-in customer")
+    public OrderSearchResult searchOrders(OrderSearchRequest request, ToolContext context) {
+        Object actor = context.getContext().get("customer");
+        if (!(actor instanceof CustomerIdentity customer)) {
+            throw new AccessDeniedException("Authenticated customer required");
+        }
+        return orders.search(customer, request.customerId());
+    }
+}
+
+@Service
+@RequiredArgsConstructor
+class CustomerOrderService {
+    private final OrderRepository repository;
+
+    OrderSearchResult search(CustomerIdentity customer, long requestedCustomerId) {
+        if (customer.customerId() != requestedCustomerId) {
+            throw new AccessDeniedException("Order access denied");
+        }
+        return new OrderSearchResult(repository.findByTenantIdAndCustomerId(
+            customer.tenantId(), customer.customerId()));
     }
 }
 ```
@@ -698,7 +766,23 @@ public class OrderTools {
 
 **Подводный камень:** инструмент, меняющий состояние (создание тикета, изменение данных), проверяет права, аргументы и допустимость операции на стороне приложения; для повторяемых вызовов нужна идемпотентность, для критичных действий — подтверждение. В 2.0.2 `DefaultToolCallingManager` ограничивает число вызовов за один пользовательский ход: по умолчанию не более 40 на инструмент и 150 суммарно. Это ограничение вызовов инструментов, а не гарантия бюджета токенов или числа обращений к модели. При превышении лимита обработайте результат как незавершённый сценарий; ранее выполненные действия могли уже изменить состояние. [Tool Call Limits](https://docs.spring.io/spring-ai/reference/api/tools.html#tool-call-limits), [Upgrade Notes 2.0.2](https://docs.spring.io/spring-ai/reference/upgrade-notes.html#new-tool-call-limits).
 
-Обычные `.call().content()` и `.stream().content()` отдают вызывающему коду итоговый текст, а не готовый журнал шагов агента; при `returnDirect` итогом может стать результат инструмента. Для отправки промежуточного прогресса в SSE или аудит разместите свой `CallAdvisor`/`StreamAdvisor` **внутри** цикла: его `order` должен быть больше `ToolCallingAdvisor.DEFAULT_ORDER`. Такой advisor видит ответы отдельных итераций, а потоковый вариант — чанки; приложение само решает, какие события безопасно показать клиенту. Когда нужно приостановить выполнение инструмента или управлять каждой итерацией, отключите auto-registration для запроса через `AdvisorParams.toolCallingAdvisorAutoRegister(false)` и самостоятельно обрабатывайте `ChatResponse`, `ToolCallingManager` и историю. Не выключайте цикл лишь ради наблюдения: для этого достаточно вложенного advisor. [ToolCallingAdvisor: Observing the Loop](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html#observing-the-tool-calling-loop), [User-Controlled Tool Execution](https://docs.spring.io/spring-ai/reference/api/tools.html#user-controlled-tool-execution).
+В 2.0.2 при остановке `ToolCallingAdvisor` возвращает специальную `Generation` с `finishReason=toolCallLimitExceeded`. Проверяйте её в `ChatResponse` перед возвратом результата. Здесь `AgentResult` обозначает прикладной статус хода. [ToolCallingAdvisor 2.0.2](https://github.com/spring-projects/spring-ai/blob/v2.0.2/spring-ai-client-chat/src/main/java/org/springframework/ai/chat/client/advisor/ToolCallingAdvisor.java), [Маркер остановки 2.0.2](https://github.com/spring-projects/spring-ai/blob/v2.0.2/spring-ai-model/src/main/java/org/springframework/ai/model/tool/ToolCallLimitExceededException.java).
+
+```java
+ChatResponse response = agent.runAgent(task, authenticatedCustomer);
+if (response == null || response.getResults().isEmpty()) {
+    throw new IllegalStateException("Missing agent response");
+}
+boolean stopped = response.getResults().stream()
+    .anyMatch(generation -> ToolCallLimitExceededException.FINISH_REASON
+        .equals(generation.getMetadata().getFinishReason()));
+if (stopped) {
+    return AgentResult.incomplete();
+}
+return AgentResult.completed(response.getResult().getOutput().getText());
+```
+
+Методы `.call().content()` и `.stream().content()` дают текстовый интерфейс. Текст специальной генерации при остановке выглядит через `content()` как обычный ответ. В потоке также могут пройти текстовые части промежуточных итераций. Границы итераций и итоговый статус этот интерфейс не передаёт. При `returnDirect` результатом может стать значение инструмента. Для отправки промежуточного прогресса в SSE или аудит разместите свой `CallAdvisor`/`StreamAdvisor` **внутри** цикла: его `order` должен быть больше `ToolCallingAdvisor.DEFAULT_ORDER`. Такой advisor видит ответы отдельных итераций, а потоковый вариант получает чанки. Приложение определяет, какие события показать клиенту. Когда нужно приостановить выполнение инструмента или управлять каждой итерацией, отключите auto-registration для запроса через `AdvisorParams.toolCallingAdvisorAutoRegister(false)` и самостоятельно обрабатывайте `ChatResponse`, `ToolCallingManager` и историю. Не выключайте цикл лишь ради наблюдения: для этого достаточно вложенного advisor. [ToolCallingAdvisor: Observing the Loop](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html#observing-the-tool-calling-loop), [User-Controlled Tool Execution](https://docs.spring.io/spring-ai/reference/api/tools.html#user-controlled-tool-execution).
 
 В 2.0.2 финальный `Usage` после `ToolCallingAdvisor` суммирует токены всех внутренних вызовов модели. При оценке стоимости агента сверяйте его с данными провайдера и не принимайте за расход только последней итерации. [Upgrade Notes 2.0.2](https://docs.spring.io/spring-ai/reference/upgrade-notes.html#changed-toolcallingadvisor-usage-now-accumulated-across-the-loop).
 
@@ -728,7 +812,9 @@ class OrderMcpTools {
 }
 ```
 
-**Версию MCP проверяйте отдельно от транспорта.** [Анонс Spring AI 2.0 GA](https://spring.io/blog/2026/06/12/spring-ai-2-0-0-GA-available-now/) указывал Java SDK 2.0.0 и соответствие MCP `2025-11-25`. В [анонсе Spring AI 2.1.0-M1](https://spring.io/blog/2026/09/25/spring-ai-2-1-0-M1-available-now/) поддержка редакции `2026-07-28` ещё названа работой в процессе. Поэтому режим `STATELESS` в starter 2.0 или наличие Streamable HTTP сами по себе не доказывают поддержку нового `server/discover` и stateless-жизненного цикла. Перед подключением сверяйте версии Spring AI, Java SDK, клиента и сервера; октябрьский [Java SDK 2.2.0-M1](https://github.com/modelcontextprotocol/java-sdk/releases/tag/v2.2.0-M1) предоставляет предварительный modern server, но пока без modern client. Старый HTTP+SSE в Spring AI 2.0 помечен deprecated; для нового сетевого сервера выбирайте Streamable HTTP и проверяйте совместимость редакций. См. [клиентский](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html) и [серверный](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-server-boot-starter-docs.html) starters.
+**Версию MCP проверяйте отдельно от транспорта.** [Анонс Spring AI 2.0 GA](https://spring.io/blog/2026/06/12/spring-ai-2-0-0-GA-available-now/) указывал Java SDK 2.0.0 и соответствие MCP `2025-11-25`. В [анонсе Spring AI 2.1.0-M1](https://spring.io/blog/2026/09/25/spring-ai-2-1-0-M1-available-now/) поддержка редакции `2026-07-28` ещё названа работой в процессе. Поэтому режим `STATELESS` в starter 2.0 или наличие Streamable HTTP сами по себе не доказывают поддержку нового `server/discover` и stateless-жизненного цикла. Перед подключением сверяйте версии Spring AI, Java SDK, клиента и сервера; октябрьский [Java SDK 2.2.0-M1](https://github.com/modelcontextprotocol/java-sdk/releases/tag/v2.2.0-M1) на момент выпуска содержал предварительный modern server, а modern client появился позднее. Старый HTTP+SSE в Spring AI 2.0 помечен deprecated; для нового сетевого сервера выбирайте Streamable HTTP и проверяйте совместимость редакций. См. [клиентский](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html) и [серверный](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-server-boot-starter-docs.html) starters.
+
+В стабильной [Spring AI 2.1.0](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/) есть клиент и сервер для MCP `2026-07-28` на Java SDK 2.2.0. Для сервера задайте `spring.ai.mcp.server.protocol=MODERN`. Для клиента задайте `protocol=MODERN` у выбранного соединения `spring.ai.mcp.client.streamable-http.connections.<name>`. Настройка `STATELESS` в Spring AI 2.0 остаётся режимом прежней реализации.
 
 Сетевой MCP endpoint серверного starter по умолчанию не добавляет аутентификацию и авторизацию. Перед внешним доступом поставьте защиту endpoint и проверку прав внутри операций. В приложении с несколькими пользователями также не считайте общий `McpSyncClient` границей пользователя: клиентский бин и его сессия разделяются между запросами приложения. [Безопасность сервера](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-server-boot-starter-docs.html#securing-the-mcp-server), [границы клиентской сессии](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html#client-scope-and-session-boundaries).
 
