@@ -110,6 +110,12 @@ updated: "2026-05-27"
 
 ## Q1. (!) Что такое контрактное тестирование и какую проблему оно решает?
 
+```text
+OrderService читает userId из ответа UserService. Обе команды выпускаются отдельно.
+UserService заменил userId на user_id. Unit-тесты обоих сервисов зелёные.
+Какую проверку на границе API добавить, чтобы обнаружить изменение до выката?
+```
+
 **Контрактное тестирование** (`Contract Testing`) — это техника тестирования интеграций между сервисами, при которой проверяется соблюдение контракта (формата запроса/ответа, HTTP-статусов, обязательных полей) между consumer'ом и provider'ом. Идея: вместо поднятия всей системы и прогона `E2E`-тестов, мы проверяем каждую пару `consumer ↔ provider` в изоляции.
 
 ### Проблема, которую решает
@@ -136,6 +142,17 @@ updated: "2026-05-27"
 
 ## Q2. (!) Что такое Consumer-Driven Contract Testing (CDCT)?
 
+```text
+OrderService использует id и name из GET /users/42. UserService возвращает ещё email и locale.
+У команд независимые релизы. Кто формулирует проверяемые ожидания и какие свойства ответа нужны в этом сценарии?
+```
+
+```mermaid
+graph LR
+    C["OrderService читает id и name"] --> A["GET /users/42"]
+    A --> P["UserService возвращает id, name, email и locale"]
+```
+
 **Consumer-Driven Contract Testing** (`CDCT`) — подход, при котором **consumer** определяет свои ожидания к provider'у, а provider обязан соответствовать этим ожиданиям. Автор идеи — Ian Robinson, подход популяризировал Martin Fowler.
 
 ### Как это работает
@@ -155,7 +172,7 @@ graph LR
 ```
 
 1. Consumer пишет тест, используя mock provider'а от Pact.
-2. Mock ловит запросы, возвращает ожидаемые ответы и записывает их в **pact-файл** (JSON).
+2. Mock сверяет запросы с заявленными взаимодействиями и возвращает заданные ответы. После успеха теста Pact сохраняет описанные взаимодействия в JSON.
 3. Pact-файл публикуется в `Pact Broker`.
 4. Provider скачивает pact-файл и **верифицирует**: повторяет записанные запросы против реального API и сверяет ответы.
 5. Результат верификации возвращается в брокер.
@@ -167,17 +184,22 @@ Contract задаёт **только то, что consumer реально исп
 ### Чем CDCT отличается от обычных API-тестов
 
 - Провайдер не угадывает, какие поля нужны консьюмерам — консьюмеры сами заявляют.
-- Если поле никто не использует, его можно удалить без риска сломать кого-то.
+- Для удаления поля учитывают также клиентов, чьих контрактов в Broker нет.
 - Формат согласован через взаимную верификацию, а не через одностороннюю документацию.
 
 ## Q3. В чём разница между consumer-driven и provider-driven (schema-first) подходами?
+
+```text
+Для публичного Users API команда сопровождает OpenAPI. Внутренний Billing
+из /users/42 читает только id и status. Как различаются авторы и охват двух контрактов для этой пары задач?
+```
 
 Разница в том, **кто задаёт контракт и что он фиксирует**. В consumer-driven контракт пишет потребитель и фиксирует только реально используемые поля. В provider-driven (schema-first) контракт задаёт провайдер и фиксирует всю схему API целиком.
 
 | Аспект | Consumer-Driven (Pact) | Provider-Driven / Schema-First (OpenAPI, Spring Cloud Contract по умолчанию) |
 |--------|------------------------|----------------------------------------------------------------------------|
 | Кто задаёт контракт | Consumer | Provider |
-| Что фиксируется | Только реально используемые поля | Вся схема API |
+| Что фиксируется | Только реально используемые поля | Для OpenAPI вся описанная схема. Для SCC DSL выбранные взаимодействия |
 | Цель | Безопасность consumer'ов | Стабильность и документация всего API |
 | Добавление новых полей | Не ломает consumer'ов автоматически | Может потребовать обновления схемы |
 | Источник истины | Pact-файлы от каждого consumer'а | Единый schema/spec-файл (OpenAPI, `.groovy`) |
@@ -191,7 +213,21 @@ Contract задаёт **только то, что consumer реально исп
 
 ## Q4. Где контрактное тестирование находится в тестовой пирамиде?
 
-Контрактные тесты живут **между unit и integration** слоями (иногда их ставят рядом с integration). По стоимости и скорости они ближе к unit, по тому, что проверяют, — ближе к integration: формат взаимодействия двух сервисов, но без поднятия их обоих.
+```text
+Команда отдельно проверяет локальную валидацию, совместимость HTTP-клиента
+с API, работу SQL с PostgreSQL и покупку через весь стенд. Где разместить
+проверку HTTP-совместимости и от чего зависит её стоимость?
+```
+
+```mermaid
+graph LR
+    A["Валидация входных данных"]
+    B["HTTP-совместимость клиента и API"]
+    C["SQL на PostgreSQL"]
+    D["Покупка через весь стенд"]
+```
+
+В показанном примере контрактные тесты занимают место между unit и сквозными тестами. Их положение рядом с integration зависит от объёма инфраструктуры, которую запускает каждый набор.
 
 ```mermaid
 graph TB
@@ -206,13 +242,19 @@ graph TB
 ```
 
 **Характеристики:**
-- Быстрее `integration`-тестов (нет реальной сети и реальных зависимостей на consumer side).
+- Consumer-тест обычно обращается к локальному стабу. Provider verification с реальной БД может быть дороже узкого integration-теста.
 - Медленнее `unit`-тестов (всё же поднимается mock-сервер, пишется файл).
 - По количеству: десятки-сотни contract-тестов покрывают большинство интеграций.
 
 **Цель** — резко сократить количество дорогих `E2E`-тестов, перенеся проверку интеграций на contract-уровень. Подробнее про пирамиду — в [стратегиях тестирования](test-strategies-interview.md).
 
 ## Q5. Какие инструменты контрактного тестирования существуют?
+
+```text
+Первой команде нужно проверить ожидания Java- и Python-клиентов. Второй нужны
+тесты Spring-провайдера и стабы из одного DSL. Третьей нужно воспроизводить
+записанный трафик партнёра. Какой инструмент соответствует каждой задаче?
+```
 
 Инструменты делятся по подходу: **consumer-driven** (контракт от потребителя — `Pact`), **producer-driven / schema-first** (контракт от провайдера — `Spring Cloud Contract`, `Schemathesis`, `Dredd`) и **service virtualization** (запись и воспроизведение трафика — `Hoverfly`).
 
@@ -229,9 +271,15 @@ graph TB
 
 ## Q6. (!) Что такое Pact и как он работает?
 
+```text
+OrderService выпускается отдельно от UserService. Клиент должен получать
+id и name через GET /users/42. Команды используют Pact. Что происходит
+в тесте каждой стороны и какой артефакт позволяет связать проверки?
+```
+
 **Pact** — это фреймворк для `Consumer-Driven Contract Testing`, изначально созданный в `realestate.com.au`, сейчас поддерживается `Pact Foundation`. Pact делает две вещи:
 
-1. **На стороне consumer'а**: подставляет mock-сервер, ловит запросы, записывает ответы в JSON-файл (pact-файл).
+1. **На стороне consumer'а**: подставляет mock-сервер, сверяет запросы и после успеха теста сохраняет объявленные взаимодействия в pact-файл.
 2. **На стороне provider'а**: берёт pact-файл, повторяет запросы против реального API, сверяет ответы.
 
 ### Минимальный поток работы
@@ -268,6 +316,12 @@ Contract написан **в коде теста consumer'а**, не отдел�
 
 ## Q7. Что такое pact-файл и как он устроен?
 
+```text
+В Pact Specification V3 команда передаёт HTTP-контракт от OrderService к UserService.
+В сценарии GET /users/42 должен дать 200 и строковое поле name.
+Какие сведения нужны проверяющей стороне в JSON-артефакте, кроме примера ответа?
+```
+
 **Pact-файл** — это JSON-документ, который содержит:
 - `consumer.name` — имя сервиса-потребителя.
 - `provider.name` — имя сервиса-провайдера.
@@ -294,7 +348,7 @@ Contract написан **в коде теста consumer'а**, не отдел�
         "headers": { "Content-Type": "application/json" },
         "body": { "id": 42, "name": "John" },
         "matchingRules": {
-          "$.body.name": { "match": "type" }
+          "body": { "$.name": { "matchers": [{ "match": "type" }] } }
         }
       }
     }
@@ -313,7 +367,13 @@ Pact-файл — **источник истины** о контракте. Ег�
 
 ## Q8. Что такое interaction в Pact?
 
-**`Interaction`** — одна пара `запрос + ответ` в контексте определённого provider state. Это атомарная единица контракта.
+```text
+Pact HTTP V3. GET /users/42 возвращает 200 для существующего пользователя
+и 404 для отсутствующего. Оба поведения должен поддерживать клиент.
+Что составляет одно interaction и как представить эти случаи?
+```
+
+В HTTP-контракте одно interaction описывает запрос и ожидаемый ответ. Можно задать предусловия через provider states. В асинхронном контракте interaction описывает сообщение.
 
 ### Анатомия interaction
 
@@ -344,6 +404,12 @@ builder
 
 ## Q9. (!) Какие matchers поддерживает Pact и зачем они нужны?
 
+```text
+Pact JVM 4.6.11. Клиент ждёт целочисленный id, произвольное строковое name
+и точный статус ACTIVE. Пример: id=42, name=John. Провайдер вернул
+id=73, name=Maria, status=ACTIVE. Какие ограничения задают и почему важны все три?
+```
+
 **Matchers** позволяют Pact не требовать точного совпадения значений, а сравнивать по **типу, формату или regex**. Без matchers любая случайная разница (ID, timestamp) сломает верификацию.
 
 ### Типы matcher'ов в Pact JVM
@@ -357,7 +423,7 @@ builder
 | `stringMatcher(regex, v)` | По regex | `.stringMatcher("email", "^.+@.+$", "a@b.c")` |
 | `date("yyyy-MM-dd")` | Дата | `.date("createdDate", "yyyy-MM-dd")` |
 | `uuid("field")` | UUID-формат | `.uuid("traceId")` |
-| `eachLike(v)` | Массив объектов того же типа | `.eachLike(new PactDslJsonBody()...)` |
+| `eachLike(v)` | Массив объектов того же типа | `.eachLike("items", itemBody)` |
 | `minArrayLike(min, v)` | Массив минимальной длины | `.minArrayLike("items", 1, itemBody)` |
 
 ### Пример: type vs value
@@ -367,7 +433,7 @@ new PactDslJsonBody()
     .integerType("id", 42)              // любой integer (не обязательно 42)
     .stringValue("status", "ACTIVE")    // точно "ACTIVE"
     .stringType("name", "John")         // любая строка
-    .eachLike("tags", PactDslJsonRootValue.stringType("tag1"))
+    .eachLike("tags", PactDslJsonRootValue.stringType("tag1"), 1)
 ```
 
 ### Зачем это важно
@@ -380,16 +446,22 @@ new PactDslJsonBody()
 
 ## Q10. (!) Как написать consumer-тест на Pact JVM + JUnit 5?
 
+```text
+Pact JVM 4.6.11, JUnit 5. UserClient(baseUrl).getUser(42) должен вызвать
+GET /users/42 и разобрать JSON с id=42. UserService в consumer CI не запущен.
+Как связать описание взаимодействия, тестовый адрес и вызов настоящего клиента?
+```
+
 Consumer-тест описывает ожидания от provider'а и запускает реальный HTTP-клиент против **mock-сервера Pact**.
 
 ### Полный пример
 
 ```java
 @ExtendWith(PactConsumerTestExt.class)
-@PactTestFor(providerName = "UserService", port = "8081")
+@PactTestFor(providerName = "UserService", pactVersion = PactSpecVersion.V3)
 class OrderServiceConsumerPactTest {
 
-    @Pact(consumer = "OrderService")
+    @Pact(consumer = "OrderService", provider = "UserService")
     RequestResponsePact getUserPact(PactDslWithProvider builder) {
         return builder
             .given("user 42 exists")
@@ -431,9 +503,15 @@ class OrderServiceConsumerPactTest {
 
 - Если клиент сделает запрос, **не описанный** в pact'е, тест упадёт.
 - Если какой-то описанный interaction **не был вызван**, тест тоже упадёт (по умолчанию).
-- Pact-файл **перезаписывается** на каждый прогон — не нужно коммитить его в Git.
+- Pact JVM 4.6.11 по умолчанию объединяет результат с существующим pact-файлом. Для чистого артефакта CI начинайте с пустой директории. [Pact JVM JUnit 5](https://docs.pact.io/implementation_guides/jvm/consumer/junit5).
 
 ## Q11. Что делает `PactConsumerTestExt` и `@PactTestFor`?
+
+```text
+Pact JVM 4.6.11. В одном JUnit 5 классе две фабрики @Pact: getUserPact
+и missingUserPact. Тесту нужен только случай getUserPact и свободный порт.
+Как распределить настройку между JUnit extension, аннотацией и тестовым методом?
+```
 
 Это связка из двух элементов: `PactConsumerTestExt` поднимает инфраструктуру (mock-сервер + запись pact'а), а `@PactTestFor` указывает, какой именно контракт и для какого провайдера прогнать.
 
@@ -461,7 +539,7 @@ void testGetUser(MockServer mockServer) { ... }
 
 ### Параметры
 
-- `providerName` — имя провайдера (обязательно).
+- `providerName` выбирает фабрику по имени провайдера. Конкретную фабрику можно выбрать через `pactMethod`.
 - `pactMethod` — имя метода с `@Pact` (если их несколько).
 - `port` — фиксированный порт mock-сервера (по умолчанию random).
 - `hostInterface` — интерфейс (по умолчанию `localhost`).
@@ -470,6 +548,12 @@ void testGetUser(MockServer mockServer) { ... }
 Если порт не указан, берётся случайный — это важно для параллельного запуска тестов.
 
 ## Q12. Как собрать тело запроса/ответа через `PactDslJsonBody`?
+
+```text
+Pact JVM 4.6.11. Требуется JSON {"id":1,"address":{"city":"London"},
+"items":[{"sku":"ABC","qty":1}]}. id и qty проверяются по типу,
+а items должен иметь хотя бы один элемент. Как собрать вложенное тело и описать массив?
+```
 
 `PactDslJsonBody` — fluent-билдер для описания JSON-тел с matcher'ами.
 
@@ -506,9 +590,9 @@ new PactDslJsonBody()
         .closeObject()
     .closeArray()
 
-// или eachLike — массив однотипных элементов
+// или minArrayLike: минимум один однотипный элемент
 new PactDslJsonBody()
-    .eachLike("items", 1,
+    .minArrayLike("items", 1,
         new PactDslJsonBody()
             .stringType("sku", "ABC")
             .integerType("qty", 1))
@@ -519,13 +603,19 @@ new PactDslJsonBody()
 ```java
 new PactDslJsonBody()
     .stringMatcher("email", "^[\\w.]+@[\\w.]+$", "test@example.com")
-    .datetime("createdAt", "yyyy-MM-dd'T'HH:mm:ssZ")
+    .datetime("createdAt", "yyyy-MM-dd'T'HH:mm:ssXXX")
     .uuid("traceId")
 ```
 
 Для более сложных случаев (nested arrays, union types) в Pact JVM 4.x есть `LambdaDsl` с более лаконичным синтаксисом.
 
 ## Q13. Куда Pact сохраняет сгенерированные контракты?
+
+```text
+Pact JVM 4.6.11, JUnit 5. Два успешных consumer-теста запускают штатными
+Maven и Gradle задачами из корней своих проектов. Пользовательскую папку
+не задавали. Где собирать pact-файлы для публикации в каждом build?
+```
 
 По умолчанию pact-файлы записываются в:
 - **Maven**: `target/pacts`
@@ -535,8 +625,8 @@ new PactDslJsonBody()
 
 ### Переопределение директории
 
-```java
-// Через system property
+```bash
+# Свойство JVM тестового процесса
 -Dpact.rootDir=custom-pacts
 ```
 
@@ -562,7 +652,7 @@ pact {
         pactBrokerUrl = 'https://broker.example.com'
         pactBrokerToken = System.getenv('PACT_BROKER_TOKEN')
         consumerVersion = project.version
-        tags = [System.getenv('GIT_BRANCH'), 'latest']
+        consumerBranch = System.getenv('GIT_BRANCH')
     }
 }
 ```
@@ -572,6 +662,17 @@ pact {
 **Рекомендация:** не коммитить pact-файлы в Git — только публиковать в брокер. Брокер становится центральным источником истины.
 
 ## Q14. (!) Что такое provider verification и как она работает?
+
+```text
+Pact HTTP V3. В контракте GET /users/42 требует 200 и строковое name.
+Новый UserService возвращает 200 и поле fullName. Как воспроизвести
+взаимодействие и что покажет проверка?
+```
+
+```mermaid
+graph LR
+    C["Pact: HTTP 200, поле name"] --- P["Текущий API: HTTP 200, поле fullName"]
+```
 
 **Provider verification** — процесс, когда provider проигрывает pact-файл против своего реального API и проверяет, что ответы соответствуют ожиданиям consumer'а.
 
@@ -599,27 +700,35 @@ sequenceDiagram
 - **Заголовки**, упомянутые в контракте, присутствуют (лишние игнорируются).
 - **Тело ответа** соответствует matching rules (типы, regex, обязательные поля).
 
-Лишние поля в реальном ответе **не ломают** верификацию (если только consumer не требовал точного совпадения через `body-minType` / `strict`).
+Дополнительные ключи JSON-объекта ответа обычно допускаются. Matcher минимальной длины применяется к массиву. [Правила сопоставления Pact JVM](https://docs.pact.io/implementation_guides/jvm/matching).
 
 ### Где запускается
 
 - Локально в dev-сборке.
 - В CI pipeline provider'а, с публикацией результата в брокер.
-- Обязательно до деплоя в прод — через `can-i-deploy`.
+- Перед деплоем `can-i-deploy` читает опубликованные результаты. HTTP-запрос выполняет provider verification.
 
 ## Q15. (!) Как написать provider-тест на Pact JVM + JUnit 5?
+
+```text
+Pact JVM 4.6.11, JUnit 5. В папке pacts есть два HTTP interactions UserService.
+Spring Boot поднимает сервер на случайном порту. Как привязать этот адрес
+к verifier и запустить отдельную проверку каждого interaction?
+```
 
 Provider-тест загружает pact-файл (из папки или брокера), поднимает приложение и проигрывает все interactions.
 
 ### Пример с `@PactFolder`
 
 ```java
+@SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
 @Provider("UserService")
 @PactFolder("pacts")
 class UserServiceProviderPactTest {
 
     @LocalServerPort
     int port;
+    @Autowired UserRepository userRepository;
 
     @BeforeEach
     void setUp(PactVerificationContext context) {
@@ -694,6 +803,12 @@ class UserServicePactTest {
 
 ## Q16. Как подключить провайдера к `Pact Broker`?
 
+```text
+Pact JVM 4.6.11. В provider CI адрес Broker и токен передаются окружением.
+Нужны контракты основной ветки клиентов и их активных версий во всех средах.
+Как настроить источник, выборку и публикацию результата под SHA провайдера?
+```
+
 Брокер передаётся через аннотацию `@PactBroker` или system properties.
 
 ### Через аннотацию
@@ -715,22 +830,19 @@ class UserServicePactTest { ... }
 -Dpactbroker.url=https://broker.example.com
 -Dpactbroker.auth.token=$PACT_BROKER_TOKEN
 -Dpact.provider.version=$GIT_SHA
--Dpact.provider.tag=$GIT_BRANCH
+-Dpact.provider.branch=$GIT_BRANCH
 -Dpact.verifier.publishResults=true
 ```
 
 ### Consumer Version Selectors
 
-Контролируют, **какие** pact'ы скачивать. Без селекторов — все. С ними — только актуальные.
+В Pact JVM 4.6.11 современные селекторы задают методом `@PactBrokerConsumerVersionSelectors`. Для `mainBranch()` настройте основную ветку в Broker и передавайте ветку при публикации. `deployedOrReleased()` охватывает текущие deployments и поддерживаемые releases во всех окружениях. [Селекторы Broker](https://docs.pact.io/pact_broker/advanced_topics/consumer_version_selectors).
 
 ```java
-@PactBroker(
-    consumerVersionSelectors = {
-        @VersionSelector(mainBranch = "true"),         // последний main
-        @VersionSelector(deployedOrReleased = "true"), // всё, что в prod/stage
-        @VersionSelector(tag = "feature-xyz")          // конкретная фича
-    }
-)
+@PactBrokerConsumerVersionSelectors
+static SelectorBuilder consumerVersions() {
+    return new SelectorBuilder().mainBranch().deployedOrReleased();
+}
 ```
 
 ### Публикация результата верификации
@@ -738,12 +850,18 @@ class UserServicePactTest { ... }
 ```bash
 -Dpact.verifier.publishResults=true
 -Dpact.provider.version=$GIT_SHA                   # обязательно!
--Dpact.provider.tag=$ENVIRONMENT
+-Dpact.provider.branch=$GIT_BRANCH
 ```
 
 Без уникальной версии провайдера результат некуда записать — брокер не поймёт, к какой версии он относится.
 
 ## Q17. Зачем публиковать результаты верификации обратно в брокер?
+
+```text
+OrderService c12 опубликовал pact. UserService p19 успешно проверил его
+локально, но Broker не получил результат. Перед выкатом c12 в production,
+где работает p19, CI сообщает, что результат неизвестен. Какого факта не хватает?
+```
 
 Результаты верификации — ключевой вход для **`can-i-deploy`** и `Pact Matrix`. Без них брокер не знает, какие пары версий совместимы.
 
@@ -759,6 +877,12 @@ class UserServicePactTest { ... }
 Забыть передать `pact.provider.version`. Pact просто не опубликует результат (без warning в некоторых версиях). В CI всегда указываем `GIT_SHA` или `CI_BUILD_NUMBER`.
 
 ## Q18. (!) Что такое provider states и зачем они нужны?
+
+```text
+GET /users/42 возвращает 200 при наличии пользователя и 404 при его отсутствии.
+Verifier может запускать эти два Pact interactions в любом порядке.
+Как задать предусловие каждого и сделать проверки независимыми?
+```
 
 **Provider state** — описание предусловия, при котором конкретное interaction имеет смысл. Примеры: «user 42 exists», «cart has 3 items», «no orders yet».
 
@@ -823,20 +947,34 @@ void userExists(Map<String, Object> params) {
 
 ## Q19. Как реализовать `@State` в Pact JVM?
 
+```text
+Pact JVM 4.6.11. Два interactions используют состояние user exists
+с параметрами userId=42 и userId=73. После проверки данные должны
+освобождаться. Как связать обработчики подготовки и очистки с контрактом?
+```
+
 Аннотация `@State` объявляется на методе в provider-тесте и выполняется **до** каждого interaction с таким state'ом.
 
-### Полный пример
+### Каркас provider-теста
+
+В примере Spring создаёт репозитории приложения и запускает HTTP-сервер на случайном порту.
 
 ```java
-@SpringBootTest
+@SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
 @Provider("UserService")
 @PactBroker
 class UserServicePactTest {
 
     @Autowired UserRepository userRepository;
+    @Autowired CartRepository cartRepository;
+    @Autowired OrderRepository orderRepository;
+
+    @LocalServerPort int port;
 
     @BeforeEach
-    void setUp(PactVerificationContext context) { ... }
+    void setUp(PactVerificationContext context) {
+        context.setTarget(new HttpTestTarget("localhost", port));
+    }
 
     // Сетап
     @State("user 42 exists")
@@ -882,6 +1020,12 @@ class UserServicePactTest {
 
 ## Q20. Какие есть антипаттерны в использовании provider states?
 
+```text
+Сначала pact-тест записывает пользователя 42. Второй тест ждёт 404,
+но рассчитывает на порядок запуска и не чистит данные. При смене порядка
+результат меняется. Как устроить provider states для этих двух проверок?
+```
+
 Общая ошибка одна: **state пытается делать слишком много**. Здоровый state — это детерминированная подготовка данных (один-два INSERT), а не бизнес-операция, не цепочка зависимостей и не «общий набор тестовых данных». Чем атомарнее и явнее state, тем устойчивее верификация.
 
 | Антипаттерн | Почему плохо | Как правильно |
@@ -890,12 +1034,18 @@ class UserServicePactTest {
 | Один state зависит от другого | Порядок запуска interactions не гарантирован | Каждый state — самодостаточен |
 | Общий state «the usual test data» | Непонятно, что именно нужно | Явное описание: «user with id 42 and 3 orders» |
 | Моки вместо реальных данных в state | Теряется смысл провайдер-верификации | Реальная БД (Testcontainers) |
-| State модифицирует глобальное состояние без cleanup | Тесты влияют друг на друга | `StateChangeAction.TEARDOWN` или транзакционный rollback |
+| State модифицирует глобальное состояние без cleanup | Тесты влияют друг на друга | `StateChangeAction.TEARDOWN` или отдельные данные для каждого interaction |
 | State с именем «users have been created» (пассивный залог) | Непонятно, что и сколько | «3 users exist with ids 1, 2, 3» |
 
 **Эмпирическое правило:** state — это SQL INSERT или мок внешнего сервиса, а не бизнес-операция.
 
 ## Q21. (!) Что такое Pact Broker и зачем он нужен?
+
+```text
+Три потребителя выпускаются независимо от одного провайдера.
+CI должен знать, кто опубликовал контракт и проверил ли его нужный билд.
+Что должен хранить общий сервис и что он может сообщить перед выкатом?
+```
 
 **Pact Broker** — центральное хранилище pact-файлов и результатов верификации. Это не просто файловый репозиторий, а сервис, который:
 
@@ -918,10 +1068,10 @@ class UserServicePactTest {
 ### Варианты деплоя
 
 - **OSS Pact Broker** (Ruby + PostgreSQL) — self-hosted через Docker.
-- **PactFlow** — managed SaaS от Pact Foundation (бывший `pactflow.io`), с bi-directional testing.
+- **PactFlow** предоставляет управляемый Broker и bi-directional testing.
 
 ```yaml
-# docker-compose.yml для self-hosted
+# Фрагмент compose.yaml с уже настроенной PostgreSQL БД db
 services:
   pact-broker:
     image: pactfoundation/pact-broker:latest
@@ -936,11 +1086,17 @@ services:
 
 ## Q22. Как работает Pact Matrix?
 
+```text
+Известны три результата: C1 с P1 успешно, C2 с P1 не проверено,
+C2 с P2 несовместимо. В production сейчас P1. Что отвечает матрица
+про C2 и чем отсутствие результата отличается от провала?
+```
+
 **Pact Matrix** — двумерная таблица:
 - По строкам: версии consumer'а и его pact'ы.
 - По столбцам: версии provider'а и результаты верификации.
 
-Ячейка матрицы = «pact версии X от consumer'а был верифицирован версией Y provider'а → success/failure».
+Ячейка показывает результат проверки содержимого pact версии X провайдером версии Y. При повторной публикации того же содержимого Broker может использовать прежнюю верификацию. Прочерк означает отсутствие результата.
 
 ```
              Provider v1.0  Provider v1.1  Provider v2.0
@@ -961,12 +1117,18 @@ Consumer v3    —              —             ✅
 
 ## Q23. (!) Как работает `can-i-deploy` и зачем он нужен?
 
+```text
+В production работают две поддерживаемые версии OrderService: c12 и c13.
+UserService p19 успешно проверен с c12, а проверка с c13 ещё не завершилась.
+Как трактовать результат проверки деплоя p19 и когда записать факт выката?
+```
+
 **`can-i-deploy`** — CLI-команда `pact-broker-client`, которая отвечает на вопрос: «безопасно ли задеплоить эту версию сервиса в это окружение?».
 
 ### Как это работает
 
 1. Брокер смотрит матрицу.
-2. Находит все версии зависимых сервисов, **сейчас развёрнутых** в целевом окружении.
+2. Находит все версии зависимых сервисов, сейчас развёрнутых или выпущенных и ещё поддерживаемых в целевом окружении.
 3. Проверяет: есть ли успешная верификация между `моей версией` и **всеми** развёрнутыми версиями?
 4. Если да — exit 0 (safe). Если нет — exit 1 + отчёт.
 
@@ -1010,11 +1172,17 @@ pact-broker record-deployment \
 
 Брокер обновляет матрицу «какая версия где развёрнута». Теперь консьюмеры могут спросить, совместимы ли они с prod.
 
-### Без can-i-deploy нет CDCT
+### Проверка перед деплоем
 
-Это **ключевой** элемент CDCT-процесса. Без него контрактные тесты — просто «ещё один вид unit-тестов», они не предотвращают падения в проде.
+Для независимого деплоя эта команда проверяет версии именно в целевом окружении. [Can I Deploy](https://docs.pact.io/pact_broker/can_i_deploy).
 
 ## Q24. Что такое теги и environments в Pact Broker?
+
+```text
+У UserService p18 и p19 есть тег production. Последний успешный деплой
+p19 заменил p18 в том же application instance. Чем отличается выборка
+по тегу от записи фактического состояния среды?
+```
 
 Теги и environments — два механизма маркировки версий.
 
@@ -1030,7 +1198,7 @@ pact-broker publish pacts/ --tag main --consumer-app-version $GIT_SHA
 pact-broker can-i-deploy --pacticipant MyApp --version X --to production
 ```
 
-### Environments (современный подход, с Pact Broker 2.80+)
+### Environments
 
 Environments — first-class citizens с явными операциями `record-deployment` / `record-release`.
 
@@ -1059,13 +1227,19 @@ pact-broker can-i-deploy --pacticipant MyApp --version X --to-environment produc
 Selectors — способ провайдеру сказать «верифицируй эти консьюмер-версии». Вместо старого массива `tags`:
 
 ```java
-@PactBroker(consumerVersionSelectors = {
-    @VersionSelector(mainBranch = "true"),
-    @VersionSelector(deployedOrReleased = "true")
-})
+@PactBrokerConsumerVersionSelectors
+static SelectorBuilder consumerVersions() {
+    return new SelectorBuilder().mainBranch().deployedOrReleased();
+}
 ```
 
 ## Q25. Что такое `record-deployment` и WIP (work-in-progress) pacts?
+
+```text
+В production работает UserService p18. Провайдер готовит p19, а OrderService
+из feature-ветки опубликовал pact для нового маршрута. Как связать учёт
+фактического деплоя p19 и проверку нового контракта без блокировки ветки провайдера?
+```
 
 ### record-deployment
 
@@ -1078,29 +1252,30 @@ pact-broker record-deployment \
     --environment production
 ```
 
-Для короткоживущих релизов (canary, test) есть `record-release` + `record-undeployment`.
+`record-release` подходит для одновременно поддерживаемых клиентских версий, например мобильных приложений. Конец поддержки фиксируют через `record-support-ended`. Для параллельно развёрнутых экземпляров сервиса `record-deployment` поддерживает application instances. [Deployments и releases](https://docs.pact.io/pact_broker/recording_deployments_and_releases).
 
 ### WIP pacts (Work-In-Progress)
 
-WIP pacts — pact'ы от **новых** consumer-веток, которые ещё не были верифицированы провайдером. Они **не ломают** provider CI, но провайдер видит, что consumer работает над новым контрактом.
+WIP добавляет к обычной выборке контракты, ожидающие проверки в контексте ветки провайдера и не попавшие в селекторы. Ошибка WIP-проверки публикуется в Broker. Pending позволяет сохранить зелёную сборку провайдера. Версия consumer с несовместимым контрактом по-прежнему не проходит проверку деплоя.
 
 ```java
-@PactBroker(
-    consumerVersionSelectors = {
-        @VersionSelector(mainBranch = "true"),
-        @VersionSelector(deployedOrReleased = "true")
-    },
-    includeWipPactsSince = "2024-01-01"
-)
+// Передайте pactbroker.providerBranch и pact.provider.branch в тестовый JVM.
+@PactBroker(enablePendingPacts = "true", includeWipPactsSince = "2024-01-01")
 ```
 
-Без WIP consumer попадает в тупик: хочет добавить новый endpoint, но не может закоммитить pact, пока провайдер не реализует — а провайдер не реализует, пока не увидит pact. WIP решает эту circular dependency.
+Селекторы задаются методом из Q24. [WIP](https://docs.pact.io/pact_broker/advanced_topics/wip_pacts) · [Pending](https://docs.pact.io/pact_broker/advanced_topics/pending_pacts).
 
 ### Pending pacts
 
-`enablePendingPacts=true` — провайдер не падает, если неверифицированный pact не прошёл. Этот механизм позволяет провайдеру выкатывать свой код, не блокируясь новыми pact'ами.
+При `enablePendingPacts = "true"` Broker определяет pending для конкретного содержимого и ветки провайдера. Ошибка обязательного контракта без pending-статуса по-прежнему валит сборку.
 
 ## Q26. Как интегрировать Pact JVM со Spring Boot?
+
+```text
+Spring Boot 3.5, Pact JVM 4.6.11. UserClient может принять base URL.
+Provider-тест проверяет контроллер через HTTP на случайном порту
+и использует PostgreSQL. Когда нужен Spring и в какой момент данные должны стать видимыми серверу?
+```
 
 Интеграция асимметрична: **consumer-сторона Spring почти не требует** (тест проверяет HTTP-клиент против mock-сервера), а **provider-сторона поднимает реальное приложение** через `@SpringBootTest` и проигрывает pact'ы против запущенного контроллера с настоящей БД.
 
@@ -1110,8 +1285,9 @@ Consumer-тесты **не требуют Spring** — они проверяют
 
 ```java
 @ExtendWith(PactConsumerTestExt.class)
-@PactTestFor(providerName = "UserService")
+@PactTestFor(providerName = "UserService", pactVersion = PactSpecVersion.V3)
 class UserClientPactTest {
+    // Здесь используется фабрика getUserPact из Q10.
 
     @Test
     @PactTestFor(pactMethod = "getUserPact")
@@ -1147,7 +1323,6 @@ class UserServicePactTest {
     }
 
     @State("user 42 exists")
-    @Transactional
     void user42Exists() {
         userRepository.save(new User(42L, "John", "john@example.com"));
     }
@@ -1163,10 +1338,16 @@ class UserServicePactTest {
 ### Подводные камни
 
 - **Security**: если эндпоинты защищены Spring Security, надо либо отключить security в test profile, либо в pact'е отдавать заголовок `Authorization`. Подробнее про тестирование security — в [интеграционном тестировании](integration-testing-interview.md).
-- **Transactional tests**: `@Transactional` на `@State`-методе откатит данные до HTTP-запроса. Нужно `@Transactional(propagation = NOT_SUPPORTED)` или явный cleanup в `TEARDOWN`.
+- **Транзакции:** запрос к `RANDOM_PORT` обрабатывается в другом потоке. Незакоммиченные данные тестовой транзакции ему не видны. В примере `save` фиксирует данные вне тестовой транзакции до запроса. Очистку можно отдельно зафиксировать в `TEARDOWN`. [Spring Boot 3.5](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html).
 - **Реальная БД**: используйте `Testcontainers` ([подробнее](testcontainers-interview.md)), а не H2 — иначе тест будет проверять не тот код, что в проде.
 
 ## Q27. Как тестировать асинхронный обмен через Pact (Kafka, RabbitMQ)?
+
+```text
+Pact JVM 4.6.11, асинхронный Pact V3. OrderService формирует JSON события
+order.created, NotificationService читает orderId и status. Kafka в этом
+тесте не запущена. Что можно проверить на каждой стороне и что остаётся за пределами теста?
+```
 
 Pact поддерживает **message pacts** — контракты для асинхронных сообщений. Ключевая идея: Pact не тестирует саму Kafka/Rabbit, а проверяет **формат сообщения**, которое producer шлёт в топик, и что consumer его может разобрать.
 
@@ -1174,24 +1355,25 @@ Pact поддерживает **message pacts** — контракты для а
 
 ```java
 @ExtendWith(PactConsumerTestExt.class)
-@PactTestFor(providerName = "OrderService", providerType = ProviderType.ASYNCH)
+@PactTestFor(providerName = "OrderService", providerType = ProviderType.ASYNCH,
+    pactVersion = PactSpecVersion.V3)
 class OrderEventConsumerPactTest {
 
-    @Pact(consumer = "NotificationService")
+    @Pact(consumer = "NotificationService", provider = "OrderService")
     MessagePact orderCreatedPact(MessagePactBuilder builder) {
         return builder
             .given("order is created")
             .expectsToReceive("an order created event")
             .withContent(new PactDslJsonBody()
                 .stringType("orderId", "ORD-1")
-                .stringType("status", "CREATED")
+                .stringValue("status", "CREATED")
                 .numberType("amount", 100))
             .toPact();
     }
 
     @Test
     @PactTestFor(pactMethod = "orderCreatedPact")
-    void testConsumeOrderCreated(List<Message> messages) {
+    void testConsumeOrderCreated(List<Message> messages) throws IOException {
         // Pact даёт нам сериализованное сообщение
         byte[] payload = messages.get(0).contentsAsBytes();
         OrderEvent event = objectMapper.readValue(payload, OrderEvent.class);
@@ -1223,7 +1405,7 @@ class OrderEventProducerPactTest {
     }
 
     @PactVerifyProvider("an order created event")
-    String orderCreated() {
+    String orderCreated() throws JsonProcessingException {
         OrderEvent event = orderEventProducer.buildCreatedEvent(new Order(1L, "CREATED", BigDecimal.valueOf(100)));
         return objectMapper.writeValueAsString(event);
     }
@@ -1233,10 +1415,23 @@ class OrderEventProducerPactTest {
 ### Что проверяется, что нет
 
 - **Проверяется**: формат JSON, типы полей, обязательность.
-- **Не проверяется**: что сообщение реально попало в Kafka, что consumer его реально прочитал, headers топика, retries.
+- **Не проверяется**: что сообщение реально попало в Kafka, что consumer его реально прочитал, маршрутизация и retries. Контракт может отдельно описывать метаданные сообщения.
 - Для проверки реальной доставки нужны `Testcontainers` + Kafka ([подробнее](testcontainers-interview.md)).
 
 ## Q28. (!) Что такое Spring Cloud Contract и чем он отличается от Pact?
+
+```text
+Две Spring-команды хранят согласованный пример HTTP-взаимодействия в Groovy.
+Обеим нужны проверка реального контроллера и стабильный стаб для клиента.
+Как устроить этот поток в SCC 4.3.4 и чем он отличается от типового Pact?
+```
+
+```mermaid
+graph LR
+    C["Пример HTTP в Groovy"]
+    P["Нужна проверка контроллера"]
+    S["Нужен стаб для клиента"]
+```
 
 **Spring Cloud Contract** (`SCC`) — Spring-ориентированный фреймворк контрактного тестирования. По умолчанию работает **producer-driven**: провайдер описывает контракт, из него генерируются тесты для провайдера и stubs для консьюмера.
 
@@ -1264,7 +1459,7 @@ graph LR
 |--------|------|----------------------|
 | Подход | Consumer-driven | Producer-driven (может и CDC) |
 | Язык контракта | Код теста + JSON | Groovy/YAML DSL |
-| Хранилище | Pact Broker | Maven/Git (или Pact Broker) |
+| Хранилище | Pact Broker | Maven/Git для типового процесса SCC 4.3 |
 | Язык-агностичность | Да (JVM, JS, Go, Python, .NET) | JVM (в основном) |
 | Mock на стороне consumer'а | Встроенный mock | `WireMock` |
 | Async messaging | Через message pacts | Через `@AutoConfigureMessageVerifier` (Camel, Kafka) |
@@ -1277,6 +1472,12 @@ graph LR
 - **Spring Cloud Contract** — когда весь стек JVM/Spring, хочется декларативных Groovy-контрактов, важна producer-driven модель.
 
 ## Q29. (!) Как описать контракт на Groovy DSL в Spring Cloud Contract?
+
+```text
+SCC 4.3.4, Groovy DSL. GET /users/42 с Accept: application/json возвращает
+200, id=42 и имя из латинских букв и пробелов. Клиентскому стабу нужен пример
+John Doe. Как описать контракт для обеих сторон?
+```
 
 Контракт описывается в файле `src/test/resources/contracts/<producer>/shouldDoX.groovy`.
 
@@ -1301,8 +1502,8 @@ Contract.make {
         }
         body([
             id: 42,
-            name: $(regex("[A-Za-z ]+")),
-            email: $(regex(email()))
+            name: $(consumer("John Doe"), producer(regex("[A-Za-z ]+"))),
+            email: $(consumer("john@example.com"), producer(regex(email())))
         ])
     }
 }
@@ -1318,22 +1519,24 @@ Contract.make {
         headers { contentType(applicationJson()) }
         body([
             userId: 42,
-            amount: $(regex(number()))
+            amount: $(consumer(regex(number())), producer(19.99))
         ])
     }
     response {
         status CREATED()
         headers {
             contentType(applicationJson())
-            header "Location", $(regex("/orders/[0-9]+"))
+            header "Location", $(consumer("/orders/42"), producer(regex("/orders/[0-9]+")))
         }
         body([
-            orderId: $(regex("ORD-[0-9]+")),
+            orderId: $(consumer("ORD-42"), producer(regex("ORD-[0-9]+"))),
             status: "CREATED"
         ])
     }
 }
 ```
+
+В ответе литерал на стороне `consumer` получает клиентский стаб. Правило на стороне `producer` применяется к фактическому ответу в тесте провайдера. В запросе POST конкретное значение `producer(19.99)` отправляет сгенерированный тест, а правило `consumer(regex(number()))` допускает подходящие значения на стабе. [Динамические свойства SCC 4.3](https://docs.spring.io/spring-cloud-contract/reference/4.3/project-features-contract/dsl-dynamic-properties.html).
 
 ### YAML-вариант
 
@@ -1366,14 +1569,20 @@ Contract.make {
     input { triggeredBy("createOrder()") }
     outputMessage {
         sentTo "orders.created"
-        body([orderId: $(regex("ORD-[0-9]+")), status: "CREATED"])
+        body([orderId: $(consumer("ORD-42"), producer(regex("ORD-[0-9]+"))), status: "CREATED"])
     }
 }
 ```
 
 ## Q30. Как устроен producer side в Spring Cloud Contract?
 
-Producer side собирается из четырёх частей: **плагин** (генерирует тесты и стабы), **базовый класс** (готовит окружение для сгенерированных тестов), **контракты** в `src/test/resources/contracts/` и **публикация** `stubs.jar` в Maven-репозиторий. Плагин при сборке прогоняет сгенерированные тесты против контроллера — если они зелёные, провайдер гарантированно соответствует контракту.
+```text
+Spring Boot 3.5, SCC 4.3.4, Maven. В src/test/resources/contracts лежат
+Groovy-контракты HTTP. Проверяем контроллер через MockMvc, его бизнес-сервис
+подменён. Как связаны генерация тестов, базовый класс и публикуемый артефакт?
+```
+
+Producer side собирается из четырёх частей: **плагин** (генерирует тесты и стабы), **базовый класс** (готовит окружение для сгенерированных тестов), **контракты** в `src/test/resources/contracts/` и **публикация** `stubs.jar` в Maven-репозиторий. Сборка прогоняет сгенерированные тесты против контроллера. Успех подтверждает описанные взаимодействия в тестовой конфигурации.
 
 ### 1. Maven-плагин
 
@@ -1381,17 +1590,21 @@ Producer side собирается из четырёх частей: **плаг�
 <plugin>
     <groupId>org.springframework.cloud</groupId>
     <artifactId>spring-cloud-contract-maven-plugin</artifactId>
+    <version>4.3.4</version>
     <extensions>true</extensions>
     <configuration>
         <baseClassForTests>
             com.example.BaseContractTest
         </baseClassForTests>
         <testFramework>JUNIT5</testFramework>
+        <testMode>MOCKMVC</testMode>
     </configuration>
 </plugin>
 ```
 
 ### 2. Base test class
+
+Пример для Spring Boot 3.5 и SCC 4.3.4 с тестовой зависимостью `spring-cloud-starter-contract-verifier`. `@MockitoBean` находится в пакете `org.springframework.test.context.bean.override.mockito`.
 
 ```java
 @SpringBootTest(webEnvironment = WebEnvironment.MOCK)
@@ -1399,7 +1612,7 @@ Producer side собирается из четырёх частей: **плаг�
 public abstract class BaseContractTest {
 
     @Autowired MockMvc mockMvc;
-    @MockBean UserService userService;
+    @MockitoBean UserService userService;
 
     @BeforeEach
     void setUp() {
@@ -1429,8 +1642,9 @@ src/test/resources/contracts/
   ```
   my-service-stubs.jar
     META-INF/
-      groovy/users/shouldReturnUserById.groovy
-    mappings/users/shouldReturnUserById.json  (WireMock-маппинг)
+      com.example/my-service/1.2.3/
+        contracts/users/shouldReturnUserById.groovy
+        mappings/users/shouldReturnUserById.json
   ```
 - `stubs.jar` публикуется в Maven рядом с обычным `.jar` через classifier `stubs`.
 
@@ -1445,6 +1659,12 @@ Consumer подтягивает `stubs.jar` и поднимает локальн
 
 ## Q31. Как consumer использует stubs через `@AutoConfigureStubRunner`?
 
+```text
+SCC 4.3.4. com.example:user-service:1.2.3:stubs установлен в локальный
+Maven-репозиторий. Свободный порт выбирается автоматически, а UserClient
+принимает base URL. Как отправить проверочный HTTP-запрос именно к этому стабу?
+```
+
 `@AutoConfigureStubRunner` скачивает `stubs.jar` провайдера (из classpath, локального `~/.m2` или Maven-репозитория) и поднимает локальный `WireMock`-сервер по мапингам из этого артефакта. Consumer-тест делает реальный HTTP-запрос к этому WireMock и получает ровно те ответы, что описаны в контракте провайдера — отдельный mock руками писать не нужно.
 
 ### Зависимость
@@ -1455,18 +1675,22 @@ testImplementation 'org.springframework.cloud:spring-cloud-starter-contract-stub
 
 ### Consumer-тест
 
+Версия 1.2.3 уже установлена в локальный Maven-репозиторий. Клиент примера принимает base URL в конструкторе. [Stub Runner 4.3](https://docs.spring.io/spring-cloud-contract/reference/4.3/project-features-stubrunner/stub-runner-core.html).
+
 ```java
 @SpringBootTest(webEnvironment = WebEnvironment.NONE)
 @AutoConfigureStubRunner(
-    ids = "com.example:user-service:+:stubs:8081",
+    ids = "com.example:user-service:1.2.3:stubs",
     stubsMode = StubRunnerProperties.StubsMode.LOCAL
 )
 class UserClientIntegrationTest {
 
-    @Autowired UserClient userClient;
+    @Autowired StubFinder stubFinder;
 
     @Test
     void shouldGetUser() {
+        String baseUrl = stubFinder.findStubUrl("com.example", "user-service").toString();
+        UserClient userClient = new UserClient(baseUrl);
         User user = userClient.getUser(42L);
         assertThat(user.getId()).isEqualTo(42L);
         assertThat(user.getName()).isEqualTo("John Doe");
@@ -1496,37 +1720,41 @@ Consumer делает реальный HTTP-запрос, который поп�
 
 ## Q32. Можно ли интегрировать Spring Cloud Contract с Pact Broker?
 
-Да, SCC поддерживает Pact Broker как бэкенд. Но семантика остаётся producer-driven — SCC загружает/скачивает контракты, но сам процесс договорённости не меняется.
-
-### Producer → Pact Broker
-
-```groovy
-contracts {
-    publish {
-        contractRepository {
-            repositoryUrl = 'pact://https://broker.example.com'
-            username = 'admin'
-            password = System.getenv('PACT_BROKER_TOKEN')
-        }
-    }
-}
+```text
+Команда обновляет SCC с 3.1.10 до 4.3.4. Старый тест использовал
+spring-cloud-contract-pact и repositoryRoot с pact:// для чтения из Broker.
+Что переносится в штатный Stub Runner и что этот сценарий говорит о provider verification?
 ```
 
-### Consumer ← Pact Broker
+Исторический модуль `spring-cloud-contract-pact` ветки SCC 3.1 интегрировал Pact Broker с инструментами SCC. Stub Runner мог взять Pact из Broker и преобразовать его в HTTP-стаб. В штатном Stub Runner версии 4.3.4 отдельного Pact-загрузчика нет. Для обычных SCC-стабов в этой версии используют classpath или репозиторий артефактов.
+
+### Consumer: исторический загрузчик Pact для SCC 3.1.10
 
 ```java
+// Требуется модуль org.springframework.cloud:spring-cloud-contract-pact:3.1.10.
 @AutoConfigureStubRunner(
-    ids = "com.example:user-service:+:stubs",
+    ids = "com.example:UserService",
     stubsMode = StubRunnerProperties.StubsMode.REMOTE,
     repositoryRoot = "pact://https://broker.example.com"
 )
 ```
 
-### На практике
-
-Редко — команды обычно выбирают что-то одно. Если выбран Pact Broker, чаще используется нативный Pact. Если SCC — чаще Maven/Artifactory.
+По умолчанию `artifactId` задаёт имя провайдера в Broker. Преобразование контракта в стаб само по себе не верифицирует провайдера. Для `can-i-deploy` нужен результат проверки нужной пары версий. [Историческая документация](https://docs.spring.io/spring-cloud-contract/docs/3.0.5/reference/htmlsingle/#how-to-use-pact) · [Исходники модуля 3.1.10](https://repo.maven.apache.org/maven2/org/springframework/cloud/spring-cloud-contract-pact/3.1.10/spring-cloud-contract-pact-3.1.10-sources.jar) · [Stub Runner 4.3](https://docs.spring.io/spring-cloud-contract/reference/4.3/project-features-stubrunner/stub-runner-core.html).
 
 ## Q33. (!) Как выглядит CI/CD pipeline с контрактным тестированием?
+
+```text
+GitLab CI. OrderService публикует Pact для SHA c13. UserService работает
+в production под SHA p19. CI должен блокировать неподтверждённый выкат
+и знать активные версии после успешного deploy.sh. В каком порядке выполняются операции?
+```
+
+```mermaid
+graph LR
+    C["Кандидат: OrderService c13"]
+    P["Production: UserService p19"]
+    B["Pact Broker"]
+```
 
 Pipeline строится вокруг двух гейтов на брокере: consumer **публикует pact**, а перед деплоем обе стороны спрашивают `can-i-deploy`. Ключевой принцип — **деплой блокируется, пока контракт не верифицирован**, а после успешного деплоя вызывается `record-deployment`, чтобы брокер знал актуальное состояние окружений.
 
@@ -1547,12 +1775,15 @@ graph LR
 
 ```yaml
 # .gitlab-ci.yml (consumer)
+stages: [test, pre-deploy, deploy]
+
 test:
+  stage: test
   script:
-    - ./gradlew test
-    - ./gradlew pactPublish
-      -Ppact.publish.consumer.version=$CI_COMMIT_SHA
-      -Ppact.publish.consumer.tags=$CI_COMMIT_BRANCH
+    - ./gradlew clean test
+    - PACT_PUBLISH_CONSUMER_VERSION="$CI_COMMIT_SHA"
+      PACT_PUBLISH_CONSUMER_BRANCHNAME="$CI_COMMIT_BRANCH"
+      ./gradlew pactPublish
 
 can-i-deploy:
   stage: pre-deploy
@@ -1563,33 +1794,40 @@ can-i-deploy:
         --to-environment production
 
 deploy:
-  script: ./deploy.sh
-  after_script:
+  stage: deploy
+  script:
+    - ./deploy.sh
     - pact-broker record-deployment
         --pacticipant OrderService
         --version $CI_COMMIT_SHA
         --environment production
 ```
 
+`deploy.sh` возвращает успех после подтверждённого деплоя версии `CI_COMMIT_SHA`. Запись деплоя идёт в `script` после выката. GitLab выполняет `after_script` и при некоторых ошибках задания. [GitLab after_script](https://docs.gitlab.com/ci/yaml/#after_script).
+
 ### Provider pipeline
 
 ```yaml
+# Фрагмент с теми же стадиями, что у consumer.
 test:
+  stage: test
   script:
-    - ./gradlew test
-    # Provider-тест забирает pacts из брокера, проверяет и публикует результат
-    - ./gradlew pactVerify
-      -Dpact.provider.version=$CI_COMMIT_SHA
-      -Dpact.provider.tag=$CI_COMMIT_BRANCH
-      -Dpact.verifier.publishResults=true
+    # JUnit 5 verifier запускается в test. Переменные видны тестовому JVM.
+    - PACT_PROVIDER_VERSION="$CI_COMMIT_SHA"
+      PACT_PROVIDER_BRANCH="$CI_COMMIT_BRANCH"
+      PACT_VERIFIER_PUBLISHRESULTS=true
+      ./gradlew test
 
 can-i-deploy:
+  stage: pre-deploy
   script:
     - pact-broker can-i-deploy
         --pacticipant UserService
         --version $CI_COMMIT_SHA
         --to-environment production
 ```
+
+Настройте URL и авторизацию Broker в CI. Для consumer Gradle-плагин публикует версию и реальную ветку, а для provider результат тестового JVM привязан к SHA провайдера. [Gradle-плагин](https://docs.pact.io/implementation_guides/jvm/provider/gradle) · [Свойства Pact JVM](https://docs.pact.io/implementation_guides/jvm/docs/system-properties).
 
 ### Webhook на provider pipeline
 
@@ -1610,6 +1848,12 @@ can-i-deploy:
 
 ## Q34. Как обрабатывать breaking changes в контрактах?
 
+```text
+Сегодня POST /orders принимает тела без currency. Старые клиенты
+обновляются постепенно. Провайдер хочет сделать currency обязательным.
+Как изменить API, сохранив работу поддерживаемых клиентов в переходный период?
+```
+
 **Breaking change** — изменение, ломающее существующих консьюмеров (удалённое поле, изменённый тип, новое обязательное поле в запросе).
 
 ### Стратегии
@@ -1629,7 +1873,7 @@ can-i-deploy:
 1. Провайдер добавляет поле как **опциональное**, дефолт на сервере.
 2. Все консьюмеры поочерёдно обновляют свои pact'ы с новым полем.
 3. Все верификации прошли в брокере.
-4. Провайдер делает поле обязательным.
+4. Провайдер делает поле обязательным после вывода из эксплуатации всех поддерживаемых клиентов, которые ещё могут его пропускать.
 
 ### Expand/Contract pattern
 
@@ -1646,23 +1890,29 @@ new PactDslJsonBody()
 // → требует email, но provider уже умеет его возвращать
 ```
 
-Провайдер продолжает отдавать оба варианта — никто не сломан.
+В этом отдельном примере провайдер добавляет поле ответа. Pact допускает его в старом контракте. Сам старый клиент тоже должен допускать дополнительные поля.
 
 ### Что показывает Pact Matrix
 
-Если Consumer v1 больше не верифицируется с Provider v2.0 — матрица подсветит, и `can-i-deploy --to production` скажет «нет, старый consumer не совместим». Провайдер знает, кого нужно обновить.
+Если в production работает Consumer v1 и его pact провалил проверку с Provider v2.0, `can-i-deploy --to-environment production` заблокирует выкат провайдера. Матрица покажет несовместимую пару.
 
 ## Q35. Что такое bi-directional contract testing?
 
+```text
+Провайдер проверил запущенный API собственными тестами по OpenAPI.
+Потребитель тестирует свой клиент и публикует Pact. Провайдер не проигрывает
+этот Pact. Что сравнивает PactFlow и как узнать, что спецификация соответствует реализации?
+```
+
 **Bi-directional contract testing** (`BDCT`) — подход, при котором провайдер и консьюмер независимо публикуют свои артефакты, а сервис сравнивает их на совместимость:
 
-- Провайдер публикует `OpenAPI`-спецификацию.
+- Провайдер публикует `OpenAPI` и результаты самостоятельной проверки API по этой спецификации. [PactFlow BDCT](https://pactflow.io/bi-directional-contract-testing/).
 - Консьюмер публикует Pact-файл.
 - `PactFlow` сравнивает: «покрывает ли OpenAPI все ожидания из Pact'а?».
 
 ### Преимущества
 
-- Провайдер **не обязан** запускать пакт-верификацию (может быть legacy-сервис без тестов).
+- Провайдер **не обязан** запускать пакт-верификацию (можно проверять соответствие своего API через Schemathesis или другой инструмент).
 - Консьюмер **не обязан** договариваться с командой провайдера.
 - Работает с внешними API (OpenAPI от третьей стороны).
 
@@ -1680,13 +1930,19 @@ new PactDslJsonBody()
 
 ## Q36. (!) Когда контрактное тестирование не нужно?
 
+```text
+Одна команда выкатывает два компонента совместно и уже прогоняет общий тест
+реального HTTP. Другая команда выпускает клиент и сервер независимо,
+ломались поля ответа. Где отдельный набор контрактных тестов даст больше пользы?
+```
+
 Контрактное тестирование — **не silver bullet**. Случаи, когда его добавление не окупится:
 
 | Ситуация | Почему не нужно |
 |----------|----------------|
 | Монолит | Нет сетевых границ, unit + integration достаточно |
 | Один consumer у API | Интеграционный тест покроет ту же ценность проще |
-| Команды сидят в одном репозитории | Breaking change ловится компилятором/build'ом |
+| Команды сидят в одном репозитории | Совместные релизы и интеграционные тесты могут сделать отдельный набор избыточным. Монорепозиторий сам по себе не гарантирует совместимость HTTP |
 | Публичный API с тысячами неизвестных consumer'ов | CDC не работает без списка consumer'ов; лучше OpenAPI + schema evolution |
 | Очень стабильный API (не меняется годами) | Накладные расходы на внедрение не окупятся |
 | Частые UI-изменения | BFF + E2E часто дешевле |
@@ -1699,9 +1955,15 @@ new PactDslJsonBody()
 - CI pipelines усложняются.
 - WIP pacts, pending pacts, environments — всё это требует обучения.
 
-**Эмпирическое правило:** контрактное тестирование окупается, когда есть 3+ независимых команд, деплоящих независимо, и боль от регрессий в интеграциях. Если этого нет — возможно, хватит OpenAPI + интеграционных тестов на `WireMock` ([подробнее](integration-testing-interview.md)).
+**Эмпирическое правило:** польза растёт при независимых релизах и повторяющихся интеграционных регрессиях. Даже одной пары сервисов может быть достаточно. Для совместно выпускаемых компонентов может хватить OpenAPI и интеграционных тестов ([подробнее](integration-testing-interview.md)).
 
 ## Q37. (!) Чем контрактное тестирование отличается от integration и E2E-тестов?
+
+```text
+Есть три дефекта: сервер удалил читаемое клиентом поле, SQL-запрос упал
+на реальном PostgreSQL, пользователь не может оплатить заказ через весь стенд.
+Какой вид теста непосредственно проверяет каждый случай?
+```
 
 Все три проверяют разное: **contract** — совместимость формата API между двумя сервисами (без поднятия обоих), **integration** — связку сервиса с его инфраструктурой (БД, очередь, конфиги), **E2E** — сквозной бизнес-сценарий через всю систему. Они не заменяют, а дополняют друг друга: contract ловит то, что мок в integration-тесте пропустит, а E2E — то, что не видно ни тому, ни другому.
 
@@ -1709,12 +1971,11 @@ new PactDslJsonBody()
 |--------|---------------|------------------|----------|
 | Что проверяет | Формат API между двумя сервисами | Связку сервиса с его инфраструктурой | User journey через всю систему |
 | Сколько сервисов поднимается | 0 (на consumer) / 1 (на provider) | 1 (свой) + mock внешних | Все |
-| Скорость | 100ms-1s | 5-30s | минуты |
+| Стоимость запуска | Зависит от тестов клиента и провайдера | Зависит от состава инфраструктуры | Зависит от объёма стенда и сценария |
 | Где запускается | CI каждой команды | CI каждой команды | Общий staging |
-| Стабильность | Высокая | Средняя | Низкая (flaky) |
 | Кто владеет | Команда сервиса | Команда сервиса | Часто общая QA-команда |
 | Что ловит | Breaking changes в API | Баги БД/сети/конфигов | Бизнес-сценарии, UI |
-| Что НЕ ловит | Баги инфраструктуры, UX | Межсервисные контракты | Всё, что быстро |
+| Что НЕ ловит | Баги инфраструктуры, UX | Межсервисные контракты | Сценарии, не вошедшие в сквозной набор |
 
 ### Пример: что ловит contract test, а integration — нет
 
@@ -1734,6 +1995,12 @@ new PactDslJsonBody()
 Переизбыток любого слоя — дорого. Подробнее про распределение — в [стратегиях тестирования](test-strategies-interview.md).
 
 ## Q38. Может ли контрактное тестирование заменить OpenAPI/Schema validation?
+
+```text
+Публичный OpenAPI описывает десять операций. Внутренний Billing зависит
+только от GET /users/42 и читает id и status. Что даёт схема, что даёт Pact
+и какая проверка подтверждает поведение запущенного API?
+```
 
 Короткий ответ: **нет, они дополняют друг друга**.
 
@@ -1760,6 +2027,12 @@ new PactDslJsonBody()
 
 ## Q39. Какие типичные ошибки в использовании Pact встречаются на практике?
 
+```text
+Provider всегда возвращает валидный createdAt, но значение меняется при
+каждом запросе. Consumer фиксирует одно значение, а результат проверки
+p19 не публикуется в Broker. Как исправить обе причины ложных или пропущенных сбоев?
+```
+
 Большинство граблей сводятся к двум корневым причинам: **хрупкий контракт** (фиксируют точные значения и лишние поля вместо типов) и **разорванный CI-процесс** (нет версий, нет `can-i-deploy`, нет публикации результатов — и брокер перестаёт что-либо гарантировать).
 
 ### 1. Использование `stringValue` вместо `stringType`
@@ -1769,7 +2042,7 @@ new PactDslJsonBody()
 .stringValue("createdAt", "2024-01-15T10:30:00Z")
 
 // ✅ Хорошо
-.datetime("createdAt", "yyyy-MM-dd'T'HH:mm:ssZ")
+.datetime("createdAt", "yyyy-MM-dd'T'HH:mm:ssXXX")
 ```
 
 ### 2. Коммит pact-файлов в Git
@@ -1805,7 +2078,7 @@ void user42Active() { userRepo.save(new User(42L, "ACTIVE", ...)); }
 
 ### 6. Тест на провайдере прогоняет only-latest pact
 
-Вместо этого нужны Consumer Version Selectors, включающие `mainBranch = true` и `deployedOrReleased = true` — иначе можно сломать совместимость с prod-версией консьюмера.
+Выбирайте контракты и с основной ветки, и для действующих версий клиентов. В Pact JVM 4.6.11 это можно задать через `mainBranch()` и `deployedOrReleased()`.
 
 ### 7. Забыли cleanup после state
 
@@ -1820,6 +2093,12 @@ void user42Active() { userRepo.save(new User(42L, "ACTIVE", ...)); }
 Включение **всех** полей ответа провайдера в pact — делает контракт хрупким. Фиксируйте только то, что консьюмер реально читает.
 
 ## Q40. Как внедрить контрактное тестирование в команду с нуля?
+
+```text
+Три команды впервые внедряют Pact. У них нет Broker, записи окружений
+и автоматической provider verification. Нельзя останавливать текущие
+релизы неизвестными результатами. Как пройти путь от пилота до блокирующей проверки?
+```
 
 Внедряют поэтапно, а не сразу на всё: сначала **одна пара сервисов** как пилот, затем стабилизация брокера и CI, и только потом массовый rollout. Главное — на раннем этапе включать `can-i-deploy` в режиме warn-only (предупреждает, но не блокирует), чтобы не остановить деплои, пока команда не привыкла к процессу.
 
@@ -1854,9 +2133,15 @@ void user42Active() { userRepo.save(new User(42L, "ACTIVE", ...)); }
 
 - Команда провайдера не видит пользы: «нам это навязывают». Решение — показать, что `can-i-deploy` сокращает число regression-инцидентов.
 - Pact файлы ошибочно руками правят. Решение — code review + lint.
-- Брокер падает → вся CI стоит. Решение — HA-deployment брокера или fallback (skip if unreachable).
+- Если Broker недоступен, блокирующая проверка не подтверждает совместимость. Для штатного процесса предусмотрите повтор и восстановление Broker.
 
 ## Q41. (!) Какие best practices для контрактного тестирования?
+
+```text
+Статус ACTIVE меняет поведение клиента; traceId только записывается
+в лог и ожидается в формате UUID. Команды выпускаются независимо.
+Какие свойства закрепить в контракте и какие шаги CI обеспечат обратную связь?
+```
 
 Практики группируются вокруг трёх осей: **устойчивый контракт** (matchers по типу, только используемые поля), **рабочий CI-процесс** (брокер, `can-i-deploy`, публикация результатов, версии по git SHA) и **владение** (каждая команда отвечает за свой pact). Ниже — конкретный чек-лист.
 
@@ -1866,10 +2151,10 @@ void user42Active() { userRepo.save(new User(42L, "ACTIVE", ...)); }
 4. **`can-i-deploy` — обязательный шаг** деплой-пайплайна. Без него CDCT не работает.
 5. **Публикуйте результаты верификации**. Без этого матрица пустая.
 6. **Provider states — атомарные**. Один state = одна детерминированная подготовка.
-7. **Реальная БД в provider-тестах**. Моки там обесценивают весь смысл верификации.
-8. **Consumer Version Selectors с `deployedOrReleased`** — обязательны. Иначе провайдер ломает prod-консьюмеров.
+7. Проверяйте реальный обработчик и его сериализацию. Используйте реальную БД там, где её поведение влияет на контракт.
+8. Включайте действующие версии клиентов в выборку проверок, например через `deployedOrReleased()`.
 9. **Environments вместо tags** — для новых проектов.
-10. **WIP pacts и pending pacts** — обязательны для non-blocking разработки.
+10. Включайте WIP и pending, если провайдеру нужно видеть новые ожидания без блокировки своей ветки.
 11. **Webhooks от брокера в provider CI** — закрывают feedback loop.
 12. **Версионируйте по git SHA**, не по semantic version. SHA уникален и точен.
 13. **Мониторьте stale pacts** — pact'ы от удалённых консьюмеров нужно чистить.
@@ -1878,7 +2163,13 @@ void user42Active() { userRepo.save(new User(42L, "ACTIVE", ...)); }
 
 ## Q42. Как тестировать версионирование API через контракты?
 
-Идея проста: **каждая версия API — это отдельный набор interactions**, и они живут в брокере параллельно, пока обе версии живы. Способ различения версий (URL, заголовок) определяет, что именно фиксировать в контракте: путь `/v2/...` или заголовок `Accept`. Брокер верифицирует все версии одновременно, поэтому он же показывает, когда старую версию можно безопасно удалить.
+```text
+В production клиент c12 использует /v1/users/42, а c13 уже ходит на
+/v2/users/42. Обе версии клиента поддерживаются. Как представить
+обе версии API в контрактах и какие сведения нужны до удаления v1?
+```
+
+Для каждой поддерживаемой версии API описывают собственный набор interactions. Способ различения версий (URL, заголовок) определяет, что именно фиксировать в контракте: путь `/v2/...` или заголовок `Accept`. Верификатор провайдера проверяет взаимодействия из выбранных pact-файлов. Broker хранит результаты. Они помогают решить, когда удалить старый API, если учтены все поддерживаемые клиенты.
 
 ### URL-versioning
 
@@ -1896,7 +2187,7 @@ builder.given("user 42 exists")
     ...
 ```
 
-Контракты для разных версий живут **параллельно**. Pact Broker хранит и верифицирует оба — пока обе версии API живы.
+Контракты для разных версий живут **параллельно**. Pact Broker хранит оба. Верификатор проверяет их, если выбраны соответствующие версии клиентов.
 
 ### Header-versioning
 
@@ -1915,9 +2206,8 @@ Matcher для заголовка гарантирует, что провайд�
 1. Добавьте WIP pact для новой версии API.
 2. Провайдер реализует обе версии.
 3. Консьюмер переключается на v2, публикует новый pact.
-4. Провайдер видит, что никто не использует v1.
-5. Удаляет v1 — верификация проходит.
-6. Старый pact помечается как deprecated в брокере.
+4. Команда проверяет, что в production нет развёрнутых или ещё поддерживаемых клиентов с v1. Для клиентов вне Broker учитывает телеметрию и сроки поддержки.
+5. Проверяет релиз без v1 против контрактов поддерживаемых версий. Исторические pact-файлы можно сохранить.
 
 ### Интеграция с semver
 
