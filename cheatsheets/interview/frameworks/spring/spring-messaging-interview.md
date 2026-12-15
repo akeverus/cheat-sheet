@@ -57,7 +57,8 @@ updated: 2026-05-31
 Spring Boot 3.5, внешний ActiveMQ Classic по tcp://localhost:61616.
 Публикуем JSON заказа в orders-queue. Нужны прикладное свойство
 priority = HIGH и срок жизни сообщения 60 секунд.
-Что подключить и на каком уровне задать эти параметры?
+Используем стандартную автонастройку Boot без собственных бинов
+ConnectionFactory и JmsTemplate. Что подключить и где задать параметры?
 ```
 
 Достаточно трёх шагов: подключить стартер, прописать брокер в `application.yml` и внедрить `JmsTemplate`. Spring Boot сам создаст `ConnectionFactory` и `JmsTemplate` через auto-configuration – настраивать их руками не нужно.
@@ -171,8 +172,9 @@ public class OrderConsumer {
 ```text
 Spring Boot 3.5, RabbitMQ доступен по localhost:5672.
 Планируемые имена: orders.exchange и orders.queue. Топологии пока нет.
-В очередь должны попадать события с ключами по шаблону orders.created.#.
-Есть JSON заказа и прикладной заголовок source = api.
+В очередь должны попадать только ключи по шаблону orders.created.#.
+Проверяем две публикации: orders.created.retail и orders.cancelled.eu.
+Есть готовый JSON заказа и прикладной заголовок source = api.
 Что нужно объявить и какие аргументы передать при публикации?
 ```
 
@@ -209,7 +211,7 @@ spring:
         max-concurrency: 10
 ```
 
-**3. Топология** (очередь с TTL, exchange и binding по шаблону. Объявления DLX, DLQ и их binding приведены в Q7. Определение `ordersQueue` из Q7 повторно регистрировать не нужно):
+**3. Топология.** В этом примере рабочая очередь без TTL и DLX. В Q7 показано отдельное объявление очереди с этими параметрами.
 
 ```java
 @Configuration
@@ -217,11 +219,7 @@ public class RabbitConfig {
 
     @Bean
     public Queue ordersQueue() {
-        return QueueBuilder.durable("orders.queue")
-            .withArgument("x-dead-letter-exchange", "dlx")
-            .withArgument("x-dead-letter-routing-key", "orders.dlq")
-            .withArgument("x-message-ttl", 60000)  // TTL 1 минута
-            .build();
+        return QueueBuilder.durable("orders.queue").build();
     }
 
     @Bean
@@ -257,6 +255,21 @@ public class OrderPublisher {
     }
 }
 ```
+
+При проверке `orders.created.retail` попадёт в `orders.queue`, а `orders.cancelled.eu` не подойдёт под привязку. Для уже готового JSON соберите AMQP `Message` и вызовите `send`. Так в брокер уйдут исходные байты, даже если на шаблоне стоит Jackson-конвертер.
+
+```java
+public void publishJson(String orderJson) {
+    Message message = MessageBuilder
+        .withBody(orderJson.getBytes(StandardCharsets.UTF_8))
+        .setContentType(MessageProperties.CONTENT_TYPE_JSON)
+        .setHeader("source", "api")
+        .build();
+    rabbitTemplate.send("orders.exchange", "orders.created.retail", message);
+}
+```
+
+Если получатель использует mapper из Q11, добавьте согласованный заголовок типа `__TypeId__=order`. При передаче готовой строки в `convertAndSend` с Jackson-конвертером сериализуется сама строка. Получатель увидит JSON-строку вместо JSON-объекта. Для `convertAndSend` передавайте DTO, как в первом примере. [Spring AMQP 3.2.12, сериализация Jackson](https://raw.githubusercontent.com/spring-projects/spring-amqp/v3.2.12/spring-amqp/src/main/java/org/springframework/amqp/support/converter/AbstractJackson2MessageConverter.java#L408).
 
 Источники: [Spring Boot 3.5 – AMQP](https://docs.spring.io/spring-boot/3.5/reference/messaging/amqp.html), [Spring AMQP 3.2 – Configuring the Broker](https://docs.spring.io/spring-amqp/reference/3.2/amqp/broker-configuration.html).
 
@@ -323,6 +336,8 @@ Spring AMQP 3.2, RabbitMQ, очередь orders.queue с рабочим мар�
 - **Авто-ACK** (по умолчанию) – Spring подтверждает после успешного выхода из метода; при исключении решение о возврате зависит от `defaultRequeueRejected` и классификации ошибки. Например, `AmqpRejectAndDontRequeueException` исключает возврат. [Spring AMQP 3.2 Exception Handling](https://docs.spring.io/spring-amqp/reference/3.2/amqp/exception-handling.html).
 - **Ручной ACK** (`ackMode = "MANUAL"`) – даёт точный контроль над судьбой сообщения. Принципиально различаются три исхода через `Channel`: `basicAck` (успех), `basicNack(..., requeue=true)` (вернуть в очередь – для временных сбоев) и `basicNack(..., requeue=false)` (отклонить без возврата. DLQ получит сообщение при настроенном DLX и подходящем маршруте, см. Q7). Именно это разделение временных и фатальных ошибок и есть суть надёжной обработки.
 
+Ошибка может возникнуть ещё при конвертации, до вызова listener. Тогда ручной обработчик не увидит доставку. Решение принимает контейнер. В Spring AMQP 3.2 стандартный `ConditionalRejectingErrorHandler` считает типичную ошибку конвертации фатальной и по умолчанию отклоняет такую доставку без requeue даже при `MANUAL`. Новая доставка без `x-death` попадёт в DLQ при настроенном маршруте. [Обработка ошибок Spring AMQP 3.2](https://docs.spring.io/spring-amqp/reference/3.2/amqp/exception-handling.html).
+
 Режим `NONE` соответствует автоматическому подтверждению доставки самим брокером без ожидания ACK от клиента. `@SendTo` задаёт адрес для ответа, когда в запросе нет `replyTo` (см. Q10).
 
 Обычный и ручной обработчики одной очереди показаны как альтернативы. Если зарегистрировать оба, они будут конкурировать за доставки.
@@ -362,7 +377,7 @@ public class OrderProcessor {
 ## Q7. Как работает Dead Letter Queue (DLQ)?
 
 ```text
-RabbitMQ, AMQP 0-9-1, classic queue orders.queue.
+RabbitMQ 4.2, AMQP 0-9-1, classic queue orders.queue.
 A. Слушатель отклоняет доставку с requeue=false.
 B. Истекает TTL сообщения, пока оно находится в очереди.
 C. Новая публикация превышает x-max-length; overflow = drop-head.
@@ -374,9 +389,11 @@ C. Новая публикация превышает x-max-length; overflow = d
 
 RabbitMQ выполняет dead lettering при истечении TTL сообщения, отклонении с `requeue=false`, вытеснении из-за лимита длины или превышении `delivery-limit` у quorum queue. При стандартном `drop-head` переполнение вытесняет старые сообщения. Для classic queue в условии `reject-publish` отклоняет новую публикацию без отправки в DLX. В режиме `reject-publish-dlx` брокер также отправляет отклонённую публикацию в настроенный DLX. Quorum queue не поддерживает `reject-publish-dlx`.
 
-У основной очереди задают DLX и при необходимости отдельный ключ через политику либо аргументы из примера. Для попадания сообщения в DLQ нужны существующий DLX и маршрут к очереди. При `nack` с `requeue=false` без DLX сообщение отбрасывается. При отсутствии отдельного ключа RabbitMQ использует исходные ключи маршрутизации. Наличие маршрута само по себе не гарантирует доставку при сбое приёмной очереди. Для quorum queue можно отдельно настроить режим at-least-once dead lettering. [RabbitMQ Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx) · [Queue Length Limit](https://www.rabbitmq.com/docs/maxlength).
+У основной очереди задают DLX и при необходимости отдельный ключ через политику либо аргументы из примера. Для попадания сообщения в DLQ нужны существующий DLX и маршрут к очереди. При `nack` с `requeue=false` без DLX сообщение отбрасывается. При отсутствии отдельного ключа RabbitMQ использует исходные ключи маршрутизации. Наличие маршрута само по себе не гарантирует доставку при сбое приёмной очереди. Для quorum queue можно отдельно настроить режим at-least-once dead lettering. [RabbitMQ Dead Letter Exchanges](https://www.rabbitmq.com/docs/4.2/dlx) · [Queue Length Limit](https://www.rabbitmq.com/docs/4.2/maxlength).
 
 **Полезный нюанс:** при перемещении в DLQ RabbitMQ добавляет заголовок `x-death` с историей — сколько раз и почему сообщение «умирало». По нему в консьюмере DLQ видно первопричину и можно принять решение (алерт, ручной разбор, повторная отправка).
+
+Для примера RabbitMQ 4.2 используйте отдельный vhost без конфликтующих политик и объявлений. Оставьте `TopicExchange` и привязку `orders.created.#` из Q4, а объявление `orders.queue` возьмите целиком отсюда. Продюсер публикует в `orders.exchange` с ключом `orders.created.eu`. Для DLX задан другой ключ, совпадающий с привязкой DLQ.
 
 ```java
 // Конфигурация Dead Letter Exchange
@@ -395,6 +412,10 @@ public Queue ordersQueue() {
     return QueueBuilder.durable("orders.queue")
         .withArgument("x-dead-letter-exchange", "dlx")
         .withArgument("x-dead-letter-routing-key", "orders.dlq")
+        .withArgument("x-queue-type", "classic")
+        .withArgument("x-message-ttl", 60_000)
+        .withArgument("x-max-length", 2)
+        .withArgument("x-overflow", "drop-head")
         .build();
 }
 
@@ -411,6 +432,12 @@ public void processDlq(Order order,
     alertingService.notifyDlqMessage(order);
 }
 ```
+
+Проверяйте ветки по отдельности. Начинайте с пустых рабочей очереди и DLQ. На время проверки остановите автоматические слушатели обеих очередей.
+
+- **Отклонение.** Опубликуйте одно сообщение, получите его с ручным подтверждением и сразу отклоните с `requeue=false`. В DLQ заголовок `x-death` покажет причину `rejected`.
+- **TTL.** Оставьте одно сообщение в рабочей очереди без потребителя до истечения TTL в 60 секунд. В DLQ причина будет `expired`.
+- **Лимит длины.** Быстро опубликуйте три сообщения без потребителей, пока TTL ещё не истёк. В рабочей очереди останутся второе и третье, а первое уйдёт в DLQ с причиной `maxlen`. Лимит считает только готовые к доставке сообщения. В отдельном vhost с `x-overflow=reject-publish` третья публикация получит `nack` при включённых confirms. Первые две останутся в рабочей очереди.
 
 ## Q8. Как работают транзакции в Spring Messaging?
 
@@ -440,7 +467,7 @@ public void process(String orderJson) throws JsonProcessingException {
 }
 ```
 
-**RabbitMQ.** В этом отдельном примере используйте бин `transactionalRabbitTemplate` и фабрику соединений без publisher confirms. Транзакции канала и confirms относятся к разным режимам работы канала. Для публикации объекта `Order` передайте JSON-конвертер из Q11 и объявите указанный exchange и binding. `setChannelTransacted(true)` включает локальную транзакцию канала. Без активной внешней транзакции шаблон завершает транзакцию канала в рамках операции. Если на вызывающем потоке активна транзакция Spring и канал синхронизирован с ней, завершение транзакции RabbitMQ откладывается до завершения внешней транзакции. [Spring AMQP 3.2 Transactions](https://docs.spring.io/spring-amqp/reference/3.2/amqp/transactions.html).
+**RabbitMQ.** Пример запускается отдельно от Q4 и Q9. Здесь объявлен собственный `transactionalRabbitTemplate`, а его фабрика соединений настроена без publisher confirms. Бин `RabbitTemplate` приложения отключает создание стандартного шаблона Boot 3.5. Если приложению нужны оба режима, объявите оба шаблона явно, укажите нужную фабрику для каждого и внедряйте шаблоны по имени. [RabbitAutoConfiguration в Boot 3.5.16](https://raw.githubusercontent.com/spring-projects/spring-boot/v3.5.16/spring-boot-project/spring-boot-autoconfigure/src/main/java/org/springframework/boot/autoconfigure/amqp/RabbitAutoConfiguration.java). Транзакции канала и confirms относятся к разным режимам работы канала. Для публикации объекта `Order` передайте JSON-конвертер из Q11 и объявите указанный exchange и binding. `setChannelTransacted(true)` включает локальную транзакцию канала. Без активной внешней транзакции шаблон завершает транзакцию канала в рамках операции. Если на вызывающем потоке активна транзакция Spring и канал синхронизирован с ней, завершение транзакции RabbitMQ откладывается до завершения внешней транзакции. [Spring AMQP 3.2 Transactions](https://docs.spring.io/spring-amqp/reference/3.2/amqp/transactions.html).
 
 ```java
 // RabbitMQ транзакции
@@ -462,26 +489,41 @@ public void processAndPublish(OrderCommand cmd) {
 
 **Окно отказа.** Коммиты БД и канала отдельные. Если БД зафиксировалась, а коммит RabbitMQ после неё завершился ошибкой, запись в БД останется, а результат публикации может быть неизвестен.
 
-**Рекомендация:** для строгой гарантии «БД и сообщение согласованы» используют **Transactional Outbox Pattern** – сообщение пишется в таблицу-outbox в той же транзакции, что и бизнес-данные, а отдельный процесс дочитывает её и публикует в брокер. Публикация из outbox допускает повторную отправку. Потребителю нужна идемпотентная обработка.
+В Spring AMQP 3.2 ошибка коммита RabbitMQ в `afterCompletion` по умолчанию попадает в лог, а внешний вызов транзакционного метода может вернуться нормально. Повтор по исключению из этого метода такой сбой пропустит. Для явной диагностики один раз при запуске включите захват ошибки глобальным флагом. Проверку вызовите в том же потоке после возврата из прокси, когда внешняя JPA-транзакция действительно завершилась.
+
+```java
+// При запуске приложения.
+ConnectionFactoryUtils.enableAfterCompletionFailureCapture(true);
+
+// В вызывающем коде без внешней транзакции.
+orderService.processAndPublish(command);
+ConnectionFactoryUtils.checkAfterCompletion();
+```
+
+При захваченной ошибке `checkAfterCompletion()` выбросит `AfterCompletionFailedException`. К этому моменту коммит БД уже завершён. [Spring AMQP 3.2, синхронизация транзакций](https://docs.spring.io/spring-amqp/reference/3.2/amqp/transactions.html).
+
+**Transactional Outbox.** Чтобы вместе с заказом зафиксировать намерение опубликовать событие, запишите его в таблицу outbox в той же транзакции БД. Отдельный процесс читает outbox, публикует событие и отмечает отправку после подтверждения брокера. Публикация из outbox допускает повторную отправку. Потребителю нужна идемпотентная обработка.
 
 ## Q9. Что такое Publisher Confirms в RabbitMQ?
 
 ```text
-Spring AMQP 3.2, RabbitMQ. Exchange orders.exchange существует,
-единственная привязка принимает ключи orders.created.#.
+Spring AMQP 3.2, RabbitMQ 4.2. У orders.exchange одна привязка
+orders.created.# к целевой очереди. Alternate exchange и других маршрутов нет.
 Publisher confirms в режиме correlated, publisher returns и mandatory включены.
-Публикация A: orders.created.eu. Публикация B: orders.deleted.eu.
-Очередь доступна, внутреннего сбоя брокера нет.
+Публикация A: orders.created.eu. Очередь принимает A, лимит не исчерпан.
+Публикация B: orders.deleted.eu. Внутреннего сбоя брокера нет.
 Какие сигналы получит издатель и что они говорят об обработке потребителем?
 ```
 
 **Publisher Confirms** сообщают издателю результат публикации со стороны RabbitMQ. Сам возврат из `convertAndSend` такого результата не даёт.
 
-- **Confirm callback** связывает `ack` или `nack` с публикацией через `CorrelationData`. В условии A получает `ack`, B получает и `basic.return` с `NO_ROUTE`, и `ack`: брокер обработал публикацию B и установил отсутствие маршрута. При закрытии канала или соединения результат некоторых отправок может остаться неизвестным. Повтор в таком случае может создать дубликат.
+- **Confirm callback** связывает `ack` или `nack` с публикацией через `CorrelationData`. В условии A получает `ack`, B сначала получает `basic.return` с `NO_ROUTE`, затем `ack`: брокер обработал публикацию B и установил отсутствие маршрута. При закрытии канала или соединения результат некоторых отправок может остаться неизвестным. Повтор в таком случае может создать дубликат.
 - **Returns callback** получает публикацию, которую exchange не смог направить ни в одну очередь, при включённых publisher returns и флаге `mandatory`. Для одной публикации возможны и return, и положительный confirm. Отсутствие exchange приводит к ошибке канала, а не к return о ненайденной очереди.
 - **Consumer ACK** относится к обработке доставки потребителем. Publisher confirm её не подтверждает.
 
-[Spring AMQP 3.2: Confirms and Returns](https://docs.spring.io/spring-amqp/reference/3.2/amqp/template.html) · [RabbitMQ – Publisher Confirms](https://www.rabbitmq.com/docs/confirms).
+[Spring AMQP 3.2: Confirms and Returns](https://docs.spring.io/spring-amqp/reference/3.2/amqp/template.html) · [RabbitMQ 4.2, Publisher Confirms](https://www.rabbitmq.com/docs/4.2/confirms#when-will-published-messages-be-confirmed-by-the-broker).
+
+При другой топологии результат меняется. Если для `orders.exchange` настроен alternate exchange, который доставляет `orders.deleted.eu` в запасную очередь, B получит `ack` без `basic.return`. Если целевая очередь переполнена и работает в режиме `reject-publish`, маршрутизируемая A получит `nack`. [Alternate Exchanges в RabbitMQ 4.2](https://www.rabbitmq.com/docs/4.2/ae) · [Переполнение очереди в RabbitMQ 4.2](https://www.rabbitmq.com/docs/4.2/maxlength#queue-overflow-behaviour).
 
 ```yaml
 spring:
@@ -517,7 +559,7 @@ public class ReliableOrderPublisher {
 
     public void sendReliably(Order order) {
         CorrelationData correlation = new CorrelationData(UUID.randomUUID().toString());
-        rabbitTemplate.convertAndSend("orders.exchange", "orders.created",
+        rabbitTemplate.convertAndSend("orders.exchange", "orders.created.eu",
             order, correlation);
     }
 }
@@ -529,10 +571,11 @@ public class ReliableOrderPublisher {
 
 ```text
 Spring AMQP 3.2, RabbitMQ, очередь orders.requests.
-Клиент отправляет OrderRequest, сервис рассчитывает OrderResult.
-Одновременно отправлены запросы A и B. Сервис может ответить
+Клиент синхронно вызывает RabbitTemplate.convertSendAndReceive
+со стандартными настройками и без фиксированного replyAddress.
+Запросы A и B успешно маршрутизированы. Сервис может ответить
 в ином порядке или не успеть за 5 секунд.
-Как связать каждый ответ с запросом и что увидит клиент при таймауте?
+Как связать ответы с запросами? Что вернёт сам вызов при таймауте?
 ```
 
 **Request-Reply** связывает запрос через брокер с ответом сервиса. В синхронном варианте клиент блокируется до получения результата или таймаута. Асинхронное ожидание сохраняет ту же связь запроса и ответа.
@@ -572,7 +615,7 @@ public OrderResult handleRequest(OrderRequest request) {
 
 **Direct Reply-To — современный дефолт.** Актуальный `RabbitTemplate.sendAndReceive` / `convertSendAndReceive` по умолчанию использует **не** временную очередь, а механизм RabbitMQ **Direct Reply-To**: в заголовок `replyTo` подставляется псевдоочередь `amq.rabbitmq.reply-to`. Реальная очередь при этом не объявляется вовсе — брокер доставляет ответ напрямую в канал, с которого пришёл запрос. Это заметно дешевле: нет накладных расходов на создание и удаление временной очереди на каждый запрос. Spring AMQP включает Direct Reply-To автоматически, если брокер его поддерживает (RabbitMQ 3.4+); вернуться к временным очередям можно через `setUseTemporaryReplyQueues(true)`, а фиксированную reply-очередь задают через `setReplyAddress(...)` с контейнером-слушателем.
 
-**Потеря ответа и таймаут.** Direct Reply-To доставляет ответы по модели at-most-once. Брокер их не буферизует. Если соединение оборвалось после обработки заказа, клиент может остаться без ответа. По умолчанию `RabbitTemplate` ждёт ответ до 5 секунд и при истечении срока возвращает `null`. Таймаут сам по себе оставляет результат операции неизвестным. Для отдельного обнаружения отсутствующего маршрута в Spring AMQP 3.2 включите publisher returns и `mandatory`. На шаблоне request-reply без собственного `ReturnsCallback` возврат немаршрутизированного запроса приводит к `AmqpMessageReturnedException` вместо ожидания до таймаута. Для безопасного повтора передайте тот же идентификатор операции и дедуплицируйте обработку на стороне сервиса. Если ответ должен пережить разрыв соединения, рассмотрите отдельную очередь с подходящими настройками хранения и подтверждения. `AsyncRabbitTemplate` позволяет ждать ответ без блокировки потока вызывающего кода, сохраняя протокол request-reply.
+**Потеря ответа и таймаут.** Direct Reply-To доставляет ответы по модели at-most-once. Брокер их не буферизует. Если соединение оборвалось после обработки заказа, клиент может остаться без ответа. По умолчанию `RabbitTemplate` ждёт ответ до 5 секунд. На таймауте сам `convertSendAndReceive` возвращает `null`. Метод приложения `requestOrder` из листинга преобразует этот результат в `IllegalStateException`. Таймаут сам по себе оставляет результат операции неизвестным. Для отдельного обнаружения отсутствующего маршрута в Spring AMQP 3.2 включите publisher returns и `mandatory`. На шаблоне request-reply без собственного `ReturnsCallback` возврат немаршрутизированного запроса приводит к `AmqpMessageReturnedException` вместо ожидания до таймаута. Для безопасного повтора передайте тот же идентификатор операции и дедуплицируйте обработку на стороне сервиса. Если ответ должен пережить разрыв соединения, рассмотрите отдельную очередь с подходящими настройками хранения и подтверждения. `AsyncRabbitTemplate` возвращает future. Если настроить ему `receiveTimeout=5000` и ответ не придёт за 5 секунд, future завершится исключением `AmqpReplyTimeoutException`.
 
 Источники: [Spring AMQP 3.2 – Request/Reply Messaging](https://docs.spring.io/spring-amqp/reference/3.2/amqp/request-reply.html), [RabbitMQ – Direct Reply-To](https://www.rabbitmq.com/docs/direct-reply-to).
 
@@ -667,7 +710,7 @@ public void handleOrder(Order order) {
 
 **Компромисс — где живёт пауза.** Описанный `RetryTemplate` повторяет **внутри консьюмера**: поток блокируется на время backoff и не берёт другие сообщения. Для коротких пауз это нормально, для долгих — съедает пропускную способность.
 
-**Альтернатива — delayed retry на стороне брокера:** сообщение с TTL кладут в «отстойник», по истечении TTL DLX возвращает его обратно в рабочую очередь (см. Q7). Пауза реализована очередями, поток консьюмера не простаивает — это масштабируется лучше при долгих задержках между попытками.
+**Delayed retry на стороне брокера.** На длинной паузе сообщение ждёт в очереди задержки, откуда после TTL через DLX возвращается в рабочую очередь (см. Q7). Поток обработчика освобождается. Если предел в три вызова должен действовать и между доставками, храните счётчик по стабильному ID операции в долговечном хранилище. Перед вызовом обработчика атомарно резервируйте попытку. После первого и второго временного сбоя запланируйте доставку через очереди задержки на 1 и 2 секунды. На третьем сбое, при исчерпанном бюджете после повторной доставки или при неповторяемой ошибке отправьте сообщение на терминальный маршрут в DLQ без привязки обратно к рабочей очереди. Для надёжной передачи на следующие маршруты можно зафиксировать решение в outbox до ACK текущей доставки (Q8).
 
 ## Q13. Как тестировать Spring Messaging?
 
@@ -682,7 +725,7 @@ B. AMQP: тесту доступен Docker, постоянного RabbitMQ н�
 
 Выберите наблюдаемый результат теста. Чтобы проверить подключение, маршрутизацию и конвертер, отправьте сообщение через шаблон и прочитайте его из выделенной очереди с таймаутом. Чтобы проверить listener, отправьте сообщение во входную очередь и дождитесь его бизнес-эффекта, например записи в БД. У теста должен быть свой идентификатор заказа, а у ожидания – верхняя граница. Awaitility повторяет проверку до успеха или таймаута. Тест всё ещё зависит от доступности брокера и выделенного времени.
 
-**ActiveMQ Classic в Spring Boot 3.5.** Для встроенного брокера добавьте `org.apache.activemq:activemq-broker` в тестовые зависимости. Используйте тестовую конфигурацию без `spring.activemq.broker-url`: URL внешнего брокера отключает режим embedded. Пример проверяет обмен сообщением через брокер. Очередь `jms-roundtrip-test` зарезервирована для этого теста и не используется listener приложения.
+**ActiveMQ Classic в Spring Boot 3.5.** Для встроенного брокера добавьте `org.apache.activemq:activemq-broker` в тестовые зависимости. Оставьте embedded-режим включённым и используйте отдельную конфигурацию теста без `spring.activemq.broker-url`, в том числе без URL из активного профиля или окружения. URL внешнего брокера отключает embedded-режим. Пример проверяет обмен сообщением через брокер. Очередь `jms-roundtrip-test` зарезервирована для этого теста и не используется listener приложения.
 
 ```java
 @SpringBootTest(properties = "spring.jms.template.receive-timeout=5s")
@@ -712,7 +755,7 @@ class RabbitIntegrationTest {
 
     @Container
     @ServiceConnection
-    static RabbitMQContainer rabbit = new RabbitMQContainer("rabbitmq:4-management");
+    static RabbitMQContainer rabbit = new RabbitMQContainer("rabbitmq:4.2.3-management");
 
     @Autowired
     AmqpAdmin admin;
@@ -735,7 +778,26 @@ class RabbitIntegrationTest {
 }
 ```
 
-Оба теста проверяют обмен через брокер. Для проверок повторной доставки, DLQ и конкурентных обработчиков задайте топологию и условия сбоя отдельно.
+Оба теста проверяют обмен через брокер. Чтобы проверить обработчик приложения, добавьте тест ниже в `RabbitIntegrationTest`. Предполагается, что тестовый контекст содержит очередь `orders.queue`, настоящий listener, JSON-конвертер Q11 и тестовую БД. Listener сохраняет поле `id` из `Order(UUID id)` в столбец `orders.id`. Для чтения требуются настроенный `JdbcTemplate` и Awaitility.
+
+```java
+@Autowired
+JdbcTemplate jdbcTemplate;
+
+@Test
+void shouldPersistOrderFromListener() {
+    UUID orderId = UUID.randomUUID();
+    rabbitTemplate.convertAndSend("", "orders.queue", new Order(orderId));
+
+    Awaitility.await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
+        Long count = jdbcTemplate.queryForObject(
+            "select count(*) from orders where id = ?", Long.class, orderId);
+        assertEquals(1L, count.longValue());
+    });
+}
+```
+
+Метод теста выполняется без общей тестовой транзакции. Каждый опрос открывает отдельное чтение с видимостью нового коммита, например в PostgreSQL при `READ COMMITTED`. До обработки строки с этим ID нет. Если listener отключён или откатил запись, ожидание завершится по таймауту. Для проверки повторной доставки, DLQ и конкурентных обработчиков задайте отдельные условия сбоя.
 
 Документация: [Spring Boot 3.5 JMS](https://docs.spring.io/spring-boot/3.5/reference/messaging/jms.html), [Spring Boot 3.5 Testcontainers](https://docs.spring.io/spring-boot/3.5/reference/testing/testcontainers.html), [RabbitMQ default exchange](https://www.rabbitmq.com/docs/exchanges#default-exchange).
 
@@ -752,8 +814,9 @@ class RabbitIntegrationTest {
 ## Q15. Когда использовать очереди JMS или RabbitMQ, а когда Kafka?
 
 ```text
-A. Воркеры распределяют задания на создание PDF. Каждый экземпляр
-задания должен давать один бизнес-результат, в том числе после сбоя воркера.
+A. Воркеры получают задания на создание PDF с постоянным task_id.
+Один task_id должен давать один доступный PDF. Воркер может упасть
+после записи файла в объектное хранилище, до фиксации результата в БД и ACK.
 B. Биллинг и аналитика обрабатывают один поток событий независимо.
 После исправления расчёта аналитике нужно заново прочитать доступную историю.
 Что подходит для каждой задачи и какие ограничения останутся?
@@ -761,10 +824,18 @@ B. Биллинг и аналитика обрабатывают один пот
 
 Здесь сравниваем работу с обычными очередями через Spring JMS или Spring AMQP и чтение журнала через Spring for Apache Kafka.
 
-- **Очередь для работы.** Несколько воркеров могут конкурировать за сообщения одной очереди. Подтверждение завершает обработку конкретной доставки на стороне брокера. Если воркер записал результат в БД и потерял соединение до того, как RabbitMQ принял ACK, другой воркер может получить ту же задачу. Для единственного бизнес-эффекта обработчик может записать идентификатор задачи и результат в одной транзакции БД.
+- **Очередь для работы.** Несколько воркеров могут конкурировать за сообщения одной очереди. Подтверждение завершает обработку конкретной доставки на стороне брокера. Если воркер записал результат в БД и потерял соединение до того, как RabbitMQ принял ACK, другой воркер может получить ту же задачу. Если весь бизнес-эффект находится в БД, его можно зафиксировать в одной транзакции с уникальной отметкой `task_id`. Для PDF во внешнем хранилище нужен отдельный контроль записи объекта.
 - **Kafka для независимого чтения истории.** Группы потребителей ведут собственные позиции по разделам. Фиксация позиции одной группы не удаляет запись. После исправления проекции можно перечитать историю начиная с выбранного offset, пока нужные записи доступны по политике хранения. При compaction старые значения одного ключа могут исчезнуть даже в сохранённом диапазоне offset.
 
-Например, очередь подходит для распределения заданий на формирование PDF, а журнал – для восстановления отчёта по событиям заказов. Если нужен replay в RabbitMQ, рассмотрите Streams с хранением по времени или размеру. Для потоковых преобразований Kafka также предоставляет Kafka Streams. Производительность сравнивайте на целевой нагрузке с учётом размера сообщения, подтверждений, репликации и допустимой задержки.
+**PDF во внешнем хранилище.** Пусть `task_id=42` задан при создании команды. У этой команды неизменяемые входные данные и версия рендерера, которые дают один и тот же PDF. В приватном бакете все воркеры используют ключ `reports/42.pdf`. В течение периода обработки и возможной повторной доставки объект запрещено перезаписывать или удалять.
+
+1. Воркер пишет PDF через S3 `PutObject` с `If-None-Match: *`. Условие атомарно пропускает только первую запись этого ключа. Воркер падает после успешного PUT, пока в БД ещё нет записи о готовности.
+2. Брокер выдаёт ту же задачу. Новый воркер использует тот же ключ. Условный PUT получает `412 Precondition Failed`. Воркер читает уже записанный объект и сверяет его контрольную сумму с ожидаемой. После потерянного ответа на PUT воркер проверяет объект, а если его нет, повторяет условный PUT по тому же ключу. При недоступном хранилище или несовпадении суммы воркер не отмечает результат готовым.
+3. После проверки объекта воркер фиксирует `READY` и его ключ в строке с уникальным `task_id`. Повтор этого перехода с теми же данными сохраняет тот же результат. API выдаёт файл только по зафиксированной строке `READY`. Воркер подтверждает доставку после коммита. Если ACK потерялся, повтор увидит готовую строку и подтвердит доставку без новой записи PDF.
+
+В результате может быть несколько запусков обработчика, а пользователю доступен один PDF. [Условная запись Amazon S3](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html).
+
+Например, очередь подходит для распределения заданий на формирование PDF, а журнал – для восстановления отчёта по событиям заказов. Один сервис может использовать очередь команд для работы и отдельный журнал событий для аудита и повторного чтения. Если нужен replay в RabbitMQ, рассмотрите Streams с хранением по времени или размеру. Для потоковых преобразований Kafka также предоставляет Kafka Streams. Производительность сравнивайте на целевой нагрузке с учётом размера сообщения, подтверждений, репликации и допустимой задержки.
 
 Документация: [RabbitMQ Consumer Acknowledgements](https://www.rabbitmq.com/docs/confirms), [RabbitMQ Streams](https://www.rabbitmq.com/docs/streams), [Apache Kafka Topic Configs](https://kafka.apache.org/43/configuration/topic-configs/).
 
