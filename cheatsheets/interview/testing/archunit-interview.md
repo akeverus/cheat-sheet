@@ -66,6 +66,14 @@ updated: "2026-11-05"
 
 ## Q1. Что такое ArchUnit и зачем нужны юнит-тесты на архитектуру
 
+**Сценарий для самопроверки**
+
+```text
+В CI запускается JUnit. Нужно запретить зависимость домена от Spring.
+В com.shop.domain.Invoice есть поле типа org.springframework.context.ApplicationContext.
+Тест импортирует пакет com.shop.domain. Какие данные нужны проверке и как она проявится в CI?
+```
+
 `ArchUnit` — это Java-библиотека, которая позволяет проверять архитектурные ограничения проекта обычными тестами (`JUnit`, `TestNG`). Идея: архитектура — это набор правил («домен не зависит от инфраструктуры», «контроллеры не лезут в репозитории напрямую»), и эти правила можно выразить как код и прогонять в CI вместе с остальными тестами.
 
 Такие тесты — это **fitness functions** из словаря Evolutionary Architecture: автоматическая, исполняемая проверка нефункционального свойства системы (в данном случае — структурной целостности).
@@ -82,7 +90,7 @@ updated: "2026-11-05"
 @Test
 void domainShouldNotDependOnSpring() {
     JavaClasses classes = new ClassFileImporter()
-            .importPackages("com.myapp.domain");
+            .importPackages("com.shop.domain");
 
     ArchRule rule = noClasses()
             .that().resideInAPackage("..domain..")
@@ -94,11 +102,24 @@ void domainShouldNotDependOnSpring() {
 }
 ```
 
+В сценарии для нарушения достаточно самого поля `Invoice`: его тип образует ребро в байт-коде. `rule.check(classes)` бросит `AssertionError`, а JUnit отметит тест как упавший. Если этот тест обязателен в CI, сборка с нарушением не пройдёт.
+
 **Итог:** ArchUnit превращает архитектурные договорённости в тесты, которые падают при нарушении. Это дешёвая страховка от энтропии в больших долгоживущих проектах.
 
 <a id="q2"></a>
 
 ## Q2. Как ArchUnit импортирует классы: ClassFileImporter и ImportOptions
+
+**Сценарий для самопроверки**
+
+```text
+На тестовом classpath присутствуют локации пакета com.shop:
+  target/classes/com/shop/Order.class
+  target/test-classes/com/shop/OrderTest.class
+  jar:file:/opt/shared.jar!/com/shop/Shared.class
+Нужно выбрать основной исходный набор для проверки. Что прочитает импортёр
+и как ограничить первичный набор каталогом target/classes?
+```
 
 `ClassFileImporter` — точка входа для загрузки классов в модель. Он читает скомпилированный байт-код (`.class`-файлы), а не `.java`-исходники, поэтому проект должен быть собран до запуска.
 
@@ -115,9 +136,9 @@ void domainShouldNotDependOnSpring() {
 
 | Опция | Что делает |
 |-------|------------|
-| `ImportOption.Predefined.DO_NOT_INCLUDE_TESTS` | исключает тестовые классы по каталогу сборки: `target/test-classes` (Maven), `build/classes/<lang>/test` (Gradle), `out/test/classes` (IntelliJ) |
+| `ImportOption.Predefined.DO_NOT_INCLUDE_TESTS` | исключает тестовые классы по каталогу сборки: `target/test-classes` (Maven), `build/classes/<lang>/test` (Gradle), `out/test/…` (IntelliJ) |
 | `ImportOption.Predefined.DO_NOT_INCLUDE_JARS` | исключает классы из JAR-зависимостей |
-| `ImportOption.Predefined.DO_NOT_INCLUDE_ARCHIVES` | исключает JAR и другие архивы |
+| `ImportOption.Predefined.DO_NOT_INCLUDE_ARCHIVES` | исключает локации JAR и JRT (образ модулей JDK) |
 
 ```java
 JavaClasses prodClasses = new ClassFileImporter()
@@ -127,11 +148,24 @@ JavaClasses prodClasses = new ClassFileImporter()
 
 Можно написать **свою** опцию, реализовав интерфейс `ImportOption` с методом `boolean includes(Location location)` — например, исключать сгенерированные классы.
 
+В сценарии можно импортировать `target/classes` явно через `importPath(Paths.get("target/classes"))`. При импорте пакета из classpath обе опции `DO_NOT_INCLUDE_TESTS` и `DO_NOT_INCLUDE_JARS` отфильтруют показанные тестовую и JAR-локацию. `ImportOption` ограничивает первичный набор. При стандартном разрешении отсутствующие типы зависимостей всё ещё могут быть дочитаны из classpath. [ImportOption 1.3.0](https://github.com/TNG/ArchUnit/blob/v1.3.0/archunit/src/main/java/com/tngtech/archunit/core/importer/ImportOption.java), [разрешение зависимостей](https://www.archunit.org/userguide/html/000_Index.html#_configuring_the_resolution_behavior).
+
 **Подвох:** так как импортируется байт-код, нельзя «сходить» в исходники за комментариями или форматированием. Зато видны реальные зависимости после компиляции, включая те, что не очевидны в исходнике (синтетические классы, мосты).
 
 <a id="q3"></a>
 
 ## Q3. Как устроено базовое правило: classes().that().should()
+
+**Сценарий для самопроверки**
+
+```text
+Импортированы три класса. Оба класса Billing отмечены @Service. Один из них лежит вне service:
+  com.shop.service.Billing        @Service
+  com.shop.api.Billing            @Service
+  com.shop.api.Health             без @Service
+Все классы доступны импортёру. Как описать требование к пакету @Service-классов,
+когда цепочка проверит его и какой класс появится в отчёте?
+```
 
 Ядро DSL — статические фабрики из `ArchRuleDefinition`: `classes()`, `noClasses()`, `methods()`, `fields()`, `constructors()`. Дальше идёт fluent-цепочка из двух логических частей, а её результат — объект `ArchRule`, который потом применяют к классам.
 
@@ -156,6 +190,8 @@ ArchRule r2 = noClasses()
         .should().dependOnClassesThat().resideInAPackage("..api..");
 ```
 
+В сценарии `r1.check(classes)` сообщит о `com.shop.api.Billing`. `Health` не выбран селектором, а `com.shop.service.Billing` удовлетворяет условию.
+
 Полезные модификаторы:
 
 - `.because("причина")` — попадёт в текст ошибки, объясняя _зачем_ правило.
@@ -167,6 +203,25 @@ ArchRule r2 = noClasses()
 <a id="q4"></a>
 
 ## Q4. Как описать слоистую архитектуру через layeredArchitecture()
+
+**Сценарий для самопроверки**
+
+```text
+ArchUnit 1.3.0. Controller, Service и Persistence заданы пакетами
+..controller.., ..service.. и ..persistence.., каждый слой непустой.
+Входы в Controller запрещены, в Service разрешены из Controller,
+в Persistence разрешены из Service. Внутрислойные зависимости допустимы.
+Все показанные классы импортированы. Как задать ограничения и на каких
+рёбрах результат зависит от режима учёта зависимостей?
+```
+
+```mermaid
+flowchart LR
+    C["controller.OrderController"] --> S["service.OrderService"]
+    S --> P["persistence.OrderRepository"]
+    P --> S
+    U["util.OrderExport"] --> P
+```
 
 В **ArchUnit 1.3.0** фабрика `Architectures.layeredArchitecture()` сначала возвращает **`DependencySettings`**. Выбор `consideringAllDependencies()` или другого режима `considering*` даёт `LayeredArchitecture`, реализующий `ArchRule`. Начальный объект не является `DescribedPredicate` для `that()`. Так настраивают составное правило слоёв, а готовое правило отдельно применяют через `check(classes)`. [Architectures 1.3.0](https://github.com/TNG/ArchUnit/blob/v1.3.0/archunit/src/main/java/com/tngtech/archunit/library/Architectures.java).
 
@@ -188,17 +243,9 @@ ArchRule layers = layeredArchitecture()
         .whereLayer("Persistence").mayOnlyBeAccessedByLayers("Service");
 ```
 
-Здесь зафиксировано направление зависимостей: `Controller` → `Service` → `Persistence`, и обратные обращения запрещены. `mayNotBeAccessedByAnyLayer()` означает «это верхний слой, в него никто не входит».
+Здесь зафиксировано направление зависимостей: `Controller` → `Service` → `Persistence`, и обратные обращения запрещены. `mayNotBeAccessedByAnyLayer()` ограничивает входящие зависимости из других классов в выбранной области. Зависимости внутри самого слоя допустимы. Правило проверяет рёбра зависимостей байт-кода, включая типы полей и сигнатур.
 
-```mermaid
-flowchart TD
-    C["Controller<br/>..controller.."]
-    S["Service<br/>..service.."]
-    P["Persistence<br/>..persistence.."]
-    C -->|"whereLayer(Service).mayOnlyBeAccessedByLayers(Controller)"| S
-    S -->|"whereLayer(Persistence).mayOnlyBeAccessedByLayers(Service)"| P
-    P -.->|"обратная зависимость = нарушение"| S
-```
+На входном графе `persistence → service` нарушает правило в обоих режимах. `util → persistence` нарушает его при `consideringAllDependencies()`. При `consideringOnlyDependenciesInLayers()` это ребро пропускается, так как `util` вне слоёв.
 
 Нюансы:
 
@@ -212,9 +259,22 @@ flowchart TD
 
 ## Q5. Чем onionArchitecture() отличается от layeredArchitecture()
 
+**Сценарий для самопроверки**
+
+```text
+ArchUnit 1.3.0. Все перечисленные группы непустые: domainModels, domainServices,
+applicationServices, адаптеры rest и persistence. Сравните зависимости:
+  RestController → OrderApplicationService
+  OrderApplicationService → Order
+  RestController → JdbcOrderRepository
+  Order → OrderApplicationService
+Какие из них допустимы во встроенной модели onion и как задать
+такую же политику через layeredArchitecture()?
+```
+
 `onionArchitecture()` — специализированное составное правило из того же Library API для архитектуры с доменным ядром в центре и адаптерами по краям. Этот вариант близок к идее гексагональной и clean architecture, но их правила не тождественны. В отличие от линейной слойки, здесь зависимости направлены **внутрь**: внешние кольца могут зависеть от домена, а домен не зависит ни от application-сервисов, ни от адаптеров. Модель нужно сопоставить с реальными пакетами и импортированными классами. Имя необъявленного пакета само не делает его адаптером, а зависимость домена от произвольной JDK-библиотеки не становится запрещённой просто из-за её внешнего происхождения.
 
-В **1.3.0** метод принимает заранее именованные роли; ниже фрагмент создания правила, предполагающий импорт классов из всех перечисленных пакетов:
+В **1.3.0** роли задаются отдельными методами. Фрагмент предполагает импорт классов из всех перечисленных пакетов.
 
 ```java
 ArchRule onion = onionArchitecture()
@@ -240,6 +300,8 @@ ArchRule onion = onionArchitecture()
 - application-сервисы могут пользоваться доменом, но не адаптерами;
 - адаптеры (`adapter("name", ...)`) изолированы друг от друга — один адаптер не должен зависеть от другого напрямую.
 
+В сценарии допустимы первые две связи. Прямой переход из REST в persistence связывает два адаптера, а зависимость `Order → OrderApplicationService` идёт из модели во внешний слой. Через `layeredArchitecture()` можно воспроизвести ту же политику, задав соответствующие входящие ограничения для каждой роли и каждого адаптера.
+
 **Проверка полноты модели:** обязательные роли в 1.3.0 должны содержать импортированные классы. Пропущенный `domainServices` или слишком узкая область импорта может дать ошибку пустого слоя. `withOptionalLayers(true)` разрешает пустые роли, но не исправляет ошибочную модель. Если persistence adapter не объявлен, связь REST→этот пакет нельзя считать проверенной как связь двух adapters. При двух объявленных и импортированных adapters такая прямая зависимость нарушает правило.
 
 Внутри onion используется layered-проверка с `consideringAllDependencies()`: зависимости из классов вне ролей в объявленные слои тоже могут оказаться нарушениями. Утверждение «все необъявленные пакеты всегда игнорируются» неверно. Проверяйте состав импорта, роли и направление конкретной связи. [Onion implementation 1.3.0](https://github.com/TNG/ArchUnit/blob/v1.3.0/archunit/src/main/java/com/tngtech/archunit/library/Architectures.java).
@@ -247,6 +309,22 @@ ArchRule onion = onionArchitecture()
 <a id="q6"></a>
 
 ## Q6. Как обнаружить циклические зависимости через slices().beFreeOfCycles()
+
+**Сценарий для самопроверки**
+
+```text
+ArchUnit 1.3.0. Импортированы все классы на схеме. Рёбра показывают
+прямые зависимости. Для matching используется шаблон com.myapp.(*)..
+Как разобьются классы, что покажет проверка циклов и что изменит namingSlices("$1")?
+```
+
+```mermaid
+flowchart LR
+    A["com.myapp.order.api.OrderApi"] --> B["com.myapp.payment.Payment"]
+    B --> C["com.myapp.notification.Notifier"]
+    C --> D["com.myapp.order.model.Order"]
+    E["com.myapp.order.internal.Mapping"] --> D
+```
 
 Циклы между пакетами/модулями — одна из главных архитектурных болезней: они мешают выделять модули, ломают порядок сборки и затрудняют понимание кода. ArchUnit ищет их через **slices** (срезы) из `SlicesRuleDefinition`.
 
@@ -262,27 +340,33 @@ ArchRule noCycles = slices()
 - `(**)` захватывает несколько сегментов пакета. Для срезов по одному прямому подпакету достаточно `(*)`.
 - `.namingSlices("$1")` — задаёт человекочитаемые имена срезам в отчёте об ошибке: `$1`, `$2` подставляют значения капчер-групп паттерна. Ссылаться можно только на существующие группы — для `com.myapp.(*)..` доступна одна, а `"$2 of $1"` пишут при двух, как в `com.(*).(*)..`.
 
-```mermaid
-flowchart LR
-    A["order"] --> B["payment"]
-    B --> C["notification"]
-    C --> A
-    classDef cycle fill:#fdd,stroke:#c00;
-    class A,B,C cycle;
-```
+Внутри среза `order` связь `Mapping → Order` остаётся внутрисрезовой. `OrderApi` и `Order` относятся к одному срезу, хотя показанные рёбра между отдельными классами не замыкаются.
 
 На диаграмме `order → payment → notification → order` — цикл, который `beFreeOfCycles()` пометит как нарушение и перечислит все рёбра, образующие петлю.
 
 Нюансы:
 
 - Поиск циклов дороже простых правил: ArchUnit обходит граф зависимостей. На больших проектах ограничивайте срез разумным паттерном, а не всем classpath.
-- Цикл может быть «длинным» (через 4-5 пакетов) — ArchUnit найдёт и его, отчёт покажет полную цепочку.
+- Цикл через четыре или пять срезов также нарушает правило. Размер отчёта ограничивают `cycles.maxNumberToDetect` и `cycles.maxNumberOfDependenciesPerEdge`. [Настройки slices](https://www.archunit.org/userguide/html/000_Index.html#_slices).
 
 **Итог:** `slices().matching(...).should().beFreeOfCycles()` — стандартный способ держать модули ацикличными. Это часто первое правило, которое добавляют при разбиении монолита на модули.
 
 <a id="q7"></a>
 
 ## Q7. Как проверять naming conventions
+
+**Сценарий для самопроверки**
+
+```text
+Даны полные имена классов:
+  com.shop.api.UserController
+  com.shop.controller.Helper
+  com.shop.service.UserService
+  com.shop.service.UserServiceImpl
+Контроллеры должны лежать в ..controller.., там допустимы только имена
+с суффиксом Controller. Для двух @Service допустимы окончания Service и ServiceImpl.
+Какие проверки выражают оба соглашения?
+```
 
 Соглашения об именовании легко описываются связкой «селектор по имени → ожидание по пакету/аннотации». Базовые предикаты: `haveSimpleNameEndingWith`, `haveSimpleNameStartingWith`, `haveSimpleNameContaining`, `haveNameMatching` (регулярка по полному имени).
 
@@ -325,6 +409,15 @@ ArchRule serviceConventionRegex = classes()
 
 ## Q8. Какие типовые правила пишут чаще всего
 
+**Сценарий для самопроверки**
+
+```text
+ArchUnit 1.3.0. У импортированного OrderService есть поле с @Autowired.
+OrderController хранит поле типа OrderRepository и вызывает repo.save(order).
+В проекте запрещены инъекция в поля и прямые зависимости контроллеров от репозиториев.
+Что можно проверить готовым правилом, а для чего нужно правило проекта?
+```
+
 Частые правила касаются общих практик кодирования и границ конкретного проекта. Часть готовых проверок есть в `GeneralCodingRules`.
 
 - **Нет field injection** — `GeneralCodingRules.NO_CLASSES_SHOULD_USE_FIELD_INJECTION` (поля с `@Autowired` и `@Value` из Spring, `@Inject` из javax, jakarta или Guice и `@Resource` из javax/jakarta); поощряет конструкторную инъекцию.
@@ -345,6 +438,8 @@ static final ArchRule controllersDontTouchRepos = noClasses()
         .because("контроллер обязан ходить в репозиторий через сервис");
 ```
 
+В сценарии готовое правило укажет на поле с `@Autowired`. Правило проекта обнаружит и вызов `repo.save(order)`, и объявление поля типа `OrderRepository`: `dependOnClassesThat()` проверяет зависимости шире самих вызовов. [GeneralCodingRules 1.3.0](https://github.com/TNG/ArchUnit/blob/v1.3.0/archunit/src/main/java/com/tngtech/archunit/library/GeneralCodingRules.java).
+
 Ещё частые правила:
 
 - репозитории аннотированы `@Repository` и оканчиваются на `Repository`;
@@ -358,6 +453,15 @@ static final ArchRule controllersDontTouchRepos = noClasses()
 
 ## Q9. Как написать кастомное правило через ArchCondition
 
+**Сценарий для самопроверки**
+
+```text
+В com.shop.service.OrderService есть объявленное поле repo с @Autowired.
+В com.shop.service.PriceService зависимость передаётся через конструктор.
+Нужно проверить только объявленные поля классов ..service.. и показать в отчёте
+полное имя каждого поля с @Autowired. Как разделить отбор классов и проверку поля?
+```
+
 Когда встроенных предикатов не хватает, пишут своё условие — наследник `ArchCondition<T>` с методом `check(T item, ConditionEvents events)`. Внутри проверяете объект (`JavaClass`, `JavaMethod`, `JavaField`) и добавляете `SimpleConditionEvent` с вердиктом «удовлетворяет / нарушает».
 
 ```java
@@ -365,13 +469,18 @@ ArchCondition<JavaClass> notUseFieldInjection =
         new ArchCondition<>("not use field injection") {
             @Override
             public void check(JavaClass clazz, ConditionEvents events) {
-                clazz.getFields().forEach(field -> {
-                    boolean injected = field.isAnnotatedWith("org.springframework.beans.factory.annotation.Autowired");
-                    if (injected) {
-                        String msg = field.getFullName() + " использует field injection";
-                        events.add(SimpleConditionEvent.violated(field, msg));
-                    }
-                });
+                var injectedFields = clazz.getFields().stream()
+                        .filter(field -> field.isAnnotatedWith(
+                                "org.springframework.beans.factory.annotation.Autowired"))
+                        .toList();
+                if (injectedFields.isEmpty()) {
+                    events.add(SimpleConditionEvent.satisfied(
+                            clazz, clazz.getName() + " не объявляет полей с @Autowired"));
+                }
+                for (var field : injectedFields) {
+                    events.add(SimpleConditionEvent.violated(
+                            field, field.getFullName() + " использует field injection"));
+                }
             }
         };
 
@@ -380,10 +489,12 @@ ArchRule rule = classes()
         .should(notUseFieldInjection);
 ```
 
+В примере используется Java 17. `getFields()` возвращает объявленные поля, а `getAllFields()` включает унаследованные. При `rule.check(classes)` поле `OrderService.repo` попадёт в отчёт, а `PriceService` пройдёт проверку. Для запрета любых поддерживаемых видов инъекции в поля подойдёт готовое правило из Q8. [JavaClass 1.3.0](https://javadoc.io/doc/com.tngtech.archunit/archunit/1.3.0/com/tngtech/archunit/core/domain/JavaClass.html).
+
 Ключевые приёмы:
 
 - `SimpleConditionEvent.violated(item, message)` — зафиксировать нарушение; сообщение попадёт в отчёт.
-- `SimpleConditionEvent.satisfied(item, message)` — реже, для условий, где нужно явно показать выполнение.
+- `SimpleConditionEvent.satisfied(item, message)` фиксирует выполнение. Это полезно, если условие затем используют в инвертированной форме. Например, при проверке через `noClasses()` событие выполнения превращается в нарушение.
 - Условия комбинируются: `condA.and(condB)`, `condA.or(condB)`.
 - Симметрично можно описать кастомный **предикат** для `that()` через `DescribedPredicate<JavaClass>`.
 
@@ -397,6 +508,15 @@ ArchRule rule = classes()
 <a id="q10"></a>
 
 ## Q10. Как интегрировать ArchUnit с JUnit 5: @AnalyzeClasses и @ArchTest
+
+**Сценарий для самопроверки**
+
+```text
+Тест запускается через JUnit Platform. На test runtime classpath присутствуют
+archunit-junit5:1.3.0 и Jupiter. У ArchitectureTest есть два статических
+поля типа ArchRule. Нужно импортировать com.shop и выполнить оба правила.
+Какие роли у @AnalyzeClasses, @ArchTest и движков?
+```
 
 Для JUnit 5 есть отдельный артефакт `archunit-junit5`, который убирает бойлерплейт ручного импорта. Вместо `new ClassFileImporter()` в каждом тесте используется аннотация на классе.
 
@@ -423,7 +543,7 @@ class ArchitectureTest {
 
 - `@AnalyzeClasses(packages = ...)` — указывает, какие пакеты импортировать один раз для всего класса.
 - `importOptions = {...}` — те же `ImportOption`, что и в core API (часто `DoNotIncludeTests`).
-- `@ArchTest` помечает поля типа `ArchRule` (или методы `void m(JavaClasses classes)`) — движок `archunit-junit5` сам вызовет `check()` для каждого.
+- `@ArchTest` помечает поля типа `ArchRule` и методы вида `void m(JavaClasses classes)`. `ArchUnitTestEngine` вызывает `check()` для полей и передаёт импортированные классы методам.
 
 Правила можно вынести в отдельный класс-«библиотеку» и подключать через `@ArchTest static final ArchTests myRules = ArchTests.in(MyRulesLibrary.class)` (до ArchUnit 1.0 тип назывался `ArchRules`), переиспользуя один набор в нескольких модулях.
 
@@ -432,6 +552,16 @@ class ArchitectureTest {
 <a id="q11"></a>
 
 ## Q11. Как исключить тестовые классы: ImportOption.DoNotIncludeTests
+
+**Сценарий для самопроверки**
+
+```text
+ArchUnit 1.3.0. Тестовый classpath Maven содержит:
+  target/classes/com/shop/SmokeTest.class
+  target/test-classes/com/shop/Fixture.class
+Оба класса лежат в импортируемом пакете com.shop. Какие из них попадут
+в исходную коллекцию JavaClasses при ImportOption.DoNotIncludeTests?
+```
 
 По умолчанию импортёр тянет всё, что попадает под пакет, включая скомпилированные тестовые классы. Это почти всегда нежелательно: архитектурные правила пишут про **production**-код, а тесты живут по своим правилам (например, field injection в тестах допустим).
 
@@ -448,7 +578,7 @@ class ArchitectureTest { /* ... */ }
 Важные оговорки:
 
 - Фильтр работает по **расположению** скомпилированных классов, а не по имени или суффиксу `Test`. Если тестовый класс случайно собрался в `main`-каталог, он не отфильтруется.
-- Для Kotlin синтетические/inline-классы могут попадать в импорт — иногда нужна дополнительная кастомная `ImportOption`.
+- В сценарии `SmokeTest` остаётся в исходной коллекции, а `Fixture` исключается. Для нестандартного каталога используйте фильтр по его реальному пути. Kotlin-классы из обычного `build/classes/kotlin/test` покрыты тем же шаблоном Gradle. Синтетичность класса сама по себе на фильтрацию не влияет.
 - В core API ту же опцию подключают через `.withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)`.
 
 Именно так настроен ArchUnit в этом проекте — см. `LayeredArchitectureTest` ниже (Q15).
@@ -458,6 +588,16 @@ class ArchitectureTest { /* ... */ }
 <a id="q12"></a>
 
 ## Q12. Как работает кэширование импорта и производительность
+
+**Сценарий для самопроверки**
+
+```text
+ArchUnit 1.3.0, один JVM-процесс и один кэш JUnit-интеграции.
+Тесты A и B используют FOREVER, одинаковые локации и типы ImportOption.
+Тест C использует те же локации с другим типом ImportOption.
+Тест D использует настройки A с PER_CLASS. Какие импорты можно разделить
+и выполнится ли заново правило при повторном использовании JavaClasses?
+```
 
 Импорт строит модель `JavaClasses` из байт-кода; проверка правил — отдельный этап. В JUnit-интеграции **ArchUnit 1.3.0** `ClassCache` содержит кэш для текущего тест-класса и общий кэш переиспользования. Ключ общего кэша включает **набор локаций и классы `ImportOption`**, а не только URL или имя теста. При одинаковых локациях разные типы фильтров дают разные ключи. [ClassCache 1.3.0](https://github.com/TNG/ArchUnit/blob/v1.3.0/archunit-junit/src/main/java/com/tngtech/archunit/junit/internal/ClassCache.java).
 
@@ -475,15 +615,36 @@ class IsolatedArchTest { /* ... */ }
 
 Кэш не хранит готовый результат каждого `ArchRule`: одинаковый импорт не отменяет повторное выполнение условия или поиска циклов. Данные также не являются общим кэшем между отдельными процессами CI.
 
+В сценарии A и B могут получить одну модель. C имеет другой ключ, а D использует кэш своего тест-класса. Если мягкая ссылка очищена, даже A и B могут выполнить отдельные импорты.
+
 Для производительности отдельно измеряйте импорт и применение правил. Сужайте `packages` до нужной области, задавайте необходимые фильтры и проверяйте дорогие циклы на осмысленных срезах. Несколько `@ArchTest` могут использовать один импорт, а разные тест-классы с одинаковым ключом могут разделять его при `FOREVER`; универсального обещания ускорения от объединения тест-классов нет.
 
 <a id="q13"></a>
 
 ## Q13. Как встроить ArchUnit в CI
 
+**Сценарий для самопроверки**
+
+```text
+В репозитории есть @AnalyzeClasses и поля @ArchTest. CI запускает
+обычный Gradle test. Оба прогона используют JUnit Platform без фильтров.
+В A на test runtime classpath есть Jupiter и archunit-junit5-api:1.3.0.
+В B к ним добавлен archunit-junit5-engine:1.3.0.
+Что произойдёт с полями @ArchTest и как проверить результат в CI?
+```
+
+```mermaid
+flowchart LR
+    A["CI Gradle test"] --> B["JUnit Platform"]
+    B --> C["Прогон A"]
+    B --> D["Прогон B"]
+```
+
 Архитектурные проверки можно включить в обычную тестовую фазу сборки. Ручной `rule.check(classes)` выполняется внутри выбранного тестового фреймворка. Для автоматического исполнения `@AnalyzeClasses`/`@ArchTest` в JUnit Platform нужен отдельный **`ArchUnitTestEngine`** из `archunit-junit5-engine`; один Jupiter engine эти поля не исполняет. Агрегирующая зависимость `archunit-junit5:1.3.0` подключает соответствующие модули.
 
 Настройте сборку на JUnit Platform. В Gradle обычный способ — `Test.useJUnitPlatform()`, но Platform может выбрать JVM test suite или convention plugin: буквальная строка не обязательна в каждом build-файле. В данном проекте `modules/quiz-app/build.gradle.kts` содержит `useJUnitPlatform()` и зависимость ArchUnit. Для Maven нужен совместимый настроенный тестовый runner, например Surefire с поддержкой Platform. [Gradle test suites](https://docs.gradle.org/8.9/userguide/jvm_test_suite_plugin.html), [ArchUnit JUnit support](https://www.archunit.org/userguide/html/000_Index.html#_junit_support).
+
+В A аннотации и типы доступны для компиляции, но Jupiter не обнаружит поля `@ArchTest`. В B их обнаружит ArchUnit. Зелёный Gradle `test` может означать, что прошли только Jupiter-тесты. Признак корректной настройки виден в отчёте, где перечислены исполненные правила ArchUnit.
 
 ```bash
 # Maven
@@ -519,6 +680,22 @@ flowchart LR
 
 ## Q14. Как внедрить правило в легаси: FreezingArchRule
 
+**Сценарий для самопроверки**
+
+```text
+ArchUnit 1.3.0. Файловый store уже подготовлен для этого же описания правила.
+В нём записаны нарушения A и B. В первом прогоне найдены B и C,
+во втором A, B и C. Стандартный matcher различает A, B и C.
+Создание store выключено, обновление разрешено, refreeze=false.
+Что попадёт в отчёт каждого прогона и что останется в baseline?
+```
+
+```mermaid
+flowchart LR
+    A["Store: A, B"] --> B["Прогон 1: B, C"]
+    B --> C["Прогон 2: A, B, C"]
+```
+
 `FreezingArchRule` сравнивает текущие нарушения с согласованным **baseline**. Известный долг можно оставить на время, а новые нарушения правило обнаружит. Это требует подготовленного хранилища и исправной конфигурации: утверждение «первый запуск всегда проходит» не описывает стандартный файловый store **ArchUnit 1.3.0**.
 
 ```java
@@ -551,7 +728,7 @@ freeze.store.default.allowStoreCreation=true
 | `freeze.store.default.allowStoreUpdate` | `true` | Разрешить запись baseline. При `false` попытка записи даёт `StoreUpdateFailedException`, в том числе при удалении исправленного долга. |
 | `freeze.refreeze` | `false` | При `true` заменить baseline текущими нарушениями вместо обычного сравнения; это может принять новый долг. |
 
-При обычном сравнении с разрешённым обновлением исправленные нарушения вычёркиваются; их возвращение считается новым. `refreeze` и запрет записи не являются двумя равнозначными способами выключить этот «храповик». Новое правило с другой строкой описания также требует проверки baseline: запрет создания индекса сам по себе не запрещает добавление записи правила в существующий store. [FreezingArchRule 1.3.0](https://github.com/TNG/ArchUnit/blob/v1.3.0/archunit/src/main/java/com/tngtech/archunit/library/freeze/FreezingArchRule.java), [file store 1.3.0](https://github.com/TNG/ArchUnit/blob/v1.3.0/archunit/src/main/java/com/tngtech/archunit/library/freeze/TextFileBasedViolationStore.java).
+При обычном сравнении с разрешённым обновлением исправленные нарушения вычёркиваются; их возвращение считается новым. В первом прогоне сценария в отчёт попадает C, а в store остаётся B. A удаляется из baseline во время сравнения, хотя прогон завершается с ошибкой из-за C. Во втором прогоне новыми будут A и C. `refreeze` и запрет записи не являются двумя равнозначными способами выключить этот «храповик». Новое правило с другой строкой описания также требует проверки baseline: запрет создания индекса сам по себе не запрещает добавление записи правила в существующий store. [FreezingArchRule 1.3.0](https://github.com/TNG/ArchUnit/blob/v1.3.0/archunit/src/main/java/com/tngtech/archunit/library/freeze/FreezingArchRule.java), [file store 1.3.0](https://github.com/TNG/ArchUnit/blob/v1.3.0/archunit/src/main/java/com/tngtech/archunit/library/freeze/TextFileBasedViolationStore.java).
 
 ```mermaid
 flowchart TD
@@ -569,6 +746,16 @@ flowchart TD
 
 ## Q15. Что даёт jMolecules и как этот проект использует ArchUnit
 
+**Сценарий для самопроверки**
+
+```text
+Проект A помечает классы аннотациями jMolecules, например @AggregateRoot.
+В отдельном модуле quiz-app проверяются зависимости между пакетами.
+Для service требуется разрешить ссылки на api.dto и запретить ссылки
+на api.controller, api.security и api.exception. Какую роль выполняют
+аннотации, интеграция jmolecules-archunit и правила самого quiz-app?
+```
+
 **jMolecules** — библиотека от `xmolecules` для выражения архитектурных абстракций аннотациями и интерфейсами: `@AggregateRoot`, `@Entity`, `@ValueObject`, `@Repository`, аннотации слоёв/гексагона/onion. Для автоматической проверки этих ограничений подключают подходящую интеграцию.
 
 Связка с ArchUnit идёт через модуль `jmolecules-archunit`: он даёт **готовые** правила, проверяющие целостность DDD-концептов, выраженных аннотациями jMolecules.
@@ -584,7 +771,7 @@ static final ArchRule ddd = JMoleculesDddRules.all();
 Что даёт связка:
 
 - не нужно вручную описывать пакеты — роли берутся из аннотаций;
-- правила DDD (агрегаты ссылаются на другие агрегаты только по идентификатору, сущности не торчат наружу) проверяются «из коробки»;
+- в `JMoleculesDddRules.all()` входят конкретные проверки модели. Например, ссылка на другой агрегат должна проходить через идентификатор или `Association`. Отдельное правило следит, чтобы сущность использовалась внутри своего агрегата. [JMoleculesDddRules](https://github.com/xmolecules/jmolecules-integrations/blob/main/jmolecules-archunit/src/main/java/org/jmolecules/archunit/JMoleculesDddRules.java).
 - архитектурный стиль (onion/hexagonal/layered) валидируется по аннотациям, а не по соглашению об именах пакетов.
 
 **Как ArchUnit используется в этом проекте** (`cheat-sheet`). Модуль `quiz-app` содержит `LayeredArchitectureTest`, который исполняет собственный движок JUnit Platform из `archunit-junit5-engine` (`ArchUnitTestEngine`), а не Jupiter-расширение; аннотации `@AnalyzeClasses` и `@ArchTest` приходят из `archunit-junit5-api`:
@@ -606,7 +793,7 @@ class LayeredArchitectureTest {
 }
 ```
 
-Фактические правила фиксируют три границы: `domain` не зависит от `api`/`service`/`persistence`/`config`; `service` не зависит от `..api.controller..`, `..api.security..` и `..api.exception..` (зависимость от `api.dto` разрешена); `persistence` не зависит от `..api..`.
+Фактические правила фиксируют три границы: `domain` не зависит от `api`/`service`/`persistence`/`config`; `service` не зависит от `..api.controller..`, `..api.security..` и `..api.exception..` (зависимость от `api.dto` разрешена). Слой `persistence` не зависит от `..api..`. Например, `service → api.dto.OrderResponse` допустима, а `service → api.controller.OrderController` нарушает ограничение для `service`.
 
 **Вывод:** связка jMolecules и `jmolecules-archunit` позволяет проверять выраженные в коде DDD-правила. В `quiz-app` используется ArchUnit без jMolecules: три правила `noClasses()` проверяют перечисленные выше границы.
 

@@ -9,52 +9,52 @@
           "question_text": "Что такое ArchUnit и зачем нужны юнит-тесты на архитектуру",
           "options": [
             {
-              "label": "A",
               "order": 0,
-              "text": "Архитектурные ограничения `ArchUnit` проверяет отдельный внешний инструмент, который запускают вне обычных тестов JUnit.",
+              "label": "A",
+              "text": "Прочитать исходник Invoice, проверить тип поля по импорту Java и завершить JUnit-тест ошибкой при ссылке на Spring.",
               "correct": false,
               "sections": {
-                "what_actually": "Правила ArchUnit выражают обычными тестами JUnit или TestNG и гоняют в общем тест-сьюте, а не отдельным инструментом.",
-                "source_of_confusion": "Слово «архитектурные» наводит на мысль об отдельном линтере или CI-плагине вне тестов.",
-                "if_it_were_true": "Тогда терялось бы главное преимущество — правило рядом с кодом эволюционирует вместе с ним в репозитории.",
-                "how_it_should_be": "Проверка живёт юнит-тестом в проекте и запускается той же командой, что и остальные тесты."
+                "what_actually": "Импорты исходника не входят в модель ArchUnit. Объявление поля оставляет ссылку на ApplicationContext в скомпилированном Invoice, и правило зависимости видит её без анализа .java.",
+                "source_of_confusion": "Импорт Java и импорт ArchUnit называются одинаково, хотя первый помогает компилятору разрешать имена, а второй строит модель скомпилированных классов.",
+                "if_it_were_true": "При проверке директив import замена простого имени на полное могла бы скрыть нарушение. Здесь оба объявления имеют одинаковый тип поля в байт-коде.",
+                "how_it_should_be": "Для запрета фактической зависимости компилируйте классы и применяйте ArchRule к JavaClasses. Если важен стиль директив import, его проверяет отдельный анализатор исходников."
               }
             },
             {
-              "label": "B",
               "order": 1,
-              "text": "Нарушение архитектурного правила выдаёт лишь предупреждение, никак не задевая `сборку` проекта.",
-              "correct": false,
-              "sections": {
-                "what_actually": "check(classes) сигнализирует о нарушении AssertionError; при обычном запуске как тест это означает упавший тест. Решение о блокировке merge зависит от настроек CI.",
-                "source_of_confusion": "Диаграммы в Confluence лишь предупреждают, поэтому ждут того же от архитектурного правила.",
-                "if_it_were_true": "Тогда нарушения границ копились бы молча, а именно от этого ArchUnit и страхует.",
-                "how_it_should_be": "Запускайте правило как обязательную тестовую проверку и настройте CI gate отдельно; сама библиотека не управляет правами merge."
-              }
-            },
-            {
-              "label": "C",
-              "order": 2,
-              "text": "Библиотека `ArchUnit` импортирует байт-код в модель зависимостей и проверяет архитектурные правила обычными тестами.",
+              "label": "B",
+              "text": "Прочитать байт-код Invoice, проверить зависимость по типу поля и завершить JUnit-тест ошибкой при ссылке на Spring.",
               "correct": true,
               "sections": {
-                "explanation": "ArchUnit проверяет архитектурные правила обычными юнит-тестами: под капотом он разбирает байт-код (не исходники) в графовую модель JavaClass и рёбер зависимостей, а поверх неё работает fluent-DSL правил.",
-                "example": "Правило noClasses().that().resideInAPackage(\"..domain..\").should().dependOnClassesThat().resideInAPackage(\"org.springframework..\") прогоняется в CI и ломает сборку, если домен потянул зависимость на фреймворк.",
-                "when_to_apply": "Когда объясняешь суть ArchUnit — держи три опоры: правила это код, работают они по байт-коду, а нарушение падает как обычный тест.",
-                "edge_cases": "Вне поля зрения остаются связи через рефлексию, имена классов в строках и внешние конфиги — правило видит только то, что попало в импортированный байт-код.",
-                "related": "[[archunit-interview#Q2]] как импортируются классы; [[archunit-interview#Q3]] как устроено базовое правило."
+                "explanation": "ClassFileImporter строит модель JavaClass и зависимостей из class-файлов. Тип поля образует ребро от Invoice к ApplicationContext даже без вызова метода. rule.check(classes) проверяет ребро и выбрасывает AssertionError, который JUnit регистрирует как падение теста.",
+                "example": "С импортами ArchUnit, JUnit и статическим импортом noClasses проверка выглядит так. Если у Invoice есть указанное поле, отчёт назовёт его тип.\n\n```java\n@Test\nvoid domainDoesNotDependOnSpring() {\n    var classes = new ClassFileImporter().importPackages(\"com.shop.domain\");\n    noClasses().that().resideInAPackage(\"..domain..\")\n        .should().dependOnClassesThat().resideInAPackage(\"org.springframework..\")\n        .check(classes);\n}\n```",
+                "when_to_apply": "Проверяйте этим способом границу, которую можно выразить через статические ссылки. Включите тест в обязательную проверку CI, если нарушение должно блокировать слияние.",
+                "edge_cases": "Если Spring-класс назван только строкой в конфигурации и загружается через рефлексию, такого ребра в байт-коде Invoice может не быть. Для этого пути нужна проверка конфигурации или интеграционный тест.",
+                "related": "Архитектурное правило служит fitness function. Оно следит за измеримым структурным свойством, а интеграционные тесты проверяют фактическую работу собранной системы. [ArchUnit User Guide](https://www.archunit.org/userguide/html/000_Index.html#_introduction)"
               }
             },
             {
-              "label": "D",
-              "order": 3,
-              "text": "ArchUnit при импорте разбирает `исходники` Java, а не скомпилированный байт-код проекта.",
+              "order": 2,
+              "label": "C",
+              "text": "Прочитать байт-код Invoice, проверить только вызовы методов и завершить JUnit-тест успешно, пока поле не используется.",
               "correct": false,
               "sections": {
-                "what_actually": "ArchUnit разбирает именно скомпилированный байт-код, а не java-исходники, поэтому за комментариями и форматированием в исходник он не ходит.",
-                "source_of_confusion": "Правила пишут в Java-исходнике, поэтому кажется, что и анализирует ArchUnit исходный код.",
-                "if_it_were_true": "Тогда проект не пришлось бы собирать перед прогоном, ведь без .class-файлов правило работать не может.",
-                "how_it_should_be": "Импортируется байт-код после компиляции, а исходники ArchUnit не читает."
+                "what_actually": "Архитектурная зависимость включает типы полей и сигнатур. В Invoice достаточно уже объявления поля, чтобы нарушить запрет связи со Spring.",
+                "source_of_confusion": "Граф вызовов уже графа зависимостей. Его удобно использовать для проверки обращения к определённому API, но он пропускает часть структурных связей.",
+                "if_it_were_true": "Если бы проверка учитывала только вызовы, пустой Invoice с полем ApplicationContext прошёл бы. Добавление вызова метода Spring стало бы первым наблюдаемым нарушением.",
+                "how_it_should_be": "Для изоляции домена выбирайте dependOnClassesThat. Для политики об использовании конкретного метода задайте проверку вызовов отдельно."
+              }
+            },
+            {
+              "order": 3,
+              "label": "D",
+              "text": "Прочитать байт-код Invoice, проверить зависимость по типу поля и записать предупреждение при успешном завершении JUnit-теста.",
+              "correct": false,
+              "sections": {
+                "what_actually": "Обычный rule.check(classes) завершится AssertionError. Предупреждением результат станет только при явной обработке или иной политике запуска.",
+                "source_of_confusion": "Диагностику правила легко спутать с отчётом линтера, которому в CI разрешили завершаться успешно.",
+                "if_it_were_true": "Если бы check возвращал только предупреждение, JUnit засчитал бы этот метод как успешный при отсутствии других ошибок, хотя ребро найдено.",
+                "how_it_should_be": "Для блокировки нарушения отдайте JUnit исключение без подавления. Сам CI должен учитывать результат тестового этапа."
               }
             }
           ]
@@ -69,52 +69,52 @@
           "question_text": "Как ArchUnit импортирует классы: ClassFileImporter и ImportOptions",
           "options": [
             {
-              "label": "A",
               "order": 0,
-              "text": "`ClassFileImporter` читает скомпилированный байт-код, а `ImportOption` ограничивает локации для импорта.",
+              "label": "A",
+              "text": "Читать .class из трёх локаций пакета и оставить только `DO_NOT_INCLUDE_TESTS`, чтобы ограничить набор каталогом `target/classes`.",
+              "correct": false,
+              "sections": {
+                "what_actually": "Опция исключит target/test-classes, но Shared.class останется в первичном импорте из shared.jar.",
+                "source_of_confusion": "Классы JAR могут считаться внешними по отношению к модулю. Фильтр тестовых локаций этого различия не выражает.",
+                "if_it_were_true": "Если бы опция оставляла лишь основной каталог модуля, показанный JAR исчез бы из JavaClasses даже без дополнительного фильтра.",
+                "how_it_should_be": "Для точного корня используйте importPath. При выборе пакета по classpath фильтруйте тестовые локации и JAR независимыми опциями."
+              }
+            },
+            {
+              "order": 1,
+              "label": "B",
+              "text": "Читать .class из трёх локаций пакета и оставить только `DO_NOT_INCLUDE_JARS`, чтобы ограничить набор каталогом `target/classes`.",
+              "correct": false,
+              "sections": {
+                "what_actually": "Опция уберёт архив, но оба каталога Maven останутся. OrderTest.class по-прежнему участвует в первичном импорте.",
+                "source_of_confusion": "Архив и каталог легко принять за признак происхождения кода. Формат class-файла одинаков в каталогах main и test.",
+                "if_it_were_true": "Если бы отсечение архивов выбирало main source set, два обычных каталога дали бы разный результат при одном фильтре JAR.",
+                "how_it_should_be": "Выбирайте каталог main явно или добавляйте фильтр тестовых локаций. Для нестандартного пути можно реализовать includes(Location)."
+              }
+            },
+            {
+              "order": 2,
+              "label": "C",
+              "text": "Читать .class из трёх локаций пакета и ограничить разрешение отсутствующих типов, чтобы оставить только каталог `target/classes`.",
+              "correct": false,
+              "sections": {
+                "what_actually": "Разрешение отсутствующих типов запускается после выбора первичных локаций. Даже при отключённой подгрузке importPackages без фильтра выберет три показанных класса.",
+                "source_of_confusion": "Оба механизма могут читать classpath, но действуют на разных этапах. Первый собирает вход, второй пополняет сведения о ссылках из уже импортированных типов.",
+                "if_it_were_true": "Если бы настройка резолвера фильтровала начальный набор, смена резолвера удаляла бы уже выбранные из архива классы без ImportOption.",
+                "how_it_should_be": "Ограничивайте вход путём или ImportOption. Настраивайте резолвер отдельно, когда важна полнота иерархий и аннотаций ссылочных типов."
+              }
+            },
+            {
+              "order": 3,
+              "label": "D",
+              "text": "Читать .class из локаций пакета и указать importPath для `target/classes`, чтобы первичный набор ограничился этим каталогом.",
               "correct": true,
               "sections": {
-                "explanation": "ClassFileImporter — точка входа: он читает скомпилированные .class-файлы, а не .java-исходники, поэтому проект должен быть собран. Импортируют через importPackages, importPackagesOf, importClasspath или importJar.",
-                "example": "new ClassFileImporter().withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS).importPackages(\"com.myapp\") исключает стандартные тестовые локации. Это фильтр расположения, не определение production-роли по имени; затем вызывают rule.check(classes).",
-                "when_to_apply": "Когда настраиваешь импорт — сначала собери проект, затем выбери способ загрузки и опции ImportOptions под нужный scope классов.",
-                "edge_cases": "importClasspath() включает JAR-локации classpath; чтобы ограничить импорт, укажи DO_NOT_INCLUDE_JARS или другой ImportOption явно.",
-                "related": "[[archunit-interview#Q1]] что такое ArchUnit; [[archunit-interview#Q11]] как исключить тестовые классы."
-              }
-            },
-            {
-              "label": "B",
-              "order": 1,
-              "text": "`ClassFileImporter` читает исходные Java-файлы, а `ImportOption` ограничивает локации исходников для импорта.",
-              "correct": false,
-              "sections": {
-                "what_actually": "ClassFileImporter читает именно скомпилированный байт-код, поэтому без сборки проекта .class-файлов ещё нет и импортировать нечего.",
-                "source_of_confusion": "Правила пишут по исходному коду, поэтому думают, что importer читает java-файлы.",
-                "if_it_were_true": "Тогда можно было бы гонять правила без компиляции, но ArchUnit работает по байт-коду.",
-                "how_it_should_be": "Импортёр читает .class-файлы, и проект должен быть собран перед запуском правила."
-              }
-            },
-            {
-              "label": "C",
-              "order": 2,
-              "text": "`ClassFileImporter` читает байт-код, а `importClasspath()` автоматически исключает JAR-локации без `ImportOption`.",
-              "correct": false,
-              "sections": {
-                "what_actually": "Без фильтров importClasspath() импортирует доступные class-файлы из classpath, включая JAR. Для исключения архивов у ClassFileImporter явно задают DO_NOT_INCLUDE_JARS.",
-                "source_of_confusion": "В примерах из документации фильтр JAR добавляют перед вызовом importClasspath(), и его легко принять за поведение по умолчанию.",
-                "if_it_were_true": "Явный фильтр DO_NOT_INCLUDE_JARS в примере был бы лишним, но именно он ограничивает импорт.",
-                "how_it_should_be": "По умолчанию JAR доступны импорту; ненужные локации исключают через withImportOption()."
-              }
-            },
-            {
-              "label": "D",
-              "order": 3,
-              "text": "`ClassFileImporter` читает байт-код, а `ImportOption` доступен только в готовых реализациях.",
-              "correct": false,
-              "sections": {
-                "what_actually": "Свою опцию написать можно: реализуют интерфейс ImportOption с методом includes(Location), например чтобы отсечь сгенерированные классы.",
-                "source_of_confusion": "Готовых Predefined-опций хватает в типовых кейсах, поэтому кажется, что кастом недоступен.",
-                "if_it_were_true": "Тогда нельзя было бы отфильтровать специфичные локации, но ArchUnit это как раз позволяет.",
-                "how_it_should_be": "ImportOption — открытый интерфейс, и своя реализация includes(Location) вполне допустима."
+                "explanation": "importPackages ищет пакет по доступным локациям classpath. Прямой импорт каталога задаёт другой вход. В ArchUnit 1.3.0 эти границы касаются первичной коллекции, а разрешение ссылок из байт-кода может обратиться к classpath уже после её выбора.",
+                "example": "Для показанного дерева этот вызов включает Order и не включает OrderTest и Shared в исходную коллекцию.\n\n```java\nvar classes = new ClassFileImporter()\n    .importPath(Path.of(\"target/classes\"));\n```",
+                "when_to_apply": "Импортируйте конкретный путь, когда известен output проверяемого модуля. Для проверки одного пакета в нескольких модулях удобен importPackages с фильтрами локаций.",
+                "edge_cases": "В приведённом classpath сочетание DO_NOT_INCLUDE_TESTS и DO_NOT_INCLUDE_JARS даст тот же начальный набор. При появлении второго обычного каталога оба фильтра могут его пропустить, тогда как importPath продолжит читать один корень.",
+                "related": "Фильтры локаций удобно повторно использовать с @AnalyzeClasses. При ручном запуске импорт даёт JavaClasses, к которому можно применять несколько независимых правил. [ArchUnit ImportOption 1.3.0](https://github.com/TNG/ArchUnit/blob/v1.3.0/archunit/src/main/java/com/tngtech/archunit/core/importer/ImportOption.java)"
               }
             }
           ]
@@ -129,52 +129,52 @@
           "question_text": "Как устроено базовое правило: classes().that().should()",
           "options": [
             {
-              "label": "A",
               "order": 0,
-              "text": "Готовая цепочка `classes()` уже проверяет отобранные классы, и вызов check не требуется.",
+              "label": "A",
+              "text": "Выбрать классы из service в `that()`, потребовать `@Service` в `should()` и проверить через `check()`. Нарушений не будет.",
               "correct": false,
               "sections": {
-                "what_actually": "Построение цепочки правило только описывает — проверка запускается отдельным шагом check(classes) или автоматически на @ArchTest-поле.",
-                "source_of_confusion": "Fluent-цепочка выглядит как исполняемая инструкция, поэтому кажется, что проверка идёт сразу.",
-                "if_it_were_true": "Тогда нельзя было бы собрать правило один раз и применять к разным наборам классов.",
-                "how_it_should_be": "Цепочка лишь конструирует ArchRule, а классы проверяет уже вызов check()."
+                "what_actually": "Такой тест подтверждает наличие аннотации у классов внутри service. Он не выберет Billing из api, который и нарушает требование к размещению.",
+                "source_of_confusion": "Два утверждения используют одни и те же признаки, но импликация «пакет требует аннотацию» не равнозначна «аннотация требует пакет».",
+                "if_it_were_true": "При совпадении обоих множеств результаты были бы одинаковыми. В заданном наборе добавочный @Service в api различает условия.",
+                "how_it_should_be": "Назовите субъект соглашения до написания DSL. Для проверки размещения любого @Service именно аннотация задаёт выборку. Обратную политику при необходимости оформляйте отдельно."
               }
             },
             {
-              "label": "B",
               "order": 1,
-              "text": "Фабрика `noClasses()` требует, чтобы все её отобранные классы удовлетворяли условию should.",
+              "label": "B",
+              "text": "Выбрать классы с `@Service` в `that()`, потребовать пакет service в `should()` и получить нарушение api.Billing при построении цепочки.",
               "correct": false,
               "sections": {
-                "what_actually": "noClasses().that(A).should(B) означает, что ни один класс из A не должен удовлетворять B — это запрет, а не требование ко всем.",
-                "source_of_confusion": "classes() и noClasses() похожи по форме, поэтому их смысл легко перепутать.",
-                "if_it_were_true": "Тогда noClasses() дублировал бы classes() и не давал бы способа выразить запрет.",
-                "how_it_should_be": "noClasses() запрещает условие для всех отобранных, а «все обязаны» выражает classes()."
+                "what_actually": "Селектор и условие заданы верно. Построение ArchRule ещё не применяет его к JavaClasses, поэтому в этот момент отчёта нет.",
+                "source_of_confusion": "Fluent-цепочка похожа на исполнение запроса. В этом DSL она создаёт объект, который можно хранить статически и запускать с разными наборами классов.",
+                "if_it_were_true": "Если бы цепочка исполнялась сразу, при создании статического ArchRule ей пришлось бы найти модель импорта без вызова check и без движка.",
+                "how_it_should_be": "Примените готовое правило через check(classes) или пометьте поле @ArchTest при настроенном движке. Ожидайте нарушение только на этапе исполнения."
               }
             },
             {
-              "label": "C",
               "order": 2,
-              "text": "Часть `should()` отбирает подмножество классов, а that() задаёт для них условие.",
+              "label": "C",
+              "text": "Выбрать классы с `@Service` в `that()`, запретить пакет service через `noClasses()` и получить нарушение api.Billing при `check()`.",
               "correct": false,
               "sections": {
-                "what_actually": "Отбирает подмножество классов именно that(), а условие проверки задаёт should() — роли не переставлены.",
-                "source_of_confusion": "Обе части идут одной цепочкой, поэтому селектор и условие путают местами.",
-                "if_it_were_true": "Тогда правило перестало бы читаться как английское предложение «that … should …».",
-                "how_it_should_be": "that() — селектор классов, should() — условие; менять их ролями нельзя."
+                "what_actually": "С указанным положительным предикатом пакета noClasses запрещает выбранным сервисам жить в service. Нарушителем станет service.Billing.",
+                "source_of_confusion": "noClasses часто встречается в правилах границ. При переносе шаблона можно оставить прежнее отрицание и тем самым перевернуть проверку.",
+                "if_it_were_true": "Если бы noClasses с тем же should требовало выполнения предиката, замена classes на noClasses сохраняла бы отчёт и два API выражали бы одну гарантию.",
+                "how_it_should_be": "Для утверждения «каждый выбранный класс обязан выполнять условие» используйте classes(). Для запрета положительного признака используйте noClasses()."
               }
             },
             {
-              "label": "D",
               "order": 3,
-              "text": "В правиле `that()` отбирает нужные классы, а should() задаёт им условие проверки.",
+              "label": "D",
+              "text": "Выбрать классы с `@Service` в `that()`, потребовать пакет service в `should()` и получить нарушение api.Billing при `check()`.",
               "correct": true,
               "sections": {
-                "explanation": "Ядро DSL — фабрики из ArchRuleDefinition (classes(), noClasses(), methods(), fields()). Дальше цепочка that() отбирает классы-селектор, а should() задаёт условие; результат — ArchRule, который применяют через check().",
-                "example": "classes().that().areAnnotatedWith(Service.class).should().resideInAPackage(\"..service..\") — все @Service-классы обязаны лежать в пакете service, иначе правило падает.",
-                "when_to_apply": "Когда строишь правило — раздели селектор that() и условие should(), а сам прогон вынеси отдельным шагом check(classes).",
-                "edge_cases": "Само построение цепочки ничего не проверяет — правило существует до того, как ему покажут классы; проверка запускается только вызовом check() или @ArchTest.",
-                "related": "[[archunit-interview#Q1]] модель импорта; [[archunit-interview#Q7]] проверка naming через тот же DSL."
+                "explanation": "that задаёт область действия, should описывает требование. При check проверяются оба Billing. Класс из service проходит, класс из api нарушает правило. Health не входит в выборку.",
+                "example": "Вызовите правило на импортированном наборе из сценария. В отчёте будет квалифицированное имя com.shop.api.Billing.\n\n```java\nArchRule rule = classes().that().areAnnotatedWith(Service.class)\n    .should().resideInAPackage(\"..service..\")\n    .because(\"сервисы должны находиться в сервисном пакете\");\nrule.check(classes);\n```",
+                "when_to_apply": "Задавайте that по признаку классов, на которые распространяется соглашение. Добавляйте because, если из одного имени пакета причина границы неясна.",
+                "edge_cases": "Если узкий импорт пропустил все @Service, по умолчанию сработает защита от пустого набора. Разрешите пустую выборку через allowEmptyShould(true), только если отсутствие таких классов допустимо.",
+                "related": "Положительная фабрика classes проверяет обязательное свойство, а noClasses выражает запрет. Для пакетного предиката .. обозначает любое число сегментов, включая ноль. [ArchUnit Lang API](https://www.archunit.org/userguide/html/000_Index.html#_composing_class_rules)"
               }
             }
           ]
@@ -189,52 +189,52 @@
           "question_text": "Как описать слоистую архитектуру через layeredArchitecture()",
           "options": [
             {
-              "label": "A",
               "order": 0,
-              "text": "Фабрика `layeredArchitecture()` отдаёт предикат для that, а не правило, готовое к прогону.",
-              "correct": false,
-              "sections": {
-                "what_actually": "В ArchUnit 1.3.0 layeredArchitecture() возвращает builder DependencySettings, не DescribedPredicate. Выбор consideringAllDependencies() или другого режима даёт LayeredArchitecture, реализующий ArchRule.",
-                "source_of_confusion": "Метод — фабрика в fluent-стиле, поэтому его результат путают с предикатом-селектором.",
-                "if_it_were_true": "Предикат можно было бы использовать для отбора в that(); фактически начальный builder настраивает учёт зависимостей составного правила.",
-                "how_it_should_be": "Выберите режим considering*, объявите слои и ограничения; завершённое правило применяется через check(classes)."
-              }
-            },
-            {
-              "label": "B",
-              "order": 1,
-              "text": "Метод `layer().definedBy()` объявляет слой, а whereLayer задаёт, кто к нему обращается извне.",
+              "label": "A",
+              "text": "Задать входящие ограничения на слои. Ребро Persistence → Service нарушает оба режима, Util → Persistence нарушает только `consideringAllDependencies()`.",
               "correct": true,
               "sections": {
-                "explanation": "В ArchUnit 1.3.0 начальный DependencySettings требует выбора considering*. Полученный LayeredArchitecture реализует ArchRule: layer().definedBy() объявляет слой, а whereLayer() начинает настройку его ограничений, в том числе входящих зависимостей.",
-                "example": "layer(\"Service\").definedBy(\"..service..\") с whereLayer(\"Service\").mayOnlyBeAccessedByLayers(\"Controller\") фиксирует, что к сервису обращается только контроллер.",
-                "when_to_apply": "Когда описываешь классическую N-слойку — заведи слои через definedBy и закрепи направление зависимостей набором whereLayer вместо десятка noClasses.",
-                "edge_cases": "mayNotBeAccessedByAnyLayer() означает «это верхний слой, в него никто не входит»; для «свободных» пакетов важен выбор consideringAllDependencies против consideringOnlyDependenciesInLayers.",
-                "related": "[[archunit-interview#Q5]] отличие onionArchitecture; [[archunit-interview#Q3]] базовый DSL noClasses."
+                "explanation": "Фабрика layeredArchitecture() в ArchUnit 1.3.0 сначала возвращает DependencySettings. После выбора considering* задаются слои и их входящие ограничения. Persistence отсутствует в списке разрешённых источников для Service. Util вне слоёв, поэтому проверка его входа в Persistence зависит от охвата.",
+                "example": "С тем же набором классов вызов layers(…).check(classes) с первым режимом даёт два запрещённых ребра, со вторым одно. Метод построения правила можно вынести в тест, например так.\n\n```java\nstatic ArchRule layers(Architectures.LayeredArchitecture a) {\n    return a.layer(\"Controller\").definedBy(\"..controller..\")\n        .layer(\"Service\").definedBy(\"..service..\")\n        .layer(\"Persistence\").definedBy(\"..persistence..\")\n        .whereLayer(\"Controller\").mayNotBeAccessedByAnyLayer()\n        .whereLayer(\"Service\").mayOnlyBeAccessedByLayers(\"Controller\")\n        .whereLayer(\"Persistence\").mayOnlyBeAccessedByLayers(\"Service\");\n}\n```\n\nПередайте layeredArchitecture().consideringAllDependencies() либо layeredArchitecture().consideringOnlyDependenciesInLayers().",
+                "when_to_apply": "Используйте входящие ограничения, если владельцы слоя определяют перечень его допустимых клиентов. Выбирайте полный охват, если обращения из пакетов вне схемы тоже должны контролироваться.",
+                "edge_cases": "Если в объявленный слой временно не попадает ни одного импортированного класса, обязательный слой даст отдельную ошибку. Для роли, которая действительно может отсутствовать, предусмотрен optionalLayer.",
+                "related": "mayOnlyAccessLayers задаёт исходящую политику. При переходе между двумя формами полезно выписать направленные рёбра и заново учесть локации вне слоёв. [Architectures 1.3.0](https://github.com/TNG/ArchUnit/blob/v1.3.0/archunit/src/main/java/com/tngtech/archunit/library/Architectures.java)"
               }
             },
             {
-              "label": "C",
+              "order": 1,
+              "label": "B",
+              "text": "Задать исходящие ограничения с теми же списками слоёв. Ребро Controller → Service нарушает оба режима, Util → Persistence нарушает только `consideringAllDependencies()`.",
+              "correct": false,
+              "sections": {
+                "what_actually": "Списки из задачи описывают допустимых клиентов цели. Для Service разрешён источник Controller, поэтому Controller → Service допустимо. Перенос списка в исходящее условие меняет политику.",
+                "source_of_confusion": "Слова «доступен» и «получает доступ» описывают противоположные концы одной стрелки. Одинаковые имена слоя и аргумента в DSL скрывают разворот.",
+                "if_it_were_true": "Если бы допустимые источники читались как цели, легальный вызов Controller → Service оказался бы запрещённым, а перепутанное правило Service могло бы разрешить зависимость Service → Controller.",
+                "how_it_should_be": "Выберите whereLayer для цели и mayOnlyBeAccessedByLayers для списка источников. При исходящем DSL пересчитайте списки по направлению каждой стрелки."
+              }
+            },
+            {
               "order": 2,
-              "text": "Вызов `mayNotBeAccessedByAnyLayer()` значит, что слой сам никого не вызывает, оставаясь пассивным.",
+              "label": "C",
+              "text": "Задать входящие ограничения на слои. Рёбра Persistence → Service и Util → Persistence нарушают оба режима, поскольку обе цели лежат в слоях.",
               "correct": false,
               "sections": {
-                "what_actually": "mayNotBeAccessedByAnyLayer() говорит, что в слой никто не входит (это верхний слой), а не что он сам никого не вызывает.",
-                "source_of_confusion": "Формулировка «не быть доступным» читается двусмысленно, поэтому направление путают.",
-                "if_it_were_true": "Тогда нельзя было бы отметить верхний слой, к которому обращений быть не должно.",
-                "how_it_should_be": "Метод запрещает входящие обращения к слою, а исходящие вызовы он не ограничивает."
+                "what_actually": "consideringOnlyDependenciesInLayers проверяет принадлежность обоих концов к объявленным слоям. Util → Persistence отсеивается, хотя Persistence участвует в проверке.",
+                "source_of_confusion": "Импорт класса и учёт каждого его ребра в правиле слоёв представляют разные условия. Util присутствует в модели, что ещё не делает его частью слоя.",
+                "if_it_were_true": "Если бы слоя на одном конце хватало, отчёт ограниченного режима всё равно содержал бы OrderExport. Переключение режима тогда не меняло бы вывод на этом графе.",
+                "how_it_should_be": "Для контроля клиентов вне схемы используйте consideringAllDependencies. Для проверки только отношений между объявленными ролями используйте consideringOnlyDependenciesInLayers."
               }
             },
             {
-              "label": "D",
               "order": 3,
-              "text": "Каждый слой в `layeredArchitecture()` описывают вручную, десятком отдельных правил, по одному на связь.",
+              "label": "D",
+              "text": "Задать входящие ограничения на слои. Ребро Persistence → Service нарушает оба режима, Util → Persistence игнорируется обоими, поскольку Util вне слоёв.",
               "correct": false,
               "sections": {
-                "what_actually": "Именно чтобы не писать десяток отдельных noClasses-правил, слои и описывают одним составным layeredArchitecture().",
-                "source_of_confusion": "Под капотом правило раскладывается на проверки зависимостей, поэтому кажется, что их пишут руками.",
-                "if_it_were_true": "Тогда терялась бы компактность — главное преимущество layeredArchitecture над набором noClasses.",
-                "how_it_should_be": "layeredArchitecture() заменяет десяток noClasses одним правилом, а не требует их вручную."
+                "what_actually": "В режиме consideringAllDependencies входящий запрет Persistence охватывает и импортированный OrderExport. Принадлежность Util к объявленному слою для этого режима не требуется.",
+                "source_of_confusion": "Отсутствие whereLayer(\"Util\") означает, что для Util не заданы собственные ограничения. Из этого легко ошибочно вывести, что Util не может нарушить правило другого слоя.",
+                "if_it_were_true": "Если бы рёбра из Util игнорировались всегда, этот пакет оставался бы обходным путём доступа к Persistence даже после включения полного режима.",
+                "how_it_should_be": "Различайте ограничения на цели и фильтрацию рёбер. Задайте Persistence с разрешённым источником Service и выберите такой охват, при котором сторонние клиенты участвуют в проверке."
               }
             }
           ]
@@ -249,52 +249,52 @@
           "question_text": "Чем onionArchitecture() отличается от layeredArchitecture()",
           "options": [
             {
-              "label": "A",
               "order": 0,
-              "text": "В `onionArchitecture()` внешние слои ссылаются на домен, к ядру, а ядро от них независимо.",
+              "label": "A",
+              "text": "Разрешить 1, 2 и 3, запретить 4. В layered задать направление к ядру и общий внешний слой для двух адаптеров.",
+              "correct": false,
+              "sections": {
+                "what_actually": "Третья связь нарушает onion, потому что rest и persistence объявлены разными адаптерами. Связи из внешних ролей внутрь не делают соседние адаптеры взаимно доступными.",
+                "source_of_confusion": "Адаптеры рисуют на одном кольце, и диаграмма уровней подсказывает сгруппировать их в один слой. Такая группировка стирает изоляцию по имени адаптера.",
+                "if_it_were_true": "Если бы общий внешний слой сохранял все ограничения, внутрислойная связь RestController → JdbcOrderRepository оказалась бы нарушением. Обычная проверка входов в слой допускает связь внутри него.",
+                "how_it_should_be": "При воспроизведении onion выделите собственный слой для каждого адаптера и запретите входы от остальных адаптеров."
+              }
+            },
+            {
+              "order": 1,
+              "label": "B",
+              "text": "Разрешить 1, 2 и 4, запретить 3. В layered изолировать адаптеры и разрешить связи модели с application в обе стороны.",
+              "correct": false,
+              "sections": {
+                "what_actually": "Order → OrderApplicationService идёт из модели во внешнюю роль. Onion допускает ссылку application на модель, обратная стрелка нарушает указанное направление.",
+                "source_of_confusion": "Внутренние роли часто участвуют в одном сценарии исполнения. Вызов бизнес-процесса и статическую зависимость доменного типа от координатора процесса легко спутать.",
+                "if_it_were_true": "Если бы связь модели с application была двусторонней, обе ссылки Order ↔ OrderApplicationService прошли бы без сообщения, хотя зависимость ядра от application теряет изоляцию.",
+                "how_it_should_be": "Перенесите координацию во внешний слой, а обращение наружу при необходимости выразите через интерфейс, принадлежащий допустимой внутренней роли."
+              }
+            },
+            {
+              "order": 2,
+              "label": "C",
+              "text": "Разрешить 1 и 2, запретить 3 и 4. В layered задать входящие ограничения по ролям и выделить отдельный слой каждому адаптеру.",
               "correct": true,
               "sections": {
-                "explanation": "onionArchitecture() предоставляет фиксированные роли domain model, domain service, application service и именованные adapters. Проверяются зависимости между объявленными ролями; домен не должен зависеть от внешних application/adapters, но это не запрет всех JDK/library dependencies.",
-                "example": "onionArchitecture().domainModels(\"..domain.model..\").domainServices(\"..domain.service..\").applicationServices(\"..application..\").adapter(\"rest\", \"..adapter.rest..\").adapter(\"persistence\", \"..adapter.persistence..\") проверяет прямую связь двух разных объявленных adapters. Обязательные роли должны иметь импортированные классы либо быть явно optional.",
-                "when_to_apply": "Для проекта, чьи фактические роли соответствуют этой модели. Onion, hexagonal и clean architecture близки, но наборы ограничений не тождественны.",
-                "edge_cases": "Необъявленный persistence-пакет нельзя считать объявленным adapter только по его имени. Учитывайте import scope, непустые роли и осознанное withOptionalLayers; это не способ скрыть случайно пропущенный пакет.",
-                "related": "[[archunit-interview#Q4]] layeredArchitecture; [[archunit-interview#Q6]] циклы между срезами."
+                "explanation": "rest может зависеть от application, а application от модели. Два объявленных адаптера изолированы, и модель не зависит от application. Onion поставляет эту политику в готовом виде. В layered её выражают допустимыми источниками входящих связей каждой роли.",
+                "example": "Назначьте классы пяти ролям и выполните onionArchitecture().domainModels(…).domainServices(…).applicationServices(…).adapter(\"rest\", …).adapter(\"persistence\", …).check(classes). Отчёт укажет RestController → JdbcOrderRepository и Order → OrderApplicationService. В эквивалентном layered с полным охватом в слой Application допускаются адаптеры, а каждый слой адаптера закрыт для входов извне.",
+                "when_to_apply": "Применяйте onion, когда проект действительно выделяет доменную модель, доменные и прикладные сервисы и именованные адаптеры. При иных направлениях и ролях задайте ограничения явно.",
+                "edge_cases": "Слишком узкий импорт может оставить обязательную роль пустой. withOptionalLayers(true) допускает пустые роли, но не превращает необъявленный пакет в адаптер. Во встроенной проверке входы в роли из импортированных классов вне ролей также могут нарушать ограничения.",
+                "related": "Onion задаёт отношения зависимостей между ролями. Поиск циклов между модулями дополняет эти ограничения и может найти цикл внутри одной роли. [Architectures 1.3.0](https://github.com/TNG/ArchUnit/blob/v1.3.0/archunit/src/main/java/com/tngtech/archunit/library/Architectures.java)"
               }
             },
             {
-              "label": "B",
-              "order": 1,
-              "text": "Домен в `onionArchitecture()` зависит от внешних адаптеров и классов, а внешние кольца от ядра независимы.",
-              "correct": false,
-              "sections": {
-                "what_actually": "В onion зависимости идут внутрь: внешние кольца зависят от домена, а домен не зависит ни от application, ни от адаптеров.",
-                "source_of_confusion": "Внешние адаптеры видны первыми, поэтому направление зависимости мысленно разворачивают наружу.",
-                "if_it_were_true": "Тогда домен тянул бы инфраструктуру и терял независимость — ровно то, от чего onion защищает.",
-                "how_it_should_be": "Домен независим, а зависят от него внешние кольца, а не наоборот."
-              }
-            },
-            {
-              "label": "C",
-              "order": 2,
-              "text": "Роли слоёв в `onionArchitecture()` задают вручную, через whereLayer, ровно как в слоистой архитектуре.",
-              "correct": false,
-              "sections": {
-                "what_actually": "onionArchitecture() принимает заранее именованные роли (domainModels, applicationServices, adapter), а не задаётся вручную через whereLayer.",
-                "source_of_confusion": "Оба правила про слои, поэтому ручную настройку layered переносят и на onion.",
-                "if_it_were_true": "Тогда исчезла бы разница между составными правилами — у onion роли как раз встроены.",
-                "how_it_should_be": "Роли в onion фиксированы методом, а whereLayer — это про layeredArchitecture."
-              }
-            },
-            {
-              "label": "D",
               "order": 3,
-              "text": "Любой `adapter()` в onion, наравне с прочими, зависит напрямую от соседнего адаптера.",
+              "label": "D",
+              "text": "Разрешить 1 и 3, запретить 2 и 4. В layered изолировать модель от application и разрешить `REST` обращаться к persistence.",
               "correct": false,
               "sections": {
-                "what_actually": "Один адаптер не должен зависеть от другого напрямую — onion изолирует адаптеры, и такую утечку правило ловит.",
-                "source_of_confusion": "Адаптеры лежат в одном внешнем кольце, поэтому прямую связь между ними считают допустимой.",
-                "if_it_were_true": "Тогда REST-адаптер мог бы дёргать persistence напрямую — типичная утечка гексагона.",
-                "how_it_should_be": "Адаптеры изолированы друг от друга, и прямая зависимость между ними — нарушение."
+                "what_actually": "Onion разрешает ссылку application на модель. Прямая зависимость одного адаптера от другого запрещена даже при отсутствии связи с доменом.",
+                "source_of_confusion": "В линейной схеме контроллер и хранилище часто располагаются на разных уровнях. Перенос такого направления в onion упускает самостоятельность адаптеров.",
+                "if_it_were_true": "Если бы application не мог ссылаться на Order, рабочий прикладной сервис с доменным аргументом был бы отмечен как нарушитель. Одновременно прямой вызов репозитория из REST остался бы без сообщения.",
+                "how_it_should_be": "Привязывайте группы к ролям по ответственности. Для связи REST с доменной операцией направьте вызов в application, а доступ к persistence выразите через предусмотренный порт."
               }
             }
           ]
@@ -309,52 +309,52 @@
           "question_text": "Как обнаружить циклические зависимости через slices().beFreeOfCycles()",
           "options": [
             {
-              "label": "A",
               "order": 0,
-              "text": "Вызов `namingSlices()` меняет паттерн группировки классов по пакетам, а не имена срезов в итоговом отчёте.",
-              "correct": false,
-              "sections": {
-                "what_actually": "namingSlices задаёт человекочитаемые имена срезам в отчёте об ошибке, а сам паттерн среза задаётся в matching().",
-                "source_of_confusion": "И matching, и namingSlices принимают строку-паттерн, поэтому их роли смешивают.",
-                "if_it_were_true": "Тогда нельзя было бы отличить, что режет срезы, а что лишь подписывает их в отчёте.",
-                "how_it_should_be": "Паттерн среза живёт в matching(), а namingSlices только именует срезы в отчёте."
-              }
-            },
-            {
-              "label": "B",
-              "order": 1,
-              "text": "Один `slice` соответствует только отдельному классу, а не группе классов по заданному паттерну пакета.",
-              "correct": false,
-              "sections": {
-                "what_actually": "Slice — это группа классов, выделенная по паттерну пакета, а не одиночный класс.",
-                "source_of_confusion": "Слово slice звучит как «тонкий кусок», поэтому его сужают до отдельного класса.",
-                "if_it_were_true": "Тогда цикл между пакетами было бы нечем описать — циклы ищут именно между группами.",
-                "how_it_should_be": "Срез объединяет классы по сегменту пакета, а не сводится к одному классу."
-              }
-            },
-            {
-              "label": "C",
-              "order": 2,
-              "text": "Группа `(*)` в паттерне `matching()` объединяет классы по прямому подпакету для проверки циклов между срезами.",
+              "label": "A",
+              "text": "Получатся срезы order, payment и notification. Проверка найдёт цикл между ними, а `namingSlices(\"$1\")` подставит в отчёт имена срезов.",
               "correct": true,
               "sections": {
-                "explanation": "Slice объединяет классы по паттерну пакета. В matching(\"com.myapp.(*)..\") группа (*) выделяет прямой подпакет, а beFreeOfCycles() запрещает циклы между полученными группами.",
-                "example": "slices().matching(\"com.myapp.(*)..\").should().beFreeOfCycles() режет каждый подпакет com.myapp в отдельный срез и падает на цикле order → payment → notification → order.",
-                "when_to_apply": "Когда разбиваешь монолит на модули — добавь beFreeOfCycles на разумный срез, чтобы новые циклы между пакетами ломали сборку.",
-                "edge_cases": "Поиск циклов дороже простых правил: ArchUnit обходит граф, поэтому срез ограничивают паттерном, а не всем classpath; namingSlices даёт читаемые имена срезам в отчёте.",
-                "related": "[[archunit-interview#Q4]] слои через layeredArchitecture; [[archunit-interview#Q12]] стоимость дорогих правил."
+                "explanation": "Группа (*) захватывает прямой подпакет com.myapp, а хвост .. допускает его вложенные пакеты. OrderApi, Order и Mapping входят в order. Ребро из Notifier в Order замыкает цикл по срезам, хотя в графе отдельных классов оно ведёт к иной вершине, чем исходный OrderApi.",
+                "example": "Примените к классам со схемы правило со срезами. Отчёт покажет order → payment → notification → order. Связь Mapping → Order останется внутри order.\n\n```java\nslices().matching(\"com.myapp.(*)..\")\n    .namingSlices(\"$1\")\n    .should().beFreeOfCycles()\n    .check(classes);\n```",
+                "when_to_apply": "Используйте такую группировку при разбиении монолита, если границы модулей совпадают с прямыми подпакетами. Проверяйте, что импорт включает классы всех участников предполагаемого цикла.",
+                "edge_cases": "Если убрать Notifier → Order, показанная петля пропадёт. Если взять другую группу, например (**) для нескольких сегментов, состав вершин может измениться. Подстановка $2 требует второй захватывающей группы.",
+                "related": "Свободный от циклов граф может всё ещё содержать запрещённую однонаправленную связь. Слой или правило зависимостей проверяет допустимость ребра, а slices проверяет композицию рёбер. Для большого графа учитывайте настройки cycles.maxNumberToDetect и cycles.maxNumberOfDependenciesPerEdge. [ArchUnit Slices](https://www.archunit.org/userguide/html/000_Index.html#_slices)"
               }
             },
             {
-              "label": "D",
-              "order": 3,
-              "text": "Метод `beFreeOfCycles()` ищет циклы между классами без группировки в срезы, а `matching()` лишь именует их.",
+              "order": 1,
+              "label": "B",
+              "text": "Получатся срезы order, payment и notification. Проверка пройдёт, поскольку путь классов разомкнут, а `namingSlices(\"$1\")` подпишет срезы.",
               "correct": false,
               "sections": {
-                "what_actually": "matching() определяет группы классов по пакетам, а beFreeOfCycles() ищет циклы между полученными срезами.",
-                "source_of_confusion": "Название matching() похоже на настройку вывода, но оно задаёт сами границы срезов.",
-                "if_it_were_true": "Проверка строила бы одинаковый граф при любом matching(), хотя паттерн меняет состав срезов.",
-                "how_it_should_be": "Сначала задают границы срезов через matching(), затем проверяют циклы между ними."
+                "what_actually": "Группировка названа верно, но beFreeOfCycles работает на её графе. OrderApi и Order представляют одну вершину order, поэтому путь по срезам замкнут.",
+                "source_of_confusion": "При чтении схемы прежде всего видны пять классов. На этом уровне путь действительно разомкнут, что легко перенести на следующий уровень анализа.",
+                "if_it_were_true": "Если бы проверка обходила только классы, замена Order на OrderApi в последнем ребре изменила бы результат. В текущей модели оба класса уже лежат в одной вершине.",
+                "how_it_should_be": "Сверните схему до групп по matching. Уберите внутрисрезовые рёбра и ищите путь обратно к исходной группе."
+              }
+            },
+            {
+              "order": 2,
+              "label": "C",
+              "text": "Получатся срезы order, payment и notification. Проверка найдёт цикл, а `namingSlices(\"$1\")` дополнительно объединит срезы с одинаковой подписью.",
+              "correct": false,
+              "sections": {
+                "what_actually": "namingSlices настраивает отображение имён. Состав срезов определяется значениями групп matching, и переименование не меняет их рёбер.",
+                "source_of_confusion": "Оба способа используют строки и ссылки на группы. Шаблон имени легко принять за ещё одну операцию группировки.",
+                "if_it_were_true": "Если бы подпись объединяла вершины, замена $1 на одинаковую строку для всех срезов могла бы скрыть цикл. Здесь изменятся только подписи в диагностике.",
+                "how_it_should_be": "Меняйте matching или используйте собственное присваивание срезов для изменения состава графа. Имена оставьте для читаемости отчёта."
+              }
+            },
+            {
+              "order": 3,
+              "label": "D",
+              "text": "Получится по срезу на полный пакет каждого класса. Проверка пройдёт, а `namingSlices(\"$1\")` покажет имена прямых подпакетов.",
+              "correct": false,
+              "sections": {
+                "what_actually": "Шаблон захватывает один сегмент после com.myapp. Пакеты order.api, order.model и order.internal поэтому схлопываются в срез order, и проверка находит цикл.",
+                "source_of_confusion": "Хвост .. расширяет совпадение на вложенные пакеты, но он находится за границей захвата. Совпавшая часть и ключ группировки имеют разный размер.",
+                "if_it_were_true": "Если бы ключом был полный пакет, notification → order.model не вернуло бы обход в order.api, и именно этот цикл исчез бы.",
+                "how_it_should_be": "Прочтите содержимое захватывающих скобок отдельно от остального паттерна. Добавляйте сегменты в захват, только когда нужны более мелкие срезы."
               }
             }
           ]
@@ -369,52 +369,52 @@
           "question_text": "Как проверять naming conventions",
           "options": [
             {
-              "label": "A",
               "order": 0,
-              "text": "Двусторонняя проверка через `resideInAPackage` ловит чужой пакет, но лишний класс пропустит.",
+              "label": "A",
+              "text": "Проверить размещение имён *Controller в controller. Для `@Service` разрешить окончания Service и `ServiceImpl` через orShould.",
               "correct": false,
               "sections": {
-                "what_actually": "Двусторонняя проверка ловит обе ошибки — и класс не в своём пакете, и лишний класс без суффикса в пакете.",
-                "source_of_confusion": "Одно из двух правил заметнее, поэтому второй тип ошибки считают неохваченным.",
-                "if_it_were_true": "Тогда в пакет controller мог бы затесаться класс без суффикса и остаться незамеченным.",
-                "how_it_should_be": "Две симметричные проверки закрывают оба промаха, а не только неверное размещение."
+                "what_actually": "Правило от имени к пакету найдёт com.shop.api.UserController, но Helper не входит в его выборку. Ветка orShould корректно пропускает оба сервиса.",
+                "source_of_confusion": "Условие «контроллеры должны лежать здесь» легко прочитать как полный контракт пакета. На самом деле сразу требуется ещё ограничить классы, которые могут в нём находиться.",
+                "if_it_were_true": "Если бы проверка размещения заодно обеспечивала обратное соглашение, отчёт содержал бы Helper, хотя его имя не соответствует селектору.",
+                "how_it_should_be": "Добавьте отдельную проверку от пакета к суффиксу. Сервисное правило оставьте независимым и выбирайте классы по аннотации."
               }
             },
             {
-              "label": "B",
               "order": 1,
-              "text": "Предикат `haveNameMatching()` ждёт регулярку по квалифицированному имени, а не пакетный шаблон.",
+              "label": "B",
+              "text": "Проверить размещение *Controller и обратное требование к controller. Для `@Service` потребовать одновременно окончания Service и `ServiceImpl` через andShould.",
+              "correct": false,
+              "sections": {
+                "what_actually": "Два правила для контроллеров закрывают оба направления. Однако имена UserService и UserServiceImpl удовлетворяют разным условиям, и оба упадут при конъюнкции.",
+                "source_of_confusion": "Список допустимых окончаний иногда воспринимают как список проверок, которые надо пройти всем. В этой задаче требуется одно совпадение из двух.",
+                "if_it_were_true": "Если бы оба имени одновременно имели оба окончания, один и тот же хвост строки должен был бы заканчиваться и на Service, и на Impl.",
+                "how_it_should_be": "Выразите допустимые варианты через orShould либо один точный regex. andShould оставьте для независимых обязательных свойств, например суффикса и аннотации."
+              }
+            },
+            {
+              "order": 2,
+              "label": "C",
+              "text": "Проверить размещение *Controller и обратное требование к controller. Для `@Service` разрешить окончания Service и `ServiceImpl` через orShould.",
               "correct": true,
               "sections": {
-                "explanation": "Naming-соглашения описывают связкой «селектор по имени → ожидание по пакету или аннотации». Базовые предикаты: haveSimpleNameEndingWith, haveSimpleNameStartingWith, haveSimpleNameContaining и haveNameMatching — регулярка по полному имени класса.",
-                "example": "classes().that().haveSimpleNameEndingWith(\"Controller\").should().resideInAPackage(\"..controller..\") плюс обратное правило ловят и класс не в том пакете, и класс без суффикса.",
-                "when_to_apply": "Для naming-соглашений выберите нужное направление имя→пакет и при необходимости обратное. Разрешённые суффиксы можно выразить orShould либо одним подходящим regex.",
-                "edge_cases": "haveNameMatching принимает java.util.regex по полному имени, а не пакетную нотацию: точка-точка как «любой пакет» работает только внутри resideInAPackage.",
-                "related": "[[archunit-interview#Q3]] базовый DSL; [[archunit-interview#Q8]] типовые правила и суффиксы."
+                "explanation": "Отбор по суффиксу проверяет положение UserController. Отбор по пакету проверяет имя Helper. В сервисном правиле два допустимых суффикса образуют дизъюнкцию, поэтому оба @Service проходят.",
+                "example": "Этот набор правил сообщит о com.shop.api.UserController и com.shop.controller.Helper. Сервисное правило не добавит нарушений.\n\n```java\nclasses().that().haveSimpleNameEndingWith(\"Controller\")\n    .should().resideInAPackage(\"..controller..\").check(classes);\nclasses().that().resideInAPackage(\"..controller..\")\n    .should().haveSimpleNameEndingWith(\"Controller\").check(classes);\nclasses().that().areAnnotatedWith(Service.class)\n    .should().haveSimpleNameEndingWith(\"Service\")\n    .orShould().haveSimpleNameEndingWith(\"ServiceImpl\").check(classes);\n```\n\nЗапускайте их как отдельные тесты, чтобы падение первой проверки не помешало увидеть результат второй.",
+                "when_to_apply": "Добавляйте обе проверки, если пакет зарезервирован под один тип компонентов и все такие компоненты должны находиться именно там. Если в пакете разрешены помощники, обратное ограничение нужно уточнять.",
+                "edge_cases": "Имя UserServiceImpl проходит условие ServiceImpl, а проверка только окончания Service его отвергнет. Оба окончания также выражает haveNameMatching(\".*Service(Impl)?\") по полному имени.",
+                "related": "haveNameMatching использует java.util.regex. Запись ..controller.. выражает пакетный паттерн в resideInAPackage, а точки в регулярном выражении работают по правилам regex. [ArchUnit ClassesShould 1.3.0](https://github.com/TNG/ArchUnit/blob/v1.3.0/archunit/src/main/java/com/tngtech/archunit/lang/syntax/elements/ClassesShould.java)"
               }
             },
             {
-              "label": "C",
-              "order": 2,
-              "text": "Метод `haveNameMatching()` понимает и пакетную нотацию, где две точки значат любой пакет.",
-              "correct": false,
-              "sections": {
-                "what_actually": "haveNameMatching принимает регулярное выражение java.util.regex, а не пакетную нотацию с двумя точками.",
-                "source_of_confusion": "И пакетные паттерны, и regex — это строки с точками, поэтому их синтаксис путают.",
-                "if_it_were_true": "Тогда «..» означало бы «любой пакет» и в имени класса, но это работает лишь в resideInAPackage.",
-                "how_it_should_be": "haveNameMatching — это regex по полному имени, а «..» живёт только в пакетных предикатах."
-              }
-            },
-            {
-              "label": "D",
               "order": 3,
-              "text": "Условие `haveSimpleNameEndingWith(\"Service\")` принимает оба имени, UserService и UserServiceImpl, без дополнительной ветки orShould.",
+              "label": "D",
+              "text": "Проверить размещение *Controller и обратное требование к controller. Для `@Service` использовать единственный суффикс Service, который покрывает и `ServiceImpl`.",
               "correct": false,
               "sections": {
-                "what_actually": "UserServiceImpl оканчивается на Impl, поэтому конкретное условие haveSimpleNameEndingWith(\"Service\") его отвергает.",
-                "source_of_confusion": "Общий префикс двух имён ошибочно принимают за общий суффикс.",
-                "if_it_were_true": "EndsWith проверял бы начало имени и принимал бы Impl как окончание Service, хотя сравнивается именно последний фрагмент.",
-                "how_it_should_be": "Для двух разрешённых окончаний используйте составное условие либо подходящий regex; одной проверки EndingWith(\"Service\") недостаточно."
+                "what_actually": "Двусторонняя политика для контроллеров выражена правильно. UserServiceImpl завершает имя подстрокой Impl и не удовлетворяет проверке окончания Service.",
+                "source_of_confusion": "Оба допустимых имени содержат Service. Проверку вхождения легко спутать с проверкой хвоста строки.",
+                "if_it_were_true": "Если бы EndingWith работал как contains, вместе с UserServiceImpl прошли бы и UserServiceBackup или UserServiceFactory.",
+                "how_it_should_be": "Проверяйте разрешённые окончания явно. Сопоставление по вхождению уместно только там, где важен фрагмент в любой позиции имени."
               }
             }
           ]
@@ -429,52 +429,52 @@
           "question_text": "Какие типовые правила пишут чаще всего",
           "options": [
             {
-              "label": "A",
               "order": 0,
-              "text": "Часто требуют field injection готовым `NO_CLASSES_SHOULD_USE_FIELD_INJECTION`, а прямые вызовы репозиториев из контроллеров запрещают отдельным правилом.",
+              "label": "A",
+              "text": "Поле с `@Autowired` проверить готовым правилом. Границу контроллеров выразить запретом вызова методов репозитория, чтобы охватить и save, и тип поля.",
               "correct": false,
               "sections": {
-                "what_actually": "Готовое правило запрещает field injection, а не требует его; запрет прямой зависимости контроллера от репозитория пишут отдельно.",
-                "source_of_confusion": "Двойное отрицание в имени NO_CLASSES_SHOULD_USE_FIELD_INJECTION сбивает направление проверки.",
-                "if_it_were_true": "Набор GeneralCodingRules поощрял бы инъекцию в поля, хотя правило специально её выявляет.",
-                "how_it_should_be": "NO_CLASSES_SHOULD_USE_FIELD_INJECTION запрещает внедрение через поля."
+                "what_actually": "Готовое правило найдёт поле OrderService. Запрет только вызовов методов найдёт save, но пропустит тип OrderRepository, если вызов убрать.",
+                "source_of_confusion": "В примере объявление поля и вызов присутствуют одновременно. Срабатывание теста на одном ребре не доказывает, что проверяются оба.",
+                "if_it_were_true": "Если бы проверка вызовов учитывала объявления, контроллер с одним параметром OrderRepository или полем этого типа падал бы даже без вызова методов.",
+                "how_it_should_be": "Используйте правило прямых зависимостей для изоляции типов, а проверку вызовов оставьте для политики вокруг конкретного метода."
               }
             },
             {
-              "label": "B",
               "order": 1,
-              "text": "Часто разрешают бросать `Exception` и `Throwable` через `GeneralCodingRules`, а прямые зависимости контроллеров от репозиториев запрещают отдельным правилом.",
-              "correct": false,
-              "sections": {
-                "what_actually": "GeneralCodingRules содержит правило NO_CLASSES_SHOULD_THROW_GENERIC_EXCEPTIONS, запрещающее бросать обобщённые исключения.",
-                "source_of_confusion": "Название набора не раскрывает, какие именно практики он запрещает.",
-                "if_it_were_true": "Правило NO_CLASSES_SHOULD_THROW_GENERIC_EXCEPTIONS противоречило бы назначению набора.",
-                "how_it_should_be": "Готовое правило запрещает обобщённые исключения; границу контроллеров и репозиториев проверяют отдельно."
-              }
-            },
-            {
-              "label": "C",
-              "order": 2,
-              "text": "Часто запрещают field injection готовым `GeneralCodingRules`, но прямой доступ контроллеров к репозиториям считают допустимым и не проверяют.",
-              "correct": false,
-              "sections": {
-                "what_actually": "В описанном примере архитектуры контроллерам запрещают напрямую зависеть от репозиториев; для этого пишут отдельное правило.",
-                "source_of_confusion": "Готовые GeneralCodingRules покрывают общие практики, из-за чего можно забыть о правилах границ конкретного проекта.",
-                "if_it_were_true": "Приведённое в теории правило controllersDontTouchRepos было бы ненужным.",
-                "how_it_should_be": "Общие правила дополняют проверкой прямой зависимости контроллера от репозитория."
-              }
-            },
-            {
-              "label": "D",
-              "order": 3,
-              "text": "Часто запрещают field injection готовым `GeneralCodingRules.NO_CLASSES_SHOULD_USE_FIELD_INJECTION` и прямую зависимость контроллеров от репозиториев отдельным правилом.",
+              "label": "B",
+              "text": "Поле с `@Autowired` проверить готовым правилом. Границу контроллеров выразить запретом прямых зависимостей, чтобы охватить и save, и тип поля.",
               "correct": true,
               "sections": {
-                "explanation": "Типовые проверки включают готовые правила GeneralCodingRules для field injection, стандартных потоков и обобщённых исключений. Границы слоёв, например запрет прямой зависимости контроллера от репозитория, выражают отдельным правилом проекта.",
-                "example": "@ArchTest static final ArchRule r = NO_CLASSES_SHOULD_USE_FIELD_INJECTION подключает готовое правило, поощряющее конструкторную инъекцию, одной строкой.",
-                "when_to_apply": "Выбирай готовые правила GeneralCodingRules по соглашениям проекта и добавляй отдельные проверки реальных границ между его слоями.",
-                "edge_cases": "NO_CLASSES_SHOULD_USE_FIELD_INJECTION ловит поля с @Autowired, @Value, @Inject и @Resource; отдельно часто требуют @Repository-суффикс и запрет зависимости DTO на persistence.",
-                "related": "[[archunit-interview#Q3]] как записать своё правило; [[archunit-interview#Q9]] кастомное условие вместо готового."
+                "explanation": "NO_CLASSES_SHOULD_USE_FIELD_INJECTION проверяет поддерживаемые аннотации на полях. Для пакетов проекта noClasses с dependOnClassesThat проверяет статическую зависимость шире вызовов. В сценарии она остаётся даже после удаления repo.save, пока у контроллера есть поле OrderRepository.",
+                "example": "Примените оба правила независимо к одному импорту. Если контроллер и репозиторий лежат в показанных здесь пакетах, первое отметит поле OrderService, второе отметит тип поля и вызов.\n\n```java\n@ArchTest\nstatic final ArchRule noFieldInjection = NO_CLASSES_SHOULD_USE_FIELD_INJECTION;\n\n@ArchTest\nstatic final ArchRule controllersAvoidRepositories = noClasses()\n    .that().resideInAPackage(\"..controller..\")\n    .should().dependOnClassesThat().resideInAPackage(\"..repository..\");\n```",
+                "when_to_apply": "Используйте библиотечное правило, если набор распознаваемых аннотаций соответствует соглашению проекта. Описывайте границу по фактическим пакетам или признакам ролей контроллера и репозитория.",
+                "edge_cases": "В 1.3.0 готовая проверка распознаёт, в частности, @Autowired, @Value, поддерживаемые @Inject и @Resource. Для внутренней аннотации инъекции может понадобиться своё условие. Контроллер, который зависит от сервиса, а тот от репозитория, не нарушает запрет именно прямого ребра.",
+                "related": "В GeneralCodingRules есть отдельные проверки стандартных потоков, java.util.logging и обобщённых исключений. Ни одна из них не задаёт структуру пакетов конкретного приложения. [GeneralCodingRules 1.3.0](https://github.com/TNG/ArchUnit/blob/v1.3.0/archunit/src/main/java/com/tngtech/archunit/library/GeneralCodingRules.java)"
+              }
+            },
+            {
+              "order": 2,
+              "label": "C",
+              "text": "Поле с `@Autowired` проверить готовым правилом. Границу контроллеров выразить запретом наследования от репозитория, чтобы охватить и save, и тип поля.",
+              "correct": false,
+              "sections": {
+                "what_actually": "Контроллер хранит репозиторий и вызывает его метод. Эти связи не требуют наследовать тип репозитория, поэтому проверка наследования может дать зелёный результат.",
+                "source_of_confusion": "Наследование действительно образует сильную зависимость между типами. Однако оно представляет только один из способов появления ребра в байт-коде.",
+                "if_it_were_true": "Если бы проверка наследования видела композицию, класс с полем OrderRepository регистрировался бы как его подтип даже при отсутствии extends или implements.",
+                "how_it_should_be": "Для запрета связей между ролями проверяйте dependOnClassesThat. Для запрета расширять конкретный тип выбирайте предикат наследования."
+              }
+            },
+            {
+              "order": 3,
+              "label": "D",
+              "text": "Поле с `@Autowired` проверить запретом аннотации на классе. Границу контроллеров выразить запретом прямых зависимостей, чтобы охватить и save, и тип поля.",
+              "correct": false,
+              "sections": {
+                "what_actually": "Часть про зависимость контроллера работает. Аннотация из условия относится к полю, поэтому проверка аннотаций самого OrderService её пропустит.",
+                "source_of_confusion": "У классов, полей и методов общая модель проверок аннотаций. Важно, какой объект выбран предикатом.",
+                "if_it_were_true": "Если бы аннотация поля автоматически считалась аннотацией владельца, запрет на уровне класса сработал бы и на поле repo, и на другие аннотированные члены.",
+                "how_it_should_be": "Выберите готовое правило field injection или проверяйте сами поля. Привязывайте ограничение к тому элементу, на котором расположен проверяемый признак."
               }
             }
           ]
@@ -489,52 +489,52 @@
           "question_text": "Как написать кастомное правило через ArchCondition",
           "options": [
             {
-              "label": "A",
               "order": 0,
-              "text": "Кастомное условие наследует `ArchCondition`, переопределяя метод check с параметрами item и events.",
+              "label": "A",
+              "text": "Отобрать сервисы через `that()`, проверить `getAllFields()` и добавить violated с полным именем каждого поля с `@Autowired`.",
+              "correct": false,
+              "sections": {
+                "what_actually": "Для OrderService результат будет виден, но getAllFields включает унаследованные поля. Правило выйдет за требование об объявленных полях.",
+                "source_of_confusion": "В прикладном коде наследуемое поле доступно в экземпляре подкласса. При проверке структуры важно отличать присутствие члена у типа от его объявления в этом типе.",
+                "if_it_were_true": "Если бы getAllFields возвращал только объявления, поле BaseService.repo не появилось бы при проверке подкласса. Этот пример различает два метода.",
+                "how_it_should_be": "Используйте getFields для локальных объявлений. Расширяйте обход до getAllFields, когда политика явным образом распространяется на унаследованные члены."
+              }
+            },
+            {
+              "order": 1,
+              "label": "B",
+              "text": "Отобрать сервисы через `that()`, проверить `getFields()` и добавить satisfied с полным именем каждого поля с `@Autowired`.",
+              "correct": false,
+              "sections": {
+                "what_actually": "В положительном classes().should(condition) событие satisfied означает соблюдение. OrderService.repo будет помечено как успешное, и ожидаемое нарушение не появится.",
+                "source_of_confusion": "У обоих фабричных методов одинаковая форма аргументов. Можно передать убедительный текст и при этом записать противоположный вердикт.",
+                "if_it_were_true": "Если бы одного текста хватало для падения, события satisfied с любым сообщением о проблеме попали бы в отчёт нарушений. На деле определяющим остаётся тип события.",
+                "how_it_should_be": "Для условия «не объявлять поля с @Autowired» фиксируйте violated по каждому такому полю. Для успешных случаев можно добавлять satisfied, особенно если условие затем инвертируется."
+              }
+            },
+            {
+              "order": 2,
+              "label": "C",
+              "text": "Отобрать сервисы через `that()`, проверить `getFields()` и добавить violated с полным именем каждого поля с `@Autowired`.",
               "correct": true,
               "sections": {
-                "explanation": "Когда встроенных предикатов не хватает, пишут наследника ArchCondition<T> с методом check(T item, ConditionEvents events). Внутри проверяют объект и добавляют SimpleConditionEvent.violated или satisfied с вердиктом.",
-                "example": "new ArchCondition<>(\"not use field injection\"){ public void check(JavaClass c, ConditionEvents e){ ... e.add(SimpleConditionEvent.violated(field, msg)); }} фиксирует нарушение с сообщением в отчёт.",
-                "when_to_apply": "Когда правило специфично для домена или требует логики вне DSL (разбор сигнатур, атрибутов аннотаций) — опускайся до ArchCondition.",
-                "edge_cases": "Не плоди кастом там, где хватает classes().that().should(): условия комбинируются через and/or, а симметричный кастомный предикат для that() пишут через DescribedPredicate.",
-                "related": "[[archunit-interview#Q3]] базовый DSL; [[archunit-interview#Q8]] готовые правила до кастома."
+                "explanation": "that выбирает JavaClass по пакету. ArchCondition<JavaClass> обходит только объявления и привязывает сообщение к JavaField. Это даёт диагностику com.shop.service.OrderService.repo. Конструкторное внедрение PriceService не создаёт поля с указанной аннотацией.",
+                "example": "В Java 17 подключите условие к правилу classes().that().resideInAPackage(\"..service..\").should(noAutowiredFields) и вызовите check(classes). Для данных из задачи нарушением будет только repo.\n\n```java\nArchCondition<JavaClass> noAutowiredFields = new ArchCondition<>(\"avoid @Autowired fields\") {\n    @Override\n    public void check(JavaClass type, ConditionEvents events) {\n        var fields = type.getFields().stream()\n            .filter(f -> f.isAnnotatedWith(\n                \"org.springframework.beans.factory.annotation.Autowired\"))\n            .toList();\n        if (fields.isEmpty()) {\n            events.add(SimpleConditionEvent.satisfied(type, type.getName()));\n        }\n        for (var field : fields) {\n            events.add(SimpleConditionEvent.violated(field, field.getFullName()));\n        }\n    }\n};\n```",
+                "when_to_apply": "Пишите ArchCondition, если важны нестандартный признак или точная диагностика, например имя каждого поля и значение атрибута его аннотации. Если хватает типовой проверки field injection, используйте библиотечное правило.",
+                "edge_cases": "Если требуется проверять унаследованные поля, перейдите к getAllFields и определите, по какому владельцу выдавать диагностику. Иначе одно объявление может повториться в отчётах нескольких подклассов.",
+                "related": "DescribedPredicate отвечает за отбор, ArchCondition за вердикт и события. Условия можно комбинировать через and и or. Явное событие satisfied полезно, когда выполняемое условие превращается в запрет через noClasses(). [JavaClass 1.3.0](https://javadoc.io/doc/com.tngtech.archunit/archunit/1.3.0/com/tngtech/archunit/core/domain/JavaClass.html)"
               }
             },
             {
-              "label": "B",
-              "order": 1,
-              "text": "Нарушение внутри условия фиксирует вызов `SimpleConditionEvent.satisfied()`, добавляющий запись в отчёт.",
-              "correct": false,
-              "sections": {
-                "what_actually": "Нарушение фиксируют вызовом SimpleConditionEvent.violated, а satisfied применяют реже — чтобы явно показать выполнение условия.",
-                "source_of_confusion": "Оба метода — фабрики события, поэтому violated и satisfied легко перепутать.",
-                "if_it_were_true": "Если для реально нарушающего объекта добавить только satisfied, положительная проверка не получит событие нарушения от этого вызова. Поэтому сообщение о нарушении регистрируют через violated.",
-                "how_it_should_be": "Нарушение регистрирует violated(item, message), а satisfied лишь помечает выполнение."
-              }
-            },
-            {
-              "label": "C",
-              "order": 2,
-              "text": "Кастомный предикат для `that()` описать нельзя, доступны лишь встроенные предикаты отбора.",
-              "correct": false,
-              "sections": {
-                "what_actually": "Кастомный предикат для that() описать можно — симметрично условию, через DescribedPredicate<JavaClass>.",
-                "source_of_confusion": "Кастомные условия на слуху, поэтому кастомный предикат считают недоступным.",
-                "if_it_were_true": "Тогда сложный отбор классов пришлось бы делать только встроенными предикатами.",
-                "how_it_should_be": "that() принимает и свой DescribedPredicate, а не только предопределённые предикаты."
-              }
-            },
-            {
-              "label": "D",
               "order": 3,
-              "text": "Операторы `and` и or для условий отсутствуют, каждое условие проверяется полностью изолированно.",
+              "label": "D",
+              "text": "Отобрать через `that()` только сервисы с `@Autowired` на классе, проверить `getFields()` и добавить violated с полным именем поля.",
               "correct": false,
               "sections": {
-                "what_actually": "Условия комбинируются операторами condA.and(condB) и condA.or(condB) — их можно объединять, а не только применять по отдельности.",
-                "source_of_confusion": "Каждое условие пишется самостоятельным объектом, поэтому композицию считают невозможной.",
-                "if_it_were_true": "Тогда сложные проверки нельзя было бы собрать из простых условий.",
-                "how_it_should_be": "Условия объединяют через and и or, получая составную проверку из нескольких."
+                "what_actually": "Из условия известно об аннотации на repo, а не на OrderService. Отбор по аннотации класса легко исключит сам проверяемый пример до вызова условия.",
+                "source_of_confusion": "Готовый метод areAnnotatedWith звучит так, будто он ищет аннотацию в пределах класса. Он проверяет аннотации самого отбираемого элемента.",
+                "if_it_were_true": "Если бы селектор класса смотрел на его поля, OrderService автоматически попал бы в выборку. Без этого свойства правило может получить пустой набор и завершиться отдельной ошибкой.",
+                "how_it_should_be": "Отбирайте сервисы по пакету. Проверяйте аннотацию там, где она объявлена, и создавайте событие на поле."
               }
             }
           ]
@@ -549,52 +549,52 @@
           "question_text": "Как интегрировать ArchUnit с JUnit 5: @AnalyzeClasses и @ArchTest",
           "options": [
             {
-              "label": "A",
               "order": 0,
-              "text": "Движок JUnit требует вручную вызывать `check()` у каждого объявленного поля с правилом.",
+              "label": "A",
+              "text": "`@AnalyzeClasses` задаёт импорт com.shop, а Jupiter обнаруживает и выполняет оба поля `@ArchTest` на общей модели.",
               "correct": false,
               "sections": {
-                "what_actually": "Движок archunit-junit5 сам вызывает check() для каждого @ArchTest-поля, вручную дёргать проверку не нужно.",
-                "source_of_confusion": "Привычка к ручному rule.check() из core API переносится и на интеграцию с JUnit.",
-                "if_it_were_true": "Тогда пропадало бы удобство интеграции — движок как раз берёт вызов check на себя.",
-                "how_it_should_be": "check() вызывает движок автоматически, разработчик лишь объявляет @ArchTest-поле."
+                "what_actually": "Jupiter выполняет собственные тесты JUnit. Поля @ArchTest обнаруживает ArchUnitTestEngine, зарегистрированный в той же JUnit Platform.",
+                "source_of_confusion": "Оба движка участвуют в одном запуске, и их отчёты видны рядом. Из общего раннера не следует общая поддержка аннотаций.",
+                "if_it_were_true": "Если бы Jupiter исполнял поля, удаление ArchUnitTestEngine с сохранением API не изменило бы число этих архитектурных тестов.",
+                "how_it_should_be": "Оставьте Jupiter для его тестов и используйте ArchUnit engine для @ArchTest. Проверяйте, что оба правила отражены в отчёте запуска."
               }
             },
             {
-              "label": "B",
               "order": 1,
-              "text": "Аннотацией `@ArchTest` помечают методы и обходят стороной статические поля типа ArchRule.",
-              "correct": false,
-              "sections": {
-                "what_actually": "@ArchTest помечает статические поля типа ArchRule и методы void m(JavaClasses) — не только методы.",
-                "source_of_confusion": "Тесты привычно оформляют методами, поэтому поле-правило воспринимают как невозможное.",
-                "if_it_were_true": "Тогда правила нельзя было бы держать константами и переиспользовать между модулями.",
-                "how_it_should_be": "@ArchTest работает и на static final поле ArchRule, а не исключительно на методе."
-              }
-            },
-            {
-              "label": "C",
-              "order": 2,
-              "text": "Аннотация `@AnalyzeClasses` задаёт импорт, а JUnit Platform исполняет правила `@ArchTest` без ручного check().",
+              "label": "B",
+              "text": "`@AnalyzeClasses` задаёт импорт com.shop, а `ArchUnitTestEngine` обнаруживает и выполняет оба поля `@ArchTest` на общей модели.",
               "correct": true,
               "sections": {
-                "explanation": "Интеграция archunit-junit5 запускает правила через JUnit Platform: @AnalyzeClasses задаёт область импорта, а @ArchTest отмечает поля или методы с проверками. Для каждого правила не требуется вручную вызывать check().",
-                "example": "@AnalyzeClasses(packages=\"com.myapp\", importOptions={ImportOption.DoNotIncludeTests.class}) с @ArchTest static final ArchRule ... делает каждое правило отдельным тестом в отчёте.",
-                "when_to_apply": "Когда пишешь архитектурные тесты под JUnit 5 — вынеси импорт в @AnalyzeClasses и оформляй правила @ArchTest-полями, а не создавай importer в каждом методе.",
-                "edge_cases": "Правила выносят в класс-библиотеку и подключают через @ArchTest static final ArchTests = ArchTests.in(MyRules.class); до ArchUnit 1.0 тип назывался ArchRules.",
-                "related": "[[archunit-interview#Q2]] ручной импорт через ClassFileImporter; [[archunit-interview#Q11]] опция DoNotIncludeTests."
+                "explanation": "JUnit Platform предоставляет запуск для нескольких движков. ArchUnitTestEngine использует @AnalyzeClasses для области импорта, а @ArchTest для обнаружения полей и методов. Для поля ArchRule движок вызывает check с импортированными JavaClasses.",
+                "example": "В классе с @AnalyzeClasses(packages = \"com.shop\") пометьте оба static final ArchRule аннотацией @ArchTest. Если одно правило выявляет недопустимое ребро, оно отображается неуспешным, а второе может пройти в том же запуске.",
+                "when_to_apply": "Используйте интеграцию, когда несколько правил применяются к одному импорту и нужны отдельные результаты. Добавляйте importOptions к @AnalyzeClasses для явной границы, например для исключения тестовых локаций.",
+                "edge_cases": "Для процедурной проверки @ArchTest можно поставить на метод void checkSomething(JavaClasses classes). Движок передаст модель, а метод сам вызовет нужную проверку. Для обычного поля ArchRule вызов делает движок.",
+                "related": "ArchTests.in(MyRules.class) позволяет переиспользовать набор полей и методов в нескольких модулях. До версии 1.0 тип назывался ArchRules. При ручном использовании ArchUnit core достаточно импортировать классы и вызвать check внутри обычного Jupiter-теста. [ArchUnit JUnit Support](https://www.archunit.org/userguide/html/000_Index.html#_junit_support)"
               }
             },
             {
-              "label": "D",
-              "order": 3,
-              "text": "Каждое поле `@ArchTest` само создаёт ClassFileImporter и заново импортирует пакеты перед проверкой правила.",
+              "order": 2,
+              "label": "C",
+              "text": "`@AnalyzeClasses` задаёт импорт com.shop, а `ArchUnitTestEngine` обнаруживает только методы. Для обоих полей разработчик должен добавить ручные вызовы.",
               "correct": false,
               "sections": {
-                "what_actually": "Импорт делает @AnalyzeClasses один раз на класс, а @ArchTest-поля лишь переиспользуют уже импортированные классы.",
-                "source_of_confusion": "Каждый @ArchTest виден как отдельный тест, поэтому ему приписывают и собственный импорт.",
-                "if_it_were_true": "Тогда терялся бы смысл кэшированного импорта — движок импортирует пакеты однократно.",
-                "how_it_should_be": "Пакеты импортирует @AnalyzeClasses, а @ArchTest только применяет к ним правило."
+                "what_actually": "Аннотация @ArchTest рассчитана и на поля ArchRule. В сценарии при разметке полей движок сам выполнит каждое правило.",
+                "source_of_confusion": "В JUnit привычны тестовые методы с телом, поэтому статическое поле кажется лишь материалом для будущего теста.",
+                "if_it_were_true": "Если бы движок поддерживал только методы, ArchitectureTest с двумя размеченными полями не имел бы исполняемых проверок до добавления методов.",
+                "how_it_should_be": "Размечайте самостоятельные правила как @ArchTest static final ArchRule. Метод с параметром JavaClasses оставляйте для проверки, которую удобнее выразить процедурно."
+              }
+            },
+            {
+              "order": 3,
+              "label": "D",
+              "text": "`@AnalyzeClasses` задаёт импорт com.shop, а `ArchUnitTestEngine` выполняет оба поля `@ArchTest`, повторно импортируя пакет перед каждым правилом.",
+              "correct": false,
+              "sections": {
+                "what_actually": "Поля исполняются отдельно, но в пределах тестового класса используют модель из кэша импорта. Два результата не требуют двух полных сканирований.",
+                "source_of_confusion": "Каждое правило видно отдельным тестом, что может напоминать независимую подготовку фикстуры для каждого метода.",
+                "if_it_were_true": "Если бы перед каждым полем создавался новый импорт, добавление третьего поля с теми же настройками добавило бы ещё один полный обход class-файлов.",
+                "how_it_should_be": "Задавайте область импорта один раз на класс через @AnalyzeClasses. Разносите проверки по разным импортам, если им действительно нужны разные локации или фильтры."
               }
             }
           ]
@@ -609,52 +609,52 @@
           "question_text": "Как исключить тестовые классы: ImportOption.DoNotIncludeTests",
           "options": [
             {
-              "label": "A",
               "order": 0,
-              "text": "Собранный в основном каталоге тестовый класс тоже будет исключён опцией `DoNotIncludeTests`, поскольку его имя заканчивается на Test.",
+              "label": "A",
+              "text": "Оба класса останутся, поскольку фильтр учитывает тестовые аннотации, которых в условии не указано.",
               "correct": false,
               "sections": {
-                "what_actually": "Тестовый класс, случайно собранный в main-каталог, не отфильтруется — фильтр смотрит на расположение, а не на роль класса.",
-                "source_of_confusion": "Кажется, что опция «понимает» тестовую природу класса независимо от каталога сборки.",
-                "if_it_were_true": "Тогда достаточно было бы имени, но опция ориентируется на каталог скомпилированного класса.",
-                "how_it_should_be": "Класс из main-каталога опция пропустит, ведь она фильтрует по расположению .class."
+                "what_actually": "Место компиляции Fixture совпадает с типовым Maven test output. Отсечение происходит по пути без чтения его аннотаций.",
+                "source_of_confusion": "Инструмент запуска JUnit может искать тестовые аннотации. ImportOption работает раньше и решает, какие локации читать.",
+                "if_it_were_true": "Если бы фильтр искал @Test, вспомогательный Fixture без тестовых методов остался бы в начальном наборе. Именно такой класс из test output должен исчезнуть.",
+                "how_it_should_be": "Для исключения целого source set используйте фильтрацию локаций. Для отбора по аннотации сначала импортируйте классы и добавьте that к правилу."
               }
             },
             {
-              "label": "B",
               "order": 1,
-              "text": "Фильтр `DoNotIncludeTests` отбирает классы по месту их компиляции, а имя самого класса ему не важно.",
+              "label": "B",
+              "text": "Оба класса исключатся, поскольку фильтр учитывает и суффикс Test, и каталог `target/test-classes`.",
+              "correct": false,
+              "sections": {
+                "what_actually": "Условие по каталогу верно для Fixture. SmokeTest из target/classes остаётся, поскольку имя класса не участвует в этом предопределённом фильтре.",
+                "source_of_confusion": "В тестовых раннерах нередко есть шаблоны обнаружения классов по имени. Declarations класса в импортируемом байт-коде и запуск тестов здесь обслуживают разные задачи.",
+                "if_it_were_true": "Если бы хватало суффикса или пути, production-класс SmokeTest из main был бы исключён и архитектурная проверка пропустила бы его зависимости.",
+                "how_it_should_be": "Проверяйте фактический путь class-файла. Если конкретный production-тип нужно исключить по имени, сузьте область отдельного правила явно."
+              }
+            },
+            {
+              "order": 2,
+              "label": "C",
+              "text": "Останется Fixture, поскольку фильтр исключает классы с суффиксом Test, сохраняя обычные имена.",
+              "correct": false,
+              "sections": {
+                "what_actually": "В стандартной Maven раскладке результат обратный. SmokeTest прошёл фильтр локаций, а Fixture лежит в отфильтрованном каталоге.",
+                "source_of_confusion": "Имя SmokeTest похоже на имя теста, тогда как Fixture выглядит нейтрально. Называние и source set в данном случае специально разошлись.",
+                "if_it_were_true": "При фильтрации по имени переименование Fixture в FixtureTest изменило бы результат без перемещения файла. DoNotIncludeTests ведёт себя одинаково для обоих имён в test-classes.",
+                "how_it_should_be": "Полагайтесь на нормальные каталоги сборки либо задайте ImportOption, учитывающую фактический нестандартный путь."
+              }
+            },
+            {
+              "order": 3,
+              "label": "D",
+              "text": "Останется `SmokeTest`, поскольку фильтр исключает локацию `target/test-classes` независимо от имени класса.",
               "correct": true,
               "sections": {
-                "explanation": "По умолчанию импортёр тянет и скомпилированные тестовые классы, а архитектурные правила пишут про production-код. ImportOption.DoNotIncludeTests исключает классы из тестовых каталогов сборки по их расположению.",
-                "example": "@AnalyzeClasses(packages=\"com.myapp\", importOptions={ImportOption.DoNotIncludeTests.class}) отсекает target/test-classes и build/classes/java/test, оставляя только production-классы.",
-                "when_to_apply": "Когда правило широкое и не сузило область через that() — включай DoNotIncludeTests, иначе оно начнёт срабатывать на коде самих тестов.",
-                "edge_cases": "Фильтр работает по расположению .class, а не по имени или суффиксу Test: тестовый класс, случайно собранный в main-каталог, не отфильтруется; для Kotlin иногда нужна своя ImportOption.",
-                "related": "[[archunit-interview#Q2]] способы импорта; [[archunit-interview#Q10]] та же опция в @AnalyzeClasses."
-              }
-            },
-            {
-              "label": "C",
-              "order": 2,
-              "text": "Опция `DoNotIncludeTests` отбрасывает классы по суффиксу Test в имени, а каталог сборки не важен.",
-              "correct": false,
-              "sections": {
-                "what_actually": "DoNotIncludeTests отсекает классы по каталогу сборки (target/test-classes, build/classes/java/test), а не по суффиксу Test в имени.",
-                "source_of_confusion": "Тесты узнают по суффиксу Test, поэтому и фильтр считают работающим по имени.",
-                "if_it_were_true": "Тогда тестовый класс без суффикса Test не отфильтровался бы, но опцию это не смущает.",
-                "how_it_should_be": "Опция фильтрует по расположению .class-файла, а имя и суффикс она не смотрит."
-              }
-            },
-            {
-              "label": "D",
-              "order": 3,
-              "text": "Без `DoNotIncludeTests` импортёр молча пропускает тестовые классы, а в модель попадает только production.",
-              "correct": false,
-              "sections": {
-                "what_actually": "Без DoNotIncludeTests импортёр по умолчанию тянет и тестовые классы, а не пропускает их.",
-                "source_of_confusion": "От архитектурного инструмента ждут фокуса на production, поэтому тесты мысленно исключают заранее.",
-                "if_it_were_true": "Тогда широкое правило не давало бы ложных срабатываний на field injection в тестах.",
-                "how_it_should_be": "По умолчанию тесты попадают в импорт, и отсекает их именно DoNotIncludeTests."
+                "explanation": "В ArchUnit 1.3.0 DoNotIncludeTests проверяет Location. target/classes не совпадает с шаблоном тестового вывода Maven, а target/test-classes совпадает. Начальный набор содержит SmokeTest, но не Fixture.",
+                "example": "На classpath из задачи вызов new ClassFileImporter().withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS).importPackages(\"com.shop\") даст из этих двух классов только com.shop.SmokeTest. Переименование Fixture не изменит результат.",
+                "when_to_apply": "Добавляйте фильтр, если архитектурные правила относятся к коду основного source set, а runner помещает и основной, и тестовый вывод в один classpath.",
+                "edge_cases": "Типовой build/classes/kotlin/test поддерживается шаблоном Gradle. При нестандартной директории проверьте её реальную локацию и при необходимости реализуйте includes(Location). Тесты, ошибочно собранные в main, этим фильтром не отсеются.",
+                "related": "В @AnalyzeClasses указывается класс ImportOption.DoNotIncludeTests.class. Фильтр ограничивает начальный импорт, а обращение резолвера к ссылочному типу остаётся отдельным этапом. [ImportOption 1.3.0](https://github.com/TNG/ArchUnit/blob/v1.3.0/archunit/src/main/java/com/tngtech/archunit/core/importer/ImportOption.java)"
               }
             }
           ]
@@ -669,52 +669,52 @@
           "question_text": "Как работает кэширование импорта и производительность",
           "options": [
             {
-              "label": "A",
               "order": 0,
-              "text": "Настройка `CacheMode.PER_CLASS` переиспользует уже импортированные классы между всеми тестовыми классами в проекте.",
-              "correct": false,
-              "sections": {
-                "what_actually": "PER_CLASS кэширует классы только в пределах одного тест-класса и другим их не отдаёт — переиспользует между классами как раз FOREVER.",
-                "source_of_confusion": "Оба режима про кэш, поэтому область их действия легко перепутать.",
-                "if_it_were_true": "Тогда исчезла бы разница между режимами, а PER_CLASS нужен именно для изоляции.",
-                "how_it_should_be": "Между тест-классами переиспользует FOREVER, а PER_CLASS ограничен одним классом."
-              }
-            },
-            {
-              "label": "B",
-              "order": 1,
-              "text": "Кэшированный импорт `ArchUnit` закреплён за именем конкретного тестового класса и локаций не учитывает.",
-              "correct": false,
-              "sections": {
-                "what_actually": "В JUnit integration 1.3.0 есть кэш внутри тест-класса и общий переиспользуемый кэш. Ключ общего кэша включает набор локаций и классы ImportOption.",
-                "source_of_confusion": "Кэш заметен на уровне класса, поэтому его ключом ошибочно считают имя класса.",
-                "if_it_were_true": "Разные тест-классы с одинаковыми локациями и фильтрами не могли бы делить импорт; режим FOREVER допускает такое переиспользование.",
-                "how_it_should_be": "Различайте per-class cache и shared cache по locations плюс ImportOption types; поведение custom ImportOption должно быть стабильным."
-              }
-            },
-            {
-              "label": "C",
-              "order": 2,
-              "text": "Кэш `ArchUnit` хранит итог каждого правила, поэтому при тех же локациях даже поиск циклов повторно не выполняется.",
-              "correct": false,
-              "sections": {
-                "what_actually": "ClassCache переиспользует импортированную модель классов, а не результаты проверки каждого ArchRule. Правила применяются к этой модели отдельно.",
-                "source_of_confusion": "Кэширование дорогого импорта смешивают с кэшированием всех последующих вычислений.",
-                "if_it_were_true": "Повторное правило не анализировало бы модель и не строило бы собственный результат; ClassCache хранит JavaClasses, а не такие результаты.",
-                "how_it_should_be": "Сужайте импорт и дорогие правила отдельно. Совпадение ключа импорта не отменяет выполнение beFreeOfCycles()."
-              }
-            },
-            {
-              "label": "D",
-              "order": 3,
-              "text": "Режим `CacheMode.FOREVER` допускает общий импорт между тест-классами при совпадении локаций и типов ImportOption.",
+              "label": "A",
+              "text": "A и B могут разделить модель, у C другой ключ, у D кэш своего класса. Правило каждый раз выполняется на полученной модели.",
               "correct": true,
               "sections": {
-                "explanation": "JUnit integration 1.3.0 кэширует JavaClasses внутри тест-класса и может переиспользовать их между классами в режиме FOREVER. Общий ключ включает locations и типы ImportOption; PER_CLASS не использует этот общий кэш.",
-                "example": "Два @AnalyzeClasses с одинаковыми locations и importOptions могут делить импорт при FOREVER. При тех же locations и разных типах ImportOption общий ключ другой.",
-                "when_to_apply": "Оцените фактический scope, фильтры и стоимость импорта. PER_CLASS подходит для ограничения переиспользования; имя режима FOREVER не гарантирует удержание данных независимо от памяти.",
-                "edge_cases": "Общий cache 1.3.0 использует soft values. Custom ImportOption одного типа должен давать стабильный результат для каждой Location, иначе кэш может переиспользовать неподходящую модель; правила всё равно выполняются отдельно.",
-                "related": "[[archunit-interview#Q6]] дорогой поиск циклов; [[archunit-interview#Q10]] интеграция с JUnit 5."
+                "explanation": "В 1.3.0 общий кэш FOREVER сопоставляет запросы по набору локаций и классам ImportOption. У C другой тип фильтра, поэтому совпадения нет. PER_CLASS для D не обращается к этому общему кэшу. Значение кэша содержит импорт, а исполнение ArchRule идёт отдельно.",
+                "example": "Если A импортировал пакеты и его модель ещё удерживается, B с тем же ключом может получить её без повторного разбора байт-кода. Даже если A и B используют одно и то же правило beFreeOfCycles(), при исполнении каждого теста проверка циклов пройдёт заново.",
+                "when_to_apply": "Рассматривайте общий кэш, когда несколько тест-классов проверяют один и тот же набор классов и требуют одинаковой фильтрации. Измеряйте импорт и вычисление правил отдельно, прежде чем объединять тест-классы ради скорости.",
+                "edge_cases": "Общий кэш использует мягкие ссылки, поэтому даже A и B иногда заново импортируют классы. Между JVM-процессами CI кэш не переносится. Пользовательский ImportOption должен давать стабильный ответ для данной Location, поскольку состояние фильтра не входит в ключ.",
+                "related": "PER_CLASS полезен для ограничения области переиспользования. Несколько @ArchTest одного класса всё равно используют один импорт, но дорогие правила, например обход графа циклов, оцениваются отдельно. [ClassCache 1.3.0](https://github.com/TNG/ArchUnit/blob/v1.3.0/archunit-junit/src/main/java/com/tngtech/archunit/junit/internal/ClassCache.java)"
+              }
+            },
+            {
+              "order": 1,
+              "label": "B",
+              "text": "A, B и C могут разделить модель по локациям, у D кэш своего класса. Правило каждый раз выполняется на полученной модели.",
+              "correct": false,
+              "sections": {
+                "what_actually": "У C другой тип ImportOption и поэтому другой ключ общего кэша. Одинаковые URL сами по себе недостаточны для переиспользования импорта.",
+                "source_of_confusion": "Сканирование начинается со списка локаций, так что этот список выглядит естественным ключом. Фильтры могут превратить один набор URL в два разных набора классов.",
+                "if_it_were_true": "Если бы ключ состоял лишь из URL, результат A с тестовыми классами мог бы быть ошибочно выдан C, который исключает тестовые локации.",
+                "how_it_should_be": "Сверяйте набор локаций и типы фильтров. Для изменяемого фильтра обеспечьте стабильные настройки и определите границу переиспользования."
+              }
+            },
+            {
+              "order": 2,
+              "label": "C",
+              "text": "A, B и D могут разделить модель по локациям и фильтрам, у C другой ключ. Правило каждый раз выполняется на полученной модели.",
+              "correct": false,
+              "sections": {
+                "what_actually": "PER_CLASS обходит общий кэш даже при совпадении остальных параметров. Модель D остаётся доступна правилам самого D.",
+                "source_of_confusion": "Параметры импорта D совпадают с A. Этого хватило бы для двух запросов FOREVER, но область переиспользования определяется отдельно.",
+                "if_it_were_true": "Если бы D получал модель A, замена FOREVER на PER_CLASS не изолировала бы импорт этого класса от остального сьюта.",
+                "how_it_should_be": "Сначала определяйте режим каждого тест-класса, затем сравнивайте ключи только там, где разрешён общий кэш."
+              }
+            },
+            {
+              "order": 3,
+              "label": "D",
+              "text": "A и B могут разделить модель, у C другой ключ, у D кэш своего класса. При общем импорте B получит готовый результат правила A.",
+              "correct": false,
+              "sections": {
+                "what_actually": "Модель переиспользуется, результат ArchRule не хранится в ClassCache. B запускает проверку, даже если получил тот же экземпляр JavaClasses.",
+                "source_of_confusion": "Стоимость импорта и стоимость обхода графа складываются в одно время теста. Экономию на первом этапе легко принять за экономию на обоих.",
+                "if_it_were_true": "Если бы вердикт был кэширован, счётчик вызовов пользовательского условия не увеличился бы в B после запуска A с тем же правилом и импортом.",
+                "how_it_should_be": "Сокращайте стоимость импорта настройками classpath и ImportOption. Оптимизируйте обход зависимостей отдельно, например ограничивая анализ осмысленными срезами."
               }
             }
           ]
@@ -729,52 +729,52 @@
           "question_text": "Как встроить ArchUnit в CI",
           "options": [
             {
-              "label": "A",
               "order": 0,
-              "text": "Правила выполняются тем же тестовым таском сборки и отдельной `CI`-обвязки заводить не требуется.",
+              "label": "A",
+              "text": "Оба прогона выполнят поля через `JUnit` Platform. В `CI` для подтверждения достаточно успешного статуса задачи test.",
+              "correct": false,
+              "sections": {
+                "what_actually": "В A Platform может выполнить Jupiter-тесты, но она делегирует обнаружение тестов движкам. В показанном runtime нет движка ArchUnit, и поля останутся без исполнения.",
+                "source_of_confusion": "Platform общая для обоих запусков, поэтому её легко считать компонентом, который понимает все тестовые аннотации.",
+                "if_it_were_true": "Если бы одной Platform было достаточно, в XML-отчётах A и B находились бы одинаковые архитектурные проверки.",
+                "how_it_should_be": "Сверьте состав test runtime classpath и отчёт по конкретным правилам. Для @ArchTest нужен ArchUnitTestEngine, доступный процессу test."
+              }
+            },
+            {
+              "order": 1,
+              "label": "B",
+              "text": "Только B обнаружит поля, но выполнит их вручную из Jupiter-метода. В `CI` нужно проверить результат этого метода.",
+              "correct": false,
+              "sections": {
+                "what_actually": "ArchUnitTestEngine сам обнаруживает и исполняет ArchRule из поля. Jupiter-метод не нужен. В A те же правила можно было бы исполнить вручную, но тогда понадобился бы такой метод.",
+                "source_of_confusion": "Поддержку архитектурных проверок можно добавить через core и обычный @Test. Это самостоятельный способ запуска, который смешивается здесь с автоматическим движком.",
+                "if_it_were_true": "Если бы движок только перечислял поля, правило, нарушенное в B, осталось бы без вердикта до явного вызова check в Jupiter.",
+                "how_it_should_be": "Используйте автоматический запуск @ArchTest при доступном движке. Для ручного запуска держите импорт и check в теле обычного теста."
+              }
+            },
+            {
+              "order": 2,
+              "label": "C",
+              "text": "Только B выполнит поля через `ArchUnitTestEngine`. В `CI` нужно найти в тестовом отчёте результаты архитектурных правил.",
               "correct": true,
               "sections": {
-                "explanation": "Архитектурные проверки идут в тестовой фазе сборки вместе с другими тестами. В этом проекте подключён archunit-junit5, а задача test настроена через useJUnitPlatform().",
-                "example": "mvn test или ./gradlew test --tests \"*ArchitectureTest\" прогоняет архитектурные правила вместе с остальными тестами на каждом PR.",
-                "when_to_apply": "Запускай архитектурные правила на каждом PR, чтобы нарушение границ ломало сборку до мержа, а не всплывало спустя месяц.",
-                "edge_cases": "Каждое правило снабжают .because(...), чтобы упавший CI сразу объяснял нарушенную договорённость; @ArchTag(\"architecture\") позволяет гонять их отдельным тегом.",
-                "related": "[[archunit-interview#Q10]] @AnalyzeClasses и @ArchTest; [[archunit-interview#Q14]] внедрение правила в легаси."
+                "explanation": "В A наличие API делает аннотации и типы доступными, но Jupiter не выполняет @ArchTest. В B Platform обнаруживает дополнительный движок, который применяет правила. Успех test в A возможен при успешных обычных тестах и ничего не сообщает о запуске этих правил.",
+                "example": "Допустим, имеется один Jupiter-тест и два поля @ArchTest. В A отчёт содержит один обычный тест. В B появятся ещё два архитектурных результата. Если один показывает запретную зависимость, B завершится ошибкой теста.",
+                "when_to_apply": "Запускайте архитектурные проверки в обязательном тестовом задании каждого PR. Проверьте обнаружение правил по обычному отчёту Gradle или Maven при первоначальной настройке и после изменения тестовых зависимостей.",
+                "edge_cases": "Фильтр движков может убрать ArchUnit даже при правильном runtime classpath. Для отдельного запуска архитектурной группы используйте @ArchTag, а для понятной диагностики нарушения добавьте причину через because.",
+                "related": "В Gradle Platform выбирается через useJUnitPlatform() либо настройку test suite. Политика обязательного статуса PR задаётся в CI или репозитории. Успешный тестовый отчёт сам по себе не устанавливает блокировку слияния. [ArchUnit JUnit Support](https://www.archunit.org/userguide/html/000_Index.html#_junit_support)"
               }
             },
             {
-              "label": "B",
-              "order": 1,
-              "text": "Для запуска `@ArchTest` в CI нужна отдельная выделенная инфраструктура помимо обычной тест-фазы сборки.",
-              "correct": false,
-              "sections": {
-                "what_actually": "Запуск @ArchTest не требует отдельной инфраструктуры — проверки идут в тест-фазе той же командой, что и весь сьют.",
-                "source_of_confusion": "Слово CI намекает на отдельный пайплайн, поэтому ждут особую инфраструктуру.",
-                "if_it_were_true": "Тогда архитектурные тесты нельзя было бы гонять обычным mvn test или gradle test.",
-                "how_it_should_be": "Правила исполняются в тест-фазе сборки, а специальная CI-инфраструктура им не нужна."
-              }
-            },
-            {
-              "label": "C",
-              "order": 2,
-              "text": "Сообщение `because()` совсем не влияет на итоговый текст ошибки упавшего архитектурного правила.",
-              "correct": false,
-              "sections": {
-                "what_actually": "Сообщение .because(...) попадает в текст ошибки упавшего правила и объясняет нарушенную договорённость.",
-                "source_of_confusion": "because выглядит как комментарий к правилу, поэтому его влияние на отчёт недооценивают.",
-                "if_it_were_true": "Тогда упавший CI не подсказывал бы, какое соглашение нарушено, а он подсказывает.",
-                "how_it_should_be": "because добавляет причину в текст ошибки, а не остаётся невидимым комментарием."
-              }
-            },
-            {
-              "label": "D",
               "order": 3,
-              "text": "Движок `JUnit Jupiter` автоматически выполняет @ArchTest-поля, поэтому ArchUnitTestEngine в тестовом classpath не нужен.",
+              "label": "D",
+              "text": "В A поля выполнит Jupiter, а в B их дополнительно выполнит `ArchUnitTestEngine`. В `CI` нужно проверить, что отчёт B содержит двойной набор.",
               "correct": false,
               "sections": {
-                "what_actually": "Поля и методы @ArchTest исполняет собственный ArchUnitTestEngine. Наличие только Jupiter engine не заменяет archunit-junit5-engine.",
-                "source_of_confusion": "JUnit Platform и Jupiter принимают за один движок, который обязан понимать все сторонние тестовые аннотации.",
-                "if_it_were_true": "Jupiter обнаруживал бы и выполнял поля @ArchTest без ArchUnit engine, но эта интеграция принадлежит отдельному движку.",
-                "how_it_should_be": "Подключите ArchUnit engine и выберите JUnit Platform. В Gradle возможны Test.useJUnitPlatform(), JVM test suites или convention plugin; буквальный вызов в каждом build-файле не обязателен."
+                "what_actually": "Jupiter не исполняет @ArchTest. Добавление второго движка увеличивает покрытие за счёт впервые обнаруженных полей и не дублирует их исполнение Jupiter.",
+                "source_of_confusion": "JUnit 5 часто используют как название Jupiter. Параллельное участие движков в Platform может создать впечатление, что один повторяет работу другого.",
+                "if_it_were_true": "Если бы оба понимали поля, каждый ArchRule появлялся бы в отчёте B дважды и уже присутствовал бы в A. Ожидаемый набор другой.",
+                "how_it_should_be": "Различайте отметки обнаружения. @Test обрабатывает Jupiter, а @ArchTest в этом сценарии обрабатывает ArchUnit."
               }
             }
           ]
@@ -789,52 +789,52 @@
           "question_text": "Как внедрить правило в легаси: FreezingArchRule",
           "options": [
             {
-              "label": "A",
               "order": 0,
-              "text": "Сохранённый `ViolationStore` удерживает исправленные нарушения, поэтому при их возвращении правило считает этот долг прежним.",
-              "correct": false,
-              "sections": {
-                "what_actually": "При стандартном разрешённом обновлении store FreezingArchRule удаляет исправленные нарушения из baseline. Последующее возвращение такого нарушения снова считается новым.",
-                "source_of_confusion": "Хранилище кажется просто журналом, поэтому автоматическое вычёркивание упускают.",
-                "if_it_were_true": "Тогда долг не таял бы, а именно постепенное уменьшение — цель заморозки.",
-                "how_it_should_be": "Сохраняйте baseline и отслеживайте его изменения. allowStoreUpdate=false запрещает обновления; refreeze меняет смысл сравнения, поэтому эти настройки задают осознанно."
-              }
-            },
-            {
-              "label": "B",
-              "order": 1,
-              "text": "Файловый baseline можно не передавать в CI, поскольку `FreezingArchRule` восстановит прежний список нарушений из байт-кода.",
-              "correct": false,
-              "sections": {
-                "what_actually": "Для default file store сохраните согласованный baseline в Git или обеспечьте его воспроизводимую доставку в CI. Без него стандартная конфигурация 1.3.0 запрещает создание нового store и завершится ошибкой инициализации.",
-                "source_of_confusion": "Текущую модель зависимостей принимают за источник исторического списка уже согласованных нарушений.",
-                "if_it_were_true": "Текущий байт-код содержал бы историю согласованного долга. В действительности без сохранённого baseline нельзя отличить прежнее нарушение от недавно добавленного.",
-                "how_it_should_be": "Версионируйте baseline файлового store и контролируйте его обновление. Для custom ViolationStore способ доставки может отличаться от каталога в Git."
-              }
-            },
-            {
-              "label": "C",
-              "order": 2,
-              "text": "При готовом baseline `FreezingArchRule` выявляет новые нарушения, не требуя сразу исправить накопленный долг.",
+              "label": "A",
+              "text": "Прогон 1 сообщит C и оставит B в baseline. Прогон 2 сообщит A и C и снова оставит B.",
               "correct": true,
               "sections": {
-                "explanation": "FreezingArchRule сравнивает текущие нарушения с сохранённым baseline. Для первого создания default file store в ArchUnit 1.3.0 требуется явное разрешение; без него возникает StoreInitializationFailedException.",
-                "example": "При контролируемой инициализации укажите freeze.store.default.allowStoreCreation=true и проверьте полученный baseline. Для обычного CI используйте сохранённый store и запретите его случайное повторное создание; freeze(rule).check(classes) сравнит нарушения с этим baseline.",
-                "when_to_apply": "Когда внедряете правило при накопленном долге: согласуйте начальный baseline, способ хранения и правила изменения до включения обязательной CI-проверки.",
-                "edge_cases": "По умолчанию allowStoreCreation=false, allowStoreUpdate=true; refreeze=false. Исправленный долг может уменьшаться при обновлении store. Ошибки хранения/конфигурации тоже могут уронить тест, поэтому «падает только на новых» не является гарантией любого запуска.",
-                "related": "[[archunit-interview#Q13]] запуск правил в CI; [[archunit-interview#Q8]] типовые строгие правила."
+                "explanation": "При обычном сравнении известные B подавляются в обоих прогонах. При разрешённой записи исправленное A вычёркивается уже в первом прогоне, даже когда новый C делает его неуспешным. Повторно появившееся A и всё ещё новое C не принимаются автоматически.",
+                "example": "Начальный store хранит A и B. После сравнения с B и C запись для правила содержит B, а тест падает на C. При сравнении B с A, B, C оба лишних нарушения видны в отчёте. Известным остаётся только B.",
+                "when_to_apply": "Вводите FreezingArchRule, когда есть согласованный долг и нужно запретить его рост. Один раз подготовьте и проверьте store с allowStoreCreation=true. В штатный CI передавайте согласованный baseline для того же описания правила и контролируйте сохранение его изменений между запусками.",
+                "edge_cases": "В 1.3.0 allowStoreCreation=false действует на создание файлового индекса, а allowStoreUpdate=false блокирует запись в него. С запретом обновления попытка удалить исправленное A может закончиться StoreUpdateFailedException. freeze.refreeze=true заменяет baseline текущим состоянием и может принять новый долг.",
+                "related": "Стандартный matcher игнорирует номера строк и некоторые генерируемые номера анонимных классов и лямбд. Свой ViolationStore и matcher позволяют задать другой контракт. Ошибку работы store следует отличать от отчёта о новом нарушении. [FreezingArchRule 1.3.0](https://github.com/TNG/ArchUnit/blob/v1.3.0/archunit/src/main/java/com/tngtech/archunit/library/freeze/FreezingArchRule.java)"
               }
             },
             {
-              "label": "D",
-              "order": 3,
-              "text": "При разрешённом создании baseline `FreezingArchRule` отклоняет исходные нарушения вместо сохранения их как известного долга.",
+              "order": 1,
+              "label": "B",
+              "text": "Прогон 1 сообщит C и оставит A и B в baseline. Прогон 2 снова сообщит C и оставит A и B.",
               "correct": false,
               "sections": {
-                "what_actually": "При разрешённой инициализации нового baseline существующие нарушения сохраняются. Без разрешения создания default store первый запуск может упасть из-за конфигурации, а не из-за всего legacy-долга.",
-                "source_of_confusion": "Поведение обычного правила и ошибка инициализации store смешиваются с проверкой относительно baseline.",
-                "if_it_were_true": "Согласованная первая инициализация не позволяла бы принять существующий долг, хотя именно baseline делает постепенное внедрение возможным.",
-                "how_it_should_be": "Отделяйте подготовку baseline от штатного сравнения с ним; изучайте причину падения, а не считайте любую ошибку новым архитектурным нарушением."
+                "what_actually": "При разрешённом обновлении A удаляется в первом прогоне в ходе сравнения. К моменту следующей проверки A уже считается новым.",
+                "source_of_confusion": "Сбой всего теста можно принять за автоматический откат записи, как при транзакционной обработке. Файловое обновление FreezingArchRule происходит раньше итогового AssertionError.",
+                "if_it_were_true": "Если бы запись зависела от успеха всего теста, одновременное исправление A и появление C оставляли бы старый baseline. Тогда во втором прогоне A действительно подавлялось бы.",
+                "how_it_should_be": "Учитывайте порядок обновления и формирования вердикта. Если CI работает в одноразовой среде, отдельно решите, как согласованные удаления из store попадут к следующему запуску."
+              }
+            },
+            {
+              "order": 2,
+              "label": "C",
+              "text": "Прогон 1 сообщит C и оставит B и C в baseline. Прогон 2 сообщит A и оставит B и C.",
+              "correct": false,
+              "sections": {
+                "what_actually": "C остаётся новым после первого прогона. В штатном сравнении baseline умеет терять исправленные нарушения, но не принимает обнаруженные новые.",
+                "source_of_confusion": "allowStoreUpdate=true даёт право записать остаток согласованного долга. Его легко прочитать как разрешение сохранить все текущие нарушения.",
+                "if_it_were_true": "Если бы C попадало в baseline при первом падении, простой повтор CI без изменений скрывал бы проблему.",
+                "how_it_should_be": "Принимайте новый долг только отдельным контролируемым действием, если команда явно согласовала его. Для штатного обнаружения держите refreeze выключенным."
+              }
+            },
+            {
+              "order": 3,
+              "label": "D",
+              "text": "Прогон 1 сообщит C и оставит A и B в baseline. Прогон 2 сообщит C и сохранит A и B из-за запрета создания store.",
+              "correct": false,
+              "sections": {
+                "what_actually": "Store уже подготовлен, а allowStoreUpdate=true. Запрет создания индекса не отключает запись в существующий store. Исправленное A исчезает, поэтому во втором отчёте появляются A и C.",
+                "source_of_confusion": "Свойства allowStoreCreation и allowStoreUpdate оба относятся к записи на диск, но защищают разные операции.",
+                "if_it_were_true": "Если бы запрет создания делал готовый store неизменяемым, любое исправление долга сохранялось бы только в коде, а следующая регрессия не обнаруживалась бы как новая.",
+                "how_it_should_be": "Разделяйте добавление индекса и изменение имеющегося baseline. Учитывайте ошибку записи, если нужно запретить обновление существующего store."
               }
             }
           ]
@@ -849,52 +849,52 @@
           "question_text": "Что даёт jMolecules и как этот проект использует ArchUnit",
           "options": [
             {
-              "label": "A",
               "order": 0,
-              "text": "`jMolecules` сам даёт готовые DDD-проверки, а `LayeredArchitectureTest` в `quiz-app` применяет эти правила к аннотациям домена.",
+              "label": "A",
+              "text": "jMolecules обозначает роли, jmolecules-archunit даёт проверки. В quiz-app правило service запрещает ссылки на весь пакет api, включая api.dto.",
               "correct": false,
               "sections": {
-                "what_actually": "Готовые DDD-проверки находятся в jmolecules-archunit; тест quiz-app использует три собственных правила ArchUnit без jMolecules.",
-                "source_of_confusion": "Обе библиотеки входят в одну экосистему, поэтому их назначения смешивают.",
-                "if_it_were_true": "В зависимостях quiz-app был бы jMolecules, а тест обращался бы к его аннотациям; этого в текущем коде нет.",
-                "how_it_should_be": "Для DDD-ролей подключают jmolecules-archunit, а текущие границы проверяют noClasses()."
+                "what_actually": "Граница service в LayeredArchitectureTest перечисляет api.controller, api.security и api.exception. Она пропускает ссылку на api.dto.",
+                "source_of_confusion": "Имя serviceDoesNotDependOnApi шире конкретного предиката. К тому же у persistence действительно есть запрет на весь api.",
+                "if_it_were_true": "Если бы service проверялся тем же условием, что persistence, сервисное поле типа api.dto.OrderResponse создавало бы нарушение.",
+                "how_it_should_be": "Сделайте селектор service и перечислите запрещённые подпакеты у цели зависимости. Проверяйте смысл предиката по реализации, а не по имени поля."
               }
             },
             {
-              "label": "B",
               "order": 1,
-              "text": "`jMolecules` задаёт роли, `jmolecules-archunit` даёт правила для них, а `quiz-app` проверяет границы правилами `noClasses()` без jMolecules.",
+              "label": "B",
+              "text": "jMolecules обозначает роли и сам запускает проверки. В quiz-app собственное правило service ограничивает три указанных подпакета api.",
+              "correct": false,
+              "sections": {
+                "what_actually": "Часть про quiz-app верна. Аннотация AggregateRoot выражает намерение, а автоматическую проверку надо подключить и выполнить, например через интеграцию jmolecules-archunit.",
+                "source_of_confusion": "Аннотация выглядит как предписанное ограничение языка. В данном случае обычный компилятор принимает структуру без запуска проверяющего правила.",
+                "if_it_were_true": "Если бы аннотация сама проверяла модель, класс с прямой ссылкой на другой агрегат автоматически получил бы ошибку и без тестовой зависимости.",
+                "how_it_should_be": "Используйте аннотации для обозначения роли, готовый ArchRule для проверки и настроенный runner или ручной check для его исполнения."
+              }
+            },
+            {
+              "order": 2,
+              "label": "C",
+              "text": "jMolecules обозначает роли, jmolecules-archunit даёт проверки. В quiz-app эти проверки читают аннотации слоёв и ограничивают три указанных подпакета api.",
+              "correct": false,
+              "sections": {
+                "what_actually": "Три ограничения выражены в quiz-app собственным ArchUnit DSL по пакетам. Там нет шага сопоставления ролей из аннотаций jMolecules.",
+                "source_of_confusion": "Оба примера используют ArchRule и могут запускаться через один тестовый движок. Источник правил и критерии отбора при этом различаются.",
+                "if_it_were_true": "Если бы модель quiz-app зависела от DDD-аннотаций, перемещение класса между api.dto и api.controller при тех же аннотациях не затрагивало бы условие, сформулированное только через роли.",
+                "how_it_should_be": "Для пакетного контракта выпишите исходный и целевые пакеты. Если соглашение действительно следует ролям модели, обозначьте их и подключите соответствующее готовое правило."
+              }
+            },
+            {
+              "order": 3,
+              "label": "D",
+              "text": "jMolecules обозначает роли, jmolecules-archunit даёт проверки. В quiz-app собственное правило service запрещает ссылки на три указанных подпакета api.",
               "correct": true,
               "sections": {
-                "explanation": "jMolecules выражает DDD-роли аннотациями и интерфейсами. Модуль jmolecules-archunit предоставляет готовые проверки этих ролей. В quiz-app подключён ArchUnit 1.3.0 и написаны три собственных правила noClasses() без jMolecules.",
-                "example": "JMoleculesArchitectureRules.ensureOnionSimple() и JMoleculesDddRules.all() проверяют onion и DDD-концепты по аннотациям jMolecules, не требуя вручную описывать пакеты.",
-                "when_to_apply": "Если проект уже описывает DDD-роли через jMolecules, проверь применимость готовых правил jmolecules-archunit. В этом проекте достаточно правил ArchUnit для фактических границ слоёв.",
-                "edge_cases": "LayeredArchitectureTest запрещает domain зависимости от api/service/persistence/config, service — от api.controller/api.security/api.exception, persistence — от api. Зависимость service от api.dto допускается.",
-                "related": "[[archunit-interview#Q4]] layeredArchitecture; [[archunit-interview#Q10]] @AnalyzeClasses и @ArchTest."
-              }
-            },
-            {
-              "label": "C",
-              "order": 2,
-              "text": "`jMolecules` задаёт роли, `jmolecules-archunit` даёт проверки, а `quiz-app` ими запрещает сервисам зависеть от любых `api.dto`.",
-              "correct": false,
-              "sections": {
-                "what_actually": "В quiz-app не подключён jmolecules-archunit. Его собственное правило для service ограничивает зависимости от api.controller, api.security и api.exception; api.dto разрешён.",
-                "source_of_confusion": "Название serviceDoesNotDependOnApi звучит шире фактического списка пакетов в правиле.",
-                "if_it_were_true": "В тесте были бы правила jmolecules-archunit и запрет зависимости от api.dto; код показывает обратное.",
-                "how_it_should_be": "Учитывай конкретные пакеты правила, а не обобщай его имя на весь api-слой."
-              }
-            },
-            {
-              "label": "D",
-              "order": 3,
-              "text": "`jmolecules-archunit` даёт DDD-правила, а `quiz-app` использует их в `LayeredArchitectureTest` для запрета связей между слоями.",
-              "correct": false,
-              "sections": {
-                "what_actually": "LayeredArchitectureTest не использует jmolecules-archunit: три границы выражены через noClasses() из ArchUnit.",
-                "source_of_confusion": "Модуль интеграции упоминается в теории рядом с проектным тестом, хотя это два разных примера.",
-                "if_it_were_true": "В зависимостях и тесте были бы ссылки на jmolecules-archunit, которых здесь нет.",
-                "how_it_should_be": "jmolecules-archunit применим к DDD-ролям, а quiz-app проверяет пакеты чистым ArchUnit."
+                "explanation": "Аннотации и интерфейсы jMolecules делают роли модели машиночитаемыми. Интеграция даёт правила для таких ролей, например JMoleculesDddRules.all(). В quiz-app ArchUnit 1.3.0 применяет noClasses() с пакетными предикатами. Граница для service охватывает controller, security и exception, оставляя допустимой ссылку на dto.",
+                "example": "Сервис с полем типа api.dto.OrderResponse проходит это правило, а зависимость от api.controller.OrderController добавляет нарушение. Механизм задаёт этот фрагмент.\n\n```java\n@ArchTest\nstatic final ArchRule serviceBoundary = noClasses()\n    .that().resideInAPackage(\"..service..\")\n    .should().dependOnClassesThat()\n    .resideInAnyPackage(\"..api.controller..\", \"..api.security..\", \"..api.exception..\");\n```",
+                "when_to_apply": "Используйте готовые правила jMolecules, если проект уже выразил роли модели аннотациями или интерфейсами. Если требование относится к известным пакетам и исключениям, задайте его пакетным правилом ArchUnit.",
+                "edge_cases": "У соседних правил границы шире. domain не зависит от api, service, persistence и config, а persistence не зависит от api. Поэтому допустимый для service DTO не становится автоматически допустимым и для persistence.",
+                "related": "При проверке ссылок между агрегатами модуль интеграции допускает идентификатор или Association. Отдельное правило может следить за использованием сущности внутри её агрегата. Это проверки структуры доменной модели, тогда как пакетные правила quiz-app защищают границы слоёв. [JMoleculesDddRules](https://github.com/xmolecules/jmolecules-integrations/blob/main/jmolecules-archunit/src/main/java/org/jmolecules/archunit/JMoleculesDddRules.java)"
               }
             }
           ]
