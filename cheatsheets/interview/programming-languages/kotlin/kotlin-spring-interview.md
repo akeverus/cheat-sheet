@@ -15,13 +15,13 @@ aliases:
 prerequisites:
   - "[[kotlin-spring]]"
 next: []
-updated: "2026-05-15"
+updated: "2026-12-13"
 ---
 # Вопросы на собеседовании: `Kotlin + Spring`
 
-`Kotlin + Spring Boot` — вариант разработки backend на JVM. Kotlin даёт проверку nullability на уровне типов, `data class` для DTO и корутины для реактивного стека. `kotlin-spring` помогает с прокси для финальных по умолчанию классов, а `kotlin-jpa` создаёт конструктор без аргументов для JPA-сущностей. Необходимость каждого плагина зависит от используемых возможностей Spring и JPA.
+Примеры ориентированы на Kotlin/JVM 2.4.10, Java 17+, Spring Boot 3.5.16 и Spring Framework 6.2.19. Для безопасности используется Spring Security 6.5.11, для корутинных примеров `kotlinx.coroutines` 1.10.2. Вопросы о JPA относятся к Jakarta Persistence и Hibernate ORM 6.6. Отличия других версий указаны там, где они влияют на результат.
 
-Дата последнего обновления: 2026-04-20
+Дата последнего обновления: 2026-12-13
 
 ## Полезные ссылки
 
@@ -38,309 +38,370 @@ updated: "2026-05-15"
 
 ## Q1. За что отвечают плагины kotlin-spring, kotlin-jpa и kotlin-allopen?
 
+```text
+Gradle, Kotlin JVM 2.4.10, Spring Boot 3.5.16, Jakarta Persistence.
+OrderService: @Service, публичный метод с @Transactional, вызов из другого
+бина, нужны class-based proxies. Purchase: @Entity с обязательным name,
+Hibernate создаёт экземпляры и использует прокси. Report: только @ReportModel.
+Что меняет в этих классах каждый из трёх плагинов?
+```
+
+`kotlin-spring` открывает классы и члены, охваченные Spring-пресетом `all-open`. Пресет учитывает метааннотации, поэтому `@Service` подпадает под правило через `@Component`. Подходящий бин получает прокси только при наличии соответствующего механизма, например транзакционного advice.
+
+`kotlin-jpa` создаёт конструктор без параметров для `@Entity`, `@Embeddable` и `@MappedSuperclass`. Начиная с Kotlin **2.3.20** Gradle-плагин также включает `all-open` с JPA-пресетом. На прежней версии для открытия этих типов настраивали `all-open` отдельно.
+
+`kotlin-allopen` принимает свои аннотации. В этом примере он нужен для `@ReportModel`. Если такой задачи нет, достаточно соответствующих пресетов.
+
 ```kotlin
 // build.gradle.kts
-// версии здесь — пример; блок plugins принимает только литералы,
-// общую версию выносят в version catalog или settings.gradle.kts
 plugins {
-    kotlin("jvm") version "2.2.0"
-    kotlin("plugin.spring") version "2.2.0"       // open Spring-бинов
-    kotlin("plugin.jpa") version "2.2.0"          // no-arg конструктор для @Entity
-    kotlin("plugin.allopen") version "2.2.0"      // опционально: открытие по СВОИМ аннотациям
-    id("org.springframework.boot") version "3.5.0"
+    kotlin("jvm") version "2.4.10"
+    kotlin("plugin.spring") version "2.4.10"
+    kotlin("plugin.jpa") version "2.4.10"
+    id("org.springframework.boot") version "3.5.16"
     id("io.spring.dependency-management") version "1.1.7"
 }
-```
 
-**Суть:** Spring проксирует бин либо JDK-прокси по интерфейсам, либо подклассом через CGLIB (в Spring Boot `proxyTargetClass = true` по умолчанию, поэтому обычно именно подкласс), Hibernate — через ByteBuddy (он стал дефолтным вместо Javassist в 5.3; cglib-провайдер там объявлен устаревшим в 4.x и удалён в 5.x), а для `@Entity` нужен ещё и no-arg конструктор. Но в Kotlin классы по умолчанию `final`, и no-arg конструктора у них нет. Плагины снимают эти ограничения автоматически — иначе пришлось бы вручную помечать каждый класс `open` и дописывать default-значения.
-
-Что делает каждый плагин:
-- **`kotlin-spring`** — делает `open` все классы со Spring-аннотациями (`@Service`, `@Configuration`, `@Transactional` и т.п.). Открытый класс сам по себе прокси не получает: подкласс Spring строит только там, где бин попадает под advice. Без него final-класс нельзя проксировать подклассом: `@Configuration` с дефолтным `proxyBeanMethods = true` роняет старт сообщением «@Configuration class ... may not be final», а бин под AOP (`@Transactional`, `@Async`, `@Cacheable`) — `AopConfigException: Could not generate CGLIB subclass`. Классу без advice прокси не нужен, и финальность ему не мешает. Final-метод в открытом классе CGLIB переопределить не может: старт при этом не падает, а advice на таком методе не срабатывает. Если метод реализует интерфейс, Spring пишет INFO — при дефолтном уровне логирования это видно; для остальных final-методов остаётся DEBUG-строка, которую по умолчанию не видно.
-- **`kotlin-jpa`** — генерирует синтетический no-arg конструктор для классов с `@Entity`, `@MappedSuperclass`, `@Embeddable`. Без него сущность придётся готовить вручную: либо задать значения по умолчанию всем параметрам конструктора, либо дописать пустой вторичный конструктор — иначе JPA не создаст экземпляр через рефлексию.
-- **`kotlin-allopen`** — обобщение: делает классы `open` по любым аннотациям, которые вы перечислите сами. По сути `kotlin-spring` — это `allopen`, заранее настроенный на Spring-аннотации.
-
-```kotlin
 allOpen {
-    annotation("jakarta.persistence.Entity")
-    annotation("com.example.OpenForTesting")   // свои аннотации; Spring-овые уже покрыты kotlin-spring
+    annotation("com.example.ReportModel")
 }
 ```
+
+Расширение `allOpen` здесь уже доступно через пресеты. Держите версии Kotlin-плагинов одинаковыми. Для Spring Boot добавьте нужные стартеры и `kotlin-reflect`. Модуль Jackson для Kotlin регистрируется Boot при наличии в classpath.
+
+Boot 3.5 по умолчанию предпочитает class-based AOP. CGLIB не может создать подкласс финального класса или переопределить финальный метод открытого класса. В первом случае создание требуемого прокси падает, во втором такой метод остаётся без advice. При интерфейсном прокси JDK вызов должен идти через прокси по интерфейсу. Отдельно `@Configuration(proxyBeanMethods = true)` требует подкласса для перехвата вызовов `@Bean`-методов. С `proxyBeanMethods = false` регистрация остаётся доступной, а прямой вызов метода выполняется как обычный вызов.
+
+Источники [Spring Boot 3.5, Kotlin](https://docs.spring.io/spring-boot/3.5/reference/features/kotlin.html), [Spring Boot 3.5, AOP](https://docs.spring.io/spring-boot/3.5/reference/features/aop.html), [Spring AOP](https://github.com/spring-projects/spring-framework/blob/v6.2.19/framework-docs/modules/ROOT/pages/core/aop/proxying.adoc), [Kotlin 2.3.20, JPA-пресет](https://kotlinlang.org/docs/whatsnew2320.html#improved-jpa-support-in-the-kotlin-plugin-jpa-plugin), [all-open](https://kotlinlang.org/docs/all-open-plugin.html).
 
 ## Q2. Чем отличается работа с Dependency Injection в Kotlin?
 
-В Kotlin зависимости внедряют через первичный конструктор с `private val`. Это естественный для языка способ: `val` даёт immutable-зависимости, а единственный конструктор Spring выбирает автоматически — `@Autowired` над ним писать не нужно (начиная со Spring 4.3).
+```text
+Spring Framework 6.2.19, обычный bean, единственный конструктор.
+Контекст содержит один PriceSource. Service должен работать и в unit-тесте
+без Spring, где источник цены возвращает 42. Требуется неизменяемая ссылка.
+Как объявить и передать зависимость? Требуется ли @Autowired?
+```
 
-Field injection (`@Autowired` над свойством) в Kotlin работает плохо: non-null свойство нельзя оставить неинициализированным, поэтому обычно берут `lateinit var` (альтернативы — nullable-свойство или `@set:Autowired`, и обе проигрывают конструктору). Это убирает immutability, мешает тестам (нельзя подставить mock через конструктор) и прячет зависимости от глаз.
+Spring выбирает единственный конструктор бина без `@Autowired` начиная с Framework 4.3. В Kotlin параметр `private val` одновременно создаёт свойство без сеттера. Это фиксирует ссылку на зависимость, а изменяемость объекта определяется его собственным контрактом.
 
 ```kotlin
-// В Kotlin используется constructor injection — идеально для immutable зависимостей
+import org.springframework.stereotype.Service
+
+fun interface PriceSource {
+    fun price(): Int
+}
+
 @Service
-class OrderService(
-    private val repository: OrderRepository,
-    private val eventPublisher: ApplicationEventPublisher
-) {
-    fun createOrder(request: CreateOrderRequest): Order { ... }
+class PriceService(private val source: PriceSource) {
+    fun price(): Int = source.price()
+}
+
+fun main() {
+    check(PriceService(PriceSource { 42 }).price() == 42)
 }
 ```
 
-```kotlin
-// @Autowired больше не нужен (один конструктор = автовыбор)
-// Альтернатива — field injection (НЕ рекомендуется)
-@Service
-class BadService {
-    @Autowired
-    private lateinit var repository: OrderRepository  // требует lateinit для non-null
-}
-```
+В контейнере тот же класс получит зарегистрированный `PriceSource`. При нескольких кандидатах понадобятся, например, `@Qualifier` или `@Primary`. Инъекция через `@Autowired private lateinit var source: PriceSource` тоже работает под управлением Spring, но экземпляр, созданный в тесте вручную, должен отдельно получить значение до первого обращения. Иначе Kotlin бросит `UninitializedPropertyAccessException`.
 
-**Рекомендация:** первичный конструктор с `private val` — выбор по умолчанию. Зависимости immutable, легко подменяются в тестах (передаются прямо в конструктор), а сам список параметров служит явной документацией того, что классу нужно для работы.
+[Spring Framework 6.2, выбор конструктора](https://github.com/spring-projects/spring-framework/blob/v6.2.19/framework-docs/modules/ROOT/pages/core/beans/annotation-config/autowired.adoc).
 
 ## Q3. Почему `data class` не подходит для JPA @Entity?
 
-Коротко: автогенерируемые `equals`/`hashCode`/`copy` у `data class` конфликтуют с жизненным циклом JPA-сущности, у которой идентичность определяется первичным ключом, а не значениями всех полей.
+```text
+Kotlin JVM 2.4.10. JPA-плагины уже настроены. Все свойства ниже входят
+в первичный конструктор, equals/hashCode/copy сгенерированы компилятором.
 
-```kotlin
-// ПРОБЛЕМА: data class не годится для JPA — автогенерация ломает семантику сущности
 @Entity
-data class Order(
-    @Id @GeneratedValue var id: Long = 0,
-    var customerId: String,
-    var total: BigDecimal
-)
+data class Purchase(@Id @GeneratedValue var id: Long?, var units: Int)
+
+Новый Purchase(null, 1) добавили в HashSet. После persist и flush
+в id записано 7L. Какие проблемы возникают при поиске объекта
+в наборе и при редактировании экземпляра purchase.copy()?
 ```
 
-Что именно ломается:
-1. **`equals`/`hashCode` по всем свойствам первичного конструктора.** JPA считает две сущности одной и той же, если совпадает их ID. Но `data class` сравнивает все свойства первичного конструктора — поэтому одна и та же строка БД до и после изменения `total` будет «не равна сама себе». А раз `hashCode` тоже зависит от изменяемых свойств, сущность ломается внутри `HashSet`/`HashMap`: объект кладут в набор с одним хэшем, потом правят `total` — хэш становится другим, и элемент в наборе больше не находится.
-2. **`copy()` создаёт оторванный от БД объект.** Копия выглядит как сущность, но Hibernate её не отслеживает (она не в persistence context) — изменения такой копии молча не сохранятся.
-3. **`final` мешает прокси и ленивой загрузке.** Hibernate подменяет сущность прокси-подклассом (ByteBuddy) и инициализирует `@ManyToOne`/lazy-поля по требованию. Kotlin-класс и его геттеры `final` по умолчанию, поэтому подкласс не построить — класс нужно открывать плагином `allopen`, настроенным на `jakarta.persistence.Entity`.
-
-**Решение:** обычный `class` с `var`-полями и ручными `equals`/`hashCode`. No-arg конструктор даёт `kotlin-jpa`; он нужен, как только хотя бы у одного параметра конструктора нет значения по умолчанию — иначе Hibernate упадёт при первой инстанциации сущности («No default constructor for entity»). Открытие класса нужно ленивым прокси: без `allopen`, настроенного на `jakarta.persistence.Entity`, Hibernate пишет HHH000305 и отключает прокси самой сущности, так что LAZY у `@ManyToOne`/`@OneToOne` деградирует до жадной загрузки (ленивые коллекции при этом работают как работали):
+JPA идентифицирует запись по типу сущности и первичному ключу. Это правило persistence context, а `equals`/`hashCode` самого Kotlin-объекта определяет класс. У указанного `data class` участвуют все свойства первичного конструктора, включая изменяемый `id` и `units`.
 
 ```kotlin
-@Entity
-class Order(
-    @Id @GeneratedValue var id: Long = 0,
-    var customerId: String,
-    var total: BigDecimal,
-    @OneToMany(cascade = [CascadeType.ALL])
-    var items: MutableList<OrderItem> = mutableListOf()
-) {
-    override fun equals(other: Any?): Boolean =
-        this === other || (other is Order && id != 0L && id == other.id)
+// Сокращённая модель для проверки поведения коллекции без базы.
+data class Purchase(var id: Long?, var units: Int)
 
-    // хэш не должен зависеть от id: у новой сущности он 0, а после save меняется,
-    // и объект теряется в HashSet, куда его положили до сохранения.
-    // Hibernate.getClass, а не javaClass: у прокси класс — сгенерированный подкласс
-    override fun hashCode(): Int = Hibernate.getClass(this).hashCode()
-
-    override fun toString(): String = "Order(id=$id)"
+fun main() {
+    val purchase = Purchase(null, 1)
+    val set = hashSetOf(purchase)
+    val before = purchase.hashCode()
+    purchase.id = 7L
+    println(listOf(before, purchase.hashCode(), purchase in set))
+    val copy = purchase.copy(units = 2)
+    println(listOf(purchase == copy, purchase.units, copy.units))
 }
+// [1, 218, false]
+// [false, 1, 2]
 ```
+
+`copy()` создаёт новый объект с поверхностным копированием. Hibernate не начинает автоматически отслеживать его даже при том же `id`. Если в первичном конструкторе сущности есть изменяемая коллекция, исходный экземпляр и копия могут делить одну ссылку. Ассоциации в сгенерированных `toString`, `equals` и `hashCode` также могут вызвать чтение ленивых данных.
+
+Обычный класс позволяет выбрать семантику под модель. Внутри одного persistence context часто достаточно ссылочного равенства. Для сравнения между контекстами полезен стабильный уникальный бизнес-ключ. Если сравнение основано на сгенерированном `id`, две разные сущности без присвоенного ID не должны считаться равными, хеш должен быть стабилен до и после сохранения, а сравнение должно учитывать прокси. Прямой `javaClass` у прокси может отличаться. `Hibernate.getClass(proxy)` способен инициализировать прокси, поэтому эту операцию тоже нужно учитывать в реализации.
+
+У Hibernate 6.6 обычный прокси сущности строится подклассом. Финальный класс мешает такому прокси. Это отдельная проблема от равенства. Эффект на конкретную связь зависит от отображения и наличия bytecode enhancement. Коллекции Hibernate может оборачивать отдельно. Для JPA-конфигурации Kotlin 2.3.20+ открытие по пресету описано в Q1.
+
+[Hibernate ORM 6.6, равенство и прокси](https://docs.hibernate.org/orm/6.6/userguide/html_single/#entity-pojo-equalshashcode).
 
 ## Q4. Как работает Kotlin с конструктором @Entity?
 
-Проблема: Hibernate создаёт сущность через no-arg конструктор и рефлексию, а в Kotlin класс с параметрами первичного конструктора пустого конструктора не имеет. Штатное решение — плагин `kotlin-jpa`:
+```text
+Kotlin JVM 2.4.10, Jakarta Persistence. Сравните JVM-конструкторы
+двух сущностей из отдельных сборок. У Customer включён kotlin-jpa.
+У Contact плагин выключен. Проверки: вызов из Kotlin, вызов из Java
+и Class.getDeclaredConstructor().newInstance().
 
-```kotlin
-plugins {
-    kotlin("plugin.jpa") version "2.2.0"
-}
+@Entity class Customer(@Id var id: Long, var name: String)
+@Entity class Contact(@Id var id: Long = 0, var name: String = "")
 ```
 
-Плагин на этапе компиляции синтезирует no-arg конструктор для классов с `@Entity`, `@MappedSuperclass`, `@Embeddable`. Этот конструктор не виден из обычного кода (его нельзя вызвать вручную) — он нужен только Hibernate, который зовёт его через рефлексию, а затем заполняет поля.
+JPA требует публичный или защищённый конструктор без аргументов. При чтении Hibernate может создать им экземпляр сущности, а затем заполнить её состояние согласно настройке доступа.
 
-Альтернатива без плагина — задать default-значение каждому параметру: тогда Kotlin дополнительно сгенерирует обычный публичный конструктор без аргументов. В отличие от плагинного, его можно вызвать и руками — `User()`. Минус — приходится придумывать «пустые» значения для всех полей, что засоряет модель.
+У `Customer` с Kotlin 2.4.10 плагин добавляет публичный JVM-конструктор с `@Deprecated(level = HIDDEN)`. Он доступен через рефлексию. `Customer()` скрыт для исходного Kotlin-кода, а `new Customer()` в Java компилируется с предупреждением об устаревании при `-Xlint:deprecation`. Для более старых версий встречается синтетический конструктор, скрытый и от обычного Java-вызова. Не переносите вывод о видимости между версиями без проверки байткода.
+
+У `Contact` все параметры имеют значения по умолчанию, поэтому Kotlin/JVM генерирует обычный конструктор без аргументов и без плагина. `Contact()` и `new Contact()` доступны, а при создании выполняется обычная цепочка инициализации.
 
 ```kotlin
-// Без kotlin-jpa плагина: ручные default значения
-@Entity
-class User(
-    @Id @GeneratedValue val id: Long = 0,    // default нужен
-    var name: String = "",                    // default для no-arg
-    var email: String = ""
-)
+val type = Customer::class.java
+check(type.declaredConstructors.any { it.parameterCount == 0 })
+val hydratedLater = type.getDeclaredConstructor().newInstance()
 ```
+
+Сгенерированный плагином конструктор по умолчанию пропускает инициализаторы экземпляра. Для `noArg` есть настройка `invokeInitializers`. Не обращайтесь к непрочитанным из БД non-null полям в момент выделения объекта. Конструктор также не решает вопрос с финальными классами и прокси. См. Q1 для версии JPA-пресета.
+
+[Jakarta Persistence 3.1, класс сущности](https://jakarta.ee/specifications/persistence/3.1/jakarta-persistence-spec-3.1#the-entity-class), [Kotlin no-arg](https://kotlinlang.org/docs/no-arg-plugin.html), [конструкторы Kotlin](https://kotlinlang.org/docs/classes.html#constructors).
 
 ## Q5. Как использовать Kotlin Coroutines с Spring WebFlux?
 
-WebFlux понимает корутины «из коробки»: вместо реактивных типов в сигнатурах пишут идиоматичный Kotlin, а Spring сам конвертирует его в Reactor под капотом. Правило соответствия простое:
+```text
+Spring WebFlux 6.2.19. В classpath есть kotlin-reflect и корутинный мост
+к Reactor. Реактивный драйвер даёт Mono<Order> для GET /orders/{id}
+и Flux<Order> для GET /orders/events. Первый Mono может завершиться пустым.
+Клиенту нужен 404 при отсутствии заказа и SSE для событий по мере появления.
+Какие сигнатуры и преобразования нужны на границе сервиса и контроллера?
+```
 
-- одиночное значение `Mono<T>` → `suspend fun(): T?`;
-- поток значений `Flux<T>` → `fun(): Flow<T>`.
-
-Получается обычный последовательный код без `.flatMap`/`.map`-цепочек, но с той же неблокирующей семантикой — корутина приостанавливается, а не занимает поток event loop.
+Для одного значения подходит `suspend fun` с типом `Order?` или `Order` в зависимости от контракта. Для последовательности используйте `fun(): Flow<Order>`. Spring адаптирует эти сигнатуры на границе WebFlux. При вызове реактивного драйвера используйте `awaitSingleOrNull()` для допускающего пустой результат `Mono`, `awaitSingle()` при обязательном значении и `asFlow()` для многоэлементного publisher.
 
 ```kotlin
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.reactive.asFlow
+import kotlinx.coroutines.reactor.awaitSingleOrNull
+import org.springframework.http.MediaType.TEXT_EVENT_STREAM_VALUE
+import org.springframework.http.ResponseEntity
+import org.springframework.web.bind.annotation.*
+import reactor.core.publisher.Flux
+import reactor.core.publisher.Mono
+
+data class Order(val id: String)
+
+interface OrderSource {
+    fun find(id: String): Mono<Order>
+    fun events(): Flux<Order>
+}
+
 @RestController
 @RequestMapping("/orders")
-class OrderController(private val service: OrderService) {
-
-    // suspend функция вместо Mono<Order>
+class OrderController(private val source: OrderSource) {
     @GetMapping("/{id}")
-    suspend fun getOrder(@PathVariable id: String): Order? =
-        service.findById(id)
+    suspend fun find(@PathVariable("id") id: String): ResponseEntity<Order> =
+        source.find(id).awaitSingleOrNull()?.let { ResponseEntity.ok(it) }
+            ?: ResponseEntity.notFound().build()
 
-    // Flow вместо Flux<Order>
-    @GetMapping
-    fun allOrders(): Flow<Order> =
-        service.findAll()
-
-    // Server-Sent Events со streaming
-    @GetMapping(produces = [TEXT_EVENT_STREAM_VALUE])
-    fun stream(): Flow<Order> =
-        service.streamOrders()
+    @GetMapping("/events", produces = [TEXT_EVENT_STREAM_VALUE])
+    fun events(): Flow<Order> = source.events().asFlow()
 }
 ```
 
-```kotlin
-@Service
-class OrderService(private val repo: OrderRepository) {
+При пустом `Mono` первый маршрут отвечает 404, при `Order("42")` выдаёт 200 и JSON заказа. SSE подписывается на последовательность без сборки её в список. Клиент может получать события до завершения потока. Nullable-тип сам по себе не задаёт HTTP 404. Приостановка на реактивном I/O освобождает поток, а `Thread.sleep`, JDBC и другие блокирующие вызовы сохраняют блокирующую семантику даже внутри `suspend`.
 
-    suspend fun findById(id: String): Order? =
-        repo.findById(id).awaitSingleOrNull()
-
-    fun findAll(): Flow<Order> =
-        repo.findAll().asFlow()
-
-    fun streamOrders(): Flow<Order> =
-        repo.findAllByOrderByCreatedAt().asFlow()
-}
-```
-
-Адаптацию делает сам фреймворк: `suspend` → `Mono`, `Flow` → `Flux`. Вручную `.toFlux()`/`.toMono()` вызывать не нужно — мост между корутинами и Reactor обеспечивает библиотека `kotlinx-coroutines-reactor`. На стороне сервиса для перехода из реактивного мира в корутины используют `awaitSingle()`/`awaitSingleOrNull()` (для `Mono`) и `asFlow()` (для `Flux`), как в примере выше.
+[Spring Framework 6.2, корутины](https://github.com/spring-projects/spring-framework/blob/v6.2.19/framework-docs/modules/ROOT/pages/languages/kotlin/coroutines.adoc), [Kotlin WebFlux](https://github.com/spring-projects/spring-framework/blob/v6.2.19/framework-docs/modules/ROOT/pages/languages/kotlin/web.adoc).
 
 ## Q6. Что такое CoroutineCrudRepository?
 
-`CoroutineCrudRepository` — это корутинная версия `CrudRepository` из Spring Data для реактивных хранилищ. Её методы возвращают не `Mono`/`Flux`, а обычные `suspend`-функции для одиночных результатов и `Flow<T>` для множественных. Nullable там, где результата может не быть (`findById`), а `save`, `count`, `existsById` возвращают non-null. То есть с репозиторием работаешь идиоматичным Kotlin без реактивных типов в сигнатурах.
+```text
+Spring Data Relational 3.5, R2DBC и корутинные зависимости подключены.
+В orders есть записи 1 и 2, статус обеих PAID. Записи 99 нет.
+Нужно получить один заказ по ключу, сохранить заказ и прочитать
+все оплаченные заказы по порядку. Сопоставьте API с этим контрактом.
+Что изменится, если вместо R2DBC подключить только JPA или Redis?
+```
+
+`CoroutineCrudRepository` предоставляет корутинные сигнатуры поверх реактивного хранилища. Например, `findById(id)` возвращает `T?` из `suspend`-функции, `save(entity)` возвращает сохранённый `T`, `count()` даёт `Long`, а `findAll()` возвращает `Flow<T>`.
 
 ```kotlin
-// Spring Data расширение для корутин
+import java.math.BigDecimal
+import kotlinx.coroutines.flow.Flow
+import org.springframework.data.annotation.Id
+import org.springframework.data.r2dbc.repository.Query
+import org.springframework.data.relational.core.mapping.Table
+import org.springframework.data.repository.kotlin.CoroutineCrudRepository
+
+@Table("orders")
+data class Order(@Id val id: Long?, val status: String, val total: BigDecimal)
+
 interface OrderRepository : CoroutineCrudRepository<Order, Long> {
+    fun findByStatusOrderById(status: String): Flow<Order>
 
-    // suspend методы — возвращают Order? (nullable)
-    suspend fun findByCustomerId(customerId: String): Order?
-
-    // Flow для множественных результатов
-    fun findByStatusOrderByCreatedAt(status: OrderStatus): Flow<Order>
-
-    // @Query работает как обычно
-    @Query("SELECT * FROM orders WHERE total > :min")
+    @Query("SELECT id, status, total FROM orders WHERE total > :min ORDER BY id")
     fun findHighValueOrders(min: BigDecimal): Flow<Order>
 
-    suspend fun countByStatus(status: OrderStatus): Long
+    suspend fun countByStatus(status: String): Long
 }
 ```
 
-**Где работает:** R2DBC, MongoDB Reactive, Cassandra Reactive — то есть в модулях Spring Data с реактивными репозиториями. У Spring Data Redis реактивных репозиториев нет: там только `ReactiveRedisTemplate`. Для классического блокирующего JDBC/JPA эта абстракция не подходит (там обычный `CrudRepository`). Под капотом запросы выполняет реактивный движок, а мост `kotlinx-coroutines-reactor` превращает его `Mono`/`Flux` в `suspend`/`Flow`.
+В указанной базе `findById(99L)` даёт `null`. При сборе `findByStatusOrderById("PAID")` приходят заказы 1 и 2. Если производный запрос с одиночным результатом может найти несколько строк, нужно либо задать уникальность, либо выбрать многозначную сигнатуру.
+
+Поддержка зависит от Spring Data модуля и его реактивного репозитория. Такой API есть у R2DBC, Reactive MongoDB и Reactive Cassandra. JPA и Spring Data JDBC остаются блокирующими. Spring Data Redis 3.5 предоставляет `ReactiveRedisTemplate`, а Redis repositories работают по отдельному синхронному контракту. Проверьте зависимости на `kotlinx-coroutines-core`, `reactive` и `reactor`.
+
+[Spring Data Relational 3.5](https://docs.spring.io/spring-data/relational/reference/3.5/kotlin/coroutines.html), [Redis 3.5, repositories](https://docs.spring.io/spring-data/redis/reference/3.5/repositories.html), [реактивный Redis template](https://docs.spring.io/spring-data/redis/reference/3.5/redis/template.html).
 
 ## Q7. Как тестировать Kotlin Spring приложения?
 
-Тесты пишутся теми же `@SpringBootTest`/`@WebMvcTest`, что и в Java, плюс несколько Kotlin-специфичных приёмов:
+```text
+Spring Test 6.2.19, JUnit Jupiter. Два независимых теста. Первый
+использует @SpringBootTest, OrderService есть в контексте. Режим
+автосвязывания тестового конструктора по умолчанию, иных резолверов нет.
+Во втором тесте мок на Mockito и suspend-вызов с delay(1000).
+Задержка выполняется на диспетчере теста. Как настроить оба теста?
+```
 
-- **Имена тестов в обратных кавычках** — `fun \`should create order\`()` позволяют использовать пробелы; обычное имя в camelCase тоже допустимо.
-- **Конструкторное внедрение** — для тестового класса укажите `@Autowired constructor`, `@TestConstructor(autowireMode = ALL)` или настройте общий режим ALL. Правило единственного конструктора обычного бина само по себе на тест JUnit не переносится.
-- **`mockito-kotlin`** — обёртка над Mockito с null-safe API: `whenever(...)`/`verify(...)` без проблем с `any()` на non-null параметрах (стандартный Mockito возвращает `null`, что ломает Kotlin-типы).
-- **`runTest`** из `kotlinx-coroutines-test` — запускает `suspend`-функции в тесте и виртуально проматывает `delay` на тестовом диспетчере. Диспетчер вне `TestCoroutineScheduler` может ждать реальное время.
+Используйте обычные средства Spring Test. `@SpringBootTest` загружает приложение, `@WebMvcTest` ограничивает контекст MVC-слоем, а `@WebFluxTest` служит срезом для WebFlux. Для тестового конструктора в JUnit Jupiter укажите `@Autowired constructor`, `@TestConstructor(autowireMode = ALL)` или задайте общий режим `spring.test.constructor.autowire.mode=all`. Правило единственного конструктора бина на тестовый класс не переносится.
 
 ```kotlin
 @SpringBootTest
-class OrderServiceTest @Autowired constructor(
-    private val service: OrderService,
-    private val repository: OrderRepository
-) {
+class OrderServiceTest @Autowired constructor(private val service: OrderService) {
     @Test
-    fun `should create order`() {           // обратные кавычки для имён с пробелами
-        val order = service.create(CreateOrderRequest("customer-1", BigDecimal.TEN))
-
-        assertThat(order.id).isNotZero()
-        assertThat(repository.findById(order.id)).isPresent()
+    fun `reads existing order`() {
+        // Тестовая база содержит заказ 1.
+        assertEquals(1L, service.getRequired(1L).id)
     }
 }
 ```
 
+Отдельный unit-тест может вообще не поднимать контекст. `mockito-kotlin` оборачивает Mockito, в том числе помогает с матчерами для non-null параметров. `runTest` виртуально продвигает `delay` на диспетчерах, использующих его планировщик.
+
 ```kotlin
-// Mockito-Kotlin для удобных mocks
-@ExtendWith(MockitoExtension::class)
-class OrderControllerTest {
-    @Mock lateinit var service: OrderService
-    @InjectMocks lateinit var controller: OrderController
+import kotlin.test.assertEquals
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Test
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
 
+fun interface PriceSource {
+    fun price(id: String): Int
+}
+
+class PriceService(private val source: PriceSource) {
+    suspend fun fetch(id: String): Int {
+        delay(1000)
+        return source.price(id)
+    }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class PriceTest {
     @Test
-    fun `should return order`() = runTest {
-        val mockOrder = Order(id = 1L, customerId = "c-1", total = BigDecimal.TEN)
-        whenever(service.findById("1")).thenReturn(mockOrder)  // mockito-kotlin
-
-        val result = controller.getOrder("1")
-
-        assertThat(result).isEqualTo(mockOrder)
+    fun `fetches price`() = runTest {
+        val source = mock<PriceSource>()
+        whenever(source.price("1")).thenReturn(42)
+        assertEquals(42, PriceService(source).fetch("1"))
+        assertEquals(1000L, currentTime)
     }
 }
 ```
 
-```kotlin
-// Тестирование корутин
-@Test
-fun `should process order asynchronously`() = runTest {
-    val result = service.processAsync(order)  // suspend функция
-    assertThat(result).isNotNull()
-}
-```
+Имя в обратных кавычках факультативно. При переключении на обычный `Dispatchers.IO` или `Dispatchers.Default` задержка вне тестового планировщика может идти по реальному времени. Для управляемого теста можно передать диспетчер в сервис.
+
+[Spring Test 6.2, конструкторы JUnit](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/test/context/TestConstructor.html), [runTest](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-test/kotlinx.coroutines.test/run-test.html), [Mockito-Kotlin](https://github.com/mockito/mockito-kotlin).
 
 ## Q8. Как работает null-safety в Kotlin + Spring?
 
-В системе типов Kotlin `User` (никогда не null) и `User?` (может быть null) — разные типы, и компилятор заставляет обрабатывать null до выполнения. В связке со Spring это убирает целый класс NPE, но создаёт стык на границе с Java-кодом самого фреймворка.
+```text
+Kotlin/JVM 2.4.10, обычные runtime-проверки компилятора. Java-метод
+User unknown(String id) не размечен и фактически возвращает null.
+JpaRepository<User, Long>.findById(99L) возвращает Optional.empty().
+Оцените три независимые строки и укажите, где требуется проверка.
 
-**На своей стороне** проще всего привести Java-контракты к Kotlin-типам в одном месте — в сервисе. Типичный паттерн: `Optional<User>` из JPA-репозитория превращают в `User?` через `.orElse(null)`, а «обязательное» получение — в non-null через `.orElseThrow()` (бросит исключение, если записи нет).
-
-```kotlin
-@Service
-class UserService(private val repo: UserRepository) {
-
-    // Возвращает nullable — соответствует Optional<User>
-    fun findById(id: Long): User? = repo.findById(id).orElse(null)
-
-    // Non-null — throws NoSuchElementException
-    fun getById(id: Long): User = repo.findById(id).orElseThrow()
-
-    // Из JPA-репозитория возвращает Optional — адаптируем:
-    fun findByEmail(email: String): User? = repo.findByEmail(email).orElse(null)
-}
+val a: User = javaService.unknown("99")
+val b: User? = javaService.unknown("99")
+val c: User? = repo.findById(99L).orElse(null)
 ```
 
-**На границе с Java** Kotlin читает аннотации nullability и переносит их в типы. Если аннотаций нет — тип становится *platform type* (`User!`): компилятор не знает, может ли значение быть null, и не требует обработки на этапе компиляции. Проверка при этом не исчезает, а переезжает в рантайм: при присваивании в non-null компилятор вставляет `Intrinsics.checkNotNullExpressionValue`, и она бросает NPE ровно в точке присваивания, если Java вернула null. Spring API частично размечен (`@Nullable`/`@NonNull`), но не везде, поэтому platform types стоит явно сужать до `User?` и обрабатывать.
+Kotlin различает `User` и `User?`. Неразмеченный Java-результат имеет гибкий платформенный тип, который IDE показывает как `User!`. Компилятор разрешит обе формы присваивания. В первом случае включённая runtime-проверка бросит `NullPointerException` при присваивании. Во втором случае получится `null`. Для `b` дальше понадобятся, например, `?.`, `?:` или проверка с последующим smart cast.
+
+В третьей строке `Optional.empty().orElse(null)` тоже даёт `null`. Для обязательного результата можно использовать `orElseThrow { UserNotFoundException(id) }`, чтобы явно отразить доменный контракт. Вызов `orElseThrow()` без аргумента бросает `NoSuchElementException`.
 
 ```java
-// @NotNull / @Nullable в Java → автоматические non-null / nullable в Kotlin
-public interface JavaService {
-    @Nullable User findUser(String id);   // → Kotlin видит как User?
-    @NotNull User getUser(String id);     // → Kotlin видит как User
-    User unknown(String id);              // → Kotlin видит как User! (platform type)
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+interface JavaService {
+    @Nullable User findUser(String id);
+    @NotNull User getUser(String id);
+    User unknown(String id);
 }
 ```
 
-```kotlin
-// Platform type (User!) — компилятор не требует проверки, но вставляет её в рантайм
-val user: User = javaService.unknown("1")  // NPE прямо здесь, если Java вернула null
-```
+В Spring Framework 6.2 собственные nullability-аннотации основаны на JSR-305. Для строгого применения этого контракта задают `-Xjsr305=strict`. Неразмеченный код этим флагом автоматически не размечается. Для Spring Framework 7 применяется JSpecify, режим которого Kotlin настраивает отдельно. У JVM-проверок бывают и другие точки срабатывания, например передача платформенного значения в Kotlin-функцию с non-null параметром.
+
+[Spring Framework 6.2, null-safety](https://github.com/spring-projects/spring-framework/blob/v6.2.19/framework-docs/modules/ROOT/pages/languages/kotlin/null-safety.adoc), [Spring Framework 7, JSpecify](https://docs.spring.io/spring-framework/reference/7.0/core/null-safety.html), [Kotlin, платформенные типы](https://kotlinlang.org/docs/java-interop.html#null-safety-and-platform-types).
 
 ## Q9. Как использовать Kotlin DSL для конфигурации Spring?
 
-Spring предоставляет типобезопасные Kotlin-DSL для конфигурации — функции с лямбдой-приёмником, где IDE подсказывает доступные опции, а ошибки видны на компиляции (в отличие от строковых XML/properties). Самые ходовые:
+```text
+Spring Boot 3.5.16, WebFlux, Framework 6.2.19. OrderLookup нужен при любом
+профиле, DevProbe только при dev. Бины регистрируются программно.
+GET /orders/{id} должен вызвать suspend-обработчик. Где подключить
+регистрацию и маршруты, чтобы контекст увидел бины и обработал запрос?
+```
 
-- **functional bean DSL** (`beans { ... }`) — регистрация бинов кодом вместо аннотаций; `ref()` подставляет уже зарегистрированную зависимость, а `profile("dev") { ... }` ограничивает бины профилем.
-- **router DSL** (`coRouter { ... }`) — функциональная маршрутизация WebFlux: вместо `@RequestMapping` маршруты собираются деревом с `nest`, `GET`/`POST` и общими `filter`. `coRouter` — корутинный вариант, обработчики в нём `suspend`.
+В Framework 6.2 `beans { }` создаёт `ApplicationContextInitializer<GenericApplicationContext>`. Boot принимает его через `addInitializers` до `refresh`. Регистрация позволяет использовать фабрики, `ref<T>()` и проверки профиля. `coRouter { }` строит `RouterFunction<ServerResponse>` WebFlux, которую можно зарегистрировать через `@Bean`.
 
 ```kotlin
-// functional bean DSL (Spring 5+)
-// beans { } возвращает ApplicationContextInitializer, поэтому его подключают
-// до refresh контекста, а не объявляют как @Bean
-val appBeans = beans {
-    bean<OrderService>()
-    bean { OrderController(ref()) }       // ref() — auto-wiring
-    bean<OrderRepository>()
+import org.springframework.boot.autoconfigure.SpringBootApplication
+import org.springframework.boot.runApplication
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import org.springframework.context.support.beans
+import org.springframework.web.reactive.function.server.ServerResponse
+import org.springframework.web.reactive.function.server.bodyValueAndAwait
+import org.springframework.web.reactive.function.server.buildAndAwait
+import org.springframework.web.reactive.function.server.coRouter
 
+class DevProbe
+class OrderLookup {
+    suspend fun find(id: String): String? = "order-42".takeIf { id == "42" }
+}
+
+val appBeans = beans {
+    bean<OrderLookup>()
     profile("dev") {
-        bean<InMemoryOrderRepository>(isPrimary = true)
+        bean<DevProbe>()
+    }
+}
+
+@SpringBootApplication(proxyBeanMethods = false)
+class Application
+
+@Configuration(proxyBeanMethods = false)
+class Routes {
+    @Bean
+    fun orders(lookup: OrderLookup) = coRouter {
+        "/orders".nest {
+            GET("/{id}") { request ->
+                val order = lookup.find(request.pathVariable("id"))
+                if (order == null) ServerResponse.notFound().buildAndAwait()
+                else ServerResponse.ok().bodyValueAndAwait(order)
+            }
+        }
+        // Общий filter можно объявить здесь для всех маршрутов этой группы.
     }
 }
 
@@ -351,264 +412,295 @@ fun main(args: Array<String>) {
 }
 ```
 
-```kotlin
-// Router DSL для WebFlux
-@Configuration
-class RouterConfig {
+`GET /orders/42` отвечает 200 с телом `order-42`, `GET /orders/99` отвечает 404. Профиль влияет только на `DevProbe`. В фабрике вроде `bean { OrderHandler(ref<OrderLookup>()) }` вызов `ref` разрешает ссылку на бин по типу. При нескольких кандидатах нужно уточнять выбор. Типы проверяются компилятором, а отсутствие бина или пересечение HTTP-маршрутов выявляются при запуске или запросах.
 
-    private val logger = LoggerFactory.getLogger(RouterConfig::class.java)
-
-    @Bean
-    fun routes(handler: OrderHandler) = coRouter {
-        "/orders".nest {
-            GET("", handler::getAll)
-            GET("/{id}", handler::getById)
-        }
-
-        filter { request, next ->
-            logger.info("Request: ${request.path()}")
-            next(request)
-        }
-    }
-}
-
-@Component
-class OrderHandler(private val service: OrderService) {
-
-    suspend fun getAll(request: ServerRequest): ServerResponse =
-        ServerResponse.ok().bodyValueAndAwait(service.findAll().toList())
-
-    suspend fun getById(request: ServerRequest): ServerResponse {
-        val id = request.pathVariable("id")
-        return service.findById(id)
-            ?.let { ServerResponse.ok().bodyValueAndAwait(it) }
-            ?: ServerResponse.notFound().buildAndAwait()
-    }
-}
-```
+[Spring Framework 6.2, Bean Definition DSL](https://github.com/spring-projects/spring-framework/blob/v6.2.19/framework-docs/modules/ROOT/pages/languages/kotlin/bean-definition-dsl.adoc), [маршрутизация WebFlux на Kotlin](https://github.com/spring-projects/spring-framework/blob/v6.2.19/framework-docs/modules/ROOT/pages/languages/kotlin/web.adoc).
 
 ## Q10. Как разместить Bean Validation ограничения на свойствах data class DTO в Kotlin?
 
-Контроллер на Kotlin почти не отличается от Java: те же `@RestController`, `@Valid`, `@RequestBody`, а DTO удобно описывать `data class`. Идиоматичные детали — тело метода через выражение (`fun ... = ...`) и обработка отсутствия через elvis (`?: throw ...`) вместо `if (x == null)`.
+```text
+Spring MVC 6.2.19. Провайдер Jakarta Validation подключён. POST /users
+принимает @Valid @RequestBody, отдельной проверки конструктора нет.
+JSON {"name":""} успешно преобразован в DTO. Сравните Kotlin 2.4.10
+по умолчанию и тот же компилятор с -Xannotation-default-target=first-only.
 
-Для предсказуемой валидации свойств DTO указывайте цель аннотации (`@field:` или `@get:`) явно.
+data class Request(@NotBlank val name: String)
+
+Как предсказуемо разместить ограничение для проверки свойства?
+```
+
+Задайте цель явно. `@field:NotBlank` проверяет backing field, `@get:NotBlank` проверяет свойство через getter. Для одного ограничения достаточно выбрать один из этих вариантов. `@param:NotBlank` адресует параметр конструктора и относится к executable validation, которая в условии отдельно не запускается.
 
 ```kotlin
-@RestController
-@RequestMapping("/api/users")
-@Validated
-class UserController(private val service: UserService) {
+import jakarta.validation.Valid
+import jakarta.validation.constraints.Email
+import jakarta.validation.constraints.Min
+import jakarta.validation.constraints.NotBlank
+import jakarta.validation.constraints.Size
+import org.springframework.web.bind.annotation.*
 
-    @PostMapping
-    fun createUser(@Valid @RequestBody request: CreateUserRequest): UserResponse =
-        service.create(request).toResponse()
-
-    @GetMapping("/{id}")
-    fun getUser(@PathVariable @Min(1) id: Long): UserResponse =
-        service.findById(id)?.toResponse()
-            ?: throw UserNotFoundException(id)
-}
-
-// Data class как DTO с валидацией
 data class CreateUserRequest(
     @field:NotBlank
     @field:Size(min = 3, max = 50)
     val name: String,
-
-    @field:Email
-    val email: String,
-
-    @field:Min(18)
-    val age: Int
+    @field:Email val email: String,
+    @field:Min(18) val age: Int
 )
+
+@RestController
+class UserController {
+    @PostMapping("/users")
+    fun create(@Valid @RequestBody request: CreateUserRequest): String = request.name
+}
 ```
 
-**Важно про цель аннотации.** Свойство `data class` связано с параметром конструктора, полем и геттером. `@field:` адресует ограничение полю, `@get:` — геттеру; оба места доступны Bean Validation. Без префикса выбор зависит от допустимых целей аннотации и версии Kotlin. В Kotlin 2.4 правила выбора цели по умолчанию изменились, поэтому старое утверждение «аннотация всегда попадёт только на параметр и проверка молча пропадёт» уже не универсально. Явная цель и тест с невалидным DTO делают поведение проверяемым.
+При пустом имени валидатор возвращает нарушения, а MVC отвечает 400 до вызова `create`. Успешная десериализация важна для сравнения. Отсутствие обязательного параметра или повреждённый JSON может остановить запрос ещё при чтении тела.
+
+В Kotlin **2.4** прежнее правило первой подходящей цели заменено на распространение аннотации на `param` и `property`, если они допустимы, либо на `param` и `field`, если `property` неприменима, а `field` допустима. У Jakarta `@NotBlank` есть цель для параметра и поля. В показанном DTO версия 2.4.10 по умолчанию кладёт аннотацию на оба, поэтому проверка поля сработает и без префикса. В режиме `first-only` она остаётся на параметре. В Kotlin 2.2 новый режим можно было включить флагом `-Xannotation-default-target=param-property`. Явная цель сохраняет поведение в обоих режимах.
+
+`@Valid` каскадирует проверку свойств DTO. Ограничение на отдельный параметр контроллера, например `@Min(1)` на ID маршрута, относится к method validation. В MVC 6.2 для встроенной проверки методов класса не требуется `@Validated`, которое выбирает отдельный прокси-механизм.
+
+[Kotlin 2.4, изменение умолчания](https://kotlinlang.org/docs/compatibility-guide-24.html), [Spring MVC 6.2, валидация](https://github.com/spring-projects/spring-framework/blob/v6.2.19/framework-docs/modules/ROOT/pages/web/webmvc/mvc-controller/ann-validation.adoc).
 
 ## Q11. Как обрабатывать исключения в Kotlin Spring приложении?
 
-Подход тот же, что в Java: централизованный обработчик `@RestControllerAdvice` с методами `@ExceptionHandler`, каждый из которых ловит свой тип исключения и собирает единый формат ответа. Kotlin добавляет удобства: тело-выражение для коротких хендлеров, elvis (`ex.message ?: "..."`) для запасного сообщения и `data class` с default-значениями для модели ошибки.
+```text
+Spring MVC 6.2.19, два @RestController. При GET /users/99 сервис
+бросает UserNotFoundException, у которого message может быть null.
+При POST /users корректный JSON нарушает ограничение DTO: используется
+@Valid @RequestBody, без BindingResult и ограничений на других параметрах.
+Нужны единая структура ответа, 404 и 400, диспетчеризация по типу
+исключения средствами MVC и отсутствие try/catch в контроллерах.
+```
 
-В примере ниже два хендлера: один для доменного `UserNotFoundException` (отдаёт 404), второй разбирает результат Bean Validation (`MethodArgumentNotValidException`) и складывает ошибки полей в `Map` через `associate`.
+Вынесите общий формат ответа в `@RestControllerAdvice`, а обработчики разделите по типу. При пустом `message` используйте сообщение по умолчанию. Для ошибок DTO можно сохранить несколько нарушений одного поля через `groupBy`.
 
 ```kotlin
-@RestControllerAdvice
-class GlobalExceptionHandler {
+import java.time.Instant
+import org.springframework.http.ResponseEntity
+import org.springframework.web.bind.MethodArgumentNotValidException
+import org.springframework.web.bind.annotation.ExceptionHandler
+import org.springframework.web.bind.annotation.RestControllerAdvice
 
-    @ExceptionHandler(UserNotFoundException::class)
-    fun handleNotFound(ex: UserNotFoundException): ResponseEntity<ErrorResponse> =
-        ResponseEntity.status(NOT_FOUND).body(
-            ErrorResponse("USER_NOT_FOUND", ex.message ?: "User not found")
-        )
-
-    @ExceptionHandler(MethodArgumentNotValidException::class)
-    fun handleValidation(ex: MethodArgumentNotValidException): ResponseEntity<ErrorResponse> {
-        val errors = ex.bindingResult.fieldErrors.associate { it.field to it.defaultMessage }
-        return ResponseEntity.badRequest().body(
-            ErrorResponse("VALIDATION_FAILED", "Invalid input", details = errors)
-        )
-    }
-}
+class UserNotFoundException(message: String? = null) : RuntimeException(message)
 
 data class ErrorResponse(
     val code: String,
     val message: String,
-    val details: Map<String, Any?>? = null,
+    val details: Map<String, List<String>> = emptyMap(),
     val timestamp: Instant = Instant.now()
 )
 
-class UserNotFoundException(id: Long) : RuntimeException("User $id not found")
+@RestControllerAdvice
+class GlobalExceptionHandler {
+    @ExceptionHandler(UserNotFoundException::class)
+    fun notFound(ex: UserNotFoundException): ResponseEntity<ErrorResponse> =
+        ResponseEntity.status(404).body(
+            ErrorResponse("USER_NOT_FOUND", ex.message ?: "User not found")
+        )
+
+    @ExceptionHandler(MethodArgumentNotValidException::class)
+    fun validation(ex: MethodArgumentNotValidException): ResponseEntity<ErrorResponse> {
+        val fields = ex.bindingResult.fieldErrors.groupBy(
+            { it.field },
+            { it.defaultMessage ?: "Invalid value" }
+        )
+        return ResponseEntity.badRequest().body(
+            ErrorResponse("VALIDATION_FAILED", "Invalid input", fields)
+        )
+    }
+}
 ```
+
+Для заданного GET тело содержит `USER_NOT_FOUND` и запасное сообщение. Для POST с пустым именем ответ содержит `VALIDATION_FAILED` и список сообщений в `details.name`. Отдельно решите, нужно ли возвращать ошибки уровня объекта из `globalErrors`. Ошибка чтения JSON и ошибка проверки аргумента различаются. Для сопоставимого DTO в WebFlux 6.2 используется `WebExchangeBindException`, а валидация параметров метода может дать `HandlerMethodValidationException`.
+
+[Spring MVC 6.2, обработчики исключений](https://github.com/spring-projects/spring-framework/blob/v6.2.19/framework-docs/modules/ROOT/pages/web/webmvc/mvc-controller/ann-exceptionhandler.adoc), [Spring WebFlux 6.2, валидация](https://github.com/spring-projects/spring-framework/blob/v6.2.19/framework-docs/modules/ROOT/pages/web/webflux/controller/ann-validation.adoc).
 
 ## Q12. Что такое extension functions в контексте Spring?
 
-Extension function позволяет добавить метод к существующему типу, не наследуясь от него и не меняя его исходники. Технически это статический метод, которому объект передаётся как получатель (`this`), но вызывается он как обычный метод — `request.authToken()`. В Spring это главный инструмент адаптации Java-API фреймворка под идиоматичный Kotlin: можно навесить удобные хелперы прямо на `ServerHttpRequest`, `Optional`, `Mono` и т.п.
+```text
+В одном Kotlin-файле видны два расширения.
+ServerHttpRequest наследует HttpRequest. У самих типов нет метода kind().
 
-```kotlin
-// Extension function — добавляет методы существующим классам
-fun ServerHttpRequest.authToken(): String? =
-    headers["Authorization"]?.firstOrNull()?.removePrefix("Bearer ")
+fun HttpRequest.kind() = "http"
+fun ServerHttpRequest.kind() = "server"
 
-// Использование
-@RestController
-class SecureController(private val userService: UserService) {
-    @GetMapping("/me")
-    fun me(request: ServerHttpRequest): Mono<User> {
-        val token = request.authToken() ?: throw UnauthorizedException()
-        return userService.getByToken(token)
-    }
+fun describe(request: ServerHttpRequest): List<String> {
+    val base: HttpRequest = request
+    return listOf(base.kind(), request.kind())
 }
 
-// Extension на типах из JDK и Reactor, с которыми Spring работает постоянно
-private val log = LoggerFactory.getLogger("extensions")
-
-fun <T> Optional<T>.toKotlinNullable(): T? = orElse(null)
-fun <T> Mono<T>.logOnError(tag: String): Mono<T> = doOnError { log.error("[$tag]", it) }
+Какой результат получим для одного экземпляра запроса и почему?
 ```
 
-**Итог:** extension functions держат адаптеры к Java-API Spring рядом с местом использования, не плодя классы-утилиты. Важно помнить: расширения резолвятся статически (по объявленному типу, без полиморфизма) — это синтаксический сахар, а не настоящее добавление методов в класс. Доступа к `private`-членам у расширения, объявленного снаружи, нет; исключение — member extension, объявленный внутри самого класса или его companion object.
+Расширение выбирается по объявленному типу выражения. Здесь `describe(...)` вернёт `["http", "server"]`, хотя обе ссылки указывают на один объект. Функция верхнего уровня представлена на JVM статическим методом с получателем в первом параметре. Если у самого типа есть подходящий метод с такой же сигнатурой, при вызове приоритет у члена типа.
+
+```kotlin
+import java.util.Optional
+import org.slf4j.LoggerFactory
+import reactor.core.publisher.Mono
+
+private val log = LoggerFactory.getLogger("order-adapters")
+
+fun <T : Any> Optional<T>.toKotlinNullable(): T? = orElse(null)
+
+fun <T : Any> Mono<T>.logOnError(tag: String): Mono<T> =
+    doOnError { log.error("[$tag]", it) }
+```
+
+Первый адаптер разворачивает `Optional.empty()` в `null`. Второй добавляет лог при ошибке подписки и передаёт ошибку дальше. Внешнее расширение не получает доступа к `private`. Объявление внутри класса пользуется обычными правами своего лексического контекста. Для текущего аутентифицированного пользователя опирайтесь на Spring Security. Наличие заголовка `Authorization` само по себе не подтверждает личность.
+
+[Kotlin, extensions](https://kotlinlang.org/docs/extensions.html), [Spring Framework 6.2, расширения Kotlin](https://github.com/spring-projects/spring-framework/blob/v6.2.19/framework-docs/modules/ROOT/pages/languages/kotlin/extensions.adoc).
 
 ## Q13. Как интегрировать Kotlin с Spring Security?
 
-Spring Security даёт Kotlin-DSL для `SecurityFilterChain`: вместо цепочки `http.csrf().disable().authorizeHttpRequests()...` пишут вложенные блоки `http { csrf { disable() }; authorizeHttpRequests { ... } }`. Читается декларативнее, правила доступа группируются явно.
+```text
+Spring Security 6.5.11, два отдельных приложения: MVC и WebFlux.
+Оба являются JWT resource server, декодеры настроены. GET /api/me
+доступен только после аутентификации. Контроллеру нужен Jwt principal,
+а сервису WebFlux внутри suspend-вызова нужна та же Authentication.
+Какие DSL, типы цепочек и способы чтения контекста подходят?
+```
 
-Текущего пользователя в обоих стеках проще всего внедрить параметром метода — `@AuthenticationPrincipal Jwt` (или `UserDetails`) работает и в MVC, и в WebFlux. Разница в том, откуда контекст берут вне контроллера:
-- **MVC / синхронный** — `SecurityContextHolder`, контекст лежит в `ThreadLocal`.
-- **Реактивный / корутины** — `ThreadLocal` не годится, контекст живёт в Reactor Context, поэтому его берут из `ReactiveSecurityContextHolder` и разворачивают через `awaitSingle()`.
+Kotlin DSL настраивает объект безопасности. Чтобы зарегистрировать цепочку, вызовите `build()`. У MVC это `HttpSecurity` и `SecurityFilterChain`, у WebFlux это `ServerHttpSecurity` и `SecurityWebFilterChain`. Импорты оператора `invoke` различаются.
 
 ```kotlin
-@Configuration
-@EnableWebSecurity
-class SecurityConfig {
+// MVC, отдельное приложение
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import org.springframework.security.config.annotation.web.builders.HttpSecurity
+import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity
+import org.springframework.security.config.annotation.web.invoke
+import org.springframework.security.web.SecurityFilterChain
 
+@Configuration(proxyBeanMethods = false)
+@EnableWebSecurity
+class ServletSecurity {
     @Bean
-    fun filterChain(http: HttpSecurity): SecurityFilterChain {
-        http {                                  // Kotlin DSL для HttpSecurity: возвращает Unit,
-            csrf { disable() }                  // поэтому цепочку собираем и билдим отдельно
+    fun chain(http: HttpSecurity): SecurityFilterChain {
+        http {
             authorizeHttpRequests {
                 authorize("/api/public/**", permitAll)
                 authorize("/api/admin/**", hasRole("ADMIN"))
                 authorize(anyRequest, authenticated)
             }
-            oauth2ResourceServer {
-                jwt { }
+            oauth2ResourceServer { jwt { } }
+        }
+        return http.build()
+    }
+}
+```
+
+```kotlin
+// WebFlux, отдельное приложение
+import kotlinx.coroutines.reactor.awaitSingle
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import org.springframework.security.config.annotation.web.reactive.EnableWebFluxSecurity
+import org.springframework.security.config.web.server.ServerHttpSecurity
+import org.springframework.security.config.web.server.invoke
+import org.springframework.security.core.context.ReactiveSecurityContextHolder
+import org.springframework.security.web.server.SecurityWebFilterChain
+
+@Configuration(proxyBeanMethods = false)
+@EnableWebFluxSecurity
+class ReactiveSecurity {
+    @Bean
+    fun chain(http: ServerHttpSecurity): SecurityWebFilterChain {
+        http {
+            authorizeExchange {
+                authorize("/api/public/**", permitAll)
+                authorize(anyExchange, authenticated)
             }
+            oauth2ResourceServer { jwt { } }
         }
         return http.build()
     }
 }
 
-// Получение текущего пользователя в контроллере
-@GetMapping("/me")
-fun me(@AuthenticationPrincipal jwt: Jwt): Map<String, Any> = mapOf(
-    "sub" to jwt.subject,
-    "roles" to (jwt.getClaimAsStringList("roles") ?: emptyList<String>())
-)
-
-// Реактивное приложение — другая конфигурация: @EnableWebFluxSecurity и
-// fun springSecurityFilterChain(http: ServerHttpSecurity): SecurityWebFilterChain.
-// Внутри suspend-обработчика контекст достают так:
-@GetMapping("/me-reactive")
-suspend fun meReactive(): User {
-    val auth = ReactiveSecurityContextHolder.getContext()
-        .awaitSingle()
-        .authentication
-    return userService.findByUsername(auth.name)
-}
+suspend fun authenticatedName(): String =
+    ReactiveSecurityContextHolder.getContext().awaitSingle().authentication.name
 ```
+
+В обоих контроллерах используйте `@AuthenticationPrincipal jwt: Jwt`, если principal в данной цепочке действительно `Jwt`. При стандартном JWT-конвертере `authentication.name` соответствует `sub`. Роли из произвольного JWT claim сами не превращаются в `ROLE_ADMIN`. Если контракт использует такой claim, настройте преобразование authorities.
+
+В синхронном MVC стандартный `SecurityContextHolder` хранит контекст в `ThreadLocal`. При реактивном выполнении `ReactiveSecurityContextHolder` читает Reactor Context подписки. Корутина, вызванная WebFlux с корутинным мостом, может читать его после приостановки. Для сценария без гарантированной аутентификации учитывайте пустой контекст, например через `awaitSingleOrNull()`. Чтение bearer-токена, аутентификация и авторизация остаются обязанностью настроенной цепочки.
+
+[Spring Security 6.5, Servlet Kotlin DSL](https://docs.spring.io/spring-security/reference/6.5/servlet/configuration/kotlin.html), [WebFlux Security](https://docs.spring.io/spring-security/reference/6.5/reactive/configuration/webflux.html).
 
 ## Q14. Какие типичные ошибки при использовании Kotlin + Spring?
 
-Почти все грабли растут из двух особенностей Kotlin — `final`-классы по умолчанию и строгая null-safety — и из того, как `data class` раскладывается в Java-аннотации. Чек-лист самых частых:
-
-1. **`data class` для `@Entity`** — см. Q3. Используйте обычный класс.
-
-2. **Забытый `kotlin-spring` plugin** — классы `final`, Spring не может создать подкласс-прокси:
-
-```
-AopConfigException: Could not generate CGLIB subclass of class com.example.OrderService:
-Common causes of this problem include using a final class
+```text
+Два независимых случая. В MVC findById(99L) из JpaRepository
+вернул Optional.empty(), код вызывает .get(). В WebFlux обычный
+non-suspend обработчик выполняется на event loop Reactor Netty,
+без переноса на рабочий пул. Он вызывает runBlocking { delay(300) },
+и второй запрос ждёт тот же поток. Что наблюдается и что менять?
 ```
 
-3. **Поля без `@field:` в data class-валидациях** — аннотация попадает не на поле:
+Вызов `Optional.get()` для пустого результата бросает `NoSuchElementException`. Работайте с `orElse(null)` и nullable-контрактом или бросайте доменное исключение через `orElseThrow { ... }`. Это позволяет, например, вернуть 404 через обработчик из Q11.
+
+`runBlocking` блокирует вызывающий поток до завершения своей корутины. Если он вызван на event loop, поток недоступен другим запросам на этом loop около 300 мс в сценарии, а после завершения снова продолжает работу. В WebFlux при неблокирующей операции используйте `suspend`-обработчик и корутинный API напрямую.
 
 ```kotlin
-// ПЛОХО — аннотация уходит на параметр конструктора и валидатору бина не видна
-data class Req(@NotBlank val name: String)
-
-// ХОРОШО — цель задана явно: поле (или геттер через @get:)
-data class Req(@field:NotBlank val name: String)
+@GetMapping("/slow")
+suspend fun slow(): String {
+    delay(300)
+    return "ready"
+}
 ```
 
-4. **Platform types (`User!`) из Java API** — компилятор не требует проверки, и NPE прилетает в рантайме:
+Поток свободен во время `delay`, хотя HTTP-клиент всё ещё ждёт ответ. Если операция сама блокирует, например JDBC, `suspend`-сигнатура её не меняет. Такой вызов выделяют в подходящий рабочий пул с ограничением нагрузки либо переходят на реактивный драйвер.
 
-```kotlin
-// getName() в неразмеченном Java-классе виден как String!
-val name: String = javaBean.getName()   // вернул null → NPE прямо на этой строке
-```
+Другие распространённые ошибки из этой темы:
 
-5. **`Optional.get()` вместо безопасного разворачивания** — исключение вместо null-обработки:
+- Финальный класс там, где требуется class-based proxy (Q1).
+- Изменяемый хеш сущности после установки идентификатора (Q3).
+- Платформенное Java-значение, присвоенное non-null переменной (Q8).
+- Проверка поля DTO с аннотацией, оказавшейся только на параметре конструктора (Q10).
+- Обращение к `lateinit` до внедрения зависимости (Q2).
 
-```kotlin
-// repo.findById(id) из JpaRepository возвращает Optional<User>
-val user: User = repo.findById(1L).get()  // если не найдено → NoSuchElementException
-```
-
-6. **Использование `lateinit` вместо конструктор-injection** — усложняет тестирование.
-
-7. **`runBlocking` в реактивном контроллере** — блокирует event loop:
-
-```kotlin
-// ПЛОХО
-@GetMapping
-fun getOrders() = runBlocking { orderService.findAll() }
-
-// ХОРОШО — suspend функция напрямую
-@GetMapping
-suspend fun getOrders(): List<Order> = orderService.findAll()
-```
+[Java SE 17, Optional.get](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Optional.html#get()), [runBlocking](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/run-blocking.html), [Spring Framework 6.2, модель WebFlux](https://github.com/spring-projects/spring-framework/blob/v6.2.19/framework-docs/modules/ROOT/pages/web/webflux/new-framework.adoc).
 
 ## Q15. Можно ли начать WebFlux-проект на Kotlin и переводить существующий Java-код постепенно?
 
-Коротко: Kotlin даёт более безопасный и компактный код, расплачиваясь компиляторными плагинами и стыками nullability на границе с Java-экосистемой Spring.
+```text
+Java 17, Kotlin/JVM 2.4.10, Spring Boot 3.5.16/WebFlux.
+Существующий Java API: OrderLookup.find(String id): Mono<Order>.
+Его вызывают другие Java-модули. Новый HTTP-обработчик хотят писать
+на Kotlin с suspend и Flow. Старый клиент должен продолжить сборку
+без изменений, а миграция идти по одному компоненту. Как провести границу?
+```
 
-**Плюсы:**
-- **Null-safety** — null обрабатывается на компиляции, в рантайме NPE заметно меньше.
-- **`data class`** — DTO без ручного `equals`/`hashCode`/`toString`.
-- **Корутины** — последовательный код вместо цепочек `Mono`/`Flux`.
-- **Extension functions** — адаптация Java-API Spring без классов-утилит.
-- **Kotlin DSL** — типобезопасная конфигурация (beans, routes, security).
-- **Совместимость с Java** — общий байт-код, миграция по одному классу.
-- **Smart casts** — после `if (x is T)` компилятор сам кастует, явных приведений меньше.
+Оставьте `OrderLookup` Java-совместимым контрактом. Новый Kotlin-код вызывает его напрямую. Контроллер WebFlux может приостанавливаться на `awaitSingleOrNull()` и возвращать `Flow` для последовательности. Старый Java API при этом продолжает работать, а реализацию интерфейса можно заменить Kotlin-классом без смены сигнатур.
 
-**Минусы:**
-- **Зависимость от плагинов** — без `kotlin-spring` падают места, где нужен подкласс-прокси (`@Configuration` с `proxyBeanMethods = true`, class-based `@Transactional` и AOP), без `kotlin-jpa` Hibernate не создаст сущность. Приложение без прокси и без JPA стартует и так, но в типовом проекте эти плагины нужны сразу.
-- **Platform types** — компилятор не видит nullability неразмеченного Java-API, отсюда скрытые NPE.
-- **Скорость компиляции** — обычно медленнее Java (компилятор K2 это подтягивает).
-- **Меньше материалов** — большинство Spring-гайдов и Stack Overflow-ответов на Java.
-- **Шероховатости библиотек** — часть инструментов (например, отдельные возможности Mockito) требует Kotlin-обёрток.
+```java
+import reactor.core.publisher.Mono;
 
-**Вывод:** WebFlux поддерживает `suspend`-контроллеры и `Flow`, поэтому новый сервис можно писать на Kotlin. Существующий Java-код можно переводить постепенно. Kotlin вызывает Java напрямую; для отдельных вызовов Kotlin API из Java нужны `@JvmStatic`, `@JvmOverloads` или `@JvmName`. `suspend` и inline-функции с `reified` требуют отдельного Java-совместимого API. Выбор языка зависит от команды и проекта.
+public interface OrderLookup {
+    Mono<Order> find(String id);
+}
+```
+
+```kotlin
+import kotlinx.coroutines.reactor.awaitSingleOrNull
+import org.springframework.http.ResponseEntity
+import org.springframework.web.bind.annotation.*
+
+@RestController
+class OrderEndpoint(private val lookup: OrderLookup) {
+    @GetMapping("/orders/{id}")
+    suspend fun find(@PathVariable("id") id: String): ResponseEntity<Order> =
+        lookup.find(id).awaitSingleOrNull()?.let { ResponseEntity.ok(it) }
+            ?: ResponseEntity.notFound().build()
+}
+```
+
+Если Java-реализация вернула пустой `Mono`, новый HTTP-обработчик отвечает 404, а прямой вызов Java-клиента по-прежнему получает пустой `Mono`. Для обратной границы обычные публичные Kotlin-методы доступны Java. `@JvmStatic` добавляет статическую точку входа у `object` или `companion object`, `@JvmOverloads` генерирует перегрузки для подходящих аргументов со значениями по умолчанию, `@JvmName` меняет JVM-имя. Каждая аннотация нужна только при соответствующем контракте.
+
+У `suspend`-метода JVM-сигнатура содержит `Continuation`. Для обычного Java-вызова удобнее фасад с `Mono` или `CompletionStage`. Для Kotlin-функции с `reified` предоставьте отдельный API с явным токеном типа, если операция нужна Java. На границах проверяйте nullability, совместимость сигнатур и тесты обоих языков. `data class` для DTO и DSL можно вводить отдельно от изменений persistence и AOP.
+
+[Kotlin, вызовы из Java](https://kotlinlang.org/docs/java-to-kotlin-interop.html), [спецификация Kotlin, CPS](https://kotlinlang.org/spec/asynchronous-programming-with-coroutines.html#continuation-passing-style), [Spring Framework 6.2, корутины](https://github.com/spring-projects/spring-framework/blob/v6.2.19/framework-docs/modules/ROOT/pages/languages/kotlin/coroutines.adoc).
 
 ## See also
 
