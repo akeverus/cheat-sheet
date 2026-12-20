@@ -14,7 +14,7 @@ aliases:
   - "AI на JVM"
 prerequisites: []
 next: []
-updated: "2026-11-09"
+updated: "2026-12-13"
 ---
 # Вопросы на собеседовании: `LangChain4j`
 
@@ -22,13 +22,16 @@ updated: "2026-11-09"
 
 `LangChain4j` работает с Java-фреймворками и без них. В Spring Boot можно использовать как его стартеры, так и Spring AI; выбор зависит от нужных интеграций и устройства приложения.
 
-Дата последнего обновления: 2026-11-09
+Примеры ядра относятся к Java 17 и LangChain4j 1.23.0. Для зависимостей `dev.langchain4j` используйте BOM 1.23.0. Модули из этой линии выпуска могут иметь суффикс `-beta33`. Версии фреймворков приведены отдельно в Q15.
+
+Дата последнего обновления: 2026-12-13
 
 ## Полезные ссылки
 
 ### Официальная документация
 
 - [LangChain4j Documentation](https://docs.langchain4j.dev/) — официальная документация
+- [Релиз LangChain4j 1.23.0](https://github.com/langchain4j/langchain4j/releases/tag/1.23.0)
 - [LangChain4j GitHub](https://github.com/langchain4j/langchain4j) — исходники и примеры
 - [Introduction to LangChain (Baeldung)](https://www.baeldung.com/java-langchain-basics) — вводный гайд
 - [AI Chatbot with LangChain4j and MongoDB Atlas (Baeldung)](https://www.baeldung.com/java-langchain-mongodb) — RAG-чатбот
@@ -73,6 +76,13 @@ updated: "2026-11-09"
 
 ## Q1. (!) Что такое LangChain4j и какие задачи он решает?
 
+```text
+Java 17, LangChain4j 1.23.0. Команда пишет службу поддержки на JVM.
+Готовые модели у двух провайдеров уже доступны. Сервису нужна работа
+с историей диалога, документами и существующим API заказов.
+Какие задачи решает сама библиотека и что остаётся ответственностью приложения?
+```
+
 `LangChain4j` — Java-библиотека для разработки приложений поверх `LLM`. Она заимствует идеи LangChain, но имеет собственные Java-интерфейсы и API.
 
 Библиотека закрывает типовые задачи AI-приложения:
@@ -80,7 +90,7 @@ updated: "2026-11-09"
 - **Унифицированный доступ к моделям** — один интерфейс для `OpenAI`, `Ollama`, `Anthropic`, `Azure OpenAI`, `Google Vertex`, `Hugging Face` и десятков других провайдеров.
 - **Декларативные AI Services** — интерфейс на Java, который под капотом превращается в вызовы `LLM` (аналог `Feign`/`Spring Data` для моделей).
 - **Память диалога** — хранение истории сообщений между запросами.
-- **Инструменты (tools / function calling)** — модель может вызывать ваши Java-методы.
+- **Инструменты (tools / function calling)** дают модели возможность запросить вызов Java-метода на стороне приложения.
 - **RAG** — готовые компоненты для загрузки документов, эмбеддингов, векторного поиска и аугментации промпта.
 - **Structured output** — извлечение типизированных Java-объектов из ответа модели.
 
@@ -98,20 +108,35 @@ String answer = model.chat("Объясни, что такое идемпотен
 
 ## Q2. (!) Чем LangChain4j отличается от Spring AI? Когда выбирать каждый?
 
+```text
+Два сервиса на Java 17. Первый работает на Spring Boot 4.1.1 и уже использует
+Spring AI ChatClient и advisors. Второй работает на Quarkus 3.33.2 и хочет
+инжектировать Java-интерфейс помощника. Требуемая модель доступна в обоих стеках.
+Какие критерии определяют выбор интеграции для каждого сервиса?
+```
+
 Обе библиотеки подключают модели к Java-приложению и предлагают инструменты, память и RAG. **Spring AI** строится вокруг Spring Boot, `ChatClient` и advisors. **LangChain4j** даёт `ChatModel`, декларативные AI Services и отдельные интеграции со Spring Boot и Quarkus; его можно использовать и без этих фреймворков.
 
-На Spring Boot возможны оба варианта. Сравните поддержку нужной модели, API для tools и structured output, способы настройки и наблюдаемости на своих версиях. Spring AI естественен, когда приложение уже использует его `ChatClient` и advisors. LangChain4j может быть удобнее, если нужный сценарий выражается через AI Services или требуется его конкретная интеграция. Для Quarkus доступно расширение LangChain4j; Spring AI не становится нейтральной библиотекой только из-за сходства задач.
+На Spring Boot возможны оба варианта. Сравните поддержку нужной модели, API для tools и structured output, способы настройки и наблюдаемости на своих версиях. Spring AI естественен, когда приложение уже использует его `ChatClient` и advisors. LangChain4j может быть удобнее, если нужный сценарий выражается через AI Services или требуется его конкретная интеграция. Для Quarkus доступно расширение LangChain4j с регистрацией компонентов в CDI.
 
 **Итог:** выбирайте по стеку, совместимости версий и нужным функциям, а качество ответа проверяйте на выбранной модели и своих данных.
 
+[Spring AI, ChatClient](https://docs.spring.io/spring-ai/reference/api/chatclient.html) · [Quarkus, AI Services](https://docs.quarkiverse.io/quarkus-langchain4j/dev/ai-services.html)
+
 ## Q3. (!) Что такое ChatModel и StreamingChatModel?
+
+```text
+LangChain4j 1.23.0, одна модель доступна через обычный и потоковый адаптеры.
+Пакетной задаче нужен полный ChatResponse для отчёта. Чат должен показывать части
+ответа до завершения генерации. Какой контракт вызова подходит каждой задаче?
+```
 
 Это два базовых низкоуровневых интерфейса для общения с моделью.
 
-- **`ChatModel`** — синхронный вызов: отправили сообщения, дождались полного ответа.
-- **`StreamingChatModel`** — потоковый вызов: токены приходят по мере генерации через callback.
+- **`ChatModel`** возвращает полный ответ при обычном вызове `chat`.
+- **`StreamingChatModel`** передаёт текстовые фрагменты через обработчик. Один фрагмент может содержать несколько токенов.
 
-В текущей документации основной API использует `ChatModel` и `StreamingChatModel`. Старые имена и пути миграции проверяйте для конкретной версии зависимостей.
+В 1.23.0 у `ChatModel` также есть `chatAsync`, который при поддержке адаптером завершает future полным ответом. У `StreamingChatModel` есть и реактивный путь, если адаптер его реализует. Асинхронность полного результата и получение частичных ответов решают разные задачи.
 
 ```java
 ChatModel model = OpenAiChatModel.builder()
@@ -128,14 +153,23 @@ ChatResponse response = model.chat(ChatRequest.builder()
     .build());
 
 System.out.println(response.aiMessage().text());
-System.out.println(response.tokenUsage()); // расход токенов
+System.out.println(response.tokenUsage()); // может быть null
 ```
 
 Стриминг (см. Q16) полезен для UX чатов — пользователь видит ответ по мере печати.
 
 **Итог:** `ChatModel` — фундамент. Высокоуровневый `AI Services` (Q5) строится поверх него, но в простых случаях можно работать с моделью напрямую.
 
+[ChatModel 1.23.0](https://github.com/langchain4j/langchain4j/blob/1.23.0/langchain4j-core/src/main/java/dev/langchain4j/model/chat/ChatModel.java) · [StreamingChatModel 1.23.0](https://github.com/langchain4j/langchain4j/blob/1.23.0/langchain4j-core/src/main/java/dev/langchain4j/model/chat/StreamingChatModel.java)
+
 ## Q4. Как LangChain4j абстрагирует разных провайдеров?
+
+```text
+Java 17, LangChain4j 1.23.0. Сервис отвечает через OpenAiChatModel,
+а локальная установка использует OllamaChatModel. Оба адаптера работают
+с текстовым диалогом. Поддержку tools и схемы JSON на локальной модели
+ещё не подтвердили. Что можно переиспользовать и какой контракт проверять?
+```
 
 Каждый провайдер — это отдельный модуль (`langchain4j-open-ai`, `langchain4j-ollama`, `langchain4j-anthropic` и т.д.), реализующий общий интерфейс `ChatModel`. Код приложения зависит только от интерфейса, а конкретная модель подставляется через builder.
 
@@ -154,6 +188,13 @@ ChatModel ollama = OllamaChatModel.builder()
 **Итог:** прикладной код может зависеть от `ChatModel`, но провайдерские возможности и требования к данным остаются архитектурным выбором.
 
 ## Q5. (!) Что такое AI Services и аннотации @SystemMessage/@UserMessage?
+
+```text
+LangChain4j 1.23.0, без Spring и Quarkus. Требуется реализовать вызов
+assistant.chat("Где мой заказ?") через Java-интерфейс. Модель должна
+получить постоянную инструкцию о роли и отдельный текст пользователя.
+Какие сообщения уйдут в модель и кто соберёт запрос?
+```
 
 `AI Services` — высокоуровневый, декларативный API: вы описываете Java-интерфейс, а `LangChain4j` генерирует реализацию, которая собирает промпт, зовёт модель и парсит ответ. Идея та же, что у `Spring Data` или `Feign`: интерфейс вместо ручного кода.
 
@@ -175,27 +216,37 @@ String reply = assistant.chat("Где мой заказ?");
 ```java
 Assistant assistant = AiServices.builder(Assistant.class)
     .chatModel(model)
-    .chatMemory(MessageWindowChatMemory.withMaxMessages(10))
+    .chatMemory(MessageWindowChatMemory.withMaxMessages(10)) // для одной беседы
     .tools(new OrderTools())
     .contentRetriever(retriever)
     .build();
 ```
 
+В первом примере прокси передаёт `SystemMessage` с инструкцией и `UserMessage` с текстом «Где мой заказ?». Возвращаемая строка зависит от модели. Для общего сервиса настройте раздельную память по Q9.
+
 **Итог:** `AI Services` убирают ручную сборку сообщений и преобразование результата. Для тонкого контроля запроса и ответа можно работать с `ChatModel` напрямую.
 
 ## Q6. Как работают prompt-шаблоны и переменные @V?
 
-Переменные шаблона записывают как `{{имя}}`. Аннотация `@V("имя")` явно связывает параметр метода с переменной; при компиляции с `-parameters` имена параметров могут использоваться без неё. В интеграциях Spring Boot и Quarkus `@V` обычно не требуется.
+```text
+Java 17, LangChain4j 1.23.0, компиляция без -parameters.
+Шаблон: «Переведи на {{language}}: {{text}}».
+Сигнатура: String translate(String source, String target).
+Вызов: translate("Добрый день", "английский").
+Как явно связать параметры интерфейса с переменными и какой текст уйдёт в модель?
+```
+
+Переменные шаблона записывают как `{{имя}}`. Аннотация `@V("имя")` явно связывает параметр метода с переменной. При компиляции с `-parameters` параметры можно связывать по имени. Явное связывание пригодится и с `-parameters`, когда имена аргументов отличаются от имён переменных.
 
 ```java
 interface Translator {
     @SystemMessage("Ты — профессиональный переводчик.")
     @UserMessage("Переведи на {{language}}: {{text}}")
-    String translate(@V("text") String text, @V("language") String language);
+    String translate(@V("text") String source, @V("language") String target);
 }
 ```
 
-Для отдельного использования есть класс `PromptTemplate`:
+Вызов из условия создаёт пользовательское сообщение «Переведи на английский: Добрый день». Для отдельного использования есть класс `PromptTemplate`:
 
 ```java
 PromptTemplate template = PromptTemplate.from("Расскажи факт про {{topic}}");
@@ -205,7 +256,17 @@ String fact = model.chat(prompt.text());
 
 **Итог:** шаблон делает подстановку явной, но сам по себе не защищает от prompt injection. Недоверенные значения проверяют по правилам приложения.
 
+[Связывание переменных в 1.23.0](https://github.com/langchain4j/langchain4j/blob/1.23.0/langchain4j/src/main/java/dev/langchain4j/service/InternalReflectionVariableResolver.java)
+
 ## Q7. (!) Как получить структурированный вывод (POJO) из LLM?
+
+```text
+Java 17, LangChain4j 1.23.0, синхронный AI Service.
+Результат: record Sentiment(String label, double confidence, List<String> keywords).
+Адаптер A умеет только текст, адаптер B поддерживает RESPONSE_FORMAT_JSON_SCHEMA.
+Приложение принимает confidence только в диапазоне [0, 1].
+Как получить Sentiment в обоих случаях и где проверить confidence?
+```
 
 `AI Services` умеют возвращать не строку, а типизированный Java-объект, `enum`, `List` или булево. По умолчанию AI Service формирует инструкцию о формате и парсит ответ. Для поддерживаемых моделей можно отдельно включить JSON Schema/structured output. Возвращаемый Java-тип не гарантирует корректность значения без проверки.
 
@@ -219,8 +280,11 @@ interface Analyzer {
 
 Analyzer analyzer = AiServices.create(Analyzer.class, model);
 Sentiment s = analyzer.analyze("Доставка быстрая, но упаковка помятая");
-// Sentiment[label=mixed, confidence=0.7, keywords=[доставка, упаковка]]
+// Например, для JSON с label="mixed", confidence=0.7 и двумя keywords
+// получим Sentiment[label=mixed, confidence=0.7, keywords=[доставка, упаковка]].
 ```
+
+Для синхронного `Analyzer` режим схемы можно включить на поддерживаемой модели, например через `OpenAiChatModel.builder().supportedCapabilities(RESPONSE_FORMAT_JSON_SCHEMA).strictJsonSchema(true)`. AI Service сформирует схему из возвращаемого типа и передаст её в запрос. При текстовом режиме он добавляет инструкцию о формате и парсит ответ на стороне Java. Несовместимый ответ может вызвать ошибку преобразования. JSON с `confidence = 1.4` по-прежнему требует прикладной проверки диапазона. Проверьте также наличие обязательных полей, включая значения, которые парсер мог заполнить по умолчанию.
 
 Для классификации удобно возвращать `enum`:
 
@@ -235,7 +299,16 @@ interface Triage {
 
 **Итог:** AI Service убирает ручной разбор ответа, но обязательные поля, диапазоны и бизнес-инварианты проверяют после преобразования.
 
+[Структурированный вывод](https://docs.langchain4j.dev/tutorials/structured-outputs/) · [Реализация AI Services 1.23.0](https://github.com/langchain4j/langchain4j/blob/1.23.0/langchain4j/src/main/java/dev/langchain4j/service/DefaultAiServices.java)
+
 ## Q8. (!) Как устроена ChatMemory и чем отличаются её реализации?
+
+```text
+LangChain4j 1.23.0, тестовая история без системного сообщения и tools.
+Три сообщения U1, A1, U2 добавляют по порядку. Оценщик в фикстуре считает
+для них 3, 4 и 3 токена соответственно. Сравните окно на 2 сообщения
+и окно на 5 оценённых токенов. Что увидит модель и где хранить полную историю?
+```
 
 `LLM` без состояния — каждый вызов независим. Чтобы модель «помнила» диалог, историю сообщений хранят и подкладывают в каждый запрос. За это отвечает `ChatMemory`.
 
@@ -254,69 +327,101 @@ ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
 ChatMemory memory = TokenWindowChatMemory.withMaxTokens(2000, tokenCountEstimator);
 ```
 
-Память специально обрабатывает системное сообщение и связанные сообщения tool calls. `TokenWindowChatMemory` удаляет сообщения целиком и требует `TokenCountEstimator`: это ограничение на сохранённую историю, а не гарантия точного счёта провайдера или полной истории UI. Хранилище по умолчанию находится в процессе; для сохранения между перезапусками подключают `ChatMemoryStore`.
+В 1.23.0 окно сохраняет системное сообщение при вытеснении обычных сообщений. При удалении `AiMessage` с запросом tool окно удаляет и следующие за ним осиротевшие результаты инструментов. В сценарии окно на два сообщения хранит `A1, U2`. В окне на пять оценённых токенов пара `A1, U2` стоит семь, поэтому после вытеснения остаётся `U2`. `TokenWindowChatMemory` удаляет сообщения целиком и требует `TokenCountEstimator`. Окно ограничивает переданную историю по локальной оценке и может расходиться с подсчётом провайдера. Хранилище по умолчанию находится в процессе. Для сохранения между перезапусками подключают постоянный `ChatMemoryStore`.
 
 **Итог:** окно по сообщениям проще, окно по токенам лучше контролирует объём истории. Для полного журнала диалога нужна отдельная история.
 
 ## Q9. Как изолировать память между пользователями?
 
+```text
+LangChain4j 1.23.0, один AI Service на всю службу.
+У Алисы и Боба в разных tenant есть беседы с локальным номером 42.
+Сервер аутентифицирует пользователя и проверяет владение беседой.
+У Алисы возможны два одновременных запроса в одну беседу.
+Как выбрать ключ памяти и обработать эти запросы?
+```
+
 Один экземпляр `AI Service` обслуживает многих пользователей, поэтому одна общая `ChatMemory` приведёт к утечке чужих диалогов. Решение — `@MemoryId` + `ChatMemoryProvider`: для каждого идентификатора создаётся своя память.
 
 ```java
+record ConversationKey(String tenant, String user, String conversation) {}
+
 interface Assistant {
-    String chat(@MemoryId String userId, @UserMessage String message);
+    String chat(@MemoryId ConversationKey key, @UserMessage String message);
 }
 
 Assistant assistant = AiServices.builder(Assistant.class)
     .chatModel(model)
-    .chatMemoryProvider(userId ->
-        MessageWindowChatMemory.withMaxMessages(20))
+    .chatMemoryProvider(key -> MessageWindowChatMemory.builder()
+        .id(key)
+        .maxMessages(20)
+        .build())
     .build();
 
-assistant.chat("alice", "Привет, меня зовут Алиса");
-assistant.chat("bob", "Как меня зовут?"); // не знает про Алису — память изолирована
+assistant.chat(new ConversationKey("t1", "alice", "42"), "Меня зовут Алиса");
+assistant.chat(new ConversationKey("t2", "bob", "42"), "Как меня зовут?");
 ```
 
-**Итог:** для совместно используемого AI Service передавайте доверенный `@MemoryId` и выдавайте отдельную память для каждой беседы. Память завершённых бесед удаляйте; одновременные вызовы с одним ID сериализуйте на уровне приложения.
+`ChatMemoryProvider` вызывается при первом обращении к данному ключу. Сообщение Алисы отсутствует в истории запроса Боба, хотя содержание его ответа остаётся решением модели. При общем `ChatMemoryStore` указывайте ключ также в `.id(key)`, чтобы окна обращались к разным записям. Сервис проверяет владельца до формирования ключа из серверного контекста. При удалении беседы учитывайте и кэш окон AI Service, и состояние постоянного хранилища.
+
+**Итог:** для совместно используемого AI Service передавайте доверенный `@MemoryId` и выдавайте отдельную память для каждой беседы. Память завершённых бесед удаляйте. Одновременные вызовы с одним ID сериализуйте на уровне приложения.
+
+[Память диалога и постоянное хранилище](https://docs.langchain4j.dev/tutorials/chat-memory/) · [ChatMemoryService 1.23.0](https://github.com/langchain4j/langchain4j/blob/1.23.0/langchain4j/src/main/java/dev/langchain4j/service/memory/ChatMemoryService.java)
 
 ## Q10. (!) Как работает вызов инструментов через @Tool?
 
-Инструменты (function calling) позволяют модели вызывать ваши Java-методы — например, получить данные из БД или дернуть внешний API. Метод помечается `@Tool`, а `LangChain4j` передаёт его описание модели и оркестрирует вызов.
+```text
+LangChain4j 1.23.0. Локальная модель дважды отвечает в одной операции.
+В первом ответе фикстура запрашивает orderStatus("A-17"), вызов t1.
+Сервер уже подтвердил, что заказ A-17 принадлежит текущему пользователю.
+Локальный каталог возвращает «Готов к выдаче».
+Кто вызывает метод и что должен получить второй запрос к модели?
+```
+
+Инструменты (function calling) позволяют модели запросить операцию приложения, например чтение данных через Java-метод. AI Service регистрирует Java-объект и передаёт модели описание его методов с `@Tool`. Модель возвращает запрос на вызов. Метод выполняется на стороне приложения.
 
 ```java
-class OrderTools {
+record OrderTools(Map<String, String> visibleOrders) {
     @Tool("Возвращает статус заказа по его номеру")
-    String orderStatus(@P("номер заказа") String orderId) {
-        return orderRepository.findStatus(orderId);
+    public String orderStatus(@P(name = "orderId", value = "номер заказа") String orderId) {
+        return visibleOrders.getOrDefault(orderId, "Заказ недоступен");
     }
 }
 
+// Локальная фикстура: данные заранее ограничены правами текущего пользователя.
 Assistant assistant = AiServices.builder(Assistant.class)
     .chatModel(model)
-    .tools(new OrderTools())
+    .tools(new OrderTools(Map.of("A-17", "Готов к выдаче")))
     .build();
 
-assistant.chat("Где мой заказ 12345?");
-// Модель решает вызвать orderStatus("12345"), получает результат и формулирует ответ
+String reply = assistant.chat("Каков статус заказа A-17?");
 ```
 
 Цикл: модель возвращает запрос на вызов инструмента → `LangChain4j` исполняет Java-метод → результат уходит обратно в модель → та формирует финальный ответ. Это происходит внутри одного вызова `AI Service`, если провайдер поддерживает tools и инструмент настроен. Перед выполнением действия Java-код всё равно проверяет права и аргументы.
 
+Явное имя в `@P` закрепляет поле аргумента `orderId` и при сборке без `-parameters`. При указанном запросе `t1` второй вызов получает сообщение результата инструмента со статусом «Готов к выдаче» и идентификатором `t1`. Если заказ отсутствует среди доступных, метод возвращает «Заказ недоступен». Клиент может показать статус из ответа модели, а система учёта остаётся его источником. Ограничение `maxToolCallingRoundTrips` задаёт потолок раундов цикла. Для изменяющих операций отдельно защищают бизнес-эффект от повторов.
+
 **Итог:** `@Tool` описывает доступную модели операцию, а приложение отвечает за её авторизацию, идемпотентность и обработку ошибок.
 
+[Вызов инструментов](https://docs.langchain4j.dev/tutorials/tools/)
+
 ## Q11. (!) Из каких компонентов состоит RAG-пайплайн в LangChain4j?
+
+```text
+LangChain4j 1.23.0. В базе знаний две статьи о возврате и доставке.
+При загрузке нужно подготовить поиск по частям статей. При вопросе
+«Можно ли вернуть заказ?» модели передают найденный фрагмент и вопрос.
+Какие компоненты работают при загрузке, а какие при ответе?
+```
 
 `RAG` (Retrieval-Augmented Generation) добавляет в промпт релевантные фрагменты ваших данных, чтобы модель отвечала по фактам, а не по «памяти». В `LangChain4j` пайплайн собирается из чётких компонентов.
 
 ```mermaid
-graph LR
-    A[Документы] --> B[DocumentSplitter]
-    B --> C[EmbeddingModel]
-    C --> D[EmbeddingStore]
-    E[Вопрос] --> F[ContentRetriever]
-    D --> F
-    F --> G[Аугментированный промпт]
-    G --> H[ChatModel]
+flowchart LR
+    A["Статьи о возврате и доставке"] --> B["Подготовка данных"]
+    C["Можно ли вернуть заказ?"] --> D["Обработка запроса"]
+    B --> D
+    D --> E["Ответ по найденному фрагменту"]
 ```
 
 Два этапа:
@@ -324,32 +429,70 @@ graph LR
 1. **Индексация (offline):** документы → разбиение на фрагменты → эмбеддинги → запись в `EmbeddingStore`.
 2. **Запрос (online):** вопрос → эмбеддинг → поиск похожих фрагментов (`ContentRetriever`) → подстановка в промпт → ответ модели.
 
+```mermaid
+flowchart LR
+    A["Документы"] --> B["DocumentSplitter"]
+    B --> C["EmbeddingModel"]
+    C --> D["EmbeddingStore"]
+    E["Вопрос"] --> F["ContentRetriever"]
+    D --> F
+    F --> G["Аугментированный запрос"]
+    G --> H["ChatModel"]
+```
+
+В примере поисковый результат может содержать абзац «Возврат в течение 14 дней» из тестовой статьи. Аугментатор добавляет этот текст и исходный вопрос в запрос, после чего `ChatModel` формирует ответ. Ссылка на статью и политика при отсутствии результатов зависят от приложения.
+
 **Итог:** RAG в `LangChain4j` — это не «магия», а явная цепочка компонентов, каждый из которых можно заменить и настроить.
 
 ## Q12. Как загружать и разбивать документы?
+
+```text
+LangChain4j 1.23.0. В локальном PDF есть извлекаемый текст.
+Требуется ограничить сегмент 300 оценёнными токенами, overlap до 30.
+В черновике после загрузки PDF стоит DocumentSplitters.recursive(300, 30).
+Какую единицу считает этот вызов и как настроить подсчёт токенов?
+```
 
 Документы читают через `DocumentLoader` (есть для файлов, URL, S3, Azure Blob и др.) и парсеры (`apache-tika`, `pdf`). Затем `DocumentSplitter` режет их на фрагменты нужного размера с перекрытием.
 
 ```java
 Document doc = FileSystemDocumentLoader.loadDocument(path, new ApachePdfBoxDocumentParser());
 
-DocumentSplitter splitter = DocumentSplitters.recursive(
-    300,   // максимум токенов во фрагменте
-    30);   // перекрытие между соседними фрагментами
+DocumentSplitter splitter = DocumentSplitters.recursive(300, 30, tokenCountEstimator);
 List<TextSegment> segments = splitter.split(doc);
 ```
 
-Перекрытие (`overlap`) может сохранить контекст на границе фрагментов, но увеличивает число эмбеддингов и повторов в выдаче. Размер фрагмента и overlap подбирают по корпусу и проверяют на поисковых запросах.
+В 1.23.0 `recursive(300, 30)` ограничивает размер в символах, а перегрузка с `TokenCountEstimator` использует оценку токенов. В примере `path` указывает на PDF с текстом, `tokenCountEstimator` соответствует выбранному способу подсчёта, а PDF-парсер поставляется в `langchain4j-document-parser-apache-pdfbox:1.23.0-beta33`. Для скана без текстового слоя отдельно нужен механизм OCR.
+
+Перекрытие (`overlap`) может сохранить контекст на границе фрагментов, и может увеличить число эмбеддингов и повторов в выдаче. Overlap имеет верхнюю границу. В разбиении с перекрытием учитываются целые предложения, поэтому фактическая общая часть может быть короче. Размер фрагмента и overlap подбирают по корпусу и проверяют на поисковых запросах.
 
 **Итог:** загрузчик читает документ, парсер извлекает текст, splitter делает сегменты. Размер и перекрытие выбирают по качеству retrieval, а не по универсальному числу.
 
+[DocumentSplitters в 1.23.0](https://github.com/langchain4j/langchain4j/blob/1.23.0/langchain4j/src/main/java/dev/langchain4j/data/document/splitter/DocumentSplitters.java) · [PDFBox-модуль 1.23.0-beta33](https://github.com/langchain4j/langchain4j/blob/1.23.0/document-parsers/langchain4j-document-parser-apache-pdfbox/pom.xml)
+
 ## Q13. Что такое EmbeddingStore и EmbeddingStoreIngestor?
+
+```text
+LangChain4j 1.23.0. Два готовых текстовых сегмента новой статьи
+индексируют локально. Фикстура возвращает для них векторы [1, 0] и [0, 1].
+Затем по вектору [1, 0] ищут ближайший фрагмент. Перезапуск процесса
+в этой проверке не моделируется. Как разделены запись, хранение и поиск?
+```
 
 - **`EmbeddingStore`** — векторное хранилище. Реализаций десятки: `pgvector`, `Chroma`, `Milvus`, `Pinecone`, `Elasticsearch`, `Redis`, а также `InMemoryEmbeddingStore` для тестов.
 - **`EmbeddingStoreIngestor`** — высокоуровневый помощник, который связывает разбиение, эмбеддинг и запись в одну операцию.
 
 ```java
-EmbeddingModel embeddingModel = OpenAiEmbeddingModel.builder().apiKey(key).build();
+EmbeddingModel embeddingModel = new EmbeddingModel() {
+    @Override
+    public Response<List<Embedding>> embedAll(List<TextSegment> segments) {
+        return Response.from(segments.stream()
+            .map(segment -> Embedding.from(segment.text().equals("Возврат")
+                ? new float[] {1, 0}
+                : new float[] {0, 1}))
+            .toList());
+    }
+};
 EmbeddingStore<TextSegment> store = new InMemoryEmbeddingStore<>();
 
 EmbeddingStoreIngestor ingestor = EmbeddingStoreIngestor.builder()
@@ -358,12 +501,26 @@ EmbeddingStoreIngestor ingestor = EmbeddingStoreIngestor.builder()
     .embeddingStore(store)
     .build();
 
-ingestor.ingest(doc); // разбил, посчитал эмбеддинги, записал
+ingestor.ingest(Document.from("Возврат"), Document.from("Доставка"));
+var result = store.search(EmbeddingSearchRequest.builder()
+    .queryEmbedding(Embedding.from(new float[] {1, 0}))
+    .maxResults(1)
+    .build());
+System.out.println(result.matches().get(0).embedded().text()); // Возврат
 ```
+
+Два коротких документа образуют два сегмента. `ingest` вызывает модель эмбеддингов и записывает векторы вместе с сегментами. `search` использует уже заполненное хранилище. Для реального поиска используют совместимую модель эмбеддингов при индексации и обработке запроса. Повтор `ingest` сам по себе не обеспечивает обновление старых фрагментов по бизнес-ключу.
 
 **Итог:** `EmbeddingStoreIngestor` объединяет этапы индексации. Хранилище выбирают по требованиям к объёму, фильтрации, обновлению, доступности и размещению данных; `InMemoryEmbeddingStore` полезен для локальных проверок.
 
 ## Q14. (!) Что такое ContentRetriever и продвинутый RAG?
+
+```text
+LangChain4j 1.23.0. После векторного поиска кандидаты получили оценки
+0.82, 0.65 и 0.59. Других фильтров нет. Настройки maxResults=3, minScore=0.60.
+Для сложных вопросов источники разделены на инструкции и каталог.
+Что вернёт базовый поиск и где добавить маршрутизацию или переранжирование?
+```
 
 - **`ContentRetriever`** — абстракция «по вопросу верни релевантные фрагменты». Базовая реализация `EmbeddingStoreContentRetriever` ищет по векторной близости.
 - **`RetrievalAugmentor`** — более мощный механизм для продвинутого RAG: переформулировка запроса (`query transformation`), маршрутизация по нескольким источникам (`query routing`), переранжирование и агрегация (`content aggregation`).
@@ -373,7 +530,7 @@ ContentRetriever retriever = EmbeddingStoreContentRetriever.builder()
     .embeddingStore(store)
     .embeddingModel(embeddingModel)
     .maxResults(3)
-    .minScore(0.6)   // отсечь нерелевантное
+    .minScore(0.60)
     .build();
 
 Assistant assistant = AiServices.builder(Assistant.class)
@@ -382,15 +539,25 @@ Assistant assistant = AiServices.builder(Assistant.class)
     .build();
 ```
 
-`minScore` может отсекать слабые совпадения, но подходящий порог зависит от модели эмбеддингов и распределения score. Один порог не гарантирует релевантность и фактическую точность ответа.
+В условии порог оставляет кандидатов с оценками 0.82 и 0.65. Если нужны разные источники, `QueryRouter` в составе `DefaultRetrievalAugmentor` направляет запрос нужным retrievers, `ContentAggregator` объединяет или переранжирует результаты, а `ContentInjector` вставляет выбранные фрагменты в сообщение. `minScore` может отсекать слабые совпадения, но подходящий порог зависит от модели эмбеддингов и распределения score. Один порог не гарантирует релевантность и фактическую точность ответа.
 
 **Итог:** простой retriever подходит для базового поиска. Дополнительные шаги `RetrievalAugmentor` подключают, когда измерения показывают пользу для своего корпуса.
 
+[Retrieval Augmented Generation](https://docs.langchain4j.dev/tutorials/rag/)
+
 ## Q15. Как LangChain4j интегрируется со Spring Boot и Quarkus?
+
+```text
+Сервис на Java 17 использует Spring Boot 4.1.1 с OpenAI.
+Другой сервис использует Quarkus 3.33.2 с расширением Quarkiverse LangChain4j 1.13.1.
+Для Spring выбран LangChain4j Spring 1.23.0-beta33.
+В обоих сервисах помощник объявлен Java-интерфейсом и нужен как DI-компонент.
+Какие модули и аннотации относятся к каждому стеку?
+```
 
 Помимо ручной сборки builder'ами, есть стартеры с авто-конфигурацией.
 
-**Spring Boot**: для поддерживаемых версий Boot 3.5+ используют `langchain4j-spring-boot-starter`, для Boot 4 — `langchain4j-spring-boot4-starter`; отдельно подключают стартер нужной модели. Модели и `AI Services` конфигурируются через `application.yml` и поднимаются как бины. Интерфейс с `@AiService` становится обычным `@Autowired`-бином.
+**Spring Boot.** Для Boot 4.1.1 подключают `dev.langchain4j:langchain4j-spring-boot4-starter` и `dev.langchain4j:langchain4j-open-ai-spring-boot4-starter` версии 1.23.0-beta33. На Boot 3.5.16 берут соответствующие артефакты с суффиксом `-spring-boot-starter`. Это версии Boot из POM релиза. Автоконфигурация модели читает настройки, а Spring-регистрация `@AiService` создаёт бин для инъекции по интерфейсу. При нескольких подходящих моделях явно выбирают wiring.
 
 ```yaml
 langchain4j:
@@ -400,46 +567,79 @@ langchain4j:
       model-name: gpt-4o-mini
 ```
 
-**Quarkus** (`quarkus-langchain4j`): глубокая интеграция со сборкой Quarkus — `@RegisterAiService`, dev-режим, observability, build-time оптимизации и нативная компиляция через GraalVM.
+**Quarkus.** В сценарии подключают `io.quarkiverse.langchain4j:quarkus-langchain4j-openai:1.13.1` и объявляют `@RegisterAiService`. Интерфейс становится CDI-компонентом. В POM расширения закреплены Quarkus 3.33.2 и ядро LangChain4j 1.19.0. Конфигурация этого адаптера использует свойства `quarkus.langchain4j.openai.*`. Dev mode, наблюдаемость и native image проверяют на выбранном расширении и интеграции.
 
 **Итог:** стартеры упрощают DI, но совместимость версии и набор автонастроек проверяют по выбранной интеграции. Без фреймворка компоненты собирают builder-методами.
 
+[POM Spring 1.23.0-beta33](https://github.com/langchain4j/langchain4j-spring/blob/1.23.0-beta33/pom.xml) · [POM Quarkiverse 1.13.1](https://github.com/quarkiverse/quarkus-langchain4j/blob/1.13.1/pom.xml)
+
 ## Q16. Как реализовать стриминг ответов?
 
-Стриминг отдаёт токены по мере генерации — для чатов это сильно улучшает воспринимаемую скорость. В `AI Services` метод объявляют с типом `TokenStream` (или возвращают reactive-тип `Flux` в reactive-стеке).
+```text
+LangChain4j 1.23.0, AI Service без output guardrail.
+Модель отдаёт фрагмент «Событие», затем падает по тайм-ауту.
+Второй тестовый вызов отдаёт фрагменты и полный ChatResponse с tokenUsage.
+Как запустить TokenStream и отличить завершённый ответ от частичного?
+```
+
+Стриминг передаёт части текста по мере генерации. Для callback-пути AI Service настраивают со `.streamingChatModel(...)` и объявляют возвращаемый тип `TokenStream`. Реактивная интеграция имеет отдельный контракт. `Flux` требует совместимого адаптера, а Quarkus использует собственную интеграцию с Mutiny.
 
 ```java
 interface Assistant {
     TokenStream chat(String message);
 }
 
+Assistant assistant = AiServices.builder(Assistant.class)
+    .streamingChatModel(streamingModel)
+    .build();
+
 TokenStream stream = assistant.chat("Объясни event sourcing");
 stream.onPartialResponse(token -> System.out.print(token))
       .onCompleteResponse(response -> log.info("Готово: {}", response.tokenUsage()))
-      .onError(Throwable::printStackTrace)
+      .onError(error -> log.warn("Поток прерван: {}", error.getClass().getSimpleName()))
       .start();
 ```
 
-Для низкоуровневого API используется `StreamingChatModel` с `StreamingChatResponseHandler`. При обрыве до завершения итоговый usage может быть недоступен. Если требуется проверить полный ответ до публикации, потоковые фрагменты удерживают до результата output guardrail; текущие guardrails AI Services делают это для `TokenStream`.
+Для низкоуровневого API используется `StreamingChatModel` с `StreamingChatResponseHandler`. При обрыве в сценарии пользователь видит частичный текст и получает состояние ошибки, итоговый `ChatResponse` отсутствует. При штатном завершении приложение читает `tokenUsage()` из полного ответа, если адаптер предоставил эти данные. Учитывайте отмену на разрыве соединения: callback с контекстом может дать `StreamingHandle`, возможность отмены зависит от реализации. Для результата, который должен целиком пройти проверку, см. Q18.
 
 **Итог:** стриминг уменьшает время до первого фрагмента, но требует обработки отмены, ошибок и неполного usage. Итоговый usage, если он предоставлен, читают в `onCompleteResponse`.
 
+[Стриминг](https://docs.langchain4j.dev/tutorials/response-streaming/)
+
 ## Q17. (!) Как тестировать и наблюдать за LangChain4j-приложениями?
+
+```text
+LangChain4j 1.23.0. AI Service вызывает ChatModel с ChatRequest
+и читает ChatResponse. В CI нет ключа и сети. На стенде требуется отличать
+задержку вызова модели от задержки всей операции, видеть ошибки и расход
+токенов. Какие проверки и измерения дадут эти данные?
+```
 
 **Тестирование.** Детерминированный `ChatModel` или mock позволяет проверить маршрутизацию, права и разбор ответа без платного API. Отдельные интеграционные тесты проверяют реальную модель, tools и retrieval. `InMemoryEmbeddingStore` помогает проверить локальный RAG, но не поведение выбранной внешней БД.
 
 ```java
-ChatModel model = mock(ChatModel.class);
-when(model.chat(anyString())).thenReturn("замоканный ответ");
+List<ChatRequest> requests = new ArrayList<>();
+ChatModel model = new ChatModel() {
+    @Override
+    public ChatResponse doChat(ChatRequest request) {
+        requests.add(request);
+        return ChatResponse.builder().aiMessage(AiMessage.from("Тестовый ответ")).build();
+    }
+};
+
+Assistant assistant = AiServices.create(Assistant.class, model);
+String reply = assistant.chat("Покажи статус");
+assert reply.equals("Тестовый ответ");
+assert requests.size() == 1;
 ```
 
-**Наблюдаемость.** Поддерживаемые реализации моделей принимают `ChatModelListener` для событий запроса, ответа и ошибки. В библиотеке есть интеграция с Micrometer Observation; проверьте готовые метрики до добавления своих счётчиков. Listener не раскрывает автоматически всю цепочку AI Service и может содержать чувствительные сообщения, поэтому поля и кардинальность метрик ограничивают.
+**Наблюдаемость.** Поддерживаемые реализации моделей принимают `ChatModelListener` для событий запроса, ответа и ошибки. В этой линии есть модуль `langchain4j-micrometer-metrics` с `MicrometerMetricsChatModelListener`. Он работает на уровне вызовов модели. Для задержки всей операции измеряйте вызов AI Service отдельно, включая поиск и инструменты. Listener не раскрывает автоматически всю цепочку AI Service и может содержать чувствительные сообщения, поэтому поля и кардинальность метрик ограничивают.
 
 ```java
 ChatModelListener listener = new ChatModelListener() {
     public void onResponse(ChatModelResponseContext ctx) {
         TokenUsage usage = ctx.chatResponse().tokenUsage();
-        if (usage != null) {
+        if (usage != null && usage.totalTokenCount() != null) {
             meterRegistry.counter("llm.tokens", "model", modelName)
                 .increment(usage.totalTokenCount());
         }
@@ -449,32 +649,57 @@ ChatModelListener listener = new ChatModelListener() {
 
 **Итог:** unit-тесты проверяют код без модели, интеграционные — совместимость компонентов. В проде измеряют ошибки, задержку и usage без записи полного содержимого сообщений в метрики.
 
+[Наблюдаемость](https://docs.langchain4j.dev/tutorials/observability/) · [Micrometer в 1.23.0](https://github.com/langchain4j/langchain4j/tree/1.23.0/langchain4j-micrometer-metrics)
+
 ## Q18. Что такое guardrails и как их применять?
 
-Guardrails в текущем ядре LangChain4j — экспериментальные проверки для **AI Services**. Они первоначально появились в расширении Quarkus и затем были перенесены в ядро. На низкоуровневые `ChatModel` и `StreamingChatModel` этот механизм напрямую не навешивается.
+```text
+LangChain4j 1.23.0. AI Service должен вернуть JSON-объект с полем status.
+В локальной проверке модель присылает обычный текст, бюджет повтора равен нулю.
+Тот же сервис может читать заказ через зарегистрированный Java-инструмент.
+Когда остановить публикацию ответа и где проверить право на чтение заказа?
+```
 
-- Input guardrail проверяет пользовательское сообщение до вызова модели и может отклонить или преобразовать его.
+В LangChain4j 1.23.0 guardrails предоставляют экспериментальные проверки для **AI Services**. Они первоначально появились в расширении Quarkus и затем были перенесены в ядро. На низкоуровневые `ChatModel` и `StreamingChatModel` этот механизм напрямую не навешивается.
+
+- Input guardrail проверяет пользовательское сообщение перед вызовом модели и может отклонить или преобразовать его. Если нужно отсеять запрос раньше retrieval или обращения к внешним компонентам, добавьте проверку на входе приложения.
 - Output guardrail проверяет итоговый ответ. Он может принять, отклонить, переписать ответ или запросить ограниченный retry/reprompt. Это не дообучение модели и не гарантия защиты от всех prompt injection и галлюцинаций.
 
 ```java
 interface Assistant {
-    @OutputGuardrails(JsonOutputGuardrail.class)
+    @OutputGuardrails(value = StatusGuardrail.class, maxRetries = 0)
     String chat(String message);
 }
 
-class JsonOutputGuardrail implements OutputGuardrail {
+public static class StatusGuardrail implements OutputGuardrail {
+    private final ObjectMapper json = new ObjectMapper()
+        .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+
     @Override
     public OutputGuardrailResult validate(AiMessage response) {
-        return isValidJson(response.text())
-            ? success()
-            : reprompt("Ответ не является JSON", "Верни корректный JSON");
+        if (response.text() == null) {
+            return fatal("Ответ пуст");
+        }
+        try {
+            JsonNode value = json.readTree(response.text());
+            if (value != null && value.isObject() && value.path("status").isTextual()) {
+                return success();
+            }
+        } catch (JsonProcessingException ignored) {
+            return fatal("Ответ не является JSON");
+        }
+        return fatal("Нет строкового поля status");
     }
 }
 ```
 
-При потоковом ответе output guardrail получает полный ответ после завершения генерации. Частичные фрагменты буферизуются и выдаются только после успешной проверки, что влияет на время до первого фрагмента. Повтор ограничивают и учитывают возможные побочные действия tools до output-проверки. Права на инструменты и доступ к данным проверяют отдельно.
+Синхронный вызов с обычным русским текстом из фикстуры завершается `OutputGuardrailException`. Приложение может вернуть свою ошибку без текста модели. `ObjectMapper` здесь относится к Jackson 2. При необходимости проверить исправимый ответ можно задать бюджет `maxRetries` и вернуть `reprompt(...)`. Права на чтение заказа проверяют в коде инструмента до доступа к данным, поскольку tool может выполниться раньше output guardrail.
+
+Для callback-пути `TokenStream` в 1.23.0 зарегистрируйте `onCompleteResponse`. Ветка проверки output guardrail выполняется при наличии этого обработчика и буферизует текстовые фрагменты. При отклонении ответ попадает в обработку ошибок. При переписывании или reprompt исходный буфер и финальный проверенный `ChatResponse` могут содержать разный текст. Если публикация возможна только после проверки, публикуйте финальный текст из `onCompleteResponse` и не отправляйте клиенту предварительные или промежуточные события.
 
 **Итог:** guardrails помогают применять правила продукта вокруг AI Service. Выбирайте отказ, преобразование или ограниченный повтор по смыслу проверки; не считайте их универсальной гарантией безопасности.
+
+[Guardrails](https://docs.langchain4j.dev/tutorials/guardrails/) · [Обработка полного ответа в 1.23.0](https://github.com/langchain4j/langchain4j/blob/1.23.0/langchain4j/src/main/java/dev/langchain4j/service/AiServiceStreamingResponseHandler.java)
 
 ---
 
