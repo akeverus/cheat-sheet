@@ -967,7 +967,7 @@ pitest {
 **Ситуация.**
 
 ```text
-На одном коммите тест очереди иногда падает: читает статус через 200 мс, обработчик заканчивает через 80–500 мс. По контракту результат должен появиться за 2 с.
+На одном коммите тест очереди иногда падает: читает статус через 200 мс, обработчик заканчивает через 80–500 мс. Статус PROCESSED должен быть доступен за 2 с от начала публикации. Как сохранить общий лимит и убрать зависимость от фиксированной паузы?
 ```
 
 
@@ -993,10 +993,14 @@ import static org.awaitility.Awaitility.*;
 
 @Test
 void shouldProcessAsyncEvent() {
+    long deadline = System.nanoTime() + Duration.ofSeconds(2).toNanos();
     eventPublisher.publish(new OrderCreated(orderId));
 
+    long remaining = deadline - System.nanoTime();
+    assertThat(remaining).isPositive();
     await()
-        .atMost(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
+        .atMost(Duration.ofNanos(remaining))
         .pollInterval(Duration.ofMillis(100))
         .untilAsserted(() -> {
             Order order = orderRepository.findById(orderId);
@@ -1008,7 +1012,7 @@ void shouldProcessAsyncEvent() {
 
 Отслеживайте нестабильные исходы для одной версии кода и сохраняйте первое падение вместе с результатами повторов. Карантин ограничивает шум, если у теста есть владелец и сохраняется отдельный сигнал. Повторный запуск сам по себе причину не устраняет.
 
-Awaitility подходит для ожидания наблюдаемого асинхронного эффекта. В сценарии предел составляет 2 с, а запись ищут по уникальному ID. Если запись может появиться позже, отсутствие считается ещё не выполненным условием. Для логики времени полезны управляемые часы, для заданного чередования потоков подходят барьеры. [Awaitility 4.x Usage](https://github.com/awaitility/awaitility/wiki/Usage)
+Awaitility подходит для ожидания наблюдаемого асинхронного эффекта. Запись ищут по уникальному ID. Если публикация заняла 300 мс, на ожидание остаётся около 1,7 с. Опрос может заметить статус позже фактической фиксации. Для проверки точного времени эффекта фиксируйте момент коммита. Если нужно ограничить время самого теста, ограничьте также блокирующую публикацию и чтение. Если запись может появиться позже, отсутствие считается ещё не выполненным условием. Для логики времени полезны управляемые часы, для заданного чередования потоков подходят барьеры. [Awaitility 4.x Usage](https://github.com/awaitility/awaitility/wiki/Usage)
 
 ## Q18. Какие стратегии тестирования микросервисов?
 
@@ -1137,11 +1141,11 @@ public class LegacyOrderProcessor {
 **Ситуация.**
 
 ```text
-Создание заказа вернуло таймаут после отправки запроса. Клиент повторяет его с тем же ключом. Повтор не должен создавать второй заказ, а проекция может отставать до 3 с. Что наблюдать?
+Первая попытка создания заказа закоммитилась, но клиент не получил ответ. Он повторяет тот же запрос с тем же ключом. Нужен один заказ, а проекция должна показать его не позднее чем через 3 с от первого коммита. Отдельный случай: первая попытка оборвалась до коммита. Что наблюдать в каждом случае?
 ```
 
 
-В [распределённых системах](../architecture/distributed-systems-interview.md) сеть может задерживать ответы, а модель согласованности зависит от контракта. В сценарии проверяйте один заказ после повтора и появление записи в проекции в пределах 3 с. Для операции с обещанным read-your-writes устаревшее чтение было бы нарушением.
+В [распределённых системах](../architecture/distributed-systems-interview.md) сеть может задерживать ответы, а модель согласованности зависит от контракта. Подтвердите коммит исходной операции до повтора. Затем проверьте, что повтор вернул тот же ID и в основном хранилище остался один заказ. Если после первого коммита прошло 2 с, на появление проекции остаётся 1 с. Отдельно задайте откат первой попытки и подтвердите отсутствие записи до повтора. В этом случае повтор создаёт заказ, а 3 с для проекции отсчитываются от его коммита. Для операции с обещанным read-your-writes устаревшее чтение было бы нарушением. [AWS Builders’ Library: безопасные повторы](https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/)
 
 ### Стратегия по уровням
 
@@ -1169,7 +1173,7 @@ public class LegacyOrderProcessor {
 **Ситуация.**
 
 ```text
-Событие ORDER_CREATED проходит Kafka. Нужны статус CONFIRMED за 10 с и одна запись эффекта при двух доставках одного события. Где проверять форму сообщения и где наблюдать эффект?
+В Kafka отправляют две отдельные записи ORDER_CREATED с одним event ID. Consumer может получить любую из записей повторно. За 10 с от начала первой отправки обработчик должен завершить обработку обеих исходных записей, заказ должен стать CONFIRMED, а эффект должен сохраниться один раз. Где проверить форму сообщения и какие наблюдения подтвердят результат?
 ```
 
 
@@ -1179,7 +1183,7 @@ public class LegacyOrderProcessor {
 
 ### Уровни тестирования
 
-Фрагменты для Spring Boot 3.3, Testcontainers Java 1.20.6 и Awaitility 4.x предполагают изолированный топик, подписанный consumer и уникальные order ID и event ID. Используется org.testcontainers.kafka.ConfluentKafkaContainer. Фикстура testProbe считает завершённые доставки после фиксации эффекта или дедупликации. Это наблюдение нужно, чтобы проверка одной записи не прошла до обработки повтора. Общий бюджет в 10 секунд отсчитывается от первой отправки и включает подтверждение отправок и наблюдение эффекта. [Testcontainers: Kafka module](https://java.testcontainers.org/modules/kafka/)
+Фрагменты для Spring Boot 3.3, Spring Kafka 3.2.x, Testcontainers Java 1.20.6 и Awaitility 4.x предполагают изолированный топик, готовый consumer и уникальные order ID и event ID. Используется org.testcontainers.kafka.ConfluentKafkaContainer. Отправитель получает topic, partition и offset из RecordMetadata. Обработчик видит те же координаты в ConsumerRecord. Event ID остаётся ключом бизнес-дедупликации. Десять секунд от начала первой отправки включают подтверждение обеих отправок и чтение результата из основной БД. Для верхней границы времени теста настройте также таймауты блокирующей части send и запросов к БД. [Kafka 3.7: RecordMetadata](https://kafka.apache.org/37/javadoc/org/apache/kafka/clients/producer/RecordMetadata.html), [Testcontainers: Kafka module](https://java.testcontainers.org/modules/kafka/)
 
 ```java
 // 1. Unit: проверяем формирование события
@@ -1210,18 +1214,26 @@ class KafkaIntegrationTest {
     @Test
     void shouldProcessDuplicateWithoutRepeatingEffect() throws Exception {
         long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
-        for (int delivery = 0; delivery < 2; delivery++) {
-            var sent = kafkaTemplate.send("orders", orderId.toString(), orderEvent);
-            sent.get(remainingNanos(deadline), TimeUnit.NANOSECONDS);
-        }
+        RecordId first = send(deadline);
+        RecordId second = send(deadline);
+        assertThat(second).isNotEqualTo(first);
 
-        await().atMost(Duration.ofNanos(remainingNanos(deadline)))
+        await().pollDelay(Duration.ZERO)
+            .atMost(Duration.ofNanos(remainingNanos(deadline)))
             .untilAsserted(() -> {
-                assertThat(testProbe.completedDeliveries(orderEvent.id())).isEqualTo(2);
-                assertThat(orderRepo.findById(orderId).orElseThrow().getStatus())
-                    .isEqualTo(CONFIRMED);
+                assertThat(testProbe.completedRecords).contains(first, second);
+                assertThat(orderRepo.findById(orderId).map(Order::getStatus))
+                    .contains(CONFIRMED);
                 assertThat(effectRepo.countByEventId(orderEvent.id())).isEqualTo(1);
             });
+    }
+
+    private RecordId send(long deadline) throws Exception {
+        var metadata = kafkaTemplate.send("orders", orderId.toString(), orderEvent)
+            .get(remainingNanos(deadline), TimeUnit.NANOSECONDS)
+            .getRecordMetadata();
+        assertThat(metadata.hasOffset()).isTrue();
+        return new RecordId(metadata.topic(), metadata.partition(), metadata.offset());
     }
 
     private static long remainingNanos(long deadline) {
@@ -1232,6 +1244,23 @@ class KafkaIntegrationTest {
 }
 ```
 
+Тест и инструментированный listener используют один экземпляр следующей фикстуры. Она вызывает тот же обработчик, что и обычный listener. Отдельный сервис с методом process вызывается через Spring-прокси и сам завершает синхронную транзакцию БД. Он возвращается после коммита эффекта либо после успешной ветки дедупликации. При внешней транзакции наблюдение регистрируют после её коммита.
+
+```java
+record RecordId(String topic, int partition, long offset) {}
+
+final class ProcessingProbe {
+    final Set<RecordId> completedRecords = ConcurrentHashMap.newKeySet();
+
+    void handle(ConsumerRecord<String, OrderCreated> record, OrderProcessor processor) {
+        processor.process(record.value());
+        completedRecords.add(new RecordId(record.topic(), record.partition(), record.offset()));
+    }
+}
+```
+
+При сбое process отметка не появляется. Повтор orders/0/17 оставляет в множестве одну координату, поэтому тест всё ещё ждёт orders/0/18. Для отдельной проверки повторной доставки той же записи воспроизведите её и наблюдайте число успешных попыток для одной координаты вместе с числом эффектов. Фикстура наблюдает завершение обработки приложением. Фиксация позиции Kafka проверяется отдельно. [Spring Kafka 3.2.9: Acknowledgment](https://docs.spring.io/spring-kafka/docs/3.2.9/api/org/springframework/kafka/support/Acknowledgment.html)
+
 ### Contract Testing для событий
 
 Схема описывает структуру события. Реестр проверяет совместимость регистрируемых схем при включённом режиме. Семантику полей, дедупликацию и задержку проверяют отдельно. [Confluent: Schema Evolution and Compatibility](https://docs.confluent.io/platform/current/schema-registry/fundamentals/schema-evolution.html), [вопросы по Kafka](../messaging/kafka-interview.md)
@@ -1241,7 +1270,7 @@ class KafkaIntegrationTest {
 **Ситуация.**
 
 ```text
-Order Service использует GET /api/users/123 и читает id и name. Сервисы выпускаются независимо. Как подтвердить обработку ответа клиентом и совместимость версии провайдера?
+Order Service вызывает GET /api/users/123, связывает ответ с запросом по id и отображает строковое name. В состоянии «User 123 exists» нужен id 123, а текст имени может меняться. Сервисы выпускаются независимо. Как проверить клиент и совместимость версии провайдера?
 ```
 
 ```mermaid
@@ -1274,7 +1303,7 @@ class OrderServiceContractTest {
             .willRespondWith()
                 .status(200)
                 .body(newJsonBody(body -> {
-                    body.numberType("id", 123);
+                    body.numberValue("id", 123);
                     body.stringType("name", "John");
                 }).build())
             .toPact(V4Pact.class);
@@ -1291,6 +1320,8 @@ class OrderServiceContractTest {
     }
 }
 ```
+
+В этом взаимодействии ответ с id 456 провалит верификацию провайдера, хотя подошёл бы под numberType. Для name достаточно строкового типа. Проверка John в consumer-тесте подтверждает чтение примера из mock-сервера. Другие строковые имена допустимы у провайдера. [Pact JVM: DSL и matchers](https://docs.pact.io/implementation_guides/jvm/consumer)
 
 ### Workflow
 
@@ -1629,7 +1660,7 @@ void shouldReturnDiscountedPriceForPremiumCustomer() {
 **Ситуация.**
 
 ```text
-JUnit Jupiter и Testcontainers Java 1.20.6. Два метода используют статическое поле с @Container. Первый записывает строку в постоянную таблицу, второй рассчитывает на пустую таблицу.
+JUnit Jupiter, Testcontainers Java 1.20.6. В классе активировано расширение через @Testcontainers, PostgreSQL объявлен как static @Container. Оба метода используют одну схему. До чтения вторым методом первый уже закоммитил строку в постоянной таблице, очистки нет. Обоснованно ли ожидание пустой таблицы?
 ```
 
 
@@ -1639,7 +1670,7 @@ JUnit Jupiter и Testcontainers Java 1.20.6. Два метода использ�
 
 ### Жизненный цикл и изоляция
 
-В [интеграции с JUnit Jupiter](https://java.testcontainers.org/test_framework_integration/junit_5/) поведение зависит от объявления:
+При активном расширении Testcontainers для JUnit Jupiter жизненный цикл зависит от объявления поля. Для автозапуска требуется активировать расширение, например через @Testcontainers. [Testcontainers: интеграция с JUnit Jupiter](https://java.testcontainers.org/test_framework_integration/junit_5/)
 
 | Объявление | Жизненный цикл |
 |---|---|
@@ -1779,7 +1810,7 @@ Order order = anOrder().withProduct("Book").withPrice(new BigDecimal("29.99")).c
 
 ### Приватность и требования регуляторов
 
-В сценарии выделите тестам разные записи и сделайте ожидаемые суммы явными. Для генерируемых значений сохраняйте seed и вход, для базы контролируйте начальное состояние и очистку.
+В сценарии выделите тестам разные записи и сделайте ожидаемые суммы явными. Два заказа с разными ID могут расходовать один лимит клиента. При лимите 100 две параллельные покупки по 60 повлияют друг на друга и после маскирования данных. Для независимых проверок выделите каждому тесту своего клиента с заданным лимитом. Для проверки конкуренции общий лимит можно оставить как часть сценария. Для генерируемых значений сохраняйте seed и вход, для базы контролируйте начальное состояние и очистку.
 
 Предпочитайте синтетические данные. Маскирование отдельных полей само по себе не устанавливает анонимность и не подтверждает соблюдение требований к обработке. Если нужен производственный набор, вопрос доступа, допустимости, остаточной идентифицируемости и срока хранения решают с владельцем данных до их переноса.
 
@@ -2173,9 +2204,9 @@ class OrderClientPactTest {
                 .status(200)
                 .headers(Map.of("Content-Type", "application/json"))
                 .body(new PactDslJsonBody()
-                    .integerType("id", 1)
-                    .stringType("status", "PENDING")
-                    .decimalType("amount", 99.99)
+                    .numberValue("id", 1)
+                    .stringValue("status", "PENDING")
+                    .numberValue("amount", new BigDecimal("99.99"))
                 )
             .toPact();
     }
@@ -2225,6 +2256,8 @@ class OrderServicePactVerificationTest {
 }
 ```
 
+В состоянии «order 1 exists» заданы значения заказа 1 со статусом PENDING и суммой 99.99. Верификация отклонит id 2, статус CONFIRMED или сумму 10.00. Матчеры integerType, stringType и decimalType ограничили бы только типы. Сравнения с примерами в consumer-тесте сами по себе не усиливают проверку провайдера. Если клиент принимает несколько статусов, задайте допустимый набор и проверьте его обработку. Связь ответа с произвольными входами проверяют отдельными взаимодействиями и тестами провайдера. [Pact JVM: DSL и matchers](https://docs.pact.io/implementation_guides/jvm/consumer)
+
 ### Схема работы Pact
 
 ```
@@ -2256,28 +2289,28 @@ Provider-тест → читает контракт из Broker → верифи
 ### Когда нарушать пирамиду?
 
 ```
-Ice Cream Cone (антипаттерн):        Honeycomb (для микросервисов):
-    ┌────────────────┐                    ┌──────────┐
-    │      E2E       │ много              │   E2E    │ мало
-    ├────────────────┤                ┌───┴──────────┴───┐
-    │  Integration   │ мало           │  Contract Tests   │ много
-    ├────────────────┤          ┌─────┴──────────────────┴─────┐
-    │     Unit       │ мало     │       Unit + Component        │ много
-    └────────────────┘          └──────────────────────────────┘
+Ice Cream Cone:                Testing Honeycomb у Spotify:
+    ┌────────────────┐         Integration Tests             основной набор
+    │      E2E       │ много   Implementation Detail Tests   меньше
+    ├────────────────┤         Integrated Tests               ещё меньше
+    │  Integration   │ мало
+    ├────────────────┤
+    │      Unit      │ мало
+    └────────────────┘
 ```
 
-При ограниченном бюджете важно различать медленные дубли и широкие проверки с уникальным сигналом. В сервисной архитектуре Test Honeycomb выделяет проверки интеграций сервиса. Названия границ в этих моделях различаются. [Spotify Engineering: Testing of Microservices](https://engineering.atspotify.com/2018/01/testing-of-microservices)
+При ограниченном бюджете важно различать медленные дубли и широкие проверки с уникальным сигналом. В Testing Honeycomb Spotify основной набор проверяет точки взаимодействия самого сервиса. Implementation Detail Tests применяют для внутренне сложной логики, а Integrated Tests с зависимостью от поведения других систем оставляют ещё меньше. [Spotify Engineering: Testing of Microservices](https://engineering.atspotify.com/2018/01/testing-of-microservices)
 
 ### Метрика: тест-бюджет
 
-Бюджет задаётся моментом получения сигнала. Для сценария целевой PR-прогон занимает не более 8 минут. Отдельно задайте критерий выпуска, который учитывает обязательный платёжный путь. Фиксируйте наблюдаемое время и дефекты, ускользнувшие при пересмотре набора.
+Бюджет задаётся моментом получения сигнала. Если в PR оставить только unit и integration из таблицы, последовательный прогон займёт 4 мин 30 с. Из 8 минут останется 3 мин 30 с на сборку, очередь и другие шаги. Измерьте полный критический путь, прежде чем считать бюджет выполненным. Отдельно задайте критерий выпуска, который учитывает обязательный платёжный путь. Фиксируйте наблюдаемое время и дефекты, ускользнувшие при пересмотре набора.
 
 ## Q44. (!) Как совместить Mutation Testing с CI/CD и quality gates?
 
 **Ситуация.**
 
 ```text
-PIT 1.15.3, Maven и обязательный GitLab job, mutationThreshold = 70. PR меняет бизнес-логику, cache прошлой проверки может отсутствовать. Как выбрать область анализа и оценить gate?
+PIT 1.15.3, Maven и обязательный GitLab job, mutationThreshold = 70. PR меняет бизнес-логику. История прошлой проверки может отсутствовать, а унаследованный флаг Maven может пропустить анализ. Как выбрать область и чем подтвердить результат текущего запуска?
 ```
 
 
@@ -2329,7 +2362,7 @@ PIT 1.15.3, Maven и обязательный GitLab job, mutationThreshold = 70
 
 ### Фрагмент GitLab CI
 
-Runner должен предоставлять подходящие JDK и Maven; обычные тесты проекта должны проходить. Это **GitLab CI**, не GitHub Actions. Пример запускает mutation job по расписанию или для MR с изменениями исходников, тестов и конфигурации; правила конкретного проекта могут быть шире.
+Для одномодульного примера runner предоставляет JDK, Maven и Python 3. Обычные тесты проекта должны проходить. Это **GitLab CI**, не GitHub Actions. Пример запускает mutation job по расписанию или для MR с изменениями исходников, тестов и конфигурации; правила конкретного проекта могут быть шире.
 
 ```yaml
 stages: [test, mutation]
@@ -2357,7 +2390,20 @@ mutation-test:
     paths:
       - target/pit-history.bin
   script:
+    - rm -f target/pit-reports/mutations.xml
     - mvn -B test-compile org.pitest:pitest-maven:1.15.3:mutationCoverage
+    - |
+      python3 - <<'PY'
+      from xml.etree import ElementTree
+
+      root = ElementTree.parse("target/pit-reports/mutations.xml").getroot()
+      classes = [m.findtext("mutatedClass", "") for m in root.findall("mutation")]
+      allowed = ("com.example.service.", "com.example.domain.")
+      if root.tag != "mutations" or not classes or any(
+          not name.startswith(allowed) for name in classes
+      ):
+          raise SystemExit("PIT report is empty or outside the expected scope")
+      PY
   artifacts:
     when: always
     paths:
@@ -2369,12 +2415,16 @@ mutation-test:
 
 Cache может отсутствовать: ускорение не гарантировано, и холодный прогон должен укладываться в допустимый бюджет. История должна относиться к совместимой версии и проекту; её доступность сама по себе не подтверждает корректность повторного использования. YAML описывает jobs; полный pipeline, включая `workflow:rules` и сборку многомодульного проекта, проверяют отдельно. См. [GitLab CI YAML reference](https://docs.gitlab.com/ci/yaml/).
 
+PIT 1.15.3 по умолчанию пишет отчёт без подкаталога с отметкой времени. Job удаляет прежний XML. Если, например, -DskipTests пропустил анализ, чтение нового XML завершится ошибкой. Проверка подтверждает, что отчёт содержит мутации в выбранных пакетах и исключает мутации из других пакетов. Для контроля полноты области сверяйте ожидаемые классы отдельно: в отчёте могут отсутствовать классы без мутаций. Cache хранит историю, а отчёты публикуются как артефакты запуска. [PIT 1.15.3: AbstractPitMojo](https://github.com/hcoles/pitest/blob/1.15.3/pitest-maven/src/main/java/org/pitest/maven/AbstractPitMojo.java), [GitLab CI: allow_failure](https://docs.gitlab.com/ci/yaml/#allow_failure)
+
 ### Согласование gate и действий
+
+Порог сравнивается с целым процентом PIT 1.15.3. Например, 139 обнаруженных мутаций из 200 дают 69,5% до округления и 70% для проверки порога. [PIT 1.15.3: PercentageCalculator](https://github.com/hcoles/pitest/blob/1.15.3/pitest-entry/src/main/java/org/pitest/util/PercentageCalculator.java)
 
 | Условие в выбранном примере | Действие |
 |---|---|
-| PIT mutation score ниже 70 | Maven goal завершается с ошибкой; обязательный job падает |
-| Score не ниже 70 | Этот численный порог пройден; surviving mutants всё ещё анализируются |
+| Целый mutation score PIT ниже 70, например 69 | Maven goal завершается с ошибкой; обязательный job падает |
+| Целый mutation score PIT не ниже 70, например 72 | Численный порог пройден. Для успеха job требуется также свежий отчёт с проверенной областью |
 | Изменились scope, версия или mutators | Пересмотреть сопоставимость результата и исходную базу |
 | Анализ не запускался по rules или завершился ошибкой инфраструктуры | Не выдавать это за успешный mutation gate |
 
@@ -2385,7 +2435,7 @@ Cache может отсутствовать: ускорение не гаран�
 **Ситуация.**
 
 ```text
-Сервис принимает заказ по HTTP, пишет его в PostgreSQL и вызывает API оплаты. Реальный Payment Service поднимать нельзя. Нужны HTTP-ответ и проверка итогового состояния заказа.
+Order Service принимает заказ по HTTP и вызывает API оплаты. Реальный Payment Service поднимать нельзя. При ответе 201 нужно подтвердить итоговый статус через API, один вызов оплаты и наличие зафиксированной строки заказа именно в PostgreSQL со схемой после миграций. Где провести границу проверки и какие данные наблюдать?
 ```
 
 
@@ -2411,7 +2461,7 @@ Cache может отсутствовать: ускорение не гаран�
 
 ### Реализация с Spring Boot
 
-Фрагмент для Spring Boot 3.3, Spring Cloud Contract WireMock 4.1.x и Testcontainers Java 1.20.6. Приложение, миграции и клиент оплаты уже есть. Для этого сценария контракт приложения обещает состояние CONFIRMED к моменту ответа 201. Если приложение подтверждает заказ асинхронно, дождитесь наблюдаемого статуса за оговорённый срок. [Spring Boot 3.3: testing](https://docs.spring.io/spring-boot/3.3/reference/testing/spring-boot-applications.html), [Spring Cloud Contract 4.1: WireMock](https://docs.spring.io/spring-cloud-contract/reference/4.1/project-features-wiremock.html)
+Фрагмент для Spring Boot 3.3, Spring Cloud Contract WireMock 4.1.x и Testcontainers Java 1.20.6. Приложение, миграции и клиент оплаты уже есть. Миграции создают таблицу public.orders с первичным ключом id типа bigint и текстовым status. Контракт приложения обещает фиксацию строки со статусом CONFIRMED к моменту ответа 201. Если приложение подтверждает заказ асинхронно, дождитесь наблюдаемого статуса за оговорённый срок. [Spring Boot 3.3: testing](https://docs.spring.io/spring-boot/3.3/reference/testing/spring-boot-applications.html), [Spring Cloud Contract 4.1: WireMock](https://docs.spring.io/spring-cloud-contract/reference/4.1/project-features-wiremock.html)
 
 ```java
 // Компонентный тест с реальным HTTP, PostgreSQL и WireMock
@@ -2448,7 +2498,7 @@ class OrderComponentTest {
     }
 
     @Test
-    void shouldCompleteOrderFlow() {
+    void shouldCompleteOrderFlow() throws SQLException {
         // Создаём заказ через реальный HTTP
         String orderId = given().port(port)
             .contentType(ContentType.JSON)
@@ -2462,7 +2512,7 @@ class OrderComponentTest {
         // Проверяем, что платёж был запрошен
         paymentStub.verify(1, postRequestedFor(urlEqualTo("/payments/charge")));
 
-        // Проверяем финальный статус через реальную БД
+        // Наблюдаем статус, доступный клиенту.
         given().port(port)
             .pathParam("id", orderId)
         .when()
@@ -2470,9 +2520,23 @@ class OrderComponentTest {
         .then()
             .statusCode(200)
             .body("status", equalTo("CONFIRMED"));
+
+        // Читаем ту же строку через отдельное JDBC-соединение после ответа.
+        try (var connection = DriverManager.getConnection(
+                postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
+             var statement = connection.prepareStatement(
+                 "SELECT status FROM public.orders WHERE id = ?")) {
+            statement.setLong(1, Long.parseLong(orderId));
+            try (var row = statement.executeQuery()) {
+                assertTrue(row.next(), "Заказ должен быть записан в PostgreSQL");
+                assertEquals("CONFIRMED", row.getString("status"));
+            }
+        }
     }
 }
 ```
+
+JDBC-фрагмент использует java.sql.DriverManager, java.sql.SQLException и assertions из JUnit Jupiter. Вызов GET проверяет публичное поведение сервиса. Прямой SELECT дополнительно проверяет доступную другому соединению запись в той же БД. Если GET отдаёт CONFIRMED из кеша, а записи в PostgreSQL нет, проверка row.next() упадёт. WireMock отдельно подтверждает вызов оплаты в заданном сценарии.
 
 ### Преимущества Component Tests
 
