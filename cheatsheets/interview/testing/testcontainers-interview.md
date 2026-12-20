@@ -19,9 +19,11 @@ updated: "2026-05-08"
 ---
 # Вопросы на собеседовании: `Testcontainers`
 
-`Testcontainers` — Java-библиотека, которая позволяет поднимать Docker-контейнеры прямо из тестового кода. Это даёт возможность писать интеграционные тесты против реальных баз данных, брокеров сообщений, кэшей и любых других сервисов вместо in-memory заглушек. Этот файл покрывает архитектуру библиотеки, контейнеры для различных технологий, интеграцию со `Spring Boot 3.x`, паттерны управления жизненным циклом и оптимизацию для `CI/CD`.
+`Testcontainers` — Java-библиотека, которая позволяет поднимать Docker-контейнеры прямо из тестового кода. Это даёт возможность писать интеграционные тесты против реальных баз данных, брокеров сообщений, кэшей и любых других сервисов вместо in-memory заглушек. Этот файл покрывает архитектуру библиотеки, контейнеры для различных технологий, интеграцию со `Spring Boot 3.1+`, паттерны управления жизненным циклом и оптимизацию для `CI/CD`.
 
 **`Testcontainers`** стал де-факто стандартом интеграционного тестирования в Java-экосистеме. Библиотека решает ключевую проблему: тесты на in-memory заменителях (вроде `H2`) часто не ловят реальные баги, а настройка полноценной инфраструктуры для тестов — сложна и ненадёжна.
+
+Базовая версия примеров: JDK 21, Testcontainers Java 2.0.5 и, где есть Spring, Spring Boot 4.1.1. `@ServiceConnection` и локальный запуск с контейнерами появились в Boot 3.1. Для Boot 3.x сверяйте его Testcontainers BOM: примеры импортов и типов здесь рассчитаны на Java-библиотеку 2.0.5.
 
 ## Полезные ссылки
 
@@ -105,41 +107,47 @@ updated: "2026-05-08"
 
 ## Q1. (!) Что такое `Testcontainers` и какую проблему решает библиотека?
 
-**`Testcontainers`** — Java-библиотека, которая поднимает легковесные одноразовые Docker-контейнеры прямо из тестового кода. Тест запускает реальную `PostgreSQL`, `Kafka` или `Redis`, прогоняет код против неё и гасит контейнер по завершении — без ручной установки инфраструктуры.
+```text
+В production используется PostgreSQL 16. Репозиторий фильтрует JSONB через @>. Unit-тесты проверяют
+бизнес-логику, а текущий интеграционный прогон на H2 использует другой запрос. Как покрыть именно
+production-запрос на CI без общей тестовой БД?
+```
 
-**Главная проблема, которую она решает:** интеграционные тесты против заглушек (`H2`, моки) дают ложную уверенность — они зелёные, но реальный движок ведёт себя иначе. `Testcontainers` тестирует против того же движка, что стоит в production, и при этом не требует ни заранее поднятой тестовой среды, ни «общей» базы, которую делят все разработчики.
+```mermaid
+flowchart LR
+    R[Репозиторий] --> Q[Запрос с JSONB]
+    T[Тестовый прогон] -.-> Q
+```
+
+**`Testcontainers`** – Java-библиотека, которая поднимает легковесные одноразовые Docker-контейнеры прямо из тестового кода. Тест запускает реальную `PostgreSQL`, `Kafka` или `Redis`, прогоняет код против неё и гасит контейнер по завершении – без ручной установки инфраструктуры.
+
+**Главная проблема, которую она решает:** интеграционные тесты против заглушек (`H2`, моки) дают ложную уверенность – они зелёные, но реальный движок ведёт себя иначе. `Testcontainers` тестирует против того же движка, что стоит в production, и при этом не требует ни заранее поднятой тестовой среды, ни «общей» базы, которую делят все разработчики.
 
 **Что именно решается:**
 
 | Проблема | Как решает Testcontainers |
 |----------|---------------------------|
 | In-memory базы (H2) не поддерживают все SQL-диалекты | Тест работает с реальной `PostgreSQL`/`MySQL`/`Oracle` |
-| Ручная настройка инфраструктуры для тестов | Контейнер стартует автоматически, конфигурация — в коде |
+| Ручная настройка инфраструктуры для тестов | Контейнер стартует автоматически, конфигурация – в коде |
 | «У меня локально работает» | Одинаковое окружение для всех разработчиков и CI |
-| Конфликты между параллельными запусками | Каждый тест получает изолированный контейнер |
+| Конфликты между параллельными запусками | Изоляция зависит от области жизни контейнера и подготовки данных |
 | Зависимость от shared test-сред | Контейнер одноразовый, состояние не протекает между запусками |
-
-```mermaid
-graph TB
-    subgraph "Без Testcontainers"
-        A[Тесты] --> B[H2 / Mock]
-        B -.->|несовместимость| C[Production DB]
-    end
-    subgraph "С Testcontainers"
-        D[Тесты] --> E[Docker Container]
-        E -->|тот же движок| F[Production DB]
-    end
-```
 
 **На собеседовании** важно подчеркнуть: `Testcontainers` не заменяет unit-тесты, а дополняет их на уровне интеграции. Unit-тесты проверяют бизнес-логику в изоляции и должны быть быстрыми; `Testcontainers` берёт на себя проверку тех мест, где код реально общается с инфраструктурой (SQL-запросы, сериализация в Kafka, TTL в Redis).
 
 ## Q2. Какие предварительные требования нужны для работы `Testcontainers`?
 
+```text
+JDK 21, JUnit Jupiter, Testcontainers Java 2.0.5. Тест импортирует PostgreSQLContainer. На машине есть
+Docker CLI, но ни локальный, ни удалённый Docker API не отвечает. Какие зависимости и условия нужны для
+запуска?
+```
+
 Нужны три вещи:
 
-1. **Совместимый контейнерный рантайм** — Docker Engine/Desktop, Testcontainers Cloud либо Docker API-совместимая альтернатива. Для `Colima`, `Podman` и `Rancher Desktop` могут понадобиться дополнительные настройки; доступность отдельных возможностей следует проверять в выбранной среде.
-2. **JDK 8+ для библиотек Testcontainers Java 2.0.5** — опубликованный код компилируется с `--release 8`; для сборки самой библиотеки используется JDK 17. Требования конкретного проекта и тестового фреймворка проверяют отдельно.
-3. **Зависимости Gradle/Maven** — ядро, интеграция с JUnit Jupiter и модуль под конкретную технологию. В линейке 2.x артефакты модулей получили префикс `testcontainers-`.
+1. **Совместимый контейнерный рантайм** – Docker Engine/Desktop, Testcontainers Cloud либо Docker API-совместимая альтернатива. Для `Colima`, `Podman` и `Rancher Desktop` могут понадобиться дополнительные настройки; доступность отдельных возможностей следует проверять в выбранной среде.
+2. **JDK 8+ для библиотек Testcontainers Java 2.0.5** – опубликованный код компилируется с `--release 8`; для сборки самой библиотеки используется JDK 17. Требования конкретного проекта и тестового фреймворка проверяют отдельно.
+3. **Зависимости Gradle/Maven** – ядро, интеграция с JUnit Jupiter и модуль под конкретную технологию. В линейке 2.x артефакты модулей получили префикс `testcontainers-`.
 
 ```groovy
 // build.gradle
@@ -153,38 +161,45 @@ dependencies {
 }
 ```
 
-**Как библиотека находит рантайм.** При локальном Docker `Testcontainers` общается с ним через Docker API — часто по Unix-сокету `/var/run/docker.sock`; адрес можно задавать через `DOCKER_HOST`. Для уборки ресурсов обычно используется служебный контейнер Ryuk, но его запуск зависит от конфигурации среды (подробнее в [Q33](#q33-что-такое-ryuk-и-как-он-управляет-cleanup-контейнеров)).
+**Как библиотека находит рантайм.** При локальном Docker `Testcontainers` общается с ним через Docker API – часто по Unix-сокету `/var/run/docker.sock`; адрес можно задавать через `DOCKER_HOST`. Для уборки ресурсов обычно используется служебный контейнер Ryuk, но его запуск зависит от конфигурации среды (подробнее в [Q33](#q33-что-такое-ryuk-и-как-он-управляет-cleanup-контейнеров)).
 
 **Если совместимый рантайм недоступен**, контейнерные тесты не запустятся. В CI можно предоставить Docker API либо использовать поддерживаемую удалённую среду; настройку и ограничения выбранного варианта проверяют до запуска тестов. [Testcontainers, runtime requirements](https://java.testcontainers.org/supported_docker_environment/); [Testcontainers 2.0 release](https://github.com/testcontainers/testcontainers-java/releases/tag/2.0.0); [JUnit 5 quickstart](https://java.testcontainers.org/quickstart/junit_5_quickstart/).
 
 ## Q3. (!) Как устроена архитектура `Testcontainers`?
 
-`Testcontainers` — это тонкая прослойка между тестовым кодом и Docker-демоном. Тест работает с Java-объектами контейнеров, а библиотека транслирует вызовы в команды Docker API. Слои выстроены сверху вниз:
+```text
+JUnit Jupiter запускает Java-тест с PostgreSQL 16. Образ есть локально. Как проходит запрос на создание
+контейнера и кто завершает его жизненный цикл? Тестовая JVM и процесс PostgreSQL находятся по разные
+стороны сети Docker.
+```
 
 ```mermaid
-graph TB
-    A[Тестовый код JUnit 5] --> B["@Testcontainers / @Container"]
-    B --> C[Testcontainers Core]
-    C --> D[Docker Client API]
-    D --> E[Docker Daemon]
-    E --> F["Контейнеры (PostgreSQL, Kafka, Redis...)"]
-    C --> G["Ryuk (Resource Reaper)"]
-    G -.->|cleanup| F
+flowchart LR
+    J[Тестовая JVM] --- D[Docker host]
+    D --- P[Процесс PostgreSQL]
 ```
+
+`Testcontainers` – это тонкая прослойка между тестовым кодом и Docker-демоном. Тест работает с Java-объектами контейнеров, а библиотека транслирует вызовы в команды Docker API. Слои выстроены сверху вниз:
 
 **Основные компоненты:**
 
-- **`GenericContainer`** — базовый класс для любого Docker-образа
-- **Специализированные контейнеры** — `PostgreSQLContainer`, `KafkaContainer`, `MongoDBContainer` и др. — наследники `GenericContainer` с преконфигурированными настройками
-- **`Ryuk` (Resource Reaper)** — sidecar-контейнер, который отслеживает все созданные ресурсы (контейнеры, сети, volumes) и удаляет их после завершения тестов, даже если JVM аварийно остановилась
-- **Docker Client** — обёртка вокруг `docker-java`, общается с Docker API
-- **JUnit 5 Extension** (`@Testcontainers`) — управляет жизненным циклом контейнеров в соответствии с жизненным циклом тестов
+- **`GenericContainer`** – базовый класс для любого Docker-образа
+- **Специализированные контейнеры** – `PostgreSQLContainer`, `KafkaContainer`, `MongoDBContainer` и др. – наследники `GenericContainer` с преконфигурированными настройками
+- **`Ryuk` (Resource Reaper)** – sidecar-контейнер, который убирает ресурсы по зарегистрированным фильтрам после разрыва клиентской сессии, пока служебный контейнер сохраняет доступ к Docker API
+- **Docker Client** – обёртка вокруг `docker-java`, общается с Docker API
+- **JUnit 5 Extension** (`@Testcontainers`) – управляет жизненным циклом контейнеров в соответствии с жизненным циклом тестов
 
-**Порт-маппинг — ключевая деталь.** Контейнер слушает свой фиксированный порт внутри (например, 5432 у PostgreSQL), но наружу Docker пробрасывает его на случайный свободный порт хоста. Поэтому в тесте порт нельзя хардкодить — его берут через `getMappedPort(5432)`. Именно случайные порты позволяют гонять несколько контейнеров и параллельных тестов без конфликтов «порт уже занят».
+**Порт-маппинг – ключевая деталь.** Контейнер слушает свой фиксированный порт внутри (например, 5432 у PostgreSQL), но наружу Docker пробрасывает его на случайный свободный порт хоста. Поэтому в тесте порт нельзя хардкодить – его берут через `getMappedPort(5432)`. Именно случайные порты позволяют гонять несколько контейнеров и параллельных тестов без конфликтов «порт уже занят».
 
 ## Q4. Что такое `GenericContainer` и когда его использовать?
 
-`GenericContainer` — базовый класс, который запускает любой Docker-образ в тесте. Это «универсальный» контейнер: он не знает специфики конкретного сервиса, поэтому всё (порты, переменные окружения, проверку готовности) настраиваешь сам. Берут его, когда специализированного модуля под нужный сервис нет.
+```text
+У команды есть тестовый образ billing-fixture:1.2. Он читает MODE, слушает 8080 и отвечает GET /ready
+статусом 200 после загрузки фикстур. Специализированного модуля нет. Клиент работает в JVM вне Docker.
+Как запустить сервис и подключить клиент?
+```
+
+`GenericContainer` – базовый класс, который запускает произвольный совместимый Docker-образ в тесте. Это «универсальный» контейнер: он не знает специфики конкретного сервиса, поэтому всё (порты, переменные окружения, проверку готовности) настраиваешь сам. Берут его, когда специализированного модуля под нужный сервис нет.
 
 ```java
 @Testcontainers
@@ -217,19 +232,25 @@ class CustomServiceTest {
 | `getHost()` | Получить хост (обычно `localhost`) |
 | `getMappedPort(int)` | Получить маппированный порт на хосте |
 
-**Когда применять:** `GenericContainer` — правильный выбор для нестандартного сервиса (собственный микросервис, `Minio` и т.п.). Обратная сторона универсальности — нет готовых методов вроде `getJdbcUrl()` и нужно явно задавать `waitingFor()`, иначе тест начнёт работать с ещё не прогретым сервисом. Если же специализированный модуль существует (`PostgreSQLContainer`, `KafkaContainer`), используй его — он уже знает правильную стратегию ожидания и удобные методы подключения.
+**Когда применять:** `GenericContainer` – правильный выбор для нестандартного сервиса (собственный микросервис, `Minio` и т.п.). Обратная сторона универсальности – нет готовых методов вроде `getJdbcUrl()` и для проверки готовности приложения может понадобиться своя стратегия сверх ожидания опубликованного TCP-порта по умолчанию. Если же специализированный модуль существует (`PostgreSQLContainer`, `KafkaContainer`), используй его – он уже знает правильную стратегию ожидания и удобные методы подключения.
 
 ## Q5. (!) Как использовать `PostgreSQLContainer` в тестах?
 
-`PostgreSQLContainer` — специализированный контейнер, который знает всё о `PostgreSQL`: порт по умолчанию, как дождаться готовности, как создать БД и пользователя. Тебе остаётся только указать образ и реквизиты, а URL для подключения он соберёт сам.
+```text
+Spring Boot 4.1.1, JDK 21, Testcontainers 2.0.5, @DataJpaTest с H2 в classpath. Нужен автонастроенный
+JDBC DataSource к postgres:16-alpine; адрес доступен только после старта. init.sql лежит в test
+resources. Как подключить БД и когда выполнится скрипт?
+```
+
+`PostgreSQLContainer` – специализированный контейнер, который знает всё о `PostgreSQL`: порт по умолчанию, как дождаться готовности, как создать БД и пользователя. Тебе остаётся только указать образ и реквизиты, а URL для подключения он соберёт сам.
 
 ```java
 @Testcontainers
-@SpringBootTest
+@DataJpaTest
 class UserRepositoryTest {
 
     @Container
-    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine")
+    static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16-alpine")
             .withDatabaseName("testdb")
             .withUsername("test")
             .withPassword("test")
@@ -259,13 +280,20 @@ class UserRepositoryTest {
 Здесь `@DynamicPropertySource` передаёт URL и реквизиты контейнера, известные только после запуска. В Spring Boot 3.1+ для поддерживаемого контейнера можно вместо него использовать `@ServiceConnection` при наличии тестовой зависимости `spring-boot-testcontainers` (см. [Q16](#q16--что-такое-serviceconnection-в-spring-boot-31-и-чем-лучше-dynamicpropertysource)); эти два способа подключения альтернативны. [Spring Boot, Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html).
 
 **Что даёт специализированный контейнер по сравнению с `GenericContainer`:**
-- **Ждёт реальной готовности БД**, а не просто открытия порта — `WaitStrategy` подобрана правильно из коробки. Это снимает флаки-тесты, где соединение приходит раньше, чем PostgreSQL успел принять запросы.
-- **Методы `getJdbcUrl()`, `getUsername()`, `getPassword()`** — URL не нужно собирать руками и легко ошибиться.
-- **`withInitScript()`** — выполнить SQL (создать схему, насыпать справочные данные) сразу при старте.
+- **Ожидает сигнал PostgreSQL в логах** – `WaitStrategy` подобрана правильно из коробки. Это снимает флаки-тесты, где соединение приходит раньше, чем PostgreSQL успел принять запросы.
+- **Методы `getJdbcUrl()`, `getUsername()`, `getPassword()`** – URL не нужно собирать руками и легко ошибиться.
+- **`withInitScript()`** – выполнить SQL (создать схему, насыпать справочные данные) сразу при старте.
 
 **Слайс-тесты и версии Boot.** `@DataJpaTest` может заменить обычный `DataSource` на доступную embedded-БД. Начиная со Spring Boot 3.4, значение по умолчанию `replace = NON_TEST` сохраняет автонастроенное тестовое подключение через `@DynamicPropertySource`, `@ServiceConnection` или `jdbc:tc:`. Для такого контейнера `replace = NONE` не обязателен; его можно задать явно для иной конфигурации или прежней версии Boot. Проверьте фактическое подключение теста, особенно при собственном `DataSource` bean. [Spring Boot 3.5, `Replace.NON_TEST`](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/test/autoconfigure/jdbc/AutoConfigureTestDatabase.Replace.html); [Spring Boot 4.1.1, `@DataJpaTest`](https://docs.spring.io/spring-boot/api/java/org/springframework/boot/data/jpa/test/autoconfigure/DataJpaTest.html).
 
+В 2.0.5 класс `org.testcontainers.postgresql.PostgreSQLContainer` не параметризован. Встроенное ожидание ищет две строки готовности в логах образа PostgreSQL. `withInitScript` выполняет SQL через JDBC при старте этого контейнера. JDBC-драйвер PostgreSQL должен быть на test runtime classpath. [PostgreSQLContainer 2.0.5](https://github.com/testcontainers/testcontainers-java/blob/2.0.5/modules/postgresql/src/main/java/org/testcontainers/postgresql/PostgreSQLContainer.java).
+
 ## Q6. Какие контейнеры баз данных поддерживает `Testcontainers`?
+
+```text
+После перехода с Testcontainers 1.21.x на 2.0.5 тестам нужны два движка: PostgreSQL 16 с JDBC и MongoDB 7
+с MongoClient. Какие артефакты, классы и параметры подключения нужны этим двум тестам?
+```
 
 `Testcontainers` предоставляет специализированные модули для реляционных, документных и графовых БД. Ниже координаты **Testcontainers Java 2.0.5**; в 1.x использовались короткие имена артефактов, например `org.testcontainers:postgresql`. При обновлении на 2.x также меняются пакеты классов: `PostgreSQLContainer` находится в `org.testcontainers.postgresql`. [Изменения 2.0](https://github.com/testcontainers/testcontainers-java/releases/tag/2.0.0); [каталог модулей](https://java.testcontainers.org/modules/databases/).
 
@@ -282,11 +310,17 @@ class UserRepositoryTest {
 | `CockroachDB` | `CockroachContainer` | `org.testcontainers:testcontainers-cockroachdb` |
 | `Neo4j` | `Neo4jContainer` | `org.testcontainers:testcontainers-neo4j` |
 
-Реляционные контейнеры наследуют `JdbcDatabaseContainer` — у них есть общие методы `getJdbcUrl()`, `withDatabaseName()`, `withInitScript()`. Контейнеры других типов предоставляют способы подключения для своего протокола, например MongoDB replica set URL или Neo4j Bolt URL. Модуль не добавляет JDBC-драйвер БД автоматически: его зависимость нужна отдельно, если тест обращается к БД по JDBC. [PostgreSQL module](https://java.testcontainers.org/modules/databases/postgres/); [Neo4j module](https://java.testcontainers.org/modules/databases/neo4j/).
+Реляционные контейнеры наследуют `JdbcDatabaseContainer` – у них есть общие методы `getJdbcUrl()` и `withInitScript()`. Контейнеры других типов предоставляют способы подключения для своего протокола, например MongoDB replica set URL или Neo4j Bolt URL. Модуль не добавляет JDBC-драйвер БД автоматически: его зависимость нужна отдельно, если тест обращается к БД по JDBC. [PostgreSQL module](https://java.testcontainers.org/modules/databases/postgres/); [Neo4j module](https://java.testcontainers.org/modules/databases/neo4j/).
 
 ## Q7. Как работает JDBC-поддержка `Testcontainers`?
 
-`Testcontainers` даёт специальный JDBC-драйвер: достаточно прописать особую строку подключения — и контейнер поднимется сам, без единой строки Java-кода. Магия в префиксе `tc` и драйвере `ContainerDatabaseDriver`: когда пул соединений впервые запрашивает соединение по такому URL, драйвер перехватывает запрос, стартует контейнер и подменяет URL на реальный.
+```text
+Есть JDBC-драйвер PostgreSQL и модуль testcontainers-postgresql 2.0.5. В конфигурации указан
+jdbc:tc:postgresql:16-alpine:///testdb?TC_INITSCRIPT=init.sql. Код не создаёт контейнер. Что произойдёт
+на первом getConnection и после закрытия последнего соединения без TC_DAEMON и TC_REUSABLE?
+```
+
+`Testcontainers` даёт специальный JDBC-драйвер: достаточно прописать особую строку подключения – и контейнер поднимется сам, без единой строки Java-кода. Магия в префиксе `tc` и драйвере `ContainerDatabaseDriver`: когда пул соединений впервые запрашивает соединение по такому URL, драйвер перехватывает запрос, стартует контейнер и подменяет URL на реальный.
 
 ```yaml
 # application-test.yml
@@ -296,49 +330,47 @@ spring:
     driver-class-name: org.testcontainers.jdbc.ContainerDatabaseDriver
 ```
 
-**Формат URL**: `jdbc:tc:<engine>:<tag>:///<database>`
+**Формат URL**: `jdbc:tc:<engine>:<tag>:///placeholder`. Драйвер подключается по JDBC URL, полученному от контейнера. Имя после тройного слеша в примере не задаёт имя создаваемой БД.
 
-- `jdbc:tc:postgresql:16-alpine:///mydb` — PostgreSQL 16
-- `jdbc:tc:mysql:8.0:///mydb` — MySQL 8
-- `jdbc:tc:mariadb:10.6:///mydb` — MariaDB 10.6
+- `jdbc:tc:postgresql:16-alpine:///mydb` – PostgreSQL 16
+- `jdbc:tc:mysql:8.0:///mydb` – MySQL 8
+- `jdbc:tc:mariadb:10.6:///mydb` – MariaDB 10.6
 
 **Дополнительные параметры в URL:**
-- `?TC_INITSCRIPT=init.sql` — выполнить скрипт при старте
-- `?TC_INITFUNCTION=com.example.Init::setup` — вызвать Java-метод
-- `?TC_DAEMON=true` — не останавливать контейнер после закрытия соединения
+- `?TC_INITSCRIPT=init.sql` – выполнить скрипт при старте
+- `?TC_INITFUNCTION=com.example.Init::setup` – вызвать Java-метод
+- `?TC_DAEMON=true` – не останавливать контейнер после закрытия последнего отслеживаемого соединения
 
-**Когда применять.** JDBC-режим хорош для быстрого старта и простых случаев. Но контролировать жизненный цикл (когда стартовать, когда гасить, как переиспользовать) и тонкую конфигурацию через него сложнее — поэтому для серьёзного тестового кода лучше создавать контейнер явно через `PostgreSQLContainer`.
+**Когда применять.** JDBC-режим хорош для быстрого старта и простых случаев. Но контролировать жизненный цикл (когда стартовать, когда гасить, как переиспользовать) и тонкую конфигурацию через него сложнее – поэтому для серьёзного тестового кода лучше создавать контейнер явно через `PostgreSQLContainer`.
+
+Пул может держать физические соединения открытыми после возврата логического соединения клиентом. После закрытия последнего физического соединения драйвер по умолчанию останавливает контейнер, если не включён daemon или reuse. [JDBC support](https://java.testcontainers.org/modules/databases/jdbc/).
 
 ## Q8. (!) В чём преимущество `Testcontainers` перед `H2` и другими in-memory базами?
 
-Это один из самых частых вопросов на собеседовании. Коротко: `H2` — это эмуляция базы, а `Testcontainers` — настоящий движок. Эмуляция мгновенна, но врёт на всём, что выходит за рамки базового SQL; реальный движок медленнее на старте, но ведёт себя ровно как production. Ключевые отличия:
-
-| Критерий | `H2` / In-Memory | `Testcontainers` |
-|----------|-------------------|-------------------|
-| SQL-диалект | Эмуляция (часто неполная) | Реальный движок базы |
-| Хранимые процедуры | Не поддерживаются | Полная поддержка |
-| Специфичные типы (`JSONB`, `ARRAY`) | Частично или нет | Полная поддержка |
-| Расширения (`pg_trgm`, `PostGIS`) | Нет | Да |
-| Индексы, планы запросов | Другой оптимизатор | Тот же, что в production |
-| Скорость старта | Мгновенно | 2-10 секунд |
-| Docker-зависимость | Нет | Да |
-| Confidence уровень | Средний | Высокий |
-
-**Реальный пример проблемы с `H2`:**
-
 ```sql
--- Работает в PostgreSQL, но НЕ работает в H2
-SELECT * FROM users
-WHERE metadata @> '{"role": "admin"}'::jsonb;
+-- Репозиторий посылает приведённый SQL через JDBC. В production PostgreSQL 16; в текущем тесте H2 в
+-- режиме PostgreSQL. Требуется проверить тот же запрос без переписывания SQL под тест. Какие гарантии
+-- даёт выбор движка?
 
--- H2 не поддерживает оператор @> для JSONB
+CREATE TEMP TABLE users (id int, metadata jsonb);
+INSERT INTO users VALUES (1, '{"role":"admin","active":true}'),
+                         (2, '{"role":"user"}');
+SELECT id FROM users WHERE metadata @> '{"role":"admin"}'::jsonb;
 ```
 
-Главная опасность `H2` — не в том, что он чего-то не умеет, а в том, что тест на нём зелёный, а в production тот же запрос падает. Получается ложная уверенность: дефект просачивается дальше именно потому, что тесты прошли.
+H2 является самостоятельной БД. Режим совместимости меняет часть синтаксиса и поведения, но сохраняет движок H2. Тест с `postgres:16-alpine` выполняет PostgreSQL SQL, включая оператор `@>` для `jsonb`.
 
-**Рекомендация**: `H2` оправдан только для простых CRUD-тестов, где SQL-диалект не важен и запросы тривиальны. Как только в дело идут специфичные типы, расширения или нетривиальные запросы — переходи на `Testcontainers`. Подробнее о подходах к тестированию в [Integration Testing](integration-testing-interview.md).
+Запрос из условия возвращает только ID `1` на PostgreSQL 16. Замена условия на строковый поиск ради H2 проверила бы другую семантику. Расширения надо установить в выбранном образе и включить в БД. Планы, задержки и конкуренция в production зависят также от данных, настроек, ресурсов и топологии.
+
+H2 полезен для быстрых проверок, которым достаточно поддерживаемого SQL. Реальный движок важен для миграций, типов, расширений, индексов, блокировок и уровней изоляции. Цена включает Docker API, запуск и ресурсы. [H2, compatibility modes](https://h2database.com/html/features.html#compatibility).
 
 ## Q9. Как поднять `Kafka`-контейнер для тестов?
+
+```text
+Testcontainers 2.0.5, образ confluentinc/cp-kafka:7.6.0. Kafka producer и consumer работают в тестовой
+JVM вне Docker. Брокер один, адрес Docker host может быть удалённым. Как выбрать класс контейнера и
+задать клиентам адрес подключения?
+```
 
 В Testcontainers Java 2.0.5 модуль `org.testcontainers:testcontainers-kafka` предоставляет `org.testcontainers.kafka.ConfluentKafkaContainer` для образа `confluentinc/cp-kafka` (7.4.0+) и `org.testcontainers.kafka.KafkaContainer` для `apache/kafka`/`apache/kafka-native`. Старый `org.testcontainers.containers.KafkaContainer` deprecated; класс выбирают по образу. [Testcontainers, Kafka module](https://java.testcontainers.org/modules/kafka/).
 
@@ -360,28 +392,56 @@ class OrderEventProducerTest {
     @Autowired
     private KafkaTemplate<String, String> kafkaTemplate;
 
-    @Autowired
-    private KafkaListenerEndpointRegistry registry;
+    @TestConfiguration(proxyBeanMethods = false)
+    static class Topics {
+        @Bean
+        NewTopic orders() {
+            return TopicBuilder.name("orders").partitions(1).replicas(1).build();
+        }
+    }
 
     @Test
     void shouldSendAndReceiveEvent() throws Exception {
-        kafkaTemplate.send("orders", "order-123", "{\"status\":\"CREATED\"}");
-        // проверка через consumer или awaitility
+        TopicPartition partition = new TopicPartition("orders", 0);
+        Properties properties = new Properties();
+        properties.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers());
+        try (var consumer = new KafkaConsumer<>(properties,
+                new StringDeserializer(), new StringDeserializer())) {
+            consumer.assign(List.of(partition));
+            consumer.seekToBeginning(List.of(partition));
+            kafkaTemplate.send("orders", 0, "order-123", "CREATED")
+                .get(10, TimeUnit.SECONDS);
+            var records = new ArrayList<ConsumerRecord<String, String>>();
+            long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+            do {
+                consumer.poll(Duration.ofMillis(200)).forEach(records::add);
+            } while (records.isEmpty() && System.nanoTime() < deadline);
+            assertThat(records).singleElement().satisfies(record -> {
+                assertThat(record.key()).isEqualTo("order-123");
+                assertThat(record.value()).isEqualTo("CREATED");
+            });
+        }
     }
 }
 ```
 
 **Особенности специализированного контейнера:**
 - **Поднимает один готовый брокер** с нужными listener и KRaft-настройками для показанного Confluent-образа; отдельный ZooKeeper не нужен.
-- **`getBootstrapServers()`** — возвращает `host:port` с уже маппированным портом, который и нужно отдать продюсеру/консьюмеру.
+- **`getBootstrapServers()`** – возвращает `host:port` с уже маппированным портом, который и нужно отдать продюсеру/консьюмеру.
 - **`withKraft()`** относится к deprecated `org.testcontainers.containers.KafkaContainer`; переносить этот вызов в показанный 2.x `ConfluentKafkaContainer` не нужно.
 - **Несколько брокеров** требуют отдельной топологии и настройки listeners; пример выше проверяет один брокер.
 
-**Подводный камень:** консьюмер подключается асинхронно и может пропустить уже отправленное сообщение. Поэтому проверять получение надо не сразу, а с ожиданием — через `Awaitility` или подписку до отправки, а не голым `assertEquals` сразу после `send()`.
+**Подводный камень:** консьюмер подключается асинхронно и при новой группе с `auto.offset.reset=latest` может пропустить ранее отправленное сообщение. Поэтому проверять получение надо не сразу, а с ожиданием – через ограниченный по времени poll после назначения партиции до отправки, либо с новой группой, `earliest` и уникальной темой, а не голым `assertEquals` сразу после `send()`.
 
 ## Q10. Как тестировать приложение с `Redis` через `Testcontainers`?
 
-У `Redis` нет специализированного контейнера в основной поставке, поэтому его поднимают через `GenericContainer`: указываешь образ, пробрасываешь порт 6379 и регистрируешь host/port для Spring. Готовность можно не настраивать вручную — Redis поднимается быстро, а `GenericContainer` по умолчанию ждёт открытия порта.
+```text
+Spring Boot 4.1.1, Lettuce из автонастройки, Testcontainers 2.0.5. Redis 7 слушает 6379 в контейнере;
+порт хоста назначается при старте. JVM вне Docker. Нужны два свойства spring.data.redis.* через
+DynamicPropertySource. Откуда взять их значения?
+```
+
+У `Redis` нет специализированного контейнера в основной поставке, поэтому его поднимают через `GenericContainer`: указываешь образ, пробрасываешь порт 6379 и регистрируешь host/port для Spring. Для этой фикстуры можно оставить проверку TCP по умолчанию. Если нужна готовность команд Redis, добавьте отдельную пробу, например `redis-cli ping`.
 
 ```java
 @Testcontainers
@@ -409,9 +469,15 @@ class CacheServiceTest {
 }
 ```
 
-В **Spring Boot 3.1+** с `@ServiceConnection` код ещё проще — см. [Q16](#q16--что-такое-serviceconnection-в-spring-boot-31-и-чем-лучше-dynamicpropertysource).
+В **Spring Boot 3.1+** с `@ServiceConnection` код ещё проще – см. [Q16](#q16--что-такое-serviceconnection-в-spring-boot-31-и-чем-лучше-dynamicpropertysource).
 
 ## Q11. Как использовать `MongoDB`-контейнер?
+
+```text
+В MongoDB 7 нужно проверить откат записи в две коллекции в одной транзакции. Spring Boot 4.1.1 и
+Testcontainers 2.0.5, MongoClient в JVM, свежий контейнер без внешнего кластера. Как подготовить
+топологию и URI?
+```
 
 В Testcontainers Java 2.0.5 модуль `org.testcontainers:testcontainers-mongodb` содержит `org.testcontainers.mongodb.MongoDBContainer`. Для теста транзакций включают одновузловой replica set через `withReplicaSet()`; без этого вызова контейнер сам его не создаёт. [Testcontainers, MongoDB module](https://java.testcontainers.org/modules/databases/mongodb/).
 
@@ -426,38 +492,62 @@ class ProductRepositoryTest {
 
     @DynamicPropertySource
     static void mongoProperties(DynamicPropertyRegistry registry) {
-        registry.add("spring.data.mongodb.uri", mongo::getReplicaSetUrl);
+        registry.add("spring.mongodb.uri", mongo::getReplicaSetUrl);
     }
 
     @Autowired
-    private ProductRepository productRepository;
+    private MongoClient client;
 
     @Test
-    void shouldSaveDocument() {
-        Product product = new Product("Widget", 9.99);
-        productRepository.save(product);
+    void abortsBothWrites() {
+        MongoDatabase db = client.getDatabase("test");
+        MongoCollection<Document> products = db.getCollection("products");
+        MongoCollection<Document> audit = db.getCollection("audit");
+        String id = UUID.randomUUID().toString();
+        Document row = new Document("_id", id);
 
-        List<Product> products = productRepository.findByName("Widget");
-        assertThat(products).hasSize(1);
+        try (ClientSession session = client.startSession()) {
+            session.startTransaction();
+            products.insertOne(session, row);
+            audit.insertOne(session, row);
+            session.abortTransaction();
+        }
+
+        assertThat(products.find(eq("_id", id)).first()).isNull();
+        assertThat(audit.find(eq("_id", id)).first()).isNull();
     }
 }
 ```
 
 **Ключевые особенности `MongoDBContainer`:**
-- **`withReplicaSet()`** — включает и инициализирует replica set из одного узла. MongoDB не поддерживает многодокументные транзакции на standalone-инстансе; change streams тоже требуют replica set или шардированный кластер. Одного узла достаточно для проверки API, но не для проверки отказоустойчивости. [MongoDB, transactions](https://www.mongodb.com/docs/v8.0/data-modeling/enforce-consistency/transactions/); [MongoDB, change streams](https://www.mongodb.com/docs/manual/changestreams/).
-- **`getReplicaSetUrl()`** — после запуска возвращает URI вида `mongodb://host:port/test` с именем БД; вопреки названию, не добавляет параметр `replicaSet` и не включает replica set сам. Его можно передать в `spring.data.mongodb.uri`.
-- **`getConnectionString()`** — возвращает базовый URI `mongodb://host:port` без имени БД. Инициализацию тестовых данных/индексов задают отдельно; сам контейнер не загружает произвольные JavaScript-скрипты автоматически. [Исходный код MongoDBContainer 2.0.5](https://raw.githubusercontent.com/testcontainers/testcontainers-java/2.0.5/modules/mongodb/src/main/java/org/testcontainers/mongodb/MongoDBContainer.java).
+- **`withReplicaSet()`** – включает и инициализирует replica set из одного узла. MongoDB не поддерживает многодокументные транзакции на standalone-инстансе; change streams тоже требуют replica set или шардированный кластер. Одного узла достаточно для проверки API, но не для проверки отказоустойчивости. [MongoDB, transactions](https://www.mongodb.com/docs/v8.0/data-modeling/enforce-consistency/transactions/); [MongoDB, change streams](https://www.mongodb.com/docs/manual/changestreams/).
+- **`getReplicaSetUrl()`** – после запуска возвращает URI вида `mongodb://host:port/test` с именем БД; вопреки названию, не добавляет параметр `replicaSet` и не включает replica set сам. Его можно передать в `spring.mongodb.uri`.
+- **`getConnectionString()`** – возвращает базовый URI `mongodb://host:port` без имени БД. Инициализацию тестовых данных/индексов задают отдельно; сам контейнер не загружает произвольные JavaScript-скрипты автоматически. [Исходный код MongoDBContainer 2.0.5](https://raw.githubusercontent.com/testcontainers/testcontainers-java/2.0.5/modules/mongodb/src/main/java/org/testcontainers/mongodb/MongoDBContainer.java).
+
+В Boot 4.1 URI задаёт `spring.mongodb.uri`. В Boot 3.5 использовалось `spring.data.mongodb.uri`. Для декларативного отката многодокументной операции также настройте менеджер транзакций MongoDB или используйте явную сессию драйвера. [Свойства Boot 4.1](https://docs.spring.io/spring-boot/4.1/reference/appendix/application-properties/index.html).
 
 ## Q12. (!) Как работают аннотации `@Testcontainers` и `@Container`?
 
-`@Testcontainers` и `@Container` работают в паре: первая включает JUnit 5 Extension на классе, вторая помечает поля-контейнеры, которыми этот Extension будет управлять. В сумме они избавляют от ручных вызовов `start()`/`stop()` — контейнер сам поднимается перед тестами и гасится после.
+```text
+JUnit Jupiter выполняет один тестовый класс последовательно. В нём поле PostgreSQL помечено @Container,
+ручных start и stop нет. Какое расширение должно владеть жизненным циклом и какая роль у каждой
+аннотации?
+```
+
+```mermaid
+flowchart LR
+    J[JUnit Jupiter] --- T[Один тестовый класс]
+    T --- F[Поле с Container]
+```
+
+`@Testcontainers` и `@Container` работают в паре: первая включает JUnit 5 Extension на классе, вторая помечает поля-контейнеры, которыми этот Extension будет управлять. В сумме они избавляют от ручных вызовов `start()`/`stop()` – контейнер сам поднимается перед тестами и гасится после.
 
 ```java
 @Testcontainers  // (1) Активирует расширение
 class DatabaseTest {
 
     @Container // (2) Помечает контейнер для управления
-    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+    static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16-alpine");
 
     @Test
     void testQuery() {
@@ -469,36 +559,33 @@ class DatabaseTest {
 **Как это работает по шагам:**
 1. `@Testcontainers` регистрирует `TestcontainersExtension` для JUnit 5.
 2. Extension через reflection находит все поля, помеченные `@Container`.
-3. Перед тестами вызывает `container.start()` — и момент старта зависит от `static`: для `static`-поля это `@BeforeAll` (один раз на класс), для instance-поля — `@BeforeEach` (перед каждым тестом). Разницу разбираем в [Q13](#q13-в-чём-разница-между-static-и-instance-полями-с-container).
-4. После тестов вызывает `container.stop()` — соответственно в `@AfterAll` или `@AfterEach`.
+3. Перед тестами вызывает `container.start()` – и момент старта зависит от `static`: для `static`-поля это `@BeforeAll` (один раз на класс), для instance-поля – `@BeforeEach` (перед каждым тестом). Разницу разбираем в [Q13](#q13-в-чём-разница-между-static-и-instance-полями-с-container).
+4. После тестов вызывает `container.stop()` – соответственно в `@AfterAll` или `@AfterEach`.
 
-```mermaid
-sequenceDiagram
-    participant JUnit as JUnit 5
-    participant Ext as TestcontainersExtension
-    participant C as Container
-    participant Docker as Docker Daemon
-
-    JUnit->>Ext: @BeforeAll / @BeforeEach
-    Ext->>C: start()
-    C->>Docker: docker run ...
-    Docker-->>C: Container ID
-    C-->>Ext: Ready
-    JUnit->>JUnit: Выполнение тестов
-    JUnit->>Ext: @AfterAll / @AfterEach
-    Ext->>C: stop()
-    C->>Docker: docker rm -f ...
-```
-
-**Важно**: без `@Testcontainers` аннотация `@Container` не работает — контейнер не будет ни запущен, ни остановлен автоматически.
+**Важно**: без зарегистрированного расширения метка `@Container` сама жизненным циклом не управляет – контейнер не будет ни запущен, ни остановлен автоматически.
 
 ## Q13. В чём разница между `static` и instance-полями с `@Container`?
 
-Один маленький модификатор `static` на поле с `@Container` определяет, как часто пересоздаётся контейнер, — а значит, и сколько секунд тратится впустую:
+```java
+// Один класс JUnit Jupiter с @Testcontainers и двумя последовательными @Test. PostgreSQL объявлен static,
+// Redis как instance-поле; оба с @Container. Настройка PER_METHOD, внешних volumes и ручного управления
+// нет. Сколько стартов у каждого и где может остаться состояние?
+
+@Testcontainers
+class LifecycleExample {
+    @Container static PostgreSQLContainer db = new PostgreSQLContainer("postgres:16-alpine");
+    @Container GenericContainer<?> redis = new GenericContainer<>("redis:7-alpine")
+        .withExposedPorts(6379);
+    @Test void first() {}
+    @Test void second() {}
+}
+```
+
+Один маленький модификатор `static` на поле с `@Container` определяет, как часто пересоздаётся контейнер, – а значит, и сколько секунд тратится впустую:
 
 | Тип поля | Жизненный цикл | Когда использовать |
 |----------|----------------|-------------------|
-| `static` | Один контейнер на весь класс (`@BeforeAll` / `@AfterAll`) | Дорогие контейнеры (БД, Kafka) — чтобы не перезапускать |
+| `static` | Один контейнер на весь класс (`@BeforeAll` / `@AfterAll`) | Дорогие контейнеры (БД, Kafka) – чтобы не перезапускать |
 | Instance | Новый контейнер для каждого теста (`@BeforeEach` / `@AfterEach`) | Нужна полная изоляция между тестами |
 
 ```java
@@ -507,7 +594,7 @@ class LifecycleExample {
 
     // Стартует ОДИН раз для всех тестов в классе
     @Container
-    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+    static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16-alpine");
 
     // Стартует ЗАНОВО для каждого теста
     @Container
@@ -516,16 +603,24 @@ class LifecycleExample {
 }
 ```
 
-**Рекомендация**: для баз данных почти всегда `static`. Instance-поле кажется «более изолированным», но платить за это секундами старта на каждый тест — расточительно. Изоляцию данных дешевле обеспечить иначе: откатом транзакции через `@Transactional` или очисткой таблиц в `@BeforeEach`. Так контейнер стартует один раз, а состояние всё равно не протекает между тестами.
+**Рекомендация**: для баз данных почти всегда `static`. Instance-поле кажется «более изолированным», но платить за это секундами старта на каждый тест – расточительно. Изоляцию данных дешевле обеспечить иначе: откатом транзакции через `@Transactional` или очисткой таблиц в `@BeforeEach`. Так контейнер стартует один раз, а состояние всё равно не протекает между тестами.
+
+Расширение запускает и останавливает instance-контейнер на каждый метод. При `PER_CLASS` тот же Java-объект поля может использоваться повторно. Новый контейнер также не изолирует внешний том или общее состояние сервиса. [Интеграция с Jupiter](https://java.testcontainers.org/test_framework_integration/junit_5/).
 
 ## Q14. Как управлять жизненным циклом контейнера вручную?
 
-Иногда аннотации не подходят — например, при Singleton-паттерне или в не-JUnit фреймворках. Тогда контейнер поднимают и гасят явно: создаёшь поле, вызываешь `start()` в `@BeforeAll` и `stop()` в `@AfterAll`.
+```text
+Для одного класса JUnit Jupiter БД нужна обоим тестам. Сразу после запуска надо выполнить отдельную
+подготовку, а после класса освободить контейнер. Контейнером владеет тестовый код, расширение
+Testcontainers не зарегистрировано. Где расположить действия?
+```
+
+Иногда аннотации не подходят – например, при Singleton-паттерне или в не-JUnit фреймворках. Тогда контейнер поднимают и гасят явно: создаёшь поле, вызываешь `start()` в `@BeforeAll` и `stop()` в `@AfterAll`.
 
 ```java
 class ManualLifecycleTest {
 
-    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+    static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16-alpine");
 
     @BeforeAll
     static void startContainer() {
@@ -550,11 +645,17 @@ class ManualLifecycleTest {
 - Кастомная инициализация (выполнить SQL/скрипт между `start()` и тестами)
 - Использование с TestNG или другими фреймворками
 
-**Важно — не смешивайте подходы.** Если вызвать `start()` вручную и при этом оставить `@Container`, контейнером начнут управлять двое: и ваш код, и Extension. Extension попытается остановить его второй раз, что в лучшем случае выльется в ошибку, а в худшем — погасит контейнер, который ещё нужен другим тестам. Выбирайте что-то одно: либо аннотации, либо ручной жизненный цикл.
+**Важно – не смешивайте подходы.** Если вызвать `start()` вручную и при этом оставить `@Container`, контейнером начнут управлять двое: и ваш код, и Extension. Extension попытается остановить его второй раз, что в лучшем случае выльется в ошибку, а в худшем – погасит контейнер, который ещё нужен другим тестам. Выбирайте что-то одно: либо аннотации, либо ручной жизненный цикл.
 
 ## Q15. (!) Как подключить `Testcontainers` через `@DynamicPropertySource`?
 
-`@DynamicPropertySource` — аннотация Spring Framework TestContext для регистрации динамических свойств до создания зависимых бинов в `ApplicationContext`. Статический метод получает `DynamicPropertyRegistry` и добавляет пары «ключ → `Supplier`»; поставщик вызывается при разрешении свойства. Механизм создавался для Testcontainers, но подходит и для других внешних ресурсов. [Spring Framework, dynamic property sources](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/dynamic-property-sources.html).
+```text
+Spring Boot 4.1.1. PostgreSQL и Confluent Kafka запускает расширение JUnit Jupiter как static-контейнеры
+до разрешения свойств. DataSource и KafkaTemplate создаёт Boot. Готовые адреса заранее неизвестны. Как
+зарегистрировать значения для обоих клиентов?
+```
+
+`@DynamicPropertySource` – аннотация Spring Framework TestContext для регистрации динамических свойств до создания зависимых бинов в `ApplicationContext`. Статический метод получает `DynamicPropertyRegistry` и добавляет пары «ключ → `Supplier`»; поставщик вызывается при разрешении свойства. Механизм создавался для Testcontainers, но подходит и для других внешних ресурсов. [Spring Framework, dynamic property sources](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/dynamic-property-sources.html).
 
 ```java
 @Testcontainers
@@ -562,7 +663,7 @@ class ManualLifecycleTest {
 class OrderServiceTest {
 
     @Container
-    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+    static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16-alpine");
 
     @Container
     static ConfluentKafkaContainer kafka = new ConfluentKafkaContainer(
@@ -581,19 +682,25 @@ class OrderServiceTest {
 ```
 
 **Почему именно динамические свойства, а не `@TestPropertySource`?**
-Контейнер стартует на случайном порту, поэтому JDBC URL известен только в рантайме. Прописать его статически — в `application.yml` или `@TestPropertySource` — нельзя: на момент компиляции порт ещё не существует. Обратите внимание, что в реестр кладут не готовые строки, а ссылки на методы (`postgres::getJdbcUrl`) — `Supplier`, который Spring вызовет при разрешении свойства; к этому моменту контейнер должен работать.
+Контейнер стартует на случайном порту, поэтому JDBC URL известен только в рантайме. Прописать его статически – в `application.yml` или `@TestPropertySource` – нельзя: адрес появляется во время запуска контейнера. Обратите внимание, что в реестр кладут не готовые строки, а ссылки на методы (`postgres::getJdbcUrl`) – `Supplier`, который Spring вызовет при разрешении свойства; к этому моменту контейнер должен работать.
 
-**Порядок выполнения:** метод регистрирует поставщиков свойств при подготовке тестового контекста; сами значения читаются при разрешении properties. Контейнер должен быть запущен к моменту вызова поставщика — в показанном варианте его жизненным циклом управляет JUnit Extension. Метод не следует описывать как безусловно вызываемый «после старта контейнера».
+**Порядок выполнения:** метод регистрирует поставщиков свойств при подготовке тестового контекста; сами значения читаются при разрешении properties. Контейнер должен быть запущен к моменту вызова поставщика – в показанном варианте его жизненным циклом управляет JUnit Extension. Метод не следует описывать как безусловно вызываемый «после старта контейнера».
 
 ## Q16. (!) Что такое `@ServiceConnection` в Spring Boot 3.1+ и чем лучше `@DynamicPropertySource`?
 
-`@ServiceConnection` появилась в Spring Boot 3.1 и делает то же, что `@DynamicPropertySource`, но автоматически: по типу контейнера определяет, какой это сервис, и сама регистрирует все свойства подключения. Вместо десятка строк `registry.add(...)` — одна аннотация над полем.
+```text
+Spring Boot 4.1.1 и spring-boot-testcontainers, Testcontainers 2.0.5. Static PostgreSQLContainer ведёт
+JUnit, клиент JDBC из автонастройки Boot. application-test.yml содержит старый JDBC URL. Как
+автоматически связать клиента с контейнером и какой источник данных подключения получит приоритет?
+```
 
-**До Spring Boot 3.1 (`@DynamicPropertySource`):**
+`@ServiceConnection` появилась в Spring Boot 3.1 и регистрирует типизированные сведения о подключении через подходящую фабрику `ConnectionDetails`. Вместо десятка строк `registry.add(...)` – одна аннотация над полем.
+
+**Вариант с `@DynamicPropertySource` в Boot 4.1:**
 
 ```java
 @Container
-static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16-alpine");
 
 @DynamicPropertySource
 static void props(DynamicPropertyRegistry registry) {
@@ -609,34 +716,42 @@ static void props(DynamicPropertyRegistry registry) {
 ```java
 @Container
 @ServiceConnection
-static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16-alpine");
 
 // Всё! Никакого @DynamicPropertySource
 ```
 
-**Как это работает.** За аннотацией стоит абстракция `ConnectionDetails` — type-safe замена строковым properties. Spring Boot смотрит на тип поля (`PostgreSQLContainer`, `KafkaContainer` и т.д.), находит подходящую фабрику и создаёт нужный `ConnectionDetails`-бин (`JdbcConnectionDetails`, `KafkaConnectionDetails`…). Дальше auto-configuration строит `DataSource`/`KafkaTemplate` уже из этого бина, минуя обычные `spring.*`-properties.
+**Как это работает.** За аннотацией стоит абстракция `ConnectionDetails` – type-safe замена строковым properties. Spring Boot смотрит на тип поля (`PostgreSQLContainer`, `KafkaContainer` и т.д.), находит подходящую фабрику и создаёт нужный `ConnectionDetails`-бин (`JdbcConnectionDetails`, `KafkaConnectionDetails`…). Дальше auto-configuration строит `DataSource`/`KafkaTemplate` уже из этого бина, минуя обычные `spring.*`-properties.
 
 **Поддерживаемые контейнеры** (неполный список):
 
 | Контейнер | Создаёт `ConnectionDetails` для |
 |-----------|-------------------------------|
-| `PostgreSQLContainer` | `JdbcConnectionDetails` |
+| `PostgreSQLContainer` | `JdbcConnectionDetails`, `R2dbcConnectionDetails` при наличии соответствующих типов и условий |
 | `MySQLContainer` | `JdbcConnectionDetails` |
 | `MongoDBContainer` | `MongoConnectionDetails` |
 | `KafkaContainer` / `ConfluentKafkaContainer` | `KafkaConnectionDetails` |
-| `RedisContainer` / `GenericContainer` (Redis) | `RedisConnectionDetails` |
+| `GenericContainer` (Redis) | `DataRedisConnectionDetails` |
 | `RabbitMQContainer` | `RabbitConnectionDetails` |
 | `ElasticsearchContainer` | `ElasticsearchConnectionDetails` |
 
 **Чем лучше `@DynamicPropertySource`:**
-- **Меньше шаблонного кода** — одна аннотация вместо блока `registry.add(...)`.
-- **Не нужно помнить имена properties** — `spring.datasource.url` или `spring.r2dbc.url`? `@ServiceConnection` подставит правильные сама.
-- **Меньше шанс ошибиться** — опечатка в строковом ключе раньше молча ломала тест, теперь ключей просто нет.
-- **Type-safe** — связь «контейнер → настройки» проверяется через `ConnectionDetails`, а не через строки.
+- **Меньше шаблонного кода** – одна аннотация вместо блока `registry.add(...)`.
+- **Не нужно помнить имена properties** – `spring.datasource.url` или `spring.r2dbc.url`? `@ServiceConnection` подставит правильные сама.
+- **Меньше шанс ошибиться** – опечатка в строковом ключе раньше молча ломала тест, теперь ключей просто нет.
+- **Type-safe** – связь «контейнер → настройки» проверяется через `ConnectionDetails`, а не через строки.
 
-**Когда `@DynamicPropertySource` всё ещё нужен:** нестандартный контейнер без готовой фабрики (`GenericContainer` под собственный сервис) или когда надо переопределить отдельное свойство, которое `@ServiceConnection` выставляет не так, как вам нужно.
+**Когда `@DynamicPropertySource` всё ещё нужен:** нестандартный контейнер без готовой фабрики (`GenericContainer` под собственный сервис) или для дополнительных свойств приложения. Автонастройка отдаёт приоритет `ConnectionDetails` перед свойствами подключения. Для иной настройки измените детали либо выберите регистрацию свойств вместо service connection.
+
+Аннотация требует тестовой зависимости `spring-boot-testcontainers` и поддерживаемой автонастройки. Жизненным циклом поля `@Container` в примере владеет расширение JUnit. Собственноручно созданный JDBC-клиент читает параметры из источника, который определяет его код. [Service Connections, Boot 4.1](https://docs.spring.io/spring-boot/4.1/reference/testing/testcontainers.html).
 
 ## Q17. Как использовать `@TestConfiguration` с `Testcontainers` в Spring Boot 3.1+?
+
+```text
+Два последовательных SpringBootTest в одной JVM импортируют одну конфигурацию бинов PostgreSQL и
+Confluent Kafka. Ключ TestContext одинаков, контекст остаётся в кэше. Используются автонастроенные JDBC и
+Kafka клиенты. Кто должен запускать и останавливать контейнеры?
+```
 
 Идея в том, чтобы описать контейнеры один раз как Spring-бины в `@TestConfiguration` и подключать этот класс в любой тест через `@Import`. Контейнеры становятся обычными бинами с `@ServiceConnection`, поэтому настройка подключения происходит автоматически, а дублировать объявления в каждом тесте больше не нужно.
 
@@ -646,8 +761,8 @@ class TestcontainersConfig {
 
     @Bean
     @ServiceConnection
-    PostgreSQLContainer<?> postgresContainer() {
-        return new PostgreSQLContainer<>("postgres:16-alpine");
+    PostgreSQLContainer postgresContainer() {
+        return new PostgreSQLContainer("postgres:16-alpine");
     }
 
     @Bean
@@ -690,9 +805,17 @@ public class TestApplication {
 
 Тот же `@TestConfiguration` переиспользуется и для локального запуска: `SpringApplication.from(...).with(...)` поднимает приложение с реальными контейнерами вместо локально установленных баз. Подробнее этот сценарий разобран в [Q18](#q18-как-запустить-spring-boot-приложение-с-testcontainers-для-локальной-разработки).
 
+Boot запускает контейнеры-бины до зависимых бинов, а останавливает после их уничтожения. Пока контекст остаётся в кэше TestContext, контейнеры этого контекста работают. Другой ключ контекста, закрытие или отдельный JVM-процесс меняют границу переиспользования. [Lifecycle of managed containers](https://docs.spring.io/spring-boot/4.1/reference/testing/testcontainers.html).
+
 ## Q18. Как запустить Spring Boot приложение с `Testcontainers` для локальной разработки?
 
-Начиная со Spring Boot 3.1, `Testcontainers` пригоден не только для тестов, но и для **локальной разработки**. Идея: вместо того чтобы ставить PostgreSQL/Kafka/Redis на машину, кладёшь в `src/test/java` класс-запускатор, который стартует основное приложение, но подмешивает к нему конфигурацию контейнеров. Запускаешь — и получаешь полностью рабочее окружение из Docker, без локальных установок.
+```text
+Spring Boot 4.1.1, JDK 21, DevTools включён. Обычный production main менять нельзя. Локально нужно
+запускать приложение с PostgreSQL из test classpath и сохранять данные при DevTools restart в той же JVM.
+Что разместить в src/test/java?
+```
+
+Начиная со Spring Boot 3.1, `Testcontainers` пригоден не только для тестов, но и для **локальной разработки**. Идея: вместо того чтобы ставить PostgreSQL/Kafka/Redis на машину, кладёшь в `src/test/java` класс-запускатор, который стартует основное приложение, но подмешивает к нему конфигурацию контейнеров. Запускаешь – и получаешь полностью рабочее окружение из Docker, без локальных установок.
 
 ```java
 // src/test/java/com/example/TestApplication.java
@@ -711,8 +834,8 @@ class ContainersConfig {
     @Bean
     @ServiceConnection
     @RestartScope  // контейнер переживёт DevTools restart
-    PostgreSQLContainer<?> postgres() {
-        return new PostgreSQLContainer<>("postgres:16-alpine");
+    PostgreSQLContainer postgres() {
+        return new PostgreSQLContainer("postgres:16-alpine");
     }
 }
 ```
@@ -720,30 +843,44 @@ class ContainersConfig {
 **Запуск**: `./gradlew bootTestRun` (Gradle) или `mvn spring-boot:test-run` (Maven).
 
 **Зачем это нужно:**
-- **Не ставить инфраструктуру руками** — `PostgreSQL`, `Redis`, `Kafka` поднимутся сами в Docker.
-- **Одинаковое окружение у всей команды** — версии БД зашиты в код, а не «у кого что установлено».
-- **`@RestartScope`** — контейнер переживает горячий рестарт `DevTools`. Без него каждое изменение кода пересоздавало бы базу и стирало данные; с ним приложение перезапускается, а контейнер остаётся живым.
+- **Не ставить инфраструктуру руками** – `PostgreSQL`, `Redis`, `Kafka` поднимутся сами в Docker.
+- **Одинаковое окружение у всей команды** – версии БД зашиты в код, а не «у кого что установлено».
+- **`@RestartScope`** – контейнер переживает горячий рестарт `DevTools`. Без него DevTools restart пересоздаёт контейнерный бин вместе с контекстом, поэтому данные без внешнего тома теряются; с ним приложение перезапускается, а контейнер остаётся живым.
 - **Инфраструктура описана в коде**, рядом с приложением, и эволюционирует вместе с ним.
+
+[Development-time services, Boot 4.1](https://docs.spring.io/spring-boot/4.1/reference/features/dev-services.html).
 
 ## Q19. (!) Что такое Singleton Containers паттерн и зачем он нужен?
 
-**Singleton Containers** — паттерн, при котором один контейнер поднимается на весь тестовый прогон и разделяется всеми тестовыми классами. Контейнер объявляют в базовом классе и стартуют в `static`-блоке; конкретные тесты наследуются от него и получают уже работающую инфраструктуру.
+```text
+Два последовательных SpringBootTest выполняются в одной JVM и одном classloader. Они используют один и
+тот же закэшированный DataSource. PostgreSQL должен иметь стабильный endpoint до конца JVM. Что
+произойдёт, если общий контейнер остановить после первого класса?
+```
 
-**Зачем он нужен.** `static @Container` экономит старты в пределах одного класса, но `@AfterAll` всё равно гасит контейнер — и следующий тестовый класс поднимает его заново. На большом наборе из десятков классов это десятки лишних стартов БД. Singleton решает это радикально: контейнер стартует один раз за всю JVM и живёт до её завершения, поэтому платишь за старт ровно один раз.
+```mermaid
+flowchart LR
+    A[Первый SpringBootTest] --> C[Один кэшированный DataSource]
+    B[Второй SpringBootTest] --> C
+```
+
+**Singleton Containers** – паттерн, при котором один контейнер поднимается на весь тестовый прогон и разделяется всеми тестовыми классами. Контейнер объявляют в базовом классе и стартуют в `static`-блоке; конкретные тесты наследуются от него и получают уже работающую инфраструктуру.
+
+**Зачем он нужен.** `static @Container` экономит старты в пределах одного класса, но `@AfterAll` всё равно гасит контейнер – и следующий тестовый класс поднимает его заново. На большом наборе из десятков классов это десятки лишних стартов БД. Singleton решает это радикально: контейнер стартует один раз на инициализацию класса в данном classloader и живёт до её завершения, поэтому платишь за старт ровно один раз.
 
 ```java
-// Базовый класс — контейнер стартует один раз
+// Базовый класс – контейнер стартует один раз
 public abstract class AbstractIntegrationTest {
 
-    static final PostgreSQLContainer<?> POSTGRES;
-    static final KafkaContainer KAFKA;
+    static final PostgreSQLContainer POSTGRES;
+    static final ConfluentKafkaContainer KAFKA;
 
     static {
-        POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
-        KAFKA = new KafkaContainer(DockerImageName.parse("confluentinc/cp-kafka:7.6.0"));
+        POSTGRES = new PostgreSQLContainer("postgres:16-alpine");
+        KAFKA = new ConfluentKafkaContainer(DockerImageName.parse("confluentinc/cp-kafka:7.6.0"));
 
         // Старт всех контейнеров параллельно
-        Stream.of(POSTGRES, KAFKA).parallel().forEach(GenericContainer::start);
+        Startables.deepStart(POSTGRES, KAFKA).join();
     }
 
     @DynamicPropertySource
@@ -768,32 +905,24 @@ class OrderServiceTest extends AbstractIntegrationTest {
 }
 ```
 
-```mermaid
-graph TD
-    A["AbstractIntegrationTest<br/>(static initializer)"] -->|start()| B[PostgreSQL Container]
-    A -->|start()| C[Kafka Container]
-    D[OrderServiceTest] -->|extends| A
-    E[UserServiceTest] -->|extends| A
-    F[PaymentServiceTest] -->|extends| A
-    D -.->|использует| B
-    D -.->|использует| C
-    E -.->|использует| B
-    F -.->|использует| B
-    F -.->|использует| C
-```
-
-**Критическая ошибка**: НЕ навешивайте `@Testcontainers` + `@Container` на singleton. Смысл паттерна — чтобы контейнер жил до конца JVM, а Extension как раз будет гасить его в `@AfterAll` после каждого класса. Первый же класс остановит общий контейнер, и все последующие упадут. Поэтому singleton стартуют вручную в `static`-блоке и не останавливают вовсе — за финальную уборку отвечает Ryuk.
+**Критическая ошибка**: НЕ навешивайте `@Testcontainers` + `@Container` на singleton. Смысл паттерна – чтобы контейнер жил до конца JVM, а Extension как раз будет гасить его в `@AfterAll` после каждого класса. Первый же класс остановит общий контейнер, и все последующие упадут. Поэтому singleton стартуют вручную в `static`-блоке и не останавливают вовсе – за финальную уборку отвечает Ryuk.
 
 **Когда использовать:**
 - Много тестовых классов, все используют одну БД
 - Старт контейнеров занимает значительное время
-- Изоляция данных обеспечивается через `@Transactional` или `TRUNCATE`
+- Изоляция данных зависит от границ транзакций и параллельности. Общий `TRUNCATE` подходит для последовательных тестов; при параллельных записях используйте отдельные схемы или БД
 
-**Бонус для Spring-тестов — кэш `ApplicationContext`.** Пересоздание Spring-контекста часто дороже старта самого контейнера. Общий базовый класс с единственным набором `@DynamicPropertySource` (см. Q15) даёт всем тестам одинаковую конфигурацию — Spring переиспользует один кэшированный контекст на весь прогон. Если же каждый класс регистрирует свойства по-своему, кэш ломается и контекст пересобирается заново (подробнее об ускорении — в Q26).
+**Бонус для Spring-тестов – кэш `ApplicationContext`.** Пересоздание Spring-контекста часто дороже старта самого контейнера. Общий базовый класс с единственным набором `@DynamicPropertySource` (см. Q15) даёт общий источник свойств. Spring переиспользует контекст при совпадении полного ключа кэша, пока запись не вытеснена или не закрыта. Если же каждый класс регистрирует свойства по-своему, кэш ломается и контекст пересобирается заново (подробнее об ускорении – в Q26).
 
 ## Q20. Как переиспользовать контейнеры между запусками тестов (`reusable containers`)?
 
-**Reusable Containers** идут на шаг дальше singleton: контейнер переживает не только класс, но и весь прогон тестов. После завершения JVM он остаётся работать, а при следующем запуске тесты подключаются к нему мгновенно. Это убирает старт контейнера из цикла «правка → тест» при локальной разработке.
+```text
+Два последовательных локальных запуска Java-тестов в разных JVM используют один Docker daemon.
+Конфигурация PostgreSQL одинакова. Порт и состояние базы могут сохраниться; очистка данных и удаление
+контейнера контролируются разработчиком. Как включается экспериментальный reuse?
+```
+
+**Reusable Containers** идут на шаг дальше singleton: контейнер переживает не только класс, но и весь прогон тестов. После завершения JVM он остаётся работать, а при следующем запуске тесты могут подключиться без нового старта. Это убирает старт контейнера из цикла «правка → тест» при локальной разработке.
 
 **Шаг 1**: включить в `~/.testcontainers.properties`:
 
@@ -804,68 +933,53 @@ testcontainers.reuse.enable=true
 **Шаг 2**: пометить контейнер:
 
 ```java
-static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine")
+PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16-alpine")
         .withReuse(true);
+postgres.start();
 ```
 
 **Как это работает:**
 1. При первом запуске контейнер стартует как обычно
 2. После завершения тестов контейнер **не останавливается**
 3. При следующем запуске `Testcontainers` находит уже работающий контейнер по хешу конфигурации
-4. Тесты подключаются к существующему контейнеру мгновенно
+4. Тесты подключаются к уже запущенному контейнеру
 
 **Ограничения и подводные камни:**
-- **Данные сохраняются между запусками** — это плата за скорость. Тесты должны сами чистить состояние (`TRUNCATE`, откат транзакций), иначе прошлый прогон протечёт в текущий.
-- **Несовместимо с `@Container`** — Extension всё равно остановит контейнер, и переиспользовать будет нечего. Reuse-контейнеры стартуют вручную.
-- **Только для локальной разработки.** Ryuk для reuse-контейнеров отключается (иначе он бы их прибил), поэтому в CI «вечный» контейнер некому убрать — он останется висеть на runner'е.
-
-**Экономия:** старт `PostgreSQL` — 3–5 секунд, при reuse подключение мгновенно. На большом наборе или частых локальных прогонах это экономит минуты на каждом запуске.
+- **Данные сохраняются между запусками** – это плата за скорость. Тесты должны сами чистить состояние (`TRUNCATE`, откат транзакций), иначе прошлый прогон протечёт в текущий.
+- **Несовместимо с `@Container`** – Extension всё равно остановит контейнер, и переиспользовать будет нечего. Reuse-контейнеры стартуют вручную.
+Reuse экспериментален и не предназначен для CI. В той же JVM Ryuk продолжает убирать обычные зарегистрированные ресурсы. Для подходящего к переиспользованию контейнера обычная автоматическая уборка не применяется. Разработчик отвечает за очистку данных и удаление контейнера. Подключение без нового старта всё равно требует поиска контейнера и readiness-проверок. [Reusable Containers](https://java.testcontainers.org/features/reuse/).
 
 ## Q21. Как запускать тесты с `Testcontainers` параллельно?
 
-Параллельный запуск ускоряет прогон, но с `Testcontainers` упирается в две вещи: ресурсы (каждый контейнер ест RAM и CPU) и изоляцию данных (если контейнер общий, тесты топчут чужое состояние). Включается параллельность через свойства JUnit 5, а дальше всё решает выбранная стратегия.
+```text
+JUnit Jupiter выполняет два класса одновременно в одной JVM. У них один вручную запущенный PostgreSQL,
+одинаковые ID и коммиты через HTTP. Добавить второй контейнер нельзя; обе проверки должны идти
+параллельно. Как изолировать данные, если один класс сейчас очищает общую таблицу?
+```
 
-**JUnit 5 параллельное выполнение:**
+JUnit Jupiter умеет параллельно выполнять классы. Интеграция Testcontainers с Jupiter официально проверена для последовательного выполнения. Здесь один общий PostgreSQL поднимает код тестового набора до параллельной работы, без `@Container` на нём. Ограничьте число воркеров по ресурсам.
 
 ```properties
-# junit-platform.properties
 junit.jupiter.execution.parallel.enabled=true
+junit.jupiter.execution.parallel.mode.default=same_thread
 junit.jupiter.execution.parallel.mode.classes.default=concurrent
 ```
 
-**Подходы к параллелизации:**
+Для двух одновременных HTTP-тестов выделите схемы `orders_a` и `orders_b`, настройте разные подключения приложения и примените одинаковую миграцию к обеим схемам. Если приложение держит один пул с общей схемой, одних схем на сервере мало. Заведите отдельный пул или контекст для каждой конфигурации либо изолируйте данные уникальными ключами, если весь путь обращения поддерживает такой контракт.
 
-| Подход | Плюсы | Минусы |
-|--------|-------|--------|
-| Контейнер на класс (`static @Container`) | Полная изоляция | Много контейнеров, большой расход ресурсов |
-| Singleton + изоляция данных | Один контейнер, экономия ресурсов | Нужна стратегия изоляции данных |
-| Разные схемы/БД на класс | Баланс ресурсов и изоляции | Сложнее реализовать |
+`TRUNCATE` общей таблицы перед тестом A не изолирует его от B. B может очистить таблицу после того, как A записал строку. `@Transactional` на тесте не откатывает HTTP-запрос, выполненный приложением в другой транзакции.
 
-**Singleton + изоляция данных** (рекомендуемый подход):
-
-```java
-@SpringBootTest
-class ParallelTest extends AbstractIntegrationTest {
-
-    @BeforeEach
-    void cleanData() {
-        // Каждый тест начинает с чистых таблиц
-        jdbcTemplate.execute("TRUNCATE TABLE orders CASCADE");
-    }
-
-    @Test
-    void testA() { /* ... */ }
-
-    @Test
-    void testB() { /* ... */ }
-}
-```
-
-**Важно — про изоляцию при параллельности.** С общим контейнером нужна изоляция именно на уровне данных. И тут привычный `@Transactional`-rollback подводит: параллельные транзакции берут блокировки на одни и те же строки и начинают ждать друг друга (вплоть до дедлоков), так что тесты либо тормозят, либо валятся непредсказуемо. Надёжнее — `TRUNCATE` в `@BeforeEach` или развести тесты по разным схемам/БД, чтобы они вообще не пересекались по данным.
+Контейнер на тест или воркер изолирует данные ценой CPU и RAM. Один контейнер с несколькими схемами экономит запуск, но сохраняет общие ресурсы сервера. Перед остановкой фикстуры дождитесь обоих классов. [JUnit Jupiter integration](https://java.testcontainers.org/test_framework_integration/junit_5/).
 
 ## Q22. (!) Что такое `WaitStrategy` и какие стратегии ожидания доступны?
 
-`WaitStrategy` отвечает на вопрос «когда считать контейнер готовым». Без неё `start()` вернёт управление, как только Docker создал контейнер, — но сервис внутри может ещё инициализироваться. Тест ломится к не прогретой БД, ловит отказ соединения и становится флаки. Правильная стратегия — это и есть лекарство от таких плавающих падений.
+```text
+HTTP-фикстура слушает порт 8080 с 1-й секунды. GET /ready через опубликованный порт отвечает 503 до
+загрузки справочника и 200 с 8-й секунды. Процесс остаётся running. Тестовая JVM может ждать до 30
+секунд. По какому наблюдаемому событию разрешить запросы?
+```
+
+`WaitStrategy` отвечает на вопрос «когда считать контейнер готовым». Startup check подтверждает нужное состояние контейнера, обычно running. Wait strategy отдельно проверяет доступность сервиса. У `GenericContainer` по умолчанию есть ожидание первого опубликованного порта, но открытый TCP не гарантирует готовность приложения. Готовность проверяйте сигналом, который соответствует действиям клиента теста.
 
 **Доступные стратегии:**
 
@@ -881,28 +995,45 @@ class ParallelTest extends AbstractIntegrationTest {
 
 ```java
 // HTTP healthcheck
-new GenericContainer<>("my-service:latest")
+new GenericContainer<>("billing-fixture:1.2")
     .withExposedPorts(8080)
-    .waitingFor(Wait.forHttp("/actuator/health")
+    .waitingFor(Wait.forHttp("/ready")
         .forStatusCode(200)
-        .withStartupTimeout(Duration.ofSeconds(60)));
+        .withStartupTimeout(Duration.ofSeconds(30)));
 
 // Ожидание строки в логах
 new GenericContainer<>("elasticsearch:8.12.0")
-    .waitingFor(Wait.forLogMessage(".*started.*", 1));
+    .waitingFor(Wait.forLogMessage(".*started.*\\n", 1));
 
 // Комбинирование стратегий
-new GenericContainer<>("complex-service:latest")
+new GenericContainer<>("billing-fixture:1.2")
+    .withExposedPorts(8080)
     .waitingFor(new WaitAllStrategy()
         .withStrategy(Wait.forListeningPort())
         .withStrategy(Wait.forHttp("/ready").forStatusCode(200)));
 ```
 
-**Типичная ошибка** — `Wait.forListeningPort()` для базы данных. Открытый порт ещё не значит, что БД готова: PostgreSQL может слушать сокет, пока внутри идёт recovery или инициализация, и первый же запрос упадёт. Для БД нужна проверка именно готовности принимать запросы. Хорошая новость: специализированные контейнеры (`PostgreSQLContainer`, `MySQLContainer`) уже подобрали правильную стратегию за вас — ручная настройка нужна в основном для `GenericContainer`.
+**Типичная ошибка** – `Wait.forListeningPort()` для базы данных. Открытый порт ещё не значит, что БД готова: PostgreSQL может слушать сокет, пока внутри идёт recovery или инициализация, и первый же запрос упадёт. Для БД нужна проверка именно готовности принимать запросы. Хорошая новость: специализированные контейнеры (`PostgreSQLContainer`, `MySQLContainer`) уже подобрали правильную стратегию за вас – ручная настройка нужна в основном для `GenericContainer`.
+
+В примере `Wait.forHttp("/ready").forStatusCode(200)` отпустит тест после HTTP 200. TCP-стратегия могла бы пропустить запросы уже на первой секунде. Для одноразовой миграции с ожидаемым завершением процесса используют one-shot startup check. [Startup checks and wait strategies](https://java.testcontainers.org/features/startup_and_waits/).
 
 ## Q23. Как настроить сеть между контейнерами?
 
-По умолчанию каждый контейнер виден тесту через хост (`localhost:случайный_порт`), но друг друга контейнеры так не достанут. Если приложение в одном контейнере должно ходить в базу в другом, их объединяют общей `Network` — тогда они оказываются в одной Docker-сети и общаются напрямую по DNS-именам.
+```text
+У приложения и PostgreSQL одна пользовательская Docker-сеть. Сетевой алиас БД db, внутренний порт 5432.
+HTTP приложения слушает 8080, Docker host docker.example выделил порт 49152. Какой адрес используют
+приложение и HTTP-клиент тестовой JVM?
+```
+
+```mermaid
+flowchart LR
+    J[Тестовая JVM] --- APP[Приложение]
+    APP --- DB[PostgreSQL]
+    N[Общая сеть] --- APP
+    N --- DB
+```
+
+Тестовая JVM обращается к опубликованному порту через адрес Docker host. Контейнеры в общей пользовательской сети могут пользоваться DNS-алиасами и внутренними портами. Если приложение в одном контейнере должно ходить в базу в другом, их объединяют общей `Network` – тогда они оказываются в одной Docker-сети и общаются напрямую по DNS-именам.
 
 ```java
 @Testcontainers
@@ -911,7 +1042,7 @@ class MultiContainerNetworkTest {
     static Network network = Network.newNetwork();
 
     @Container
-    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine")
+    static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16-alpine")
             .withNetwork(network)
             .withNetworkAliases("db");
 
@@ -919,56 +1050,29 @@ class MultiContainerNetworkTest {
     static GenericContainer<?> app = new GenericContainer<>("my-app:latest")
             .withNetwork(network)
             .withNetworkAliases("app")
-            .withEnv("DB_URL", "jdbc:postgresql://db:5432/test") // обращение по alias
+            .withExposedPorts(8080)
+            .withEnv("DB_URL", "jdbc:postgresql://db:5432/test")
+            .withEnv("DB_USER", postgres.getUsername())
+            .withEnv("DB_PASSWORD", postgres.getPassword())
             .dependsOn(postgres);
 }
 ```
 
-```mermaid
-graph LR
-    subgraph Docker Network
-        A[app<br/>my-app:latest] -->|"jdbc:postgresql://db:5432"| B[db<br/>postgres:16]
-    end
-    C[Тестовый код<br/>JUnit] -->|"localhost:randomPort"| A
-```
-
 **Ключевые моменты:**
-- **`withNetworkAliases("db")`** — DNS-имя контейнера внутри сети. Соседи обращаются к нему по этому имени, а не по IP.
-- **Внутри сети — оригинальные порты, не маппированные.** Это частая путаница: из теста идёшь на `getMappedPort()`, а контейнер-контейнеру — на родной порт (5432), потому что они в одной сети и проброс на хост им не нужен.
-- **`dependsOn(container)`** — задаёт порядок старта, чтобы зависимый контейнер не поднялся раньше базы.
-- **`Network.SHARED`** — готовая общая сеть для простых случаев, когда заводить свою `Network.newNetwork()` избыточно.
+- **`withNetworkAliases("db")`** – DNS-имя контейнера внутри сети. Соседи обращаются к нему по этому имени, а не по IP.
+- **Внутри сети – оригинальные порты, не маппированные.** Это частая путаница: из теста идёшь на `getMappedPort()`, а контейнер-контейнеру – на родной порт (5432), потому что они в одной сети и проброс на хост им не нужен.
+- **`dependsOn(container)`** – задаёт порядок старта, чтобы зависимый контейнер не поднялся раньше базы.
+- **`Network.SHARED`** – готовая общая сеть для простых случаев, когда заводить свою `Network.newNetwork()` избыточно.
+
+В примере адрес приложения из JVM равен `http://docker.example:49152`, а JDBC из приложения использует `jdbc:postgresql://db:5432/test`. В коде первый берут как `app.getHost()` плюс `app.getMappedPort(8080)`. Закрывайте созданную сеть после остановки обоих контейнеров либо оставьте зарегистрированную сеть штатной уборке при завершении сессии. [Networking](https://java.testcontainers.org/features/networking/).
 
 ## Q24. Как использовать модуль `docker-compose`?
 
-Модуль `docker-compose` поднимает целый стек сервисов из готового `docker-compose.yml` — удобно, когда такой файл уже описывает окружение проекта и переписывать его в Java-код не хочется:
-
-```java
-@Testcontainers
-class FullStackTest {
-
-    @Container
-    static DockerComposeContainer<?> environment =
-        new DockerComposeContainer<>(new File("src/test/resources/docker-compose-test.yml"))
-            .withExposedService("postgres", 5432,
-                Wait.forListeningPort())
-            .withExposedService("redis", 6379,
-                Wait.forListeningPort())
-            .withExposedService("kafka", 9092,
-                Wait.forListeningPort());
-
-    @Test
-    void shouldStartFullStack() {
-        String pgHost = environment.getServiceHost("postgres", 5432);
-        int pgPort = environment.getServicePort("postgres", 5432);
-        // Подключение к сервисам
-    }
-}
-```
-
-**`docker-compose-test.yml`:**
-
 ```yaml
-version: '3.8'
+# Testcontainers 2.0.5, Compose V2. В файле два сервиса postgres и redis по одной реплике. Оба слушают
+# стандартные порты внутри сети, ports в YAML отсутствует. JVM теста вне Compose. Как сделать доступным
+# только PostgreSQL и получить его адрес после старта?
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -978,25 +1082,55 @@ services:
       POSTGRES_PASSWORD: test
   redis:
     image: redis:7-alpine
-  kafka:
-    image: confluentinc/cp-kafka:7.6.0
-    environment:
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
 ```
 
-**Когда использовать:**
-- Есть готовый `docker-compose.yml` в проекте
-- Много взаимосвязанных сервисов
-- Нужно поднять копию production-окружения
+`ComposeContainer` в Testcontainers 2.0.5 запускает стек через Compose V2. Внутри проекта сервисы видят друг друга по именам и внутренним портам. Для JVM снаружи `withExposedService` поднимает ambassador, который публикует выбранный порт. Секция `ports` в Compose-файле для этого не нужна.
 
-**Ограничения:**
-- Медленнее, чем отдельные контейнеры (docker-compose overhead)
-- Сложнее получить динамические свойства (порты, хосты)
-- Нет type-safe API (строковые имена сервисов)
+```yaml
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: testdb
+      POSTGRES_USER: test
+      POSTGRES_PASSWORD: test
+  redis:
+    image: redis:7-alpine
+```
+
+```java
+try (ComposeContainer stack = new ComposeContainer(
+        DockerImageName.parse("docker:25.0.5"),
+        new File("src/test/resources/compose-test.yml"))
+        .withExposedService("postgres-1", 5432,
+            Wait.forSuccessfulCommand(
+                "pg_isready -h 127.0.0.1 -U test -d testdb"))) {
+    stack.start();
+    String url = "jdbc:postgresql://%s:%d/testdb".formatted(
+        stack.getServiceHost("postgres-1", 5432),
+        stack.getServicePort("postgres-1", 5432));
+    try (var db = DriverManager.getConnection(url, "test", "test");
+         var stmt = db.createStatement();
+         var rows = stmt.executeQuery("SELECT 1")) {
+        assertTrue(rows.next());
+        assertEquals(1, rows.getInt(1));
+    }
+}
+```
+
+`postgres-1` идентифицирует первую реплику для API Testcontainers V2. Redis участвует в стеке, но этот пример его не публикует. При закрытии `stack` Testcontainers останавливает поднятый проект. Портовая готовность и готовность запроса могут отличаться. В примере проба ждёт PostgreSQL по TCP внутри контейнера, а JDBC-запрос дополнительно подтверждает доступ из JVM.
+
+[Docker Compose Module](https://java.testcontainers.org/modules/docker_compose/).
 
 ## Q25. (!) Как интегрировать `Testcontainers` в `CI/CD` pipeline?
 
-Главное условие одно: runner, на котором идут тесты, должен иметь доступ к Docker-демону. Всё остальное — детали того, как этот доступ обеспечить в конкретной CI-системе.
+```text
+Job на JDK 21 выполняется либо в GitHub Actions Ubuntu VM с Docker, либо в контейнере GitLab Kubernetes
+runner. Во втором случае доступен отдельный Docker API с TLS и явно маршрутизируемый адрес published
+ports; общего локального сокета нет. Кто создаёт контейнеры и кто отвечает за уборку?
+```
+
+Runner должен иметь доступ к Docker API и к опубликованным портам запускаемых сервисов. Уборка ресурсов зависит от того, кому принадлежит рантайм.
 
 **Как даётся доступ к Docker в разных CI:**
 
@@ -1024,41 +1158,37 @@ jobs:
         # Docker доступен в ubuntu-latest из коробки
 ```
 
-**GitLab CI пример:**
-
-```yaml
-test:
-  image: eclipse-temurin:21-jdk
-  services:
-    - docker:dind
-  variables:
-    DOCKER_HOST: tcp://docker:2375
-    TESTCONTAINERS_HOST_OVERRIDE: docker
-  script:
-    - ./gradlew test
-```
+**GitLab CI с отдельным Docker API.** Runner передаёт `DOCKER_HOST=tcp://docker-ci.example:2376`, `DOCKER_TLS_VERIFY=1` и `DOCKER_CERT_PATH` с выделенными клиентскими сертификатами. Адрес, по которому JVM читает опубликованные порты, тоже должен быть доступен. Если он отличается от адреса, определённого библиотекой, задают `TESTCONTAINERS_HOST_OVERRIDE`. Если вместо выделенного API используется DinD, доступность сервиса, его права и жизненный цикл задаёт runner. Монтировать общий сокет имеет смысл только на изолированных доверенных исполнителях.
 
 **Оптимизация для CI:**
-- **Кэш Docker-образов** — registry mirror или pre-pull. В CI образ часто качается заново на каждом прогоне, и именно pull, а не сам тест, съедает минуты.
-- **Testcontainers Cloud** — выносит Docker-демон в облако: образы качаются туда, а не на runner, и проблема Docker-in-Docker отпадает (см. [Q35](#q35-что-такое-testcontainers-cloud-и-когда-его-использовать)).
-- **`TESTCONTAINERS_RYUK_DISABLED=true`** — в CI runner всё равно уничтожается вместе с контейнерами после job'а, поэтому Ryuk можно отключить и не тратить ресурсы на его старт.
-- **Singleton-паттерн** — один контейнер на прогон вместо перезапуска под каждый тест-класс.
+- **Кэш Docker-образов** – registry mirror или pre-pull. В CI образ часто качается заново на каждом прогоне, и именно pull, а не сам тест, съедает минуты.
+- **Testcontainers Cloud** – выносит Docker-демон в облако: образы качаются туда, а не на runner, и проблема Docker-in-Docker отпадает (см. [Q35](#q35-что-такое-testcontainers-cloud-и-когда-его-использовать)).
+- **`TESTCONTAINERS_RYUK_DISABLED=true`** – уместно только при подтверждённой уборке ресурсов владельцем раннера. Удаление пода или job само по себе не удаляет контейнеры на внешнем Docker daemon.
+- **Singleton-паттерн** – один контейнер на прогон вместо перезапуска под каждый тест-класс.
 
-**Корпоративный registry и зеркалированные образы.** Если CI качает образы не с Docker Hub, а из внутреннего registry, специализированные контейнеры начнут отвергать «незнакомый» образ: `PostgreSQLContainer` проверяет, что образ совместим с `postgres`. Решение — `DockerImageName.parse("registry.company.com/mirror/postgres:16-alpine").asCompatibleSubstituteFor("postgres")`: ты явно декларируешь, что зеркалированный образ — тот же PostgreSQL. Приём работает для любого модуля и пригодится также при тестировании нескольких версий одного сервиса (см. Q31).
+**Корпоративный registry и зеркалированные образы.** Если CI качает образы не с Docker Hub, а из внутреннего registry, специализированные контейнеры начнут отвергать «незнакомый» образ: `PostgreSQLContainer` проверяет, что образ совместим с `postgres`. Решение – `DockerImageName.parse("registry.company.com/mirror/postgres:16-alpine").asCompatibleSubstituteFor("postgres")`: ты явно декларируешь, что зеркалированный образ – тот же PostgreSQL. Приём работает для любого модуля и пригодится также при тестировании нескольких версий одного сервиса (см. Q31).
 
 Подробнее о CI/CD pipeline в [Test Automation](test-automation-interview.md).
 
+Для диагностики разделяйте доступ к Docker API, pull образа и связь из JVM с опубликованным сервисом. Это три разных проверки. [Docker, GitLab CI](https://www.docker.com/blog/running-testcontainers-tests-on-gitlab-ci/).
+
 ## Q26. Какие есть способы ускорить тесты с `Testcontainers`?
 
-Тесты с контейнерами неизбежно медленнее unit-тестов, и основная цена — старт контейнеров. Поэтому почти все приёмы оптимизации крутятся вокруг одного: стартовать реже и быстрее. Вот проверенные способы, от самых эффективных к нишевым:
+```text
+В одном прогоне pull занимает 35 с, независимые сервисы стартуют за 8 и 12 с, а Spring пересобирает
+одинаковую конфигурацию в нескольких классах. Есть запас RAM. Какие действия уберут время на каждой
+стадии и при каком условии возможен параллельный старт?
+```
 
-**1. Singleton Containers** — один контейнер на весь тестовый набор:
+Тесты с контейнерами неизбежно медленнее unit-тестов, и основная цена – старт контейнеров. Поэтому почти все приёмы оптимизации крутятся вокруг одного: стартовать реже и быстрее. Вот проверенные способы, от самых эффективных к нишевым:
+
+**1. Singleton Containers** – один контейнер на весь тестовый набор:
 
 ```java
 abstract class BaseIT {
-    static final PostgreSQLContainer<?> PG;
+    static final PostgreSQLContainer PG;
     static {
-        PG = new PostgreSQLContainer<>("postgres:16-alpine");
+        PG = new PostgreSQLContainer("postgres:16-alpine");
         PG.start();
     }
 }
@@ -1072,14 +1202,14 @@ static {
 }
 ```
 
-**3. Лёгкие образы** — использовать `-alpine` варианты:
+**3. Лёгкие образы** – использовать `-alpine` варианты:
 
 ```java
-// Вместо postgres:16 (400+ MB)
-new PostgreSQLContainer<>("postgres:16-alpine"); // ~80 MB
+// Сравните размер и совместимость с postgres:16 на своей архитектуре
+new PostgreSQLContainer("postgres:16-alpine");
 ```
 
-**4. Reusable Containers** — для локальной разработки:
+**4. Reusable Containers** – для локальной разработки:
 
 ```java
 container.withReuse(true);
@@ -1089,41 +1219,45 @@ container.withReuse(true);
 
 ```groovy
 // build.gradle
-tasks.register('unitTest', Test) {
+tasks.named('test', Test) {
     useJUnitPlatform { excludeTags 'integration' }
 }
 tasks.register('integrationTest', Test) {
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
     useJUnitPlatform { includeTags 'integration' }
 }
 ```
 
-**6. tmpfs для баз данных** — хранить данные в RAM:
+**6. tmpfs для баз данных** – хранить данные в RAM:
 
 ```java
-new PostgreSQLContainer<>("postgres:16-alpine")
+new PostgreSQLContainer("postgres:16-alpine")
     .withTmpFs(Map.of("/var/lib/postgresql/data", "rw"));
 ```
 
-| Оптимизация | Экономия |
-|-------------|----------|
-| Singleton вместо контейнер-на-класс | 60-80% времени старта |
-| Alpine-образы | Быстрее pull |
-| `tmpfs` | ~20-30% на операциях с диском |
-| `Startables.deepStart()` | Параллельный старт вместо последовательного |
-| Reusable containers | ~100% времени старта (локально) |
+**Пример замера.** При подготовленных образах два независимых старта по 8 и 12 с занимают около 20 с последовательно. При наличии ресурсов параллельный запуск приближает эту часть ко времени более долгого старта. Вынос pull на отдельную стадию или кэш образов влияет на другие 35 с. Значения измеряют отдельно для cold и warm runner.
 
-**7. Беречь кэш Spring `ApplicationContext`.** В Spring-тестах пересоздание контекста нередко дороже, чем старт контейнера, который все оптимизируют. Spring кэширует контексты между тестовыми классами, но любое отличие конфигурации — другой набор `@DynamicPropertySource`, другие `properties` в `@SpringBootTest`, добавленный `@MockBean` — даёт новый ключ кэша и полную пересборку контекста. Единый базовый класс с одним набором динамических свойств (см. Q19) сохраняет один контекст на весь прогон; зоопарк разных комбинаций свойств убивает и кэш контекста, и выигрыш от singleton-контейнера. Механика `@DynamicPropertySource` — в Q15.
+**7. Беречь кэш Spring `ApplicationContext`.** В Spring-тестах пересоздание контекста нередко дороже, чем старт контейнера, который все оптимизируют. Spring кэширует контексты между тестовыми классами, но любое отличие конфигурации – другой набор `@DynamicPropertySource`, другие `properties` в `@SpringBootTest`, добавленный `@MockitoBean` – даёт новый ключ кэша и полную пересборку контекста. Единый базовый класс с одним набором динамических свойств (см. Q19) помогает сохранить кэш при совпадении остальных частей его ключа; зоопарк разных комбинаций свойств убивает и кэш контекста, и выигрыш от singleton-контейнера. Механика `@DynamicPropertySource` – в Q15.
+
+`tmpfs` расходует память, теряет данные при остановке и может использовать swap в зависимости от среды. Это уместно для одноразовой фикстуры, но не для проверки долговечности. В этом Gradle-примере `test` и `integrationTest` используют один test source set и делятся по тегу `integration`. Чтобы интеграционные проверки входили в `check`, добавьте зависимость между задачами. [Spring TestContext cache](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html).
 
 ## Q27. Какие ограничения и подводные камни есть у `Testcontainers`?
+
+```text
+Отдельный запуск CI упал ещё при pull образа. В другом запуске контейнеры стартовали, но второй метод
+увидел строку первого в общей БД. Тесты идут последовательно, строки были закоммичены. Как различить
+причины и какие настройки проверять?
+```
 
 Главный компромисс `Testcontainers` честный: за реализм платишь скоростью и зависимостью от Docker. Конкретно это проявляется так.
 
 **Технические ограничения:**
 
-1. **Docker обязателен** — без Docker или совместимой среды тесты не запустятся в принципе. В части корпоративных и managed-сред Docker запрещён или недоступен.
-2. **Время старта** — каждый контейнер добавляет 2–10 секунд. На паре контейнеров незаметно, на десятках тест-классов без singleton — ощутимо.
-3. **Потребление ресурсов** — RAM и CPU на каждый контейнер. На CI-runner'е с жёсткими лимитами это упирается в OOM или замедление всего прогона.
-4. **Нестабильность в CI** — pull образов по сети, таймауты Docker. Тест может «моргнуть» не из-за кода, а из-за инфраструктуры, и это бьёт по доверию к красно-зелёному статусу.
+1. **Docker обязателен** – без Docker или совместимой среды тесты не запустятся в принципе. В части корпоративных и managed-сред Docker запрещён или недоступен.
+2. **Время старта** – цена зависит от образа, pull и readiness. На паре контейнеров незаметно, на десятках тест-классов без singleton – ощутимо.
+3. **Потребление ресурсов** – RAM и CPU на каждый контейнер. На CI-runner'е с жёсткими лимитами это упирается в OOM или замедление всего прогона.
+4. **Нестабильность в CI** – pull образов по сети, таймауты Docker. Тест может «моргнуть» не из-за кода, а из-за инфраструктуры, и это бьёт по доверию к красно-зелёному статусу.
 
 **Подводные камни:**
 
@@ -1131,18 +1265,24 @@ new PostgreSQLContainer<>("postgres:16-alpine")
 |----------|---------|
 | Порт уже занят | Всегда используйте рандомные порты (`getMappedPort`) |
 | Данные протекают между тестами | Очищайте данные в `@BeforeEach` или используйте `@Transactional` |
-| `@Container` + Singleton = контейнер остановлен | Не смешивайте паттерны (см. [Q19](#q19)) |
+| `@Container` + Singleton = контейнер остановлен | Не смешивайте паттерны (см. [Q19](#q19--что-такое-singleton-containers-паттерн-и-зачем-он-нужен)) |
 | Образ не найден / pull timeout | Используйте `ImagePullPolicy` или зеркало registry |
-| Ryuk удаляет контейнеры преждевременно | Настройте `TESTCONTAINERS_RYUK_DISABLED` или увеличьте timeout |
+| Ryuk удаляет контейнеры преждевременно | Сверьте сессию, состояние Ryuk и доступ к Docker API. Отключайте его при наличии внешней уборки |
 | Тесты зависят от порядка выполнения | Каждый тест должен быть самодостаточным |
 
 **Когда НЕ использовать `Testcontainers`:**
-- Быстрые unit-тесты бизнес-логики — используйте моки
-- Простые CRUD без специфики SQL-диалекта — `H2` может быть достаточно
+- Быстрые unit-тесты бизнес-логики – используйте моки
+- Простые CRUD без специфики SQL-диалекта – `H2` может быть достаточно
 - Среда без Docker (некоторые CI, корпоративные ограничения)
-- Smoke-тесты в production — используйте реальную инфраструктуру
+- Smoke-тесты в production – используйте реальную инфраструктуру
 
 ## Q28. Как использовать `ElasticsearchContainer` в тестах?
+
+```text
+Testcontainers 2.0.5, Elasticsearch 8.11.0, Spring Boot 4.1.1. В этом изолированном тесте security
+выключена, JVM подключается по HTTP. Сохранение документа успешно, а поиск сразу после записи пуст. Как
+сформировать адрес и сделать проверку поиска детерминированной?
+```
 
 `ElasticsearchContainer` (модуль `org.testcontainers:testcontainers-elasticsearch` в Testcontainers Java 2.0.5, класс `org.testcontainers.elasticsearch.ElasticsearchContainer`) поднимает настоящий Elasticsearch-узел. Это позволяет проверять анализаторы, маппинги и запросы на нужной версии движка. Статический `@Container` подключают к Spring через `@DynamicPropertySource` (`spring.elasticsearch.uris`) либо `@ServiceConnection`. В 1.x модуль назывался `org.testcontainers:elasticsearch`. [Testcontainers, Elasticsearch module](https://java.testcontainers.org/modules/elasticsearch/); [переход на 2.0](https://github.com/testcontainers/testcontainers-java/releases/tag/2.0.0).
 
@@ -1196,7 +1336,7 @@ class ProductSearchRepositoryTest {
         ProductDocument product = new ProductDocument("1", "Spring Boot in Action", "programming");
         searchRepository.save(product);
 
-        // ElasticSearch асинхронно индексирует — делаем refresh
+        // ElasticSearch асинхронно индексирует – делаем refresh
         elasticsearchOperations.indexOps(ProductDocument.class).refresh();
 
         // When
@@ -1237,180 +1377,102 @@ static ElasticsearchContainer elasticsearch =
 // Spring Boot создаёт ElasticsearchConnectionDetails для клиента
 ```
 
+В HTTP-фикстуре `getHttpHostAddress()` возвращает `host:port`, а схему `http://` добавляет клиентская конфигурация. Статический `@Container` рассчитан на последовательные методы в примере, поскольку они создают и удаляют общий индекс. `refresh()` здесь делает документ видимым для поиска до следующей проверки.
+
 ## Q29. Как тестировать отказоустойчивость с `Toxiproxy`?
 
-**Toxiproxy** — прокси, который встаёт между приложением и зависимостью (например, БД) и по команде из теста «портит» трафик: добавляет задержку, режет полосу, рвёт соединение. Так можно детерминированно воспроизвести сетевые сбои и проверить, что приложение их переживает — отрабатывают retry, timeout, circuit breaker. В Testcontainers для этого есть встроенный модуль `ToxiproxyContainer`.
+```text
+Тест сам запускает и закрывает изолированную фикстуру. JVM обращается к PostgreSQL через отдельный TCP-
+прокси, оба контейнера в общей сети. После успешного SELECT 1 нужно задержать ответы БД на 500 мс. Read
+timeout клиента 2 с. Как поставить и снять задержку и какой сигнал измерить?
+```
 
-**Схема такая:** приложение подключается не напрямую к базе, а к прокси (`getProxy(postgres, 5432)`), а уже прокси проксирует трафик в реальный контейнер. В нормальном состоянии тест работает как обычно; добавив «токсик», ты симулируешь конкретный отказ, а сняв его — возвращаешь связь.
+Toxiproxy изменяет трафик только для клиентов, подключённых через прокси. Для Testcontainers Java 2.0.5 используйте модуль `testcontainers-toxiproxy` и класс `org.testcontainers.toxiproxy.ToxiproxyContainer`. Управляющий порт нужен тестовой JVM для вызова `ToxiproxyClient`, а отдельный опубликованный порт передаёт JDBC-трафик. В 1.x был другой API (`getProxy` и `ContainerProxy`).
+
+В примере прокси слушает `8666` в своей сети и направляет трафик на `db:5432`. JVM получает адрес и маппинг порта прокси. До добавления задержки `SELECT 1` должен успешно пройти через этот маршрут. Следующий запрос с задержкой ответов на 500 мс и JDBC `socketTimeout=2` тоже ожидаемо возвращает `1`. Снимите задержку в `finally`, а число попыток, факт восстановления и время запроса проверяйте как отдельные наблюдения.
 
 ```java
-@SpringBootTest
-@Testcontainers
-class OrderServiceResilienceTest {
-
-    // network объявлена ПЕРВОЙ: static-инициализаторы выполняются по порядку
-    // объявления, иначе toxiproxy/postgres получили бы null вместо сети
-    static Network network = Network.newNetwork();
-
-    @Container
-    static ToxiproxyContainer toxiproxy = new ToxiproxyContainer("ghcr.io/shopify/toxiproxy:2.5.0")
-        .withNetwork(network);
-
-    @Container
-    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine")
-        .withNetwork(network)
-        .withNetworkAliases("postgres");
-
-    static ToxiproxyContainer.ContainerProxy postgresProxy;
-
-    @DynamicPropertySource
-    static void configureProperties(DynamicPropertyRegistry registry) {
-        postgresProxy = toxiproxy.getProxy(postgres, 5432);
-        registry.add("spring.datasource.url",
-            () -> "jdbc:postgresql://" + postgresProxy.getHost()
-                  + ":" + postgresProxy.getProxyPort() + "/test");
-        registry.add("spring.datasource.username", postgres::getUsername);
-        registry.add("spring.datasource.password", postgres::getPassword);
-    }
-
-    @Autowired
-    private OrderService orderService;
-
-    @Test
-    void shouldHandleDatabaseLatency() throws Exception {
-        // Добавляем задержку 500мс на каждый пакет
-        postgresProxy.toxics()
-            .latency("db-latency", ToxicDirection.DOWNSTREAM, 500)
-            .setJitter(100);
-
-        // Сервис должен успешно работать с задержкой
-        assertThatNoException().isThrownBy(() -> orderService.findAll());
-
-        postgresProxy.toxics().get("db-latency").remove();
-    }
-
-    @Test
-    void shouldHandleDatabaseConnectionCut() throws Exception {
-        // Обрываем соединение
-        postgresProxy.toxics()
-            .bandwidth("bandwidth-limit", ToxicDirection.DOWNSTREAM, 0);
-
-        // Сервис должен вернуть ошибку или задействовать circuit breaker
-        assertThatThrownBy(() -> orderService.findAll())
-            .isInstanceOf(DataAccessException.class);
-
-        postgresProxy.toxics().get("bandwidth-limit").remove();
-    }
-
-    @Test
-    void shouldRetryOnTransientFailure() throws Exception {
-        // Слимитируем пропускную способность для первого запроса
-        Toxic toxic = postgresProxy.toxics()
-            .bandwidth("transient-failure", ToxicDirection.DOWNSTREAM, 0);
-
-        // Через 1 секунду восстанавливаем
-        CompletableFuture.runAsync(() -> {
-            try {
-                Thread.sleep(1000);
-                toxic.remove();
-            } catch (Exception ignored) {}
-        });
-
-        // @Retryable / Resilience4j должен повторить запрос успешно
-        List<Order> orders = orderService.findAllWithRetry();
-        assertThat(orders).isNotNull();
+try (Network net = Network.newNetwork();
+     PostgreSQLContainer db = new PostgreSQLContainer("postgres:16-alpine")
+         .withNetwork(net).withNetworkAliases("db");
+     ToxiproxyContainer tox = new ToxiproxyContainer(
+         "ghcr.io/shopify/toxiproxy:2.5.0").withNetwork(net)) {
+    db.start();
+    tox.start();
+    Proxy proxy = new ToxiproxyClient(tox.getHost(), tox.getControlPort())
+        .createProxy("postgres", "0.0.0.0:8666", "db:5432");
+    String url = "jdbc:postgresql://%s:%d/%s?socketTimeout=2".formatted(
+        tox.getHost(), tox.getMappedPort(8666), db.getDatabaseName());
+    try (var connection = DriverManager.getConnection(
+             url, db.getUsername(), db.getPassword());
+         var statement = connection.createStatement()) {
+        try (var baseline = statement.executeQuery("SELECT 1")) {
+            assertTrue(baseline.next());
+            assertEquals(1, baseline.getInt(1));
+        }
+        Toxic delay = proxy.toxics().latency("response-delay", ToxicDirection.DOWNSTREAM, 500);
+        try (var result = statement.executeQuery("SELECT 1")) {
+            assertTrue(result.next());
+            assertEquals(1, result.getInt(1));
+        } finally {
+            delay.remove();
+        }
     }
 }
 ```
+
+Измеряйте время относительно запроса без токсика, без строгого равенства 500 мс. Для отдельной проверки read timeout задайте задержку, превышающую таймаут, и подтвердите реальный отказ клиента. Retry требует самостоятельной проверки счётчика попыток и наблюдаемого момента восстановления; замедление сети не моделирует сбой самого PostgreSQL или потерю подтверждённой записи.
+
+[Testcontainers, Toxiproxy](https://java.testcontainers.org/modules/toxiproxy/).
 
 ## Q30. (!) Как использовать `LocalStack` для тестирования `AWS`-сервисов?
 
-`LocalStack` — это эмулятор AWS, который поднимает локальные реализации S3, SQS, SNS, DynamoDB и десятков других сервисов в одном Docker-контейнере. Тесты говорят с ним по тому же AWS API, что и с настоящим облаком, — меняется только endpoint. Это позволяет гонять интеграцию с AWS без реального аккаунта, оплаты и сетевых задержек. Testcontainers даёт под него готовый `LocalStackContainer`.
+```text
+Spring Boot 4.1.1. Сервис создаёт AWS SDK v2 клиенты S3 и SQS из собственных свойств aws.*. В тесте
+LocalStack 4.12.0 и Testcontainers 2.0.5, доступ к AWS исключён. Как направить оба клиента в фикстуру и
+что проверить после записи файла и публикации?
+```
+
+LocalStack поднимает реализации AWS API внутри тестовой среды. В этой фикстуре Spring Boot создаёт сервис через AWS SDK v2, а `@DynamicPropertySource` передаёт его собственной конфигурации endpoint, регион и тестовые реквизиты. Для Testcontainers Java 2.0.5 используйте `org.testcontainers:testcontainers-localstack` и `org.testcontainers.localstack.LocalStackContainer`.
 
 ```java
-@SpringBootTest
-@Testcontainers
-class S3FileStorageServiceTest {
+@Container
+static final LocalStackContainer aws =
+    new LocalStackContainer("localstack/localstack:4.12.0")
+        .withServices("s3", "sqs");
 
-    @Container
-    static LocalStackContainer localStack =
-        new LocalStackContainer(DockerImageName.parse("localstack/localstack:3.0"))
-            .withServices(Service.S3, Service.SQS);
-
-    static S3Client s3Client;
-    static SqsClient sqsClient;
-
-    @DynamicPropertySource
-    static void configureProperties(DynamicPropertyRegistry registry) {
-        registry.add("aws.region", localStack::getRegion);
-        registry.add("aws.accessKey", localStack::getAccessKey);
-        registry.add("aws.secretKey", localStack::getSecretKey);
-        registry.add("aws.s3.endpoint", () -> localStack.getEndpointOverride(Service.S3).toString());
-        registry.add("aws.sqs.endpoint", () -> localStack.getEndpointOverride(Service.SQS).toString());
-        registry.add("app.s3.bucket", () -> "test-bucket");
-    }
-
-    @BeforeAll
-    static void setUp() {
-        s3Client = S3Client.builder()
-            .endpointOverride(localStack.getEndpointOverride(Service.S3))
-            .credentialsProvider(StaticCredentialsProvider.create(
-                AwsBasicCredentials.create(localStack.getAccessKey(), localStack.getSecretKey())))
-            .region(Region.of(localStack.getRegion()))
-            .build();
-
-        // Создаём бакет для тестов
-        s3Client.createBucket(b -> b.bucket("test-bucket"));
-    }
-
-    @Autowired
-    private FileStorageService fileStorageService;
-
-    @Test
-    void shouldUploadFileToS3() throws Exception {
-        byte[] content = "Test file content".getBytes(StandardCharsets.UTF_8);
-        String key = fileStorageService.upload("documents/test.txt", content);
-
-        // Проверяем, что файл реально в S3
-        GetObjectResponse response = s3Client.getObject(b ->
-            b.bucket("test-bucket").key(key)).response();
-
-        assertThat(response.contentLength()).isEqualTo(content.length);
-    }
-
-    @Test
-    void shouldPublishEventToSQS() throws Exception {
-        sqsClient = SqsClient.builder()
-            .endpointOverride(localStack.getEndpointOverride(Service.SQS))
-            .credentialsProvider(StaticCredentialsProvider.create(
-                AwsBasicCredentials.create(localStack.getAccessKey(), localStack.getSecretKey())))
-            .region(Region.of(localStack.getRegion()))
-            .build();
-
-        String queueUrl = sqsClient.createQueue(b -> b.queueName("orders")).queueUrl();
-
-        fileStorageService.uploadAndNotify("docs/file.pdf", "content".getBytes());
-
-        // Проверяем сообщение в очереди
-        ReceiveMessageResponse messages = sqsClient.receiveMessage(b ->
-            b.queueUrl(queueUrl).maxNumberOfMessages(1));
-
-        assertThat(messages.messages()).hasSize(1);
-        assertThat(messages.messages().get(0).body()).contains("file.pdf");
-    }
+@DynamicPropertySource
+static void awsProperties(DynamicPropertyRegistry registry) {
+    registry.add("aws.region", aws::getRegion);
+    registry.add("aws.accessKey", aws::getAccessKey);
+    registry.add("aws.secretKey", aws::getSecretKey);
+    registry.add("aws.s3.endpoint", () -> aws.getEndpoint().toString());
+    registry.add("aws.sqs.endpoint", () -> aws.getEndpoint().toString());
 }
 ```
 
+Эти ключи принадлежат приложению из условия. Его фабрика должна явно ставить `endpointOverride`, `StaticCredentialsProvider` и `region` для обоих клиентов. Для S3 по адресу без DNS для bucket-поддоменов включите path-style, как в Q40. Фикстура создаёт бакет `test-bucket` и очередь `orders` до вызова приложения, передаёт ему имя бакета и URL очереди, возвращённый `createQueue`. URL очереди должен быть достижим из JVM при выбранных настройках LocalStack. При асинхронной публикации ждите сообщение ограниченное время, проверьте его ключ и удалите по receipt handle. Созданные самим тестом SDK-клиенты закрываются владельцем.
+
+После `uploadAndNotify` сравните скачанные байты с исходными и убедитесь, что в SQS пришло событие о том же ключе. Это проверка схемы интеграции приложения с эмулятором. IAM, квоты, региональные свойства и доставка в реальном AWS требуют отдельных проверок.
+
+[Testcontainers, LocalStack](https://java.testcontainers.org/modules/localstack/) и [Spring Cloud AWS, закрепление LocalStack 4.12.0](https://docs.awspring.io/spring-cloud-aws/docs/4.1.1/reference/html/index.html#testing).
+
 ## Q31. Как тестировать с несколькими версиями одного сервиса?
 
-Иногда надо доказать, что код работает на нескольких версиях БД — например, при миграции с PostgreSQL 13 на 16 или когда библиотека/сервис должны поддерживать целый диапазон. Приём: параметризованный тест, где версия образа — это параметр, а контейнер создаётся прямо в `try-with-resources`, чтобы каждая версия поднималась и гасилась изолированно.
+```text
+На JDK 21 и Testcontainers 2.0.5 нужно прогнать тот же набор SQL-миграций и проверку JSONB на PostgreSQL
+13 и 16. В runner хватает памяти только на одну БД. Для каждой версии нужна чистая база без общих
+volumes. Как организовать матрицу?
+```
+
+Иногда надо доказать, что код работает на нескольких версиях БД – например, при миграции с PostgreSQL 13 на 16 или когда библиотека/сервис должны поддерживать целый диапазон. Приём: параметризованный тест, где версия образа – это параметр, а контейнер создаётся прямо в `try-with-resources`, чтобы каждая версия поднималась и гасилась изолированно.
 
 ```java
 // Параметризованный тест с разными версиями PostgreSQL
 @ParameterizedTest
 @MethodSource("postgresVersions")
 void shouldWorkWithAllSupportedPostgresVersions(String version) throws Exception {
-    try (PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>(
+    try (PostgreSQLContainer postgres = new PostgreSQLContainer(
             DockerImageName.parse("postgres:" + version))) {
         postgres.start();
 
@@ -1431,10 +1493,11 @@ void shouldWorkWithAllSupportedPostgresVersions(String version) throws Exception
             try (Connection conn = dataSource.getConnection();
                  PreparedStatement ps = conn.prepareStatement(
                      "SELECT version()")) {
-                ResultSet rs = ps.executeQuery();
-                rs.next();
-                String dbVersion = rs.getString(1);
-                assertThat(dbVersion).contains(version.split("\\.")[0]);
+                try (ResultSet rs = ps.executeQuery()) {
+                    assertTrue(rs.next());
+                    assertTrue(rs.getString(1).startsWith(
+                        "PostgreSQL " + version.split("-")[0] + "."));
+                }
             }
         }
     }
@@ -1445,21 +1508,41 @@ static Stream<String> postgresVersions() {
 }
 ```
 
+`SELECT version()` подтверждает, что выбран правильный движок. Чтобы проверить совместимость приложения, после миграций выполните его запросы и проверьте наблюдаемое поведение, например ожидание ID `1` в JSONB-фикстуре Q8 на каждой версии. Для Flyway 10+ PostgreSQL требует модуль `flyway-database-postgresql`; выбирайте версию Flyway, которая поддерживает всю матрицу. На CI с ограниченной памятью параметры идут последовательно.
+
 ## Q32. Как организовать базовый класс для интеграционных тестов с `Testcontainers`?
 
-Базовый класс убирает дублирование: вместо того чтобы объявлять контейнеры и регистрировать свойства в каждом тесте, всё это выносят в один абстрактный класс, а конкретные тесты просто наследуются от него. Важно честно понимать жизненный цикл: `static`-поле с `@Container` даёт один контейнер **на тест-класс**, но `TestcontainersExtension` остановит его после каждого класса — следующий подкласс поднимет контейнеры заново. Переиспользование на весь прогон даёт только singleton-паттерн с ручным `start()` без `@Container` — см. Q19.
+```java
+// Два последовательных класса SpringBootTest наследуют static @Container и DynamicPropertySource базового
+// класса. У обоих одинаковый ключ TestContext. После первого класса Docker назначил БД новый порт. Почему
+// второй класс может обращаться к старому адресу и что изменить?
+
+abstract class BaseIT {
+    @Container
+    static PostgreSQLContainer db = new PostgreSQLContainer("postgres:16-alpine");
+
+    @DynamicPropertySource
+    static void database(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", db::getJdbcUrl);
+    }
+}
+```
+
+Базовый класс убирает дублирование: вместо того чтобы объявлять контейнеры и регистрировать свойства в каждом тесте, всё это выносят в один абстрактный класс, а конкретные тесты просто наследуются от него. Важно честно понимать жизненный цикл: `static`-поле с `@Container` даёт один контейнер **на тест-класс**, но `TestcontainersExtension` остановит его после каждого класса – следующий подкласс поднимет контейнеры заново. Дольше класса живёт вручную запущенный singleton из Q19 или контейнер-бин, пока Spring сохраняет контекст, как в Q17.
 
 ```java
 // Абстрактный базовый класс
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest
+@AutoConfigureMockMvc
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @Testcontainers
 public abstract class BaseIntegrationTest {
 
     // static @Container: один контейнер на тест-класс;
     // Extension остановит его после каждого класса
     @Container
-    protected static PostgreSQLContainer<?> postgres =
-        new PostgreSQLContainer<>("postgres:16-alpine")
+    protected static PostgreSQLContainer postgres =
+        new PostgreSQLContainer("postgres:16-alpine")
             .withDatabaseName("testdb")
             .withUsername("test")
             .withPassword("test");
@@ -1506,9 +1589,12 @@ public abstract class BaseIntegrationTest {
             .content(objectMapper.writeValueAsString(body));
     }
 
+    @Autowired
+    protected TestTokenFixture tokenFixture;
+
     private String getTestToken() {
         // Возвращаем JWT-токен для тестов
-        return "test-jwt-token";
+        return tokenFixture.issueFor("test-user");
     }
 }
 
@@ -1535,137 +1621,84 @@ class ProductControllerTest extends BaseIntegrationTest {
 }
 ```
 
-Такой вариант с `@Container` — это НЕ полноценный Singleton Containers: контейнеры живут в пределах одного тест-класса и пересоздаются для каждого подкласса. При этом Spring может переиспользовать `ApplicationContext` между подклассами со старым адресом контейнера. Если динамические свойства меняются между подклассами, [Spring рекомендует `@DirtiesContext` на базовом классе](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/dynamic-property-sources.html), чтобы каждый подкласс получил новый контекст; это увеличит время тестов. Если нужен один контейнер на весь прогон, убери `@Testcontainers`/`@Container` и стартуй его вручную в `static`-блоке — тогда он переживёт все классы до конца JVM. Подробный разбор — см. Q19.
+Такой вариант с `@Container` – это НЕ полноценный Singleton Containers: контейнеры живут в пределах одного тест-класса и пересоздаются для каждого подкласса. При этом Spring может переиспользовать `ApplicationContext` между подклассами со старым адресом контейнера. Если динамические свойства меняются между подклассами, [Spring рекомендует `@DirtiesContext` на базовом классе](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/dynamic-property-sources.html), чтобы каждый подкласс получил новый контекст; это увеличит время тестов. Если нужен один контейнер на весь прогон, убери `@Testcontainers`/`@Container` и стартуй его вручную в `static`-блоке – тогда он переживёт все классы до конца JVM. Подробный разбор – см. Q19.
 
 **На собеседовании** стоит показать, что вы понимаете trade-off: `Testcontainers` даёт уверенность в интеграции ценой скорости и инфраструктурных требований. Хороший инженер знает, где провести границу между unit и интеграционными тестами (подробнее в [Стратегии тестирования](test-strategies-interview.md)).
 
 ---
 
+Пример использует `MockMvc` и тестовый `TestTokenFixture`, соответствующий конфигурации безопасности приложения. `@DirtiesContext(AFTER_CLASS)` показан намеренно: второй класс строит новый `DataSource` под новый порт. При стабильном общем endpoint из Q19 или контейнерах-бинах из Q17 этот сброс может не понадобиться.
+
 ## Q33. Что такое Ryuk и как он управляет cleanup контейнеров?
 
-**Ryuk** — вспомогательный контейнер-«уборщик», который Testcontainers поднимает перед первым тестом. Он решает одну конкретную проблему: обычно контейнеры гасятся в коде (`stop()` или Extension), но если JVM умрёт аварийно — `kill -9`, OOM, падение CI-агента, — этот код не выполнится, и контейнеры зависнут навсегда. Ryuk страхует именно этот случай, гарантируя уборку даже при внезапной смерти JVM.
-
-**Как работает:**
-
-```
-JVM запускает тест
-    ↓
-Testcontainers запускает Ryuk-контейнер (ryuk:0.x)
-    ↓
-Ryuk слушает TCP-соединение от JVM
-    ↓
-Testcontainers создаёт контейнеры с label "org.testcontainers=true"
-    ↓
-Тест завершается (нормально или аварийно)
-    ↓
-Ryuk обнаруживает разрыв TCP-соединения (JVM умерла)
-    ↓
-Ryuk удаляет все контейнеры с label "org.testcontainers=true"
+```text
+Один Docker daemon обслуживает две JVM с разными идентификаторами сессии Testcontainers. Ryuk включён,
+Docker API и служебный контейнер остаются доступны. Первая JVM аварийно завершилась. Какие ресурсы может
+удалить Ryuk и почему вторая сессия продолжает работать?
 ```
 
-**Зачем нужен:** без Ryuk при `kill -9` JVM (crash, OOM killer) контейнеры останутся висеть — засоряют ресурсы CI-агента и могут конфликтовать со следующими запусками.
+Ryuk работает в Docker рядом с тестовыми ресурсами. Testcontainers регистрирует фильтры уборки через служебное TCP-соединение. В Java 2.0.5 фильтр по умолчанию включает общий label библиотеки и `org.testcontainers.sessionId` текущей сессии. Для отдельных ресурсов могут регистрироваться дополнительные фильтры.
 
-**Конфигурация:**
+Если первая JVM аварийно завершилась, Ryuk после обнаружения потери клиента и своего периода ожидания убирает подходящие ресурсы через Docker API. Контейнеры другой JVM с другим session ID под этот фильтр не попадают. Явный `stop()`, shutdown hook и Ryuk решают разные задачи. Ryuk помогает при гибели JVM, пока сам работает, видит Docker API и получил фильтры. Одновременная потеря Ryuk или недоступность Docker API оставляет уборку инфраструктуре.
 
-```java
-// Отключить Ryuk (например, в Kubernetes где контейнеры и так изолированы)
-// Переменная окружения:
-// TESTCONTAINERS_RYUK_DISABLED=true
+В 2.0.5 для отключения используют переменную окружения `TESTCONTAINERS_RYUK_DISABLED=true`, если другой владелец гарантирует cleanup. `ryuk.disabled=true` в пользовательском файле и Java system property не заменяют её. Обычно контейнер и образ подбираются самой библиотекой; для зеркалирования используйте настройки подстановки имён образов. Для диагностики проверьте логи Ryuk, связность с JVM, разрешения Docker API и метки ресурсов.
 
-// Или в ~/.testcontainers.properties:
-// ryuk.disabled=true
-
-// Изменить образ Ryuk (в testcontainers.properties):
-// ryuk.container.image=registry.company.com/testcontainers/ryuk:0.7.0
-```
-
-Обрати внимание: Ryuk отключается **только** переменной окружения `TESTCONTAINERS_RYUK_DISABLED=true` или строкой `ryuk.disabled=true` в `~/.testcontainers.properties`. Java system property (`System.setProperty(...)`) библиотека не читает — такой «выключатель» молча не сработает.
-
-**Когда отключать Ryuk:**
-- В Kubernetes Pod'ах (инфраструктура CI изолирована)
-- В средах без Docker daemon (Testcontainers Cloud)
-- При использовании `reusable containers` (`withReuse(true)`) — Ryuk мешает переиспользованию
-
-**Мониторинг:** Ryuk логирует свою работу. При проблемах с cleanup можно смотреть логи контейнера `testcontainers-ryuk-*`.
+[Конфигурация Testcontainers](https://java.testcontainers.org/features/configuration/#disabling-ryuk), [ResourceReaper 2.0.5](https://github.com/testcontainers/testcontainers-java/blob/2.0.5/core/src/main/java/org/testcontainers/utility/ResourceReaper.java), [RyukResourceReaper 2.0.5](https://github.com/testcontainers/testcontainers-java/blob/2.0.5/core/src/main/java/org/testcontainers/utility/RyukResourceReaper.java).
 
 ## Q34. Как использовать `WireMock` как Testcontainer для моков внешних HTTP API?
 
-**WireMock** в виде Testcontainer поднимает настоящий HTTP-сервер, который притворяется внешним API. Ключевое отличие от `MockRestServiceServer` и `@MockBean`: те подменяют клиент на уровне Java-объектов, а WireMock отвечает по-настоящему — по сети, на реальном порту. Поэтому через него проходит весь HTTP-стек приложения: сериализация, заголовки, таймауты, retry, пул соединений. Если баг сидит в конфигурации `RestTemplate`/`WebClient`, замоканный на уровне объекта клиент его не поймает, а WireMock — поймает.
-
-**Подключение:**
-
-```xml
-<!-- pom.xml -->
-<dependency>
-    <groupId>org.wiremock.integrations.testcontainers</groupId>
-    <artifactId>wiremock-testcontainers-module</artifactId>
-    <version>1.0-alpha-13</version>
-    <scope>test</scope>
-</dependency>
+```text
+PaymentClient в JVM отправляет POST /charge по HTTP. В изолированной сети нужен сервер, который отвечает
+JSON с transactionId tx-123 и записывает запросы. Как задать адрес клиента и убедиться, что ушёл
+ожидаемый payload?
 ```
 
-**Использование:**
+WireMock в контейнере принимает реальные HTTP-запросы и отвечает по заданному сценарию. Это позволяет проверить кодирование запроса, заголовки, настройки клиента и обработку таймаутов. Поведение настоящего внешнего сервиса такой тест не подтверждает.
+
+Ниже обычный `GenericContainer` в Testcontainers 2.0.5 и Java-клиент WireMock 3.13.1. Отдельный модуль `org.wiremock.integrations.testcontainers:wiremock-testcontainers-module` также существует. Если он используется, сверяйте версию модуля и методы `getBaseUrl()` и загрузки mappings. В изолированном тесте платёжный клиент направлен только на фикстуру.
 
 ```java
-@Testcontainers
-@SpringBootTest
-class PaymentGatewayTest {
+try (GenericContainer<?> mock = new GenericContainer<>("wiremock/wiremock:3.13.1")
+        .withExposedPorts(8080)
+        .waitingFor(Wait.forHttp("/__admin/mappings").forStatusCode(200))) {
+    mock.start();
+    String host = mock.getHost();
+    int port = mock.getMappedPort(8080);
+    WireMock admin = new WireMock(host, port);
+    admin.register(post(urlEqualTo("/charge"))
+        .withRequestBody(equalToJson("{\"orderId\":42}"))
+        .willReturn(okJson("{\"transactionId\":\"tx-123\"}")));
 
-    @Container
-    static WireMockContainer wireMock = new WireMockContainer("wiremock/wiremock:3.3.1")
-        .withMappingFromResource("payment-stub.json");  // файл из test/resources
+    var request = HttpRequest.newBuilder(
+            URI.create("http://%s:%d/charge".formatted(host, port)))
+        .header("Content-Type", "application/json")
+        .POST(HttpRequest.BodyPublishers.ofString("{\"orderId\":42}"))
+        .timeout(Duration.ofSeconds(2))
+        .build();
+    var response = HttpClient.newHttpClient().send(
+        request, HttpResponse.BodyHandlers.ofString());
 
-    @DynamicPropertySource
-    static void configure(DynamicPropertyRegistry registry) {
-        registry.add("payment.gateway.url", wireMock::getBaseUrl);
-    }
-
-    @Test
-    void shouldProcessPayment() throws Exception {
-        // У WireMockContainer нет методов stubFor()/verify() — настраиваем
-        // WireMock-клиент на host:port контейнера и зовём статические методы
-        WireMock.configureFor(wireMock.getHost(), wireMock.getPort());
-
-        stubFor(post(urlEqualTo("/charge"))
-            .willReturn(aResponse()
-                .withStatus(200)
-                .withBody("""
-                    {"transactionId": "tx-123", "status": "SUCCESS"}
-                    """)
-                .withHeader("Content-Type", "application/json")));
-
-        PaymentResult result = paymentService.charge(order);
-
-        assertThat(result.getTransactionId()).isEqualTo("tx-123");
-        verify(postRequestedFor(urlEqualTo("/charge"))
-            .withRequestBody(containing("orderId")));
-    }
+    assertEquals(200, response.statusCode());
+    assertEquals("tx-123", new ObjectMapper().readTree(response.body())
+        .get("transactionId").asText());
+    admin.verifyThat(1, postRequestedFor(urlEqualTo("/charge"))
+        .withRequestBody(equalToJson("{\"orderId\":42}")));
 }
 ```
 
-**Стабы из файлов (test/resources/mappings/):**
+В проекте вместо прямого `HttpClient` здесь вызывают `PaymentClient` с тем же base URL. Стаб можно загрузить из JSON в `/home/wiremock/mappings/` образа. Если несколько тестов делят сервер, изолируйте mappings и журнал либо очищайте их между последовательными методами.
 
-```json
-// payment-stub.json
-{
-    "request": { "method": "POST", "url": "/charge" },
-    "response": {
-        "status": 200,
-        "body": "{\"status\": \"SUCCESS\"}",
-        "headers": { "Content-Type": "application/json" }
-    }
-}
-```
-
-**Преимущества перед MockMvc/MockRestServiceServer:**
-- Тестирует реальный HTTP-клиент (RestTemplate, WebClient, Feign, OkHttp)
-- Работает при `@SpringBootTest(webEnvironment = RANDOM_PORT)`
-- Тестирует retry-логику, timeout, заголовки, сжатие
-- Поддержка сценариев (stateful stubs)
+[WireMock Docker](https://wiremock.org/docs/standalone/docker/), [WireMock и Testcontainers](https://wiremock.org/docs/solutions/testcontainers/).
 
 ## Q35. Что такое `Testcontainers Cloud` и когда его использовать?
 
-**Testcontainers Cloud** — managed-сервис, который выносит сам Docker-демон в облако: контейнеры крутятся на удалённых мощностях, а не на твоей машине или CI-агенте. Прелесть в прозрачности — код тестов не меняется ни на строку, библиотека просто направляет вызовы Docker API в облако вместо локального сокета. Для теста контейнер выглядит как обычный, хотя физически живёт где-то ещё.
+```text
+На CI запрещён локальный Docker, но разрешено установить Cloud Agent и обращаться к Testcontainers Cloud.
+Тестовая JVM остаётся в job и использует динамические адреса контейнеров. Какие компоненты выполняются на
+разных сторонах и что требуется для запуска?
+```
+
+**Testcontainers Cloud** – managed-сервис, который выносит сам Docker-демон в облако: контейнеры крутятся на удалённых мощностях, а не на твоей машине или CI-агенте. Прелесть в прозрачности – код тестов не меняется ни на строку, библиотека просто направляет вызовы Docker API в облако вместо локального сокета. Для теста контейнер выглядит как обычный, хотя физически живёт где-то ещё.
 
 **Архитектура:**
 
@@ -1678,19 +1711,12 @@ CI-агент (без Docker!)          Testcontainers Cloud
 └─────────────────────┘         └───────────────────────┘
 ```
 
-**Настройка:**
-
-```bash
-# Установить Testcontainers Cloud Agent на CI-агент
-# Или задать env vars:
-TC_CLOUD_TOKEN=your-token
-TC_CLOUD_CONCURRENCY=4  # параллельных потоков
-```
+**Настройка.** CI запускает Cloud Agent до тестов. Токен service account передают из хранилища секретов в `TC_CLOUD_TOKEN`. Агент настраивает подключение Testcontainers. JVM исполняет тесты в job, удалённая среда поднимает контейнеры и предоставляет доступ к их опубликованным портам через агент. При миграции проверьте доступность образов из удалённой среды, файловые монтирования и лимит параллельных окружений.
 
 ```java
 // Код тестов не меняется! Прозрачная замена
 @Container
-static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16");
+static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16");
 // Работает и локально (docker), и в TC Cloud (remote)
 ```
 
@@ -1705,376 +1731,179 @@ static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16"
 - CI с полным доступом к Docker daemon
 - Проекты с небольшим числом контейнерных тестов (overhead не оправдан)
 
-**Цена:** платный сервис, есть free tier для OSS-проектов.
+[Testcontainers Cloud, агент и настройки CI](https://testcontainers.com/cloud/docs/).
 
 ---
 
 ## Q36. Как использовать `DockerComposeContainer` — плюсы и минусы?
 
-**`DockerComposeContainer`** поднимает целый стек из `docker-compose.yml` одной строкой вместо ручного объявления каждого контейнера. Имеет смысл, когда такой compose-файл в проекте уже есть и описывает то же окружение, что нужно тестам, — переиспользовать его дешевле, чем дублировать топологию в Java. Базовое использование модуля разобрано в Q24; здесь — фокус на trade-offs: когда compose-подход оправдан, чем за него платишь и почему по умолчанию лучше отдельные контейнеры.
-
-```yaml
-# src/test/resources/docker-compose-test.yml
-version: '3.8'
-services:
-  postgres:
-    image: postgres:16
-    environment:
-      POSTGRES_DB: testdb
-      POSTGRES_USER: test
-      POSTGRES_PASSWORD: test
-  redis:
-    image: redis:7-alpine
-  kafka:
-    image: confluentinc/cp-kafka:7.5.0
-    environment:
-      KAFKA_BROKER_ID: 1
-      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
-  zookeeper:
-    image: confluentinc/cp-zookeeper:7.5.0
+```text
+Старый suite Testcontainers 2.0.5 использует DockerComposeContainer. Внутренний Compose V1 больше
+недоступен, но в CI есть Docker CLI с Compose V2. Файл описывает общую топологию PostgreSQL и Redis. Как
+сохранить файл и переключить способ запуска?
 ```
 
+`DockerComposeContainer` использует Compose V1. Если файл уже содержит нужную топологию, оставьте его и перейдите на `ComposeContainer` с Compose V2. В 2.0.5 конструктор `ComposeContainer(File...)` использует локальный Docker CLI с подкомандой `compose`. Перегрузка с `DockerImageName` запускает Compose из контейнерного образа. `.withLocalCompose(true)` относится к старому классу, которому в локальном режиме нужен бинарник `docker-compose`.
+
 ```java
-@Testcontainers
-class IntegrationTest {
-
-    @Container
-    static DockerComposeContainer<?> compose =
-        new DockerComposeContainer<>(
-            new File("src/test/resources/docker-compose-test.yml"))
-        .withExposedService("postgres", 5432,
-            Wait.forListeningPort().withStartupTimeout(Duration.ofSeconds(30)))
-        .withExposedService("redis", 6379, Wait.forListeningPort())
-        .withLocalCompose(true);  // использовать локальный docker-compose
-
-    @DynamicPropertySource
-    static void configure(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", () ->
-            "jdbc:postgresql://" + compose.getServiceHost("postgres", 5432) +
-            ":" + compose.getServicePort("postgres", 5432) + "/testdb");
-    }
+try (ComposeContainer stack = new ComposeContainer(
+        new File("src/test/resources/compose-test.yml"))
+        .withPull(false)
+        .withExposedService("postgres-1", 5432)
+        .withExposedService("redis-1", 6379,
+            Wait.forSuccessfulCommand("redis-cli ping"))) {
+    stack.start();
+    String redisHost = stack.getServiceHost("redis-1", 6379);
+    int redisPort = stack.getServicePort("redis-1", 6379);
+    // JVM использует redisHost и redisPort для Redis-клиента.
 }
 ```
 
-**Плюсы:**
-- Переиспользование существующих `docker-compose.yml` из проекта
-- Простота описания сложных топологий (несколько зависимых сервисов)
-- Знакомый формат для DevOps-команды
+В примере `withPull(false)` пропускает отдельный этап предварительного pull Testcontainers. Доступность образов для самого Compose остаётся обязательной.
 
-**Минусы:**
-- Медленнее старта (overhead docker-compose поверх Docker)
-- Зависимость от установленного `docker-compose` или Docker Compose V2 (`--with-local-compose`)
-- Нет type-safe API — сервисы адресуются строками (`"postgres"`), опечатка вылезет только в рантайме
-- `waitingFor` менее гибкий, чем у `GenericContainer`
-- Сложнее диагностировать сбой: когда стек не поднялся, трудно понять, какой именно сервис виноват
+Переиспользование Compose-файла уменьшает дублирование топологии. Цена: строковые имена сервисов, отдельная настройка readiness и меньше готовых аксессоров. При миграции проверьте доступ к файлам, профили и имена реплик: для примера V2 используется `redis-1`, а у V1 типичное имя `redis_1`. Сравните запуск и диагностику на своём стеке. Если тесту нужна одна БД или важно получить типизированные настройки сервиса, отдельный специализированный контейнер проще.
 
-**Рекомендация:** по умолчанию предпочитайте отдельные контейнеры через специализированные классы (`PostgreSQLContainer`, `KafkaContainer`) — они дают type-safe API, точечную диагностику и удобные методы подключения. `DockerComposeContainer` берите осознанно: ради переиспользования готового compose-файла, мирясь с потерей контроля.
+[Docker Compose Module](https://java.testcontainers.org/modules/docker_compose/), [ComposeContainer 2.0.5](https://github.com/testcontainers/testcontainers-java/blob/2.0.5/core/src/main/java/org/testcontainers/containers/ComposeContainer.java).
 
 ## Q37. Как запускать `Testcontainers`-тесты параллельно без конфликтов?
 
-**Параллельный запуск** с Testcontainers работает хорошо, если заранее решить, что изолировать. Конфликты бывают двух родов: за ресурсы (контейнеры конкурируют за RAM/CPU и Docker может задохнуться) и за данные (тесты на общем контейнере мешают друг другу). Базовая настройка параллельности и сравнение подходов — в Q21; здесь — нюансы именно предотвращения конфликтов: чистые стратегии изоляции без смешения паттернов, лимиты ресурсов и `@ResourceLock`.
-
-**JUnit 5 параллельный запуск:**
-
-```properties
-# src/test/resources/junit-platform.properties
-junit.jupiter.execution.parallel.enabled=true
-junit.jupiter.execution.parallel.mode.default=concurrent
-junit.jupiter.execution.parallel.mode.classes.default=concurrent
-junit.jupiter.execution.parallel.config.strategy=dynamic
-junit.jupiter.execution.parallel.config.dynamic.factor=2
+```text
+JUnit Jupiter запускает классы параллельно в одной JVM. Два теста используют один внешний ресурс с
+фиксированным именем account-fixture, переименовать его пока нельзя. Остальные тесты независимы. Как
+убрать конфликт, сохранив параллельность остального набора?
 ```
 
-**Стратегия 1: Singleton Container (рекомендуемая):**
-
-```kotlin
-// Один контейнер на весь тестовый прогон — никаких конфликтов.
-// Чистый singleton: ручной start() и НИКАКОГО @Container —
-// иначе Extension погасит общий контейнер после первого же класса
-abstract class BaseIntegrationTest {
-    companion object {
-        val postgres: PostgreSQLContainer<*> = PostgreSQLContainer("postgres:16")
-            .apply { start() }
-    }
-}
-
-// Тесты параллельны, но работают с одним контейнером
-// Изоляция — через транзакции (@Transactional @Rollback)
-// или через очистку таблиц в @BeforeEach
-```
-
-**Стратегия 2: Отдельный контейнер на каждый тест-класс:**
+`@ResourceLock` позволяет двум классам объявить один и тот же конфликтный ресурс. Jupiter сериализует тесты, которые требуют эксклюзивный доступ к одинаковому ключу, включая их lifecycle callbacks. Независимые классы могут выполняться параллельно.
 
 ```java
-@Testcontainers
-class OrderServiceTest {
-    @Container
-    // НЕ static — отдельный контейнер на каждый класс
-    PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16");
-    // При параллельном запуске классов — каждый имеет свой контейнер
-    // Дороже по ресурсам, но полная изоляция
+@ResourceLock(value = "account-fixture", mode = ResourceAccessMode.READ_WRITE)
+class AccountAIntegrationTest {
+    // Тест пишет в account-fixture.
+}
+
+@ResourceLock(value = "account-fixture", mode = ResourceAccessMode.READ_WRITE)
+class AccountBIntegrationTest {
+    // Тест пишет в тот же account-fixture.
 }
 ```
 
-**Проблемы при параллельном запуске:**
-- Исчерпание портов — Testcontainers использует random ports, обычно безопасно
-- Исчерпание Docker ресурсов (memory, CPU) — ограничивайте `concurrency`
-- Конкурентный доступ к shared state в БД — решать через schema-per-test или transactions
+Для устойчивого лимита ресурсов задайте `fixed` и `fixed.max-pool-size` в конфигурации параллельности Jupiter. `dynamic.factor` определяет целевую параллельность от числа доступных процессоров. Он не является глобальным лимитом Docker-контейнеров для нескольких JVM. `@ResourceLock` действует в пределах выполнения Jupiter, не синхронизирует Java-процессы Gradle или разные CI jobs. Для нескольких процессов выделяйте отдельные имена, базы или workers.
 
-```java
-// Ограничение параллельности для тяжёлых контейнерных тестов
-@ResourceLock("postgres-container")  // JUnit 5 resource lock
-class HeavyDatabaseTest { }
-```
+У отдельного контейнера на класс поле `static @Container`, а instance-поле перезапускается вокруг каждого метода. При конкурентном выполнении не полагайтесь на Jupiter extension Testcontainers как на официально поддерживаемый режим. В параллельном сценарии lifecycle можно отдать тестовому набору или изолированному worker. Случайные опубликованные порты снимают обычный конфликт за порт, но не разделяют данные.
 
----
+[JUnit Jupiter, parallel execution](https://docs.junit.org/5.13.4/user-guide/#writing-tests-parallel-execution), [Testcontainers Jupiter](https://java.testcontainers.org/test_framework_integration/junit_5/).
 
 ## Q38. Как Testcontainers используется в Kotlin-проектах — DSL и особенности?
 
-**Kotlin-специфика.** Отдельной Kotlin-библиотеки не нужно — работают те же Java-API. Но у языка есть свои идиомы (`apply`, `also`, extension-функции), которые делают код чище, и пара обязательных нюансов, без которых `@Container` в Kotlin молча перестаёт работать. Именно эти нюансы и спрашивают на собеседовании.
-
-**`testcontainers-kotlin` — неофициальная Kotlin DSL:**
-
-```kotlin
-// Обычный Java-стиль (работает в Kotlin)
-@Container
-val postgres = PostgreSQLContainer<Nothing>("postgres:16").apply {
-    withDatabaseName("testdb")
-    withUsername("test")
-    withPassword("test")
-}
-
-// Companion object для singleton-паттерна
-companion object {
-    @JvmField
-    @Container
-    val postgres: PostgreSQLContainer<*> = PostgreSQLContainer("postgres:16")
-        .also { it.start() }
-}
+```text
+Kotlin/JVM 2.1, JDK 21, Testcontainers 2.0.5, JUnit Jupiter. Нужен Postgres на один класс, поле объявлено
+в companion object. Spring читает DynamicPropertySource. Какие JVM-члены должна увидеть рефлексия для
+контейнера и метода регистрации?
 ```
 
-**Kotlin Extension Functions для Testcontainers:**
-
-```kotlin
-// Своё расширение для удобного @DynamicPropertySource
-fun PostgreSQLContainer<*>.toDataSourceProperties(): Map<String, String> = mapOf(
-    "spring.datasource.url" to jdbcUrl,
-    "spring.datasource.username" to username,
-    "spring.datasource.password" to password,
-    "spring.datasource.driver-class-name" to driverClassName
-)
-
-@DynamicPropertySource
-fun configureProperties(registry: DynamicPropertyRegistry) {
-    postgres.toDataSourceProperties().forEach { (key, value) ->
-        registry.add(key) { value }
-    }
-}
-```
-
-**Kotlin корутины + Testcontainers:**
+Kotlin/JVM использует те же Java-модули. `apply` настраивает объект, `also` подходит для дополнительных действий. В Testcontainers 2.0.5 `org.testcontainers.postgresql.PostgreSQLContainer` уже не параметризован. Для self-type `GenericContainer` можно объявить конкретный Kotlin-подтип; `Nothing` встречается в старых примерах с рекурсивным параметром, а `*` является Kotlin star projection для ссылки на уже созданный объект.
 
 ```kotlin
 @SpringBootTest
 @Testcontainers
-class CoroutineIntegrationTest {
-
-    @Container
+class RepositoryTest {
     companion object {
-        @JvmField
-        val redis: GenericContainer<*> = GenericContainer("redis:7-alpine")
-            .withExposedPorts(6379)
-    }
+        @field:Container
+        val postgres = PostgreSQLContainer("postgres:16-alpine").apply {
+            withDatabaseName("orders")
+        }
 
-    @Test
-    fun `should store and retrieve data with coroutines`() = runTest {
-        val client = createRedisClient()
-        client.set("key", "value")
-        assertThat(client.get("key")).isEqualTo("value")
+        @JvmStatic
+        @DynamicPropertySource
+        fun database(registry: DynamicPropertyRegistry) {
+            registry.add("spring.datasource.url", postgres::getJdbcUrl)
+            registry.add("spring.datasource.username", postgres::getUsername)
+            registry.add("spring.datasource.password", postgres::getPassword)
+        }
     }
 }
 ```
 
-**Особенности в Kotlin:**
-- **`@JvmField` обязателен** для `@Container` в `companion object` — и это главная ловушка. Без него Kotlin генерирует property с геттером, а JUnit 5 Extension ищет поля через reflection и видит только настоящие Java-поля. В итоге контейнер не стартует, а тест падает с непонятным NPE. `@JvmField` заставляет компилятор сгенерировать обычное поле.
-- **`Nothing` как generic** — `PostgreSQLContainer<Nothing>` вместо джавовского `PostgreSQLContainer<?>`: идиоматичная запись «параметр типа меня не интересует».
-- **`apply { }` и `also { }`** — идиоматичная конфигурация: всё настраивается в одном блоке без повторения имени переменной.
+Jupiter ищет поле с аннотацией. Обычное свойство `val` с backing field в `companion object` уже имеет статическое поле в содержащем классе. `@field:Container` явно помещает аннотацию на это поле, и публичность поля не требуется. `@JvmField` можно использовать для экспорта поля без обычного getter, но для показанного поиска обязательным условием служит аннотированное статическое поле. Свойство только с вычисляемым getter не даёт backing field. Для Spring метод `@DynamicPropertySource` должен быть статическим, поэтому здесь нужен `@JvmStatic`. Расширение Jupiter владеет стартом и остановкой поля.
+
+Для корутин обычное `runTest` не переносит ожидание реального сетевого I/O в виртуальное время. Клиент надо закрывать по его контракту, а `getHost()` и маппинг читать после старта.
+
+[Kotlin, static fields and methods](https://kotlinlang.org/docs/java-to-kotlin-interop.html#static-fields), [TestcontainersExtension 2.0.5](https://github.com/testcontainers/testcontainers-java/blob/2.0.5/modules/junit-jupiter/src/main/java/org/testcontainers/junit/jupiter/TestcontainersExtension.java).
 
 ## Q39. Что такое `@ServiceConnection` в Spring Boot 3.1+ и как он работает?
 
-**`@ServiceConnection`** (Spring Boot 3.1+) — аннотация, которая по запущенному Testcontainers-контейнеру сама настраивает соответствующие Spring-бины: `DataSource`, `RedisConnectionFactory`, `KafkaProducerFactory` и т.д. Это устраняет ручной `@DynamicPropertySource`: не нужно знать имена properties и собирать URL — достаточно повесить аннотацию на поле или бин-фабрику. Базовый разбор аннотации и детальное сравнение с `@DynamicPropertySource` — в Q16; здесь — нюансы применения: что именно настраивается для каждого контейнера, объявление в `@TestConfiguration` и кастомная `ConnectionDetailsFactory` для нестандартных контейнеров.
-
-**Без `@ServiceConnection` (Spring Boot < 3.1):**
-
 ```java
-@Container
-static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16");
+// Spring Boot 4.1.1, spring-boot-testcontainers. Метод @Bean возвращает GenericContainer с
+// redis:7-alpine, наружу выводится 6379. Boot не вызывает метод при определении типа подключения. Как
+// указать нужную фабрику для автонастроенного RedisConnectionFactory?
 
-@DynamicPropertySource
-static void configure(DynamicPropertyRegistry registry) {
-    registry.add("spring.datasource.url", postgres::getJdbcUrl);
-    registry.add("spring.datasource.username", postgres::getUsername);
-    registry.add("spring.datasource.password", postgres::getPassword);
+@Bean
+GenericContainer<?> redis() {
+    return new GenericContainer<>("redis:7-alpine").withExposedPorts(6379);
 }
 ```
 
-**С `@ServiceConnection` (Spring Boot 3.1+):**
-
-```java
-@Container
-@ServiceConnection  // Всё! DataSource настроится автоматически
-static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16");
-```
-
-**Поддерживаемые контейнеры из коробки:**
-
-| Контейнер | Что настраивает |
-|-----------|----------------|
-| `PostgreSQLContainer` | `DataSource` |
-| `MySQLContainer` | `DataSource` |
-| `RedisContainer` | `RedisConnectionFactory` |
-| `KafkaContainer` | `KafkaProducerFactory`, `KafkaConsumerFactory` |
-| `MongoDBContainer` | `MongoClient` |
-| `ElasticsearchContainer` | `ElasticsearchClient` |
-| `RabbitMQContainer` | `ConnectionFactory` |
-
-**`@ServiceConnection` в `@TestConfiguration`:**
+Spring Boot 4.1.1 выбирает подходящую фабрику `ConnectionDetails` по доступным метаданным контейнера. Для `@Bean` он смотрит на тип возвращаемого значения и не вызывает метод ради имени образа. Для `GenericContainer<?>` типа недостаточно, поэтому имя сервиса указывают явно.
 
 ```java
 @TestConfiguration(proxyBeanMethods = false)
-class TestcontainersConfiguration {
-
+class RedisFixture {
     @Bean
-    @ServiceConnection
-    PostgreSQLContainer<?> postgresContainer() {
-        return new PostgreSQLContainer<>(DockerImageName.parse("postgres:16"));
-    }
-
-    @Bean
-    @ServiceConnection
-    RedisContainer redisContainer() {
-        return new RedisContainer(DockerImageName.parse("redis:7-alpine"));
+    @ServiceConnection(name = "redis")
+    GenericContainer<?> redis() {
+        return new GenericContainer<>("redis:7-alpine").withExposedPorts(6379);
     }
 }
-```
 
-```java
-// Импорт в тест или в TestApplication
 @SpringBootTest
-@Import(TestcontainersConfiguration.class)
-class MyIntegrationTest { }
-```
-
-**Кастомный `ConnectionDetailsFactory`.** Если контейнер нестандартный (`GenericContainer` под собственный сервис) и готовой фабрики для него нет, `@ServiceConnection` сама не сработает. Тогда пишут свою фабрику: она по контейнеру отдаёт `ConnectionDetails`, а Spring подхватывает их так же, как для встроенных типов: 
-
-```java
-@SpringBootConfiguration
-public class MyCustomConnectionFactory
-    implements ConnectionDetailsFactory<GenericContainer<?>, MyConnectionDetails> {
-
-    @Override
-    public MyConnectionDetails getConnectionDetails(GenericContainer<?> container) {
-        return new MyConnectionDetails(container.getHost(), container.getMappedPort(1234));
-    }
+@Import(RedisFixture.class)
+class CacheTest {
 }
 ```
+
+Фабрика создаёт `DataRedisConnectionDetails`, которые использует автонастройка Redis. Контейнер-бин живёт в контексте, как в Q17. Для типизированного `PostgreSQLContainer` Boot может сопоставить поддерживаемые фабрики по возвращаемому типу. Для static-поля Boot может получить экземпляр и прочитать имя образа. Имя полезно и для образов из зеркала, если из репозитория нельзя вывести сервис.
+
+У собственного протокола может не быть фабрики. Используйте `@DynamicPropertySource` или создайте и зарегистрируйте `ContainerConnectionDetailsFactory` с подходящим `ConnectionDetails`, который реально потребляет ваша автонастройка. Аннотация сама не создаёт произвольный клиент.
+
+[Service Connections, Boot 4.1](https://docs.spring.io/spring-boot/4.1/reference/testing/testcontainers.html), [ContainerConnectionDetailsFactory](https://docs.spring.io/spring-boot/4.1/api/java/org/springframework/boot/testcontainers/service/connection/ContainerConnectionDetailsFactory.html).
 
 ## Q40. Как `LocalStack` используется для тестирования AWS-сервисов локально?
 
-**LocalStack** — эмулятор AWS API в виде одного Docker-контейнера: он отвечает по тем же протоколам, что S3, SQS, DynamoDB и десятки других сервисов. Главное при работе с ним через AWS SDK — переопределить endpoint клиента на адрес контейнера (`getEndpointOverride(...)`), всё остальное в коде остаётся как для реального AWS. Testcontainers даёт `LocalStackContainer` с готовыми методами для запуска, выбора сервисов и получения этого endpoint. Базовый сценарий «LocalStack в Spring-тесте сервиса» — в Q30; здесь — работа с чистым AWS SDK v2 без Spring-обвязки, подключение одной аннотацией `@ServiceConnection` и ограничения бесплатной версии.
-
-**Подключение:**
-
-```xml
-<dependency>
-    <groupId>org.testcontainers</groupId>
-    <artifactId>localstack</artifactId>
-    <scope>test</scope>
-</dependency>
+```text
+В тесте без Spring JVM работает с AWS SDK v2 и LocalStack 4.12.0 через Testcontainers 2.0.5. Нужно
+записать и прочитать конкретные байты из S3. Адрес Docker host может быть IP, DNS для bucket поддоменов
+нет. Как настроить SDK и какие гарантии останутся за пределами эмулятора?
 ```
 
-**Базовое использование:**
+В тесте без Spring клиент AWS SDK v2 надо собрать явно. Для образа `localstack/localstack:4.12.0` и Testcontainers Java 2.0.5 `getEndpoint()` возвращает gateway, доступный из JVM. В S3 включаем path-style, чтобы имя бакета шло в пути и не превращалось в часть имени хоста.
 
 ```java
-@Testcontainers
-@SpringBootTest
-class S3ServiceTest {
-
-    @Container
-    static LocalStackContainer localStack =
-        new LocalStackContainer(DockerImageName.parse("localstack/localstack:3.0"))
-            .withServices(Service.S3, Service.SQS, Service.DYNAMODB);
-
-    static S3Client s3Client;
-
-    @BeforeAll
-    static void setup() {
-        s3Client = S3Client.builder()
-            .endpointOverride(localStack.getEndpointOverride(Service.S3))
+try (LocalStackContainer aws = new LocalStackContainer("localstack/localstack:4.12.0")
+        .withServices("s3")) {
+    aws.start();
+    try (S3Client s3 = S3Client.builder()
+            .endpointOverride(aws.getEndpoint())
+            .region(Region.of(aws.getRegion()))
             .credentialsProvider(StaticCredentialsProvider.create(
-                AwsBasicCredentials.create(
-                    localStack.getAccessKey(),
-                    localStack.getSecretKey())))
-            .region(Region.of(localStack.getRegion()))
-            .build();
-
-        s3Client.createBucket(b -> b.bucket("test-bucket"));
-    }
-
-    @Test
-    void shouldUploadAndDownloadFile() throws Exception {
-        byte[] content = "Hello, LocalStack!".getBytes();
-        s3Client.putObject(
-            b -> b.bucket("test-bucket").key("test.txt"),
-            RequestBody.fromBytes(content));
-
-        ResponseBytes<GetObjectResponse> response = s3Client.getObjectAsBytes(
-            b -> b.bucket("test-bucket").key("test.txt"));
-
-        assertThat(response.asByteArray()).isEqualTo(content);
+                AwsBasicCredentials.create(aws.getAccessKey(), aws.getSecretKey())))
+            .forcePathStyle(true)
+            .build()) {
+        byte[] original = "Hello, LocalStack!".getBytes(StandardCharsets.UTF_8);
+        s3.createBucket(b -> b.bucket("test-bucket"));
+        s3.putObject(b -> b.bucket("test-bucket").key("test.txt"),
+            RequestBody.fromBytes(original));
+        byte[] downloaded = s3.getObjectAsBytes(
+            b -> b.bucket("test-bucket").key("test.txt")).asByteArray();
+        assertArrayEquals(original, downloaded);
     }
 }
 ```
 
-**Интеграция со Spring Boot через `@ServiceConnection`:**
+Для SQS тот же gateway и тестовые реквизиты передают в `SqsClient`. Последовательность состоит из `createQueue`, `sendMessage` и `receiveMessage` по возвращённому queue URL. Включите `sqs` при старте, проверьте достижимость queue URL и используйте ограниченное ожидание доставки. Для DynamoDB включается `dynamodb` и создаётся таблица под контракт теста.
 
-```java
-@Container
-@ServiceConnection
-static LocalStackContainer localStack =
-    new LocalStackContainer(DockerImageName.parse("localstack/localstack:3.0"))
-        .withServices(Service.S3, Service.SQS);
-// Spring Auto-configuration настроит AmazonS3, AmazonSQS автоматически
-```
+Базовый Spring Boot не настраивает клиентов AWS через `@ServiceConnection` только от наличия `LocalStackContainer`. Для интеграции со Spring Cloud AWS используйте его `spring-cloud-aws-testcontainers` и автонастроенные клиенты совместимых версий. Поддержка сервисов эмулятора зависит от версии и плана. Закреплённый образ 4.12.0 выбран для этих примеров: новые образы и `latest` могут требовать `LOCALSTACK_AUTH_TOKEN`. Успешное сравнение байтов подтверждает round-trip в фикстуре. Оно не проверяет IAM, региональную доступность и лимиты AWS.
 
-**SQS-тестирование:**
-
-```java
-@Test
-void shouldSendAndReceiveMessage() {
-    SqsClient sqs = SqsClient.builder()
-        .endpointOverride(localStack.getEndpointOverride(Service.SQS))
-        .credentialsProvider(StaticCredentialsProvider.create(
-            AwsBasicCredentials.create(localStack.getAccessKey(), localStack.getSecretKey())))
-        .region(Region.of(localStack.getRegion()))
-        .build();
-
-    String queueUrl = sqs.createQueue(b -> b.queueName("test-queue")).queueUrl();
-    sqs.sendMessage(b -> b.queueUrl(queueUrl).messageBody("test message"));
-
-    ReceiveMessageResponse response = sqs.receiveMessage(b -> b.queueUrl(queueUrl));
-    assertThat(response.messages()).hasSize(1);
-    assertThat(response.messages().get(0).body()).isEqualTo("test message");
-}
-```
-
-**Поддерживаемые сервисы LocalStack:**
-- S3, SQS, SNS, DynamoDB, Lambda, CloudWatch, Secrets Manager, IAM, Kinesis, Step Functions
-
-**Ограничения LocalStack Free:**
-- Часть сервисов (Lambda с layers, некоторые RDS-функции) — только в Pro
-- Производительность ниже реального AWS
-- Не 100% совместимость API для сложных сценариев
+[AWS SDK v2, endpoint configuration](https://docs.aws.amazon.com/sdk-for-java/latest/developer-guide/endpoint-config.html), [LocalStack module](https://java.testcontainers.org/modules/localstack/), [Spring Cloud AWS, Testing](https://docs.awspring.io/spring-cloud-aws/docs/4.1.1/reference/html/index.html#testing).
 
 ---
 
