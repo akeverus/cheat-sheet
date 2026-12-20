@@ -94,7 +94,13 @@ updated: "2026-11-05"
 
 ## Q1. Что такое OpenAPI Specification (OAS)?
 
-**OpenAPI Specification (OAS)** — это стандарт формального описания HTTP API в машиночитаемом формате (`YAML` или `JSON`). Один файл описывает весь контракт API: эндпоинты, параметры запросов, тела запросов и ответов, схемы данных, коды ошибок, механизмы аутентификации.
+```text
+Команды Java и TypeScript согласовали HTTP-методы, пути, тела, коды ответов и
+аутентификацию. Им нужен один машиночитаемый контракт для документации, SDK
+и проверок. Какую роль в этой цепочке выполняет OAS?
+```
+
+**OpenAPI Specification (OAS)** – это стандарт формального описания HTTP API в машиночитаемом формате (`YAML` или `JSON`). Описание может состоять из входного документа и связанных по `$ref` файлов. Оно задаёт опубликованный контракт API: эндпоинты, параметры запросов, тела запросов и ответов, схемы данных, коды ошибок, механизмы аутентификации.
 
 Главная идея — описать API не текстом для человека, а структурой, которую может прочитать машина. Из этого вытекают все остальные свойства:
 
@@ -110,6 +116,12 @@ updated: "2026-11-05"
 <a id="q2"></a>
 
 ## Q2. Версии OAS: 2.0 vs 3.0 vs 3.1 — ключевые отличия
+
+```text
+Контракт Swagger 2.0 содержит body, definitions и один host. При миграции нужны
+два адреса сервера, обязательное поле note со значением строка или JSON null
+и исходящее событие без привязки к операции. Сравните OAS 3.0.4 и 3.1.2.
+```
 
 | Аспект | OAS 2.0 (Swagger) | OAS 3.0.x | OAS 3.1.x |
 |--------|-------------------|-----------|-----------|
@@ -127,6 +139,8 @@ updated: "2026-11-05"
 - **2.0 → 3.0** — тело запроса вынесли в отдельный `requestBody` (раньше оно мешалось среди параметров), несколько серверов стало можно описать массивом `servers` вместо одиночных `host`/`basePath`, а переиспользуемые объекты собрали под единый `components`.
 - **3.0 → 3.1** — спецификацию привели к **совместимости с JSON Schema draft 2020-12**. До этого OAS использовал лишь подмножество JSON Schema, из-за чего схемы из других инструментов не подходили один-в-один. Заодно `nullable: true` заменили на честный `type: ["string", "null"]` и добавили секцию `webhooks`.
 
+Наличие поля `note` задаётся через `required: [note]` в объекте. Допустимость `null` задаётся схемой самого поля. В 3.0 `nullable` требует явно указанного `type` в том же Schema Object. В 3.1 Schema Object по умолчанию использует диалект OpenAPI на основе JSON Schema 2020-12. Поддержку его возможностей проверяют отдельно для каждого инструмента.
+
 Это сравнение поколений 2.0/3.0/3.1. Также опубликована OAS 3.2; версию, которую выдаёт `springdoc-openapi`, и поддержку нужных полей инструментами проверяют в конфигурации конкретного проекта.
 
 ---
@@ -135,6 +149,12 @@ updated: "2026-11-05"
 
 ## Q3. Swagger vs OpenAPI — в чём разница терминологии?
 
+```text
+Команда хранит YAML с полем openapi: 3.1.2, открывает его в Swagger UI
+и помнит старые документы со swagger: "2.0". Что здесь имя формата,
+историческое название и имя инструмента?
+```
+
 Коротко: **OpenAPI** — это сам стандарт (спецификация), а **Swagger** — набор инструментов вокруг него и историческое название. Разница чисто терминологическая, но на собеседовании её любят уточнять.
 
 Как так вышло. Исторически **Swagger** — это проект компании SmartBear, включавший три части:
@@ -142,9 +162,9 @@ updated: "2026-11-05"
 2. **Swagger UI** — визуализация и тестирование API
 3. **Swagger Codegen** — генератор клиентов
 
-В 2016 году SmartBear передал спецификацию в **OpenAPI Initiative**, и с версии 3.0 она называется **OpenAPI Specification**. А вот инструменты остались под брендом Swagger. Отсюда и водораздел:
+В 2015 году SmartBear передал спецификацию в создаваемую **OpenAPI Initiative**. Историческая версия 2.0 также опубликована OAI как OpenAPI Specification 2.0. В документах 2.0 используется поле `swagger`, а в 3.x используется `openapi`. [Объявление OAI](https://openapis.org/announcement/2015/11/05/new-collaborative-project-to-extend-swagger-specification-for-building-connected-applications-and-services/). А вот инструменты остались под брендом Swagger. Отсюда и водораздел:
 
-- **OpenAPI** = спецификация (стандарт), версии 3.x.
+- **OpenAPI** = спецификация, в версиях 3.x используется поле `openapi`.
 - **Swagger** = инструменты (UI, Codegen, Editor) и старое имя самого формата (версии 1.x–2.0).
 
 Поэтому говорить «Swagger-спецификация» про OAS 3.x формально некорректно (это уже OpenAPI), хотя в обиходе так делают повсеместно.
@@ -155,40 +175,72 @@ updated: "2026-11-05"
 
 ## Q4. Структура OpenAPI-документа: верхнеуровневые секции
 
+```text
+Даны три независимых документа. Помимо указанных полей других секций нет.
+В каждом info содержит строковые title и version. Какие документы допустимы?
+I. openapi: 3.0.4, info, components: {}
+II. openapi: 3.1.2, info, components: {}
+III. openapi: 3.1.2, info
+Объясните, как версию документа отличить от версии формата.
+```
+
 ```yaml
-openapi: "3.1.0"          # версия спецификации (обязательно)
-info:                      # метаданные API (обязательно)
+openapi: "3.1.2"
+info:
   title: "My API"
   version: "1.0.0"
-  description: "..."
   contact:
     name: "Team"
     email: "team@example.com"
-servers:                   # базовые URL серверов
+servers:
   - url: "https://api.example.com/v1"
-paths:                     # эндпоинты; в OAS 3.1 допустимо опустить
+paths:
   /users:
-    get: ...
-components:                # переиспользуемые объекты
-  schemas: ...
-  parameters: ...
-  responses: ...
-  securitySchemes: ...
-tags:                      # группировка операций
-  - name: "Users"
-security:                  # глобальная безопасность
+    get:
+      tags: [Users]
+      responses:
+        "200":
+          description: "Список пользователей"
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/User" }
+components:
+  schemas:
+    User:
+      type: object
+      properties:
+        id: { type: integer }
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+tags:
+  - name: Users
+security:
   - BearerAuth: []
-webhooks:                  # OAS 3.1: входящие запросы
-  newOrder: ...
+webhooks:
+  newOrder:
+    post:
+      security: []
+      responses:
+        "204": { description: "Событие принято" }
 ```
 
-В OAS 3.1 обязательны `openapi`, `info` и хотя бы одно из `paths`, `components` или `webhooks`. `paths` может быть пустым. В OAS 3.0 поле `paths` обязательно.
+В условиях подходит II. В OAS 3.1 обязательны `openapi`, `info` и хотя бы одно из `paths`, `components` или `webhooks`. `paths` может быть пустым. В OAS 3.0 поле `paths` обязательно. `openapi` указывает версию формата, а `info.version` версию документа. [OpenAPI Object в 3.1.2](https://spec.openapis.org/oas/v3.1.2.html#openapi-object) · [OpenAPI Object в 3.0.4](https://spec.openapis.org/oas/v3.0.4.html#openapi-object).
 
 ---
 
 <a id="q5"></a>
 
 ## Q5. Секция paths: как описывается эндпоинт?
+
+```text
+OAS 3.1.2. GET /users/{id} принимает целый id из пути и список ролей из query.
+Для roles задано style=form, explode=true, вход ["USER", "ADMIN"].
+Где описать оба параметра и ответы 200/404? Как выглядит query-строка?
+```
 
 `paths` — сердце спецификации: здесь перечислены все URL-шаблоны, а внутри каждого — операции по HTTP-методам (`get`, `post`, …). Один эндпоинт = путь + метод + его параметры, тело и возможные ответы.
 
@@ -206,6 +258,13 @@ paths:
           required: true
           schema:
             type: integer
+        - name: roles
+          in: query
+          style: form
+          explode: true
+          schema:
+            type: array
+            items: { type: string }
       responses:
         "200":
           description: "Успешный ответ"
@@ -220,7 +279,9 @@ paths:
 Разбор по полям:
 - `parameters` — каждый параметр привязан к месту: `in: path` (часть URL), `query`, `header` или `cookie`. Для path-параметров `required: true` обязателен.
 - `responses` — карта по кодам ответа; тело описывается через `content` → media type → `schema`. Часть ответов вынесена в `components` и подключена через `$ref` (`404`), чтобы не дублировать.
-- `operationId` — уникальный идентификатор операции. Важен для генерации клиентов: именно он становится именем сгенерированного метода (`getUserById(...)`), поэтому его стоит задавать осмысленно в `camelCase`.
+- `operationId` – уникальный идентификатор операции. Важен для генерации клиентов: часто служит основой имени метода (`getUserById(...)`), которое генератор может адаптировать к языку.
+
+Для `id=42` получится `/users/42?roles=USER&roles=ADMIN`. При `explode: false` тот же массив в формате `form` передаётся как `roles=USER,ADMIN`. [OAS 3.1.2, Parameter Object](https://spec.openapis.org/oas/v3.1.2.html#parameter-object).
 
 ---
 
@@ -228,7 +289,13 @@ paths:
 
 ## Q6. Секция components: для чего используется?
 
-`components` — это «библиотека» переиспользуемых объектов спецификации. Сами по себе эти объекты ничего не описывают (они не привязаны к путям), их подключают по ссылке `$ref` из `paths`. Смысл — убрать дублирование: одну схему `User` или ответ `NotFound` определяют один раз, а используют во множестве операций.
+```text
+OAS 3.1.2. Для GET /users/{id} и GET /orders/{id} нужны один и тот же
+обязательный path-параметр id и одинаковое описание 404. Операции независимы.
+Где определить общие объекты и как подключить их к обеим операциям?
+```
+
+`components` – это «библиотека» переиспользуемых объектов спецификации. Объекты влияют на описание при подключении из других частей документа. Схемы, параметры и ответы обычно подключают через `$ref`, а схему безопасности указывают по имени в `security`. Смысл – убрать дублирование: одну схему `User` или ответ `NotFound` определяют один раз, а используют во множестве операций.
 
 ```yaml
 components:
@@ -239,6 +306,11 @@ components:
         id: { type: integer }
         name: { type: string }
   parameters:        # общие параметры
+    IdParam:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer }
     PageParam:
       name: page
       in: query
@@ -246,20 +318,29 @@ components:
   responses:         # стандартные ответы
     NotFound:
       description: "Ресурс не найден"
-  requestBodies:     # тела запросов
-  headers:           # заголовки
-  securitySchemes:   # схемы аутентификации
-  links:             # связи между операциями
-  callbacks:         # колбэки (webhooks в OAS 3.0)
-  examples:          # примеры данных
-  pathItems:         # OAS 3.1: переиспользуемые path items
+  requestBodies: {}
+  headers: {}
+  securitySchemes: {}
+  links: {}
+  callbacks: {}      # callbacks операций
+  examples: {}
+  pathItems: {}      # переиспользуемые Path Item в OAS 3.1
 ```
+
+В обеих операциях можно включить `{ $ref: "#/components/parameters/IdParam" }` элементом массива `parameters`, а `{ $ref: "#/components/responses/NotFound" }` значением `responses."404"`.
 
 ---
 
 <a id="q7"></a>
 
 ## Q7. Что такое Swagger UI и как он работает?
+
+```text
+Swagger UI открыт на https://docs.example.com, а servers в загруженном OAS
+указывает https://api.example.com. Спецификация доступна, кнопка Try it out
+включена, прокси для запросов не настроен. Откуда и куда пойдёт запрос
+и какая настройка браузерного взаимодействия важна?
+```
 
 **Swagger UI** — это веб-приложение (статичная страница на JS), которое превращает «сырой» OpenAPI-документ в интерактивную страницу с живыми кнопками. Спецификацию в JSON неудобно читать человеку — Swagger UI делает её наглядной и сразу пригодной для ручного тестирования.
 
@@ -292,9 +373,17 @@ springdoc:
 
 ## Q8. springdoc-openapi: зависимость и автоконфигурация
 
-**springdoc-openapi** — библиотека, которая автоматически генерирует OpenAPI 3.x документацию из кода Spring Boot-приложения (подход code-first). Достаточно добавить стартер — и на старте приложения она просканирует контроллеры и поднимет Swagger UI, без отдельного YAML-файла.
+```text
+Spring Boot 3.4.x, приложение на Spring MVC с аннотированными контроллерами,
+springdoc 2.7.0. Нужны JSON с описанием API и Swagger UI, отдельного OAS-файла нет.
+Какой стартер выбрать и из каких данных строится описание?
+```
 
-Зависимости (Spring Boot 3.x / OAS 3.1):
+**springdoc-openapi** – библиотека, которая автоматически генерирует OpenAPI 3.x документацию из кода Spring Boot-приложения (подход code-first). Стартер с суффиксом `-ui` подключает Swagger UI и публикацию документа. Стартер с суффиксом `-api` подходит, если нужен только документ.
+
+В примерах используются Spring Boot `3.4.x` и springdoc `2.7.0`. Для явного выбора OAS 3.1 укажите `springdoc.api-docs.version=openapi_3_1`. Для других веток Boot используйте матрицу совместимости. [Springdoc v2](https://springdoc.org/v2/) · [Свойства springdoc](https://springdoc.org/v2/properties.html).
+
+Зависимости для MVC:
 ```xml
 <!-- Maven -->
 <dependency>
@@ -318,13 +407,19 @@ implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:2.7.0'
 </dependency>
 ```
 
-Почему не нужен дополнительный код: автоконфигурация на старте сканирует `@RestController`, `@RequestMapping`, `@GetMapping` и т.п., читает типы параметров и возвращаемых значений (DTO) и строит спецификацию по ним. Аннотации (`@Operation`, `@Schema` и др.) нужны только чтобы **обогатить** документацию описаниями и примерами — для базовой работоспособности они не обязательны.
+Почему не нужен дополнительный код: springdoc при построении документа учитывает `@RestController`, `@RequestMapping`, `@GetMapping` и т.п., читает типы параметров и возвращаемых значений (DTO) и строит спецификацию по ним. Аннотации (`@Operation`, `@Schema` и др.) нужны только чтобы **обогатить** документацию описаниями и примерами – для базовой работоспособности они не обязательны.
 
 ---
 
 <a id="q9"></a>
 
 ## Q9. Как подключить springdoc-openapi к Spring Boot проекту?
+
+```text
+Spring Boot 3.4.x, MVC, springdoc 2.7.0. UI-стартер уже подключён, используются
+пути по умолчанию, ограничений доступа нет. Нужно задать заголовок и контакты
+и включить в документ только /api/**. Где задаются эти две настройки?
+```
 
 Минимум — одна зависимость: после неё документация и Swagger UI уже работают. Остальное (бин `OpenAPI`, настройки в `application.yml`) — это тонкая настройка под себя.
 
@@ -361,6 +456,7 @@ springdoc:
     operations-sorter: alpha
   api-docs:
     enabled: true
+    version: openapi_3_1
   show-actuator: false
   packages-to-scan: com.example.api
   paths-to-match: /api/**
@@ -371,6 +467,12 @@ springdoc:
 <a id="q10"></a>
 
 ## Q10. Аннотация @Operation: назначение и параметры
+
+```text
+В springdoc 2.7.0 метод GET /users/{id} уже описан по типам и mapping.
+Нужно добавить краткое описание, стабильный operationId и тег Users,
+сохранив путь и HTTP-метод. Что для этого меняют?
+```
 
 `@Operation` навешивают на метод контроллера, чтобы описать одну HTTP-операцию (метод + путь) человеческим языком: что она делает, как называется в codegen, в какую группу попадает. Без неё springdoc возьмёт лишь имя метода и типы — `@Operation` добавляет смысл поверх этого.
 
@@ -391,7 +493,7 @@ public UserDto getUser(@PathVariable Long id) { ... }
 ```
 
 Ключевые параметры:
-- `summary` — краткое описание (до 120 символов)
+- `summary` – краткое описание. Лимит длины может вводить команда через линтер
 - `description` — подробное описание (Markdown поддерживается)
 - `operationId` — уникальный идентификатор (важен для codegen)
 - `tags` — группировка операций
@@ -402,6 +504,12 @@ public UserDto getUser(@PathVariable Long id) { ... }
 <a id="q11"></a>
 
 ## Q11. Аннотации @Parameter и @Schema
+
+```text
+Spring MVC и springdoc 2.7.0. GET /users принимает query-параметр page,
+возвращает UserDto с email и получает пользователя из контекста безопасности.
+Как описать page, уточнить формат email и исключить служебный аргумент?
+```
 
 Это две разные «зоны ответственности»: `@Parameter` описывает **входной параметр операции** (query/path/header), а `@Schema` — **поле модели данных** (DTO) или ограничения типа. Грубо: `@Parameter` — про сигнатуру эндпоинта, `@Schema` — про структуру JSON.
 
@@ -449,7 +557,13 @@ public class UserDto {
 
 ## Q12. Аннотация @ApiResponse и @ApiResponses
 
-`@ApiResponse` описывает один возможный исход операции — конкретный HTTP-код вместе с телом, схемой и заголовками. `@ApiResponses` — это просто контейнер для нескольких `@ApiResponse`, потому что у операции исходов обычно несколько (`201`, `400`, `409`). Главная польза — задокументировать **ошибочные** ответы, а не только happy path: springdoc сам угадает успешный код по возвращаемому типу, а 4xx/5xx нужно описывать явно.
+```text
+Spring MVC и springdoc 2.7.0. POST /users динамически возвращает 201 с UserDto
+и Location, 400 с Problem Details или 409 без тела. Как описать все три исхода
+и от чего зависит фактический статус ответа?
+```
+
+`@ApiResponse` описывает один возможный исход операции – конкретный HTTP-код вместе с телом, схемой и заголовками. `@ApiResponses` – это просто контейнер для нескольких `@ApiResponse`, потому что у операции исходов обычно несколько (`201`, `400`, `409`). Главная польза – задокументировать **ошибочные** ответы, а не только happy path: `ResponseEntity<UserDto>` указывает тип тела. Статус, выбираемый внутри метода, из этого типа не выводится. Фактический ответ задаёт контроллер или обработчик ошибки.
 
 `@ApiResponse` описывает возможный HTTP-ответ:
 
@@ -464,7 +578,7 @@ public class UserDto {
             schema = @Schema(implementation = UserDto.class),
             examples = @ExampleObject(
                 name = "example",
-                value = """{"id": 1, "email": "user@example.com"}"""
+                value = "{\"id\":1,\"email\":\"user@example.com\"}"
             )
         ),
         headers = @Header(
@@ -473,8 +587,10 @@ public class UserDto {
         )
     ),
     @ApiResponse(responseCode = "400", description = "Невалидные данные",
-        content = @Content(schema = @Schema(implementation = ProblemDetail.class))),
-    @ApiResponse(responseCode = "409", description = "Email уже занят")
+        content = @Content(mediaType = "application/problem+json",
+            schema = @Schema(implementation = ProblemDetail.class))),
+    @ApiResponse(responseCode = "409", description = "Email уже занят",
+        content = @Content)
 })
 @PostMapping("/users")
 public ResponseEntity<UserDto> createUser(@RequestBody @Valid CreateUserRequest req) { ... }
@@ -488,6 +604,12 @@ public ResponseEntity<UserDto> createUser(@RequestBody @Valid CreateUserRequest 
 
 ## Q13. Аннотации @Tag и @Tags для группировки
 
+```text
+В одном OpenAPI-документе GET /users должен отображаться в разделе Users,
+а DELETE /users/{id} в разделах Users и Admin. Дополнительные JSON-документы
+не нужны. Как задать группировку и метаданные разделов в springdoc 2.7.0?
+```
+
 `@Tag` объединяет операции в логические разделы Swagger UI (например, «Users», «Orders») — это визуальная группировка внутри одной спецификации, не путать с `GroupedOpenApi`, который делит документацию на отдельные документы (см. Q23). Обычно `@Tag` вешают на контроллер, и все его методы попадают в одну группу.
 
 `@Tag` группирует операции в Swagger UI:
@@ -499,12 +621,14 @@ public ResponseEntity<UserDto> createUser(@RequestBody @Valid CreateUserRequest 
 @RequestMapping("/api/users")
 public class UserController { ... }
 
-// На уровне метода (переопределение)
+// Вариант разметки операции в контроллере
 @Tag(name = "Admin", description = "Административные операции")
 @Operation(tags = {"Users", "Admin"})
-@DeleteMapping("/users/{id}")
+@DeleteMapping("/{id}")
 public void deleteUser(@PathVariable Long id) { ... }
 ```
+
+`@Tags` позволяет объявить несколько `@Tag`. Для проверки итоговой группировки смотрите массив `tags` у операции в опубликованном документе.
 
 Глобальные теги в бине `OpenAPI` удобны для общего описания групп и их порядка в спецификации. Порядок в Swagger UI зависит также от настроек интерфейса, в частности `tagsSorter`.
 
@@ -523,7 +647,13 @@ public OpenAPI customOpenAPI() {
 
 ## Q14. @SecurityScheme и @SecurityRequirement
 
-Документирование безопасности — это два шага: сначала **объявить** способ аутентификации, потом **применить** его. `@SecurityScheme` объявляет схему (как именно клиент аутентифицируется: Bearer JWT, OAuth2, Basic), а `@SecurityRequirement` указывает, что конкретная операция (или всё API) требует эту схему. Без второй аннотации Swagger UI знает о существовании схемы, но не показывает у эндпоинта замок и не подставляет токен.
+```text
+OAS 3.1.2 и springdoc 2.7.0. /users/me требует JWT в Authorization,
+а /health открыта. В документе уже объявлена HTTP-схема BearerAuth, глобального
+security нет. Что требуется в описании операции и что обязано проверить приложение?
+```
+
+Документирование безопасности – это два шага: сначала **объявить** способ аутентификации, потом **применить** его. `@SecurityScheme` объявляет схему (как именно клиент аутентифицируется: Bearer JWT, OAuth2, Basic), а `@SecurityRequirement` указывает, что конкретная операция (или всё API) требует эту схему. Схему подключают на уровне операции или всего API. Добавление токена зависит от действующего `security` для операции и от настроек Swagger UI.
 
 Шаг 1 — объявление схемы на уровне приложения:
 
@@ -565,6 +695,8 @@ public UserDto getCurrentUser() { ... }
 new OpenAPI().security(List.of(new SecurityRequirement().addList("BearerAuth")));
 ```
 
+Массив `security` перечисляет альтернативы. Несколько имён в одном объекте требования означают, что нужны все перечисленные схемы. Пустой массив на операции снимает глобальное требование в описании. [OAS 3.1.2, Security Requirement Object](https://spec.openapis.org/oas/v3.1.2.html#security-requirement-object).
+
 **Важно:** обе аннотации влияют только на документацию. Реальную защиту обеспечивает Spring Security — `@SecurityScheme` лишь описывает, как клиенту авторизоваться.
 
 ---
@@ -572,6 +704,13 @@ new OpenAPI().security(List.of(new SecurityRequirement().addList("BearerAuth")))
 <a id="q15"></a>
 
 ## Q15. springdoc + Spring Security: как настроить доступ к документации?
+
+```text
+Внутренний профиль Spring MVC, springdoc 2.7.0, пути по умолчанию и одна цепочка
+Spring Security. UI, assets и JSON должны открываться сотрудникам в закрытой
+среде без входа в приложение, прикладные API требуют аутентификации.
+Какие маршруты учесть, включая запрос конфигурации Swagger UI?
+```
 
 Суть проблемы: когда в проекте включён Spring Security, `anyRequest().authenticated()` закрывает в том числе служебные пути Swagger, и вместо документации вы получаете 401/редирект на логин. Решение — явно открыть пути документации в цепочке фильтров.
 
@@ -587,7 +726,9 @@ public class SecurityConfig {
         http.authorizeHttpRequests(auth -> auth
             // Открыть документацию
             .requestMatchers(
+                "/v3/api-docs",
                 "/v3/api-docs/**",
+                "/v3/api-docs.yaml",
                 "/swagger-ui/**",
                 "/swagger-ui.html"
             ).permitAll()
@@ -608,7 +749,7 @@ springdoc:
     enabled: false
 ```
 
-Компромисс, если документация всё же нужна снаружи: закрыть её basic-аутентификацией или ограничить по IP/сети через nginx — тогда она доступна только команде, а не публике.
+Для ограниченной аудитории примените действующую аутентификацию и проверку полномочий к UI, его ресурсам, `/v3/api-docs/swagger-config`, JSON и YAML. При переопределении путей сверяйте фактические запросы UI и выбранную цепочку фильтров. [Свойства springdoc v2](https://springdoc.org/v2/properties.html).
 
 ---
 
@@ -616,7 +757,13 @@ springdoc:
 
 ## Q16. Contract-first подход: определение и преимущества
 
-**Contract-first** (он же API-first): сначала пишут OpenAPI-спецификацию (`openapi.yaml`) как первичный артефакт, и уже из неё генерируют код. Спецификация здесь — не побочный продукт, а отправная точка и единственный источник правды.
+```text
+Три команды согласуют новый HTTP API до реализации. Клиент на TypeScript
+должен начать работу до готовности сервера на Java. Как организовать работу
+с контрактом и что проверять после генерации интерфейсов?
+```
+
+В этом API-first процессе сначала пишут OpenAPI-спецификацию (`openapi.yaml`) как первичный артефакт, и уже из неё генерируют код. Спецификация служит первичным артефактом для согласования изменений, генерации и проверки.
 
 Процесс:
 1. Команды согласуют `openapi.yaml` (ревьюят его как обычный код в PR).
@@ -629,13 +776,19 @@ springdoc:
 - **Единый источник правды** — API определяет спецификация, а не текущее состояние кода; меньше расхождений между «как задумано» и «как реализовано».
 - **Стабильный контракт** — изменить API нельзя случайно: нужно осознанно поправить спецификацию, что заметно в ревью.
 - **Лучшее проектирование** — API сначала продумывают, а не позволяют ему стихийно «вырасти» из реализации.
-- **Автоматическая валидация** — генераторы создают код проверки запросов по схеме «из коробки».
+- **Валидация** зависит от генератора и приложения. Генерируемые аннотации полезны при включённой проверке на сервере. Сериализацию, статусы и ошибки проверяют отдельными тестами.
 
 ---
 
 <a id="q17"></a>
 
 ## Q17. Code-first подход: определение и компромиссы
+
+```text
+В Spring MVC команды меняют контроллеры и DTO, а описание springdoc получают
+на тестовом экземпляре. Отдельный YAML вручную не ведут. Какой это подход
+и какой риск остаётся при смене сериализации DTO?
+```
 
 **Code-first** — обратный подход: первичен код контроллеров, а спецификация генерируется из него автоматически (`springdoc-openapi`). Спецификация здесь — производная от кода, а не наоборот.
 
@@ -658,6 +811,12 @@ springdoc:
 
 ## Q18. Contract-first vs Code-first: когда что выбирать?
 
+```text
+Публичное API проектируют до кода: внешние потребители работают параллельно,
+формат меняют через ревью. Внутренний прототип разрабатывает одна команда,
+и он меняется каждый день. Как выбрать источник контракта в каждом случае?
+```
+
 Эмпирическое правило одной фразой: чем больше **внешних** потребителей и чем критичнее стабильность контракта — тем сильнее перевешивает contract-first; чем меньше команда и важнее скорость — тем уместнее code-first.
 
 | Критерий | Contract-first | Code-first |
@@ -678,12 +837,18 @@ springdoc:
 
 ## Q19. openapi-generator: что это и как использовать?
 
+```text
+Дан согласованный openapi.yaml. Для него нужен Java SDK с RestTemplate;
+при изменениях API сборка должна воспроизводить генерацию. Что нужно
+передать OpenAPI Generator и какой результат он создаст?
+```
+
 **openapi-generator** — инструмент, который по OpenAPI-спецификации генерирует код: клиентские SDK, серверные стабы, модели данных. Это рабочая лошадка contract-first подхода (см. Q16): спецификация на входе, готовый код на выходе. Поддерживает 50+ языков и фреймворков, что и делает контракт по-настоящему language-agnostic.
 
 Установка и использование CLI:
 ```bash
-# Через npm
-npm install @openapitools/openapi-generator-cli -g
+# После установки CLI-обёртки закрепить версию генератора
+openapi-generator-cli version-manager set 7.10.0
 
 # Генерация Java-клиента
 openapi-generator-cli generate \
@@ -724,7 +889,13 @@ openapi-generator-cli generate \
 
 ## Q20. Генерация серверных стабов через openapi-generator
 
-Ключевая идея серверной генерации: генератор создаёт не контроллеры целиком, а **интерфейсы** (с готовыми аннотациями `@RequestMapping` и сигнатурами методов из `operationId`), которые вы реализуете своим кодом. Так контракт (интерфейс) генерируется, а бизнес-логика остаётся вашей и не перезатирается.
+```text
+OpenAPI Generator 7.10.0, генератор spring, цель Spring Boot 3.
+Нужны API-интерфейсы и модели, контроллер пишет команда. После правки контракта
+меняются Java-сигнатура и ожидаемый HTTP-статус. Какие проверки заметят эти изменения?
+```
+
+Ключевая идея серверной генерации: в режиме `interfaceOnly=true` генератор `spring` создаёт **интерфейсы** (с готовыми аннотациями `@RequestMapping` и сигнатурами методов из `operationId`), которые вы реализуете своим кодом. Так контракт (интерфейс) генерируется, а бизнес-логика остаётся вашей и не перезатирается.
 
 Генератор `spring` создаёт интерфейсы под реализацию:
 
@@ -733,15 +904,12 @@ openapi-generator-cli generate \
   -i openapi.yaml \
   -g spring \
   -o ./server \
-  --additional-properties \
-    interfaceOnly=true,\
-    useSpringBoot3=true,\
-    useTags=true,\
-    apiPackage=com.example.api,\
-    modelPackage=com.example.model
+  --api-package com.example.api \
+  --model-package com.example.model \
+  --additional-properties interfaceOnly=true,useSpringBoot3=true,useTags=true
 ```
 
-Параметр `interfaceOnly=true` генерирует только интерфейсы без реализации.
+`interfaceOnly=true` исключает генерируемый контроллер. API-интерфейсы и модели остаются. `useSpringBoot3=true` выбирает Jakarta-вариант импортов. `skipDefaultInterface=true` позволяет требовать явной реализации методов, для которых иначе создавались бы дефолтные реализации. [OpenAPI Generator 7.10.0, spring](https://github.com/OpenAPITools/openapi-generator/blob/v7.10.0/docs/generators/spring.md).
 
 Реализация:
 ```java
@@ -764,6 +932,13 @@ public class UsersApiController implements UsersApi {
 
 ## Q21. springdoc с Spring WebFlux / реактивным API
 
+```text
+Spring Boot 3.4.x, приложение на WebFlux, springdoc 2.7.0.
+Есть аннотированный GET с Mono<UserDto>, поток SSE с text/event-stream
+и маршрут GET /users/{id} через RouterFunction. Какие артефакт и метаданные
+нужны для документации этих трёх случаев?
+```
+
 springdoc поддерживает реактивный стек, но через **отдельный стартер** (`-webflux-ui` вместо `-webmvc-ui`) — это первое, что нужно поменять при переходе на WebFlux. Дальше работа аннотированных контроллеров почти не отличается от MVC; реактивные обёртки springdoc «разворачивает» сам.
 
 Зависимость для реактивных приложений:
@@ -777,11 +952,11 @@ springdoc поддерживает реактивный стек, но чере�
 ```
 
 Реактивные типы springdoc разворачивает в их «полезную нагрузку» — в схему попадает `T`, а не обёртка:
-- `Mono<T>` → обычный объект `T`
-- `Flux<T>` → массив `T`
-- `ServerSentEvent<T>` → поток `text/event-stream`
+- `Mono<T>` обычно описывается схемой тела `T`.
+- `Flux<T>` с обычным JSON-ответом может описываться массивом. Для потоковой передачи явно задайте media type и проверьте итоговую схему.
+- Для SSE явно объявите `produces = MediaType.TEXT_EVENT_STREAM_VALUE` и опишите полезную нагрузку событий. Реактивная обёртка сама по себе не закрепляет формат HTTP-ответа.
 
-**Подводный камень:** автоматика работает для аннотированных `@RestController`. А вот функциональные эндпоинты (Router Functions) springdoc не видит «бесплатно» — у них нет аннотаций, которые он сканирует, — поэтому их описывают вручную через `@RouterOperation`:
+**Подводный камень:** автоматика работает для аннотированных `@RestController`. Для Router Functions можно добавить `@RouterOperation`/`@RouterOperations` или документировать маршруты через DSL springdoc. Для аннотации укажите данные, однозначно связывающие её с маршрутом, и `operationId`. [Springdoc v2, функциональные эндпоинты](https://springdoc.org/v2/).
 
 ```java
 // Документирование через RouterOperation
@@ -796,7 +971,6 @@ springdoc поддерживает реактивный стек, но чере�
 public RouterFunction<ServerResponse> routes(UserHandler handler) {
     return route()
         .GET("/users/{id}", handler::getUser)
-        .POST("/users", handler::createUser)
         .build();
 }
 ```
@@ -807,17 +981,28 @@ public RouterFunction<ServerResponse> routes(UserHandler handler) {
 
 ## Q22. Кастомизация springdoc: OpenApiCustomizer
 
-`OpenApiCustomizer` — это хук, который springdoc вызывает **после** того, как построил спецификацию из аннотаций, давая вам код-доступ к готовому объекту `OpenAPI`. Нужен, когда что-то невозможно или неудобно выразить аннотациями: добавить общий заголовок ко всем операциям, отсортировать теги, дописать поля массово. Бин просто публикуют — springdoc подхватит его автоматически.
+```text
+springdoc 2.7.0 формирует основной документ и две группы. В каждый документ
+нужно добавить необязательный X-Request-ID. Все параметры в примере объявлены
+на уровне операций напрямую. У операций с таким заголовком нужно сохранить его.
+Как выбрать область хука и когда он меняет объект OpenAPI?
+```
+
+`OpenApiCustomizer` – это хук, который springdoc вызывает **после** того, как построил спецификацию из аннотаций, давая вам код-доступ к готовому объекту `OpenAPI`. Нужен, когда что-то невозможно или неудобно выразить аннотациями: добавить общий заголовок ко всем операциям, отсортировать теги, дописать поля массово. Бин `OpenApiCustomizer` применяется к основному документу. Для отдельной группы передайте хук через `addOpenApiCustomizer`. Для основного документа и всех групп используйте бин `GlobalOpenApiCustomizer`. [Springdoc v2](https://springdoc.org/v2/).
 
 Сценарий применения — программная правка готового объекта `OpenAPI`:
 
 ```java
 @Bean
-public OpenApiCustomizer globalHeaderCustomizer() {
+public GlobalOpenApiCustomizer requestIdCustomizer() {
     return openApi -> {
-        // Добавить глобальный заголовок ко всем операциям
+        if (openApi.getPaths() == null) return;
         openApi.getPaths().values().forEach(pathItem ->
-            pathItem.readOperations().forEach(operation ->
+            pathItem.readOperations().stream()
+                .filter(op -> op.getParameters() == null || op.getParameters().stream()
+                    .noneMatch(p -> "header".equals(p.getIn())
+                        && "X-Request-ID".equalsIgnoreCase(p.getName())))
+                .forEach(operation ->
                 operation.addParametersItem(
                     new Parameter()
                         .name("X-Request-ID")
@@ -847,6 +1032,12 @@ public OpenApiCustomizer sortTagsCustomizer() {
 <a id="q23"></a>
 
 ## Q23. GroupedOpenApi: разбивка документации на группы
+
+```text
+springdoc 2.7.0. /api/public/** и /api/admin/** нужны в двух отдельных
+OpenAPI-документах с разными URL. UI должен уметь переключать документы.
+Как разделить наборы операций и какую роль здесь играют теги?
+```
 
 `GroupedOpenApi` делит одно приложение на **несколько независимых OpenAPI-документов**, каждый со своим URL и своим набором путей. В отличие от `@Tag` (который лишь группирует операции внутри одного документа, см. Q13), здесь это физически разные спецификации — типичные кейсы: разделить public/admin API, версии v1/v2 (см. Q26), внутреннее и внешнее.
 
@@ -881,7 +1072,7 @@ public class OpenApiGroupConfig {
 
 В Swagger UI появится выпадающий список групп. Каждая группа доступна по своему URL: `/v3/api-docs/public`, `/v3/api-docs/admin`.
 
-Настройка в `application.yml`:
+Для этих бинов springdoc формирует список групп. При явной конфигурации источников UI можно также перечислить URL в `application.yml`:
 ```yaml
 springdoc:
   swagger-ui:
@@ -898,7 +1089,14 @@ springdoc:
 
 ## Q24. Валидация входящих запросов по схеме: @Valid и @Validated
 
-Удобство springdoc в том, что **одни и те же** аннотации Bean Validation (`@NotNull`, `@Size`, `@Min`…) работают сразу на два фронта: в рантайме их проверяет Spring (отклоняет невалидный запрос с 400), а springdoc заодно переносит их в OpenAPI-схему как ограничения (`minLength`, `minimum` и т.п.). Одно ограничение — и валидация, и документация, без дублирования.
+```text
+Spring MVC, Boot 3.4.x, springdoc 2.7.0, подключён Jakarta Bean Validation.
+Для POST /users аннотация документации обещает имя длиной от двух символов.
+Клиент передал name="A", остальные поля валидны. Какая конфигурация проверяет это в рантайме
+и когда можно ожидать 400?
+```
+
+В Spring MVC проверка тела запускается через Bean Validation. Описание ограничения в OpenAPI полезно клиентам и инструментам. Условия фактической проверки задают отдельно.
 
 Bean Validation в связке с OpenAPI-аннотациями:
 
@@ -934,13 +1132,19 @@ public ResponseEntity<UserDto> createUser(
 </dependency>
 ```
 
-`springdoc-openapi` автоматически читает `@NotNull`, `@Size`, `@Min`, `@Max`, `@Pattern` и переносит их в OpenAPI-схему.
+`@Size(min = 2)` и `@Valid @RequestBody` отклонят имя `"A"` при активной Bean Validation. По умолчанию ошибка валидации тела даёт HTTP 400. `@Schema(minLength = 2)` только описывает ограничение. `@Validated` позволяет выбрать группы Bean Validation. Поддерживаемые аннотации springdoc и Swagger Core отражают в схеме, но выбранные группы и прикладные проверки нужно сверять с опубликованным контрактом.
 
 ---
 
 <a id="q25"></a>
 
 ## Q25. Spectral: линтинг OpenAPI-спецификаций
+
+```text
+В PR меняют OAS 3.1.2. Политика требует summary для HTTP-операции в paths.
+У Path Item есть общая секция parameters, у get нет summary. Что должен
+проверить линтер и какое нарушение должно остановить CI?
+```
 
 **Spectral** — линтер OpenAPI/AsyncAPI от Stoplight: то же, что ESLint для кода, только для спецификации. Он проверяет документ по правилам (встроенным и своим) и помогает держать единый стиль во всех API: у каждой операции есть `summary`, нет «забытых» полей, соблюдены гайдлайны компании. Главное применение — гейт в CI, чтобы плохая спецификация не доезжала до мерджа.
 
@@ -955,7 +1159,7 @@ spectral lint openapi.yaml
 spectral lint openapi.yaml --ruleset .spectral.yml
 ```
 
-Пример правил в `.spectral.yml`:
+Пример правил в `.spectral.yml`. Алиас `#OperationObject` выбирает операции из `paths`, включая `get`, и пропускает общие `parameters`. Отсутствующий у `get` `summary` даёт ошибку. [Правила Spectral OAS](https://github.com/stoplightio/spectral/blob/develop/packages/rulesets/src/oas/index.ts).
 ```yaml
 extends: ["spectral:oas"]  # встроенные правила OAS
 
@@ -963,7 +1167,7 @@ rules:
   operation-summary:
     description: "Каждая операция должна иметь summary"
     severity: error
-    given: "$.paths[*][*]"
+    given: "#OperationObject"
     then:
       field: summary
       function: truthy
@@ -989,6 +1193,12 @@ rules:
 
 ## Q26. Версионирование API: /v1/ vs заголовки
 
+```text
+Два GET /api/users имеют один URL, но разные ответы на Accept-Version: v1
+и Accept-Version: v2. Общий HTTP-кэш может переиспользовать ответы.
+Как различить представления в кэше и что изменится при переносе версии в путь?
+```
+
 Версионирование позволяет поддерживать старых клиентов при несовместимых изменениях API. Версию передают в пути, query-параметре, заголовке или media type. Выбор влияет на маршрутизацию, документацию и ключи кэша; универсального обязательного способа нет.
 
 **1. URI Path:**
@@ -1005,14 +1215,14 @@ GET /api/users
 Accept-Version: v2
 ```
 - URL не меняется; обработчик и кэш должны учитывать заголовок версии
-- В OpenAPI: параметр типа `header`
+- В OpenAPI: параметр с `in: header` для собственного заголовка `Accept-Version`.
 
 **3. Content Negotiation (Media Type):**
 ```
 Accept: application/vnd.example.v2+json
 ```
 - Версия задаётся в типе представления; клиент и кэш должны учитывать `Accept`
-- Поддерживается через `produces` в контроллере
+- Представления в OAS описывают ключами media type в `content` ответа. `Accept` как параметр `in: header` будет проигнорирован по OAS. В Spring MVC условия на media type задают через `produces`.
 
 **4. Query Parameter:**
 ```
@@ -1042,6 +1252,13 @@ public GroupedOpenApi v2Api() {
 <a id="q27"></a>
 
 ## Q27. discriminator и полиморфизм: oneOf / anyOf / allOf
+
+```text
+OAS 3.1.2. Две объектные схемы A и B требуют соответственно поля a и b
+типа integer. Дополнительные поля разрешены. Объект {"kind":"A","a":1,"b":2} проверяют
+через allOf, anyOf и oneOf из A и B. При oneOf задан discriminator по kind с mapping A → схема A.
+Рассматривайте результат проверки схем, а не выбор Java-класса.
+```
 
 В OpenAPI нет ключевого слова «наследование» — полиморфизм собирают из трёх композиторов схем. Запомнить их проще через аналогию с логикой: `allOf` = И (объект удовлетворяет всем схемам; генераторы могут представить это как наследование), `oneOf` = исключающее ИЛИ (ровно одна схема), `anyOf` = ИЛИ (одна или несколько).
 
@@ -1076,7 +1293,7 @@ schemas:
 
 **`anyOf`** — объект подходит под одну или несколько схем (валиден, если совпала хотя бы одна).
 
-Зачем нужен `discriminator`: при `oneOf` клиенту иначе пришлось бы перебором угадывать, какой именно вариант пришёл. `discriminator` явно говорит: «смотри на поле `type` — его значение определяет конкретную схему». Генераторы кода используют это, чтобы построить иерархию классов и десериализовать JSON в правильный подтип.
+В сценарии объект удовлетворяет обеим схемам. `allOf` и `anyOf` его принимают, `oneOf` отклоняет. `discriminator` помогает выбрать ожидаемый подтип при десериализации. Он не меняет результат проверки схем. Чтобы ветки `Payment` были взаимоисключающими, добавьте в обе `required: [type]` и разные `const` для `type` в OAS 3.1. Java-наследование и конкретное поведение десериализации зависят от генератора и Jackson. [OAS 3.1.2, Discriminator Object](https://spec.openapis.org/oas/v3.1.2.html#discriminator-object).
 
 В Java/springdoc:
 ```java
@@ -1085,7 +1302,8 @@ schemas:
     @JsonSubTypes.Type(value = CardPayment.class, name = "card"),
     @JsonSubTypes.Type(value = CashPayment.class, name = "cash")
 })
-@Schema(oneOf = {CardPayment.class, CashPayment.class})
+@Schema(oneOf = {CardPayment.class, CashPayment.class},
+    discriminatorProperty = "type")
 public abstract class Payment { ... }
 ```
 
@@ -1094,6 +1312,12 @@ public abstract class Payment { ... }
 <a id="q28"></a>
 
 ## Q28. $ref: переиспользование компонентов спецификации
+
+```text
+OAS 3.1.2. В schema ответа расположен $ref на строковую схему с minLength: 3,
+рядом с $ref задан maxLength: 5. В отдельном Reference Object для response
+рядом с $ref задано content для замены тела. Что произойдёт в каждом месте?
+```
 
 `$ref` — это «указатель» на другой кусок спецификации (на основе JSON Reference). Вместо того чтобы копировать одну и ту же схему или ответ в десяток мест, вы определяете объект один раз (обычно в `components`, см. Q6) и ссылаетесь на него. Это убирает дублирование и держит контракт согласованным: правка в одном месте применяется везде.
 
@@ -1107,6 +1331,7 @@ paths:
         - $ref: "#/components/parameters/IdParam"     # локальная ссылка
       responses:
         "200":
+          description: "Пользователь"
           content:
             application/json:
               schema:
@@ -1118,11 +1343,16 @@ paths:
     get:
       parameters:
         - $ref: "#/components/parameters/IdParam"     # повторное использование
+      responses:
+        "200": { description: "Заказ" }
+        "404": { $ref: "#/components/responses/NotFound" }
 ```
+
+В Schema Object OAS 3.1 соседнее `maxLength` действует вместе с ограничениями схемы по `$ref`. Строка длиной 3–5 проходит при отсутствии других ограничений. В Reference Object ответа соседнее `content` игнорируется. В OAS 3.1 для Reference Object предусмотрены `summary` и `description`, где эти поля применимы к цели. У Reference Object в 3.0.4 дополнительные поля игнорируются. Относительная ссылка разрешается относительно базового URI. В схемах OAS 3.1 `$id` может задать новую базу. [OAS 3.1.2, Reference Object](https://spec.openapis.org/oas/v3.1.2.html#reference-object) · [OAS 3.0.4, Reference Object](https://spec.openapis.org/oas/v3.0.4.html#reference-object).
 
 Типы ссылок:
 - **Локальная** (`#/components/...`) — внутри документа
-- **Файловая** (`./schemas/user.yaml#/User`) — внешний файл, тот же сервер
+- **Файловая** (`./schemas/user.yaml#/User`) указывает на внешний документ относительно базового URI
 - **URL** (`https://example.com/schemas/user.yaml`) — удалённый ресурс
 
 Разбивка на файлы для больших спецификаций:
@@ -1143,17 +1373,27 @@ api/
 
 ## Q29. OpenAPI в CI/CD: generate-and-compare, contract testing
 
+```text
+В CI есть три риска: спецификация из текущего приложения отличается от эталона,
+новая публичная версия ломает клиентов и реальный ответ нарушает контракт.
+Какая проверка обнаружит каждый риск и что отдельно проверяет Spectral?
+```
+
 Цель этих практик одна — **не дать контракту измениться незаметно**. Спецификацию встраивают в пайплайн как полноценный артефакт с гейтами: проверяют, что код не разошёлся с эталоном, что изменения не ломают клиентов и что стиль соблюдён.
 
 **1. Generate-and-compare** — ловит расхождение кода и зафиксированной спецификации. Генерируем спецификацию из текущего кода и сравниваем с эталоном в репозитории; если разошлись — кто-то поменял API, не обновив контракт:
 ```bash
 # Генерация текущей спецификации
-curl http://localhost:8080/v3/api-docs > current.json
+curl --fail --silent --show-error http://localhost:8080/v3/api-docs -o current.json
 
 # Сравнение с зафиксированной версией
-diff expected-openapi.json current.json
+jq -S . expected-openapi.json > expected.sorted.json
+jq -S . current.json > current.sorted.json
+diff -u expected.sorted.json current.sorted.json
 # Если есть отличия — сборка падает
 ```
+
+Сортировка ключей устраняет различия порядка полей объекта. Порядок массивов сохраняется. Если документ содержит нестабильные значения окружения, нормализуйте их по согласованной политике.
 
 **2. Backward compatibility check с `openapi-diff`:**
 ```bash
@@ -1174,8 +1414,10 @@ docker run --rm \
 ```yaml
 - name: Generate client
   if: steps.diff.outputs.changed == 'true'
-  run: openapi-generator-cli generate ...
+  run: openapi-generator-cli generate -i openapi.yaml -g java -o target/client
 ```
+
+Эти гейты проверяют документы и артефакты. Отдельный тест отправляет HTTP-запрос приложению и проверяет статус, media type и тело. Например, при обещанном `201` фактический `200` обнаружится тестом поведения, даже если документы совпали.
 
 ---
 
@@ -1183,13 +1425,18 @@ docker run --rm \
 
 ## Q30. Contract testing с Pact: как соотносится с OpenAPI?
 
+```text
+Спецификация описывает GET /users/{id} и DELETE /users/{id}. Pact потребителя
+записал только GET /users/1 с ответом 200. Верификация Pact прошла.
+Что она подтверждает и какой контракт DELETE можно из этого вывести?
+```
+
 **Contract Testing** проверяет, что потребитель (consumer) и поставщик (provider) API понимают друг друга, без поднятия обоих сервисов в одном тесте. Идея Pact — **consumer-driven**: потребитель записывает свои ожидания («я зову `GET /users/1` и жду такое тело»), а поставщик в своём пайплайне прогоняет эти ожидания против себя и падает, если сломал то, чем реально пользуются.
 
-**Pact** — самый популярный фреймворк для этого:
+Пример объявления взаимодействия в Pact JVM с JUnit 5. `@PactTestFor` задают на тесте или тестовом классе, `@Pact` на фабричном методе. Тест потребителя делает запрос к локальному mock-серверу, затем контракт проверяет поставщик. [Pact JVM, JUnit 5](https://docs.pact.io/implementation_guides/jvm/consumer/junit5).
 ```java
 // Consumer side: определяем ожидания
-@PactTestFor(providerName = "UserService")
-@Pact(consumer = "OrderService")
+@Pact(consumer = "OrderService", provider = "UserService")
 public RequestResponsePact createPact(PactDslWithProvider builder) {
     return builder
         .given("user 1 exists")
@@ -1218,7 +1465,13 @@ public RequestResponsePact createPact(PactDslWithProvider builder) {
 
 ## Q31. Документирование ошибок: ProblemDetail (RFC 7807)
 
-**Problem Details for HTTP APIs** — стандартный машиночитаемый формат тела ошибки для HTTP API. Формат описан в RFC 7807, а с 2023 года действует заменивший его RFC 9457 с тем же набором полей, поэтому в названиях классов и в обиходе часто остаётся старый номер. Проблема, которую он решает: без стандарта каждый сервис придумывает свою форму ошибки (`{"error": ...}`, `{"message": ...}`, `{"code": ...}`), и клиентам приходится разбирать их по-разному. RFC 7807 задаёт единый набор полей (`type`, `title`, `status`, `detail`, `instance`) с фиксированным media type `application/problem+json`. Класс `ProblemDetail` входит в Spring Framework 6, а Spring Boot 3 умеет использовать его для ответов об ошибках.
+```text
+Spring Boot 3.4.x, Spring MVC. При POST /users приложение возвращает HTTP 400,
+application/problem+json и поля type, title, status, detail, instance, errors.
+Какую роль играют ProblemDetail, RFC 9457 и расширение errors?
+```
+
+**Problem Details for HTTP APIs** задаёт машиночитаемое тело ошибки. В примере `errors` является прикладным расширением. Клиент получает HTTP-статус из самого ответа. Если тело содержит `status`, сервер указывает в нём тот же код. [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html#section-3). Формат описан в RFC 7807, а с 2023 года действует заменивший его RFC 9457 с тем же набором полей, поэтому в названиях классов и в обиходе часто остаётся старый номер. Проблема, которую он решает: без стандарта каждый сервис придумывает свою форму ошибки (`{"error": ...}`, `{"message": ...}`, `{"code": ...}`), и клиентам приходится разбирать их по-разному. RFC 7807 задаёт единый набор полей (`type`, `title`, `status`, `detail`, `instance`) с фиксированным media type `application/problem+json`. Класс `ProblemDetail` входит в Spring Framework 6, а Spring Boot 3 умеет использовать его для ответов об ошибках.
 
 Структура:
 ```json
@@ -1261,9 +1514,13 @@ spring:
 ```java
 @ApiResponse(
     responseCode = "400",
-    content = @Content(schema = @Schema(implementation = ProblemDetail.class))
+    description = "Некорректный запрос",
+    content = @Content(mediaType = "application/problem+json",
+        schema = @Schema(implementation = ProblemDetail.class))
 )
 ```
+
+Если клиенту обещан структурированный массив `errors`, явно задокументируйте его в отдельной схеме ответа. Схема базового `ProblemDetail` сама не описывает структуру вашего расширения.
 
 ---
 
@@ -1271,7 +1528,14 @@ spring:
 
 ## Q32. OAuth2 и Bearer token в Swagger UI
 
-Зачем это: если описать схему OAuth2 в спецификации, Swagger UI сам проведёт пользователя через authorization code flow (кнопка **Authorize** → редирект на authorization server → токен) и будет подставлять полученный токен в кнопку **Try it out**. То есть тестировать защищённые эндпоинты можно прямо из браузера, не добывая токен вручную через curl/Postman.
+```text
+Swagger UI с public OAuth2-клиентом авторизован для тестового API.
+В документе объявлены oauth2 (authorization code, scope read) и bearer (HTTP).
+GET /users требует только bearer. Достаточно ли войти через oauth2 в UI?
+Какие настройки нужны для применения OAuth2 к этой операции?
+```
+
+Swagger UI связывает авторизацию с именем схемы из действующего `security` операции. В условии токен, полученный для `oauth2`, сам не заполнит отдельную схему `bearer`. Чтобы использовать OAuth2 для `GET /users`, объявите требование к `oauth2` со scope `read` на операции или через наследуемый глобальный `security`.
 
 Объявление схем безопасности (OAuth2 + Bearer) в бине `OpenAPI`:
 
@@ -1299,7 +1563,7 @@ public OpenAPI openAPI() {
                 .bearerFormat("JWT")
             )
         )
-        .security(List.of(new SecurityRequirement().addList("bearer")));
+        .security(List.of(new SecurityRequirement().addList("oauth2", "read")));
 }
 ```
 
@@ -1309,17 +1573,24 @@ springdoc:
   swagger-ui:
     oauth:
       client-id: swagger-client
-      scopes: read,write
-    oauth2-redirect-url: http://localhost:8080/swagger-ui/oauth2-redirect.html
+      scopes: read
+      use-pkce-with-authorization-code-grant: true
+    oauth2-redirect-url: https://docs.example.com/swagger-ui/oauth2-redirect.html
 ```
 
-`oauth2-redirect-url` нужно добавить как разрешённый redirect URI в OAuth2 сервере.
+Зарегистрируйте точный `oauth2-redirect-url` для публичного клиента и настройте PKCE и разрешённые scopes у провайдера. Секрет клиента в браузерную конфигурацию не помещают. API проверяет токен и полномочия серверной конфигурацией. [Swagger UI OAuth2](https://swagger.io/docs/open-source-tools/swagger-ui/usage/oauth2/) · [Свойства Swagger UI в springdoc](https://springdoc.org/v2/ui-properties.html).
 
 ---
 
 <a id="q33"></a>
 
 ## Q33. Лучшие практики написания OpenAPI-спецификаций
+
+```text
+Ревью OAS 3.1.2. Две операции повторяют одну модель ошибки, у одной нет
+summary, у другой меняется operationId, который используют SDK. Какие правки
+улучшают сопровождение и какие проверки подтвердят совместимость?
+```
 
 Общая идея всех правил ниже: спецификация — это контракт и документация для людей и инструментов, поэтому она должна быть DRY (без дублирования), самодокументированной (описания и примеры) и проверяемой в CI. Сгруппировано по областям.
 
@@ -1330,7 +1601,7 @@ springdoc:
 - Давать стабильный уникальный `operationId`, если его используют генераторы; по OAS поле необязательно
 
 **Описания:**
-- Каждая операция должна иметь `summary` (краткое) и `description` (подробное)
+- Полезные `summary` и `description` улучшают документацию. Требования к их наличию можно закрепить в линтере.
 - Добавлять полезные `description` и примеры к неоднозначным полям
 - Документировать значимые коды ответов и схемы ошибок
 
@@ -1356,6 +1627,12 @@ springdoc:
 
 ## Q34. Callbacks vs Webhooks в OpenAPI 3.1
 
+```text
+Событие A приходит на URL из тела именно этого POST /subscribe.
+Событие B поставщик отправляет на заранее согласованный URL, без операции,
+к которой привязано его описание. Где описать A и B в OAS 3.1.2?
+```
+
 И `callbacks`, и `webhooks` описывают запросы, которые **сервер инициирует сам** (асинхронные out-of-band вызовы), но привязаны к разным точкам спецификации.
 
 **`callbacks`** — описываются внутри конкретной операции и связаны с ней. Это запрос, который сервер пошлёт клиенту **в ответ на ранее сделанный вызов** (например, клиент подписался через `POST /subscribe`, передав свой `callbackUrl`):
@@ -1368,8 +1645,12 @@ paths:
         content:
           application/json:
             schema:
+              type: object
+              required: [callbackUrl]
               properties:
                 callbackUrl: { type: string, format: uri }
+      responses:
+        "202": { description: "Подписка принята" }
       callbacks:
         onData:
           "{$request.body#/callbackUrl}":   # runtime-выражение
@@ -1404,6 +1685,12 @@ webhooks:
 
 ## Q35. API-first workflow: практический пайплайн с openapi-generator
 
+```text
+Команда хранит контракт в репозитории и использует OpenAPI Generator 7.10.0
+для Spring Boot 3. Потребители зависят от старой версии, а сервер может
+вернуть неверный статус при корректной Java-сигнатуре. Какие этапы нужны в CI?
+```
+
 **API-first** — спецификация `openapi.yaml` является единственным источником правды и хранится в репозитории; код сервера и клиентов генерируется из неё.
 
 Практический пайплайн:
@@ -1435,7 +1722,7 @@ Maven-конфигурация генерации на каждой сборке
 </plugin>
 ```
 
-Преимущество: спецификация не «отстаёт» от кода (как в code-first при забытых аннотациях), а frontend и backend стартуют параллельно сразу после согласования контракта.
+Согласованный контракт даёт frontend и backend общий вход для параллельной работы. Гейт совместимости сравнивает версии контракта. Контрактные тесты и проверка HTTP-ответов подтверждают, что код реализует согласованное поведение.
 
 ---
 
@@ -1443,9 +1730,15 @@ Maven-конфигурация генерации на каждой сборке
 
 ## Q36. Delegate pattern в openapi-generator: когда применять
 
+```text
+OpenAPI Generator 7.10.0, spring, библиотека spring-boot. Команда хочет
+получать контроллер и интерфейс делегата, а реализацию хранить вручную.
+Чем этот режим отличается от прямой реализации интерфейса API?
+```
+
 При регулярной генерации собственную реализацию держат отдельно от генерируемых файлов. Можно реализовать `XxxApi` напрямую с `interfaceOnly=true` или выбрать delegate pattern, если нужен дополнительный слой делегирования.
 
-**Delegate pattern** (`delegatePattern=true`) разрывает эту связь: генератор создаёт три артефакта:
+Для генератора `spring` версии 7.10.0 с библиотекой `spring-boot`, `delegatePattern=true` и `interfaceOnly=false` генератор создаёт три основных артефакта API:
 - `XxxApi` — интерфейс с дефолтными методами и аннотациями (генерируется, не трогаем).
 - `XxxApiController` — тонкий контроллер, делегирующий в `XxxApiDelegate` (генерируется).
 - `XxxApiDelegate` — интерфейс **без** Spring-аннотаций, который вы реализуете в своём бине.
@@ -1453,6 +1746,8 @@ Maven-конфигурация генерации на каждой сборке
 ```xml
 <configOptions>
     <delegatePattern>true</delegatePattern>
+    <interfaceOnly>false</interfaceOnly>
+    <useSpringBoot3>true</useSpringBoot3>
 </configOptions>
 ```
 
@@ -1474,12 +1769,18 @@ public class UsersApiDelegateImpl implements UsersApiDelegate {
 
 ## Q37. Кастомизация Mustache-шаблонов openapi-generator
 
+```text
+OpenAPI Generator 7.10.0, spring. Требуется единый заголовок в модели,
+штатной настройки для него нет. После повторной генерации изменение должно
+сохраниться. Как настроить шаблоны и что зафиксировать в проекте?
+```
+
 `openapi-generator` рендерит код по **Mustache-шаблонам**. Когда дефолтного вывода не хватает (свои аннотации, лицензионный заголовок, нестандартный базовый класс), шаблоны переопределяют, не форкая генератор.
 
 Шаги:
-1. Выгрузить эталонные шаблоны нужного генератора:
+1. Выгрузить эталонные шаблоны нужного генератора и библиотеки той же версии:
    ```bash
-   openapi-generator-cli author template -g spring -o ./templates
+   openapi-generator-cli author template -g spring --library spring-boot -o ./templates
    ```
 2. Отредактировать нужный `.mustache` (например, `model.mustache`, `api.mustache`).
 3. Указать каталог при генерации:
@@ -1503,6 +1804,13 @@ public class UsersApiDelegateImpl implements UsersApiDelegate {
 
 ## Q38. Backward compatibility: openapi-diff и oasdiff в CI
 
+```text
+Даны два OAS-снимка одного публичного API. В новом в запросе POST /users
+появилось обязательное поле tenant, а в ответе новое необязательное поле.
+Старые клиенты отправляют запросы без tenant. Как проверить совместимость
+и что может зависеть от поведения клиентского десериализатора?
+```
+
 Изменение спецификации может **сломать существующих клиентов** (удаление поля, сужение типа, новое обязательное поле в запросе). Чтобы ловить это автоматически, в CI сравнивают новую спецификацию со старой.
 
 **`openapi-diff`** (OpenAPITools) — классифицирует изменения на breaking/non-breaking:
@@ -1512,7 +1820,7 @@ docker run --rm -v $(pwd):/specs openapitools/openapi-diff \
   --fail-on-incompatible
 ```
 
-**`oasdiff`** — более современный инструмент с богатым набором правил и уровнями (`ERR`/`WARN`/`INFO`):
+**`oasdiff`** применяет правила совместимости и поддерживает порог сбоя по уровню замечаний. При `--fail-on ERR` ошибка совместимости даёт ненулевой код выхода. [Документация oasdiff](https://github.com/oasdiff/oasdiff/blob/main/docs/BREAKING-CHANGES.md).
 ```bash
 oasdiff breaking old-openapi.yaml new-openapi.yaml --fail-on ERR
 ```
@@ -1526,6 +1834,12 @@ oasdiff breaking old-openapi.yaml new-openapi.yaml --fail-on ERR
 <a id="q39"></a>
 
 ## Q39. Множественные примеры: examples vs example, переиспользуемые примеры
+
+```text
+OAS 3.1.2. Нужно дать два именованных примера JSON-тела для application/json
+и переиспользовать один из них. Отдельно примеры принадлежат самой схеме DTO.
+Какие формы example и examples допустимы на каждом уровне?
+```
 
 На уровне media type и параметра OpenAPI различает два поля для примеров:
 
@@ -1542,11 +1856,12 @@ paths:
             schema: { $ref: "#/components/schemas/CreateUser" }
             examples:
               valid:
-                summary: "Корректный запрос"
-                value: { name: "Иван", email: "ivan@example.com" }
-              missingEmail:
-                summary: "Без email"
-                value: { name: "Иван" }
+                $ref: "#/components/examples/UserSample"
+              secondUser:
+                summary: "Другой пользователь"
+                value: { name: "Анна", email: "anna@example.com" }
+      responses:
+        "201": { description: "Пользователь создан" }
 ```
 
 Переиспользуемые примеры выносят в `components/examples` и ссылаются через `$ref`:
@@ -1554,10 +1869,10 @@ paths:
 components:
   examples:
     UserSample:
-      value: { id: 1, name: "Иван" }
+      value: { name: "Иван", email: "ivan@example.com" }
 ```
 
-В springdoc — аннотация `@ExampleObject` внутри `@Content(examples = {...})`. Несколько `@ExampleObject` с разными `name` дают тот же выпадающий список. `example` и `examples` взаимоисключающи на одном уровне media type/параметра. Массив `schema.examples` в OAS 3.1 относится к JSON Schema и устроен иначе.
+В springdoc – аннотация `@ExampleObject` внутри `@Content(examples = {...})`. Несколько `@ExampleObject` с разными `name` дают тот же выпадающий список. `example` и `examples` взаимоисключающи внутри одного объекта media type, параметра или заголовка. Имена примеров относятся к карте объекта, а отображение списка зависит от UI. Массив `schema.examples` в OAS 3.1 относится к JSON Schema и устроен иначе.
 
 ---
 
@@ -1565,9 +1880,15 @@ components:
 
 ## Q40. @Hidden и скрытие операций из документации
 
+```text
+springdoc 2.7.0. Маршрут GET /internal/metrics должен остаться рабочим для
+авторизованного клиента, но исчезнуть из публикуемого OpenAPI. Как отделить
+фильтрацию документа от контроля доступа?
+```
+
 Иногда эндпоинт существует, но не должен попадать в публичную спецификацию (служебный, внутренний, технический).
 
-**`@Hidden`** (`io.swagger.v3.oas.annotations.Hidden`) скрывает контроллер, метод или поле целиком:
+`@Hidden` (`io.swagger.v3.oas.annotations.Hidden`) позволяет убрать контроллер или метод из OpenAPI. Для поля схемы можно явно использовать `@Schema(hidden = true)`:
 ```java
 @Hidden
 @GetMapping("/internal/metrics")
@@ -1593,6 +1914,12 @@ springdoc:
 <a id="q41"></a>
 
 ## Q41. Пагинация в OpenAPI: query параметры, cursor, Link header
+
+```text
+Список пользователей сортируется по (created_at, id), пара уникальна,
+индекс соответствует порядку. Новые записи добавляются, переход к номеру
+страницы не нужен. Что зафиксировать в запросе и как передать ссылку на продолжение?
+```
 
 Пагинацию описывают явно через параметры и/или заголовки ответа. Два основных стиля:
 
@@ -1629,9 +1956,10 @@ responses:
     headers:
       Link:
         schema: { type: string }
-        description: '<https://api/users?page=2>; rel="next"'
+        description: "Ссылка на следующую страницу, если она есть"
+        example: '<https://api.example.com/users?cursor=next-token>; rel="next"'
 ```
-Навигация (`next`, `prev`, `first`, `last`) живёт в заголовке ответа. В OpenAPI его описывают через `headers`. `Link` может сопровождать как offset-, так и cursor-пагинацию: он передаёт ссылки, а не задаёт алгоритм выборки.
+Навигация (`next`, `prev`, `first`, `last`) живёт в заголовке ответа. В OpenAPI его описывают через `headers`. `Link` по [RFC 8288](https://www.rfc-editor.org/rfc/rfc8288.html#section-3) может сопровождать как offset-, так и cursor-пагинацию: он передаёт ссылки, а не задаёт алгоритм выборки.
 
 Выбор зависит от требований к переходу на произвольную страницу, изменчивости данных, индексов и стоимости запроса. Способ навигации через `Link` выбирают отдельно от способа выборки. Указанные границы `page`, `size` и `limit` — пример контракта: сервер должен проверять их сам; описание OAS не включает такую проверку автоматически.
 
@@ -1641,17 +1969,26 @@ responses:
 
 ## Q42. multipart/form-data и загрузка файлов в OpenAPI
 
-Загрузка файлов описывается через `requestBody` с `content-type` `multipart/form-data`; бинарное поле задаётся как `type: string, format: binary`.
+```text
+OAS 3.0.4 и 3.1.2. POST /avatar принимает multipart/form-data с обязательной
+частью file (сырые байты PNG или JPEG) и необязательной строкой description.
+Как описать части по версиям, где задать их media type и что указывать
+в контроллере Spring MVC?
+```
+
+В обеих версиях форма описывается в `requestBody.content.multipart/form-data`. Ниже пример OAS 3.0.4. `requestBody.required` требует тело, а `schema.required` требует часть `file`.
 
 ```yaml
 paths:
   /avatar:
     post:
       requestBody:
+        required: true
         content:
           multipart/form-data:
             schema:
               type: object
+              required: [file]
               properties:
                 file:
                   type: string
@@ -1666,19 +2003,43 @@ paths:
 ```
 
 Ключевые моменты:
-- `format: binary` — одиночный файл; массив файлов — `type: array, items: {type: string, format: binary}`.
+- В OAS 3.0 сырой файл описывает `type: string, format: binary`. Для нескольких файлов под одним именем поле имеет тип `array` с такой схемой в `items`.
 - Секция `encoding` уточняет `contentType` и заголовки для отдельных частей.
-- В OAS 3.1 сырой бинарный файл можно описать через `contentMediaType`; `contentEncoding` применяют, когда байты закодированы как строка. `format: binary` остаётся распространённым вариантом для совместимости с инструментами OAS 3.0.
+- В OAS 3.1.2 сырой файл в multipart можно описать как `file: {}` и задать допустимые media type в `encoding.file.contentType`. Если media type уже задан через `encoding`, дублировать его в схеме части не нужно. Base64-данные внутри JSON описываются строковой схемой с `contentEncoding: base64` и при необходимости `contentMediaType`. [OAS 3.1.2, Binary Data](https://spec.openapis.org/oas/v3.1.2.html#working-with-binary-data) · [OAS 3.0.4](https://spec.openapis.org/oas/v3.0.4.html#considerations-for-file-uploads).
 
-В springdoc на стороне Spring:
+Для OAS 3.1.2 эквивалентная форма в операции оформляется так:
+
+```yaml
+requestBody:
+  required: true
+  content:
+    multipart/form-data:
+      schema:
+        type: object
+        required: [file]
+        properties:
+          file: {}
+          description:
+            type: string
+      encoding:
+        file:
+          contentType: "image/png, image/jpeg"
+```
+
+Пример метода Spring MVC. Сервис хранения и импорты опущены:
+
 ```java
 @PostMapping(value = "/avatar", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
 public ResponseEntity<Void> upload(
     @RequestPart("file") MultipartFile file,
-    @RequestParam(required = false) String description) { ... }
+    @RequestParam(name = "description", required = false) String description
+) {
+    avatarService.store(file, description);
+    return ResponseEntity.status(HttpStatus.CREATED).build();
+}
 ```
 
-`springdoc-openapi` распознаёт `MultipartFile` и автоматически рендерит его как `format: binary` с кнопкой выбора файла в Swagger UI.
+`MultipartFile` описывает аргумент Spring MVC. Проверьте итоговую схему springdoc и поддержку выбора файла в используемой версии Swagger UI. Типы частей из OAS не заменяют проверку содержимого и ограничений загрузки на сервере.
 
 ---
 
