@@ -80,6 +80,10 @@ updated: "2026-05-22"
 
 ## Q1. Какие у системы functional и non-functional требования (!)
 
+```text
+У одной парковки 2 этажа, 2 въезда и 2 выезда. Нужно назначать места автомобилям и мотоциклам, рассчитывать плату на выезде и показывать остаток. Билет выдаётся за p95 < 200 мс, а два въезда не могут подтвердить одно место. Как разложить эти требования по категориям?
+```
+
 Functional-требования отвечают на вопрос «что система делает», non-functional — «насколько хорошо». Это разные категории, и интервьюер хочет видеть, что вы их не смешиваете: типы транспорта и тарификация — это поведение, а thread safety и latency — качества.
 
 **Functional** (поведение):
@@ -93,14 +97,18 @@ Functional-требования отвечают на вопрос «что си
 
 **Non-functional** (качества — каждое прямо диктует решение в коде):
 - **thread safety**: два потока (две камеры на двух въездах) не должны выдать один spot — отсюда `floorLock`/CAS;
-- **availability**: 99.95% — парковка работает, даже если БД лагает (допустим degraded read-only режим: машины пускаем, запись отложенная);
-- **latency**: выдача билета < 200 мс — иначе очередь на въезде; значит синхронный поход в банк на входе исключён;
+- **availability**: 99.95% можно задать как целевой SLO. Если общая БД недоступна, входы без отдельного протокола резервирования закрыты для новых назначений. Табло может показывать последний снимок с пометкой о его возрасте;
+- **latency**: p95 выдачи билета < 200 мс – иначе очередь на въезде; значит синхронный поход в банк на входе исключён;
 - **audit log**: все события (вход/выход/оплата) персистятся для финансов и разбора спорных ситуаций;
 - **observability**: метрики занятости в реал-тайме.
 
 **Рекомендация:** проговорить этот список вслух и зафиксировать scope в первые минуты — половина успеха интервью именно здесь, потому что дальше весь дизайн опирается на эти ограничения.
 
 ## Q2. Кто actors и какие use cases (!)
+
+```text
+Водитель просит билет, дежурный разбирает утерю, администратор меняет тариф. Датчик передаёт событие о проезде, а внутри приложения задача обновляет статистику. Въезд без оплаты, расчёт и оплата на выезде. Кто здесь взаимодействует с системой и какие сценарии принадлежат этим ролям?
+```
 
 Actors — это внешние роли, которые взаимодействуют с системой; для каждой выписываем её use cases. Это нужно, чтобы не забыть неочевидные сценарии (потерянный билет, настройка тарифов) и сразу увидеть, какие сущности понадобятся.
 
@@ -111,23 +119,29 @@ Actors — это внешние роли, которые взаимодейст
 | `Driver` | взять билет на въезде, оплатить и выехать, проверить тариф |
 | `ParkingAttendant` | помочь с потерянным билетом, провести ручной платёж, освободить занятый spot |
 | `Admin` | настроить тарифы, добавить/закрыть этаж, посмотреть отчёты по выручке |
-| `System` (внутренний) | мониторить occupancy, перерасчёт тарифов, рассылка алертов |
+| Датчик проезда | сообщить о проезде автомобиля через барьер |
+
+Фоновая задача пересчёта занятости и внутренних алертов входит в реализацию приложения. Во внешней схеме актором остаётся независимый источник событий, например датчик.
 
 **Главный happy path**:
 1. машина подъезжает к `EntrancePanel`;
 2. система проверяет наличие свободного spot подходящего типа;
 3. выдаёт `Ticket` (с `entryTime`, `spotId`);
 4. при выезде на `ExitPanel` сканируется ticket;
-5. считается `Payment` (по `ParkingRate`);
-6. после успешной оплаты `ParkingSpot` помечается свободным.
+5. рассчитывается сумма по `ParkingRate` и создаётся попытка `Payment`;
+6. после подтверждения оплаты разрешается выезд. Место возвращается в выдачу после подтверждения, что автомобиль его покинул (Q12).
 
 ## Q3. Что сразу отрезаем как out of scope
+
+```text
+На 45 минут дана одна парковка. Камера уже возвращает номер, шлюз предоставляет тестовый контракт оплаты, мобильного приложения в задании нет. Нужно разобрать выдачу места, билет и выезд. Где провести границу проектируемой системы?
+```
 
 Явное обрезание scope — это не слабость, а сигнал зрелости: вы показываете, что умеете расставлять приоритеты под ограничение времени. В интервью на 45 минут нет смысла проектировать всё, поэтому проговариваем границы и заменяем внешние интеграции на интерфейсы-заглушки:
 
 - shuttle bus между терминалами — нет;
 - license plate recognition (CV) — считаем чёрным ящиком, который вернёт строку;
-- интеграция с банком — `PaymentGateway` это интерфейс с единственной операцией `charge` (в примерах Q8 и Q15 она принимает реквизиты и сумму);
+- интеграция с банком – `PaymentGateway` скрывает протокол провайдера. Для рабочего выезда нужны контракт повтора, ключ попытки и способ сверить неизвестный исход (Q12, Q25);
 - мобильное приложение клиента — отдельная задача;
 - multi-tenant (сеть парковок) — на этом интервью одна сущность `ParkingLot`.
 
@@ -135,7 +149,11 @@ Actors — это внешние роли, которые взаимодейст
 
 ## Q4. Иерархия Vehicle (!)
 
-`Vehicle` — `abstract class` с общими полями (`licenseNumber`, `type`); это база, от которой наследуются конкретные типы. Подклассы заводим **только** когда у типа появляется собственное поведение, а не «на всякий случай» — иначе получаем пустые классы, которые ничего не добавляют.
+```text
+В Java 21 у Motorcycle, Car и Truck есть номер и категория. Все три сейчас выполняют одни и те же операции. В будущем у электромобиля может появиться собственный контракт зарядки. Как смоделировать эти типы сейчас и когда изменить модель?
+```
+
+Ниже показан вариант с абстрактным `Vehicle`, общими полями `licenseNumber` и `type` и конкретными типами. Это учебный пример наследования. При текущих требованиях достаточно одного `Vehicle` с `VehicleType`. Подкласс нужен, когда у типа появляется самостоятельный контракт поведения или данных.
 
 ```java
 public enum VehicleType { MOTORCYCLE, CAR, TRUCK }
@@ -170,7 +188,11 @@ public final class Truck extends Vehicle {
 
 ## Q5. Иерархия ParkingSpot (!)
 
-`ParkingSpot` — `abstract`-класс, и в отличие от `Vehicle` здесь подклассы оправданы: каждый тип места отличается **совместимостью** с типами транспорта, и эта разница — реальное поведение, которое и выносим в `canFitVehicle`. Базовый класс держит общее состояние (занятость, ссылку на машину) и потокобезопасные методы `assignVehicle`/`removeVehicle`.
+```text
+Обычные места трёх размеров. Motorcycle допускается на все три, Car на COMPACT и LARGE, Truck только на LARGE. Позже появится место с проверкой отдельного права допуска. Где разместить проверку, если клиент выдачи работает одинаково со всеми местами?
+```
+
+`ParkingSpot` – `abstract`-класс, и в отличие от `Vehicle` здесь подклассы могут быть оправданы: каждый тип места отличается **совместимостью** с типами транспорта, и эта разница – реальное поведение, которое и выносим в `canFitVehicle`. Базовый класс держит общее состояние (занятость, ссылку на машину) и потокобезопасные методы `assignVehicle`/`removeVehicle`.
 
 ```java
 public enum SpotSize { MOTORCYCLE, COMPACT, LARGE, HANDICAPPED, ELECTRIC }
@@ -178,8 +200,7 @@ public enum SpotSize { MOTORCYCLE, COMPACT, LARGE, HANDICAPPED, ELECTRIC }
 public abstract class ParkingSpot {
     protected final String id;
     protected final SpotSize size;
-    protected volatile Vehicle parkedVehicle; // volatile — для видимости между потоками
-    protected volatile boolean available = true;
+    private volatile Vehicle parkedVehicle;
 
     protected ParkingSpot(String id, SpotSize size) {
         this.id = id;
@@ -190,18 +211,18 @@ public abstract class ParkingSpot {
     public abstract boolean canFitVehicle(Vehicle vehicle);
 
     public synchronized boolean assignVehicle(Vehicle v) {
-        if (!available || !canFitVehicle(v)) return false;
+        if (v == null || parkedVehicle != null || !canFitVehicle(v)) return false;
         this.parkedVehicle = v;
-        this.available = false;
         return true;
     }
 
-    public synchronized void removeVehicle() {
-        this.parkedVehicle = null;
-        this.available = true;
+    public synchronized boolean removeVehicle(Vehicle expected) {
+        if (expected == null || parkedVehicle != expected) return false;
+        parkedVehicle = null;
+        return true;
     }
 
-    public boolean isAvailable() { return available; }
+    public boolean isAvailable() { return parkedVehicle == null; }
     public String getId() { return id; }
     public SpotSize getSize() { return size; }
 }
@@ -228,9 +249,13 @@ public class LargeSpot extends ParkingSpot {
 }
 ```
 
-**Правило совместимости:** `Motorcycle` влезает куда угодно; `Truck` — только в `LARGE`; `Car` — в `COMPACT` или `LARGE`. Главная мысль: это полиморфизм в чистом виде. Решение «подходит ли место машине» принимает сам spot через `canFitVehicle`, а не внешний `if/switch` по типам. Поэтому новый тип места = новый подкласс, и ни одна существующая ветка кода не меняется.
+**Правило совместимости:** Для трёх обычных размеров `Motorcycle` допускается на все три, `Truck` только в `LARGE`, `Car` в `COMPACT` или `LARGE`. Для льготных и зарядных мест действуют отдельные правила. Главная мысль: это полиморфизм в чистом виде. Решение «подходит ли место машине» принимает сам spot через `canFitVehicle`, а не внешний `if/switch` по типам. Кандидатов для подбора всё равно надо включить в конфигурацию или правила поиска. Для локального примера `removeVehicle` проверяет ссылку на назначенный объект. При повторном въезде того же автомобиля надёжнее сравнивать уникальный ID назначения, как в Q21.
 
 ## Q6. ParkingFloor — что хранит и за что отвечает (!)
+
+```text
+Java 21, один процесс. У этажа F1 есть места C1 и L1 и собственное табло. Два входа могут одновременно запросить C1. Парковка задаёт порядок обхода этажей, незанятый этаж должен работать независимо от соседнего. Какие данные и операции принадлежат F1?
+```
 
 `ParkingFloor` владеет состоянием одного этажа: списком `ParkingSpot` (сгруппированным по размеру), локальным `DisplayBoard` и методом подбора свободного места. Зачем выделять этот слой вообще? Чтобы `ParkingLot` не стал god-классом: этаж сам отвечает за свои места и за атомарность их выдачи, а `ParkingLot` только обходит этажи.
 
@@ -254,7 +279,6 @@ public class ParkingFloor {
         try {
             for (ParkingSpot spot : candidateSpots(vehicle.getType())) {
                 if (spot.assignVehicle(vehicle)) {
-                    displayBoard.notifySpotTaken(spot);
                     return Optional.of(spot);
                 }
             }
@@ -285,13 +309,17 @@ public class ParkingFloor {
 }
 ```
 
-Табло здесь дёргается напрямую (`displayBoard.notifySpotTaken`) — это упрощение ради краткости примера. В Q17 эта связь заменена подпиской: этаж рассылает событие списку слушателей и про табло ничего не знает.
+Листинг показывает подбор в одном процессе. Табло обновляется отдельно по подтверждённым изменениям (Q17). Если учёт выдачи долговечный, обновление табло начинается после фиксации билета и назначения. Медленные вызовы подписчиков держите вне `floorLock`.
 
-**Ключевая идея — гранулярность блокировки.** Метод `assignVehicleToSpot` делает «найти + занять» под одним `floorLock`, поэтому два потока не уведут одно место. Почему именно этаж — золотая середина: блокировать всю парковку медленно (один lock на весь поток въезжающих), а блокировать отдельный spot недостаточно — выбор места это перебор кандидатов, который сам должен быть атомарным. Floor балансирует параллелизм и простоту (подробнее — Q22).
+`floorLock` сериализует выбор кандидата на этом этаже, если все операции, влияющие на порядок кандидатов, следуют тому же протоколу. Атомарный `spot.assignVehicle` уже защищает одно место. Замок этажа нужен для составного правила, например порядка назначения вместе со счётчиком. В другом процессе этот замок недоступен (Q22, Q23).
 
 ## Q7. ParkingLot — почему Singleton оправдан (!)
 
-`ParkingLot` — корневая сущность системы. Singleton здесь оправдан конкретным инвариантом: парковка физически одна, значит и состояние в памяти должно быть одно. Это правильная мотивация — против неправильной «удобно достать откуда угодно» (так Singleton превращается в глобальную переменную). В коде ниже — потокобезопасная ленивая инициализация через double-checked locking (`volatile` + двойная проверка под `synchronized`).
+```text
+Одна физическая парковка, одна JVM, один загрузчик класса ParkingLot, одна конфигурация при запуске. Две панели обращаются к локальной модели с местами. Позже возможен второй экземпляр приложения. Что в этой постановке гарантирует единственный экземпляр и где кончается эта гарантия?
+```
+
+`ParkingLot` – корневая сущность системы. Singleton здесь оправдан конкретным инвариантом: в учебном однопроцессном варианте панели используют одну локальную модель парковки. Это правильная мотивация – против неправильной «удобно достать откуда угодно» (так Singleton превращается в глобальную переменную). В коде ниже – потокобезопасная ленивая инициализация через double-checked locking (`volatile` + двойная проверка под `synchronized`).
 
 ```java
 public class ParkingLot {
@@ -302,17 +330,17 @@ public class ParkingLot {
     private final List<EntrancePanel> entrances;
     private final List<ExitPanel> exits;
     private final ParkingRate rate;
-    private final TicketRepository ticketRepo;
+    private final EntryService entryService;
 
     private ParkingLot(String name, List<ParkingFloor> floors,
                        List<EntrancePanel> entrances, List<ExitPanel> exits,
-                       ParkingRate rate, TicketRepository repo) {
+                       ParkingRate rate, EntryService entryService) {
         this.name = name;
         this.floors = floors;
         this.entrances = entrances;
         this.exits = exits;
         this.rate = rate;
-        this.ticketRepo = repo;
+        this.entryService = entryService;
     }
 
     public static ParkingLot init(Config cfg) {
@@ -331,16 +359,8 @@ public class ParkingLot {
         return instance;
     }
 
-    public Optional<Ticket> parkVehicle(Vehicle vehicle) {
-        for (ParkingFloor floor : floors) {
-            Optional<ParkingSpot> spot = floor.assignVehicleToSpot(vehicle);
-            if (spot.isPresent()) {
-                Ticket t = new Ticket(vehicle.getLicenseNumber(), spot.get().getId(), Instant.now());
-                ticketRepo.save(t);
-                return Optional.of(t);
-            }
-        }
-        return Optional.empty(); // нет места
+    public Optional<Ticket> parkVehicle(String entryKey, Vehicle vehicle) {
+        return entryService.issueTicket(entryKey, vehicle);
     }
 }
 ```
@@ -348,13 +368,17 @@ public class ParkingLot {
 **Минусы Singleton и как их закрыть:**
 - **трудно тестировать** (глобальное состояние течёт между тестами) — прячем доступ за интерфейсом `ParkingFacility` и в тестах подкладываем mock;
 - **скрытая глобальная зависимость** — для интервью оправдываем тем, что это и есть единственная физическая парковка, но честно признаём цену;
-- **трение с DI** — в Spring чище взять `@Component` со `singleton scope`: контейнер сам гарантирует единственность, и не нужен ручной double-checked locking из примера выше.
+- **трение с DI** – в Spring чище взять `@Component` со `singleton scope`: контейнер хранит один экземпляр на определение бина в одном контейнере. [Spring Framework, Singleton Scope](https://docs.spring.io/spring-framework/reference/core/beans/factory-scopes.html#beans-factory-scopes-singleton)
 
-Хороший ответ — не «Singleton это плохо», а «здесь он уместен по доменному инварианту, но в Spring я бы делегировал единственность контейнеру».
+Double-checked locking с `volatile` публикует инициализированный объект в пределах одного загруженного класса Java. Он не координирует несколько JVM и не защищает каждое последующее изменение состояния. `EntryService` отвечает за атомарность выдачи в долговечном варианте Q11. [JLS 21 §17.4.5](https://docs.oracle.com/javase/specs/jls/se21/html/jls-17.html#jls-17.4.5)
 
 ## Q8. Ticket и Payment — почему две разные сущности (!)
 
-Потому что у них разные жизненные циклы и разные причины меняться — а это прямое показание разделить их (SRP). `Ticket` рождается при въезде, живёт до выезда, может быть утерян или просрочен. `Payment` создаётся только в момент оплаты, имеет собственный статус (`PENDING` → `COMPLETED`/`FAILED`/`REFUNDED`) и собственное поведение для каждого способа оплаты.
+```text
+Билет T17 появляется в 10:00 с местом C1. На выезде в 12:00 первая оплата картой отклонена, вторая наличными принята. Обе попытки нужны для аудита, правила поездки и способы оплаты меняются независимо. Как распределить данные и поведение?
+```
+
+Потому что у них разные жизненные циклы и разные причины меняться – а это прямое показание разделить их (SRP). `Ticket` рождается при въезде, живёт до выезда, может быть утерян или просрочен. `Payment` создаётся только в момент оплаты, имеет собственный статус (`PENDING` до известного результата, затем `COMPLETED` или `FAILED`. Возврат возможен после `COMPLETED`) и собственное поведение для каждого способа оплаты.
 
 ```java
 public enum TicketStatus { ACTIVE, PAID, LOST, EXPIRED }
@@ -365,7 +389,6 @@ public class Ticket {
     private final String spotId;
     private final Instant entryTime;
     private volatile TicketStatus status;
-    private volatile Instant exitTime;
 
     public Ticket(String vehicleLicense, String spotId, Instant entryTime) {
         this.ticketId = UUID.randomUUID().toString();
@@ -376,8 +399,19 @@ public class Ticket {
     }
 
     public Duration duration(Instant now) { return Duration.between(entryTime, now); }
-    public void markPaid(Instant exitAt) { this.status = TicketStatus.PAID; this.exitTime = exitAt; }
-    public void markLost() { this.status = TicketStatus.LOST; }
+    public synchronized void markPaid() {
+        if (status == TicketStatus.PAID) return;
+        if (status != TicketStatus.ACTIVE && status != TicketStatus.LOST) {
+            throw new IllegalStateException("Ticket cannot be paid");
+        }
+        status = TicketStatus.PAID;
+    }
+
+    public synchronized void markLost() {
+        if (status == TicketStatus.LOST) return;
+        if (status != TicketStatus.ACTIVE) throw new IllegalStateException("Ticket is not active");
+        status = TicketStatus.LOST;
+    }
     // getters...
 }
 
@@ -399,18 +433,18 @@ public abstract class Payment {
 }
 
 public class CreditCardPayment extends Payment {
-    private final String cardNumber;
+    private final String paymentToken;
     private final PaymentGateway gateway;
 
-    public CreditCardPayment(BigDecimal amount, String cardNumber, PaymentGateway gateway) {
+    public CreditCardPayment(BigDecimal amount, String paymentToken, PaymentGateway gateway) {
         super(amount);
-        this.cardNumber = cardNumber;
+        this.paymentToken = paymentToken;
         this.gateway = gateway;
     }
 
     @Override
     public boolean initiateTransaction() {
-        GatewayResult r = gateway.charge(cardNumber, amount);
+        GatewayResult r = gateway.charge(paymentToken, amount);
         this.externalRef = r.referenceId();
         this.status = r.success() ? PaymentStatus.COMPLETED : PaymentStatus.FAILED;
         return r.success();
@@ -426,16 +460,22 @@ public class CashPayment extends Payment {
 }
 ```
 
+Листинг разделяет сущности в однопроцессной модели. В Q12 и Q25 сохранение результата и дедупликация выполняются в долговечном сервисе. Один билет связан с несколькими попытками, а переход `markPaid` вызывается после подтверждённого результата, включая подтверждённую оплату штрафа.
+
 **Подводный камень:** если запихнуть оплату внутрь `Ticket`, нарушим SRP — у билета появится вторая причина меняться: добавили новый способ оплаты (UPI, Apple Pay) — и трогаем класс билета, хотя сам билет не изменился. Разделение оставляет `Ticket` стабильным, а варьируется только иерархия `Payment`.
 
 ## Q9. ParkingRate — табличное ценообразование (!)
+
+```text
+Тариф задаёт 0 при стоянке меньше 15 минут. Начиная с 15 минут оплачивается всё время с округлением вверх до целого часа. Первый час стоит 4.00, второй и третий по 3.50, следующие по 2.50. Как хранить правила и что начислить за 59 мин 59 с и за 60 мин 1 с?
+```
 
 Тариф моделируем как **данные** (список тиров), а не как код (цепочку `if`). Тарифы редко плоские — обычно «первый час дорого, дальше дешевле», и каждое изменение цен не должно требовать правки и пересборки кода. Поэтому `ParkingRate` хранит список `Tier` (до какого часа действует и сколько стоит), а `calculate` просто проходит по тирам и суммирует стоимость по часам. Меняется цена — меняется конфиг, а не алгоритм.
 
 ```java
 public class ParkingRate {
     /** Tier: до какого часа действует и сколько стоит за час. */
-    public record Tier(int upToHourExclusive, BigDecimal hourlyRate) {}
+    public record Tier(long upToBilledHours, BigDecimal hourlyRate) {}
 
     private final List<Tier> tiers;
     private final BigDecimal lostTicketPenalty;
@@ -448,19 +488,23 @@ public class ParkingRate {
     }
 
     public BigDecimal calculate(Duration parked) {
-        if (parked.compareTo(freeGracePeriod) < 0) return BigDecimal.ZERO;
+        if (parked.isNegative()) throw new IllegalArgumentException("Negative duration");
+        if (parked.compareTo(freeGracePeriod) < 0) return BigDecimal.ZERO.setScale(2);
 
         BigDecimal total = BigDecimal.ZERO;
-        long hours = (long) Math.ceil(parked.toMinutes() / 60.0);
+        long seconds = parked.getSeconds();
+        long hours = seconds / 3600;
+        if (seconds % 3600 != 0 || parked.getNano() != 0) hours++;
 
-        int hourCursor = 0;
+        long hourCursor = 0;
         for (Tier tier : tiers) {
-            long hoursInTier = Math.min(tier.upToHourExclusive(), hours) - hourCursor;
+            long hoursInTier = Math.min(tier.upToBilledHours(), hours) - hourCursor;
             if (hoursInTier <= 0) break;
             total = total.add(tier.hourlyRate().multiply(BigDecimal.valueOf(hoursInTier)));
             hourCursor += hoursInTier;
             if (hourCursor >= hours) break;
         }
+        if (hourCursor < hours) throw new IllegalArgumentException("Incomplete tariff");
         return total.setScale(2, RoundingMode.HALF_UP);
     }
 
@@ -474,15 +518,28 @@ public class ParkingRate {
 |------|---------|-------|
 | 1 | 1 | 4.00 |
 | 2 | 3 | 3.50 |
-| 3 | 24 | 2.50 |
+| 3 | без ограничения | 2.50 |
 
-Здесь же заложен `freeGracePeriod` (бесплатные первые 15 минут) — частый edge case на интервью.
+Границы тиров строго возрастают. Для открытого последнего тира конфиг использует `Long.MAX_VALUE`. Стоянка в 14:59 бесплатна, в 15:00 стоит 4.00. За 59:59 берут 4.00, за 60:01 берут 7.50. Если отсечь секунды через `Duration.toMinutes()`, для 60:01 получится 60 минут и будет потерян оплачиваемый час. [Java 21, Duration](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/Duration.html)
 
 **Расширяемость (OCP):** сезонная скидка или промокод — это `Decorator` поверх `ParkingRate`, который домножает результат, а не правка существующего класса. Подробнее про этот приём — Q20.
 
 ## Q10. Class diagram целиком (!)
 
-Собранная картина классов и их связей. Обратите внимание на типы связей: `*--` (композиция) означает «целое владеет частью, и часть не живёт без целого» (этаж без парковки не существует), `<|--` — наследование, `-->` — слабую ассоциацию (билет ссылается на платёж, но не владеет им).
+```text
+Парковка P1 содержит этаж F1, у F1 есть места. Этаж должен тестироваться без создания парковки. Билет T17 имеет две попытки оплаты, историю которых хранят для аудита отдельно. Какие связи и кратности показать на диаграмме?
+```
+
+```mermaid
+classDiagram
+    class ParkingLot
+    class ParkingFloor
+    class ParkingSpot
+    class Ticket
+    class Payment
+```
+
+Собранная картина классов и их связей. Обратите внимание на типы связей: `*--` (композиция) означает «целое владеет частью, и часть не живёт без целого» (этаж без парковки не существует), `<|--` – наследование, `-->` – слабую ассоциацию (попытка платежа связана с билетом по его ID и хранится отдельно).
 
 ```mermaid
 classDiagram
@@ -491,13 +548,13 @@ classDiagram
         -List~EntrancePanel~ entrances
         -List~ExitPanel~ exits
         -ParkingRate rate
-        +parkVehicle(Vehicle) Ticket
-        +exitVehicle(Ticket, Payment) boolean
+        +parkVehicle(entryKey, Vehicle) Optional~Ticket~
+        +authorizeExit(Ticket) ExitAuthorization
     }
 
     class ParkingFloor {
         -String floorId
-        -Map~SpotSize, List~ParkingSpot~~ spots
+        -List~ParkingSpot~ spots
         -DisplayBoard board
         +assignVehicleToSpot(Vehicle) Optional~ParkingSpot~
         +freeSpot(ParkingSpot)
@@ -574,85 +631,122 @@ classDiagram
     Vehicle <|-- Truck
     Payment <|-- CashPayment
     Payment <|-- CreditCardPayment
-    Ticket "1" --> "0..1" Payment : paidWith
+    Payment "0..*" --> "1" Ticket : ticketId
     ParkingSpot "1" --> "0..1" Vehicle : parks
 ```
+
+Диаграмма показывает модель владения объектов. Панели вызывают сервисы въезда и выезда через переданные им интерфейсы (Q11, Q12).
 
 **Направленность связей** — главное, что стоит проговорить: `ParkingLot` знает про `ParkingFloor`, но не наоборот (зависимости идут сверху вниз). Однонаправленность убирает циклы и позволяет тестировать `ParkingFloor` изолированно, без поднятия всей парковки.
 
 ## Q11. Sequence: въезд автомобиля
 
-Happy path въезда: водитель жмёт кнопку → `ParkingLot` обходит этажи → этаж атомарно подбирает и занимает место → создаётся и сохраняется билет → печатается на въезде. `DisplayBoard` обновляется через подписку (Observer).
+```text
+Две панели одновременно запрашивают въезд. C1 осталось единственным совместимым местом. Запрос панели A повторяется с тем же entryKey после потери ответа. PostgreSQL хранит занятость и билеты. Что должно произойти до печати и как обработать повтор?
+```
+
+```mermaid
+sequenceDiagram
+    participant A as Панель A
+    participant B as Панель B
+    participant Entry as Сервис въезда
+    A->>Entry: въезд entry-A
+    B->>Entry: въезд entry-B
+    A->>Entry: повтор entry-A после потери ответа
+```
+
+В локальной модели из Q6 этаж выполняет поиск и назначение под одной блокировкой. При двух процессах PostgreSQL становится источником истины. Атомарное занятие свободного места и сохранение билета вместе с результатом по `entryKey` происходят в одной транзакции. Уникальность ключа проверяйте в пределах парковки. Для повтора с другими параметрами возвращайте конфликт ключа.
+
+Ниже основные ветки долговечной выдачи. При отсутствии места транзакция освобождает регистрацию ключа, чтобы следующая попытка могла снова проверить вместимость.
 
 ```mermaid
 sequenceDiagram
     actor Driver
-    participant EP as EntrancePanel
-    participant Lot as ParkingLot
-    participant Floor as ParkingFloor
-    participant Spot as ParkingSpot
-    participant Repo as TicketRepository
+    participant Panel as EntrancePanel
+    participant Entry as EntryService
+    participant Store as PostgreSQL
     participant Board as DisplayBoard
-
-    Driver->>EP: press button (Car: A123BC)
-    EP->>Lot: parkVehicle(car)
-    loop по каждому floor пока не нашли spot
-        Lot->>Floor: assignVehicleToSpot(car)
-        Floor->>Floor: acquire floorLock
-        Floor->>Spot: assignVehicle(car)
-        Spot-->>Floor: true / false
-        Floor->>Floor: release floorLock
-        Floor-->>Lot: Optional<Spot>
+    Driver->>Panel: нажать кнопку
+    Panel->>Entry: park(entryKey, vehicle)
+    Entry->>Store: начать транзакцию, зарегистрировать ключ
+    alt повтор завершённой выдачи с теми же параметрами
+        Store-->>Entry: сохранённый билет
+        Entry-->>Panel: тот же билет
+    else ключ новый и место удалось занять
+        Entry->>Store: назначение, билет, результат ключа и событие
+        Store-->>Entry: commit
+        Entry-->>Panel: выдать билет
+        Store-->>Board: подтверждённое изменение через outbox
+    else подходящих свободных мест нет
+        Entry->>Store: rollback незавершённой выдачи
+        Entry-->>Panel: мест нет
     end
-    Lot->>Repo: save(ticket)
-    Lot-->>EP: Ticket(id, entryTime, spotId)
-    EP-->>Driver: печать билета
-    Floor->>Board: notifySpotTaken(spot)
-    Board->>Board: update counters
 ```
+Если ошибка вызвала rollback, ни билет, ни назначение не должны остаться. Повтор с тем же ключом может попытаться занять место. Если commit прошёл, а ответ потерялся, возвращается прежний билет с C1, без нового назначения. Ключи A и B у двух независимых запросов различаются. Если commit A прошёл первым, запрос B получит отказ из-за отсутствия места.
 
-**Что критично:** блок `assignVehicleToSpot` целиком атомарен — выполняется под одним `floorLock`. Без этого два параллельных потока могли бы увидеть одно и то же свободное место и оба отдать его водителям — классическая гонка «check-then-act».
+Панель печатает билет после подтверждённой выдачи. Табло потребляет события после commit и может отставать. Сбой печати или табло не делает C1 свободным. Для запоздалых и повторных событий см. Q17.
 
 ## Q12. Sequence: выезд и оплата
 
-Выезд сложнее въезда из-за денег: сканируем билет → считаем стоимость по `ParkingRate` → проводим оплату выбранным способом (Strategy) → и только при успехе освобождаем место и открываем барьер. Обратите внимание на ветку `alt success/fail` — провал платежа не должен ни выпускать машину, ни освобождать место.
+```text
+Билет T17 активен. Шлюз мог списать 8.00, но ответ потерялся. Повтор обращения к шлюзу с тем же ключом и параметрами поддерживается в пределах его окна дедупликации. На выезде работает датчик проезда, и физически занятое место выдавать нельзя. Как продолжить выезд в ветках успеха, отказа и неизвестного исхода?
+```
+
+```mermaid
+sequenceDiagram
+    participant Exit as Сервис выезда
+    participant Gateway as Шлюз
+    participant Sensor as Датчик
+    Exit->>Gateway: списание 8.00 за T17
+    Note over Exit,Gateway: Ответ потерян, списание могло пройти
+    Note over Sensor: Подтверждает физический выезд
+```
+
+Выезд состоит из денежного расчёта, разрешения на выезд и подтверждения физического освобождения. Сумму и ID попытки фиксируют до первого вызова шлюза. Под блокировкой записи билета сервис создаёт или находит одну незавершённую попытку для этого выезда. Иначе две панели могут сохранить разные ключи и списать дважды. Платёжная стратегия получает эту попытку, а барьером управляет сервис выезда.
 
 ```mermaid
 sequenceDiagram
     actor Driver
-    participant XP as ExitPanel
-    participant Lot as ParkingLot
-    participant Repo as TicketRepository
-    participant Rate as ParkingRate
-    participant Pay as Payment (Strategy)
+    participant Panel as ExitPanel
+    participant Exit as ExitService
+    participant Store as PostgreSQL
     participant GW as PaymentGateway
-    participant Floor as ParkingFloor
-    participant Board as DisplayBoard
+    participant Sensor as Датчик проезда
 
-    Driver->>XP: scan ticket
-    XP->>Repo: findById(ticketId)
-    Repo-->>XP: Ticket(ACTIVE)
-    XP->>Rate: calculate(duration)
-    Rate-->>XP: amount
-    Driver->>XP: choose method (card)
-    XP->>Pay: new CreditCardPayment(amount)
-    Pay->>GW: charge(card, amount)
-    GW-->>Pay: success / fail
-    alt success
-        Pay-->>XP: COMPLETED
-        XP->>Repo: ticket.markPaid()
-        XP->>Floor: freeSpot(spotId)
-        Floor->>Board: notifySpotFreed(spot)
-        XP-->>Driver: barrier opens
-    else fail
-        Pay-->>XP: FAILED
-        XP-->>Driver: try another method
+    Driver->>Panel: scan T17
+    Panel->>Exit: начать или продолжить оплату
+    Exit->>Store: сохранить P17, сумму, ключ и параметры
+    Exit->>GW: списать 8.00 с ключом P17
+    alt подтверждённый успех
+        Exit->>Store: COMPLETED, билет PAID и разрешение выезда
+        Store-->>Exit: commit
+        Exit-->>Panel: разрешение на открытие
+        Sensor->>Exit: подтверждён проезд T17
+        Exit->>Store: завершить посещение и освободить назначение
+    else подтверждённый отказ
+        Exit->>Store: P17 FAILED
+        Exit-->>Panel: можно выбрать другой способ
+    else ответ потерян
+        Exit-->>Panel: результат пока неизвестен
+        Exit->>GW: сверка или допустимый повтор с ключом P17
     end
 ```
+При неизвестном исходе попытка остаётся незавершённой, место остаётся занятым, новую попытку с другим ключом пока не открывают. Сверьте статус у провайдера или повторите прежний вызов с теми же параметрами и ключом в рамках контракта шлюза. Если окно дедупликации истекло и исход неизвестен, передайте попытку на сверку. После подтверждённого отказа можно начать новую попытку. Повтор подтверждения успеха для P17 возвращает уже сохранённое разрешение. [Stripe API, идемпотентные запросы](https://docs.stripe.com/api/idempotent_requests)
 
-**Порядок шагов — не косметика, а защита от потери денег:** `freeSpot` и открытие барьера вызываются **строго** после статуса `COMPLETED`. Если открыть барьер до подтверждения платежа — получим худший сценарий: с водителя списали деньги, а место уже отдали и машина уехала (или наоборот — уехал бесплатно). Поэтому освобождение места идёт после оплаты, а не параллельно с ней.
+Датчик повторно может сообщить о том же проезде. Освобождение проверяет ID назначения и применяет переход только один раз, чтобы старый сигнал не освободил место следующего водителя. В упрощённой модели без датчика шаг оплаты и освобождения можно совместить лишь при явно заданном допущении, что машина уже покинула место и другого физического сигнала не требуется.
 
 ## Q13. State diagram билета
+
+```text
+Для T17 водитель сначала сообщил об утере, затем оплатил положенный штраф. После оплаты пришли дубликат подтверждения и повторное сообщение об утере. Просроченные билеты отправляются дежурному. Как описать допустимые переходы и повторы?
+```
+
+```mermaid
+flowchart LR
+    A["Сообщение об утере"] --> B["Подтверждение оплаты штрафа"]
+    B --> C["Дубликат подтверждения"]
+    C --> D["Повторное сообщение об утере"]
+```
 
 Билет проходит конечный набор состояний, и диаграмма фиксирует, какие переходы вообще разрешены. Это не украшение: каждый переход — это бизнес-правило, которое потом превращается в код (см. State-паттерн в Q18).
 
@@ -667,27 +761,35 @@ stateDiagram-v2
     EXPIRED --> [*]
 ```
 
-Состояние билета — не просто метка, а то, на чём держатся инварианты: из `PAID` нельзя оплатить второй раз; из `LOST` нельзя выехать без штрафа; `EXPIRED` и `PAID` — терминальные. Поэтому переходы делаем через явные методы (`markPaid`, `markLost`), а не через публичный `setStatus`: открытый сеттер позволил бы перевести билет в любое состояние в обход правил и сломать инвариант.
+Статусы описывают билет самообслуживания. `PAID` и `EXPIRED` терминальны для этого автомата. Просроченный билет разбирает дежурный отдельной операцией, поэтому истечение срока не освобождает место. `LOST` переходит в `PAID` после подтверждённого штрафа. Методы `markPaid` и `markLost` проверяют исходный статус. Повтор того же подтверждения сохраняет `PAID`, позднее сообщение об утере перехода не создаёт. Состояние платежа и учёт физического проезда ведутся отдельно (Q12).
 
 ## Q14. Какие паттерны GoF задействованы (!)
+
+```text
+У парковки независимо меняются способ оплаты, правило подбора места и набор потребителей событий занятости. У билета операции зависят от статуса. Какие паттерны помогут в этих точках и с каким поведением связан каждый?
+```
 
 Паттерны здесь не самоцель — каждый закрывает конкретную точку вариативности в дизайне. Ниже карта «паттерн → где → зачем»; на интервью важно не вывалить весь список, а связать паттерн с проблемой, которую он решает.
 
 | Паттерн | Где | Зачем |
 |---------|-----|-------|
-| Singleton | `ParkingLot` | один физический объект ⇒ одно состояние в памяти |
+| Singleton | `ParkingLot` | общий объект модели согласно границам Q7 |
 | Strategy | `Payment` (Cash/Card/UPI), `SpotAllocationStrategy` | менять способ оплаты или поиска spot без модификации клиента |
-| Factory Method | `SpotFactory`, `VehicleFactory` | создавать конкретный тип по входному `enum` |
-| Abstract Factory | `ParkingLotBuilder` для разных конфигов (mall vs airport) | собирать согласованные семейства объектов под конфигурацию |
+| Простая фабрика | `SpotFactory`, `VehicleFactory` | выбирать конкретный тип по входному `enum` |
+| Builder / Abstract Factory | `ParkingLotBuilder` или фабрики семейства панелей и оборудования | Builder собирает корневой объект по конфигу. Abstract Factory нужна при смене согласованного семейства компонентов |
 | Observer | `DisplayBoard` ← `ParkingFloor` | реактивно показывать число свободных мест |
 | State | `Ticket` (ACTIVE/PAID/LOST/EXPIRED) | разное поведение в разных состояниях |
 | Decorator | `DiscountedRate` поверх `ParkingRate` | сезонные скидки без модификации тарифа |
-| Command | `ParkVehicleCommand`, `ExitCommand` | очередь действий, undo на entry (откат при ошибке) |
+| Command | `ParkVehicleCommand`, `ExitCommand` | очередь действий, сохранять параметры операции и явно моделировать повтор |
 | Chain of Responsibility | `EntryValidationChain` (банлист → допуск → доступность) | пошаговая валидация |
 
 **Эмпирическое правило:** не тащите все девять. Назвать 4–5 паттернов, но каждый — с конкретным примером применения на этом дизайне, ценится выше, чем перечислить всё списком без обоснования. Лишние паттерны — это уже over-engineering (см. антипаттерны в Q28).
 
 ## Q15. Strategy для PaymentMethod — почему именно Strategy (!)
+
+```text
+На выезде водитель выбирает CASH или CARD для суммы 8.00. Меняются шлюз и порядок подтверждения наличных, а билет, статус платежа и правила выезда остаются общими. Как устроить вызов выбранного способа оплаты?
+```
 
 Strategy подходит, когда есть **семейство взаимозаменяемых алгоритмов под общим интерфейсом**, и клиент выбирает один в рантайме. Ровно наш случай: способов оплаты много (кэш, карта, Apple Pay, корпоративный аккаунт), все отвечают на один вопрос «провести платёж X рублей», но делают это по-разному. Интерфейс один (`PaymentStrategy.charge`), реализации разные — `ExitController` хранит их в `Map<PaymentMethod, PaymentStrategy>` и выбирает нужную по типу, не зная деталей.
 
@@ -704,7 +806,7 @@ public class CardPaymentStrategy implements PaymentStrategy {
 
     @Override
     public PaymentResult charge(BigDecimal amount, PaymentContext ctx) {
-        GatewayResult r = gateway.charge(ctx.cardNumber(), amount);
+        GatewayResult r = gateway.charge(ctx.paymentToken(), amount);
         return new PaymentResult(r.success(), r.referenceId(), r.message());
     }
 }
@@ -722,19 +824,25 @@ public class ExitController {
         this.strategies = strategies;
     }
 
-    public boolean payAndExit(Ticket t, PaymentMethod m, PaymentContext ctx, BigDecimal amount) {
+    public PaymentResult pay(PaymentMethod m, PaymentContext ctx, BigDecimal amount) {
         PaymentStrategy strategy = strategies.get(m);
         if (strategy == null) throw new IllegalArgumentException("Unsupported: " + m);
-        return strategy.charge(amount, ctx).success();
+        return strategy.charge(amount, ctx);
     }
 }
 ```
+
+Пример показывает выбор стратегии. В рабочем потоке сервис создаёт попытку и ключ до вызова. Стратегия карты передаёт ключ шлюзу, а касса сообщает об успехе после зарегистрированного приёма денег. Таймаут при вызове шлюза обрабатывается как неизвестный исход, как в Q12.
 
 **Компромисс с наследованием:** вариант `Payment` ← `CardPayment` (как в Q8) тоже работает, но смешивает в одном классе данные платежа и алгоритм его проведения. Strategy разделяет эти оси: `Payment` хранит данные (сумма, статус, ссылка), `PaymentStrategy` инкапсулирует алгоритм. Плюс стратегии легко подменить в тесте и переиспользовать между разными типами платежей.
 
 ## Q16. Factory для SpotAllocation
 
-Factory централизует создание объектов: один `switch` по `enum` решает, какой подкласс `ParkingSpot` инстанцировать, и весь остальной код работает с абстрактным `ParkingSpot`. Используется при загрузке этажа из БД, где из конфига приходит размер места, а нужен конкретный объект.
+```text
+При запуске из конфигурации приходит запись C1 с типом COMPACT. Во время въезда уже существуют C1 и L1, оба свободны. Можно менять политику между ближайшим подходящим и наименьшим подходящим местом. Как разделить эти два этапа?
+```
+
+Простая фабрика централизует создание объектов: один `switch` по `enum` решает, какой подкласс `ParkingSpot` инстанцировать, и весь остальной код работает с абстрактным `ParkingSpot`. Используется при загрузке этажа из БД, где из конфига приходит размер места, а нужен конкретный объект.
 
 ```java
 public class SpotFactory {
@@ -750,7 +858,7 @@ public class SpotFactory {
 }
 ```
 
-**В чём выигрыш:** добавили `ElectricSpot` — поменяли одну строку в фабрике, клиентский код продолжает работать с `ParkingSpot` без правок. Без фабрики `new MotorcycleSpot(...)` был бы разбросан по десятку мест, и каждый новый тип требовал бы найти их все.
+**В чём выигрыш:** добавили `ElectricSpot` и зарегистрировали создание в фабрике. Клиентский код продолжает работать с `ParkingSpot`, если сохраняется его контракт и правила подбора учитывают новый тип. Без фабрики `new MotorcycleSpot(...)` был бы разбросан по десятку мест, и каждый новый тип требовал бы найти их все.
 
 **Стратегия выбора места** — отдельная ось, и тут уже Strategy: фабрика решает «какой объект создать», а стратегия — «какое из свободных мест выбрать» (ближайшее к въезду, самое компактное и т.д.):
 
@@ -767,6 +875,10 @@ public class SmallestFittingAllocation implements SpotAllocationStrategy { /* ..
 ```
 
 ## Q17. Observer для DisplayBoard (!)
+
+```text
+На F1 число свободных COMPACT меняется с 2 на 1. Табло и метрики должны узнать об этом, подписчики регистрируются до открытия въезда и меняются редко. Право выдавать место остаётся у системы назначения. Как связать этаж и получателей?
+```
 
 `DisplayBoard` показывает количество свободных мест и должен обновляться при каждом занятии/освобождении места. Observer решает здесь задачу развязки зависимостей: «источник события» (`ParkingFloor`) рассылает уведомления подписчикам, но **не знает**, кто на него подписан. Если бы `ParkingSpot`/`ParkingFloor` напрямую дёргали `DisplayBoard`, домен зависел бы от UI-сущности — нарушение DIP, и добавить второго подписчика (например, метрики) было бы нельзя без правки домена.
 
@@ -808,9 +920,15 @@ public class DisplayBoard implements SpotListener {
 
 Подписку вызывают **снаружи**, после того как оба объекта достроены: `floor.subscribe(board)`. Если бы табло подписывало себя прямо в конструкторе (`floor.subscribe(this)`), в чужой список попала бы ссылка на ещё не достроенный объект — другой поток мог бы увидеть его в промежуточном состоянии.
 
-**Почему `CopyOnWriteArrayList`:** профиль нагрузки — подписчиков мало, список читается часто (на каждое событие), а меняется редко (подписка происходит при старте). Для такого паттерна COW-список оптимален: чтение без блокировок, копирование только при редкой записи. Альтернатива — Reactive Streams (`Flux<SpotEvent>`), но для LLD-интервью достаточно классического Observer, и его проще объяснить.
+Начальный снимок и регистрацию из примера выполняйте до приёма въездов, иначе изменение между чтением и подпиской пропадёт. При работе с несколькими процессами событие публикуется после commit (Q11), а потребитель применяет абсолютное состояние места только при более новой версии или пересчитывает снимок. Без дедупликации один повтор `onSpotTaken` дважды уменьшит счётчик. В локальной последовательности 2 → 1 → 2 происходит ровно одно занятие и одно освобождение.
+
+**Почему `CopyOnWriteArrayList`:** профиль нагрузки – подписчиков мало, список читается часто (на каждое событие), а меняется редко (подписка происходит при старте). Снимок подписчиков используется при обходе, изменение списка создаёт новую копию массива. [Java 21, CopyOnWriteArrayList](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CopyOnWriteArrayList.html) Альтернатива – Reactive Streams (`Flux<SpotEvent>`), но для LLD-интервью достаточно классического Observer, и его проще объяснить.
 
 ## Q18. State для Ticket — зачем (!)
+
+```text
+У ACTIVE, LOST и PAID разные реакции на запрос оплаты и сообщение об утере. У LOST сумма определяется штрафом. С ростом числа статусов одинаковые проверки стали повторяться в нескольких операциях. Как организовать поведение и что делать с тривиальными переходами?
+```
 
 State убирает разрастающийся `switch (status)`. В наивном дизайне каждый метод `Ticket` начинается с проверки текущего статуса, и при росте числа состояний эти `switch` расползаются по коду и расходятся между собой. Паттерн State выносит поведение каждого состояния в отдельный класс (`ActiveTicketState`, `PaidTicketState`, `LostTicketState`), а сам билет просто делегирует вызов текущему состоянию — переход реализуется как подмена объекта-состояния.
 
@@ -853,9 +971,15 @@ public class LostTicketState implements TicketState {
 }
 ```
 
-**Когда применять — компромисс по числу состояний:** 2–3 состояния с тривиальной логикой — хватит `enum` + пары проверок, State будет over-engineering. Состояний 5+ и у каждого своё нетривиальное поведение (как `LostTicketState`, требующий штраф) — тогда State окупается: добавить состояние = добавить класс, не трогая остальные.
+Листинг показывает делегирование в одном потоке. Переход из `ACTIVE` и вызов шлюза здесь не защищены от двух одновременных платежей. В рабочем выезде создание или повтор одной попытки координирует сервис, а объект состояния проверяет допустимость операции (Q12).
+
+**Когда применять – компромисс по числу состояний:** Если правила переходов помещаются в нескольких проверках, достаточно `enum` и методов. State полезен, когда поведение разных операций заметно зависит от состояния. Новое состояние потребует также определить входящие и исходящие переходы.
 
 ## Q19. SOLID на этом дизайне по пунктам (!)
+
+```text
+В системе добавляют оплату через новый шлюз, меняют тариф без изменения факта заезда и тестируют выдачу места на подставном репозитории. Где провести границы ответственности и какие контракты должны сохранять реализации?
+```
 
 Сильный ответ на интервью — не пересказ определений SOLID, а привязка каждого принципа к конкретному классу этого дизайна. Ниже именно так: что в коде является носителем каждого принципа и где он мог бы сломаться.
 
@@ -865,12 +989,12 @@ public class LostTicketState implements TicketState {
 - `PaymentStrategy` проводит платёж, не знает про `Ticket`.
 
 **O — Open/Closed**:
-- добавить `UpiPayment`? новый класс, реализующий `PaymentStrategy`, никакой существующий код не меняется;
+- добавить `UpiPayment`? новый класс с реализацией `PaymentStrategy` и регистрация в конфигурации выбора;
 - добавить `ElectricSpot`? новый подкласс `ParkingSpot` + правка `SpotFactory` (единственная точка).
 
 **L — Liskov Substitution**:
 - `LargeSpot` подставляется вместо `ParkingSpot` без сюрпризов;
-- **антипример**: если бы `MotorcycleSpot.assignVehicle` иногда возвращал `true` для `Truck` ради «оптимизации» — LSP нарушен.
+- **антипример**: если бы `MotorcycleSpot.assignVehicle` возвращает `true` при `canFitVehicle(truck) == false`. Это нарушает обещание базового контракта выдавать место только совместимому транспорту.
 
 **I — Interface Segregation**:
 - разделить `Bookable` (для бронирования) и `Releasable` (для освобождения) — клиент, которому нужно только освобождать, не зависит от методов резервирования.
@@ -887,6 +1011,10 @@ public abstract class ParkingSpot implements Bookable, Releasable { /* ... */ }
 
 ## Q20. Composition over Inheritance — где сработало
 
+```text
+Базовый тариф вернул 10.00. По выходным применяют множитель 0.8, для льготника 0.5. Политика разрешает применить оба к одной поездке. Как собирать такие комбинации и какая сумма получается?
+```
+
 Наследование плохо комбинируется — и это видно на тарифах. Соблазн: сделать `DiscountedRate extends ParkingRate`. Проблема — комбинаторный взрыв: каждое сочетание скидок требует отдельный класс (`DiscountedNightRate`, `SeniorDiscountedNightRate`, …), потому что классы нельзя «складывать». Композиция же складывается свободно: оборачиваем один объект в другой сколько угодно раз.
 
 **Решение через композицию (Decorator)**:
@@ -895,8 +1023,6 @@ public abstract class ParkingSpot implements Bookable, Releasable { /* ... */ }
 public interface Rate {
     BigDecimal calculate(Duration parked);
 }
-
-public class StandardRate implements Rate { /* базовая логика */ }
 
 public class DiscountedRate implements Rate {
     private final Rate inner;
@@ -911,13 +1037,20 @@ public class DiscountedRate implements Rate {
 }
 
 // Использование:
-Rate weekendRate = new DiscountedRate(new StandardRate(...), new BigDecimal("0.8"));
+Rate base = parked -> new BigDecimal("10.00");
+Rate weekendRate = new DiscountedRate(base, new BigDecimal("0.8"));
 Rate seniorWeekend = new DiscountedRate(weekendRate, new BigDecimal("0.5"));
 ```
+
+В этом примере `seniorWeekend.calculate(Duration.ofHours(1))` возвращает `4.00`: `10.00 × 0.8 × 0.5`. Правила совместимости скидок и момент округления задаёт тарифный договор. Если округление требуется один раз в конце, не выполняйте его в каждом декораторе.
 
 Любая комбинация скидок собирается из тех же двух классов — без новых типов. Это и есть Decorator (Q14): композиция через вложение объектов одного интерфейса вместо разрастания иерархии наследования.
 
 ## Q21. Гонка за один spot — как защищаемся (!)
+
+```text
+В Java 21 два потока делят один объект места C1. Оба до записи увидели, что C1 свободно, запасных мест нет. Как гарантировать ровно одно успешное назначение и что должен получить проигравший поток?
+```
 
 Это классическая гонка «check-then-act»: между «проверили, что место свободно» и «заняли его» вклинивается другой поток.
 
@@ -929,58 +1062,71 @@ Rate seniorWeekend = new DiscountedRate(weekendRate, new BigDecimal("0.5"));
 floorLock.lock();
 try {
     for (ParkingSpot spot : candidates) {
-        if (spot.isAvailable()) {
-            spot.assignVehicle(vehicle);
+        if (spot.assignVehicle(vehicle)) {
             return Optional.of(spot);
         }
     }
 } finally { floorLock.unlock(); }
 ```
 
-Просто и надёжно, но при 1000+ въездов в минуту блокировка на весь этаж сериализует поток и становится узким местом.
+Так выдачу на одном этаже можно сериализовать. Станет ли замок узким местом, зависит от длительности критической секции и распределения въездов по этажам.
 
-**Решение 2 — CAS на каждом spot.** Вместо блокировки каждое место само атомарно «занимает себя» через `compareAndSet(null, vehicle)` — переход «свободно → занято» выполняется одной аппаратной CAS-инструкцией:
+**Решение 2. CAS на месте.** У каждого въезда новый ID назначения. Java 21 гарантирует атомарное сравнение ссылок и установку в `compareAndSet`. При освобождении сравниваем с тем же ранее полученным объектом назначения. [Java 21, AtomicReference](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html)
 
 ```java
 public abstract class ParkingSpot {
-    private final AtomicReference<Vehicle> parked = new AtomicReference<>(null);
+    public record Assignment(UUID id, Vehicle vehicle) {}
+    private final AtomicReference<Assignment> parked = new AtomicReference<>();
 
-    public boolean tryAssign(Vehicle v) {
-        if (!canFitVehicle(v)) return false;
-        return parked.compareAndSet(null, v);
+    public boolean tryAssign(Assignment next) {
+        Objects.requireNonNull(next);
+        return canFitVehicle(next.vehicle()) && parked.compareAndSet(null, next);
     }
 
-    public void release() { parked.set(null); }
+    public boolean release(Assignment expected) {
+        return parked.compareAndSet(Objects.requireNonNull(expected), null);
+    }
+
     public boolean isAvailable() { return parked.get() == null; }
+    public abstract boolean canFitVehicle(Vehicle vehicle);
 }
 ```
 
 Тогда в floor — обычный цикл без lock:
 
 ```java
-for (ParkingSpot s : candidates) {
-    if (s.tryAssign(vehicle)) return Optional.of(s);
+var assignment = new ParkingSpot.Assignment(UUID.randomUUID(), vehicle);
+for (ParkingSpot spot : candidates) {
+    if (spot.tryAssign(assignment)) return Optional.of(spot);
 }
 return Optional.empty();
 ```
 
-**Компромисс:** CAS работает без блокировок (lock-free), не сериализует потоки и лучше масштабируется под высокой нагрузкой. Минус — код тоньше и его сложнее объяснять и сопровождать; ошибиться в lock-free логике легче, чем в обычном `lock/unlock`.
+Один CAS выигрывает гонку за C1, другой возвращает `false` и продолжает поиск или сообщает, что мест больше нет. Запоздалое освобождение старого назначения не затронет новое. Сериализация остаётся на уровне обновления одной ссылки. Гарантия не распространяется на составные правила этажа, табло, несколько JVM или транзакцию выдачи билета.
 
 ## Q22. Гранулярность блокировки: lot / floor / spot (!)
 
-Гранулярность блокировки — это компромисс «параллелизм против сложности»: чем мельче единица блокировки, тем выше throughput, но тем труднее код и тестирование. Три уровня и их применимость:
+```text
+Одна JVM, три этажа. Назначения независимы между этажами, внутри этажа выбирают место по порядку и меняют общий счётчик. Глобального правила выбора самого близкого места нет. Какие блокировки годятся для такого контракта?
+```
 
-| Уровень | Lock | Throughput | Сложность | Когда брать |
-|---------|------|------------|-----------|-------------|
-| `ParkingLot` | один глобальный `ReentrantLock` | низкий | минимум | прототип, debug |
-| `ParkingFloor` | lock на каждый этаж | средний (≈ N этажей) | средне | стандартный выбор |
-| `ParkingSpot` | CAS / per-spot lock | высокий | сложнее тесты | high-load |
+Гранулярность замка определяет, какие операции сериализуются. Для одного процесса возможны три уровня.
 
-**Эвристика для интервью:** «начну с floor-level lock — для 99% парковок этого throughput хватит, а если упрёмся в нагрузку, мигрирую на per-spot CAS». Такой ответ показывает понимание компромисса и принцип «не усложнять раньше времени», а не тягу к оверинжинирингу.
+| Уровень | Что защищает | Цена |
+|---------|--------------|------|
+| `ParkingLot` | общая политика на нескольких этажах | все выдачи ждут один замок |
+| `ParkingFloor` | общий порядок кандидатов и счётчик этажа | разные этажи работают параллельно |
+| `ParkingSpot` | уникальность одного назначения | составным операциям нужен отдельный протокол |
+
+В условиях карточки начните с замка этажа. Все изменения, влияющие на порядок и точный счётчик, проходят под этим замком. Сеть, печать и подписчиков держите за его пределами. Если нужно взять замки двух этажей, задайте единый порядок захвата. Если инвариант сводится к одному месту, CAS или замок места из Q21 достаточен. При нескольких экземплярах процесса общий инвариант защищается в хранилище (Q23), а выбор гранулярности проверяется измерениями под ожидаемой нагрузкой.
 
 ## Q23. Optimistic locking и CAS для бронирования
 
-Когда `ParkingSpot` живёт в БД (или система масштабируется на несколько инстансов), in-memory CAS из Q21 уже не спасает — каждый процесс держит свою память. Гонку нужно разрешать на уровне БД. Optimistic locking — это тот же принцип CAS, перенесённый в SQL: не берём блокировку заранее, а делаем условный `UPDATE`, который проходит, только если данные не изменились с момента чтения.
+```text
+Два процесса видят в PostgreSQL 18 свободное C1 с version=7. Бронь должна относиться к прочитанной версии, даже если место успели занять и снова освободить. Оба пишут в одну БД под READ COMMITTED. Первый фиксирует назначение, пока второй ждёт ту же строку. Что проверять при записи и какой результат получит каждый?
+```
+
+Если `ParkingSpot` хранится в общей БД, локальный CAS координирует только потоки одного процесса. Условный `UPDATE` проверяет состояние прямо при записи. Проверка версии дополнительно связывает запись с конкретной ранее прочитанной версией. Во время самого `UPDATE` PostgreSQL всё равно берёт блокировку строки.
 
 ```sql
 CREATE TABLE parking_spot (
@@ -992,18 +1138,21 @@ CREATE TABLE parking_spot (
 ```
 
 ```java
-public boolean tryReserve(String spotId, String vehicleId) {
+public boolean tryReserve(String spotId, String vehicleId, long expectedVersion) {
     int updated = jdbc.update("""
         UPDATE parking_spot
            SET vehicle_id = ?, version = version + 1
          WHERE id = ?
            AND vehicle_id IS NULL
-        """, vehicleId, spotId);
+           AND version = ?
+        """, vehicleId, spotId, expectedVersion);
     return updated == 1;
 }
 ```
 
-**Условие `WHERE vehicle_id IS NULL` — это и есть CAS на уровне БД:** строку обновит только тот, кто застал её свободной. При одновременной попытке двоих СУБД сериализует апдейты, первый получит `updated == 1` (занял), второй — `0` (опоздал, пробует другое место). Альтернатива — JPA с `@Version`, где Hibernate сам подставляет версию в `WHERE`:
+В PostgreSQL 18 при `READ COMMITTED` второй `UPDATE` дождётся первой транзакции и заново проверит предикат на обновлённой строке. После commit первого клиента версия равна 8 и место занято. Первый получил `updated == 1`, второй получит `0` и может выбрать другое место или перечитать состояние. При rollback первого второй сможет обновить подходящую строку. Одна проверка `vehicle_id IS NULL` достаточна для инварианта единственного назначения. Версия нужна, если важно, чтобы строка не прошла цикл «занято → свободно» с момента чтения. Билет сохраняется в той же транзакции, результат выдаётся после commit (Q11). [PostgreSQL 18, Read Committed](https://www.postgresql.org/docs/18/transaction-iso.html#XACT-READ-COMMITTED)
+
+Альтернатива в Jakarta Persistence 3.2 использует поле версии:
 
 ```java
 @Entity
@@ -1014,19 +1163,23 @@ public class ParkingSpotEntity {
 }
 ```
 
-При конкурентном update Hibernate бросит `OptimisticLockException` — обрабатываем как «попробовать другой spot».
+При конфликте версии провайдер выбрасывает `OptimisticLockException`, в том числе во время flush или commit, и помечает транзакцию на rollback. Повтор выполняется в новой транзакции с перечитыванием. На более строгом уровне изоляции PostgreSQL также возможна ошибка сериализации с повтором всей транзакции. [Jakarta Persistence 3.2, Entity Versions](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2#entity-versions)
 
 ## Q24. Граничные случаи: потерянный билет, заполненная парковка, ранний выезд (!)
+
+```text
+У водителя без билета дежурный проверяет номер, договор задаёт штраф 50.00. При полном въезде очередь отключена. Стоянка меньше 15 минут бесплатна, включая оформление выезда. Что должна сделать система в каждом из трёх случаев?
+```
 
 Граничные случаи — то, что отличает «нарисовал классы» от «продумал систему». Интервьюер почти всегда копает именно сюда, поэтому стоит держать готовый ответ на каждый:
 
 | Кейс | Поведение |
 |------|-----------|
-| **Lost ticket** | водитель идёт к attendant; берём `MAX_LOST_PENALTY` (например, $50) + license recognition по камере; статус билета → `LOST` |
+| **Lost ticket** | водитель идёт к attendant; после сверки номера и посещения статус билета → `LOST`. Оплата штрафа 50.00 позволяет подтвердить выезд |
 | **Full lot** | `parkVehicle` возвращает `Optional.empty()`, на входе показывается «Full»; альтернатива — очередь въезда (`Queue<Vehicle>`) с FIFO |
-| **Early exit (< 15 min)** | `ParkingRate.freeGracePeriod` → `BigDecimal.ZERO`, барьер открывается |
+| **Early exit (< 15 min)** | `ParkingRate.freeGracePeriod` → `BigDecimal.ZERO`, после фиксации нулевой суммы разрешается выезд. Место освобождается по подтверждению проезда |
 | **Monthly subscriber** | флаг `Subscription` на `Vehicle`, `ParkingRate.calculate` возвращает 0 |
-| **Билет старше 30 дней** | статус `EXPIRED`, выезд только через attendant + штраф |
+| **Билет старше 30 дней** | статус `EXPIRED`, выезд оформляет дежурный отдельной процедурой по договору |
 | **Превышение лимита по времени** | таймер шлёт алерт владельцу через 24h |
 | **Reserved spot занят чужой машиной** | tow truck, billing на нарушителя через license plate |
 
@@ -1034,13 +1187,17 @@ public class ParkingSpotEntity {
 
 ## Q25. Persistent state и restart
 
+```text
+Шлюз принял оплату T17, процесс упал до фиксации результата в БД. Там остались занятое место C1, активный билет и попытка P17 с ключом шлюза. Табло держало производные счётчики в памяти. Что восстановить при старте и как довести P17 до согласованного результата?
+```
+
 После рестарта система обязана помнить, кто где стоит — иначе у занятых мест «сбросится» статус и их выдадут повторно. Значит, всё критичное состояние (занятость мест, активные билеты, платежи) пишем в БД синхронно, а при старте восстанавливаем. Производные данные (счётчики на табло) не храним — пересчитываем из источника.
 
 | Сущность | Persistence | Reload |
 |----------|-------------|--------|
 | `ParkingSpot.occupied` | UPDATE при assign/release | загрузить при старте |
-| `Ticket` | INSERT при выдаче, UPDATE при оплате | active tickets из БД |
-| `Payment` | INSERT, status idempotent | для аудита |
+| `Ticket` | INSERT при выдаче, UPDATE при оплате | билеты незавершённых посещений, включая оплаченные без подтверждения выезда |
+| `Payment` | INSERT попытки до вызова шлюза, затем подтверждённый статус | для аудита |
 | `ParkingRate` | конфиг в БД | загрузить при старте |
 | `DisplayBoard counters` | derived state | пересчитать из `ParkingSpot` |
 
@@ -1049,38 +1206,45 @@ public class ParkingSpotEntity {
 ```java
 @PostConstruct
 public void bootstrap() {
-    List<ParkingFloor> floors = floorRepo.loadAll(); // includes spot.occupied
-    ParkingLot.init(new Config(floors, rateRepo.current(), ...));
-    ticketRepo.findByStatus(TicketStatus.ACTIVE)
-        .forEach(t -> activeIndex.put(t.getTicketId(), t));
+    ParkingSnapshot snapshot = readService.readConsistentSnapshot();
+    localView.replaceFrom(snapshot);
+    displayBoard.recount(snapshot.spots());
 }
 ```
 
-**Подводный камень — краш посреди транзакции** (деньги списали, место не освободили или наоборот): синхронной записи мало, нужен **outbox pattern** (событие об оплате пишется в той же транзакции, что и бизнес-изменение) плюс reconciliation job, который периодически ищет такие расхождения и доводит состояние до согласованного.
+На старте читайте согласованный снимок и затем догоняйте изменения от его позиции либо обновляйте проекцию из БД. Локальный кеш ускоряет чтение. Решение о новой выдаче подтверждается в БД.
+
+При старте `P17` всё ещё незавершена, а `C1` занято. Reconciliation получает результат у шлюза по сохранённому идентификатору или повторяет запрос с прежним ключом, если договор это допускает. При подтверждённом успехе одна транзакция сохраняет `COMPLETED`, переводит билет в `PAID`, фиксирует разрешение выезда и пишет событие в outbox. При повторном проходе сохраняется тот же результат. После подтверждённого проезда отдельная транзакция освобождает назначение по ID и пишет событие для табло.
+
+Outbox устраняет разрыв между коммитом в БД и отправкой события. Разрыв между внешним списанием и записью в БД закрывают ключ попытки и сверка со шлюзом. Доставку outbox можно повторять, поэтому потребители подавляют дубли по ID события или используют состояние с версией. [AWS, Transactional Outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html)
 
 ## Q26. Расширения: EV charging, reservations, dynamic pricing
 
-Главная мысль ответа — показать, что дизайн расширяемый: каждое новое требование закрывается добавлением класса в существующую точку вариативности (новый подкласс `ParkingSpot`, новая реализация `Rate`, новая сущность), а не переписыванием ядра. Это и есть OCP на практике.
+```text
+EV-место измеряет кВт·ч, бронирование C1 действует до 12:15, а наценку при загрузке свыше 80% нужно зафиксировать в показанной клиенту котировке. В 12:14 одновременно приходят владелец брони и обычный въезд. Какие части модели меняются и какие правила нужно защитить?
+```
+
+Главная мысль ответа – показать, что дизайн расширяемый: каждое расширение использует свою точку вариативности. Появление нового инварианта, например исключительного права на место во времени, меняет и контур назначения.
 
 **EV charging:**
 ```java
 public class ElectricSpot extends ParkingSpot {
     private final double chargingPowerKw;
-    private final ChargingSession session;
-    // тариф = parking + electricity * kWh
+    private ChargingSession session;
+    // Итог = стоимость стоянки + ставка за кВт·ч × потреблённые кВт·ч
 }
 ```
-Тариф — комбинация двух стратегий через Decorator.
+Расчёт стоянки и энергии можно собрать из двух компонентов. Для стоимости энергии используйте измеренные кВт·ч, а мощность в кВт оставьте характеристикой оборудования.
 
 **Reservation**:
 - новая сущность `Reservation(spotId, from, to, vehicleId)`;
-- `ParkingFloor.assignVehicleToSpot` сначала проверяет: «не зарезервирован ли spot на сейчас?»;
-- если reservation не пришёл за 15 минут — освобождаем (cron job).
+- бронь и назначение используют одно атомарное правило в общей БД. В 12:14 обычный въезд не получает C1, владелец брони может перевести её в назначение;
+- срок брони проверяется по одному времени внутри операции. Завершение просроченной брони сравнивает ID и состояние, чтобы запоздалый job не освободил уже занятое место. Повтор с тем же ключом возвращает результат прежней команды.
 
 **Dynamic pricing**:
 - `DynamicRate implements Rate` с зависимостью от `OccupancyMetric`;
 - при `occupancy > 80%` — наценка ×1.5;
-- работает прозрачно для остальной системы.
+- версия тарифа и сумма фиксируются в котировке. Повтор платежа за ту же котировку сохраняет сумму даже при изменившейся загрузке.
 
 **Tiered VIP spots**:
 - отдельный `SpotSize.VIP`;
@@ -1088,19 +1252,23 @@ public class ElectricSpot extends ParkingSpot {
 
 ## Q27. REST API наружу
 
+```text
+POST /api/v1/park пришёл с корректным запросом, свободных совместимых мест нет. При успешной выдаче клиент может повторить запрос с тем же ключом после потери ответа. Где принять бизнес-решение и как отразить оба случая в HTTP?
+```
+
 REST-слой — тонкая оболочка над доменом: эндпоинты повторяют use cases из Q2 (въезд, выезд, оплата, статус, админка), а вся логика остаётся в `ParkingLot`/сервисах. Ключевой принцип — контроллер только маппит HTTP в доменные вызовы и обратно.
 
 | Endpoint | Метод | Назначение |
 |----------|-------|-----------|
 | `/api/v1/park` | POST | въезд, тело `{licensePlate, vehicleType}` → `Ticket` |
-| `/api/v1/exit/{ticketId}` | POST | посчитать стоимость + начать оплату |
-| `/api/v1/exit/{ticketId}/payment` | POST | подтвердить оплату, тело `{method, ...}` |
+| `/api/v1/exit/{ticketId}` | POST | рассчитать и сохранить котировку |
+| `/api/v1/exit/{ticketId}/payment` | POST | провести или продолжить попытку оплаты по ключу |
 | `/api/v1/status` | GET | свободные места по этажам / типам |
 | `/api/v1/tickets/{id}` | GET | состояние билета |
 | `/api/v1/admin/rates` | PUT | поменять тариф (admin role) |
 | `/api/v1/admin/floors/{id}/close` | POST | закрыть этаж на ремонт |
 
-**Контроллер остаётся тонким:** он принимает DTO, конвертирует в доменный объект, делегирует в `ParkingLot`/`ExitService` и мапит результат в HTTP-статус (обратите внимание: «нет мест» → `409 Conflict`, а не `500`). Бизнес-логика не протекает в контроллер — это держит домен тестируемым в отрыве от web-слоя.
+**Контроллер остаётся тонким:** он принимает DTO, конвертирует в доменный объект, делегирует в `ParkingLot`/`ExitService` и мапит результат в HTTP-статус (обратите внимание: «нет мест» → `409 Conflict`, а не `500`). Контроллер можно тестировать отдельно от доменных правил. `409 Conflict` здесь договор API для конфликта с текущей вместимостью. Повтор успешной выдачи с тем же ключом и телом возвращает сохранённый билет. Ключ с другим телом отклоняется. [RFC 9110 §15.5.10](https://www.rfc-editor.org/rfc/rfc9110.html#name-409-conflict)
 
 ```java
 @RestController
@@ -1108,9 +1276,12 @@ REST-слой — тонкая оболочка над доменом: эндп�
 public class ParkingController {
     private final ParkingFacility facility;
 
+    public ParkingController(ParkingFacility facility) { this.facility = facility; }
+
     @PostMapping("/park")
-    public ResponseEntity<TicketDto> park(@RequestBody ParkRequest req) {
-        return facility.parkVehicle(req.toDomain())
+    public ResponseEntity<TicketDto> park(@RequestHeader("Idempotency-Key") String key,
+                                          @RequestBody ParkRequest req) {
+        return facility.parkVehicle(key, req.toDomain())
             .map(TicketDto::from)
             .map(ResponseEntity::ok)
             .orElse(ResponseEntity.status(HttpStatus.CONFLICT).build()); // 409 = full
@@ -1119,6 +1290,10 @@ public class ParkingController {
 ```
 
 ## Q28. Anti-patterns: чего избегать (!)
+
+```text
+Добавление EV сейчас требует менять проверки размера в трёх классах. Ещё есть ставка в коде, общий изменяемый список мест и контроллер, который управляет оплатой и въездом. Какие проблемы проявятся при следующем изменении правил и где их исправлять?
+```
 
 Назвать антипаттерны — способ показать, что вы понимаете не только «как сделать хорошо», но и «как обычно делают плохо». Для каждого держите связку «симптом → лечение»: интервьюер ценит умение опознать запах в чужом коде:
 
@@ -1129,11 +1304,11 @@ public class ParkingController {
 | **Анемичная модель** | `Ticket` — только getters/setters, логика в сервисе | методы поведения внутрь сущности (`markPaid`, `duration`) |
 | **Hard-coded rates** | `BigDecimal price = new BigDecimal("4")` | конфиг через `ParkingRate` + admin endpoint |
 | **Магические числа** | `if (minutes < 15)` | `freeGracePeriod` в конфиге |
-| **Mutable shared state без защиты** | `private boolean available;` без `volatile` | `volatile` + `synchronized` или `AtomicReference` |
+| **Mutable shared state без защиты** | раздельные проверка и запись занятости | одна атомарная операция под замком, CAS или условная запись в общей БД |
 | **Слишком много паттернов** | каждая фича = паттерн | YAGNI: добавлять при второй точке вариативности |
 | **Spot-id как `int`** | конкатенации, проверки `> 0` | `record SpotId(String value)` value object |
 
-**Лакмусовая бумажка качества дизайна** — стоимость изменения. Плохой OO-дизайн: чтобы добавить новый тип транспорта или способ оплаты, приходится править больше трёх файлов и дописывать ветки в `if/switch` в разных местах (риск забыть одно из них). Хороший дизайн: новый тип = один новый класс плюс одна строка в фабрике, существующий код не трогается. Если изменение требований ведёт к точечному добавлению, а не к раскопкам по всему коду — значит точки вариативности расставлены верно.
+**Лакмусовая бумажка качества дизайна** – стоимость изменения. Если один тип приходится добавлять в несколько несогласованных `if/switch`, легко пропустить место проверки. Вынесите правило совместимости в один контракт, а создание объектов сосредоточьте в фабрике. Масштаб изменения зависит от бизнес-правил и связей, а число файлов само по себе мало что говорит. Если изменение требований ведёт к точечному добавлению, а не к раскопкам по всему коду – значит точки вариативности расставлены верно.
 
 ---
 
