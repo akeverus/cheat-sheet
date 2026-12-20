@@ -73,9 +73,13 @@ updated: "2026-11-05"
 
 ## Q1. Что такое Mockito и зачем он нужен?
 
+```text
+JUnit Jupiter запускает тест OrderService. По сценарию PaymentGateway.charge(100) должен вернуть отказ, а тесту нужно проверить попытку списания без обращения к платёжной системе. Какую часть работы выполняет Mockito?
+```
+
 **Mockito** — Java-библиотека для создания тестовых двойников (test doubles). Её задача — изолировать тестируемый класс от зависимостей: вместо реального репозитория или HTTP-клиента вы подставляете управляемый объект, который возвращает заданные значения и записывает свои вызовы.
 
-Почему без неё в unit-тестах не обойтись:
+Что Mockito даёт в тестах с подменой зависимостей:
 - **Изоляция** — тест проверяет одну единицу кода, а не весь граф зависимостей. Упал тест — сразу понятно, где баг.
 - **Скорость** — нет реальных HTTP-вызовов, обращений к БД и файловой системе, поэтому тесты идут миллисекунды, а не секунды.
 - **Контроль** — можно воспроизвести любой сценарий: исключение, пустой ответ, конкретное значение — даже те, что сложно вызвать на реальной зависимости.
@@ -85,7 +89,7 @@ updated: "2026-11-05"
 <dependency>
     <groupId>org.mockito</groupId>
     <artifactId>mockito-core</artifactId>
-    <version>5.x.x</version>
+    <version>5.11.0</version>
     <scope>test</scope>
 </dependency>
 ```
@@ -93,6 +97,10 @@ updated: "2026-11-05"
 ---
 
 ## Q2. Чем отличаются mock, stub, spy и fake?
+
+```text
+Сервису нужен баланс 100; отдельно тест проверяет отправку receipt(42). В другом тесте сохраняют реальные методы счётчика с подменой одного метода. Для третьего сценария пишут репозиторий на Map. Какие роли выполняют двойники?
+```
 
 Это **роли тестовых двойников**, а не четыре несовместимых Java-типа. В этой шпаргалке spy означает частичную подмену через API Mockito; в общей терминологии Test Spy может также означать двойник, который лишь записывает сведения о вызовах.
 
@@ -112,6 +120,10 @@ Fake действительно выполняет упрощённую логи
 ---
 
 ## Q3. (!) Как создать mock-объект в Mockito?
+
+```text
+Java 21, Mockito 5.11.0. OrderService принимает интерфейс Repository. В одном тесте нужно создать двойник в локальной переменной, в другом используется поле теста JUnit Jupiter. Какие варианты создания работают и что требуется для поля?
+```
 
 Mock создают фабричным методом либо через аннотацию, которую обрабатывает расширение/инициализатор. Записи `Mockito.mock(Type.class)` и `mock(Type.class)` вызывают один и тот же фабричный метод: короткое имя требует, например, `import static org.mockito.Mockito.mock`.
 
@@ -138,6 +150,10 @@ UserRepository repository; // поле теста; нужен MockitoExtension �
 
 ## Q4. Что делает аннотация `@Mock`?
 
+```text
+Mockito 5.11.0, JUnit Jupiter. В двух тестовых классах есть поле @Mock PaymentGateway gateway без инициализатора. Только первый класс регистрирует MockitoExtension. Что увидит @Test в каждом случае, если других обработчиков нет?
+```
+
 `@Mock` создаёт mock-объект и присваивает его полю, помеченному аннотацией. Это декларативный аналог `Mockito.mock(ClassName.class)` — короче и нагляднее, особенно когда моков несколько.
 
 ```java
@@ -155,11 +171,15 @@ class OrderServiceTest {
 }
 ```
 
-Сама по себе аннотация инертна: чтобы Mockito обработал поле и подставил мок, тест должен быть подключён к обработчику — через `@ExtendWith(MockitoExtension.class)` (JUnit 5) или вызов `MockitoAnnotations.openMocks(this)` в `@BeforeEach`. Без этого поле останется `null`.
+Сама по себе аннотация инертна: чтобы Mockito обработал поле и подставил мок, тест должен подключить обработчик через `@ExtendWith(MockitoExtension.class)` (JUnit 5) или вызов `MockitoAnnotations.openMocks(this)` в `@BeforeEach`. Без обработки поле без инициализатора останется `null`.
 
 ---
 
 ## Q5. Что делает аннотация `@InjectMocks`?
+
+```text
+Mockito 5.11.0, MockitoExtension. У нового Checkout есть конструкторы Checkout(Payments p) и Checkout(Payments p, Audit a). Тест объявляет @Mock Payments и @InjectMocks Checkout. Audit является ссылочным типом, двойника для него нет. Оба конструктора допускают переданные значения. Как будет создан Checkout?
+```
 
 `@InjectMocks` просит Mockito подставить объявленные `@Mock`/`@Spy` в объект под тестом. Сам по себе этот маркер не превращает SUT в mock и не заменяет полноценный DI-контейнер.
 
@@ -183,6 +203,10 @@ class OrderServiceTest {
 ---
 
 ## Q6. (!) Чем отличается `@Spy` от `@Mock`?
+
+```text
+Mockito 5.11.0, default mock maker и стандартные ответы. Counter имеет поле int value = 1 и метод int next() { return ++value; }. MockitoExtension обрабатывает @Mock Counter mock и @Spy Counter spy = new Counter(). Что вернут первые вызовы next() без stubbing?
+```
 
 `@Mock` и `@Spy` задают разные **ответы по умолчанию**. В обычной конфигурации mock возвращает стандартные значения, а spy вызывает доступную реальную реализацию незаглушённого метода. Это не деление на «пустышку без Java-объекта» и «исходный объект без изменений».
 
@@ -247,6 +271,10 @@ class MockAndSpyExampleTest {
 
 ## Q7. Что такое `@Captor` и для чего используется?
 
+```text
+Mockito 5.11.0, MockitoExtension. Registration.register("Alice") вызывает bus.publish(List.of(new Event("Alice"))). Bus объявляет void publish(List<Event> events). Как проверить поле name у реально переданного события и какой тип параметра можно проверить во время выполнения?
+```
+
 `@Captor` обозначает поле ArgumentCaptor и избавляет от части ручных generic-casts. Поле нужно инициализировать обработкой аннотаций — например, MockitoExtension или openMocks; сама Java-аннотация объект не создаёт.
 
 Пример с generic-декларацией и настоящим вызовом зависимости:
@@ -300,6 +328,10 @@ Captor не является mock захваченного объекта, не 
 
 ## Q8. (!) Чем отличается `MockitoExtension` от `MockitoAnnotations.openMocks()`?
 
+```text
+Mockito 5.11.0, JUnit Jupiter. Один класс регистрирует MockitoExtension, второй вызывает только openMocks(this) в @BeforeEach. Оба объявляют поле @Mock и параметр @Mock в @Test. Какие обязанности по инициализации, закрытию и strictness есть у каждого подхода?
+```
+
 MockitoExtension интегрирует Mockito с **JUnit Jupiter**: обрабатывает полевые аннотации, разрешает поддерживаемые параметры, начинает/завершает MockitoSession. В исследованной **5.11.0** default strictness — STRICT_STUBS, если настройки не переопределены.
 
 MockitoAnnotations.openMocks(this) программно обрабатывает поля и возвращает **AutoCloseable**. Его можно использовать и в Jupiter, не только в JUnit 4. Но момент инициализации и закрытие ресурса выбирает ваш код; сам вызов не планирует teardown и не создаёт эквивалент строгой сессии расширения.
@@ -350,6 +382,10 @@ Close ресурса, strictness, очистка истории и повтор�
 
 ## Q9. Как работает `when().thenReturn()`?
 
+```text
+Mockito 5.11.0, обычный mock без strict-сессии. Метод Repository.find(long) возвращает Optional<User>. Для вызова find(1L) настроен ответ Optional.of(new User(1L, "Alice")). Что получит код при вызовах с 1L и 2L?
+```
+
 `when(mock.method(args)).thenReturn(value)` задаёт stubbing: подходящий вызов получает указанное значение. Аргументы по умолчанию сопоставляются через `equals`; для более общего условия применяют matchers (Q18).
 
 ```java
@@ -363,9 +399,15 @@ assertThat(result).isPresent();
 
 `thenReturn(first).thenReturn(second)` возвращает first один раз, затем повторяет second. Это описание постоянного последнего значения; если последним настроен динамический Answer, при последующих вызовах выполняется его логика (Q30).
 
+[Mockito 5.11.0: DefaultStubbingLookupListener](https://github.com/mockito/mockito/blob/v5.11.0/src/main/java/org/mockito/internal/junit/DefaultStubbingLookupListener.java)
+
 ---
 
 ## Q10. (!) Чем отличается `when().thenReturn()` от `doReturn().when()`?
+
+```text
+Mockito 5.11.0. List<String> values = spy(new ArrayList<String>()); список пуст. Тесту нужен результат "Alice" от values.get(0) без исполнения тела get при настройке. Сравните when(...).thenReturn(...) и doReturn(...).when(...).
+```
 
 Java вычисляет аргумент `mock.foo()` **до** входа в `when(...)`. Поэтому на обычном mock со стандартным Answer получается обычный default, на spy может выполниться реальный метод, а уже настроенный throwing/custom Answer тоже может повлиять на настройку. `doReturn(value).when(mock).foo()` задаёт ответ без такого вызова реального тела выбранного метода при stubbing.
 
@@ -395,6 +437,10 @@ assertEquals("Alice", spyList.get(0));
 
 ## Q11. Как заставить mock выбросить исключение?
 
+```text
+Mockito 5.11.0. У мока интерфейса Storage есть String read() throws IOException и void flush() без throws. Нужно имитировать IOException при read() и IllegalStateException при flush(). Что изменится, если для flush() попытаться настроить IOException?
+```
+
 Способ зависит от того, возвращает метод значение или нет.
 
 Для методов с возвращаемым значением — `thenThrow()`:
@@ -414,6 +460,8 @@ doThrow(new RuntimeException("Network error"))
 when(repo.findById(anyLong())).thenThrow(IllegalStateException.class);
 ```
 
+Проверяемое исключение должно быть совместимо с сигнатурой метода. Для `String read() throws IOException` подходит `when(storage.read()).thenThrow(new IOException("read failed"))`. Для `void flush()` без `throws` используйте, например, `doThrow(IllegalStateException.class).when(storage).flush()`. Попытка настроить `IOException` для такого `flush()` отклоняется Mockito уже при настройке. Проверяйте ветку с ошибочной настройкой на отдельном моке. Сам вызов `storage.read()` в тесте подчиняется обычным правилам обработки checked exceptions в Java.
+
 В тесте проверяем:
 ```java
 assertThatThrownBy(() -> service.processPayment(order))
@@ -424,6 +472,10 @@ assertThatThrownBy(() -> service.processPayment(order))
 ---
 
 ## Q12. Что такое `thenAnswer()` и когда его применять?
+
+```text
+Mockito 5.11.0. Directory.name(long id) возвращает String. Для любого id тесту нужно формировать значение "User_" плюс этот id, например при двух вызовах с 42 и 99. Как задать ответ и когда будет вычисляться строка?
+```
 
 `thenAnswer()` задаёт **динамический** ответ: вместо фиксированного значения вы передаёте функцию, которая вычисляет результат прямо в момент вызова — на основе переданных аргументов. Нужен, когда статического `thenReturn()` не хватает.
 
@@ -446,6 +498,10 @@ assertThat(userService.getUserName(99L)).isEqualTo("User_99");
 ---
 
 ## Q13. Как заглушить `void`-метод с помощью `doNothing()`?
+
+```text
+Mockito 5.11.0. У реального Notifier метод void send(String message) добавляет строку в журнал. Тест сравнивает обычный mock и spy этого класса. Нужно вызвать send у обоих, но оставить журнал пустым. Где нужна дополнительная настройка?
+```
 
 На обычном mock `void`-методы и так ничего не делают по умолчанию, поэтому `doNothing()` там нужен редко — в основном для читаемости. По-настоящему он полезен в двух случаях: чтобы **заглушить void-метод на spy** (иначе вызовется реальная реализация) и чтобы **чередовать поведение** void-метода между вызовами.
 
@@ -470,6 +526,10 @@ doNothing()
 ---
 
 ## Q14. (!) Как проверить вызов метода с помощью `verify()`?
+
+```text
+Mockito 5.11.0. После вызова SUT мок Repo получил save("a"), save("b"), save("a"). Других вызовов не было. Что произойдёт при независимых проверках verify(repo).save("a") и verify(repo).save("b")?
+```
 
 `verify()` проверяет факт взаимодействия с моком: что нужный метод был вызван, с нужными аргументами и нужное число раз. Без второго аргумента `verify()` означает «ровно один раз».
 
@@ -499,6 +559,10 @@ verify(limiter, atMost(5)).check(anyString());
 
 ## Q15. Какие режимы верификации поддерживает Mockito?
 
+```text
+Mockito 5.11.0. Мок Gateway получил start(), send("a"), send("a") в таком порядке. Нужно проверить ровно две отправки "a", отсутствие отправки "b" и отдельно оценить, подходит ли only() для start().
+```
+
 Режим — это второй аргумент `verify(mock, mode)`. По умолчанию (без режима) подразумевается `times(1)`. Доступные режимы:
 
 | Метод | Описание |
@@ -520,6 +584,10 @@ verify(service, only()).start();  // только этот метод и бол�
 
 ## Q16. Что делают `verifyNoInteractions()` и `verifyNoMoreInteractions()`?
 
+```text
+Mockito 5.11.0, обычные моки без strict-сессии. Repo получил save("alice"), затем этот вызов успешно проверили через verify. Мок Mailer ещё не вызывали. Какие проверки пустой истории и отсутствия непроверенных вызовов пройдут для каждого?
+```
+
 Оба проверяют отсутствие вызовов, но в разные моменты.
 
 **`verifyNoInteractions(mock)`** — мок вообще не трогали ни разу за тест. Подходит, когда нужно доказать, что некий побочный эффект не произошёл вовсе (например, при невалидном вводе письмо не отправлялось):
@@ -535,13 +603,17 @@ verify(repo).save(user);
 verifyNoMoreInteractions(repo);  // убедиться, что delete/update не вызывались
 ```
 
-Короче: `verifyNoInteractions` — «ничего не было вообще», `verifyNoMoreInteractions` — «всё уже проверено выше, лишнего нет».
+После единственного `repo.save("alice")` и успешного `verify(repo).save("alice")` пройдёт `verifyNoMoreInteractions(repo)`, а `verifyNoInteractions(repo)` упадёт. Обе проверки пройдут для отдельного нетронутого `mailer`. Проверка `verifyNoMoreInteractions` смотрит на статус взаимодействий. Например, в strict-сессии вызов строгого стаба может быть автоматически отмечен проверенным (Q28).
 
 **Подводный камень:** `verifyNoMoreInteractions()` легко превращается в антипаттерн. Он делает тест хрупким — любой новый, пусть и безобидный, вызов на моке ломает тест. Применяйте точечно, а не «на всякий случай» в конце каждого теста.
 
 ---
 
 ## Q17. (!) Как захватить аргумент с помощью `ArgumentCaptor`?
+
+```text
+Mockito 5.11.0. Мок Repo получил save(new Order(1, "PENDING")), затем save(new Order(2, "PAID")). Order является record. Нужно захватить оба аргумента одним verify и прочитать последнее состояние и последовательность всех состояний.
+```
 
 `ArgumentCaptor` сохраняет аргументы совпавших вызовов, чтобы тест выполнил assertions над ними. Сам captor не сравнивает бизнес-поля с ожидаемыми значениями и не делает глубокий снимок объекта.
 
@@ -602,6 +674,10 @@ GetValue возвращает последнюю захваченную ссыл
 
 
 ## Q18. Какие матчеры аргументов предоставляет `ArgumentMatchers`?
+
+```text
+Mockito 5.11.0, два независимых мока Labels с методом String read(String key). У первого read(any()) настроен на "A", у второго read(any(String.class)) на "B". Других стабов и strict-сессии нет. Что вернёт read(null) у каждого? Как различаются eq и same для равных отдельных объектов?
+```
 
 `ArgumentMatchers` задаёт условия для аргументов в stubbing и verification. Если хотя бы один аргумент вызова задан matcher, **все аргументы этого вызова** должны быть заданы matchers: например, `find(anyLong(), eq("ACTIVE"))`. Смешение `anyLong()` и обычной строки может скомпилироваться, но даст runtime InvalidUseOfMatchersException.
 
@@ -677,6 +753,10 @@ class MatcherExampleTest {
 
 ## Q19. Что такое `argThat()` и когда он нужен?
 
+```text
+Mockito 5.11.0. Repo.save(Order order) возвращает boolean, а Order имеет status и items. Нужно вернуть true только для CONFIRMED с двумя позициями. Возможны null и неподходящий первый вызов. Как настроить ответ и затем проверить подходящий вызов?
+```
+
 `argThat(ArgumentMatcher<T>)` регистрирует пользовательское условие сопоставления. Он работает в stubbing и verification, когда готовых eq/any* недостаточно. При несовпадении matcher должен вернуть **false**, а не бросить assertion: verification может перебирать несколько фактических вызовов, и первый из них не обязан подходить.
 
 ```java
@@ -729,6 +809,10 @@ class ArgThatExampleTest {
 
 ## Q20. (!) Как проверить порядок вызовов с помощью `InOrder`?
 
+```text
+Mockito 5.11.0. История моков: tx.begin(), audit.log("start"), repo.save("alice"), tx.commit(). Важен порядок begin, save, commit, вызов audit допускается между ними. Как проверить этот контракт?
+```
+
 Обычный `verify()` проверяет факт вызова, но не его очерёдность. Когда порядок важен (открыть транзакцию → сохранить → закоммитить), используют `InOrder`: вы создаёте его для нужных моков и затем верифицируете вызовы в той последовательности, в какой они должны были произойти.
 
 ```java
@@ -753,6 +837,10 @@ void shouldCallMethodsInOrder() {
 ---
 
 ## Q21. Что такое BDDMockito и как использовать стиль `given/when/then`?
+
+```text
+Mockito 5.11.0. UserService для id=1 вызывает repo.findById(1L) и возвращает найденного пользователя. Тест должен задать ответ, вызвать SUT и проверить один вызов репозитория. Какие вызовы Mockito соответствуют этим шагам в стиле Given/When/Then?
+```
 
 `BDDMockito` — тонкая обёртка над тем же Mockito, которая переименовывает методы под нотацию Given/When/Then. Функционально ничего нового: `given().willReturn()` делает ровно то же, что `when().thenReturn()`, но читается естественнее, когда тест структурирован по BDD. Удобно, чтобы и настройка моков, и сам тест говорили на одном языке.
 
@@ -784,9 +872,15 @@ void shouldReturnUserWhenFound() {
 
 ## Q22. (!) Что такое `@MockBean` и `@SpyBean` в Spring Boot?
 
-`@MockBean` и `@SpyBean` — аннотации Spring Boot Test, которые подменяют **бин** в `ApplicationContext` на mock/spy. В отличие от обычного `@Mock`, мок попадает прямо в Spring-контекст, поэтому его получат все бины, которым он внедряется через `@Autowired`. `@MockBean` заменяет бин полностью, `@SpyBean` оборачивает реальный бин, сохраняя его поведение по умолчанию.
+```text
+Два теста с Spring Boot 3.3.2 и @SpringBootTest. В контексте есть по одному singleton EmailService и UserRepository; UserService получает оба через конструктор. Требуется заменить EmailService и частично подменить UserRepository. Что меняется, если объявить двойники только как поля Mockito?
+```
 
-**Spring Boot 3.4+ (важно для senior):** `@MockBean` и `@SpyBean` помечены `@Deprecated` начиная со Spring Boot 3.4 (ноябрь 2024). Рекомендуемая замена — `@MockitoBean` и `@MockitoSpyBean` из пакета `org.springframework.test.context.bean.override.mockito` (общий механизм bean override в Spring Framework 6.2). Семантика подмены бина и инвалидации кеша контекста та же; в новом коде используйте `@MockitoBean`/`@MockitoSpyBean`.
+В Spring Boot 3.3.2 `@MockBean` регистрирует mock в тестовом `ApplicationContext`. Один выбранный существующий бин заменяется. Если соответствующего бина нет, регистрируется новый. `@SpyBean` применяет spy к подходящему бину и в этой версии может добавить бин при отсутствии совпадений. Обычные поля `@Mock` и `@Spy` живут в тесте. Инъекция зависимостей в `UserService` из Spring-контекста сама по себе их не использует.
+
+С Spring Boot 3.4 обе аннотации устарели. В Spring Boot 4.0 их удалили. Для миграции используйте `@MockitoBean` и `@MockitoSpyBean` из Spring Framework 6.2. У них есть свои правила выбора. В Framework 6.2.19 `@MockitoBean` по умолчанию работает по стратегии replace-or-create, а с `enforceOverride = true` требует существующий бин. `@MockitoSpyBean` требует однозначно выбрать существующий бин для оборачивания. В этой версии обе аннотации работают с singleton-бинами. При нескольких кандидатах укажите имя или qualifier.
+
+Пример для Spring Boot 3.3.2. Предполагается, что `register` сначала проверяет наличие пользователя и отправляет письмо только для нового адреса.
 
 ```java
 @SpringBootTest
@@ -803,7 +897,7 @@ class UserServiceIntegrationTest {
 
     @Test
     void shouldNotSendEmailWhenUserExists() {
-        when(userRepository.existsByEmail("alice@test.com")).thenReturn(true);
+        doReturn(true).when(userRepository).existsByEmail("alice@test.com");
 
         userService.register("alice@test.com");
 
@@ -812,13 +906,19 @@ class UserServiceIntegrationTest {
 }
 ```
 
-**Подводный камень — производительность.** Каждое уникальное сочетание `@MockBean` / `@SpyBean` ломает кеш контекста: Spring пересоздаёт `ApplicationContext` под этот набор подмен, и на больших приложениях это заметно замедляет прогон. Поэтому одни и те же моки выносят в общий базовый тестовый класс — так контекст переиспользуется между тестами.
+Конфигурация подмен участвует в ключе кеша тестового контекста. Когда остальные части ключа тоже совпадают, тесты могут переиспользовать контекст. Для полевых `@MockitoBean` и `@MockitoSpyBean` имя поля может участвовать в выборе бина как запасной qualifier. При одинаковых подменах используйте согласованные имена полей или явно указывайте имя бина.
+
+[Spring Boot 3.3.2: MockBean](https://docs.spring.io/spring-boot/docs/3.3.2/api/org/springframework/boot/test/mock/mockito/MockBean.html) · [Spring Boot 3.4: SpyBean](https://docs.spring.io/spring-boot/3.4/api/java/org/springframework/boot/test/mock/mockito/SpyBean.html) · [Миграция на Boot 4.0](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.0-Migration-Guide) · [Spring Framework 6.2.19: MockitoBean](https://docs.spring.io/spring-framework/docs/6.2.19/javadoc-api/org/springframework/test/context/bean/override/mockito/MockitoBean.html) · [MockitoSpyBean](https://docs.spring.io/spring-framework/docs/6.2.19/javadoc-api/org/springframework/test/context/bean/override/mockito/MockitoSpyBean.html)
 
 ---
 
 ## Q23. Как работает Mockito с `@ExtendWith(MockitoExtension.class)` в JUnit 5?
 
-`MockitoExtension` интегрирует Mockito с Jupiter. В версии 5.11.0 его `BeforeEachCallback` начинает сессию и обрабатывает аннотированные поля; `AfterEachCallback` завершает сессию, закрывает управляемые scoped mocks и проверяет strict stubbing. Это не обещание вызвать `reset()` на каждом объекте, ссылку на который сохранил ваш код. `ParameterResolver` поддерживает параметры `@Mock` и `@Captor`.
+```text
+Mockito 5.11.0, JUnit Jupiter, MockitoExtension и lifecycle PER_CLASS. Checkout уже создан через @InjectMocks, поле Payments внутри Checkout является final. Во втором тесте сравниваются поле @Mock Payments теста и зависимость Checkout. Что расширение инициализирует заново и что произойдёт со старой ссылкой?
+```
+
+`MockitoExtension` интегрирует Mockito с Jupiter. В версии 5.11.0 его `BeforeEachCallback` начинает сессию и обрабатывает аннотированные поля; `AfterEachCallback` завершает сессию, закрывает scoped mocks, полученные через свои parameter resolvers и проверяет strict stubbing. Это не обещание вызвать `reset()` на каждом объекте, ссылку на который сохранил ваш код. `ParameterResolver` поддерживает параметры `@Mock` и `@Captor`.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -854,6 +954,10 @@ class PaymentServiceLifecycleTest {
 
 ## Q24. Что делает `Mockito.reset()`?
 
+```text
+Mockito 5.11.0. У mock Repo с default RETURNS_DEFAULTS метод String read() настроен на "Alice" и уже вызван один раз. На независимых экземплярах в таком состоянии выполняют clearInvocations(repo) или reset(repo). Что видят проверки истории и следующий read()?
+```
+
 `reset(mock)` удаляет stubbing и историю взаимодействий указанного мока. Сам Java-объект и параметры его создания сохраняются: это не новый экземпляр, не повтор конструктора и не очистка настоящих полей spy. После reset действует сохранённый default Answer, который не обязан возвращать null.
 
 `clearInvocations(mock)` очищает только историю, сохраняя stubs. Это полезное различие, но оба механизма стоит применять по цели теста: в обычном unit-тесте новый mock и заново созданный SUT часто проще общего изменяемого состояния.
@@ -883,11 +987,15 @@ class ResetExampleTest {
 }
 ```
 
-Для container-managed mock reset иногда оправдан, но не добавляйте ручной сброс только потому, что это Spring-тест. В **Spring Boot 3.3.2** у `@MockBean` default — `MockReset.AFTER`: стандартная интеграция уже сбрасывает mock после тестового метода. Учитывайте выбранный reset mode и listener configuration. Сброс mock не очищает БД, другие бины или произвольный граф ссылок.
+Для container-managed mock reset иногда оправдан, но не добавляйте ручной сброс только потому, что это Spring-тест. В **Spring Boot 3.3.2** у `@MockBean` по умолчанию установлен `MockReset.AFTER`. Штатный listener сбрасывает mock после тестового метода. Учитывайте выбранный reset mode и listener configuration. Сброс mock не очищает БД, другие бины или произвольный граф ссылок.
 
 ---
 
 ## Q25. (!) Как мокировать статические методы с помощью `mockStatic()`?
+
+```text
+Mockito 5.11.0, inline maker. Собственный IdSource.next() возвращает "real-id". В одном потоке нужно временно получить "fixed-id", проверить один вызов и после теста вернуть исходное поведение. Как устроить область подмены?
+```
 
 `mockStatic(Class)` возвращает `MockedStatic`, управляющий статическими методами выбранного класса в потоке создания. Control нужно закрыть; `try-with-resources` — удобный способ гарантировать это, также возможен явный lifecycle через `close()`/расширение. Закрытие scope восстанавливает обычное поведение в этом потоке.
 
@@ -922,9 +1030,15 @@ class StaticIdTest {
 
 При стандартном Answer незастабленные статические методы этого класса получают defaults. Поэтому в прежнем примере `UUID.fromString(...)` **внутри** активного `MockedStatic<UUID>` возвращал null: значение следовало создать до открытия scope. Подмена JDK-классов требует особого внимания к ограничениям maker; собственный тип делает пример проще. Область потока и повторная регистрация разобраны в Q41. Control следует использовать и закрывать в его потоке, не передавая его для работы другому потоку.
 
+[Mockito 5.11.0: MockedStatic](https://github.com/mockito/mockito/blob/v5.11.0/src/main/java/org/mockito/MockedStatic.java)
+
 ---
 
 ## Q26. Как мокировать `final`-классы и методы?
+
+```text
+Java 21, Mockito 5.11.0, inline maker по умолчанию и доступная instrumentation. PriceCalculator объявлен final, его final int total(int quantity) в реальном классе возвращает quantity * 100. Можно ли задать ответ 7 для total(2)? Как меняется результат при subclass maker и при попытке mock(String.class)?
+```
 
 Subclass maker опирается на наследование и не переопределяет final-методы. Inline maker поддерживает final-классы и методы через instrumentation. В обычной конфигурации Mockito 5.11.0 inline — default; это не гарантия для любой платформы или проекта с переопределённым `MockMaker`.
 
@@ -964,6 +1078,10 @@ class FinalMockTest {
 
 ## Q27. Что такое `RETURNS_DEEP_STUBS` и когда его применять?
 
+```text
+Mockito 5.11.0. Order.getCustomer() и Customer.getAddress() возвращают интерфейсы, Address.getCity() возвращает String. Промежуточные значения не заданы вручную. Как настроить order.getCustomer().getAddress().getCity() на "Moscow" и что сравнить при повторном проходе цепочки?
+```
+
 `RETURNS_DEEP_STUBS` — default Answer, создающий подходящие промежуточные моки и **переиспользующий их для совместимых вызовов**. Это не новый объект при каждом обращении и не выполнение настоящих методов цепочки.
 
 ```java
@@ -1000,6 +1118,10 @@ Deep stubs не обещают ненулевой результат любог�
 
 
 ## Q28. (!) Что такое strict stubbing и зачем он нужен?
+
+```text
+Mockito 5.11.0, MockitoExtension с настройками по умолчанию. Тест задаёт два стаба Repo.find для 1L и 2L. SUT вызывает только find(1L), совпадает со стабом, остальные проверки тела проходят. Что происходит при завершении теста? Обязан ли любой незастабленный метод падать?
+```
 
 Strict stubbing — проверки, выполняемые **во время тестового прогона**, а не Java-компилятором. В `MockitoExtension` **5.11.0** default — `STRICT_STUBS`; обычный вызов `mock()` сам по себе не означает такую же сессию расширения.
 
@@ -1042,6 +1164,10 @@ class StrictSessionExampleTest {
 ---
 
 ## Q29. Как сделать отдельный stub ненастойчивым с помощью `lenient()`?
+
+```text
+Mockito 5.11.0, MockitoExtension в STRICT_STUBS. Общий стаб repo.find(1L) нужен другому тесту, а здесь используется только отдельно настроенный find(2L). Требуется сохранить строгую проверку остальных стабов и обычный verify. Как ограничить изменение поведения одним стабом?
+```
 
 `lenient().when(...)` исключает **выбранный stub** из unused-stubbing и argument-mismatch проверок strict stubbing. Оно не отключает `verify`, проверку совместимости возвращаемого типа и остальные правила API. Другие stubs сохраняют свою effective strictness.
 
@@ -1091,6 +1217,10 @@ class LenientFeatureTest {
 
 ## Q30. Можно ли вернуть разные значения при последовательных вызовах?
 
+```text
+Mockito 5.11.0. Для int Counter.next() настроено when(counter.next()).thenReturn(1).thenAnswer(inv -> n.getAndIncrement()), где AtomicInteger n начинается с 10. Затем next() вызывается четыре раза подряд в одном потоке. Какие результаты получатся?
+```
+
 Да: цепочка Answers или varargs thenReturn задают последовательность на одном моке. Когда остаётся последний **Answer**, Mockito продолжает применять его. Постоянный thenReturn повторяет значение; динамический thenAnswer вычисляет новый результат при каждом вызове; последний бросающий Answer продолжает бросать.
 
 ```java
@@ -1130,6 +1260,10 @@ class AnswerSequenceTest {
 ---
 
 ## Q31. Чем отличается `Mockito.spy()` от `@Spy`?
+
+```text
+Mockito 5.11.0, JUnit Jupiter с MockitoExtension. Объявлены @Spy ArrayList<String> created и @Spy List<String> supplied = new ArrayList<>(). Третья переменная создаётся вызовом spy(new ArrayList<String>()). Сравните способ и момент создания трёх spy.
+```
 
 Оба способа дают spy с реальными ответами по умолчанию, но различаются **моментом создания, источником состояния и обработкой аннотаций**:
 
@@ -1203,6 +1337,10 @@ class SpyCreationExampleTest {
 
 ## Q32. (!) Каковы типичные ошибки при использовании Mockito?
 
+```text
+Mockito 5.11.0. Независимые ситуации: verify(repo).find(anyLong(), "ACTIVE") для find(long, String); stubbing после вызова SUT; when(spy.read(0)).thenReturn("ok") для ранее незаглушённого non-void read пустого буфера, где реальный read(0) бросает исключение. Что сломается на каждом шаге?
+```
+
 Большинство ошибок Mockito сводятся к двум причинам: нарушен порядок «настройка → вызов → проверка» либо неверно использованы матчеры. Самые частые:
 
 **1. Смешение матчеров и литералов:**
@@ -1220,11 +1358,13 @@ service.doSomething();  // уже выполнено
 when(repo.find(1L)).thenReturn(entity);  // слишком поздно!
 ```
 
-**3. Использование `when()` на spy для void-методов:**
+**3. Реальный вызов spy при настройке:**
 ```java
-// Реальный метод вызовется при настройке!
-// Правильно:
-doNothing().when(spyService).voidMethod();
+// Незаглушённый non-void read(0) в пустом буфере бросает исключение:
+when(spyBuffer.read(0)).thenReturn("ok");
+
+// Отдельная настройка, которая не вызывает тело read при stubbing:
+doReturn("ok").when(spyBuffer).read(0);
 ```
 
 **4. Верификация без предшествующего вызова:**
@@ -1233,11 +1373,15 @@ verify(repo).save(user);  // упадёт, если save не был вызва�
 // Порядок: сначала настройка, потом вызов тестируемого кода, потом verify
 ```
 
-**5. Мокирование value objects и final классов без `mock-maker-inline`.**
+**5. Выбор неподходящего типа или maker.** Value objects часто проще создавать напрямую. Вызов `mock(String.class)` отклоняется и при inline. Для final-классов учитывайте выбранный maker: Mockito 5.11.0 по умолчанию использует inline (Q26). Для `void` выражение `when(spy.voidMethod())` вообще не компилируется. Если нужно подавить тело `void`-метода spy, подходит `doNothing()` (Q13).
 
 ---
 
 ## Q33. Что такое `UnnecessaryStubbingException` и как её избежать?
+
+```text
+Mockito 5.11.0, JUnit Jupiter, MockitoExtension с default strictness. В @BeforeEach задан when(repo.findAll()).thenReturn(List.of()). Один тест вызывает findAll, другой проверяет отказ на входе и репозиторий вообще не вызывает. Других ошибок нет. Как отличится итог этих тестов и как локализовать настройку?
+```
 
 `UnnecessaryStubbingException` — исключение строгого режима (strict stubbing): тест падает, потому что заглушку настроили, но тестируемый код её так и не вызвал. По сути Mockito говорит: «эта настройка — мёртвый код, убери или поправь».
 
@@ -1246,7 +1390,9 @@ verify(repo).save(user);  // упадёт, если save не был вызва�
 - Тест изменили, а ставшую лишней заглушку забыли удалить.
 - Заглушка настроена на ветку кода, которая в этом тесте не выполняется (часто из-за несовпадения аргументов).
 
-Как чинить (от лучшего к худшему):
+При `MockitoExtension` 5.11.0 строгая сессия завершается для каждого тестового метода. Стаб, нужный первому тесту, всё равно может считаться лишним во втором. Перенесите его в тест, который его использует, либо ослабьте конкретный общий стаб, если он действительно нужен в общей настройке. Правила отдельной интеграции JUnit 4 и уже возникшая ошибка теста могут менять момент и результат диагностики.
+
+Варианты исправления:
 
 ```java
 // 1. Убрать неиспользуемую заглушку (предпочтительно)
@@ -1263,17 +1409,21 @@ class MyTest { ... }
 
 ## Q34. Когда не стоит использовать Mockito?
 
+```text
+Тест должен проверить PostgreSQL-запрос с ON CONFLICT и уникальный индекс при повторной вставке. У Order есть record с идентификатором. Для каких частей проверки имеет смысл использовать Mockito и какой компонент должен выполнить SQL?
+```
+
 Mockito хорош для изоляции зависимостей с поведением, но не универсален. Чрезмерное мокирование часто маскирует проблемы дизайна или подменяет интеграционные тесты. Признаки, что инструмент выбран неверно:
 
-**1. Мокирование value objects** (`String`, `LocalDate`, DTO) — у них нет поведения, только данные; создавайте реальные экземпляры, мок здесь лишь усложняет тест.
+**1. Мокирование value objects** (`String`, `LocalDate`, DTO). Для проверки значений и их преобразований обычно достаточно реальных экземпляров.
 
-**2. Мокирование всего подряд** — если в тесте 5+ замоканных зависимостей, скорее всего класс нарушает SRP и его стоит разбить.
+**2. Мокирование всего подряд.** Количество моков само по себе ничего не доказывает. Если один тест вынужден настраивать много несвязанных зависимостей, проверьте, не смешаны ли в тестируемом классе разные обязанности.
 
-**3. Подмена реальной БД** — для интеграционных тестов берите Testcontainers, H2 или встроенный Redis: мок не проверит реальные запросы и схему.
+**3. Подмена реальной БД.** Для проверки PostgreSQL SQL, индексов и транзакций запускайте PostgreSQL подходящей версии, например через Testcontainers. H2 и Redis могут подходить для других контрактов. Мок репозитория проверит реакцию сервиса на заданный ответ.
 
 **4. Массовое мокирование статики и конструкторов** — сигнал нарушения DIP: код сам создаёт зависимости вместо внедрения. Лечится дизайном, а не моками.
 
-**5. Проверка взаимодействия реальных объектов друг с другом** — это задача интеграционных тестов, а не unit-теста с моками.
+**5. Проверка взаимодействия реальных объектов друг с другом.** Обычные объекты в памяти можно сочетать и в модульном тесте. Взаимодействие через реальную инфраструктуру проверяют интеграционными тестами.
 
 Альтернативы:
 - **Фейки** (fake) — для репозиториев, кэшей: `HashMap`-based реализации
@@ -1283,6 +1433,10 @@ Mockito хорош для изоляции зависимостей с пове�
 ---
 
 ## Q35. Как мокировать конструкторы с помощью `mockConstruction()`?
+
+```text
+Mockito 5.11.0, inline maker. Service.load() выполняет new Gateway("orders").fetch(); реальный конструктор Gateway увеличивает счётчик с нуля, fetch() возвращает "real:orders". Нужно выполнить load() с временным перехватом, получить созданный mock для verify и повторить вызов после закрытия в том же потоке.
+```
 
 `mockConstruction(Target.class, initializer)` создаёт control для construction mocking. В **Mockito 5.11.0** с поддерживающим inline maker подходящие создания конкретного типа перехватываются в **потоке регистрации**, пока control активен. Initializer настраивает полученные моки, `constructed()` предоставляет их список, а context — аргументы и сведения о вызванном конструкторе.
 
@@ -1329,12 +1483,18 @@ Scope определяется временем жизни control и поток
 
 Приём полезен для legacy-зависимости, которую код создаёт сам. Если границу можно изменить, внедрение зависимости часто упрощает тест; это проектное решение, а не запрет Mockito.
 
+[Mockito 5.11.0: Mockito.mockConstruction](https://github.com/mockito/mockito/blob/v5.11.0/src/main/java/org/mockito/Mockito.java)
+
 ---
 
 
 ## Q36. (!) В чём разница между `mockito-core` и `mockito-inline`?
 
-Различайте **артефакт зависимости**, default MockMaker версии и фактически выбранный provider. В **Mockito 5.0** default основного mockito-core сменился с subclass на inline. Исторический mockito-inline помогал выбрать inline provider; имя артефакта само по себе не описывает все допустимые конфигурации core.
+```text
+В JVM доступна instrumentation, переопределений MockMaker нет. Проект переносит тест собственного final-класса с mockito-core 4.11.0 на mockito-core 5.11.0. Как отличается поведение по умолчанию и зачем исторически добавляли mockito-inline?
+```
+
+Различайте **артефакт зависимости**, default MockMaker версии и фактически выбранный provider. В **Mockito 5.0** default основного mockito-core сменился с subclass на inline. Исторический `mockito-inline` добавлял конфигурацию inline-провайдера. В Mockito 4.11.0 с одним `mockito-core` без переопределений действовал subclass maker, но inline можно было выбрать и через файл `MockMaker`.
 
 В исследованном **Mockito 5.11.0** для обычного inline-сценария достаточно core. Это воспроизведённая версия примера, не указание на последний релиз:
 
@@ -1373,12 +1533,18 @@ class MakerSelectionTest {
 }
 ```
 
-Этот тест предполагает default inline в указанной конфигурации. Возможности зависят от maker, типов, сочетания settings и JVM. Inline требует подходящей instrumentation-среды; отдельный старый артефакт не отменяет ограничений. Совместимость с другими agents и performance нужно проверять в своём окружении: универсальное «inline медленнее» здесь не измерялось. Для старых версий сверяйте поддерживаемый способ выбора provider с их документацией, а не переносите default Mockito 5 назад.
+Этот тест предполагает default inline в указанной конфигурации. Возможности зависят от maker, типов, сочетания settings и JVM. Inline требует подходящей instrumentation-среды; отдельный старый артефакт не отменяет ограничений. Совместимость с другими agents и performance нужно проверять в своём окружении: универсальное «inline медленнее» здесь не измерялось. JDK 21 предупреждает о динамической загрузке агента (JEP 451). Это предупреждение само по себе не запрещает attach. Если среда запрещает динамический attach, для inline нужна допустимая instrumentation, например агент при старте JVM. Для связки Mockito 5.11.0 и Byte Buddy 1.14.12 пример запуска выглядит так: `-javaagent:/path/to/byte-buddy-agent-1.14.12.jar`. Проверяйте версию агента по своим зависимостям.
+
+[Mockito 5.0.0](https://github.com/mockito/mockito/releases/tag/v5.0.0) · [JEP 451](https://openjdk.org/jeps/451)
 
 ---
 
 
 ## Q37. Что такое `MockSettings` и какие опции он предоставляет?
+
+```text
+Mockito 5.11.0. Для интерфейса Catalog требуется имя мока "catalog", ответ "missing:" + key для незастабленных lookup(String key) и отказ от записи истории. Для lookup("known") позже задают "value". Как задать эти свойства и что произойдёт при verify?
+```
 
 `MockSettings` задаёт параметры **создания** через mock(Type.class, withSettings()...). Это не string-based API настройки метода по имени. Обычные ответы задают stubbing; defaultAnswer — обработчик незастабленного invocation, а не объект, автоматически возвращаемый вызывающему коду.
 
@@ -1447,6 +1613,10 @@ class ConfiguredMockTest {
 
 
 ## Q38. Какие встроенные `Answer` доступны в Mockito?
+
+```text
+Mockito 5.11.0. У интерфейса Builder методы Builder withName(String), Object metadata() и String build(). Ни один не застаблен. Как выбрать стандартный Answer для цепочки на том же объекте и что вернут metadata() и build() в этой конфигурации?
+```
 
 `Answer` — обработчик invocation: он может использоваться как defaultAnswer или в thenAnswer. Встроенный enum Answers даёт готовые стратегии. Для default поведения незастабленных вызовов в **Mockito 5.11.0** важны следующие границы:
 
@@ -1536,6 +1706,10 @@ CALLS_REAL_METHODS не инициализирует поля автоматич
 
 ## Q39. (!) Когда выбирать `ArgumentCaptor`, а когда `argThat()`?
 
+```text
+Mockito 5.11.0. Нужно вернуть true только при Repo.save с любым Order в статусе PENDING. После двух вызовов нужно отдельно сравнить пары (id, status) всех переданных заказов. Как распределить matcher и захват аргументов по этим двум задачам?
+```
+
 `argThat` задаёт условие сопоставления аргумента. `ArgumentCaptor` собирает переданные аргументы для последующих assertions. Для обычного равенства часто достаточно самого значения или `eq`; matcher и captor нужны, когда это упрощает проверку.
 
 | Задача | Подход |
@@ -1593,42 +1767,70 @@ class ArgumentChoiceTest {
 
 ## Q40. Как тестировать код с callback-функциями через `doAnswer()`?
 
+```text
+Mockito 5.11.0. Handler.start() вызывает void gateway.fetch(String key, Consumer<String> callback). После вызова callback состояние handler становится READY и сохраняется полученная строка. Как передать "result-42" в callback сразу при fetch, а как отложить этот шаг до отдельной проверки?
+```
+
 Частая задача: тестируемый метод принимает callback (`Consumer`, `Callback`, `Runnable`) и где-то его вызывает. Мок сам callback не дёрнет — но через `doAnswer()` вы можете достать переданный callback из аргументов и выполнить его прямо в тесте, синхронно и предсказуемо:
 
 ```java
-@Test
-void shouldInvokeCallbackOnSuccess() {
-    // given — мокаем асинхронный сервис
-    doAnswer(invocation -> {
-        Consumer<String> callback = invocation.getArgument(1);
-        callback.accept("result-42");  // синхронно зовём callback
-        return null;
-    }).when(asyncService).fetchAsync(eq("query"), any(Consumer.class));
+import java.util.function.Consumer;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
-    // when
-    Result result = handler.handle("query");
+class CallbackExampleTest {
+    interface Gateway { void fetch(String key, Consumer<String> callback); }
 
-    // then
-    assertThat(result.getValue()).isEqualTo("result-42");
+    static class Handler {
+        final Gateway gateway;
+        String value;
+        Handler(Gateway gateway) { this.gateway = gateway; }
+        void start() { gateway.fetch("query", result -> value = result); }
+        boolean isReady() { return value != null; }
+    }
+
+    @Test
+    void deliversDuringFetch() {
+        Gateway gateway = mock(Gateway.class);
+        Handler handler = new Handler(gateway);
+        doAnswer(invocation -> {
+            Consumer<String> callback = invocation.getArgument(1);
+            callback.accept("result-42");
+            return null;
+        }).when(gateway).fetch(eq("query"), any());
+
+        handler.start();
+        assertTrue(handler.isReady());
+        assertEquals("result-42", handler.value);
+    }
+
+    @Test
+    void deliversAfterStart() {
+        Gateway gateway = mock(Gateway.class);
+        Handler handler = new Handler(gateway);
+        handler.start();
+
+        ArgumentCaptor<Consumer<String>> callbacks = ArgumentCaptor.captor();
+        verify(gateway).fetch(eq("query"), callbacks.capture());
+        assertFalse(handler.isReady());
+        callbacks.getValue().accept("result-42");
+        assertTrue(handler.isReady());
+        assertEquals("result-42", handler.value);
+    }
 }
 ```
 
-Альтернатива через `ArgumentCaptor` — когда хочется контролировать **момент** вызова callback, а не делать его сразу. Сначала ловим callback, потом вызываем его, когда нужно по сценарию:
-```java
-ArgumentCaptor<Consumer<String>> cbCaptor = ArgumentCaptor.forClass(Consumer.class);
-handler.handle("query");
-
-verify(asyncService).fetchAsync(eq("query"), cbCaptor.capture());
-cbCaptor.getValue().accept("result-42");  // симулируем ответ здесь
-
-assertThat(handler.getState()).isEqualTo(State.READY);
-```
-
-Ключевой принцип: **не используйте `Thread.sleep()`** для тестирования асинхронного кода. Либо делайте callback синхронным через `doAnswer`, либо `Awaitility.await()` для реальной асинхронности.
+Синхронный `doAnswer` проверяет реакцию на значение, но сам по себе не проверяет передачу работы между потоками и момент доставки. Захват callback позволяет проверить состояние до и после сигнала. Для реального асинхронного пути ждите наблюдаемое завершение, например через `Future.get` с таймаутом или Awaitility.
 
 ---
 
 ## Q41. (!) В чём ограничение области видимости `MockedStatic` по потокам?
+
+```text
+Mockito 5.11.0, inline maker. Signal.value() возвращает "real". Основной поток внутри открытого MockedStatic настроил "main". Worker в отдельном потоке сначала вызывает value(), затем открывает собственный scope со значением "worker", вызывает value() и повторяет после close. Какой результат получит каждый поток?
+```
 
 `MockedStatic` действует в потоке, где создан control. Это не наследуемый контекст: отправка задачи в другой поток или pool сама по себе не переносит туда подмену.
 
@@ -1680,6 +1882,10 @@ class StaticThreadScopeTest {
 
 ## Q42. Что делает `thenCallRealMethod()` и чем отличается от `@Spy`?
 
+```text
+Mockito 5.11.0. Greeter(String prefix) сохраняет prefix, greet(name) вызывает prefix.toUpperCase(Locale.ROOT) и дописывает name. Сравните обычный mock, которому задали thenCallRealMethod для greet("Alice"), и spy(new Greeter("hi ")). Что изменит useConstructor("hi ") при создании мока?
+```
+
 `thenCallRealMethod()` настраивает вызов реальной реализации выбранного метода **на mock-объекте**. Mock уже является Java-объектом; stubbing не создаёт его заново и не вызывает конструктор. При обычном создании mock конструктор часто обходится, поэтому его instance fields могут иметь defaults. Но `withSettings().useConstructor(...)` позволяет создать mock с выполнением конструктора:
 
 ```java
@@ -1721,6 +1927,10 @@ class RealMethodStateTest {
 ---
 
 ## Q43. Как инжектировать `@Mock` и `@Captor` в параметры метода JUnit 5?
+
+```text
+Mockito 5.11.0, JUnit Jupiter 5.10.3, зарегистрирован MockitoExtension. Конструктор теста, @BeforeEach и @Test получают по параметру @Mock Clock. В @Test также есть @Captor ArgumentCaptor<Order>. Что инициализирует расширение и будут ли три Clock одной ссылкой?
+```
 
 В **MockitoExtension 5.11.0** отдельные resolvers поддерживают параметры **Mock и Captor**. Зарегистрируйте интеграцию: одна аннотация параметра без подходящего Jupiter ParameterResolver недостаточна. Пример показывает Mock в конструкторе/BeforeEach/тесте и Captor в тестовом методе:
 
@@ -1778,69 +1988,68 @@ class ParameterInjectionExampleTest {
 
 InjectMocks на поле использует поддерживаемые полевые кандидаты и не подключает автоматически любой mock параметра метода к уже созданному SUT. При параметрическом подходе явное создание SUT часто понятнее. Конструктор теста тоже требует зарегистрированного расширения. Support Captor подтверждён именно для 5.11.0; переносить ограничения других версий без проверки нельзя.
 
+[JUnit Jupiter 5.10: ParameterResolver](https://docs.junit.org/5.10.2/user-guide/#extensions-parameter-resolution) · [Mockito 5.11.0: артефакт расширения](https://repo.maven.apache.org/maven2/org/mockito/mockito-junit-jupiter/5.11.0/)
+
 ---
 
 
 ## Q44. (!) Какие особенности у Mockito в Kotlin и зачем `mockito-kotlin`?
 
-Классический Mockito писался под Java, а Kotlin строже к синтаксису и null-безопасности — отсюда несколько трений:
-
-**1. `when` — reserved keyword в Kotlin:**
-```kotlin
-// Обязательно экранировать backtick'ами
-`when`(repo.findById(1L)).thenReturn(user)
+```text
+Kotlin/JVM, Mockito 5.12.0 и mockito-kotlin 5.4.0. Интерфейс Labels объявляет fun read(key: String): String? и fun find(key: String?): String?. Сравните org.mockito.ArgumentMatchers.any(), org.mockito.kotlin.any<String>() и anyOrNull<String>() для проверки вызовов и настройки ответа на null.
 ```
 
-**2. Классы и методы `final` по умолчанию** — до Mockito 5 требовал `mockito-inline`. С Kotlin-плагином `all-open` можно делать классы `open` только для тестов.
+Kotlin требует экранировать Java-имя `when` обратными кавычками. `mockito-kotlin` предоставляет `whenever`, `mock<T>()`, DSL stubbing и типизированный `argumentCaptor<T>()`. Kotlin-классы и методы по умолчанию final. В Mockito 5.12.0 при JVM с доступной instrumentation стандартный inline maker обычно позволяет мокировать пользовательские final-типы без плагина all-open. Для subclass maker наследование и переопределение по-прежнему ограничены.
 
-**3. `any()` возвращает `null`** — это ломает non-null типы Kotlin:
-```kotlin
-// NPE — any() вернёт null, но параметр типа String (non-null)
-verify(service).process(any())  
-```
-
-**4. Отсутствие reified generics** — `mock(MyClass::class.java)` вместо `mock<MyClass>()`.
-
-**Библиотека `mockito-kotlin`** — обёртка, которая закрывает все эти трения: даёт `whenever` вместо `` `when` ``, reified-версии `mock<T>()` и `any<T>()`, корректно работающие с non-null типами, и DSL для настройки моков:
+В Mockito Java `ArgumentMatchers.any<String>()` регистрирует matcher, принимающий и null, но возвращает служебный null. При передаче этого результата в параметр `String` компилятор Kotlin может вставить проверку платформенного значения ещё до вызова мока. В `mockito-kotlin` 5.4.0 `any<String>()` использует типизированный matcher для ненулевых String и адаптирует placeholder для Kotlin. Для nullable-параметра `anyOrNull<String>()` принимает и строки, и null. Placeholder остаётся служебным значением, его нельзя использовать как обычный аргумент вне stubbing или verification. На spy отдельно учитывайте возможность выполнения реального тела при stubbing (Q10).
 
 ```kotlin
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Assertions.*
 import org.mockito.kotlin.*
 
-@Test
-fun shouldProcessOrder() {
-    // Reified generics — тип выводится
-    val repo: OrderRepository = mock()
-    
-    // whenever вместо `when`
-    whenever(repo.findById(1L)).thenReturn(Order(1L))
-    
-    // any<T>() поддерживает non-null типы
-    verify(repo).save(any<Order>())
-    
-    // DSL-стиль
-    val service: Service = mock {
-        on { isEnabled() } doReturn true
-        on { fetch(any()) } doReturn "result"
+class KotlinMatcherTest {
+    interface Labels {
+        fun read(key: String): String?
+        fun find(key: String?): String?
     }
-    
-    // argumentCaptor через delegate
-    argumentCaptor<Order>().apply {
-        verify(repo).save(capture())
-        assertEquals(PAID, firstValue.status)
+
+    @Test
+    fun matchesNullableArgumentsExplicitly() {
+        val labels = mock<Labels>()
+        whenever(labels.read(any<String>())).thenReturn("read")
+        whenever(labels.find(any<String>())).thenReturn("non-null")
+
+        assertEquals("read", labels.read("A"))
+        assertNull(labels.find(null))
+
+        whenever(labels.find(anyOrNull<String>())).thenReturn("either")
+        assertEquals("either", labels.find(null))
+        assertEquals("either", labels.find("A"))
+        verify(labels).read(eq("A"))
+        verify(labels, times(2)).find(isNull())
     }
 }
 ```
+
+Последний стаб `find` также подходит ненулевой строке. Проверка с `isNull()` учитывает оба вызова `find(null)`, выполненные до и после перенастройки.
 
 ```kotlin
 // build.gradle.kts
 testImplementation("org.mockito.kotlin:mockito-kotlin:5.4.0")
 ```
 
-**Альтернатива:** библиотека **MockK**, написанная с нуля под Kotlin. Она нативно понимает корутины и `suspend`-функции, поддерживает relaxed-моки (возвращают разумные значения без явной настройки) и идиоматичный DSL. Эмпирическое правило: на смешанных Java/Kotlin-кодовых базах берут `mockito-kotlin`, на чисто Kotlin-проектах MockK обычно удобнее.
+Для отдельного случая Kotlin DSL позволяет задать стаб при создании, например `mock<Labels> { on { read("A") } doReturn "read" }`. MockK предлагает собственный DSL и поддержку корутин. Выбор библиотеки зависит от контрактов тестируемых зависимостей и уже используемого инструментария.
+
+[Mockito-Kotlin 5.4.0: Matchers.kt](https://github.com/mockito/mockito-kotlin/blob/5.4.0/mockito-kotlin/src/main/kotlin/org/mockito/kotlin/Matchers.kt)
 
 ---
 
 ## Q45. Что такое `@MockitoSettings` и как управлять strictness на уровне класса?
+
+```text
+Mockito 5.11.0, JUnit Jupiter. На классе стоит @MockitoSettings(strictness = LENIENT), на одном @Test стоит @MockitoSettings(strictness = STRICT_STUBS). В обоих тестах поле @Mock получает неиспользованную заглушку, иных ошибок и локальных настроек мока нет. Как будут выполнены два теста?
+```
 
 `@MockitoSettings` задаёт настройки MockitoExtension, включая **session default strictness**. В **5.11.0** аннотация сама мета-регистрирует расширение через ExtendWith; дополнительный ExtendWith той же интеграции не обязателен. Настройка может находиться на классе; поиск в test context также учитывает более близкую аннотацию метода.
 
