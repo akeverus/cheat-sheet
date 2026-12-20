@@ -207,12 +207,17 @@ ArchRule r2 = noClasses()
 **Сценарий для самопроверки**
 
 ```text
-ArchUnit 1.3.0. Controller, Service и Persistence заданы пакетами
-..controller.., ..service.. и ..persistence.., каждый слой непустой.
-Входы в Controller запрещены, в Service разрешены из Controller,
-в Persistence разрешены из Service. Внутрислойные зависимости допустимы.
-Все показанные классы импортированы. Как задать ограничения и на каких
-рёбрах результат зависит от режима учёта зависимостей?
+ArchUnit 1.3.0. Все классы на схеме импортированы, имена на схеме
+указаны относительно com.shop. Непустые слои Controller, Service
+и Persistence заданы пакетами com.shop.controller..,
+com.shop.service.. и com.shop.persistence.. соответственно. Пакет
+com.shop.util не относится ни к одному из этих слоёв.
+
+Входы в Controller из других слоёв и пакетов запрещены.
+Входы в Service разрешены из Controller, в Persistence из Service.
+Внутрислойные зависимости допустимы. Как задать эти ограничения
+и какие рёбра из схемы попадут в отчёт для каждого режима:
+consideringAllDependencies() и consideringOnlyDependenciesInLayers()?
 ```
 
 ```mermaid
@@ -232,15 +237,31 @@ flowchart LR
 3. `whereLayer("Имя").mayOnlyBeAccessedByLayers(...)` или `mayNotBeAccessedByAnyLayer()` — задать, кто имеет право обращаться к слою.
 
 ```java
-ArchRule layers = layeredArchitecture()
-        .consideringAllDependencies()
-        .layer("Controller").definedBy("..controller..")
-        .layer("Service").definedBy("..service..")
-        .layer("Persistence").definedBy("..persistence..")
+import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.lang.ArchRule;
+import com.tngtech.archunit.library.Architectures.LayeredArchitecture;
 
-        .whereLayer("Controller").mayNotBeAccessedByAnyLayer()
-        .whereLayer("Service").mayOnlyBeAccessedByLayers("Controller")
-        .whereLayer("Persistence").mayOnlyBeAccessedByLayers("Service");
+import static com.tngtech.archunit.library.Architectures.layeredArchitecture;
+
+class LayerChecks {
+    static ArchRule boundaries(LayeredArchitecture architecture) {
+        return architecture
+                .layer("Controller").definedBy("com.shop.controller..")
+                .layer("Service").definedBy("com.shop.service..")
+                .layer("Persistence").definedBy("com.shop.persistence..")
+                .whereLayer("Controller").mayNotBeAccessedByAnyLayer()
+                .whereLayer("Service").mayOnlyBeAccessedByLayers("Controller")
+                .whereLayer("Persistence").mayOnlyBeAccessedByLayers("Service");
+    }
+
+    static void printReports(JavaClasses classes) {
+        var all = boundaries(layeredArchitecture().consideringAllDependencies());
+        var layers = boundaries(layeredArchitecture().consideringOnlyDependenciesInLayers());
+
+        System.out.println(all.evaluate(classes).getFailureReport());
+        System.out.println(layers.evaluate(classes).getFailureReport());
+    }
+}
 ```
 
 Здесь зафиксировано направление зависимостей: `Controller` → `Service` → `Persistence`, и обратные обращения запрещены. `mayNotBeAccessedByAnyLayer()` ограничивает входящие зависимости из других классов в выбранной области. Зависимости внутри самого слоя допустимы. Правило проверяет рёбра зависимостей байт-кода, включая типы полей и сигнатур.
@@ -249,7 +270,8 @@ ArchRule layers = layeredArchitecture()
 
 Нюансы:
 
-- `consideringAllDependencies()` против `consideringOnlyDependenciesInLayers()` — учитывать ли зависимости на классы вне объявленных слоёв. Важно при наличии «свободных» пакетов вроде `..dto..` или `..util..`.
+- `consideringOnlyDependenciesInLayers()` оставляет только рёбра, у которых оба конца принадлежат объявленным слоям. `consideringAllDependencies()` такого фильтра не добавляет.
+- `consideringOnlyDependenciesInAnyPackage("com.shop..")` оставляет рёбра, у которых оба конца входят в заданную область пакетов. В данном графе `com.shop.util` входит в эту область, поэтому отчёт по показанным рёбрам совпадёт с полным режимом.
 - `mayOnlyAccessLayers(...)` — обратная формулировка: «этот слой может обращаться только к перечисленным», полезна, когда удобнее описывать исходящие зависимости.
 - `optionalLayer(...)` — слой может быть пустым без ошибки.
 
@@ -569,7 +591,7 @@ class ArchitectureTest {
 - `importOptions = {...}` — те же `ImportOption`, что и в core API (часто `DoNotIncludeTests`).
 - `@ArchTest` помечает поля типа `ArchRule` и методы вида `void m(JavaClasses classes)`. `ArchUnitTestEngine` вызывает `check()` для полей и передаёт импортированные классы методам.
 
-Правила можно вынести в отдельный класс-«библиотеку» и подключать через `@ArchTest static final ArchTests myRules = ArchTests.in(MyRulesLibrary.class)` (до ArchUnit 1.0 тип назывался `ArchRules`), переиспользуя один набор в нескольких модулях.
+Правила можно вынести в отдельный класс и подключать в нескольких модулях через `@ArchTest static final ArchTests myRules = ArchTests.in(MyRulesLibrary.class)`. ArchUnit соберёт члены этого класса, помеченные `@ArchTest`. Метод `ArchTests.in(...)` появился в 0.17.0, а прежний `ArchRules.in(...)` в той версии сохранился и был объявлен устаревшим. [Релиз ArchUnit 0.17.0](https://github.com/TNG/ArchUnit/releases/tag/v0.17.0)
 
 **Итог:** интеграция с JUnit 5 делает архитектурные правила обычными тест-полями — импорт происходит автоматически и кэшируется, а каждый `@ArchTest` отображается как отдельный тест в отчёте.
 
@@ -805,10 +827,59 @@ static final ArchRule ddd = JMoleculesDddRules.all();
 Что даёт связка:
 
 - Правила архитектурных стилей (onion, hexagonal, layered) используют аннотации для определения ролей.
-- Для двух корней агрегатов `Order` и `Customer` поле `Customer customer` в `Order` нарушит правило ссылки между агрегатами. Поле `CustomerId customerId` либо `Association<Customer> customer` удовлетворяет этой проверке.
-- Проверка принадлежности сущности анализирует подходящие поля модели, включая тип элемента коллекции, и учитывает владельца, объявленного параметром `Entity`. Например, для `Address implements Entity<Customer, AddressId>` поле `Address shippingAddress` в корне `Order` нарушает правило. По этому результату судят о полях модели и объявленном владении. [JMoleculesDddRules 0.29.0](https://github.com/xmolecules/jmolecules-integrations/blob/0.29.0/jmolecules-archunit/src/main/java/org/jmolecules/archunit/JMoleculesDddRules.java).
+- `JMoleculesDddRules.all()` объединяет несколько DDD-проверок. Например, в аннотированной модели он может сообщить об отсутствии поля или метода с `@Identity`, даже если ссылки между агрегатами корректны. [JMoleculesDddRules 0.29.0](https://github.com/xmolecules/jmolecules-integrations/blob/0.29.0/jmolecules-archunit/src/main/java/org/jmolecules/archunit/JMoleculesDddRules.java)
 
-**Как ArchUnit используется в этом проекте** (`cheat-sheet`). Модуль `quiz-app` содержит `LayeredArchitectureTest`, который исполняет собственный движок JUnit Platform из `archunit-junit5-engine` (`ArchUnitTestEngine`), а не Jupiter-расширение; аннотации `@AnalyzeClasses` и `@ArchTest` приходят из `archunit-junit5-api`:
+**Отдельный проект с jMolecules.** Для примера ниже нужны JDK 17 или новее и зависимости `org.jmolecules:jmolecules-ddd:1.10.0`, `org.jmolecules.integrations:jmolecules-archunit:0.29.0` и `com.tngtech.archunit:archunit:1.4.1` на classpath. Интеграция 0.29.0 объявляет эти версии ArchUnit и jMolecules. Тип `Association<T, ID>` требует корень, реализующий `AggregateRoot<T, ID>`, и тип идентификатора, реализующий `Identifier`. Аннотация `@AggregateRoot` сама по себе эту сигнатуру не удовлетворяет. [POM интеграции 0.29.0](https://github.com/xmolecules/jmolecules-integrations/blob/0.29.0/pom.xml), [Association 1.10.0](https://github.com/xmolecules/jmolecules/blob/1.10.0/jmolecules-ddd/src/main/java/org/jmolecules/ddd/types/Association.java)
+
+Сохраните пример как `example/ddd/AggregateReferenceCheck.java` и запустите `example.ddd.AggregateReferenceCheck` с указанными зависимостями. Каждый импорт содержит корень `Customer` и один вариант модели заказа.
+
+```java
+package example.ddd;
+
+import com.tngtech.archunit.core.importer.ClassFileImporter;
+import org.jmolecules.archunit.JMoleculesDddRules;
+import org.jmolecules.ddd.types.AggregateRoot;
+import org.jmolecules.ddd.types.Association;
+import org.jmolecules.ddd.types.Identifier;
+
+public class AggregateReferenceCheck {
+    record CustomerId(long value) implements Identifier {}
+    record OrderId(long value) implements Identifier {}
+
+    record Customer(CustomerId id) implements AggregateRoot<Customer, CustomerId> {
+        @Override
+        public CustomerId getId() { return id; }
+    }
+
+    record Order(OrderId id, Association<Customer, CustomerId> customer)
+            implements AggregateRoot<Order, OrderId> {
+        @Override
+        public OrderId getId() { return id; }
+    }
+
+    record OrderWithDirectReference(OrderId id, Customer customer)
+            implements AggregateRoot<OrderWithDirectReference, OrderId> {
+        @Override
+        public OrderId getId() { return id; }
+    }
+
+    public static void main(String[] args) {
+        var rule = JMoleculesDddRules.aggregateReferencesShouldBeViaIdOrAssociation();
+        var importer = new ClassFileImporter();
+
+        rule.check(importer.importClasses(Customer.class, Order.class));
+        var direct = rule.evaluate(importer.importClasses(
+                Customer.class, OrderWithDirectReference.class));
+        System.out.println(direct.getFailureReport());
+    }
+}
+```
+
+`check()` для `Order` проходит. В отчёте второго прогона поле `OrderWithDirectReference.customer` нарушает правило: оно хранит другой корень напрямую. Поле типа `CustomerId` тоже подходит для ссылки. Например, значение `Association.forId(new CustomerId(42))` хранит идентификатор клиента с типом ссылки на `Customer`.
+
+В этом же типизированном контексте правило `entitiesShouldBeDeclaredForUseInSameAggregate()` проверяет владельца сущности. Если `Address implements Entity<Customer, AddressId>`, то поле `Address shippingAddress` у `Order implements AggregateRoot<Order, OrderId>` нарушит правило. Проверка учитывает и тип элемента поддерживаемой коллекции. [JMoleculesDddRules 0.29.0](https://github.com/xmolecules/jmolecules-integrations/blob/0.29.0/jmolecules-archunit/src/main/java/org/jmolecules/archunit/JMoleculesDddRules.java)
+
+**Как ArchUnit используется в этом проекте** (`cheat-sheet`). Модуль `quiz-app` использует ArchUnit 1.3.0 и содержит `LayeredArchitectureTest`, который исполняет собственный движок JUnit Platform из `archunit-junit5-engine` (`ArchUnitTestEngine`), а не Jupiter-расширение; аннотации `@AnalyzeClasses` и `@ArchTest` приходят из `archunit-junit5-api`:
 
 ```java
 @AnalyzeClasses(
