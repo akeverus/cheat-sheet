@@ -143,7 +143,8 @@ UserService заменил userId на user_id. Unit-тесты обоих се�
 ## Q2. (!) Что такое Consumer-Driven Contract Testing (CDCT)?
 
 ```text
-OrderService использует id и name из GET /users/42. UserService возвращает ещё email и locale.
+OrderService читает id и name из GET /users/42 и игнорирует неизвестные ключи JSON.
+UserService возвращает также email и locale.
 У команд независимые релизы. Кто формулирует проверяемые ожидания и какие свойства ответа нужны в этом сценарии?
 ```
 
@@ -179,7 +180,7 @@ graph LR
 
 ### Ключевой принцип
 
-Contract задаёт **только то, что consumer реально использует**. Если provider возвращает 20 полей, а consumer читает только 3 — в контракте окажутся только эти 3. Это позволяет provider'у безопасно добавлять новые поля без ломания consumer'ов.
+Контракт фиксирует свойства ответа, от которых зависит клиент. Pact может принять ответ с дополнительным полем, если ожидаемые ключи совпали. Совместимость с самим клиентом зависит от его десериализатора. OrderService в этом сценарии пропустит неизвестный ключ, а другой клиент со строгой десериализацией может отклонить тот же ответ. [Сопоставление JSON в Pact JVM](https://docs.pact.io/implementation_guides/jvm/matching).
 
 ### Чем CDCT отличается от обычных API-тестов
 
@@ -508,9 +509,10 @@ class OrderServiceConsumerPactTest {
 ## Q11. Что делает `PactConsumerTestExt` и `@PactTestFor`?
 
 ```text
-Pact JVM 4.6.11. В одном JUnit 5 классе две фабрики @Pact: getUserPact
-и missingUserPact. Тесту нужен только случай getUserPact и свободный порт.
-Как распределить настройку между JUnit extension, аннотацией и тестовым методом?
+Pact JVM 4.6.11. В одном JUnit 5 классе фабрики getUserPact и missingUserPact
+объявлены для одного провайдера UserService. Каждый тест должен запускать
+свою фабрику. Mock-сервер должен автоматически получать свободный порт
+при каждом запуске. Как явно связать первый тест с getUserPact и получить адрес?
 ```
 
 Это связка из двух элементов: `PactConsumerTestExt` поднимает инфраструктуру (mock-сервер + запись pact'а), а `@PactTestFor` указывает, какой именно контракт и для какого провайдера прогнать.
@@ -527,32 +529,43 @@ Pact JVM 4.6.11. В одном JUnit 5 классе две фабрики @Pact:
 ### Варианты применения
 
 ```java
-// На классе — применяется ко всем тестам
-@PactTestFor(providerName = "UserService", port = "8081")
-class UserConsumerTest { ... }
+// Фрагмент одного класса. Обе фабрики @Pact используют provider = "UserService".
+@ExtendWith(PactConsumerTestExt.class)
+@PactTestFor(providerName = "UserService", pactVersion = PactSpecVersion.V3)
+class UserConsumerTest {
+    @Test
+    @PactTestFor(pactMethod = "getUserPact")
+    void testGetUser(MockServer mockServer) {
+        UserClient client = new UserClient(mockServer.getUrl());
+        assertEquals(42L, client.getUser(42L).getId());
+    }
 
-// На методе — переопределяет класс
-@Test
-@PactTestFor(pactMethod = "getUserPact", pactVersion = PactSpecVersion.V3)
-void testGetUser(MockServer mockServer) { ... }
+    @Test
+    @PactTestFor(pactMethod = "missingUserPact")
+    void testMissingUser(MockServer mockServer) {
+        UserClient client = new UserClient(mockServer.getUrl());
+        assertThrows(UserNotFoundException.class, () -> client.getUser(42L));
+    }
+}
 ```
 
 ### Параметры
 
-- `providerName` выбирает фабрику по имени провайдера. Конкретную фабрику можно выбрать через `pactMethod`.
+- Без `pactMethod` расширение берёт первую подходящую фабрику для `providerName`. Если обе относятся к UserService, имя провайдера не гарантирует выбор нужного сценария.
 - `pactMethod` — имя метода с `@Pact` (если их несколько).
 - `port` — фиксированный порт mock-сервера (по умолчанию random).
 - `hostInterface` — интерфейс (по умолчанию `localhost`).
 - `pactVersion` — `V2`, `V3`, `V4`.
 
-Если порт не указан, берётся случайный — это важно для параллельного запуска тестов.
+При отсутствующем `port` Pact выбирает свободный порт автоматически. Клиент получает адрес через `mockServer.getUrl()`. В 4.6.11 `afterAll` сообщает об активных фабриках `@Pact`, которые не были выполнены. Поэтому для второй фабрики нужен отдельный тест. Если нужен минимальный класс с одним тестом, оставьте в нём одну фабрику. [PactConsumerTestExt 4.6.11](https://github.com/pact-foundation/pact-jvm/blob/4_6_11/consumer/junit5/src/main/kotlin/au/com/dius/pact/consumer/junit5/PactConsumerTestExt.kt#L695).
 
 ## Q12. Как собрать тело запроса/ответа через `PactDslJsonBody`?
 
 ```text
 Pact JVM 4.6.11. Требуется JSON {"id":1,"address":{"city":"London"},
-"items":[{"sku":"ABC","qty":1}]}. id и qty проверяются по типу,
-а items должен иметь хотя бы один элемент. Как собрать вложенное тело и описать массив?
+"items":[{"sku":"ABC","qty":1}]}. id и qty должны быть целыми числами.
+Массив с одним и с двумя подходящими элементами должен проходить.
+Пустой массив и элемент с qty="1" должны отклоняться. Как задать контракт?
 ```
 
 `PactDslJsonBody` — fluent-билдер для описания JSON-тел с matcher'ами.
@@ -598,6 +611,8 @@ new PactDslJsonBody()
             .integerType("qty", 1))
 ```
 
+Для `minArrayLike` пример с одним объектом задаёт форму элементов и допустимый минимум. Ответ с двумя такими объектами проходит. Пустой массив нарушает минимум, а `"qty":"1"` нарушает ограничение на целочисленный тип. [PactDslJsonBody 4.6.11](https://github.com/pact-foundation/pact-jvm/blob/4_6_11/consumer/src/main/kotlin/au/com/dius/pact/consumer/dsl/PactDslJsonBody.kt#L1416).
+
 ### Regex
 
 ```java
@@ -630,34 +645,36 @@ Maven и Gradle задачами из корней своих проектов. 
 -Dpact.rootDir=custom-pacts
 ```
 
-```groovy
-// В Gradle
-test {
-    systemProperty 'pact.rootDir', "$buildDir/contract-tests"
-}
-```
-
 ### Публикация в брокер
 
-Pact-файлы публикуются в `Pact Broker` через CLI или Gradle-плагин:
+При смене каталога укажите один путь для тестового JVM и Gradle-плагина. В 4.6.11 без `pactDirectory` плагин ищет файлы в `build/pacts`. [PactPublishTask 4.6.11](https://github.com/pact-foundation/pact-jvm/blob/4_6_11/provider/gradle/src/main/groovy/au/com/dius/pact/provider/gradle/PactPublishTask.groovy#L34).
 
 ```groovy
-// build.gradle
+// build.gradle в GitLab CI
 plugins {
+    id 'java'
     id 'au.com.dius.pact' version '4.6.11'
+}
+
+def pactDir = layout.buildDirectory.dir('contract-tests').get().asFile
+
+test {
+    useJUnitPlatform()
+    systemProperty 'pact.rootDir', pactDir.absolutePath
 }
 
 pact {
     publish {
+        pactDirectory = pactDir
         pactBrokerUrl = 'https://broker.example.com'
         pactBrokerToken = System.getenv('PACT_BROKER_TOKEN')
-        consumerVersion = project.version
-        consumerBranch = System.getenv('GIT_BRANCH')
+        consumerVersion = System.getenv('CI_COMMIT_SHA')
+        consumerBranch = System.getenv('CI_COMMIT_BRANCH')
     }
 }
 ```
 
-Затем: `./gradlew pactPublish`.
+В CI сначала выполните `./gradlew clean test`, затем `./gradlew pactPublish` после успешных тестов. Публикуйте под неизменяемым SHA проверенной сборки.
 
 **Рекомендация:** не коммитить pact-файлы в Git — только публиковать в брокер. Брокер становится центральным источником истины.
 
@@ -697,7 +714,7 @@ sequenceDiagram
 ### Что именно проверяется
 
 - **Статус-код** совпадает.
-- **Заголовки**, упомянутые в контракте, присутствуют (лишние игнорируются).
+- **Заголовки**, заданные в ожидании, присутствуют и их значения соответствуют правилам сравнения. Например, `Content-Type: text/plain` не удовлетворяет ожиданию `application/json`.
 - **Тело ответа** соответствует matching rules (типы, regex, обязательные поля).
 
 Дополнительные ключи JSON-объекта ответа обычно допускаются. Matcher минимальной длины применяется к массиву. [Правила сопоставления Pact JVM](https://docs.pact.io/implementation_guides/jvm/matching).
@@ -1033,11 +1050,11 @@ class UserServicePactTest {
 | Сложные бизнес-сценарии в state | State должен быть «установить данные», а не «выполнить use case» | Дроби на атомарные states |
 | Один state зависит от другого | Порядок запуска interactions не гарантирован | Каждый state — самодостаточен |
 | Общий state «the usual test data» | Непонятно, что именно нужно | Явное описание: «user with id 42 and 3 orders» |
-| Моки вместо реальных данных в state | Теряется смысл провайдер-верификации | Реальная БД (Testcontainers) |
+| Подмена проверяемого обработчика или готового HTTP-ответа | Проверка может пройти при ошибке в контроллере или сериализации | Сохраните реальный путь обработки запроса. Управляемые зависимости допустимы, если они воспроизводят предусловие и не скрывают проверяемое поведение |
 | State модифицирует глобальное состояние без cleanup | Тесты влияют друг на друга | `StateChangeAction.TEARDOWN` или отдельные данные для каждого interaction |
 | State с именем «users have been created» (пассивный залог) | Непонятно, что и сколько | «3 users exist with ids 1, 2, 3» |
 
-**Эмпирическое правило:** state — это SQL INSERT или мок внешнего сервиса, а не бизнес-операция.
+State готовит предусловие. Для одной проверки достаточно управляемого ответа внешней службы. Для другой поведение зависит от SQL, и тогда подходит настоящая БД, например в Testcontainers. В обоих случаях verifier проверяет реальный обработчик и его сериализацию. [Provider tests](https://docs.pact.io/provider).
 
 ## Q21. (!) Что такое Pact Broker и зачем он нужен?
 
@@ -1118,9 +1135,10 @@ Consumer v3    —              —             ✅
 ## Q23. (!) Как работает `can-i-deploy` и зачем он нужен?
 
 ```text
-В production работают две поддерживаемые версии OrderService: c12 и c13.
-UserService p19 успешно проверен с c12, а проверка с c13 ещё не завершилась.
-Как трактовать результат проверки деплоя p19 и когда записать факт выката?
+В Pact Broker обе активные версии OrderService, c12 и c13, зарегистрированы
+в production. Pact от c13 отличается от pact от c12. Для содержимого c12
+есть успешная проверка UserService p19. Для содержимого c13 и p19 в Broker
+нет результата. Что покажет гейт для p19 и когда записать факт выката?
 ```
 
 **`can-i-deploy`** — CLI-команда `pact-broker-client`, которая отвечает на вопрос: «безопасно ли задеплоить эту версию сервиса в это окружение?».
@@ -1131,6 +1149,8 @@ UserService p19 успешно проверен с c12, а проверка с c
 2. Находит все версии зависимых сервисов, сейчас развёрнутых или выпущенных и ещё поддерживаемых в целевом окружении.
 3. Проверяет: есть ли успешная верификация между `моей версией` и **всеми** развёрнутыми версиями?
 4. Если да — exit 0 (safe). Если нет — exit 1 + отчёт.
+
+Для нового содержимого c13 матрица показывает неизвестный результат. Гейт p19 не проходит, пока потребность в проверке c13 сохраняется. Если бы c13 опубликовал то же содержимое, что и c12, Broker мог бы использовать существующий успех p19 и отдельный незавершённый прогон не мешал бы выкату при наличии всех прочих результатов. [Версионирование в Broker](https://docs.pact.io/getting_started/versioning_in_the_pact_broker) · [Активные версии среды](https://docs.pact.io/pact_broker/recording_deployments_and_releases).
 
 ### Пример использования
 
@@ -1345,11 +1365,52 @@ class UserServicePactTest {
 
 ```text
 Pact JVM 4.6.11, асинхронный Pact V3. OrderService формирует JSON события
-order.created, NotificationService читает orderId и status. Kafka в этом
-тесте не запущена. Что можно проверить на каждой стороне и что остаётся за пределами теста?
+order.created. NotificationService читает строковый orderId и ожидает
+status=CREATED. Kafka в тесте не запущена. Что можно проверить с каждой
+стороны и какие свойства доставки останутся за пределами теста?
 ```
 
 Pact поддерживает **message pacts** — контракты для асинхронных сообщений. Ключевая идея: Pact не тестирует саму Kafka/Rabbit, а проверяет **формат сообщения**, которое producer шлёт в топик, и что consumer его может разобрать.
+
+### Общий формат примера
+
+На стороне OrderService фабрика и сериализатор вызываются перед отправкой в Kafka. На стороне NotificationService обработчик передаёт полученные байты своему декодеру. Здесь собраны минимальные реализации этих двух путей для примера на Java 17 с Jackson:
+
+```java
+record Order(String id, String status) {}
+record OrderEvent(String orderId, String status) {}
+
+class OrderEventProducer {
+    OrderEvent buildCreatedEvent(Order order) {
+        return new OrderEvent(order.id(), order.status());
+    }
+}
+
+class OrderEventSerializer {
+    private final ObjectMapper mapper = new ObjectMapper();
+
+    String toJson(OrderEvent event) throws JsonProcessingException {
+        return mapper.writeValueAsString(event);
+    }
+}
+
+class NotificationDecoder {
+    private final ObjectMapper mapper = new ObjectMapper();
+
+    OrderEvent decode(byte[] payload) throws IOException {
+        JsonNode root = mapper.readTree(payload);
+        return new OrderEvent(requiredText(root, "orderId"), requiredText(root, "status"));
+    }
+
+    private String requiredText(JsonNode root, String field) throws IOException {
+        JsonNode value = root == null ? null : root.get(field);
+        if (value == null || !value.isTextual()) {
+            throw new IOException("Expected string field: " + field);
+        }
+        return value.textValue();
+    }
+}
+```
 
 ### Consumer-side (тот, кто читает сообщение)
 
@@ -1358,6 +1419,7 @@ Pact поддерживает **message pacts** — контракты для а
 @PactTestFor(providerName = "OrderService", providerType = ProviderType.ASYNCH,
     pactVersion = PactSpecVersion.V3)
 class OrderEventConsumerPactTest {
+    private final NotificationDecoder notificationDecoder = new NotificationDecoder();
 
     @Pact(consumer = "NotificationService", provider = "OrderService")
     MessagePact orderCreatedPact(MessagePactBuilder builder) {
@@ -1366,8 +1428,7 @@ class OrderEventConsumerPactTest {
             .expectsToReceive("an order created event")
             .withContent(new PactDslJsonBody()
                 .stringType("orderId", "ORD-1")
-                .stringValue("status", "CREATED")
-                .numberType("amount", 100))
+                .stringValue("status", "CREATED"))
             .toPact();
     }
 
@@ -1376,22 +1437,28 @@ class OrderEventConsumerPactTest {
     void testConsumeOrderCreated(List<Message> messages) throws IOException {
         // Pact даёт нам сериализованное сообщение
         byte[] payload = messages.get(0).contentsAsBytes();
-        OrderEvent event = objectMapper.readValue(payload, OrderEvent.class);
-        notificationHandler.handle(event);     // реальный код консьюмера
-
-        verify(emailService).send(any());
+        OrderEvent event = notificationDecoder.decode(payload);
+        assertEquals(new OrderEvent("ORD-1", "CREATED"), event);
     }
 }
 ```
 
 ### Provider-side (тот, кто публикует)
 
-Провайдер должен быть готов **выдать** такое сообщение по запросу:
+Провайдер готовит заказ в одноимённом `@State`. Метод `@PactVerifyProvider` вызывает фабрику события и сериализатор, которые использует приложение при отправке. Пример использует типы приложения `NotificationDecoder`, `OrderEventProducer` и `OrderEventSerializer`. Их экземпляры должны иметь ту же конфигурацию, что и в приложении.
 
 ```java
 @Provider("OrderService")
 @PactBroker
 class OrderEventProducerPactTest {
+    private final OrderEventProducer producer = new OrderEventProducer();
+    private final OrderEventSerializer serializer = new OrderEventSerializer();
+    private Order order;
+
+    @State("order is created")
+    void orderIsCreated() {
+        order = new Order("ORD-1", "CREATED");
+    }
 
     @TestTemplate
     @ExtendWith(PactVerificationInvocationContextProvider.class)
@@ -1406,11 +1473,12 @@ class OrderEventProducerPactTest {
 
     @PactVerifyProvider("an order created event")
     String orderCreated() throws JsonProcessingException {
-        OrderEvent event = orderEventProducer.buildCreatedEvent(new Order(1L, "CREATED", BigDecimal.valueOf(100)));
-        return objectMapper.writeValueAsString(event);
+        return serializer.toJson(producer.buildCreatedEvent(order));
     }
 }
 ```
+
+В этом сценарии декодер приложения принимает строковый `orderId` без приведения числа к строке. Добавьте отдельный тест декодера: `{"orderId":"ORD-1","status":"CREATED"}` даёт событие с ID `ORD-1`, а `{"orderId":1,"status":"CREATED"}` отклоняется. Pact на стороне провайдера тоже отвергает числовой ID как несовпадение типа. Если убрать `@State("order is created")` из этого примера с обычным JUnit 5 прогоном, verifier 4.6.11 остановится на setup, до сравнения JSON. [Обработка state в 4.6.11](https://github.com/pact-foundation/pact-jvm/blob/4_6_11/provider/junit5/src/main/kotlin/au/com/dius/pact/provider/junit5/PactVerificationStateChangeExtension.kt#L75) · [MessageTestTarget](https://docs.pact.io/implementation_guides/jvm/provider/junit5#messagetesttarget).
 
 ### Что проверяется, что нет
 
@@ -1744,19 +1812,21 @@ spring-cloud-contract-pact и repositoryRoot с pact:// для чтения из
 ## Q33. (!) Как выглядит CI/CD pipeline с контрактным тестированием?
 
 ```text
-GitLab CI. OrderService публикует Pact для SHA c13. UserService работает
-в production под SHA p19. CI должен блокировать неподтверждённый выкат
-и знать активные версии после успешного deploy.sh. В каком порядке выполняются операции?
+GitLab CI. OrderService c13 публикует новый Pact. В Broker для production
+записан UserService p19, а в main уже p20. Результата для нового договора
+и p19 пока нет. CI блокирует неподтверждённый выкат. Какую сборку проверить
+для гейта c13 и когда записать версию, которую выкатил deploy.sh?
 ```
 
 ```mermaid
 graph LR
     C["Кандидат: OrderService c13"]
     P["Production: UserService p19"]
+    M["Main: UserService p20"]
     B["Pact Broker"]
 ```
 
-Pipeline строится вокруг двух гейтов на брокере: consumer **публикует pact**, а перед деплоем обе стороны спрашивают `can-i-deploy`. Ключевой принцип — **деплой блокируется, пока контракт не верифицирован**, а после успешного деплоя вызывается `record-deployment`, чтобы брокер знал актуальное состояние окружений.
+Consumer публикует pact, provider публикует результаты его проверки. Перед выкатом каждый спрашивает `can-i-deploy` о совместимости своей версии с активными версиями в среде. После успешного выката `record-deployment` обновляет сведения Broker о среде.
 
 ### Consumer pipeline
 
@@ -1781,9 +1851,9 @@ test:
   stage: test
   script:
     - ./gradlew clean test
-    - PACT_PUBLISH_CONSUMER_VERSION="$CI_COMMIT_SHA"
-      PACT_PUBLISH_CONSUMER_BRANCHNAME="$CI_COMMIT_BRANCH"
-      ./gradlew pactPublish
+    - pact-broker publish build/pacts
+        --consumer-app-version "$CI_COMMIT_SHA"
+        --branch "$CI_COMMIT_BRANCH"
 
 can-i-deploy:
   stage: pre-deploy
@@ -1827,24 +1897,38 @@ can-i-deploy:
         --to-environment production
 ```
 
-Настройте URL и авторизацию Broker в CI. Для consumer Gradle-плагин публикует версию и реальную ветку, а для provider результат тестового JVM привязан к SHA провайдера. [Gradle-плагин](https://docs.pact.io/implementation_guides/jvm/provider/gradle) · [Свойства Pact JVM](https://docs.pact.io/implementation_guides/jvm/docs/system-properties).
+Настройте URL и авторизацию Broker в CI. CLI публикует pact под SHA и веткой consumer. Provider-кандидат проверяет свою сборку и публикует результат под её SHA. [Gradle-плагин](https://docs.pact.io/implementation_guides/jvm/provider/gradle) · [Свойства Pact JVM](https://docs.pact.io/implementation_guides/jvm/docs/system-properties).
 
-### Webhook на provider pipeline
+### Отдельное задание на проверку версии из Broker
 
-Брокер умеет триггерить provider-билд, когда публикуется новый pact:
+Обычный provider pipeline проверяет кандидата p20. Для гейта consumer c13 нужен результат против p19 из production. Настройте основную ветку провайдера в Broker, публикуйте результаты с веткой и записывайте deployments/releases. Тогда событие `contract_requiring_verification_published` позволяет запросить недостающие проверки нужных версий. [Webhook для нужной версии](https://docs.pact.io/pact_broker/webhooks#using-webhooks-with-the-contract_requiring_verification_published-event).
 
 ```json
 {
-  "events": [{"name": "contract_content_changed"}],
+  "events": [{"name": "contract_requiring_verification_published"}],
   "request": {
     "method": "POST",
-    "url": "https://ci.example.com/gitlab/api/v4/projects/42/trigger/pipeline",
-    "body": {"token": "...", "ref": "main"}
+    "url": "https://ci.example.com/api/v4/projects/42/trigger/pipeline",
+    "headers": {"Content-Type": "application/json"},
+    "body": {
+      "token": "<trigger token>",
+      "ref": "pact-verification",
+      "variables": {
+        "PACT_URL": "${pactbroker.pactUrl}",
+        "PACT_CONSUMER": "${pactbroker.consumerName}",
+        "TARGET_PROVIDER_SHA": "${pactbroker.providerVersionNumber}",
+        "TARGET_PROVIDER_BRANCH": "${pactbroker.providerVersionBranch}"
+      }
+    }
   }
 }
 ```
 
-Это замыкает feedback loop: consumer добавил поле → webhook → provider пересобрался → верификация прошла или упала → consumer знает о готовности.
+Здесь `pact-verification` содержит конфигурацию отдельного pipeline. Она запускает задание верификации и не выкатывает provider. SHA запуска самого pipeline относится к управляющему ref. Задание должно получить артефакт провайдера по `TARGET_PROVIDER_SHA` либо отдельно собрать этот коммит, проверить идентификатор полученного билда и запустить его API. Затем оно загружает из Broker ровно `PACT_URL` и публикует результат с фактическим SHA проверенного API и указанной веткой. Для Pact JVM при загрузке через `@PactBroker` настройте `@AllowOverridePactUrl` и передайте `pact.filter.consumers` и `pact.filter.pacturl` в тестовый JVM. [Изменившийся pact](https://docs.pact.io/implementation_guides/jvm/provider/junit#allowing-just-the-changed-pact-specified-in-a-webhook-to-be-verified-406) · [GitLab trigger API](https://docs.gitlab.com/api/pipeline_triggers/#trigger-a-pipeline).
+
+Например, успех c13/p20 оставляет c13/p19 в состоянии `unknown`. Отдельное задание проверяет c13/p19 и публикует результат. После успеха CI повторяет `can-i-deploy` для c13. Когда все требуемые пары подтверждены, CI выкатывает c13 и записывает deployment после успеха.
+
+Два параллельных кандидата могут пройти гейт против старых версий и оказаться несовместимыми между собой. Если это окно нужно исключить, обе команды согласуют общий порядок изменений среды. Для каждого выката удерживают общий для среды механизм сериализации от проверки гейта до успешного деплоя и записи в Broker. Если выкат состоялся, а запись не удалась, восстанавливают запись до допуска следующего выката.
 
 ## Q34. Как обрабатывать breaking changes в контрактах?
 
@@ -1860,7 +1944,7 @@ can-i-deploy:
 
 | Стратегия | Когда применять | Pact / SCC |
 |-----------|-----------------|------------|
-| Expand/Contract (tolerant reader) | Почти всегда | Pact матчеры по типу, не по значению |
+| Expand/Contract | Переход на новую форму запроса без остановки старых клиентов | Проверяйте старый запрос без поля и новый с полем. Провайдер принимает обе формы и применяет прежний default для старой |
 | Версионирование endpoint'ов | Явное API-v1/v2 | Разные pact'ы для разных версий |
 | Deprecation period | Удаление поля | WIP pacts, мониторинг использования |
 | Параллельная выкатка | Runtime-миграция | Feature flags, A/B |
@@ -1899,9 +1983,10 @@ new PactDslJsonBody()
 ## Q35. Что такое bi-directional contract testing?
 
 ```text
-Провайдер проверил запущенный API собственными тестами по OpenAPI.
-Потребитель тестирует свой клиент и публикует Pact. Провайдер не проигрывает
-этот Pact. Что сравнивает PactFlow и как узнать, что спецификация соответствует реализации?
+OpenAPI описывает ответы 200 и 404. Успешный provider report получен
+на запросе с 200. Потребитель проверил клиент и опубликовал Pact с 404.
+Провайдер не проигрывает Pact. Что сравнивает PactFlow и какого наблюдения
+не хватает, чтобы подтвердить поведение API для отсутствующего ресурса?
 ```
 
 **Bi-directional contract testing** (`BDCT`) — подход, при котором провайдер и консьюмер независимо публикуют свои артефакты, а сервис сравнивает их на совместимость:
@@ -1914,13 +1999,13 @@ new PactDslJsonBody()
 
 - Провайдер **не обязан** запускать пакт-верификацию (можно проверять соответствие своего API через Schemathesis или другой инструмент).
 - Консьюмер **не обязан** договариваться с командой провайдера.
-- Работает с внешними API (OpenAPI от третьей стороны).
+- Для внешнего API можно сравнить Pact с опубликованной спецификацией. Для вывода о реальном поведении укажите источник спецификации и дату или версию, к которой относится последнее наблюдение ответа API.
 
 ### Недостатки
 
 - OpenAPI может расходиться с реальностью («документация соврала»).
 - Нет гарантии, что провайдер реально возвращает то, что заявляет в OpenAPI.
-- Для защиты нужны **contract-aligned tests** — интеграционные тесты на стороне провайдера, проверяющие соответствие OpenAPI реальному поведению.
+- Сверяйте охват provider report с нужными случаями. Если OpenAPI описывает `200` и `404`, Pact с ожиданием `404` может пройти сравнение документов, хотя provider report получен тестом только для `200`. Для подтверждения `404` подготовьте отсутствующий ресурс и проверьте фактический ответ соответствующей сборки. Так же проверяют переименование `name` в `fullName`: ожидание `name` из Pact конфликтует со схемой без `name`, а HTTP-тест отдельно показывает, какое поле возвращает реализация. [Проверка OpenAPI в PactFlow](https://support.smartbear.com/pactflow-on-premises/docs/en/user-guide/contract-testing/bi-directional-contract-testing/supported-contracts/openapi-specification/overview.html).
 
 ### Когда выбирать
 
@@ -1931,9 +2016,10 @@ new PactDslJsonBody()
 ## Q36. (!) Когда контрактное тестирование не нужно?
 
 ```text
-Одна команда выкатывает два компонента совместно и уже прогоняет общий тест
-реального HTTP. Другая команда выпускает клиент и сервер независимо,
-ломались поля ответа. Где отдельный набор контрактных тестов даст больше пользы?
+Одна команда атомарно выкатывает два компонента и прогоняет общий
+HTTP-тест для фактически выпускаемой пары. Другая выпускает клиент и сервер
+независимо, смешанные версии встречаются в production. При таких выкатах
+уже ломались поля ответа. Где отдельный набор контрактных тестов полезнее?
 ```
 
 Контрактное тестирование — **не silver bullet**. Случаи, когда его добавление не окупится:
@@ -1941,12 +2027,12 @@ new PactDslJsonBody()
 | Ситуация | Почему не нужно |
 |----------|----------------|
 | Монолит | Нет сетевых границ, unit + integration достаточно |
-| Один consumer у API | Интеграционный тест покроет ту же ценность проще |
+| Один consumer у API | Общего интеграционного теста может хватить, если он проверяет реально выпускаемую пару и все сочетания версий, которые встречаются при выкате |
 | Команды сидят в одном репозитории | Совместные релизы и интеграционные тесты могут сделать отдельный набор избыточным. Монорепозиторий сам по себе не гарантирует совместимость HTTP |
 | Публичный API с тысячами неизвестных consumer'ов | CDC не работает без списка consumer'ов; лучше OpenAPI + schema evolution |
 | Очень стабильный API (не меняется годами) | Накладные расходы на внедрение не окупятся |
 | Частые UI-изменения | BFF + E2E часто дешевле |
-| Синхронизированные релизы провайдера и консьюмеров | Breaking change не страшен, если всё катится атомарно |
+| Синхронизированные релизы провайдера и консьюмеров | Для атомарной замены достаточно проверить новую пару. При постепенном выкате нужны проверки смешанных версий |
 
 ### Стоимость внедрения
 
@@ -2018,7 +2104,7 @@ new PactDslJsonBody()
 - **OpenAPI как источник истины** для дизайна и документации.
 - **Pact для безопасности интеграций** внутри организации.
 - Оба синхронизируются: контракт Pact должен быть подмножеством OpenAPI ([подробнее про OpenAPI](../api/openapi-swagger-interview.md)).
-- PactFlow bi-directional проверяет, что Pact ⊆ OpenAPI автоматически.
+- PactFlow bi-directional сравнивает ожидания Pact со схемой. Поведение API подтверждают отдельные запросы к конкретной сборке. Если provider report покрывает только успешный ответ, из него нельзя вывести, что реализация соответствует схеме в сценарии ошибки.
 
 ### Типичные антипаттерны
 
@@ -2028,22 +2114,25 @@ new PactDslJsonBody()
 ## Q39. Какие типичные ошибки в использовании Pact встречаются на практике?
 
 ```text
-Provider всегда возвращает валидный createdAt, но значение меняется при
-каждом запросе. Consumer фиксирует одно значение, а результат проверки
-p19 не публикуется в Broker. Как исправить обе причины ложных или пропущенных сбоев?
+Provider меняет значение createdAt на каждом запросе. Consumer разбирает
+этот timestamp, ожидая точность до секунд и смещение Z или ±HH:MM.
+В pact сохранено одно точное значение, а результат проверки p19
+не публикуется в Broker. Как исправить обе проблемы?
 ```
 
 Большинство граблей сводятся к двум корневым причинам: **хрупкий контракт** (фиксируют точные значения и лишние поля вместо типов) и **разорванный CI-процесс** (нет версий, нет `can-i-deploy`, нет публикации результатов — и брокер перестаёт что-либо гарантировать).
 
-### 1. Использование `stringValue` вместо `stringType`
+### 1. Фиксация значения для динамического поля
 
 ```java
 // ❌ Плохо — падает на каждом новом timestamp
 .stringValue("createdAt", "2024-01-15T10:30:00Z")
 
-// ✅ Хорошо
+// ✅ Контракт на точность до секунд и смещение
 .datetime("createdAt", "yyyy-MM-dd'T'HH:mm:ssXXX")
 ```
+
+Проверка допускает, например, `2024-01-15T12:30:00+02:00` и `2024-01-15T10:30:01Z`. Если реальный клиент использует доли секунды, отразите соответствующую точность в контракте.
 
 ### 2. Коммит pact-файлов в Git
 
@@ -2082,11 +2171,11 @@ void user42Active() { userRepo.save(new User(42L, "ACTIVE", ...)); }
 
 ### 7. Забыли cleanup после state
 
-Одно тестирование загрязняет другое. Используйте `StateChangeAction.TEARDOWN` или `@Transactional` с правильной propagation.
+При `@SpringBootTest(webEnvironment = RANDOM_PORT)` HTTP-обработчик работает в другом потоке и своей транзакции. Для подготовки можно вызвать `TransactionTemplate.executeWithoutResult` перед запросом и зафиксировать вставку. После проверки из обработчика `@State` с `action = StateChangeAction.TEARDOWN` вызовите отдельный `TransactionTemplate` для удаления и тоже зафиксируйте его. В таком тесте не держите внешнюю тестовую транзакцию. Откат транзакции тестового потока не очищает записи, зафиксированные сервером. [Spring Boot 3.5](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html).
 
-### 8. Моки вместо реальных зависимостей в provider-тесте
+### 8. Подмена проверяемого поведения в provider-тесте
 
-Если в `@State` замокать сервис, мы проверим не код, который пойдёт в прод. Провайдер-верификация должна проходить через реальные слои (с `Testcontainers`).
+Verifier должен вызвать реальный обработчик и увидеть ответ его сериализатора. В MockMvc сценарии можно управлять ответом внешнего клиента или репозитория, если важное для контракта поведение остаётся внутри проверяемого пути. Если контракт зависит от работы конкретной БД, включите её в тест, например через Testcontainers.
 
 ### 9. Чрезмерно детальный контракт
 
@@ -2100,31 +2189,32 @@ void user42Active() { userRepo.save(new User(42L, "ACTIVE", ...)); }
 релизы неизвестными результатами. Как пройти путь от пилота до блокирующей проверки?
 ```
 
-Внедряют поэтапно, а не сразу на всё: сначала **одна пара сервисов** как пилот, затем стабилизация брокера и CI, и только потом массовый rollout. Главное — на раннем этапе включать `can-i-deploy` в режиме warn-only (предупреждает, но не блокирует), чтобы не остановить деплои, пока команда не привыкла к процессу.
+Внедряют поэтапно, а не сразу на всё: сначала **одна пара сервисов** как пилот, затем стабилизация брокера и CI, и только потом массовый rollout. На пилоте CI показывает результат `can-i-deploy` и предупреждает о проблемах, продолжая выкат. Режим warn-only задаётся политикой задания CI. Команда Broker по-прежнему возвращает результат проверки.
 
 ### Этап 1: Pilot (1-2 недели)
 
 - Выберите **одну** пару consumer-provider (не самую критичную, но важную).
-- Поднимите `Pact Broker` через Docker Compose — не переживайте про HA.
+- Поднимите Pact Broker для пилота.
 - Напишите 1-2 consumer-теста + provider verification.
-- Настройте публикацию pact'ов в брокер.
+- Настройте публикацию pact-файлов и результатов проверки в Broker.
+- Создайте целевое окружение. Внесите фактические deployments или поддерживаемые releases, затем сопоставьте записанные версии с теми, которые действительно работают.
 
 ### Этап 2: Broker stabilization (1-2 недели)
 
-- Автоматизируйте публикацию в CI.
-- Добавьте `can-i-deploy` в deploy pipeline (сначала без блокировки — warn-only).
-- Настройте webhook на triggering provider CI.
+- Автоматизируйте публикацию результатов и запись успешных выкатов в CI.
+- Запустите `can-i-deploy --to-environment <среда>` в наблюдаемом режиме. Проверьте по отчёту, что гейт рассматривает нужные пары и показывает ожидаемые результаты для несовместимости и отсутствия проверки.
+- Настройте webhook для недостающих проверок развёрнутых версий. [Can I Deploy](https://docs.pact.io/pact_broker/can_i_deploy).
 
 ### Этап 3: Rollout (1-2 месяца)
 
 - Постепенно добавляйте остальные пары.
 - Научите команды provider states и matchers.
 - Добавьте lint: запрет `stringValue` для динамических полей.
-- Включите `can-i-deploy` как блокирующий шаг.
+- Включите блокирующий гейт после того, как пилот подтвердил актуальность записей среды и предсказуемый результат для совместимой, несовместимой и ещё не проверенной пары.
 
 ### Этап 4: Maturity
 
-- Webhook-и, WIP-pacts, environments.
+- WIP и pending pacts для новых взаимодействий.
 - Мониторинг health-а брокера (количество failing pacts, stale pacts).
 - Consumer Version Selectors с `deployedOrReleased`.
 - Метрики: процент интеграций, покрытых CDC.
@@ -2191,15 +2281,27 @@ builder.given("user 42 exists")
 
 ### Header-versioning
 
+У обеих версий путь `/users/42`. В Pact JVM 4.6.11 два взаимодействия фиксируют различия запроса и ответа:
+
 ```java
-builder
+builder.given("user 42 exists")
+    .uponReceiving("GET /users/42 v1")
+    .method("GET").path("/users/42")
+    .headers(Map.of("Accept", "application/vnd.example.v1+json"))
+    .willRespondWith().status(200)
+    .headers(Map.of("Content-Type", "application/vnd.example.v1+json"))
+    .body(new PactDslJsonBody().stringType("name", "John"))
+    .given("user 42 exists")
     .uponReceiving("GET /users/42 v2")
-    .path("/users/42")
+    .method("GET").path("/users/42")
     .headers(Map.of("Accept", "application/vnd.example.v2+json"))
-    ...
+    .willRespondWith().status(200)
+    .headers(Map.of("Content-Type", "application/vnd.example.v2+json"))
+    .body(new PactDslJsonBody().stringType("fullName", "John Doe"))
+    .toPact();
 ```
 
-Matcher для заголовка гарантирует, что провайдер отличает версии.
+Если контроллер игнорирует `Accept` и всегда возвращает ответ v1, проверка v1 пройдёт, а v2 упадёт на media type и отсутствующем `fullName`. Сам заголовок запроса задаёт вход. Различить поведение версий позволяют ожидания к ответу. [Сопоставление заголовков и JSON](https://docs.pact.io/implementation_guides/jvm/matching).
 
 ### Deprecation через pact
 
