@@ -262,14 +262,21 @@ ArchRule layers = layeredArchitecture()
 **Сценарий для самопроверки**
 
 ```text
-ArchUnit 1.3.0. Все перечисленные группы непустые: domainModels, domainServices,
-applicationServices, адаптеры rest и persistence. Сравните зависимости:
-  RestController → OrderApplicationService
-  OrderApplicationService → Order
-  RestController → JdbcOrderRepository
-  Order → OrderApplicationService
-Какие из них допустимы во встроенной модели onion и как задать
-такую же политику через layeredArchitecture()?
+ArchUnit 1.3.0. Импортированы классы всех пяти непустых групп.
+Роли заданы по пакетам. Для указанных типов они распределены так:
+  RestController (rest-адаптер)
+  OrderApplicationService (applicationServices)
+  Order (domainModels)
+  JdbcOrderRepository (persistence-адаптер)
+
+Прямые зависимости на проверку:
+  1. RestController → OrderApplicationService
+  2. OrderApplicationService → Order
+  3. RestController → JdbcOrderRepository
+  4. Order → OrderApplicationService
+
+Какие рёбра допустимы в onionArchitecture() и как выразить те же ограничения
+через layeredArchitecture()?
 ```
 
 `onionArchitecture()` — специализированное составное правило из того же Library API для архитектуры с доменным ядром в центре и адаптерами по краям. Этот вариант близок к идее гексагональной и clean architecture, но их правила не тождественны. В отличие от линейной слойки, здесь зависимости направлены **внутрь**: внешние кольца могут зависеть от домена, а домен не зависит ни от application-сервисов, ни от адаптеров. Модель нужно сопоставить с реальными пакетами и импортированными классами. Имя необъявленного пакета само не делает его адаптером, а зависимость домена от произвольной JDK-библиотеки не становится запрещённой просто из-за её внешнего происхождения.
@@ -300,7 +307,19 @@ ArchRule onion = onionArchitecture()
 - application-сервисы могут пользоваться доменом, но не адаптерами;
 - адаптеры (`adapter("name", ...)`) изолированы друг от друга — один адаптер не должен зависеть от другого напрямую.
 
-В сценарии допустимы первые две связи. Прямой переход из REST в persistence связывает два адаптера, а зависимость `Order → OrderApplicationService` идёт из модели во внешний слой. Через `layeredArchitecture()` можно воспроизвести ту же политику, задав соответствующие входящие ограничения для каждой роли и каждого адаптера.
+В сценарии допустимы первые две связи. Прямой переход из REST в persistence связывает два адаптера, а зависимость `Order → OrderApplicationService` идёт из модели во внешний слой.
+
+Для тех же пяти непересекающихся ролей в `layeredArchitecture()` выберите `consideringAllDependencies()` и объявите отдельный слой для каждой роли. Входящие ограничения задаются по слою назначения.
+
+| Назначение | Допустимые источники из других слоёв |
+|---|---|
+| Модель домена | Доменные сервисы, сервисы приложения, оба адаптера |
+| Доменные сервисы | Сервисы приложения, оба адаптера |
+| Сервисы приложения | Оба адаптера |
+| REST-адаптер | Нет |
+| Persistence-адаптер | Нет |
+
+Для первых трёх строк используйте `mayOnlyBeAccessedByLayers(...)`, для каждого адаптера используйте `mayNotBeAccessedByAnyLayer()`. Связь внутри одного слоя допустима. Например, `OrderMapper` из persistence-адаптера может зависеть от `JdbcOrderRepository` из того же адаптера.
 
 **Проверка полноты модели:** обязательные роли в 1.3.0 должны содержать импортированные классы. Пропущенный `domainServices` или слишком узкая область импорта может дать ошибку пустого слоя. `withOptionalLayers(true)` разрешает пустые роли, но не исправляет ошибочную модель. Если persistence adapter не объявлен, связь REST→этот пакет нельзя считать проверенной как связь двух adapters. При двух объявленных и импортированных adapters такая прямая зависимость нарушает правило.
 
@@ -358,14 +377,16 @@ ArchRule noCycles = slices()
 **Сценарий для самопроверки**
 
 ```text
-Даны полные имена классов:
+ArchUnit 1.3.0. Импортированы четыре класса:
   com.shop.api.UserController
   com.shop.controller.Helper
-  com.shop.service.UserService
-  com.shop.service.UserServiceImpl
-Контроллеры должны лежать в ..controller.., там допустимы только имена
-с суффиксом Controller. Для двух @Service допустимы окончания Service и ServiceImpl.
-Какие проверки выражают оба соглашения?
+  com.shop.service.UserService       @Service
+  com.shop.service.UserServiceImpl   @Service
+
+В этой задаче контроллер определяется суффиксом Controller в простом имени.
+Все контроллеры должны лежать в ..controller.., а все классы этого пакета
+должны иметь суффикс Controller. Для @Service допустимы окончания Service
+и ServiceImpl. Какие правила это проверят и какие классы попадут в отчёт?
 ```
 
 Соглашения об именовании легко описываются связкой «селектор по имени → ожидание по пакету/аннотации». Базовые предикаты: `haveSimpleNameEndingWith`, `haveSimpleNameStartingWith`, `haveSimpleNameContaining`, `haveNameMatching` (регулярка по полному имени).
@@ -382,7 +403,7 @@ ArchRule controllerPackage = classes()
         .should().haveSimpleNameEndingWith("Controller");
 ```
 
-Двусторонняя проверка ловит обе ошибки: и «`UserController` оказался не в том пакете», и «в `controller` затесался класс без суффикса».
+Первое правило сообщит о `UserController` в пакете `api`, второе о `Helper` в `controller`. Если проект определяет роль по аннотации Spring MVC, для проверки размещения подойдёт селектор по этой аннотации. Например, `@RestController OrdersEndpoint` в пакете `api` будет выбран таким селектором и пропущен селектором по суффиксу.
 
 Можно комбинировать имя и аннотацию:
 
@@ -395,7 +416,7 @@ ArchRule serviceConvention = classes()
 
 Операторы `.and()`, `.or()`, `.andShould()`, `.orShould()` собирают сложные условия. `.haveNameMatching(".*Repository")` пригодится, когда нужен regex по полному имени класса — здесь именно `java.util.regex`, а не пакетная нотация: точка-точка как «любой пакет» работает только внутри `resideInAPackage("..repository..")`.
 
-**Два допустимых способа:** конкретное `haveSimpleNameEndingWith("Service")` отвергнет `UserServiceImpl`, потому что это имя оканчивается на `Impl`. Для имён `UserService` и `UserServiceImpl` подходит показанное `orShould`, но оно не обязательно: один regex тоже может выразить оба разрешённых окончания. Например, альтернативное правило для тех же `@Service`-классов:
+**Два допустимых способа:** конкретное `haveSimpleNameEndingWith("Service")` отвергнет `UserServiceImpl`, потому что это имя оканчивается на `Impl`. Для имён `UserService` и `UserServiceImpl` показанное правило с `orShould` проходит для обоих классов. Те же окончания можно задать одним регулярным выражением. Например, альтернативное правило для тех же `@Service`-классов:
 
 ```java
 ArchRule serviceConventionRegex = classes()
@@ -458,6 +479,9 @@ static final ArchRule controllersDontTouchRepos = noClasses()
 ```text
 В com.shop.service.OrderService есть объявленное поле repo с @Autowired.
 В com.shop.service.PriceService зависимость передаётся через конструктор.
+Импортирован и com.shop.base.BaseService. У него есть protected-поле repo
+с @Autowired. com.shop.service.LegacyService наследует BaseService
+и своих полей не объявляет.
 Нужно проверить только объявленные поля классов ..service.. и показать в отчёте
 полное имя каждого поля с @Autowired. Как разделить отбор классов и проверку поля?
 ```
@@ -489,7 +513,7 @@ ArchRule rule = classes()
         .should(notUseFieldInjection);
 ```
 
-В примере используется Java 17. `getFields()` возвращает объявленные поля, а `getAllFields()` включает унаследованные. При `rule.check(classes)` поле `OrderService.repo` попадёт в отчёт, а `PriceService` пройдёт проверку. Для запрета любых поддерживаемых видов инъекции в поля подойдёт готовое правило из Q8. [JavaClass 1.3.0](https://javadoc.io/doc/com.tngtech.archunit/archunit/1.3.0/com/tngtech/archunit/core/domain/JavaClass.html).
+В примере используется Java 17. `getFields()` возвращает объявленные поля, а `getAllFields()` включает унаследованные. При `rule.check(classes)` в отчёт попадёт `OrderService.repo`. `PriceService` и `LegacyService` пройдут проверку. С `getAllFields()` тот же обход ошибочно сообщит и о `BaseService.repo`, полученном при проверке `LegacyService`. Для запрета любых поддерживаемых видов инъекции в поля подойдёт готовое правило из Q8. [JavaClass 1.3.0](https://javadoc.io/doc/com.tngtech.archunit/archunit/1.3.0/com/tngtech/archunit/core/domain/JavaClass.html).
 
 Ключевые приёмы:
 
@@ -686,14 +710,16 @@ flowchart LR
 ArchUnit 1.3.0. Файловый store уже подготовлен для этого же описания правила.
 В нём записаны нарушения A и B. В первом прогоне найдены B и C,
 во втором A, B и C. Стандартный matcher различает A, B и C.
-Создание store выключено, обновление разрешено, refreeze=false.
+Создание store выключено, обновление разрешено, freeze.refreeze=false.
+Прогоны выполняются последовательно. Второй читает тот же каталог
+с сохранённым результатом первого, даже если первый тест упал.
 Что попадёт в отчёт каждого прогона и что останется в baseline?
 ```
 
 ```mermaid
 flowchart LR
     A["Store: A, B"] --> B["Прогон 1: B, C"]
-    B --> C["Прогон 2: A, B, C"]
+    B -->|"Тот же каталог после первого прогона"| C["Прогон 2: A, B, C"]
 ```
 
 `FreezingArchRule` сравнивает текущие нарушения с согласованным **baseline**. Известный долг можно оставить на время, а новые нарушения правило обнаружит. Это требует подготовленного хранилища и исправной конфигурации: утверждение «первый запуск всегда проходит» не описывает стандартный файловый store **ArchUnit 1.3.0**.
@@ -728,7 +754,7 @@ freeze.store.default.allowStoreCreation=true
 | `freeze.store.default.allowStoreUpdate` | `true` | Разрешить запись baseline. При `false` попытка записи даёт `StoreUpdateFailedException`, в том числе при удалении исправленного долга. |
 | `freeze.refreeze` | `false` | При `true` заменить baseline текущими нарушениями вместо обычного сравнения; это может принять новый долг. |
 
-При обычном сравнении с разрешённым обновлением исправленные нарушения вычёркиваются; их возвращение считается новым. В первом прогоне сценария в отчёт попадает C, а в store остаётся B. A удаляется из baseline во время сравнения, хотя прогон завершается с ошибкой из-за C. Во втором прогоне новыми будут A и C. `refreeze` и запрет записи не являются двумя равнозначными способами выключить этот «храповик». Новое правило с другой строкой описания также требует проверки baseline: запрет создания индекса сам по себе не запрещает добавление записи правила в существующий store. [FreezingArchRule 1.3.0](https://github.com/TNG/ArchUnit/blob/v1.3.0/archunit/src/main/java/com/tngtech/archunit/library/freeze/FreezingArchRule.java), [file store 1.3.0](https://github.com/TNG/ArchUnit/blob/v1.3.0/archunit/src/main/java/com/tngtech/archunit/library/freeze/TextFileBasedViolationStore.java).
+При обычном сравнении с разрешённым обновлением исправленные нарушения вычёркиваются; их возвращение считается новым. В первом прогоне сценария в отчёт попадает C, а в store остаётся B. A удаляется из baseline во время сравнения, хотя прогон завершается с ошибкой из-за C. Второй прогон читает сохранённый baseline B. Он сообщит о новых A и C, в store останется B. Если два независимых CI-job начинают с исходной копии A+B и каждый теряет свою запись после завершения, оба сообщат только о C. Следующий чистый checkout снова получит A+B. `refreeze` и запрет записи не являются двумя равнозначными способами выключить этот «храповик». Новое правило с другой строкой описания также требует проверки baseline: запрет создания индекса сам по себе не запрещает добавление записи правила в существующий store. [FreezingArchRule 1.3.0](https://github.com/TNG/ArchUnit/blob/v1.3.0/archunit/src/main/java/com/tngtech/archunit/library/freeze/FreezingArchRule.java), [file store 1.3.0](https://github.com/TNG/ArchUnit/blob/v1.3.0/archunit/src/main/java/com/tngtech/archunit/library/freeze/TextFileBasedViolationStore.java).
 
 ```mermaid
 flowchart TD
@@ -748,17 +774,25 @@ flowchart TD
 
 **Сценарий для самопроверки**
 
-```text
-Проект A помечает классы аннотациями jMolecules, например @AggregateRoot.
-В отдельном модуле quiz-app проверяются зависимости между пакетами.
-Для service требуется разрешить ссылки на api.dto и запретить ссылки
-на api.controller, api.security и api.exception. Какую роль выполняют
-аннотации, интеграция jmolecules-archunit и правила самого quiz-app?
+```java
+// ArchUnit 1.3.0. Фрагмент LayeredArchitectureTest из quiz-app.
+@ArchTest
+static final ArchRule serviceDoesNotDependOnApi = noClasses()
+        .that().resideInAPackage("..service..")
+        .should().dependOnClassesThat()
+        .resideInAnyPackage("..api.controller..", "..api.security..", "..api.exception..");
+
+// Импортированы классы com.cheatsheet.quiz. У service.OrderService
+// два поля типов api.dto.OrderResponse и api.controller.OrderController.
+// Все три имени указаны относительно com.cheatsheet.quiz.
+// Какие из этих зависимостей попадут в отчёт данного правила?
+// В другом проекте классы помечены @AggregateRoot. Что понадобится,
+// чтобы там выполнялись проверки DDD из jmolecules-archunit?
 ```
 
 **jMolecules** — библиотека от `xmolecules` для выражения архитектурных абстракций аннотациями и интерфейсами: `@AggregateRoot`, `@Entity`, `@ValueObject`, `@Repository`, аннотации слоёв/гексагона/onion. Для автоматической проверки этих ограничений подключают подходящую интеграцию.
 
-Связка с ArchUnit идёт через модуль `jmolecules-archunit`: он даёт **готовые** правила, проверяющие целостность DDD-концептов, выраженных аннотациями jMolecules.
+Модуль `jmolecules-archunit` предоставляет готовые `ArchRule` для DDD и архитектурных стилей. Например, в интеграции 0.29.0 объявите правила как `@ArchTest` в классе с `@AnalyzeClasses` и запустите движок ArchUnit. При ручном импорте можно применить правило через `check(classes)`. Аннотации модели дают правилам данные о ролях. Саму проверку запускает тест. [jMolecules ArchUnit 0.29.0](https://github.com/xmolecules/jmolecules-integrations/tree/0.29.0/jmolecules-archunit).
 
 ```java
 @ArchTest
@@ -770,9 +804,9 @@ static final ArchRule ddd = JMoleculesDddRules.all();
 
 Что даёт связка:
 
-- не нужно вручную описывать пакеты — роли берутся из аннотаций;
-- в `JMoleculesDddRules.all()` входят конкретные проверки модели. Например, ссылка на другой агрегат должна проходить через идентификатор или `Association`. Отдельное правило следит, чтобы сущность использовалась внутри своего агрегата. [JMoleculesDddRules](https://github.com/xmolecules/jmolecules-integrations/blob/main/jmolecules-archunit/src/main/java/org/jmolecules/archunit/JMoleculesDddRules.java).
-- архитектурный стиль (onion/hexagonal/layered) валидируется по аннотациям, а не по соглашению об именах пакетов.
+- Правила архитектурных стилей (onion, hexagonal, layered) используют аннотации для определения ролей.
+- Для двух корней агрегатов `Order` и `Customer` поле `Customer customer` в `Order` нарушит правило ссылки между агрегатами. Поле `CustomerId customerId` либо `Association<Customer> customer` удовлетворяет этой проверке.
+- Проверка принадлежности сущности анализирует подходящие поля модели, включая тип элемента коллекции, и учитывает владельца, объявленного параметром `Entity`. Например, для `Address implements Entity<Customer, AddressId>` поле `Address shippingAddress` в корне `Order` нарушает правило. По этому результату судят о полях модели и объявленном владении. [JMoleculesDddRules 0.29.0](https://github.com/xmolecules/jmolecules-integrations/blob/0.29.0/jmolecules-archunit/src/main/java/org/jmolecules/archunit/JMoleculesDddRules.java).
 
 **Как ArchUnit используется в этом проекте** (`cheat-sheet`). Модуль `quiz-app` содержит `LayeredArchitectureTest`, который исполняет собственный движок JUnit Platform из `archunit-junit5-engine` (`ArchUnitTestEngine`), а не Jupiter-расширение; аннотации `@AnalyzeClasses` и `@ArchTest` приходят из `archunit-junit5-api`:
 
