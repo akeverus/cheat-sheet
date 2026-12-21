@@ -146,16 +146,18 @@ graph LR
 ## Q2. (!) Что такое маркерный интерфейс `Serializable`?
 
 ```text
-JDK 21, стандартный ObjectOutputStream. Корневой Order реализует Serializable.
-У Order есть обычное поле Object metadata. Сравните запуск с metadata = "draft"
-и запуск с metadata = new Object(). Оба запуска используют новый поток.
+JDK 21. Обычный класс Order реализует Serializable и использует стандартную
+форму полей. Хуков сериализации, подмены объекта и serialPersistentFields нет.
+Поле Object metadata входит в эту форму. Остальные значения в графе сериализуемы.
+Сравните metadata = "draft" и metadata = new Object() при записи Order.
+У каждой попытки свой стандартный ObjectOutputStream.
 ```
 
 `Serializable` — маркерный интерфейс из `java.io` без единого метода: он только помечает класс как разрешённый к сериализации. Без него `ObjectOutputStream.writeObject()` бросит `NotSerializableException`. То есть интерфейс работает как «флаг разрешения», а не как контракт с методами.
 
 **Что следует из этого правила:**
 - Все подклассы сериализуемого класса автоматически тоже сериализуемы — флаг наследуется.
-- При обходе графа важны фактические значения сохраняемых ссылок. Поле `Object` может содержать строку или `null`. Если его значение `new Object()`, запись по стандартной форме завершится `NotSerializableException`.
+- При обходе графа важны фактические значения сохраняемых ссылок. В условии запись с `"draft"` проходит. Во второй попытке запись доходит до `metadata` и завершается `NotSerializableException`, поскольку значение имеет тип `Object`. `null` можно записать. [Java SE 21, ObjectOutputStream](https://docs.oracle.com/en/java/javase/21/docs/specs/serialization/output.html#the-objectoutputstream-class)
 - Несериализуемое поле либо помечают `transient` (его пропустят), затем при необходимости восстанавливают вручную в `readObject` / `readResolve`.
 
 ```java
@@ -249,6 +251,8 @@ public class CachedResult implements Serializable {
 JDK 21. Сохранён объект v1: int count = 7. У того же класса v2 в двух
 независимых экспериментах либо добавили int retries = 3, либо заменили
 int count на long count. Во всех версиях задан serialVersionUID = 1L.
+Все версии используют стандартную форму обычного класса Serializable,
+без хуков сериализации и десериализации и без serialPersistentFields.
 Что произойдёт при чтении v1 каждой версией v2?
 ```
 
@@ -284,7 +288,7 @@ graph TD
 
 Для долгоживущих форматов рекомендуется переходить на форматы с явным версионированием схем (`Protobuf`, `Avro`), где эволюция модели управляется через схемы, а не через поведение `JVM`.
 
-В первом варианте `retries` получает `0`, поскольку обычный инициализатор сериализуемого класса при чтении не выполняется. Во втором чтение отклоняется из-за несовместимого примитивного поля даже при том же UID. Повышение UID помогает намеренно отклонять старые данные, для их чтения нужен совместимый формат или миграция. [Правила эволюции Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/specs/serialization/version.html#type-changes-affecting-serialization)
+При чтении стандартной формы в первом эксперименте `count` восстанавливается со значением `7`. Поля `retries` в потоке v1 нет, поэтому оно получает значение по умолчанию для `int`, то есть `0`. Инициализатор `= 3` сериализуемого класса при чтении не выполняется. Во втором эксперименте поток содержит `int count`, а класс читателя объявляет `long count`. Стандартная десериализация не преобразует тип существующего примитивного поля и выбрасывает `InvalidClassException` при совпадающем UID. Повышение UID позволяет намеренно отклонить старые данные. Для их чтения нужен совместимый формат или миграция. [Правила эволюции Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/specs/serialization/version.html#type-changes-affecting-serialization)
 
 ## Q6. (!) Что такое `Externalizable` и чем отличается от `Serializable`?
 
@@ -332,9 +336,11 @@ public class CompactDto implements Externalizable {
 ## Q7. Как сериализуется наследование (родитель не `Serializable`)?
 
 ```text
-JDK 21. User extends Base implements Serializable. Base не Serializable.
-Base() инициализирует baseCode значением 1. Перед записью baseCode = 9,
-userCode = 7. Хуков нет. Какие значения увидит читатель?
+JDK 21. User extends Base implements Serializable. Base не реализует
+Serializable и объявляет protected Base(), который задаёт baseCode = 1.
+Поля baseCode и userCode имеют тип int. Перед записью их значения 9 и 7.
+Форма полей стандартная,
+хуков нет, версия классов при чтении та же. Какие значения увидит читатель?
 ```
 
 ```mermaid
@@ -342,7 +348,7 @@ flowchart TB
     A["Base · baseCode"] -->|суперкласс| B["User · userCode"]
 ```
 
-Если родитель **не** `Serializable`, его поля в поток не попадают — сохраняются только поля потомка. А при десериализации состояние родителя восстанавливается не из потока, а через его **no-arg конструктор**, который JVM обязана вызвать. Отсюда жёсткое требование: у несериализуемого родителя должен быть доступный конструктор без аргументов, иначе будет `InvalidClassException`.
+Стандартная форма `User` сохраняет его обычные поля. `Base` не участвует в этой форме. При чтении нужен конструктор без аргументов первого несериализуемого предка, доступный сериализуемому потомку. Например, `protected Base()` подходит, а `private Base()` у отдельного класса `Base` приводит к `InvalidClassException` при чтении, даже если объект удалось создать и записать через другой конструктор. [Java SE 21, Serializable](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/Serializable.html)
 
 ```mermaid
 graph TB
@@ -357,7 +363,7 @@ graph TB
 ```java
 class Animal {
     String species;
-    Animal() { this.species = "unknown"; } // обязателен!
+    protected Animal() { this.species = "unknown"; }
 }
 
 class Dog extends Animal implements Serializable {
@@ -376,7 +382,7 @@ JDK 21. Программа сохраняет два DTO в один локал�
 Как организовать запись, чтение и обработку ошибок?
 ```
 
-Запись – через связку `FileOutputStream` + `ObjectOutputStream`, чтение – `FileInputStream` + `ObjectInputStream`. `ObjectOutputStream` оборачивает файловый поток и умеет писать целые графы объектов; `try-with-resources` закрывает потоки. Для гарантии пережить сбой питания нужны отдельные меры долговечной записи.
+Для записи откройте `FileOutputStream` и оберните его в `ObjectOutputStream`. Для чтения используйте `FileInputStream` и `ObjectInputStream`. Объявите файловый поток отдельным ресурсом в каждой ветви. Если конструктор обёртки завершится ошибкой, например при чтении заголовка из пустого файла, `try-with-resources` закроет уже открытый файловый поток. Для защиты от сбоя питания нужны отдельные меры долговечной записи. [JLS 21, порядок закрытия ресурсов](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.20.3)
 
 ```java
 // Запись
@@ -735,7 +741,9 @@ JDK 21. Один внутренний архив содержит только S
 
 `ObjectInputFilter` проверяет типы, длину массивов и метрики графа во время чтения. Публичный API `java.io` доступен с Java 9, механизм фильтрации был перенесён в Oracle JDK 8u121 с другим API. Начиная с Java 17 JVM-wide фабрика может выбирать или объединять фильтры для конкретного потока. Наличие глобального фильтра само по себе не означает, что он автоматически объединяется с локальным. Поведение задаёт фабрика. [Java SE 21, ObjectInputFilter](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/ObjectInputFilter.html) · [JDK 8u121](https://www.oracle.com/java/technologies/javase/8u121-relnotes.html)
 
-Для доверенного снимка с DTO `archive.Snapshot` и двумя `int` можно ограничить чтение одним типом. При стандартной фабрике ниже явно объединены глобальный и локальный фильтры. Отклонение любым из них отклоняет проверку. Если приложение заменяет фабрику, проверьте эффективную политику с её конфигурацией.
+Пример показывает композицию фильтров для доверенного снимка `archive.Snapshot` с двумя `int`. `readTrusted` получает путь к локальному файлу, чей размер уже ограничен внешним этапом приёма. Метод показывает политику графа и отдельно открывает файловый поток, чтобы закрыть его и при ошибке чтения заголовка.
+
+При встроенной фабрике установка фильтра потока заменяет исходный глобальный фильтр. Поэтому пример явно объединяет оба правила. Отклонение любым из них отклоняет проверку. Если приложение устанавливает свою фабрику, проверьте, какой фильтр она возвращает при создании потока и при установке локальной политики.
 
 ```java
 package archive;
@@ -755,7 +763,8 @@ final class ArchiveReader {
         ObjectInputFilter effective =
                 global == null ? local : ObjectInputFilter.merge(global, local);
 
-        try (var in = new ObjectInputStream(Files.newInputStream(path))) {
+        try (var file = Files.newInputStream(path);
+             var in = new ObjectInputStream(file)) {
             in.setObjectInputFilter(effective);
             if (in.readObject() instanceof Snapshot snapshot) {
                 return snapshot;
@@ -773,7 +782,7 @@ final class ArchiveReader {
 | `maxbytes` | Число прочитанных байтов на момент вызова фильтра |
 | `maxarray` | Длину отдельного массива |
 
-Для паттерна важен завершающий `!*`. Он отклоняет классы, которые правила до него не разрешили. Проверки массива опираются на его тип элемента и длину. Сам фильтр не получает отдельного вызова для каждого примитива или обычной строки из потока, а `serialClass()` может быть `null` при проверке ссылки. Поэтому жёсткий предел входа задают также снаружи потока. При нарушении условия фильтра чтение завершается `InvalidClassException`. Глобальный паттерн можно задать свойством `jdk.serialFilter`, а контекстную фабрику нужно установить до создания первого `ObjectInputStream`. [Java SE 21, Config](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/ObjectInputFilter.Config.html)
+Для паттерна важен завершающий `!*`. Он отклоняет классы, которые правила до него не разрешили. Проверки массива опираются на его тип элемента и длину. Сам фильтр не получает отдельного вызова для каждого примитива или обычной строки из потока, а `serialClass()` может быть `null` при проверке ссылки. Поэтому жёсткий предел входа задают также снаружи потока. При нарушении условия фильтра чтение завершается `InvalidClassException`. Глобальный паттерн можно задать свойством `jdk.serialFilter`, а контекстную фабрику нужно установить до создания первого `ObjectInputStream`. Для проверки политики запишите в два отдельных локальных файла `Snapshot(8, 1)` и безвредный сериализуемый `OtherSnapshot(8)`. Без дополнительных глобальных запретов первый файл читается, а второй фильтр отклоняет. [Java SE 21, Config](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/ObjectInputFilter.Config.html)
 
 ## Q18. Как защитить приложение от атак десериализации?
 
@@ -803,7 +812,7 @@ JDK 21. record Point(int x, int y) implements Serializable имеет компа
 Serializable-классом и учтите объявленный приватный readObject.
 ```
 
-`record` (финальная возможность с Java 16) по умолчанию **не** `Serializable`; чтобы его сериализовать, нужно явно дописать `implements Serializable`. Главное отличие от обычных классов в том, как идёт **восстановление**: не рефлексией прямо в поля, а через канонический конструктор. Из этого вытекает всё остальное:
+Объявление `record` (финальная возможность с Java 16) само по себе не даёт маркер `Serializable`. Record может реализовать его напрямую, как `Point`, или через подынтерфейс, как `Circle` в Q20. При чтении сериализуемого record значения компонентов передаются каноническому конструктору.
 
 1. Сериализуются **только компоненты** record (поля из заголовка)
 2. При десериализации вызывается **канонический конструктор** — а не запись в поля рефлексией
@@ -823,7 +832,7 @@ record Point(int x, int y) implements Serializable {
 **Преимущества record для сериализации:**
 - Валидация в каноническом конструкторе выполняется и при десериализации (в отличие от обычных классов!)
 - Нет проблем с `final` полями
-- Аннотация `@java.io.Serial` (Java 14+) позволяет IDE проверять корректность сигнатур
+- Аннотация `@java.io.Serial` (Java 14+) помогает проверить поддерживаемые объявления, например `serialVersionUID`. Она не включает игнорируемые хуки.
 
 Это даёт естественное место для проверки инвариантов при чтении доверенных данных. Типы компонентов и объём входа требуют своей политики. Подробнее о компонентах, UID и циклических ссылках в Q40. [Java SE 21, serialization of records](https://docs.oracle.com/en/java/javase/21/docs/specs/serialization/serial-arch.html#serialization-of-records)
 
@@ -849,12 +858,12 @@ non-sealed interface Custom extends Shape {}
 
 **Что это даёт сериализации:**
 - Для закрытой иерархии список конкретных типов проще собрать. В фильтр включают также нужные типы полей и элементов графа. Для `non-sealed` ветви доверенные реализации перечисляют отдельно.
-- Новые подтипы требуют изменения иерархии; при её обновлении список фильтра тоже пересматривают
+- Новый прямой подтип `Shape` требует обновить его явный список `permits`. Новую реализацию `Custom` можно добавить без правки `Shape`. Разрешение читать новый тип из архива в обоих случаях задают отдельно в политике фильтра.
 - Разрешённые `record`-подтипы могут проверять инварианты каноническим конструктором; сам `record` не объявляется `sealed`
 
 **Нюанс JSON.** При чтении в абстрактный `Shape` нужно определить правило выбора реализации. Один вариант для Jackson использует логический дискриминатор и явную таблицу типов (Q23). При чтении сразу в `Circle` выбор типа уже сделан вызывающим кодом.
 
-[JLS 21, sealed-классы](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.1.6) · [JLS 21, sealed-интерфейсы](https://docs.oracle.com/javase/specs/jls/se21/html/jls-9.html#jls-9.1.4)
+[JLS 21, sealed-классы](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.1.6) · [JLS 21, sealed-интерфейсы](https://docs.oracle.com/javase/specs/jls/se21/html/jls-9.html#jls-9.1.1.4)
 
 ## Q21. (!) Как работает `Jackson` и его основные аннотации?
 
@@ -892,6 +901,7 @@ User user = mapper.readValue(json, User.class);
 
 ```java
 @JsonIgnoreProperties(ignoreUnknown = true)
+@JsonInclude(JsonInclude.Include.NON_NULL)
 public class UserDto {
     @JsonProperty("user_name")
     private String name;
@@ -900,7 +910,6 @@ public class UserDto {
     @JsonProperty
     private LocalDate birthDate;
 
-    @JsonInclude(JsonInclude.Include.NON_NULL)
     @JsonProperty
     private String middleName;
 
@@ -911,7 +920,9 @@ public class UserDto {
 }
 ```
 
-Для этого примера в Jackson 2.19 добавьте `jackson-datatype-jsr310` и зарегистрируйте `new JavaTimeModule()` в отдельном mapper. `@JsonFormat` задаёт представление даты при уже доступном обработчике `LocalDate`. В Spring Boot 3.5 настройку автонастроенного mapper рассматривайте отдельно от простого `new ObjectMapper()`. [Jackson Java 8 modules](https://github.com/FasterXML/jackson-modules-java8) · [Spring Boot 3.5, JSON](https://docs.spring.io/spring-boot/3.5/reference/features/json.html)
+Для этого примера в Jackson 2.19 добавьте `jackson-datatype-jsr310` и зарегистрируйте `new JavaTimeModule()` в отдельном mapper. `@JsonFormat` задаёт представление даты при уже доступном обработчике `LocalDate`. Настройка `NON_NULL` на типе опускает при записи все его свойства со значением `null`. Например, для входа `{"user_name":"Ada","source":"old"}` результатом будет `{"user_name":"Ada"}`. [Jackson Annotations 2.19.0, JsonInclude](https://github.com/FasterXML/jackson-annotations/blob/jackson-annotations-2.19.0/src/main/java/com/fasterxml/jackson/annotation/JsonInclude.java)
+
+В Spring Boot 3.5 настройку автонастроенного mapper рассматривайте отдельно от простого `new ObjectMapper()`. [Jackson Java 8 modules](https://github.com/FasterXML/jackson-modules-java8) · [Spring Boot 3.5, JSON](https://docs.spring.io/spring-boot/3.5/reference/features/json.html)
 
 ## Q22. Чем `Jackson` отличается от `Gson`?
 
@@ -1481,10 +1492,12 @@ public class FlexibleClass implements Serializable {
 ## Q36. Как сериализация работает с наследованием и `abstract class`?
 
 ```text
-JDK 21. Concrete extends abstract Ledger implements Serializable.
-Ledger тоже Serializable, Ledger extends Root, Root не Serializable.
-У трёх уровней есть обычные поля, в Root есть доступный no-arg конструктор.
-Как восстанавливаются состояние и конструкторы каждого уровня?
+JDK 21. Concrete наследует абстрактный класс Ledger, а Ledger наследует Root.
+В объявлениях Concrete и Ledger есть implements Serializable.
+Root не сериализуем, у него есть доступный конструктор без аргументов.
+У всех трёх классов обычные поля. Иерархия при записи и чтении одинаковая,
+форма полей стандартная, собственных хуков нет.
+Какие поля восстановятся из потока и какие конструкторы выполнятся?
 ```
 
 Поведение зависит от того, где в иерархии стоит `Serializable`. Главное правило простое: поля сериализуются ровно до того уровня иерархии, который сериализуем, а всё, что выше несериализуемого предка, восстанавливается через его no-arg конструктор. Разберём три типичных случая.
@@ -1508,7 +1521,7 @@ class Dog extends Animal {
 ```java
 class Base { // не Serializable
     private int baseField = 42; // НЕ сериализуется
-    // ОБЯЗАТЕЛЬНО нужен конструктор по умолчанию!
+    // Доступный конструктор без аргументов
     public Base() { baseField = 0; } // вызовется при десериализации Child
 }
 
@@ -1552,9 +1565,12 @@ class UserEntity extends AbstractEntity {
 ## Q37. (!) Как Spring обрабатывает сериализацию через `HttpMessageConverter`?
 
 ```text
-Boot 3.5, Spring MVC 6.2. POST принимает DTO из application/json.
-Возвращается DTO, настроены конвертеры JSON и XML для этого типа.
-Accept: application/xml. Как выбираются обработчики чтения и записи?
+Boot 3.5, Spring MVC 6.2. REST-обработчик POST /users читает UserDto
+через @RequestBody и возвращает его как ненулевое тело ответа.
+Маршрут принимает application/json и поддерживает ответы
+application/json и application/xml. Для UserDto настроены оба конвертера.
+Content-Type запроса: application/json. Accept: application/xml.
+Content-Type ответа заранее не задан. Какие конвертеры сработают?
 ```
 
 ```mermaid
@@ -1606,18 +1622,25 @@ public class JacksonConfig {
 }
 ```
 
-**Content Negotiation — выбор конвертера по `Accept` заголовку:**
+**Согласование формата ответа для `POST /users`**
 
 ```java
-@GetMapping(value = "/users/{id}", produces = {
-    MediaType.APPLICATION_JSON_VALUE,
-    MediaType.APPLICATION_XML_VALUE
-})
-public UserDto getUser(@PathVariable Long id) {
-    return userService.findById(id);
-    // Для XML нужен конвертер, умеющий писать UserDto.
+@RestController
+class UserController {
+    record UserDto(String name) {}
+
+    @PostMapping(
+        path = "/users",
+        consumes = MediaType.APPLICATION_JSON_VALUE,
+        produces = {MediaType.APPLICATION_JSON_VALUE, MediaType.APPLICATION_XML_VALUE}
+    )
+    UserDto echo(@RequestBody UserDto user) {
+        return user;
+    }
 }
 ```
+
+С телом `{"name":"Ada"}` и заголовками из условия обработчик получает `UserDto("Ada")`, а клиент получает XML с именем `Ada`. Если оставить только `produces = "application/json"`, запрос с `Accept: application/xml` может получить `406 Not Acceptable` ещё на этапе выбора маршрута. Когда маршрут уже выбран, конкретный `Content-Type`, заданный самим обработчиком в заголовках ответа, используется для выбора записывающего конвертера без нового согласования по `Accept`. [Spring Framework 6.2.7, RequestMapping.produces](https://docs.spring.io/spring-framework/docs/6.2.7/javadoc-api/org/springframework/web/bind/annotation/RequestMapping.html#produces()) · [Spring MVC 6.2.7, выбор типа ответа](https://github.com/spring-projects/spring-framework/blob/v6.2.7/spring-webmvc/src/main/java/org/springframework/web/servlet/mvc/method/annotation/AbstractMessageConverterMethodProcessor.java#L228)
 
 **Кастомный `HttpMessageConverter`:**
 
@@ -1771,10 +1794,23 @@ User restored = (User) conf.asObject(bytes);
 ## Q40. Как JVM восстанавливает `record` при десериализации?
 
 ```text
-JDK 21. В доверенном потоке v1 содержится record PositiveRange(int min, int max)
-со значениями (2, 5). Читатель v2 добавил int step и требует step > 0
-в каноническом конструкторе. Полное имя класса сохранено, UID различаются.
-Чем завершится чтение с v2?
+JDK 21. В доверенном потоке v1 записан сериализуемый
+record PositiveRange(int min, int max) со значениями (2, 5) и UID 1L.
+Читатель v2 использует то же полное имя класса и UID 2L.
+У обеих версий обычная форма record, без хуков подмены.
+
+public record PositiveRange(int min, int max, int step)
+        implements java.io.Serializable {
+    private static final long serialVersionUID = 2L;
+
+    public PositiveRange {
+        if (min < 0 || max < 0 || min > max || step <= 0) {
+            throw new IllegalArgumentException("invalid range");
+        }
+    }
+}
+
+Чем завершится чтение записи v1 с классом v2?
 ```
 
 Это углубление Q19: важен путь восстановления компонентов и место проверки инвариантов.
@@ -1794,7 +1830,7 @@ public record PositiveRange(int min, int max, int step) implements Serializable 
 }
 ```
 
-В сценарии `step` отсутствует в доверенной записи v1 и становится `0`. Канонический конструктор v2 выбрасывает `IllegalArgumentException`. Читатель получает `InvalidObjectException` с исходной ошибкой в причине. Различие UID для record само по себе чтение не блокирует. Если нужен переход без миграции, сначала определите допустимый смысл для отсутствующего компонента.
+В сценарии `step` отсутствует в доверенной записи v1 и становится `0`. Канонический конструктор v2 выбрасывает `IllegalArgumentException`. Читатель получает `InvalidObjectException` с исходной ошибкой в причине. Различие UID для record само по себе чтение не блокирует. Для совместимого перехода можно заранее выбрать значение для старых записей и преобразовать их при миграции. Отдельное правило в конструкторе, например замена нулевого шага на единицу, сработает также при явно переданном нуле. По одному аргументу `step` конструктор не различает отсутствующий компонент и сохранённый `0`. [Java SE 21, ObjectInputStream, шаг 11](https://docs.oracle.com/en/java/javase/21/docs/specs/serialization/input.html#the-objectinputstream-class)
 
 У `record` собственные `writeObject`, `readObject` и `readObjectNoData` не участвуют в механизме. Объявление `serialPersistentFields` тоже игнорируется. Методы `writeReplace` и `readResolve` могут заменять объект. `serialVersionUID` по умолчанию равен `0L`, а требование совпадения UID при чтении `record` не действует. `ObjectInputFilter` можно применять при чтении потока, но он не заменяет проверку доверия к данным.
 
