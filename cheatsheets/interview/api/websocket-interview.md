@@ -20,13 +20,15 @@ updated: "2026-04-25"
 
 Практичные вопросы и ответы по `WebSocket`: протокол `RFC 6455`, handshake через `HTTP/1.1 Upgrade`, двусторонний обмен фреймами, `STOMP` поверх `WebSocket`, `SockJS` как fallback, интеграция со `Spring Boot`, масштабирование через внешний брокер и безопасность.
 
-**`WebSocket`** — протокол двусторонней связи поверх одного TCP-соединения, стандартизированный в `RFC 6455` (2011). В варианте HTTP/1.1 после Upgrade соединение переходит в режим двусторонних сообщений: обе стороны могут отправлять данные в любой момент без накладных расходов на повторное установление соединения.
+**`WebSocket`** поддерживает двусторонний обмен сообщениями по открытому каналу. RFC 6455 описывает кадры и установку соединения через HTTP/1.1 Upgrade. RFC 8441 и RFC 9220 описывают установку канала поверх HTTP/2 и HTTP/3 соответственно. Примеры Spring используют Spring Framework 6.2.19 и servlet-стек, если не указан WebFlux.
 
 ## Полезные ссылки
 
 ### Первичные источники
 
 - [RFC 6455: The WebSocket Protocol](https://datatracker.ietf.org/doc/html/rfc6455) — спецификация протокола
+- [RFC 8441: WebSocket over HTTP/2](https://www.rfc-editor.org/rfc/rfc8441.html)
+- [RFC 9220: WebSocket over HTTP/3](https://www.rfc-editor.org/rfc/rfc9220.html)
 - [Spring WebSocket Documentation](https://docs.spring.io/spring-framework/reference/web/websocket.html) — официальная документация Spring
 - [STOMP Protocol Specification](https://stomp.github.io/stomp-specification-1.2.html) — спецификация STOMP 1.2
 - [SockJS Client](https://github.com/sockjs/sockjs-client) — клиентская библиотека
@@ -108,6 +110,10 @@ updated: "2026-04-25"
 
 ## Q1. Что такое WebSocket и чем он отличается от HTTP?
 
+```text
+Чат открыт в браузере. Клиент должен посылать команды, а сервер должен доставлять события даже при отсутствии ожидающего запроса клиента. Для соединения согласован HTTP/1.1. Что меняется после установления WebSocket по сравнению с повторным использованием HTTP-соединения?
+```
+
 WebSocket — протокол двустороннего обмена сообщениями по постоянному соединению ([RFC 6455](https://www.rfc-editor.org/rfc/rfc6455.html)). В распространённом варианте соединение начинается с HTTP/1.1 Upgrade; после него обе стороны передают фреймы без нового HTTP-запроса на каждое сообщение. `ws://` и `wss://` различаются наличием TLS.
 
 HTTP тоже поддерживает длительные соединения и потоковые ответы, например SSE. WebSocket выбирают, когда нужен двусторонний обмен с малой задержкой: чат, совместное редактирование, игры. Накладные расходы зависят от длины фрейма и маскирования, поэтому универсальное сравнение «2–10 байт против сотен» некорректно. WebSocket можно устанавливать и поверх новых версий HTTP другими механизмами; `101 Switching Protocols` относится именно к HTTP/1.1.
@@ -118,9 +124,13 @@ HTTP тоже поддерживает длительные соединения
 
 ## Q2. Как происходит WebSocket handshake?
 
-При WebSocket поверх HTTP/1.1 клиент отправляет `GET` с `Upgrade: websocket`, `Connection: Upgrade`, случайным `Sec-WebSocket-Key` и `Sec-WebSocket-Version: 13`. Сервер отвечает `101 Switching Protocols` и вычисляет `Sec-WebSocket-Accept` как Base64 от SHA-1 по строке «ключ + GUID `258EAFA5-E914-47DA-95CA-C5AB0DC85B11`».
+```text
+Клиент и сервер открывают один и тот же endpoint в двух режимах: HTTP/1.1 и HTTP/2. Для HTTP/2 сервер объявил SETTINGS_ENABLE_CONNECT_PROTOCOL=1. Какие запрос, успешный ответ и границы обмена соответствуют каждому режиму?
+```
 
-`Sec-WebSocket-Key` и `Accept` подтверждают корректный handshake, а не личность сервера. Для конфиденциальности и аутентификации TLS используют `wss://`; прикладная аутентификация настраивается отдельно. После 101 на соединении идут WebSocket-фреймы. Варианты WebSocket поверх HTTP/2 и HTTP/3 используют иной механизм установления соединения.
+В HTTP/1.1 браузер посылает `GET` с `Upgrade: websocket`, токеном `Upgrade` в `Connection`, `Sec-WebSocket-Version: 13` и `Sec-WebSocket-Key`. Ключ представляет собой Base64 от 16 случайных байтов. Сервер отвечает `101 Switching Protocols`, также с `Upgrade` и `Connection`. Для `Sec-WebSocket-Accept` сервер вычисляет SHA-1 от текстового значения Key, к которому приписан GUID `258EAFA5-E914-47DA-95CA-C5AB0DC85B11`, и кодирует результат в Base64. Декодировать Key перед конкатенацией не нужно. Проверка связывает ответ с протоколом WebSocket. Подлинность сервера при `wss://` проверяет TLS, прикладную личность проверяет приложение. После 101 фреймы идут по переключённому соединению. [RFC 6455, §4.2.2](https://www.rfc-editor.org/rfc/rfc6455.html#section-4.2.2)
+
+В HTTP/2 клиент может использовать extended CONNECT после объявления поддержки через `SETTINGS_ENABLE_CONNECT_PROTOCOL`. Он отправляет `:method = CONNECT`, `:protocol = websocket`, `:scheme`, `:authority` и `:path`. Сервер отвечает успешным статусом 2xx, например 200. В таком запросе отсутствуют HTTP/1.1 заголовки `Upgrade`, `Connection`, а также `Sec-WebSocket-Key` и `Sec-WebSocket-Accept`. Фреймы передаются по одному HTTP/2 stream, другие streams сохраняются. HTTP/3 применяет эквивалентный механизм по RFC 9220. Согласованная версия HTTP и поддержка extended CONNECT проверяются для каждого участка соединения. [RFC 8441, §3–5](https://www.rfc-editor.org/rfc/rfc8441.html#section-3), [RFC 9220](https://www.rfc-editor.org/rfc/rfc9220.html)
 
 ---
 
@@ -128,9 +138,17 @@ HTTP тоже поддерживает длительные соединения
 
 ## Q3. Что такое WebSocket frames и какие типы существуют?
 
-Фрейм WebSocket несёт opcode, признак конца сообщения `FIN`, длину и payload. Базовые opcode: `0x0` continuation, `0x1` text (UTF-8), `0x2` binary, `0x8` close, `0x9` ping, `0xA` pong. Сообщение может состоять из нескольких фреймов; границы WebSocket-фреймов не обязаны совпадать с TCP-сегментами.
+```text
+RFC 6455, согласованных расширений нет. Сервер получает клиентские кадры в таком порядке:
+  opcode=0x1 FIN=0 MASK=1 payload="При"
+  opcode=0x9 FIN=1 MASK=1 payload="p"
+  opcode=0x0 FIN=1 MASK=1 payload="вет"
+Какие сообщения и управляющие действия следуют из этой последовательности?
+```
 
-Клиент маскирует каждый отправленный серверу фрейм, сервер свои фреймы не маскирует. Маска не шифрует данные: она защищает промежуточные узлы от интерпретации управляемого клиентом payload как HTTP. Размер заголовка меняется с длиной payload и наличием маски.
+В заголовке кадра есть opcode, бит `FIN`, длина и, для клиентских кадров, маска. Payload логического сообщения может занимать несколько кадров. Первый содержит opcode `0x1` для текста или `0x2` для двоичных данных. Следующие используют `0x0`, последний выставляет `FIN=1`. UTF-8 проверяется для всего текстового сообщения, поскольку символ может пересекать границу кадров. Границы TCP-сегментов не определяют границы кадров.
+
+Управляющие кадры `0x8` Close, `0x9` Ping и `0xA` Pong занимают до 125 байтов payload и приходят с `FIN=1`. Они могут вклиниваться между фрагментами. В примере сервер отвечает немаскированным Pong с данными `p`, если ранее не получил Close, и собирает одно сообщение `Привет`. Каждый кадр клиента маскируется, включая управляющие. Маскирование относится к формату передачи, конфиденциальность обеспечивает TLS. [RFC 6455, §5](https://www.rfc-editor.org/rfc/rfc6455.html#section-5)
 
 ---
 
@@ -138,15 +156,23 @@ HTTP тоже поддерживает длительные соединения
 
 ## Q4. Чем WebSocket отличается от HTTP Long Polling, SSE и gRPC Streaming?
 
+```text
+Продукту нужны браузерная лента обновлений, чат с частыми командами с обеих сторон и внутренний сервисный RPC. В браузере доступен EventSource, внутренние клиенты поддерживают native gRPC по HTTP/2. Как сопоставить эти требования с WebSocket, long polling, SSE и режимами gRPC streaming?
+```
+
 WebSocket даёт двусторонний обмен сообщениями по открытому соединению. SSE доставляет поток событий сервер→клиент по HTTP; браузерный `EventSource` пытается переподключаться автоматически. Long polling завершает HTTP-запрос при появлении данных, затем клиент отправляет следующий запрос.
 
-У gRPC есть server streaming, client streaming и bidirectional streaming поверх HTTP/2. Поэтому «gRPC streaming всегда full-duplex» неточно. Для браузера доступность конкретного режима зависит от клиента и прокси. Выбор определяется направлением обмена, частотой сообщений, требованиями к восстановлению и возможностями инфраструктуры.
+У gRPC есть server streaming, client streaming и bidirectional streaming поверх HTTP/2. Поэтому «gRPC streaming всегда full-duplex» неточно. Для браузера доступность конкретного режима зависит от клиента и прокси. Для внутреннего двустороннего RPC подходит gRPC bidirectional streaming. Для браузерной ленты без частых клиентских команд подходит EventSource, если промежуточные узлы пропускают поток без неприемлемой буферизации. Чат с частыми командами и ответами в обе стороны выигрывает от одного WebSocket. При long polling каждый выданный ответ требует следующего запроса. [gRPC, Core concepts](https://grpc.io/docs/what-is-grpc/core-concepts/), [WHATWG, Server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html)
 
 ---
 
 <a id="q5"></a>
 
 ## Q5. Что такое STOMP и зачем он нужен поверх WebSocket?
+
+```text
+Браузер и сервер уже обмениваются WebSocket-сообщениями. Теперь интерфейс должен подписываться на комнату, отменять подписку и при поддержке брокера подтверждать получение. Какую часть контракта добавляет STOMP 1.2 и откуда берутся гарантии доставки?
+```
 
 WebSocket определяет обмен сообщениями, но не задаёт темы, подписки и подтверждения доставки. Текстовый протокол STOMP добавляет команды `SEND`, `SUBSCRIBE`, `UNSUBSCRIBE`, `ACK`/`NACK`, транзакции и destination-адресацию. STOMP может работать поверх WebSocket и других транспортов.
 
@@ -158,18 +184,22 @@ WebSocket определяет обмен сообщениями, но не за
 
 ## Q6. Какие команды определяет STOMP?
 
+```text
+Брокер поддерживает STOMP 1.2 и ручное подтверждение. Клиент открывает сессию, регистрирует подписку с id=s1, получает сообщение, подтверждает его и отменяет подписку. Кто отправляет каждую команду и какие идентификаторы она использует?
+```
+
 Команды STOMP делятся на две группы по тому, кто их отправляет: клиент управляет своей подпиской и шлёт сообщения, а сервер/брокер доставляет сообщения и подтверждает обработку. На собеседовании достаточно помнить «большую четвёрку» клиента — `CONNECT`, `SUBSCRIBE`, `SEND`, `DISCONNECT` — и серверный `MESSAGE`.
 
 **Команды клиента:**
 
 | Команда | Описание |
 |---|---|
-| `CONNECT` | Установка сессии с брокером (заголовки `login`, `passcode`, `heart-beat`) |
+| `CONNECT` / `STOMP` | Открытие сессии. В STOMP 1.2 передаются `accept-version` и `host`. `login`, `passcode` и `heart-beat` зависят от конфигурации |
 | `DISCONNECT` | Корректное закрытие сессии |
-| `SUBSCRIBE` | Подписка на destination, возвращает `id` подписки |
+| `SUBSCRIBE` | Подписка на destination с заданным клиентом `id`, уникальным в пределах соединения |
 | `UNSUBSCRIBE` | Отмена подписки по `id` |
 | `SEND` | Отправка сообщения на destination |
-| `ACK` | Подтверждение получения сообщения |
+| `ACK` | Подтверждение по `id` из заголовка `ack` кадра `MESSAGE` в ручном режиме |
 | `NACK` | Негативное подтверждение |
 | `BEGIN` / `COMMIT` / `ABORT` | Транзакции |
 
@@ -177,10 +207,12 @@ WebSocket определяет обмен сообщениями, но не за
 
 | Команда | Описание |
 |---|---|
-| `CONNECTED` | Ответ на `CONNECT` |
-| `MESSAGE` | Доставка сообщения подписчику |
+| `CONNECTED` | Ответ на `CONNECT` или `STOMP` |
+| `MESSAGE` | Доставка подписчику с заголовками `subscription` и `message-id` |
 | `RECEIPT` | Подтверждение обработки (если клиент послал `receipt` заголовок) |
-| `ERROR` | Ошибка; брокер закрывает соединение |
+| `ERROR` | Ошибка протокола или обработки. После этого кадра сервер закрывает соединение |
+
+После `SUBSCRIBE id:s1` кадр `MESSAGE` содержит `subscription:s1`. При `ack:client-individual` сервер также передаёт, например, `ack:a42`. Клиент отвечает `ACK id:a42` и отменяет подписку через `UNSUBSCRIBE id:s1`. В режиме `ack:client` подтверждение накопительное для подписки. `RECEIPT` относится к обработке команды сервером. Подтверждение конечного потребителя и сохранность данных задаются отдельно. При штатном выходе клиент может послать `DISCONNECT` с `receipt`, дождаться `RECEIPT` и закрыть транспорт. [STOMP 1.2](https://stomp.github.io/stomp-specification-1.2.html#Client_Frames)
 
 ---
 
@@ -188,22 +220,20 @@ WebSocket определяет обмен сообщениями, но не за
 
 ## Q7. Как устроен фрейм STOMP?
 
-Фрейм STOMP устроен почти как HTTP-сообщение и читается человеком: первая строка — команда, дальше заголовки `key:value`, пустая строка-разделитель, затем тело и завершающий NULL-байт. Именно текстовость делает STOMP удобным для отладки — фрейм видно в сетевой панели браузера «как есть».
-
-```
+```text
+Входной STOMP 1.2 кадр, \0 обозначает один байт 0x00:
 SEND
 destination:/app/chat
 content-type:application/json
 content-length:28
 
-{"text":"Hello, WebSocket!"}^@
+{"text":"Hello, WebSocket!"}\0
+В какой момент заканчивается тело и какой ещё байт должен проверить декодер?
 ```
 
-- **Первая строка** — команда (`SEND`, `SUBSCRIBE`, `MESSAGE` и т.д.)
-- **Заголовки** — `key:value` (один на строку)
-- **Пустая строка** — разделитель
-- **Тело** — произвольный контент (JSON, текст, binary)
-- **`^@`** (NULL байт, `\0`) — терминатор фрейма
+В STOMP 1.2 сначала идут команда и построчные заголовки `key:value`, за ними пустая строка и тело, если оно есть. В конце кадра обязателен байт `0x00`; в листинге `\0` обозначает этот байт. Тело может быть текстом или бинарными данными.
+
+В примере после пустой строки идут 28 байтов тела в UTF-8 и отдельный 29-й байт, терминатор. При наличии `content-length` декодер читает ровно указанное число байтов, затем проверяет терминатор. Внутренний нулевой байт в таком теле допустим. Без `content-length` первый нулевой байт завершает кадр. Визуальная длина строки подходит для подсчёта лишь у однобайтовых символов. Например, текст `Привет` занимает 12 байтов в UTF-8. [STOMP 1.2, Content-Length](https://stomp.github.io/stomp-specification-1.2.html#Header_content-length)
 
 ---
 
@@ -211,7 +241,11 @@ content-length:28
 
 ## Q8. Как настроить WebSocket в Spring без STOMP?
 
-Для raw WebSocket в Spring MVC используют `@EnableWebSocket`, `WebSocketConfigurer` и `WebSocketHandler`. Обработчик регистрируют на нужный путь, а список Origin задают по аудитории сервиса. SockJS добавляют только если нужен HTTP fallback.
+```text
+Spring MVC 6.2.19. Нужен нативный endpoint /ws с обменом текстом, без STOMP и HTTP fallback. Браузерное приложение работает на https://app.example.org. Какая конфигурация зарегистрирует обработчик и ограничит Origin?
+```
+
+Для raw WebSocket в Spring MVC используют `@EnableWebSocket`, `WebSocketConfigurer` и `WebSocketHandler`. В примере `handler` передаётся как зарегистрированный бин, например наследник `TextWebSocketHandler`. Обработчик регистрируют на нужный путь, а список Origin задают по аудитории сервиса. SockJS добавляют только если нужен HTTP fallback.
 
 ```java
 @Configuration
@@ -237,7 +271,13 @@ class WsConfig implements WebSocketConfigurer {
 
 ## Q9. Что такое `WebSocketHandler` и его методы?
 
+```text
+Spring MVC 6.2.19. После успешного handshake клиент отправил текст и штатно закрыл соединение. В другой попытке процесс сервера аварийно завершился. Какие callbacks WebSocketHandler ожидаются в обоих случаях?
+```
+
 `WebSocketHandler` получает callbacks при установлении соединения, поступлении сообщений, транспортной ошибке и обнаруженном закрытии. `afterConnectionEstablished` вызывается после handshake. `handleTransportError` бывает только при ошибке; фиксированной последовательности «сообщение → ошибка → закрытие» нет.
+
+Для первого соединения при нормальном ходе вызываются `afterConnectionEstablished`, `handleMessage` и `afterConnectionClosed`. Транспортная ошибка в этом сценарии отсутствует.
 
 Обычно расширяют `TextWebSocketHandler`. Если сессии хранятся в общем реестре, он должен поддерживать конкурентный доступ. При аварийном завершении процесса `afterConnectionClosed` не гарантирован. Spring не обещает отдельный поток на каждую сессию или сообщение: модель зависит от контейнера и способа обработки.
 
@@ -247,9 +287,13 @@ class WsConfig implements WebSocketConfigurer {
 
 ## Q10. Что такое `WebSocketSession` и как отправить сообщение?
 
+```text
+Spring MVC 6.2.19. Два фоновых задания отправляют TextMessage в одну стандартную WebSocketSession. Оба видят isOpen() == true. Что нужно учесть при конкурентной отправке и закрытии сессии?
+```
+
 `WebSocketSession` представляет одно соединение. `sendMessage(new TextMessage(payload))` отправляет текст; `BinaryMessage` — байты. `getAttributes()` содержит атрибуты, переданные при handshake, а `isOpen()` показывает состояние на момент проверки.
 
-Конкурентные отправки в одну сессию сериализуют, например через `ConcurrentWebSocketSessionDecorator`. Одна проверка `isOpen()` не исключает закрытия соединения сразу после неё, поэтому ошибки отправки тоже обрабатывают. Код закрытия 1006 является зарезервированным обозначением аномального завершения и не отправляется в Close-фрейме.
+Конкурентные отправки в одну сессию сериализуют, например через `ConcurrentWebSocketSessionDecorator`. Одна проверка `isOpen()` не исключает закрытия соединения сразу после неё, поэтому ошибки отправки тоже обрабатывают. При штатном закрытии сторона посылает Close. Получатель отвечает Close, если ещё не отправил свой. После отправки Close новые кадры данных отправлять нельзя. Код 1006 обозначает локально обнаруженное аномальное завершение и зарезервирован для отчёта приложению. В Close-кадр его не помещают. [RFC 6455, §5.5.1 и §7.4](https://www.rfc-editor.org/rfc/rfc6455.html#section-5.5.1)
 
 ---
 
@@ -257,7 +301,11 @@ class WsConfig implements WebSocketConfigurer {
 
 ## Q11. Как настроить STOMP поверх WebSocket в Spring Boot?
 
-Spring MVC включает STOMP через `@EnableWebSocketMessageBroker` и `WebSocketMessageBrokerConfigurer`. `enableSimpleBroker("/topic", "/queue")` обслуживает брокерные destination, а `setApplicationDestinationPrefixes("/app")` направляет `SEND /app/...` в методы `@MessageMapping`. В `registerStompEndpoints` задают адрес handshake.
+```text
+Приложение Spring Boot 3.5.x на servlet-стеке. Браузер открывает /ws, посылает STOMP SEND /app/hello и подписывается на /topic/greetings. Достаточно локального брокера, fallback не требуется. Какую роль играет каждый из трёх путей в конфигурации?
+```
+
+В servlet-стеке Spring Boot 3.5.x STOMP broker messaging включают через `@EnableWebSocketMessageBroker` и `WebSocketMessageBrokerConfigurer`. `enableSimpleBroker("/topic", "/queue")` обслуживает брокерные destination, а `setApplicationDestinationPrefixes("/app")` направляет `SEND /app/...` в методы `@MessageMapping`. В `registerStompEndpoints` задают адрес handshake.
 
 ```java
 @Configuration
@@ -285,15 +333,24 @@ SockJS через `.withSockJS()` добавляют при необходимо
 
 ## Q12. Как работает `@MessageMapping` и `@SendTo`?
 
+```text
+Spring MVC 6.2.19. Префиксы приложения и брокера: /app и /topic. Клиент шлёт SEND /app/hello с именем Ada. Метод @MessageMapping("/hello") возвращает Greeting("Hello, Ada"). В одном запуске есть @SendTo("/topic/greetings"), во втором этой аннотации нет. В какие destination публикуется результат?
+```
+
 `@MessageMapping("/hello")` обрабатывает STOMP `SEND /app/hello`. Возвращённый результат Spring преобразует в сообщение и отправляет через brokerChannel. `@SendTo("/topic/greetings")` задаёт адрес явно; без этой аннотации адрес по умолчанию выводится из входящего destination с префиксом `/topic`.
 
 ```java
 @MessageMapping("/hello")
 @SendTo("/topic/greetings")
-public Greeting greeting(HelloMessage message) {
-    return new Greeting("Hello, " + message.getName());
+Greeting greeting(HelloMessage message) {
+    return new Greeting("Hello, " + message.name());
 }
+
+record HelloMessage(String name) {}
+record Greeting(String text) {}
 ```
+
+Если есть подписчик на `/topic/greetings`, он получит результат с текстом `Hello, Ada` в первой конфигурации. Во второй Spring публикует в `/topic/hello`. [Spring Framework 6.2.19, Annotated Controllers](https://github.com/spring-projects/spring-framework/blob/v6.2.19/framework-docs/modules/ROOT/pages/web/websocket/stomp/handle-annotations.adoc)
 
 `@SendToUser` выбирают для ответа в user destination. Метод с `void` тоже может отправить сообщение вручную через `SimpMessagingTemplate`.
 
@@ -303,7 +360,11 @@ public Greeting greeting(HelloMessage message) {
 
 ## Q13. Чем `@SubscribeMapping` отличается от `@MessageMapping`?
 
-`@SubscribeMapping` обрабатывает STOMP `SUBSCRIBE`. Если метод возвращает значение без `@SendTo`, Spring отправляет его прямо подписавшейся сессии, минуя брокер. Это удобно для начального снимка состояния. С `@SendTo` возвращённое значение идёт через брокер.
+```text
+Spring MVC 6.2.19. /app относится к приложению, /topic обслуживает local broker. Клиент A посылает SUBSCRIBE /app/snapshot, клиент B уже подписан на /topic/state. Сравните возврат из @SubscribeMapping("/snapshot") без @SendTo и с @SendTo("/topic/state"), а также назначение @MessageMapping.
+```
+
+`@SubscribeMapping` обрабатывает STOMP `SUBSCRIBE`. Если метод возвращает значение без `@SendTo`, Spring отправляет его прямо подписавшейся сессии, минуя брокер. Это удобно для начального снимка состояния. В примере без аннотации снимок получает A, а ранее зарегистрированный подписчик B ничего не получает. С `@SendTo("/topic/state")` результат публикуется через брокер, поэтому его получает B. Запрос `SUBSCRIBE /app/snapshot` сам по себе не регистрирует долгоживущую брокерную подписку на `/topic/state`.
 
 `@MessageMapping` обрабатывает `SEND`; его возвращённое значение обычно публикуется через brokerChannel. Отдельную отправку из метода можно сделать и через `SimpMessagingTemplate`, поэтому слово «всегда» для всех действий метода здесь не подходит.
 
@@ -312,6 +373,10 @@ public Greeting greeting(HelloMessage message) {
 <a id="q14"></a>
 
 ## Q14. Как отправить сообщение конкретному пользователю через `@SendToUser`?
+
+```text
+Spring MVC 6.2.19. Сессии S1 и S2 имеют Principal с именем ada и подписаны на /user/queue/messages. S1 отправляет запрос, метод возвращает результат с @SendToUser("/queue/messages"). Кто получит результат при broadcast=true и broadcast=false и что изменится для анонимного клиента?
+```
 
 Клиент подписывается на логический адрес `/user/queue/messages`. `@SendToUser("/queue/messages")` направляет результат в user destination; Spring преобразует его в адрес конкретной сессии или сессий пользователя.
 
@@ -322,6 +387,10 @@ public Greeting greeting(HelloMessage message) {
 <a id="q15"></a>
 
 ## Q15. Как отправить сообщение из сервиса вне контроллера через `SimpMessagingTemplate`?
+
+```text
+Spring MVC 6.2.19. Планировщик получает событие без входящего STOMP сообщения. Публичные уведомления читают подписчики /topic/notifications, личные читает пользователь ada через /user/queue/alerts. Как сервис отправит каждый тип уведомления?
+```
 
 Контроллеры с `@MessageMapping` реагируют только на входящее сообщение от клиента. Но часто push нужен «сам по себе» — по событию из БД, по расписанию, из Kafka-listener. Для этого Spring даёт бин `SimpMessagingTemplate`: его инжектят в любой сервис и публикуют сообщение в брокер императивно.
 
@@ -355,6 +424,10 @@ public class NotificationService {
 
 ## Q16. Что такое SockJS и когда его использовать?
 
+```text
+Тестовая сеть пропускает обычные HTTP-запросы к серверу, но не даёт установить WebSocket. Команде нужен тот же прикладной обмен в браузере. Что потребуется на клиенте и сервере для SockJS и какой трафик изменится?
+```
+
 SockJS даёт WebSocket-подобный API и, когда WebSocket недоступен, использует HTTP streaming или polling. Для fallback нужна поддержка и на сервере (`withSockJS()`), и у клиента (`SockJS`). Библиотека полезна при ограничениях браузера или прокси, но дополнительные HTTP-запросы могут потребовать отдельной настройки маршрутизации.
 
 Клиент сначала запрашивает `/info`, затем выбирает доступный транспорт. SockJS не гарантирует подключение при любом сетевом запрете. Его собственный API соединения не следует путать с командами `subscribe` и `send` библиотеки STOMP, которую можно положить поверх SockJS.
@@ -365,7 +438,11 @@ SockJS даёт WebSocket-подобный API и, когда WebSocket недо
 
 ## Q17. Как SockJS выбирает WebSocket, HTTP streaming и polling?
 
-Схема выбора SockJS: запрос `/info`, затем WebSocket при доступности; иначе подходящий HTTP streaming, затем HTTP polling. Конкретный транспорт зависит от возможностей браузера, сервера, ограничений сети и списка разрешённых транспортов.
+```text
+Клиент SockJS 1.6.1 получил успешный /info. WebSocket недоступен, разрешены xhr-streaming и xhr-polling. Какие данные отличат фактически выбранный транспорт и что произойдёт с уже открытой сессией при потере связи?
+```
+
+Клиент SockJS 1.6.1 запрашивает `/info` и строит список пригодных разрешённых транспортов. При попытках подключения обычно сначала выбирается WebSocket, затем подходящие HTTP-транспорты. При XHR streaming ответ на запрос `/xhr_streaming` держится открытым для нескольких сообщений. При XHR polling клиент повторяет запрос `/xhr` после завершения ответа. При потере уже открытой сессии приложение создаёт новое соединение и восстанавливает прикладное состояние. Fallback при установлении соединения не переносит подписки в новую сессию. [SockJS Client 1.6.1, выбор транспорта](https://github.com/sockjs/sockjs-client/blob/v1.6.1/lib/main.js)
 
 Фиксированный список «websocket → xhr-streaming → iframe-eventsource → ...» не является универсальным порядком для всех браузеров. Для диагностики смотрят фактические запросы браузера и настройки SockJS, а не выводят транспорт только из User-Agent.
 
@@ -375,7 +452,13 @@ SockJS даёт WebSocket-подобный API и, когда WebSocket недо
 
 ## Q18. Чем отличается простой (in-memory) брокер от внешнего STOMP-брокера?
 
-Spring simple broker хранит подписки в памяти одного экземпляра и поддерживает ограниченную часть STOMP. Он не реплицирует подписки между экземплярами и не даёт полноценные ACK/receipts. Внешний STOMP broker relay передаёт сообщения отдельному брокеру и помогает доставлять их клиентам разных экземпляров.
+```text
+Два экземпляра Spring. Подписчик подключён к A, событие публикуется на B. Нужны доставка активному подписчику и ручные ACK. Как изменится поведение при переходе от simple broker к relay и какие гарантии всё ещё надо задавать отдельно?
+```
+
+Spring simple broker хранит подписки в памяти одного экземпляра и поддерживает ограниченную часть STOMP. Он не реплицирует подписки между экземплярами и не обрабатывает протокольные ACK и receipts для клиентских команд. Внешний STOMP broker relay передаёт сообщения отдельному брокеру и помогает доставлять их клиентам разных экземпляров.
+
+В примере A не получит публикацию из локального брокера B. При общей брокерной подписке через relay доставка активному подписчику возможна независимо от узла. При ручных ACK режим подтверждения согласуют с брокером. [Spring Framework, External Broker](https://docs.spring.io/spring-framework/reference/web/websocket/stomp/handle-broker-relay.html)
 
 Персистентность, TTL, DLQ и подтверждения зависят от продукта, назначения и настройки брокера: сам вызов `enableStompBrokerRelay` их не включает. Redis Pub/Sub может решать задачу fan-out иначе, но это не STOMP broker relay и не гарантия сохранности.
 
@@ -385,6 +468,10 @@ Spring simple broker хранит подписки в памяти одного 
 
 ## Q19. Как настроить RabbitMQ как внешний STOMP-брокер в Spring?
 
+```text
+Spring Framework 6.2.19, RabbitMQ 4.2. Браузер подключается к /ws приложения, приложение публикует события и обслуживает клиентские подписки. Адрес RabbitMQ rabbitmq.internal:61613, для relay выданы отдельные клиентские и системные учётные данные. Как связать эти компоненты?
+```
+
 Для RabbitMQ STOMP relay нужен включённый плагин `rabbitmq_stomp` и доступный STOMP listener. В Spring настраивают `enableStompBrokerRelay(...)`, host, порт и учётные данные; порт 61613 распространён, но не обязателен.
 
 ```java
@@ -392,16 +479,22 @@ registry.enableStompBrokerRelay("/topic", "/queue")
         .setRelayHost("rabbitmq.internal")
         .setRelayPort(61613)
         .setClientLogin(clientLogin)
-        .setClientPasscode(clientPasscode);
+        .setClientPasscode(clientPasscode)
+        .setSystemLogin(systemLogin)
+        .setSystemPasscode(systemPasscode);
 ```
 
-Relay общается с RabbitMQ по STOMP, а не через `spring-amqp`. Для поддержки TCP соединений Spring указывает зависимости Reactor Netty/Netty; состав зависимостей конкретной сборки проверяют перед добавлением своих. Учётные данные и heartbeat задают по конфигурации окружения.
+Relay общается с RabbitMQ по STOMP, а не через `spring-amqp`. Для поддержки TCP соединений Spring указывает зависимости Reactor Netty/Netty; состав зависимостей конкретной сборки проверяют перед добавлением своих. Берите обе пары учётных данных из конфигурации окружения. Клиентская пара применяется к TCP-соединениям relay, открываемым для WebSocket-клиентов. Системная пара требуется для отдельного соединения, по которому приложение публикует события. Браузер аутентифицируется в приложении. Relay подставляет свои `login` и `passcode` при подключении брокера. [Spring Framework 6.2.19, Connecting to a Broker](https://github.com/spring-projects/spring-framework/blob/v6.2.19/framework-docs/modules/ROOT/pages/web/websocket/stomp/handle-broker-relay-configure.adoc), [RabbitMQ 4.2 STOMP](https://www.rabbitmq.com/docs/4.2/stomp)
 
 ---
 
 <a id="q20"></a>
 
 ## Q20. Почему масштабирование WebSocket сложнее, чем REST? Как решается проблема sticky sessions?
+
+```text
+Один клиент держит нативный WebSocket на экземпляре A, событие возникает на B. Оба видят общий брокер, сеансовое состояние доступно любому узлу. Вторая группа клиентов пользуется HTTP fallback SockJS с локальными сессиями. Где нужна привязка запросов и что меняется при падении A?
+```
 
 Открытое WebSocket-соединение уже привязано к одному экземпляру: балансировщик выбирает узел при подключении и не перенаправляет каждый фрейм. События, возникшие на других узлах, доставляют через общий брокер или другую шину; пропущенные события после обрыва требуют буфера, replay или нового снимка данных.
 
@@ -413,7 +506,13 @@ Sticky sessions нужны, если состояние сохраняется �
 
 ## Q21. Как работает pub/sub через внешний брокер при горизонтальном масштабировании?
 
+```text
+WebSocket-сессия клиента закреплена за A. Клиент подписан на /topic/prices у внешнего брокера через Spring relay. На B приложение публикует новую цену. Через какие соединения идёт доставка? Что определяет возможность прочитать событие, опубликованное в отсутствие подписки?
+```
+
 Spring STOMP broker relay устанавливает TCP-соединение к брокеру от имени каждой клиентской WebSocket-сессии и отдельное системное соединение для сообщений приложения. Сообщения передаются брокеру, а он доставляет их по подпискам через нужные экземпляры Spring. Это не безусловная рассылка «каждому инстансу».
+
+В примере публикация с B идёт по системному соединению B. RabbitMQ направляет её по подписке в клиентское TCP-соединение relay на A, затем A отправляет сообщение в WebSocket. Активная подписка на RabbitMQ `/topic/prices` и персистентность публикации решают разные задачи. Для накопления во время отключения нужна конфигурация подписки и очереди, которая сохраняет сообщение в этот период. [RabbitMQ 4.2, STOMP Destinations](https://www.rabbitmq.com/docs/4.2/stomp#topic-destinations)
 
 Реальные гарантии доставки и восстановления после отключения зависят от destination и конфигурации брокера. При простом pub/sub без сохранения сообщение, отправленное во время обрыва, может быть пропущено; клиенту нужен способ восстановить состояние.
 
@@ -423,9 +522,13 @@ Spring STOMP broker relay устанавливает TCP-соединение к
 
 ## Q22. Как защитить WebSocket-соединение: Origin, аутентификация, Spring Security?
 
+```text
+Spring Security 6.5, браузерный клиент и защищённые STOMP destination. В режиме A пользователь уже аутентифицирован на HTTP handshake. В режиме B пользователь предъявляет Bearer-токен в STOMP CONNECT. Отдельную политику CSRF считают выполненной в обоих режимах. Где устанавливается личность и где проверяются права?
+```
+
 У WebSocket два участка защиты. На HTTP handshake работают аутентификация Spring Security и проверка `Origin`; при уже аутентифицированном запросе Spring связывает `Principal` с WebSocket/STOMP-сессией. Браузерный Same-Origin Policy сам по себе WebSocket не защищает.
 
-Для STOMP авторизуют `CONNECT`, `SEND` и `SUBSCRIBE` по типу сообщения и destination. В Spring Security 6 используют `@EnableWebSocketSecurity` и `AuthorizationManager<Message<?>>`. Если приложение передаёт JWT в STOMP CONNECT, его нужно явно проверять в `ChannelInterceptor` и устанавливать пользователя: по умолчанию Spring не аутентифицирует STOMP-заголовки. Настройка Origin не заменяет проверку токена и прав.
+Для STOMP авторизуют `CONNECT` по типу сообщения и состоянию аутентификации. Для `SEND` и `SUBSCRIBE` правила дополнительно учитывают destination. В Spring Security 6.5 используют `@EnableWebSocketSecurity` и `AuthorizationManager<Message<?>>`. Если приложение передаёт JWT в STOMP CONNECT, его нужно явно проверять в `ChannelInterceptor` и устанавливать пользователя через `StompHeaderAccessor.setUser` на `CONNECT`. Этот интерцептор должен отработать до авторизации Spring Security. Браузерный `WebSocket` API не позволяет приложению задать произвольный HTTP-заголовок handshake через конструктор. [Spring Framework, Token Authentication](https://docs.spring.io/spring-framework/reference/web/websocket/stomp/authentication-token-based.html) Настройка Origin не заменяет проверку токена и прав.
 
 ---
 
@@ -433,9 +536,13 @@ Spring STOMP broker relay устанавливает TCP-соединение к
 
 ## Q23. Как защищать WebSocket от cross-site запросов и можно ли использовать CSRF-токен в STOMP?
 
+```text
+Spring Security 6.5 с @EnableWebSocketSecurity, аутентификация по cookie. Браузер может приложить cookie к handshake. Приложение обслуживает доверенный Origin и принимает STOMP CONNECT. Какие проверки нужны на обоих этапах и подходит ли Sec-WebSocket-Key на роль CSRF-токена?
+```
+
 `Sec-WebSocket-Key` не является CSRF-токеном: значение открыто и подтверждает поддержку протокола. Браузер может приложить cookie сессии к handshake с чужого сайта, а WebSocket не наследует обычную защиту Same-Origin Policy. Поэтому сервер ограничивает допустимые Origin.
 
-Настоящий CSRF-токен использовать можно. В Spring Security для STOMP по умолчанию требуется токен в заголовке `CONNECT`; его передаёт STOMP-клиент после handshake. Это особенно важно при cookie-аутентификации. Альтернативная схема с проверенным Bearer-токеном в CONNECT требует собственного `ChannelInterceptor` и отдельной авторизации сообщений. Безопасность не сводится к одному Origin или к отключению CSRF для `/ws/**`.
+Настоящий CSRF-токен использовать можно. В Spring Security для STOMP по умолчанию требуется токен в заголовке `CONNECT`; его передаёт STOMP-клиент после handshake. Это особенно важно при cookie-аутентификации. Схема с Bearer-токеном в CONNECT требует собственного `ChannelInterceptor`, правил авторизации сообщений и явного решения о политике CSRF. Само появление Bearer-токена не меняет требования `@EnableWebSocketSecurity`. [Spring Security 6.5, WebSocket Security](https://docs.spring.io/spring-security/reference/6.5/servlet/integrations/websocket.html) Безопасность не сводится к одному Origin или к отключению CSRF для `/ws/**`.
 
 ---
 
@@ -443,17 +550,21 @@ Spring STOMP broker relay устанавливает TCP-соединение к
 
 ## Q24. Как обрабатывать ошибки STOMP на сервере через `@MessageExceptionHandler`?
 
+```text
+Spring MVC 6.2.19. Один Principal имеет две STOMP-сессии, обе подписаны на /user/queue/errors. Вызванный из S1 @MessageMapping бросил IllegalArgumentException из-за неверного поля. Как сообщить об этом только S1 и чем этот случай отличается от ошибки декодирования STOMP?
+```
+
 `@MessageExceptionHandler` перехватывает ошибки методов `@MessageMapping`. Метод можно определить в контроллере или `@ControllerAdvice`. HTTP-статус здесь уже не возвращают: ответ отправляют сообщением, например в user destination.
 
 ```java
 @MessageExceptionHandler(IllegalArgumentException.class)
 @SendToUser(destinations = "/queue/errors", broadcast = false)
 public ErrorResponse handleInvalidMessage(IllegalArgumentException ex) {
-    return new ErrorResponse(ex.getMessage());
+    return new ErrorResponse("INVALID_INPUT");
 }
 ```
 
-`broadcast=false` отправляет ошибку исходной сессии, а не всем сессиям одного пользователя. Без обработчика нельзя обещать, что любое исключение автоматически превратится в STOMP `ERROR` и закроет соединение.
+`broadcast=false` отправляет ошибку исходной сессии, а не всем сессиям одного пользователя. Пример возвращает публичный код ошибки приложения. Ошибка декодирования кадра возникает раньше вызова контроллера. На этом уровне обработка относится к протоколу STOMP и может завершиться кадром `ERROR` с закрытием соединения.
 
 ---
 
@@ -461,7 +572,11 @@ public ErrorResponse handleInvalidMessage(IllegalArgumentException ex) {
 
 ## Q25. Как реализовать автоматическое переподключение на клиенте (JS)?
 
-Браузерный WebSocket не переподключается сам. После неожиданного закрытия клиент планирует одну повторную попытку с ограниченным exponential backoff и jitter. После успешного STOMP CONNECT восстанавливает подписки; пропущенные данные получает через replay или снимок, если это поддерживает сервер.
+```text
+Браузерный клиент использует STOMP поверх WebSocket. После разрыва старые подписки исчезают, а сервер умеет отдавать события после последнего обработанного номера. Что должен сделать клиент после close и когда можно возобновлять чтение?
+```
+
+Браузерный WebSocket не переподключается сам. После неожиданного закрытия клиент планирует одну повторную попытку с ограниченным exponential backoff и jitter. После `CONNECTED` клиент регистрирует подписки заново. Для примера с курсором запрашивает повтор с последнего обработанного номера, например после 41. Если сервер отдаёт replay и живые события по разным путям, клиент должен разобрать повторы и границу переключения по номерам. При отсутствии истории нужен свежий снимок.
 
 Обработчики `onerror` и `onclose` могут сработать для одного сбоя, поэтому нельзя планировать два таймера. При намеренном закрытии приложения reconnect не запускают. Готовый STOMP-клиент с поддержкой reconnect и heartbeat часто проще собственного цикла; его конкретные настройки сверяют с версией библиотеки.
 
@@ -471,15 +586,25 @@ public ErrorResponse handleInvalidMessage(IllegalArgumentException ex) {
 
 ## Q26. Как работает heartbeat в STOMP и как его настроить в Spring?
 
+```text
+STOMP 1.2. Клиент отправил CONNECT с heart-beat:10000,20000. Брокер вернул CONNECTED с heart-beat:5000,0. Прикладных сообщений нет. В каком направлении и с каким интервалом ожидается активность? Что нужно настроить для heartbeat у Spring simple broker?
+```
+
 STOMP согласует heartbeat в `CONNECT` и `CONNECTED`: первая величина пары означает возможность отправлять, вторая — желание получать. Для направления клиент→сервер ненулевой интервал равен `max(client_send, server_receive)`; если хотя бы одна величина равна нулю, heartbeat в этом направлении нет. Обратное направление рассчитывают отдельно.
 
-Для Spring simple broker heartbeat нужен `TaskScheduler`; наличие готового scheduler bean зависит от используемой конфигурации. У STOMP broker relay системное соединение и heartbeat настраиваются отдельно. STOMP heartbeat — это данные на уровне протокола STOMP, а не автоматический WebSocket Ping-фрейм. `enableSimpleBroker` и `enableStompBrokerRelay` не включают вместе для одних и тех же destination.
+Для Spring simple broker heartbeat нужен `TaskScheduler`; наличие готового scheduler bean зависит от используемой конфигурации. У STOMP broker relay системное соединение и heartbeat настраиваются отдельно. В примере клиент не посылает heartbeat, поскольку брокер указал нулевое пожелание получать. Брокер посылает данные не реже одного раза за 20 секунд при исправном соединении. При отсутствии другого трафика он передаёт EOL. Получатель учитывает допуск на задержки. Таймер WebSocket Ping/Pong относится к другому уровню, а STOMP heartbeat проходит в данных WebSocket. [STOMP 1.2, Heart-beating](https://stomp.github.io/stomp-specification-1.2.html#Heart-beating)
+
+В Spring Framework 6.2.19 simple broker принимает `setTaskScheduler` и `setHeartbeatValue(new long[]{5000, 0})`. Встроенный scheduler можно внедрить через `@Lazy`, чтобы избежать цикла инициализации. SockJS прекращает собственные heartbeat при согласованном STOMP heartbeat. [Spring Framework 6.2.19, Simple Broker](https://github.com/spring-projects/spring-framework/blob/v6.2.19/framework-docs/modules/ROOT/pages/web/websocket/stomp/handle-simple-broker.adoc), [Spring, SockJS Fallback](https://docs.spring.io/spring-framework/reference/web/websocket/fallback.html) `enableSimpleBroker` и `enableStompBrokerRelay` не включают вместе для одних и тех же destination.
 
 ---
 
 <a id="q27"></a>
 
 ## Q27. Как работает WebSocket в Spring WebFlux (реактивный стек)?
+
+```text
+Spring WebFlux 6.2.19 на Reactor Netty. Endpoint /echo принимает текстовые сообщения и должен вернуть каждое в той же сессии. Как связать входящий и исходящий потоки и какое завершение должен отражать Mono<Void>?
+```
 
 В Spring WebFlux обработчик реализует `org.springframework.web.reactive.socket.WebSocketHandler`: `handle(WebSocketSession)` возвращает `Mono<Void>`, отражающий завершение работы сессии. `session.receive()` даёт `Flux<WebSocketMessage>`, а `session.send(Publisher<WebSocketMessage>)` отправляет исходящий поток.
 
@@ -492,6 +617,8 @@ public Mono<Void> handle(WebSocketSession session) {
 }
 ```
 
+Для входящего текста `hello` обработчик отдаёт `hello` в этот же WebSocket. Возвращаемый publisher связывает чтение и отправку. Отдельный `subscribe()` внутри обработчика здесь не требуется. При передаче исходного pooled payload через асинхронную границу учитывают владение буфером. В примере текст читается при обработке входящего сообщения и создаётся новое исходящее сообщение. [Spring Framework, WebFlux WebSocket](https://docs.spring.io/spring-framework/reference/web/webflux-websocket.html)
+
 На Reactor Netty I/O обычно обрабатывается event loop, но WebFlux поддерживает и другие серверы. Блокирующую работу выносят с I/O-потоков. Backpressure внутри Reactor не заставляет удалённого WebSocket-отправителя замедлиться: буферы и политика перегрузки остаются задачей приложения.
 
 ---
@@ -499,6 +626,10 @@ public Mono<Void> handle(WebSocketSession session) {
 <a id="q28"></a>
 
 ## Q28. Что такое `WebSocketHandler` в WebFlux и как он отличается от servlet-версии?
+
+```text
+Переносится текстовый endpoint со Spring MVC на Spring WebFlux 6.2.19. Раньше обработчик реагировал на callbacks и отправлял ответы через servlet WebSocketSession. Какие контракты заменяются и на каком участке действует реактивный backpressure?
+```
 
 В servlet-стеке `org.springframework.web.socket.WebSocketHandler` использует callbacks вроде `afterConnectionEstablished` и `handleMessage`. В WebFlux одноимённый интерфейс из `org.springframework.web.reactive.socket` возвращает `Mono<Void>` из `handle(session)` и работает с `Flux` входящих сообщений.
 
@@ -510,6 +641,10 @@ Servlet-контейнер не обязан удерживать отдельн
 
 ## Q29. Какие ограничения у WebSocket по количеству соединений и как их обойти?
 
+```text
+Нагрузочный стенд: 20 000 соединений держатся без трафика, но при рассылке раз в секунду медленным клиентам растут очереди и off-heap. Какие лимиты и метрики измерить, прежде чем повышать лимит file descriptors или добавлять экземпляры?
+```
+
 Каждое открытое соединение занимает file descriptor, память под состояние и буферы, место в лимитах балансировщика. Обработка сообщений тратит CPU и потоки в зависимости от сервера и прикладного кода. Универсальных значений «100 КБ на соединение», «65 536 fd по умолчанию» и обязательного `ulimit -n 1000000` нет.
 
 Ёмкость измеряют нагрузочным тестом на своей конфигурации: число соединений, heap/off-heap, очереди отправки, скорость сообщений, CPU, ошибки и idle timeout. Затем настраивают лимиты ОС/прокси, размер буферов, поведение медленных клиентов и масштабирование. WebFlux может помочь неблокирующей обработке, но не отменяет ограничения памяти и сети.
@@ -520,9 +655,13 @@ Servlet-контейнер не обязан удерживать отдельн
 
 ## Q30. Как настроить размер буферов и таймауты для WebSocket в Spring?
 
-В конфигурации Spring STOMP `configureWebSocketTransport` позволяет задать `setMessageSizeLimit`, `setSendBufferSizeLimit`, `setSendTimeLimit` и `setTimeToFirstMessage`. Первый ограничивает собранное входящее STOMP-сообщение, которое может состоять из нескольких WebSocket-фреймов. Остальные ограничивают исходящую буферизацию/время для медленного клиента и ожидание первого сообщения после handshake.
+```text
+Spring MVC STOMP 6.2.19. Клиент разбил STOMP-кадр целиком размером 70 КиБ на несколько отдельных WebSocket-сообщений до 16 КиБ. Сервер ограничивает каждое WebSocket-сообщение 32 КиБ, а собранный STOMP-кадр 64 КиБ. Другой клиент медленно читает ответы, третий не прислал первое сообщение STOMP после handshake. Какие настройки относятся к каждому случаю?
+```
 
-Эти настройки не являются размером TCP-буфера или универсальными лимитами raw WebSocketHandler. Значения подбирают под размер сообщений и нагрузку; дефолты проверяют по версии Spring и конфигурации приложения.
+В конфигурации Spring STOMP `configureWebSocketTransport` позволяет задать `setMessageSizeLimit`, `setSendBufferSizeLimit`, `setSendTimeLimit` и `setTimeToFirstMessage`. Первый ограничивает собранное входящее STOMP-сообщение, которое может быть разбито на несколько отдельных WebSocket-сообщений. Отдельное WebSocket-сообщение тоже может быть фрагментировано на кадры, как в Q3. Контейнерные 32 КиБ в примере пропускают каждую часть, но собранные 70 КиБ превышают 64 КиБ Spring. Остальные ограничивают исходящую буферизацию/время для медленного клиента и ожидание первого сообщения после handshake.
+
+Эти настройки не являются размером TCP-буфера или универсальными лимитами raw WebSocketHandler. `setSendTimeLimit` проверяется при последующих попытках отправки в перегруженную сессию. Единичную зависшую запись этот механизм может не прервать. Настройки таймаута сетевой записи проверяют отдельно на уровне контейнера. `setTimeToFirstMessage` относится к ожиданию первого сообщения подпротокола, поэтому не задаёт idle timeout активной сессии. [Spring Framework 6.2.19, WebSocketTransportRegistration](https://docs.spring.io/spring-framework/docs/6.2.19/javadoc-api/org/springframework/web/socket/config/annotation/WebSocketTransportRegistration.html)
 
 ---
 
@@ -530,9 +669,13 @@ Servlet-контейнер не обязан удерживать отдельн
 
 ## Q31. WebSocket в микросервисной архитектуре: service discovery, gateway, routing
 
+```text
+Spring Cloud Gateway Server WebFlux 4.3.x, сервис chat обнаруживается через discovery, endpoint /ws. На другом контуре HTTP/1.1 до origin проксирует nginx. Что настраивается при выборе маршрута и handshake и что происходит с маршрутом после установления соединения?
+```
+
 Для Spring Cloud Gateway маршрут WebSocket используют со схемой `ws://` либо `lb:ws://` при выборе сервиса через discovery. Gateway выбирает экземпляр при установке соединения; каждый фрейм заново через discovery не маршрутизируется.
 
-Для nginx при WebSocket через HTTP/1.1 нужны `proxy_http_version 1.1` и передача `Upgrade`/`Connection`; idle timeout подбирают под heartbeat и требования сети. Межузловую доставку событий решают брокером или шиной. Sticky требуется при локальном состоянии между подключениями или SockJS HTTP fallback, а не для каждого нативного WebSocket по определению.
+Для nginx при WebSocket через HTTP/1.1 нужны HTTP/1.1 на участке к origin и явная передача `Upgrade`/`Connection`. Настройка `proxy_http_version 1.1` делает этот выбор явным, в том числе в nginx до 1.29.7, где версией по умолчанию была HTTP/1.0. `proxy_read_timeout` измеряет промежуток между чтениями от origin. Для поддержания туннеля при простое нужен трафик в этом направлении или подходящий таймаут. [nginx, WebSocket proxying](https://nginx.org/en/docs/http/websocket.html), [Spring Cloud Gateway 4.3, Websocket Routing Filter](https://docs.spring.io/spring-cloud-gateway/reference/4.3/spring-cloud-gateway-server-webflux/global-filters.html#the-websocket-routing-filter) Межузловую доставку событий решают брокером или шиной. Sticky требуется при локальном состоянии между подключениями или SockJS HTTP fallback, а не для каждого нативного WebSocket по определению.
 
 ---
 
@@ -540,9 +683,15 @@ Servlet-контейнер не обязан удерживать отдельн
 
 ## Q32. WebSocket vs SSE vs Long Polling: детальное сравнение
 
+```text
+Дашборд получает обновления только от сервера. В браузере доступен EventSource. Каждое событие имеет свой id, на сервере есть короткая история, для одного клиента прокси обрывает поток. Что определяет выбор между SSE, WebSocket и long polling и можно ли продолжить с последнего события?
+```
+
 WebSocket подходит для частого двустороннего обмена. SSE передаёт события сервер→клиент по HTTP, работает и на HTTP/1.1, и на HTTP/2; браузерный EventSource автоматически пытается переподключиться. Long polling повторяет HTTP-запрос после каждого полученного ответа.
 
-`Last-Event-ID` помогает возобновить SSE только если сервер выдаёт id событий и умеет читать историю с этого места. У WebSocket и long polling восстановление также проектируют отдельно. Прокси может буферизовать SSE или закрывать idle-соединения, поэтому выбор проверяют на конкретной инфраструктуре.
+`Last-Event-ID` помогает возобновить SSE только если сервер выдаёт id событий и умеет читать историю с этого места. У WebSocket и long polling восстановление также проектируют отдельно. При переподключении браузер передаёт последний id в `Last-Event-ID`. Например, если клиент успел принять событие 41, сервер может начать с 42 при наличии истории. HTTP 204 позволяет серверу указать EventSource прекратить переподключения. [WHATWG, Server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html)
+
+Прокси может буферизовать SSE или закрывать idle-соединения, поэтому выбор проверяют на конкретной инфраструктуре.
 
 ---
 
@@ -550,9 +699,13 @@ WebSocket подходит для частого двустороннего об
 
 ## Q33. Мониторинг WebSocket: метрики, количество соединений, health
 
+```text
+На одном экземпляре Spring STOMP число открытых сессий почти не изменилось, но выросли ошибки отправки и очередь clientOutboundChannel. Один клиент штатно отключился. Какие показатели искать и как отличить перегрузку от причины менять liveness?
+```
+
 Для WebSocket измеряют активные соединения, входящие и исходящие сообщения, ошибки, продолжительность сессий, переполнение буфера отправки и работу брокера. Spring STOMP уже предоставляет `WebSocketMessageBrokerStats`; собственные метрики можно добавить через декоратор обработчика и Micrometer.
 
-Имена вроде `ws.connections.active` — пример пользовательских метрик, а не встроенный стандарт. Health не должен становиться DOWN после каждого обычного отключения клиента. Readiness отражает способность принимать новые подключения и состояние критичных зависимостей; liveness проверяет живость процесса. Если health отражает перегрузку, пороги связывают с измеренной ёмкостью.
+`ws.connections.active` может быть именем собственной метрики приложения. Health не должен становиться DOWN после каждого обычного отключения клиента. Readiness отражает способность принимать новые подключения и состояние критичных зависимостей. Liveness проверяет живость процесса. Рост очереди `clientOutboundChannel` и ошибок при стабильном числе сессий даёт повод проверить скорость доставки и состояние буферов. Штатное отключение изменит счётчик сессий, но исправность процесса оценивается отдельно. Если health отражает перегрузку, пороги связывают с измеренной ёмкостью.
 
 ---
 
@@ -560,9 +713,13 @@ WebSocket подходит для частого двустороннего об
 
 ## Q34. WebSocket в Kubernetes: sticky sessions, session affinity, проблемы
 
+```text
+В Kubernetes два pod обслуживают нативный WebSocket через Service. Есть общий брокер и переносимое состояние, но отдельный SockJS fallback хранит HTTP-сессию локально. Идёт rolling update, часть клиентов за одним NAT. Что меняет affinity и какой сценарий переживёт удаление pod?
+```
+
 Открытое WebSocket-соединение в Kubernetes остаётся на выбранном pod до разрыва. При нативном WebSocket с общим брокером sticky обычно не требуется: после переподключения клиента может принять другой pod. Для SockJS HTTP fallback или состояния, привязанного к экземпляру между запросами, affinity может понадобиться.
 
-`sessionAffinity: ClientIP` — один из вариантов, но NAT может сосредоточить много клиентов на одном pod. Cookie affinity через ingress применяют, если она нужна. При rolling update pod прекращает новые подключения, даёт существующим время на закрытие и клиент переподключается; `preStop` сам по себе не переносит открытую сессию.
+При `sessionAffinity: ClientIP` NAT может сосредоточить много клиентов на одном pod. Cookie affinity через ingress применяют, если она нужна. При rolling update приложение и балансировщик должны прекратить направлять новые подключения к завершающемуся pod и дать существующим сессиям время закрыться. `preStop` выполняется в пределах grace period. После разрыва клиент устанавливает новое соединение и восстанавливает подписки. Готовность pod и завершение открытого соединения проверяются отдельно. [Kubernetes, Service Session Affinity](https://kubernetes.io/docs/reference/networking/virtual-ips/#session-affinity), [Pod Termination](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-termination-flow)
 
 ---
 
@@ -570,9 +727,22 @@ WebSocket подходит для частого двустороннего об
 
 ## Q35. Бинарные и текстовые фреймы: MessagePack, Protobuf
 
+```text
+Клиент и сервер согласовали два режима: UTF-8 JSON и Protobuf. В Spring получен read-only ByteBuffer с position=2 и limit=7. Как выбрать тип WebSocket-сообщения и получить только полезные байты?
+```
+
 Text-фреймы WebSocket несут UTF-8, binary-фреймы — произвольные байты. JSON обычно передают текстом; MessagePack, Protobuf и CBOR используют с binary-фреймами по согласованному контракту. Формат выбирают по размеру сообщений, частоте, требованиям к схеме и удобству отладки.
 
-Бинарное кодирование не гарантирует конкретный процент экономии или большую скорость для любых данных. Сравнение проводят на реальных payload с учётом сжатия и стоимости сериализации. В Spring явно отправляют `TextMessage` или `BinaryMessage`. При чтении `ByteBuffer` не полагаются на `.array()`: direct и read-only буферы его не поддерживают; читают оставшиеся байты через методы буфера.
+Бинарное кодирование не гарантирует конкретный процент экономии или большую скорость для любых данных. Сравнение проводят на реальных payload с учётом сжатия и стоимости сериализации. В Spring явно отправляют `TextMessage` или `BinaryMessage`. При чтении `ByteBuffer` не полагаются на `.array()`: direct и read-only буферы его не поддерживают; читают оставшиеся байты через методы буфера. При `position=2` и `limit=7` копируются пять байтов. Вызов `payload.duplicate()` позволяет читать копией позиции без изменения позиции исходного буфера.
+
+```java
+static byte[] remainingBytes(ByteBuffer payload) {
+    ByteBuffer view = payload.duplicate();
+    byte[] result = new byte[view.remaining()];
+    view.get(result);
+    return result;
+}
+```
 
 ---
 
@@ -580,7 +750,11 @@ Text-фреймы WebSocket несут UTF-8, binary-фреймы — произ
 
 ## Q36. WebSocket и CDN: почему CDN не кэширует WS, CloudFlare
 
-Обычный HTTP-кэш CDN не кэширует WebSocket-сообщения. Cloudflare может проксировать WebSocket: начальный HTTP-запрос проходит обработку edge, после установления соединения данные передаются между клиентом и origin. Это не «прозрачный TCP-кэш» и не гарантия конкретного маршрута или задержки.
+```text
+Браузер подключается к origin через включённый Cloudflare proxy. HTTP/1.1 handshake успешен, после него идут WebSocket-сообщения. Что видят HTTP-кэш и WAF и как проверять причины разрыва простаивающей сессии?
+```
+
+Обычный HTTP-кэш CDN не кэширует WebSocket-сообщения. Cloudflare может проксировать WebSocket: начальный HTTP-запрос проходит обработку edge, после установления соединения данные передаются между клиентом и origin. WAF Cloudflare применяет правила к начальному HTTP handshake. После установления обычного проксируемого соединения WAF не инспектирует каждое WebSocket-сообщение. Авторизация прикладных сообщений остаётся на стороне приложения. [Cloudflare, WebSockets](https://developers.cloudflare.com/network/websockets/)
 
 Таймауты и требования к heartbeat проверяют для выбранного CDN и конфигурации. Универсальное правило «Cloudflare закрывает все idle WebSocket ровно через 100 секунд» документально не подтверждено. Исходный IP берут из доверенных заголовков прокси, проверяя цепочку доверия; присланному клиентом `X-Forwarded-For` слепо не доверяют.
 
@@ -590,7 +764,22 @@ Text-фреймы WebSocket несут UTF-8, binary-фреймы — произ
 
 ## Q37. Disconnect стратегии: exponential backoff reconnect на клиенте
 
+```text
+Первая задержка 1 с, потолок 8 с, n начинается с 0. Применяется full jitter. Один сетевой сбой вызывает error и close для одного сокета, пользователь может нажать «Выйти», пока таймер ждёт. Как вычислять диапазон задержки и исключить дублирование попыток?
+```
+
 При неожиданном разрыве клиент планирует один reconnect с ограниченным exponential backoff и jitter. Намеренное закрытие отмечают собственным флагом: `wasClean` не всегда отражает намерение приложения. `onerror` и `onclose` могут сработать для одного сбоя, поэтому планировщик не должен создавать два таймера.
+
+В примере потолок для задержки задаётся выражением `min(8000, 1000 × 2ⁿ)`. Full jitter случайно выбирает задержку от нуля до потолка. Первые четыре потолка составляют 1000, 2000, 4000 и 8000 мс. Обработчик `error` может вести диагностику, а единственная ветка `close` планирует повтор для текущего сокета. При выходе приложение ставит флаг остановки и отменяет уже поставленный таймер. Перед открытием нового сокета callback таймера снова проверяет этот флаг.
+
+```javascript
+function retryDelayMs(attempt, random = Math.random) {
+    const cap = Math.min(8000, 1000 * 2 ** attempt);
+    return Math.floor(random() * cap);
+}
+```
+
+При `random() = 0.25` первая пауза равна 250 мс, а при `n ≥ 3` пауза равна 2000 мс. Счётчик сбрасывают после восстановления связи по условию приложения, например после успешной синхронизации данных. [WHATWG WebSockets, события соединения](https://websockets.spec.whatwg.org/#feedback-from-the-protocol)
 
 После нового подключения восстанавливают подписки и состояние данных. WebSocket сам не предоставляет `Last-Event-ID`; для replay приложение задаёт собственный курсор или запрашивает свежий снимок. Политика предельного числа попыток зависит от продукта: фоновый reconnect возможен, но пользователь должен видеть состояние связи.
 
@@ -600,9 +789,13 @@ Text-фреймы WebSocket несут UTF-8, binary-фреймы — произ
 
 ## Q38. Тестирование WebSocket в Spring: от unit до интеграции
 
+```text
+Нужно проверить Spring MVC STOMP 6.2.19 на случайном порту. Профиль A использует simple broker, профиль B использует внешний брокер, который подтверждает SUBSCRIBE через RECEIPT. Тест должен отправить событие после регистрации подписки. Как дождаться готовности в обоих профилях и что останется проверить реальным клиентом?
+```
+
 Unit-тест с mock `WebSocketSession` проверяет логику raw handler. Интеграционный тест запускает реальный сервер на случайном порту и проходит handshake, подписку, отправку и получение сообщения через `StandardWebSocketClient` либо `WebSocketStompClient` для STOMP.
 
-В асинхронном тесте ждут событие с ограниченным таймаутом. Для STOMP полезно дождаться подтверждения подписки (receipt) перед SEND, иначе сообщение может обогнать SUBSCRIBE и тест станет нестабильным. Один unit-тест не проверяет настройки транспорта, безопасности и брокера; `MockMvc` сам по себе не заменяет полноценное соединение.
+В асинхронном тесте ждут событие с ограниченным таймаутом. С внешним брокером, поддерживающим `RECEIPT` для `SUBSCRIBE`, подписку отправляют с `receipt`, настраивают `TaskScheduler` у `WebSocketStompClient` и ждут callback receipt перед публикацией. С simple broker такой барьер не работает. В тестовой конфигурации можно зарегистрировать `ExecutorChannelInterceptor` на `clientInboundChannel` и открыть latch в `afterMessageHandled` только после успешной обработки нужного `SUBSCRIBE` обработчиком `SimpleBrokerMessageHandler`. Фильтр учитывает идентификаторы сессии и подписки. Событие `SessionSubscribeEvent` показывает поступление подписки и само по себе не гарантирует её регистрацию. [Spring Framework 6.2.19, Testing](https://github.com/spring-projects/spring-framework/blob/v6.2.19/framework-docs/modules/ROOT/pages/web/websocket/stomp/testing.adoc), [Spring Framework, STOMP Client](https://docs.spring.io/spring-framework/reference/web/websocket/stomp/client.html) Один unit-тест не проверяет настройки транспорта, безопасности и брокера; `MockMvc` сам по себе не заменяет полноценное соединение.
 
 ## See also
 
