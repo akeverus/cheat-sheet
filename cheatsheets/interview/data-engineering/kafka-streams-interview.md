@@ -19,13 +19,13 @@ updated: "2026-04-25"
 ---
 # Вопросы на собеседовании: `Kafka Streams`
 
-`Kafka Streams` — **библиотека** (а не отдельный кластер!) для потоковой обработки поверх Apache Kafka. Запускается как обычное Java/Scala-приложение, использует Kafka topics и на вход/выход, и для хранения **состояния**. Особенно удобен для **event-driven микросервисов** — без отдельного кластера Spark или Flink.
+Kafka Streams встраивается в JVM-приложение для потоковой обработки данных Kafka. Топология исполняется в процессах приложения. Брокеры обслуживают топики, координацию группы и транзакции. Примеры DSL и конфигурации ниже рассчитаны на Kafka Streams 3.6.2. Версии других инструментов указаны там, где они влияют на сравнение.
 
 ## Полезные ссылки
 
 ### Официальная документация и авторитетные источники
 
-- [Kafka Streams Documentation](https://kafka.apache.org/documentation/streams/)
+- [Kafka Streams 3.6](https://kafka.apache.org/36/streams/)
 - [Kafka Streams Tutorials — Confluent](https://developer.confluent.io/learn-kafka/kafka-streams/get-started/)
 - [Kafka Streams Examples GitHub](https://github.com/confluentinc/kafka-streams-examples)
 - [Kafka Streams — Baeldung](https://www.baeldung.com/java-kafka-streams)
@@ -87,499 +87,533 @@ updated: "2026-04-25"
 
 ## Q1. (!) Что такое Kafka Streams?
 
-`Kafka Streams` — клиентская библиотека для потоковой обработки на JVM, входящая в состав Apache Kafka (с версии 0.10). Ключевое отличие от Spark и Flink: это не отдельная платформа с собственным кластером, а просто зависимость, которую вы добавляете в обычное Java/Scala-приложение.
+```text
+Нужно запустить JVM-сервис: читать orders из Kafka, держать счётчик заказов по клиенту и
+публиковать totals обратно в Kafka. Сервис должен переживать замену pod. Что даёт Kafka Streams
+и где выполняется обработка?
+```
 
-Главная идея: вы пишете код, который читает из Kafka-топиков, преобразует и агрегирует данные и пишет результат обратно в Kafka. Состояние (счётчики, окна, joins) тоже живёт в Kafka — в специальных changelog-топиках, поэтому отказоустойчивость работает без внешних систем.
+Kafka Streams входит в Apache Kafka с версии 0.10. Приложение включает библиотеку как зависимость, запускает топологию в собственном JVM-процессе и подключается к брокерам. Отдельный планировщик вычислений для этой топологии не требуется.
 
-**Что важно подчеркнуть на собеседовании:**
-- **Библиотека, а не фреймворк** — нет JobManager, Driver или отдельного кластера; деплоится как обычный микросервис.
-- **State в Kafka topics** (changelog) — состояние реплицируется в Kafka, поэтому при падении инстанса оно восстанавливается из топика.
-- **Kafka — и источник, и приёмник** — на входе и на выходе всегда топики.
-- **Exactly-once** (с Kafka 0.11+) — сквозная гарантия «прочитал → обработал → записал ровно один раз» через транзакции Kafka.
+В примере процесс читает `orders`, обновляет локальный state store и публикует результат в `totals`. При включённом журналировании store Kafka хранит изменения в changelog. Другая задача может восстановить по нему локальное состояние. Kafka также хранит offsets и участвует в координации задач.
 
-**Сценарии применения:** event-driven микросервисы, агрегации в реальном времени, обогащение и соединение потоков, выявление мошенничества в финтехе.
+Для атомарной фиксации offsets, изменений changelog и выходных записей нужна настройка `processing.guarantee=exactly_once_v2` и поддержка транзакций брокером. Подробнее в Q22. Типичные сценарии включают агрегации, обогащение событий и расчёт сигналов риска. [Базовые понятия Kafka Streams](https://kafka.apache.org/36/streams/core-concepts/).
 
 ## Q2. (!) Чем Kafka Streams отличается от Spark/Flink?
 
-Коротко: Spark и Flink — это **платформы**, которым нужен собственный кластер и менеджер задач, а Kafka Streams — **библиотека**, которая встраивается в ваш сервис. Из этого вытекают все остальные различия.
+```text
+Команда A обрабатывает Kafka → Kafka в JVM-сервисе, которым владеет одна команда. Команда B
+хочет общий runtime для отдельных заданий, в том числе чтение файлов и запись через внешние
+коннекторы. Сравните модель развёртывания и восстановления.
+```
 
-| Критерий | Kafka Streams | Spark/Flink |
-|----------|---------------|-------------|
-| Архитектура | Library | Framework + кластер |
-| Развёртывание | Как обычное Java-приложение | Spark-кластер, Flink JobManager |
-| Source/Sink | Только Kafka | Kafka, файлы, БД, ... |
-| State | Kafka topics + RocksDB | Произвольные backends |
-| Масштабирование | Через consumer groups | Через cluster manager |
-| Операционная сложность | Низкая | Высокая |
-| Отдельный кластер | Не нужен | Нужен |
-| Fault tolerance | Через Kafka | Через checkpoints |
+Kafka Streams работает внутри поставляемого командой JVM-приложения. Библиотека распределяет задачи между процессами одного приложения и использует Kafka для входа, выхода, offsets и восстановления журналируемого состояния. Для файлов или БД обычно добавляют отдельный коннектор либо сервис перед входным топиком или после выходного.
 
-Практический смысл различий: с Kafka Streams вы масштабируетесь, просто запуская больше инстансов приложения (партиции перераспределит consumer group), а не настраивая отдельный cluster manager. Платой за эту простоту становится привязка к Kafka как единственному источнику и приёмнику данных.
+| Критерий | Kafka Streams | Spark Structured Streaming / Flink |
+|---|---|---|
+| Исполнение | JVM-процессы приложения | Runtime заданий, например Spark driver и executors или Flink JobManager и TaskManagers |
+| Источники и приёмники | Kafka в топологии | Зависит от доступных коннекторов, включая Kafka, файлы и внешние системы |
+| Параллелизм | Задачи топологии, граница задаётся её партициями | Параллелизм операторов и выделенные ресурсы |
+| Восстановление | Kafka offsets и локальное состояние с changelog при включённом журналировании | Checkpoints и состояние движка, с учётом контракта источника и sink |
 
-**Главная идея Kafka Streams:** «деплоим в Kubernetes как обычный микросервис, отдельный Hadoop-кластер не нужен».
+Для A библиотека вписывается в существующий деплой. Для B платформа заданий и коннекторы соответствуют требованиям. В production оба подхода требуют наблюдения за lag, временем восстановления и ресурсами. Локальный режим Spark или Flink для разработки возможен. [Архитектура Kafka Streams](https://kafka.apache.org/36/streams/architecture/), [Spark Structured Streaming 4.0.1](https://spark.apache.org/docs/4.0.1/streaming/index.html), [Архитектура Flink 2.2](https://nightlies.apache.org/flink/flink-docs-release-2.2/docs/concepts/flink-architecture/).
 
 ## Q3. (!) Application как отдельный процесс — почему?
 
-Потому что в Kafka Streams **нет центрального координатора** (JobManager или Driver, как в Flink/Spark): каждый инстанс приложения — это самостоятельный JVM-процесс, который ни от кого не зависит. Всю координацию между инстансами берёт на себя сам Kafka.
-
-```
-[ Pod 1 (Streams app) ] ┐
-[ Pod 2 (Streams app) ] ─→ Kafka cluster
-[ Pod 3 (Streams app) ] ┘
+```text
+Kafka Streams 3.6.2. Три JVM-процесса запускают одну топологию, у всех один application.id. У
+единственного входного топика шесть партиций. Один процесс аварийно завершается, брокеры и два
+других процесса доступны. Кто координирует работу?
 ```
 
-**Координация — целиком через Kafka:**
-- Topics — вход и выход данных.
-- Распределение partitions между инстансами — через механизм **consumer groups** (тот же, что у обычных Kafka-консьюмеров).
-- Сохранение и восстановление state — через **changelog topics**.
+```mermaid
+flowchart LR
+    KA[Kafka cluster]
+    A[Streams pod A]
+    B[Streams pod B]
+    C[Streams pod C]
+    KA --- A
+    KA --- B
+    KA --- C
+```
 
-**Что это даёт:**
-- Простое развёртывание — это обычное Java-приложение, без отдельной инфраструктуры.
-- Хорошо ложится на Kubernetes: один pod = один инстанс.
-- Нет единой точки отказа в координации — если падает инстанс, остальные продолжают работать.
-- Авто-failover «из коробки»: при падении инстанса срабатывает consumer rebalance и его партиции подхватывают живые инстансы.
+У каждого процесса есть экземпляр `KafkaStreams` и собственные потоки обработки. Их связывает одинаковый `application.id`, который, среди прочего, служит идентификатором consumer group и префиксом внутренних топиков.
+
+В Kafka Streams 3.6.2 координатор группы Kafka участвует в обнаружении изменений состава группы. Streams использует протокол группы и распределение своих tasks с учётом топологии и состояния. У одного входного топика с шестью партициями в одной под-топологии до шести активных задач. Живые процессы могут принять задачи потерянного процесса. Если у задачи был журналируемый store, обработка на новом владельце начнётся после его восстановления.
+
+Дополнительные pod делят задачи между собой. При шести активных задачах седьмой процесс не добавит седьмую активную задачу в этой под-топологии. [Модель задач и отказоустойчивость](https://kafka.apache.org/36/streams/architecture/).
 
 ## Q4. (!) Что такое topology в Kafka Streams?
 
-`Topology` — это граф обработки данных (DAG), описывающий, как событие проходит через приложение: от **source** (чтение из топика) через **processors** (преобразования) к **sink** (запись в топик). Когда вы вызываете `builder.stream(...).filter(...).to(...)`, вы как раз и собираете эту топологию.
+```text
+Вход input-topic: (a, "kafka"), (b, null). Нужно отфильтровать null, перевести оставшиеся
+значения в верхний регистр и записать их в output-topic. Что описывает topology и пригодится ли
+она, чтобы проверить связи между этими шагами?
+```
+
+Топология описывает граф процессоров: источник из топика, узлы обработки и приёмник записей. Узлы строятся до запуска, а при обработке данные проходят по их связям. В примере на выходе появится `(a, "KAFKA")`. Запись с ключом `b` остановит фильтр.
 
 ```java
 StreamsBuilder builder = new StreamsBuilder();
-
-KStream<String, String> input = builder.stream("input-topic");
-
-KStream<String, String> processed = input
+builder.stream("input-topic", Consumed.with(Serdes.String(), Serdes.String()))
     .filter((key, value) -> value != null)
-    .mapValues(String::toUpperCase);
-
-processed.to("output-topic");
+    .mapValues(value -> value.toUpperCase(Locale.ROOT))
+    .to("output-topic", Produced.with(Serdes.String(), Serdes.String()));
 
 Topology topology = builder.build();
+System.out.println(topology.describe());
 KafkaStreams streams = new KafkaStreams(topology, config);
 streams.start();
 ```
 
-Топологию можно **распечатать** через `topology.describe()` — это полезно при отладке, чтобы увидеть реальную цепочку узлов и понять, где Kafka Streams вставит repartition-топики.
+Для запуска `config` задаёт как минимум `application.id` и `bootstrap.servers`. `describe()` показывает узлы и связи между ними, включая источники и sinks внутренних repartition-топиков, если они есть. Число экземпляров узла при исполнении зависит от задач, поэтому описание графа не подменяет диагностику assignment. [Модель топологии](https://kafka.apache.org/36/streams/architecture/).
 
 ## Q5. (!) Чем Streams DSL отличается от Processor API?
 
-В Kafka Streams два уровня API, и выбор между ними — частый вопрос на собеседовании.
-
-**Streams DSL** — высокоуровневый API с готовыми операциями `map/filter/groupBy/join`. Лаконичен, читается как функциональный пайплайн, сам управляет состоянием и repartition-топиками:
-
-```java
-KStream<String, Order> orders = builder.stream("orders");
-orders.groupByKey()
-      .windowedBy(TimeWindows.of(Duration.ofMinutes(5)))
-      .aggregate(
-          () -> 0L,
-          (key, order, total) -> total + order.amount,
-          Materialized.as("totals-store")
-      )
-      .toStream()
-      .to("totals");
+```text
+Kafka Streams 3.6.2. Сервис считает сумму заказов за пять минут. В отдельной ветке он должен по
+часам JVM проверять локальное состояние даже при отсутствии новых входных записей и решать,
+какие записи передавать дальше. Сравните два уровня API.
 ```
 
-**Processor API** — низкоуровневый: вы сами управляете state stores, таймерами (`punctuate`) и тем, как именно обрабатывается каждая запись. Многословнее, но даёт полный контроль:
+DSL предоставляет готовые преобразования и stateful-операции. У оконной агрегации библиотека организует store, сериализацию состояния по заданным Serdes и необходимые внутренние шаги. `orders` в примере имеет тип `KStream<String, Order>`, где `amount()` возвращает сумму в минимальных денежных единицах.
 
 ```java
-public class MyProcessor implements Processor<String, String, String, String> {
-    private KeyValueStore<String, Long> store;
-
-    @Override
-    public void init(ProcessorContext<String, String> context) {
-        store = context.getStateStore("my-store");
-    }
-
-    @Override
-    public void process(Record<String, String> record) {
-        // custom логика
-    }
-}
+KTable<Windowed<String>, Long> totals = orders
+    .groupByKey(Grouped.with(Serdes.String(), orderSerde))
+    .windowedBy(TimeWindows.ofSizeWithNoGrace(Duration.ofMinutes(5)))
+    .aggregate(() -> 0L, (key, order, sum) -> sum + order.amount(),
+        Materialized.<String, Long, WindowStore<Bytes, byte[]>>as("totals-store")
+            .withKeySerde(Serdes.String())
+            .withValueSerde(Serdes.Long()));
 ```
 
-**Эмпирическое правило:** в большинстве задач хватает DSL. К Processor API спускаются, когда нужны кастомные таймеры, нестандартная логика поверх state store или поведение, которого нет в DSL. Их можно и комбинировать: вставить `process()`-узел в DSL-топологию.
+В Processor API разработчик задаёт методы обработки, доступ к подключённым stores, forwarding и расписание через `ProcessorContext`. Например, в `init()` можно получить подключённый `KeyValueStore` через `context.getStateStore("my-store")` и зарегистрировать периодическую проверку через `context.schedule(interval, PunctuationType.WALL_CLOCK_TIME, callback)`. Это best-effort вызов на потоке обработки. Пауза JVM или занятый stream thread могут задержать вызов. Планировщик не обязан отрабатывать каждый пропущенный тик. `STREAM_TIME` продвигается при обработке записей.
+
+Можно начать с DSL и вставить `process()` с современным `org.apache.kafka.streams.processor.api.Processor` там, где нужны эти возможности. [DSL](https://kafka.apache.org/36/streams/developer-guide/dsl-api/), [Processor API](https://kafka.apache.org/36/streams/developer-guide/processor-api/).
 
 ## Q6. (!) Чем KStream отличается от KTable?
 
-Это фундаментальная двойственность Kafka Streams: один и тот же топик можно интерпретировать либо как поток событий, либо как таблицу состояний.
-
-**KStream** — поток **независимых событий** (insert-only). Каждая запись — самостоятельный свершившийся факт; новая запись с тем же ключом не отменяет предыдущую, а просто добавляется.
-
-**KTable** — **таблица** последних значений по ключу. Запись с уже существующим ключом **перезаписывает** прежнее значение (как `UPSERT` в БД), а `null`-значение трактуется как удаление (tombstone).
-
-```
-KStream events:
-  (alice, +10)  (bob, +20)  (alice, +30)
-  → 3 события
-
-KTable balances:
-  (alice, +10) (bob, +20) (alice, +30)
-  → текущее состояние: {alice: +30, bob: +20}
+```text
+Один и тот же набор записей читают как KStream и как обычную KTable. В одной партиции по
+порядку offset идут (alice, 10), (bob, 20), (alice, 30), (bob, null). Какие записи и какое
+текущее состояние представляют эти модели?
 ```
 
-**Когда что:**
-- **KStream** — для неизменяемых фактов: orders, clicks, транзакции. Важна каждая запись.
-- **KTable** — для текущего состояния сущности: профили пользователей, цены, остатки. Важно только последнее значение.
+В `KStream` повтор ключа сам по себе не заменяет раннюю запись. В условии три записи с числом и ещё запись с `null` доступны downstream-операции. Конкретная операция может отфильтровать `null` по своему контракту.
+
+Для обычной `KTable` те же записи означают установки значений, затем удаление `bob` по tombstone. После всех четырёх записей остаётся `{alice: 30}`. Для обычного источника таблицы важен порядок обработки. Версионированные stores могут менять семантику при обновлениях с запоздавшими timestamp.
+
+Поток подходит для заказов, кликов и иных отдельных фактов. Таблица подходит для профилей, цен и остатков, когда нужно представлять текущее значение по ключу. [Stream-table duality](https://kafka.apache.org/36/streams/core-concepts/).
 
 ## Q7. (!) GlobalKTable — когда использовать?
 
-Разница между `KTable` и `GlobalKTable` — в том, как данные распределяются по инстансам. Обычная `KTable` шардирована: каждый инстанс хранит только те партиции, что ему достались. `GlobalKTable` реплицируется целиком — каждый инстанс держит полную копию таблицы.
-
-| Тип | Партиционирование | Репликация |
-|-----|-------------|-------------|
-| `KTable` | По partitions Kafka topic | Каждый instance держит свой shard |
-| `GlobalKTable` | Не партиционирована | Каждый instance держит **полную копию** |
-
-`GlobalKTable` нужна для **lookup-таблиц** — небольших справочников, к которым нужен доступ на каждом инстансе независимо от ключа события:
-
-```java
-GlobalKTable<String, User> users = builder.globalTable("users");
-
-orders.join(users,
-    (orderId, order) -> order.userId,  // KStream key extractor
-    (order, user) -> enrich(order, user)
-)
+```text
+Три инстанса обогащают orders, где ключ orderId, а userId лежит в значении. У orders шесть
+партиций, у users две. Справочник мал и помещается целиком на каждом инстансе. Как выполнить
+локальный lookup по userId без смены ключа потока?
 ```
 
-**Плюс:** join обходится без repartitioning — раз полная копия таблицы есть на каждом инстансе, искать нужный ключ удалённо не приходится. Стрим тоже не обязан быть co-partition с таблицей.
-**Минус:** не масштабируется — таблица целиком лежит в памяти/RocksDB каждого инстанса, поэтому большой справочник приведёт к OOM. Подходит только для небольших и относительно статичных данных.
+У обычной `KTable` состояние распределено по задачам. У `GlobalKTable` каждый экземпляр загружает все партиции исходного топика таблицы и поддерживает свою полную локальную копию. Исходный топик при этом остаётся партиционированным.
+
+```java
+GlobalKTable<String, User> users = builder.globalTable(
+    "users", Consumed.with(Serdes.String(), userSerde)
+);
+KStream<String, EnrichedOrder> enriched = orders.join(
+    users,
+    (orderId, order) -> order.userId(),
+    (order, user) -> enrich(order, user)
+);
+```
+
+`orderId` остаётся ключом результата. Селектор даёт ключ lookup `userId`, и число партиций двух топиков может различаться. При `join` заказ без найденного пользователя результата не даёт. `leftJoin` позволяет обработать отсутствие пользователя в `ValueJoiner`.
+
+Обновления таблицы идут отдельно от обработки заказов. Событие из `users` само не порождает новое обогащение старых заказов, а lookup может увидеть копию в другом состоянии, чем на другом инстансе. За отсутствие co-partitioning платим диском, сетевым трафиком и временем начальной загрузки на каждом инстансе. [GlobalKTable и join](https://kafka.apache.org/36/streams/developer-guide/dsl-api/#kstream-globalktable-join).
 
 ## Q8. (!) Конвертации KStream ↔ KTable?
 
-Поскольку поток и таблица — две стороны одной медали, между ними можно переходить в обе стороны.
+```text
+На входе KStream<String, Long> с сохранённым ключом. В порядке обработки идут (a, 10), (a, 30),
+(a, null). Нужны таблица числа записей, таблица текущего значения с удалением по null и поток
+обновлений таблицы. Как собрать эти представления?
+```
 
-**KStream → KTable** делается через агрегацию по ключу (`count`, `reduce`, `aggregate`): поток событий «схлопывается» в таблицу текущих значений.
+Агрегация и интерпретация потока как changelog дают разные таблицы:
 
 ```java
-// KStream → KTable
 KTable<String, Long> counts = events
-    .groupByKey()
+    .groupByKey(Grouped.with(Serdes.String(), Serdes.Long()))
     .count();
 
-// KTable → KStream
-KStream<String, Long> changeLog = counts.toStream();
+KTable<String, Long> current = events.toTable();
+KStream<String, Long> changes = current.toStream();
 ```
 
-**KTable → KStream** через `toStream()` даёт поток **изменений** (changelog): каждое обновление таблицы превращается в событие. Это нужно, чтобы отправить изменения дальше по конвейеру (downstream) — например, записать в выходной топик.
+`count()` даёт итоговое число `2` для `a`, поскольку запись с `null` пропускается при агрегации потока. `toTable()` интерпретирует запись с `null` как удаление, поэтому ключа `a` в `current` в итоге нет. Если нужен последний ненулевой элемент в порядке обработки, допустим `groupByKey().reduce((previous, next) -> next)`. Такая свёртка оставит `30` и пропустит tombstone.
 
-Частый приём — получить из потока событий таблицу с последним значением по ключу: группируем по ключу и в `reduce` всегда возвращаем новое значение.
-
-```java
-// Из KStream получить latest по key
-KTable<String, Order> latest = orders
-    .groupByKey()
-    .reduce((oldVal, newVal) -> newVal);
-```
+`toStream()` передаёт изменения, которые таблица отдаёт дальше в граф. Вызов не перечисляет снимок store. Record cache может схлопнуть несколько промежуточных обновлений одного ключа. [Операции DSL](https://kafka.apache.org/36/streams/developer-guide/dsl-api/).
 
 ## Q9. (!) Операции преобразования потока: `map`, `filter`, `flatMap`, `branch`?
 
-Это базовые stateless-операции DSL для преобразования потока. Главное, что нужно про них знать — какие из них меняют ключ и потому приводят к repartition (см. ниже).
+```text
+Входная запись ("K", "AB") проходит четыре независимые ветки. Нужно: получить ("k", "AB"),
+оставить только значения длиной 2, получить две записи на входную и направить запись по первому
+совпавшему префиксу. Условиями маршрутизации идут startsWith("A"), затем startsWith("AB").
+```
+
+`map` возвращает одну новую пару ключ-значение. `mapValues` оставляет ключ. `filter` пропускает исходную запись при выполнении условия. `flatMap` может вернуть ноль, одну или несколько пар. `split().branch(...)` проверяет предикаты в порядке объявления и передаёт запись в первую подходящую ветку. Используйте `defaultBranch` для несовпавших записей, если их нужно сохранить.
 
 ```java
-KStream<String, String> stream = builder.stream("input");
-
-// map — изменяет ключ или значение
-stream.map((k, v) -> KeyValue.pair(k.toLowerCase(), v.toUpperCase()));
-
-// mapValues — только значение (не вызывает repartition)
-stream.mapValues(v -> v.toUpperCase());
-
-// filter
-stream.filter((k, v) -> v.length() > 5);
-
-// flatMap — один → много
-stream.flatMap((k, v) -> Arrays.asList(KeyValue.pair(k, v + "1"), KeyValue.pair(k, v + "2")));
-
-// branch (split в 2.8+) — разделить на несколько стримов
-Map<String, KStream<String, String>> branches = stream.split()
+stream.map((k, v) -> KeyValue.pair(k.toLowerCase(Locale.ROOT), v));
+stream.filter((k, v) -> v.length() == 2);
+stream.flatMap((k, v) -> List.of(KeyValue.pair(k, v + "1"), KeyValue.pair(k, v + "2")));
+stream.split()
     .branch((k, v) -> v.startsWith("A"), Branched.as("a"))
-    .branch((k, v) -> v.startsWith("B"), Branched.as("b"))
+    .branch((k, v) -> v.startsWith("AB"), Branched.as("ab"))
     .defaultBranch(Branched.as("other"));
 ```
 
-**Подводный камень:** `map` меняет ключ, а значит Kafka Streams вынужден перераспределить данные по партициям — запускается **repartitioning** (запись во внутренний топик и перечитывание). `mapValues` трогает только значение, ключ остаётся прежним → repartition не нужен. Поэтому, если меняете лишь значение, всегда предпочитайте `mapValues`/`filter` вместо `map`.
+Для `("K", "AB")` получатся `("k", "AB")`, исходная запись после фильтра, пары с `AB1` и `AB2` и маршрут только в ветку `a`. Современный `split()` появился в Kafka Streams 2.8.
+
+`map` и `flatMap` помечают поток как потенциально перепартиционируемый. Внутренний топик потребуется при последующей операции DSL, которой нужно распределение по ключу, например агрегации после смены ключа. Сам `map` не создаёт внутренний топик. Для преобразования только значения доступны `mapValues` и `flatMapValues`. [Операции DSL](https://kafka.apache.org/36/streams/developer-guide/dsl-api/), [KIP-418](https://cwiki.apache.org/confluence/display/KAFKA/KIP-418%3A+A+method-chaining+way+to+branch+KStream).
 
 ## Q10. (!) Чем `groupByKey` отличается от `groupBy`?
 
-Обе операции группируют поток перед агрегацией, но различаются ценой: меняют они ключ или нет.
-
-```java
-// groupByKey — текущий key, без repartition
-events.groupByKey()
-
-// groupBy — новый key, ТРИГЕРИТ repartitioning
-events.groupBy((k, v) -> v.userId)
+```text
+orders разделён по orderId, userId находится в значении. Сравните три счётчика:
+orders.groupByKey().count(), orders.groupBy((k, v) -> v.userId()).count() и
+orders.selectKey((k, v) -> v.userId()).groupByKey().count(). Оптимизации топологии и ручного
+repartition нет.
 ```
 
-`groupByKey` группирует по уже существующему ключу — данные перемещать не нужно, repartition не происходит. `groupBy` задаёт новый ключ, поэтому Kafka Streams создаёт **внутренний repartition-топик** и переливает данные через него: это дороже (лишняя запись/чтение в Kafka), но позволяет группировать по любому полю значения.
+`groupByKey()` группирует по текущему ключу. Для исходного `orders`, уже разделённого по `orderId`, первый счётчик работает с исходными разделами. `groupBy((k, v) -> v.userId())` выбирает ключ клиента. Для его агрегации записи одного клиента должны попасть в одну партицию внутреннего repartition-топика.
 
-**Эмпирическое правило:** если данные уже сгруппированы по нужному ключу — используйте `groupByKey`; `groupBy` берите только когда ключ группировки реально другой.
+Третий вариант тоже считает по клиенту. `selectKey()` меняет ключ в записи, но на этом шаге физический раздел ещё прежний. Следующая агрегация после `groupByKey()` заставит DSL перераспределить поток. Поэтому у `groupByKey()` нет безусловной гарантии обойтись без repartition. `Grouped.with(Serdes.String(), orderSerde)` позволяет явно задать сериализацию для маршрута через Kafka. [Группировка в DSL](https://kafka.apache.org/36/streams/developer-guide/dsl-api/#grouping).
 
 ## Q11. (!) Чем различаются `aggregate`, `reduce` и `count`?
 
-Три stateful-операции, которые превращают сгруппированный поток в `KTable`. Различаются по мощности: `count` — частный случай, `reduce` — общее свёртывание без смены типа, `aggregate` — самое гибкое.
-
-- **count** — считает число записей по ключу. Результат всегда `Long`.
-- **reduce** — сворачивает значения попарно; тип результата совпадает с типом входа (`(v1, v2) -> ...`).
-- **aggregate** — позволяет накапливать произвольное состояние, тип которого отличается от входного (например, поток событий → объект со статистикой).
-
-```java
-// count — number of records per key
-KTable<String, Long> counts = events.groupByKey().count();
-
-// reduce — same type
-KTable<String, Long> sums = events
-    .groupByKey()
-    .reduce((v1, v2) -> v1 + v2);
-
-// aggregate — different output type
-KTable<String, Stats> stats = events
-    .groupByKey()
-    .aggregate(
-        () -> new Stats(0, 0),                          // initializer
-        (key, event, agg) -> agg.add(event.amount),     // aggregator
-        Materialized.with(Serdes.String(), statsSerde)  // serdes
-    );
+```text
+В KStream<String, Long> для a приходят 2, 7 и 4. Нужны число записей, сумма и объект Stats(min,
+max) после каждой записи. Данные без null, кеширование результата выключено. Сопоставьте задачи
+с операциями и типами результата.
 ```
 
-**Итог:** `aggregate` — самый мощный, он включает в себя возможности двух остальных; `count` и `reduce` стоит брать как более короткую запись, когда их хватает.
+Все три операции на `KGroupedStream` строят `KTable` и пропускают записи с `null`-ключом или `null`-значением.
+
+- `count()` считает записи. Для `a` получается `1 → 2 → 3` с типом `Long`.
+- `reduce(Long::sum)` сворачивает значения в тот же тип. Для `a` получается `2 → 9 → 13`. Для первого элемента берётся само значение.
+- `aggregate()` задаёт начальное состояние и обновляет его на каждой записи. Оно может иметь другой тип. Для `Stats(min, max)` получается `(2, 2) → (2, 7) → (2, 7)`.
+
+```java
+record Stats(long min, long max) {}
+KGroupedStream<String, Long> grouped =
+    events.groupByKey(Grouped.with(Serdes.String(), Serdes.Long()));
+
+KTable<String, Long> counts = grouped.count();
+KTable<String, Long> sums = grouped.reduce(Long::sum);
+KTable<String, Stats> stats = grouped.aggregate(
+    () -> new Stats(Long.MAX_VALUE, Long.MIN_VALUE),
+    (key, value, acc) ->
+        new Stats(Math.min(acc.min(), value), Math.max(acc.max(), value)),
+    Materialized.with(Serdes.String(), statsSerde)
+);
+```
+
+Для восстановления и записи состояния нужны совместимые Serdes. При включённом record cache наблюдаемый downstream-поток может содержать меньше промежуточных обновлений. [Агрегации DSL](https://kafka.apache.org/36/streams/developer-guide/dsl-api/#aggregating).
 
 ## Q12. (!) Joins — типы и семантика?
 
-Joins в Kafka Streams различаются по тому, **что** соединяется (поток или таблица) и **нужно ли окно**. Главное правило: соединение двух потоков всегда оконное (нужно ограничить, какие события считать «одновременными»), а соединение с таблицей — это lookup без окна.
-
-```java
-// KStream-KStream join (windowed!)
-KStream<String, OrderShipment> joined = orders.join(
-    shipments,
-    (order, shipment) -> new OrderShipment(order, shipment),
-    JoinWindows.of(Duration.ofMinutes(5))
-);
-
-// KStream-KTable join (non-windowed, lookup)
-KStream<String, Enriched> enriched = events.join(
-    userTable,
-    (event, user) -> enrich(event, user)
-);
-
-// KTable-KTable join
-KTable<String, Combined> combined = table1.join(table2, (v1, v2) -> ...);
-
-// Left/Outer joins
-events.leftJoin(table, ...)
-events.outerJoin(table, ...)
+```text
+Три случая в Kafka Streams 3.6.2. События заказа и отгрузки с одним ключом разделены 4 минутами
+при симметричном допуске 5 минут. Обе записи приняты до закрытия своих окон. Для обогащения
+заказа ключ уже совпадает с ключом обычной таблицы клиентов, её значение меняется после заказа.
+Отдельно нужно поддерживать результат соединения двух таблиц. Когда возникают результаты и где
+нужны согласованные партиции?
 ```
 
-| Join | Оконный | Repartition |
-|------|----------|-------------|
-| KStream-KStream | Да (обязательно) | Если partitions различаются |
-| KStream-KTable | Нет | Стрим должен быть co-partition с таблицей |
-| KStream-GlobalKTable | Нет | Не нужен |
-| KTable-KTable | Нет | Co-partition |
+| Операция | Когда появляется результат | Требование к партициям |
+|---|---|---|
+| KStream–KStream | Два события одного ключа в заданном интервале. Две записи с разницей 4 минуты подходят для допуска 5 минут, если при обработке окно ещё открыто. | Согласованное разбиение по join key |
+| KStream–KTable | Новая запись потока делает lookup. Последующее обновление обычной таблицы не пересчитывает старый результат. | Согласованное разбиение по join key |
+| KStream–GlobalKTable | Новая запись потока делает lookup в локальной копии. Ключ lookup можно получить из значения. | Стриму не нужно co-partitioning с таблицей |
+| KTable–KTable по primary key | Изменение любой стороны обновляет таблицу результата. | Согласованное разбиение по join key |
+| KTable–KTable по foreign key | Изменения обрабатываются с учётом связи между левой записью и её foreign key в правой таблице. | Нет требования одинакового разбиения двух исходных таблиц |
 
-**Про co-partitioning:** для всех join, кроме `GlobalKTable`, обе стороны должны быть **co-partition** — одинаковое число партиций и один и тот же ключ. Если это не так, Kafka Streams либо потребует repartition, либо просто не сможет соединить данные, потому что связанные записи окажутся в разных партициях на разных инстансах. Именно поэтому `GlobalKTable` так удобна для lookup: полная копия на каждом инстансе снимает требование co-partition.
+```java
+KStream<String, OrderShipment> joined = orders.join(
+    shipments,
+    OrderShipment::new,
+    JoinWindows.ofTimeDifferenceAndGrace(Duration.ofMinutes(5), Duration.ofMinutes(1)),
+    StreamJoined.with(Serdes.String(), orderSerde, shipmentSerde)
+);
+
+KStream<String, Enriched> enriched = events.leftJoin(
+    userTable, (event, user) -> enrich(event, user),
+    Joined.with(Serdes.String(), eventSerde, userSerde)
+);
+```
+
+`enrich` в `leftJoin` должен уметь обработать отсутствующего пользователя. `outerJoin` доступен для двух потоков и двух таблиц по primary key. При современных фабриках `JoinWindows` непарный результат left/outer stream–stream join ждёт окончания возможности совпадения по правилам окна и grace. Непарный результат не обязан выходить сразу. Для lookup с версионированной `KTable` важна версия значения на timestamp события, если история для такого чтения доступна.
+
+Co-partitioning требует одинакового количества партиций и одинакового распределения одинакового сериализованного ключа. Streams умеет автоматически вставить repartition на помеченной ветке DSL. Он проверяет количество партиций на входах join, но не проверяет эквивалентность partitioner. Два произвольно несовместимых входных топика нельзя считать автоматически исправленными. [Join в DSL](https://kafka.apache.org/36/streams/developer-guide/dsl-api/#joining).
 
 ## Q13. (!) Окна Tumbling, Hopping и Session — в чём разница?
 
-Окна нужны, чтобы агрегировать события не за всё время, а по интервалам. Три основных типа различаются тем, как они нарезают время:
-
-- **Tumbling** — непересекающиеся окна фиксированного размера, идущие встык. Каждое событие попадает ровно в одно окно. Пример: «количество заказов за каждые 5 минут».
-- **Hopping** — окна фиксированного размера, которые накладываются друг на друга и сдвигаются с шагом `advanceBy`. Одно событие может попасть сразу в несколько окон. Пример: «сумма за последние 5 минут, пересчитываемая каждую минуту».
-- **Session** — окна переменной длины, привязанные к активности: новое событие продлевает сессию, а пауза дольше заданного gap её закрывает. Пример: «сессия активности пользователя».
-
-```java
-// Tumbling — фиксированные, не перекрываются
-TimeWindows.of(Duration.ofMinutes(5))
-
-// Hopping — фиксированные, перекрываются (= Sliding в Spark/Flink)
-TimeWindows.of(Duration.ofMinutes(5)).advanceBy(Duration.ofMinutes(1))
-
-// Session — gap-based
-SessionWindows.with(Duration.ofMinutes(15))
-
-events.groupByKey()
-      .windowedBy(TimeWindows.of(Duration.ofMinutes(5)))
-      .count();
+```text
+Две записи одного ключа с event time 12:04 и 12:06 UTC, в этом порядке. Сравните сетку окон по
+5 минут с шагом 5 минут, те же окна с шагом 1 минута и сессии с gap 3 минуты. Вход один,
+stream-time до первой записи не продвинут, grace для сессий 1 минута.
+Сравните принадлежность событий окнам в момент обработки. Store и его retention здесь
+не ограничивают наблюдение.
 ```
 
-**Терминологическая ловушка:** то, что в Kafka Streams называется «**hopping window**», в Flink и Spark называют скользящим (sliding) окном. А `SlidingWindows` в самой Kafka Streams (см. ниже) — это уже отдельная, третья концепция. Об этом легко запутаться на собеседовании.
+Tumbling и hopping используют фиксированную сетку. Окна имеют границы `[start, end)`. При размере и шаге 5 минут записи из условия попадут в разные окна. При шаге 1 минута окно `[12:02, 12:07)` содержит обе записи, а `[12:00, 12:05)` только первую. Каждая запись может участвовать в нескольких hopping-окнах.
+
+Сессии строятся по ключу и фактической активности. Разрыв 2 минуты укладывается в gap 3 минуты. Итоговая сессия охватывает события с 12:04 до 12:06. При запоздавших записях один элемент может связать две сессии, пока правила закрытия ещё разрешают обновление. Ожидание между записями по часам JVM само по себе окно не закрывает.
+
+```java
+Duration size = Duration.ofMinutes(5);
+TimeWindows tumbling = TimeWindows.ofSizeWithNoGrace(size);
+TimeWindows hopping = TimeWindows.ofSizeWithNoGrace(size)
+    .advanceBy(Duration.ofMinutes(1));
+SessionWindows sessions = SessionWindows.ofInactivityGapAndGrace(
+    Duration.ofMinutes(3), Duration.ofMinutes(1)
+);
+```
+
+Оконная агрегация потока строится через `groupByKey().windowedBy(...).count()`. В Flink выражением sliding event-time windows часто называют фиксированные перекрывающиеся интервалы, соответствующие hopping. У Kafka Streams `SlidingWindows` отдельная семантика. [Окна Kafka Streams](https://kafka.apache.org/36/streams/developer-guide/dsl-api/#windowing), [Окна Flink 2.2](https://nightlies.apache.org/flink/flink-docs-release-2.2/docs/dev/datastream/operators/windows/).
 
 ## Q14. Что такое Sliding windows?
 
-С Kafka Streams 2.7+ появились **SlidingWindows** — отдельная концепция, не путать с hopping-окнами:
-
-```java
-SlidingWindows.ofTimeDifferenceWithNoGrace(Duration.ofMinutes(5))
+```text
+Kafka Streams 3.6.2. Один ключ, три записи с метками 10 000, 13 000 и 18 000 мс по порядку.
+Оконная агрегация SlidingWindows с timeDifference 5 000 мс и grace 10 000 мс. Как меняется
+состав окон и от чего зависят их границы?
 ```
 
-В отличие от tumbling/hopping (где границы окон фиксированы заранее), sliding-окно создаётся для **каждой пары** записей, оказавшихся в пределах `timeDifference` друг от друга. То есть границы окна «привязаны» к самим событиям. Это полезно, когда важны отношения между близкими по времени событиями — например, для pattern matching.
+`SlidingWindows` в Kafka Streams появились в 2.7. Здесь границы привязаны к временным меткам записей. Новое окно представляет изменение набора записей, когда запись входит в интервал или выходит из него. Пара записей сама по себе не является единицей агрегации. Обе границы интервала включительные.
+
+```java
+SlidingWindows windows = SlidingWindows.ofTimeDifferenceAndGrace(
+    Duration.ofMillis(5_000), Duration.ofMillis(10_000)
+);
+```
+
+Окно `[8 000, 13 000]` включает первые две записи. Окно `[10 001, 15 001]` начинается сразу после метки первой записи и оставляет в составе вторую. Окно `[13 000, 18 000]` включает вторую и третью, поскольку разница ровно 5 000 мс. `[13 001, 18 001]` оставляет третью запись. Это примеры среди затронутых окон, а не перечень всей истории обновлений. Для последовательностей с условиями на порядок или тип событий добавляют отдельную логику.
+
+При нулевой терпимости после временной границы используют `ofTimeDifferenceWithNoGrace(...)`. Здесь положительный grace задан явно, чтобы рассмотреть состав окон независимо от закрытия в ранней части последовательности. [SlidingWindows, Kafka 3.6.2](https://kafka.apache.org/36/javadoc/org/apache/kafka/streams/kstream/SlidingWindows.html).
 
 ## Q15. (!) Grace period для late events?
 
-Grace period — это интервал, в течение которого окно после своего «конца» по event time всё ещё принимает запоздавшие события. Он решает классическую проблему стриминга: событие произошло внутри окна, но дошло до приложения с опозданием.
-
-```java
-TimeWindows.of(Duration.ofMinutes(5))
-           .grace(Duration.ofMinutes(1))
+```text
+Kafka Streams 3.6.2. Одно task, один входной раздел. Tumbling-окно [12:00, 12:05) UTC, grace =
+1 минута, retention store = 1 час. Сначала наблюдаем 12:05:40 и получаем запись с timestamp
+12:04:50. Затем наблюдаем ровно 12:06:00 и получаем ещё одну запись с timestamp 12:04:50. Что
+произойдёт с каждой запоздавшей записью?
 ```
 
-Как это работает: окно закрывается по времени, но Kafka Streams **держит его state ещё на grace period** и обновляет агрегат, если за это время придут опоздавшие события этого окна. Как только grace истёк, окно становится «closed», его state удаляется, а более поздние события для него уже отбрасываются.
+Для фиксированных окон grace отвечает за допуск поздней записи, а retention определяет срок хранения окна в store. В условии первая запись обновит агрегат окна `[12:00, 12:05)`, потому что наблюдаемое время 12:05:40 меньше 12:06:00. Вторая будет отброшена для этого окна. При равенстве `stream-time = window end + grace` окно уже закрыто для новых записей.
 
-**Подводный камень:** с Kafka Streams 2.5+ grace желательно задавать явно. Старое поведение по умолчанию (`Long.MAX_VALUE`) означает, что окна не закрываются никогда — state копится бесконечно и приложение со временем упирается в диск. Поэтому grace выбирают как **компромисс** между терпимостью к опозданиям и ростом состояния.
+```java
+TimeWindows windows = TimeWindows.ofSizeAndGrace(
+    Duration.ofMinutes(5), Duration.ofMinutes(1)
+);
+KTable<Windowed<String>, Long> counts = events
+    .groupByKey(Grouped.with(Serdes.String(), Serdes.String()))
+    .windowedBy(windows)
+    .count(Materialized.<String, Long, WindowStore<Bytes, byte[]>>as("counts")
+        .withRetention(Duration.ofHours(1)));
+```
+
+В этом примере одна задача и один раздел, поэтому достаточно последовательности timestamp на входе её агрегации. Пауза в поступлении записей сама по себе не продвигает наблюдаемое время. Закрытие в 12:06 не удаляет запись из store в ту же секунду. Заданный retention позволяет держать итог для чтения. Наблюдаемый выход зависит от кеширования и настройки выдачи, например от `suppress(...)`.
+
+В старом API стандартный горизонт был связан с 24 часами. Для фиксированного окна исторический grace по умолчанию вычислялся с учётом его размера. Фабрики, введённые KIP-633, требуют сделать выбор явным, например через `ofSizeAndGrace` или `ofSizeWithNoGrace`. [TimeWindows, Kafka 3.6.2](https://kafka.apache.org/36/javadoc/org/apache/kafka/streams/kstream/TimeWindows.html), [Изменения в Kafka Streams 3.1](https://kafka.apache.org/31/streams/upgrade-guide/).
 
 ## Q16. (!) Что такое state store?
 
-State store — это **локальное** key-value хранилище, в котором Kafka Streams держит состояние stateful-операций: промежуточные результаты агрегаций, окна, буферы для join. Без него count или aggregate было бы негде накапливать.
+```text
+В задаче счётчика после (a, 10) и (a, 30) нужно обработать (a, 40), не перечитывая всю историю
+на каждой записи. Инстанс хранит состояние задачи, а при его потере доступна Kafka. Что за
+хранилище использует процессор и где оно расположено?
+```
 
-По умолчанию это **RocksDB на локальном диске** каждого инстанса. Диск выбран намеренно: состояние может не помещаться в JVM heap, а RocksDB позволяет хранить его вне кучи и при этом быстро читать/писать. При этом store остаётся отказоустойчивым — он зеркалируется в Kafka через changelog-топик (см. Q18).
+State store хранит локальное состояние задачи: счётчики, данные окон, историю версий или буферы для соединения. Третья запись счётчика читает значение 2 из store по ключу и обновляет его до 3. Для восстановления на другой машине используется Kafka, если источник восстановления настроен и доступен. Обычный persistent store по умолчанию построен на RocksDB. Есть и in-memory stores.
+
+DSL может создать store как часть агрегации. Имя делает его доступным по явному контракту запроса в приложении.
 
 ```java
-// Имплицитно создаётся через aggregate/count/etc
-events.groupByKey()
-      .aggregate(..., Materialized.as("my-store"));
+KTable<String, Long> counts = events
+    .groupByKey(Grouped.with(Serdes.String(), Serdes.Long()))
+    .count(Materialized.as("counts"));
+```
 
-// Явное создание (Processor API)
+В Processor API можно объявить store явно. При вызове DSL `process(supplier, "processor-counts")` имя связывает объявленный store с процессором.
+
+```java
 StoreBuilder<KeyValueStore<String, Long>> storeBuilder = Stores.keyValueStoreBuilder(
-    Stores.persistentKeyValueStore("my-store"),
+    Stores.persistentKeyValueStore("processor-counts"),
     Serdes.String(),
     Serdes.Long()
 );
 builder.addStateStore(storeBuilder);
 ```
 
+У локального представления и changelog разные роли. Store обслуживает обработку. Changelog помогает заново построить состояние после потери копии, если журналирование включено. [Processor API и state stores](https://kafka.apache.org/36/streams/developer-guide/processor-api/).
+
 ## Q17. RocksDB как state backend?
 
-`RocksDB` — встраиваемое key-value хранилище от Facebook на основе LSM-tree, которое Kafka Streams использует по умолчанию для persistent state stores. Оно работает прямо внутри JVM-процесса (это библиотека, а не отдельный сервис), но хранит данные на диске вне heap.
-
-**Почему именно оно:**
-- **State не ограничен объёмом RAM** — данные лежат на диске, поэтому можно держать состояние больше доступной памяти.
-- **Высокая производительность на запись** — LSM-tree оптимизирован под write-heavy нагрузку, типичную для стриминга.
-- **Встроенное сжатие** — экономит место на диске.
-
-**Тюнинг** выполняют через `RocksDBConfigSetter` — например, чтобы ограничить размер block cache, если RocksDB занимает слишком много памяти:
-
-```java
-public class CustomRocksDBConfig implements RocksDBConfigSetter {
-    @Override
-    public void setConfig(String storeName, Options options, Map<String, Object> configs) {
-        BlockBasedTableConfig tableConfig = new BlockBasedTableConfig();
-        tableConfig.setBlockCacheSize(50 * 1024 * 1024L);
-        options.setTableFormatConfig(tableConfig);
-    }
-}
+```text
+JVM-приложение поддерживает persistent key-value store объёмом 12 ГиБ на инстанс при heap 2
+ГиБ. Диск вмещает состояние. RSS процесса растёт вместе с числом открытых store. Какой backend
+обычно используется и какие ресурсы нужно учитывать?
 ```
+
+RocksDB является встроенным LSM-хранилищем и стандартным backend для persistent state stores Kafka Streams в примерах. Файлы состояния находятся на локальном диске. Объём данных может превышать JVM heap, поскольку RocksDB также использует нативную память и файловый кеш ОС.
+
+Записи накапливаются в memtables, затем попадают в SST-файлы. Compaction переписывает файлы, освобождает место и влияет на нагрузку на диск. Сжатие может уменьшать объём файлов ценой CPU. Число открытых stores и задач влияет на число кешей и memtables. Поэтому для условия с heap 2 ГиБ проверяют также RSS, block cache, write buffers, page cache, диск и метрики compaction.
+
+Через `rocksdb.config.setter` можно подключить `RocksDBConfigSetter`. Вариант для общего бюджета использует один `org.rocksdb.Cache` для stores и один `WriteBufferManager`. Setter настраивает текущий `BlockBasedTableConfig` и `Options`, а владелец общих нативных объектов закрывает их после завершения всех пользователей. Один лимит block cache произвольно выбранного store не ограничивает RSS процесса. [Управление памятью Kafka Streams 3.6](https://kafka.apache.org/36/streams/developer-guide/memory-mgmt/).
 
 ## Q18. (!) Changelog topic — для чего?
 
-Changelog-топик — это механизм, который делает локальный (и потенциально теряемый при падении инстанса) state store отказоустойчивым. Каждый persistent state store зеркалируется в свой **changelog topic** в Kafka: любое изменение в store сначала пишется в этот топик.
-
-```
-my-app-store-changelog (compacted topic)
-  - key1 → value1
-  - key2 → value2
-  - key1 → value3  (last write wins)
+```text
+Активная задача потеряла локальный store. В Kafka доступны записи changelog её раздела в
+порядке offset: (a, 1), (b, 2), (a, 3), (b, null). Исходный топик хранится по ограниченному
+retention. Как восстановить логическое содержимое store?
 ```
 
-**Зачем это нужно:**
-- **При сбое инстанса** — новый владелец партиции восстанавливает state, перечитывая changelog с начала.
-- **При scale-up** — новый инстанс читает свою партицию changelog, чтобы поднять локальный store.
+Changelog записывает изменения журналируемого store в Kafka. Состояние восстанавливают из соответствующей партиции changelog и, если есть, пригодной локальной копии с её позицией. Физическая запись в store и отправка в Kafka могут буферизоваться. Порядок вида «сначала подтверждён Kafka, затем локальная запись» нельзя считать контрактом каждой операции.
 
-**Почему changelog — compacted topic:** log compaction хранит только последнее значение для каждого ключа, поэтому топик не растёт бесконечно (старые версии ключа удаляются) и восстановление не нужно проигрывать всю историю изменений.
+При проигрывании записей из условия ключ `a` обновится до 3, а `b` будет удалён. При наличии локальной копии читается нужный хвост. При её потере задача восстанавливается из доступной истории журнала, которая могла уже пройти compaction.
 
-**Компромисс:** чем больше state, тем больше места он занимает в Kafka и тем дольше восстановление при failover. Это цена за то, что отказоустойчивость работает «из коробки», без внешнего хранилища.
+Compaction работает асинхронно. В журнале временно могут быть несколько значений одного ключа и tombstones. У оконных changelog есть также удаление по retention, а ключ содержит информацию об окне. Отдельный внутренний changelog нужен не всегда. Например, исходный топик может служить журналом исходной таблицы, а у store с отключённым logging автоматическое восстановление из собственного changelog отсутствует. [Восстановление по changelog](https://kafka.apache.org/36/streams/architecture/), [Log compaction](https://kafka.apache.org/36/documentation.html#compaction).
 
 ## Q19. (!) Что такое Interactive Queries?
 
-`Interactive Queries` — это возможность **читать содержимое state stores напрямую** из своего приложения, минуя Kafka и не отправляя результат в выходной топик. То есть состояние, которое Kafka Streams и так держит для агрегаций, становится доступным как обычное key-value хранилище для запросов извне (например, из REST-эндпоинта).
+```text
+В приложении A и B запуск с одним application.id, у каждого задан свой application.server. Ключ
+alice находится в активной партиции store totals на B. HTTP-запрос с alice попал на A. Как
+прочитать значение без отдельной БД и как попасть на нужный instance?
+```
+
+Interactive Queries дают приложению доступ на чтение к локальной части материализованного состояния. `queryMetadataForKey()` помогает найти владельца по ключу и сериализатору. Для удалённого вызова приложение само реализует транспорт и обработчик. Настройка `application.server` публикует адрес, но не запускает HTTP-сервер.
 
 ```java
-KafkaStreams streams = ...;
-streams.start();
-
-// Получить store
-ReadOnlyKeyValueStore<String, Long> store = streams.store(
-    StoreQueryParameters.fromNameAndType("my-store", QueryableStoreTypes.keyValueStore())
+KeyQueryMetadata metadata = streams.queryMetadataForKey(
+    "totals", "alice", Serdes.String().serializer()
 );
+HostInfo owner = metadata.activeHost();
 
+// На активном владельце после готовности store:
+ReadOnlyKeyValueStore<String, Long> store = streams.store(
+    StoreQueryParameters.fromNameAndType("totals", QueryableStoreTypes.keyValueStore())
+);
 Long value = store.get("alice");
 ```
 
-**Подводный камень — распределённость:** state шардирован между инстансами, и на конкретном инстансе лежит только часть ключей. Поэтому нужный ключ может оказаться на соседнем инстансе. Найти, где он находится, помогает `streams.metadataForKey("my-store", key)` — дальше запрос проксируют на нужный инстанс (обычно по HTTP).
-
-**Сценарий применения:** само Kafka Streams приложение становится **читаемым хранилищем** (как in-memory БД) — можно отдавать актуальные агрегаты по REST без отдельной базы данных под результаты.
+На A запрос направляется на B, где выполняется `store.get("alice")`. Во время rebalance метаданные могут быть временно недоступны или устареть, а store может быть ещё не готов. Обработчик проверяет доступность адреса, обновляет маршрутизацию при смене владельца и соблюдает свой дедлайн. Чтение standby требует явной настройки и допускает устаревшее значение. [Interactive Queries, Kafka 3.6](https://kafka.apache.org/36/streams/developer-guide/interactive-queries/), [KafkaStreams API 3.6.2](https://kafka.apache.org/36/javadoc/org/apache/kafka/streams/KafkaStreams.html).
 
 ## Q20. (!) Чем event time отличается от processing time?
 
-Это вопрос о том, **какое время** использовать для оконных операций — момент, когда событие реально произошло, или момент, когда приложение его обрабатывает. Выбор напрямую влияет на корректность агрегаций при задержках и пересортировке событий.
-
-- **Event time** — timestamp самого события (из Kafka record или из payload). Окна нарезаются по реальному времени события, поэтому результат не зависит от того, когда и в каком порядке события дошли до приложения.
-- **Processing time** — wall-clock, текущее время обработки. Проще, но результат становится недетерминированным: при задержке или повторной обработке события попадут в другие окна.
-
-По умолчанию Kafka Streams работает в **event time** — берёт timestamp из Kafka record. Чтобы перейти на processing time, подменяют timestamp extractor на `WallclockTimestampExtractor`:
-
-```java
-Properties props = new Properties();
-props.put(StreamsConfig.DEFAULT_TIMESTAMP_EXTRACTOR_CLASS_CONFIG,
-    WallclockTimestampExtractor.class); // processing time
+```text
+Топик использует CreateTime, продюсер задаёт timestamp события. Заказ произошёл в 12:04:50 UTC,
+обработан в 12:07:10. Сравните выбор окна по 5 минут с меткой записи и с часами обработки.
+Отдельно учтите, что grace и уже наблюдавшееся время task влияют на приём записи.
 ```
+
+Event time описывает момент самого события. В условии метка 12:04:50 назначает окно `[12:00, 12:05)`. Будет ли событие учтено, зависит ещё от наблюдаемого времени оператора и grace. Порядок доставки поэтому может влиять на итог даже при выборе event time.
+
+Processing time берёт часы приложения при обработке. Для метки 12:07:10 это окно `[12:05, 12:10)`. При повторном чтении событие может попасть в другое окно. У Kafka есть и третья возможность: при `LogAppendTime` метку записи проставляет брокер при добавлении в лог.
+
+Стандартный `FailOnInvalidTimestamp` использует timestamp записи. Его смысл зависит от настроек топика и продюсера. Для времени приложения можно поставить `WallclockTimestampExtractor` через `StreamsConfig.DEFAULT_TIMESTAMP_EXTRACTOR_CLASS_CONFIG`. Он берёт часы в момент извлечения timestamp. Оконный оператор по-прежнему получает метки от обработанных записей и не продвигает stream-time одним лишь течением часов. [Время в Kafka Streams](https://kafka.apache.org/36/streams/core-concepts/), [Настройка timestamp extractor](https://kafka.apache.org/36/streams/developer-guide/config-streams/).
 
 ## Q21. Зачем нужен `TimestampExtractor`?
 
-`TimestampExtractor` — интерфейс, который определяет, **откуда Kafka Streams берёт timestamp каждой записи** для оконных операций. По умолчанию используется timestamp самой Kafka-записи, но его можно переопределить своей реализацией.
+```text
+В Kafka Streams 3.6.2 значение Order десериализуется на входе. В payload eventTimeMs = 1 000,
+timestamp Kafka record = 4 000, partitionTime = 5 000. Контракт приложения требует eventTimeMs.
+Что поменять и повлияет ли это на уже сохранённую запись в Kafka?
+```
+
+`TimestampExtractor` возвращает timestamp в миллисекундах для записи, которую обрабатывает топология. При контракте из условия он вернёт 1 000. Kafka record сохранит исходную метку 4 000. `partitionTime` передаётся как контекст уже наблюдённого времени этой партиции и может быть неизвестным.
 
 ```java
-public class CustomExtractor implements TimestampExtractor {
+public class OrderTimestamp implements TimestampExtractor {
     @Override
     public long extract(ConsumerRecord<Object, Object> record, long partitionTime) {
-        Order order = (Order) record.value();
-        return order.eventTime; // из payload, не из Kafka
+        if (!(record.value() instanceof Order order) || order.eventTimeMs() < 0) {
+            throw new IllegalArgumentException("Missing or invalid order event time");
+        }
+        return order.eventTimeMs();
     }
 }
 ```
 
-**Сценарий применения:** кастомный extractor нужен, когда настоящий event time лежит внутри payload (поле `eventTime` в объекте), а не в метаданных Kafka-записи. Так окна нарезаются по бизнес-времени события, а не по времени его публикации в Kafka.
+В этом примере топик содержит только валидные события `Order`. Ошибка для tombstone, неверного типа или отрицательной метки задана намеренно. Для другого топика политику выбирают по его контракту. Например, отрицательный результат extractor пропускает запись с предупреждением. Извлекатель задаётся глобально или для конкретного source через `Consumed.withTimestampExtractor(...)`. [TimestampExtractor API 3.6.2](https://kafka.apache.org/36/javadoc/org/apache/kafka/streams/processor/TimestampExtractor.html).
 
 ## Q22. (!) Exactly-once семантика в Kafka Streams?
 
-Exactly-once гарантирует, что каждое событие повлияет на результат **ровно один раз**, даже при сбоях и повторной обработке — без дублей и без потерь. В Kafka Streams (с 0.11+) это достигается за счёт **транзакций Kafka**: чтение offset-а, обновление state и запись в выходной топик происходят атомарно — либо всё фиксируется вместе, либо ничего.
+```text
+Kafka Streams 3.6.2, Kafka 3.6.2, один Kafka-кластер, processing.guarantee=exactly_once_v2. До
+сбоя задача прочла offset 42, изменила logged store, произвела Kafka-результат и отправила HTTP
+POST. Получатель мог выполнить команду, ключ идемпотентности не задан. Последний сохранённый
+offset группы указывает на 42, входная запись доступна. Брокер отменил незавершённую
+транзакцию. Потребитель выхода читает с read_committed. Что произойдёт при успешном повторе?
+```
+
+При `processing.guarantee=exactly_once_v2` Streams фиксирует в одной Kafka-транзакции выходные записи, изменения changelog и offsets потребления. Код обработки может запуститься повторно. Атомарность относится к фиксации эффекта в Kafka и восстановлению журналируемого состояния, а видимость только зафиксированных записей требует `read_committed`.
 
 ```java
 props.put(StreamsConfig.PROCESSING_GUARANTEE_CONFIG, StreamsConfig.EXACTLY_ONCE_V2);
 ```
 
-**Почему гарантия именно сквозная (end-to-end):**
-- Цепочка Kafka source → обработка → Kafka sink целиком exactly-once: при откате транзакции откатываются и записи в выходной топик, и сдвиг offset-а.
-- Гарантия распространяется и на state stores — обновления changelog тоже входят в транзакцию, поэтому состояние не разъезжается с выходными данными.
+В условии транзакция отменена. Потребитель `read_committed` не увидит её результат, а входной offset 42 будет обработан заново при восстановлении с прежней позиции. Локальный store приводит состояние в соответствие с зафиксированным changelog. После успешного повтора новый Kafka-результат станет видимым.
 
-**Компромисс:** транзакции стоят примерно 5–15% throughput. Альтернатива — `at_least_once` (режим по умолчанию): быстрее, но при повторной обработке возможны дубликаты, которые downstream должен уметь переварить (идемпотентность).
+HTTP-вызов не участвует в транзакции. Если внешний сервис успел принять команду до сбоя, повтор может вызвать её второй раз. Для такого эффекта используют внешний контракт идемпотентности, например стабильный идентификатор команды с уникальным сохранением результата на стороне получателя. Два разных offsets с одинаковым бизнес-событием остаются двумя входными записями до бизнес-дедупликации.
+
+Транзакции появились в Kafka 0.11. Для EOS v2 у клиента 3.6.2 нужны брокеры 2.5+ с поддержкой нужного протокола. По умолчанию применяется `at_least_once`: результат, записанный до фиксации offsets, может повториться после сбоя. Оверхед EOS зависит от нагрузки, настроек коммита и брокеров. [Processing guarantee, Kafka 3.6](https://kafka.apache.org/36/streams/developer-guide/config-streams/#processing-guarantee).
 
 ## Q23. Зачем нужны Standby replicas?
 
-Standby-реплики ускоряют восстановление после сбоя. Проблема, которую они решают: без них новый владелец партиции при failover должен заново вычитать весь changelog, и при большом state это занимает минуты простоя.
+```text
+Три процесса с одним application.id, num.standby.replicas=1. После сбоя активного процесса
+пригодная копия его store живёт на другом процессе и отстаёт от доступной границы
+восстановления на 800 записей. Что даёт эта копия и чего ожидать до возобновления обработки?
+```
+
+`num.standby.replicas` задаёт желаемое число резервных копий состояния для stateful-задач, когда хватает процессов. Standby догоняет по changelog и занимает ресурсы на другом экземпляре приложения. Он не выполняет основную топологию для параллельного выпуска выходных результатов той же задачи.
 
 ```java
 props.put(StreamsConfig.NUM_STANDBY_REPLICAS_CONFIG, 1);
 ```
 
-С включёнными standby другой инстанс заранее держит **горячую копию** state store, постоянно подтягивая changelog в фоне. Поэтому при падении основного владельца takeover происходит почти мгновенно — читать changelog с нуля не нужно.
-
-**Компромисс:** выше доступность и быстрее failover, но больше потребляемых ресурсов (диск и трафик на поддержание копий).
+В условии у пригодного процесса уже есть основа store. Если задача перейдёт к нему, потребуется дочитать недостающий хвост, включая указанные 800 записей при неизменной границе. Останутся задержки обнаружения сбоя, назначения задачи и восстановления. Если отставание выросло или пригодная копия потеряна, время увеличится. Репликация changelog на брокерах и standby в процессах Streams решают разные задачи. [Standby и восстановление задач](https://kafka.apache.org/36/streams/architecture/).
 
 ## Q24. (!) Что происходит при сбое instance?
 
-При падении инстанса срабатывает тот же механизм, что и у обычных Kafka-консьюмеров, плюс восстановление состояния:
+```text
+Kafka Streams 3.6.2, два процесса с одним application.id, одна stateful-задача на каждую из
+двух входных партиций. A падает без close(), B доступен. Для задачи A у B нет локальной копии,
+changelog доступен, последний committed offset для входной партиции указывает на 42. Как
+возобновится работа?
+```
 
-1. Kafka **обнаруживает** мёртвого консьюмера — он перестаёт слать heartbeat, и срабатывает session timeout.
-2. **Rebalance** — партиции упавшего инстанса перераспределяются между живыми.
-3. Новый владелец партиции **поднимает state**, перечитывая changelog-топик этого store.
-4. Восстановив состояние, инстанс **продолжает обработку** с того места, где остановился предыдущий.
+При недоступности A координатор группы обнаруживает потерю участника по таймауту, если участник не вышел из группы штатно. После перераспределения задачи B поднимает её локальное состояние из соответствующего changelog. Затем B продолжает чтение входной партиции с зафиксированного offset 42. Это позиция следующей записи, а не обязательно последнее событие, которое A успел обработать.
 
-**Главный фактор времени восстановления — размер state:** чем больше состояние, тем дольше проигрывается changelog. Именно поэтому существуют standby replicas (Q23) — они держат состояние уже готовым и сводят простой к минимуму.
+Если A уже обработал запись 42, но не зафиксировал соответствующий offset, она будет обработана повторно. Видимость первого результата зависит от режима обработки и исхода транзакции. Для оставшихся задач паузы зависят от перераспределения, состояния группы и готовности процессов.
+
+Длительность восстановления включает обнаружение сбоя, rebalance и restore. На restore влияют объём чтения, скорость Kafka и локального хранилища, наличие checkpoint и отставание standby, если копия существует. [Архитектура Kafka Streams 3.6](https://kafka.apache.org/36/streams/architecture/).
 
 ## Q25. (!) Что такое ksqlDB?
 
-`ksqlDB` — это SQL-слой поверх Kafka Streams: вы описываете потоковую обработку **декларативными SQL-запросами**, а ksqlDB транслирует их в топологию Kafka Streams и выполняет. Java-код писать не нужно — то же самое, что вы делали бы DSL-операциями, выражается через `CREATE STREAM`/`CREATE TABLE` и `SELECT`.
+```text
+У аналитика есть Kafka-топик orders с JSON (id, amount, user_id). Нужно задать пятиминутные
+суммы по user_id в SQL, вывести обновления и сохранить результаты для downstream. Какой процесс
+выполняет запросы и где работает Kafka Streams?
+```
+
+ksqlDB Server принимает SQL-подобные запросы. Длительные преобразования и агрегации выполняются как топологии Kafka Streams в процессе сервера. Пример ниже создаёт исходный stream над существующим топиком и материализованный оконный результат. Клиент может подписаться на изменения push-запросом.
 
 ```sql
 CREATE STREAM orders (id INT, amount DOUBLE, user_id VARCHAR)
@@ -589,69 +623,61 @@ CREATE TABLE total_per_user AS
   SELECT user_id, SUM(amount) AS total
   FROM orders
   WINDOW TUMBLING (SIZE 5 MINUTES)
-  GROUP BY user_id;
+  GROUP BY user_id
+  EMIT CHANGES;
 
 SELECT * FROM total_per_user EMIT CHANGES;
 ```
 
-**ksqlDB Server** — это процесс, который принимает и выполняет ksql-запросы. Под капотом каждый такой запрос превращается в обычное Kafka Streams приложение, поэтому ksqlDB наследует все его свойства (state stores, exactly-once, масштабирование через партиции).
-
-**Сценарии применения:** простые трансформации и агрегации без написания Java, BI и аналитика поверх потоков, low-code stream processing для тех, кто знает SQL, но не хочет погружаться в DSL.
+Для двух обработанных заказов одного клиента на 10 и 20 в одном окне итоговая сумма будет 30. Время записи или указанная колонка timestamp влияют на выбор окна. CTAS держит persistent query и пишет результат в выходной топик, а отдельный `SELECT ... EMIT CHANGES` отдаёт изменения клиенту. Может быть видно несколько промежуточных сумм. Pull-запрос возвращает доступное текущее состояние и имеет свои допустимые формы. Processing guarantee зависит от настроек сервера и запроса. [Виды запросов ksqlDB](https://docs.confluent.io/platform/current/ksqldb/concepts/queries.html), [CREATE TABLE AS SELECT](https://docs.confluent.io/platform/current/ksqldb/developer-guide/ksqldb-reference/create-table-as-select.html).
 
 ## Q26. (!) Kafka Streams vs Flink — когда что?
 
-Оба инструмента решают stateful stream processing, но в разных весовых категориях. Грубое правило: Kafka Streams выбирают за **простоту эксплуатации**, когда вся обработка крутится вокруг Kafka; Flink — за **мощность** (низкая latency, богатый state, любые источники), когда сложность кластера оправдана.
+```text
+Система A обогащает события между топиками Kafka, команда уже поддерживает JVM-сервисы. Системе
+B нужны паттерны последовательностей событий и чтение файлового источника через коннектор,
+команда готова поддерживать runtime обработки. Как выбрать платформу для каждой системы?
+```
 
-| Критерий | Kafka Streams | Flink |
-|----------|---------------|-------|
-| Source | Только Kafka | Любой |
-| Развёртывание | Library (как K8s pod) | Cluster |
-| Latency | Низкая (~10-100ms) | Очень низкая (<10ms) |
-| Throughput | Высокий | Очень высокий |
-| Stateful | Через RocksDB + changelog | Богатый state API |
-| Эксплуатация | Простая (микросервис) | Сложнее (cluster ops) |
-| Языки | Java, Scala | Java, Scala, Python (PyFlink) |
-| Экосистема | Confluent + open-source | Богатая |
+Для A естественен Kafka Streams: команде достаточно деплоя приложения и Kafka, а DSL покрывает нужное обогащение. Следует проверить партиционирование, объём состояния, восстановление и требования к согласованности.
 
-**Kafka Streams — когда:**
-- Источник и sink — Kafka
-- Нужна простота развёртывания
-- Микросервисная архитектура
-- Не требуются предельно низкие latencies
+Для B Flink даёт каталог коннекторов, управляемое состояние, таймеры и библиотеку CEP для шаблонов в потоках. Это сокращает объём собственной логики, если команда уже готова эксплуатировать runtime заданий и инфраструктуру checkpoints.
 
-**Flink — когда:**
-- Сложные joins, CEP
-- Очень низкая latency (<10ms)
-- Источники/sinks — не только Kafka
-- Огромный state, нужен fine-grained-контроль
+| Критерий | Kafka Streams 3.6 | Flink 2.2 |
+|---|---|---|
+| Вход и выход | Kafka в топологии | Поддерживаемые коннекторы |
+| Модель деплоя | Отдельные экземпляры JVM-приложения | Flink jobs в runtime обработки |
+| Состояние | Stores задач, восстановление из Kafka для журналируемых stores | Управляемое состояние и checkpoints |
+| CEP | Паттерны можно реализовать процессорами и state stores | FlinkCEP |
+| Параллелизм | Ограничен числом активных задач по партициям в под-топологии | Задаётся операторам с учётом источника и ограничений состояния |
+
+Фиксированного порога задержки для выбора нет. Сравнивают end-to-end latency под соразмерной нагрузкой, всплески, время восстановления и гарантии конкретного sink. [Kafka Streams Architecture](https://kafka.apache.org/36/streams/architecture/), [FlinkCEP 2.2](https://nightlies.apache.org/flink/flink-docs-release-2.2/docs/libs/cep/).
 
 ## Q27. (!) Где Kafka Streams в production?
 
-Реальные примеры использования (полезно назвать пару на собеседовании):
+```text
+В production нужны фильтрация и преобразование Kafka-топиков, локальные агрегаты и доставка
+событий другим сервисам. В отдельном сценарии приложение отправляет платёжный HTTP-запрос. Где
+применима библиотека, а где потребуются отдельные гарантии?
+```
 
-- **Confluent (создатели)** — внутренние сервисы.
-- **LinkedIn** — множество сценариев (Kafka родом именно из LinkedIn).
-- **Uber** — fraud detection, real-time pricing.
-- **Pinterest, Airbnb, Slack** — event-driven сервисы.
-- **Банки (Goldman Sachs, ING)** — оценка рисков, fraud.
-- **Walmart** — управление supply chain.
+Публичный пример из LINE описывает применение Kafka Streams во внутреннем конвейере доставки сообщений, в том числе для преобразования и маршрутизации событий в Kafka. Архитектурный вопрос на собеседовании можно разбирать через входные топики, выходы для потребителей и владение приложением. [Инженерный разбор LINE](https://engineering.linecorp.com/en/blog/applying-kafka-streams-for-internal-message-delivery-pipeline/).
 
-Закономерность: Kafka Streams особенно прижился в **банках и финтехе**, и причина в сочетании двух свойств — простота развёртывания (обычный микросервис вместо отдельного кластера) и exactly-once для денежных операций, где дубли недопустимы.
+Другие подходящие сценарии: обогащение заказа справочником, материализация счётчиков и подготовка сигналов риска. Kafka Streams может надёжно выпускать Kafka-события с настройкой EOS. Эффект внешнего платёжного запроса имеет собственный контракт. Даже если передать его как команду из транзакционного выходного топика, обработчику нужна защита от повтора бизнес-операции. См. Q22.
 
 ## Q28. Какие минусы Kafka Streams?
 
-Большинство ограничений — обратная сторона его главного достоинства: «всё через Kafka и без отдельного кластера».
+```text
+Проекту нужны вход Kafka и чтение файлов, сложные последовательности событий, 800 ГиБ состояния
+и удвоение числа pod при шести партициях единственного входного топика. Какие ограничения Kafka
+Streams придётся учесть при таком проектировании?
+```
 
-1. **Только Kafka** — нельзя напрямую читать из других источников (БД, файлы); всё должно сначала попасть в топик.
-2. **State привязан к локальному диску** — RocksDB растёт вместе с состоянием, за местом нужно следить.
-3. **Rebalance при scale up/down** — при изменении числа инстансов обработка на время приостанавливается.
-4. **Сложнее дебажить** — обработка распределена по инстансам, единого места с полной картиной нет.
-5. **CEP беднее, чем у Flink** — сложный complex event processing выразить тяжелее.
-6. **ksqlDB ограниченнее** Java/Scala API — не всё, что можно в DSL, доступно в SQL.
-7. **По сути только JVM** — Java и Scala (через JVM API); Python-клиента нет.
-8. **Менее зрел для очень больших масштабов** — на экстремальных нагрузках обычно выигрывает Flink.
+В примере с единственным топиком максимум шесть активных задач этой под-топологии. Удвоение количества pod сверх этого числа не добавит параллелизма. Чтобы читать файлы, нужен отдельный источник доставки данных в Kafka. Для сложного распознавания последовательностей понадобится логика на DSL и Processor API или движок с готовым CEP.
 
-**Вывод:** Kafka Streams — отличный выбор для **event-driven микросервисов** поверх Kafka, но не универсальный инструмент general-purpose stream processing на любые источники и нагрузки.
+Состояние требует локального диска и ресурсов Kafka для журналирования. Для общего объёма 800 ГиБ важны распределение по ключам, размер крупнейшей задачи, запас на compaction, стоимость standby и время восстановления. Изменение группы вызывает перераспределение. Паузы зависят от перехода задач и готовности их состояния. Диагностику ведут по лагу партиций, времени restore, метрикам tasks и локальных stores.
+
+Библиотека ориентирована на JVM. ksqlDB предоставляет другие интерфейсы поверх Kafka Streams, с собственным набором операций. Ограничение по масштабу нужно считать по топологии и нагрузке. Один крупный production workload не даёт общего правила выбора движка. [Архитектура Kafka Streams 3.6](https://kafka.apache.org/36/streams/architecture/), [ksqlDB Queries](https://docs.confluent.io/platform/current/ksqldb/concepts/queries.html).
 
 ## See also
 
