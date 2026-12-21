@@ -23,6 +23,8 @@ updated: "2026-04-25"
 
 **`Gradle`** и **`Maven`** — два основных инструмента сборки в экосистеме `Java`/`JVM`. `Maven` — стандарт де-факто с конвенциональным подходом и XML-конфигурацией (`pom.xml`). `Gradle` — более современный инструмент с `Groovy`/`Kotlin` DSL, инкрементальной сборкой и гибкой моделью задач. Знание обоих инструментов — обязательное требование для backend-разработчиков и [проектировщиков CI/CD пайплайнов](../cicd/pipeline-design-interview.md).
 
+Базовые версии для разбора: Maven 3.10.3 и Gradle 9.9.4. Примеры Spring Boot 3.3.0 используют Gradle 8.7 и JDK 21. Версии учебных зависимостей закреплены для примеров.
+
 ## Полезные ссылки
 
 ### Официальная документация
@@ -37,6 +39,23 @@ updated: "2026-04-25"
 - [Spring with Maven BOM (Baeldung)](https://www.baeldung.com/spring-maven-bom) — использование `BOM` в `Spring`
 - [Gradle Build Cache (Baeldung)](https://www.baeldung.com/gradle-build-cache) — кэширование сборки в `Gradle`
 - [Writing Custom Gradle Plugins (Baeldung)](https://www.baeldung.com/gradle-create-plugin) — написание плагинов `Gradle`
+
+- [Версии Maven](https://maven.apache.org/docs/history)
+- [Maven: механизм зависимостей](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
+- [Maven: настройки зеркал](https://maven.apache.org/guides/mini/guide-mirror-settings.html)
+- [Maven: reactor](https://maven.apache.org/guides/mini/guide-multiple-modules.html)
+- [Maven: воспроизводимые сборки](https://maven.apache.org/guides/mini/guide-reproducible-builds.html)
+- [Версии Gradle](https://gradle.org/releases/)
+- [Gradle: ленивая конфигурация задач](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html)
+- [Gradle: Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html)
+- [Gradle: кэширование outputs](https://docs.gradle.org/current/userguide/build_cache.html)
+- [Gradle: Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html)
+- [Gradle: Version Catalogs](https://docs.gradle.org/current/userguide/version_catalogs.html)
+- [Gradle: precompiled script plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_precompiled.html)
+- [Gradle: составные сборки](https://docs.gradle.org/current/userguide/composite_builds.html)
+- [Gradle: публикация](https://docs.gradle.org/current/userguide/publishing_maven.html)
+- [Gradle: фиксирование версий](https://docs.gradle.org/current/userguide/dependency_locking.html)
+- [Gradle: проверка зависимостей](https://docs.gradle.org/current/userguide/dependency_verification.html)
 
 ## Содержание
 
@@ -107,7 +126,7 @@ updated: "2026-04-25"
 
 - **Стандартная структура проекта** — все `Maven`-проекты выглядят одинаково, и любой разработчик сразу понимает, где что лежит
 - **Управление зависимостями** — библиотеки и их транзитивные зависимости скачиваются автоматически из репозитория по координатам, а не складываются руками
-- **Воспроизводимая сборка** — одна и та же команда даёт одинаковый результат на любой машине и на CI
+- **Основа воспроизводимой сборки**: общая конфигурация и команды. Для побайтного совпадения дополнительно фиксируют версии зависимостей и плагинов, JDK и параметры архивов, например `project.build.outputTimestamp`
 - **Единый жизненный цикл** — фиксированные фазы `compile` → `test` → `package` → `deploy`, одинаковые во всех проектах
 
 Стандартная структура проекта:
@@ -127,50 +146,39 @@ my-project/
 
 ## Q2. (!) Какова структура файла pom.xml?
 
-**`pom.xml`** (Project Object Model) — центральный конфигурационный файл `Maven`-проекта. В нём описано всё, что `Maven` должен знать о проекте: его координаты, зависимости, плагины и настройки сборки. По сути `pom.xml` — это декларативная модель проекта, а не скрипт сборки.
+`pom.xml` описывает модель проекта. Maven читает из него координаты, зависимости, плагины и настройки сборки.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0">
     <modelVersion>4.0.0</modelVersion>
-
-    <!-- Координаты проекта (GAV) -->
-    <groupId>com.example</groupId>
-    <artifactId>my-app</artifactId>
-    <version>1.0.0-SNAPSHOT</version>
-    <packaging>jar</packaging>
-
-    <!-- Наследование от родительского POM -->
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
         <version>3.3.0</version>
+        <relativePath/>
     </parent>
-
-    <!-- Свойства -->
+    <groupId>example.training</groupId>
+    <artifactId>catalog-app</artifactId>
+    <version>1.0.0-SNAPSHOT</version>
+    <packaging>jar</packaging>
     <properties>
         <java.version>21</java.version>
-        <lombok.version>1.18.32</lombok.version>
     </properties>
-
-    <!-- Зависимости -->
     <dependencies>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-web</artifactId>
         </dependency>
     </dependencies>
-
-    <!-- Управление версиями зависимостей -->
-    <dependencyManagement>...</dependencyManagement>
-
-    <!-- Плагины сборки -->
-    <build>
-        <plugins>...</plugins>
-    </build>
-
-    <!-- Профили -->
-    <profiles>...</profiles>
+    <profiles>
+        <profile>
+            <id>ci</id>
+            <properties>
+                <build.environment>ci</build.environment>
+            </properties>
+        </profile>
+    </profiles>
 </project>
 ```
 
@@ -188,13 +196,26 @@ my-project/
 
 ## Q3. (!) Опишите жизненный цикл сборки Maven
 
+```bash
+mvn clean package
+mvn package
+mvn site
+```
+
+```mermaid
+flowchart LR
+    A["Maven 3.x. Проект с packaging jar и стандартными привязками"]
+    B["Вызов из корня: mvn clean package"]
+    A --> B
+```
+
 Жизненный цикл `Maven` — это упорядоченная последовательность фаз, через которые проходит сборка. Всего встроено **три независимых цикла**:
 
 1. **`clean`** — очистка артефактов предыдущей сборки
 2. **`default`** — основной цикл: компиляция, тесты, упаковка, деплой
 3. **`site`** — генерация документации проекта
 
-Циклы независимы: вызов фазы одного цикла не запускает фазы другого (поэтому пишут `mvn clean package` — две команды для двух циклов).
+Циклы независимы: вызов фазы одного цикла не запускает фазы другого (поэтому пишут `mvn clean package` с двумя фазами из разных циклов в одном вызове).
 
 ```mermaid
 graph LR
@@ -213,7 +234,7 @@ graph LR
     end
 ```
 
-**Ключевое правило:** при вызове фазы выполняются **все предшествующие фазы того же цикла**. Например, `mvn package` сначала прогонит `validate` → `compile` → `test` и только потом `package`. Поэтому нельзя «просто упаковать» без компиляции и тестов — для этого тесты отключают флагом (`-DskipTests`).
+При вызове фазы Maven проходит её и предыдущие фазы того же цикла. Работу выполняют привязанные цели. Автоматические привязки зависят от `packaging`, дополнительные задаются в POM. Так, `mvn package` у стандартного `jar`-проекта проходит компиляцию, тестирование и упаковку. `-DskipTests` меняет поведение поддерживающих этот параметр тестовых плагинов. Например, Surefire пропускает запуск unit-тестов, при этом компиляция тестов остаётся в плане.
 
 ```bash
 # Очистить и собрать пакет, пропуская тесты
@@ -222,7 +243,7 @@ mvn clean package -DskipTests
 # Установить в локальный репозиторий
 mvn clean install
 
-# Запустить только тесты
+# Пройти default lifecycle до фазы test включительно
 mvn test
 
 # Задеплоить в удалённый репозиторий
@@ -231,11 +252,24 @@ mvn clean deploy
 
 ## Q4. Что такое фаза (phase) и цель (goal) в Maven?
 
-Коротко: **фаза — это «когда», цель — это «что» делается».**
+```text
+Обе копии используют одинаковый POM, стандартные привязки jar и maven-compiler-plugin.
+src/main/java/demo/App.java и src/main/resources/application.properties существуют.
+Каталог target отсутствует. Дополнительных executions и форка lifecycle в цели нет.
+```
+
+```mermaid
+flowchart LR
+    P["Maven 3.x. Проект jar; в src/main/resources есть application.properties"]
+    P --> A["Чистая копия A: mvn compile"]
+    P --> B["Чистая копия B: mvn compiler:compile"]
+```
+
+Фаза задаёт этап сборки, а цель задаёт выполняемое действие плагина.
 
 **Фаза (phase)** — этап жизненного цикла. Сама по себе фаза работы не выполняет, она лишь точка в последовательности, к которой что-то привязано.
 
-**Цель (goal)** — конкретная задача плагина (компиляция, запуск тестов, упаковка в JAR). Именно цели делают реальную работу. Один плагин может содержать несколько целей, и каждая цель **привязывается к фазе** — когда `Maven` доходит до фазы, он запускает все привязанные к ней цели.
+**Цель (goal)** выполняет действие плагина, например компиляцию или упаковку JAR. Плагин может предоставлять несколько целей. При достижении фазы Maven запускает цели, которые к ней привязаны.
 
 ```mermaid
 graph TD
@@ -264,7 +298,13 @@ mvn compile
 
 ## Q5. Какие стандартные фазы входят в default lifecycle?
 
-Полный `default` lifecycle содержит 23 фазы, но на собеседовании важно знать ключевые и их **порядок** — он определяет, что выполнится при вызове любой фазы. Наиболее важные:
+```text
+Maven 3.x, packaging jar. В POM привязаны обе цели Failsafe.
+Две команды выполняются по отдельности: mvn install и mvn deploy.
+Локальный репозиторий и удалённый distributionManagement настроены.
+```
+
+В Maven 3.x цикл `default` содержит 23 фазы. Их порядок определяет, какие этапы пройдёт сборка при заданной команде.
 
 | Фаза | Описание |
 |------|----------|
@@ -273,36 +313,33 @@ mvn compile
 | `test-compile` | Компиляция тестов |
 | `test` | Запуск unit-тестов (через `Surefire`) |
 | `package` | Упаковка в `JAR`/`WAR`/`EAR` |
-| `integration-test` | Запуск интеграционных тестов (через `Failsafe`) |
-| `verify` | Проверка качества пакета |
+| `integration-test` | Запуск интеграционных тестов, если привязана цель `failsafe:integration-test` |
+| `verify` | Проверки, привязанные к фазе, включая `failsafe:verify` при его настройке |
 | `install` | Установка в локальный репозиторий (`~/.m2/repository`) |
 | `deploy` | Публикация в удалённый репозиторий (`Nexus`, `Artifactory`) |
 
 ## Q6. (!) Как Maven управляет зависимостями?
 
-Зависимость задаётся **координатами** `groupId:artifactId:version`, а `Maven` сам находит её в репозитории, скачивает и кладёт в `classpath` вместе со всеми транзитивными зависимостями. Скачанное один раз кэшируется в локальном репозитории `~/.m2/repository` и переиспользуется во всех проектах — повторно из сети не качается.
+```xml
+<!-- settings.xml. В effective POM единственный удалённый репозиторий central.
+     example.training:util:1.0 ещё отсутствует в локальном репозитории. -->
+<mirrors>
+    <mirror>
+        <id>corp</id>
+        <mirrorOf>central</mirrorOf>
+        <url>https://repo.example.invalid/maven-public/</url>
+    </mirror>
+</mirrors>
+```
+
+Maven находит артефакт по координатам `groupId:artifactId:version` и добавляет его вместе с применимыми транзитивными зависимостями в нужные classpath. Локальный репозиторий обычно находится в `~/.m2/repository`. Политика обновлений и тип версии влияют на обращения к удалённым репозиториям.
 
 ```xml
 <dependencies>
-    <!-- Прямая зависимость -->
     <dependency>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-web</artifactId>
         <version>3.3.0</version>
-    </dependency>
-
-    <!-- Зависимость для тестов -->
-    <dependency>
-        <groupId>org.junit.jupiter</groupId>
-        <artifactId>junit-jupiter</artifactId>
-        <version>5.10.2</version>
-        <scope>test</scope>
-    </dependency>
-
-    <!-- Исключение транзитивной зависимости -->
-    <dependency>
-        <groupId>org.springframework.boot</groupId>
-        <artifactId>spring-boot-starter-web</artifactId>
         <exclusions>
             <exclusion>
                 <groupId>org.springframework.boot</groupId>
@@ -310,17 +347,16 @@ mvn compile
             </exclusion>
         </exclusions>
     </dependency>
+    <dependency>
+        <groupId>org.junit.jupiter</groupId>
+        <artifactId>junit-jupiter</artifactId>
+        <version>5.10.2</version>
+        <scope>test</scope>
+    </dependency>
 </dependencies>
 ```
 
-**Порядок поиска** зависимости — от ближнего к дальнему: сначала локальный кэш, затем корпоративное зеркало, в последнюю очередь публичный Maven Central. Это и ускоряет сборку, и даёт компании контроль над тем, какие артефакты попадают в проекты.
-
-```mermaid
-graph LR
-    P[Проект] --> L[Локальный ~/.m2]
-    L -->|не найдено| R[Корпоративный Nexus]
-    R -->|не найдено| C[Maven Central]
-```
+Maven сначала проверяет доступность артефакта в локальном репозитории. Список удалённых репозиториев определяется эффективными настройками и POM, включая активные профили. `mirrorOf` подставляет URL зеркала вместо URL сопоставленного репозитория. При `mirrorOf=central` Central заменяется зеркалом, поэтому отказ корпоративного URL сам по себе не запускает обращение к исходному URL. Корпоративный репозиторий может сам проксировать Central.
 
 Важные команды:
 
@@ -331,7 +367,7 @@ mvn dependency:tree
 # Показать эффективный POM (с наследованием)
 mvn help:effective-pom
 
-# Найти конфликты версий
+# Найти используемые необъявленные и объявленные неиспользуемые зависимости
 mvn dependency:analyze
 ```
 
@@ -352,35 +388,33 @@ mvn dependency:analyze
 - **`compile`** — нужна и при компиляции, и в рантайме (большинство библиотек)
 - **`provided`** — нужна для компиляции, но в рантайме её даст контейнер или платформа (Servlet API в Tomcat)
 - **`runtime`** — в коде на неё не ссылаются, но она нужна при запуске (JDBC-драйвер подхватывается по имени класса)
-- **`test`** — только для тестов, в production-артефакт не попадёт
+- **`test`** доступна в тестовом classpath. Состав архива определяет плагин упаковки
 
 Практические примеры:
 
 ```xml
-<!-- compile (по умолчанию) — нужна везде -->
+<!-- Фрагмент dependencies. Версии заданы явно. -->
 <dependency>
     <groupId>com.fasterxml.jackson.core</groupId>
     <artifactId>jackson-databind</artifactId>
+    <version>2.17.0</version>
 </dependency>
-
-<!-- provided — контейнер предоставит (например, Servlet API в Tomcat) -->
 <dependency>
     <groupId>jakarta.servlet</groupId>
     <artifactId>jakarta.servlet-api</artifactId>
+    <version>6.0.0</version>
     <scope>provided</scope>
 </dependency>
-
-<!-- runtime — нужна только при запуске (например, JDBC-драйвер) -->
 <dependency>
     <groupId>org.postgresql</groupId>
     <artifactId>postgresql</artifactId>
+    <version>42.7.3</version>
     <scope>runtime</scope>
 </dependency>
-
-<!-- test — только для тестов -->
 <dependency>
     <groupId>org.mockito</groupId>
     <artifactId>mockito-core</artifactId>
+    <version>5.11.0</version>
     <scope>test</scope>
 </dependency>
 ```
@@ -389,13 +423,14 @@ mvn dependency:analyze
 
 **Транзитивные зависимости** — это зависимости ваших зависимостей. Вы подключаете библиотеку A, ей нужна B, а B нужна C — `Maven` сам вытянет всю цепочку, вам не надо перечислять её руками.
 
-Проблема возникает, когда одна и та же библиотека приходит в проект в **разных версиях** по разным путям дерева. В `classpath` может быть только одна версия, поэтому `Maven` выбирает её по правилам (в порядке приоритета):
+Проблема возникает, когда одна и та же библиотека приходит в проект в **разных версиях** по разным путям дерева. Для одного ключа зависимости (groupId, artifactId, type, classifier) Maven 3.x выполняет медиацию. Для фиксированных версий и без применимого dependency management действуют следующие правила.
 
 1. **Nearest-wins** (ближайшая побеждает) — выигрывает версия, до которой **короче путь** в дереве зависимостей. Логика: чем ближе зависимость к вашему проекту, тем «осознаннее» она выбрана
 2. **First declaration** — при равной глубине берётся та, что объявлена раньше в `pom.xml`
-3. **Прямое объявление** всегда перебивает транзитивное — если указать версию в своём `pom.xml`, она победит любую транзитивную
+Прямая зависимость с тем же ключом находится на глубине 1. `dependencyManagement` может задать версию транзитивной зависимости до медиации. Диапазоны версий и зависимости плагинов требуют отдельного разбора.
 
 ```
+Maven 3.x. Версии фиксированы. Для C нет dependencyManagement, exclusions или classifier.
 A -> B -> C 2.0
 A -> D -> E -> C 1.0
 ```
@@ -408,7 +443,7 @@ A -> D -> E -> C 1.0
 # Полное дерево зависимостей
 mvn dependency:tree
 
-# Только конфликты
+# Ограничить дерево координатами и показать также пропущенные узлы
 mvn dependency:tree -Dverbose -Dincludes=groupId:artifactId
 
 # Анализ неиспользуемых и необъявленных зависимостей
@@ -417,16 +452,16 @@ mvn dependency:analyze
 
 ## Q9. (!) В чём разница между dependencyManagement и dependencies?
 
-Главное отличие в одной фразе: **`dependencies` подключает зависимость, `dependencyManagement` только фиксирует её версию «на будущее»**, ничего не подключая.
+`dependencies` объявляет прямую зависимость. `dependencyManagement` задаёт параметры подходящей зависимости, когда она появляется напрямую или транзитивно. Объявление управления само по себе не добавляет её в граф.
 
 | Аспект | `dependencies` | `dependencyManagement` |
 |--------|---------------|----------------------|
-| Эффект | Реально добавляет зависимость в `classpath` | Только декларирует версию, **не добавляет** зависимость |
-| Наследование | Дочерние модули наследуют зависимость | Дочерние модули должны явно объявить зависимость (но уже без версии) |
+| Эффект | Реально добавляет зависимость в `classpath` | Управляет версией и другими параметрами зависимости, например scope, когда она присутствует в графе |
+| Наследование | Дочерние модули наследуют зависимость | Применяется, когда зависимость появляется напрямую или транзитивно |
 | Назначение | Объявление зависимостей проекта | Централизация версий в parent `POM` |
 
 ```xml
-<!-- Parent POM: объявляем версии централизованно -->
+<!-- parent/pom.xml -->
 <dependencyManagement>
     <dependencies>
         <dependency>
@@ -437,12 +472,11 @@ mvn dependency:analyze
     </dependencies>
 </dependencyManagement>
 
-<!-- Child POM: используем без указания версии -->
+<!-- app/pom.xml: наследует parent. Второй дочерний модуль cli не использует Jackson. -->
 <dependencies>
     <dependency>
         <groupId>com.fasterxml.jackson.core</groupId>
         <artifactId>jackson-databind</artifactId>
-        <!-- Версия берётся из parent dependencyManagement -->
     </dependency>
 </dependencies>
 ```
@@ -451,7 +485,13 @@ mvn dependency:analyze
 
 ## Q10. Как работают плагины в Maven?
 
-Плагины — это то, что вообще выполняет работу в `Maven`. Сам `Maven` — лишь оркестратор фаз; всю реальную работу (компиляцию, упаковку, тесты) делают **цели плагинов**, привязанные к фазам lifecycle. Даже базовая сборка работает за счёт встроенных плагинов (`maven-compiler-plugin`, `maven-surefire-plugin` и т.д.).
+```text
+Maven 3.x, packaging jar, JDK 21, команда mvn verify.
+В pluginManagement заданы maven-compiler-plugin (release=21) и execution
+repackage для spring-boot-maven-plugin. Секция build/plugins отсутствует.
+```
+
+Компиляцию, упаковку и тесты выполняют цели плагинов. Maven запускает их по привязкам к фазам. Например, для проекта `jar` цель `compiler:compile` привязана к `compile`, а `surefire:test` к `test`.
 
 Подключить плагин означает: задать его координаты, при необходимости настроить через `<configuration>` и привязать его цели к нужным фазам через `<executions>`.
 
@@ -472,6 +512,7 @@ mvn dependency:analyze
         <plugin>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-maven-plugin</artifactId>
+            <version>3.3.0</version>
             <executions>
                 <execution>
                     <goals>
@@ -485,6 +526,7 @@ mvn dependency:analyze
         <plugin>
             <groupId>org.apache.maven.plugins</groupId>
             <artifactId>maven-failsafe-plugin</artifactId>
+            <version>3.5.2</version>
             <executions>
                 <execution>
                     <goals>
@@ -498,19 +540,24 @@ mvn dependency:analyze
 </build>
 ```
 
-Разница между `plugins` и `pluginManagement` аналогична `dependencies` vs `dependencyManagement`: `pluginManagement` декларирует конфигурацию плагина, но не применяет его. Дочерний модуль наследует конфигурацию, но должен явно подключить плагин.
+Разница между `plugins` и `pluginManagement` аналогична `dependencies` vs `dependencyManagement`: `pluginManagement` декларирует конфигурацию плагина, но не применяет его. Управляемые настройки применяются к используемому плагину. Он может использоваться через явный `build/plugins` или через стандартную привязку для `packaging`. Для произвольного плагина без такой привязки одной записи в `pluginManagement` мало.
 
 ## Q11. Что такое Maven Profiles и когда их используют?
+
+```text
+Maven 3.x запущен на JDK 21, toolchain компиляции настроен на JDK 17.
+В одном POM: baseline с activeByDefault=true, jdk21 с activation/jdk=21,
+local-dev с activation/file/exists=.env.local. Файла нет, -P не передан.
+```
 
 **Профили** — это куски конфигурации, которые включаются не всегда, а только при выполнении условия. Они нужны, чтобы одной кодовой базой собирать артефакты под разные окружения (dev/staging/prod), под разные JDK или ОС — не плодя отдельные `pom.xml`. Активируются явно через `-P` или автоматически по условию.
 
 ```xml
 <profiles>
-    <!-- Профиль для production -->
     <profile>
         <id>prod</id>
         <properties>
-            <spring.profiles.active>prod</spring.profiles.active>
+            <container.registry>registry.example.invalid</container.registry>
         </properties>
         <build>
             <plugins>
@@ -519,7 +566,7 @@ mvn dependency:analyze
                     <artifactId>jib-maven-plugin</artifactId>
                     <configuration>
                         <to>
-                            <image>registry.example.com/my-app:${project.version}</image>
+                            <image>${container.registry}/my-app:${project.version}</image>
                         </to>
                     </configuration>
                 </plugin>
@@ -527,7 +574,6 @@ mvn dependency:analyze
         </build>
     </profile>
 
-    <!-- Профиль, активируемый по наличию файла -->
     <profile>
         <id>local-dev</id>
         <activation>
@@ -537,7 +583,6 @@ mvn dependency:analyze
         </activation>
     </profile>
 
-    <!-- Профиль по JDK -->
     <profile>
         <id>jdk21</id>
         <activation>
@@ -552,7 +597,7 @@ mvn dependency:analyze
 mvn clean package -Pprod
 
 # Несколько профилей
-mvn clean package -Pprod,docker
+mvn clean package -Pprod,jdk21
 
 # Показать активные профили
 mvn help:active-profiles
@@ -561,7 +606,7 @@ mvn help:active-profiles
 Способы активации профилей:
 - **Явно** через `-P` в командной строке
 - **По свойству** (`-Denv=prod`)
-- **По JDK** версии
+- **По версии JDK**, на которой запущен Maven. JDK, выбранная через toolchains для компиляции, может отличаться
 - **По ОС**
 - **По наличию/отсутствию файла**
 - **По умолчанию** (`<activeByDefault>true</activeByDefault>`)
@@ -570,23 +615,21 @@ mvn help:active-profiles
 
 ## Q12. (!) Как организовать multi-module проект в Maven?
 
-Multi-module проект — это один **parent POM** (с `<packaging>pom</packaging>` и списком `<modules>`) и набор дочерних модулей, которые наследуют от него общую конфигурацию и версии. Так разбивают крупное приложение на слои (domain / persistence / app), а версии и настройки держат в одном месте.
+Агрегатор с `<packaging>pom</packaging>` перечисляет проекты в `<modules>`. Наследование задаётся отдельно через `<parent>` в POM модуля. Один POM часто играет обе роли, но агрегированный модуль может наследовать от другого родителя.
 
-```
-my-project/
-├── pom.xml              # parent POM (packaging: pom)
-├── domain/
-│   └── pom.xml          # модуль domain
-├── persistence/
-│   └── pom.xml          # модуль persistence
-└── app/
-    └── pom.xml          # модуль app (Spring Boot)
+```text
+Maven 3.x, команда из корня: mvn install -pl app -am
+Агрегатор перечисляет app, persistence, domain в таком порядке.
+Прямые зависимости: app -> persistence, persistence -> domain.
+Координаты зависимостей совпадают с координатами модулей reactor.
+Каждый модуль наследует корневой POM.
 ```
 
 Parent `pom.xml`:
 
 ```xml
-<project>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+    <modelVersion>4.0.0</modelVersion>
     <groupId>com.example</groupId>
     <artifactId>my-project</artifactId>
     <version>1.0.0-SNAPSHOT</version>
@@ -616,24 +659,24 @@ Parent `pom.xml`:
 </project>
 ```
 
-**Reactor.** Вам не нужно вручную задавать, что собирать сначала. `Maven` анализирует межмодульные зависимости и сам строит правильный порядок сборки — этот механизм называется reactor. Если `app` зависит от `persistence`, а тот от `domain`, reactor соберёт их именно в этом порядке.
+Reactor упорядочивает проекты по фактическим связям. Если `app` зависит от `persistence`, а тот от `domain`, сборка идёт в порядке `domain → persistence → app`. Записи в `dependencyManagement` сами по себе рёбер reactor не создают.
 
 ```bash
 # Собрать только один модуль с его зависимостями
 mvn install -pl app -am
 
-# Собрать все модули, начиная с определённого
+# Продолжить с persistence, если пропущенные зависимости доступны локально
 mvn install -rf persistence
 ```
 
 ## Q13. Что такое BOM (Bill of Materials) и зачем он нужен?
 
-**`BOM`** (Bill of Materials) — специальный `POM` с `packaging: pom`, в котором есть только секция `dependencyManagement` (и нет своих `dependencies`). Его задача — собрать в одном месте **согласованный набор версий** группы взаимосвязанных библиотек, чтобы их не приходилось подбирать вручную и рисковать несовместимостью.
+**BOM** (Bill of Materials) публикует рекомендованный набор версий в `dependencyManagement` POM с `packaging=pom`. Потребитель может импортировать этот набор и объявлять нужные ему зависимости без повторения их версий.
 
 `BOM` **импортируют** через `scope: import` в свою секцию `dependencyManagement`. После этого зависимости из набора можно подключать без указания версии — её даст `BOM`.
 
 ```xml
-<!-- Импорт BOM в проект -->
+<!-- Фрагмент effective POM для Maven 3.x. Родитель этого проекта не управляет starter-web. -->
 <dependencyManagement>
     <dependencies>
         <dependency>
@@ -646,27 +689,26 @@ mvn install -rf persistence
         <dependency>
             <groupId>org.springframework.cloud</groupId>
             <artifactId>spring-cloud-dependencies</artifactId>
-            <version>2023.0.1</version>
+            <version>2023.0.2</version>
             <type>pom</type>
             <scope>import</scope>
         </dependency>
     </dependencies>
 </dependencyManagement>
 
-<!-- Теперь зависимости без версий -->
+
 <dependencies>
     <dependency>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-web</artifactId>
-        <!-- версия из BOM -->
     </dependency>
 </dependencies>
 ```
 
 Преимущества `BOM`:
-- **Согласованность версий** — все библиотеки одного фреймворка гарантированно совместимы
+- **Согласованность версий**. Автор набора рекомендует совместно использовать перечисленные версии. Переопределения и сочетание разных BOM требуют проверки
 - **Упрощение `pom.xml`** — не нужно указывать версии каждой зависимости
-- **Простое обновление** — достаточно сменить версию `BOM`
+- **Простое обновление**. Потребитель меняет версию импорта `BOM` и проверяет итоговый граф
 - **Нет обязательного наследования** — в отличие от `parent`, `BOM` импортируется через `scope: import`
 
 ## Q14. (!) Что такое Gradle и чем он отличается от Maven?
@@ -677,13 +719,13 @@ mvn install -rf persistence
 |--------|-------|--------|
 | Конфигурация | XML (`pom.xml`) | `Groovy`/`Kotlin` DSL |
 | Модель | Декларативная, фиксированный lifecycle | Программируемый DAG задач |
-| Производительность | Без инкрементальной сборки | `Daemon`, инкрементальная сборка, `build cache` |
+| Производительность | Зависит от плагинов. Доступно отдельное расширение Build Cache | `Daemon`, инкрементальная сборка, `build cache` |
 | Гибкость | Convention over configuration | Произвольная логика в билд-скрипте |
 | Кривая обучения | Проще для новичков | Сложнее, но мощнее |
 | Расширяемость | Только через плагины | Плагины + inline-код в билд-скрипте |
 | Использование | Энтерпрайз, `Spring Boot` starter | `Android`, `Spring` (сам фреймворк), `Kotlin` |
 
-Минимальный `build.gradle.kts` для [Spring Boot](../frameworks/spring/spring-boot-interview.md) проекта:
+Пример проекта на Gradle 8.7 и JDK 21 с плагином [Spring Boot](../frameworks/spring/spring-boot-interview.md).
 
 ```kotlin
 plugins {
@@ -696,7 +738,7 @@ group = "com.example"
 version = "1.0.0-SNAPSHOT"
 
 java {
-    sourceCompatibility = JavaVersion.VERSION_21
+    toolchain.languageVersion.set(JavaLanguageVersion.of(21))
 }
 
 repositories {
@@ -715,7 +757,14 @@ tasks.test {
 
 ## Q15. (!) Из каких фаз состоит жизненный цикл сборки Gradle?
 
-Любая сборка `Gradle` проходит ровно **три фазы**, и понимание границы между ними — частый вопрос на собеседовании (особенно из-за конфигурационного кэша, см. Q31):
+```mermaid
+flowchart LR
+    A["Gradle 9.x; ./gradlew hello --no-configuration-cache"]
+    A --> B["settings.gradle.kts"]
+    A --> C["build.gradle.kts: зарегистрированы hello и unused"]
+```
+
+Обычный жизненный цикл Gradle описывают тремя фазами. На повторном запуске Gradle может пропустить конфигурацию при попадании в Configuration Cache (Q31).
 
 ```mermaid
 graph LR
@@ -724,25 +773,30 @@ graph LR
 ```
 
 1. **`Initialization`** — `Gradle` читает `settings.gradle(.kts)` и определяет, какие проекты участвуют в сборке (single- или multi-project)
-2. **`Configuration`** — создаются и настраиваются **все** объекты задач, строится **DAG** (directed acyclic graph) зависимостей между ними. Важно: на этой фазе выполняется тело блоков конфигурации задач — даже у тех задач, которые в итоге не запустятся. Поэтому тяжёлая логика в конфигурации замедляет каждую сборку
+2. **`Configuration`**: Gradle оценивает нужные проекты и строит граф задач для текущего запроса. Тело `tasks.register { ... }` выполняется, когда Gradle нужен объект задачи. Лениво зарегистрированная задача может остаться без реализации.
 3. **`Execution`** — `Gradle` выполняет только запрошенные задачи (и их зависимости) в порядке, заданном DAG. Код внутри `doLast {}` / `doFirst {}` исполняется именно здесь
 
 ```kotlin
-// settings.gradle.kts — фаза Initialization
+// Gradle 9.x. ./gradlew hello --no-configuration-cache
+// Нет других обращений к объектам задач.
+// settings.gradle.kts
 rootProject.name = "my-project"
-include("domain", "persistence", "app")
 
 // build.gradle.kts
 tasks.register("hello") {
-    // Этот код выполняется на фазе Configuration
-    println("Configuring hello task")
+    println("config hello")
 
     doLast {
-        // Этот код выполняется на фазе Execution
-        println("Hello from execution phase!")
+        println("run hello")
     }
 }
+tasks.register("unused") {
+    println("config unused")
+    doLast { println("run unused") }
+}
 ```
+
+Сначала появится `config hello`, затем `run hello`. Задача `unused` остаётся зарегистрированной и сообщений не печатает. При попадании в configuration cache обычная конфигурация пропускается (Q31).
 
 ## Q16. В чём разница между Groovy DSL и Kotlin DSL в Gradle?
 
@@ -753,8 +807,8 @@ tasks.register("hello") {
 | Типизация | Динамическая | Статическая |
 | IDE-поддержка | Ограниченная | Полный автокомплит и рефакторинг |
 | Синтаксис | Менее строгий, скобки необязательны | Строгий, стандартный `Kotlin` |
-| Производительность конфигурации | Быстрее парсинг | Медленнее первый парсинг, кэшируется |
-| Примеры проектов | Устаревшие проекты, `Android` (исторически) | Новые проекты, рекомендация `Gradle` |
+| Компиляция скриптов | Groovy | Kotlin. Время зависит от скриптов и состояния кэшей |
+| Примеры проектов | Существующие и новые проекты | Новые проекты, рекомендация `Gradle` |
 
 Статическая типизация Kotlin DSL означает: IDE знает структуру скрипта, даёт автодополнение и подсвечивает ошибки конфигурации **до запуска сборки**. В Groovy многие ошибки (опечатка в имени свойства) всплывают только в рантайме.
 
@@ -762,11 +816,12 @@ tasks.register("hello") {
 // Groovy DSL: build.gradle
 plugins {
     id 'java'
-    id 'org.springframework.boot' version '3.3.0'
 }
 
+repositories { mavenCentral() }
+
 dependencies {
-    implementation 'org.springframework.boot:spring-boot-starter-web'
+    implementation 'com.google.guava:guava:33.1.0-jre'
     testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
 }
 
@@ -779,11 +834,12 @@ test {
 // Kotlin DSL: build.gradle.kts
 plugins {
     java
-    id("org.springframework.boot") version "3.3.0"
 }
 
+repositories { mavenCentral() }
+
 dependencies {
-    implementation("org.springframework.boot:spring-boot-starter-web")
+    implementation("com.google.guava:guava:33.1.0-jre")
     testImplementation("org.junit.jupiter:junit-jupiter:5.10.2")
 }
 
@@ -792,7 +848,7 @@ tasks.test {
 }
 ```
 
-Начиная с `Gradle 8.x`, **Kotlin DSL — рекомендуемый вариант** для новых проектов. Основное преимущество — типобезопасность и автодополнение в IDE.
+С Gradle 8.0 Kotlin DSL выбирается по умолчанию в `gradle init`, когда доступны оба DSL. Статический анализ скриптов даёт IDE информацию для автодополнения и рефакторинга.
 
 ## Q17. Какова структура файлов Gradle-проекта?
 
@@ -800,17 +856,17 @@ Gradle-проект собирается из нескольких служеб�
 
 ```
 my-project/
-├── settings.gradle.kts          # список модулей, имя проекта
-├── build.gradle.kts             # корневой билд-скрипт
-├── gradle.properties            # свойства (версии, JVM-параметры)
+├── settings.gradle.kts
+├── build.gradle.kts
+├── gradle.properties
 ├── gradle/
 │   ├── wrapper/
-│   │   ├── gradle-wrapper.jar   # Gradle Wrapper
+│   │   ├── gradle-wrapper.jar
 │   │   └── gradle-wrapper.properties
-│   └── libs.versions.toml       # Version Catalog
-├── gradlew                      # Wrapper-скрипт (Unix)
-├── gradlew.bat                  # Wrapper-скрипт (Windows)
-├── buildSrc/                    # Convention plugins (опционально)
+│   └── libs.versions.toml
+├── gradlew
+├── gradlew.bat
+├── buildSrc/
 │   ├── build.gradle.kts
 │   └── src/main/kotlin/
 └── modules/
@@ -830,9 +886,22 @@ my-project/
 
 ## Q18. (!) Что такое задача (task) в Gradle и как её создать?
 
-**Задача (task)** — атомарная единица работы в `Gradle`: скомпилировать код, прогнать тесты, скопировать файлы. Всё, что делает `Gradle`, — это выполнение задач. Между собой задачи связаны зависимостями (`dependsOn`, `mustRunAfter`, `finalizedBy`) и образуют **DAG**, по которому `Gradle` определяет порядок выполнения и что можно пропустить.
+```kotlin
+// Gradle 9.x, чистый проект. Команда ./gradlew report.
+val prepare = tasks.register("prepare") { doLast { println("prepare") } }
+val verify = tasks.register("verify") { doLast { println("verify") } }
+val cleanup = tasks.register("cleanup") { doLast { println("cleanup") } }
+tasks.register("report") {
+    dependsOn(prepare)
+    mustRunAfter(verify)
+    finalizedBy(cleanup)
+    doLast { println("report") }
+}
+```
 
-Создают задачи через `tasks.register(...)` — это **ленивая** регистрация: тело конфигурируется только если задача реально понадобится в текущей сборке (в отличие от устаревшего `tasks.create`, который конфигурирует сразу).
+Задача представляет единицу работы Gradle, например компиляцию, запуск тестов или копирование. `dependsOn` добавляет в граф необходимую задачу, `finalizedBy` добавляет завершающую, а `mustRunAfter` задаёт порядок, если обе задачи уже попали в граф.
+
+Команда `tasks.register(...)` регистрирует задачу лениво. Gradle конфигурирует её при реализации, например когда планирует выполнение или получает объект через `TaskProvider.get()`. `tasks.create` создаёт объект сразу.
 
 ```kotlin
 // Создание простой задачи
@@ -863,15 +932,19 @@ tasks.register<Copy>("copyDocs") {
 
 // Задача с входами/выходами (для инкрементальности)
 tasks.register("generateConfig") {
-    inputs.property("env", project.findProperty("env") ?: "dev")
-    outputs.file("build/config.yml")
-
+    val env = providers.gradleProperty("env").orElse("dev")
+    val output = layout.buildDirectory.file("config.yml")
+    inputs.property("env", env)
+    outputs.file(output)
     doLast {
-        val env = inputs.properties["env"]
-        file("build/config.yml").writeText("environment: $env")
+        val file = output.get().asFile
+        file.parentFile.mkdirs()
+        file.writeText("environment: "+env.get())
     }
 }
 ```
+
+Сообщения идут в порядке `prepare → report → cleanup`. `verify` в граф не попадает.
 
 Lifecycle-задачи (`build`, `check`, `assemble`) сами по себе ничего не делают — это «зонтики», которые через `dependsOn` **агрегируют** реальные задачи. Например, `build` тянет за собой `assemble` + `check`:
 
@@ -888,28 +961,17 @@ Lifecycle-задачи (`build`, `check`, `assemble`) сами по себе н�
 
 ## Q19. Как работают плагины в Gradle?
 
-Плагин в `Gradle` — это упакованная конфигурация: подключив его одной строкой, вы получаете готовый набор задач, конфигураций и соглашений, не описывая их вручную. Плагины бывают двух типов:
+Плагин добавляет в сборку задачи, конфигурации и соглашения. Gradle также компилирует precompiled script plugins в классы (Q26).
 
 1. **Script plugins** — подключаемые `.gradle(.kts)` файлы (через `apply(from = ...)`); подходят для простой локальной логики
 2. **Binary plugins** — скомпилированные классы из репозитория (подключаются в блоке `plugins {}` по id); это основной способ — так распространяются `java`, `org.springframework.boot` и др.
 
 ```kotlin
 // build.gradle.kts
-
-// Core plugin (входит в Gradle)
 plugins {
-    java
-    `java-library`
     application
-}
-
-// Community plugin (из Gradle Plugin Portal)
-plugins {
-    id("org.springframework.boot") version "3.3.0"
     id("com.github.ben-manes.versions") version "0.51.0"
 }
-
-// Script plugin
 apply(from = "custom-checks.gradle.kts")
 ```
 
@@ -933,7 +995,7 @@ apply(from = "custom-checks.gradle.kts")
 
 ## Q20. Что такое Gradle Wrapper и зачем он нужен?
 
-**`Gradle Wrapper`** (`gradlew` / `gradlew.bat`) — скрипт, который сам скачивает и запускает **именно ту версию `Gradle`**, что зафиксирована в проекте (в `gradle-wrapper.properties`). Зачем он нужен: без wrapper сборка зависела бы от того, какая версия `Gradle` установлена у разработчика или на CI, — и легко получить «у меня собирается, у тебя нет». Wrapper эту проблему убирает: версия одна для всех и заданная в коде.
+Gradle Wrapper запускает версию из `gradle-wrapper.properties` и скачивает дистрибутив, если его ещё нет. Версии JDK и плагинов фиксируют отдельно.
 
 ```properties
 # gradle/wrapper/gradle-wrapper.properties
@@ -955,16 +1017,24 @@ zipStorePath=wrapper/dists
 ./gradlew --version
 ```
 
-Wrapper **обязательно коммитится** в репозиторий (включая `gradle-wrapper.jar`). Это позволяет собирать проект на CI без предустановленного `Gradle` — [CI/CD пайплайн](../cicd/pipeline-design-interview.md) использует wrapper.
+При обновлении Wrapper первый запуск задачи меняет версию дистрибутива. Повторный запуск под новой версией обновляет остальные файлы. Wrapper **коммитится целиком** в репозиторий (включая `gradle-wrapper.jar`). Это позволяет собирать проект на CI без предустановленного Gradle. [Интеграция в CI/CD](../cicd/pipeline-design-interview.md).
 
 ## Q21. (!) Какие конфигурации зависимостей есть в Gradle?
 
-Конфигурация в `Gradle` — это аналог `scope` в `Maven`: она определяет, на каком этапе зависимость видна. Но у `Gradle` есть важное преимущество — **разделение `api` и `implementation`**, которого в `Maven` нет. Это ключевая для собеседования вещь: `implementation` прячет зависимость от потребителей вашего модуля (она не «протекает» в их compile classpath), что ускоряет сборку и улучшает инкапсуляцию.
+```text
+Gradle 9.x. Модуль lib использует java-library, app зависит от project(":lib").
+Публичная сигнатура lib: ImmutableList<String> names(). App вызывает names()
+и использует возвращаемый тип. Guava нужна и во время выполнения.
+App сам Guava не объявляет. В lib сейчас implementation("com.google.guava:guava:33.1.0-jre").
+```
+
+Конфигурации Gradle могут служить для объявления зависимостей (`implementation`), разрешения графа (`compileClasspath`, `runtimeClasspath`) и экспорта вариантов для потребителей (`apiElements`, `runtimeElements`). Maven scope сопоставим с частью этой модели. В Java Library Plugin `implementation` видна потребителю в runtime classpath, её нет в compile classpath. `api` нужна, если потребитель компилируется с типами из зависимости и использует её во время выполнения.
 
 | Конфигурация | Compile classpath | Runtime classpath | Попадает в API потребителей |
 |-------------|:-:|:-:|:-:|
 | `api` | + | + | Да (только `java-library`) |
 | `implementation` | + | + | Нет |
+| `compileOnlyApi` | + | - | Да, только при компиляции |
 | `compileOnly` | + | - | Нет |
 | `runtimeOnly` | - | + | Нет |
 | `testImplementation` | + (tests) | + (tests) | Нет |
@@ -974,10 +1044,10 @@ Wrapper **обязательно коммитится** в репозитори�
 
 ```kotlin
 dependencies {
-    // api — видно потребителям библиотеки (протекает в их compile classpath)
+    // java-library: Guava используется в сигнатурах этой библиотеки
     api("com.google.guava:guava:33.1.0-jre")
 
-    // implementation — скрыто от потребителей (инкапсуляция)
+    // implementation доступна потребителю в runtime, её нет в его compile classpath
     implementation("org.springframework.boot:spring-boot-starter-web")
 
     // compileOnly — нужно только при компиляции (Lombok, Servlet API)
@@ -993,6 +1063,18 @@ dependencies {
 ```
 
 ## Q22. Как исключить транзитивные зависимости в Gradle?
+
+```kotlin
+// Gradle 9.x, Java plugin, граф runtimeClasspath для фиктивных координат:
+// demo:a:1.0 -> demo:common:1.0
+// demo:b:1.0 -> demo:common:1.0
+dependencies {
+    implementation("demo:a:1.0") {
+        exclude(group = "demo", module = "common")
+    }
+    implementation("demo:b:1.0")
+}
+```
 
 Исключить транзитивную зависимость нужно, когда она конфликтует, дублирует функциональность или тянет лишнее (классика — заменить встроенный Tomcat на Jetty). В `Gradle` для этого есть три уровня: точечный `exclude` для одной зависимости, полное отключение транзитивности (`isTransitive = false`) и глобальное правило на все конфигурации. Отдельно — `resolutionStrategy.force` для принудительной версии при конфликте.
 
@@ -1022,6 +1104,8 @@ configurations.all {
 }
 ```
 
+В этом сценарии `common` остаётся доступной через `b`. Чтобы исключить её из графа, устраните все пути либо задайте исключение на нужной конфигурации. Правило `force` меняет версию выбранной зависимости.
+
 Полезные команды для отладки зависимостей:
 
 ```bash
@@ -1037,10 +1121,27 @@ configurations.all {
 
 ## Q23. (!) Что такое Gradle Daemon и зачем он нужен?
 
-**`Gradle Daemon`** — долгоживущий процесс JVM, который не завершается после сборки, а остаётся в памяти и обслуживает следующие запуски. Это и есть главная причина, почему вторая сборка `Gradle` ощутимо быстрее первой. Экономия складывается из трёх вещей:
+```text
+Gradle 9.x. Два последовательных вызова ./gradlew help. Совпадают JDK,
+версия Gradle, JVM-аргументы и GRADLE_USER_HOME. Daemon разрешён,
+между вызовами процесс не завершался. Build Cache и Configuration Cache выключены.
+```
+
+```mermaid
+flowchart LR
+    A["Первый вызов ./gradlew help"]
+    B["Второй вызов ./gradlew help"]
+    C["Те же Gradle, JDK, JVM-аргументы и GRADLE_USER_HOME"]
+    D["Daemon разрешён, оба кэша, build и configuration, отключены"]
+    A --> B
+    C --> B
+    D --> B
+```
+
+Gradle Daemon обслуживает несколько запусков в долгоживущем JVM-процессе. Повторное использование совместимого процесса экономит время запуска и прогрева.
 
 - **Прогретый JIT-компилятор** — горячий код `Gradle` уже скомпилирован в машинный, повторно греть не нужно
-- **Кэши в памяти** — модель проекта, classpath и разрешённые зависимости уже загружены
+- **Кэши в памяти**. Daemon переиспользует часть данных о сборке и файловой системе. Пропуск вычисления графа требует попадания в configuration cache
 - **Нет холодного старта JVM** — пропускается дорогая инициализация виртуальной машины
 
 ```mermaid
@@ -1048,7 +1149,7 @@ graph TD
     U1["./gradlew build<br/>(1-й запуск)"] --> D["Gradle Daemon<br/>(JVM процесс)"]
     U2["./gradlew test<br/>(2-й запуск)"] --> D
     U3["./gradlew check<br/>(3-й запуск)"] --> D
-    D --> C["Кэши: модель,<br/>classpath, файлы"]
+    D --> C["Прогретая JVM и данные в памяти"]
 ```
 
 Настройки в `gradle.properties`:
@@ -1068,32 +1169,49 @@ org.gradle.jvmargs=-Xmx2g -XX:+UseG1GC
 # Статус Daemon
 ./gradlew --status
 
-# Остановить все Daemon-процессы
+# Остановить daemon-процессы этой версии Gradle
 ./gradlew --stop
 
 # Запуск без Daemon (для CI)
 ./gradlew build --no-daemon
 ```
 
-**Когда отключать (`--no-daemon`):** на CI, где каждый билд стартует в свежем контейнере, — держать demon между запусками там нет смысла, а резидентный процесс лишь занимает память. Локально же daemon почти всегда полезен.
+В одноразовом CI-контейнере повторного запуска может не быть. Сравните время и память в своей среде. При `--no-daemon` Gradle иногда запускает одноразовый JVM-процесс для заданных JVM-аргументов и завершает его после сборки.
 
 ## Q24. (!) Как работает Build Cache в Gradle?
 
+```bash
+# Запуск в checkout B. Gradle 9.x, Java plugin, исходники существуют.
+# Ключ совпадает с доступной записью из checkout A. Локальных outputs нет.
+./gradlew :compileJava --build-cache --no-configuration-cache
+```
+
+```mermaid
+flowchart LR
+    A["Gradle 9.x; checkout A; :compileJava выполнена с --build-cache"]
+    B["Checkout B; тот же ключ :compileJava; build/ отсутствует"]
+    C["Общий Build Cache содержит запись задачи; Configuration Cache выключен"]
+    A --> B
+    C --> B
+```
+
 **`Build Cache`** хранит **результаты выполнения задач** под ключом, вычисленным из их входов. Если задача с теми же входами уже выполнялась — `Gradle` не запускает её заново, а достаёт готовый результат из кэша.
 
-Чем это отличается от `UP-TO-DATE`: проверка `UP-TO-DATE` смотрит только текущий рабочий каталог и пропускает задачу, если **в нём** ничего не изменилось. Build Cache идёт дальше — он переиспользует результат, даже если задача никогда не выполнялась на этой машине или в этом каталоге (например, эту же ревизию уже собрал коллега или CI). Именно поэтому он особенно ценен с **удалённым** кэшем, общим для команды.
+Проверка `UP-TO-DATE` сравнивает текущее состояние объявленных входов и выходов с локальной историей задачи. Build Cache восстанавливает результаты по ключу даже в чистом checkout. Общий удалённый кэш позволяет взять результаты сборки коллеги или CI.
 
 ```mermaid
 graph LR
-    T["Task: compileJava"] --> H["Compute cache key<br/>(hash входов)"]
+    T["Task: compileJava"] --> H["Compute cache key<br/>(входы и реализация задачи)"]
     H --> C{"Есть в кэше?"}
     C -->|Да| R["Извлечь результат<br/>из кэша"]
     C -->|Нет| E["Выполнить задачу"]
     E --> S["Сохранить результат<br/>в кэш"]
 ```
 
+В checkout B задача получает `FROM-CACHE`. Статус `UP-TO-DATE` потребовал бы подходящих локальных outputs и истории выполнения.
+
 Типы кэша:
-- **Локальный** (`~/.gradle/caches/build-cache-1/`) — по умолчанию включён
+- **Локальный**: используется по умолчанию после включения Build Cache. Сам Build Cache по умолчанию выключен
 - **Удалённый** (HTTP-сервер, `Gradle Enterprise`) — общий между разработчиками и CI
 
 ```properties
@@ -1115,7 +1233,7 @@ buildCache {
 }
 ```
 
-Для корректной работы кэша задача должна объявлять **inputs** (исходники, свойства) и **outputs** (результаты). Все стандартные задачи (`compileJava`, `test`, `jar`) уже правильно настроены.
+Для корректной работы кэша задача должна объявлять **inputs** (исходники, свойства) и **outputs** (результаты). Задача должна поддерживать кэширование, например через `@CacheableTask`. `compileJava` и `test` поддерживают его. `jar` по умолчанию в Build Cache не сохраняется.
 
 ```bash
 # Сборка с кэшированием
@@ -1126,6 +1244,12 @@ buildCache {
 ```
 
 ## Q25. (!) Что такое Version Catalogs в Gradle?
+
+```text
+Gradle 9.x. libs.versions.toml задаёт для demo:codec версию 1.0.
+На runtimeClasspath библиотека подключена через alias из каталога, и другая
+зависимость запрашивает demo:codec:2.0. Нет strict constraints, force, locks или локальных замен.
+```
 
 **`Version Catalogs`** (с `Gradle 7.0+`, стабильно с `7.4+`) — единый TOML-файл (`gradle/libs.versions.toml`), где собраны версии, библиотеки, бандлы и плагины всего проекта. Решает типичную боль multi-module сборок: когда версия одной библиотеки прописана в десятке `build.gradle` и при обновлении часть мест забывают. Каталог делает источник версий одним, а доступ к зависимостям — типобезопасным (`libs.spring.boot.starter.web` с автодополнением). Заменяет старые подходы — `ext`-блоки и константы в `buildSrc`.
 
@@ -1158,6 +1282,7 @@ spring-boot = { id = "org.springframework.boot", version.ref = "spring-boot" }
 
 ```kotlin
 plugins {
+    java
     alias(libs.plugins.spring.boot)
 }
 
@@ -1171,18 +1296,26 @@ dependencies {
 }
 ```
 
+В этом сценарии обычное разрешение конфликта выбирает `2.0`. Декларация в каталоге остаётся `1.0`.
+
 Преимущества:
 - **Типобезопасный доступ** — IDE автодополняет `libs.spring.boot.starter.web`
-- **Единый файл** для всех версий (аналог `BOM` в `Maven`)
+- **Общие объявления** для модулей. Каталог запрашивает версии, итог определяет разрешение зависимостей. Для управления графом используют platforms и constraints
 - **Bundles** — группировка часто используемых зависимостей
 - **Шаринг** между модулями в multi-module проекте
 
 ## Q26. Что такое Convention Plugins в Gradle?
 
+```text
+Gradle 8.7, модули :modules:domain и :modules:app. Оба используют JDK 21 и JaCoCo.
+Только app собирает Spring Boot приложение. domain собирается как Java-библиотека.
+Изменение общей настройки тестов должно применяться к обоим модулям.
+```
+
 **Convention plugins** — это ваши собственные плагины (в `buildSrc/` или `build-logic/`), в которые вынесена повторяющаяся конфигурация сборки. Идея простая: вместо того чтобы копировать настройку компилятора, репозиториев и code quality в каждый `build.gradle.kts`, вы один раз описываете «соглашение» как плагин и подключаете его строкой `id("java-conventions")`. Это рекомендуемый `Gradle` способ DRY-конфигурации — современная замена `allprojects`/`subprojects`.
 
 ```
-build-logic/
+buildSrc/
 ├── build.gradle.kts
 └── src/main/kotlin/
     ├── java-conventions.gradle.kts
@@ -1190,15 +1323,24 @@ build-logic/
 ```
 
 ```kotlin
+// buildSrc/build.gradle.kts
+plugins { `kotlin-dsl` }
+repositories { gradlePluginPortal(); mavenCentral() }
+dependencies {
+    implementation("org.springframework.boot:org.springframework.boot.gradle.plugin:3.3.0")
+    implementation("io.spring.dependency-management:io.spring.dependency-management.gradle.plugin:1.1.5")
+}
+```
+
+```kotlin
 // buildSrc/src/main/kotlin/java-conventions.gradle.kts
 plugins {
-    java
+    `java-library`
     jacoco
 }
 
 java {
-    sourceCompatibility = JavaVersion.VERSION_21
-    targetCompatibility = JavaVersion.VERSION_21
+    toolchain.languageVersion.set(JavaLanguageVersion.of(21))
 }
 
 repositories {
@@ -1234,17 +1376,24 @@ plugins {
 }
 
 dependencies {
-    implementation(project(":domain"))
+    implementation(project(":modules:domain"))
     implementation("org.springframework.boot:spring-boot-starter-web")
 }
 ```
 
 Преимущества перед `allprojects` / `subprojects`:
 - **Композируемость** — модуль подключает только нужные convention plugins
-- **Изоляция** — изменение конвенции для одного типа модуля не ломает другие
+- **Явное применение**: изменение действует на проекты, которые применяют плагин прямо или через другую конвенцию
 - **Testability** — convention plugins можно тестировать
 
 ## Q27. (!) Как организовать multi-module проект в Gradle?
+
+```text
+Gradle 8.7, Java 21. :modules:persistence применяет java-library, а
+:modules:app зависит от persistence. Публичная сигнатура persistence возвращает
+тип из :modules:domain. Код app использует этот тип, прямой зависимости app
+от domain нет. domain нужен и при компиляции app, и во время выполнения.
+```
 
 Состав модулей объявляется один раз в `settings.gradle.kts` через `include(...)`, а каждый модуль получает свой `build.gradle.kts`. Связи между модулями задают через `project(":path")`, а общую конфигурацию выносят в convention plugins (Q26). Ключевой выбор при связывании — `api` против `implementation` (Q21): `api` пробрасывает зависимость дальше по графу, `implementation` инкапсулирует её.
 
@@ -1279,8 +1428,8 @@ plugins {
 
 dependencies {
     api(project(":modules:domain"))
-    implementation("org.springframework.boot:spring-boot-starter-data-jdbc")
-    runtimeOnly("org.postgresql:postgresql")
+    implementation("org.springframework.boot:spring-boot-starter-data-jdbc:3.3.0")
+    runtimeOnly("org.postgresql:postgresql:42.7.3")
 }
 ```
 
@@ -1291,7 +1440,6 @@ plugins {
 }
 
 dependencies {
-    implementation(project(":modules:domain"))
     implementation(project(":modules:persistence"))
     implementation("org.springframework.boot:spring-boot-starter-web")
 }
@@ -1304,7 +1452,7 @@ dependencies {
 # Параллельная сборка модулей
 org.gradle.parallel=true
 
-# Configuration on demand — конфигурировать только нужные модули
+# Configuration on demand: инкубационный режим для развязанных проектов
 org.gradle.configureondemand=true
 ```
 
@@ -1321,60 +1469,51 @@ org.gradle.configureondemand=true
 
 ## Q28. (!) Сравните Gradle и Maven: когда что выбрать?
 
-Короткий ответ для собеседования: **`Maven` — за предсказуемость и простоту, `Gradle` — за скорость и гибкость**. `Maven` всегда делает одно и то же по фиксированному циклу, поэтому его легко читать и поддерживать; `Gradle` за счёт DAG, инкрементальной сборки и кэша заметно быстрее на больших проектах, но требует больше знаний и допускает «магию» в билд-скриптах. Конкретные критерии ниже.
+```text
+Проект A: один JVM-модуль, стандартные плагины, Maven в CI, сборка укладывается в бюджет.
+Проект B: Android Gradle Plugin обязателен, 25 модулей, несколько общих правил сборки.
+Для B измеряют clean build, повторный запуск и восстановление на чистом агенте.
+```
+
+Оцените обязательные плагины, длительность характерных сборок, стоимость миграции и простоту сопровождения. Для стандартной JVM-сборки подходят оба инструмента.
 
 ### Выбирайте Maven, если:
 - Команда привыкла к `Maven` и нет причин мигрировать
 - Проект простой, стандартный (микросервис с [Spring Boot](../frameworks/spring/spring-boot-interview.md))
-- Важна предсказуемость — `Maven` делает одно и то же всегда одинаково
-- Нужна максимальная поддержка в корпоративных инструментах
+- Команде подходит фиксированный lifecycle и настройка через POM
+- Корпоративные инструменты проекта уже поддерживают нужные плагины Maven
 
 ### Выбирайте Gradle, если:
 - Проект большой, multi-module, скорость сборки критична
 - Нужна гибкая кастомизация процесса сборки
-- Проект на `Kotlin` или `Android`
+- Проект использует Android Gradle Plugin или другую экосистему, ориентированную на Gradle
 - Команда готова инвестировать время в изучение `Gradle`
 - Нужен `build cache` для ускорения CI
 
 ### Сравнение производительности
 
-```mermaid
-graph LR
-    subgraph "Gradle"
-        G1["Clean build: ~30s"]
-        G2["Incremental: ~3s"]
-        G3["From cache: ~5s"]
-    end
-    subgraph "Maven"
-        M1["Clean build: ~45s"]
-        M2["No incremental build"]
-        M3["No build cache"]
-    end
-```
-
-| Критерий | Maven | Gradle |
-|----------|-------|--------|
-| Чистая сборка | Сопоставимо | Сопоставимо |
-| Повторная сборка | Полная пересборка | Инкрементальная (только изменённое) |
-| Параллельная сборка модулей | `-T 4` (ограниченно) | `org.gradle.parallel=true` (полноценно) |
-| Build cache | Нет | Локальный + удалённый |
-| Daemon | Нет | Прогретый JVM в памяти |
-| Избежание выполнения задач | `skip` вручную | `UP-TO-DATE` автоматически |
+Измеряйте одинаковый набор действий в чистой и повторной сборках. Отдельно измеряйте восстановление кэша при пустом рабочем каталоге. У Maven инкрементальное поведение зависит от плагинов, а для переиспользования результатов есть [Maven Build Cache Extension](https://maven.apache.org/extensions/maven-build-cache-extension/concepts.html). Maven Daemon (`mvnd`) распространяется отдельно. В Gradle встроены проверка `UP-TO-DATE`, Build Cache, Configuration Cache и daemon. Параллелизм Maven reactor (`-T`) и Gradle (`--parallel`) ограничивают граф зависимостей и возможности плагинов.
 
 ## Q29. Как мигрировать проект с Maven на Gradle?
+
+```text
+Отдельная рабочая копия проекта Maven 3.x. В корневом POM перечислены app и lib.
+У app есть provided Servlet API, профиль ci и execution Failsafe в verify.
+Цель миграции на Gradle 9.x: сохранить classpath, интеграционные тесты и публикацию.
+```
 
 Миграция делается в два этапа: автоматическая конвертация структуры командой `gradle init`, а затем ручная доводка того, что инструмент перенести не может (специфичные плагины, профили). Полностью автоматической миграции не бывает — рассчитывайте на ручную работу.
 
 `Gradle` умеет сгенерировать стартовый билд из существующего `pom.xml`:
 
 ```bash
-# В директории с pom.xml
+# В отдельной копии проекта с pom.xml
 gradle init --type pom
 ```
 
 Эта команда:
 - Создаёт `build.gradle(.kts)` на основе `pom.xml`
-- Конвертирует зависимости с правильными scope → конфигурациями
+- Переносит известные элементы модели. Итоговые графы и classpath требуют сверки
 - Создаёт `settings.gradle(.kts)` для multi-module проектов
 - Генерирует `Gradle Wrapper`
 
@@ -1383,7 +1522,7 @@ gradle init --type pom
 | Maven scope | Gradle конфигурация |
 |-------------|-------------------|
 | `compile` | `implementation` (или `api` для библиотек) |
-| `provided` | `compileOnly` |
+| `provided` | Обычно `compileOnly`. Отдельно проверьте API потребителей и test classpath |
 | `runtime` | `runtimeOnly` |
 | `test` | `testImplementation` |
 | `system` | `files(...)` или `fileTree(...)` |
@@ -1392,9 +1531,17 @@ gradle init --type pom
 - Заменить `maven-specific` плагины на `Gradle`-аналоги
 - Настроить `buildSrc` / convention plugins для DRY
 - Перевести профили `Maven` на conditional logic или `Gradle` properties
-- Настроить `version catalog` (`libs.versions.toml`)
+- При необходимости вынести декларации в `libs.versions.toml`
+- Сравнить effective POM, classpath, набор тестов и публикуемые артефакты
 
 ## Q30. Как ускорить сборку в Gradle и Maven?
+
+```text
+CI выполняет один и тот же Gradle build из чистого checkout и тратит 75 с на :compileJava.
+JDK, исходники и ключ задачи совпадают, локальных outputs на агенте нет.
+В Maven reactor нужно собрать app и его зависимости. Граф: app -> lib, tools независим.
+Итоговый прогон тестов обязателен для обеих сборок.
+```
 
 Базовый принцип ускорения один для обоих инструментов: **делать меньше работы и распараллеливать оставшееся**. На практике это три рычага — параллелизм (сборка модулей и тестов в несколько потоков), переиспользование результатов (кэши, инкрементальная сборка) и отсечение лишнего (пропуск тестов на промежуточных шагах, минимум плагинов). Ниже — конкретные настройки.
 
@@ -1409,10 +1556,10 @@ org.gradle.parallel=true
 # Включить build cache
 org.gradle.caching=true
 
-# Больше памяти для Daemon
+# Размер heap подбирают по измерениям
 org.gradle.jvmargs=-Xmx4g -XX:+UseG1GC -XX:+HeapDumpOnOutOfMemoryError
 
-# Configuration cache (Gradle 8+) — кэширует фазу конфигурации
+# Configuration Cache для совместимых задач и плагинов
 org.gradle.configuration-cache=true
 
 # Configuration on demand
@@ -1420,10 +1567,10 @@ org.gradle.configureondemand=true
 ```
 
 ```bash
-# Компиляция без тестов
+# Упаковка в стандартном Java-проекте без запуска check
 ./gradlew assemble
 
-# Тесты параллельно
+# Параллелизм задач. Число JVM для одной задачи Test задаётся maxParallelForks.
 ./gradlew test --parallel
 
 # Continuous build — пересобирает при изменении файлов
@@ -1445,7 +1592,7 @@ mvn clean package -DskipTests
 # Offline (без проверки обновлений)
 mvn clean package -o
 
-# Собрать только изменённые модули (с Maven 4)
+# Выбрать модуль и его зависимости в reactor (Maven 3.x)
 mvn clean install -pl module-name -am
 ```
 
@@ -1454,22 +1601,23 @@ mvn clean install -pl module-name -am
 - Настройте корпоративный `Nexus`/`Artifactory` как зеркало Maven Central
 - Минимизируйте число плагинов, выполняемых на каждой сборке
 - В CI используйте `build cache` (`Gradle`) или кэш `~/.m2` между пайплайнами
-- Профилируйте сборку: `./gradlew build --scan` или `mvn -X`
+- Измерьте время конфигурации, задач и разрешения зависимостей. Для локального отчёта Gradle есть `--profile`. `mvn -X` показывает диагностику сборки
 
 ---
 
 ## Q31. (!) Gradle Configuration Cache — что это и как включить?
 
-**Configuration Cache** (Gradle 7.4+, стабильно в Gradle 8) кэширует результат **фазы конфигурации** (Q15) и при повторных сборках пропускает её целиком, переходя сразу к выполнению задач. Не путать с Build Cache: Build Cache хранит результаты **задач** (фаза Execution), а Configuration Cache — результат **конфигурации** графа задач. Это два разных кэша, которые дополняют друг друга.
+```text
+Gradle 9.x, совместимые плагины. Из одного каталога дважды запускают
+./gradlew compileJava --configuration-cache --no-build-cache. Между запусками
+удаляют только build/classes, входы конфигурации и Java-исходники неизменны.
+```
+
+Configuration Cache сохраняет граф задач с настройками и связями. Возможность появилась в Gradle 6.6 и стала стабильной в 8.1. При попадании в кэш Gradle восстанавливает граф и переходит к выполнению. Build Cache отвечает за результаты отдельных задач (Q24).
 
 ### Что кэшируется
 
-Фаза конфигурации — это вычисление всего графа задач: парсинг `build.gradle`, регистрация задач, вычисление зависимостей между ними. При повторных сборках с теми же входными данными Gradle восстанавливает граф из кэша и не выполняет конфигурацию заново.
-
-```
-Без cache:  init → configuration (build scripts) → execution
-С cache:    init → [restore from cache]           → execution
-```
+Запись содержит набор задач, их конфигурацию и связи. Она относится к запросу задач и учитывает входы конфигурации, включая build-скрипты и прочитанные при конфигурации свойства. При попадании Gradle восстанавливает граф. Задачи затем могут выполниться, оказаться `UP-TO-DATE` или восстановить outputs из отдельного Build Cache.
 
 ### Как включить
 
@@ -1512,15 +1660,23 @@ tasks.register("myTask") {
 }
 ```
 
+В сценарии выше Gradle может повторно использовать конфигурацию. `compileJava` при отсутствующих классах и выключенном Build Cache должна восстановить результаты выполнением задачи.
+
 ### Прирост скорости
 
-На больших multi-module проектах фаза конфигурации может занимать 30-60 секунд. Configuration Cache сокращает это до < 1 сек при повторных сборках.
+Выигрыш измеряют повторным запуском тех же задач. Он зависит от стоимости конфигурации, валидности записи и стоимости восстановления.
 
 ---
 
 ## Q32. Dependency Locking в Gradle — зачем и как использовать?
 
-**Dependency Locking** фиксирует точные версии всех разрешённых зависимостей в lock-файле, который коммитится в репозиторий. Цель — сделать сборку **воспроизводимой**: даже при динамических версиях или диапазонах все (разработчики и CI) собирают проект с одними и теми же версиями, а любое их изменение становится видимым в diff.
+```text
+Gradle 9.x, в app включён locking. app запрашивает example.training:library:1.+.
+В репозитории доступны версии 1.2.3 и 1.3.0. Состояние для runtimeClasspath
+содержит 1.2.3; граф совместим с этой версией. Сборку запускают без --update-locks.
+```
+
+Dependency Locking сохраняет выбранные версии для разрешённых конфигураций, где он включён. Разработчики коммитят lock-файл, чтобы следующая сборка с тем же графом разрешала те же версии. Изменения разрешённых версий видны при обновлении файла.
 
 ### Проблема
 
@@ -1547,7 +1703,7 @@ dependencyLocking {
 **Создание/обновление lock-файлов:**
 
 ```bash
-# Записать текущие разрешённые версии в lock-файлы
+# Записать lock state разрешённых конфигураций текущего проекта
 ./gradlew dependencies --write-locks
 
 # Обновить конкретную зависимость
@@ -1568,7 +1724,7 @@ org.springframework:spring-core:6.1.0=compileClasspath,runtimeClasspath
 ./gradlew build  # автоматически проверяет lock-файл
 ```
 
-Если реально разрешённые версии не совпадают с lock-файлом — сборка падает.
+Gradle применяет версии из lock state как строгие ограничения. Если граф несовместим с зафиксированным состоянием, разрешение завершается ошибкой. `--write-locks` записывает состояние только реально разрешённых конфигураций. В multi-project вызов `:app:dependencies --write-locks` ограничен проектом app.
 
 ### Когда использовать
 
@@ -1576,11 +1732,18 @@ org.springframework:spring-core:6.1.0=compileClasspath,runtimeClasspath
 - Аудит изменений зависимостей через diff lock-файла в PR
 - Сборки в изолированных средах (air-gapped CI)
 
-**Отличие от Maven:** в Maven `pom.xml` уже содержит точные версии (нет динамических диапазонов по умолчанию). `dependencyManagement` + Maven Enforcer Plugin дают аналогичный контроль.
+**Отличие от Maven.** Maven допускает диапазоны версий. `dependencyManagement` и Maven Enforcer централизуют ограничения и проверяют выбранный граф, но автоматически сохранённого lock state транзитивных версий в Maven Core нет. Gradle locking фиксирует версию, а проверка содержимого артефакта относится к Dependency Verification (Q38).
 
 ---
 
 ## Q33. Gradle Composite Builds — чем отличаются от multi-project?
+
+```text
+Gradle 9.x. my-app и ../my-library запускаются отдельно и имеют собственные settings.
+my-app зависит от example.training:client:1.0. Группа included build example.training,
+имя корневого проекта my-library, опубликованный artifactId client.
+Нужно подхватить локальный исходный код, сохранив опубликованные координаты.
+```
 
 Разница в одной фразе: **multi-project — это один build из нескольких модулей, composite — несколько независимых build-ов, объединённых на время сборки**. В multi-project все модули живут под общим `settings.gradle`; в composite каждый проект самостоятелен (со своим `settings.gradle`), и один проект подключает другой через `includeBuild`. Главный сценарий composite — разрабатывать библиотеку и приложение одновременно, без публикации библиотеки в Nexus между правками.
 
@@ -1593,7 +1756,7 @@ org.springframework:spring-core:6.1.0=compileClasspath,runtimeClasspath
 include(":core", ":api", ":service")
 ```
 
-Модули собираются вместе, изменения в `:core` сразу видны `:api`.
+Модули собираются вместе, изменения в `:core` видны `:api`, если у неё объявлена зависимость от `:core`.
 
 ### Composite Build
 
@@ -1609,7 +1772,9 @@ includeBuild("../my-library") {
 }
 ```
 
-Теперь зависимость `com.example:my-library` в `build.gradle.kts` будет разрешена не из Maven Central, а из локального проекта `../my-library`.
+На конфигурациях, где включена подстановка из composite, зависимость `com.example:my-library` разрешается из локального проекта `../my-library`. По умолчанию Gradle сопоставляет `project.group:project.name`. Явное правило полезно, если публикуемый artifactId отличается от имени проекта.
+
+Для `example.training:client` в этой карточке автоматическое сопоставление по имени проекта не сработает. Настройте явную подстановку с `substitute(module("example.training:client")).using(project(":"))`.
 
 ### Сравнение
 
@@ -1622,7 +1787,7 @@ includeBuild("../my-library") {
 
 ### Практический пример
 
-```bash
+```text
 # Структура
 projects/
   my-app/       # основное приложение
@@ -1637,13 +1802,21 @@ projects/
 
 ## Q34. (!) Maven BOM: создание и использование
 
-**BOM (Bill of Materials)** — специальный POM с `<packaging>pom</packaging>`, содержащий только `<dependencyManagement>`. Позволяет централизованно управлять версиями зависимостей.
+```text
+У example.training:platform:1.0 есть managed записи module-a:1.0 и module-b:1.0.
+Репозиторий содержит оба модуля. Maven 3.x импортирует BOM и объявляет только module-a.
+Gradle 9.x подключает platform и module-a, а в runtimeClasspath ещё запрошен module-a:2.0.
+Между module-a и module-b нет зависимости. В Gradle нет strict constraints, force или locks.
+```
+
+BOM (Bill of Materials) публикует управляемые зависимости через `dependencyManagement` в проекте с `packaging=pom`.
 
 ### Создание BOM
 
 ```xml
 <!-- my-platform/pom.xml -->
-<project>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+    <modelVersion>4.0.0</modelVersion>
     <groupId>com.example</groupId>
     <artifactId>my-platform</artifactId>
     <version>1.0.0</version>
@@ -1708,17 +1881,25 @@ dependencies {
 }
 ```
 
+При этих условиях Maven подключит `module-a:1.0`, Gradle выберет `module-a:2.0`. Импорт платформы сам по себе не подключает `module-b` в обоих случаях.
+
 ### Примеры известных BOM
 
 - `spring-boot-dependencies` — все Spring Boot зависимости
 - `spring-cloud-dependencies` — Spring Cloud компоненты
 - `jackson-bom` — Jackson модули
 
-**Главный плюс BOM:** изменение версии зависимости в одном месте (`my-platform`) автоматически применяется во всех проектах, которые его импортируют.
+Потребители получают новые управляемые версии после обновления импорта. Обычный Gradle `platform(...)` добавляет constraints. Они участвуют в разрешении, поэтому более высокая версия из графа может победить обычный constraint. `enforcedPlatform(...)` принудительно задаёт версии и может передавать это требование потребителям.
 
 ---
 
 ## Q35. (!) Convention Plugins в Gradle — организация переиспользуемой конфигурации
+
+```text
+Gradle 9.x. У module-a и module-b дублируются настройки Java 21, Checkstyle и JaCoCo.
+Конвенции должны жить в отдельном build-logic со своими settings. Сборка модулей
+должна подключать их через plugins { id("java-conventions") }. Публикации плагина нет.
+```
 
 **Convention Plugin** — собственный плагин, в который вынесены общие соглашения сборки (версия Java, репозитории, code quality, настройка тестов). В multi-module проекте без него один и тот же блок настроек копируется в каждый `build.gradle.kts` — и при изменении приходится править все модули. Convention plugin делает эту конфигурацию единым переиспользуемым артефактом: меняете в одном месте — применяется везде, где плагин подключён.
 
@@ -1754,6 +1935,18 @@ my-project/
 ### Пример Convention Plugin
 
 ```kotlin
+// settings.gradle.kts основной сборки
+pluginManagement { includeBuild("build-logic") }
+
+// build-logic/settings.gradle.kts
+rootProject.name = "build-logic"
+
+// build-logic/build.gradle.kts
+plugins { `kotlin-dsl` }
+repositories { gradlePluginPortal() }
+```
+
+```kotlin
 // build-logic/src/main/kotlin/java-conventions.gradle.kts
 plugins {
     java
@@ -1762,8 +1955,7 @@ plugins {
 }
 
 java {
-    sourceCompatibility = JavaVersion.VERSION_21
-    targetCompatibility = JavaVersion.VERSION_21
+    toolchain.languageVersion.set(JavaLanguageVersion.of(21))
 }
 
 repositories {
@@ -1772,7 +1964,7 @@ repositories {
 
 checkstyle {
     toolVersion = "10.12.0"
-    configFile = rootProject.file("config/checkstyle/checkstyle.xml")
+    configFile = rootProject.file("config/checkstyle/checkstyle.xml") // файл основной сборки
 }
 
 tasks.test {
@@ -1796,10 +1988,9 @@ dependencies {
 
 ### buildSrc vs build-logic
 
-Convention plugins можно держать в двух местах. `buildSrc` — зарезервированный `Gradle` каталог, который подхватывается автоматически, но у него есть минус: **любое изменение в `buildSrc` инвалидирует кэш всей сборки**, а с configuration cache он дружит плохо. `build-logic` — обычный included build, который вы подключаете явно; он лишён этих проблем, поэтому в современных проектах рекомендуют именно его.
+Gradle автоматически включает `buildSrc` и делает его классы доступными скриптам сборки. `build-logic` подключают явно, при этом это самостоятельная сборка со своими settings и зависимостями. Оба подхода поддерживают совместимые с Configuration Cache плагины. Изменение общей build-логики может инвалидировать записи кэша в обоих случаях. Проверяйте требования к выполняемому коду плагина отдельно от способа его подключения.
 
-| | `buildSrc` | `build-logic` |
-|---|---|---|
+---|---|---|
 | Расположение | зарезервированная директория | любая, includeBuild в settings |
 | Configuration Cache | плохая поддержка | полная поддержка |
 | Рекомендация | устаревший подход | современный подход |
@@ -1808,25 +1999,35 @@ Convention plugins можно держать в двух местах. `buildSrc
 
 ## Q36. Публикация артефактов в Nexus/Artifactory через Gradle
 
-Публикация в `Gradle` строится на плагине `maven-publish`. Схема всегда одна: подключаете плагин → описываете **что** публикуете (publication: JAR + POM-метаданные) → описываете **куда** (repository с URL и учётными данными) → запускаете `./gradlew publish`. Учётные данные не хранят в скрипте — их берут из переменных окружения, которые на CI приходят из секретов. Snapshot- и release-версии обычно льют в разные репозитории Nexus.
+```text
+Gradle 9.x, Java-библиотека example.training:sample:1.0-SNAPSHOT.
+Объявлены публикация mavenJava из компонента java и один Maven-репозиторий nexus.
+У него разные URL для snapshot и release. withSourcesJar и withJavadocJar не вызваны.
+Сравните publishMavenJavaPublicationToNexusRepository с publishToMavenLocal.
+```
+
+Плагин `maven-publish` разделяет публикацию, репозиторий и задачу отправки. Публикация описывает компонент, артефакты и метаданные. Репозиторий задаёт адрес и способ получения учётных данных. Для SNAPSHOT и release часто настраивают разные URL. `publish` запускает публикации в объявленные репозитории, а `publishToMavenLocal` использует локальный Maven-репозиторий.
 
 ### Подключение плагина
 
 ```kotlin
 // build.gradle.kts
 plugins {
+    `java-library`
     `maven-publish`
-    signing  // для публикации в Maven Central
 }
 ```
 
 ### Настройка публикации
 
 ```kotlin
+group = "example.training"
+version = "1.0-SNAPSHOT"
+
 publishing {
     publications {
         create<MavenPublication>("mavenJava") {
-            from(components["java"])  // JAR + sources + javadoc
+            from(components["java"])  // основной JAR и модель зависимостей
 
             pom {
                 name.set("My Library")
@@ -1846,14 +2047,11 @@ publishing {
         maven {
             name = "nexus"
             // Snapshots и releases — разные репозитории
-            val releasesUrl = uri("https://nexus.example.com/repository/maven-releases/")
-            val snapshotsUrl = uri("https://nexus.example.com/repository/maven-snapshots/")
+            val releasesUrl = uri("https://nexus.example.invalid/repository/maven-releases/")
+            val snapshotsUrl = uri("https://nexus.example.invalid/repository/maven-snapshots/")
             url = if (version.toString().endsWith("SNAPSHOT")) snapshotsUrl else releasesUrl
 
-            credentials {
-                username = System.getenv("NEXUS_USER")
-                password = System.getenv("NEXUS_PASSWORD")
-            }
+            credentials(PasswordCredentials::class)
         }
     }
 }
@@ -1862,8 +2060,8 @@ publishing {
 ### Публикация
 
 ```bash
-# Публикация в Nexus
-./gradlew publish
+# Публикация этой библиотеки в настроенный Nexus
+./gradlew publishMavenJavaPublicationToNexusRepository
 
 # Публикация в локальный Maven (~/.m2) для разработки
 ./gradlew publishToMavenLocal
@@ -1878,15 +2076,17 @@ java {
 }
 ```
 
+Для локальной учебной проверки вместо Nexus объявите отдельный файловый репозиторий `maven { name = "training"; url = uri(layout.buildDirectory.dir("training-repo")) }` и запустите `publishMavenJavaPublicationToTrainingRepository`. Плагины подписи и требования конкретного канала публикации настраиваются отдельно.
+
 ### Переменные окружения в CI
 
 ```yaml
-# .gitlab-ci.yml или GitHub Actions
+# Шаг GitHub Actions
 - name: Publish
   run: ./gradlew publish
   env:
-    NEXUS_USER: ${{ secrets.NEXUS_USER }}
-    NEXUS_PASSWORD: ${{ secrets.NEXUS_PASSWORD }}
+    ORG_GRADLE_PROJECT_nexusUsername: ${{ secrets.NEXUS_USER }}
+    ORG_GRADLE_PROJECT_nexusPassword: ${{ secrets.NEXUS_PASSWORD }}
 ```
 
 ---
@@ -1899,9 +2099,11 @@ java {
 
 ```
 module-a/
-  src/test/java/TestHelper.java  # нельзя использовать из module-b
+  src/test/java/demo/TestHelper.java
 module-b/
-  src/test/java/             # не видит TestHelper из module-a
+  src/test/java/demo/OrderTest.java
+  # java-library, testImplementation(project(":module-a"))
+  # OrderTest нужен TestHelper, production classpath менять нельзя
 ```
 
 ### Решение — Test Fixtures
@@ -1937,6 +2139,9 @@ dependencies {
 
 ```java
 // module-a/src/testFixtures/java/com/example/TestUserBuilder.java
+package com.example;
+
+// User из module-a/src/main/java/com/example/User.java
 public class TestUserBuilder {
     private String name = "Test User";
     private String email = "test@example.com";
@@ -1952,6 +2157,8 @@ public class TestUserBuilder {
 }
 ```
 
+Проект с фикстурами может разделять их публичные и внутренние зависимости через `testFixturesApi` и `testFixturesImplementation`. Для внешнего потребителя Gradle обычно выбирает вариант фикстур по capability через Gradle Module Metadata. Локальная зависимость между проектами использует модель вариантов напрямую.
+
 ### Когда использовать
 
 - Переиспользуемые тестовые builders (паттерн Test Data Builder)
@@ -1963,19 +2170,28 @@ public class TestUserBuilder {
 
 ## Q38. Dependency Verification в Gradle — checksum и подпись
 
-**Dependency Verification** — механизм `Gradle`, который при скачивании каждой зависимости сверяет её с заранее зафиксированными контрольными суммами (SHA-256) или PGP-подписями. Если артефакт в репозитории подменили или повредили, его checksum не совпадёт с записанным — и сборка упадёт. Это защита от supply chain атак: даже скомпрометированный Maven-репозиторий не сможет тихо подсунуть в ваш проект вредоносный JAR.
+```text
+Gradle 9.x, режим strict. У example.training:sample:1.0 есть запись SHA-256 в
+verification-metadata.xml. Подписи и исключения в этом сценарии не используются.
+Полученный JAR по тем же координатам имеет иную сумму. Задача CI читает метаданные
+из репозитория и не запускает --write-verification-metadata.
+```
+
+**Dependency Verification** сопоставляет артефакты и, при включённой проверке метаданных, POM и другие метаданные с доверенной конфигурацией. Проверка применяется при разрешении зависимостей, включая повторное использование содержимого из кэша. Контрольная сумма позволяет сверить содержимое с ранее одобренным артефактом. Подпись связывает содержимое с ключом, которому сборка доверяет. Гарантия зависит от того, как получены исходные контрольные суммы и доверенные ключи.
+
+В этом случае Gradle остановит разрешение артефакта. Причину расхождения проверяют до обновления метаданных.
 
 ### Инициализация verification metadata
 
 ```bash
-# Сгенерировать verification-metadata.xml с checksums всех зависимостей
+# Сгенерировать verification metadata для зависимостей, которые Gradle разрешит
 ./gradlew --write-verification-metadata sha256 help
 
 # Для PGP-подписей (дополнительно)
-./gradlew --write-verification-metadata sha256,pgp help
+./gradlew --write-verification-metadata pgp,sha256 help
 ```
 
-Создаётся файл `gradle/verification-metadata.xml`:
+Будет создан `gradle/verification-metadata.xml`. Сверьте новые записи с доверенным источником перед коммитом. Автогенерация фиксирует содержимое, полученное во время запуска. Ниже формат записи с демонстрационным заполнителем суммы, который при реальной проверке заменяет проверенная SHA-256.
 
 ```xml
 <verification-metadata>
@@ -1984,9 +2200,9 @@ public class TestUserBuilder {
     <verify-signatures>false</verify-signatures>
   </configuration>
   <components>
-    <component group="org.springframework" name="spring-core" version="6.1.0">
-      <artifact name="spring-core-6.1.0.jar">
-        <sha256 value="a1b2c3d4..." origin="Generated by Gradle"/>
+    <component group="example.training" name="sample" version="1.0">
+      <artifact name="sample-1.0.jar">
+        <sha256 value="SHA256_ИЗ_ДОВЕРЕННОГО_ИСТОЧНИКА"/>
       </artifact>
     </component>
   </components>
@@ -1995,7 +2211,7 @@ public class TestUserBuilder {
 
 ### Режим только с checksums (sha256)
 
-Проверяет SHA-256 хеш скачанного JAR. Просто и надёжно.
+Сопоставляет байты JAR с утверждённой контрольной суммой SHA-256.
 
 ```bash
 # Обновить verification при добавлении новой зависимости
@@ -2004,25 +2220,23 @@ public class TestUserBuilder {
 
 ### Режим с PGP-подписями
 
-Более строгая верификация — проверяет цифровую подпись автора:
+Gradle проверяет подписи доверенными ключами. Для артефактов без подписи или с недоступным ключом нужны утверждённые checksum-записи. Для доверенного ключа используйте сверенный полный отпечаток. Ниже показан вложенный в verification-metadata блок configuration.
 
 ```xml
 <configuration>
     <verify-signatures>true</verify-signatures>
+    <trusted-keys>
+        <trusted-key id="ПОЛНЫЙ_ДОВЕРЕННЫЙ_ОТПЕЧАТОК" group="example.training"/>
+    </trusted-keys>
 </configuration>
-
-<trusted-keys>
-    <!-- GPG key id автора -->
-    <trusted-key id="6a2fea3159790a6f" group="org.springframework"/>
-</trusted-keys>
 ```
 
 ### Доверенные артефакты
 
 ```xml
-<!-- Доверять всем артефактам группы (для внутренних библиотек) -->
+<!-- Внутри configuration. Точное исключение из проверки, если оно согласовано. -->
 <trusted-artifacts>
-    <trust group="com.example" regex="true"/>
+    <trust group="example.training" name="sample" version="1.0" file="sample-1.0.jar"/>
 </trusted-artifacts>
 ```
 
@@ -2030,10 +2244,10 @@ public class TestUserBuilder {
 
 ```bash
 # CI должен ТОЛЬКО читать verification-metadata.xml, не обновлять
-./gradlew build  # автоматически верифицирует при наличии файла
+./gradlew build --dependency-verification strict
 ```
 
-**Важно:** `verification-metadata.xml` коммитится в репозиторий. Любое изменение (обновление версии зависимости) требует переноса checksum в файл — это намеренное friction, заставляющее разработчика явно подтвердить изменение.
+Храните `verification-metadata.xml` в репозитории. При изменении графа пересмотрите записи для новых артефактов. В checksum-режиме добавьте проверенные суммы, а при проверке подписей проверьте доверие к ключам.
 
 ---
 
