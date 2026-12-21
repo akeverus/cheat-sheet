@@ -164,7 +164,8 @@ var result = List.of("alice", "bob", "charlie", "dave").stream()
     .map(s -> s.toUpperCase(Locale.ROOT))
     .limit(2)
     .toList();
-// Какие роли у частей цепочки и какие значения попадут в result?
+// Какие роли у частей цепочки, что попадёт в result?
+// Требует ли контракт Stream полной материализации между стадиями?
 ```
 
 Stream pipeline включает **source** (источник), ноль или больше **intermediate operations** (промежуточных операций) и завершается одной **terminal operation** (терминальной операцией). Источник поставляет элементы, промежуточные шаги задают обработку, а терминальный запускает её и выдаёт результат.
@@ -181,14 +182,14 @@ flowchart LR
 Три правила, которые часто проверяют на собеседовании:
 - Intermediate-операции **ленивые** — не выполняются до вызова terminal-операции. Без terminal-операции pipeline вообще не запустится.
 - Terminal-операция потребляет Stream, поэтому повторно использовать его нельзя. Ресурсный Stream, например `Files.lines`, закрывают отдельно.
-- В показанном последовательном примере OpenJDK совмещает обход со стадиями `filter` и `map`. `limit` позволяет остановиться досрочно. Между stateful-стадиями вроде `sorted` может потребоваться накопление входа, а в параллельном режиме части источника обрабатываются отдельно.
+- По контракту результат содержит `ALICE` и `CHARLIE` в этом порядке. Контракт оставляет реализации выбор стратегии буферизации. В показанном последовательном примере OpenJDK совмещает обход со стадиями `filter` и `map`. `limit` позволяет остановиться досрочно. Между stateful-стадиями вроде `sorted` может потребоваться накопление входа, а в параллельном режиме части источника обрабатываются отдельно.
 
 ```java
-// Вертикальная обработка: каждый элемент проходит все операции
+// Трасса последовательного обхода в OpenJDK 26
 List<String> result = List.of("alice", "bob", "charlie", "dave")
     .stream()
-    .filter(s -> s.length() > 3)   // alice -> да, bob -> нет, charlie -> да, dave -> да
-    .map(s -> s.toUpperCase(Locale.ROOT))       // alice -> ALICE, charlie -> CHARLIE, dave -> DAVE
+    .filter(s -> s.length() > 3)   // alice -> да, bob -> нет, charlie -> да
+    .map(s -> s.toUpperCase(Locale.ROOT))       // alice -> ALICE, charlie -> CHARLIE
     .limit(2)                       // ALICE, CHARLIE — после 2-го элемента стоп
     .toList();
 // Результат: ["ALICE", "CHARLIE"]
@@ -208,10 +209,11 @@ var stream = List.of("ana", "maria").stream()
     });
 System.out.println("между шагами");
 var result = stream.toList();
-// Сопоставьте вывод с моментом создания и потребления stream.
+// Что гарантирует Stream API о вызовах предиката до toList()
+// и о содержимом result после успешного завершения?
 ```
 
-Сначала появится строка «между шагами», затем `ana` и `maria`. В `result` попадёт только `maria`.
+При построении цепочки предикат ещё не вызывается. После успешного `toList()` список `result` содержит только `maria`. В последовательном OpenJDK 26 этот пример печатает «между шагами», затем `ana` и `maria`. Трасса относится к показанной реализации. Контракт Stream разрешает пропускать вызовы промежуточных функций, когда реализация может доказать, что итоговый результат сохранится.
 
 **Lazy evaluation** (ленивое вычисление) означает, что промежуточные операции `Stream` не выполняются сразу — вызов `filter` или `map` лишь записывает в pipeline «что нужно сделать», но не делает этого. Реальная работа начинается только при вызове терминальной операции, которая «протягивает» элементы через всю цепочку.
 
@@ -224,14 +226,14 @@ var result = stream.toList();
 // Без терминальной операции — НИЧЕГО не выполнится
 Stream<String> lazy = names.stream()
     .filter(n -> {
-        System.out.println("filter: " + n); // Выполняется при обходе, который запускает toList ниже.
+        System.out.println("filter: " + n); // Диагностический вывод при вызове предиката.
         return n.length() > 3;
     })
     .map(s -> s.toUpperCase(Locale.ROOT));
 // pipeline создан, но ни один элемент не обработан
 
 // Терминальная операция запускает выполнение
-List<String> result = lazy.toList(); // Теперь filter/map работают
+List<String> result = lazy.toList(); // Терминал вычисляет результат.
 ```
 
 <a id="q4"></a>
@@ -461,7 +463,7 @@ List<String> unique = names.stream()
 // Java 16+. Все вызовы создают собственный источник.
 var a = Stream.iterate(1, n -> n + 1).anyMatch(n -> n == 3);
 var b = Stream.iterate(1, n -> n + 1).limit(3).toList();
-// Сценарий C анализируется отдельно: Stream.generate(() -> 1).anyMatch(n -> n == 3).
+// Выражение c анализируется отдельно: Stream.generate(() -> 1).anyMatch(n -> n == 3).
 // Какие выражения завершатся и что меняется при parallel()?
 ```
 
@@ -792,7 +794,7 @@ List<String> collected = List.of("Ada", "Bo", "Eve").parallelStream()
 
 Ограничения `forEach`, из-за которых обычный `for` иногда уместнее:
 - Нет `break`/`continue` для управления циклом. `return` из лямбды лишь пропускает текущий элемент (как `continue`), а прервать обход нельзя.
-- Checked exception из лямбды нельзя бросить без обёртки в unchecked.
+- Стандартный `Consumer.accept` не объявляет checked-исключений. Их можно обработать внутри лямбды. Если ошибку нужно передать наружу через этот интерфейс, её можно обернуть в подходящее unchecked-исключение.
 - Не возвращает значение — это тупик pipeline, годный только для побочных эффектов. Для накопления результата используйте `collect`, а не `forEach` с добавлением во внешнюю коллекцию (см. пример выше — это небезопасно при parallel).
 
 <a id="q18"></a>
@@ -892,9 +894,9 @@ Java 21. Сервис считает один независимый CPU-bound �
 5. **Ассоциативная операция свёртки** – результат должен сохраняться при изменении группировки частичных результатов. Упорядоченная свёртка может зависеть от исходной последовательности, например при конкатенации.
 
 ```java
-// Хороший кейс: тяжёлые вычисления над большим массивом
+// largeArray имеет тип double[], expensiveCalculation принимает и возвращает double.
 double[] result = Arrays.stream(largeArray).parallel()
-    .mapToDouble(this::expensiveCalculation)
+    .map(this::expensiveCalculation)
     .toArray();
 
 // Плохой кейс: простая фильтрация небольшого списка
@@ -929,13 +931,13 @@ stream.parallel().forEach(result::add);  // гонка данных
 List<String> collected = names.parallelStream().collect(Collectors.toList());
 ```
 
-**2. Блокирующие операции в ForkJoinPool.** Обычный parallel Stream использует общий пул. Блокирующий I/O может занять его работников и задержать другие задачи:
+**2. Блокирующие операции в ForkJoinPool.** При запуске терминальной операции parallel Stream из `main` в OpenJDK 26 фоновые fork-задачи используют общий пул. Блокирующий I/O может занять его работников и задержать другие задачи этого пула:
 ```java
 // Типичный риск при вызове из main в OpenJDK
 users.parallelStream()
     .map(u -> httpClient.fetch(u.getUrl()))  // блокирующий I/O
     .toList();
-// Забивает commonPool, тормозит ВСЕ parallel streams
+// Снижает доступность работников commonPool для других задач.
 ```
 
 **3. Неассоциативная свёртка.** При параллельной обработке элементы могут делиться на части и сворачиваться с разной расстановкой скобок, поэтому операция должна быть ассоциативной. Вычитание – нет, и результат становится непредсказуемым:
@@ -1589,7 +1591,7 @@ var result = values.stream()
 // Какие результаты даёт композиция и можно ли продолжить после gather?
 ```
 
-В сценарии с окнами последующий `map` вычисляет суммы крайних значений, а `limit` оставляет `[4, 6]`.
+В сценарии с пятью элементами все скользящие окна имеют размер 3. Последующий `map` вычисляет суммы крайних значений, а `limit` оставляет `[4, 6]`. Если вход непустой и короче трёх элементов, `windowSliding(3)` выдаст одно неполное окно. Перед `get(2)` для входа неизвестной длины нужна проверка размера окна или явный отбор только полных окон.
 
 **Gatherers API** (preview в Java 22–23, постоянный API с Java 24) позволяет писать **собственные промежуточные операции**. `Collector` расширяет терминальную сборку, а `Gatherer` — промежуточную обработку. Раньше для окон и накопления между элементами обычно требовался собственный `Spliterator`, внешняя библиотека или сложная логика вне Stream.
 
@@ -1746,18 +1748,21 @@ Partitioned<String> result = words.stream()
 
 **Вложенный teeing:**
 ```java
-// teeing внутри teeing — для трёх агрегатов
-numbers.stream().collect(
-    Collectors.teeing(
-        Collectors.summingInt(Integer::intValue),       // sum
+// Java 16+. Два уровня teeing, один обход источника.
+record CountAndAverage(long count, double average) {}
+record Summary(int sum, long count, double average) {}
+
+var summary = List.of(5, 3, 8, 1, 9, 2, 7).stream()
+    .collect(Collectors.teeing(
+        Collectors.summingInt(Integer::intValue),
         Collectors.teeing(
-            Collectors.counting(),                       // count
-            Collectors.averagingInt(Integer::intValue),  // avg
-            (count, avg) -> Map.of("count", count, "avg", avg)
+            Collectors.counting(),
+            Collectors.averagingInt(Integer::intValue),
+            CountAndAverage::new
         ),
-        (sum, map) -> { /* объединяем */ }
-    )
-);
+        (sum, stats) -> new Summary(sum, stats.count(), stats.average())
+    ));
+// Summary[sum=35, count=7, average=5.0]
 ```
 
 **Когда использовать `teeing`:**
@@ -1858,13 +1863,15 @@ List<String> allValues = List.of(root).stream()
 ## Q39. Что такое `ForkJoinPool.commonPool()` и как использовать custom pool для параллельных стримов?
 
 ```text
-OpenJDK 26. В main запускается parallel stream из упорядоченного списка из 100 URL.
-fetch синхронно ждёт I/O. Другие задачи используют commonPool.
-В любой момент разрешено не более четырёх вызовов fetch. Результаты нужны в порядке URL.
-Сравните ограничение конкурентности, изоляцию пула и порядок выдачи.
+OpenJDK 26. Из main обрабатывают упорядоченный список из 100 URL одним обходом.
+Каждый вызов mapper выполняет ровно один синхронный fetch и ждёт его завершения.
+Ожидание в fetch может использовать ForkJoinPool.managedBlock.
+В рамках этого обхода одновременно разрешено не более четырёх вызовов fetch.
+На выходе нужен список результатов в порядке URL. Другие задачи используют commonPool.
+Сравните ограничение конкурентности, выбор пула и порядок результатов.
 ```
 
-В OpenJDK 26 при запуске parallel Stream из `main` фоновые fork-задачи обычно используют `ForkJoinPool.commonPool()`. Вызывающий поток тоже может обрабатывать элементы. Блокирующая работа может занять его потоки и задержать другие задачи. Вложенный запуск в собственном пуле изолирует его fork-задачи в OpenJDK. Stream API не закрепляет этот механизм, а целевой параллелизм пула не заменяет лимит одновременных вызовов fetch.
+В OpenJDK 26 при запуске parallel Stream из `main` фоновые fork-задачи обычно используют `ForkJoinPool.commonPool()`. Вызывающий поток тоже может обрабатывать элементы. Блокирующая работа может занять его потоки и задержать другие задачи. Вложенный запуск в собственном пуле изолирует его fork-задачи в OpenJDK. Stream API не закрепляет этот механизм, а целевой параллелизм пула не задаёт максимума одновременных вызовов `fetch` в одном обходе. Например, четыре mapper могут одновременно ждать внутри `ForkJoinPool.managedBlock`. Пул может подключить дополнительного работника для компенсации блокировки, и тогда пятый mapper того же обхода начнёт `fetch` до завершения первых четырёх.
 
 **ForkJoinPool.commonPool() — особенности:**
 ```java
@@ -1905,8 +1912,11 @@ try {
 List<String> results = urls.stream()
     .gather(Gatherers.mapConcurrent(4, this::fetchUrl))
     .toList();
-// Не больше 4 одновременных вызовов преобразования
+// Не больше четырёх одновременных вызовов mapper в этом обходе.
+// Результаты сохраняют encounter order источника.
 ```
+
+При одном синхронном `fetchUrl` на mapper этот предел распространяется на незавершённые вызовы `fetchUrl` данного обхода. Если несколько обходов делят один общий лимит, им нужен общий ограничитель. Если mapper запускает фоновые запросы и возвращается до их окончания, такие запросы требуют отдельного ограничения.
 
 **Virtual Threads + Stream для I/O (Java 21+):**
 
@@ -1987,7 +1997,7 @@ orders.stream()
 // Обязательное сохранение выполняется после подготовки результата.
 List<Item> ready = stream.toList();
 ready.forEach(database::save);
-// Гарантий порядка нет (особенно в parallel streams)
+// List.forEach обходит готовый список в его порядке.
 ```
 
 **Почему peek() плохо для side effects:**
@@ -2001,18 +2011,14 @@ List.of(1, 2, 3, 4, 5).parallelStream()
 
 **Альтернативы peek() для production-кода:**
 ```java
-// Вместо peek() для трансформации — используй map()
+// Для трансформации map строит новые значения через Order.withStatus.
 List<Order> processed = orders.stream()
-    .map(order -> {
-        order.setStatus("PROCESSED"); // если нужна мутация
-        return order;
-    })
+    .map(order -> order.withStatus("PROCESSED"))
     .toList();
 
-// Или создавай новый объект (immutable подход)
-List<Order> processed = orders.stream()
-    .map(order -> order.withStatus("PROCESSED")) // только если в Order определён такой метод
-    .toList();
+// Если нужна мутация существующих объектов, выполните её отдельным шагом.
+// Это самостоятельный сценарий с изменяемым Order.
+orders.forEach(order -> order.setStatus("PROCESSED"));
 
 // map вычисляет результат. Его побочный эффект также может быть пропущен.
 List<String> result = names.stream()
@@ -2085,11 +2091,20 @@ Stream.of(5, 6, 7)
 
 **Практические примеры:**
 
+Encounter order списка может отражать порядок поступления логов. Для времён `[5, 15, 25, 18]` и интервала `[10, 20)` цепочка с префиксами вернёт `[15]`, поскольку остановится на `25`. Проверка интервала через `filter` сохранит обе записи в порядке поступления, `[15, 18]`.
+
 ```java
-// 1. Пагинация логов: пропустить старые записи
+// 1. Интервал [startDate, endDate) при обходе логов
+// в порядке неубывания timestamp. Равные значения допустимы.
 List<LogEntry> recentLogs = allLogs.stream()
     .dropWhile(log -> log.getTimestamp().isBefore(startDate))
     .takeWhile(log -> log.getTimestamp().isBefore(endDate))
+    .toList();
+
+// При произвольном порядке поступления проверяем каждую запись.
+List<LogEntry> matchingLogs = allLogs.stream()
+    .filter(log -> !log.getTimestamp().isBefore(startDate)
+        && log.getTimestamp().isBefore(endDate))
     .toList();
 
 // 2. Парсинг CSV: пропустить заголовки
@@ -2197,13 +2212,14 @@ int primitiveSum = IntStream.of(1, 2, 3, 4, 5).sum();
 // Разница на больших данных:
 // У Stream<Integer> нет метода sum(); для числовой суммы используют mapToInt или reduce
 
-// ПЛОХО: .mapToInt() не использовали
+// Приблизительное среднее, когда преобразование BigDecimal в double допустимо.
 List<Employee> employees = getEmployees();
 OptionalDouble avgSalary = employees.stream()
-    .map(Employee::getSalary) // Stream<BigDecimal> — нет boxing, но нет спец. методов
-    .mapToDouble(BigDecimal::doubleValue) // конвертируем в примитивный DoubleStream
+    .mapToDouble(e -> e.getSalary().doubleValue())
     .average();
 ```
+
+Для денежных расчётов с заданной точностью сохраняйте `BigDecimal` при суммировании и явно задавайте масштаб и режим округления при делении. Отдельно обработайте пустой набор.
 
 **Конвертация между Stream<T> и IntStream:**
 ```java
