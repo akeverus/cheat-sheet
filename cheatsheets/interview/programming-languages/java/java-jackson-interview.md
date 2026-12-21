@@ -28,7 +28,7 @@ updated: "2026-11-07"
 - [Jackson Databind Javadoc](https://fasterxml.github.io/jackson-databind/javadoc/2.15/)
 - [Jackson Annotations Wiki](https://github.com/FasterXML/jackson-annotations/wiki)
 - [Jackson 3 Migration Guide](https://github.com/FasterXML/jackson/blob/main/jackson3/MIGRATING_TO_JACKSON_3.md) — официальный разбор несовместимостей 2 → 3
-- [Spring Boot 4.1: JSON](https://docs.spring.io/spring-boot/reference/features/json.html) — Jackson 3 по умолчанию и временная поддержка Jackson 2
+- [Spring Boot 4.1: JSON](https://docs.spring.io/spring-boot/4.1/reference/features/json.html). Jackson 3 по умолчанию и временная поддержка Jackson 2
 
 ### Baeldung
 - [Jackson Annotation Examples](https://www.baeldung.com/jackson-annotations)
@@ -97,7 +97,13 @@ updated: "2026-11-07"
 <a id="q1"></a>
 ## Q1. Что такое `Jackson` и из каких модулей он состоит?
 
-`Jackson` — набор Java-библиотек для (де)сериализации JSON (а также XML, YAML, CBOR, Smile). Де-факто стандарт в Spring, Dropwizard, RESTEasy: именно его подключают по умолчанию для преобразования объектов в JSON и обратно.
+```text
+Сервис на Java 21 использует Jackson. Один модуль читает и пишет токены JSON,
+другой описывает метаданные на Java-классах, третий связывает JSON с DTO.
+Контракт также содержит Instant. Сравните Jackson 2.18 и Jackson 3.1.
+```
+
+В `Jackson` входит набор Java-библиотек для (де)сериализации JSON (а также XML, YAML, CBOR, Smile). Spring Boot использует Jackson как стандартный JSON-mapper при подходящих зависимостях и автонастройке.
 
 Ключевая идея архитектуры — **разделение на слои**. Низкоуровневое потоковое ядро (`jackson-core`) ничего не знает про аннотации и POJO; поверх него `jackson-databind` строит привязку объектов, а отдельные datatype-модули добавляют поддержку конкретных типов (`java.time`, `Optional`, Kotlin). Поэтому Jackson легко расширять, не трогая ядро.
 
@@ -109,24 +115,33 @@ updated: "2026-11-07"
 | `jackson-annotations` | аннотации (`@JsonProperty`, `@JsonIgnore`, ...) |
 | `jackson-databind` | `ObjectMapper`, POJO ↔ JSON |
 | `jackson-datatype-jsr310` | поддержка `java.time` (`LocalDateTime`, `Instant`) |
-| `jackson-datatype-jdk8` | `Optional`, `Stream` |
+| `jackson-datatype-jdk8` | `Optional` и его примитивные варианты, запись `Stream` |
 | `jackson-module-parameter-names` | имена параметров конструктора без `@JsonProperty` |
 | `jackson-module-kotlin` | поддержка Kotlin data class |
 
-Spring Boot тянет нужный набор автоматически через `spring-boot-starter-json`, поэтому на практике достаточно работать с `ObjectMapper` — модули уже зарегистрированы.
+Строки про `jsr310`, `jdk8` и `parameter-names` описывают модули Jackson 2. В Jackson 3 они вошли в databind. Поддержка Kotlin остаётся отдельным модулем. Boot 3 с `spring-boot-starter-json` готовит mapper на Jackson 2, а Boot 4 по умолчанию использует Jackson 3. Проверьте classpath для дополнительных модулей. [Модули Java 8](https://github.com/FasterXML/jackson-modules-java8)
 
 <a id="q2"></a>
 ## Q2. Что такое `ObjectMapper` и как его использовать?
 
-`ObjectMapper` — центральный класс data binding: он превращает POJO в JSON (`writeValue*`) и JSON в POJO (`readValue`). По сути это фасад над всем механизмом сериализации, хранящий конфигурацию (фичи, модули, naming strategy) и кэш рефлексии по типам.
+```java
+// Java 21, Jackson 2.18, standalone, стандартные настройки.
+record User(long id, String name) {}
+User original = new User(7, "Ada");
+String input = "{\"id\":7,\"name\":\"Ada\"}";
+// Нужны JSON-строка из original и объект User из input.
+```
+
+`ObjectMapper` служит центральным классом data binding: он превращает POJO в JSON (`writeValue*`) и JSON в POJO (`readValue`). По сути это фасад над всем механизмом сериализации, хранящий конфигурацию (фичи, модули, naming strategy) и кэши сериализаторов и десериализаторов.
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
+User original = new User(7, "Ada");
 
 // сериализация
-String json = mapper.writeValueAsString(user);          // POJO → String
-mapper.writeValue(new File("user.json"), user);         // → File
-byte[] bytes = mapper.writeValueAsBytes(user);          // → byte[]
+String json = mapper.writeValueAsString(original);          // POJO → String
+mapper.writeValue(new File("user.json"), original);         // → File
+byte[] bytes = mapper.writeValueAsBytes(original);          // → byte[]
 
 // десериализация
 User user = mapper.readValue(json, User.class);         // String → POJO
@@ -134,14 +149,22 @@ User user2 = mapper.readValue(new File("user.json"), User.class);
 User user3 = mapper.readValue(inputStream, User.class);
 ```
 
-**Важный нюанс потокобезопасности:** `ObjectMapper` безопасно вызывать из многих потоков **только после** того, как конфигурация завершена. Сами методы `readValue`/`writeValue` реентерабельны, а вот изменение настроек (`configure`, `registerModule`) во время работы — гонка. Поэтому стандартный паттерн: один раз настроить при старте, дальше переиспользовать как singleton, не меняя его в рантайме.
+Строка содержит объект с ключами `id` и `name`. При чтении получим `new User(7, "Ada")`.
+
+**Потокобезопасность Jackson 2.** `ObjectMapper` безопасно вызывать из многих потоков **только после** того, как конфигурация завершена. Настройте mapper один раз при старте и переиспользуйте его как singleton. Одновременные вызовы `configure` или `registerModule` во время обработки запросов нарушают этот контракт. В Jackson 3 конфигурация mapper неизменяема после сборки через builder.
 
 <a id="q3"></a>
 ## Q3. Нужно ли создавать новый `ObjectMapper` на каждый запрос?
 
+```text
+Jackson 2.18, один набор модулей и настроек для всех HTTP-запросов.
+Потоки многократно читают и пишут одни и те же типы. В режиме диагностики
+лишь одному ответу нужны отступы. Конфигурацию можно завершить до первого запроса.
+```
+
 Нет. При первой (де)сериализации типа `ObjectMapper` анализирует его структуру и кэширует нужные обработчики. Новый mapper на каждый запрос не использует прогретый кэш и добавляет работу на горячем пути. Размер потерь зависит от типов и нагрузки, его проверяют измерением.
 
-**Правильно:** один настроенный singleton на приложение — тогда кэш «прогревается» один раз и переиспользуется.
+Переиспользуйте mapper для каждого стабильного набора настроек. Пример отдельного bean для Jackson 2:
 
 ```java
 @Configuration
@@ -162,6 +185,12 @@ public class JacksonConfig {
 <a id="q4"></a>
 ## Q4. Какие у `Jackson` три API для работы с JSON?
 
+```text
+A. Вход: поток с большим JSON-массивом. Обрабатываем элементы по одному.
+B. Вход: небольшой JSON переменной структуры. Нужен доступ к узлам по пути.
+C. Вход: JSON известной схемы. На выходе нужен типизированный Java DTO.
+```
+
 Это три уровня абстракции — от управления токенами до привязки Java-объектов. Выбор зависит от структуры данных, потребления памяти и нужного контроля над обработкой.
 
 1. **Streaming API** (`jackson-core`) — низкий уровень, чтение/запись токен за токеном через `JsonParser` / `JsonGenerator`. Позволяет обрабатывать документ постепенно, если приложение само не накапливает его целиком.
@@ -169,6 +198,7 @@ public class JacksonConfig {
 3. **Data Binding** (`ObjectMapper`) — автоматическое POJO ↔ JSON поверх потокового ядра. Подходит, когда структура известна и нужен готовый Java-объект.
 
 ```java
+// Три независимых примера; для tree и binding json = "{\"name\":\"Ada\"}".
 // streaming
 JsonFactory f = new JsonFactory();
 try (JsonParser p = f.createParser(json)) {
@@ -177,7 +207,7 @@ try (JsonParser p = f.createParser(json)) {
 
 // tree
 JsonNode root = mapper.readTree(json);
-String name = root.get("user").get("name").asText();
+String name = root.path("name").asText();
 
 // databind
 User u = mapper.readValue(json, User.class);
@@ -188,11 +218,18 @@ User u = mapper.readValue(json, User.class);
 <a id="q5"></a>
 ## Q5. Как прочитать JSON в `Map` или `List`?
 
+```java
+// Jackson 2.18, обычный mapper без модулей и особых правил чтения.
+String object = "{\"id\":7}";
+String array = "[{\"id\":7}]";
+// Для object достаточно Map. Для array нужна полная сигнатура List<Map<String, Object>>.
+```
+
 Когда структура заранее неизвестна, JSON удобно разобрать в `Map`/`List` обобщённых типов:
 
 ```java
-Map<String, Object> m = mapper.readValue(json, Map.class);
-List<Map<String, Object>> list = mapper.readValue(json, new TypeReference<>() {});
+Map<?, ?> m = mapper.readValue(object, Map.class);
+List<Map<String, Object>> list = mapper.readValue(array, new TypeReference<>() {});
 ```
 
 Разница в том, насколько Jackson знает тип элементов. `Map.class` теряет generic-параметры из-за type erasure, но может содержать вложенные `Map` и `List` с нетипизированными значениями. Если нужен конкретный вложенный generic-тип (`List<Map<String, Object>>`), его передают через `TypeReference` — анонимный подкласс сохраняет полную сигнатуру.
@@ -200,7 +237,14 @@ List<Map<String, Object>> list = mapper.readValue(json, new TypeReference<>() {}
 <a id="q6"></a>
 ## Q6. Как настроить `Jackson`, чтобы он не падал на unknown properties?
 
-У чистого Jackson 2 `FAIL_ON_UNKNOWN_PROPERTIES` включён по умолчанию: неизвестное поле вызывает `UnrecognizedPropertyException`. В Jackson 3 этот флаг по умолчанию выключен; Spring Boot также может задать своё значение. Проверь настройку конкретного mapper. Для потребителя расширяемого внешнего API неизвестные поля можно игнорировать, если это допускает контракт.
+```java
+// Jackson 2.18, новый ObjectMapper без Spring, модулей и аннотаций.
+record User(long id) {}
+String input = "{\"id\":7,\"nickname\":\"Ada\"}";
+// Новый ключ допустим только для User. Остальные DTO должны остаться строгими.
+```
+
+Для этого DTO достаточно `@JsonIgnoreProperties(ignoreUnknown = true)`. Чтение даст `User(7)`, а остальные классы сохранят строгую настройку. У чистого Jackson 2 `FAIL_ON_UNKNOWN_PROPERTIES` включён по умолчанию: неизвестное поле вызывает `UnrecognizedPropertyException`. В Jackson 3 этот флаг по умолчанию выключен; Spring Boot также может задать своё значение. Проверь настройку конкретного mapper. Для потребителя расширяемого внешнего API неизвестные поля можно игнорировать, если это допускает контракт.
 
 Глобально:
 
@@ -229,6 +273,14 @@ spring:
 <a id="q7"></a>
 ## Q7. Какие флаги `SerializationFeature` / `DeserializationFeature` важны?
 
+```java
+// Jackson 2.18, standalone. Меняем только правило чтения null для примитивов.
+record Item(int count) {}
+String input = "{\"count\":null}";
+ObjectMapper mapper = new ObjectMapper();
+// Первый запуск со стандартной конфигурацией. Второй должен отклонить этот вход.
+```
+
 Это два enum-набора булевых переключателей, которыми тонко настраивают поведение mapper-а: `SerializationFeature` влияет на запись (POJO → JSON), `DeserializationFeature` — на чтение (JSON → POJO). Знать наизусть весь список не нужно, но несколько флагов реально решают типовые проблемы прода.
 
 **SerializationFeature:**
@@ -237,8 +289,8 @@ spring:
 |---|---|
 | `WRITE_DATES_AS_TIMESTAMPS` | формат дат как timestamp или строка; для `LocalDateTime` с `JavaTimeModule` возможен массив |
 | `INDENT_OUTPUT` | pretty-print |
-| `FAIL_ON_EMPTY_BEANS` | падать на объектах без getters |
-| `WRITE_NULL_MAP_VALUES` | писать null-значения в `Map` |
+| `FAIL_ON_EMPTY_BEANS` | сообщать об ошибке, если стандартный сериализатор не нашёл пригодных для записи свойств и нет явного описания сериализации |
+| `WRITE_NULL_MAP_VALUES` | устаревший флаг Jackson 2 для null-значений в `Map`. В новом коде задают включение содержимого через `JsonInclude` |
 
 **DeserializationFeature:**
 
@@ -249,31 +301,42 @@ spring:
 | `ACCEPT_SINGLE_VALUE_AS_ARRAY` | `"tags": "one"` → `List.of("one")` |
 | `READ_UNKNOWN_ENUM_VALUES_AS_NULL` | неизвестный enum → null |
 
-Типичный продакшен-набор:
-
-```java
-mapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
-mapper.disable(SerializationFeature.FAIL_ON_EMPTY_BEANS);
-mapper.disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
-mapper.enable(DeserializationFeature.READ_UNKNOWN_ENUM_VALUES_AS_NULL);
-```
+В условии чистый Jackson 2 прочитает `Item(0)`. Если включить
+`DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES` до первого чтения, тот же
+`null` даст ошибку привязки. В Jackson 3 этот флаг уже включён по умолчанию,
+а настройка записи дат переехала в `DateTimeFeature`.
+[Изменения умолчаний Jackson 3](https://github.com/FasterXML/jackson/blob/main/jackson3/MIGRATING_TO_JACKSON_3.md#5-default-config-setting-changes)
 
 <a id="q8"></a>
 ## Q8. Как включить pretty-print?
+
+```text
+Jackson 2.18. Общий mapper уже работает в нескольких потоках.
+Обычный ответ для {"id":7,"name":"Ada"} должен оставаться компактным.
+Только одно диагностическое представление нужно записать с переносами и отступами.
+```
 
 Есть два способа — точечный (на один вызов) и глобальный (на весь mapper):
 
 ```java
 String pretty = mapper.writerWithDefaultPrettyPrinter().writeValueAsString(obj);
 
-// глобально
+// Jackson 2, глобально, до первого использования mapper
 mapper.enable(SerializationFeature.INDENT_OUTPUT);
 ```
 
-**Рекомендация:** в продакшене pretty-print не нужен — отступы и переносы раздувают ответ и тратят CPU, а машине читаемость не важна. Включай его только в dev/debug-эндпоинтах. Если форматирование нужно лишь иногда, удобнее точечный `writerWithDefaultPrettyPrinter()`, а не глобальный флаг.
+Точечный writer запишет те же поля с отступами и переносами, а общий mapper сохранит компактный вывод. Отступы увеличивают размер представления до сжатия.
 
 <a id="q9"></a>
 ## Q9. Как настроить стратегию именования полей (`snake_case`)?
+
+```java
+// Jackson 2.18, standalone. Обычная видимость свойств, без @JsonProperty.
+record User(String firstName) {}
+User user = new User("Ada");
+String input = "{\"first_name\":\"Ada\"}";
+// Один контракт требует snake_case в обе стороны. Имена остальных DTO сохраняются.
+```
 
 В Java поля принято писать в camelCase, а многие JSON-API ожидают snake_case. `PropertyNamingStrategy` автоматически переименовывает свойства в обе стороны, чтобы не расставлять `@JsonProperty` на каждом поле. Задать её можно на трёх уровнях: глобально, через Spring-конфиг или локально аннотацией.
 
@@ -293,25 +356,30 @@ spring:
     property-naming-strategy: SNAKE_CASE
 ```
 
-`firstName` → `"first_name"` в JSON.
+Запись `User("Ada")` даёт `{"first_name":"Ada"}`. Чтение такого объекта возвращает `User("Ada")`.
 
 Локально — через аннотацию:
 
 ```java
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
-public class User {
-    private String firstName;   // сериализуется как "first_name"
-}
+public record User(String firstName) {}
 ```
 
 <a id="q10"></a>
 ## Q10. Что делают `@JsonProperty`, `@JsonIgnore` и `@JsonIgnoreProperties`?
 
+```text
+Jackson 2.18, стандартный mapper. User имеет доступные для чтения и записи
+username и passwordHash. Вход и выход используют ключ user_name для username.
+passwordHash исключён из обоих направлений. Вход может иметь незнакомый ключ,
+который должен игнорироваться только для User.
+```
+
 Все три управляют тем, какие поля и под какими именами попадают в JSON, но отличаются уровнем и направлением действия:
 
 - `@JsonProperty("name")` — переопределяет имя JSON-поля для свойства. На параметре конструктора может явно задать имя, если Jackson не получает его из метаданных Java; для record это не универсальное требование.
-- `@JsonIgnore` — полностью исключает поле из (де)сериализации в обе стороны. Ставится на самом поле/геттере.
-- `@JsonIgnoreProperties({"password"})` — то же исключение, но списком на уровне класса; удобно, когда нельзя или не хочется трогать сами поля.
+- `@JsonIgnore` обычно исключает логическое свойство в обе стороны. Явный `@JsonProperty` на другом accessor может сделать свойство однонаправленным.
+- `@JsonIgnoreProperties({"password"})` задаёт игнорирование по именам на уровне класса. Параметры `allowGetters` и `allowSetters` позволяют отдельно сохранить одно направление.
 - `@JsonIgnoreProperties(ignoreUnknown = true)` — другой смысл того же аннотатора: не падать на лишних полях во входящем JSON (локальный аналог `FAIL_ON_UNKNOWN_PROPERTIES = false`).
 
 ```java
@@ -328,6 +396,19 @@ public class User {
 
 <a id="q11"></a>
 ## Q11. Зачем нужны `@JsonCreator` и `@JsonValue`?
+
+```java
+// Jackson 2.18, standalone. В API значение статуса является JSON-строкой.
+record Status(String code) {
+    // Допустимые коды: A и I. Любой другой код конструктор отклоняет.
+    Status {
+        if (!"A".equals(code) && !"I".equals(code)) throw new IllegalArgumentException(code);
+    }
+}
+Status status = new Status("A");
+String input = "\"I\"";
+// Требуется round trip скаляра, без стороннего модуля.
+```
 
 Эти аннотации помогают задать скалярное представление value object или enum. `@JsonValue` выбирает значение для записи; `@JsonCreator` может указать конструктор или фабрику для чтения. Для обычного POJO с таким представлением обратный путь часто требует creator. Для enum Jackson также может использовать значение `@JsonValue` при десериализации без отдельного `@JsonCreator`.
 
@@ -347,17 +428,28 @@ public enum Status {
 `@JsonCreator` помечает фабричный метод или конструктор, через который Jackson восстанавливает объект из этого скалярного значения:
 
 ```java
-@JsonCreator
+// Внутри enum Status
+@JsonCreator(mode = JsonCreator.Mode.DELEGATING)
 public static Status from(String code) {
     for (Status s : values()) if (s.code.equals(code)) return s;
     throw new IllegalArgumentException(code);
 }
 ```
 
+Для record из условия аннотируйте canonical constructor как делегирующий creator, а accessor `code()` как `@JsonValue`. Тогда запись `new Status("A")` даёт JSON-строку `"A"`, а чтение `"I"` даёт `new Status("I")`. Режим `DELEGATING` передаёт creator всё входное значение.
+
 Типичное применение: value objects (`Email`, `Money`), enum с кодами, wrapper-типы UUID.
 
 <a id="q12"></a>
 ## Q12. Что делает `@JsonInclude`?
+
+```java
+// Jackson 2.18, стандартный mapper, без фильтров и других аннотаций.
+@JsonInclude(JsonInclude.Include.NON_NULL)
+record User(String name, String city, Integer age) {}
+User user = new User(null, "", 0);
+// Какие свойства появятся при записи user?
+```
 
 Определяет, какие «пустые» значения **исключать** из выходного JSON. Это и про размер ответа (не гнать клиенту десятки `null`-полей), и про чистоту контракта. Действует только при сериализации.
 
@@ -379,10 +471,19 @@ public class User {
 | `NON_EMPTY` | null, пустая `Collection`/`Map`/`String` |
 | `NON_DEFAULT` | значения по умолчанию класса |
 
-Самый частый выбор на практике — `NON_NULL`. Применить ко всему mapper-у можно глобально: `mapper.setSerializationInclusion(Include.NON_NULL);`.
+В условии результат содержит `city: ""` и `age: 0`. Пропускается только `name`. Для property-level и глобального `NON_DEFAULT` набор исключаемых значений может отличаться от сравнения с экземпляром класса по умолчанию. Для глобального `NON_NULL` в Jackson 2 вызовите `mapper.setSerializationInclusion(Include.NON_NULL);`.
 
 <a id="q13"></a>
 ## Q13. Что такое `@JsonFormat` и для чего нужен?
+
+```java
+// Jackson 2.18, JavaTimeModule, без других аннотаций и модулей.
+record Event(@JsonFormat(shape = JsonFormat.Shape.STRING, pattern = "yyyy-MM-dd HH:mm:ss")
+             LocalDateTime startedAt) {}
+Event event = new Event(LocalDateTime.of(2026, 4, 20, 12, 0, 6));
+String input = "{\"startedAt\":\"2026-04-20 12:00:06\"}";
+// Как работает локальный формат при записи event и чтении input?
+```
 
 Задаёт форму и формат конкретного значения при (де)сериализации, переопределяя глобальные настройки mapper-а локально. Чаще всего нужен для дат, но `shape` управляет представлением и других типов — например, enum можно записать числом (ordinal).
 
@@ -390,17 +491,24 @@ public class User {
 public class Event {
     @JsonFormat(shape = JsonFormat.Shape.STRING,
                 pattern = "yyyy-MM-dd HH:mm:ss")
-    private LocalDateTime startedAt;
+    public LocalDateTime startedAt;
 
     @JsonFormat(shape = JsonFormat.Shape.NUMBER_INT)
-    private Color color;       // enum как ordinal
+    public Color color;       // enum как ordinal
 }
 ```
 
-`shape` выбирает категорию (STRING / NUMBER / ARRAY / OBJECT), `pattern` — формат значения. У `LocalDateTime` нет часового пояса: параметр `timezone` не превращает его в момент времени UTC. Для зонного контракта выбирают подходящий тип, например `OffsetDateTime` или `Instant`.
+Для `Event` из условия запись даёт `{"startedAt":"2026-04-20 12:00:06"}`. Чтение восстанавливает то же локальное время. Конкретные значения `shape` зависят от обработчика типа. `shape` выбирает категорию (STRING / NUMBER / ARRAY / OBJECT). `pattern` задаёт формат значения. У `LocalDateTime` нет часового пояса: параметр `timezone` не превращает его в момент времени UTC. Для зонного контракта выбирают подходящий тип, например `OffsetDateTime` или `Instant`.
 
 <a id="q14"></a>
 ## Q14. В чём разница между `@JsonSetter` и `@JsonGetter`?
+
+```text
+Jackson 2.18, стандартный mapper. У Temperature приватное поле kelvin.
+Вход {"celsius":0} должен вызвать setFromCelsius(double c), который сохраняет c + 273.15.
+Выход берёт значение из getKelvin() под ключом kelvin. Других доступных свойств нет.
+Как задать разные имена входа и выхода?
+```
 
 Это однонаправленные версии `@JsonProperty`. Обычный `@JsonProperty` задаёт имя сразу для чтения и записи; здесь же направление разделено:
 
@@ -411,6 +519,7 @@ public class Event {
 
 ```java
 public class Temperature {
+    private double kelvin;
     @JsonSetter("celsius")
     public void setFromCelsius(double c) { this.kelvin = c + 273.15; }
 
@@ -419,29 +528,44 @@ public class Temperature {
 }
 ```
 
+Чтение `{"celsius":0}` и последующая запись дают `{"kelvin":273.15}`.
+
 <a id="q15"></a>
 ## Q15. Что делает `@JsonAlias`?
+
+```java
+// Jackson 2.18, без стратегии переименования и других аннотаций.
+record User(@JsonAlias({"firstName", "first_name", "fn"}) String name) {}
+String oldInput = "{\"first_name\":\"Ada\"}";
+String newInput = "{\"name\":\"Ada\"}";
+// Читаем каждый вход отдельно как User и снова сериализуем.
+```
 
 Разрешает принимать поле под несколькими именами **только при десериализации**:
 
 ```java
-public class User {
-    @JsonAlias({"firstName", "first_name", "fn"})
-    private String name;
-}
+public record User(@JsonAlias({"firstName", "first_name", "fn"}) String name) {}
 ```
 
-Ключевая асимметрия: на чтении Jackson распознаёт любое из перечисленных имён (плюс основное), а на запись всегда выводит одно — основное (`name`). Поэтому `@JsonAlias` идеален при миграции API: новые клиенты шлют новое имя, старые — прежнее, оба парсятся, а наружу отдаётся единый канонический ключ.
+Оба входа из условия дают `new User("Ada")`, повторная запись даёт `{"name":"Ada"}`. `@JsonAlias` позволяет принимать прежние имена при миграции API. При записи остается каноническое имя `name`.
 
 <a id="q16"></a>
 ## Q16. Как десериализовать `List<Foo>` или сложный generic-тип?
 
+```java
+// Jackson 2.18, Java 21. Стандартное чтение, без кастомных десериализаторов.
+record User(String name) {}
+String input = "[{\"name\":\"Ada\"}]";
+// Элементы результата должны иметь тип User. Как передать полный тип List<User>?
+```
+
 Из-за type erasure в рантайме от `List<User>` остаётся просто `List` — параметр `User` стирается. Чтобы донести его до Jackson, используют `TypeReference`: это анонимный подкласс, и информация о типе-параметре сохраняется в его суперклассе через рефлексию (`getGenericSuperclass`). Поэтому важны и фигурные скобки `{}` — без них анонимного класса не возникнет.
 
 ```java
-List<User> users = mapper.readValue(json, new TypeReference<List<User>>() {});
+List<User> users = mapper.readValue(input, new TypeReference<List<User>>() {});
+// Для отдельного входа ordersJson = "{\"open\":[{\"id\":1}]}" и record Order(int id).
 Map<String, List<Order>> map =
-    mapper.readValue(json, new TypeReference<>() {});
+    mapper.readValue(ordersJson, new TypeReference<>() {});
 ```
 
 Альтернатива — собрать тип программно через `TypeFactory` (удобно, когда тип элемента известен только в рантайме):
@@ -449,15 +573,23 @@ Map<String, List<Order>> map =
 ```java
 JavaType type = mapper.getTypeFactory()
         .constructCollectionType(List.class, User.class);
-List<User> users = mapper.readValue(json, type);
+List<User> users = mapper.readValue(input, type);
 ```
 
 <a id="q17"></a>
 ## Q17. Почему `readValue(json, List.class)` возвращает `List<LinkedHashMap>`?
 
 ```java
-List list = mapper.readValue(json, List.class);
-// list — List<LinkedHashMap>, не List<User>
+// Jackson 2.18, стандартный mapper, без кастомного связывания типов.
+record User(String name) {}
+String input = "[{\"name\":\"Ada\"}]";
+List<?> values = new ObjectMapper().readValue(input, List.class);
+// Определите тип values.get(0) и результат приведения к User.
+```
+
+```java
+List<?> list = mapper.readValue(input, List.class);
+User first = (User) list.get(0); // ClassCastException
 ```
 
 Причина та же — type erasure: из `List.class` Jackson видит только «это список», но не знает, во что разбирать его элементы. Когда целевой тип элемента неизвестен, Jackson по умолчанию разбирает каждый JSON-объект в `LinkedHashMap` (порядок ключей сохраняется). Снаружи код компилируется, а вот `ClassCastException` прилетит позже — когда ты обратишься к элементу как к `User`.
@@ -466,6 +598,14 @@ List list = mapper.readValue(json, List.class);
 
 <a id="q18"></a>
 ## Q18. Как написать кастомный сериализатор?
+
+```java
+// Jackson 2.18, Java 21. Прежний тип Money менять необязательно.
+record Money(BigDecimal amount, Currency currency) {}
+Money money = new Money(new BigDecimal("19.90"), Currency.getInstance("USD"));
+// Требование контракта: {"amount":"19.90","currency":"USD"}.
+// amount передаётся строкой со всеми десятичными знаками.
+```
 
 Когда стандартного отображения «поле → JSON-ключ» недостаточно (нестандартное представление типа, агрегация нескольких полей), наследуешь `StdSerializer<T>` и в методе `serialize` вручную выписываешь нужный JSON через `JsonGenerator`:
 
@@ -483,7 +623,7 @@ public class MoneySerializer extends StdSerializer<Money> {
 }
 ```
 
-Зарегистрировать сериализатор можно двумя путями. Аннотация привязывает его к типу намертво — удобно, когда тип твой. Модуль же не трогает класс, поэтому подходит для чужих/сторонних типов и позволяет включать сериализатор только в нужных mapper-ах:
+Запись `money` даёт `{"amount":"19.90","currency":"USD"}`. Зарегистрировать сериализатор можно двумя путями. Аннотация подходит для своего класса. Модуль позволяет подключать сериализатор стороннего типа в выбранных mapper.
 
 ```java
 // вариант 1: аннотацией на классе
@@ -498,6 +638,14 @@ mapper.registerModule(module);
 
 <a id="q19"></a>
 ## Q19. Как написать кастомный десериализатор?
+
+```java
+// Jackson 2.18, Java 21. Внешний контракт передаёт сумму строкой.
+record Money(BigDecimal amount, Currency currency) {}
+String input = "{\"amount\":\"19.90\",\"currency\":\"USD\"}";
+// Известно, что оба поля присутствуют, amount десятичный, currency валидный.
+// Нужно сохранить scale суммы и получить объект Money.
+```
 
 Зеркально сериализатору: наследуешь `StdDeserializer<T>` и в `deserialize` сам собираешь объект из входного JSON. Здесь два стиля — либо читать JSON в дерево (`readTree`) и доставать узлы, как ниже (проще, но загружает фрагмент в память), либо идти по токенам через `JsonParser` (быстрее для крупных объектов).
 
@@ -515,10 +663,17 @@ public class MoneyDeserializer extends StdDeserializer<Money> {
 }
 ```
 
-Регистрация — через `@JsonDeserialize(using = ...)` или `SimpleModule.addDeserializer(...)`.
+Для заданного корректного JSON результат содержит `new BigDecimal("19.90")` со scale 2 и `Currency.getInstance("USD")`. Пример рассчитан на указанную схему. На границе API проверяйте наличие и тип узлов и переводите ошибочные значения в диагностику входа. Регистрация через `@JsonDeserialize(using = ...)` или `SimpleModule.addDeserializer(...)`.
 
 <a id="q20"></a>
 ## Q20. Как вызвать default-сериализатор из кастомного?
+
+```text
+Jackson 2.18, standalone, payload верхнего уровня. Для обычного User(id=7)
+уже найден стандартный bean-сериализатор. Он пишет целый JSON-объект.
+В одном сценарии нужна обёртка, которая ведёт метрику и сохраняет JSON.
+Во втором сценарии нужно добавить поле schema в тот же объект. Как различаются решения?
+```
 
 Если нужен свой сериализатор с сохранением стандартной записи объекта, получи исходный сериализатор через `BeanSerializerModifier.modifySerializer` и передай его в обёртку. Вызов `delegate.serialize(value, gen, provider)` запишет обычный JSON для объекта. Нельзя безусловно вызвать `gen.writeStringField` после этого вызова: делегат уже закрыл объект.
 
@@ -529,24 +684,47 @@ module.setSerializerModifier(new BeanSerializerModifier() {
     public JsonSerializer<?> modifySerializer(SerializationConfig config,
             BeanDescription type, JsonSerializer<?> original) {
         if (type.getBeanClass() != User.class) return original;
-        return new JsonSerializer<User>() {
-            @Override
-            public void serialize(User value, JsonGenerator gen,
-                    SerializerProvider provider) throws IOException {
-                @SuppressWarnings("unchecked")
-                JsonSerializer<Object> delegate = (JsonSerializer<Object>) original;
-                delegate.serialize(value, gen, provider);
-            }
-        };
+        return new UserSerializer(original);
     }
 });
 mapper.registerModule(module);
+
+// Для корневого User без @JsonTypeInfo и без контекстных настроек свойства.
+final class UserSerializer extends JsonSerializer<User> implements ResolvableSerializer {
+    private final JsonSerializer<Object> delegate;
+
+    @SuppressWarnings("unchecked")
+    UserSerializer(JsonSerializer<?> original) {
+        this.delegate = (JsonSerializer<Object>) original;
+    }
+
+    @Override
+    public void resolve(SerializerProvider provider) throws JsonMappingException {
+        if (delegate instanceof ResolvableSerializer resolvable) {
+            resolvable.resolve(provider);
+        }
+    }
+    @Override
+    public void serialize(User value, JsonGenerator gen,
+            SerializerProvider provider) throws IOException {
+        delegate.serialize(value, gen, provider);
+        // Здесь можно обновить метрику успешной записи.
+    }
+}
 ```
+
+В примере обёртка передаёт `resolve` стандартному сериализатору, чтобы тот подготовил обработчики свойств. Результат остаётся `{"id":7}`. Для обобщённой обёртки отдельно учитывайте контекстную конфигурацию и запись с идентификатором типа. [Вызов resolve в Jackson 2.18.2](https://github.com/FasterXML/jackson-databind/blob/jackson-databind-2.18.2/src/main/java/com/fasterxml/jackson/databind/ser/SerializerCache.java)
 
 Если нужно добавить поле в тот же JSON-объект, настрой виртуальное свойство через `@JsonAppend` или изменяй список `BeanPropertyWriter` в `BeanSerializerModifier.changeProperties`. Одна лишь обёртка вокруг готового сериализатора не даёт безопасно дописать поле после закрывающей скобки.
 
 <a id="q21"></a>
 ## Q21. Что такое `Module` / `SimpleModule` в `Jackson`?
+
+```text
+Jackson 2.18, два заранее настраиваемых mapper. Один должен читать и писать
+Money в особом формате и связывать абстрактный тип Shape с Circle.
+Второй использует обычные правила. Как сгруппировать расширения для первого?
+```
 
 `Module` — это пакет расширений Jackson: один объект, который за раз регистрирует в mapper-е набор сериализаторов, десериализаторов, маппингов «абстрактный тип → реализация» и т. п. Смысл — собрать связанную функциональность в переиспользуемую единицу и подключать её одной строкой `registerModule(...)`, вместо россыпи отдельных вызовов. Именно так оформлены и стандартные расширения (поддержка `java.time`, Kotlin), и твои собственные.
 
@@ -559,10 +737,17 @@ m.setAbstractTypes(new SimpleAbstractTypeResolver()
 mapper.registerModule(m);
 ```
 
-В Jackson 2 доступны готовые `JavaTimeModule`, `Jdk8Module`, `ParameterNamesModule` и `KotlinModule`; `findAndRegisterModules()` ищет их через `ServiceLoader`. В Jackson 3 поддержка основных типов Java 8 встроена, поэтому зависимости и регистрацию этих модулей при миграции пересматривают.
+В Jackson 2 доступны готовые `JavaTimeModule`, `Jdk8Module`, `ParameterNamesModule` и `KotlinModule`; `findAndRegisterModules()` ищет через `ServiceLoader` доступные модули, которые объявили себя провайдерами. В Jackson 3 поддержка основных типов Java 8 встроена, поэтому зависимости и регистрацию этих модулей при миграции пересматривают. Для своих расширений в Jackson 3 используют `JacksonModule` и `JsonMapper.builder().addModule(...)`.
 
 <a id="q22"></a>
 ## Q22. Как сериализовать полиморфную иерархию классов?
+
+```text
+Jackson 2.18. API читает и пишет поле с объявленным типом Shape в DTO.
+Ровно два известных подтипа: Circle(int radius) и Rectangle(int w, int h).
+Входы используют {"type":"circle","radius":5} и {"type":"rect","w":10,"h":20}.
+Неизвестный маркер должен отклоняться. Default Typing выключен, сторонних подтипов нет.
+```
 
 Проблема: при десериализации поля типа `Shape` Jackson по самому JSON не знает, какой конкретный подкласс создавать — `Circle` или `Rectangle`. Решение — записать в JSON дискриминатор (type-маркер) и заранее перечислить допустимые подтипы. За это отвечают две аннотации на базовом классе: `@JsonTypeInfo` задаёт, как и где хранить маркер, а `@JsonSubTypes` — белый список «имя ↔ класс»:
 
@@ -575,10 +760,13 @@ mapper.registerModule(m);
     @JsonSubTypes.Type(value = Circle.class,    name = "circle"),
     @JsonSubTypes.Type(value = Rectangle.class, name = "rect")
 })
-public abstract class Shape {}
+public sealed interface Shape permits Circle, Rectangle {}
+public record Circle(int radius) implements Shape {}
+public record Rectangle(int w, int h) implements Shape {}
+public record Drawing(Shape shape) {}
 ```
 
-В JSON это будет так:
+Чтение первого объекта как `Shape` даёт `Circle(5)`. Для `Drawing(new Circle(5))` запись даёт `{"shape":{"type":"circle","radius":5}}`. Без fallback и дополнительных регистраций неизвестный маркер отклоняется, если включён стандартный для Jackson 2.18 `FAIL_ON_INVALID_SUBTYPE`. Примеры самих значений:
 
 ```json
 {"type": "circle", "radius": 5}
@@ -589,8 +777,8 @@ public abstract class Shape {}
 
 | Id | Что пишется |
 |---|---|
-| `NAME` | логическое имя (надо описать через `@JsonSubTypes`) |
-| `CLASS` | FQN класса (опасно при версионировании) |
+| `NAME` | логическое имя явно разрешённого подтипа. Его можно задать через `@JsonSubTypes` или явную регистрацию |
+| `CLASS` | полное имя Java-класса. Связывает wire-формат с реализацией, для внешнего API выбирайте логические имена |
 | `MINIMAL_CLASS` | сокращённый FQN |
 | `CUSTOM` | свой резолвер |
 
@@ -599,23 +787,49 @@ public abstract class Shape {}
 <a id="q23"></a>
 ## Q23. Что такое Default Typing и почему он опасен?
 
-Default Typing добавляет информацию о классе к тем полиморфным значениям, которые охватывает выбранная настройка. Это позволяет читать подтипы без аннотаций. Для внешнего JSON риск возникает, если разрешён слишком широкий набор классов.
+```text
+Jackson 2.18. Внешний JSON поступает в API с полиморфным полем Shape.
+Контракт допускает ровно DTO Circle и Rectangle. Клиент вправе выбрать одну
+из этих форм, но не произвольный Java-тип. Как ограничить разрешение типов?
+```
 
-**Почему это опасно:** имя класса может прийти из данных. При слишком широком разрешении типов атакующий выбирает доступный гаджет-класс; вызовы при его создании могут привести к выполнению кода. Исторические CVE связаны с такой комбинацией настроек и недоверенного входа, а не с обычным `ObjectMapper` без Default Typing.
+Для внешнего API оставьте Default Typing выключенным и задайте явное отображение
+`circle → Circle` и `rect → Rectangle` через `JsonTypeInfo.Id.NAME` и
+`@JsonSubTypes` из Q22. Не добавляйте fallback на неизвестный маркер.
+Проверяйте контракт на разрешённых DTO и на неизвестном логическом имени.
 
-Для внешних данных предпочитай логические имена известных подтипов (`@JsonTypeInfo(use = NAME)` и явную регистрацию). Если Default Typing необходим, ограничь разрешённые типы строгим `PolymorphicTypeValidator`, проверь реальные payload и обновления зависимостей. Форматирование или проверка одной лишь структуры JSON этот риск не устраняют.
+Default Typing применяется к значениям, которые охватывает выбранный режим.
+В типичной конфигурации он переносит сведения о Java-типе в данные и расширяет
+область, где mapper выбирает конкретный класс при чтении. При работе с внешним
+входом важно ограничить именно разрешение подтипов. Проверка синтаксиса JSON
+и отключение неизвестных полей эту задачу не решают.
+
+Если старый внутренний контракт требует Default Typing, используйте отдельный
+mapper и строгий `PolymorphicTypeValidator` с явным перечнем конкретных DTO.
+Проверьте, что базовый тип сам по себе не разрешает сразу все его подтипы.
+[FasterXML о выборе полиморфных типов](https://github.com/FasterXML/jackson-docs/wiki/JacksonPolymorphicDeserialization)
 
 <a id="q24"></a>
 ## Q24. Почему `LocalDateTime` сериализуется как массив и как это исправить?
 
-В **Jackson 2** массив вида `[2026,4,20,12,0,0]` выдаёт сериализатор `LocalDateTime` из `JavaTimeModule`, когда включён `SerializationFeature.WRITE_DATES_AS_TIMESTAMPS`. `LocalDateTime` не имеет часового пояса, поэтому модуль представляет его компоненты массивом, а не одним числом timestamp. Без модуля современные Jackson 2 обычно сообщают, что тип `java.time` не поддерживается; отсутствие модуля **не является причиной массива**.
+```java
+// Jackson 2.18, standalone, без @JsonFormat и кастомного сериализатора.
+var value = LocalDateTime.of(2026, 4, 20, 12, 0, 6);
+var mapper = JsonMapper.builder().addModule(new JavaTimeModule())
+        .enable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS).build();
+// Сравните результат записи value с результатом при выключенном флаге.
+```
+
+В **Jackson 2** массив вида `[2026,4,20,12,0,6]` выдаёт сериализатор `LocalDateTime` из `JavaTimeModule`, когда включён `SerializationFeature.WRITE_DATES_AS_TIMESTAMPS`. `LocalDateTime` не имеет часового пояса, поэтому модуль представляет его компоненты массивом, а не одним числом timestamp. Без модуля современные Jackson 2 обычно сообщают, что тип `java.time` не поддерживается; отсутствие модуля **не является причиной массива**.
 
 Для Jackson 2 зарегистрируйте модуль, если его нет, и отключите запись дат в timestamp-формате:
 
 ```java
 mapper.registerModule(new JavaTimeModule());
-mapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);   // → ISO-8601 строка
+mapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 ```
+
+Для входа из условия при выключенном флаге результатом будет JSON-строка `"2026-04-20T12:00:06"`. В массиве компоненты секунд и долей секунды могут опускаться при нулевых значениях.
 
 Spring Boot 3 обычно регистрирует `JavaTimeModule` из `jackson-datatype-jsr310` и настраивает даты как ISO-строки. В **Jackson 3** поддержка `java.time` встроена, а `DateTimeFeature.WRITE_DATES_AS_TIMESTAMPS` по умолчанию выключен. Если массив появился после своей настройки, проверьте именно этот флаг и локальный `@JsonFormat`; отдельный `JavaTimeModule` для Jackson 3 не нужен.
 
@@ -628,6 +842,14 @@ private LocalDateTime startedAt;
 
 <a id="q25"></a>
 ## Q25. Как работать с `BigDecimal` в JSON?
+
+```java
+// Jackson 2.18, стандартный mapper без модулей.
+record Invoice(BigDecimal amount) {}
+String input = "{\"amount\":1234567890.12345678901234567890}";
+// Сравните чтение Invoice и Map<String, Object>.
+// Контракт требует числовой JSON и точное десятичное значение.
+```
 
 По умолчанию `BigDecimal` сериализуется как JSON-число. При чтении прямо в поле `BigDecimal` Jackson сохраняет десятичное значение. Риск возникает, когда число сначала читают в нетипизированный `Object`, `Map<String, Object>` или `double`: дробь может пройти через двоичное представление и потерять точность.
 
@@ -644,31 +866,58 @@ mapper.enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
 private BigDecimal amount;        // "19.99" вместо 19.99
 ```
 
+В условии DTO сохраняет точное значение `1234567890.12345678901234567890`. В обычной нетипизированной карте будет `Double` с округлением. С указанным флагом в карте будет `BigDecimal`; записанное значение остаётся числом.
+
 Для денежных значений сохраняй тип `BigDecimal` на всём пути обработки. Строковое представление допустимо, если его требует JSON-контракт; само по себе оно не исправит последующее преобразование в `double` у получателя.
 
 <a id="q26"></a>
 ## Q26. Когда использовать Streaming API (`JsonParser`/`JsonGenerator`)?
 
-Главный сценарий — когда нельзя или не нужно держать весь JSON в памяти: большой массив на сотни мегабайт или потоковый формат (NDJSON, event-stream). Databind собрал бы весь `List<User>` в кучу целиком; streaming же читает по одному элементу и сразу его обрабатывает, поэтому потребление памяти не растёт с размером входа.
+```text
+Jackson 2.18. InputStream содержит один большой JSON-массив объектов User.
+Первые элементы выглядят как [{"id":7},{"id":8},...]. Каждый элемент мал.
+В памяти нужно держать только очередной User. Обработчик сразу потребляет
+элемент и не сохраняет его. Оборванный вход нужно считать ошибкой.
+```
+
+Используйте Streaming API для большого JSON-массива или потока записей, например NDJSON. Чтение в `List<User>` материализует весь список. При потоковом чтении рабочая память не зависит от числа элементов, если размер отдельного элемента ограничен и результаты сразу потребляются.
 
 Типичный паттерн — пройти по массиву токенами, а каждый элемент всё же десериализовать через databind, чтобы не разбирать поля руками:
 
 ```java
 try (JsonParser p = mapper.getFactory().createParser(input)) {
-    if (p.nextToken() != JsonToken.START_ARRAY) throw new IllegalStateException();
-    while (p.nextToken() != JsonToken.END_ARRAY) {
-        User user = mapper.readValue(p, User.class);    // один элемент за раз
+    if (p.nextToken() != JsonToken.START_ARRAY) {
+        throw new IOException("Expected a JSON array");
+    }
+    ObjectReader reader = mapper.readerFor(User.class)
+            .without(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+    for (JsonToken token; (token = p.nextToken()) != JsonToken.END_ARRAY; ) {
+        if (token != JsonToken.START_OBJECT) {
+            throw new IOException("Expected a User object inside the array");
+        }
+        User user = reader.readValue(p);
         process(user);
+    }
+    if (p.nextToken() != null) {
+        throw new IOException("Unexpected content after the array");
     }
 }
 ```
 
-Для обычных API (килобайты) — databind; streaming полезен для ETL или exports 100+ MB.
+Для двух элементов из условия обработчик получит `User(7)`, затем `User(8)`. Проверка хвоста применяется ко всему массиву. Внутри массива reader читает лишь один объект, поэтому следующий элемент или `END_ARRAY` допустимы. Оборванный JSON даёт ошибку. Уже обработанные элементы требуют отдельного контракта на повтор или откат.
 
 <a id="q27"></a>
 ## Q27. Что такое Tree Model (`JsonNode`)?
 
-Tree Model — представление JSON в виде дерева узлов `JsonNode`, по которому ходишь вручную (как по DOM в HTML). Берут его, когда заводить POJO под весь ответ не хочется: структура заранее неизвестна, динамическая, либо нужно вытащить лишь пару полей из большого payload. Дерево можно как читать (`readTree`), так и строить с нуля (`createObjectNode`):
+```java
+// Jackson 2.18, стандартный mapper.
+String input = "{\"user\":{},\"tags\":[\"java\",\"json\"]}";
+JsonNode root = new ObjectMapper().readTree(input);
+// Сравните get("name") и path("name") на узле user.
+// Как получить запасное имя и пройти по tags без DTO?
+```
+
+Tree Model представляет JSON в виде дерева `JsonNode`. Оно подходит для динамической структуры и выборки отдельных полей из документа, который помещается в память. Для выборочного чтения большого потока подходит Q26. Дерево можно как читать (`readTree`), так и строить с нуля (`createObjectNode`):
 
 ```java
 JsonNode root = mapper.readTree(json);
@@ -681,10 +930,17 @@ ObjectNode obj = mapper.createObjectNode()
 obj.putArray("items").add(1).add(2).add(3);
 ```
 
-`path(...)` vs `get(...)`: `get` вернёт `null` при отсутствии, `path` — `MissingNode` (можно безопасно цепочку вызывать).
+Для отсутствующего `name` вызов `get` возвращает Java `null`, а `path` возвращает `MissingNode`. В примере `name` будет `"unknown"`; цикл напечатает `java` и `json`. При явном JSON `null` оба вызова возвращают `NullNode`.
 
 <a id="q28"></a>
 ## Q28. Как настроить `ObjectMapper` в Spring Boot?
+
+```text
+Spring Boot 3.5 / Jackson 2 и Spring Boot 4.1 / Jackson 3.
+В обоих вариантах MVC использует стандартный JSON-конвертер и mapper из Boot.
+В приложении нет собственного bean mapper или builder. Нужно включить отступы
+и сохранить существующую автонастройку. Какой путь подходит для каждой версии?
+```
 
 В **Spring Boot 3 с Jackson 2** Boot создаёт и настраивает `ObjectMapper`, поэтому обычно достаточно скорректировать его. Три способа — по нарастанию инвазивности: декларативно в `application.yml`, точечно через customizer и замена своим bean-ом. Примеры ниже относятся именно к этой связке версий.
 
@@ -728,12 +984,27 @@ public ObjectMapper objectMapper() {
 }
 ```
 
-**Для Boot 3:** `Jackson2ObjectMapperBuilderCustomizer` дополняет builder автонастроенного mapper без полной замены bean. При собственном `@Bean ObjectMapper` Boot отступает от создания своего mapper, и его настройки/регистрацию модулей нужно проверить отдельно.
+Для включения отступов через настройки в обоих вариантах используйте `spring.jackson.serialization.indent-output: true`. В примере YAML выше по умолчанию выбран компактный формат. `date-format` задаёт формат для типов, работающих через `DateFormat`; для `LocalDateTime` применяйте настройки Java Time или `@JsonFormat`.
 
-**Для Spring Boot 4 с Jackson 3:** по умолчанию автоконфигурируется `JsonMapper`; для точечной донастройки используется `JsonMapperBuilderCustomizer`. Старый `Jackson2ObjectMapperBuilderCustomizer` относится к временной поддержке Jackson 2 и помечен deprecated. Конкретный порядок миграции — в Q32.
+**Для Boot 3.5:** `Jackson2ObjectMapperBuilderCustomizer` дополняет builder автонастроенного mapper без полной замены bean. При собственном `@Bean ObjectMapper` Boot отступает от создания своего mapper, и его настройки/регистрацию модулей нужно проверить отдельно.
+
+**Для Spring Boot 4 с Jackson 3:** по умолчанию автоконфигурируется `JsonMapper`; для точечной донастройки используется `JsonMapperBuilderCustomizer`. Старый `Jackson2ObjectMapperBuilderCustomizer` относится к временной поддержке Jackson 2 и помечен deprecated. Порядок проверок при миграции приведён в Q32. [Boot 3.5](https://docs.spring.io/spring-boot/3.5/how-to/spring-mvc.html#howto.spring-mvc.customize-jackson-objectmapper) · [Boot 4.1](https://docs.spring.io/spring-boot/4.1/how-to/spring-mvc.html)
 
 <a id="q29"></a>
 ## Q29. Что такое `@JsonView` и когда его использовать?
+
+```java
+// Jackson 2.18, DEFAULT_VIEW_INCLUSION явно выключен, без других фильтров.
+interface Public {}
+interface Internal extends Public {}
+record User(@JsonView(Public.class) long id,
+            @JsonView(Internal.class) String email,
+            String locale) {}
+var user = new User(7, "ada@example.test", "ru");
+String input = "{\"id\":7,\"email\":\"ada@example.test\",\"locale\":\"ru\"}";
+// Пишем через writerWithView(Public.class), затем через writerWithView(Internal.class).
+// Читаем input как User через readerWithView(Public.class).
+```
 
 `@JsonView` позволяет из одного класса отдавать **разные наборы полей** в разных эндпоинтах, не заводя под каждый отдельный DTO. Поля помечаются маркер-интерфейсами («views»), а эндпоинт указывает активное представление. Аннотация может также ограничивать чтение входного JSON при активном view; её не следует считать валидацией запроса. Наследование интерфейсов выстраивает иерархию: `Internal extends Public` означает «внутреннее представление = публичные поля плюс внутренние».
 
@@ -763,12 +1034,23 @@ public User publicView(@PathVariable Long id) { /* ... */ }
 public User internalView(@PathVariable Long id) { /* ... */ }
 ```
 
-**Когда использовать:** 2-3 view одной модели. При 5+ view — проще завести отдельные DTO с [валидацией](../../../frameworks/java-frameworks/spring/spring-validation.md) и [маппингом](java-annotations-interview.md).
+В условии `Public` даёт `{"id":7}`, а `Internal` даёт `{"id":7,"email":"ada@example.test"}`. Поле `locale` в обоих случаях скрыто, поскольку `DEFAULT_VIEW_INCLUSION` выключен. При чтении данного JSON с активным `Public` mapper создаёт `User(7, null, null)`. При включённом `DEFAULT_VIEW_INCLUSION` поле `locale` видно в обоих представлениях. Для чистого Jackson 2.18 флаг включён по умолчанию, в автонастроенном Boot 3.5 и чистом Jackson 3.1 он выключен. Без активного view маркировка полей сама по себе фильтрацию не включает. [Spring MVC JSON Views](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/jackson.html#spring-mvc-jackson-jsonview)
+
+Если наборы полей начинают жить по разным контрактам, удобнее отдельные DTO с [валидацией](../../../frameworks/java-frameworks/spring/spring-validation.md) и [маппингом](java-annotations-interview.md).
 
 <a id="q30"></a>
 ## Q30. Частые ошибки `Jackson` и как их диагностировать?
 
-Большинство исключений Jackson читаются по имени класса исключения и тексту — он почти всегда указывает на конкретное поле и тип. Вот шпаргалка по самым частым:
+```java
+// Jackson 2.18, стандартный mapper, без аннотаций и сторонних модулей.
+enum Status { OPEN, CLOSED }
+record Order(Status status) {}
+String input = "{\"status\":\"PAUSED\"}";
+// JSON синтаксически корректен; ключ status известен.
+// Контракт закрытый: вход с неизвестным статусом необходимо отклонить.
+```
+
+В примере `InvalidFormatException` указывает на значение `PAUSED` по пути `Order["status"]`. Ключ распознан, но значение не входит в `Status`. Для закрытого контракта сохраните отказ и верните клиенту ошибку входных данных. При других симптомах проверьте тип исключения, путь к полю и конфигурацию конкретного mapper.
 
 | Ошибка | Причина | Фикс |
 |---|---|---|
@@ -778,27 +1060,42 @@ public User internalView(@PathVariable Long id) { /* ... */ }
 | `LocalDateTime` записался массивом | модуль есть, включён `WRITE_DATES_AS_TIMESTAMPS` | выключить режим timestamps или задать формат поля |
 | `Infinite recursion (StackOverflowError)` | циклическая связь (parent-child) | `@JsonManagedReference` + `@JsonBackReference` или `@JsonIdentityInfo` |
 | `InvalidFormatException: not a valid ... representation` | неизвестное значение enum | `READ_UNKNOWN_ENUM_VALUES_AS_NULL` либо `@JsonEnumDefaultValue` вместе с `READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE` |
-| `Could not resolve type id ...` | неизвестный discriminator в полиморфизме | проверить `@JsonSubTypes` или `defaultImpl` |
+| `Could not resolve type id ...` | неизвестный discriminator в полиморфизме | сопоставить маркер с явным списком `@JsonSubTypes`, отклонять неизвестный тип |
 
 <a id="q31"></a>
 ## Q31. Насколько `Jackson` быстр и когда использовать альтернативы?
 
+```text
+REST-сервис меняет JSON-библиотеку. Модель и wire-формат менять нельзя.
+Текущие измерения показывают лишь задержку HTTP целиком. Измерений аллокаций
+и времени сериализации пока нет. У сравниваемых конфигураций одна схема,
+одинаковый формат и одни входные данные.
+```
+
 Jackson применяют во многих Java-сервисах. Скорость зависит от модели, размера JSON, настроек, прогрева JIT и способа измерения. Если сериализация влияет на задержку, проверь это профилировщиком и измерь свой сценарий.
 
-Альтернативы имеет смысл рассматривать только под конкретную нишу:
+В условии начните с профилирования, чтобы выделить время JSON-обработки. Затем сравните кандидатов на репрезентативных payload и одинаковой семантике. Для Java-микробенчмарка подойдёт JMH с прогревом и несколькими запусками JVM. Отдельно проверяйте пропускную способность, задержку и аллокации. [OpenJDK JMH](https://github.com/openjdk/jmh)
 
 | Библиотека | Когда |
 |---|---|
-| `Gson` | простота, не важно быстродействие |
-| `fastjson2` | китайский, очень быстрый, но история CVE |
+| `Gson` | JSON-альтернатива, если устраивают API и набор адаптеров |
+| `fastjson2` | JSON-альтернатива для сравнительного теста на собственных данных и настройках |
 | `DSL-JSON` | кандидат для сравнения на известной схеме и своей нагрузке |
-| `protobuf` / `flatbuffers` | binary, внутренние сервисы |
-| `json-iter`, `moshi` | mobile/Android |
+| `protobuf` / `flatbuffers` | другой wire-формат. Нужна возможность изменить протокол у обеих сторон |
+| `json-iter`, `moshi` | альтернативные JSON API. Moshi применяют в том числе в Android |
 
 Альтернативу выбирают по конкретному требованию к формату, платформе или производительности после измерений на своих данных.
 
 <a id="q32"></a>
 ## Q32. Что проверить при миграции Jackson 2 → 3 и Spring Boot 3 → 4?
+
+```text
+Spring Boot 4.1, HTTP-ответ действительно пишет Jackson 3 JsonMapper.
+На classpath остался databind Jackson 2, поэтому старый импорт компилируется.
+Свойство отмечено com.fasterxml.jackson.databind.annotation.JsonSerialize.
+Обычное имя поля задано через com.fasterxml.jackson.annotation.JsonProperty.
+Кастомный формат перестал применяться. Как проверить и исправить миграцию?
+```
 
 Миграция — это изменение API **и поведения JSON**, а не только номера зависимости. Jackson 3 требует Java 17 и переносит основные Maven group ID и Java-пакеты с `com.fasterxml.jackson` на `tools.jackson`. Исключение — `jackson-annotations`: его пакет `com.fasterxml.jackson.annotation` остаётся; аннотации из `jackson-databind`, например `@JsonSerialize`, переезжают вместе с databind. Версии модулей согласуют через BOM или управление зависимостями Spring Boot.
 
@@ -809,7 +1106,7 @@ Jackson применяют во многих Java-сервисах. Скорос
 3. **Spring Boot.** В Boot 4.1 Jackson 3 и `JsonMapper` — default. Для настроек остаются `spring.jackson.*` и `JsonMapperBuilderCustomizer`; старый `Jackson2ObjectMapperBuilderCustomizer` применяется к deprecated-поддержке Jackson 2. `spring.jackson.use-jackson2-defaults=true` помогает временно приблизить умолчания, но не исправляет несовместимые API. Если оба поколения на classpath, проверить выбранный JSON mapper для MVC/WebFlux и сторонних библиотек; переходный Jackson 2 использует `spring-boot-jackson2` и `spring.jackson2.*`.
 4. **Приёмка.** Прогнать контрактные тесты сериализации/десериализации, тесты HTTP-ответов и чтение реальных старых данных. Исправлять конкретные отличия через настройки builder-а; не отключать новые проверки формата вслепую ради зелёных тестов.
 
-Например, в Boot 4 настройку `JsonMapper` можно добавить, сохранив автонастройку:
+Например, в Boot 4.1 настройку `JsonMapper` можно добавить, сохранив автонастройку:
 
 ```java
 @Bean
@@ -820,7 +1117,7 @@ JsonMapperBuilderCustomizer jacksonCustomizer() {
 
 **Сценарий со смешанным classpath.** После перехода на Jackson 3 контрактный тест показывает, что поле стало сериализоваться обычным способом. Проверьте импорт `@JsonSerialize`: если Jackson 2 остался транзитивной зависимостью, старый импорт `com.fasterxml.jackson.databind.annotation.JsonSerialize` по-прежнему компилируется, но mapper Jackson 3 эту аннотацию игнорирует. Для Jackson 3 замените её на `tools.jackson.databind.annotation.JsonSerialize` и обновите сам сериализатор под API 3.x. Импорт `@JsonProperty` из `com.fasterxml.jackson.annotation` сохраняется. Повторите тест через тот mapper, которым приложение формирует HTTP-ответ. [Руководство Jackson 3 по миграции](https://github.com/FasterXML/jackson/blob/main/jackson3/MIGRATING_TO_JACKSON_3.md#java-package-name-change)
 
-**Итог:** сначала зафиксируйте JSON-контракт и зависимые библиотеки, затем переносите код на Jackson 3 и проверяйте реальные изменения поведения. Версии Boot 3/Jackson 2 и Boot 4/Jackson 3 нельзя описывать одним набором настроек `ObjectMapper`.
+После миграции сравните результаты на тех же входах через реальный HTTP-конвертер. Например, для `record Item(int count) {}` bare Jackson 2.18 прочитает `{"count":null}` как `Item(0)`, а bare Jackson 3.1 отклонит его. Настройки Boot нужно проверить отдельно от умолчаний чистой библиотеки. [Настройка mapper в Boot 4.1](https://docs.spring.io/spring-boot/4.1/how-to/spring-mvc.html)
 
 ## See also
 
