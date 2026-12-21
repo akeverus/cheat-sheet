@@ -34,6 +34,29 @@ updated: "2026-05-21"
 - [Envoy Proxy Documentation](https://www.envoyproxy.io/docs/envoy/latest/) — `listeners`, `filters`, `xDS`
 - [Traefik Documentation](https://doc.traefik.io/traefik/) — провайдеры (`Docker`, `Kubernetes`), labels-based config
 
+- [NGINX release notes](https://nginx.org/en/CHANGES)
+- [NGINX real IP](https://nginx.org/en/docs/http/ngx_http_realip_module.html)
+- [RFC 7239, Forwarded](https://www.rfc-editor.org/rfc/rfc7239.html)
+- [RFC 9111, HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html)
+- [RFC 9112, HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html)
+- [HAProxy 3.2, configuration](https://docs.haproxy.org/3.2/configuration.html)
+- [Envoy 1.37, xDS](https://www.envoyproxy.io/docs/envoy/v1.37.0/api-docs/xds_protocol)
+- [Envoy 1.37, HTTP local rate limit](https://www.envoyproxy.io/docs/envoy/v1.37.0/configuration/http/http_filters/local_rate_limit_filter)
+- [Istio, traffic management](https://istio.io/latest/docs/concepts/traffic-management/)
+- [Istio, tracing FAQ](https://istio.io/latest/about/faq/#distributed-tracing)
+- [Traefik Proxy 3.6, Docker provider](https://doc.traefik.io/traefik/v3.6/reference/install-configuration/providers/docker/)
+- [NGINX HTTP/3](https://nginx.org/en/docs/http/ngx_http_v3_module.html)
+- [NGINX WebSocket](https://nginx.org/en/docs/http/websocket.html)
+- [gRPC over HTTP/2](https://grpc.github.io/grpc/core/md_doc__p_r_o_t_o_c_o_l-_h_t_t_p2.html)
+- [NGINX gRPC module](https://nginx.org/en/docs/http/ngx_http_grpc_module.html)
+- [NGINX HTTP core](https://nginx.org/en/docs/http/ngx_http_core_module.html)
+- [NGINX limit_conn](https://nginx.org/en/docs/http/ngx_http_limit_conn_module.html)
+- [NGINX HTTP SSL](https://nginx.org/en/docs/http/ngx_http_ssl_module.html)
+- [ngx_brotli](https://github.com/google/ngx_brotli)
+- [NGINX sub_filter](https://nginx.org/en/docs/http/ngx_http_sub_module.html)
+- [NGINX access log](https://nginx.org/en/docs/http/ngx_http_log_module.html)
+- [W3C Trace Context](https://www.w3.org/TR/trace-context/)
+
 ### Статьи и руководства
 
 - [Baeldung — Reverse Proxy Pattern](https://www.baeldung.com/cs/reverse-proxy-vs-load-balancer) — отличие от LB
@@ -102,7 +125,19 @@ updated: "2026-05-21"
 
 ## Q1. (!) Что такое reverse proxy и зачем он нужен?
 
-`Reverse proxy` — сервер, который принимает HTTP/TCP-запросы от клиентов и пересылает их одному или нескольким backend-сервисам, выдавая ответы обратно клиенту так, будто он сам их сгенерировал. Backend-серверы при этом не имеют прямого сетевого контакта с клиентом — публичный IP/DNS принадлежит только прокси.
+```text
+Публичный https://api.example.com принимает запросы клиентов. Внутренние API, авторизация и поиск слушают на отдельных адресах, которые недоступны клиентам. Команда хочет менять внутренние адреса без обновления клиентов. Какую роль играет общий вход?
+```
+
+```mermaid
+flowchart LR
+    C["Клиент"] -->|HTTPS| A["api.example.com"]
+    A --> B["Внутренний API"]
+    A --> D["Внутренняя авторизация"]
+    A --> E["Внутренний поиск"]
+```
+
+Обратный прокси принимает HTTP-запросы или TCP-соединения от клиентов и передаёт их одному или нескольким backend-сервисам. Для клиента публичной точкой входа служит прокси. В этой схеме клиент подключается к публичному адресу прокси, а доступ к backend ограничивает сеть. Само наличие прокси не закрывает другие сетевые пути.
 
 ```mermaid
 flowchart LR
@@ -125,21 +160,38 @@ flowchart LR
 
 ## Q2. (!) Reverse proxy vs forward proxy — в чём разница?
 
+```text
+A: браузеры сотрудников отправляют через посредника запросы к разным внешним сайтам. B: участники интернета открывают shop.example.com, за которым посредник передаёт запросы внутренним сервисам. Определите роль посредника в A и B.
+```
+
 Оба термина содержат слово «прокси», но направление и цель противоположны.
 
 | Аспект | Forward proxy | Reverse proxy |
 |---|---|---|
 | **Кого защищает/скрывает** | Клиента от интернета | Сервер от клиентов |
 | **Сторона** | Стоит у клиента (или его сети) | Стоит перед серверами |
-| **Знание клиента** | Клиент явно настроен на прокси | Клиент не знает о прокси (видит публичный URL) |
-| **Типичные задачи** | Корпоративный фильтр, обход блокировок, кеширование исходящего трафика | TLS termination, балансировка, кеш статики, WAF |
-| **Примеры** | `Squid`, корпоративный HTTP proxy, VPN-gateway | `Nginx`, `HAProxy`, `Envoy`, `Cloudflare` |
+| **Знание клиента** | Клиент или его сеть направляют исходящий трафик через посредника | Клиент обращается к публичному URL сервиса |
+| **Типичные задачи** | Корпоративный фильтр и кеширование исходящего трафика | TLS termination, балансировка, кеш статики, WAF |
+| **Примеры** | `Squid`, корпоративный HTTP proxy | `Nginx`, `HAProxy`, `Envoy`, `Cloudflare` |
 
 **Аналогия:** forward proxy — это «секретарь, который звонит за вас наружу». Reverse proxy — это «ресепшн, который принимает посетителей и направляет их в нужный кабинет».
 
 С точки зрения HTTP-протокола они выглядят почти одинаково: TCP-соединение к промежуточному серверу, который дальше открывает соединение к origin. Разница в том, **кто кому что доверяет** и где находится конфигурация маршрутизации.
 
 ## Q3. (!) Reverse proxy vs Load Balancer — где грань?
+
+```text
+Узел A распределяет TCP-соединения между двумя узлами B. Каждый B завершает HTTPS, читает HTTP, обслуживает /assets из кеша, а /orders направляет в один сервис заказов. Какие роли выполняют A и B?
+```
+
+```mermaid
+flowchart LR
+    C["Клиент"] --> A["A"]
+    A --> B1["B, экземпляр 1"]
+    A --> B2["B, экземпляр 2"]
+    B1 --> S["Сервис заказов"]
+    B2 --> S
+```
 
 Грань размытая: на практике большинство современных reverse proxy умеют балансировать, а большинство load balancer'ов работают как reverse proxy. Различие — в акценте.
 
@@ -161,15 +213,15 @@ flowchart LR
 | Чистый load balancer | Чистый reverse proxy |
 |---|---|
 | Цель — распределить нагрузку | Цель — добавить функции на L7 |
-| Часто L4 (TCP/UDP), не разбирает HTTP | Всегда L7, понимает HTTP-семантику |
+| Часто L4 (TCP/UDP), не разбирает HTTP | В HTTP-режиме понимает L7, в TCP-режиме может передавать поток |
 | Алгоритмы: round-robin, least-conn, hash | Routing по URL/host/header |
 | Пример: AWS NLB, IPVS, keepalived | Пример: Nginx с одним backend, кеширующий статику |
 
-**Практически:** `Nginx`, `HAProxy`, `Envoy` — это **L7 reverse proxy с функцией балансировки**, и эти две роли в них неразделимы. Если за прокси один backend — он работает как «чистый» reverse proxy (балансировать нечего). Если backendов несколько — тот же прокси одновременно становится L7 load balancer. То есть граница проходит не по продукту, а по конфигурации.
+NGINX, HAProxy и Envoy могут совмещать HTTP-проксирование с балансировкой. Когда за маршрутом стоит один backend, прокси выполняет посредническую роль. Если один маршрут распределяется по нескольким экземплярам, тот же HTTP-прокси выполняет L7-балансировку. Маршрутизация разных URL в разные сервисы сама по себе ещё не распределяет нагрузку между экземплярами одного сервиса. То есть граница проходит не по продукту, а по конфигурации.
 
 **Когда нужны оба слоя:**
 
-- L4 LB (AWS NLB, IPVS) на входе для масштабирования и DDoS-абсорбции.
+- L4-балансировщик (например, AWS NLB или IPVS) может распределять соединения по входным узлам. Защита от перегрузки определяется отдельными настройками и возможностями провайдера.
 - За ним пул L7 reverse proxy (Nginx pods) — они уже делают TLS termination, routing, кеш.
 - Дальше application backendы.
 
@@ -177,57 +229,83 @@ flowchart LR
 
 ## Q4. Основные функции reverse proxy
 
+```text
+Внешний API принимает HTTPS. Для /assets нужны кеш и сжатие, для /orders нужен лимит запросов, а запись заказа и расчёт цены обязаны остаться в сервисе. Какие функции можно сосредоточить в одном HTTP-прокси?
+```
+
 Список того, что обычно делегируется на reverse proxy в production:
 
-- **TLS termination** — приём HTTPS, расшифровка, отправка plain HTTP на backend.
+- **TLS termination** завершает клиентское TLS-соединение. К backend можно открыть отдельное HTTP- или HTTPS-соединение.
 - **Routing** — выбор backend по `Host`, URL path, header, cookie, geo-IP.
 - **Load balancing** — распределение запросов между upstream-серверами (round-robin, least-connections, IP-hash).
 - **Caching** — кеш статики и (с оговорками) динамики на основе `Cache-Control`.
 - **Compression** — `gzip`/`brotli` на выходе к клиенту.
 - **Rate limiting / throttling** — защита backendа от перегрузки и злоупотреблений.
 - **Request/response transformation** — переписывание URL, заголовков, тела (rewrite, sub_filter, Lua/Wasm).
-- **Authentication / WAF** — проверка JWT, integration с OAuth2, фильтрация SQLi/XSS.
+- **Authentication / WAF** могут проверять JWT, интегрироваться с OAuth2 и фильтровать HTTP-трафик при наличии подходящего модуля. Валидация заказа и запись остаются задачами сервиса.
 - **Header injection** — `X-Forwarded-For`, `X-Request-ID`, trace-headers.
 - **Health checks** — active probes к backend-серверам, исключение «упавших».
 - **Sticky session** — привязка клиента к одному backendу (cookie, IP-hash).
 - **Protocol bridging** — клиент по HTTP/2, backend по HTTP/1.1, или наоборот.
 - **Observability** — access log, metrics (Prometheus), distributed tracing (OpenTelemetry).
 
-В Istio sidecar-режиме эти функции может выполнять Envoy у pod. Linkerd использует собственный proxy на Rust, а Istio поддерживает и ambient-режим без sidecar на каждом pod.
+В Istio sidecar-режиме часть этих функций может выполнять Envoy у pod. Linkerd использует собственный proxy на Rust, а Istio поддерживает и ambient-режим без sidecar на каждом pod.
 
 ## Q5. (!) Проброс клиентских заголовков: `X-Forwarded-For`, `X-Real-IP`, `X-Forwarded-Proto`
 
-Главная проблема: когда запрос проходит через reverse proxy, backend видит IP прокси, а не клиента — исходный адрес теряется на TCP-уровне. Forwarded-заголовки восстанавливают эту информацию, перенося её в HTTP-слой, где её прочитает приложение.
+```text
+Клиент с TCP-адресом 203.0.113.42 подключается по HTTPS к публичному edge 10.0.0.10 и присылает X-Forwarded-For: 198.51.100.77 и X-Forwarded-Proto: http.
+Далее edge → внутренний прокси 10.0.0.20 → приложение. Оба внутренних участка используют HTTP. У приложения доступ только с 10.0.0.20, у внутреннего прокси только с 10.0.0.10. Адреса обоих прокси известны. Где нормализовать заголовки и какие IP и схема должны дойти до приложения?
+```
 
-| Заголовок | Содержит | Кто ставит |
-|---|---|---|
-| `X-Forwarded-For` | Цепочка IP `client, proxy1, proxy2` | Каждый прокси аппендит свой клиентский IP |
-| `X-Real-IP` | IP последнего клиента (нестандарт) | Обычно один-в-один с первым элементом `X-Forwarded-For` |
-| `X-Forwarded-Proto` | `http` или `https` — оригинальная схема | Прокси, который сделал TLS termination |
-| `X-Forwarded-Host` | Оригинальный `Host` от клиента | Прокси при переписывании Host |
-| `Forwarded` (RFC 7239) | Стандартизованный аналог всех XF-* | Современные прокси |
+Forwarded-заголовки описывают исходный HTTP-запрос и цепочку посредников. Приложение видит адрес своего TCP-соседа, поэтому применяет эти данные только за известной границей доверия.
 
-**Nginx-конфиг:**
+| Заголовок | Назначение в примере |
+|---|---|
+| `X-Forwarded-For` | Список исходного адреса и адресов уже пройденных прокси |
+| `X-Real-IP` | Единственный нормализованный адрес клиента, если прокси задаёт такой контракт |
+| `X-Forwarded-Proto` | Схема на публичном участке |
+| `X-Forwarded-Host` | Публичное имя, проверенное входным прокси |
+| `Forwarded` | Стандартный заголовок RFC 7239 с параметрами `for`, `by`, `proto` и `host` |
+
+На публичном edge NGINX видит исходного TCP-клиента. Для доверенной цепочки он переписывает присланные клиентом поля. Этот фрагмент предполагает отдельный vhost с проверкой публичного имени и прямой вход без внешнего LB.
 
 ```nginx
 location / {
-    proxy_pass http://backend;
+    proxy_pass http://internal_proxy;
     proxy_set_header Host              $host;
-    proxy_set_header X-Real-IP         $remote_addr;
-    proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header X-Forwarded-Host  $host;
+    proxy_set_header X-Real-IP         $remote_addr;
+    proxy_set_header X-Forwarded-For   $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Forwarded         "";
 }
 ```
 
-**Подводные камни:**
+Внутренний прокси доступен только с edge. В показанном location модуль real IP не переписывает `$remote_addr`, поэтому `$proxy_add_x_forwarded_for` добавляет фактического TCP-соседа.
 
-- **Подмена (spoofing):** клиент может сам прислать `X-Forwarded-For: 1.2.3.4` и притвориться доверенным IP. Поэтому прокси должен **затирать или дополнять** заголовок, а не доверять присланному. В Nginx: `real_ip_header X-Forwarded-For; set_real_ip_from <trusted-proxy-net>;` — Nginx примет XFF только от доверенной сети прокси.
-- **Цепочка из нескольких прокси:** backend получает список IP, реальный клиент — самый левый. Но это верно, только если каждый прокси в цепочке корректно дописывал свой адрес.
-- **Spring Boot:** чтобы `request.getRemoteAddr()` вернул реальный IP клиента, а не прокси, нужно включить `server.forward-headers-strategy: native` (для Tomcat) или `framework`. Без этого фреймворк игнорирует XFF из соображений безопасности.
-- **Определение HTTPS:** если backend проверяет `request.isSecure()`, ему нужен `X-Forwarded-Proto: https`. Иначе после TLS termination прокси приходит к сервису по plain HTTP, и сервис ошибочно считает соединение незащищённым — ломаются генерация ссылок и редиректы.
+```nginx
+location / {
+    proxy_pass http://app;
+    proxy_set_header Host              $host;
+    proxy_set_header X-Forwarded-Host  $http_x_forwarded_host;
+    proxy_set_header X-Real-IP         $http_x_real_ip;
+    proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+    proxy_set_header Forwarded         "";
+}
+```
+
+Приложение получает `X-Forwarded-For: 203.0.113.42, 10.0.0.10` и `X-Forwarded-Proto: https`, а TCP-сосед приложения имеет адрес `10.0.0.20`. Схему сохраняют с публичного входа. На внутреннем HTTP-соединении собственная `$scheme` прокси дала бы `http`.
+
+Если перед NGINX уже стоит управляемый прокси, адрес нормализуют по явному списку `set_real_ip_from` и выбранному `real_ip_header`. С `real_ip_recursive on` NGINX берёт последний недоверенный адрес при просмотре цепочки справа. Учитывайте, что после обработки real IP переменная `$remote_addr` уже может содержать восстановленный адрес, а `$realip_remote_addr` хранит исходного TCP-соседа. В приложении обработчик forwarded-заголовков включают вместе с сетевым ограничением входа и политикой доверия. В Spring Boot для поддерживаемых серверов доступны режимы `native` и `framework`, детали доверия зависят от реализации.
 
 ## Q6. (!) Nginx как reverse proxy: `upstream` и `proxy_pass`
+
+```text
+NGINX OSS 1.30, модули HTTP и TLS. Группа backend содержит два основных сервера и один backup. Выбран prefix location /api/ с proxy_pass http://backend;.
+Приходит GET /api/items?limit=2. Запросы к backend идут по HTTP, оба основных сервера доступны. Как связываются location, группа и серверы и что изменится при недоступности одного или обоих основных?
+```
 
 Базовый конфиг Nginx как reverse proxy с балансировкой:
 
@@ -245,20 +323,22 @@ http {
     }
 
     server {
-        listen 443 ssl http2;
+        listen 443 ssl;
+        http2 on;
         server_name api.example.com;
 
         ssl_certificate     /etc/nginx/certs/api.crt;
         ssl_certificate_key /etc/nginx/certs/api.key;
         ssl_protocols       TLSv1.2 TLSv1.3;
 
-        location / {
+        location /api/ {
             proxy_pass http://backend;
             proxy_http_version 1.1;          # требуется в версиях Nginx до 1.29.7
             proxy_set_header Connection "";  # очистка close
             proxy_set_header Host              $host;
             proxy_set_header X-Real-IP         $remote_addr;
-            proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-For   $remote_addr;
+            proxy_set_header Forwarded         "";
             proxy_set_header X-Forwarded-Proto $scheme;
 
             proxy_connect_timeout 5s;
@@ -269,15 +349,23 @@ http {
 }
 ```
 
+Фрагмент для прямого публичного входа. Для цепочки прокси см. Q5. `http2 on` требует HTTP/2-модуля на клиентском участке.
+
 **Что здесь важно:**
 
 - `upstream` — пул backend-серверов. Имя (`backend`) используется в `proxy_pass`.
 - До Nginx 1.29.7 для HTTP upstream обычно явно задавали `proxy_http_version 1.1` и очищали `Connection`. Начиная с 1.29.7 HTTP/1.1 и upstream keepalive включены по умолчанию; фактическую конфигурацию всё равно проверяют.
 - `keepalive 32` задаёт максимум простаивающих соединений на worker, а не предел всех соединений к backend. Начиная с Nginx 1.29.7 значение 32 local действует по умолчанию.
-- `max_fails` / `fail_timeout` — passive health-check: после N ошибок сервер исключается на T секунд.
+- В примере `GET /api/items?limit=2` сохраняет путь и query. При недоступности одного основного сервера остаётся второй. `backup` используется при недоступности всех основных.
+- `fail_timeout=30s` задаёт и окно для `max_fails=3`, и время, в течение которого узел считают недоступным после достижения порога. Критерии неудачной попытки связаны с `proxy_next_upstream`. Без `zone` состояние группы не разделяется между worker-процессами.
 - `backup` — резервный сервер, поднимается только когда основные недоступны.
 
 ## Q7. Nginx `proxy_cache` — как работает кеш?
+
+```text
+NGINX 1.30, общий proxy_cache только для публичных GET. Ключ = схема, метод, host и исходный URI вместе с query, кеш пуст. GET /static/missing.png в t=0 возвращает от origin 404 без Cache-Control, Expires, X-Accel-Expires, Vary и Set-Cookie. proxy_cache_valid 404 1m; inactive=60m. Stale и ревалидация выключены, вытеснения нет.
+Что покажет $upstream_cache_status для того же URL в t=0, t=30s и t=70s? Cache bypass и условных запросов нет.
+```
 
 Кеш в Nginx устроен так: сами ответы лежат файлами на диске (или tmpfs/SSD), а индекс ключей — в shared memory, общей для всех worker-процессов. При повторном запросе Nginx находит ключ в памяти и отдаёт файл, не трогая backend. Это снимает нагрузку с backendа и режет latency для повторяющихся запросов.
 
@@ -300,7 +388,7 @@ http {
             proxy_cache_use_stale error timeout updating http_500 http_502 http_503 http_504;
             proxy_cache_lock on;          # один запрос на cache miss, остальные ждут
             proxy_cache_revalidate on;    # if-modified-since на revalidation
-            add_header X-Cache-Status $upstream_cache_status;
+            add_header X-Cache-Status $upstream_cache_status always;
         }
     }
 }
@@ -308,15 +396,21 @@ http {
 
 **Ключевые директивы:**
 
-- `proxy_cache_key` — что считается «одинаковым запросом». По умолчанию не включает заголовки, поэтому `Vary`-заголовки нужно учитывать вручную.
-- `proxy_cache_valid` — TTL по кодам ответа. Если backend не прислал `Cache-Control`, применяется это.
+- `proxy_cache_key` определяет, какие запросы относятся к одному ключу. Обычный `Vary` разделяет варианты по названным заголовкам без ручного добавления в ключ. При `Vary: *` NGINX по умолчанию не сохраняет ответ.
+- `proxy_cache_valid`. TTL по кодам ответа. Приоритет имеют заголовки ответа: сначала `X-Accel-Expires`, а при его отсутствии NGINX учитывает `Expires` и `Cache-Control`. `Set-Cookie` по умолчанию запрещает сохранение ответа.
 - `proxy_cache_use_stale` — отдавать stale-копию при ошибках upstream (поведение в духе `stale-if-error`).
-- `proxy_cache_lock` — защита от cache stampede: при miss один запрос идёт в backend, остальные ждут ответа.
+- `proxy_cache_lock` сдерживает одновременные обращения к origin при промахе. Один запрос заполняет ключ, другие ждут в пределах `proxy_cache_lock_timeout`. По истечении `proxy_cache_lock_age` может уйти дополнительный запрос.
 - `$upstream_cache_status` — `HIT` / `MISS` / `EXPIRED` / `STALE` / `UPDATING` / `BYPASS`.
 
-**Чего НЕ умеет Nginx из коробки:** инвалидация по тегу или паттерну. Сбросить можно только по точному ключу, да и то лишь в `nginx-plus` или с модулем `ngx_cache_purge`. Это серьёзное ограничение: если нужно «сбросить всё про товар X», в обычном Nginx это сделать нельзя. Для задач CDN-уровня берут `Varnish` (с гибким VCL и tag-based purge) или коммерческие CDN.
+В сценарии выше статусы в `t=0/30/70s` будут `MISS → HIT → EXPIRED`. `inactive=60m` управляет удалением записей, к которым не обращались, независимо от свежести. Конфигурация выше показывает отдельные политики stale и ревалидации. При ревалидации NGINX использует `If-Modified-Since` и `If-None-Match`, когда есть соответствующий валидатор.
+
+Штатная директива `proxy_cache_purge` относится к коммерческой подписке и поддерживает ключи с завершающим `*`. Инвалидация по прикладному тегу требует отдельной реализации. Для публичной статики часто достаточно менять URL при смене содержимого.
 
 ## Q8. (!) Nginx `limit_req` — rate limiting на leaky bucket
+
+```text
+Один NGINX 1.30, пустая зона на ключ адреса клиента, rate=10r/s. Действуют limit_req zone=api_per_ip burst=2 nodelay и limit_req_status 429. Четыре запроса с одним ключом учитываются в одну миллисекунду, другие лимиты отсутствуют. Сколько запросов прокси передаст сразу и что получат остальные?
+```
 
 `limit_req` ограничивает частоту запросов прямо на прокси — это защищает backend от перегрузки и злоупотреблений ещё до того, как запрос до него дойдёт. В основе лежит алгоритм leaky bucket: запросы «капают» в ведро, утекают с фиксированной скоростью, а переполнение отбрасывается.
 
@@ -324,14 +418,12 @@ http {
 http {
     # Зона: ключ + размер shared memory + rate
     limit_req_zone $binary_remote_addr zone=api_per_ip:10m rate=10r/s;
-    limit_req_zone $http_authorization zone=api_per_token:10m rate=100r/s;
 
     server {
         location /api/ {
             # burst — сколько запросов можно «накопить» поверх rate
             # nodelay — отдавать burst мгновенно, без задержки
             limit_req zone=api_per_ip burst=20 nodelay;
-            limit_req zone=api_per_token burst=200 nodelay;
             limit_req_status 429;
 
             proxy_pass http://backend;
@@ -339,6 +431,8 @@ http {
     }
 }
 ```
+
+Для пустой зоны при `burst=2 nodelay` первые три из четырёх запросов проходят сразу, четвёртый получает 429. Без `nodelay` два из принятых запросов ждут, пока освободятся интервалы по 100 мс. В конфиге выше задан более широкий всплеск, `burst=20`.
 
 **Как работает (leaky bucket):**
 
@@ -351,14 +445,18 @@ http {
 
 - **Ключ за вторым прокси.** `$binary_remote_addr` берёт IP клиента так, как его видит Nginx. Если перед Nginx стоит ещё один прокси или LB, все запросы придут с его одного IP — и лимит схлопнет весь трафик в один счётчик. Нужно настроить `real_ip` с доверенными прокси; сырой клиентский `X-Forwarded-For` нельзя брать как доверенный ключ.
 - **Память зоны.** Ёмкость зоны `10m` зависит от размера состояния, архитектуры и IPv4/IPv6; документация Nginx приводит ориентиры отдельно для 32- и 64-битных систем. На крупном трафике размер зоны нужно увеличивать, иначе старые записи начнут вытесняться.
-- **Лимит локальный, а не глобальный.** Счётчик живёт в памяти одного Nginx. Если за L4 LB стоит несколько инстансов Nginx, реальный лимит умножается на их число — глобального ограничения нет. Для него нужен `Redis`-backed модуль или внешний сервис (`Envoy` + `Ratelimit Service`).
+- **Лимит локальный, а не глобальный.** Счётчик живёт в памяти одного Nginx. Если за L4 LB стоит несколько независимых инстансов NGINX, суммарный допуск зависит от распределения запросов. Сами зоны не образуют общего строгого счётчика. Для него нужен `Redis`-backed модуль или внешний сервис (`Envoy` + `Ratelimit Service`).
 
 ## Q9. Nginx `worker_processes` и `worker_connections` — production-тюнинг
 
-Чтобы понимать эти параметры, надо знать архитектуру Nginx: master-процесс + N worker-процессов, и каждый worker — это однопоточный event loop поверх epoll. Один поток обслуживает тысячи соединений без блокировки, переключаясь между ними по событиям сокетов. Отсюда два главных параметра: сколько workerов запускать и сколько соединений каждый держит.
+```text
+У NGINX 4 worker-процесса по 1024 worker_connections. Для грубой оценки нагрузка распределена поровну, на каждого активного клиента приходится одно занятое upstream-соединение. В расчёте пренебрегите служебными соединениями, FD хватает. Каков ориентир по числу одновременно обслуживаемых клиентов и можно ли из него вывести RPS?
+```
+
+Чтобы понимать эти параметры, надо знать архитектуру Nginx: master-процесс + N worker-процессов, и у каждого worker есть основной event loop; на Linux обычно используется epoll. Один поток обслуживает тысячи соединений без блокировки, переключаясь между ними по событиям сокетов. Отсюда два главных параметра: сколько workerов запускать и сколько соединений каждый держит.
 
 ```nginx
-worker_processes auto;          # = number of CPU cores
+worker_processes auto;          # число worker выбирается автоматически с учётом CPU
 worker_rlimit_nofile 65535;     # ulimit -n на worker
 
 events {
@@ -392,6 +490,8 @@ http {
 
 **Оценка соединений:** `worker_connections` учитывает и клиентов, и соединения к upstream. Для простой схемы с одним занятым upstream-соединением на клиента оценка близка к `worker_processes × worker_connections / 2`; HTTP/2, keepalive, иная маршрутизация и лимит дескрипторов меняют её. RPS считают отдельно по нагрузочному профилю.
 
+В модели карточки ориентир составляет `4 × 1024 / 2 = 2048` активных клиентов. Это оценка числа соединений. Для RPS нужны частота запросов, время обслуживания и профиль нагрузки.
+
 **Типичные ошибки:**
 
 - `worker_processes 1` на 8-ядерной машине — задействовано одно ядро, остальные простаивают.
@@ -400,6 +500,15 @@ http {
 - `keepalive_timeout 5s` — клиенты слишком быстро теряют persistent-соединение, и каждый следующий запрос платит за новый TLS handshake.
 
 ## Q10. Trailing slash и `proxy_pass` — известный gotcha
+
+```text
+Исходный запрос во всех трёх независимых конфигурациях: GET /api/users?active=1.
+Выбран обычный prefix location /api/, без rewrite, переменных и других location.
+A: proxy_pass http://backend;
+B: proxy_pass http://backend/;
+C: proxy_pass http://backend/v2/;
+Какой путь и query получает upstream в каждом случае?
+```
 
 Поведение `proxy_pass` зависит от наличия trailing slash в URL.
 
@@ -423,14 +532,19 @@ location /api/ {
 }
 ```
 
-Правило простое: **slash после backend в `proxy_pass` означает «вырезать префикс `location`»**, его отсутствие — «передать URI как есть». Это одна из самых частых ошибок при настройке Nginx: забыли `/` — и backend получает `/api/users` вместо `/users`; поставили лишний — и наоборот теряется нужный префикс.
+Без URI в `proxy_pass` NGINX передаёт исходный URI, если он не был изменён при обработке. С URI в `proxy_pass` он заменяет совпавший префикс нормализованного пути. В карточке результаты A, B и C соответственно `/api/users?active=1`, `/users?active=1` и `/v2/users?active=1`.
 
 **Дополнительно:**
 
 - При переменных в `proxy_pass` правила замены URI отличаются: указанный в директиве URI передаётся как есть. Для таких конфигураций путь проверяют отдельно по документации и тестовым запросом.
-- В таком случае путь нужно править явно через `rewrite ^/api/(.*)$ /$1 break;` перед `proxy_pass`.
+- В regex и named location префикс для замены определить нельзя, поэтому используют `proxy_pass` без URI. При `rewrite ... break` в том же проксирующем location дальше передаётся изменённый URI.
 
 ## Q11. (!) Структура конфига HAProxy: `frontend`, `backend`, `ACL`
+
+```text
+HAProxy 3.2, frontend в mode http, правило для /admin проверяется до правила для gRPC, затем правило для /api/v2. Остальные запросы идут в web_servers.
+Запрос имеет path /admin/reports и Content-Type: application/grpc. Обе ACL сработали. Определите, что выбирает первый совпавший use_backend и где задаётся пул серверов.
+```
 
 HAProxy — высокопроизводительный L4/L7 прокси, изначально заточенный под балансировку. Его конфиг строится из трёх ключевых блоков: `frontend` принимает трафик, `backend` его обслуживает, `ACL` — именованные условия, которые их связывают.
 
@@ -449,13 +563,13 @@ defaults
     option dontlognull
 
 frontend api_https
-    bind *:443 ssl crt /etc/haproxy/certs/
+    bind *:443 ssl crt /etc/haproxy/certs/ alpn h2,http/1.1
     http-request set-header X-Forwarded-Proto https
 
     # ACL — условия
-    acl is_admin path_beg /admin
-    acl is_api   path_beg /api/v2
-    acl is_grpc  hdr(content-type) -i application/grpc
+    acl is_admin path -m reg ^/admin(/|$)
+    acl is_api   path -m reg ^/api/v2(/|$)
+    acl is_grpc  hdr(content-type) -m reg -i ^application/grpc([+;]|$)
 
     # use_backend — маршрутизация по ACL
     use_backend admin_servers if is_admin
@@ -477,8 +591,13 @@ backend admin_servers
 
 backend grpc_servers
     mode http
-    server grpc1 10.0.3.10:50051 check proto h2 alpn h2
+    server grpc1 10.0.3.10:50051 check proto h2
+
+backend web_servers
+    server web1 10.0.4.10:8080 check
 ```
+
+В карточке выбирается `admin_servers`: HAProxy берёт первый совпавший `use_backend`. Условия для административного маршрута здесь демонстрируют приоритет. Право доступа к нему проверяется отдельно.
 
 **Ключевые концепции:**
 
@@ -488,26 +607,29 @@ backend grpc_servers
 - `defaults` — настройки, наследуемые всеми frontend/backend (можно переопределить).
 - `check`, `inter`, `fall`, `rise` — active health-check: пробить каждые 2 сек, считать «down» после 3 fail, «up» после 2 success.
 
-**Преимущества HAProxy перед Nginx:**
+**Эксплуатация HAProxy:**
 
 - Богаче язык ACL и stick-tables — сложную маршрутизацию и rate limiting описывать удобнее.
-- Выше производительность на чистом TCP/HTTP-проксировании: HAProxy не несёт модулей под кеш и scripting, поэтому hot path тоньше.
-- Встроенный admin socket с runtime API: `disable server backend/srv1` выводит сервер из ротации без перезагрузки конфига — критично для zero-downtime операций.
+- Производительность сравнивают на нужном профиле трафика. В HAProxy есть и кеш, и возможность расширения через Lua.
+- Встроенный admin socket с runtime API: `disable server backend/srv1` выводит сервер из ротации без перезагрузки конфига. Для управляемого вывода учитывают состояние длинных соединений и выбранный режим drain.
 
 ## Q12. (!) HAProxy `stick-table` — sticky sessions и rate limiting
+
+```text
+Два экземпляра HAProxy 3.2, mode http, таблица с ключом src и http_req_rate(10s). stick on src и track-sc0 src настроены, таблицы соединены через peers. Один клиент обращается к обоим прокси. Что хранится для привязки и для лимита и какую гарантию даёт синхронизация счётчиков?
+```
 
 `stick-table` — in-memory key-value store, доступный из ACL. Один из самых мощных инструментов HAProxy.
 
 ```haproxy
 backend app_servers
     # Таблица: ключ=src IP, размер 200K записей, expire 30 мин, считаем 3 счётчика
-    stick-table type ip size 200k expire 30m store \
-        conn_cur,conn_rate(10s),http_req_rate(10s)
+    stick-table type ip size 200k expire 30m store http_req_rate(10s)
 
     # Sticky session: запоминаем какой server обслуживал клиента
     stick on src
 
-    # Rate limiting: блокировать если >100 req за 10 сек
+    # Порог для оценочной частоты запросов за окно 10s
     http-request track-sc0 src
     http-request deny deny_status 429 if { sc_http_req_rate(0) gt 100 }
 
@@ -515,21 +637,30 @@ backend app_servers
     server app2 10.0.1.11:8080 check
 ```
 
+В примере `stick on src` сохраняет выбор сервера, а `track-sc0 src` привязывает счётчик запросов к записи. Отказ по порогу выполняет отдельное правило. Чтобы считать соединения, `conn_cur` используют с отслеживанием на уровне соединения, как в Q28.
+
 **Что умеет:**
 
 - **Sticky sessions** — привязать клиента к одному backendу по любому ключу (src IP, cookie, header).
 - **Rate limiting** — счётчики per-key с временными окнами (`http_req_rate(10s)`).
 - **Connection limiting** — `conn_cur` для лимита параллельных соединений.
-- **Geo-аналитика** — `sc_inc_gpc0`, `gpc0_rate` для general-purpose counters.
-- **Репликация** между HAProxy-инстансами через `peers` — распределённый rate limit.
+- **Прикладные счётчики** задаются через general-purpose counters, например `gpc0` и `gpc0_rate`.
+- **Репликация** через `peers` передаёт записи между HAProxy при согласованной конфигурации.
 
-**Преимущества над Nginx limit_req:**
+**Условия и наблюдаемость:**
 
 - Богаче условия (можно комбинировать с любым ACL).
-- Distributed через `peers` — глобальный лимит на кластер прокси.
+- `peers` передаёт обновления состояния. В HAProxy 3.2 локальные обновления заменяют удалённые значения без суммирования. По умолчанию `conn_cur` отражает локальные соединения. В сценарии это даёт обмен состоянием, а строгий общий лимит потребовал бы отдельного механизма координации.
 - Runtime инспекция: `show table app_servers` в admin socket.
 
 ## Q13. Health-проверки backendов: активные vs пассивные
+
+```text
+A: HAProxy 3.2 проверяет GET /health каждые 2s, fall 3; три последовательные пробы уже не прошли, клиентских запросов не было.
+B: NGINX OSS 1.30, два upstream, без внешних проб; на клиентском запросе первое TCP-соединение к первому upstream завершилось ошибкой до отправки байтов, B доступен, proxy_next_upstream error timeout.
+C: тот же NGINX отослал POST без ключа идемпотентности, затем истёк таймаут чтения заголовков ответа; non_idempotent не включён, клиент ответа ещё не видел.
+Когда каждый прокси узнаёт об отказе и в каких случаях можно сменить сервер для текущего запроса?
+```
 
 Прокси должен знать, какие backend-серверы живы, чтобы не слать им трафик. Есть два подхода: активный — прокси сам периодически проверяет сервер; пассивный — прокси делает выводы из ошибок на реальных клиентских запросах.
 
@@ -559,25 +690,33 @@ backend app
     server app1 10.0.1.10:8080 check inter 2s fall 3 rise 2
 ```
 
+В A HAProxy может вывести сервер из ротации до первого запроса клиента. В B NGINX узнаёт о проблеме на клиентской попытке и может обратиться к B: ничего ещё не отправлено upstream и клиенту. В C таймаут после отправки `POST` не говорит, успел ли backend выполнить операцию. По умолчанию NGINX не переводит уже отправленный `POST` на следующий сервер без `non_idempotent`. Без клиентского или прикладного контракта идемпотентности результат остаётся неизвестным. После начала передачи ответа клиенту смена сервера уже не восстановит ответ.
+
+`proxy_connect_timeout` ограничивает установление соединения, а `proxy_send_timeout` и `proxy_read_timeout` измеряют интервалы между операциями записи и чтения. `proxy_next_upstream_tries` и `proxy_next_upstream_timeout` ограничивают повторные попытки, полный пользовательский дедлайн задают отдельно.
+
 **Production-практика:** комбинировать оба. Active даёт быстрый детект «упавшего» pod-а, passive может выявить ошибки, которые не замечает /health, если настроены соответствующие критерии неуспеха.
 
 ## Q14. (!) Envoy: filter chain и xDS API
 
-`Envoy` — современный L7 прокси от Lyft, основа `Istio`, `AWS App Mesh`, `Consul Connect`. Главные отличия от Nginx/HAProxy:
+```text
+Envoy 1.37 использует xDS v3. У слушателя сетевой HTTP connection manager, а в нём HTTP-фильтры local_ratelimit и router. Control plane меняет маршрут /v2 и список адресов кластера. Какие части обрабатывают отдельный HTTP-запрос и какие ресурсы меняет control plane?
+```
+
+Envoy умеет проксировать TCP и HTTP. В этом примере Envoy 1.37 обрабатывает HTTP на L7 и получает ресурсы через xDS v3.
 
 - **Filter chain** — каждый запрос проходит через цепочку фильтров (HTTP filters, network filters). Каждый — независимый модуль.
 - **xDS API** — динамическая конфигурация по gRPC: `LDS` (listeners), `RDS` (routes), `CDS` (clusters), `EDS` (endpoints), `SDS` (secrets).
-- **Hot reload без drop соединений** — конфиг применяется на лету.
-- **Native HTTP/2 и HTTP/3** end-to-end.
+- **Динамические обновления** применяются без полного рестарта процесса. При изменении listener возможен drain старой конфигурации, а отдельные ресурсы могут обновляться в разное время.
+- **HTTP/2 и HTTP/3** настраиваются отдельно на соответствующем участке.
 - **Богатая observability** — Prometheus metrics, OpenTelemetry tracing, structured access log из коробки.
 
 ```yaml
-# Минимальный listener + cluster
+# Статический аналог listener и cluster для локальной сети
 static_resources:
   listeners:
     - name: listener_0
       address:
-        socket_address: { address: 0.0.0.0, port_value: 10000 }
+        socket_address: { address: 127.0.0.1, port_value: 10000 }
       filter_chains:
         - filters:
             - name: envoy.filters.network.http_connection_manager
@@ -593,7 +732,13 @@ static_resources:
                         max_tokens: 100
                         tokens_per_fill: 100
                         fill_interval: 1s
+                      filter_enabled:
+                        default_value: { numerator: 100, denominator: HUNDRED }
+                      filter_enforced:
+                        default_value: { numerator: 100, denominator: HUNDRED }
                   - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
                 route_config:
                   name: local_route
                   virtual_hosts:
@@ -608,7 +753,11 @@ static_resources:
       connect_timeout: 5s
       type: STRICT_DNS
       lb_policy: LEAST_REQUEST
-      http2_protocol_options: {}
+      typed_extension_protocol_options:
+        envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+          "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+          explicit_http_config:
+            http2_protocol_options: {}
       load_assignment:
         cluster_name: service_backend
         endpoints:
@@ -618,9 +767,28 @@ static_resources:
                     socket_address: { address: backend, port_value: 8080 }
 ```
 
-**xDS** — это то, что превращает Envoy из просто прокси в компонент платформы. Control plane (Istio Pilot, Consul) пушит конфиг через gRPC-stream, и инстансы Envoy обновляются на лету, без рестарта и без обрыва соединений. Именно это делает реальным управление тысячами sidecar-прокси из одной точки: меняешь правило в control plane — оно за секунды разъезжается по всему кластеру.
+В карточке HTTP-фильтры работают в HTTP connection manager: сначала локальный лимит, затем router. В приведённом статическом аналоге исчерпание общего для фильтра bucket даёт 429. В динамическом варианте маршрут приходит через RDS, а список адресов кластера с типом EDS через EDS. В примере YAML используется `STRICT_DNS`, поэтому конкретные адреса определяет DNS. xDS-обновления подтверждаются ACK или отклоняются NACK. Единого атомарного переключения всех прокси этот протокол не обещает.
 
 ## Q15. Envoy как sidecar в service mesh
+
+```text
+В Istio выбран sidecar-режим: два pod приложения включены в mesh, перехват трафика настроен в обоих, для этого пути требуется STRICT mTLS, приложения используют HTTP. Где проходят трафик приложения, TLS и конфигурация от control plane? Как изменится размещение прокси в ambient-режиме?
+```
+
+```mermaid
+flowchart LR
+    subgraph P1["Pod orders"]
+        A1["Приложение"]
+        P["Контейнер proxy"]
+    end
+    subgraph P2["Pod payments"]
+        R["Контейнер proxy"]
+        A2["Приложение"]
+    end
+    A1 --> P --> R --> A2
+    CP["Control plane"] -.-> P
+    CP -.-> R
+```
 
 В Istio sidecar-режиме выбранные pod получают Envoy-контейнер; настроенный входящий и исходящий трафик проходит через него. Linkerd использует собственный `linkerd2-proxy` на Rust. В Istio ambient-режиме нет Envoy-sidecar у каждого pod.
 
@@ -635,19 +803,19 @@ flowchart LR
         APP2[App container]
     end
 
-    APP1 -->|localhost| ENV1
+    APP1 -->|исходящий HTTP| ENV1
     ENV1 -->|mTLS| ENV2
-    ENV2 -->|localhost| APP2
+    ENV2 -->|входящий HTTP| APP2
 
-    CP[Istio Control Plane<br/>Pilot / Citadel] -.xDS gRPC.-> ENV1
+    CP[istiod] -.xDS gRPC.-> ENV1
     CP -.xDS gRPC.-> ENV2
 ```
 
 **Что даёт sidecar-подход:**
 
-- **mTLS между сервисами** автоматически (Citadel выдаёт сертификаты, Envoy включает их в TLS handshake).
-- **Retry / timeout / circuit breaker** конфигурируются централизованно через `VirtualService` CRD, а не в коде каждого сервиса.
-- **Distributed tracing** — Envoy сам инжектит trace-headers и шлёт спаны в Jaeger/Tempo.
+- **mTLS между сервисами** устанавливают прокси при выбранных политиках. В примере оба pod включены в mesh и на пути до вызываемого sidecar действует `STRICT`. TLS заканчивается на принимающем sidecar, который передаёт приложению HTTP. В ambient-режиме роль транспорта выполняет ztunnel на узле, при необходимости L7 обрабатывает waypoint.
+- **Retry и timeout** задаются в `VirtualService`, а настройки пула и outlier detection для circuit breaking относятся к `DestinationRule`.
+- **Distributed tracing** требует настроенного провайдера телеметрии и передачи контекста приложением между своим входящим и исходящим запросом. Envoy видит оба участка, но связь между ними задаёт приложение.
 - **Traffic shifting** — canary deploy `10% → v2`, A/B-тесты по header.
 - **Language-agnostic** — Go-сервис, Java-сервис и Python-сервис получают одинаковый набор фич без изменения кода.
 
@@ -657,9 +825,13 @@ flowchart LR
 
 ## Q16. Traefik: автодискавери через labels
 
+```text
+Traefik Proxy 3.6: Docker provider включён, exposedByDefault=false, контейнер доступен в общей сети и слушает 8080. Labels включают traefik.enable=true, Host(api.example.com), порт сервиса 8080 и ссылку на rate-limit middleware, описанный там же. Что приводит к появлению маршрута при запуске контейнера и к его обновлению при замене?
+```
+
 `Traefik` — reverse proxy, спроектированный под динамические окружения (Docker, Kubernetes, Consul). Его главная идея: не держать отдельный статический конфиг, а вычитывать маршруты прямо из метаданных платформы (Docker-labels, K8s CRD). Поднял контейнер с нужными labels — маршрут появился сам, без правки конфига и reload.
 
-**Docker labels:**
+**Docker labels.** В Traefik Proxy 3.6 включён Docker provider с `exposedByDefault=false`. События Docker приводят к пересборке динамической конфигурации при включённом `watch`. Провайдер читает labels, а Traefik обращается к порту 8080 контейнера по общей сети. Для примера нужны настроенный entry point `websecure` и заранее объявленный ACME resolver `letsencrypt`.
 
 ```yaml
 # docker-compose.yml
@@ -669,6 +841,8 @@ services:
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.api.rule=Host(`api.example.com`)"
+      - "traefik.http.routers.api.entrypoints=websecure"
+      - "traefik.http.routers.api.service=api"
       - "traefik.http.routers.api.tls=true"
       - "traefik.http.routers.api.tls.certresolver=letsencrypt"
       - "traefik.http.services.api.loadbalancer.server.port=8080"
@@ -676,7 +850,7 @@ services:
       - "traefik.http.routers.api.middlewares=api-ratelimit"
 ```
 
-**Kubernetes IngressRoute (CRD):**
+**Kubernetes IngressRoute (CRD).** Для этого примера включён Kubernetes CRD provider, установлены CRD и RBAC, а Service `api-service` и Middleware `rate-limit` существуют в том же namespace. Здесь `8080` обозначает порт Service.
 
 ```yaml
 apiVersion: traefik.io/v1alpha1
@@ -700,7 +874,7 @@ spec:
 **Сильные стороны:**
 
 - Из коробки — Let's Encrypt с автообновлением.
-- Динамическая конфигурация: добавил label → endpoint появился сразу.
+- Динамическая конфигурация меняется после обработки события провайдером. Labels в Docker задают при создании контейнера.
 - Удобный dashboard и метрики Prometheus.
 - Middleware-композиция (auth, rate limit, headers, redirect).
 
@@ -711,6 +885,10 @@ spec:
 - Меньше тонких настроек на L4.
 
 ## Q17. (!) Сравнение: Nginx vs HAProxy vs Envoy vs Traefik
+
+```text
+Четыре независимых входных слоя. A: файловый HTTP-кеш рядом с раздачей статики. B: проверка HTTP-условий и счётчики stick-table. C: обновление маршрутов и endpoint через xDS. D: автообнаружение маршрутов из Docker labels. Как сопоставить требования с NGINX, HAProxy, Envoy и Traefik?
+```
 
 | Аспект | Nginx | HAProxy | Envoy | Traefik |
 |---|---|---|---|---|
@@ -730,7 +908,25 @@ spec:
 
 ## Q18. (!) SSL termination vs SSL passthrough — где расшифровывать HTTPS?
 
-Два способа обработать HTTPS на reverse proxy. При **termination** прокси сам расшифровывает TLS и видит запрос открытым; при **passthrough** — пропускает зашифрованный TCP насквозь, не вскрывая. Выбор определяет, доступны ли L7-функции прокси.
+```text
+Клиент проверяет сертификат для api.example.com. Сценарий A: TLS-сессия клиента заканчивается на прокси; дальше внутренний HTTP. B: через прокси идёт TCP, TLS-сессия клиента заканчивается на backend. C: прокси завершает клиентскую сессию и сам открывает TLS к backend с именем origin.example.internal.
+Где можно выбрать маршрут по HTTP path и кто в каждом случае проверяет серверный сертификат?
+```
+
+```mermaid
+flowchart LR
+    subgraph A["Сценарий A"]
+        C1["Клиент"] --> P1["Прокси"] --> B1["Backend"]
+    end
+    subgraph B["Сценарий B"]
+        C2["Клиент"] --> P2["Прокси"] --> B2["Backend"]
+    end
+    subgraph C["Сценарий C"]
+        C3["Клиент"] --> P3["Прокси"] --> B3["Backend"]
+    end
+```
+
+При **termination** прокси принимает TLS и может разобрать HTTP. При **passthrough** он пересылает байты TCP, а TLS-сессия остаётся между клиентом и backend. Выбранный режим определяет, доступны ли L7-функции прокси.
 
 ```mermaid
 flowchart LR
@@ -747,32 +943,38 @@ flowchart LR
 | Аспект | SSL Termination | SSL Passthrough |
 |---|---|---|
 | **Где живут сертификаты** | На прокси | На backend |
-| **L7-функции прокси** | Доступны: routing, кеш, header rewrite, WAF | Недоступны — прокси видит только TCP |
+| **L7-функции прокси** | Доступны: routing, кеш, header rewrite, WAF | Недоступны без завершения TLS; при настроенном TLS preread можно использовать доступные поля ClientHello |
 | **CPU-нагрузка** | На прокси (часто это терпимо) | На backend |
 | **End-to-end шифрование** | Нет (внутри VPC plain HTTP) | Да |
 | **Routing по path** | Возможен | Невозможен (HTTPS opaque, max — SNI) |
-| **Когда применять** | 99% web/API нагрузки | Compliance, e2e шифрование, проксирование внешнего HTTPS-сервиса |
+| **Когда применять** | Маршрутизация и политики по содержимому HTTP | TLS должен завершаться на backend, который предъявляет сертификат клиенту |
 
 **Гибридный вариант — re-encryption (SSL bridging):** прокси расшифровывает HTTPS (для L7-функций), затем шифрует обратно к backendу:
 
 ```nginx
 location / {
-    proxy_pass https://backend;        # https:// — re-encrypt
+    proxy_pass https://backend;
+    proxy_ssl_server_name on;
+    proxy_ssl_name origin.example.internal;
     proxy_ssl_verify on;
     proxy_ssl_trusted_certificate /etc/nginx/ca.crt;
     proxy_set_header Host $host;
 }
 ```
 
-Это компромисс: L7 функции работают, плюс шифрование внутри VPC (нужно для compliance — PCI-DSS, HIPAA).
+В A клиент проверяет сертификат прокси для `api.example.com`. В B клиент проверяет сертификат backend для того же публичного имени. В C клиент проверяет прокси, а прокси отдельно проверяет цепочку и имя `origin.example.internal` у backend. При включённом SNI это же имя отправляется в ClientHello. Маршрутизация по path доступна прокси в A и C. В C шифруются оба участка, при этом прокси видит открытый HTTP.
 
 См. [tls-ssl-interview.md](../security/tls-ssl-interview.md) для деталей TLS handshake и cipher suites.
 
 ## Q19. mTLS на reverse proxy
 
-`mTLS` (mutual TLS) — это TLS, в котором сертификат предъявляют **обе** стороны handshake, а не только сервер. То есть не только клиент проверяет сервер, но и сервер проверяет клиента. Reverse proxy при этом может выступать в любой роли: серверной — к внешнему клиенту, и клиентской — к backendу.
+```text
+Внешний клиент mTLS вызывает api.example.com. Прокси и backend соединяются отдельным TLS, backend требует клиентский сертификат. Публичное имя и имя backend различаются, CA клиента и CA внутренних сервисов заданы отдельно. Кто предъявляет и кто проверяет сертификат на каждом участке? Как приложению получить уже проверенную внешнюю identity?
+```
 
-**Nginx — клиентский сертификат от внешнего клиента:**
+mTLS означает взаимную аутентификацию на конкретном TLS-участке. В сценарии есть две независимые TLS-сессии. Внешний клиент проверяет серверное имя `api.example.com` и сертификат прокси. Прокси проверяет внешний клиентский сертификат по доверенной клиентской CA. На внутреннем участке прокси проверяет цепочку и имя backend, а backend проверяет отдельный клиентский сертификат прокси.
+
+**NGINX с двумя участками TLS.** Файлы сертификатов, ключей и CA ниже обозначают материалы учебной конфигурации.
 
 ```nginx
 server {
@@ -781,22 +983,27 @@ server {
 
     ssl_certificate     /etc/nginx/certs/server.crt;
     ssl_certificate_key /etc/nginx/certs/server.key;
-
-    # Требуем клиентский сертификат
     ssl_client_certificate /etc/nginx/certs/client-ca.crt;
     ssl_verify_client on;
-    ssl_verify_depth 2;
 
     location / {
-        # Передаём CN/DN клиентского сертификата в backend
-        proxy_set_header X-Client-DN  $ssl_client_s_dn;
+        proxy_set_header X-Client-DN     $ssl_client_s_dn;
         proxy_set_header X-Client-Verify $ssl_client_verify;
-        proxy_pass http://backend;
+
+        proxy_pass https://backend;
+        proxy_ssl_certificate     /etc/nginx/certs/proxy-client.crt;
+        proxy_ssl_certificate_key /etc/nginx/certs/proxy-client.key;
+        proxy_ssl_trusted_certificate /etc/nginx/certs/backend-ca.crt;
+        proxy_ssl_server_name on;
+        proxy_ssl_name origin.example.internal;
+        proxy_ssl_verify on;
     }
 }
 ```
 
-**Envoy:**
+Backend допускает этот маршрут только от аутентифицированного прокси и принимает переданную identity после перезаписи заголовков на входе. Оригинальный внешний сертификат не становится клиентским сертификатом второго TLS-участка. Для авторизации приложение сопоставляет проверенную identity с разрешениями. Один DN без ограниченного набора issuer и правил сопоставления не гарантирует уникальную identity.
+
+**Envoy.** Фрагмент `DownstreamTlsContext` задаёт проверку клиентского сертификата на входном TLS-участке. Сертификат сервера и ключ задаются отдельно в `tls_certificates`.
 
 ```yaml
 transport_socket:
@@ -805,28 +1012,29 @@ transport_socket:
     "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
     require_client_certificate: true
     common_tls_context:
-      tls_certificates: [...]
+      tls_certificates:
+        - certificate_chain: { filename: /etc/envoy/server.crt }
+          private_key: { filename: /etc/envoy/server.key }
       validation_context:
         trusted_ca: { filename: /etc/envoy/client-ca.crt }
 ```
 
-**Где применяется:**
-
-- **Service mesh** — sidecar Envoy валидирует identity вызывающего сервиса (SPIFFE ID).
-- **B2B API** — клиентские сертификаты вместо API-ключей.
-- **IoT-устройства** — каждое устройство со своим сертификатом, прокси проверяет CA.
-- **Internal admin endpoints** — `kubectl`-stile аутентификация.
+Типичные применения включают mTLS внутри service mesh, аутентификацию B2B-клиентов и устройств с индивидуальными сертификатами. Прикладные права и отзыв доступа проектируют отдельно.
 
 См. [mtls-interview.md](../security/mtls-interview.md) для подробностей.
 
 ## Q20. (!) Привязка сессии (sticky session): cookie, IP-hash, JWT-based
 
-Sticky session нужна, когда все запросы одного клиента обязаны попадать на один и тот же backend. Так бывает при in-memory сессии на сервере, WebSocket-соединении, прибитом к конкретному pod, или локальном кеше пользователя. Способов привязки три, они различаются ключом и надёжностью.
+```text
+Два backend хранят данные сессии локально. В браузере разрешён cookie прокси; несколько клиентов имеют один публичный IP за NAT; приложение также поддерживает проверенные JWT от двух доверенных issuer. Что меняется в выборе ключа affinity между cookie, IP и claims и что произойдёт при недоступности выбранного сервера?
+```
+
+Affinity повышает вероятность, что последовательные запросы одного клиента попадут на тот же backend, пока он доступен. Это полезно для локальной сессии или кеша пользователя. Способов привязки три, они различаются ключом и надёжностью.
 
 **1. Cookie-based (insertable cookie)**
 
 ```nginx
-# Доступность sticky cookie зависит от версии Nginx; сверяйте сборку и документацию
+# В NGINX OSS с 1.29.6 при наличии upstream sticky module
 upstream backend {
     sticky cookie srv_id expires=1h domain=.example.com path=/;
     server 10.0.1.10:8080;
@@ -853,21 +1061,26 @@ upstream backend {
 }
 ```
 
-Hash от IP клиента → выбор сервера. Проблемы:
+NGINX `ip_hash` использует первые три октета IPv4 или полный IPv6-адрес. Проблемы:
 
 - Корпоративные NAT — все сотрудники компании идут на один backend.
 - Mobile-сети с CGNAT — десятки тысяч клиентов с одного IP.
-- При добавлении/удалении backend меняется hash → перераспределение всех клиентов (если не consistent hash).
+- Изменение состава пула может перераспределить ключи. Отдельный режим `hash ... consistent` уменьшает число переносов.
 
 **3. Hash по проверенному идентификатору пользователя**
 
-Если прокси проверил токен и умеет безопасно извлекать `sub`, этот идентификатор можно использовать как ключ consistent hash. Обычный Nginx не создаёт переменную `$jwt_claim_sub` сам по себе: нужны подходящий модуль или внешний компонент. Сначала проверяют подпись токена и доверие к источнику идентификатора.
+После проверки токена используйте стабильный идентификатор. В карточке два issuer, поэтому ключом может быть пара `iss` и `sub`. Один `sub` уникален только в пределах issuer. Обычный Nginx не создаёт переменную `$jwt_claim_sub` сам по себе: нужны подходящий модуль или внешний компонент. Сначала проверяют подпись токена и доверие к источнику идентификатора.
 
-**Рекомендация:** относитесь к sticky session как к антипаттерну. Лучше хранить состояние сессии в `Redis` или прямо в `JWT` и держать сервисы stateless — тогда любой запрос можно отправить на любой backend. Sticky оправдан там, где состояние действительно привязано к экземпляру. Уже установленное WebSocket-соединение остаётся на одном backend без отдельного механизма sticky для каждого фрейма.
+В карточке cookie разделяет клиентов за общим NAT при условии, что браузер его сохраняет. Смена backend после отказа не переносит локальное состояние. Если сессия должна переживать отказ узла, состояние выносят в общее хранилище или используют подходящую stateless-модель. Уже установленное WebSocket-соединение остаётся на одном backend до закрытия. Привязка при переподключении оформляется отдельно.
 
 См. [load-balancing-interview.md](load-balancing-interview.md) — там подробнее про consistent hashing.
 
 ## Q21. (!) HTTP/1.1, HTTP/2, HTTP/3 — поддержка upstream/downstream
+
+```text
+NGINX OSS 1.30 собран с HTTP/2 и HTTP/3. На :443 доступны QUIC/UDP с HTTP/3 и TLS/TCP с HTTP/2. Для HTTP API указаны proxy_pass http://backend и proxy_http_version 1.1. Клиент уже обнаружил HTTP/3 через Alt-Svc, upstream умеет только HTTP/1.1.
+Какая версия используется на каждом участке и что может сделать клиент при недоступном UDP?
+```
 
 Reverse proxy — это часто **протокольный мост**: клиент по HTTP/2, backend по HTTP/1.1 (или наоборот). Версии downstream и upstream могут отличаться.
 
@@ -875,13 +1088,16 @@ Reverse proxy — это часто **протокольный мост**: кл�
 |---|---|---|---|
 | **HTTP/1.1** | Везде | Везде | Текстовый, head-of-line blocking, keepalive |
 | **HTTP/2** | Зависит от продукта и настройки | Nginx поддерживает `grpc_pass`, а с 1.29.4 — HTTP/2 в `proxy_http_version`; другие прокси имеют собственные режимы | Бинарные потоки и HPACK; TLS обычно используется в браузерах |
-| **HTTP/3 (QUIC)** | Поддержка зависит от версии продукта | Для upstream нужно отдельно проверить реализацию и конфигурацию | QUIC поверх UDP, 0-RTT возможен при возобновлении |
+| **HTTP/3 (QUIC)** | Поддержка зависит от версии продукта | В `proxy_http_version` NGINX 1.30 доступны 1.0, 1.1 и 2; другие реализации проверяют отдельно | QUIC поверх UDP, 0-RTT возможен при возобновлении |
 
 **Nginx — HTTP/2 на downstream, HTTP/1.1 на upstream (типичная схема):**
 
 ```nginx
 server {
-    listen 443 ssl http2;            # H2 к клиенту
+    listen 443 ssl;
+    http2 on;
+    ssl_certificate     /etc/nginx/certs/server.crt;
+    ssl_certificate_key /etc/nginx/certs/server.key;
     location / {
         proxy_pass http://backend;   # H1.1 к backend
         proxy_http_version 1.1;
@@ -889,7 +1105,7 @@ server {
 }
 ```
 
-**Nginx — HTTP/3 (с 1.25+):**
+**NGINX с HTTP/3.** Модуль появился в 1.25.0 как экспериментальный. Пример для NGINX OSS 1.30, собранного с HTTP/2, HTTP/3 и подходящей TLS-библиотекой.
 
 ```nginx
 server {
@@ -901,20 +1117,29 @@ server {
     ssl_certificate     /etc/nginx/certs/server.crt;
     ssl_certificate_key /etc/nginx/certs/server.key;
 
-    add_header Alt-Svc 'h3=":443"; ma=86400';  # объявляем поддержку H3 клиенту
+    add_header Alt-Svc 'h3=":443"; ma=86400';
+
+    location / {
+        proxy_pass http://backend;
+        proxy_http_version 1.1;
+    }
 }
 ```
 
 **Подводные камни:**
 
 - HTTP/2 мультиплексирует потоки в одном соединении. Параметры соединений и потоков подбирают по фактической нагрузке и режиму upstream.
-- HTTP/3 поверх UDP — firewalls/middleboxes часто блокируют. `Alt-Svc` позволяет fallback на H2.
+- `Alt-Svc` объявляет альтернативный H3 endpoint. Если UDP недоступен, клиент может выбрать обычное TLS/TCP-соединение с HTTP/2 или HTTP/1.1 по ALPN. В примере при любом выборе клиента NGINX обращается к backend по HTTP/1.1.
 - Версию HTTP между прокси и backend выбирают по поддержке обоих компонентов и результатам измерений; язык backend сам по себе её не определяет.
 - Для L7-маршрутизации обычного gRPC нужна поддержка HTTP/2 и trailers на соответствующих участках — об этом ниже.
 
 ## Q22. Проксирование WebSocket — заголовок `Upgrade` и long-lived соединения
 
-Ключ к пониманию: WebSocket начинается как обычное HTTP/1.1-соединение, но запрос с `Upgrade: websocket` переключает его в постоянный двунаправленный TCP-канал с фреймами WebSocket-протокола. Прокси должен этот upgrade распознать и пробросить, иначе соединение оборвётся на этапе рукопожатия.
+```text
+NGINX OSS 1.30. На обоих HTTP-участках используется HTTP/1.1. Клиент отправляет GET /ws/ с Upgrade: websocket и Connection: Upgrade. Прямой запрос к backend даёт 101, через обычный proxy_pass без настройки этих заголовков upgrade не происходит. После исправления upgrade backend не шлёт кадры 70s при proxy_read_timeout 60s. Что объясняет оба наблюдения?
+```
+
+При классическом HTTP/1.1 handshake WebSocket переключение происходит после ответа `101 Switching Protocols`. В примере upstream должен получить оба hop-by-hop заголовка, которые NGINX сам по себе не пересылает. После успешного переключения отсутствие чтений upstream в течение 60 секунд приведёт к закрытию туннеля. Таймаут увеличивают или задают heartbeat, на который upstream отвечает в пределах выбранного интервала.
 
 ```nginx
 location /ws/ {
@@ -935,10 +1160,14 @@ location /ws/ {
 - **Для HTTP/1.1 Upgrade нужны заголовки `Upgrade` и `Connection`** — Nginx не передаёт их upstream автоматически. В версиях до 1.29.7 также явно задавали `proxy_http_version 1.1`.
 - **Таймаут рвёт idle-соединение.** `proxy_read_timeout` в Nginx по умолчанию 60 секунд между чтениями upstream. Если WebSocket молчит дольше, настройте таймаут или heartbeat с учётом поведения приложения.
 - **Привязка к pod.** WebSocket «прибит» к одному backend pod на всё время жизни. При ребалансировке (например, удалении pod) клиенту придётся переподключаться — это нужно закладывать в логику фронтенда.
-- **HTTP/2 поверх WebSocket** требует RFC 8441 (`SETTINGS_ENABLE_CONNECT_PROTOCOL`) и поддерживается не везде, поэтому для WS чаще оставляют HTTP/1.1.
-- **HTTP/3** → WebSocket поверх H3 (RFC 9220) пока экспериментален.
+- **WebSocket поверх HTTP/2** использует Extended CONNECT по RFC 8441 и требует поддержки на нужном HTTP/2-участке.
+- **WebSocket поверх HTTP/3** описан в RFC 9220, применимость зависит от реализации клиента и прокси. Рецепт с HTTP/1.1 Upgrade к этим режимам не переносится.
 
 ## Q23. Проксирование gRPC — HTTP/2 от клиента до backendа
+
+```text
+Нативный gRPC, клиент → прокси по HTTP/2 через TLS, backend принимает HTTP/2 без TLS на 50051. Клиент вызывает несколько RPC по одному HTTP/2-соединению; важен grpc-status в конце потокового ответа. Сравните NGINX 1.30 с grpc_pass и L4-проброс TCP, если нужно распределять RPC. В варианте L4 каждый backend сам завершает TLS и согласует h2.
+```
 
 Обычный gRPC использует HTTP/2 и trailers. L7-прокси должен сохранять эту семантику между клиентом и backend. L4-балансировщик может передавать gRPC как TCP и выбирать backend для соединения, но не распределяет отдельные RPC внутри него.
 
@@ -946,12 +1175,14 @@ location /ws/ {
 
 ```nginx
 server {
-    listen 443 ssl http2;
+    listen 443 ssl;
+    http2 on;
+    ssl_certificate     /etc/nginx/certs/server.crt;
+    ssl_certificate_key /etc/nginx/certs/server.key;
 
     location / {
         grpc_pass grpc://grpc_backend;
-        # для TLS к backend:
-        # grpc_pass grpcs://grpc_backend;
+        # Для TLS к backend используйте grpcs:// и отдельную проверку сертификата.
 
         grpc_set_header X-Real-IP $remote_addr;
         grpc_read_timeout  3600s;
@@ -966,13 +1197,13 @@ upstream grpc_backend {
 }
 ```
 
-**HAProxy:**
+**HAProxy 3.2.** Downstream TLS listener согласует `h2` через ALPN. Показанный backend использует cleartext HTTP/2 с `proto h2`. Для отдельного TLS-участка к backend нужен иной конфиг с доверенной CA, проверкой имени и согласованием `h2` через ALPN.
 
 ```haproxy
 backend grpc_backend
     mode http
-    server grpc1 10.0.1.10:50051 proto h2 alpn h2
-    server grpc2 10.0.1.11:50051 proto h2 alpn h2
+    server grpc1 10.0.1.10:50051 proto h2
+    server grpc2 10.0.1.11:50051 proto h2
 ```
 
 **Envoy** поддерживает маршрутизацию gRPC через HTTP/2; нужные маршруты, фильтры и таймауты задают в конфигурации.
@@ -980,13 +1211,17 @@ backend grpc_backend
 **Подводные камни:**
 
 - **Гранулярность L4.** L4-балансировщик может пропускать gRPC как TCP и распределяет соединения. Если в одном HTTP/2-соединении много RPC, все они попадут на выбранный backend. Для распределения отдельных RPC нужен L7-прокси с поддержкой gRPC.
-- **Trailers.** Свой статус-код gRPC передаёт в HTTP-trailers (в конце ответа, а не в headers). Прокси обязан их корректно пропустить — поддержку gRPC и trailers проверяют по используемой версии и конфигурации.
-- **gRPC-Web.** Браузеры не дают приложению полный контроль над HTTP/2-фреймами, поэтому для них существует `gRPC-Web` поверх HTTP/1.1. Нужен мост: `Envoy grpc-web filter` или `Improbable grpcwebproxy`.
-- **Streaming.** Server/client/bidi-стримы — это long-lived соединения, поэтому таймаут чтения выбирают по ожидаемой паузе между сообщениями; в Nginx `grpc_read_timeout` измеряется между чтениями, а не как общая длительность RPC.
+- **Trailers.** Обычный ответ завершает `grpc-status` в trailers. Формат Trailers-Only допускает тот же статус в единственном завершающем HEADERS-блоке без тела. Прокси должен сохранять эту семантику даже при HTTP 200.
+- **gRPC-Web.** Браузеры не дают приложению полный контроль над HTTP/2-фреймами, поэтому для них существует `gRPC-Web` со своим форматом, пригодным и для HTTP/1.1. Нужен мост: `Envoy grpc-web filter` или `Improbable grpcwebproxy`.
+- **Streaming.** Server/client/bidi-стримы могут оставаться активными долго, поэтому таймаут чтения выбирают по ожидаемой паузе между сообщениями; в Nginx `grpc_read_timeout` измеряется между чтениями, а не как общая длительность RPC.
 
 ## Q24. Connection pooling и keepalive к upstream
 
-Суть проблемы: без keepalive каждый запрос открывает к backendу новое TCP-соединение (а при TLS — ещё и handshake). Это добавляет задержку на установление соединения и нагрузку на backend; величина зависит от сети и TLS. Пул persistent-соединений (keepalive) решает это, переиспользуя уже открытые соединения.
+```text
+NGINX 1.29.7+, четыре worker, одна группа с двумя backend и явным keepalive 32. Серверы HTTP/1.1 допускают reuse. Число одновременно выполняемых запросов выросло до 180, далее все завершаются. Что ограничивает keepalive 32 и сколько idle-соединений максимально может остаться у этой группы?
+```
+
+При выключенном переиспользовании HTTP/1.x-прокси открывает к backend новое TCP-соединение на запрос. На HTTPS-участке требуется и TLS-рукопожатие. Это добавляет задержку на установление соединения и нагрузку на backend; величина зависит от сети и TLS. Пул persistent-соединений (keepalive) решает это, переиспользуя уже открытые соединения.
 
 **Nginx:**
 
@@ -1012,67 +1247,80 @@ location / {
 ```haproxy
 defaults
     option http-server-close   # close после ответа (no keepalive)
-    # ИЛИ
-    option http-keep-alive     # keepalive (default)
+    # Альтернатива: option http-keep-alive
 
 backend app
     server app1 10.0.1.10:8080 check maxconn 1000
 ```
 
-**HAProxy «multiplexing» backend HTTP/2** — `proto h2 alpn h2`: один backend connection обслуживает несколько клиентских.
+При HTTP/2 одно upstream-соединение может обслуживать несколько потоков. В HAProxy `proto h2` применим для cleartext. Для TLS на серверном участке включают проверку сертификата и согласование `h2` через ALPN. Повторное использование соединений регулирует `http-reuse`.
 
 **Что важно понимать:**
 
 - **Обе стороны должны поддерживать повторное использование соединений.** Таймауты backend и прокси согласуют с учётом повторного открытия закрытого idle-соединения; универсального неравенства с `proxy_read_timeout` нет.
 - **Ограничение срока жизни.** `keepalive_requests` закрывает соединение после заданного числа запросов. Старые соединения не существуют бесконечно; распределение после деплоя зависит от балансировки и времени жизни соединений.
-- **Пул на каждый worker.** Каждый worker-процесс держит собственный пул, поэтому фактический лимит idle-соединений к backendу — это `worker_processes × keepalive`, а не просто `keepalive`.
+- **Пул на каждый worker.** Каждый worker-процесс держит собственный пул, поэтому в показанной группе четырёх worker верхняя граница idle-соединений составляет `4 × 32 = 128` суммарно по её серверам. Параметр не ограничивает 180 активных запросов. Сервер также может первым закрыть уже простаивающее соединение.
 
 ## Q25. Кеширование статики и динамики, cache hit ratio
 
-**Статика (`/static/*`, `.css`, `.js`, картинки):** идеальный кандидат — immutable URLs с hash в имени (`app.a3f2b1.js`). Прокси кеширует с TTL = 1 год.
+```text
+NGINX 1.30. /static/app.a3f2b1.js имеет immutable URL, /api/catalog?category=books возвращает публичный JSON, но при любом Cookie или Authorization ответ может быть персональным. Для анонимных запросов origin даёт Cache-Control: public, max-age=30, Vary: Accept-Language. Публичный кеш общий, его ключ содержит схему, host и URI с query.
+В выбранной группе 100 запросов: 60 HIT, 20 MISS, 10 EXPIRED и 10 BYPASS (все с учётными данными). Какие ответы можно читать и сохранять в общем кеше и какова доля HIT среди запросов, допускаемых к кешу?
+```
+
+Долгий TTL подходит публичной статике с хешем содержимого в URL. После изменения ресурса сборка публикует новый URL. Ниже две location из одного `server`. Зоны `static_cache` и `api_cache` предварительно объявлены через `proxy_cache_path` в контексте `http`.
 
 ```nginx
 location /static/ {
     proxy_pass http://backend;
     proxy_cache static_cache;
     proxy_cache_valid 200 1y;
-    proxy_cache_key "$scheme$host$request_uri";
-
+    proxy_cache_key "$scheme|$host|$request_uri";
     expires 1y;
     add_header Cache-Control "public, immutable";
 }
 ```
 
-**Динамика (`/api/products?category=...`):** сложнее.
+Правило выше подходит маршруту, который всегда отдаёт публичную статику. Приоритет заголовков origin для свежести кеша разобран в Q7. `expires` и `add_header` управляют заголовками, видимыми клиенту. Их политика должна быть согласована с origin.
 
-- TTL короткий (1-60 сек).
-- Для публичных ответов учитывают `Vary` и `Cache-Control`; персональные ответы не кладут в общий кэш без отдельной безопасной схемы ключей и доступа.
-- Обычно кэшируют GET/HEAD. Nginx умеет кэшировать POST при явной настройке, но семантику и ключ такого кэша нужно тщательно проектировать.
-- `proxy_cache_bypass $http_cache_control` — позволить клиенту обойти кеш через `Cache-Control: no-cache`.
+Для динамического каталога ответ может зависеть от языка или от учётных данных. `Vary: Accept-Language` разделяет публичные варианты. Запросам с учётными данными запрещены и чтение из общего кеша, и запись в него. В примере любое наличие `Authorization` или `Cookie` переводит запрос в этот режим, в том числе если значение заголовка равно строке `0`.
 
 ```nginx
+# Контекст http.
+map $http_authorization $has_auth {
+    ""      0;
+    default 1;
+}
+
+map $http_cookie $has_cookie {
+    ""      0;
+    default 1;
+}
+
+# Контекст server.
 location /api/catalog/ {
     proxy_pass http://backend;
     proxy_cache api_cache;
     proxy_cache_methods GET HEAD;
     proxy_cache_valid 200 30s;
-    proxy_cache_key "$scheme$host$request_uri";  # только для публичного каталога
-    proxy_cache_bypass $http_cache_control;
-    proxy_no_cache $cookie_session_id;  # юзеры с сессией — мимо кеша
-
+    proxy_cache_key "$scheme|$host|$request_uri";
+    proxy_cache_bypass $has_auth $has_cookie;
+    proxy_no_cache $has_auth $has_cookie;
     add_header X-Cache-Status $upstream_cache_status;
 }
 ```
 
-**Cache hit ratio:**
+`proxy_cache_bypass` запрещает выдавать ответ из кеша, а `proxy_no_cache` запрещает сохранить ответ. При отсутствии одного из этих правил второе решает только свою половину задачи. У origin сохраняются `Cache-Control: private, no-store` для персональных ответов и подходящие директивы для публичных. Короткий TTL сам по себе не разделяет пользователей.
 
-- `hit_ratio = HIT / число запросов в выбранном наборе, пригодных для кэширования`; состав знаменателя указывают явно.
-- Целевой ratio зависит от контента, TTL и доли персональных запросов.
-- Низкий ratio → проверить `proxy_cache_key` (не слишком ли уникальный), `Vary`, рост контента.
+В карточке среди пригодных для общего кеша запросов доля HIT составляет `60 / (60 + 20 + 10) ≈ 66,7%`. Среди всего трафика доля HIT составляет `60 / 100 = 60%`. `BYPASS`, `STALE` и `REVALIDATED` полезно видеть раздельно. Для редких исключений NGINX позволяет явно включить POST в `proxy_cache_methods`, но тогда отдельно проектируют безопасную семантику и ключ. В данном маршруте POST не кешируется.
 
 См. [caching-strategies-interview.md](caching-strategies-interview.md) и [cdn-interview.md](cdn-interview.md).
 
 ## Q26. Сжатие ответов: gzip vs brotli
+
+```text
+На диске лежат app.js, app.js.gz и app.js.br одного публичного ресурса. NGINX собран с gzip_static и подключённым ngx_brotli; клиент отправляет Accept-Encoding: br и поддерживает формат. Отдельный маршрут генерирует JSON на лету. Как не тратить CPU на повторное сжатие файлов и от чего зависит выбор кодирования для JSON?
+```
 
 Сжатие на L7-прокси экономит трафик и ускоряет загрузку: текстовые ответы (HTML, JSON, JS, CSS) могут заметно уменьшиться; результат зависит от содержимого и уровня сжатия. Выбор между `gzip` и `brotli` — это компромисс между степенью сжатия и затратами CPU.
 
@@ -1096,7 +1344,7 @@ gzip_types text/plain text/css text/xml
            application/atom+xml image/svg+xml;
 ```
 
-**Nginx — brotli (через ngx_brotli):**
+**NGINX и Brotli.** Нужен отдельно подключённый `ngx_brotli`. Для сценария с файлами клиенту с поддержкой `br` можно отдать готовый `.br`. У варианта в ответе указан `Content-Encoding: br`. При разделении ответов в общем кеше учитывают `Vary: Accept-Encoding`.
 
 ```nginx
 brotli on;
@@ -1109,11 +1357,15 @@ brotli_types text/plain text/css application/json application/javascript image/s
 
 - Pre-compressed статика на диск (CI генерит `.gz` и `.br` рядом с `.js`/`.css`) → `gzip_static on; brotli_static on;` — прокси отдаёт уже сжатое, без повторного сжатия на каждый запрос.
 - Динамика — уровень gzip/brotli выбирают по замерам CPU, размера и задержки.
-- Не сжимать уже сжатое: JPEG/PNG/MP4/WebM — никакого выигрыша, плюс CPU.
+- Для JPEG, PNG, MP4 и других уже сжатых форматов дополнительный проход обычно даёт мало пользы и расходует CPU.
 
 ## Q27. Request/response transformation на L7
 
-Прокси может модифицировать запрос/ответ перед передачей.
+```text
+NGINX 1.30, клиент делает GET /old-api/items?limit=2. Сервис принимает /api/v2/items и должен получить X-Client-Class: public-edge. Клиенту не нужен ответный X-Powered-By. В несжатом JSON origin есть ссылка http://internal.example.com/docs, а в публичном ответе нужна https://api.example.com/docs. Какие преобразования относятся к пути, заголовкам запроса, заголовкам ответа и телу?
+```
+
+В карточке origin получит `/api/v2/items?limit=2` и установленный прокси `X-Client-Class: public-edge`. `proxy_hide_header X-Powered-By` действует на ответ upstream. `sub_filter` выполняет строковую замену, поэтому пример ограничен несжатым JSON подходящего MIME-типа и контролируемой ссылкой. В собственной сборке NGINX нужен `ngx_http_sub_module`.
 
 **Nginx — переписывание URL:**
 
@@ -1131,8 +1383,9 @@ location / {
     proxy_pass http://backend;
 
     # запрос:
-    proxy_set_header X-Internal-Token "secret";
-    proxy_hide_header Cookie;
+    proxy_set_header X-Client-Class public-edge;
+    # Для маршрута, где cookie требуется удалить из запроса:
+    # proxy_set_header Cookie "";
 
     # ответ:
     add_header X-Frame-Options SAMEORIGIN;
@@ -1148,14 +1401,14 @@ location / {
     proxy_pass http://backend;
     sub_filter 'http://internal.example.com' 'https://api.example.com';
     sub_filter_once off;
-    sub_filter_types text/html application/json;
+    sub_filter_types application/json;
 }
 ```
 
 **HAProxy:**
 
 ```haproxy
-http-request set-header X-Internal-Token secret
+http-request set-header X-Client-Class public-edge
 http-request replace-uri ^/old-api/(.*) /api/v2/\1
 http-response del-header X-Powered-By
 http-response set-header Strict-Transport-Security "max-age=31536000"
@@ -1166,62 +1419,81 @@ http-response set-header Strict-Transport-Security "max-age=31536000"
 **Где применяется:**
 
 - **API versioning** — старый клиент шлёт на `/v1/`, прокси переписывает на `/v2/`.
-- **Security headers** — `HSTS`, `CSP`, `X-Frame-Options` на каждый ответ.
+- **Security headers** задают на подходящих маршрутах. Для `HSTS` проверьте HTTPS и область действия `includeSubDomains`. Если заголовок нужен и на ошибках, у `add_header` есть параметр `always`.
 - **Удаление leak-заголовков** — `Server`, `X-Powered-By`, `X-AspNet-Version`.
-- **Канонизация URL** — trailing slash, нижний регистр.
+- **Канонизация URL** возможна там, где публичный контракт допускает такие преобразования.
 
 ## Q28. (!) Slowloris и slow client — как защититься?
 
-`Slowloris` — атака, при которой клиент очень медленно отправляет HTTP-заголовки или тело, удерживая соединение и заполняя пул прокси/backendа. С 1000+ медленных соединений можно положить сервер с лимитом 1024 worker connections.
+```text
+Изолированная фикстура NGINX 1.30, HTTP/1.1: часть соединений остановилась до получения полных заголовков; у другой части заголовки полные, но наступает пауза чтения тела. Показатели active/reading растут, upstream стабилен. Действуют client_header_timeout 10s, client_body_timeout 10s и limit_conn по адресу, proxy_request_buffering on. Какие ограничения действуют на каждой фазе и когда запрос занимает upstream?
+```
 
-**Защита на Nginx:**
+При медленном чтении или записи соединение дольше занимает ресурсы прокси. Диагностика начинается с фазы запроса: NGINX отдельно ограничивает чтение заголовков, простой при чтении тела и паузы при отправке ответа клиенту. В примере незавершённые заголовки попадают под `client_header_timeout`, а пауза между чтениями тела под `client_body_timeout`. Оба таймаута могут привести к 408. Таймаут тела не задаёт общий дедлайн загрузки.
 
 ```nginx
 http {
-    client_header_timeout 10s;      # max время на отправку headers
-    client_body_timeout   10s;      # max время на отправку body
-    send_timeout          10s;      # max время между порциями ответа клиенту
-
-    client_max_body_size  10m;      # лимит тела
+    client_header_timeout 10s;
+    client_body_timeout   10s;
+    send_timeout          10s;
+    client_max_body_size  10m;
     large_client_header_buffers 4 8k;
 
-    # ограничение количества соединений с одного IP
     limit_conn_zone $binary_remote_addr zone=conn_per_ip:10m;
 
+    upstream app {
+        server 127.0.0.1:8081;
+    }
+
     server {
-        limit_conn conn_per_ip 20;  # max 20 одновременных соединений с одного IP
+        listen 127.0.0.1:8080;
+        limit_conn conn_per_ip 20;
+
+        location / {
+            proxy_request_buffering on;
+            proxy_pass http://app;
+        }
     }
 }
 ```
 
-**Защита на HAProxy:**
+`limit_conn` начинает учитывать запрос, когда прочитаны полные заголовки. Поэтому он дополняет таймаут заголовков и не ограничивает все открытые TCP-соединения. Для HTTP/2 и HTTP/3 модуль считает каждый одновременно обрабатываемый запрос как отдельное соединение. При включённой `proxy_request_buffering` обычный HTTP-прокси читает тело целиком перед передачей upstream. При выключении буферизации медленный upload может занимать и backend. Для медленного получателя ответа `send_timeout` задаёт допустимый интервал между операциями записи.
+
+В HAProxy 3.2 защиту заголовков задаёт `timeout http-request`. Если нужен счётчик уже на этапе TCP-соединения, используют `tcp-request connection` перед обработкой HTTP. Ниже loopback-конфигурация для отдельной фикстуры.
 
 ```haproxy
 defaults
+    mode http
+    timeout connect       2s
     timeout client       10s
-    timeout client-fin   5s
-    timeout http-request 5s     # ключевое для slowloris — таймаут на header
+    timeout server       10s
+    timeout http-request  5s
     timeout http-keep-alive 15s
 
 frontend api
-    bind *:443 ssl crt /etc/haproxy/certs/
-    # max соединений с одного IP
+    bind 127.0.0.1:8080
     stick-table type ip size 200k expire 30m store conn_cur
-    http-request track-sc0 src
-    http-request reject if { sc_conn_cur(0) gt 50 }
+    tcp-request connection track-sc0 src
+    tcp-request connection reject if { sc_conn_cur(0) gt 50 }
+    default_backend app
+
+backend app
+    server app1 127.0.0.1:8081
 ```
 
-**Дополнительно:**
-
-- **Прокси защищает backend, но принимает удар на себя.** Reverse proxy буферизует запрос целиком, прежде чем отправить backendу, — поэтому медленный клиент держит соединение прокси, а не backendа. Backend получает уже собранный запрос быстро. Но сам прокси при этом остаётся уязвимой целью, и именно его пул соединений надо защищать таймаутами.
-- За прокси полезно ставить L4 LB (AWS NLB, Cloudflare) — он поглощает основную массу медленных соединений ещё на входе.
-- `Cloudflare` / `AWS Shield` — managed-защита от Slowloris и подобных L7-атак на стороне провайдера.
+При диагностике сопоставляйте число сокетов на каждом этапе, количество 408 и занятые upstream-соединения. Порог на IP учитывает общие адреса NAT и доверенные прокси. Внешний L4-посредник не даёт сам по себе гарантии ограничения времени чтения HTTP-заголовков. Для публичного сервиса проверяют возможности входного слоя. Загрузки с допустимыми длинными паузами выделяют в маршрут с подходящими ограничениями.
 
 ## Q29. Chunked encoding и буферизация ответов
 
+```text
+NGINX 1.30, origin посылает SSE через HTTP/1.1 с Transfer-Encoding: chunked и без Content-Length, события через 5s, клиенту нужно доставлять их с малой задержкой. Между клиентом и прокси согласован HTTP/2. Ответ без X-Accel-Buffering; кеш и сжатие отключены. Что определяет формат тела на двух участках и что можно изменить, чтобы сократить задержку событий?
+```
+
 HTTP/1.1 `Transfer-Encoding: chunked` — отправка тела порциями, без заранее известного `Content-Length`. Используется для streaming (Server-Sent Events, large files, real-time API).
 
-**По умолчанию Nginx буферизует ответ upstream:** он сначала вычитывает весь ответ backendа в память или временный файл, а только потом отдаёт клиенту. Для обычных ответов это хорошо (backend быстро освобождается), но для streaming — фатально: клиент не увидит ни байта, пока поток не закончится.
+**По умолчанию NGINX буферизует ответ upstream.** Он читает его как можно быстрее в буферы и при необходимости пишет часть во временный файл. Отправка клиенту может начаться до завершения чтения. При SSE буферизация может увеличить задержку коротких событий. `proxy_buffering off` передаёт данные по мере чтения, а upstream может выставить `X-Accel-Buffering: no`, если прокси учитывает этот заголовок.
+
+В примере upstream HTTP/1.1 передаёт SSE через chunked, на downstream HTTP/2 тело идёт в DATA frames. Границы HTTP-чанков не задают границ SSE. Отключение буферизации сокращает задержку, но на фактическую доставку также влияют flush приложения, сеть и flow control.
 
 ```nginx
 location /stream/ {
@@ -1230,7 +1502,7 @@ location /stream/ {
     proxy_http_version 1.1;
     proxy_set_header Connection "";
 
-    proxy_read_timeout 24h;          # долгие SSE
+    proxy_read_timeout 30s;          # запас над ожидаемой паузой 5s
     chunked_transfer_encoding on;
 }
 ```
@@ -1238,18 +1510,23 @@ location /stream/ {
 **Когда выключать `proxy_buffering`:**
 
 - Server-Sent Events (`text/event-stream`).
-- gRPC streaming (там это умолчание).
-- Большие файлы — иначе двойной диск read+write.
+- Для gRPC streaming используют профильный модуль и его настройки, а `proxy_buffering` относится к `proxy_pass`.
+- Большие файлы при нежелательной записи временных файлов, если приемлема связь скорости upstream с медленным клиентом.
 - Real-time API (chat, notifications).
 
 **Когда включать:**
 
 - Защита backendа от медленных клиентов — прокси буферизует, backend быстро освобождается.
-- Уменьшение количества TCP-сегментов клиенту.
+- Сглаживание разницы скоростей в пределах настроенных буферов и временных файлов.
 
-**HAProxy** — буферизация в `http-buffer-request` (опционально).
+В HAProxy 3.2 `option http-buffer-request` относится к **телу запроса** и ждёт его до конца или заполнения буфера. Это отдельный механизм.
 
 ## Q30. Наблюдаемость прокси: access log, метрики, distributed tracing
+
+```text
+NGINX 1.30, разрешён переход на следующий upstream при http_502. Поля одной строки JSON access log на входе: status=200, request_time=0.280s, upstream_addr="10.0.1.10:8080, 10.0.1.11:8080", upstream_status="502, 200", upstream_response_time="0.040, 0.150", upstream_cache_status="MISS". Приложения передают W3C trace context.
+Что видно по этому запросу, как измерить распределение задержки и как связать запрос с работой сервисов?
+```
 
 Reverse proxy — естественная точка для сбора телеметрии: он видит проходящие через него запросы и измеряет задержку на своём участке; полное клиентское время и обходные маршруты требуют других источников данных. Три уровня наблюдаемости: access log (что произошло с каждым запросом), метрики (агрегаты по времени), distributed tracing (путь запроса сквозь сервисы).
 
@@ -1260,40 +1537,41 @@ log_format json_combined escape=json
     '{'
     '"time":"$time_iso8601",'
     '"remote_addr":"$remote_addr",'
-    '"request":"$request",'
+    '"method":"$request_method",'
+    '"uri":"$uri",'
     '"status":$status,'
     '"body_bytes_sent":$body_bytes_sent,'
     '"request_time":$request_time,'
     '"upstream_response_time":"$upstream_response_time",'
     '"upstream_addr":"$upstream_addr",'
+    '"upstream_status":"$upstream_status",'
     '"upstream_cache_status":"$upstream_cache_status",'
-    '"http_user_agent":"$http_user_agent",'
-    '"http_referer":"$http_referer",'
-    '"request_id":"$request_id",'
-    '"x_forwarded_for":"$http_x_forwarded_for"'
+    '"request_id":"$request_id"'
     '}';
 
 access_log /var/log/nginx/access.log json_combined;
 ```
 
+В строке из карточки код первой попытки upstream равен 502, второй 200. Клиент тоже получил 200. Времена каждой попытки читаются по позициям вместе с адресами и статусами. `request_time` охватывает обработку на прокси от первых прочитанных байтов до завершения записи лога. Разность `0.280 - 0.040 - 0.150` нельзя однозначно отнести к одному этапу. Из одной строки виден единичный запрос, p95 требует распределения наблюдений.
+
 **Metrics:**
 
-- `Nginx Plus` — JSON status endpoint.
+- В `NGINX Plus` метрики доступны через API, с учётом настроенных зон и прав доступа.
 - `Nginx OSS` — `ngx_http_stub_status_module` (минимум), `nginx-vts-exporter` или `nginx-prometheus-exporter` для Prometheus.
-- `HAProxy` — встроенный Prometheus endpoint (`/metrics` через `prometheus-exporter` builtin с 2.0).
+- В HAProxy 3.2 можно настроить endpoint Prometheus через `http-request use-service prometheus-exporter`, если exporter присутствует в сборке.
 - `Envoy` — `/stats/prometheus` нативно.
 - `Traefik` — `/metrics` нативно.
 
 **Distributed tracing:**
 
-- `Envoy` — встроенная поддержка OpenTelemetry, Jaeger, Zipkin. Инжектит `traceparent` (W3C Trace Context) или `x-b3-*` заголовки.
-- `Nginx` — `nginx-opentracing` или `nginx-otel-module` (1.25+).
+- Envoy поддерживает провайдеры трассировки. Формат распространения контекста зависит от провайдера и конфигурации.
+- `NGINX` может использовать `ngx_otel_module` при наличии совместимого модуля и настроенного экспортера OTLP.
 - `HAProxy` — через SPOE-агенты.
-- Trace-id из proxy → backend через header `traceparent` → корреляция в Jaeger/Tempo/Honeycomb.
+- `traceparent` переносит trace ID, идентификатор родительского спана и флаги. Связь спанов видна при инструментировании прокси и приложений. `request_id` полезен для корреляции логов, а для связи с трассой в лог пишут trace ID из настроенного tracing-модуля.
 
 **Что собирать в первую очередь:**
 
-- p50/p95/p99 latency (`upstream_response_time`).
+- p50/p95/p99 времени запроса на входе и отдельно задержек попыток upstream. Метрикам дают раздельные определения.
 - RPS / error rate / 5xx ratio.
 - Connection count (`active`, `reading`, `writing`).
 - Cache hit ratio (`$upstream_cache_status`).
