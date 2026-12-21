@@ -18,7 +18,7 @@ updated: "2026-04-25"
 ---
 # Вопросы на собеседовании: `Istio Service Mesh`
 
-`Istio` — самый популярный service mesh для Kubernetes. Создан Google, IBM, Lyft (2017). Использует **Envoy proxy** как sidecar. Даёт **управление трафиком, безопасность (mTLS), наблюдаемость** без изменения кода приложения. Альтернативы: Linkerd (проще), Consul Connect (мультиплатформенный), Cilium Service Mesh (на eBPF).
+Istio добавляет общие сетевые политики и телеметрию для подключённых сервисов. В примерах используется Istio 1.32.1. Режим data plane указан там, где он влияет на поведение. [Релизы Istio 1.32](https://istio.io/latest/news/releases/1.32.x/)
 
 ## Полезные ссылки
 
@@ -77,156 +77,121 @@ updated: "2026-04-25"
 
 ## Q1. (!) Что такое service mesh?
 
-**Service mesh** — это выделенный инфраструктурный слой, который берёт на себя всю сетевую коммуникацию между сервисами (service-to-service). Логика связи — повторы, шифрование, маршрутизация — выносится из кода приложения в инфраструктуру.
-
-Идея в том, что в микросервисной системе каждый сервис вынужден сам решать одни и те же задачи: ретраи при сбоях, таймауты, mTLS, сбор метрик. Mesh забирает эти задачи себе, чтобы код приложения занимался только бизнес-логикой.
-
-**Что даёт mesh:**
-- **Управление трафиком** — маршрутизация, балансировка нагрузки, повторы (retries), таймауты
-- **Безопасность** — mTLS, авторизация между сервисами
-- **Наблюдаемость** — метрики, трейсы, логи из коробки, без инструментации кода
-
-**Как устроен:** sidecar-прокси (по одному рядом с каждым pod) перехватывает трафик сервиса, а control plane централизованно раздаёт прокси конфигурацию.
-
-```mermaid
-graph LR
-    AppA[App A] --- ProxyA[Envoy Sidecar]
-    ProxyA --- ProxyB[Envoy Sidecar]
-    ProxyB --- AppB[App B]
-
-    Control[Control Plane<br/>Istiod] -.- ProxyA
-    Control -.- ProxyB
+```text
+Istio 1.32.1, sidecar. Заказы и каталог работают в Kubernetes.
+Три команды хотят общие правила mTLS, маршрутизации и метрик
+для вызовов между сервисами. Бизнес-проверки остаются в приложениях.
+Какие задачи можно вынести в общий слой связи?
 ```
 
-**Прозрачно для кода** — приложение отправляет обычный HTTP/gRPC-запрос и не знает, что его перехватывает sidecar. Никаких библиотек и SDK подключать не нужно.
+```mermaid
+flowchart LR
+    A[orders] --- PA[Прокси в pod orders]
+    PA --- PB[Прокси в pod reviews]
+    PB --- B[reviews]
+```
 
-**Компромисс:** богатая функциональность достаётся ценой эксплуатационной сложности и дополнительного хопа через прокси на каждом вызове.
+**Service mesh** централизует сетевые функции для включённого в него трафика. Прокси применяют общие правила маршрутизации, балансировки, mTLS, авторизации и собирают сетевую телеметрию. Приложение по-прежнему отвечает за бизнес-авторизацию, идемпотентность и передачу trace context между своими вызовами.
+
+В sidecar-режиме прокси размещён рядом с приложением. В ambient базовый транспорт вынесен в ztunnel, а HTTP может проходить через waypoint. Control plane раздаёт конфигурацию, которой руководствуется каждый прокси. За общий слой платят ресурсами, задержкой и дополнительной эксплуатацией.
 
 ## Q2. (!) Что такое Istio?
 
-**Istio** — самая популярная open-source-реализация service mesh для Kubernetes (с 2017 года, создан Google, IBM и Lyft). Это конкретный продукт, реализующий концепцию mesh из Q1.
+```text
+Istio 1.32.1, Kubernetes. Для одного namespace выбран sidecar,
+для другого рассматривают ambient без waypoint.
+Какие компоненты Istio нужны для каждого режима и кто задаёт политики?
+```
 
-**Из чего состоит:**
-- **Envoy proxy** (data plane) — sidecar в каждом pod, гоняет реальный трафик
-- **Istiod** (control plane) — единый управляющий компонент, который конфигурирует все Envoy-прокси
+Istio реализует service mesh. В sidecar-режиме Envoy в pod обрабатывает L4 и распознанный L7-трафик. В ambient ztunnel обеспечивает L4, а waypoint добавляет возможность применять L7-политики. В обоих случаях Istiod получает сведения о сервисах и политиках и программирует прокси.
 
-**Что Istio закрывает на практике:**
-- Маршрутизация между сервисами для безопасных раскаток (canary, blue-green)
-- Безопасность по принципу zero-trust (mTLS между всеми сервисами, авторизация)
-- Наблюдаемость (метрики, трейсы, логи) без правки кода
-- Устойчивость к сбоям (retries, circuit breaker, таймауты)
-
-**Главный компромисс:** Istio даёт больше всего возможностей среди всех mesh, но за это платят самой высокой среди аналогов сложностью эксплуатации.
+Практические задачи включают canary, аутентификацию и авторизацию workload, метрики и управление повторами. Набор функций зависит от режима и от того, через какие прокси проходит вызов.
 
 ## Q3. Как устроена архитектура Istio (control plane vs data plane)?
 
-Istio разделён на два слоя: **data plane** обрабатывает сам трафик, **control plane** этим трафиком управляет. Ключевое: control plane НЕ стоит на пути запросов — он только раздаёт конфигурацию, поэтому его сбой не рвёт уже идущий трафик.
-
-**Data plane** — это сами прокси:
-- Sidecar-прокси **Envoy** (по одному на pod)
-- Гоняют реальный трафик сервиса (входящий и исходящий)
-- Работают и на L4, и на L7
-
-**Control plane (Istiod)** — мозг системы:
-- Конфигурирует Envoy-прокси, раздавая им конфиг (push)
-- Service discovery — берёт список сервисов из K8s API
-- Выступает удостоверяющим центром (CA), выпуская mTLS-сертификаты
-- Преобразует конфигурационные CRD (VirtualService и т.д.) в настройки Envoy
-
-```mermaid
-graph TD
-    K8s[K8s API] --> Istiod[Istiod<br/>Control Plane]
-    Istiod -.config.- E1[Envoy Sidecar 1]
-    Istiod -.config.- E2[Envoy Sidecar 2]
-    Istiod -.config.- E3[Envoy Sidecar 3]
-    E1 --- E2
-    E2 --- E3
+```text
+Istio 1.32.1, sidecar. Два готовых Envoy уже получили маршруты,
+видят доступные endpoints и имеют действующие сертификаты.
+Istiod временно недоступен. Затем создаётся новый pod.
+Что это меняет для существующих вызовов и нового pod?
 ```
 
-**Историческая деталь:** до версии 1.5 control plane состоял из нескольких отдельных компонентов (Pilot, Citadel, Galley). Их объединили в один бинарник Istiod — это резко упростило установку и эксплуатацию, и на собеседовании про это часто спрашивают.
+```mermaid
+flowchart LR
+    A[orders] --- E1[Envoy orders]
+    E1 --- E2[Envoy reviews]
+    E2 --- B[reviews]
+    I[Istiod временно недоступен] -.-> E1
+    I -.-> E2
+    N[Новый pod]
+```
+
+Control plane не пересылает прикладные запросы. Готовые Envoy могут обслуживать трафик по последней принятой конфигурации, пока доступны endpoints и действуют сертификаты. Длительный отказ затрудняет доставку новых маршрутов и endpoints, инъекцию новых pod и обновление идентичности.
+
+Istiod получает сведения из Kubernetes API, преобразует CRD в конфигурацию прокси и участвует в выдаче workload-сертификатов. Data plane в sidecar включает Envoy, в ambient базовый путь обслуживает ztunnel и при необходимости waypoint. Начиная с Istio 1.5 функции Pilot, Citadel и Galley объединены в Istiod.
 
 ## Q4. Что такое sidecar-паттерн и зачем тут Envoy?
 
-**Sidecar** — это паттерн, при котором рядом с контейнером приложения в том же pod запускают вспомогательный контейнер-прокси. Istio использует в роли sidecar **Envoy** — высокопроизводительный L7-прокси от Lyft (выпускник CNCF).
-
-Почему именно sidecar, а не общий прокси на ноду: прокси в том же pod разделяет с приложением сетевой namespace, поэтому может перехватить весь трафик через iptables, и при этом изоляция между pod-ами сохраняется.
-
-**Как работает sidecar в Istio:**
-- Внедряется в каждый pod (как именно — см. Q6)
-- Перехватывает ВЕСЬ трафик pod-а: и входящий, и исходящий
-- Применяет к этому трафику политики Istio (маршрутизация, mTLS, лимиты)
-
 ```yaml
-# Pod после injection
+# Istio 1.32.1, sidecar, mesh CNI выключен.
+# Pod содержит контейнер app, istio-proxy и init-контейнер istio-init.
+# Приложение слушает HTTP на 8080, порт не исключён из перехвата.
+# Как входящий запрос доходит до app и где применяются политики?
+
 containers:
-  - name: my-app
-    image: my-app:1.0
-  - name: istio-proxy   # injected automatically
-    image: docker.io/istio/proxyv2:1.20
+  - name: app
+    image: example.test/demo/app:1.0
+  - name: istio-proxy
+    image: docker.io/istio/proxyv2:1.32.1
 ```
 
-**Поток трафика:**
-```
-External → Pod IP → Envoy → App container
-App → Envoy → External service
-```
+Sidecar делит сетевой namespace pod с приложением. Без Istio CNI init-контейнер настраивает перенаправление выбранного трафика, а Envoy применяет политики по мере обработки соединений и HTTP-запросов. Входящий запрос к порту pod сначала попадает в Envoy, затем в приложение. Исходящие соединения перехватывает тот же sidecar. С Istio CNI настройку перехвата выполняет CNI-плагин. Исключённые порты и направления, а также трафик вне поддерживаемого перехвата следует учитывать отдельно.
 
-**Цена sidecar-подхода:** ~50-100 МБ RAM на каждый sidecar (а sidecar-ов столько же, сколько pod-ов) и +1-5 мс задержки на каждый хоп. Именно из-за этой цены появился ambient mode (Q22).
+Pod получает дополнительный контейнер и затраты на обработку запросов. Измеряют CPU, память и задержку на своей нагрузке с нужными фильтрами и телеметрией.
 
 ## Q5. (!) Какие профили установки есть у Istio?
 
-```bash
-istioctl install --set profile=demo  # quick start
-istioctl install --set profile=default  # production base
-istioctl install --set profile=minimal  # only Istiod
-istioctl install --set profile=ambient  # ambient mode
+```text
+Istio 1.32.1, istioctl. Для тестового стенда нужны istiod,
+входной и выходной шлюзы. Для другого стенда нужны только
+компоненты control plane, а шлюзы поставляются отдельно.
+Какие профили подходят для этих двух конфигураций?
 ```
 
-Профиль — это готовый набор включённых компонентов под конкретный сценарий. Главное правило: для production берут **default**, а не demo, потому что demo включает всё подряд и небезопасен.
+Профиль задаёт набор компонентов и значения параметров установки. У `istioctl` профиль `default` включает istiod и ingress gateway. `demo` добавляет egress gateway и задаёт повышенные уровни трассировки и логирования. `minimal` оставляет компоненты control plane, а `empty` отключает компоненты и служит основой для явного выбора. `remote` рассчитан на кластер с внешним control plane, `preview` включает предварительные возможности, `ambient` добавляет CNI и ztunnel к своему набору компонентов. Включение workloads в ambient выполняется отдельно.
 
-**Профили:**
-- **default** — рекомендуемая база для production (минимум нужного)
-- **demo** — все возможности включены, удобно для ознакомления, но не для прода
-- **minimal** — только Istiod, без gateway-ов
-- **empty** — только CRD, всё остальное устанавливаешь сам
-- **ambient** — режим без sidecar (новее, см. Q22)
+Данные о профилях относятся к способу установки. В Helm профиль задаёт значения для выбранных chart, а сами chart устанавливаются отдельно. Входной файл `IstioOperator` можно передать в `istioctl install -f` как конфигурацию установщика. Для локального просмотра состава пригодна команда `istioctl manifest generate --set profile=minimal`.
 
-**Тонкая настройка:** если стандартного профиля мало, конфигурацию задают через CRD `IstioOperator`.
+[Профили установки](https://istio.io/latest/docs/setup/additional-setup/config-profiles/)
 
 ## Q6. Чем отличается авто-инъекция sidecar от ручной?
 
-Sidecar нужно как-то добавить в pod. Есть два способа — автоматический (по метке на namespace) и ручной (через `istioctl`). На практике почти всегда используют авто-инъекцию.
-
-**Авто-инъекция (рекомендуется):**
-```bash
-kubectl label namespace default istio-injection=enabled
+```text
+Istio 1.32.1, обычная автоинъекция без ревизий.
+В demo уже запущен pod без sidecar. На namespace добавили
+istio-injection=enabled. Отключающих меток pod нет, webhook доступен.
+Затем создали второй pod из того же шаблона. Чем они отличаются
+и на каком этапе изменится манифест при ручной инъекции?
 ```
 
-После этой метки все новые pod-ы в namespace получают sidecar **автоматически** — за инъекцию отвечает mutating admission webhook Istio, который перехватывает создание pod-а и дописывает контейнер прокси. На уже запущенные pod-ы метка не действует, их нужно пересоздать.
+Webhook изменяет новый объект Pod при admission. Уже работающий pod сохранит прежний состав контейнеров, а следующий получит прокси при выполнении условий инъекции. Для существующего Deployment требуется пересоздание pod по управляемой раскатке. Для точечного отключения используют метку `sidecar.istio.io/inject: "false"` в `spec.template.metadata.labels`.
 
-**Ручная инъекция** — `istioctl` дописывает sidecar в манифест ещё до применения:
-```bash
-istioctl kube-inject -f deploy.yaml | kubectl apply -f -
-```
+Ручная инъекция заранее преобразует входной манифест. Например, `istioctl kube-inject -f deploy.yaml -o deploy-injected.yaml` записывает результат для просмотра. При ревизионной установке отдельно проверяют выбор webhook по `istio.io/rev`. Istio CNI меняет способ настройки перенаправления, сам Envoy остаётся в pod.
 
-**Как трафик попадает в Envoy:** вместе с прокси в pod добавляется init-контейнер, который правит iptables и перенаправляет весь входящий/исходящий трафик через Envoy. Поэтому приложению не нужно ничего знать о mesh.
-
-**Отключить для конкретного pod:**
-```yaml
-metadata:
-  annotations:
-    sidecar.istio.io/inject: "false"
-```
+[Инъекция sidecar](https://istio.io/latest/docs/setup/additional-setup/sidecar-injection/)
 
 ## Q7. (!) Что такое VirtualService?
 
-**VirtualService** — CRD, который описывает, КУДА направить запрос: правила маршрутизации трафика к сервису. По сути это «if-цепочка» для трафика: при каком условии в какой destination его отправить.
-
 ```yaml
-apiVersion: networking.istio.io/v1beta1
+# Istio 1.32.1, sidecar. Обе версии reviews готовы, Service
+# и DestinationRule из Q8 в demo. Запросы идут из mesh по HTTP.
+# Какой subset выберется с User-Agent: Chrome/120 и без заголовка?
+
+apiVersion: networking.istio.io/v1
 kind: VirtualService
 metadata:
   name: reviews
+  namespace: demo
 spec:
   hosts:
     - reviews
@@ -245,25 +210,24 @@ spec:
             subset: v1
 ```
 
-В примере выше запросы с заголовком `user-agent`, содержащим `Chrome`, идут на версию v2, а все остальные — на v1.
+**VirtualService** задаёт правила маршрутизации. Для HTTP применяется первое совпавшее правило в списке. В примере заголовок с `Chrome` ведёт на v2, запрос без заголовка попадает в последнее правило и идёт на v1. Поставьте безусловное правило в конец, чтобы оно не поглотило следующие правила.
 
-**По каким признакам можно маршрутизировать:**
-- По пути URL (`/api/v1/*`)
-- По HTTP-заголовкам (как в примере)
-- По HTTP-методу
-- По весам — несколько destination с долями процентов (основа canary, см. Q10)
+В одном объекте `match` условия объединяются через AND, объекты в списке `match` через OR. Для HTTP можно проверять путь, метод и заголовки. Для непрозрачного TCP и TLS без терминации работают отдельные списки правил, без разбора HTTP-заголовков. В примере `reviews` разрешается относительно namespace ресурса, для межпространственных ссылок используйте полное имя. Метки subset задаются в Q8.
 
-**Важно:** VirtualService решает «куда», но сами версии-подмножества (`subset: v1/v2`) определяются в DestinationRule (Q8). Эти два CRD почти всегда работают в паре.
+[VirtualService](https://istio.io/latest/docs/reference/config/networking/virtual-service/)
 
 ## Q8. (!) Что такое DestinationRule?
 
-**DestinationRule** — CRD, который описывает, КАК обращаться с трафиком уже ПОСЛЕ того, как VirtualService выбрал destination: политики для целевого сервиса. Здесь же определяются именованные подмножества (subsets), на которые ссылается VirtualService.
-
 ```yaml
-apiVersion: networking.istio.io/v1beta1
+# Istio 1.32.1, sidecar. У Service reviews три готовых endpoint:
+# a и b с version=v1, c с version=v2. VirtualService выбрал v1.
+# Из какого набора прокси выберет endpoint и откуда возьмёт политику?
+
+apiVersion: networking.istio.io/v1
 kind: DestinationRule
 metadata:
   name: reviews
+  namespace: demo
 spec:
   host: reviews
   trafficPolicy:
@@ -287,27 +251,28 @@ spec:
         version: v2
 ```
 
-**Что задаётся в DestinationRule:**
-- **Subsets** — именованные версии сервиса (v1, v2) по меткам pod-ов; на них ссылается VirtualService
-- Стратегию балансировки нагрузки (round-robin, least-request и т.д.)
-- Лимиты пула соединений (connection pool) — защита от перегрузки бэкенда
-- Outlier detection — пассивная проверка здоровья: прокси сам исключает инстансы, начавшие отдавать 5xx (это и есть circuit breaking, см. Q11)
-- Настройки TLS, включая mTLS
+**DestinationRule** задаёт политику трафика к назначению и именованные subsets. После выбора v1 в Q7 в пуле остаются endpoints a и b, а c относится к v2. Без явного выбора subset маршрутизация к сервису может пользоваться общим набором его endpoints. Политика subset применяется к трафику этого subset.
 
-**Эмпирическое правило для запоминания пары:** VirtualService = «куда направить» (маршрутизация), DestinationRule = «как обходиться по прибытии» (балансировка, лимиты, версии).
+Помимо выбора endpoints правило управляет стратегией балансировки, настройками пула, пассивным исключением проблемных endpoints и исходящим TLS. Outlier detection и лимиты пула работают на прокси, обслуживающем upstream. Это разные механизмы ограничения сбоев, см. Q11.
+
+[DestinationRule](https://istio.io/latest/docs/reference/config/networking/destination-rule/)
 
 ## Q9. Зачем нужен Gateway?
 
-**Gateway** — CRD, который управляет трафиком на ГРАНИЦЕ mesh: входящим из внешнего мира (ingress) или исходящим наружу (egress). VirtualService и DestinationRule рулят трафиком внутри mesh, а Gateway — точка входа снаружи.
-
 ```yaml
-apiVersion: networking.istio.io/v1beta1
+# Istio 1.32.1. В demo уже работают ingress proxy и его Service
+# с портом 443, TLS Secret demo-api-tls доступен прокси.
+# VirtualService для api.example.test отсутствует.
+# Какую часть обработки задаёт Gateway и что ещё нужно для /reviews?
+
+apiVersion: networking.istio.io/v1
 kind: Gateway
 metadata:
   name: my-gateway
+  namespace: demo
 spec:
   selector:
-    istio: ingressgateway
+    istio: demo-ingressgateway
   servers:
     - port:
         number: 443
@@ -315,36 +280,42 @@ spec:
         protocol: HTTPS
       tls:
         mode: SIMPLE
-        credentialName: my-tls-cert
+        credentialName: demo-api-tls
       hosts:
-        - api.example.com
+        - api.example.test
 ```
 
-**Gateway сам по себе ничего не маршрутизирует** — он только открывает порт и терминирует TLS. Куда дальше пойдёт принятый трафик, решает связанный VirtualService: в нём нужно указать `gateways: [my-gateway]`.
+`Gateway` с API `networking.istio.io` конфигурирует listener на выбранном gateway workload. В данном примере он обрабатывает входящий HTTPS для `api.example.test` и терминирует TLS. Ресурс сам по себе не создаёт Deployment, Kubernetes Service или маршрут. Для передачи запроса в reviews нужен `VirtualService` с совместимыми `hosts` и `gateways: [my-gateway]` в этой фикстуре. Gateway в режиме TLS passthrough передаёт TLS дальше, и HTTP-путь в нём недоступен.
 
-**Чем отличается от Kubernetes Ingress:** Gateway заменяет стандартный Ingress, но даёт полный набор возможностей Istio (тонкая маршрутизация, mTLS, политики) для трафика, входящего в mesh.
+Это Istio CRD. Одноимённый объект `Gateway` из Kubernetes Gateway API работает в паре с объектами вроде `HTTPRoute` и использует свою модель listener и развёртывания.
+
+[Gateway](https://istio.io/latest/docs/reference/config/networking/gateway/)
 
 ## Q10. (!) Как делать canary и blue-green через traffic splitting?
 
-Суть canary: новую версию выкатывают не сразу всем, а сначала пускают на неё небольшую долю трафика и смотрят на метрики. Делается это весами (`weight`) в VirtualService.
-
-**Canary по весам** — 10% трафика на новую версию v2:
 ```yaml
+# Istio 1.32.1, sidecar. Subsets v1 и v2 здоровы, оба развёрнуты.
+# Сначала нужно направить около 10% новых запросов на v2.
+# Затем нужно целиком перевести новые запросы на v2 и оставить v1
+# готовой к возврату. Как изменятся правила и что показывает выборка?
+
+# Фрагмент spec VirtualService для reviews.demo.svc.cluster.local
 http:
   - route:
       - destination:
           host: reviews
           subset: v1
-        weight: 90
+        weight: 100
       - destination:
           host: reviews
           subset: v2
-        weight: 10
+        weight: 0
 ```
 
-**Постепенный сдвиг:** если метрики v2 в норме, веса плавно меняют 90/10 → 50/50 → 0/100. Blue-green — частный случай: переключение сразу 100/0 → 0/100 без промежуточных шагов.
+При canary веса задают относительную долю новых подходящих запросов. При 90/10 около 10% направляются на v2. Небольшая выборка или смещение из-за ошибок и повторов могут изменить долю ответов. Длительные уже открытые потоки могут продолжить работу по старому маршруту.
 
-**Canary по заголовку** — направить на новую версию только определённых пользователей (например, внутренних тестировщиков), а не случайную долю:
+При blue-green обе версии готовы, а веса меняют с 100/0 на 0/100. Поддерживайте совместимость схемы и состояния на обеих версиях: возврат маршрута сам по себе не отменяет изменений данных. Можно также выделить тестовую группу надёжным заголовком, выставляемым доверенным компонентом, с безусловной веткой для остальных. Argo Rollouts и Flagger могут автоматизировать шаги и проверку метрик.
+
 ```yaml
 http:
   - match:
@@ -361,42 +332,42 @@ http:
           subset: v1
 ```
 
-Главная ценность — раскатки становятся безопасными: можно откатиться, просто поменяв веса, без пересборки и редеплоя.
-
-**Автоматизация:** руками двигать веса на каждом шаге не нужно — Argo Rollouts и Flagger делают это сами, сверяясь с метриками (частота ошибок, задержка) и откатываясь при деградации.
+[VirtualService](https://istio.io/latest/docs/reference/config/networking/virtual-service/)
 
 ## Q11. Как настроить retries, timeouts и circuit breaking?
 
-Это три механизма устойчивости к сбоям, и все три настраиваются конфигом, без единой строчки в коде приложения. Retries и timeouts задаются в VirtualService, circuit breaking — в DestinationRule.
-
-**Retries** — повтор запроса при сбое:
 ```yaml
-http:
-  - route:
-      - destination: { host: reviews }
-    retries:
-      attempts: 3
-      perTryTimeout: 2s
-      retryOn: 5xx,gateway-error,connect-failure
+# Istio 1.32.1, sidecar. Идемпотентный GET, повторы есть только
+# в Envoy. Маршрут допускает до трёх повторов, 2 с на попытку,
+# 5 с на запрос. Upstream каждый раз отвечает HTTP 503 почти через
+# 2 с. Какой бюджет ограничит число попыток и где задать лимиты пула?
+
+# Элемент spec.http в VirtualService
+timeout: 5s
+retries:
+  attempts: 3
+  perTryTimeout: 2s
+  retryOn: "503"
+route:
+  - destination:
+      host: reviews.demo.svc.cluster.local
 ```
 
-**Timeouts** — максимальное время ожидания ответа, после которого запрос обрывается:
-```yaml
-http:
-  - route:
-      - destination: { host: reviews }
-    timeout: 10s
-```
+`timeout` ограничивает общий бюджет маршрута с учётом начальной попытки, повторов и задержек между ними. `perTryTimeout` ограничивает каждую попытку, а `attempts` задаёт верхнюю границу числа повторов. В примере максимум четыре попытки по числу, но третья получит только остаток общего бюджета, если первые две заняли почти по 2 с. Учитывайте deadline клиента и propagation бюджета дальше по цепочке. Повторы на нескольких уровнях умножают нагрузку. Для операций с эффектом нужна осознанная стратегия идемпотентности.
 
-**Circuit breaking** настраивается через `outlierDetection` в DestinationRule (Q8): прокси сам выкидывает из балансировки инстансы, которые начали сыпать ошибками, и тем самым не даёт сбою одного бэкенда положить остальные.
+Лимиты пула в `DestinationRule.trafficPolicy.connectionPool` ограничивают число соединений или ожидающих/активных запросов с учётом протокола. `outlierDetection` временно исключает проблемные endpoints по наблюдаемым сбоям, с учётом `maxEjectionPercent` и других порогов. Срабатывание этих механизмов зависит от локального состояния прокси и не гарантирует здоровье всего сервиса.
 
-**Главное преимущество:** вся отказоустойчивость живёт в конфиге CRD, поэтому её можно менять на лету и единообразно для всех языков сервисов.
+[VirtualService](https://istio.io/latest/docs/reference/config/networking/virtual-service/) · [DestinationRule](https://istio.io/latest/docs/reference/config/networking/destination-rule/)
 
 ## Q12. Что такое fault injection и зачем он нужен?
 
-**Fault injection** — это намеренное внесение отказов (задержек и ошибок) в трафик для chaos-тестирования. Цель — заранее проверить, как система ведёт себя при сбоях, пока они управляемы, а не ждать настоящего инцидента.
-
 ```yaml
+# Istio 1.32.1, sidecar. В изолированном namespace один тестовый
+# клиент обращается по HTTP к заглушке. Для маршрута заданы fault:
+# задержка для 10% и HTTP 500 для 5%. Как читать эти доли,
+# где возникнет сбой и чей deadline можно проверить?
+
+# Фрагмент spec VirtualService для reviews.demo.svc.cluster.local
 http:
   - fault:
       delay:
@@ -411,15 +382,19 @@ http:
       - destination: { host: reviews }
 ```
 
-**Эффект конфига выше:** 10% запросов искусственно задерживаются на 5 с, 5% получают ошибку 500 — и всё это без правки сервиса.
+Envoy на стороне тестового клиента вставляет задержку либо синтетический HTTP-ответ согласно настройкам маршрута. Проценты относятся к своим действиям, их нельзя складывать как доли взаимоисключающих исходов. Запрос с abort не обязан доходить до заглушки. При включённом на клиенте fault Istio не включает для этого маршрута обычные route timeout и retries. Таким тестом проверяют deadline самого HTTP-клиента или обработку ошибки на другом участке с отдельной политикой.
 
-**Сценарий применения:** убедиться, что клиент корректно отрабатывает ретраи и таймауты (Q11) и не падает при ошибках бэкенда. Фактически это тест отказоустойчивости, настроенной в Q11.
+[VirtualService](https://istio.io/latest/docs/reference/config/networking/virtual-service/)
 
 ## Q13. Что такое mirroring (shadow traffic)?
 
-**Mirroring** — копирование боевого трафика на дополнительный destination, при этом ответы от него отбрасываются. Пользователь получает ответ только от основной версии, а копия идёт «в тень» на тестируемую.
-
 ```yaml
+# Istio 1.32.1, sidecar. GET на reviews направляется в v1, ответ 200.
+# v2 с фиктивным хранилищем принимает зеркальные запросы, отвечает 503.
+# Доля зеркалирования 100%. Каким будет ответ клиенту и к какой
+# версии отнесутся дополнительные вызовы и их метрики?
+
+# Фрагмент spec VirtualService для reviews.demo.svc.cluster.local
 http:
   - route:
       - destination:
@@ -432,294 +407,331 @@ http:
       value: 100.0
 ```
 
-- **v1** получает основной трафик, и именно его ответ уходит пользователю.
-- **v2** получает зеркальную копию запросов, но его ответы игнорируются.
+Клиент получает 200 от v1. Основной прокси не ждёт ответа v2, а зеркальная отправка работает по принципу best effort. Ошибки v2 наблюдаемы отдельно и не подменяют ответ основного маршрута. Не ожидайте строгой гарантии доставки каждой копии.
 
-**Сценарий применения:** обкатать новую версию на реальном боевом трафике и нагрузке, ничем не рискуя для пользователей. В отличие от canary (Q10), где пользователи реально ходят на новую версию, здесь они вообще её не видят.
+Выделите тестовой версии отдельное состояние и проверьте допустимость передаваемых данных. Копия запроса способна повторить побочный эффект. В сравнении с canary результат зеркального вызова клиенту не возвращается.
+
+[VirtualService](https://istio.io/latest/docs/reference/config/networking/virtual-service/)
 
 ## Q14. (!) Как работает mutual TLS (mTLS) в Istio?
 
-**mTLS** — взаимный TLS: не только клиент проверяет сертификат сервера (как в обычном HTTPS), но и сервер проверяет сертификат клиента. То есть обе стороны доказывают друг другу, кто они.
-
-**Почему в Istio это удобно:** обычно mTLS — это боль с раздачей и ротацией сертификатов. Istio делает это полностью автоматически:
-- Сертификаты **выпускаются автоматически** — Istiod выступает удостоверяющим центром (CA)
-- **Ротация тоже автоматическая** (короткий TTL — часы), скомпрометированный сертификат живёт недолго
-- **Идентичность сервиса = его service account** и проверяется криптографически, а не по IP, который легко подделать
-
 ```yaml
-apiVersion: security.istio.io/v1beta1
+# Istio 1.32.1, sidecar. orders и reviews подключены к mesh,
+# оба приложения обмениваются с локальными прокси по HTTP.
+# У orders нет явной настройки TLS для reviews, Auto mTLS включён.
+# Где установится mTLS и что будет с прямым plaintext без mesh?
+
+apiVersion: security.istio.io/v1
 kind: PeerAuthentication
 metadata:
-  name: default
+  name: reviews-strict
+  namespace: demo
 spec:
+  selector:
+    matchLabels:
+      app: reviews
   mtls:
-    mode: STRICT  # require mTLS
+    mode: STRICT
 ```
 
-**Режимы (PeerAuthentication):**
-- `STRICT` — принимать только mTLS, незашифрованный трафик отклоняется
-- `PERMISSIVE` — принимать и mTLS, и обычный трафик; это режим для миграции, чтобы не сломать ещё не подключённые к mesh сервисы
-- `DISABLE` — mTLS выключен
+При взаимном TLS клиент и сервер предъявляют сертификаты и проверяют друг друга.
 
-**Эмпирическое правило миграции:** сначала включают `PERMISSIVE` на весь mesh, дожидаются, пока весь трафик пойдёт по mTLS, и только потом переключают на `STRICT`. В итоге получается сеть по принципу zero-trust — каждый сервис аутентифицирован.
+В этом примере исходящий Envoy установит соединение с входящим Envoy по mTLS благодаря Auto mTLS, а приложения используют HTTP на своих участках. Стороны проверяют workload-сертификаты. Istio выдаёт и ротирует сертификаты, идентичность привязана к trust domain, namespace и service account. Если приложение само использует HTTPS, его TLS имеет отдельные границы и может передаваться сквозь mesh как непрозрачный трафик.
+
+`PeerAuthentication` задаёт требования к входу. `STRICT` отклоняет вход без mesh mTLS, `PERMISSIVE` принимает два вида трафика для миграции, `DISABLE` отключает mesh mTLS на данном входе в sidecar-режиме. В ambient HBONE использует mTLS, `DISABLE` там не поддерживается. Исходящий TLS Envoy можно явно указать в `DestinationRule` (`ISTIO_MUTUAL` для сертификатов Istio). При отсутствии явной политики Auto mTLS выбирает его для подходящих mesh endpoints. Проверка identity отделена от решения о доступе, см. Q15.
+
+[PeerAuthentication](https://istio.io/latest/docs/reference/config/security/peer_authentication/) · [Границы TLS](https://istio.io/latest/docs/ops/configuration/traffic-management/tls-configuration/)
 
 ## Q15. (!) Что такое Authorization Policies?
 
-**AuthorizationPolicy** отвечает на вопрос «кому что МОЖНО» и стоит на уровень выше аутентификации. mTLS (Q14) лишь подтверждает, КТО обращается; авторизация решает, разрешено ли этому «кому» дёргать конкретный метод и путь.
-
 ```yaml
-apiVersion: security.istio.io/v1beta1
+# Istio 1.32.1, sidecar. В demo workload app=api принимает HTTP.
+# Trust domain cluster.local, STRICT, других политик авторизации нет.
+# Сравните GET /api/items от SA web, POST туда же от SA web
+# и GET от SA batch. Какое решение примет входящий прокси?
+
+apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:
   name: web-only
+  namespace: demo
 spec:
   selector:
     matchLabels:
       app: api
+  action: ALLOW
   rules:
     - from:
         - source:
-            principals: ["cluster.local/ns/default/sa/web"]
+            principals: ["cluster.local/ns/demo/sa/web"]
       to:
         - operation:
             methods: ["GET"]
             paths: ["/api/*"]
 ```
 
-**Эффект конфига выше:** сервис `api` принимает только GET-запросы на `/api/*` и только от service account `web`. Всё остальное отклоняется.
+`AuthorizationPolicy` принимает решение о доступе. При отсутствии совпадающих запретов и наличии правила ALLOW нужен хотя бы один совпадающий ALLOW для workload. В данной фикстуре разрешён первый запрос, два остальных отклоняются входящим прокси. Identity источника берётся из mTLS. HTTP-метод и путь имеют смысл на прокси, который видит HTTP.
 
-**Паттерн default-deny** — рекомендуемый для zero-trust: сначала запретить вообще всё пустой политикой, а потом точечно разрешать нужное явными правилами Allow.
-```yaml
-spec:
-  {}  # empty → deny all
-```
-Так нельзя случайно оставить открытый доступ: по умолчанию закрыто, открывается только то, что описано явно.
+Политики оцениваются в порядке CUSTOM, DENY, ALLOW. При отсутствии ALLOW запрос разрешается, если другие проверки его не отклонили. Пустой `spec: {}` для ALLOW без правил сам ничего не разрешает и даёт default-deny при отсутствии других совпадающих ALLOW. В отличие от него, `rules: [{}]` совпадает с любым запросом. Для ambient L4-политику с селектором исполняет ztunnel, а HTTP-правило прикрепляют через `targetRefs` к Service с waypoint или к waypoint Gateway.
+
+[AuthorizationPolicy](https://istio.io/latest/docs/reference/config/security/authorization-policy/)
 
 ## Q16. Чем различаются PeerAuthentication и RequestAuthentication?
 
-Это два разных слоя аутентификации, которые легко перепутать. Простая разбивка:
-- **PeerAuthentication** аутентифицирует СЕРВИС-отправитель — настраивает mTLS на уровне workload (тот самый STRICT/PERMISSIVE из Q14).
-- **RequestAuthentication** аутентифицирует КОНЕЧНОГО ПОЛЬЗОВАТЕЛЯ — проверяет JWT-токены во входящих запросах.
-
 ```yaml
-apiVersion: security.istio.io/v1beta1
+# Istio 1.32.1, sidecar. Клиент вызывает app=api в demo
+# по HTTP поверх mesh mTLS. На api действует указанная политика,
+# политик авторизации нет. Отдельно проверяем запрос без токена
+# и запрос с недействительной подписью. Что проверит каждый слой?
+
+apiVersion: security.istio.io/v1
 kind: RequestAuthentication
 metadata:
   name: jwt-auth
+  namespace: demo
 spec:
+  selector:
+    matchLabels:
+      app: api
   jwtRules:
-    - issuer: "https://auth.example.com"
-      jwksUri: "https://auth.example.com/.well-known/jwks.json"
+    - issuer: https://auth.example.test
+      audiences: [demo-api]
+      jwksUri: https://auth.example.test/.well-known/jwks.json
+      presence: OPTIONAL
 ```
 
-**Эти два слоя дополняют друг друга:** peer-аутентификация (сервис-сервис) плюс request-аутентификация (пользователь) вместе дают полноценный zero-trust.
+`PeerAuthentication` задаёт требования к входящему транспортному mTLS. При mTLS из workload-сертификата можно получить идентичность непосредственного отправителя.
+
+`RequestAuthentication` действует на HTTP-уровне и определяет, как проверить JWT запроса, выданный пользователю или сервису. В примере с `OPTIONAL` запрос без токена проходит этот фильтр, а запрос с неверной подписью отклоняется. В Istio 1.32.1 у правила JWT можно выставить `presence: REQUIRED` для отклонения запроса без этого токена. Разрешение действий по claims задаётся отдельно через `AuthorizationPolicy`. В ambient базовый ztunnel применяет L4-политику, проверку JWT выполняет waypoint на пути HTTP-запроса при корректном `targetRefs`.
+
+[PeerAuthentication](https://istio.io/latest/docs/reference/config/security/peer_authentication/) · [RequestAuthentication](https://istio.io/latest/docs/reference/config/security/request_authentication/)
 
 ## Q17. Как Istio валидирует JWT-токены?
 
-Валидация JWT в Istio — это связка двух CRD: один проверяет подпись токена, второй принимает решение на основе его claims. Разделение неслучайное: `RequestAuthentication` только подтверждает, что токен подлинный, но сам по себе ничего не запрещает — без `AuthorizationPolicy` запросы вообще без токена тоже пройдут.
-
 ```yaml
-# RequestAuthentication validates JWT signature
-apiVersion: security.istio.io/v1beta1
+# Istio 1.32.1, sidecar. Для app=api заданы только политики ниже.
+# HTTP, ключи JWKS доступны, JWT извлекается из Authorization.
+# Сравните запрос без JWT, JWT с неверной подписью и валидный JWT
+# с одинаковыми issuer, audience и сроком действия,
+# но разными role: viewer и admin. Какой компонент решит их судьбу?
+
+apiVersion: security.istio.io/v1
 kind: RequestAuthentication
 metadata:
-  name: jwt
+  name: jwt-auth
+  namespace: demo
 spec:
+  selector:
+    matchLabels:
+      app: api
   jwtRules:
-    - issuer: "https://auth.example.com"
-      jwksUri: "https://auth.example.com/.well-known/jwks.json"
-
-# AuthorizationPolicy uses JWT claims
-apiVersion: security.istio.io/v1beta1
+    - issuer: https://auth.example.test
+      audiences: [demo-api]
+      jwksUri: https://auth.example.test/.well-known/jwks.json
+      presence: OPTIONAL
+---
+apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:
-  name: require-jwt
+  name: role-admin
+  namespace: demo
 spec:
+  selector:
+    matchLabels:
+      app: api
+  action: ALLOW
   rules:
     - from:
         - source:
-            requestPrincipals: ["*"]  # any authenticated
-    - when:
+            requestPrincipals: ["*"]
+      when:
         - key: request.auth.claims[role]
           values: ["admin"]
 ```
 
-**Где происходит проверка:** прямо в Envoy, ещё до того как запрос дойдёт до приложения. Поэтому быстро и без единой строчки auth-кода в сервисе.
+Фильтр аутентификации проверяет выданный указанным issuer токен, подпись по JWKS, срок действия и заданную audience. В примере `presence: OPTIONAL`, поэтому запрос без JWT проходит этот фильтр, но отклоняется политикой ALLOW, поскольку у него нет `requestPrincipal`. Неверная подпись отклоняется самим JWT-фильтром. Для валидного токена `viewer` нет совпадающего правила, а `admin` проходит обе проверки.
+
+Для этого HTTP-примера при прочих равных неверная подпись даёт 401, а отсутствие совпадающего ALLOW даёт 403. При `presence: REQUIRED` отсутствие токена отклонял бы JWT-фильтр. JWT и peer identity отвечают за разные стороны доступа. Проверки объектов и бизнес-правила остаются на уровне приложения.
+
+[RequestAuthentication](https://istio.io/latest/docs/reference/config/security/request_authentication/) · [AuthorizationPolicy](https://istio.io/latest/docs/reference/config/security/authorization-policy/)
 
 ## Q18. (!) Какие метрики Istio отдаёт в Prometheus?
 
-Каждый Envoy-sidecar автоматически собирает метрики по всему проходящему трафику и отдаёт их в формате Prometheus. Главная мысль: наблюдаемость появляется сама собой, без инструментирования кода приложения.
+```text
+Istio 1.32.1, sidecar. Prometheus собирает HTTP-метрики обоих
+прокси для orders → reviews. Оба наблюдают один успешный GET.
+Нужно посчитать RPS у получателя, долю 5xx и p95 задержки.
+Какие серии и метки подходят? Что останется для непрозрачного TCP?
+```
 
-**Метрики, которые генерируются автоматически:**
-- `istio_requests_total` (counter) — общее число запросов
-- `istio_request_duration_milliseconds` (histogram) — задержка
-- `istio_request_bytes`, `istio_response_bytes` — объём данных
-- `istio_tcp_*` — аналогичные метрики для TCP-трафика
+Envoy публикует стандартные метрики для распознанного протокола. Prometheus должен собирать их с нужных прокси. Для HTTP используются счётчик `istio_requests_total`, гистограммы `istio_request_duration_milliseconds`, `istio_request_bytes` и `istio_response_bytes`. Для TCP доступны показатели открытых и закрытых соединений и счётчики байтов `istio_tcp_*`.
 
-**Метки (labels)** обогащают каждую метрику измерениями: сервис-источник и назначение, код ответа, протокол и т.д. — именно по ним строят разрезы в дашбордах.
+Для обзора со стороны назначения фильтруют `reporter="destination"` и целевой workload, иначе одна операция может попасть в подсчёт с обеих сторон. Частоту берут через `rate`, долю 5xx считают по `response_code`, для p95 применяют `histogram_quantile` к скорости роста бакетов с сохранением метки `le`. Измерения описывают прокси, приложение добавляет свои бизнес-метрики. У ambient без waypoint наблюдаемость этого пути ограничена L4. На агрегатах Prometheus строят дашборды и алерты. При подходящем сигнале их можно использовать как вход для KEDA.
 
-**На что это идёт:**
-- Дашборды на уровне отдельных сервисов
-- Алертинг по частоте ошибок и задержке
-- Триггеры авто-масштабирования (например, KEDA)
+[Стандартные метрики](https://istio.io/latest/docs/reference/config/metrics/)
 
 ## Q19. Как устроен distributed tracing (Jaeger, Tempo)?
 
-Envoy на каждом хопе создаёт **trace span** и пробрасывает **трейс-заголовки (B3)** дальше — так получается сквозной трейс запроса через несколько сервисов.
-
-```yaml
-# Configure tracing
-meshConfig:
-  defaultConfig:
-    tracing:
-      sampling: 100  # % of requests traced
-      zipkin:
-        address: jaeger-collector:9411
+```text
+Istio 1.32.1, sidecar. Оба Envoy экспортируют span в OTel Collector,
+на входе запрос выбран для трассировки. A при обработке входящего
+HTTP создаёт новый HTTP-запрос к B без входного trace context.
+Станут ли наблюдения одним trace, если увеличить sampling до 100%?
 ```
 
-**Подводный камень (его любят спрашивать):** Istio пробрасывает трейс-заголовки только между прокси. Внутри сервиса — от входящего запроса к исходящим — заголовки должен переносить сам код приложения (B3 или W3C). Если этого не делать, цепочка трейса рвётся на каждом сервисе. Istio context propagation внутри приложения за вас не сделает.
+Envoy создаёт и экспортирует span в соответствии с настройкой tracing. Увеличение sampling влияет на вероятность записи, а для объединения соседних span нужен общий trace context. При построении нового исходящего запроса приложение переносит контекст (например W3C Trace Context при выбранном OTel-провайдере) через инструментацию или свой middleware. Иначе следующий прокси может начать независимый trace либо не записать его по правилам выборки.
 
-Подробнее — в [OpenTelemetry](../monitoring/opentelemetry-interview.md).
+Пример предполагает зарегистрированный в `MeshConfig.extensionProviders` провайдер `otel-demo` с OTel Collector и доступную цепочку экспорта из Collector в Jaeger или Tempo. `randomSamplingPercentage` относится к новым решениям о выборке при отсутствии уже принятого решения в контексте. То, что экспортируется в Collector, также зависит от его настроек.
+
+```yaml
+apiVersion: telemetry.istio.io/v1
+kind: Telemetry
+metadata:
+  name: tracing
+  namespace: demo
+spec:
+  tracing:
+    - providers:
+        - name: otel-demo
+      randomSamplingPercentage: 10
+```
+
+Подробнее см. в [OpenTelemetry](../monitoring/opentelemetry-interview.md).
+
+[Выборка трасс](https://istio.io/latest/docs/tasks/observability/distributed-tracing/sampling/) · [Экспорт OpenTelemetry](https://istio.io/latest/docs/tasks/observability/distributed-tracing/opentelemetry/)
 
 ## Q20. Что такое access logs в Istio и чем за них платят?
 
-```yaml
-meshConfig:
-  accessLogFile: /dev/stdout
-  accessLogFormat: |
-    [%START_TIME%] "%REQ(:METHOD)% %REQ(X-ENVOY-ORIGINAL-PATH?:PATH)% %PROTOCOL%"
-    %RESPONSE_CODE% %RESPONSE_FLAGS% %BYTES_RECEIVED% %BYTES_SENT%
+```text
+Istio 1.32.1, sidecar. Один HTTP-прокси пишет запись размером
+около 800 байт на запрос. На нём 2000 запросов/с.
+Все запросы логируются. Как оценить объём до сжатия и чем
+ограничить поток, сохранив диагностику ответов 5xx?
 ```
 
-**Что это даёт:** Envoy пишет строчку лога на каждый запрос (формат настраивается), и эти логи уходят в ELK / Loki / Datadog. Получается детальная картина по каждому вызову.
+HTTP access log записывает наблюдение прокси о запросе, например код, флаги ответа и объём данных. В данном расчёте один прокси даёт около 1,6 МБ/с или 138,24 ГБ за сутки в десятичных единицах, до сжатия, индексации и ротации. Если логируют оба прокси, нужно считать нагрузку и записи каждого.
 
-**Чем платят:** на высоконагруженном mesh access logs порождают огромный объём данных и нагружают логовую инфраструктуру. Поэтому в проде их обычно включают выборочно или сэмплируют, а не пишут всё подряд.
+Через Telemetry можно выбрать область логирования и фильтр CEL. Для хранения и разбора сочетайте фильтры, разумный срок хранения и маскирование чувствительных полей. Общее число успешных запросов и долю ошибок удобнее отслеживать метриками. При отдельном сборе логов несколько прокси могут дать несколько записей на один вызов.
+
+Фикстура ниже сохраняет записи об HTTP-ответах 5xx выбранного workload. Она предполагает провайдер stdout `envoy`. Логирование TCP-соединений требует отдельного условия, поскольку для них отсутствует `response.code`. Поле может отсутствовать и при сбое до получения HTTP-ответа. [Фильтры Telemetry](https://istio.io/latest/docs/tasks/observability/logs/telemetry-api/)
+
+```yaml
+apiVersion: telemetry.istio.io/v1
+kind: Telemetry
+metadata:
+  name: review-errors
+  namespace: demo
+spec:
+  selector:
+    matchLabels:
+      app: reviews
+  accessLogging:
+    - providers:
+        - name: envoy
+      filter:
+        expression: "response.code >= 500"
+```
+
+Формат записи настраивается у провайдера. Базовая настройка через MeshConfig использует `accessLogFile: /dev/stdout` и `accessLogFormat` с полями `%START_TIME%`, `%RESPONSE_CODE%` и `%BYTES_SENT%`.
+
+[Access logs](https://istio.io/latest/docs/tasks/observability/logs/access-log/)
 
 ## Q21. Зачем нужен Kiali?
 
-**Kiali** — графический UI для Istio, дающий наглядную картину того, что происходит в mesh. Без него конфигурация и трафик остаются абстракцией в YAML; Kiali превращает их в визуальную топологию.
-
-**Что показывает:**
-- **Граф сервисов** — визуализация топологии: кто с кем общается
-- Анимация трафика — потоки в реальном времени
-- Валидация конфигурации — подсветка ошибок в VirtualService/DestinationRule
-- Корреляция с трейсами
-- Обзор состояния (health) сервисов
-
-```bash
-kubectl apply -f kiali.yaml
-istioctl dashboard kiali
+```text
+Istio 1.32.1. В Kiali открыто окно за последние 5 минут.
+Prometheus подключён, tracing backend не настроен.
+В YAML есть маршрут к reviews-v2, вызовов за это окно нет.
+Что показывает граф и откуда брать данные для диагностики?
 ```
 
-**На практике:** для эксплуатации Istio Kiali почти незаменим — без него отлаживать маршрутизацию и mTLS приходится вслепую по YAML и логам.
+Kiali строит граф по телеметрии Prometheus за выбранный промежуток, проверяет конфигурацию и показывает состояние workloads. Пустое ребро может означать отсутствие наблюдаемого трафика в выбранном окне, недоступность метрик или неподходящие фильтры. Наличие маршрута в YAML проверяют в разделе конфигурации, факт его доставки на прокси при необходимости уточняют через `istioctl proxy-config`. Ссылки на трейсы требуют подключённого tracing backend.
+
+Команда `istioctl dashboard kiali` открывает уже установленный Kiali. Установка демонстрационного дополнения и эксплуатационная настройка доступа и хранения данных решаются отдельно. [Возможности Kiali](https://kiali.io/docs/features/)
 
 ## Q22. (!) Что такое ambient mode и почему он без sidecar?
 
-**Istio Ambient mode** (появился в 2022, GA в 2024) — это способ запустить mesh **без sidecar-контейнеров в каждом pod**. Он возник как ответ на главную боль классического Istio: цену sidecar-ов (RAM и задержка из Q4).
-
-**Архитектура из двух слоёв:**
-- **Layer 4 — ztunnel** — DaemonSet, по одному на ноду; берёт на себя mTLS и базовые L4-политики для всех pod-ов этой ноды
-- **Layer 7 — waypoint proxy** — опциональный Envoy на namespace, подключается только когда реально нужны L7-возможности
-
-```mermaid
-graph TD
-    AppA[App A] --> ZT1[ztunnel<br/>per node]
-    ZT1 -.mTLS.- ZT2[ztunnel<br/>per node]
-    ZT2 --> AppB[App B]
-
-    ZT1 -.optional L7.- WP[Waypoint Proxy<br/>per namespace]
+```text
+Istio 1.32.1, ambient. Istio CNI и ztunnel работают на обеих нодах.
+Namespace demo подключён, pod-ы без sidecar. Waypoint отсутствует.
+orders вызывает reviews по Service. Требуются mTLS, правило по
+методу HTTP и HTTP-метрики. Что доступно на этом пути сейчас?
 ```
 
-**Чем лучше sidecar:**
-- **Pod не меняется** — достаточно opt-in метки, не нужно пересоздавать pod-ы и трогать манифесты
-- **Меньше ресурсов** — один ztunnel на ноду вместо одного прокси на каждый pod
-- **Дешевле** на большом mesh — экономия растёт с числом pod-ов
-- **Плавнее внедрение** — менее инвазивно для приложений
+```mermaid
+flowchart LR
+    A[orders без sidecar] --> Z1[ztunnel ноды A]
+    Z1 --> Z2[ztunnel ноды B]
+    Z2 --> B[reviews без sidecar]
+```
 
-**Компромиссы:**
-- Технология новее и менее зрелая, чем sidecar
-- Часть возможностей пока доступна только в sidecar-режиме
+Ambient стал общедоступен в Istio 1.24. В этом режиме нет прокси на каждый pod. Istio CNI подключает workload к ztunnel на ноде после opt-in `istio.io/dataplane-mode=ambient`, для штатного подключения существующих pod без sidecar пересоздание обычно не требуется. Для перехода с sidecar надо отдельно убрать инъекцию и заменить pod с прежним прокси.
 
-К **2025** ambient mode быстро набирает популярность, и для новых установок Istio его уже рекомендуют как стартовый вариант.
+Ztunnel обеспечивает L4-соединения с mTLS через HBONE и поддерживает аутентификацию и авторизацию по сетевым атрибутам и identity. В заданном пути без waypoint он не применяет GET-политику и не даёт HTTP-метрики. Для этих функций нужен L7-прокси и подключение назначения к нему. Экономия зависит от числа нод, размещения waypoint, фильтров и распределения нагрузки.
+
+[Выпуск ambient GA](https://istio.io/latest/blog/2024/ambient-reaches-ga/) · [Обзор ambient](https://istio.io/latest/docs/ambient/overview/)
 
 ## Q23. Что делают ztunnel и waypoint proxy?
 
-Это два компонента ambient mode (Q22) с чётким разделением: ztunnel закрывает L4 и есть всегда, waypoint закрывает L7 и подключается только при необходимости. Ключевая идея ambient — платить только за тот слой, который реально используешь.
+```text
+Istio 1.32.1, ambient. Оба клиента подключены к mesh.
+У Service reviews задан istio.io/use-waypoint=reviews-waypoint.
+Waypoint готов и обрабатывает только Service-адреса.
+Первый клиент обращается к Service, второй к IP pod.
+Где будут действовать L4-политика и правило GET для Service?
+```
 
-**ztunnel** (zero-trust tunnel):
-- DaemonSet, по одному на ноду
-- Написан на Rust — лёгкий и быстрый
-- Берёт на себя **L4 mTLS** и простую авторизацию
-- Присутствует в ambient всегда — это базовый слой
+Ztunnel написан на Rust, работает как DaemonSet и отвечает за транспорт, workload identity, L4-политику на стороне назначения и TCP-телеметрию. Waypoint разворачивается отдельно. В стандартном классе `istio-waypoint` это Envoy. Waypoint можно подключить к namespace, Service или workload с учётом настроенного типа трафика.
 
-**Waypoint proxy:**
-- Это полноценный Envoy
-- Разворачивается на **сервис** или **namespace**
-- Даёт **L7-возможности**: retries, маршрутизацию трафика, RequestAuthentication
-- Опционален — поднимается, только если эти L7-функции реально нужны
+При обращении к Service трафик указанной пары проходит через готовый waypoint, при обращении к IP pod Service-only waypoint не выбирается. L4-политика для workload действует на ztunnel, а L7-правило `AuthorizationPolicy` с `targetRefs` на Service применяется на waypoint только для проходящего через него трафика. Если путь через waypoint обязателен, добавляют L4-политику на назначении, разрешающую вход только от identity waypoint, с учётом разрешённых путей ingress и служебного трафика.
 
-**Отсюда экономия:** если mesh небольшой и нужен только L4 (mTLS между сервисами), хватает одних ztunnel-ов — без тяжёлых Envoy-прокси в каждом pod это заметно дешевле sidecar-подхода.
+Для маршрутов waypoint используют Gateway API с `parentRefs`. `VirtualService` в ambient имеет статус Alpha. Смешивать его с настройкой Gateway API для этого трафика документация не поддерживает.
+
+[L7 в ambient](https://istio.io/latest/docs/ambient/usage/l7-features/) · [Настройка waypoint](https://istio.io/latest/docs/ambient/usage/waypoint/)
 
 ## Q24. (!) Чем Istio отличается от Linkerd и Consul Connect?
 
-Все три — service mesh, но с разными приоритетами. Если совсем коротко: Istio выбирают за максимум возможностей, Linkerd — за простоту и скорость, Consul Connect — за работу вне Kubernetes (VM, мультиплатформа).
+```text
+Команда сравнивает Istio 1.32.1, Linkerd и Consul service mesh.
+Сценарий A: Kubernetes, требуется режим без sidecar в каждом pod.
+Сценарий B: Kubernetes, подходит специализированный sidecar.
+Сценарий C: часть сервисов работает на VM, уже используется Consul.
+Какие различия в размещении прокси и интеграции стоит проверить?
+```
 
-| Критерий | Istio | Linkerd | Consul Connect |
-|-----------|-------|---------|----------------|
-| Сложность | **Высокая** | **Низкая** | Средняя |
-| Производительность | Нормальная (Envoy тяжёлый) | **Отличная** (прокси на Rust) | Хорошая |
-| Возможности | Больше всего | Подмножество | Мультиплатформенный |
-| Распространённость | Самая высокая | Растёт | Средняя |
-| Платформа | K8s | K8s | Мульти (VM, K8s) |
-| Зрелость | Самый зрелый | Зрелый | Зрелый |
-| Размер sidecar | ~50-100 МБ | ~30 МБ | ~50 МБ |
-| Накладная задержка | 5-10 мс | **<1 мс** | 5 мс |
+Istio даёт выбор между Envoy-sidecar и ambient с ztunnel и опциональным waypoint. Для HTTP-политики в ambient нужно проверить, через какой waypoint идёт трафик и поддерживается ли нужная функция. Linkerd использует специализированный прокси на Rust в pod и ориентирован на Kubernetes. Consul service mesh интегрируется одновременно с Kubernetes и workloads вне него, включая VM. Для Consul учитывают размещение прокси, регистрацию сервисов и существующий control plane.
 
-**Как выбрать под задачу:**
-- **Нужен максимум возможностей и вы только в K8s** → Istio
-- **Важны простота и производительность, тоже только K8s** → Linkerd
-- **Нужна мультиплатформенность (VM + K8s) или вы уже в стеке HashiCorp** → Consul Connect
+Выбор зависит от платформы, необходимых политик, наличия команды поддержки и результатов измерения на своём трафике. Задержка, память и операционная сложность зависят от конфигурации.
 
-К **2025** для более простых сценариев чаще выбирают **Linkerd**, а **Istio** берут, когда реально нужен его полный набор возможностей.
+[Linkerd Architecture](https://linkerd.io/2-edge/reference/architecture/) · [Consul service mesh](https://developer.hashicorp.com/consul/docs/connect)
 
 ## Q25. Какие у Istio минусы?
 
-Главная мысль: почти все минусы Istio — оборотная сторона его богатства. За каждую возможность платят сложностью и ресурсами.
+```text
+Две нагрузки на Istio 1.32.1: 400 pod с sidecar и тот же парк
+в ambient, где L7 требуется для двух Service. Нагрузка, ресурсы
+и SLO заданы одинаково. Какие затраты измерить при сравнении,
+включая сопровождение и обновление mesh?
+```
 
-1. **Сложность** — крутая кривая обучения, много концепций сразу
-2. **Расход ресурсов** — sidecar-ы Envoy дороги, когда pod-ов много
-3. **Операционная нагрузка** — обновления и траблшутинг отнимают время команды
-4. **Задержка** — +5-10 мс на каждый хоп через прокси
-5. **Сложная отладка** — много слоёв, неочевидно, где именно ломается
-6. **Разрастание конфигурации** — десятки CRD, легко запутаться
-7. **Обратная совместимость** — между версиями иногда ломается
-8. **Возможности простаивают** — большинство команд используют ~10% того, что Istio умеет
+У sidecar-режима есть затраты CPU и памяти на прокси каждого pod. Ambient переносит базовую обработку на ztunnel каждой участвующей ноды и добавляет затраты waypoint там, где нужен L7. Сравнивают p95/p99, пропускную способность и ресурсы на том же профиле соединений, размере сообщений и наборе телеметрии.
 
-**Что меняет картину:** ambient mode (Q22) снимает заметную часть этих минусов — прежде всего расход ресурсов и инвазивность.
+В обоих режимах нужно обслуживать Istiod, прокси и политики, проводить обновления, следить за совместимостью и уметь отличать конфигурационную проблему от сетевой или прикладной. Дополнительный L7-хоп и отказ общего waypoint стоит включить в замеры и сценарии восстановления.
+
+[Измерение накладных расходов](https://istio.io/latest/docs/ops/deployment/performance-and-scalability/)
 
 ## Q26. Когда стоит и когда не стоит использовать service mesh?
 
-Главный критерий — масштаб и зрелость системы: mesh окупается, только когда сервисов много и задачи связи действительно сложные. На маленькой системе его сложность не оправдывается.
+```text
+Команда A ведёт четыре сервиса. Нужны DNS, L4-изоляция и метрики
+приложений, они уже работают. Команда B ведёт 25 сервисов,
+нужны mTLS по identity, авторизация, canary и есть дежурная команда.
+По каким требованиям и затратам решать вопрос о сервисной сетке?
+```
 
-**Mesh стоит брать, когда:**
-- **Много микросервисов** (10+) со сложными взаимодействиями
-- Нужен **mTLS** между сервисами (zero trust)
-- Нужен **тонкий контроль трафика** (canary, A/B)
-- Хочется **единообразной наблюдаемости** — метрики и трейсы без правки кода каждого сервиса
-- Нужна **авторизация сервис-сервис**, а не только аутентификация
+Команда A уже закрывает заявленные требования средствами Kubernetes и приложений. Для команды B mesh может уменьшить дублирование транспортных политик и стандартизировать canary, но нужны проверка совместимости, владелец эксплуатации, наблюдаемость и план миграции. Количество сервисов само по себе ничего не гарантирует.
 
-**Mesh не стоит брать, когда:**
-- Сервисов мало (3-5) — накладные расходы не окупятся
-- Потребности простые и закрываются **встроенными средствами K8s** (NetworkPolicies, Services)
-- У команды нет ресурсов на эксплуатацию mesh (а это постоянная работа)
-- Критична производительность и важна каждая миллисекунда
-
-**Более лёгкие альтернативы, если mesh избыточен:**
-- **Linkerd** — тот же mesh, но проще
-- **Cilium Service Mesh** — на eBPF, без sidecar
-- **Сборка из примитивов** — NetworkPolicies + cert-manager + OpenTelemetry
-
-К **2025** многие команды признают, что полноценный mesh для их задач избыточен, и осознанно выбирают более простые стеки.
+Сравните ближайшие варианты. Kubernetes Services и NetworkPolicy помогают с обнаружением и L3/L4-изоляцией при поддержке CNI. Связка сертификатов и инструментирования приложения может дать нужную часть mTLS и телеметрии, если команда управляет жизненным циклом и проверкой сертификатов. Linkerd и Cilium предлагают другие компромиссы. Проверьте их по реальным требованиям к L7, модели доступа и бюджету задержки.
 
 ---
 
