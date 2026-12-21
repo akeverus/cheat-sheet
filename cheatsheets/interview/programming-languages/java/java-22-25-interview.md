@@ -18,9 +18,9 @@ updated: "2026-06-24"
 ---
 # Вопросы на собеседовании: `Java 22-25`
 
-Руководство по возможностям, которые появились в `Java` между LTS-релизами 21 и 25. Включает финализированные фичи `Java 25 LTS`, важные промежуточные изменения 22–24 и практические примеры.
+Руководство по изменениям Java в JDK 22–25. JDK 25 вышел в сентябре 2025 года и стал следующей LTS-версией после JDK 21 у поставщиков с таким циклом поддержки.
 
-**`Java 25`** (сентябрь 2025) — первая LTS-версия после `Java 21`. Она финализировала фичи, которые годами вызревали через preview: `scoped values`, `module import declarations`, `instance main methods`, `flexible constructor bodies`, а также принесла серьёзные улучшения рантайма — `compact object headers` и `generational Shenandoah`. Промежуточные релизы 22–24 финализировали `stream gatherers`, `Class-File API`, `FFM API` и убрали пиннинг виртуальных потоков на `synchronized`.
+В JDK 25 финализировали scoped values, module imports, compact source files с instance main и flexible constructor bodies. Compact object headers и поколенческий Shenandoah получили статус штатных опций HotSpot. Между релизами 21 и 25 также стали стандартными FFM API, Stream Gatherers и Class-File API, а виртуальные потоки получили новую реализацию мониторов.
 
 Дата последнего обновления: 2026-06-24
 
@@ -79,415 +79,476 @@ updated: "2026-06-24"
 
 ## Q1. (!) Что изменилось в Java с 21 по 25 LTS и почему 25 — ключевой релиз?
 
-`Java 25` (сентябрь 2025) — первая LTS-версия после `Java 21` (сентябрь 2023). Между ними вышли три non-LTS релиза (22, 23, 24). Часть возможностей проходила preview и стала финальной уже в 22 или 24, другая — в 25.
+```text
+Команда переносит приложение с JDK 21 на JDK 25, обе версии с LTS у её поставщика.
+В проекте хотят использовать FFM, Stream.gather и ScopedValue.
+Для каждой возможности нужно определить самый ранний релиз без preview.
+Рассматриваем только JDK 22, 23, 24 и 25.
+```
 
-Главные группы изменений:
+JDK 25 вышел в сентябре 2025 года. Для поставщиков, предлагающих LTS для 21 и 25, это следующая после 21 точка долгосрочной поддержки. Срок поддержки зависит от поставщика.
 
-- **Язык/онбординг:** `instance main methods` и `compact source files`, `module import declarations`, `flexible constructor bodies` — всё финализировано в 25.
-- **Конкурентность:** `scoped values` финализированы (25); виртуальные потоки перестали пиниться на `synchronized` (24).
-- **Stream/API:** `stream gatherers` и `Class-File API` финализированы в 24; `FFM API` — в 22.
-- **Рантайм:** `compact object headers` и `generational Shenandoah` (25), generational `ZGC` по умолчанию (23).
+- **22:** финал FFM и unnamed variables/patterns. Начинается preview Gatherers и Class-File API.
+- **23:** generational ZGC становится режимом по умолчанию при выборе ZGC. Module imports появляются в preview.
+- **24:** Gatherers и Class-File API становятся стандартными. JEP 491 меняет реализацию мониторов для виртуальных потоков.
+- **25:** Scoped Values, module imports, compact source files с instance main, flexible constructor bodies и KDF становятся стандартными. Компактные заголовки и generational Shenandoah переходят в статус product options HotSpot.
 
-**Почему 25 важен для собеседований:** это следующая LTS после 21 и удобная точка для обсуждения изменений всех промежуточных релизов. При миграции важно знать, в какой версии конкретная возможность стала финальной.
+Так, сборку с FFM можно перевести на стабильный API уже на 22, с Gatherers на 24, а со Scoped Values на 25. Повторное использование preview-кода при смене JDK требует проверки исходников и пересборки.
 
-**Итог:** `Java 25` — это «сбор урожая» preview-фич 22–24 плюс новые улучшения памяти и GC.
+[JEP в JDK 25 со времени JDK 21](https://openjdk.org/projects/jdk/25/jeps-since-jdk-21)
 
 ## Q2. (!) Какие фичи финализированы именно в Java 25?
 
-В `Java 25` стали стандартными (не preview) семь JEP:
+```text
+Цель команды на JDK 25: выбрать возможности для сборки без --enable-preview.
+В списке ScopedValue, StructuredTaskScope, StableValue, PEM API, Vector API,
+module imports, compact source files, flexible constructor bodies, KDF,
+compact object headers и generational Shenandoah.
+Для функций HotSpot отдельно выясните, нужен ли UnlockExperimentalVMOptions.
+```
 
-| Фича | JEP | Категория |
-|---|---|---|
-| Scoped Values | 506 | конкурентность |
-| Module Import Declarations | 511 | язык |
-| Compact Source Files & Instance Main Methods | 512 | язык/онбординг |
-| Flexible Constructor Bodies | 513 | язык |
-| Key Derivation Function API | 510 | криптография |
-| Compact Object Headers | 519 | рантайм/память |
-| Generational Shenandoah | 521 | GC |
+Пять ранее проходивших preview возможностей стали стандартными в JDK 25: Scoped Values ([JEP 506](https://openjdk.org/jeps/506)), KDF ([JEP 510](https://openjdk.org/jeps/510)), module import declarations ([JEP 511](https://openjdk.org/jeps/511)), compact source files и instance main ([JEP 512](https://openjdk.org/jeps/512)), flexible constructor bodies ([JEP 513](https://openjdk.org/jeps/513)). Их использование не требует `--enable-preview`.
 
-Что в 25 **ещё НЕ финал** (остаётся preview/experimental) — частый «подвох» на собеседовании:
+Compact Object Headers ([JEP 519](https://openjdk.org/jeps/519)) и Generational Shenandoah ([JEP 521](https://openjdk.org/jeps/521)) перешли из experimental в product. Для них остались флаги включения, а `-XX:+UnlockExperimentalVMOptions` больше не нужен. JFR CPU-Time Profiling, напротив, появился как experimental-функция HotSpot ([JEP 509](https://openjdk.org/jeps/509)).
 
-- **Structured Concurrency** (JEP 505) — всё ещё preview (пятый раунд).
-- **Primitive Types in Patterns** (JEP 507) — preview.
-- **Stable Values**, **PEM API**, **Vector API** — preview/incubator.
+StructuredTaskScope (пятый preview), primitive types in patterns (третий preview), Stable Values (первый preview) и PEM API (первый preview) требуют `--enable-preview` на JDK 25. Vector API ([JEP 508](https://openjdk.org/jeps/508)) находится на десятом раунде incubator в модуле `jdk.incubator.vector`. В приложении на classpath его подключают через `--add-modules jdk.incubator.vector` при компиляции и запуске. Preview и incubator могут меняться между выпусками.
 
-**Итог:** финализированы 7 фич; structured concurrency, несмотря на «возраст», в 25 всё ещё preview — требует `--enable-preview`.
+[Список JEP для JDK 25](https://openjdk.org/projects/jdk/25/)
 
 ## Q3. (!) Что такое compact source files и instance main methods (JEP 512)?
 
-Это упрощённая форма запуска программы: можно написать `main` **без** обёртки `public static void main(String[] args)` и **без** объявления класса.
-
 ```java
-// Файл Hello.java целиком:
+// JDK 25, файл Hello.java целиком. Запуск: java Hello.java
 void main() {
     IO.println("Привет, мир!");
 }
 ```
 
-Что разрешено:
+Запуск напечатает `Привет, мир!`. В compact source file компилятор объявляет неявный класс. Обычный явно объявленный класс в JDK 25 тоже может иметь instance main.
 
-- `main` может быть **instance**-методом (не `static`).
-- Можно опустить модификатор `public` и параметр `String[] args`.
-- Класс объявлять не обязательно — компилятор оборачивает код в неявный класс (**compact source file**).
-- Запуск: `java Hello.java`.
+Launcher выбирает подходящий `void main(String[] args)` раньше `void main()`, если доступны обе формы. Кандидат может быть статическим или экземплярным и иметь любой доступ кроме `private`. Для выбранного instance main нужен конструктор без параметров с доступом, отличным от `private`. Launcher создаёт экземпляр и вызывает метод. В compact source file конструктор предоставляется неявно.
 
-Зачем это: снизить порог входа для новичков и упростить скрипты/прототипы — не нужно объяснять `public static` и массив аргументов раньше времени. Прошло четыре раунда preview (с `Java 21`), финал — в `Java 25`.
+Можно запустить `java Hello.java` либо отдельно скомпилировать `javac --release 25 Hello.java` и выполнить `java Hello` на JDK 25. Возможность прошла четыре preview с 21 по 24. Код со вспомогательным `IO` в ранних preview зависит от конкретного релиза.
 
-**Итог:** меньше церемоний для маленьких программ; на больших проектах ничего не меняется — обычные классы работают как раньше.
+[JEP 512](https://openjdk.org/jeps/512)
 
 ## Q4. Что такое класс java.lang.IO и зачем он нужен?
 
-`java.lang.IO` — класс для простого консольного ввода-вывода, добавленный вместе с instance main methods (JEP 512). Как и другие типы `java.lang`, он доступен без импорта в любом исходном файле Java 25; его статические методы вызывают с префиксом `IO.`.
-
 ```java
-void main() {
-    String name = IO.readln("Как тебя зовут? ");
-    IO.println("Привет, " + name);
-}
-```
-
-Методы: `IO.println(...)`, `IO.print(...)`, `IO.readln(prompt)`.
-
-Смысл — не заставлять новичка сразу разбираться с `System.out.println` и `BufferedReader`/`Scanner`. Для реальных приложений по-прежнему используют `System.out`, логгеры и потоки.
-
-**Итог:** `IO` — учебный/скриптовый шорткат, а не замена `System.out` и логирования в проде.
-
-## Q5. (!) Что дают module import declarations (JEP 511)?
-
-Декларация `import module M;` импортирует **публичные top-level типы** из пакетов, которые модуль `M` экспортирует текущему модулю, а также из пакетов транзитивно читаемых модулей. Финал — в `Java 25`.
-
-```java
-import module java.base;
-
-// Теперь доступны без отдельных import:
-List<String> xs = new ArrayList<>();   // java.util
-var path = Path.of("/tmp");            // java.nio.file
-var bd = new BigDecimal("1.5");        // java.math
-```
-
-Особенности:
-
-- `import module java.base;` открывает доступ к `java.util`, `java.io`, `java.nio`, `java.math` и другим часто используемым пакетам одной строкой.
-- В compact source files (JEP 512) `java.base` импортируется неявно.
-- При конфликте имён (например `java.util.List` vs `java.awt.List`) нужно дописать обычный single-type import — он имеет приоритет.
-
-**Итог:** меньше «простыни» import'ов для прототипов и скриптов; в больших проектах удобнее точечные импорты для читаемости.
-
-## Q6. (!) Что разрешают flexible constructor bodies (JEP 513)?
-
-Раньше вызов `super(...)` или `this(...)` обязан был быть **первым** оператором конструктора. JEP 513 (финал в `Java 25`) разрешает выполнять операторы **до** него — так называемый пролог.
-
-```java
-class PositiveRange extends Range {
-    PositiveRange(int lo, int hi) {
-        if (lo < 0 || hi < 0)                 // валидация ДО super() — теперь легально
-            throw new IllegalArgumentException("negative");
-        int normalizedHi = Math.max(lo, hi);  // подготовка аргументов
-        super(lo, normalizedHi);
+// JDK 25. Hello.java целиком, запуск: java Hello.java
+// Стандартный ввод содержит строку "Лена", затем наступает EOF.
+class Hello {
+    public static void main(String[] args) {
+        String name = IO.readln("Имя? ");
+        IO.println(name);
+        IO.println(IO.readln() == null);
     }
 }
 ```
 
-Что можно в прологе:
+`java.lang.IO` доступен через обычный неявный импорт `java.lang.*`, в том числе в классе из примера. Он предоставляет статические методы `print(Object)`, `println(Object)`, `println()`, `readln()` и `readln(String)`. В примере после приглашения появится `Лена`, затем на новой строке `true`: второй вызов чтения встретит EOF. Результат относится к входному потоку, который действительно закрыт после первой строки.
 
-- Валидировать и преобразовывать аргументы до `super()/this()`.
-- Инициализировать поля **текущего** класса до вызова `super()` (чтобы суперкласс не видел значения по умолчанию при колбэках).
+В JDK 25 реализация использует стандартные потоки ввода и вывода, поэтому локальную фикстуру можно подать через stdin. В JDK 24 одноимённый preview-класс был в `java.io` и использовал `Console`. Для логирования на сервере обычно нужен логгер с уровнями и настройкой формата.
 
-Что **нельзя**: читать `this`, вызывать методы экземпляра или обращаться к полям суперкласса до `super()`.
+[JEP 512](https://openjdk.org/jeps/512) · [Javadoc IO в JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/IO.html)
 
-Зачем: убирает хак со статическими методами-обёртками для валидации аргументов конструктора и закрывает класс багов, когда переопределённый метод вызывается из конструктора суперкласса до инициализации полей.
+## Q5. (!) Что дают module import declarations (JEP 511)?
 
-**Итог:** валидацию и подготовку аргументов теперь пишут прямо в начале конструктора, до `super()`.
+```java
+// JDK 25, обычный класс на classpath. javac --release 25 Main.java
+// Затем раскомментируйте только строку import java.util.List и повторите.
+import module java.base;
+import module java.desktop;
+// import java.util.List;
+class Main {
+    public static void main(String[] args) {
+        List<String> names = new ArrayList<>();
+        names.add("Ada");
+        System.out.println(names);
+    }
+}
+```
+
+В первом варианте ссылка на `List` неоднозначна между `java.util.List` и `java.awt.List`. Во втором single-type import разрешает конфликт, `java Main` печатает `[Ada]`. Импорт пакета со звёздочкой также имеет приоритет над module import в JDK 25.
+
+`import module M;` даёт простые имена публичным классам и интерфейсам верхнего уровня в пакетах M, экспортируемых текущему модулю, и в доступных экспортированных пакетах, которые читаются благодаря транзитивным зависимостям M. Это подстановка имён для исходника. В именованном модуле проверка читаемости и декларации `requires` сохраняются. Закрытые пакеты и непубличные типы остаются недоступными.
+
+Compact source file неявно импортирует `java.base` на уровне модуля. Module imports были preview в JDK 23 и 24, финал в 25.
+
+[JEP 511](https://openjdk.org/jeps/511)
+
+## Q6. (!) Что разрешают flexible constructor bodies (JEP 513)?
+
+```java
+// JDK 25. Main.java целиком. Запуск: java Main.java
+class Base {
+    Base(int high) { System.out.println(high + ":" + low()); }
+    int low() { return -1; }
+}
+class Range extends Base {
+    private final int low;
+    Range(int low, int high) {
+        if (low < 0 || high < 0) throw new IllegalArgumentException();
+        int normalizedHigh = Math.max(low, high);
+        this.low = low;
+        super(normalizedHigh);
+    }
+    @Override int low() { return low; }
+}
+class Main {
+    public static void main(String[] args) { new Range(5, 3); }
+}
+```
+
+Вывод `5:5`. Пролог проверяет аргументы, вычисляет верхнюю границу и записывает `this.low`. Затем `Base` вызывает переопределённый `low()`, который читает уже установленное поле.
+
+До явного `super(...)` или `this(...)` можно выполнять операторы. Пролог и аргументы вызова находятся в early construction context. Доступ к строящемуся экземпляру ограничен. Исключение для полей самого класса действует только для простого присваивания полю без инициализатора в объявлении. Читать это поле, делать `low++`, вызывать методы экземпляра или обращаться к членам через `super` в прологе нельзя. Методы других, уже созданных объектов доступны. При делегировании через `this(...)` продолжают действовать правила definite assignment для `final`-полей.
+
+JDK 22 разрешил пролог как preview с более строгим запретом на работу с экземпляром. Запись в поля без инициализатора появилась во втором preview (JDK 23). Третий preview вышел в JDK 24, финал в 25.
+
+[JEP 447](https://openjdk.org/jeps/447) · [JEP 482](https://openjdk.org/jeps/482) · [JEP 513](https://openjdk.org/jeps/513)
 
 ## Q7. (!) Что такое scoped values (JEP 506) и чем они лучше ThreadLocal?
 
-`ScopedValue` передаёт данные по стеку вызовов без добавления параметров в каждый метод. Привязка значения неизменна в пределах области действия, но сам объект может быть изменяемым. Финал — в `Java 25`.
-
 ```java
-private static final ScopedValue<User> CURRENT_USER = ScopedValue.newInstance();
+// JDK 25, Main.java целиком. Запуск: java Main.java
+class Main {
+    private static final ScopedValue<String> USER = ScopedValue.newInstance();
+    static void show() { System.out.println(USER.get()); }
 
-ScopedValue.where(CURRENT_USER, user).run(() -> {
-    handleRequest();          // внутри:
-});
-// внутри handleRequest():  CURRENT_USER.get()
+    public static void main(String[] args) {
+        ScopedValue.where(USER, "Ada").run(() -> {
+            show();
+            ScopedValue.where(USER, "Lin").run(Main::show);
+            show();
+        });
+        System.out.println(USER.isBound());
+    }
+}
 ```
 
-Чем лучше `ThreadLocal`:
+Вывод по строкам: `Ada`, `Lin`, `Ada`, `false`. Привязка видна методам в динамической области `run` или `call`. Вложенная привязка временно затеняет внешнюю. При выходе область заканчивается даже по исключению. Вызов `get()` без привязки выбрасывает `NoSuchElementException`.
 
-| Аспект | `ThreadLocal` | `ScopedValue` |
-|---|---|---|
-| Привязка | можно менять через `set` | задаётся на время `run`/`call`, допускает вложенную привязку |
-| Завершение области | при повторном использовании потока часто нужен `remove` | привязка снимается при выходе из `run`/`call` |
-| Дочерние задачи | наследование зависит от используемого механизма | привязка передаётся задачам structured concurrency |
-| Область видимости | весь жизненный цикл потока | строго ограничена блоком `run/call` |
+Привязка неизменна в своей области, а переданный объект может быть изменяемым. У `ThreadLocal` есть `set` и `remove`, поэтому при обработке нескольких запросов на одном потоке очистку обычно организуют явно. StructuredTaskScope на JDK 25 захватывает привязки при открытии scope и передаёт их своим дочерним задачам. Обычный `Thread.start` и отправка задания в произвольный executor такой передачи не обещают.
 
-Особенно хорошо сочетается со structured concurrency: дочерние задачи автоматически видят scoped value родителя.
+Scoped Values были incubator в JDK 20, preview в 21–24 и стандартным API стали в 25. Scope из StructuredTaskScope в 25 по-прежнему требует preview.
 
-**Итог:** `ScopedValue` полезен для ограниченного по времени контекста запроса, в том числе с виртуальными потоками. Он предотвращает забытое снятие привязки, но не делает переданный объект неизменяемым.
+[JEP 506](https://openjdk.org/jeps/506) · [Javadoc ScopedValue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html)
 
 ## Q8. Какой статус у structured concurrency в Java 25?
 
-Structured concurrency (`StructuredTaskScope`) в `Java 25` **всё ещё preview** (JEP 505, пятый раунд) — несмотря на то, что API существует с `Java 19`. Для использования нужен `--enable-preview`.
-
-Идея: группа параллельных подзадач рассматривается как единая единица работы — если упала одна, остальные отменяются; область их жизни ограничена блоком.
-
 ```java
-try (var scope = StructuredTaskScope.open()) {
-    var user  = scope.fork(() -> fetchUser());
-    var order = scope.fork(() -> fetchOrder());
-    scope.join();                       // ждём завершения группы или сообщает о сбое
-    return new Response(user.get(), order.get());
-}                                       // close дожидается оставшихся задач
+// JDK 25. Main.java, компиляция: javac --enable-preview --release 25 Main.java
+// Запуск: java --enable-preview Main
+import java.util.concurrent.StructuredTaskScope;
+class Main {
+    public static void main(String[] args) throws InterruptedException {
+        try (var scope = StructuredTaskScope.open()) {
+            var user = scope.fork(() -> "Ada");
+            var order = scope.fork(() -> 42);
+            scope.join();
+            System.out.println(user.get() + ":" + order.get());
+        }
+    }
+}
 ```
 
-В 25 API заметно переработали (фабрики `open(...)`, joiner'ы вместо подклассов), поэтому финализацию отложили.
+Это пятый preview. Incubator был в JDK 19 и 20, первый preview в 21. Показанная фабрика `open()` без аргументов использует политику успеха всех подзадач. Здесь результат `Ada:42`. Если подзадача завершилась исключением, scope отменяет незавершённые подзадачи через прерывание и `join()` сообщает о сбое через `StructuredTaskScope.FailedException`. Политика зависит от выбранного `Joiner`: возможен, например, возврат первого успешного результата. `close()` дожидается окончания потоков подзадач, поэтому зависшая задача, которая игнорирует прерывание, может задержать выход из блока.
 
-**Итог:** structured concurrency — мощный инструмент, но в 25 это preview; на проде LTS его пока не закладывают без `--enable-preview`.
+Для preview исходник компилируют компилятором JDK 25 с указанными флагами и запускают на том же feature release. В JDK 24 был другой API с публичными конструкторами и политиками в подклассах.
+
+[JEP 505](https://openjdk.org/jeps/505)
 
 ## Q9. (!) Почему в Java 24 виртуальные потоки перестали пиниться на synchronized (JEP 491)?
 
-До `Java 24`, если виртуальный поток заходил в блок `synchronized` и **блокировался** внутри (например на I/O), он **пинил** (pinning) свой carrier-поток платформы: тот не мог обслуживать другие виртуальные потоки. При массовом использовании `synchronized` это сводило на нет выгоду виртуальных потоков.
-
-JEP 491 (`Java 24`) переработал реализацию монитора так, что виртуальный поток может **отмонтироваться** от carrier даже находясь внутри `synchronized`.
-
-Последствия:
-
-- Больше **не нужно** срочно переписывать `synchronized` на `ReentrantLock` ради виртуальных потоков.
-- Пиннинг всё ещё возможен в других случаях: native-кадры (JNI) и `Object.wait` в некоторых ситуациях.
-
 ```java
-// До Java 24 это пинило carrier; с 24 — нет:
-synchronized (lock) {
-    blockingIoCall();   // виртуальный поток спокойно отмонтируется
+// Сравниваем OpenJDK HotSpot 22 и 24, без preview.
+// Первый виртуальный поток удерживает обычный монитор в Thread.sleep.
+// Нативных и FFM-кадров в вызывающем стеке нет.
+class Main {
+    public static void main(String[] args) throws InterruptedException {
+        Object lock = new Object();
+        Thread worker = Thread.startVirtualThread(() -> {
+            synchronized (lock) {
+                try {
+                    Thread.sleep(100);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        });
+        worker.join();
+    }
 }
 ```
 
-**Итог:** с `Java 24` блокировка внутри `synchronized` не пинит carrier. Другие причины пиннинга нужно разбирать отдельно.
+В JDK 22 внутри `synchronized` сон может застать виртуальный поток закреплённым на carrier. В JDK 24 ожидание из примера допускает отмонтирование при удержании монитора. Монитор остаётся у виртуального потока: конкурент, которому нужен тот же `lock`, ждёт его освобождения. JEP 491 также меняет ожидание захвата монитора и `Object.wait()` с повторным захватом монитора.
+
+Причины pinning сохранились, например нативный или FFM-вызов с колбэком в Java, который блокируется. Для диагностики в JDK 24 используется JFR-событие `jdk.VirtualThreadPinned`. Выбор между `synchronized` и `ReentrantLock` теперь определяют требования к блокировке, например прерываемое ожидание и таймаут.
+
+[JEP 491](https://openjdk.org/jeps/491)
 
 ## Q10. (!) Что такое stream gatherers (JEP 485) и какие есть встроенные?
 
-`Stream.gather(Gatherer)` — новая **промежуточная** операция, которая относится к intermediate-операциям так же, как `collect(Collector)` к терминальным. Финал — в `Java 24` (preview с 22).
-
-Она позволяет писать собственные stateful-операции (окна, группировки, scan), которых не хватало в стандартном API.
-
 ```java
+// JDK 24, Main.java целиком. Запуск: java Main.java
 import java.util.stream.Gatherers;
-
-// Скользящие окна по 3:
-List<List<Integer>> windows =
-    Stream.of(1,2,3,4,5).gather(Gatherers.windowSliding(3)).toList();
-// [[1,2,3],[2,3,4],[3,4,5]]
-```
-
-Встроенные гейзереры (`java.util.stream.Gatherers`):
-
-- `windowFixed(n)` — непересекающиеся окна по `n`.
-- `windowSliding(n)` — скользящие окна.
-- `fold(init, fn)` — свёртка в один результат.
-- `scan(init, fn)` — накопительная свёртка (промежуточные суммы).
-- `mapConcurrent(limit, fn)` — параллельный `map` с ограничением конкурентности (через виртуальные потоки).
-
-Кастомный гейзерер обязательно задаёт `integrator` (обрабатывает элемент и передаёт 0..N результатов downstream). `initializer`, `finisher` и `combiner` добавляют, когда они нужны для состояния, завершения или параллельного выполнения.
-
-**Итог:** gatherers закрывают пробел между `map/filter` и `Collectors` — теперь любую stateful-логику можно встроить в середину стрима.
-
-## Q11. Что такое Class-File API (JEP 484) и что он заменяет?
-
-`java.lang.classfile` — стандартный API для парсинга, генерации и трансформации `.class`-файлов. Финал — в `Java 24`.
-
-Внутри JDK он заменяет встроенную копию **ASM**: раньше JDK тащил собственную версию ASM, которая отставала от формата class-file при каждом релизе. Теперь генерация байткода эволюционирует вместе с платформой.
-
-```java
-ClassFile.of().build(ClassDesc.of("Hello"), cb -> cb
-    .withMethodBody("main", MethodTypeDesc.of(CD_void, CD_String.arrayType()),
-        ACC_PUBLIC | ACC_STATIC, code -> code.return_()));
-```
-
-Кому полезно: авторам фреймворков, агентов, инструментов байткод-манипуляции (Spring, Hibernate, Mockito, билд-плагины) — стандартный API вместо сторонних ASM/Byte Buddy для базовых задач.
-
-**Итог:** `Class-File API` — официальная замена ASM внутри JDK, синхронизированная с форматом байткода.
-
-## Q12. Что такое unnamed variables и patterns (JEP 456)?
-
-`_` (нижнее подчёркивание) обозначает переменную или паттерн, который нужен **структурно**, но чьё значение не используется. Финал — в `Java 22` (preview-имя JEP 443 в `Java 21`).
-
-```java
-// Неиспользуемая переменная исключения:
-try { risky(); } catch (NumberFormatException _) { return -1; }
-
-// Неиспользуемая переменная цикла / ресурс ради side-effect:
-for (var _ : items) count++;
-
-// Неиспользуемый компонент при деконструкции record:
-if (p instanceof Point(int x, _)) use(x);
-```
-
-Зачем: подавляет предупреждения «unused variable», делает намерение явным и позволяет в `switch` объединять ветки, где часть компонентов не нужна. С `Java 9` одиночный `_` запрещён как обычный идентификатор — JEP 456 переиспользует его в новом смысле.
-
-**Итог:** `_` = «мне нужен слот, но не значение»; чище, чем фиктивные имена вроде `ignored`.
-
-## Q13. Что такое Foreign Function & Memory API (JEP 454) и чем он лучше JNI?
-
-FFM API (`java.lang.foreign`) позволяет вызывать нативный код и работать с off-heap памятью **без** JNI-обвязки на C. Финал — в `Java 22` (после нескольких incubator/preview).
-
-Ключевые типы:
-
-- `MemorySegment` — безопасный доступ к нативной/off-heap памяти с границами.
-- `Arena` — детерминированное управление временем жизни памяти.
-- `Linker` + `MethodHandle` — вызов C-функций по сигнатуре.
-
-```java
-try (Arena arena = Arena.ofConfined()) {
-    MemorySegment cString = arena.allocateFrom("hello");
-    MethodHandle strlen = Linker.nativeLinker().downcallHandle(
-        Linker.nativeLinker().defaultLookup().find("strlen").get(),
-        FunctionDescriptor.of(JAVA_LONG, ADDRESS));
-    long len = (long) strlen.invoke(cString);
+import java.util.stream.Stream;
+class Main {
+    public static void main(String[] args) {
+        var windows = Stream.of(1, 2, 3, 4, 5).gather(Gatherers.windowSliding(3));
+        System.out.println(windows.toList());
+    }
 }
 ```
 
-Чем лучше JNI:
+`gather` возвращает `Stream` и является промежуточной операцией. `toList()` запускает обработку: вывод `[[1, 2, 3], [2, 3, 4], [3, 4, 5]]`. `collect` тоже принимает стратегию, но является терминальной операцией. Gatherers были preview в JDK 22 и 23 и стали стандартными в 24.
 
-- Не нужно писать C-код и собирать нативную библиотеку-обёртку.
-- Безопасность памяти: границы сегментов, контроль времени жизни через `Arena`.
-- Не нужна JNI-обвязка на C; производительность зависит от конкретного вызова и способа связывания.
+- `windowFixed(n)` строит непересекающиеся окна, последнее может быть неполным.
+- `windowSliding(n)` сдвигает окно по элементам. Для непустого входа короче окна вернёт одно неполное окно.
+- `fold(init, fn)` выводит итог свёртки, `scan(init, fn)` выводит промежуточный итог после каждого элемента.
+- `mapConcurrent(limit, fn)` выполняет mapper на виртуальных потоках с указанной верхней границей конкурентности и сохраняет encounter order выходов.
 
-**Итог:** FFM — современная замена JNI: чистый Java-код для интеропа с нативными библиотеками.
+Свой `Gatherer` задаёт `integrator` для обработки очередного элемента и передачи результатов downstream. `initializer` создаёт состояние. `finisher` может отправить остаток, а `combiner` нужен, когда состояния раздельно обработанных частей можно объединять.
+
+[JEP 485](https://openjdk.org/jeps/485) · [Javadoc Gatherers](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherers.html)
+
+## Q11. Что такое Class-File API (JEP 484) и что он заменяет?
+
+```java
+// JDK 24. Main.java целиком. Запуск: java Main.java
+import java.lang.classfile.ClassFile;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
+import static java.lang.constant.ConstantDescs.*;
+
+class Main {
+    public static void main(String[] args) {
+        var api = ClassFile.of();
+        byte[] bytes = api.build(ClassDesc.of("Hello"), cb -> cb
+            .withMethodBody("main", MethodTypeDesc.of(CD_void, CD_String.arrayType()),
+                ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC, code -> code.return_()));
+        System.out.println(api.parse(bytes).methods().getFirst().methodName().stringValue());
+    }
+}
+```
+
+`java.lang.classfile` разбирает, генерирует и трансформирует файлы классов. Здесь код создаёт байты класса и извлекает имя метода `main`, даже если класс Hello никогда не загружался.
+
+Формат class file и платформенный API развиваются вместе. Для инструментов JDK он стал путём замены внутренней копии ASM. Миграция отдельных компонентов происходит отдельно от финализации API. Сторонние библиотеки могут продолжать использовать ASM или Byte Buddy. Рефлексия работает с уже загруженными классами и решает другую задачу.
+
+Два preview вышли в JDK 22 и 23. Начиная с JDK 24 пример работает без флагов preview.
+
+[JEP 484](https://openjdk.org/jeps/484)
+
+## Q12. Что такое unnamed variables и patterns (JEP 456)?
+
+```java
+// JDK 22. Main.java целиком. Запуск: java Main.java
+import java.util.List;
+class Main {
+    record Point(int x, int y) {}
+
+    static int parse(String s) {
+        try { return Integer.parseInt(s); }
+        catch (NumberFormatException _) { return -1; }
+    }
+
+    public static void main(String[] args) {
+        int count = 0;
+        for (var _ : List.of("a", "b")) count++;
+        Object p = new Point(4, 9);
+        if (p instanceof Point(int x, _)) {
+            System.out.println(count + ":" + x + ":" + parse("bad"));
+        }
+    }
+}
+```
+
+Вывод `2:4:-1`. В `catch` и enhanced `for` подчёркивание объявляет переменную без имени. В record pattern `Point(int x, _)` оно сопоставляет компонент произвольного значения без привязки имени. Доступ к `x` сохраняется. Читать `_` как переменную нельзя, и его можно повторить там, где допустимы безымянные переменные или паттерны.
+
+С JDK 9 одиночный `_` перестал быть обычным идентификатором. Для JDK 21 нужен `javac --enable-preview --release 21 Main.java` и `java --enable-preview Main`. В JDK 22 возможность стандартная.
+
+[JEP 443](https://openjdk.org/jeps/443) · [JEP 456](https://openjdk.org/jeps/456)
+
+## Q13. Что такое Foreign Function & Memory API (JEP 454) и чем он лучше JNI?
+
+```java
+// JDK 22, macOS AArch64, LP64. Файл Main.java целиком.
+// Запуск: java --enable-native-access=ALL-UNNAMED Main.java
+import java.lang.foreign.*;
+import static java.lang.foreign.ValueLayout.*;
+
+class Main {
+    public static void main(String[] args) throws Throwable {
+        var linker = Linker.nativeLinker();
+        try (var arena = Arena.ofConfined()) {
+            var text = arena.allocateFrom("hello");
+            var strlen = linker.downcallHandle(
+                linker.defaultLookup().find("strlen").orElseThrow(),
+                FunctionDescriptor.of(JAVA_LONG, ADDRESS));
+            System.out.println((long) strlen.invokeExact(text));
+        }
+    }
+}
+```
+
+Вывод `5`. В данном ABI `size_t` у `strlen` соответствует 64-битной целочисленной раскладке. Для другого ABI тип результата нужно проверить. `allocateFrom` размещает строку с нулевым терминатором. `Linker` строит `MethodHandle` по адресу символа и описанию сигнатуры. Флаг native access разрешает restricted downcall из unnamed module. Именованному модулю указывают его имя.
+
+`MemorySegment` проверяет границы и срок жизни на стороне Java. Доступ к сегменту из `Arena.ofConfined()` после закрытия запрещён, как и доступ из чужого потока. При этом время жизни зависит от выбранной arena: `Arena.ofAuto()` управляется автоматически. Нативная функция выполняется по своему контракту. FFM не проверяет ABI за разработчика и не ограждает C-код от ошибок доступа. Для вызова существующей C-функции в примере не нужна JNI-обёртка. Выигрыш в производительности требует измерений.
+
+FFM прошёл стадии incubator и preview. Начиная с JDK 22 API стандартный, `--enable-preview` для него не требуется.
+
+[JEP 454](https://openjdk.org/jeps/454)
 
 ## Q14. (!) Что дают compact object headers (JEP 519)?
 
-`Compact Object Headers` уменьшают заголовок объекта в HotSpot с 96–128 бит до **64 бит** на 64-битных платформах. Production-фича в `Java 25` (была экспериментальной в 24).
-
 ```bash
-java -XX:+UseCompactObjectHeaders -jar app.jar
+# 64-битные сборки OpenJDK HotSpot с поддержкой compact headers.
+# Сравните JDK 24 и JDK 25. Для обоих заданы 8 байт выравнивания.
+# В первом запуске нет -XX:+UnlockExperimentalVMOptions.
+java -XX:ObjectAlignmentInBytes=8 -XX:+UseCompactObjectHeaders -version
 ```
 
-Эффект:
+В JDK 24 compact headers экспериментальны. Сначала указывают `-XX:+UnlockExperimentalVMOptions`, затем `-XX:+UseCompactObjectHeaders`. В JDK 25 вторую опцию можно применять самостоятельно. По умолчанию в 25 сохраняется обычная раскладка.
 
-- Меньше памяти на заголовки объектов; выигрыш по heap зависит от состава объектов и выравнивания.
-- Лучше cache locality → иногда выше throughput.
+На поддерживаемом 64-битном HotSpot compact headers сокращают типичный заголовок с 96–128 бит до 64 бит, упаковывая указатель на класс в mark word. Размер всего объекта зависит от полей, специальных данных объекта, например длины массива, и выравнивания. Если обе раскладки округляются до одного размера, heap на таких объектах не уменьшится. Эффект по памяти и throughput измеряют на типичном профиле объектов.
 
-Это часть проекта Lilliput. Особенно заметно на приложениях с миллионами мелких объектов (кэши, доменные модели, графы).
-
-**Итог:** одной JVM-опцией можно ощутимо сократить потребление памяти без правок кода.
+[JEP 450](https://openjdk.org/jeps/450) · [JEP 519](https://openjdk.org/jeps/519)
 
 ## Q15. Что такое Generational Shenandoah (JEP 521)?
 
-`Generational Shenandoah` добавляет **поколенческий** режим в GC `Shenandoah`: молодые и старые объекты собираются раздельно. Финал — в `Java 25`.
-
-Зачем поколения: большинство объектов умирают молодыми (weak generational hypothesis). Раздельный сбор молодого поколения дешевле и чаще, что снижает частоту дорогих полных циклов и общее давление на GC.
-
 ```bash
+# OpenJDK HotSpot 25 на платформе, где в сборке есть Shenandoah.
+# У сервиса много короткоживущих объектов и большой долгоживущий кэш.
+# Сравните два запуска при одинаковой нагрузке и размере heap.
+java -XX:+UseShenandoahGC -jar app.jar
 java -XX:+UseShenandoahGC -XX:ShenandoahGCMode=generational -jar app.jar
 ```
 
-Это повторяет путь `ZGC`, который стал поколенческим по умолчанию в `Java 23`. Shenandoah проектируется для коротких пауз; фактические паузы и нагрузку на CPU нужно проверять на своём приложении.
+В первой команде Shenandoah работает в однопоколенческом режиме. Во второй включается generational mode. Он позволяет чаще собирать молодое поколение и при этом реже выполнять работу по старому. Если основная масса объектов живёт недолго, это может снизить объём работы GC. Контракт по CPU, throughput или длительности пауз из выбора режима не следует: измеряйте их на одинаковой нагрузке.
 
-**Итог:** поколенческий режим может уменьшить работу GC для потоков с большим числом недолговечных объектов; в Java 25 он включается отдельно.
+Этот режим был экспериментальным в JDK 24. Для него перед флагом выбора режима требовался `-XX:+UnlockExperimentalVMOptions`. В JDK 25 он стал product feature, при этом значение по умолчанию не сменилось. Поддержка самого сборщика зависит от сборки HotSpot.
+
+[JEP 404](https://openjdk.org/jeps/404) · [JEP 521](https://openjdk.org/jeps/521)
 
 ## Q16. Что произошло с ZGC в Java 23–24?
 
-`ZGC` прошёл два шага:
+```bash
+# Отдельные старты на HotSpot JDK 22, 23 и 24 с поддержкой ZGC.
+# Каждый раз проверьте запуск по умолчанию для ZGC и явный минус.
+java -XX:+UseZGC -Xlog:gc+init -version
+java -XX:+UseZGC -XX:-ZGenerational -Xlog:gc+init -version
+```
 
-- **`Java 23` (JEP 474):** generational-режим стал **режимом по умолчанию**. Раньше включали явно через `-XX:+ZGenerational`.
-- **`Java 24` (JEP 490):** non-generational режим **удалён** полностью. Опция `-XX:-ZGenerational` больше не нужна и не поддерживается.
+- **JDK 22:** при `-XX:+UseZGC` без второго флага используется non-generational ZGC. `-XX:+ZGenerational` включает поколенческий режим.
+- **JDK 23:** при выборе ZGC поколенческий режим становится дефолтным. Минус пока переключает на deprecated non-generational режим.
+- **JDK 24:** non-generational реализацию удалили. Оба знака `ZGenerational` дают предупреждение obsolete, выбор режима игнорируется. Поддерживаемый ZGC работает только в generational mode.
 
-Зачем: поддерживать две реализации (gen и non-gen) дорого, а поколенческий режим лучше использует типичное распределение времени жизни объектов.
+В JDK 25 HotSpot по-прежнему принимает устаревший флаг с предупреждением. Удалить его можно, сохранив явный `-XX:+UseZGC` там, где он нужен. Выбор режима ZGC зависит от версии, выбор самого GC зависит от настроек JVM.
 
-Влияние на миграцию: флаг `-XX:±ZGenerational` больше не выбирает режим. В Java 25 HotSpot принимает его как obsolete, выводит предупреждение и продолжает запуск. Флаг лучше удалить из конфигурации.
-
-**Итог:** с `Java 24` `ZGC` — только generational; старые ZGC-флаги поколения надо вычистить из конфигов.
+[JEP 474](https://openjdk.org/jeps/474) · [JEP 490](https://openjdk.org/jeps/490)
 
 ## Q17. Что такое AOT class loading / Project Leyden (JEP 483)?
 
-`Ahead-of-Time Class Loading & Linking` (JEP 483, `Java 24`) — первый шаг проекта **Leyden**, цель которого ускорить старт JVM. Тренировочный запуск записывает конфигурацию загруженных и связанных классов; отдельный шаг создаёт AOT-кэш для последующих запусков.
-
 ```bash
-# 1) тренировочный прогон — записываем конфигурацию
+# OpenJDK HotSpot 24. Один и тот же локальный app.jar во всех командах.
+# Приложение выполняет учебный запрос и само завершается; JAR не меняется.
 java -XX:AOTMode=record -XX:AOTConfiguration=app.aotconf -jar app.jar
-# 2) создаём кэш по записанной конфигурации
 java -XX:AOTMode=create -XX:AOTConfiguration=app.aotconf -XX:AOTCache=app.aot -jar app.jar
-# 3) используем кэш
 java -XX:AOTCache=app.aot -jar app.jar
 ```
 
-Кэш может ускорить старт и time-to-first-request; выигрыш зависит от приложения и состава кэша. Приложение остаётся на HotSpot JVM с JIT, в отличие от нативного образа GraalVM Native Image.
+JEP 483 добавил в JDK 24 AOT class loading and linking. Первый запуск наблюдает за загрузкой и связыванием классов и записывает конфигурацию `app.aotconf`. Второй создаёт AOT cache `app.aot` на её основе. Третий стартует на HotSpot, где кэшированные классы доступны в загруженном и связанном виде. JVM и JIT продолжают работать. Кэш привязан к совместимой конфигурации запуска, артефактам и сборке JDK. Эффект зависит от того, какую часть пути старта покрыл тренировочный запуск.
 
-**Итог:** AOT-кэш помогает сократить время старта HotSpot после записи конфигурации и отдельного создания кэша.
+JDK 25 добавил сокращённую команду для первых двух шагов `java -XX:AOTCacheOutput=app.aot -jar app.jar`. Это управление кэшем HotSpot, у GraalVM Native Image другой артефакт и модель развертывания.
+
+[JEP 483](https://openjdk.org/jeps/483) · [JEP 514](https://openjdk.org/jeps/514)
 
 ## Q18. Что такое Key Derivation Function API (JEP 510)?
 
-`KDF API` (`javax.crypto.KDF`) — стандартный API для функций деривации ключей: получения дополнительных ключей из секрета и контекста. Финал — в `Java 25`.
-
 ```java
+// JDK 25, поставщик с HKDF-SHA256. Фрагмент внутри метода.
+// secret, salt и info заданы как byte[]; secret получен от протокола.
 KDF hkdf = KDF.getInstance("HKDF-SHA256");
 AlgorithmParameterSpec params = HKDFParameterSpec.ofExtract()
     .addIKM(secret).addSalt(salt).thenExpand(info, 32);
 SecretKey derived = hkdf.deriveKey("AES", params);
 ```
 
-Поддерживает HKDF (RFC 5869) и расширяем под другие KDF. Раньше HKDF приходилось тащить из BouncyCastle или писать руками — теперь это часть платформы и важная основа для протоколов (TLS 1.3, гибридные post-quantum схемы).
+Входом служит исходный ключевой материал `secret`, соль и контекст `info`. В примере стандартный провайдер выводит 32 байта материала и возвращает `SecretKey` с алгоритмом AES. Для сборки фрагмента нужны импорты `javax.crypto.KDF`, `javax.crypto.SecretKey`, `javax.crypto.spec.HKDFParameterSpec` и `java.security.spec.AlgorithmParameterSpec`. Для генерации асимметричной пары нужен `KeyPairGenerator`. Параметры и алгоритм KDF в приложении определяет протокол. HKDF рассчитан на исходный ключевой материал и не заменяет специализированную функцию хеширования паролей.
 
-**Итог:** деривация ключей теперь стандартизирована в JDK — меньше зависимости от сторонних крипто-библиотек.
+KDF был preview в JDK 24 ([JEP 478](https://openjdk.org/jeps/478)) и стал стандартным в JDK 25 ([JEP 510](https://openjdk.org/jeps/510)). API расширяем через провайдеры. Для JDK 25 с подходящим провайдером preview-флаги не нужны.
+
+[Javadoc KDF](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/KDF.html)
 
 ## Q19. Какие post-quantum алгоритмы добавили в Java 24 (ML-KEM, ML-DSA)?
 
-В `Java 24` добавили два квантово-устойчивых алгоритма, стандартизированных NIST:
+```text
+Тестовый стенд работает на JDK 24 со штатными провайдерами OpenJDK.
+У протокола две роли: получить общий секрет для сеанса и проверить подпись
+сообщения открытым ключом. Для каждой роли требуется выбрать добавленный
+в этом выпуске стандартный алгоритм и соответствующий Java API.
+```
 
-- **ML-KEM** (JEP 496) — Module-Lattice Key Encapsulation Mechanism (NIST FIPS 203). Механизм инкапсуляции ключей — постквантовая замена обмена ключами (вместо/в дополнение к ECDH).
-- **ML-DSA** (JEP 497) — Module-Lattice Digital Signature Algorithm (NIST FIPS 204). Постквантовые цифровые подписи.
+- **ML-KEM**, FIPS 203, это механизм инкапсуляции ключей. Пара ключей создаётся через `KeyPairGenerator`, инкапсуляция и декапсуляция доступны через `javax.crypto.KEM`. Получившаяся сторонам общая секретная величина используется согласно протоколу.
+- **ML-DSA**, FIPS 204, это алгоритм цифровой подписи. Подпись и проверка доступны через `java.security.Signature`. Пара ключей создаётся через `KeyPairGenerator`.
 
-Зачем: угроза «harvest now, decrypt later» — зашифрованный сегодня классической криптографией трафик могут расшифровать в будущем квантовым компьютером. Эти алгоритмы доступны через стандартные `KeyPairGenerator`/`KEM`/`Signature`.
+Обе реализации доставлены в JDK 24 без preview. Наличие примитивов в JDK само по себе не включает постквантовый режим в TLS или любом другом протоколе. Его использование и совместимость со второй стороной зависят от реализации и конфигурации протокола. Подключение устойчивого к квантовым атакам механизма установления общего секрета помогает снизить риск будущего раскрытия записанного трафика.
 
-**Итог:** JDK получил готовые NIST-стандартизированные post-quantum примитивы для защиты от будущих квантовых атак.
+[JEP 496](https://openjdk.org/jeps/496) · [JEP 497](https://openjdk.org/jeps/497)
 
 ## Q20. Что случилось со String Templates и почему их убрали?
 
-`String Templates` (интерполяция строк) были preview в `Java 21` (JEP 430) и вторым preview в `Java 22` (JEP 459), после чего их **отозвали** — в `Java 23` и далее их нет даже как preview.
-
-Причина: предложение для третьего preview-раунда в Java 23 отозвали; дизайн требовал дальнейшей переработки.
-
 ```java
-// Так было в preview Java 21–22 (СЕЙЧАС НЕ РАБОТАЕТ):
-String msg = STR."Привет, \{name}!";
+// Main.java целиком. Проверяем на JDK 22 и 23, каждый своим javac.
+// Для каждого N: javac --enable-preview --release N Main.java
+// После успешной компиляции: java --enable-preview Main
+class Main {
+    public static void main(String[] args) {
+        String name = "Ada";
+        System.out.println(STR."Привет, \{name}!");
+    }
+}
 ```
 
-Практический вывод для собеседования: в современной Java **нет** встроенной интерполяции строк. Используют `String.format`, `MessageFormat`, конкатенацию или `StringBuilder`.
+На JDK 22 с preview компилируется и печатает `Привет, Ada!`. На JDK 23 с preview этот исходник не компилируется. JDK 21 и 22 получили первый и второй preview. Предложение третьего preview отозвали, чтобы переработать дизайн. JDK 23–25 вышли без String Templates.
 
-**Итог:** String Templates — пример preview-фичи, которую убрали; не закладывайтесь на неё, в 23+ её нет.
+При миграции этот конкретный случай можно переписать как `"Привет, " + name + "!"` или `"Привет, %s!".formatted(name)`. Preview class files требуют matching feature release и соответствующего флага запуска, поэтому перенос включает пересборку исходников. Для прежних пользовательских processors следует отдельно перепроверять их контракт.
+
+[JEP 430](https://openjdk.org/jeps/430) · [JEP 459](https://openjdk.org/jeps/459) · [JEP 465](https://openjdk.org/jeps/465) · [Обсуждение Amber](https://mail.openjdk.org/pipermail/amber-spec-experts/2024-April/004106.html)
 
 ## Q21. Что означает deprecation memory-access методов sun.misc.Unsafe (JEP 471)?
 
-В `Java 23` методы доступа к памяти в `sun.misc.Unsafe` помечены **deprecated for removal**. Это легаси-API, которым годами пользовались библиотеки (off-heap буферы, сериализация, конкурентные структуры) в обход публичного API.
+```text
+Библиотека поддерживает JDK 23–25. В одном месте ей нужен атомарный CAS
+для элемента обычного int[], в другом нужен локальный off-heap буфер
+с явным завершением времени жизни. Старые операции используют
+memory-access методы sun.misc.Unsafe. Какой публичный API подходит в каждом месте?
+```
 
-Чем заменять:
+При компиляции на JDK 23 методы доступа к памяти `sun.misc.Unsafe` помечены deprecated for removal. Начиная с JDK 24 по умолчанию первый их вызов вызывает предупреждение в рантайме. В JDK 25 этот режим сохраняется. `--sun-misc-unsafe-memory-access=debug` помогает найти место обращения с трассировкой. В пределах JDK 23–25 сами методы сохраняются.
 
-- **VarHandle** (`java.lang.invoke`) — для атомарных операций над полями/массивами (on-heap).
-- **FFM API** (`java.lang.foreign`, JEP 454) — для off-heap памяти.
+Для CAS на `int[]` можно получить `MethodHandles.arrayElementVarHandle(int[].class)` и применять `compareAndSet(array, index, expected, update)`. Для off-heap буфера подходит FFM: `Arena.ofConfined()` с try-with-resources, `arena.allocate(...)`, доступ к `MemorySegment` с выбранным `ValueLayout`. Для переноса важно сверить ширину и выравнивание доступа, границы памяти и гарантии упорядочивания.
 
-Зачем: эти методы дают доступ к памяти без гарантий публичных API и мешают развитию JVM. Миграция зависит от вида операции и возможностей поддерживаемой версии Java.
-
-**Итог:** библиотекам пора мигрировать с `Unsafe` на `VarHandle` + FFM; в будущих релизах memory-методы `Unsafe` уберут.
+[JEP 471](https://openjdk.org/jeps/471) · [JEP 498](https://openjdk.org/jeps/498)
 
 ## Q22. (!) Как мигрировать с Java 21 на Java 25: на что смотреть?
 
-`Java 25` — следующая LTS после `Java 21`. Перед миграцией проверьте используемые API, флаги и зависимости:
-
-- **ZGC-флаги:** убрать `-XX:±ZGenerational`: в 25 они дают предупреждение и игнорируются, поскольку non-generational режим удалён.
-- **String Templates:** если использовали preview-интерполяцию `STR."..."` из 21 — её больше нет, переписать на `String.format`/конкатенацию.
-- **Пиннинг виртуальных потоков:** пересмотреть обходные пути, добавленные только из-за пиннинга на `synchronized` (JEP 491). Не менять выбранную блокировку без проверки её семантики.
-- **`sun.misc.Unsafe`:** проверить зависимости на deprecated memory-методы; планировать миграцию на `VarHandle`/FFM.
-- **Новые возможности (опционально):** измерить эффект `-XX:+UseCompactObjectHeaders` на своей нагрузке; рассмотреть `ScopedValue` для контекста с ограниченной областью действия.
-- **Preview-фичи:** structured concurrency и primitive patterns в 25 всё ещё требуют `--enable-preview` — на проде не включать без причины.
-
 ```bash
-# Полезно прогнать для поиска проблемных API:
-jdeprscan --release 25 app.jar
-jdeps --jdk-internals app.jar
+# У сервиса на JDK 21 выбран non-generational ZGC.
+# Сервис переносится на OpenJDK HotSpot 25 с поддержкой ZGC.
+# Все прочие параметры и окружение совместимы. Проверяем старт JVM:
+java -XX:+UseZGC -XX:-ZGenerational -version
 ```
 
-**Итог:** план миграции зависит от используемых библиотек и preview-возможностей. Старый флаг ZGC стоит удалить, но сам по себе в Java 25 он не останавливает запуск.
+В HotSpot 25 команда печатает предупреждение, что опция `ZGenerational` игнорируется, и завершается штатно. Если заменить минус на плюс, предупреждение сохраняется. Для миграции уберите оба варианта из конфигураций, оставив `-XX:+UseZGC` при намеренном выборе ZGC. Изменение режима GC требует замеров пауз, throughput и потребления памяти. Локальная проверка `-version` подтверждает только прием флагов.
+
+Перед переносом пересоберите приложение на целевой версии, если использовались preview API или синтаксис. Проверьте зависимости на обращения к внутренним API и запускайте штатные тесты с нужными опциями. Для статической проверки JAR на конечном JDK подходят `jdeps --jdk-internals app.jar` и `jdeprscan --release 25 app.jar`. Эти отчёты не заменяют проверку рефлексивных вызовов и предупреждений в конкретном запуске. Отдельно проверьте совместимость CI/сборки и маршруты исполнения, использующие native access, агенты или виртуальные потоки.
+
+При пересмотре обхода pinning сохраните исходную семантику блокировок. Scoped Values и compact headers можно оценивать отдельно от обязательных шагов миграции.
+
+[JEP 490](https://openjdk.org/jeps/490) · [Oracle JDK 25 Migration Guide](https://docs.oracle.com/en/java/javase/25/migrate/)
 
 ---
 
