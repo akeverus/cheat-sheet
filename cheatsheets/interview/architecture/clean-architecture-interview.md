@@ -15,7 +15,7 @@ aliases:
 prerequisites:
   - "[[clean-architecture]]"
 next: []
-updated: "2026-11-09"
+updated: "2026-12-13"
 ---
 # Вопросы на собеседовании: Чистая архитектура
 
@@ -34,6 +34,14 @@ updated: "2026-11-09"
 - [ArchUnit User Guide](https://www.archunit.org/userguide/html/000_Index.html) — правила зависимостей.
 - [Robert C. Martin: Screaming Architecture](https://blog.cleancoder.com/uncle-bob/2011/09/30/Screaming-Architecture.html) — структура по предметной области.
 - [Jimmy Bogard: Vertical Slice Architecture](https://www.jimmybogard.com/vertical-slice-architecture/) — группировка по сценариям.
+
+- [Spring Boot 3.5: структура и сканирование](https://docs.spring.io/spring-boot/3.5/reference/using/structuring-your-code.html)
+- [Spring Boot 3.5: тестовые срезы](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html)
+- [Spring Framework 6.2.19: Transactional](https://docs.spring.io/spring-framework/docs/6.2.19/javadoc-api/org/springframework/transaction/annotation/Transactional.html)
+- [Spring Data JPA 3.5: сохранение сущностей](https://docs.spring.io/spring-data/jpa/reference/3.5/jpa/entity-persistence.html)
+- [Jakarta Persistence 3.1: контракт сущностей](https://jakarta.ee/specifications/persistence/3.1/jakarta-persistence-spec-3.1)
+- [ArchUnit 1.3.0: библиотечные правила](https://github.com/TNG/ArchUnit/blob/v1.3.0/archunit/src/main/java/com/tngtech/archunit/library/Architectures.java)
+- [AWS Prescriptive Guidance: Transactional Outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html)
 
 ## Содержание
 
@@ -101,6 +109,20 @@ updated: "2026-11-09"
 
 ## Q1. (!) Что такое Clean Architecture и какую проблему она решает?
 
+```text
+Для создания заказа одни и те же правила должны работать в HTTP API и пакетной загрузке.
+Сейчас проверка минимальной суммы находится в MVC-контроллере, а проверка лимита клиента в JPA-репозитории.
+Какую проблему решает Clean Architecture в этом приложении и по какому признаку видно, что она решена?
+```
+
+```mermaid
+flowchart LR
+    HTTP[HTTP запрос] --> WEB[Оформление на сайте]
+    FILE[Входной файл] --> BATCH[Пакетная загрузка]
+    WEB --> DB[(Заказы)]
+    BATCH --> DB
+```
+
 **Clean Architecture -- это способ организовать код так, чтобы бизнес-логика не зависела от инфраструктуры** (UI, базы данных, фреймворков, внешних сервисов). Подход предложил Роберт Мартин (Uncle Bob) в 2012 году.
 
 Проблема, которую она решает, -- **сильная связанность** (tight coupling) бизнес-логики с технологическими деталями. В типичном приложении бизнес-правила "размазаны" по контроллерам, сервисам и репозиториям, и это бьёт по сопровождаемости:
@@ -110,7 +132,7 @@ updated: "2026-11-09"
 - **Правила не переиспользовать** в другом контексте (CLI, другой сервис)
 - **Изменения каскадят** -- правка UI ломает доменную логику
 
-Лекарство -- **правило зависимостей** (Dependency Rule): зависимости в коде направлены только **внутрь**, к бизнес-логике. Внешний слой знает о внутреннем, но не наоборот. За счёт этого ядро ничего не знает о том, кто его вызывает и где хранятся данные, поэтому остаётся стабильным при смене любых внешних деталей.
+Лекарство -- **правило зависимостей** (Dependency Rule): зависимости в коде направлены только **внутрь**, к бизнес-логике. Внешний слой знает о внутреннем, но не наоборот. За счёт этого ядро ничего не знает о том, кто его вызывает и где хранятся данные, поэтому замена адаптера с тем же контрактом обычно обходится без изменения бизнес-правил. Смена семантики хранения или внешнего контракта всё равно может потребовать пересмотра сценария.
 
 ```mermaid
 graph TB
@@ -137,6 +159,12 @@ graph TB
 
 ## Q2. (!) Что такое правило зависимостей (Dependency Rule)?
 
+```text
+PlaceOrder сохраняет заказ в PostgreSQL во время выполнения сценария.
+Нужно оставить этот вызов, но собирать и запускать бизнес-сценарий в тесте без библиотек Spring Data.
+Где объявить контракт сохранения, кто его реализует и куда направлены зависимости исходного кода?
+```
+
 **Dependency Rule -- правило, что зависимости в исходном коде направлены только внутрь, к более высокоуровневым политикам.** Это центральный принцип Clean Architecture, ради которого и затеяны все слои.
 
 На практике из него следуют три конкретных запрета:
@@ -159,24 +187,48 @@ public class JpaOrderRepository implements OrderRepository {
     private final JpaOrderEntityRepository jpaRepo;
     private final OrderMapper mapper;
 
+    public JpaOrderRepository(JpaOrderEntityRepository jpaRepo, OrderMapper mapper) {
+        this.jpaRepo = jpaRepo;
+        this.mapper = mapper;
+    }
+
     @Override
     public Order findById(OrderId id) {
         return jpaRepo.findById(id.value())
             .map(mapper::toDomain)
             .orElseThrow(() -> new OrderNotFoundException(id));
     }
+
+    @Override
+    public void save(Order order) {
+        jpaRepo.save(mapper.toJpaEntity(order));
+    }
 }
 ```
 
-Типичное нарушение правила: доменная сущность содержит JPA-аннотации (`@Entity`, `@Column`). Формально код компилируется, но домен теперь зависит от фреймворка -- его нельзя ни переиспользовать без JPA на classpath, ни протестировать без неё.
+Типичное нарушение правила: доменная сущность содержит JPA-аннотации (`@Entity`, `@Column`). Аннотация создаёт зависимость исходного кода и байткода от API JPA. Даже если обычный unit-тест выполняет методы без запуска ORM, модель с такой аннотацией уже не компилируется без API JPA. В листинге показаны фрагменты разных файлов. Контракт сохранения использует типы ядра, а DTO и JPA-типы не пересекают границу внутрь.
 
 ## Q3. Какие слои определяет Clean Architecture?
 
-Clean Architecture определяет **четыре концентрических слоя**, от стабильного ядра к легко заменяемой периферии. Чем ближе к центру -- тем стабильнее код и тем реже он меняется.
+```text
+В приложении есть четыре части: правило отмены заказа, сценарий CancelOrder, перевод результата в HTTP и настройка Spring MVC.
+Сценарий отмены также запускается из CLI.
+К каким кольцам относятся эти части и какие зависимости кода допустимы?
+```
+
+```mermaid
+flowchart LR
+    WEB[Spring MVC] --- A[Преобразование HTTP]
+    A --- U[Сценарий отмены]
+    U --- R[Правило отмены]
+    CLI[CLI] --- U
+```
+
+Мартин показывает **четыре концентрических кольца** как модель ответственности. Число физических модулей можно выбрать по размеру приложения. Стрелки на учебной схеме обозначают зависимости к политикам приложения. Связь адаптера с драйвером обозначена линией без стрелки. Для выбранной границы оба элемента технологической интеграции остаются снаружи ядра.
 
 | Слой | Содержимое | Зависимости |
 |------|-----------|-------------|
-| **Entities** | Доменные объекты, бизнес-правила уровня предприятия | Ни от чего |
+| **Entities** | Доменные объекты, бизнес-правила уровня предприятия | Без зависимостей от внешних колец |
 | **Use Cases** | Сценарии использования, бизнес-правила приложения | Только от Entities |
 | **Interface Adapters** | Контроллеры, презентеры, маперы, шлюзы | От Use Cases и Entities |
 | **Frameworks & Drivers** | Web-фреймворк, БД, UI, внешние API | От всех внутренних слоёв |
@@ -199,11 +251,14 @@ graph LR
     end
     subgraph "Frameworks"
         F1[Spring MVC]
-        F2[PostgreSQL]
+        F2[PostgreSQL JDBC Driver]
         F3[RabbitMQ]
     end
     F1 --> C1 --> U1 --> E1
-    F2 --> G1 --> U1
+    F2 ---|техническая интеграция| G1
+    G1 --> OP[Контракт хранения в Use Cases]
+    U1 --> OP
+    P1 --> U1
     U2 --> E1
 ```
 
@@ -214,9 +269,15 @@ graph LR
 - **Interface Adapters** -- переводят данные между форматом ядра и форматом внешних систем (JSON, строки таблиц)
 - **Frameworks** -- самый нестабильный слой; именно его проще всего выкинуть и заменить
 
-**Зачем именно концентрические кольца:** код, который меняется по разным причинам и с разной частотой, разнесён по разным слоям. Частые правки (новый endpoint, смена БД) задевают только периферию и не доходят до ядра.
+**Зачем именно концентрические кольца:** код, который меняется по разным причинам и с разной частотой, разнесён по разным слоям. Например, новый endpoint для того же сценария может потребовать только адаптер. Изменение правила отмены затронет код уровня, которому принадлежит это правило.
 
 ## Q4. Что такое Entities в контексте Clean Architecture?
+
+```text
+Сайт и импорт из файла отправляют заказы разными путями.
+Пустой заказ нельзя отправить ни одним путём. Сайт дополнительно требует принять условия доставки.
+Какому объекту поручить общее правило и где разместить требование сайта?
+```
 
 **Entities -- объекты, инкапсулирующие бизнес-правила уровня предприятия** (Enterprise Business Rules): те правила, что верны независимо от конкретного приложения. Это самое стабильное и ценное в системе.
 
@@ -237,6 +298,14 @@ public class Order {
     private OrderStatus status;
     private Money totalPrice;
 
+    private Order(OrderId id, CustomerId customerId) {
+        this.id = id;
+        this.customerId = customerId;
+        this.lines = new ArrayList<>();
+        this.status = OrderStatus.DRAFT;
+        this.totalPrice = Money.ZERO;
+    }
+
     public void addLine(Product product, int quantity) {
         if (status != OrderStatus.DRAFT) {
             throw new OrderAlreadySubmittedException(id);
@@ -246,6 +315,9 @@ public class Order {
     }
 
     public void submit() {
+        if (status != OrderStatus.DRAFT) {
+            throw new OrderAlreadySubmittedException(id);
+        }
         if (lines.isEmpty()) {
             throw new EmptyOrderException(id);
         }
@@ -269,7 +341,15 @@ public class Order {
 
 Обратите внимание: `Order` -- это **богатая доменная модель** (Rich Domain Model). Бизнес-логика (`addLine`, `submit`, `cancel`) живёт внутри объекта, а не в сервисах, поэтому объект сам охраняет свои инварианты: нельзя добавить строку в уже отправленный заказ или отправить пустой. Это противоположность анемичной модели, где `Order` -- просто набор геттеров/сеттеров, а правила раскиданы по сервисам (см. Q28).
 
+В листинге показана часть API Order. Отдельная фабрика передаёт ID и клиента, а OrderLine проверяет положительное количество. При пустом черновике submit выбрасывает EmptyOrderException, состояние остаётся DRAFT. Подтверждение условий доставки, если оно специфично для сайта, проверяет сценарий этого приложения.
+
 ## Q5. (!) Что такое Use Cases (Interactors) и какова их роль?
+
+```text
+CustomerStore и ProductStore возвращают данные по ID. Order.addLine и Order.submit защищают инварианты заказа.
+HTTP и CLI запускают создание заказа. Оба входа должны получить ID и итоговую сумму.
+Что должен делать CreateOrder и какие обязанности остаются у Order и внешних адаптеров?
+```
 
 **Use Case (он же Interactor) -- единица бизнес-логики уровня приложения, описывающая один конкретный сценарий** («создать заказ», «перевести деньги»). Если Entity отвечает на вопрос «что такое заказ», то Use Case -- на вопрос «что значит создать заказ в этом приложении».
 
@@ -304,17 +384,17 @@ public class CreateOrderInteractor implements CreateOrderUseCase {
     private final CustomerRepository customerRepo;
     private final ProductRepository productRepo;
     private final OrderRepository orderRepo;
-    private final OrderNotificationPort notificationPort;
+    private final OrderEventOutbox outbox;
 
     public CreateOrderInteractor(
             CustomerRepository customerRepo,
             ProductRepository productRepo,
             OrderRepository orderRepo,
-            OrderNotificationPort notificationPort) {
+            OrderEventOutbox outbox) {
         this.customerRepo = customerRepo;
         this.productRepo = productRepo;
         this.orderRepo = orderRepo;
-        this.notificationPort = notificationPort;
+        this.outbox = outbox;
     }
 
     @Override
@@ -332,7 +412,7 @@ public class CreateOrderInteractor implements CreateOrderUseCase {
 
         order.submit();
         orderRepo.save(order);
-        notificationPort.notifyOrderCreated(order);
+        outbox.appendOrderCreated(order);
 
         return new CreateOrderResponse(
             order.getId().value(),
@@ -347,7 +427,15 @@ public class CreateOrderInteractor implements CreateOrderUseCase {
 
 > Эмпирическое правило: один Use Case -- один класс. Так соблюдается `Single Responsibility Principle`, а тест на сценарий не тянет за собой логику соседних сценариев.
 
+В этом примере appendOrderCreated записывает событие в outbox той же локальной БД, что и save. Вызывающий фасад открывает общую транзакцию. Публикация в брокер происходит отдельно после commit, как в Q38. При отказе submit до записи заказ и событие отсутствуют.
+
 ## Q6. Что такое Interface Adapters?
+
+```text
+Клиент передаёт количество строкой в JSON. CreateOrder ожидает типизированную команду и возвращает результат приложения.
+Хранилище представляет заказ строками нескольких таблиц.
+Кто переводит данные на каждой границе, и где проверяется правило о максимальном числе строк заказа?
+```
 
 **Interface Adapters -- слой-переводчик между форматом ядра и форматом внешнего мира** (web, БД, внешние сервисы). Ядро говорит на языке доменных объектов, внешний мир -- на языке JSON, строк таблиц и байтов очереди; этот слой переводит в обе стороны.
 
@@ -389,9 +477,15 @@ public class OrderController {
 }
 ```
 
-Ключевой признак правильного контроллера: в нём **нет ни одной строки бизнес-логики** -- только перевод формата и делегирование Use Case. Если в контроллере появляется `if` про бизнес-правила, логика утекла не туда (антипаттерн из Q26).
+Контроллер проверяет формат HTTP, запускает сценарий и выбирает HTTP-представление результата. Ограничение на число строк заказа должно действовать и для CLI, поэтому его место в общем сценарии или доменной модели, согласно области действия правила.
 
 ## Q7. Какова роль слоя Frameworks & Drivers?
+
+```text
+Команда запускает сценарий через Spring MVC и хранит заказы через JPA.
+Проверка скидки уже вынесена в ядро. Сценарий и домен должны собираться без Spring.
+Кто создаёт и связывает объекты при старте и кому принадлежит интеграция с MVC и ORM?
+```
 
 **Frameworks & Drivers -- самый внешний слой, где собраны все технические детали и сторонние библиотеки.** По Clean Architecture фреймворк -- это деталь, а не фундамент: он на периферии, а не в центре.
 
@@ -407,7 +501,7 @@ public class OrderController {
 Характеристики слоя:
 
 1. **Тонкий "клей"** -- здесь минимум кода: конфигурация и wiring, а не логика
-2. **Легко заменяем** -- смена БД с `PostgreSQL` на `MongoDB` в идеале задевает только этот слой
+2. **Локализует технические изменения.** При смене СУБД меняются драйвер и адаптер хранения. Ядро можно сохранить, если новый адаптер обеспечивает прежний контракт, включая важные гарантии согласованности.
 3. **Дом для конфигурации** Spring: `@Configuration`, `@Bean`, `application.yml`
 
 Frameworks & Drivers размещает web/ORM-драйверы и composition root. Entities и Use Cases не импортируют этот слой, поэтому Spring Boot собирает компоненты, но не владеет бизнес-правилами.
@@ -421,9 +515,9 @@ public class OrderConfiguration {
             CustomerRepository customerRepo,
             ProductRepository productRepo,
             OrderRepository orderRepo,
-            OrderNotificationPort notificationPort) {
+            OrderEventOutbox outbox) {
         return new CreateOrderInteractor(
-            customerRepo, productRepo, orderRepo, notificationPort);
+            customerRepo, productRepo, orderRepo, outbox);
     }
 }
 ```
@@ -432,7 +526,21 @@ public class OrderConfiguration {
 
 ## Q8. (!) Что такое Hexagonal Architecture и чем она отличается от Clean Architecture?
 
-**Hexagonal Architecture (Ports & Adapters) -- паттерн, где приложение общается с внешним миром только через порты** (абстрактные интерфейсы), а конкретные технологии подключаются адаптерами (реализациями этих интерфейсов). Предложен Алистером Кокбёрном в 2005 году. Метафора шестиугольника подчёркивает, что граней (точек входа и выхода) много и все они равноправны: HTTP, CLI, тест -- лишь разные адаптеры к одному ядру.
+```text
+Одно приложение запускается из HTTP или CLI, а хранилище заменяется реализацией в памяти для теста.
+Команда рассматривает Hexagonal и Clean Architecture.
+Что в этих подходах отвечает за замену внешних технологий и что каждый из них говорит об устройстве ядра?
+```
+
+```mermaid
+flowchart LR
+    HTTP[HTTP] --- APP[Приложение]
+    CLI[CLI] --- APP
+    APP --- DB[(Рабочее хранилище)]
+    APP --- MEM[Хранилище в памяти для теста]
+```
+
+**Hexagonal Architecture (Ports & Adapters) -- паттерн, где приложение общается с внешним миром только через порты** (контракты взаимодействия). Адаптеры связывают эти контракты с конкретной технологией. Входной адаптер вызывает приложение, а выходной предоставляет нужное ему поведение. Предложен Алистером Кокбёрном в 2005 году. Метафора шестиугольника подчёркивает, что граней (точек входа и выхода) много и все они равноправны: HTTP, CLI, тест -- лишь разные адаптеры к одному ядру.
 
 ```mermaid
 graph LR
@@ -467,7 +575,7 @@ graph LR
     OP --> EA --> EXT
 ```
 
-Сравнение с Clean Architecture:
+Учебная схема показывает направление взаимодействий во время работы. Сравнение с Clean Architecture:
 
 | Аспект | Hexagonal | Clean Architecture |
 |--------|-----------|-------------------|
@@ -477,11 +585,17 @@ graph LR
 | **Фокус** | Взаимозаменяемость внешних систем | Направление зависимостей |
 | **Общая идея** | Изоляция домена от инфраструктуры | Изоляция домена от инфраструктуры |
 
-Главное, что стоит сказать на собеседовании: по сути это **один и тот же принцип** (изоляция домена через инверсию зависимостей) с разной терминологией и визуализацией. Clean Architecture детальнее проговаривает слои внутри ядра, Hexagonal -- абстрактнее и сильнее акцентирует взаимозаменяемость адаптеров. На практике их свободно комбинируют.
+Главное, что стоит сказать на собеседовании: оба подхода позволяют изолировать приложение от технологий. Hexagonal задаёт границу приложения и классифицирует взаимодействия по инициатору. Clean дополнительно различает уровни бизнес-политик. Clean Architecture детальнее проговаривает слои внутри ядра, Hexagonal -- абстрактнее и сильнее акцентирует взаимозаменяемость адаптеров. На практике их свободно комбинируют.
 
 ## Q9. Что такое порты (Ports) в гексагональной архитектуре?
 
-**Port -- интерфейс, объявленный в ядре приложения, который описывает контракт с внешним миром.** Ключевое: порт принадлежит ядру (домену), а не инфраструктуре -- именно поэтому зависимость указывает внутрь. Порты бывают двух типов, по направлению вызова:
+```text
+Сценарий перевода принимает команду с двумя AccountId и суммой. Для выполнения он загружает счета и сохраняет изменения.
+Один вызывающий клиент работает по HTTP, рабочее хранилище использует JPA.
+Какие контракты нужны приложению и что меняется в них при замене HTTP на CLI?
+```
+
+**Port описывает контракт взаимодействия приложения с внешним участником.** В Java его часто представляют интерфейсом ядра. Ключевое: порт принадлежит ядру, часто прикладному слою, а не инфраструктуре -- именно поэтому зависимость указывает внутрь. Порты бывают двух типов, по направлению вызова:
 
 **Input Port (Driving Port)** -- описывает, что приложение умеет делать. Через него внешний мир инициирует действия (вызов идёт снаружи внутрь):
 
@@ -499,6 +613,7 @@ public record SendMoneyCommand(
     public SendMoneyCommand {
         requireNonNull(sourceAccountId);
         requireNonNull(targetAccountId);
+        requireNonNull(amount);
         if (amount.isNegativeOrZero()) {
             throw new IllegalArgumentException(
                 "Amount must be positive");
@@ -525,7 +640,13 @@ public interface UpdateAccountStatePort {
 
 ## Q10. Что такое адаптеры (Adapters) и какие их типы существуют?
 
-**Adapter -- конкретная реализация, которая связывает порт с конкретной технологией.** Адаптер -- сменная деталь: чтобы заменить технологию (REST на gRPC, JPA на MongoDB), достаточно написать новый адаптер, не трогая ядро. Адаптеры делятся на два типа по тому, с какой стороны они подключены к ядру.
+```text
+SendMoney принимает прикладную команду. Для загрузки счёта сценарий обращается к LoadAccount.
+Снаружи есть REST-контроллер и реализация хранения на Spring Data JPA.
+Что вызывает и что реализует каждый из этих компонентов?
+```
+
+**Adapter связывает порт с конкретной технологией.** Новый адаптер может заменить прежний без правки ядра, пока сохраняется семантика контракта. Адаптеры делятся на два типа по тому, с какой стороны они подключены к ядру.
 
 **Primary Adapters (Driving)** -- стоят на входе и сами вызывают Input Ports, инициируя сценарий:
 
@@ -536,6 +657,10 @@ public interface UpdateAccountStatePort {
 public class SendMoneyController {
 
     private final SendMoneyUseCase sendMoney;
+
+    public SendMoneyController(SendMoneyUseCase sendMoney) {
+        this.sendMoney = sendMoney;
+    }
 
     @PostMapping("/send/{sourceId}/{targetId}/{amount}")
     public ResponseEntity<Void> sendMoney(
@@ -548,9 +673,9 @@ public class SendMoneyController {
             new AccountId(targetId),
             Money.of(amount));
 
-        sendMoney.sendMoney(command);
-
-        return ResponseEntity.ok().build();
+        return sendMoney.sendMoney(command)
+            ? ResponseEntity.ok().build()
+            : ResponseEntity.status(HttpStatus.CONFLICT).build();
     }
 }
 ```
@@ -567,13 +692,20 @@ public class AccountPersistenceAdapter
     private final ActivityJpaRepository activityRepo;
     private final AccountMapper mapper;
 
+    AccountPersistenceAdapter(AccountJpaRepository accountRepo,
+                              ActivityJpaRepository activityRepo,
+                              AccountMapper mapper) {
+        this.accountRepo = accountRepo;
+        this.activityRepo = activityRepo;
+        this.mapper = mapper;
+    }
+
     @Override
     public Account loadAccount(AccountId accountId,
                                LocalDateTime baselineDate) {
         AccountJpaEntity entity = accountRepo
             .findById(accountId.value())
-            .orElseThrow(() -> new EntityNotFoundException(
-                "Account not found: " + accountId));
+            .orElseThrow(() -> new AccountNotFoundException(accountId));
 
         List<ActivityJpaEntity> activities = activityRepo
             .findByOwnerSince(accountId.value(), baselineDate);
@@ -592,7 +724,23 @@ public class AccountPersistenceAdapter
 
 Запомнить разницу легко: Primary адаптер **вызывает** порт (зависит от Input Port), Secondary адаптер **реализует** порт (подставляется в Output Port через DI). В обоих случаях стрелка зависимости направлена к ядру -- правило зависимостей соблюдено.
 
+Здесь boolean входного порта различает успешный перевод и ожидаемый отказ по состоянию счёта. HTTP 409 выбран контрактом данного API. AccountNotFoundException принадлежит приложению. Пример persistence-адаптера показывает только перевод форматов, его методы используют транзакцию вызывающего сценария, если чтения и записи должны быть согласованы.
+
 ## Q11. Чем отличаются Input (Driving) и Output (Driven) порты?
+
+```text
+Контроллер запускает SendMoney. Обработчик перевода обращается к LoadAccount за текущим состоянием счёта.
+В боевом режиме данные предоставляет JPA, в тесте им пользуется реализация в памяти.
+Кто объявляет и реализует каждый из двух контрактов и в каком направлении идут вызовы?
+```
+
+```mermaid
+flowchart LR
+    C[REST контроллер] --> T[Перевод]
+    T --> S[Загрузка счёта]
+    JPA[JPA в работе] --- S
+    F[Память в тесте] --- S
+```
 
 Коротко: **Input Port -- это «что приложение умеет», Output Port -- «что приложению нужно».** Отсюда вытекает и направление вызова, и кто реализует интерфейс.
 
@@ -609,7 +757,7 @@ graph LR
     PA[Primary Adapter<br/>Controller] -->|вызывает| IP[Input Port<br/>UseCase interface]
     IS[Interactor<br/>реализует Input Port] -->|вызывает| OP[Output Port<br/>Repository interface]
     SA[Secondary Adapter<br/>JPA Repository] -->|реализует| OP
-    IP -.->|implements| IS
+    IS -.->|реализует| IP
     style IP fill:#4a7c2e,color:#fff
     style OP fill:#4a7c2e,color:#fff
     style IS fill:#2d5016,color:#fff
@@ -618,6 +766,18 @@ graph LR
 Важный нюанс, который часто путают на собеседовании: Input Port Use Case **реализует**, а Output Port Use Case **использует**. Но объявлены оба интерфейса в ядре приложения -- именно поэтому ядро не зависит ни от контроллера, ни от репозитория.
 
 ## Q12. Как связаны Hexagonal Architecture и Dependency Inversion Principle?
+
+```text
+До рефакторинга PlaceOrder объявляет поле JpaOrderStore. Во время выполнения он вызывает save.
+После рефакторинга сценарий по-прежнему должен сохранять заказ в тот же PostgreSQL.
+Как изменить тип поля и связи исходного кода, сохранив результат вызова?
+```
+
+```mermaid
+flowchart LR
+    P[PlaceOrder] -->|текущий тип поля| J[JpaOrderStore]
+    J --> DB[(PostgreSQL)]
+```
 
 **DIP -- это механизм, который физически позволяет соблюсти правило зависимостей.** Без него «зависимости только внутрь» оставалось бы лозунгом: ведь Use Case реально нужна база. `Dependency Inversion Principle` (пятый принцип `SOLID`) формулируется так:
 
@@ -647,12 +807,18 @@ graph TB
     style ADAPTER fill:#6ba34a,color:#fff
 ```
 
-Без DIP: `Use Case → JPA Repository` (домен зависит от инфраструктуры).
+Без DIP: `Use Case → JPA Repository` (прикладной сценарий зависит от инфраструктуры).
 С DIP: `Use Case → Port ← Adapter` (инфраструктура зависит от домена).
 
-В Spring это реализуется автоматически через `@Autowired` / constructor injection: Spring подставляет `JpaOrderRepository` вместо `OrderRepository` в runtime.
+Порт меняет граф зависимостей исходников. Constructor injection решает отдельную задачу сборки: передаёт выбранную реализацию порта через конструктор. Это можно сделать вручную либо через Spring, где реализация должна быть зарегистрирована, а неоднозначность бинов разрешена.
 
 ## Q13. Что такое Onion Architecture?
+
+```text
+В системе заказов выделены доменная модель, доменные сервисы, сценарии и код хранения.
+При замене хранилища нужно отдельно собрать и проверить внутренние модули.
+Как Onion Architecture располагает эти части и что в её описании отличается от разделения по портам и адаптерам?
+```
 
 **Onion Architecture** Джеффри Палермо помещает доменную модель в центр, а инфраструктуру и UI — на периферию. Внутренний код может зависеть только от более центральных слоёв; число промежуточных колец зависит от приложения. Контракты хранения задают в ядре, а конкретную БД подключают снаружи.
 
@@ -660,13 +826,19 @@ graph TB
 
 ## Q14. Сравните Clean, Hexagonal и Onion Architecture
 
+```text
+Проекту нужны правила заказа, сценарий оформления и три способа запуска: веб, CLI и тест.
+Архитектор выбирает между Clean, Hexagonal и Onion.
+Какое требование к зависимостям переживёт выбор подхода и что каждый подход уточняет дополнительно?
+```
+
 Все три архитектуры -- **вариации одной идеи**: бизнес-логика в центре, инфраструктура на периферии, зависимости направлены внутрь через DIP. Различаются они терминологией, метафорой и степенью детализации слоёв, но не сутью.
 
 | Критерий | Clean Architecture | Hexagonal Architecture | Onion Architecture |
 |----------|-------------------|----------------------|-------------------|
 | **Автор** | Robert C. Martin (2012) | Alistair Cockburn (2005) | Jeffrey Palermo (2008) |
 | **Визуализация** | Концентрические кольца | Шестиугольник | "Луковица" |
-| **Слои** | 4: Entities, Use Cases, Adapters, Frameworks | 2 зоны: Core и Internal/External | 4: Domain Model, Domain Services, App Services, Infra |
+| **Границы в авторской схеме** | Entities, Use Cases, Adapters, Frameworks | Внутреннее приложение и внешние агенты | Домен в центре, сервисы во внутренних кольцах, инфраструктура на периферии |
 | **Терминология** | Entities, Interactors | Ports, Adapters | Onion layers |
 | **Фокус** | Dependency Rule | Взаимозаменяемость через порты | Доменная модель в центре |
 | **Use Cases** | Явно выделены | Часть Application Core | Application Services |
@@ -679,64 +851,95 @@ graph TB
 
 ## Q15. (!) Чем Clean Architecture отличается от традиционной слоистой архитектуры?
 
+```text
+В текущем N-tier приложении OrderService импортирует JpaOrderRepository. Контроллер вызывает OrderService.
+Команда оставляет те же три части и PostgreSQL, но хочет собирать сценарий без кода хранения.
+Какое изменение зависимостей решает задачу и обязательно ли отказываться от слоёв?
+```
+
 Clean Architecture и обычная слоистая структура различаются не именами пакетов, а **направлением зависимостей исходного кода**. В типичной N-tier реализации бизнес-сервис напрямую знает `JpaRepository` и ORM-модель. Тогда изменение механизма хранения может затронуть правила сценария.
 
 Слоистое приложение тоже может использовать DIP и сохранить чистое ядро; ярлык `Layered` сам по себе не означает нарушение. Проверяют конкретные импорты и контракты: высокоуровневый сценарий зависит от своей абстракции, а JPA-адаптер реализует её. UI и БД остаются работающими деталями, а не запрещёнными технологиями.
 
 ## Q16. Что такое Vertical Slice Architecture и когда она предпочтительнее?
 
-**Vertical Slice Architecture -- организация кода по бизнес-функциям (features / slices), а не по техническим слоям.** Вместо горизонтальных пакетов `controllers/`, `services/`, `repositories/` код режется вертикально: каждый slice содержит всё нужное для одного сценария -- от контроллера до запроса в БД. Это противоположность разрезу по слоям.
-
+```text
+Изменение команды отмены заказа регулярно затрагивает общие пакеты controllers, services и repositories.
+Правила расчёта возврата используются и при отмене, и при частичном возврате.
+Как сгруппировать код по сценариям и какую логику при этом разумно оставить общей?
 ```
-// Традиционный подход (по слоям)
-controllers/
-  OrderController.java
-  ProductController.java
-services/
-  OrderService.java
-  ProductService.java
-repositories/
-  OrderRepository.java
-  ProductRepository.java
 
-// Vertical Slices (по фичам)
-features/
-  create-order/
+**Vertical Slice Architecture группирует код вокруг отдельного сценария.** В срезе отмены рядом находятся вход, обработчик команды и специфичные для него операции с данными. Изменение только этого поведения требует меньше переходов по общим техническим пакетам.
+
+```text
+orders/
+  create/
     CreateOrderCommand.java
     CreateOrderHandler.java
-    CreateOrderValidator.java
-  cancel-order/
+  cancel/
     CancelOrderCommand.java
     CancelOrderHandler.java
+  domain/
+    Order.java
+    RefundPolicy.java
 ```
 
-Сравнение:
-
-| Аспект | Clean Architecture | Vertical Slices |
-|--------|-------------------|----------------|
-| **Организация кода** | По архитектурным слоям | По бизнес-фичам |
-| **Связанность** | Слои связаны через абстракции | Slices независимы друг от друга |
-| **Переиспользование** | Высокое (общие Use Cases) | Минимальное (каждый slice самодостаточен) |
-| **Сложность для простых CRUD** | Высокая (много слоёв ради простой операции) | Низкая (один файл на операцию) |
-| **Когда выбирать** | Сложный домен, долгоживущий проект | CRUD-heavy, микросервисы, быстрая разработка |
-
-**Когда Vertical Slices предпочтительнее:** CRUD-heavy приложения, микросервисы, быстрая разработка -- там, где фичи независимы и слои Clean Architecture только добавляют церемоний без выгоды. **Когда выигрывает Clean Architecture:** сложный домен и долгоживущий проект, где переиспользование Use Cases и изоляция домена окупают накладные расходы.
-
-На практике подходы комбинируют: Clean Architecture для сложного ядра + Vertical Slices для feature-модулей. Именно так устроен наш проект (см. `feature/` в [Spring Framework](../frameworks/spring/spring-framework-interview.md)).
+Оба сценария могут вызывать RefundPolicy, если это одно и то же правило. Плоский срез подходит простому запросу, а внутри сложного среза можно ввести явные границы. Clean Architecture описывает зависимости кода, Vertical Slice задаёт ось его группировки. Их можно сочетать, сохраняя специфику сценариев и общие доменные инварианты. Универсальной привязки к CRUD, числу сервисов или размеру проекта нет. [Jimmy Bogard](https://www.jimmybogard.com/vertical-slice-architecture/).
 
 ## Q17. Как организовать пакетную структуру Spring Boot проекта по Clean Architecture?
+
+```text
+В Spring Boot 3.5 есть области orders и inventory. В каждой появятся HTTP-вход, сценарий и JPA-хранилище.
+Модуль orders должен проверять свои правила без запуска Spring. Корневой пакет приложения com.example.shop.
+Как организовать пакеты и какие связи между ними потребуется проверить?
+```
 
 Структуру пакетов выбирают так, чтобы было видно бизнес-области и можно было проверить границы зависимостей. Например, внутри `orders/` могут находиться `domain`, `application`, `adapter/in/web`, `adapter/out/persistence` и `config`. Для небольшого модуля можно обойтись меньшим числом папок.
 
 Важнее дерево импортов: доменные классы не знают Spring MVC и JPA; use case зависит от контракта нужного ему порта; адаптер импортирует этот контракт. `@SpringBootApplication` и конфигурацию component scan размещают так, чтобы нужные адаптеры и composition root действительно собирались. Один универсальный набор четырёх верхнеуровневых пакетов архитектура не предписывает.
 
+В описанном проекте классы под com.example.shop доступны обычному сканированию при размещении главного класса в этом корневом пакете. Зависимость от orders.application нужна web- и persistence-адаптерам. Зависимость orders.domain от них не нужна. Для прямого использования двух приложений можно собрать по конфигурации на область. [Spring Boot 3.5](https://docs.spring.io/spring-boot/3.5/reference/using/structuring-your-code.html).
+
 ## Q18. Как реализовать Input Port и Use Case Interactor в Java?
+
+```text
+TransferMoney вызывают HTTP и CLI. Требуется отдельный Java-контракт входа и возможность обернуть выполнение декоратором.
+Домен уже проверяет сумму и остаток. Доступ к счетам меняется в тесте.
+Как объявить вход и класс сценария, чтобы оба вызывающих адаптера работали через общий контракт?
+```
 
 Входной порт описывает действие приложения, например `TransferMoney.execute(command)`. Interactor реализует сценарий: загружает данные через выходной порт, вызывает доменные операции и сохраняет результат. Его зависимости передают через конструктор; HTTP DTO и JPA-классы не входят в контракт сценария.
 
 Интерфейс входного порта полезен, когда есть несколько вызывающих адаптеров, декоратор или отдельная модульная граница. Для простого случая класс use case тоже может быть достаточным. Аннотация `@Service` на классе application — осознанная зависимость от Spring, а не логическое доказательство неправильной архитектуры; степень независимости выбирают явно.
 
+Минимальный набросок контракта на Java 17. Реализацию получает вызывающий код, типы команды, результата и хранилища принадлежат ядру.
+
+```java
+interface TransferMoney {
+    TransferResult execute(TransferCommand command);
+}
+
+record TransferMoneyInteractor(AccountStore accounts) implements TransferMoney {
+    @Override
+    public TransferResult execute(TransferCommand command) {
+        Account source = accounts.load(command.sourceId());
+        Account target = accounts.load(command.targetId());
+        source.transferTo(target, command.amount());
+        accounts.saveBoth(source, target);
+        return new TransferResult(source.balance(), target.balance());
+    }
+}
+```
+
+Пример показывает форму границы с типами конкретного проекта. Для перевода между разными счетами одной валюты saveBoth по контракту фиксирует обе записи в общей транзакции. В реальной реализации отдельно решите конкуренцию за изменение балансов. При 1000 и 500, переводе 100 и успешной фиксации результат содержит 900 и 600.
+
 ## Q19. Как реализовать Output Port и его адаптер?
+
+```text
+Сценарий меняет баланс Account. PostgreSQL хранит его в таблице accounts с другой структурой полей.
+В тесте хранилище заменяют реализацией в памяти. Отсутствующий счёт должен иметь один исход в обеих реализациях.
+Где разместить контракты загрузки и обновления и кто переводит запись таблицы в Account?
+```
 
 ```java
 // === Output Port (определён в application layer) ===
@@ -757,7 +960,12 @@ class AccountJpaEntity {
     private String holderName;
     private BigDecimal balance;
 
-    // JPA-specific: конструктор без аргументов, геттеры, сеттеры
+    protected AccountJpaEntity() {}
+
+    Long getId() { return id; }
+    String getHolderName() { return holderName; }
+    BigDecimal getBalance() { return balance; }
+    void setBalance(BigDecimal balance) { this.balance = balance; }
 }
 
 // === Secondary Adapter (реализация Output Port) ===
@@ -785,8 +993,9 @@ class AccountPersistenceAdapter
 
     @Override
     public void update(Account account) {
-        AccountJpaEntity entity = mapper.toJpaEntity(account);
-        jpaRepository.save(entity);
+        AccountJpaEntity entity = jpaRepository.findById(account.getId().value())
+            .orElseThrow(() -> new AccountNotFoundException(account.getId()));
+        mapper.applyToEntity(account, entity);
     }
 }
 
@@ -802,12 +1011,8 @@ class AccountPersistenceMapper {
         );
     }
 
-    AccountJpaEntity toJpaEntity(Account domain) {
-        var entity = new AccountJpaEntity();
-        entity.setId(domain.getId().value());
-        entity.setHolderName(domain.getHolderName());
+    void applyToEntity(Account domain, AccountJpaEntity entity) {
         entity.setBalance(domain.getBalance().amount());
-        return entity;
     }
 }
 ```
@@ -816,13 +1021,27 @@ class AccountPersistenceMapper {
 
 Application объявляет output port по потребности сценария, а внешний JPA- или HTTP-адаптер реализует контракт. Use case не импортирует JpaRepository; бизнес-инварианты не переносят в persistence adapter.
 
+Пример на Spring Data JPA 3.5 и Jakarta Persistence 3.1 показывает обновление существующей строки в активной транзакции JPA, открытой вызывающим фасадом. Адаптер меняет управляемую сущность. JPA синхронизирует изменение при flush, а rollback отменяет запись в БД. Для вставки отдельный контракт должен определить ID и критерий новой сущности. Spring Data JPA выбирает persist или merge по этой информации. Если состояние может меняться конкурентно, договоритесь о проверке версии или блокировке. Код по файлам использует типы модели и репозитория данного приложения.
+
 ## Q20. (!) Как Spring Boot вписывается в Clean Architecture?
 
-Spring Boot создаёт web и persistence адаптеры, связывает их с use cases и управляет инфраструктурными механизмами. Домен может оставаться обычными Java-классами без Spring-аннотаций. Use case также может быть чистым POJO, который собирает `@Configuration`.
+```text
+В приложении на Spring Boot 3.5 модули domain и application должны компилироваться без Spring.
+Сценарий получает хранилище через конструктор. Точка входа работает через MVC, данные хранятся через JPA.
+Где собрать этот граф и в каких частях приложения можно использовать аннотации Spring при таком ограничении?
+```
+
+Spring Boot настраивает инфраструктуру. Spring-контейнер связывает зарегистрированные web- и persistence-адаптеры с use cases. При требовании собрать оба внутренних модуля без Spring wiring располагают во внешней конфигурации и передают адаптеры через конструкторы. Домен может оставаться обычными Java-классами без Spring-аннотаций. Use case также может быть чистым POJO, который собирает `@Configuration`.
 
 Другой допустимый компромисс — `@Service` на application-классе ради простой сборки. Тогда нужно честно понимать зависимость application от Spring и проверять, что бизнес-правила не переехали в controller или JPA-адаптер. Граница транзакции должна реально охватить нужные локальные изменения; Spring proxy применяется к внешним вызовам через proxy, а self-invocation его обходит. [Spring](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html).
 
 ## Q21. Как правильно передавать данные между слоями (DTO, Domain Model, Entity)?
+
+```text
+В API поле totalAmount приходит строкой, в домене сумма содержит валюту, в БД сумма и валюта хранятся в разных столбцах.
+Внешний API может переименовать поле без изменения правил, а схема хранения меняется отдельно.
+Какие преобразования нужны и когда отдельный DTO на ещё одной внутренней границе не требуется?
+```
 
 На границе переводят данные, если внешнее представление имеет другой контракт: HTTP-запрос, прикладная команда, доменный объект и JPA-запись могут быть разными типами. Это защищает бизнес-правила от изменения JSON, схемы БД и ошибок сериализации.
 
@@ -830,13 +1049,27 @@ Spring Boot создаёт web и persistence адаптеры, связывае
 
 ## Q22. Как обрабатывать транзакции в Clean Architecture?
 
+```text
+Spring Framework 6.2, proxy-режим, один transaction manager и одна PostgreSQL.
+Две записи сценария должны откатиться вместе при RuntimeException. Ядро не импортирует Spring.
+Контроллер вызывает бин извне, активной транзакции ещё нет. Где разместить границу и что изменится, если метод вызовут через this из нетранзакционного метода того же бина?
+```
+
 Транзакционная граница обычно охватывает **локальные** операции одного сценария, которые должны коммититься вместе. Само бизнес-правило не обязано знать `PlatformTransactionManager` или JDBC. Границу можно задать на вызываемом Spring-фасаде, декораторе, конфигурации или через явный исполнитель транзакции снаружи ядра.
 
 `@Transactional` на application-сервисе — возможный прагматичный выбор, если зависимость от Spring принята. Проверяют реальный путь вызова: в proxy-режиме self-invocation не открывает новую транзакцию. Вызовы другой БД или внешнего HTTP-сервиса не становятся частью локального commit; для межсервисного процесса нужна отдельная схема согласования. [Spring transactions](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html).
 
+При внешнем вызове через Spring proxy фасад запускает транзакцию до входа в ядро. Если вторая запись выбрасывает RuntimeException и исключение выходит из метода, обычные настройки откатывают обе записи. Прямой вызов через this не применяет аннотацию вызываемого метода. Даже в этом случае уже открытая внешняя транзакция может действовать. По умолчанию проверяемые исключения не вызывают rollback, если политика отката не переопределена. [Spring Framework 6.2.19](https://docs.spring.io/spring-framework/docs/6.2.19/javadoc-api/org/springframework/transaction/annotation/Transactional.html).
+
 ## Q23. Какие преимущества для тестирования даёт Clean Architecture?
 
-**Главная выгода для тестов -- бизнес-логика отвязана от инфраструктуры, поэтому большинство тестов не требуют ни БД, ни Spring Context и выполняются за миллисекунды.** Это даёт здоровую пирамиду тестов, а не «ледяной конус» из медленных интеграционных проверок.
+```text
+У заказа есть правило об обязательной строке. Сценарий записывает заказ через порт. Адаптер переводит его в схему PostgreSQL.
+Команда хочет проверять эти три свойства независимо, поднимая только нужную инфраструктуру.
+Какими тестами покрыть каждое свойство?
+```
+
+**Главная выгода для тестов -- бизнес-логика отвязана от инфраструктуры, поэтому большинство тестов не требуют ни БД, ни Spring Context и проверяют правила без старта инфраструктуры.** Сколько времени займёт тест, зависит от самого сценария и его фикстур.
 
 **1. Unit-тесты доменных сущностей -- без моков и фреймворков:**
 
@@ -858,7 +1091,7 @@ void adding_line_recalculates_total() {
 }
 ```
 
-**2. Unit-тесты Use Cases -- только моки портов:**
+**2. Unit-тесты Use Cases с подстановками портов.** Ниже используются моки, а состояние счетов задаётся фикстурами с балансами 1000 и 500.
 
 ```java
 @Test
@@ -900,7 +1133,7 @@ class AccountPersistenceAdapterTest {
 
     @Test
     void loads_account_from_database() {
-        jpaRepo.save(new AccountJpaEntity(1L, "Alice", new BigDecimal("1000")));
+        jpaRepo.saveAndFlush(accountRow(1L, "Alice", new BigDecimal("1000")));
 
         Account account = adapter.load(new AccountId(1L));
 
@@ -916,7 +1149,15 @@ class AccountPersistenceAdapterTest {
 
 Логика проста: дешёвые тесты проверяют то, что меняется чаще всего (бизнес-правила), а дорогие медленные тесты остаются точечной проверкой проводки между слоями.
 
+В тестах предполагаются стандартные JUnit/Mockito-импорты и фикстуры проекта. В первом блоке цена единицы товара 100. В JPA-проверке accountRow принадлежит тестовым фикстурам, а после flush полезно очистить persistence context перед чтением, если проверка должна прочитать сохранённую строку, а не уже управляемый объект. Для проверки SQL целевой СУБД выберите её явно (Q36).
+
 ## Q24. Как тестировать Use Case без инфраструктуры?
+
+```text
+У CreateOrder есть порты клиентов, каталога, заказов и уведомлений. Тестовый клиент известен, цена товара 100, количество 3.
+Тест должен проверить состояние заказа и передачу данных о создании на внешний порт без Spring, БД и сети.
+Какие подстановки нужны и что проверять через контракт сценария?
+```
 
 Поскольку Use Case обращается к миру только через Output Ports (интерфейсы), в тесте достаточно подсунуть вместо реальных адаптеров либо моки, либо in-memory реализации. БД и сеть не нужны.
 
@@ -950,10 +1191,10 @@ void creates_order_and_saves_it() {
     customerRepo.save(testCustomer);
     var productRepo = new InMemoryProductRepository();
     productRepo.save(testProduct);
-    var notifier = mock(OrderNotificationPort.class);
+    var outbox = mock(OrderEventOutbox.class);
 
     var useCase = new CreateOrderInteractor(
-        customerRepo, productRepo, orderRepo, notifier);
+        customerRepo, productRepo, orderRepo, outbox);
 
     var response = useCase.execute(new CreateOrderRequest(
         testCustomer.getId().value(),
@@ -962,13 +1203,21 @@ void creates_order_and_saves_it() {
 
     assertNotNull(response.orderId());
     assertEquals(1, orderRepo.count());
-    verify(notifier).notifyOrderCreated(any());
+    assertEquals(0, new BigDecimal("300").compareTo(response.totalPrice()));
+    verify(outbox).appendOrderCreated(same(orderRepo.findById(
+        new OrderId(response.orderId()))));
 }
 ```
 
-**In-memory адаптер vs мок -- когда что:** мок проверяет факт вызова (`verify(notifier).notifyOrderCreated(...)`), а in-memory реализация проверяет реальное поведение -- сохранённый объект потом можно прочитать тем же портом. In-memory тесты устойчивее к рефакторингу: они не ломаются от смены внутренней последовательности вызовов, пока итоговое состояние верно. Для запросов чтения/записи (репозитории) обычно берут in-memory, для побочных эффектов (уведомления) -- мок.
+**In-memory адаптер vs мок -- когда что:** мок проверяет факт вызова (`verify(outbox).appendOrderCreated(...)`), а in-memory реализация проверяет реальное поведение -- сохранённый объект потом можно прочитать тем же портом. In-memory тесты устойчивее к рефакторингу: они не ломаются от смены внутренней последовательности вызовов, пока итоговое состояние верно. Здесь цена товара 100, а mock outbox проверяет передачу данных о сохранённом заказе. У mock нет гарантии записи в БД. Сам fake хранит ссылки на объекты, поэтому не имитирует транзакции, блокировки и поведение JPA. Эти свойства проверяют отдельно.
 
 ## Q25. Как использовать ArchUnit для проверки архитектурных правил?
+
+```text
+ArchUnit 1.3.0 и JUnit 5. В com.example.shop.orders.domain.Order появилась аннотация Spring, в orders.application.CancelOrder поле типа из orders.adapter.
+Оба пакета входят в область проверки CI.
+Какие правила выразить, и почему важно проверять зависимости классов, а не только строки import?
+```
 
 `ArchUnit` -- библиотека, которая проверяет архитектурные правила обычным JUnit-тестом. Зачем она нужна: правило зависимостей легко проговорить, но без автоматической проверки оно нарушается уже на втором месяце -- кто-нибудь импортирует `@Service` в домен «на минутку». ArchUnit ловит это на CI и превращает архитектуру из договорённости в исполняемый контракт.
 
@@ -1022,11 +1271,17 @@ class CleanArchitectureRulesTest {
 }
 ```
 
-Так это и работает: тест запускается вместе с остальными, и если кто-то добавит `import org.springframework.stereotype.Service` в доменный класс, сборка упадёт на CI с понятным сообщением о нарушенном правиле -- задолго до code review.
+Так это и работает: тест запускается вместе с остальными, и если скомпилированный доменный класс получит аннотацию Spring, правило обнаружит зависимость. Неиспользуемый import отсутствует в bytecode и сам по себе не будет найден. Пример использует ArchUnit 1.3.0 и JUnit 5. Правило onionArchitecture задаёт набор слоёв и адаптеров, поэтому его нужно адаптировать к реальным пакетам, включая конфигурацию и факультативные слои.
 
 ## Q26. (!) Какие типичные антипаттерны нарушают Clean Architecture?
 
-Все эти антипаттерны объединяет одно: **зависимость потекла не в ту сторону** -- внутренний слой узнал о внешнем. Разберём пять самых частых.
+```text
+Условия команды: CLI и HTTP используют одинаковые правила, ядро компилируется без JPA и Spring MVC.
+В коде есть доменный Order с @Entity, сценарий с результатом ResponseEntity и фасад, который лишь передаёт команду.
+Какие из наблюдений нарушают заданные границы и от чего зависит оценка фасада?
+```
+
+Антипаттерны ниже помогают заметить утечку внешнего контракта в ядро или лишнюю механическую прослойку. Разберём пять самых частых.
 
 **1. JPA-аннотации на доменной сущности:**
 
@@ -1042,7 +1297,7 @@ public class Order {
 }
 ```
 
-Чем плохо: домен теперь не существует без JPA на classpath, а схема БД диктует структуру доменной модели. Лечится **отдельной JPA-моделью** и маппером (Q19).
+Чем плохо: для компиляции домена требуется API JPA. Если модель учитывает требования ORM и схему БД, эти изменения могут влиять на её дизайн. Лечится **отдельной JPA-моделью** и маппером (Q19).
 
 **2. Use Case знает о HTTP:**
 
@@ -1055,7 +1310,7 @@ public class CreateOrderService {
 }
 ```
 
-Чем плохо: Use Case завязался на web-фреймворк и больше не вызывается из CLI или очереди. Должен возвращать доменный объект или простой DTO, а упаковку в `ResponseEntity` делает контроллер.
+Чем плохо: CLI всё ещё может вызвать сценарий, но ему придётся зависеть от web-типа или оборачивать результат. Должен возвращать доменный объект или простой DTO, а упаковку в `ResponseEntity` делает контроллер.
 
 **3. «Прозрачный» сервис (Pass-through Service):**
 
@@ -1068,11 +1323,11 @@ public class OrderService {
 }
 ```
 
-Чем плохо: лишний слой без ценности -- сервис только пробрасывает вызов. Если так выглядят все сервисы, архитектура избыточна для этого случая, проще убрать слой (см. Q27).
+Чем плохо: лишний слой без ценности -- сервис только пробрасывает вызов. Если у фасада нет своей ответственности, можно убрать промежуточную делегацию. Фасад, который добавляет проверку доступа или транзакционную границу, выполняет отдельную работу даже при коротком теле (см. Q22 и Q27).
 
 **4. Shared domain model (один класс на все слои):**
 
-Один и тот же класс `Order` служит доменной сущностью, JPA-моделью и HTTP DTO. Поначалу это экономит код, но связывает все слои в один узел: добавили поле для JSON -- поменялась схема БД; поменяли тип в БД -- сломали API. Слои перестают эволюционировать независимо.
+Один и тот же класс `Order` служит доменной сущностью, JPA-моделью и HTTP DTO. Поначалу это экономит код, но связывает все слои в один узел: изменение свойства может затронуть сериализацию и хранение одновременно, если обе технологии используют его по своим соглашениям. Слои перестают эволюционировать независимо.
 
 **5. Бизнес-логика в контроллере:**
 
@@ -1092,11 +1347,23 @@ public ResponseEntity<OrderDto> create(@RequestBody CreateOrderDto dto) {
 
 ## Q27. Когда Clean Architecture -- это overkill?
 
+```text
+Небольшой справочник меняет только название и признак активности, хранится в одной БД и обслуживает один внутренний клиент.
+Нет отдельных правил переходов и планов делать другой интерфейс.
+Какие границы стоит оставить и по какому признаку дополнительные порты и мапперы окупятся?
+```
+
 Полный набор интерфейсов, DTO и мапперов может стоить больше, чем защищает, если приложение почти не содержит бизнес-правил. Для простого CRUD или короткоживущего прототипа часто достаточно ясного разделения web, сценария и хранения без отдельного класса на каждое кольцо.
 
 Граница определяется не числом endpoints и не размером команды, а ожидаемыми изменениями, инвариантами и стоимостью тестирования. Можно начать с одной явной границы к внешней системе и усилить модульность по мере роста домена. `Clean Architecture` — набор правил зависимостей, а не обязательный шаблон каталога.
 
 ## Q28. (!) Как избежать анемичной доменной модели в Clean Architecture?
+
+```text
+Для счёта в одной валюте баланс не может стать отрицательным. Изменение приходит и из API, и из пакетной обработки.
+Исходный баланс 100. Код должен обработать отдельно списание 120, списание -10 и пополнение 30.
+Где проверять сумму операции и остаток, если обе точки входа обязаны соблюдать одно правило?
+```
 
 **Анемичная модель -- это объект из одних геттеров/сеттеров, у которого всю логику забрали сервисы.** Формально слои на месте, но Entity перестала быть носителем бизнес-правил и превратилась в structure-холдер. Лекарство одно: вернуть поведение внутрь объекта, сделав его богатым (Rich Domain Model).
 
@@ -1123,7 +1390,15 @@ public class AccountService {
 public class Account {
     private Money balance;
 
+    public Account(Money openingBalance) {
+        if (openingBalance.isNegative()) {
+            throw new IllegalArgumentException("Negative opening balance");
+        }
+        this.balance = openingBalance;
+    }
+
     public void withdraw(Money amount) {
+        requirePositive(amount);
         if (balance.isLessThan(amount)) {
             throw new InsufficientFundsException(
                 "Cannot withdraw " + amount + ", balance is " + balance);
@@ -1132,7 +1407,14 @@ public class Account {
     }
 
     public void deposit(Money amount) {
+        requirePositive(amount);
         this.balance = balance.add(amount);
+    }
+
+    private static void requirePositive(Money amount) {
+        if (amount.isNegativeOrZero()) {
+            throw new IllegalArgumentException("Amount must be positive");
+        }
     }
 
     // Нет setBalance()! Баланс меняется только через бизнес-операции.
@@ -1145,13 +1427,28 @@ public class Account {
 1. **Нет публичных сеттеров** -- состояние меняется только через именованные бизнес-методы
 2. **Инварианты проверяются внутри** -- объект невозможно привести в невалидное состояние
 3. **Value Objects вместо примитивов** (`Money` вместо `BigDecimal`, `OrderId` вместо `Long`) -- тип сам исключает ошибки вроде передачи суммы туда, где ждут id
-4. **Решения принимаются в Entity**, а не в сервисе -- сервис лишь оркеструет
+4. **Правило принадлежит объекту или доменному сервису.** Межобъектные правила могут принадлежать доменному сервису, а прикладной сценарий координирует загрузку, выполнение и сохранение.
 
 Подробнее о паттернах проектирования домена -- в [Domain-Driven Design](ddd-interview.md).
 
+В примере Money неизменяем, суммы заданы в одной валюте. Списание 120 и списание −10 отклоняются и оставляют баланс 100. Пополнение 30 меняет его на 130. В исходной модели отрицательное списание проходит проверку остатка и даёт 110. Это наблюдаемый дефект, отдельный от возможности прямого вызова сеттера. [Martin Fowler: Anemic Domain Model](https://martinfowler.com/bliki/AnemicDomainModel.html).
+
 ## Q29. Как применять Clean Architecture в микросервисах?
 
-**В микросервисах Clean Architecture работает внутри каждого сервиса, а не на уровне всей системы.** Один микросервис -- одно мини-приложение со своими слоями. На уровне системы границы задают уже не слои, а Bounded Context-ы и сетевые контракты.
+```text
+Order Service и Payment Service развёртываются отдельно. Платёжный API использует свои коды статуса.
+При смене HTTP на события правила заказа должны сохраниться, но ответ на запрос может стать асинхронным.
+Где провести локальные границы и что понадобится учесть в контракте между сервисами?
+```
+
+```mermaid
+flowchart LR
+    O[Order Service] -->|текущий HTTP запрос| P[Payment Service]
+    O --- OD[(База заказов)]
+    P --- PD[(База платежей)]
+```
+
+Clean Architecture можно применять внутри сервиса с собственными политиками. Между сервисами действуют сетевые контракты и границы моделей. Один Bounded Context может реализовываться несколькими сервисами. Выбор границы зависит от модели и ответственности, а не от числа процессов.
 
 ```mermaid
 graph TB
@@ -1165,12 +1462,13 @@ graph TB
         PUC --> PDB[DB Adapter]
         PUC --> PEA[External API Adapter]
     end
-    OKA -->|event| PC
+    OKA -->|событие| PL[Payment Event Listener]
+    PL --> PUC
 ```
 
-Рекомендации:
+На учебной схеме стрелки обозначают взаимодействия во время работы. В исходном коде Order Use Case зависит от своих контрактов, а адаптеры БД и Kafka их реализуют.
 
-**1. Каждый сервис -- отдельный Bounded Context с собственным доменом:**
+**1. У каждого контекста свой язык и модель.**
 - Не расшаривайте доменные модели между сервисами
 - Используйте `Anti-Corruption Layer` (адаптер) для преобразования данных из другого сервиса
 
@@ -1187,6 +1485,10 @@ public interface PaymentPort {
 public class PaymentServiceHttpAdapter implements PaymentPort {
     private final WebClient webClient;
 
+    public PaymentServiceHttpAdapter(WebClient webClient) {
+        this.webClient = webClient;
+    }
+
     @Override
     public PaymentResult requestPayment(OrderId orderId, Money amount) {
         return webClient.post()
@@ -1195,7 +1497,8 @@ public class PaymentServiceHttpAdapter implements PaymentPort {
             .retrieve()
             .bodyToMono(PaymentResponse.class)
             .map(this::toDomain)
-            .block();
+            .blockOptional()
+            .orElseThrow(PaymentUnavailableException::new);
     }
 }
 ```
@@ -1206,9 +1509,17 @@ public class PaymentServiceHttpAdapter implements PaymentPort {
 
 Подробнее о межсервисном взаимодействии -- в [Микросервисы](microservices-interview.md).
 
+Блокирующий адаптер показан для синхронного Spring MVC-сценария. WebClient настроен с ограничениями соединения и ожидания ответа. PaymentUnavailableException принадлежит приложению. Для краткости опущен перевод HTTP- и транспортных исключений в ошибки контракта, как в Q32. Если порт требует итог платежа в ответе, переход на асинхронные события меняет контракт: нужно вернуть принятие запроса и затем обработать результат. В реактивном обработчике нельзя блокировать event loop вызовом block(). [Spring WebClient: Synchronous Use](https://docs.spring.io/spring-framework/reference/web/webflux-webclient/client-synchronous.html).
+
 ## Q30. Как эволюционно мигрировать монолит к Clean Architecture?
 
-**Мигрировать нужно постепенно, на одном Bounded Context за раз, а не переписывать всё разом (Big Bang).** Big Bang рискован: долгая ветка, конфликты, нулевая ценность до самого конца. Пошаговый путь даёт работающую систему на каждом шаге. Порядок шагов выбран так, чтобы каждый следующий опирался на предыдущий.
+```text
+Spring-монолит обрабатывает создание и отмену заказа в одном большом сервисе. Order одновременно JPA-модель.
+Выпуски должны продолжаться, публичный API и схема БД на первом шаге остаются прежними.
+Как выделить один сценарий по шагам и чем проверить, что новый путь совместим со старым?
+```
+
+**Мигрировать нужно постепенно, на одном Bounded Context за раз, а не переписывать всё разом (Big Bang).** Big Bang рискован: долгая ветка, конфликты, нулевая ценность до самого конца. Пошаговый путь даёт работающую систему на каждом шаге. Далее один возможный порядок. Его можно менять по доступным точкам выделения. Сохраните внешний контракт и сравните итог старого и нового путей на одних и тех же входах, включая ошибки и откат.
 
 **Шаг 1. Отделить доменную модель от JPA:**
 
@@ -1266,23 +1577,53 @@ modules/
 
 ## Q31. (!) Как правильно реализовать Use Case Interactor с несколькими портами?
 
+```text
+PlaceOrder проверяет локальные правила, запрашивает резерв у Inventory API по HTTP и сохраняет заказ.
+Внешнее уведомление нужно отправлять только о зафиксированном заказе. PostgreSQL и брокер не участвуют в общей транзакции.
+Как задать обязанности портов и обработать сбой записи после успешного резерва?
+```
+
 Interactor получает только нужные ему порты через конструктор. Он решает, в каком порядке проверять правила и вызывать доменные операции; конкретные JPA, HTTP и брокерные классы остаются в адаптерах. Если список портов разрастается, проверяют, не объединены ли несколько сценариев в один класс.
 
 Граница локальной транзакции охватывает только ресурсы, которые действительно участвуют в ней. Вызов внешнего Inventory API и последующая публикация сообщения не становятся атомарными от `@Transactional` на interactor. Для надёжного события используют outbox или другой согласованный механизм; для межсервисной компенсации проектируют отдельный процесс. [Spring transactions](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html).
 
+В примере можно передавать reservationId через контракт InventoryPort и сохранять его с заказом. Если локальная запись точно откатилась, workflow освобождает резерв по reservationId. При неопределённом исходе commit сначала выясняют состояние операции по её ID. Для компенсации нужны повторяемый вызов, устойчивое состояние процесса или ограниченный срок резерва, иначе отказ после резерва оставит его висеть. В одной транзакции сохраняются заказ и запись outbox, а не общий коммит PostgreSQL, Inventory API и брокера.
+
 ## Q32. Как организовать обработку ошибок в Use Case без исключений инфраструктуры?
+
+```text
+Сценарий перевода может получить бизнес-отказ из-за недостатка средств либо технический отказ при чтении БД.
+HTTP-слой должен по-разному обработать эти исходы, а обработчик сценария компилируется без JDBC и Spring MVC.
+Как выразить оба исхода на границе адаптера и сценария?
+```
 
 Ожидаемый бизнес-исход, например «недостаточно средств», выражают прикладным результатом или доменным исключением. Web-адаптер переводит его в HTTP-ответ; use case не возвращает `ResponseEntity`.
 
 Технический сбой БД или сети не нужно маскировать под нарушение бизнес-правила. Адаптер может преобразовать низкоуровневое исключение в прикладной тип сбоя с сохранением причины. Слой обработки ошибок выбирает retry, отказ или недоступность, а журнал сохраняет диагностику. Один `null` для всех ошибок теряет смысл и не даёт надёжного контракта.
 
+Например, TransferResult.InsufficientFunds обозначает ожидаемый отказ и может стать HTTP 409 по контракту API. Ошибка чтения БД превращается на границе хранения в AccountStorageUnavailable с исходной причиной для диагностики. Web-адаптер по своей политике может вернуть HTTP 503, если недоступность временная. Result, Either и типизированные исключения являются вариантами контракта, если бизнес-отказ отличим от сбоя и наружу не раскрываются внутренние детали.
+
 ## Q33. (!) Как проверить соблюдение Dependency Rule через ArchUnit?
+
+```text
+ArchUnit 1.3.0. Доменные классы лежат в com.example.shop.orders.domain и com.example.shop.payments.domain.
+Новый тест отбирает com.example.shop.domain. В классе orders.domain.Order появился тип из orders.adapter.
+Как проверить реальный охват и убедиться, что правило ловит нарушение?
+```
 
 ArchUnit проверяет зависимости скомпилированных Java-классов обычным тестом. Правила можно выразить как запрет домену зависеть от web/JPA-пакетов и application зависеть от адаптеров, либо описать допустимые слои. Проверка должна охватывать **реальные** пакеты проекта, включая вложенные feature-пакеты.
 
 Перед CI проверяют, что правило выбрало ожидаемые классы и падает на намеренном нарушении; пустая область проверки создаёт ложное чувство защиты. Архитектурный тест не оценивает смысл бизнес-решения и не заменяет ревью. [ArchUnit User Guide](https://www.archunit.org/userguide/html/000_Index.html).
 
+Для описанного дерева подойдёт отбор "..domain.." внутри импорта "com.example.shop" либо явное перечисление обоих доменных пакетов. Например, доменный Order с полем типа JpaOrderStore должен дать нарушение правила исходящих зависимостей. Правило beInterfaces() уместно только для пакета, в котором соглашение требует именно интерфейсы. Если там лежат команды и результаты, его область следует сузить до самих контрактов.
+
 ## Q34. (!) Чем Clean Architecture отличается от Hexagonal (Ports & Adapters) — ключевые отличия?
+
+```text
+Команда согласна запускать один сценарий из веба и из CLI через общий контракт.
+Остался вопрос, следует ли описывать отдельно правило расчёта цены и политику оформления, зависящую от приложения.
+Что об этих двух видах правил говорят Clean Architecture и Hexagonal?
+```
 
 Оба подхода отделяют приложение от внешних деталей. **Hexagonal Architecture** называет границу портом, а технологическую реализацию адаптером; внешние агенты могут инициировать сценарий или обслуживать потребность приложения. **Clean Architecture** дополнительно показывает отдельные политики Entities и Use Cases, а также слои Interface Adapters и Frameworks.
 
@@ -1290,19 +1631,39 @@ ArchUnit проверяет зависимости скомпилированн�
 
 ## Q35. Как реализовать Presenter паттерн в Clean Architecture?
 
+```text
+Use case выдаёт статус заказа и денежную сумму. В классической схеме требуется вызвать отдельный компонент,
+который готовит локализованный текст для UI. Ядро не импортирует классы UI и HTTP.
+Кто объявляет выходной контракт, кто его реализует и куда идут вызовы и зависимости?
+```
+
 Presenter преобразует результат use case в форму, удобную конкретному внешнему представлению. В классическом варианте Clean Architecture use case вызывает выходную границу, а presenter реализует её и строит view model.
 
 Для обычного REST endpoint отдельный presenter не всегда нужен: use case может вернуть прикладной результат, а controller или mapper превратит его в HTTP DTO. Важно, чтобы сам use case не импортировал `ResponseEntity`, JSON-аннотации и компоненты UI. Выбор формы зависит от сложности презентации, а не от обязательного шаблона.
 
-Presenter не является доменной Entity и не форматирует JSON внутри ядра. Для простого ответа controller может построить view model из прикладного DTO без отдельного output boundary.
+Например, ядро объявляет `OrderOutput.present(OrderResult result)`. Презентер импортирует этот контракт и преобразует результат с валютой EUR в локализованную строку «1 250,00 €». Во время исполнения interactor вызывает реализацию презентера. На этапе компиляции оба зависят от контракта ядра, а interactor не импортирует презентер. [Robert C. Martin: Crossing boundaries](https://blog.cleancoder.com/uncle-bob/2012/08/13/the-clean-architecture.html#crossing-boundaries).
 
 ## Q36. Как организовать тестирование на каждом уровне Clean Architecture?
 
+```text
+Spring Boot 3.5, MVC и JPA. Нужно проверить инвариант заказа, сценарий с портами, JSON HTTP-ответа, SQL PostgreSQL и один пользовательский поток.
+В тестовом classpath есть H2, а SQL ссылается на тип, специфичный для PostgreSQL.
+Какой уровень теста выбрать для каждой проверки и какие условия нужны, чтобы тест реально использовал PostgreSQL?
+```
+
 Разделённые границы позволяют проверить доменные правила обычными unit-тестами без Spring и БД. Use case тестируют с fake или mock реализациями нужных портов. Адаптер хранения проверяют с настоящим механизмом доступа к данным, web-адаптер — с HTTP-маршрутизацией и сериализацией.
 
-Сквозные тесты остаются нужны для конфигурации, транзакций и ключевых пользовательских потоков. Никакая схема пакетов не создаёт тесты «бесплатно»: нужно проверить, что fake действительно отражает контракт порта, а wiring связывает правильные реализации. Для Spring можно использовать подходящие test slices, например `@DataJpaTest` для JPA и `@WebMvcTest` для MVC, если они соответствуют фактическому стеку.
+Для перевода 100 со счёта с балансом 1000 сценарий с fake проверяет остаток 900. MVC-срез проверяет JSON по контракту, тест адаптера проверяет SQL и маппинг, а сквозной тест проходит через настроенный граф и проверяет итог операции. Никакая схема пакетов не создаёт тесты «бесплатно»: нужно проверить, что fake действительно отражает контракт порта, а wiring связывает правильные реализации. Для Spring можно использовать подходящие test slices, например `@DataJpaTest` для JPA и `@WebMvcTest` для MVC, если они соответствуют фактическому стеку.
+
+В Spring Boot 3.5 `@DataJpaTest` по умолчанию выполняется транзакционно с откатом и может настроить встроенную БД. Для PostgreSQL-специфичного SQL задают реальный PostgreSQL, например контейнер и привязку источника данных, и проверяют отсутствие подмены на H2. Для `@WebMvcTest` зависимости контроллера предоставляют отдельно. `@SpringBootTest` по умолчанию не запускает сервер. Для сквозной проверки через настоящий HTTP указывают, например, `webEnvironment = RANDOM_PORT` и отправляют запрос на выделенный порт. [Spring Boot 3.5: Testing Spring Boot Applications](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html).
 
 ## Q37. Как реализовать Dependency Injection без Spring IoC контейнера?
+
+```text
+Есть OrderController(PlaceOrderUseCase) и PlaceOrderInteractor с портами OrderRepository, InventoryPort, OrderNotificationPort и PlaceOrderOutputPort.
+Приложение запускается без контейнера Spring. В тесте нужны те же controller и interactor с подменённым хранением.
+Где создать реализации и как связать эти объекты?
+```
 
 **DI -- это принцип (зависимости приходят извне), а IoC-контейнер вроде Spring -- лишь один из способов его реализовать.** Без контейнера сборку делают вручную в **Composition Root** -- единственной точке, где приложение создаёт и связывает все объекты. Это доказывает важную мысль: Clean Architecture не требует Spring, домен остаётся переносимым.
 
@@ -1346,26 +1707,44 @@ class PlaceOrderIntegrationTest {
         StubInventoryPort inventory = StubInventoryPort.withAllAvailable();
         CapturingOutputPort output = new CapturingOutputPort();
 
-        PlaceOrderInteractor useCase = new PlaceOrderInteractor(repo, inventory, output);
+        RecordingOrderNotifier notifier = new RecordingOrderNotifier();
+        PlaceOrderInteractor useCase = new PlaceOrderInteractor(repo, inventory, notifier, output);
         useCase.placeOrder(new PlaceOrderCommand(List.of(item)));
 
         assertThat(repo.count()).isEqualTo(1);
+        assertThat(notifier.count()).isEqualTo(1);
         assertThat(output.getLastResult().isSuccess()).isTrue();
     }
 }
 ```
 
-**Когда Spring IoC подходит:** в production Spring (`@Component`, `@Bean`) -- правильный выбор, ручная сборка масштабируется плохо. В этом случае Composition Root -- это `@Configuration`-классы. Важно понять: Spring просто автоматизирует ту же ручную сборку и не нарушает Clean Architecture, пока Domain и Use Cases не импортируют его аннотации.
+В большом графе Spring может упростить конфигурацию и жизненный цикл компонентов. Для небольшого приложения ручная сборка сама по себе достаточна. В этом случае Composition Root -- это `@Configuration`-классы. Важно понять: Spring просто автоматизирует ту же ручную сборку и не нарушает Clean Architecture, пока Domain и Use Cases не импортируют его аннотации.
 
 **Правило:** `@Component`, `@Service` допустимы в адаптерах (и, по компромиссу из Q22, в Interactor-ах), но Domain Entities о Spring знать не должны. Ручной Composition Root полезен и тогда, когда вы остаётесь на Spring -- в тестах он позволяет собирать сценарий без поднятия контекста.
 
+В учебных фрагментах выше показаны две сборки одного конструктора: с рабочими адаптерами и тестовыми подстановками. Тест с подстановками удостоверяет передачу результата и факт обращения к порту. Доставка в брокер и свойства транзакции требуют отдельной проверки.
+
 ## Q38. Как интегрировать агрегаты и Domain Events в Clean Architecture?
+
+```text
+Order регистрирует факт OrderPlaced после проверки инвариантов. Его состояние хранится в PostgreSQL.
+Брокер работает отдельно. Процесс может завершиться сразу после commit или после отправки сообщения.
+Как обеспечить публикацию только зафиксированного факта и какой эффект возможен при повторной отправке?
+```
 
 Агрегат может регистрировать доменные факты во время изменения своего состояния, не зная Kafka или HTTP. Use case получает эти факты после проверки инвариантов и передаёт наружу через подходящий порт или сохраняет их вместе с изменением агрегата.
 
-`repository.save(order)` и затем `publisher.publish(events)` — два независимых эффекта, даже если метод помечен `@Transactional`: при отказе между ними сообщение может потеряться, а публикация до commit может сообщить о незафиксированном изменении. Если событие должно надёжно уйти после commit, его записывают в outbox той же локальной транзакцией и публикуют отдельно. Domain Event не обязательно означает Event Sourcing.
+`repository.save(order)` и затем `publisher.publish(events)` обращаются к двум ресурсам. Если общей транзакции нет, отказ между ними может оставить заказ без события. Публикация до commit может сообщить о незафиксированном изменении даже при `@Transactional` на методе. Если событие должно надёжно уйти после commit, его записывают в outbox той же локальной транзакцией и публикуют отдельно. Domain Event не обязательно означает Event Sourcing.
+
+Разграничьте доменный факт и надёжную доставку. PlaceOrder переносит событие из агрегата в таблицу outbox вместе с заказом. Если процесс завершится сразу после commit, relay прочитает запись при восстановлении. Если процесс успел отправить сообщение и завершился до отметки об отправке, relay может отправить его снова. Стабильный eventId позволяет потребителю дедуплицировать эффект. Такой outbox сам по себе не гарантирует обработку ровно один раз. [Transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html).
 
 ## Q39. Что такое Screaming Architecture и как она связана с Clean Architecture?
+
+```text
+В новом репозитории верхний уровень состоит из controllers, services и repositories. Внутри есть заказы, платежи и склад.
+Команда хочет видеть назначение проекта по дереву файлов и сохранить проверку импортов ядра.
+Как применить Screaming Architecture к этой структуре?
+```
 
 **Screaming Architecture** означает, что верхний уровень проекта рассказывает о предметной области и сценариях, а не только о фреймворке. Папки `orders`, `payments`, `inventory` помогают увидеть назначение системы раньше, чем `controllers`, `services`, `repositories`.
 
@@ -1373,15 +1752,29 @@ class PlaceOrderIntegrationTest {
 
 ## Q40. (!) Как эволюционировать от Clean Architecture к Vertical Slice Architecture?
 
+```text
+Монолит устроен по техническим слоям. Часто меняется CancelOrder, причём CreateOrder и CancelOrder используют общий инвариант заказа.
+Выпуски продолжаются, весь модуль сразу переразбить нельзя.
+Что перенести вместе с CancelOrder и что сохранить общим при переходе к вертикальным срезам?
+```
+
 Vertical Slice группирует код по бизнес-сценарию, чтобы изменение одной фичи требовало меньше переходов между общими техническими папками. Переход можно делать постепенно: новый сценарий разместить рядом со своим входом, обработчиком и адаптерами, а старый код переносить по мере работы над ним.
 
 Общие доменные инварианты не дублируют механически в каждом срезе. Внутри сложной фичи по-прежнему могут действовать Dependency Rule и чистая модель; простая CRUD-фича может быть плоской. Цель — локальность изменения при ясных границах, а не отказ от независимости ядра по факту переименования папок. [Bogard](https://www.jimmybogard.com/vertical-slice-architecture/).
 
 ## Q41. Как правильно реализовать пакетную структуру Spring Boot проекта в стиле Clean Architecture на практике?
 
+```text
+В Spring Boot 3.5 главный класс находится в com.example.shop.bootstrap. Web- и JPA-классы лежат в соседних пакетах orders и payments.
+Специальные настройки сканирования и явные регистрации отсутствуют. Нужно сохранить зависимости к ядру и собрать рабочий контекст.
+Какие границы выбрать и как проверить, что Spring увидит нужные компоненты, сущности и репозитории?
+```
+
 Практичная структура Spring Boot показывает **предметные области и зависимости**. Например, в `orders/` могут быть `domain/Order`, `application/PlaceOrder`, `application/OrderStore`, `adapter/in/OrderController`, `adapter/out/JpaOrderStore` и внешняя конфигурация. Это пример, а не стандарт из фиксированных четырёх пакетов.
 
 Сборка адаптеров живёт у внешней границы; component scan или явные `@Bean` должны находить нужные реализации. Домен не импортирует Spring MVC и JPA, application зависит от своих контрактов, а адаптер реализует их. Модульные зависимости и ArchUnit могут закрепить правило; одно название пакета не доказывает его соблюдение.
+
+В заданном дереве com.example.shop.bootstrap не покрывает соседние пакеты. Можно перенести главный класс в com.example.shop либо явно собрать компоненты и настроить поиск JPA-сущностей и Spring Data репозиториев. Настройка scanBasePackages относится к component scan. Если границы поиска сущностей и репозиториев заданы отдельно, используют соответственно @EntityScan и @EnableJpaRepositories. Проверка запуска контекста дополняет проверку импортов, поскольку сборка приложения и направление зависимостей отвечают за разные свойства. [Spring Boot 3.5: Structuring Your Code](https://docs.spring.io/spring-boot/3.5/reference/using/structuring-your-code.html).
 
 ## See also
 
