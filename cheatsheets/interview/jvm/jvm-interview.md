@@ -100,13 +100,19 @@ updated: "2026-05-05"
 
 ## Q1. (!) Что такое `JVM` и зачем она нужна?
 
-Рассмотрите один JAR без нативных зависимостей. Он собран с целевой версией Java 21 и использует только API Java SE 21.
-
-```text
-Артефакт: demo.jar, class file major version 65
-Среда A: Linux x64, JDK 21
-Среда B: macOS ARM64, JDK 21
-Среда C: Linux x64, JDK 17
+```java
+// Demo.java, javac --release 21, без preview. Формат класса 65.0.
+// demo.jar содержит Demo.class и Main-Class: Demo.
+// Только Java SE, внешних библиотек, JNI и файлов данных нет.
+// В каждой среде запускают тот же JAR командой java -jar demo.jar.
+// A: Linux x64, JDK 21 для этой платформы.
+// B: macOS ARM64, JDK 21 для этой платформы.
+// C: Linux x64, JDK 17 для этой платформы.
+public class Demo {
+    public static void main(String[] args) {
+        System.out.println(6 * 7);
+    }
+}
 ```
 
 **JVM** выполняет программу, представленную инструкциями формата class file. JVMS задаёт формат, семантику инструкций и ограничения проверки. HotSpot и OpenJ9 реализуют этот контракт, но могут по-разному выбирать сборщик и компилировать код. GraalVM for JDK в режиме JVM использует HotSpot с Graal JIT. [JVMS 21](https://docs.oracle.com/javase/specs/jvms/se21/html/).
@@ -119,7 +125,7 @@ graph LR
     J --> C["Linux x64, JDK 17"]
 ```
 
-A и B могут запустить один артефакт. C не поддерживает версию class file 65. Совместимые библиотеки, доступные системные ресурсы и подходящая версия JVM остаются условиями переносимости. JVM загружает и проверяет классы, выполняет код, управляет памятью и поддерживает потоки. В HotSpot JDK 21 платформенный поток обычно связан с потоком ОС, а виртуальные потоки планируются поверх потоков-носителей.
+A и B напечатают `42`. В C запуск завершится с `UnsupportedClassVersionError`: JVM из JDK 17 поддерживает major version до 61, а JAR содержит класс версии 65.0. [JVMS 21 §4.1](https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-4.html#jvms-4.1). Совместимые библиотеки, доступные системные ресурсы и подходящая версия JVM остаются условиями переносимости. JVM загружает и проверяет классы, выполняет код, управляет памятью и поддерживает потоки. В HotSpot JDK 21 платформенный поток обычно связан с потоком ОС, а виртуальные потоки планируются поверх потоков-носителей.
 
 ## Q2. (!) Из каких компонентов состоит `JVM`?
 
@@ -192,7 +198,8 @@ private int multiply(int a, int b) {
 ## Q6. Что такое `Tiered Compilation`?
 
 ```text
-HotSpot JDK 21, tiered compilation включена.
+Серверный HotSpot JDK 21 с C1 и C2, tiered compilation включена.
+Компилятор через JVMCI не используется.
 Для одного метода в журнале компиляции видны две записи.
 В столбце уровня у первой стоит 3, у второй стоит 4.
 ```
@@ -205,9 +212,11 @@ HotSpot JDK 21, tiered compilation включена.
 | 1 | C1 без профилирования |
 | 2 | C1 с ограниченным профилированием |
 | 3 | C1 с полным профилированием |
-| 4 | C2 в обычной конфигурации HotSpot |
+| 4 | Полная оптимизация. В указанном запуске работает C2 |
 
-В примере сначала виден C1 с полным профилем, затем C2. Путь 0 → 3 → 4 распространён, но метод может пропускать уровни, остаться на C1 или деоптимизироваться. Порог и переходы зависят от профиля и очереди компилятора. -XX:-TieredCompilation отключает многоуровневую компиляцию. CompileThreshold относится к немногоуровневой политике, универсального числа вызовов для C2 нет. [Руководство HotSpot](https://docs.oracle.com/en/java/javase/21/vm/java-hotspot-virtual-machine-performance-enhancements.html#GUID-4CFDAA70-4CC2-4F17-8EF0-04DBD133EF2B), [java](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html).
+В примере сначала виден C1 с полным профилем, затем C2. При настроенном JVMCI-компиляторе высший уровень может обслуживать Graal. Для определения компилятора в таком запуске проверьте конфигурацию VM. [CompileBroker в OpenJDK 21.0.10](https://github.com/openjdk/jdk21u/blob/jdk-21.0.10-ga/src/hotspot/share/compiler/compileBroker.cpp).
+
+Путь 0 → 3 → 4 распространён, но метод может пропускать уровни, остаться на C1 или деоптимизироваться. Порог и переходы зависят от профиля и очереди компилятора. -XX:-TieredCompilation отключает многоуровневую компиляцию. CompileThreshold относится к немногоуровневой политике, универсального числа вызовов для C2 нет. [Руководство HotSpot](https://docs.oracle.com/en/java/javase/21/vm/java-hotspot-virtual-machine-performance-enhancements.html#GUID-4CFDAA70-4CC2-4F17-8EF0-04DBD133EF2B), [java](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html).
 
 ## Q7. Что такое `GraalVM` и `AOT`-компиляция?
 
@@ -260,16 +269,18 @@ graph TB
 ## Q9. Что такое принцип делегирования `ClassLoader`?
 
 ```text
-OpenJDK 21. У родительского и дочернего загрузчиков есть байты demo.Widget.
-Дочерний loader переопределяет только findClass.
-Класс ещё не запрашивали. Клиент вызывает child.loadClass("demo.Widget").
+OpenJDK 21. parent и child используют стандартный ClassLoader.loadClass.
+Оба переопределяют findClass и могут определить demo.Widget из своих корректных байтов.
+Выше parent класс demo.Widget недоступен, включая bootstrap.
+Ни один загрузчик ещё не загружал demo.Widget.
+Клиент вызывает child.loadClass("demo.Widget") и смотрит getClassLoader().
 ```
 
-Стандартный ClassLoader.loadClass сначала проверяет findLoadedClass, затем делегирует родителю. При отсутствии Java-родителя пробует bootstrap. Если родитель не нашёл класс, вызывается findClass дочернего загрузчика. В примере тип определит родитель. При явном разрешении loadClass(name, true) затем вызывает resolveClass. [ClassLoader.loadClass](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ClassLoader.html#loadClass(java.lang.String,boolean)).
+Стандартный ClassLoader.loadClass сначала проверяет findLoadedClass, затем делегирует родителю. При отсутствии Java-родителя пробует bootstrap. Если родитель не нашёл класс, вызывается findClass дочернего загрузчика. В примере поиск выше `parent` заканчивается промахом. Срабатывает `parent.findClass`, поэтому `getClassLoader()` возвращает `parent`, а до `child.findClass` поиск не доходит. Если тот же класс доступен выше, `parent` может удовлетворить запрос, вернув класс, определённый другим загрузчиком. При `loadClass(name, true)` найденный класс передаётся в `resolveClass`. [ClassLoader.loadClass](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ClassLoader.html#loadClass(java.lang.String,boolean)).
 
-Общая делегация помогает разделять API между плагинами. Идентичность класса задаётся бинарным именем и **определяющим** загрузчиком. Если два независимых загрузчика определят собственный demo.Widget, каст между этими типами может дать ClassCastException. Попытка пользовательского defineClass определить класс из пакета java.* дополнительно запрещена API, так что одно делегирование не объясняет эту границу.
+Общая делегация помогает разделять API между плагинами. В терминологии JVMS загрузчик, с которого JVM начинает загрузку ссылки на тип, является инициирующим. Загрузчик, который определяет класс, передавая его байты в `defineClass`, является определяющим. Явный вызов в примере показывает маршрут делегирования и определяющий загрузчик. Идентичность класса задаётся бинарным именем и **определяющим** загрузчиком. Если два независимых загрузчика определят собственный demo.Widget, каст между этими типами может дать ClassCastException. Попытка пользовательского defineClass определить класс из пакета java.* дополнительно запрещена API, так что одно делегирование не объясняет эту границу.
 
-ClassNotFoundException появляется при явной неудачной загрузке. NoClassDefFoundError может сигнализировать о недостающем классе при линковке или о повторном использовании класса после неудачной инициализации. По одному имени исключения эти сценарии различать нельзя.
+ClassNotFoundException появляется при явной неудачной загрузке. NoClassDefFoundError может сигнализировать о недостающем классе при линковке или о повторном использовании класса после неудачной инициализации. По одному имени исключения эти сценарии различать нельзя. [JVMS 21 §5.3](https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.3).
 
 ## Q10. Когда нужен кастомный `ClassLoader`?
 
@@ -375,6 +386,8 @@ HotSpot 21, -Xms32m -Xmx32m. Приложение удерживает уже с
 
 Сообщение помогает выбрать область диагностики. Java heap space указывает на выделение в куче. GC overhead limit exceeded означает, что включённый контроль затрат сборщика сработал при преобладании GC и малом освобождении памяти. Порог около 98% времени и менее 2% освобождённой кучи документирован для Parallel GC. Metaspace, невозможность создать нативный поток и ошибка резервирования direct buffer требуют отдельных проверок.
 
+При `unable to create new native thread` на Linux сопоставьте число потоков процесса из `/proc/<pid>/status` с лимитами пользователя и PID-контроллера cgroup. Для cgroup v2 сравните `pids.current` и `pids.max`, в том числе у предков. Если до лимитов есть запас, проверьте нативную память и ограничения адресного пространства. При заранее включённом NMT команда `jcmd PID VM.native_memory summary` покажет, в частности, резерв и коммит под стеки, которые отслеживает HotSpot. Увеличение `-Xmx` не устраняет лимит потоков и может уменьшить запас под нативную память. [Linux cgroup v2, PID controller](https://docs.kernel.org/admin-guide/cgroup-v2.html#pid), [NMT, JDK 21](https://docs.oracle.com/en/java/javase/21/vm/native-memory-tracking.html).
+
 HeapDumpOnOutOfMemoryError полезен при heap OOM, если каталог доступен и есть место. Состояние OOMKilled от cgroup такого дампа не обещает. Дамп может содержать пользовательские данные. [JVMS §2.5.3](https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.3), [Oracle, диагностика OOM](https://docs.oracle.com/en/java/javase/21/troubleshoot/troubleshooting-memory-leaks.html).
 
 ## Q15. (!) Что такое `Garbage Collection` и зачем он нужен?
@@ -420,7 +433,9 @@ HotSpot 21. В синтетическом логе одной операции �
 
 **Stop-The-World** – интервал, когда JVM приостанавливает исполнение Java-кода приложения ради VM-операции. Потоки, исполняющие Java, приводятся к состоянию safepoint, в котором VM может корректно осмотреть состояние. Потоки в native, считающиеся безопасными, не обязаны прекращать исполнение нативного кода, но возвращение в Java координируется с safepoint. В HotSpot safepoint не обязательно совпадает с отдельной инструкцией байткода.
 
-В примере 3,4 мс относятся к GC-фазе, 4,2 мс ко всему событию safepoint из лога с учётом времени достижения. Для разбора используют -Xlog:gc*,safepoint. Concurrent-фазы позволяют приложению продолжать работу. Наблюдаемая задержка запроса зависит также от CPU, I/O и очередей. Цель MaxGCPauseMillis у G1 не задаёт потолок задержки. [Руководство G1](https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-g1-garbage-collector1.html).
+В примере 3,4 мс относятся к GC-паузе, 3,5 мс к `At safepoint`, а 4,2 мс ко всему событию. В `Total` также входят 0,6 мс на достижение safepoint и 0,1 мс на cleanup. Для разбора используют `-Xlog:gc*,safepoint`.
+
+Если в повторных замерах велик именно `Reaching safepoint`, проверьте, когда поток получил CPU и как быстро исполняемый им код дошёл до точки опроса. Длинный участок JIT-кода между опросами, например в горячем цикле, можно проверить по CPU-профилю и коду конкретной компиляции. Одна строка лога не определяет причину. [Safepoint в OpenJDK 21.0.10](https://github.com/openjdk/jdk21u/blob/jdk-21.0.10-ga/src/hotspot/share/runtime/safepoint.cpp). Concurrent-фазы позволяют приложению продолжать работу. Наблюдаемая задержка запроса зависит также от CPU, I/O и очередей. Цель MaxGCPauseMillis у G1 не задаёт потолок задержки. [Руководство G1](https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-g1-garbage-collector1.html).
 
 См. также [инструменты наблюдаемости](../monitoring/observability-interview.md).
 
@@ -504,10 +519,14 @@ G1 с JDK 9 стал default для серверных конфигураций 
 ## Q23. (!) Как работает `G1 Garbage Collector`?
 
 ```text
-HotSpot 21, G1. Concurrent Marking завершена. Планируется Mixed GC.
-Регионы Young: Eden E1–E3, Survivor S1–S2.
-Два кандидата Old одинакового размера с одинаковой ценой эвакуации:
-O1 жив на 20%, O2 на 70%. Бюджета хватает только на один из них.
+HotSpot 21.0.10, G1. После маркировки начинается mixed pause.
+В Young входят Eden E1–E3 и Survivor S1–S2.
+Единственные кандидаты из Old: O1 с 20% живых данных и O2 с 70%.
+В упорядоченном списке после маркировки O1 стоит перед O2.
+Размеры равны, оценка полной стоимости эвакуации каждого региона 4 мс.
+Обязательный минимум Old для этой паузы равен одному региону.
+После учёта Young и базовых затрат остаётся 5 мс прогнозного бюджета.
+Какие регионы попадут в набор для эвакуации при таком прогнозе?
 ```
 
 ```mermaid
@@ -515,11 +534,14 @@ graph LR
     Y["Young: E1–E3, S1–S2"]
     O1["Old: O1, живых 20%"]
     O2["Old: O2, живых 70%"]
+    O1 -->|"порядок кандидатов после маркировки"| O2
     H["Humongous"]
     F["Free"]
 ```
 
-**G1** делит heap на регионы одинакового размера. Роли Eden, Survivor, Old и Free меняются по мере работы. Молодая сборка эвакуирует живые объекты из young на паузе. После конкурентной маркировки G1 может проводить mixed pauses, включая young и выбранные old-регионы. G1 оценивает полезность кандидатов с учётом возвращаемой памяти и стоимости паузы. При равных прочих условиях O1 даёт больше свободного места. Реальный выбор зависит от порогов, предсказанной стоимости и бюджета.
+**G1** делит heap на регионы одинакового размера. Роли Eden, Survivor, Old и Free меняются по мере работы. Молодая сборка эвакуирует живые объекты из young на паузе. После конкурентной маркировки G1 может проводить mixed pauses, включая young и выбранные old-регионы. После маркировки G1 упорядочивает кандидатов по оценке эффективности. Для данной паузы HotSpot обходит полученный список и отдельно оценивает стоимость эвакуации каждого региона. [Сортировка кандидатов в OpenJDK 21.0.10](https://github.com/openjdk/jdk21u/blob/jdk-21.0.10-ga/src/hotspot/share/gc/g1/g1CollectionSetChooser.cpp#L93-L109).
+
+G1 сначала набирает обязательный минимум старых регионов ради прогресса mixed-фазы. Для маркированных кандидатов HotSpot 21.0.10 рассчитывает его по исходному числу кандидатов после маркировки, делит на `G1MixedGCCountTarget` и округляет вверх. При наличии кандидатов обязательный набор может выйти за цель паузы. Затем прогноз определяет дополнительные регионы для немедленной эвакуации и опциональные регионы, которые G1 попробует обработать при наличии времени на паузе. В примере O1 стоит первым в списке и заполняет обязательный минимум. В начальный набор входят E1–E3, S1–S2 и O1. После учёта O1 остаётся 5 − 4 = 1 мс по прогнозу. Оценка O2 составляет 4 мс, поэтому O2 не входит ни в начальный, ни в опциональный набор этой паузы. [Политика G1 в OpenJDK 21.0.10](https://github.com/openjdk/jdk21u/blob/jdk-21.0.10-ga/src/hotspot/share/gc/g1/g1Policy.cpp#L1386-L1481).
 
 В реализации HotSpot 21u объект размером строго больше половины региона считается humongous и занимает последовательность регионов в old. Размер включает заголовок и выравнивание. Для объекта точно на границе ориентируйтесь на реализацию вашей сборки. [Исходник G1 для 21.0.10](https://github.com/openjdk/jdk21u/blob/jdk-21.0.10-ga/src/hotspot/share/gc/g1/g1CollectedHeap.hpp). Размер региона можно задавать через -XX:G1HeapRegionSize. MaxGCPauseMillis – мягкая цель. При включённой по умолчанию adaptive IHOP значение InitiatingHeapOccupancyPercent используют в первые циклы, а дальше порог рассчитывается по наблюдениям. [Oracle G1, JDK 21](https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-g1-garbage-collector1.html).
 
@@ -596,14 +618,15 @@ Linux, HotSpot 21 и G1. Лимит cgroup 4096 MiB.
 ## Q29. (!) Как уменьшить `GC`-паузы?
 
 ```text
-HotSpot 21, G1, регион 4 MiB. Синтетическая нагрузка JSON.
-Во время пиков код создаёт временные буферы по 3 MiB.
-В GC-логах растёт число Humongous regions и встречается
-G1 Humongous Allocation. Размер полезной нагрузки менять нельзя.
-Профиль подтверждает, что её можно обработать порциями по 512 KiB.
+HotSpot 21.0.10, G1, регион 4 MiB. Синтетическая нагрузка JSON.
+При декодировании выделяются временные heap-массивы byte[3 * 1024 * 1024].
+Профиль аллокаций и GC-лог связывают с этими выделениями
+рост Humongous regions и паузы с причиной G1 Humongous Allocation.
+Данные того же размера можно обработать по частям через byte[512 * 1024]
+без сборки полного массива. Размер полезной нагрузки сохраняется.
 ```
 
-Начать можно с уменьшения размера временных аллокаций за счёт обработки порциями. В этих условиях 3 MiB попадают в humongous при регионе 4 MiB, а 512 KiB остаются ниже порога. Затем повторно снимают GC-логи и p99. G1HeapRegionSize также меняет порог, но влияние на гранулярность эвакуации и память надо оценить. Пулы крупных буферов могут уменьшить аллокации с ценой большего live set.
+Начать можно с уменьшения размера временных аллокаций за счёт обработки порциями. В HotSpot 21.0.10 порог для региона 4 MiB составляет 2 MiB. Полный размер объекта `byte[]` с заголовком и выравниванием в первом случае выше этого порога, а во втором ниже. Затем повторно снимают GC-лог и p99 на той же нагрузке. Исчезновение этих выделений снимает конкретный источник давления на G1. Изменение p99 определяется замером. У `ByteBuffer.allocateDirect` содержимое буфера обычно находится вне Java heap, поэтому размер этого содержимого нельзя сравнивать с порогом G1 для объектов. [Порог G1 в OpenJDK 21.0.10](https://github.com/openjdk/jdk21u/blob/jdk-21.0.10-ga/src/hotspot/share/gc/g1/g1CollectedHeap.hpp), [ByteBuffer, JDK 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/ByteBuffer.html). G1HeapRegionSize также меняет порог, но влияние на гранулярность эвакуации и память надо оценить. Пулы крупных буферов могут уменьшить аллокации с ценой большего live set.
 
 Если доминируют другие паузы, смотрят длительность эвакуации, remembered sets, survivor, CPU quota и частоту сборок. MaxGCPauseMillis влияет на эргономику G1 без жёсткой гарантии. MaxTenuringThreshold меняет границу возраста с учётом адаптивного promotion. При подходящем запасе ресурсов можно сравнить ZGC или Shenandoah на том же профиле. Число GC threads и IHOP стоит менять после диагностики соответствующей фазы. Для разбора логов подходят GCViewer или локальные средства. [Oracle G1 Tuning](https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-garbage-collector-tuning.html).
 
@@ -661,14 +684,15 @@ jcmd отправляет диагностические команды проц
 Локальный HotSpot JDK 21, attach разрешён. В A растёт занятый heap
 после сопоставимых циклов GC, нужен путь удержания от GC root.
 В B два платформенных потока ждут Java-мониторы друг друга.
-В C нужно увидеть стеки большого числа виртуальных потоков.
+В C нужно увидеть стеки живых виртуальных потоков, созданных напрямую.
+Свойство jdk.trackAllThreads оставлено по умолчанию.
 ```
 
 **Heap dump** содержит граф объектов и ссылок. Eclipse MAT использует dominator tree и paths to GC roots для анализа удержания в A. jcmd PID GC.heap_dump dump.hprof по умолчанию запрашивает full GC, а с -all включает также недостижимые объекты без этого запроса. Дамп может вызвать паузу и занять много места. Храните его локально с контролем доступа.
 
 **Thread dump** показывает стеки, состояния и, в традиционном формате с дополнительными данными, блокировки. Для B подходит jcmd PID Thread.print -l. На стандартном HotSpot Unix SIGQUIT также печатает традиционный дамп в поток вывода процесса, если применимы стандартные обработчики сигналов. Один снимок не измеряет CPU, для этого полезны несколько снимков и профилирование.
 
-Для C в JDK 21 используйте jcmd PID Thread.dump_to_file -format=json threads.json. Традиционный Thread.print виртуальные потоки не перечисляет, а новый формат имеет другой состав данных, в частности не заменяет традиционный dump для сведений о мониторах. [jcmd](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html), [JEP 444](https://openjdk.org/jeps/444).
+Для C в JDK 21 используйте `jcmd PID Thread.dump_to_file -format=json /tmp/demo-threads.json` с доступным целевой JVM путём. При `-Djdk.trackAllThreads=false` часть виртуальных потоков, созданных напрямую через `Thread.Builder`, может отсутствовать. Потоки, созданные `newVirtualThreadPerTaskExecutor()`, отслеживаются, а среди остальных дамп включает, например, заблокированные на сетевом I/O. Традиционный Thread.print виртуальные потоки не перечисляет, а новый формат имеет другой состав данных, в частности не заменяет традиционный dump для сведений о мониторах. [jcmd](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html), [JEP 444](https://openjdk.org/jeps/444).
 
 ## Q33. Как диагностировать утечку памяти в `Java`?
 
@@ -784,6 +808,7 @@ C2 также может убрать монитор, когда докажет,
 ```java
 // GraalVM for JDK 21, Native Image. demo.FormatA есть в JAR при сборке.
 // На вход программы приходит имя из переменной окружения FORMAT_CLASS.
+// Оба класса на classpath. У публичного demo.FormatA конструктор public FormatA().
 // Прямых ссылок на FormatA, метаданных reachability и агента нет.
 Class<?> type = Class.forName(System.getenv("FORMAT_CLASS"));
 Object codec = type.getDeclaredConstructor().newInstance();
@@ -797,6 +822,21 @@ graph LR
 ```
 
 Native Image анализирует достижимость при сборке и компилирует исполняемый файл с необходимыми компонентами рантайма. Динамический вход из окружения не позволяет анализу заранее вывести имя класса. Наличие класса в JAR само по себе не обеспечивает доступность Class.forName или конструктора в image. Для заранее известных типов можно применить reflection metadata или Spring RuntimeHints. Если имя и операция выводятся статически, GraalVM может обработать часть рефлексии без дополнительной конфигурации.
+
+В этом примере достаточно зарегистрировать класс и вызов его конструктора без аргументов. Поместите `reflect-config.json` в `src/main/resources/META-INF/native-image/demo/codec/` и пересоберите образ. Ниже формат GraalVM for JDK 21.
+
+```json
+[
+  {
+    "name": "demo.FormatA",
+    "methods": [
+      { "name": "<init>", "parameterTypes": [] }
+    ]
+  }
+]
+```
+
+При `FORMAT_CLASS=demo.FormatA` экземпляр создаётся через доступный публичный конструктор. Метаданные разрешают Native Image подготовить динамический вызов. Обычная проверка Java-доступа остаётся, поэтому один и тот же файл конфигурации не сделает приватный конструктор доступным из другого класса. [GraalVM JDK 21, reflection metadata](https://www.graalvm.org/jdk21/reference-manual/native-image/dynamic-features/Reflection/), [Constructor.newInstance, JDK 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/reflect/Constructor.html#newInstance(java.lang.Object...)).
 
 | Механизм | Что требуется учесть |
 |----------|----------------------|
@@ -844,13 +884,43 @@ Spring AOT анализирует конфигурацию контекста п
 В примере во время AOT бин AuditSink отсутствует. Смена профиля после сборки не добавит его в сгенерированный набор. Для свойства client.timeout, которое читает уже зарегистрированный бин и которое не участвует в условиях состава контекста, остаётся доступно runtime-значение 5s. Поэтому требуется согласовать условия, меняющие граф бинов. Параметры обычной работы можно менять независимо.
 
 ```bash
-# Maven-проект Spring Boot 3.5 со starter parent и профилем native.
-./mvnw -Pnative package
-java -Dspring.aot.enabled=true -jar target/demo.jar
-# Альтернативные сборки native executable и OCI-образа:
-./mvnw -Pnative native:compile
-./mvnw -Pnative spring-boot:build-image
+# Maven-проект со spring-boot-starter-parent 3.5 и spring-boot-maven-plugin.
+# Имя собранного JAR задано как demo.jar.
+./mvnw -Pnative clean package
+java -Dspring.aot.enabled=true -jar target/demo.jar \
+  --spring.profiles.active=audit --client.timeout=5s
+# Наблюдения при проверке из ApplicationRunner:
+# getBeansOfType(AuditSink.class).isEmpty() == true
+# timeout у HttpClient == 5s
 ```
+
+В профиле Maven `native` задайте следующую конфигурацию для унаследованного выполнения `process-aot` плагина. При сборке профиль `audit` не должен добавляться из переменных окружения, конфигурации или групп профилей. Здесь активен только `base`.
+
+```xml
+<profile>
+  <id>native</id>
+  <build>
+    <pluginManagement>
+      <plugins>
+        <plugin>
+          <groupId>org.springframework.boot</groupId>
+          <artifactId>spring-boot-maven-plugin</artifactId>
+          <executions>
+            <execution>
+              <id>process-aot</id>
+              <configuration>
+                <profiles>base</profiles>
+              </configuration>
+            </execution>
+          </executions>
+        </plugin>
+      </plugins>
+    </pluginManagement>
+  </build>
+</profile>
+```
+
+Для сборки нативного исполняемого файла можно использовать `./mvnw -Pnative native:compile`, для OCI-образа через buildpacks `./mvnw -Pnative spring-boot:build-image`. [Spring Boot 3.5, профили при AOT](https://docs.spring.io/spring-boot/3.5/how-to/aot.html#howto.aot.conditions).
 
 Цель spring-boot:process-aot выполняет Spring AOT; подключённый профиль обеспечивает вызов и включение артефактов в сборку. С помощью RuntimeHints дополнительно описывают динамику, которую инструменты не вывели сами. Проверяйте сборку с нужными профилями и запуск с фактическими значениями конфигурации. [Spring Boot 3.5, AOT на JVM](https://docs.spring.io/spring-boot/3.5/reference/packaging/aot.html), [Spring Framework 6.2, AOT](https://docs.spring.io/spring-framework/reference/6.2/core/aot.html).
 
