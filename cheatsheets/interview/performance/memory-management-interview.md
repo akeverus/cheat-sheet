@@ -24,21 +24,21 @@ updated: "2026-04-25"
 
 ### Официальная документация
 
-- [JVM Spec — Run-Time Data Areas](https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5) — описание всех областей памяти JVM
-- [Garbage Collection Tuning Guide (JDK 21)](https://docs.oracle.com/en/java/javase/21/gctuning/) — официальный гайд по настройке GC
-- [Java Flight Recorder](https://docs.oracle.com/en/java/javase/21/jfapi/) — JFR API и документация
-- [java.lang.ref package](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ref/package-summary.html) — Reference API
-- [JEP 393: Foreign Memory Access API](https://openjdk.org/jeps/393) — Panama Foreign Memory
-- [JEP 376: ZGC Concurrent Thread-Stack Processing](https://openjdk.org/jeps/376) — ZGC internals
+- [JVM Spec · Run-Time Data Areas](https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5) · описание всех областей памяти JVM
+- [Garbage Collection Tuning Guide (JDK 21)](https://docs.oracle.com/en/java/javase/21/gctuning/) · официальный гайд по настройке GC
+- [Java Flight Recorder](https://docs.oracle.com/en/java/javase/21/jfapi/) · JFR API и документация
+- [java.lang.ref package](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ref/package-summary.html) · Reference API
+- [JEP 454: Foreign Function & Memory API](https://openjdk.org/jeps/454) · Panama Foreign Memory
+- [JEP 376: ZGC Concurrent Thread-Stack Processing](https://openjdk.org/jeps/376) · ZGC internals
 
 ### Baeldung
 
-- [JVM Memory Model](https://www.baeldung.com/java-stack-heap) — heap vs stack
-- [Weak, Soft, and Phantom References](https://www.baeldung.com/java-weak-reference) — типы ссылок
-- [Memory Leaks in Java](https://www.baeldung.com/java-memory-leaks) — причины и диагностика утечек
-- [Java Object Memory Layout](https://www.baeldung.com/java-memory-layout) — структура объектов в памяти
-- [Off-Heap Memory in Java](https://www.baeldung.com/java-off-heap-memory) — direct и mapped буферы
-- [False Sharing in Java](https://www.baeldung.com/java-false-sharing-contended) — `@Contended` и padding
+- [JVM Memory Model](https://www.baeldung.com/java-stack-heap) · heap vs stack
+- [Weak, Soft, and Phantom References](https://www.baeldung.com/java-weak-reference) · типы ссылок
+- [Memory Leaks in Java](https://www.baeldung.com/java-memory-leaks) · причины и диагностика утечек
+- [Java Object Memory Layout](https://www.baeldung.com/java-memory-layout) · структура объектов в памяти
+- [Off-Heap Memory in Java](https://www.baeldung.com/java-off-heap-memory) · direct и mapped буферы
+- [False Sharing in Java](https://www.baeldung.com/java-false-sharing-contended) · `@Contended` и padding
 
 ## Содержание
 
@@ -108,1331 +108,772 @@ updated: "2026-04-25"
 
 ## Q1. (!) Как устроена память JVM? Какие основные области существуют?
 
-Память JVM — это не один большой блок, а несколько независимых областей. Каждая хранит свой тип данных, управляется по-своему и настраивается отдельным флагом. Понимать это деление важно потому, что переполнение разных областей даёт разные ошибки (`OutOfMemoryError: Java heap space` против `StackOverflowError`), и потому что суммарное потребление процесса намного больше, чем один `-Xmx`.
-
-```mermaid
-graph TD
-    JVM["JVM Process Memory"]
-    JVM --> Heap["Heap<br/>-Xms / -Xmx"]
-    JVM --> Metaspace["Metaspace<br/>-XX:MaxMetaspaceSize"]
-    JVM --> Stacks["Thread Stacks<br/>-Xss × N threads"]
-    JVM --> Direct["Direct Memory<br/>-XX:MaxDirectMemorySize"]
-    JVM --> CodeCache["Code Cache<br/>JIT-compiled code"]
-    JVM --> Internal["JVM Internal<br/>GC structs, symbols, etc."]
-
-    Heap --> Young["Young Generation"]
-    Heap --> Old["Old Generation"]
-    Young --> Eden["Eden"]
-    Young --> S0["Survivor 0"]
-    Young --> S1["Survivor 1"]
+```text
+HotSpot JDK 21, Linux, G1, платформенные потоки. После прогрева
+занятый heap стабилен. Процесс загружает классы, компилирует
+горячие методы, создаёт потоки и выделяет NIO-буферы по 1 МиБ.
+Как распределить эти затраты и объяснить рост RSS при ровном heap?
 ```
 
-| Область | Хранит | Управление | Ключевой флаг |
-|---------|--------|------------|---------------|
-| `Heap` | Объекты, массивы | GC | `-Xmx`, `-Xms` |
-| `Metaspace` | Метаданные классов, constant pool | GC (частично) | `-XX:MaxMetaspaceSize` |
-| `Thread Stack` | Фреймы вызовов, локальные переменные | Автоматически при выходе из метода | `-Xss` |
-| `Direct Memory` | `ByteBuffer.allocateDirect()` | `Cleaner`/`GC` | `-XX:MaxDirectMemorySize` |
-| `Code Cache` | JIT-скомпилированный код | JVM | `-XX:ReservedCodeCacheSize` |
-
-**Главный вывод:** суммарное потребление процесса = heap + metaspace + stacks + direct + code cache + native-структуры GC. В контейнере под лимит памяти надо закладывать все эти компоненты, а не только `-Xmx`. Типичная ошибка — поставить `-Xmx` равным лимиту контейнера и получить OOM-kill от ядра: всё, что вне heap, ядро посчитало сверх лимита.
-
-## Q2. (!) Чем `heap` отличается от `stack` и когда какая область используется?
-
-Коротко: **heap** — общая для всех потоков область, где живут все объекты (всё, что создано через `new`), и где работает GC; **stack** — приватная для каждого потока область, где хранятся фреймы вызовов методов с примитивами и ссылками, и которая освобождается автоматически по выходе из метода. Объект всегда в heap, ссылка на него — на стеке.
-
-| Характеристика | `Heap` | `Stack` |
-|----------------|--------|---------|
-| Что хранит | Объекты (через `new`) | Фреймы вызовов, примитивы, ссылки |
-| Видимость | Общий для всех потоков | Приватный для каждого потока |
-| Размер | Большой (сотни МБ — десятки ГБ) | Маленький (обычно 512KB-1MB на поток) |
-| Управление | `GC` | Автоматически (LIFO) |
-| Ошибка переполнения | `OutOfMemoryError: Java heap space` | `StackOverflowError` |
-| Скорость аллокации | Быстрая (TLAB bump pointer) | Мгновенная (смещение указателя) |
-
-```java
-public void example() {
-    // primitive 'x' — на стеке
-    int x = 42;
-
-    // ссылка 'list' — на стеке, объект ArrayList — в heap
-    List<String> list = new ArrayList<>();
-
-    // строка "hello" — в heap (String pool / intern table)
-    String s = "hello";
-}
-```
-
-**Практические следствия:**
-- Рекурсия глубиной больше ~5000 вызовов при дефолтном `-Xss` обычно валится в `StackOverflowError` — каждый вызов кладёт новый фрейм на стек.
-- Увеличивать `-Xss` дорого, потому что размер умножается на число потоков: 1000 потоков по 1 MB = 1 GB только под стеки. При тысячах потоков логичнее уменьшать `-Xss`, а не наращивать.
-
-## Q3. Что такое `Metaspace` и чем он отличается от старого `PermGen`?
-
-`Metaspace` появился в Java 8 вместо `PermGen` и хранит метаданные загруженных классов: структуры `Class`, constant pool, аннотации, информацию о методах. Принципиальное отличие в одном: `Metaspace` вынесен из heap в native-память и по умолчанию не имеет жёсткого потолка — он растёт до лимита ОС. Это убрало частую в Java 7 ошибку `OutOfMemoryError: PermGen space`, но взамен создало риск тихого роста в native-памяти, если классы грузятся без остановки.
-
-**Ключевые отличия от `PermGen`:**
-
-| Характеристика | `PermGen` (Java 7-) | `Metaspace` (Java 8+) |
-|----------------|---------------------|----------------------|
-| Расположение | Внутри heap (фиксированный сегмент) | Native memory (вне heap) |
-| Размер по умолчанию | Фиксированный (64-256MB) | Неограничен (растёт до лимита ОС) |
-| Настройка | `-XX:MaxPermSize` | `-XX:MaxMetaspaceSize` |
-| GC | Собирается при Full GC | Собирается при достижении порога |
-
-```bash
-# Рекомендация для production: всегда ограничивать
--XX:MaxMetaspaceSize=256m
--XX:MetaspaceSize=128m    # начальный порог для GC
-```
-
-**Подводный камень:** без явного `MaxMetaspaceSize` приложение, которое активно генерирует классы в рантайме (Groovy-скрипты, CGLIB-прокси, динамические proxy, `Reflections`), способно неограниченно расти в native-памяти и в итоге упасть с OOM-kill от ядра — без красивого heap-дампа. Поэтому в production лимит ставят всегда: пусть лучше упадёт предсказуемый `OutOfMemoryError: Metaspace`, чем процесс убьёт OOM-killer.
-
-## Q4. Что такое `Direct Memory` и как ей управлять?
-
-`Direct Memory` — это память вне heap, которую выделяют через `ByteBuffer.allocateDirect()`. GC не управляет ей напрямую: сам объект-обёртка `DirectByteBuffer` лежит в heap, а нативный буфер за ним освобождается через `Cleaner` (бывший `sun.misc.Cleaner`), когда обёртку соберёт GC. Отсюда главная особенность: освобождение native-памяти привязано к сборке heap-объекта, а не к моменту, когда буфер перестал быть нужен.
-
-```java
-// Аллокация direct buffer — память вне heap
-ByteBuffer directBuf = ByteBuffer.allocateDirect(1024 * 1024); // 1 MB
-
-// Heap buffer для сравнения — в managed heap
-ByteBuffer heapBuf = ByteBuffer.allocate(1024 * 1024);
-```
-
-**Зачем нужна:**
-- **I/O без лишнего копирования.** При записи в сокет или файл ОС умеет работать только с native-буфером. Если данные в heap, JVM сначала копирует их в скрытый временный native-буфер; direct-буфер уже native, поэтому копирование пропускается.
-- **Стабильный адрес.** GC не перемещает direct-буферы, поэтому их адрес можно безопасно отдать в нативный код через JNI.
-- **NIO-каналы.** `FileChannel`, `SocketChannel` работают с direct-буферами эффективнее именно из-за отсутствия промежуточного копирования.
-
-**Риски:**
-- Утечка, если потерять ссылку на буфер и не вызвать явно `((DirectBuffer) buf).cleaner().clean()` — память освободится только когда (и если) GC доберётся до обёртки.
-- `OutOfMemoryError: Direct buffer memory`, если превышен `-XX:MaxDirectMemorySize`.
-- Эта память не попадает в стандартные heap-метрики — её легко не заметить на дашборде. Мониторить надо отдельно, через `BufferPoolMXBean`.
-
-```java
-// Мониторинг direct memory
-ManagementFactory.getPlatformMXBeans(BufferPoolMXBean.class)
-    .forEach(pool -> System.out.printf("%s: used=%d, capacity=%d%n",
-        pool.getName(), pool.getMemoryUsed(), pool.getTotalCapacity()));
-```
-
-## Q5. Как устроен `Thread Stack` и что влияет на его размер?
-
-У каждого потока JVM есть собственный стек — стопка фреймов, по одному на каждый активный вызов метода. Фрейм создаётся при входе в метод и уничтожается при выходе, поэтому стековая память управляется автоматически, без GC. Каждый фрейм содержит:
-- Локальные переменные (примитивы и ссылки на объекты)
-- Операндный стек (рабочая область байткод-инструкций)
-- Ссылку на constant pool текущего класса
-
-```
-Thread Stack (-Xss)
-┌─────────────────────┐
-│ Frame: main()       │ ← текущий фрейм
-│  locals: args       │
-│  operand stack      │
-├─────────────────────┤
-│ Frame: processOrder │
-│  locals: order, i   │
-│  operand stack      │
-├─────────────────────┤
-│ Frame: validate     │
-│  locals: result     │
-│  operand stack      │
-└─────────────────────┘
-```
-
-**Что влияет на размер стека:**
-- **Глубина рекурсии** — каждый вложенный вызов добавляет фрейм (~100–300 байт, зависит от метода). Именно глубина упирается в лимит `-Xss` и даёт `StackOverflowError`.
-- **Количество локальных переменных** — чем их больше, тем толще каждый фрейм.
-- **Количество потоков** — это умножает общий расход памяти: 1000 потоков по `-Xss1m` = 1 GB только на стеки. Здесь дело не в глубине одного стека, а в их числе.
-
-```bash
-# Типичные настройки
--Xss512k    # уменьшить для приложений с тысячами потоков
--Xss1m      # default (зависит от платформы)
--Xss2m      # для глубокой рекурсии
-```
-
-**Виртуальные потоки (`Project Loom`)** меняют картину: их стек хранится в heap и растёт динамически по мере надобности. Поэтому фиксированный `-Xss`-бюджет на поток перестаёт быть ограничением, и миллионы виртуальных потоков перестают «съедать» память стеками так, как это делают платформенные.
-
-## Q6. (!) Как объяснить generational hypothesis и зачем heap делят на поколения?
-
-**Generational hypothesis** (слабая гипотеза поколений): подавляющее большинство объектов «умирают молодыми» — создаются и становятся мусором в рамках одного вызова метода или запроса. Деление heap на поколения — прямое следствие этого наблюдения: раз почти весь мусор молодой, выгодно собирать только небольшую молодую область часто и быстро, а большую старую — трогать редко. Так сборщик делает много дешёвой работы вместо редкой, но очень дорогой полной сборки.
-
-```mermaid
-graph LR
-    subgraph Young["Young Generation"]
-        Eden["Eden"]
-        S0["Survivor 0"]
-        S1["Survivor 1"]
-    end
-    subgraph Old["Old Generation"]
-        Tenured["Tenured Space"]
-    end
-
-    Eden -->|"Minor GC<br/>выжившие"| S0
-    S0 -->|"Minor GC<br/>выжившие"| S1
-    S1 -->|"age >= threshold"| Tenured
-    Eden -->|"слишком большой<br/>объект"| Tenured
-```
-
-**Как это работает на практике.** Новый объект рождается в Eden. Переживший Minor GC переезжает в Survivor и копит «возраст» (age) — число пережитых сборок; дойдя до порога `MaxTenuringThreshold`, он повышается (promotion) в Old. Слишком крупный объект может попасть в Old сразу, минуя Survivor.
-
-Отсюда три типа сборок по стоимости:
-1. **Young GC (Minor)** — частые и быстрые (единицы мс), собирают Eden и один Survivor. Это «рабочая лошадка», именно сюда уходит почти весь мусор.
-2. **Old GC (Major/Mixed)** — редкие и дорогие, дают более длинные паузы.
-3. **Full GC** — весь heap плюс metaspace; самые длинные паузы и фактически аварийный сценарий, которого стараются избегать.
-
-```bash
-# Настройка размера поколений
--Xmn512m                          # размер Young generation
--XX:NewRatio=2                     # Old/Young = 2:1
--XX:SurvivorRatio=8                # Eden/Survivor = 8:1
--XX:MaxTenuringThreshold=15        # сколько Minor GC объект выдержит в Survivor
-```
-
-Если в Old Generation слишком быстро попадают временные объекты (высокий promotion rate), растут паузы — подробнее в [вопросах по JVM tuning](jvm-performance-tuning-interview.md).
-
-## Q7. (!) Что такое GC roots и как сборщик определяет, какие объекты живы?
-
-`GC roots` — набор «корневых» ссылок, от которых сборщик начинает обход графа объектов (tracing). Правило достижимости простое: объект жив, если до него есть путь по ссылкам хотя бы от одного GC root; если такого пути нет — объект мусор, даже если на него ссылаются другие мусорные объекты. Именно поэтому циклические ссылки между двумя «висящими» объектами не мешают их собрать — важна не наличие ссылок вообще, а достижимость от корня.
-
-**Виды GC roots:**
-
-| GC Root | Пример |
-|---------|--------|
-| Локальные переменные на стеке | Параметры и переменные в текущих вызовах методов |
-| Активные потоки | Объект `Thread`, пока поток работает |
-| Статические поля | `static Map<> cache` в любом загруженном классе |
-| JNI-ссылки | Ссылки из нативного кода |
-| Синхронизированные объекты | Объекты, по которым взята `synchronized` блокировка |
-| Classloader | Пока classloader жив, все его классы и их static-поля живы |
-
-```mermaid
-graph TD
-    GCRoots["GC Roots"]
-    GCRoots --> |"stack local"| A["Object A"]
-    GCRoots --> |"static field"| B["Object B"]
-    A --> C["Object C"]
-    B --> D["Object D"]
-    C --> E["Object E"]
-
-    F["Object F<br/>(unreachable = мусор)"]
-    G["Object G<br/>(unreachable = мусор)"]
-    F -.-> G
-
-    style F fill:#f99,stroke:#900
-    style G fill:#f99,stroke:#900
-```
-
-Алгоритм **Mark-and-Sweep**:
-1. **Mark** — обход от всех GC roots, помечаем достижимые объекты
-2. **Sweep** — удаляем непомеченные
-3. **Compact** (опционально) — уплотняем heap для избежания фрагментации
-
-**Частая ошибка на собеседовании:** считать, что `finalize()` или `System.gc()` «гарантируют» сборку. `System.gc()` — лишь подсказка (hint), JVM вправе её проигнорировать. А объект соберётся не потому, что «вызвали GC», а потому что он стал недостижим от GC roots — это единственный критерий.
-
-## Q8. (!) Как выбрать GC под требования latency/throughput?
-
-Выбор GC — это всегда компромис между **latency** (длиной пауз) и **throughput** (полезной работой на единицу CPU). Сборщики с короткими паузами (ZGC, Shenandoah) достигают их ценой дополнительного CPU на барьеры; сборщики с максимальным throughput (Parallel) расплачиваются длинными stop-the-world паузами. Универсального «лучшего» GC нет — есть подходящий под ваш SLA.
-
-| GC | Паузы | Throughput | Heap | Когда использовать |
-|-----|-------|-----------|------|-------------------|
-| `Parallel GC` | Десятки-сотни мс | Максимальный | Любой | Batch, MapReduce, throughput-first |
-| `G1 GC` | 10-200 мс (настраиваемый target) | Хороший | 4GB+ | Default с Java 9, balanced |
-| `ZGC` | < 1 мс | Чуть ниже | 8GB-16TB | Строгие SLA по latency |
-| `Shenandoah` | < 10 мс | Чуть ниже | Средний-большой | Альтернатива ZGC (OpenJDK) |
-| `Serial GC` | Длинные STW | Минимальный overhead | Маленький | Микросервисы с heap < 256MB |
-| `Epsilon` | Нет GC | Максимальный (нет GC) | Зависит от задачи | Бенчмарки, short-lived процессы |
-
-```bash
-# Примеры запуска
-java -XX:+UseG1GC -XX:MaxGCPauseMillis=50 -jar app.jar
-java -XX:+UseZGC -jar app.jar
-java -XX:+UseShenandoahGC -jar app.jar
-```
-
-**Эмпирическое правило:** не выбирайте GC «по совету из блога» — решайте по замерам p95/p99 и стоимости CPU под реальной нагрузкой. Практичный путь: начать с `G1` (дефолт, разумный баланс), и переходить на `ZGC` только если p99 не укладывается в SLA, заранее заложив запас CPU и памяти под его барьеры.
-
-## Q9. Как работает `G1 GC` и что такое mixed collections?
-
-`G1` (Garbage First) делит heap не на сплошные поколения, а на множество одинаковых регионов (обычно 1–32 MB). Поколения становятся логическими: любой регион может быть Eden, Survivor или Old, и роли переназначаются по ходу работы. Это даёт G1 ключевую способность — собирать heap не целиком, а инкрементально, по нескольку регионов за раз, укладываясь в заданный бюджет паузы. Само имя «Garbage First» означает стратегию: в первую очередь собирать регионы с наибольшей долей мусора, чтобы за фиксированное время освободить максимум памяти.
-
-```mermaid
-graph TD
-    subgraph Heap["G1 Heap Regions"]
-        E1["E"] --> |Eden| E2["E"]
-        E2 --> E3["E"]
-        S1["S"] --> |Survivor| S2["S"]
-        O1["O"] --> |Old| O2["O"]
-        O2 --> O3["O"]
-        H1["H"] --> |Humongous| H2["H"]
-        F1["F"] --> |Free| F2["F"]
-    end
-```
-
-**Фазы работы `G1`:**
-1. **Young-only** — собирает только Eden + Survivor регионы, быстро и часто.
-2. **Concurrent Marking** — параллельно с приложением выясняет, насколько заполнены Old-регионы мусором. Запускается, когда занятость heap превысит `InitiatingHeapOccupancyPercent`.
-3. **Mixed Collection** — собирает Young плюс часть самых «грязных» Old-регионов (отсюда и Garbage First). Это позволяет чистить Old небольшими порциями, не уходя в полную сборку.
-4. **Full GC** (аварийный) — если mixed-сборки не успевают за темпом аллокаций, G1 откатывается на однопоточную stop-the-world Full GC. Частый Full GC у G1 — почти всегда сигнал проблемы (слишком высокий allocation/promotion rate или мало heap).
-
-```bash
-# Ключевые настройки G1
--XX:MaxGCPauseMillis=200          # target паузы (default)
--XX:G1HeapRegionSize=16m          # размер региона
--XX:InitiatingHeapOccupancyPercent=45  # когда начинать concurrent marking
--XX:G1MixedGCCountTarget=8        # сколько mixed collections для очистки old
-```
-
-**Подводный камень — `Humongous objects`:** объекты крупнее 50% размера региона. G1 размещает их в выделенных humongous-регионах в обход обычного пути аллокации, и собираются они хуже — отсюда фрагментация и неожиданные Full GC. Лечится либо уменьшением таких объектов, либо увеличением `G1HeapRegionSize`, чтобы объект перестал быть humongous.
-
-## Q10. Как работает `ZGC` и почему он обеспечивает паузы менее 1 мс?
-
-`ZGC` — concurrent, region-based, compacting-сборщик с паузами меньше миллисекунды, причём длина паузы **не зависит от размера heap** (от 8 MB до 16 TB). Это и есть его главное обещание: даже на терабайтном heap пауза остаётся sub-millisecond. Секрет в том, что почти вся работа — разметка, перемещение объектов, обновление ссылок — идёт **параллельно** с приложением, а в stop-the-world уходят только короткие служебные операции.
-
-Чтобы делать это безопасно, пока приложение продолжает менять граф объектов, ZGC опирается на три технологии:
-- **Colored pointers** — состояние объекта (помечен ли, перемещён ли) хранится прямо в неиспользуемых битах 64-битного указателя, а не в отдельной структуре. Так проверка состояния — это просто чтение указателя.
-- **Load barriers** — при каждом чтении ссылки вставляется маленькая проверка: если объект уже перемещён, барьер на лету подменяет ссылку на новый адрес. Это позволяет переносить объекты, не останавливая приложение.
-- **Concurrent relocation** — само перемещение (compaction) идёт параллельно с работой приложения, а load barriers гарантируют, что потоки всегда видят актуальный адрес объекта.
-
-```
-Фазы ZGC (все concurrent, кроме коротких пауз < 1мс):
-
-1. Pause Mark Start      (< 1мс) — начинаем marking
-2. Concurrent Mark                — обход графа параллельно приложению
-3. Pause Mark End         (< 1мс) — завершаем marking
-4. Concurrent Process References  — обработка Reference API
-5. Concurrent Relocate            — перемещаем объекты, уплотняем heap
-6. Concurrent Remap               — обновляем ссылки
-```
-
-```bash
-# Включение ZGC
-java -XX:+UseZGC -Xmx16g -jar app.jar
-
-# Generational ZGC (Java 21+) — лучший вариант
-java -XX:+UseZGC -XX:+ZGenerational -Xmx16g -jar app.jar
-```
-
-**Компромисс:** короткие паузы не бесплатны. Load barriers стоят CPU (~5–15% overhead на throughput), а colored pointers требуют multi-mapping одной физической памяти на несколько виртуальных адресов, что увеличивает потребление. Поэтому ZGC берут, когда жёсткий SLA по latency важнее, чем пиковый throughput, и есть запас CPU и памяти.
-
-## Q11. Что такое `safepoint` и почему он важен для latency?
-
-`Safepoint` — состояние, в котором JVM может безопасно остановить поток: все его ссылки и состояние в согласованном виде, и его можно «заморозить» для служебной операции. К safepoint привязаны GC, деоптимизация, переопределение классов, отзыв biased-локов. Важно для latency вот что: чтобы начать stop-the-world операцию, JVM должна дождаться, пока **все** потоки доедут до своего safepoint. Один «застрявший» поток задерживает всех — и эта задержка добавляется к паузе сверх времени самого GC.
-
-```
-Проблема "Time To Safepoint" (TTSP):
-
-Thread 1: ──────●──────────────── (уже на safepoint)
-Thread 2: ─────────────●──────── (пришёл через 5мс)
-Thread 3: ──────────────────●─── (пришёл через 15мс — это TTSP!)
-                              │
-                         GC начнётся только здесь
-```
-
-**Что задерживает приход к safepoint** (растит TTSP — Time To Safepoint):
-- **Counted loops** — цикл со счётчиком `int`: JIT считает его коротким и не вставляет внутрь проверку safepoint (poll). Если итераций на деле миллионы, поток не сможет остановиться до конца цикла. Лечится заменой счётчика на `long` (тогда poll вставляется).
-- **Длинные JNI-вызовы** — пока поток в нативном коде, он не реагирует на запрос safepoint.
-- **Проход большого массива в одном цикле** — частный случай counted loop: долгая работа без точек проверки.
-
-```bash
-# Диагностика safepoint delays
--XX:+PrintSafepointStatistics
--Xlog:safepoint=debug  # JDK 11+
-
-# Looping thread threshold (выявляет "застрявших")
--XX:GuaranteedSafepointInterval=1000
-```
-
-**Практика:** при разборе пауз смотрите не только длительность самого GC, но и общее safepoint time и TTSP. Бывает, что 90% «паузы GC» — это ожидание, пока последний поток доедет до safepoint, а собственно сборка занимает доли этого времени. Тогда тюнить надо не GC, а код с длинными циклами.
-
-## Q12. (!) Какие типы ссылок существуют в Java и чем они отличаются?
-
-В Java четыре типа ссылок (пакет `java.lang.ref`), и различаются они «силой» — тем, насколько настойчиво ссылка удерживает объект от сборки. Идея в одной фразе: чем слабее ссылка, тем при первой же возможности GC её обнулит. Это даёт инструмент для кэшей и автоматической очистки ресурсов — держать объект «пока есть память» или «пока на него есть нормальная ссылка», не мешая GC делать своё дело.
-
-```mermaid
-graph LR
-    Strong["Strong Reference<br/>Object obj = new Object()"]
-    Soft["SoftReference<br/>new SoftReference<>(obj)"]
-    Weak["WeakReference<br/>new WeakReference<>(obj)"]
-    Phantom["PhantomReference<br/>new PhantomReference<>(obj, queue)"]
-
-    Strong -->|"Сильнее"| Soft
-    Soft -->|"Сильнее"| Weak
-    Weak -->|"Сильнее"| Phantom
-
-    style Strong fill:#4a4,stroke:#060
-    style Soft fill:#aa4,stroke:#660
-    style Weak fill:#a84,stroke:#840
-    style Phantom fill:#a44,stroke:#600
-```
-
-| Тип | Когда собирается GC | `get()` после сборки | Основное применение |
-|-----|---------------------|---------------------|---------------------|
-| `Strong` | Никогда (пока есть strong ref) | N/A | Обычные переменные |
-| `SoftReference` | При нехватке памяти (перед `OOME`) | `null` | Memory-sensitive кэши |
-| `WeakReference` | При любом GC (если нет strong ref) | `null` | Канонические маппинги, listeners |
-| `PhantomReference` | После финализации | Всегда `null` | Cleanup ресурсов, `Cleaner` |
-
-```java
-// Пример использования разных типов ссылок
-Object strongRef = new Object();                    // strong
-SoftReference<byte[]> cache = new SoftReference<>(new byte[1024 * 1024]); // soft
-WeakReference<Object> weakRef = new WeakReference<>(strongRef);          // weak
-
-// Phantom — всегда с ReferenceQueue
-ReferenceQueue<Object> queue = new ReferenceQueue<>();
-PhantomReference<Object> phantom = new PhantomReference<>(new Object(), queue);
-// phantom.get() — ВСЕГДА null
-```
-
-## Q13. Как использовать `WeakReference` и `WeakHashMap` для кэширования?
-
-`WeakReference` позволяет держать ссылку на объект, не мешая GC его собрать: как только на объект не осталось обычных (strong) ссылок, GC при ближайшей сборке его уберёт, а `get()` начнёт возвращать `null`. `WeakHashMap` строит на этом автоудаление: её **ключи** хранятся как `WeakReference`, поэтому запись исчезает сама, когда ключ больше нигде не используется.
-
-```java
-// WeakHashMap — ключи автоматически удаляются при GC
-Map<Key, Value> cache = new WeakHashMap<>();
-
-// Пока на Key есть strong reference — запись живёт
-Key key = new Key("session-123");
-cache.put(key, computeExpensiveValue(key));
-
-// Как только key = null и GC пройдёт — запись удалится
-key = null;
-System.gc(); // hint
-// cache.size() может быть 0
-```
-
-**Подводные камни:**
-- `WeakHashMap` слабо держит только **ключи**, а значения — обычными ссылками. Если значение само ссылается на свой ключ, ключ никогда не станет недостижимым — запись не удалится, и вместо самоочищающегося кэша получится утечка.
-- Строковые литералы (`"abc"`) в роли ключей не сработают: на них всегда есть strong-ссылка из string pool, поэтому они не собираются.
-- `WeakHashMap` не потокобезопасна — оборачивайте в `Collections.synchronizedMap()` или берите `Caffeine` с `weakKeys()`.
-
-```java
-// Паттерн: канонический маппинг (canonical map)
-private final Map<String, WeakReference<Metadata>> metadataCache = new ConcurrentHashMap<>();
-
-public Metadata getMetadata(String className) {
-    WeakReference<Metadata> ref = metadataCache.get(className);
-    Metadata meta = (ref != null) ? ref.get() : null;
-    if (meta == null) {
-        meta = loadMetadata(className);
-        metadataCache.put(className, new WeakReference<>(meta));
-    }
-    return meta;
-}
-```
-
-## Q14. Как работает `SoftReference` и когда GC её очищает?
-
-`SoftReference` держит объект сильнее, чем `WeakReference`: GC не трогает его, пока хватает памяти, и очищает только под давлением — непосредственно перед тем, как бросить `OutOfMemoryError`. Отсюда естественный сценарий: кэш, который сам сжимается, когда памяти становится мало. На бумаге это звучит идеально, но на практике у такого кэша есть серьёзные оговорки (см. ниже).
-
-```java
-// Memory-sensitive кэш на SoftReference
-public class SoftCache<K, V> {
-    private final Map<K, SoftReference<V>> map = new ConcurrentHashMap<>();
-
-    public V get(K key) {
-        SoftReference<V> ref = map.get(key);
-        if (ref != null) {
-            V value = ref.get();
-            if (value != null) return value;
-            map.remove(key); // запись протухла
-        }
-        return null;
-    }
-
-    public void put(K key, V value) {
-        map.put(key, new SoftReference<>(value));
-    }
-}
-```
-
-**Политика GC для soft references:**
-- Очищаются в порядке LRU (least recently used): давно не читанные — первыми.
-- `-XX:SoftRefLRUPolicyMSPerMB=1000` (default) задаёт «время жизни»: примерно 1 секунда на каждый MB свободной памяти. То есть чем больше свободного heap, тем дольше soft-объект переживёт без обращений.
-- Перед `OutOfMemoryError` JVM очищает все soft-ссылки — это их последний рубеж защиты от OOM.
-
-**Почему на практике лучше `Caffeine`/`Guava Cache`:**
-- `SoftReference`-кэш не контролирует свой размер — он растёт до самой OOM-границы, превращаясь в «память до отказа».
-- Нет нормальных политик вытеснения (TTL, max size) — момент очистки решает GC, а не ваша логика.
-- Много `Reference`-объектов = больше работы для GC на их обработку, отсюда рост пауз. Поэтому управляемый кэш с явным `maximumSize`/TTL почти всегда предсказуемее.
-
-## Q15. Зачем нужен `PhantomReference` и как он связан с `Cleaner`?
-
-`PhantomReference` — самая слабая ссылка, и её `get()` всегда возвращает `null` (через неё нельзя «оживить» объект). Единственное, что она даёт, — надёжное уведомление через `ReferenceQueue` о том, что объект уже недостижим и вот-вот будет собран. Это точка, где можно безопасно освободить связанные с ним нативные ресурсы — и именно для этого её используют как замену `finalize()`.
-
-```java
-// Паттерн: очистка нативных ресурсов через Cleaner (Java 9+)
-public class NativeResource implements AutoCloseable {
-    private static final Cleaner CLEANER = Cleaner.create();
-
-    private final Cleaner.Cleanable cleanable;
-    private final long nativePointer;
-
-    public NativeResource() {
-        this.nativePointer = allocateNative();
-        // CleanAction НЕ должен ссылаться на this!
-        this.cleanable = CLEANER.register(this, new CleanAction(nativePointer));
-    }
-
-    @Override
-    public void close() {
-        cleanable.clean(); // детерминированная очистка
-    }
-
-    // Статический класс — критически важно, чтобы не захватить this
-    private static class CleanAction implements Runnable {
-        private final long ptr;
-        CleanAction(long ptr) { this.ptr = ptr; }
-
-        @Override
-        public void run() {
-            freeNative(ptr);
-        }
-    }
-}
-```
-
-**Зачем `PhantomReference` вместо `finalize()`:**
-- `finalize()` устарел (deprecated с Java 9, удалён в Java 18): момент вызова непредсказуем, он может вообще не вызваться и тормозит сборку.
-- `PhantomReference` + `ReferenceQueue` даёт явный контроль: вы сами решаете, когда и в каком потоке обработать очередь и освободить ресурс.
-- `Cleaner` API (Java 9+) — готовая обёртка поверх этого механизма, не нужно вручную крутить очередь.
-- Нет проблемы «воскрешения» (resurrection): в `finalize()` объект можно случайно «оживить», переприсвоив ссылку, — у phantom такой возможности нет, потому что `get()` всегда `null`.
-
-**Важный нюанс в коде ниже:** объект-действие очистки (`CleanAction`) — статический класс и не должен ссылаться на `this`. Иначе он удержит сам объект живым, и `Cleaner` никогда не сработает — ресурс не освободится.
-
-## Q16. (!) Как выявлять memory leak системно?
-
-Утечку ищут не «по наитию», а по воспроизводимому процессу: сначала отличают реальную утечку от нормального пилообразного поведения heap, затем снимают несколько heap-дампов и сравнивают, кто из объектов растёт и кто их держит. Ключевая идея — найти не объект, который занял память, а цепочку ссылок от GC root, из-за которой он не собирается.
+В спецификации JVM heap и область методов общие, а стек JVM принадлежит потоку. В HotSpot метаданные классов хранятся преимущественно в нативном Metaspace. Зеркала `java.lang.Class` и объекты, на которые ссылаются статические поля, находятся в heap. [JVMS §2.5](https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5)
 
 ```mermaid
 flowchart TD
-    A["Симптом: heap растёт<br/>после каждого GC cycle"] --> B["Снять heap dump<br/>(jcmd, JFR, -XX:+HeapDumpOnOutOfMemoryError)"]
-    B --> C["Открыть в Eclipse MAT"]
-    C --> D["Leak Suspects Report"]
-    D --> E["Анализ Dominator Tree"]
-    E --> F["Paths to GC Roots<br/>(exclude weak/soft refs)"]
-    F --> G["Найти корневую причину"]
-    G --> H["Fix + regression test"]
+    P["HotSpot JDK 21, Linux, G1"]
+    P --> A["Объекты приложения"]
+    P --> B["Метаданные классов и машинный код"]
+    P --> C["Платформенные потоки"]
+    P --> D["NIO-буферы"]
 ```
 
-**Процесс:**
-1. **Зафиксировать симптом.** Главный признак утечки — растёт *baseline*, то есть уровень heap сразу после Full GC. Если он линейно ползёт вверх от сборки к сборке — это leak. А обычные «зубцы» (нарастание между сборками и резкое падение после) — нормальная работа GC, не утечка.
-2. **Снять несколько heap-дампов** с интервалом (например, после каждого Full GC):
-   ```bash
-   jcmd <pid> GC.heap_dump /tmp/heap1.hprof
-   # ... через 10 минут ...
-   jcmd <pid> GC.heap_dump /tmp/heap2.hprof
-   ```
-3. **Сравнить dominator tree** двух дампов — какие объекты выросли в количестве и retained size между снимками. Растущая группа и есть подозреваемый.
-4. **Paths to GC roots** (с исключением weak/soft-ссылок) — выяснить, кто именно держит подозреваемого. Weak/soft исключают, потому что такие ссылки утечку не создают.
-5. **Найти причину** по характерной цепочке: бесконечный кэш, `ThreadLocal` без `remove()`, подписка на событие без отписки.
+| Область | Что учитываем | Настройка или наблюдение |
+|---|---|---|
+| Heap | Объекты, массивы, Java-обёртки буферов | `-Xms`, `-Xmx`, heap pools |
+| Metaspace | Нативные метаданные классов и загрузчиков | `-XX:MaxMetaspaceSize`, pool Metaspace |
+| Стеки | Фреймы платформенных потоков | `-Xss`, число потоков, NMT Thread |
+| Direct buffers | Память выделенных NIO-буферов | `-XX:MaxDirectMemorySize`, pool direct |
+| Code cache и структуры JVM | JIT-код, структуры GC, служебные аллокации | CodeHeap pools, NMT по категориям |
+
+RSS показывает резидентные страницы процесса. Зарезервированное адресное пространство, committed в NMT и RSS измеряют разные вещи. Рост RSS при ровном heap требует сверки direct и mapped pools, стека, метаданных, нативных аллокаций и отображений файлов. В контейнере дополнительно сверяют учёт cgroup.
+
+## Q2. (!) Чем `heap` отличается от `stack` и когда какая область используется?
+
+```text
+HotSpot JDK 21. Платформенный поток выполняет метод из примера.
+Объект сохраняется в поле сервиса, а переменные id и item локальны.
+После возврата из метода сервис остаётся достижимым из GC root.
+```
+
+```java
+final class Service {
+    private Object saved;
+
+    void publish() {
+        int id = 42;
+        Object item = new int[] {id};
+        saved = item;
+    }
+
+    Object saved() { return saved; }
+}
+```
+
+Фрейм метода содержит на уровне JVM локальные значения и операндный стек. При возврате фрейм заканчивает жизнь, а массив остаётся достижимым через `saved`. Ссылки могут находиться и в локальных переменных, и в полях объектов. Общий heap сам по себе не обеспечивает синхронизацию доступа.
+
+После компиляции JIT локальные значения могут находиться в регистрах. Некоторые неубегающие объекты вообще не материализуются. Глубина рекурсии до `StackOverflowError` зависит от размера фреймов, платформы и режима исполнения. Фактор `-Xss × число платформенных потоков` даёт грубую оценку резервирования стеков. [JVMS §2.5–2.6](https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5)
+
+## Q3. Что такое `Metaspace` и чем он отличается от старого `PermGen`?
+
+```text
+Сравниваем Oracle HotSpot JDK 7 и HotSpot JDK 21. Сервис удерживает
+новые defining class loaders и загруженные ими классы. Занятый
+обычными объектами heap почти стабилен. Какие область и флаги проверить?
+```
+
+В HotSpot до JDK 8 часть данных классов хранилась в отдельном постоянном поколении PermGen с потолком `MaxPermSize`. JDK 8 убрал PermGen и перенёс метаданные в нативную память. При выгрузке загрузчика HotSpot может освобождать относящиеся к нему области метаданных. Elastic Metaspace в JDK 16 улучшил возврат неиспользованной памяти ОС. [JEP 122](https://openjdk.org/jeps/122), [JEP 387](https://openjdk.org/jeps/387)
 
 ```bash
-# Автоматический heap dump при OOM (обязателен для production!)
--XX:+HeapDumpOnOutOfMemoryError
--XX:HeapDumpPath=/var/log/app/heapdump.hprof
+java -XX:MetaspaceSize=128m -XX:MaxMetaspaceSize=256m -jar app.jar
 ```
+
+В примере `MetaspaceSize` задаёт начальный порог GC по заполнению метаданных. `MaxMetaspaceSize` ограничивает их объём, его выбирают с запасом по измерениям загрузки и выгрузки классов. Без явного потолка действуют ограничения доступной нативной памяти. Лимит помогает сдержать расход, а исправление требует убрать удерживающие ссылки.
+
+## Q4. Что такое `Direct Memory` и как ей управлять?
+
+```text
+HotSpot JDK 21, G1, -XX:MaxDirectMemorySize=4m. Программа хранит
+два ByteBuffer.allocateDirect по 1 МиБ и один ByteBuffer.allocate
+того же размера. Операций map нет. Где видны массивы, обёртки и буферы?
+```
+
+Обёртки обоих видов лежат в Java heap. У heap-буфера там же лежит массив байтов, а у выделенного direct-буфера за обёрткой есть нативная область. В JDK 21 HotSpot/OpenJDK очистка такой области связана с достижимостью обёртки и присоединённых к ней представлений. Потеря последней ссылки даёт возможность очистки, момент освобождения заранее неизвестен.
+
+NIO старается передавать direct-буфер в нативное I/O без промежуточной копии из Java heap. Данные всё ещё могут копироваться на других слоях. JNI-код должен соблюдать время жизни области. При исчерпании лимита ёмкости direct-буферов новая аллокация может завершиться `OutOfMemoryError`. Флаг не задаёт потолок всей нативной памяти. [ByteBuffer JDK 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/ByteBuffer.html), [Bits в OpenJDK 21](https://github.com/openjdk/jdk21u/blob/master/src/java.base/share/classes/java/nio/Bits.java)
+
+```java
+import java.lang.management.BufferPoolMXBean;
+import java.lang.management.ManagementFactory;
+
+class Pools {
+    public static void main(String[] args) {
+        ManagementFactory.getPlatformMXBeans(BufferPoolMXBean.class)
+            .forEach(p -> System.out.printf("%s: used=%d capacity=%d%n",
+                p.getName(), p.getMemoryUsed(), p.getTotalCapacity()));
+    }
+}
+```
+
+При двух удерживаемых буферах ёмкостью по 1 МиБ `direct.totalCapacity` вырастет на 2 МиБ. `memoryUsed` и `totalCapacity` могут отличаться из-за выравнивания и реализации. Ограничивайте размер и срок жизни пулов буферов. Если ресурсу нужен явный `close()`, используйте API с подходящим контрактом, например `Arena` из Q22.
+
+## Q5. Как устроен `Thread Stack` и что влияет на его размер?
+
+```text
+64-bit HotSpot JDK 21, Linux, G1, -Xss1m. Есть 600 платформенных
+потоков и 20 000 виртуальных. Отдельный рекурсивный вызов в одном
+платформенном потоке переполняет стек. Оцените вклад стеков и причину ошибки.
+```
+
+Фрейм включает локальные переменные, операндный стек и служебные данные для исполнения метода. Фреймы вложенных вызовов накапливаются до возврата. Размер фрейма зависит от метода и режима исполнения. При переполнении допустимого стека одиночного потока возможен `StackOverflowError`.
+
+Ориентир по резерву стеков 600 платформенных потоков равен 600 МиБ при 1 МиБ на поток, с поправками на реализацию, guard pages и другие потоки JVM. Реально затронутые страницы видны в RSS и могут занимать существенно меньше. Каждый виртуальный поток не резервирует отдельный нативный стек такого размера. При размонтировании фреймы HotSpot сохраняются в растущих по потребности stack chunks в heap. Платформенные потоки-носители используют собственные стеки. [JEP 444](https://openjdk.org/jeps/444)
+
+## Q6. (!) Как объяснить generational hypothesis и зачем heap делят на поколения?
+
+```text
+HotSpot JDK 21, Parallel GC. В группе из 1000 одинаковых объектов
+900 недостижимы к первой молодой сборке. Остальные ещё нужны.
+У вас есть ссылки из старого поколения на часть молодых объектов.
+Как использовать распределение времени жизни при сборке?
+```
+
+Слабая гипотеза поколений описывает типичную нагрузку: многие объекты становятся мусором вскоре после выделения. Выгодно часто собирать молодое поколение. Указатели из старого поколения отслеживаются отдельно, поэтому молодая сборка может учесть их без полного обхода старого поколения.
+
+```mermaid
+flowchart LR
+    A["Parallel GC, JDK 21"] --> B["1000 объектов в Eden"]
+    B --> C["900 недостижимы к молодой сборке"]
+    B --> D["Остальные ещё нужны"]
+    E["В старом поколении есть ссылки на часть молодых"] --> B
+```
+
+В Parallel GC выжившие объекты могут копироваться в Survivor и при последующих сборках переходить между survivor spaces. Возраст и доступное место в Survivor влияют на promotion. `MaxTenuringThreshold` задаёт верхнюю границу порога, фактический порог может быть ниже. Старое поколение собирается реже. Названия фаз, прямое размещение крупных объектов и участие старых областей зависят от сборщика. Mixed GC относится к G1 и разобран в Q9. Настройки и измерения разобраны в [JVM Performance Tuning](jvm-performance-tuning-interview.md). [GC Tuning Guide JDK 21](https://docs.oracle.com/en/java/javase/21/gctuning/)
+
+## Q7. (!) Что такое GC roots и как сборщик определяет, какие объекты живы?
+
+```text
+HotSpot JDK 21. R обозначает GC root. В графе показаны все сильные
+ссылки. C и D образуют цикл. R является единственным корнем.
+Рассматриваем достижимость, без финализации и специальной обработки ссылок.
+```
+
+```mermaid
+flowchart LR
+    R["R: корень JVM"] --> A["A"]
+    A --> B["B"]
+    C["C"] --> D["D"]
+    D --> C
+```
+
+Сборщик начинает обход с корней, известных JVM. Среди них могут быть живые ссылки во фреймах потоков и сильные JNI handles. Через живой класс можно дойти до его статического поля. Статическое поле класса выгружаемого загрузчика само по себе не становится глобальным корнем.
+
+В этом графе A и B живы, а цикл C–D не удерживается. Простой mark-and-sweep помечает достижимое и освобождает остальное. Другие сборщики могут эвакуировать живые объекты или уплотнять области. Специальные ссылки обрабатываются по правилам Q12. Недостижимость делает сборку возможной, а `System.gc()` не задаёт момент освобождения.
+
+## Q8. (!) Как выбрать GC под требования latency/throughput?
+
+```text
+HotSpot JDK 21, одинаковые 8 ГиБ heap, CPU и нагрузка на всех прогонах.
+Требования: p99 запроса <= 50 мс, throughput >= 900 запросов/с.
+Parallel: 84 мс, 1250/с. G1: 57 мс, 1050/с.
+Generational ZGC: 43 мс, 980/с. Shenandoah: 46 мс, 870/с.
+После прогрева запас по процессной памяти допустим у всех четырёх.
+```
+
+Условия выполняет Generational ZGC. Перед переходом стоит перепроверить результат на длительном прогоне с пиками аллокаций и CPU. В другом профиле нагрузки может выиграть другой сборщик. p99 запроса включает задержки приложения, очередей и внешних зависимостей, поэтому его измеряют отдельно от STW-пауз.
+
+| Сборщик | Что сравнить на своём профиле |
+|---|---|
+| Parallel | Высокая пропускная способность при допустимых STW-паузах |
+| G1 | Баланс throughput и управляемых пауз, цель паузы без гарантии |
+| ZGC и Shenandoah | Короткие паузы за счёт конкурентной работы, запас CPU и памяти |
+| Serial | Малый heap и ограниченные ресурсы, одна GC-нить |
+| Epsilon | Изолированные эксперименты с конечным объёмом аллокаций, без освобождения объектов |
+
+На JDK 21 generational mode включают `-XX:+UseZGC -XX:+ZGenerational`. Доступность Shenandoah проверяют в конкретной сборке. [GC Tuning Guide JDK 21](https://docs.oracle.com/en/java/javase/21/gctuning/), [JEP 439](https://openjdk.org/jeps/439)
+
+## Q9. Как работает `G1 GC` и что такое mixed collections?
+
+```text
+HotSpot JDK 21, G1. Heap состоит из равных регионов. Concurrent
+marking завершён. Есть регионы Eden и Survivor, несколько old-регионов
+с малым количеством живых объектов и заполненные old-регионы.
+Рассматриваем паузу с записью Pause Young (Mixed).
+```
+
+```mermaid
+flowchart LR
+    H["Регионы heap G1, JDK 21"] --> Y["Eden и Survivor"]
+    H --> O1["Old: мало живых объектов"]
+    H --> O2["Old: много живых объектов"]
+```
+
+Во время mixed collection G1 эвакуирует молодые регионы и выбранные старые регионы. Предпочтительны кандидаты, из которых можно освободить много памяти при разумной стоимости эвакуации с учётом цели паузы. Concurrent marking даёт данные о живых объектах. Adaptive IHOP оценивает, когда начать marking. `InitiatingHeapOccupancyPercent` задаёт исходную величину при адаптивном режиме, а не неизменный порог всего heap.
+
+Если место заканчивается и G1 не успевает его освободить, возможна STW Full GC, параллельная начиная с JDK 10. Объект размером не меньше половины региона считается humongous, размещается в последовательности регионов старого поколения и может усилить фрагментацию. Размер региона и варианты его настройки сверяют с конкретным JDK. [G1 JDK 21](https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-g1-garbage-collector1.html), [JEP 307](https://openjdk.org/jeps/307)
+
+## Q10. Как работает `ZGC` и почему он обеспечивает паузы менее 1 мс?
+
+```text
+HotSpot JDK 24 запускается с -XX:+UseZGC. Сервис выделяет много
+объектов. В логах есть короткие GC pauses, но p99 запросов временами
+растёт и отмечены Allocation Stall. Что даёт алгоритм и чего он не обещает?
+```
+
+Цель ZGC: короткие STW-паузы, ориентир менее 1 мс. Длительность конкретной паузы и хвостовая задержка запроса не имеют такой гарантии. ZGC переносит основную работу по маркировке и перемещению объектов в конкурентные фазы. Colored pointers несут служебные биты, load barriers поддерживают корректное чтение при relocation. Generational ZGC использует также store barriers, в частности для отслеживания ссылок между поколениями.
+
+На JDK 21 generational mode выбирали `-XX:+ZGenerational`, на 23 он стал режимом по умолчанию для ZGC, на 24 удалён non-generational mode. Когда приложению не хватает свободного места до окончания конкурентной работы, аллокация может ждать. Проверяют частоту stalls, CPU, объём живых данных и темп аллокаций. Фиксированного процента накладных расходов для всех нагрузок нет. [JEP 439](https://openjdk.org/jeps/439), [JEP 474](https://openjdk.org/jeps/474), [JEP 490](https://openjdk.org/jeps/490)
+
+## Q11. Что такое `safepoint` и почему он важен для latency?
+
+```text
+HotSpot JDK 21, -Xlog:safepoint=info. Для одной VM-операции:
+Reaching safepoint: 15000000 ns, Cleanup: 100000 ns,
+At safepoint: 895000 ns, Leaving safepoint: 5000 ns, Total: 16000000 ns.
+Какая часть остановки доминирует?
+```
+
+Глобальный safepoint позволяет JVM выполнить операцию при согласованном состоянии Java-потоков. Пример включает 15 мс на выход к safepoint, 0,1 мс на cleanup, 0,895 мс в фазе `At safepoint` и 0,005 мс на выход. Доминирует время достижения безопасного состояния. Одной строки недостаточно, чтобы назвать виновный поток или доказать, что потеря времени внутри GC.
+
+В HotSpot поток в native может уже считаться безопасным, а возврат к Java синхронизируется с safepoint. Долгий JNI-вызов сам по себе не объясняет TTSP. Смотрят конкретную VM-операцию, JFR и таймлайн. Частота проверок в циклах зависит от кода и JIT. Флаг `GuaranteedSafepointInterval` не задаёт верхнюю границу TTSP. [Логирование safepoint в OpenJDK 21](https://github.com/openjdk/jdk21u/blob/master/src/hotspot/share/runtime/safepoint.cpp)
+
+## Q12. (!) Какие типы ссылок существуют в Java и чем они отличаются?
+
+```text
+Java SE 21. У приложения есть обычная сильная ссылка на A,
+SoftReference на B, WeakReference на C и PhantomReference на D
+с ReferenceQueue. Других путей к объектам нет, обёртки ссылок
+сохраняются. Сравните условия очистки, get() и уведомление.
+```
+
+```mermaid
+flowchart LR
+    S["Обычная ссылка"] --> A["A"]
+    T["SoftReference"] -.-> B["B"]
+    W["WeakReference"] -.-> C["C"]
+    P["PhantomReference с очередью"] -.-> D["D"]
+```
+
+| Вид | Правило достижимости и наблюдение |
+|---|---|
+| Strong | Сильная достижимость сохраняет объект |
+| Soft | GC выбирает момент очистки при потребности в памяти, после очистки `get()` возвращает `null` |
+| Weak | При обнаружении слабой достижимости GC очищает слабые ссылки, `get()` возвращает `null` |
+| Phantom | `get()` всегда возвращает `null`. GC может поставить очищенную ссылку в зарегистрированную очередь при обнаружении phantom reachability |
+
+Обнаружение достижимости, очистка и появление записи в `ReferenceQueue` не образуют синхронного API. При чтении weak/soft ссылки сохраните результат одного `get()` в локальную переменную на время использования. [Reference API JDK 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ref/package-summary.html)
+
+## Q13. Как использовать `WeakReference` и `WeakHashMap` для кэширования?
+
+```text
+Java SE 21. WeakHashMap<Key, Value> остаётся сильно достижимой.
+В карту помещён new Key("s-123"). У Value есть final Key owner,
+указывающий на тот же экземпляр. Снаружи ссылку на Key убрали.
+Достаточно ли этого, чтобы появилась возможность удалить запись?
+```
+
+Карта хранит значения сильными ссылками. Здесь значение через `owner` удерживает ключ, поэтому слабая ссылка на ключ не очищается. Если значение не ведёт обратно к ключу и других сильных или мягких путей нет, запись может исчезнуть после обработки ссылки GC и картой. Строковый литерал в качестве ключа может удерживаться живым классом и неудобен для такого кэша. Время жизни эффекта не выводится из одного `System.gc()`. [WeakHashMap JDK 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/WeakHashMap.html)
+
+У кэша на `Map<String, WeakReference<Metadata>>` обратная семантика: ключи и обёртки остаются сильными. Сами по себе очищенные weak values не убирают ключи. Для уборки используют `ReferenceQueue` и условное удаление соответствующей записи, либо готовый кэш с явным лимитом. `WeakHashMap` требует внешней синхронизации при совместном изменении. Caffeine с `weakKeys()` сравнивает ключи по identity, что важно при замене.
+
+## Q14. Как работает `SoftReference` и когда GC её очищает?
+
+```text
+Java SE 21. SoftReference<byte[]> остаётся достижимой. Сильных
+ссылок на массив нет. Кэш должен удерживать объекты ровно 30 минут
+и ограничивать число записей до 10 000 независимо от поведения GC.
+```
+
+`SoftReference` допускает очистку по решению GC, учитывающему потребность в памяти. Спецификация требует очистить ссылки на все softly reachable объекты перед тем, как VM бросит `OutOfMemoryError`. Из этого не получается срок жизни, точный порядок LRU или защита от исчерпания нативной памяти. `SoftRefLRUPolicyMSPerMB` относится к политике HotSpot и не является TTL. [SoftReference JDK 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ref/SoftReference.html)
+
+Для задачи с заданной политикой используют управляемое вытеснение и expiration. В кэше с soft values очищенная ссылка может остаться в map. При конкурентном удалении после `ref.get() == null` используют `map.remove(key, ref)`, чтобы не удалить замену, которую успел положить другой поток. Размер ключей и обёрток учитывают отдельно.
+
+## Q15. Зачем нужен `PhantomReference` и как он связан с `Cleaner`?
+
+```text
+Java SE 21. Resource implements AutoCloseable. Cleaner хранит
+отдельное действие с идентификатором ресурса, которое не ссылается
+на Resource. В первом сценарии вызвали close(), во втором потеряли
+ссылку без close(). Как отличаются гарантии?
+```
+
+`PhantomReference.get()` всегда возвращает `null`. Если ссылка зарегистрирована в `ReferenceQueue`, GC может поставить её в очередь при обнаружении phantom reachability. Наблюдатель должен сам удерживать объект `PhantomReference` до обработки. `Cleaner` использует этот механизм и выполняет действие после обнаружения либо по вызову `clean()`, максимум один раз. Срок фонового запуска и выполнение при выходе из JVM не гарантированы. [Cleaner JDK 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ref/Cleaner.html)
+
+```java
+import java.lang.ref.Cleaner;
+import java.util.concurrent.atomic.AtomicInteger;
+
+final class Resource implements AutoCloseable {
+    private static final Cleaner CLEANER = Cleaner.create();
+    private final Cleaner.Cleanable cleanable;
+
+    Resource(AtomicInteger releaseCount) {
+        cleanable = CLEANER.register(this, new State(releaseCount));
+    }
+
+    private record State(AtomicInteger releaseCount) implements Runnable {
+        public void run() { releaseCount.incrementAndGet(); }
+    }
+
+    public void close() { cleanable.clean(); }
+}
+```
+
+Счётчик имитирует освобождение: после двух последовательных `close()` он равен 1. Для реального ресурса используют `try-with-resources`, а cleaner оставляют резервным путём. Внутренний объект, захвативший `this`, удерживал бы владельца. `finalize()` deprecated с JDK 9 и deprecated for removal с JDK 18. [JEP 421](https://openjdk.org/jeps/421)
+
+## Q16. (!) Как выявлять memory leak системно?
+
+```text
+HotSpot JDK 21, G1. После прогрева при одинаковых нагрузке и числе
+активных сессий снимки после сопоставимых циклов GC дают 420, 680 и
+940 МиБ live heap. RSS растёт, direct pool и Metaspace стабильны.
+Есть разрешение снять сравнимые heap dumps.
+```
+
+```mermaid
+flowchart LR
+    A["Снимок A, 420 МиБ"] --> B["Снимок B, 680 МиБ"]
+    B --> C["Снимок C, 940 МиБ"]
+    D["Та же нагрузка и число активных сессий"] --- B
+```
+
+Устойчивый рост живого heap делает удержание объектов рабочей гипотезой. Сравните снимки после прогрева и при одинаковой фазе работы. Сравнение histogram покажет, какие классы растут, dominator tree и paths to roots помогут найти владельца. Один полный дамп может показать аномальное удержание, а динамику подтверждают сравнимые наблюдения и знание ожидаемого времени жизни объектов.
+
+JFR `OldObjectSample` даёт выборку старых объектов, опционально с путями к корням. Это материал для гипотезы. Полный HPROF получают через `jcmd <pid> GC.heap_dump <path>`. Команда может вызвать Full GC и создать большой чувствительный файл. Перед использованием проверяют паузу, свободное место, доступ и срок хранения. Флаги `HeapDumpOnOutOfMemoryError` и `HeapDumpPath` применяют по условиям эксплуатации. [jcmd JDK 21](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html)
 
 ## Q17. (!) Какие самые частые причины утечек памяти в Java?
 
-Утечка в Java — это всегда «забытая strong-ссылка»: объект логически больше не нужен, но что-то его удерживает, и GC не вправе его собрать. Почти все типовые утечки — частные случаи этого: коллекция растёт без вытеснения, поток в пуле живёт «вечно» и тащит за собой `ThreadLocal`, подписчик не отписался. Зная этот общий механизм, легко распознать причину по таблице.
+```text
+HotSpot JDK 21. Один поток из пула обслуживает запрос A, сохраняет
+его контекст в ThreadLocal и завершает обработку исключением.
+Затем тот же поток выполняет запрос B. Пул живёт до остановки сервиса.
+```
 
-| Причина | Механизм | Как обнаружить | Как исправить |
-|---------|----------|----------------|---------------|
-| Unbounded кэш | `Map` растёт без eviction | Dominator tree: огромный `HashMap` | `Caffeine` с `maximumSize` и TTL |
-| `ThreadLocal` без `remove()` | В thread pool поток живёт "вечно" | MAT: `ThreadLocalMap$Entry` с retained size | `try/finally { threadLocal.remove(); }` |
-| Listener/callback leak | Подписка без отписки | Огромные списки в event dispatcher | `WeakReference` для listeners или явный `removeListener()` |
-| Classloader leak | Старый classloader не GC-ится | Metaspace growth, MAT: дублирующиеся классы | Аудит hot-reload, убрать ссылки на classloader |
-| Незакрытые ресурсы | `InputStream`, `Connection`, `ResultSet` | Leak detector (Netty), warning-логи | `try-with-resources` |
-| `String.intern()` злоупотребление | String table растёт бесконтрольно | Native memory tracking | Ограничить или убрать intern |
-| Inner class holds outer ref | Нестатический inner class ссылается на outer | MAT: unexpected retaining path | Сделать класс `static` |
+`ThreadLocalMap` потока удерживает значения. Если их не убрать, данные запроса могут жить дольше него, а следующий запрос рискует увидеть старое значение. Ключи в `ThreadLocalMap` слабые, но удаление устаревшей записи не является немедленным следствием потери ключа.
 
 ```java
-// Классический пример: ThreadLocal leak в thread pool
-public class RequestContext {
-    private static final ThreadLocal<UserSession> SESSION = new ThreadLocal<>();
+final class Context {
+    private static final ThreadLocal<String> REQUEST = new ThreadLocal<>();
 
-    public void processRequest(Request req) {
-        SESSION.set(loadSession(req));
+    static void handle(String requestId, Runnable work) {
+        REQUEST.set(requestId);
         try {
-            // ... обработка запроса ...
+            work.run();
         } finally {
-            SESSION.remove(); // ОБЯЗАТЕЛЬНО! Без этого — leak
+            REQUEST.remove();
         }
     }
 }
 ```
+
+Также проверяют безразмерные коллекции, подписки без отписки и объекты старых class loaders. В дампе ищут сильный путь из долго живущего владельца. Утечка файлового дескриптора или connection pool возможна без существенного роста live heap. Потоки и соединения закрывают по их контракту. Интернирование строк само по себе не гарантирует вечного удержания: проверяйте существующие сильные ссылки и стоимость string table. [ThreadLocal JDK 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ThreadLocal.html)
 
 ## Q18. Как анализировать heap dump с помощью Eclipse MAT?
 
-`Eclipse MAT` (Memory Analyzer Tool) — основной инструмент для разбора heap-дампа. Ключ к его использованию — понять разницу между **shallow size** (память самого объекта) и **retained size** (память, которую освободит сборка этого объекта вместе со всем, что держит только он). Утечку выдаёт именно retained size: один объект с retained в гигабайты — главный подозреваемый.
-
-**Ключевые представления:**
-
-1. **Leak Suspects Report** — автоматический отчёт: сразу показывает объекты с подозрительно большим retained size. С него стоит начинать.
-2. **Dominator Tree** — объекты, отсортированные по retained heap. Доминатор объекта X — ближайший объект на пути от GC root, удаление которого освободит X. Это прямой ответ на вопрос «кто держит память».
-3. **Histogram** — сколько экземпляров каждого класса и их суммарный shallow/retained size. Удобно искать «слишком много объектов одного типа».
-4. **Paths to GC Roots** — цепочка ссылок от объекта до корня; именно она объясняет, *почему* объект не собирается.
-
-**OQL-запросы** (Object Query Language) для поиска:
-
-```sql
--- Найти все HashMap с более чем 10000 записей
-SELECT * FROM java.util.HashMap WHERE size > 10000
-
--- Найти все ThreadLocal значения
-SELECT tl.value FROM java.lang.ThreadLocal$ThreadLocalMap$Entry tl
-WHERE tl.value != null
-
--- Найти строки длиннее 1MB
-SELECT s FROM java.lang.String s WHERE s.value.@length > 1000000
+```text
+В heap dump HotSpot JDK 21 у Cache shallow size 64 байта.
+Массив A размером 80 МиБ достижим только через Cache, а массив B
+размером 40 МиБ доступен ещё через Stats. Оба владельца живы.
+Какие байты покажут shallow, reachable и retained оценки?
 ```
 
-Практический совет: в production снимайте heap dump в отдельную filesystem (не `/tmp`), чтобы не забить диск дампом на десятки ГБ.
+Shallow size включает сам объект. В достижимом графе Cache есть оба массива. Из них в retained set попадёт только A: если убрать путь к Cache, B останется доступен через Stats. Доминатор X для Y лежит на каждом пути от корня к Y. Immediate dominator ближе всех к Y в этом отношении. Ребро dominator tree не обязательно соответствует Java-ссылке. [Eclipse MAT Dominator Tree](https://help.eclipse.org/latest/topic/org.eclipse.mat.ui.help/concepts/dominatortree.html)
+
+Начните с histogram и Leak Suspects, затем проверьте retained heap в dominator tree и объясните удержание через Paths to GC Roots. Большой retained size сам по себе может отражать нормальный рабочий набор. Пример OQL для поиска крупных `HashMap` по полю экземпляра в HotSpot:
+
+```sql
+SELECT * FROM java.util.HashMap WHERE size > 10000
+```
+
+Результат покажет кандидатов. Поля OQL зависят от реализации класса в снимке. Heap dump не раскрывает содержимое нативных буферов.
 
 ## Q19. Как управлять `Metaspace` и предотвращать classloader leaks?
 
-`Metaspace` растёт по мере загрузки классов. Classloader leak — одна из самых коварных утечек именно из-за эффекта домино: classloader жив, пока жив хоть один из загруженных им классов, а класс жив, пока на него или на любой его статический объект есть ссылка. Поэтому одна забытая ссылка на статическое поле удерживает весь classloader, все его классы, их static-поля и транзитивно — всё, на что они ссылаются. Утекают сразу мегабайты, причём в native-памяти Metaspace, а не в heap.
+```text
+HotSpot JDK 21, G1, выгрузка классов разрешена. После каждого
+redeploy общий executor контейнера продолжает хранить listener,
+созданный defining loader старого приложения. Metaspace растёт.
+```
 
 ```mermaid
-graph TD
-    CL["ClassLoader<br/>(leaked)"]
-    CL --> C1["Class A"]
-    CL --> C2["Class B"]
-    C1 --> SF["static field:<br/>Map cache = ..."]
-    SF --> Data["100MB cached data"]
-
-    style CL fill:#f99
-    style Data fill:#f99
+flowchart LR
+    R["Долгоживущий executor"] --> L["Listener старого приложения"]
+    L --> K["Класс listener"]
+    K --> D["Defining loader старого приложения"]
 ```
 
-**Типичные сценарии:**
-- **Hot-reload в dev** (Spring DevTools, JRebel) — при перезагрузке создаётся новый classloader, а старый не освобождается, если на него осталась ссылка.
-- **Redeploy web-приложения в servlet-контейнере** — старый classloader удерживают «общие» с контейнером ссылки: `ThreadLocal` в пуле потоков, зарегистрированные JDBC-драйверы, logging. Классический источник «`Metaspace` растёт после каждого redeploy».
-- **Scripting engines** (Groovy, Nashorn) — каждая компиляция скрипта порождает новый класс; без выгрузки Metaspace ползёт вверх.
-
-```bash
-# Мониторинг и защита
--XX:MaxMetaspaceSize=256m          # жёсткий лимит
--XX:MetaspaceSize=128m             # начальный порог GC
--Xlog:class+load=info              # логировать загрузку классов
--Xlog:class+unload=info            # логировать выгрузку
-```
-
-```java
-// Диагностика: количество загруженных классов
-ClassLoadingMXBean cl = ManagementFactory.getClassLoadingMXBean();
-System.out.printf("Loaded: %d, Unloaded: %d, Total: %d%n",
-    cl.getLoadedClassCount(),
-    cl.getUnloadedClassCount(),
-    cl.getTotalLoadedClassCount());
-```
+Удержание экземпляра сохраняет его класс и загрузчик. Старые загрузчики помогают найти histogram по class loader и paths to roots. В таком кейсе отписывают listener, освобождают задачи и проверяют thread context class loader, `ThreadLocal`, драйверы и общие кэши. Живой загрузчик способен удерживать метаданные классов и их статический граф в heap. Метрики loaded/unloaded classes, pool Metaspace и `-Xlog:class+unload=info` показывают динамику. Падение used и возврат committed страниц могут происходить в разные моменты. [JLS §12.7](https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.7), [JEP 387](https://openjdk.org/jeps/387)
 
 ## Q20. (!) Когда полезен off-heap и в чем риски?
 
-`Off-heap` — память вне управляемого heap, которую GC не видит и не двигает. Главный мотив её использовать один: убрать данные из-под GC, чтобы они не создавали pause-давления и не участвовали в обходе графа. Это особенно ценно для больших долгоживущих кэшей (которые иначе раздували бы Old gen и удлиняли паузы) и для I/O, где нужен стабильный native-адрес. Расплата — вы берёте на себя ручное управление жизненным циклом этой памяти. Типичные сценарии:
-
-| Сценарий | Механизм | Пример |
-|----------|----------|--------|
-| Высокоскоростной I/O | `DirectByteBuffer` | `Netty` channel buffers |
-| Большие кэши без GC pressure | Off-heap storage | `Apache Ignite`, `Chronicle Map` |
-| IPC (inter-process communication) | Shared memory / mmap | `SharedMemory` через `FileChannel` |
-| JNI / Foreign Function | Native allocation | Panama FFM API |
-
-```java
-// Пример: off-heap буфер для сетевого I/O
-ByteBuffer directBuffer = ByteBuffer.allocateDirect(64 * 1024);
-SocketChannel channel = SocketChannel.open(address);
-
-// Запись без копирования heap → native
-directBuffer.put(data);
-directBuffer.flip();
-channel.write(directBuffer); // zero-copy path
-
-// Очистка — важно!
-((sun.nio.ch.DirectBuffer) directBuffer).cleaner().clean();
+```text
+HotSpot JDK 21, G1. Сравниваем два дизайна: много долгоживущих
+heap-объектов с полями либо плотный формат записей в ограниченном
+off-heap буфере. Данные те же. Контейнер имеет жёсткий лимит памяти.
 ```
 
-**Риски off-heap** (та же сторона медали — память вне GC):
-- **Невидимость для GC и метрик** — стандартные heap-графики не покажут это потребление, проблему легко проглядеть.
-- **OOM-killer вместо OOME** — при превышении лимита процесс убивает ядро ОС, и вы не получаете аккуратный `OutOfMemoryError` с heap-дампом для разбора.
-- **Утечки** — без явного `free`/`clean` память не освобождается сама; забытый буфер течёт молча.
-- **Сложная отладка** — MAT работает с heap-дампом и off-heap-данные просто не видит, нужны другие инструменты (NMT, `BufferPoolMXBean`).
+Off-heap подходит для I/O с direct-буферами, плотных хранилищ, mmap и native interop. Сборщик продолжает видеть Java-обёртки, но не обходит отдельные записи внутри области байтов. Плотное представление может снизить давление на heap и GC. Выигрыш проверяют под нагрузкой, включая копирование, кодирование и случайный доступ. При NIO channel write часть байтов может остаться в буфере, а отсутствие промежуточной копии из heap не означает end-to-end zero copy.
 
-```bash
-# Мониторинг native memory
-jcmd <pid> VM.native_memory summary
--XX:NativeMemoryTracking=summary   # включить трекинг (2-5% overhead)
--XX:MaxDirectMemorySize=256m       # лимит direct memory
-```
+Бюджет памяти и способ освобождения задаются выбранным API. Для выделенного direct NIO это пул с ограничением и очистка по достижимости. Для FFM `Arena.ofConfined()` подходит детерминированное закрытие. Ручной вызов внутренних cleaner у NIO может оставить живые представления на освобождённую область.
+
+Сопоставьте JVM buffer pool metrics, RSS и cgroup, а затем NMT на заранее включённом трекинге. NMT отражает категории JVM, покрытие нативных библиотек неполное. Heap dump может показать владельцев обёрток. [Native Memory Tracking JDK 21](https://docs.oracle.com/en/java/javase/21/vm/native-memory-tracking.html)
 
 ## Q21. Как работают memory-mapped files (`MappedByteBuffer`)?
 
-`Memory-mapped files` — механизм ОС, который отображает файл прямо в адресное пространство процесса: вы работаете с ним как с массивом байт в памяти, а загрузку нужных страниц с диска и их обратную запись берёт на себя ядро. В JVM это `FileChannel.map()`, возвращающий `MappedByteBuffer`. Выигрыш в том, что нет явных системных вызовов `read`/`write` на каждый кусок и нет копирования через буферы JVM — обращение к памяти само превращается в подгрузку страницы (page fault).
+```text
+JDK 21, локальный файл размером 4 байта. FileChannel.map(READ_WRITE)
+возвращает MappedByteBuffer. Канал закрыли, буфер остаётся сильно
+достижимым. Файл не усекается. Можно ли читать буфер и когда исчезнет mapping?
+```
+
+Канал и отображение имеют разное время жизни. Закрытие канала не освобождает mapping. Доступ идёт через отображённые страницы, ядро может подгружать их по обращению и делать read-ahead. Объём отображения в виртуальной памяти не равен резидентному объёму.
 
 ```java
-// Чтение большого файла через mmap
-try (FileChannel channel = FileChannel.open(Path.of("data.bin"), READ)) {
-    MappedByteBuffer buffer = channel.map(
-        FileChannel.MapMode.READ_ONLY, 0, channel.size());
+import java.nio.MappedByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 
-    // Доступ как к обычному ByteBuffer — но данные читаются
-    // страницами из файла, без загрузки всего в память
-    while (buffer.hasRemaining()) {
-        processByte(buffer.get());
+class MappedExample {
+    public static void main(String[] args) throws Exception {
+        Path path = Files.createTempFile("mapped-example", ".bin");
+        Files.write(path, new byte[4]);
+        MappedByteBuffer view;
+        try (var channel = FileChannel.open(path, StandardOpenOption.READ,
+                                                 StandardOpenOption.WRITE)) {
+            view = channel.map(FileChannel.MapMode.READ_WRITE, 0, 4);
+        }
+        view.putInt(0, 42);
+        view.force();
+        System.out.println(view.getInt(0));
     }
-}
-
-// Чтение + запись (изменения записываются в файл)
-try (FileChannel channel = FileChannel.open(Path.of("data.bin"),
-        READ, WRITE)) {
-    MappedByteBuffer buffer = channel.map(
-        FileChannel.MapMode.READ_WRITE, 0, channel.size());
-    buffer.putInt(0, 42); // записать int в начало файла
-    buffer.force();       // flush на диск
 }
 ```
 
-**Преимущества:**
-- **Ленивая загрузка** — в память подтягиваются только реально запрошенные страницы (page fault → read), а не весь файл.
-- **Разделяемая память** — два процесса могут отобразить один файл и обмениваться данными без копирования через ядро.
-- **Файлы больше RAM** — поскольку грузятся только нужные страницы, mmap работает с файлами любого размера.
-
-**Ограничения:**
-- У `MappedByteBuffer` нет явного `unmap()` — освобождение маппинга зависит от GC. На Windows это особенно болезненно: пока маппинг жив, файл нельзя удалить или перезаписать.
-- Один вызов `map()` ограничен `Integer.MAX_VALUE` (~2 GB); файлы больше маппят несколькими сегментами.
-- Если файл стал недоступен (диск отвалился), обращение к странице даёт `SIGBUS` — и JVM падает целиком, это не ловится как обычное исключение.
-
-Применение: `Kafka` (segment files), `Lucene`/`Elasticsearch` (индексы), `LMDB`, `Chronicle Queue`.
+Пример печатает `42`. Запускайте его в изолированном процессе и удаляйте временный файл после завершения процесса. `force()` для локального устройства записывает изменения отображения, но не снимает mapping. У `MappedByteBuffer` нет публичного `unmap()`, один вызов map с возвратом буфера ограничен `Integer.MAX_VALUE`. Если файл усечён, часть отображения может стать недоступной. Конкретный характер отказа зависит от JVM и ОС. В JDK 22 стандартный overload `FileChannel.map(..., Arena)` даёт управляемую область `MemorySegment`. [FileChannel JDK 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/FileChannel.html), [FileChannel JDK 22](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/nio/channels/FileChannel.html)
 
 ## Q22. Что даёт Panama Foreign Memory API по сравнению с `Unsafe`?
 
-`Foreign Memory API` (часть Panama; финализирован в Java 22, preview с Java 14) — это стандартная и безопасная замена `sun.misc.Unsafe` для работы с off-heap-памятью. Два ключевых улучшения над `Unsafe`: появилась проверка границ (выход за пределы — исключение, а не тихий segfault, ломающий всю JVM), и появилось управление временем жизни через `Arena` — память освобождается детерминированно при закрытии arena, а не «когда-нибудь, если не забыли вызвать `freeMemory`».
+```text
+OpenJDK 22, стандартный FFM API без --enable-preview. Один поток
+создаёт Arena.ofConfined(), выделяет 4 выровненных байта и записывает
+int 42 по смещению 0. Сравните чтение по смещениям 0 и 4 до
+закрытия, и чтение по 0 после close().
+```
 
 ```java
-// Старый способ (Unsafe) — опасно, нет bounds checking
-Unsafe unsafe = getUnsafe();
-long address = unsafe.allocateMemory(1024);
-unsafe.putInt(address, 42);
-unsafe.freeMemory(address); // забыли — leak
+import java.lang.foreign.Arena;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 
-// Новый способ (Panama Foreign Memory API)
-try (Arena arena = Arena.ofConfined()) {
-    MemorySegment segment = arena.allocate(1024);
-    segment.set(ValueLayout.JAVA_INT, 0, 42);
-    // автоматическое освобождение при выходе из try
+final class SegmentExample {
+    public static void main(String[] args) {
+        MemorySegment segment;
+        try (var arena = Arena.ofConfined()) {
+            segment = arena.allocate(ValueLayout.JAVA_INT);
+            segment.set(ValueLayout.JAVA_INT, 0, 42);
+            System.out.println(segment.get(ValueLayout.JAVA_INT, 0));
+        }
+        try {
+            segment.get(ValueLayout.JAVA_INT, 0);
+        } catch (IllegalStateException ex) {
+            System.out.println(ex.getClass().getSimpleName());
+        }
+    }
 }
 ```
 
-| Характеристика | `Unsafe` | Foreign Memory API |
-|----------------|----------|-------------------|
-| Bounds checking | Нет (segfault) | Да (исключение) |
-| Lifecycle | Ручной `freeMemory()` | `Arena`-based (автоматический) |
-| Thread safety | Никакой | `Arena.ofConfined()` / `ofShared()` |
-| Доступность | Internal API, может быть убран | Стандартный API |
-| Interop с native | Через JNI | `Linker` + `SymbolLookup` (FFM) |
+Чтение до закрытия по 0 возвращает `42`, по 4 дало бы `IndexOutOfBoundsException`. После закрытия обычное чтение по 0 завершается `IllegalStateException`. Confined arena разрешает доступ только потоку-владельцу. Shared arena допускает несколько потоков, но не делает составные операции над данными атомарными. Auto arena освобождается недетерминированно, global arena живёт до конца процесса.
 
-**Типы `Arena`** (выбираются по модели владения памятью):
-- `Arena.ofConfined()` — доступ только из создавшего потока; самый быстрый, освобождается при закрытии. Дефолтный выбор.
-- `Arena.ofShared()` — доступ из нескольких потоков, ценой более дорогой синхронизации при закрытии.
-- `Arena.global()` — не освобождается никогда; для констант, живущих всё время работы приложения.
-- `Arena.ofAuto()` — освобождается сборщиком, как `DirectByteBuffer`: удобно, но теряется детерминированность.
+FFM стал окончательным в JDK 22 после инкубаций и preview. `MemorySegment` даёт границы и проверку срока жизни. `Linker` и `SymbolLookup` нужны при связывании с native функциями. Контракты чужого native-кода и restricted API требуют отдельной проверки, а обычное выделение в arena и доступ к байтам из примера её не требуют. [JEP 454](https://openjdk.org/jeps/454), [MemorySegment JDK 22](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/foreign/MemorySegment.html)
 
 ## Q23. (!) Как устроен объект в памяти JVM (object header, alignment)?
 
-Любой объект в `HotSpot JVM` — это не только его поля: к ним всегда добавляется служебный заголовок и выравнивание. Понимать это нужно, чтобы не удивляться, почему `new Object()` весит 16 байт, а `Integer` ради одного `int` — те же 16. Объект состоит из трёх частей: **заголовок** (header), **поля экземпляра** и **padding** для выравнивания по 8 байт.
-
-```
-┌────────────────────────────────────────┐
-│         Object Header                  │
-│  ┌──────────────────────────────────┐  │
-│  │ Mark Word (8 bytes)              │  │
-│  │ hash:25 | age:4 | biased:1 |    │  │
-│  │ lock:2 | ...                    │  │
-│  ├──────────────────────────────────┤  │
-│  │ Klass Pointer (4 bytes*)        │  │
-│  │ → указатель на Class metadata   │  │
-│  ├──────────────────────────────────┤  │
-│  │ Array Length (4 bytes, if array) │  │
-│  └──────────────────────────────────┘  │
-├────────────────────────────────────────┤
-│       Instance Fields                  │
-│  (отсортированы JVM для компактности)  │
-├────────────────────────────────────────┤
-│       Padding (alignment to 8 bytes)   │
-└────────────────────────────────────────┘
-
-* 4 bytes с Compressed Oops, 8 bytes без
+```text
+64-bit HotSpot JDK 21, G1, UseCompressedOops и
+UseCompressedClassPointers включены, ObjectAlignmentInBytes=8.
+Mark word занимает 8 байт, Klass-указатель 4. Для массива есть
+поле length на 4 байта. Сравните new Object() и new byte[1].
 ```
 
-Размеры типичных объектов (64-bit JVM, Compressed Oops):
+Обычный объект состоит из mark word, указателя на метаданные класса, полей и возможных зазоров выравнивания. Mark word содержит служебные данные, например состояние блокировки, возраст или identity hash в зависимости от состояния. У массивов есть длина и элементы. В заданном режиме shallow size пустого объекта равен 16 байтам (12 + 4 padding), массива `byte[1]` равен 24 (16 + 1 + 7 padding). Для `Integer` с полем `int` при этих условиях получается 16 байт. Boxing может переиспользовать объект, а JIT может устранить аллокацию.
 
-| Объект | Shallow Size | Из чего складывается |
-|--------|-------------|---------------------|
-| `new Object()` | 16 bytes | 12 header + 4 padding |
-| `new Integer(42)` | 16 bytes | 12 header + 4 int field |
-| `new Long(42L)` | 24 bytes | 12 header + 4 padding + 8 long field |
-| `new byte[0]` | 16 bytes | 16 header (с array length) |
-| `new byte[1]` | 24 bytes | 16 header + 1 byte + 7 padding |
-| `new String("abc")` | 24 bytes + array | 12 header + fields (value, hash, coder) |
-
-**Почему мелкие объекты «дорогие».** Заголовок (12 байт с Compressed Oops) плюс выравнивание до кратного 8 означают, что объект почти никогда не весит ровно столько, сколько его поля. Для `Integer` 4 байта данных тонут в 12 байтах заголовка — отсюда совет избегать boxing в hot-path: миллион `Integer` стоит дороже миллиона `int` не на проценты, а в разы.
-
-Чтобы padding не съедал ещё больше, JVM сама переупорядочивает поля (field packing): сначала `long`/`double`, затем `int`/`float`, `short`/`char`, `byte`/`boolean`, в конце ссылки. Порядок объявления полей в коде на layout не влияет.
+HotSpot выбирает расположение полей с учётом наследования и alignment. Порядок полей в исходнике не задаёт физические смещения. Сжатие ссылок на объекты и сжатие указателей класса различаются. Compact Object Headers, экспериментальные в JDK 24 и продуктовая возможность в JDK 25, дают другой layout. [JEP 450](https://openjdk.org/jeps/450), [JEP 519](https://openjdk.org/jeps/519), [OpenJDK JOL](https://github.com/openjdk/jol)
 
 ## Q24. Как измерить реальный размер объекта в Java?
 
-Заранее размер посчитать на глаз тяжело (заголовок, padding, переупорядочивание полей), поэтому его измеряют инструментами. Главное — различать **shallow size** (только сам объект) и **deep/retained size** (объект вместе со всем, на что он ссылается). Три рабочих подхода:
-
-**1. `java.lang.instrument` (Instrumentation API)** — даёт shallow size без сторонних библиотек, но требует подключения java-агента
-
-```java
-// Агент для измерения shallow size
-public class ObjectSizeAgent {
-    private static Instrumentation instrumentation;
-
-    public static void premain(String args, Instrumentation inst) {
-        instrumentation = inst;
-    }
-
-    public static long sizeOf(Object obj) {
-        return instrumentation.getObjectSize(obj); // shallow size
-    }
-}
+```text
+64-bit HotSpot JDK 21. Два владельца ссылаются на один массив.
+Нужно узнать размер одного владельца, затем размер графа, который
+из него достижим, и отдельно байты, которые он удерживает один.
 ```
 
-```bash
-# Запуск с агентом
-java -javaagent:size-agent.jar -jar app.jar
-```
+`Instrumentation.getObjectSize(obj)` возвращает зависящую от JVM оценку shallow size. Нужен агент, который получает `Instrumentation` в `premain`, манифест с `Premain-Class` и запуск `-javaagent:size-agent.jar`. JOL показывает layout экземпляра через `ClassLayout.parseInstance(obj).toPrintable()`. `GraphLayout.parseInstance(obj).totalSize()` обходит достижимые объекты и включает общий массив.
 
-**2. JOL (Java Object Layout) — рекомендованный способ**
-
-```java
-// org.openjdk.jol:jol-core
-System.out.println(ClassLayout.parseInstance(new Object()).toPrintable());
-// Output:
-// java.lang.Object object internals:
-//  OFFSET  SIZE  TYPE   DESCRIPTION
-//       0    12        (object header)
-//      12     4        (loss due to alignment)
-// Instance size: 16 bytes
-
-System.out.println(GraphLayout.parseInstance(myObject).totalSize());
-// deep size — с учётом всех referenced объектов
-```
-
-**3. Оценка через heap dump** — без отдельного прогона, по снятому дампу
-
-В Eclipse MAT смотрят «Shallow Size» (сам объект) против «Retained Size» (объект плюс всё, что держит *только* он). Для поиска утечек и тяжёлых структур именно retained size отвечает на вопрос «сколько освободится, если убрать этот объект».
+Retained size в MAT считает память, которая стала бы недостижимой при удалении данного владельца. Массив доступен через второго владельца, поэтому в эту величину для первого он не войдёт. Параметры HotSpot и доступные JOL средства измерения влияют на точность. Ни одна из этих величин сама по себе не даёт RSS. [Instrumentation JDK 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.instrument/java/lang/instrument/Instrumentation.html), [OpenJDK JOL](https://github.com/openjdk/jol)
 
 ## Q25. Что такое Compressed Oops и как они экономят память?
 
-`Compressed Oops` (Ordinary Object Pointers) — оптимизация 64-битной JVM, которая хранит ссылки на объекты в 4 байтах вместо 8. На 64-битной системе ссылка по умолчанию весит 8 байт, а ссылок в типичном приложении очень много — отсюда заметная экономия.
-
-**Принцип — почему это вообще возможно.** Объекты в heap выровнены по 8 байт, значит 3 младших бита любого адреса всегда нулевые и хранить их бессмысленно. JVM отбрасывает их (сдвиг на 3 бита), упаковывая фактически 35-битный адрес в 32-битное число, а при разыменовании сдвигает обратно. 2^35 = 32 GB — вот откуда граница, до которой Compressed Oops работают.
-
-```
-Без Compressed Oops (heap > 32GB):
-  Ссылка = 8 bytes
-  Object header = 16 bytes (8 mark + 8 klass)
-
-С Compressed Oops (heap <= 32GB):
-  Ссылка = 4 bytes
-  Object header = 12 bytes (8 mark + 4 klass)
+```text
+64-bit HotSpot JDK 21, G1, обычные заголовки. Сравните массив
+с миллионом элементов-ссылок на уже выделенные объекты.
+В режиме A UseCompressedOops=true, в B false. Выравнивание
+8 байт и режим сжатия Klass-указателей одинаковы.
 ```
 
-**Контринтуитивное следствие:** экономия достигает 20–30% памяти на типичном приложении, поэтому **heap 31 GB часто эффективнее, чем 33 GB**. Перешагнув границу 32 GB, JVM отключает Compressed Oops, все ссылки разом становятся 8-байтными — и реальная вместимость может оказаться меньше, чем была при 31 GB. Если нужен heap около 32 GB, выгоднее остаться чуть ниже порога.
+Сжатая ссылка на объект в heap занимает 4 байта вместо 8. Только элементы массива занимают в A 4 000 000 байт, в B 8 000 000. Размер самих целей, заголовок массива и выравнивание считают отдельно. Для ненулевой закодированной ссылки HotSpot может восстанавливать адрес как `base + (narrow << shift)`. Есть и режим без сдвига для подходящего размещения heap.
 
-```bash
-# Управление (по умолчанию включено при heap <= 32GB)
--XX:+UseCompressedOops             # включить (default)
--XX:-UseCompressedOops             # выключить
--XX:+UseCompressedClassPointers    # сжатие klass pointer (отдельно)
-```
+При 8-байтовом выравнивании 32-битный индекс теоретически покрывает около 32 ГиБ, при другом alignment граница меняется. Реальное решение зависит от размещения и размера heap, сборщика и версии. Фактические режимы проверяют через `-XX:+PrintFlagsFinal` и `-Xlog:gc+heap+coops=debug`. Переход на более широкий oop способен увеличить live set, но сравнение 31 и 33 ГиБ требует измерения. [Java VM Performance Enhancements](https://docs.oracle.com/en/java/javase/21/vm/java-hotspot-virtual-machine-performance-enhancements.html)
 
 ## Q26. (!) Что такое memory barrier и зачем он нужен?
 
-`Memory barrier` (memory fence) — инструкция процессора, которая запрещает переставлять операции чтения/записи через себя. Нужна, чтобы изменения, сделанные одним потоком, стали корректно видны другим в правильном порядке.
-
-**Зачем это нужно.** Ради скорости и CPU, и JIT-компилятор свободно переупорядочивают инструкции и кэшируют значения в регистрах/кэшах ядра. В однопоточном коде это незаметно — результат тот же. Но другой поток может увидеть записи в порядке, отличном от исходного, или вовсе не увидеть их. Барьер ставит «забор»: всё, что записано до него, гарантированно видно тем, кто прочитал после соответствующего барьера. Java-разработчик расставляет такие барьеры не вручную, а через `volatile`, `synchronized` и `VarHandle` — компилятор сам подставляет нужные fence-инструкции.
+```text
+Java SE 21. Изначально value=0 и ready=false. Единственный
+писатель выполняет value = 42; ready = true. Поле ready volatile,
+value обычное int. Читатель увидел ready == true и сразу читает value.
+Других записей нет. Что гарантирует JMM?
+```
 
 ```java
-// Пример: double-checked locking без volatile — BROKEN
-class BrokenSingleton {
-    private static BrokenSingleton instance;
+final class Message {
+    private int value;
+    private volatile boolean ready;
 
-    public static BrokenSingleton getInstance() {
-        if (instance == null) {
-            synchronized (BrokenSingleton.class) {
-                if (instance == null) {
-                    // Три шага: 1) allocate, 2) init fields, 3) assign ref
-                    // Без barrier шаги 2 и 3 могут быть переупорядочены!
-                    instance = new BrokenSingleton(); // другой поток может увидеть
-                                                       // частично инициализированный объект
-                }
-            }
-        }
-        return instance;
+    void publish() {
+        value = 42;
+        ready = true;
     }
-}
 
-// Исправление: volatile добавляет store-load barrier
-class CorrectSingleton {
-    private static volatile CorrectSingleton instance; // volatile = barrier
-    // ... rest is the same
+    int read() {
+        return ready ? value : -1;
+    }
 }
 ```
 
-Типы барьеров в Java Memory Model:
+Читатель в условии получает 42. Запись `ready` happens-before последующего чтения той же volatile переменной, а порядок внутри каждого потока замыкает цепочку от записи `value` до чтения. Аналогичную связь даёт выход из монитора и последующий вход в тот же монитор. VarHandle release/acquire задаёт соответствующий порядок, когда acquire видит значение от release. Отдельный fence без протокола передачи состояния не решает видимость.
 
-| Конструкция Java | Тип барьера | Гарантия |
-|-----------------|-------------|----------|
-| `volatile` write | StoreStore + StoreLoad | Все предыдущие записи видны до volatile write |
-| `volatile` read | LoadLoad + LoadStore | Все последующие чтения видят актуальные данные |
-| `synchronized` exit | Release (StoreStore + StoreLoad) | Записи внутри блока видны другим потокам |
-| `synchronized` enter | Acquire (LoadLoad + LoadStore) | Чтения видят все предшествующие записи |
-| `VarHandle.setRelease()` | Release fence | Лёгкий аналог volatile write |
-| `VarHandle.getAcquire()` | Acquire fence | Лёгкий аналог volatile read |
-
-Подробнее о многопоточности — в [вопросах по Java Concurrency](../programming-languages/java/java-concurrency-interview.md).
+JIT использует нужные ограничения на перестановку и аппаратные инструкции конкретной платформы. Volatile не делает `count++` атомарным. Другие примеры публикации есть в [Java Concurrency](../programming-languages/java/java-concurrency-interview.md). Для double-checked locking с обычными изменяемыми полями volatile-ссылка обеспечивает безопасную публикацию инициализированного экземпляра. [JLS §17.4.5](https://docs.oracle.com/javase/specs/jls/se21/html/jls-17.html#jls-17.4.5), [VarHandle JDK 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/invoke/VarHandle.html)
 
 ## Q27. (!) Что такое false sharing и как с ним бороться?
 
-`False sharing` — ситуация, когда два потока на разных ядрах пишут в разные переменные, но эти переменные лежат в одной кэш-линии (обычно 64 байта). Кэш работает не байтами, а линиями целиком: запись в любой байт линии помечает её копию в кэше другого ядра недействительной (invalidate), и тому приходится перечитывать линию из общего кэша. Получается, что логически независимые данные конкурируют за одну линию — отсюда «ложное» разделение. Внешне код выглядит lock-free и масштабируемым, а по факту ядра постоянно гоняют линию друг у друга и производительность падает в разы.
-
-```
-Cache Line (64 bytes):
-┌────────────────────────────────────────────┐
-│ counter1 (Thread A) │ counter2 (Thread B)  │
-│ 8 bytes             │ 8 bytes              │
-└────────────────────────────────────────────┘
-         ↕ invalidate ↕
-Каждая запись в counter1 сбрасывает кэш для counter2 и наоборот
+```text
+На машине с линией кэша 64 байта потоки A и B закреплены на разных
+ядрах. Каждый часто пишет только свой long. Измеренный адрес полей:
+начало одной линии +8 и +16. Замков и общих счётчиков нет.
 ```
 
-```java
-// Проблема: поля рядом в памяти — false sharing
-class FalseSharingProblem {
-    volatile long counter1; // Thread A пишет сюда
-    volatile long counter2; // Thread B пишет сюда
-    // Оба поля в одной cache line — катастрофа для производительности
-}
+Независимые записи конкурируют за владение одной линией. Когерентность кэша работает с линиями, поэтому потоки могут постоянно передавать линию между ядрами. Это false sharing. Для проверки меняют размещение при тех же ядрах и нагрузке и сравнивают throughput. Полезны JMH и инструменты событий когерентности, например `perf c2c` на поддерживаемой Linux-платформе. Общий счётчик cache misses сам по себе причину не доказывает.
 
-// Решение 1: @Contended (JDK 8+)
-class FixedWithContended {
-    @jdk.internal.misc.Contended // или @sun.misc.Contended
-    volatile long counter1;
-
-    @jdk.internal.misc.Contended
-    volatile long counter2;
-}
-// Требует: --add-opens java.base/jdk.internal.misc=ALL-UNNAMED
-// или -XX:-RestrictContended
-
-// Решение 2: ручной padding
-class FixedWithPadding {
-    volatile long counter1;
-    long p1, p2, p3, p4, p5, p6, p7; // 56 bytes padding
-
-    volatile long counter2;
-    long q1, q2, q3, q4, q5, q6, q7;
-}
-```
-
-**Идея решения общая:** «развести» горячие поля по разным кэш-линиям — либо аннотацией `@Contended` (JVM сама добавит отступ), либо ручным padding из dummy-полей на 56+ байт. Платим памятью, выигрываем в латентности.
-
-**Где false sharing встречается на практике:**
-- Массивы атомарных счётчиков (метрики, counters), к которым обращаются разные потоки.
-- `LongAdder` / `Striped64` — внутри уже применяют padding именно против false sharing; это часть того, почему `LongAdder` масштабируется лучше `AtomicLong`.
-- Ring buffers — `LMAX Disruptor` намеренно паддит sequence-счётчики.
-- Concurrent-структуры с per-thread состоянием, разложенным в смежной памяти.
-
-**Диагностика:** `perf stat -e cache-misses` (Linux), Intel VTune, либо контролируемый JMH-бенчмарк с `@State(Scope.Group)`.
+В HotSpot JDK 21 можно развести поля в разные группы `@jdk.internal.vm.annotation.Contended` с `-XX:-RestrictContended` и `--add-exports java.base/jdk.internal.vm.annotation=ALL-UNNAMED` для доступа к внутреннему пакету при компиляции и запуске. Это внутренний API. Ручной padding проверяют по фактическим смещениям, так как JVM выбирает layout. Если нужна агрегированная метрика под конкурентными обновлениями, рассмотрите `LongAdder`: он распределяет обновления, а `sum()` не является атомарным снимком при одновременной записи. [JEP 142](https://openjdk.org/jeps/142), [LongAdder JDK 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/atomic/LongAdder.html)
 
 ## Q28. Что такое NUMA и как JVM работает с NUMA-архитектурой?
 
-`NUMA` (Non-Uniform Memory Access) — архитектура многосокетных серверов, где у каждого процессорного сокета есть «своя» локальная память. Доступ к локальной памяти быстрый, к памяти чужого сокета (remote) — заметно медленнее, потому что идёт через межпроцессорную шину (QPI/UPI). Слово Non-Uniform как раз про это: время доступа к памяти зависит от того, на каком сокете она физически лежит относительно работающего ядра. Практический вывод — выгодно, чтобы поток и его данные жили на одном NUMA-узле.
-
-```
-┌─────────────────┐     QPI/UPI     ┌─────────────────┐
-│   Socket 0      │ ←────────────→  │   Socket 1      │
-│  ┌───────────┐  │                 │  ┌───────────┐  │
-│  │  CPU 0-7  │  │                 │  │  CPU 8-15 │  │
-│  └───────────┘  │                 │  └───────────┘  │
-│  ┌───────────┐  │                 │  ┌───────────┐  │
-│  │ Local RAM │  │                 │  │ Local RAM │  │
-│  │  64 GB    │  │                 │  │  64 GB    │  │
-│  └───────────┘  │                 │  └───────────┘  │
-└─────────────────┘                 └─────────────────┘
-
-Local access:  ~80ns
-Remote access: ~130ns (1.5-2x latency)
+```text
+Linux, HotSpot JDK 21, G1, -XX:+UseNUMA. ОС предоставляет два
+NUMA-узла. Поток выделял молодые объекты на узле 0, затем ОС
+перенесла его на узел 1. Страницы остались на узле 0.
 ```
 
-JVM и NUMA:
+Доступ на узле 1 к страницам на узле 0 становится удалённым. Локальность зависит от размещения страниц и потока, а стоимость различается на разных машинах. G1 с JDK 14 умеет предпочитать локальные регионы при размещении молодых объектов на Linux. Это не означает, что все выжившие объекты и потоки останутся на одном узле. У Parallel GC и ZGC свои политики и ограничения. [JEP 345](https://openjdk.org/jeps/345), [OpenJDK ZGC](https://wiki.openjdk.org/display/zgc/Main)
 
-```bash
-# G1 GC с NUMA-aware allocation (Java 14+)
--XX:+UseG1GC -XX:+UseNUMA
-
-# ZGC — NUMA-aware по умолчанию
--XX:+UseZGC  # автоматически использует NUMA
-
-# Parallel GC — поддерживает NUMA
--XX:+UseParallelGC -XX:+UseNUMA
-```
-
-**Как NUMA влияет на производительность:**
-- NUMA-aware GC аллоцирует Eden на том же узле, где работает поток, — тогда новые объекты лежат в локальной памяти, и доступ к ним быстрый.
-- Если планировщик ОС перенесёт поток на другой узел, его объекты останутся на прежнем и станут «remote» — латентность доступа вырастет, возможна деградация. Это аргумент за привязку (pinning) потоков.
-- В контейнерах (K8s) важен CPU pinning: если pod «размазан» по нескольким NUMA-узлам, часть обращений неизбежно идёт к remote-памяти, и производительность проседает.
-
-```bash
-# Проверить NUMA-топологию (Linux)
-numactl --hardware
-# Привязка к одному NUMA-узлу
-numactl --cpunodebind=0 --membind=0 java -jar app.jar
-```
+Сначала сверяют предоставленные процессу CPU и memory nodes, например через `numactl --hardware` и `numastat -p <pid>` на Linux. Затем сравнивают одинаковые прогоны с разными политиками размещения. Привязка к одному узлу может уменьшить удалённые обращения и одновременно ограничить CPU и доступную память.
 
 ## Q29. Что такое `allocation rate` и как на него влиять?
 
-`Allocation rate` — скорость выделения памяти под новые объекты (`MB/s`). Это одна из важнейших метрик нагрузки на GC: чем быстрее заполняется Eden, тем чаще срабатывает Young GC. Каждая сборка — это пауза и работа CPU, поэтому высокий allocation rate каскадно бьёт по latency и throughput, даже если объекты сразу же становятся мусором. Часто оптимизация памяти начинается именно со снижения allocation rate, а не с тюнинга флагов GC.
-
-Как измерить:
-```bash
-# Из GC-логов: разница eden used между Minor GC / время между Minor GC
--Xlog:gc*:file=gc.log:time,uptime,level,tags
-
-# Через JFR
-jcmd <pid> JFR.start duration=60s filename=alloc.jfr
-# В JFR: Event 'jdk.ObjectAllocationInNewTLAB' и 'jdk.ObjectAllocationOutsideTLAB'
+```text
+HotSpot JDK 21, G1. За 5 с приложение выделило 600 МиБ новых
+heap-объектов. Занятый heap между двумя наблюдениями вырос
+на 20 МиБ, так как часть объектов была собрана. Один запрос выполняет
+конкатенацию в цикле из 1000 элементов.
 ```
 
-**Рычаги снижения:**
-- **Меньше временных объектов в hot-path** — избегать boxing (`Integer` вместо `int`) и конкатенации строк в цикле; каждый такой объект — лишняя аллокация.
-- **Переиспользование буферов** — `ThreadLocal<byte[]>` или object pool для тяжёлых объектов, чтобы не создавать их заново на каждый вызов.
-- **Stream API против for-loop в горячем коде** — streams создают промежуточные объекты (lambda-замыкания, Spliterator); на критическом пути обычный цикл может аллоцировать меньше.
-- **Контроль сериализации** — переиспользовать `ObjectMapper` (Jackson), а не создавать его на каждый запрос.
+Скорость аллокации равна 120 МиБ/с. Разница heap usage включает освобождение и не даёт этот показатель напрямую. Увеличение темпа аллокаций способно ускорить заполнение Eden даже при стабильном live set. В JFR JDK 21 `jdk.ObjectAllocationSample` даёт взвешенную выборку для поиска горячих мест. `ObjectAllocationInNewTLAB` сообщает о выделении, вызвавшем выдачу TLAB, а `ObjectAllocationOutsideTLAB` о выделениях вне TLAB. Простая сумма размеров объектов этих двух событий не покрывает все аллокации внутри TLAB. [Конфигурация и метаданные JFR OpenJDK 21](https://github.com/openjdk/jdk21u/blob/master/src/hotspot/share/jfr/metadata/metadata.xml)
+
+Строить результат в одном `StringBuilder` обычно дешевле, чем на каждой итерации копировать накопленную строку. Пример для списка строк:
 
 ```java
-// Антипаттерн: высокий allocation rate
-public String formatResponse(List<Item> items) {
-    String result = ""; // N конкатенаций = N объектов String
-    for (Item item : items) {
-        result += item.getName() + ":" + item.getValue() + "\n";
-    }
-    return result;
-}
-
-// Исправление: StringBuilder — один объект
-public String formatResponse(List<Item> items) {
-    StringBuilder sb = new StringBuilder(items.size() * 64);
-    for (Item item : items) {
-        sb.append(item.getName()).append(':')
-          .append(item.getValue()).append('\n');
-    }
-    return sb.toString();
+static String lines(java.util.List<String> values) {
+    var out = new StringBuilder();
+    for (String value : values) out.append(value).append('\n');
+    return out.toString();
 }
 ```
+
+`lines(List.of("a", "b"))` возвращает `"a\nb\n"`. Builder всё равно может менять внутренний массив и выделяет строку результата. Прежде чем заменять Stream, boxing или копирование, подтвердите горячее место профилем. Пул и ThreadLocal-буфер способны снизить аллокации ценой удерживаемой памяти.
 
 ## Q30. Что такое `promotion rate` и почему он часто ломает p99?
 
-`Promotion rate` — скорость, с которой объекты переезжают из Young в Old generation (`MB/s`). Почему именно она ломает p99: Old собирается дорогими Mixed/Full GC, и чем быстрее туда «протекают» объекты, тем чаще и тяжелее эти сборки. Особенно коварна **преждевременная promotion** — когда в Old попадают объекты, которым полагалось умереть молодыми в Young. Они засоряют Old мусором, который придётся вычищать дорогой сборкой, и именно это даёт всплески хвостовой latency.
-
-**Причины высокого promotion rate:**
-1. **Маленький Young generation** — объекты не успевают «умереть» в Eden до следующей Minor GC и уходят в Old ещё живыми.
-2. **Долгоживущие промежуточные объекты** — кэши запросов, batch-обработка: они переживают несколько Minor GC и легитимно повышаются.
-3. **Низкий tenuring threshold** — объект слишком быстро признаётся «старым» и повышается раньше времени.
-
-```bash
-# Диагностика: в GC-логах смотреть "promoted" / "to-space overflow"
--Xlog:gc+age=debug  # распределение по возрастам
-
-# Настройка: увеличить Young gen
--Xmn1g                            # Young generation = 1GB
--XX:MaxTenuringThreshold=15        # дольше держать в Survivor
--XX:SurvivorRatio=6                # больше места в Survivor
+```text
+HotSpot JDK 21, G1. Инструмент отдельно измерил 240 МиБ переходов
+из young в old за 4 с. Прямые humongous allocations в old
+в этот счётчик не входят. При той же нагрузке Old occupancy
+и p99 растут. Как связать наблюдения и что проверить?
 ```
 
-Практика: снижать долгоживущие промежуточные объекты и проверять влияние на p99 под нагрузкой. Иногда увеличение Young Gen с 512MB до 1GB кардинально снижает promotion и стабилизирует p99.
+Promotion rate равен 60 МиБ/с. Разница occupancy старого поколения включает также reclamation и прямые аллокации, поэтому сама по себе не даёт точную скорость promotion. Увеличение потока выживших объектов может приблизить concurrent marking, добавить mixed collections и увеличить давление на evacuation. Причинность для p99 проверяют по корреляции с GC log и таймлайном запросов.
+
+Смотрят распределение возраста (`-Xlog:gc+age=trace`), заполнение Survivor, темп аллокаций, время жизни промежуточных данных и старое поколение после mixed GC. Малый Young, низкий фактический порог или недостаток Survivor могут ускорить promotion. У G1 обычно оставляют адаптивный размер Young: фиксация через `-Xmn` лишает его основного рычага достижения pause target. Меняйте один фактор и проверяйте p99 и throughput. [G1 Tuning JDK 21](https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-garbage-collector-tuning.html)
 
 ## Q31. Когда имеет смысл `String Deduplication`?
 
-`-XX:+UseStringDeduplication` (G1/ZGC) — фоновая работа GC, который находит разные объекты `String` с одинаковым содержимым и заставляет их делить один внутренний массив `char[]/byte[]`. Сами объекты `String` остаются разными, экономится только их «начинка». Смысл оправдан тем, что строки часто занимают 25–50% heap, и в этих данных много дубликатов (статусы, категории, коды). В отличие от `String.intern()`, дедупликация автоматическая, не требует менять код и не рискует переполнить string table.
-
-```bash
-# Включение (только G1 и ZGC)
--XX:+UseStringDeduplication
--XX:StringDeduplicationAgeThreshold=3  # после скольких GC-циклов дедуплицировать
+```text
+HotSpot JDK 21, G1. После прогрева дамп показывает много разных
+экземпляров String с одинаковым содержимым и разными byte[].
+Большинство этих строк переживает несколько молодых GC. Ограничения
+по CPU и p99 известны. Что можно выиграть, не меняя identity строк?
 ```
 
-**Когда полезно:**
-- Много повторяющихся строк: каталоги товаров, JSON-поля, коды стран/валют.
-- ORM/JDBC: результаты запросов пестрят одинаковыми значениями (`status`, `category`).
+`-XX:+UseStringDeduplication` позволяет GC находить эквивалентные внутренние массивы и переиспользовать один массив для разных `String`. Размер объектов `String` и результаты сравнения по identity при этом сохраняются. `String.intern()` даёт вызывающему канонический экземпляр. В HotSpot JDK 21 массив внутри `String` имеет тип `byte[]`. При включённых Compact Strings кодировка позволяет хранить Latin-1 компактнее UTF-16. Дедупликация поддерживается несколькими сборщиками, включая G1, ZGC, Parallel, Serial и Shenandoah в соответствующих сборках. [JEP 192](https://openjdk.org/jeps/192), [OpenJDK 21 StringDedup](https://github.com/openjdk/jdk21u/tree/master/src/hotspot/share/gc/shared/stringdedup)
 
-**Когда НЕ полезно:**
-- Строки в основном уникальны (UUID, hash, timestamps) — дедуплицировать нечего, остаётся только overhead.
-- Heap маленький — экономия не окупит затрат.
-- CPU-bound нагрузка — фоновая дедупликация сама тратит CPU, которого и так не хватает.
-
-**Подводный камень:** включать все GC-флаги «на всякий случай» без профилирования — типичная ошибка. Дедупликация может как сэкономить память, так и просто отнять CPU, не дав выигрыша; решать должны замеры на вашем workload.
+`StringDeduplicationAgeThreshold` влияет на отбор кандидатов. В G1 попадание в старое поколение тоже влияет на отбор. Сравните занимаемую backing arrays память, CPU, throughput и p99 в двух прогонах. При основном потоке уникальных значений работа по поиску совпадений может не окупиться.
 
 ## Q32. Что такое Escape Analysis и Scalar Replacement?
 
-`Escape Analysis` — анализ JIT-компилятора, который выясняет, «убегает» ли объект за пределы метода или потока (передаётся ли наружу, сохраняется ли в поле, виден ли другим потокам). Логика проста: если объект гарантированно не покидает метод, то о нём знает только этот метод — и тогда можно вообще не размещать его в heap по общим правилам. Это включает целый набор оптимизаций, главная из которых — не аллоцировать такой объект вовсе.
+```text
+HotSpot JDK 21, C2, escape analysis включён. Метод sum вызывается
+на горячем пути: var p = new Point(x, y); return p.x() + p.y();
+Point является record с двумя int. Ссылку на p не сохраняют и не
+передают наружу. Что вправе убрать компилятор и что обещает Java?
+```
+
+Escape Analysis определяет, покидает ли ссылка анализируемый контекст. При scalar replacement JIT может представить поля отдельно и не создавать сам объект. HotSpot C2 не реализует общее размещение целого объекта на стеке как результат EA. Возможна и элиминация блокировки, если объект недоступен другим потокам. [Java HotSpot VM Performance Enhancements](https://docs.oracle.com/en/java/javase/21/vm/java-hotspot-virtual-machine-performance-enhancements.html)
 
 ```java
-// Объект НЕ "убегает" — кандидат на оптимизацию
-public int sumPoints() {
-    Point p = new Point(3, 4);  // создаётся и умирает внутри метода
-    return p.x + p.y;           // JIT может вообще не аллоцировать объект
+record Point(int x, int y) {}
+
+static int sum(int x, int y) {
+    var p = new Point(x, y);
+    return p.x() + p.y();
 }
 ```
 
-Три оптимизации на основе Escape Analysis:
-
-| Оптимизация | Что делает | Эффект |
-|------------|-----------|--------|
-| **Scalar Replacement** | Разбивает объект на отдельные переменные (скаляры) | Объект не аллоцируется в heap вообще |
-| **Stack Allocation** | Аллоцирует объект на стеке | Автоматическое освобождение без GC |
-| **Lock Elision** | Убирает синхронизацию на не-escape объекте | Снижает overhead `synchronized` |
-
-```java
-// JIT после Scalar Replacement:
-public int sumPoints() {
-    // Point p = new Point(3, 4); — убрано
-    int p_x = 3;  // скаляр вместо поля объекта
-    int p_y = 4;
-    return p_x + p_y;  // никакой аллокации!
-}
-```
-
-```bash
-# Управление (по умолчанию включено)
--XX:+DoEscapeAnalysis             # включить (default)
--XX:+EliminateAllocations         # scalar replacement (default)
--XX:+EliminateLocks               # lock elision (default)
-
-# Диагностика: что JIT оптимизировал
--XX:+PrintEscapeAnalysis          # debug
--XX:+PrintEliminateAllocations
-```
-
-**Ограничения.** Escape Analysis срабатывает только там, где JIT может полностью проследить судьбу объекта. Если объект передан в полиморфный вызов (JIT не знает наверняка, какой метод исполнится), в слишком большой или не заинлайненный метод — анализ считает, что объект «убежал», и оптимизация не применяется. Поэтому на неё нельзя жёстко рассчитывать: маленькое изменение кода (например, новый виртуальный вызов в горячем методе) может незаметно её отключить и вернуть аллокации.
+`sum(3, 4)` возвращает 7 в любом режиме. Аллокации зависят от прогрева, inlining и решений компилятора. Публикация объекта в живой глобальный граф меняет предпосылку. Диагностировать разницу можно JMH с allocation profiler, сравнив одинаковые прогоны с `-XX:-DoEscapeAnalysis` и без него. `PrintEscapeAnalysis` и `PrintEliminateAllocations` требуют debug VM.
 
 ## Q33. Какие инструменты выбрать для анализа памяти в dev и production?
 
-Главный критерий выбора — допустимый overhead. В dev можно позволить тяжёлый профайлер с детальной картиной; в production инструмент должен почти ничего не стоить, иначе сам станет источником проблем. Отсюда деление: для рантайма — лёгкие `JFR`/`jcmd`/async-profiler, для разбора снятых дампов — `MAT` (нулевой overhead, потому что работает офлайн).
-
-| Инструмент | Среда | Overhead | Что даёт |
-|-----------|-------|----------|----------|
-| `Eclipse MAT` | Dev/Post-mortem | 0 (анализ дампов) | Dominator tree, leak suspects, OQL |
-| `VisualVM` | Dev | Средний | Heap monitor, sampling, thread dump |
-| `JProfiler` / `YourKit` | Dev | Средний | Allocation tracking, call tree, heap walker |
-| `JFR` (Flight Recorder) | Dev + Production | < 2% | Allocation, GC events, locks, I/O |
-| `jcmd` | Production | 0 (одноразовые команды) | Heap dump, GC info, VM info |
-| `Async Profiler` | Dev + Production | < 5% | Allocation flamegraph, wall-clock profiling |
-| `JOL` | Dev | 0 | Object layout analysis |
-| `NMT` (Native Memory Tracking) | Dev/Staging | 2-5% | Breakdown native memory |
-
-```bash
-# Минимальный набор для production
-jcmd <pid> GC.heap_dump /tmp/dump.hprof    # heap dump
-jcmd <pid> VM.native_memory summary         # native memory breakdown
-jcmd <pid> GC.heap_info                     # текущее состояние heap
-jcmd <pid> JFR.start duration=60s filename=/tmp/recording.jfr  # JFR запись
-
-# Allocation flamegraph через async-profiler
-./asprof -e alloc -d 30 -f alloc.html <pid>
+```text
+HotSpot JDK 21, Linux, G1, production. RSS растёт, post-GC heap
+стабилен, NMT summary был включён при старте. Сейчас нельзя вызывать
+Full GC и снимать HPROF. Как проверить, где растёт память?
 ```
 
-Принцип: в production минимальный overhead (`JFR`, `jcmd`), в dev — максимальная детализация (`MAT`, `JProfiler`). Подробнее — в [вопросах по профилированию](application-profiling-interview.md).
+Начните со сверки RSS и cgroup, JVM pools, direct и mapped buffers, числа потоков, классов и NMT. Возьмите NMT baseline и затем summary.diff. NMT помогает локализовать изменение по категориям HotSpot, но пропускает сторонние нативные выделения. Reserved и committed сравнивают раздельно. Рост RSS при стабильном NMT требует сверки карт памяти ОС и нативных библиотек.
+
+```bash
+jcmd "$pid" VM.native_memory baseline
+# После сопоставимого интервала
+jcmd "$pid" VM.native_memory summary.diff
+jcmd "$pid" JFR.start duration=60s settings=profile filename=diagnostic.jfr
+```
+
+JFR и async-profiler подходят для выборочного профилирования аллокаций и сопоставления GC с нагрузкой. Запись JFR зависит от набора событий, а стоимость измеряют. Для heap-retention при допустимых остановке и размере файла снимают HPROF и анализируют в MAT. JOL нужен для layout, VisualVM и профилировщики помогают исследовать живое приложение в подходящей среде. Ни `jcmd`, ни NMT не обладают нулевой стоимостью. [jcmd JDK 21](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html), [NMT JDK 21](https://docs.oracle.com/en/java/javase/21/vm/native-memory-tracking.html)
+
+Подробнее в [вопросах по профилированию](application-profiling-interview.md).
 
 ## Q34. Как читать GC-логи и не делать ложных выводов?
 
-GC-лог отвечает на главные вопросы эксплуатации: укладываются ли паузы в SLA, не растёт ли heap после сборок (утечка) и не слишком ли высоки allocation/promotion rate. Но в нём легко сделать неверный вывод, приняв нормальное поведение за проблему — поэтому важно знать не только что смотреть, но и какие сигналы тревожны, а какие штатны.
+```text
+HotSpot JDK 21, G1, синтетический лог одного процесса:
+[12.456s][info][gc] GC(42) Pause Young (Normal) (G1 Evacuation Pause) 1024M->256M(2048M) 8.123ms
+Известна только эта строка. Можно ли вывести темп аллокаций,
+размер live set после полной сборки или причину роста p99?
+```
+
+Это молодая evacuation pause длительностью 8,123 мс. Занятый heap изменился с 1024 до 256 МиБ, отображаемая capacity равна 2048 МиБ. Разница 768 МиБ относится к занятости heap за эту сборку. Она не равна темпу аллокаций и не даёт размер live set после полной сборки. Для p99 запроса нужны SLI и данные по очередям, CPU и времени safepoint. Concurrent cycle duration и STW pause учитывают отдельно.
 
 ```bash
-# Включение unified GC logging (JDK 11+)
--Xlog:gc*:file=gc.log:time,uptime,level,tags:filecount=5,filesize=50m
+-Xlog:gc*,safepoint:file=gc.log:time,uptime,level,tags:filecount=5,filesize=50m
 ```
 
-Что смотреть:
-
-```
-[2026-04-11T10:15:30.123+0300][12.456s] GC(42) Pause Young (Normal)
-    (G1 Evacuation Pause) 1024M->256M(2048M) 8.123ms
-     ↑ тип сборки          ↑ before→after(total)  ↑ пауза
-```
-
-Ключевые метрики из GC-логов:
-
-| Метрика | Что означает | Тревожный сигнал |
-|---------|-------------|-----------------|
-| Pause time (p95/p99) | Длительность STW пауз | > SLA target |
-| Frequency | Как часто GC | Full GC чаще 1/час |
-| Reclaimed | Сколько освобождено | Мало — возможна утечка |
-| Before → After | Heap до и после GC | After растёт — leak |
-| Allocation rate | MB/s аллокаций | > 1 GB/s — hot allocation |
-| Promotion rate | MB/s в old gen | Высокий — premature promotion |
-
-**Распространённые ловушки (ложные выводы):**
-- «Частый GC = плохо.» Нет: если паузы короткие и SLA соблюдается, сама по себе частота не проблема — это просто означает интенсивную, но дешёвую сборку молодого мусора.
-- «Full GC = катастрофа.» Один Full GC на старте — норма (прогрев, метаданные, classloading). Тревожен не факт Full GC, а его регулярность.
-- «Увеличу heap — GC станет реже.» Реже-то станет, но каждая сборка будет дольше, потому что обходить и уплотнять придётся больше памяти. Это размен частоты на длину паузы, а не бесплатное улучшение.
-
-Инструменты анализа GC-логов: `GCViewer`, `GCEasy`, `Censum`.
+По нескольким сопоставимым циклам смотрят тип, причину, уровень до и после, длительность пауз и возможные ошибки эвакуации. Частота сборок имеет смысл вместе с нагрузкой, GC CPU и требованиями сервиса. Увеличение heap может снизить частоту, а эффект на паузы и RSS проверяется отдельно. Unified logging появился в JDK 9. [JEP 271](https://openjdk.org/jeps/271), [G1 JDK 21](https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-g1-garbage-collector1.html)
 
 ## Q35. (!) Какие метрики памяти обязательны на дашборде?
 
-Дашборд памяти должен отвечать на три вопроса: не утекаем ли мы (тренд heap и Old gen), укладываемся ли в SLA по паузам (GC pause p99), и какова нагрузка на GC (allocation/promotion rate). Плюс обязательно метрики, которые легко проглядеть, потому что они вне heap, — Metaspace и direct-буферы. Минимальный набор через [Micrometer/Prometheus](../monitoring/metrics-tracing-interview.md):
-
-```yaml
-# Grafana dashboard: минимальный набор
-panels:
-  - title: "Heap Usage"
-    metric: jvm_memory_used_bytes{area="heap"}  # used vs max
-  - title: "Old Gen Occupancy"
-    metric: jvm_memory_used_bytes{id="G1 Old Gen"}
-  - title: "GC Pause Duration (p99)"
-    metric: histogram_quantile(0.99, jvm_gc_pause_seconds_bucket)
-  - title: "GC Pause Count"
-    metric: rate(jvm_gc_pause_seconds_count[5m])
-  - title: "Allocation Rate"
-    metric: rate(jvm_gc_memory_allocated_bytes_total[5m])
-  - title: "Promotion Rate"
-    metric: rate(jvm_gc_memory_promoted_bytes_total[5m])
-  - title: "Metaspace"
-    metric: jvm_memory_used_bytes{area="nonheap", id="Metaspace"}
-  - title: "Direct Buffers"
-    metric: jvm_buffer_memory_used_bytes{id="direct"}
-  - title: "Thread Count"
-    metric: jvm_threads_live_threads
+```text
+Linux, cgroup v2, HotSpot JDK 21, G1. Экспортируются JVM pool
+gauges, JVM GC counters, classic histogram пауз с лейблом le,
+process RSS и memory.current/memory.max контейнера. Нагрузка
+стабильна. Heap после GC ровный, а RSS и memory.current растут.
 ```
 
-Плюс сервисный контекст: latency/error rate, чтобы видеть реальный impact. Рост heap без деградации latency — штатная работа GC. Рост heap + рост p99 — сигнал к расследованию.
+Heap pool gauges показывают использование, committed и max за доступными метками. Для live set полезно сопоставимое значение после GC. За пределами heap смотрят Metaspace, CodeHeap, direct и mapped buffer pools и число потоков. RSS считают отдельно от использования cgroup. Сравнивают оба ряда с CPU, частотой пауз, p99 запросов и ошибками.
+
+Пример для Prometheus при экспорте classic histogram Micrometer и расчёте p99 пауз на экземпляр сервиса:
+
+```promql
+histogram_quantile(
+  0.99,
+  sum by (job, instance, le) (rate(jvm_gc_pause_seconds_bucket[5m]))
+)
+```
+
+Границы бакетов влияют на оценку. Если `_bucket` не экспортируется, по `_count` и `_sum` p99 восстановить нельзя. Allocation и promotion counters, например `jvm_gc_memory_allocated_bytes_total` и `jvm_gc_memory_promoted_bytes_total`, читают через `rate` с учётом реализации binder и GC. Pool name и наличие метрик сверяют с экспозицией. Экспорт и метки дополнительно разобраны в [Metrics & Tracing](../monitoring/metrics-tracing-interview.md). Для heap max и отдельных пулов возможны неопределённые значения. [Prometheus query functions](https://prometheus.io/docs/prometheus/latest/querying/functions/), [Micrometer JVM metrics](https://docs.micrometer.io/micrometer/reference/reference/jvm.html)
 
 ## Q36. Как строить алерты по памяти без шума?
 
-Главная причина шумных алертов по памяти — реакция на отдельный пик. Heap по своей природе пилообразный: всплеск перед сборкой и спад после — норма, а не инцидент. Поэтому алертить нужно по устойчивому тренду и реальному impact, а не по мгновенному значению. Рабочие правила:
-- **Алертить по тренду и impact**, а не по одному пику — отсюда обязательное условие `for:` (держится N минут).
-- **Разделять `warning` и `critical`** — чтобы дежурного будил только настоящий инцидент.
-- **Привязывать к SLO** — порог имеет смысл лишь в контексте обещанного уровня сервиса.
-- **Класть runbook прямо в алерт** — чтобы реакция начиналась мгновенно, без поиска инструкции.
+```text
+Prometheus, интервал оценки 1 минута. Один экземпляр HotSpot JDK 21
+с G1. Есть валидные jvm_gc_live_data_size_bytes после сборок old
+и jvm_gc_max_data_size_bytes > 0 с совпадающими метками.
+Один пик выше 85% длится 3 минуты. Во втором случае ряд
+остаётся выше 85% 15 минут подряд. Требуется отсечь краткий пик.
+```
 
-Примеры (Prometheus alerting rules):
+Для предупреждения о заполнении можно потребовать превышение порога на одном и том же наборе меток в течение 10 минут. Первый пик не даст firing. Второй даст firing на первой оценке, когда условие держится уже 10 минут. Серия сбрасывается, если вектор перестал содержать экземпляр. Следите за своевременностью обновления post-GC измерения: старый экспортированный gauge сам по себе не подтверждает новый рост.
 
 ```yaml
 groups:
   - name: memory-alerts
     rules:
-      # Critical: Old Gen > 85% более 10 минут
-      - alert: HighOldGenUsage
+      - alert: HighPostGcLiveData
         expr: |
-          jvm_memory_used_bytes{id="G1 Old Gen"} /
-          jvm_memory_max_bytes{id="G1 Old Gen"} > 0.85
+          (jvm_gc_live_data_size_bytes / jvm_gc_max_data_size_bytes > 0.85)
+          and (jvm_gc_max_data_size_bytes > 0)
         for: 10m
         labels:
-          severity: critical
-        annotations:
-          summary: "Old Gen > 85% for 10m — possible memory leak"
-          runbook: "https://wiki/runbooks/memory-leak"
-
-      # Warning: allocation rate аномально высокий
-      - alert: HighAllocationRate
-        expr: rate(jvm_gc_memory_allocated_bytes_total[5m]) > 2e9  # > 2 GB/s
-        for: 5m
-        labels:
           severity: warning
-
-      # Critical: Full GC чаще чем 2 раза за 30 минут
-      - alert: FrequentFullGC
-        expr: increase(jvm_gc_pause_seconds_count{action="end of major GC"}[30m]) > 2
-        for: 1m
-        labels:
-          severity: critical
 ```
+
+Порог иллюстративный. Для page сигнала учитывают риск близкого исчерпания cgroup или деградацию SLO. Отдельно проверяют отсутствие данных и рост allocation rate. Событие Micrometer `action="end of major GC"` не универсальный способ считать Full GC для всех сборщиков и версий. Для этого сверяют фактические метки и GC события. [Alerting rules Prometheus](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/)
 
 ## Q37. Какие anti-patterns memory tuning встречаются чаще всего?
 
-Общая черта почти всех ошибок тюнинга — действовать без данных: крутить флаги вместо поиска root cause, копировать чужие настройки вместо профилирования своего workload, менять много параметров разом и не понимать, что сработало. Правильный подход обратный: сначала измерение и гипотеза, затем одно изменение, затем проверка эффекта.
+```text
+HotSpot JDK 21, G1. Post-GC heap и throughput стабильны. p99
+растёт во время пикового I/O, direct pool приближается к потолку.
+Предлагают вместе поднять Xmx, включить DisableExplicitGC и
+добавить неограниченный пул буферов. Бюджет контейнера фиксирован.
+```
 
-| Anti-pattern | Почему плохо | Что делать вместо |
-|-------------|-------------|-------------------|
-| "Увеличим heap и проблема уйдёт" | Без root cause утечка просто растёт дольше | Найти причину через heap dump |
-| Тюнинг 10 флагов одновременно | Невозможно понять, что помогло | Менять по одному, измерять A/B |
-| Игнорирование container limits | JVM не знает о cgroup limits (старые JDK) | `-XX:MaxRAMPercentage`, JDK 11+ |
-| Копирование настроек из блога | Настройки зависят от workload | Профилировать свой workload |
-| `-XX:+DisableExplicitGC` без анализа | Ломает `DirectByteBuffer` cleanup | Понять, кто вызывает `System.gc()` |
-| `System.gc()` в коде | Не гарантирует сборку, добавляет STW | Убрать, довериться GC |
-| `-Xms` = `-Xmx` всегда | Не даёт GC адаптировать heap | Оправдано для стабильного workload |
-| Отсутствие regression-профилирования | Деградация незаметна до production | JFR/benchmark в CI pipeline |
+Каждое изменение следует из отдельной гипотезы. При этом сценарии сначала проверяют ёмкость и владельцев direct-буферов, их переиспользование и аллокации. Рост `Xmx` сокращает запас под нативную память. `DisableExplicitGC` отключает обработку явных запросов `System.gc()`, включая запрос, которым OpenJDK пытается высвободить direct memory при сбое резервирования. Обычный GC и обработка ссылок продолжаются. Пул без ограничения может закрепить пиковое потребление как постоянное.
+
+Для повторяемой нагрузки меняйте один фактор и измеряйте allocation rate, p99, throughput и расход контейнерной памяти. Пара `-Xms = -Xmx` может быть оправдана стабильной нагрузкой с выделенным бюджетом, но требует учёта запаса. Импорт чужих настроек и постоянный `System.gc()` по расписанию не заменяют диагностику. [Bits в OpenJDK 21](https://github.com/openjdk/jdk21u/blob/master/src/java.base/share/classes/java/nio/Bits.java), [Команда java JDK 21](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html)
 
 ## Q38. Как память JVM взаимодействует с container limits в Docker/K8s?
 
-Суть проблемы в одном: лимит контейнера ограничивает **всю** память процесса, а `-Xmx` ограничивает только heap. Между ними — metaspace, стеки потоков, direct-память, code cache и native-структуры GC. Если приравнять `-Xmx` к лимиту контейнера, всё это окажется «сверху» — и ядро убьёт процесс OOM-killer'ом ещё до того, как JVM поймёт, что памяти не хватает. С Java 10+ JVM хотя бы корректно читает cgroup-лимиты (раньше видела память всего хоста), но закладывать запас под non-heap всё равно ваша задача.
-
-```bash
-# Container: 2GB memory limit
-# JVM видит container limit, а не host memory
-
-# Рекомендация: использовать процентные настройки
-java -XX:MaxRAMPercentage=75.0 \     # 75% от container limit = 1.5GB heap
-     -XX:InitialRAMPercentage=50.0 \  # 50% = 1GB начальный heap
-     -jar app.jar
-
-# Или явно задать, оставив запас для non-heap
-java -Xmx1400m -Xms1400m \           # heap
-     -XX:MaxMetaspaceSize=128m \      # metaspace
-     -XX:MaxDirectMemorySize=128m \   # direct memory
-     -XX:ReservedCodeCacheSize=64m \  # code cache
-     -jar app.jar
-# Сумма: ~1720MB + thread stacks + GC overhead → укладываемся в 2GB
+```text
+HotSpot JDK 21, Linux cgroup v2, G1. memory.max=2048 МиБ,
+UseContainerSupport включён, -Xmx1400m. Для учебной оценки
+при пике считаем heap 1400, Metaspace 128, direct 128, code cache 64,
+стеки 100, GC 100 и остальной учёт cgroup 80 МиБ.
+Компоненты уже приведены к одной базе, пересечений нет.
 ```
 
 ```mermaid
-graph TD
-    Container["Container Memory Limit: 2GB"]
-    Container --> Heap["Heap: 1400MB<br/>(-Xmx)"]
-    Container --> Meta["Metaspace: 128MB"]
-    Container --> Direct["Direct Memory: 128MB"]
-    Container --> CC["Code Cache: 64MB"]
-    Container --> Stacks["Thread Stacks: ~100MB<br/>(200 threads × 512KB)"]
-    Container --> GC["GC Overhead: ~100MB"]
-    Container --> Other["Other Native: ~80MB"]
+flowchart LR
+    L["cgroup memory.max: 2048 МиБ"] --> H["Heap 1400"]
+    L --> M["Metaspace 128, direct 128, code cache 64"]
+    L --> N["Стеки 100, GC 100, прочее 80"]
 ```
 
-Критические ошибки:
-- `-Xmx` = container limit → OOM-kill, потому что non-heap memory не учтена
-- Старый JDK (< 10) без `-XX:+UseContainerSupport` → JVM видит всю память хоста
-- `MaxRAMPercentage=100` → гарантированный OOM-kill
+Сумма в этой модели равна 2000 МиБ, запас 48 МиБ. В реальности часть бюджетов относится к reserved или logical capacity, поэтому их простая сумма не равна `memory.current`. Сверяйте пики реального расхода. Cgroup учитывает, в частности, anonymous memory, файловый кэш и kernel memory. `memory.current` групповой, RSS относится к одному процессу.
 
-Подробнее о контейнерах — в [вопросах по Docker](../devops/docker-interview.md) и [Kubernetes](../devops/kubernetes-interview.md).
+`-Xmx` ограничивает heap. На поддерживаемом Linux HotSpot JDK 21 использует cgroup для эргономического выбора размера при отсутствии явного `-Xmx`. `MaxRAMPercentage` меняет этот выбор, но не устанавливает общий лимит JVM. Проверяют распознанную конфигурацию через `-Xlog:os+container=trace` и effective flags. Превышение cgroup может привести к убийству процесса ОС без Java heap dump. Диагноз сверяют с `memory.events` и статусом контейнера. [Команда java JDK 21](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html), [Лимиты памяти cgroup v2](https://docs.kernel.org/admin-guide/cgroup-v2.html)
+
+Подробнее о контейнерах в [вопросах по Docker](../devops/docker-interview.md) и [Kubernetes](../devops/kubernetes-interview.md).
 
 ## Q39. Как отвечать на memory-вопросы на senior-раунде?
 
-На senior-раунде проверяют не знание теории GC, а инженерный метод: умеете ли вы пройти путь от симптома до измеримого результата. Поэтому сильный ответ — это всегда конкретный кейс, развёрнутый по цепочке «симптом → диагностика → root cause → решение → метрика», а не пересказ устройства поколений heap.
+```text
+Учебный кейс HotSpot JDK 21, G1. При одинаковой нагрузке p99 вырос
+с 50 до 200 мс, участились Full GC. Сопоставимые дампы показывают
+рост записей сессий. MAT: долгоживущая ConcurrentHashMap доминирует
+над 800 МиБ объектов, многие сессии уже истекли. Сформулируйте
+решение и измеримый способ подтвердить эффект.
+```
 
-Шаблон сильного ответа:
+На собеседовании свяжите симптом с проверяемым механизмом. Сначала назовите, какие данные собрали, в какой фазе нагрузки и почему они сопоставимы. Дальше покажите путь удержания и нарушение ожидаемого жизненного цикла. В учебном кейсе карта живёт дольше сессий и не ограничивает число записей. Исправление: управляемый кэш с пределом размера и сроком хранения, согласованным с семантикой сессии.
 
-1. **Симптом**: "p99 вырос с 50ms до 200ms, Full GC участились до 10/час"
-2. **Диагностика**: "Включил JFR, снял heap dump через `jcmd`, проанализировал в MAT"
-3. **Root cause**: "Unbounded кэш `ConcurrentHashMap` с сессиями — 2M записей, 800MB retained"
-4. **Решение**: "Заменил на `Caffeine` с `maximumSize=10000` и `expireAfterAccess=30m`"
-5. **Результат**: "Full GC с 10/ч до 0/ч, heap baseline снизился с 1.8GB до 400MB, p99 стабильно < 50ms"
-
-Что интервьюер хочет услышать:
-- **Системный подход**: симптом → данные → гипотеза → проверка → решение → метрика
-- **Знание инструментов**: конкретные команды `jcmd`, умение читать MAT dominator tree
-- **Trade-off мышление**: "мы рассмотрели `WeakHashMap`, но выбрали `Caffeine`, потому что..."
-- **Бизнес-контекст**: "это привело к снижению error rate на checkout на 15%"
-
-Антипаттерн ответа: пересказывать теорию GC без привязки к реальному кейсу. Сильный ответ всегда связывает JVM-детали с эксплуатационным и бизнес-эффектом.
+Подтвердите результат повтором прежнего профиля нагрузки: проверьте число активных и истёкших записей, устойчивость post-GC live set, Full GC, p99 и throughput. Для сравнения заранее задайте окно, объём трафика и критерий успеха. Если приводите собственный случай, отделите свой вклад от командного и указывайте измеренные значения. В этом сценарии 50 и 200 мс описывают исходные наблюдения, эффект исправления ещё предстоит измерить.
 
 ## See also
 
