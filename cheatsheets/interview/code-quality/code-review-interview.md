@@ -464,33 +464,38 @@ issue (blocking): Для пустого списка items.get(0) приводи
 
 Особенно важен тест для багфикса: он должен **падать без фикса и проходить с ним** — иначе нет гарантии, что баг действительно закрыт.
 
-**Пример: что проверять в тестах PR**
+**Интеграционный тест для багфикса**
+
+В примере на Java 21, JUnit 5 и Spring Boot 3.4 сервис `transfer` открывает собственную транзакцию. Сумма передаётся в денежных единицах, а таблица `accounts(id, balance_cents)` хранит баланс в копейках. Изолированная тестовая БД содержит пустую таблицу перед каждым запуском. Тест выполняется вне общей транзакции, поэтому вставки фиксируются до вызова сервиса, а чтение проверяет сохранённое состояние после завершения его транзакции.
 
 ```java
-// Фикс: добавили проверку на отрицательную сумму
-public void transfer(Account from, Account to, BigDecimal amount) {
-    if (amount.compareTo(BigDecimal.ZERO) <= 0) {
-        throw new IllegalArgumentException("Amount must be positive");
+@SpringBootTest
+class TransferServiceTest {
+    @Autowired
+    TransferService service;
+    @Autowired
+    JdbcTemplate jdbc;
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, -100})
+    void rejectsNonPositiveAmountAndLeavesBothBalancesUnchanged(int amountInCents) {
+        jdbc.update("insert into accounts (id, balance_cents) values (1, 10000), (2, 2500)");
+
+        assertThrows(IllegalArgumentException.class,
+            () -> service.transfer(1L, 2L, BigDecimal.valueOf(amountInCents, 2)));
+
+        assertEquals(10_000L, readBalance(1L));
+        assertEquals(2_500L, readBalance(2L));
     }
-    // ... перевод
-}
 
-// Ревьюер ожидает тест:
-@Test
-void shouldThrowWhenAmountIsNegative() {
-    assertThatThrownBy(() -> service.transfer(from, to, BigDecimal.valueOf(-100)))
-        .isInstanceOf(IllegalArgumentException.class)
-        .hasMessageContaining("positive");
-}
-
-@Test
-void shouldThrowWhenAmountIsZero() {
-    assertThatThrownBy(() -> service.transfer(from, to, BigDecimal.ZERO))
-        .isInstanceOf(IllegalArgumentException.class);
+    private long readBalance(long accountId) {
+        return jdbc.queryForObject(
+            "select balance_cents from accounts where id = ?", Long.class, accountId);
+    }
 }
 ```
 
-Приведённые тесты проверяют тип отказа. Чтобы подтвердить обещание о балансах, в интеграционном тесте задай начальные суммы, вызови перевод нулевой суммы, перечитай счета из БД после отказа и сравни оба баланса с исходными. Тот же тест должен выявлять отсутствие проверки суммы.
+Вызовы с нулём и отрицательной суммой должны завершиться отказом. Нулевой перевод без проверки может оставить суммы прежними, поэтому нужна и проверка исключения. Перечитывание счетов выявит изменение, которое ошибочно зафиксировалось перед отказом.
 
 **Практика:** в описании PR указывать: «Покрыто unit-тестами для X, Y; граничные случаи Z». Ревьюер проверяет: тесты есть, падают при удалении проверяемой логики. Подробнее о тестировании — в [вопросах по unit-тестированию](../testing/unit-testing-interview.md).
 
@@ -541,6 +546,7 @@ void shouldThrowWhenUserNotFound() {
 
     assertThatThrownBy(() -> service.getUser(1L))
         .isInstanceOf(UserNotFoundException.class);
+    verify(repo, never()).save(any());
 }
 ```
 
@@ -646,10 +652,10 @@ flowchart LR
 **Ситуация для ревью**
 
 ```text
-PR заявлен как рефакторинг. До правки сервис проверял право, сохранял заказ и планировал
-уведомление после коммита. Дифф перемещает часть кода в другой Spring-бин. Старые тесты
-проверяют тело ответа и факт вызова репозитория, а момент отправки не проверяют. Что сравнить до
-approve?
+PR заявлен как рефакторинг сервиса на Spring Framework 6.2 с транзакциями в режиме прокси.
+Сервис проверяет право и сохраняет заказ. Уведомление можно отправить только после успешного
+коммита. При откате отправки быть не должно. Дифф переносит часть кода в другой Spring-бин.
+Старые тесты проверяют тело ответа и вызов репозитория. Что сравнить до approve?
 ```
 
 Рефакторинг меняет структуру с сохранением наблюдаемого поведения. Контрактные тесты должны проходить до и после изменения. Новые тесты могут закрыть пробелы исходной проверки.
@@ -658,7 +664,9 @@ approve?
 
 **Пример: ревью рефакторинга**
 
-Проверка для учебной фикстуры: при успехе журнал операций должен содержать `validate, save, commit, notify`. При откате проверяем, что уведомление не запланировано к отправке после коммита. Утверждение о сохранении поведения относится к наблюдаемым эффектам. [Martin Fowler, Refactoring](https://refactoring.com/)
+В учебной фикстуре публичный метод сервиса с `PROPAGATION_REQUIRED` вызывается через Spring-прокси внутри `TransactionTemplate`. Вызывай метод с новым ID в каждом сценарии. После возврата из метода, ещё внутри транзакции, проверь отсутствие вызовов тестового транспорта. В первом сценарии дай шаблону завершить транзакцию и затем проверь, что заказ читается из БД и транспорт получил одно уведомление с его ID. Во втором после вызова метода пометь транзакцию на откат через `status.setRollbackOnly()`. После выхода из шаблона проверь, что заказа в БД нет и транспорт ничего не получил. Синхронный слушатель позволяет проверять вызовы сразу после завершения транзакции.
+
+В Spring Framework 6.2 `@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)` привязывает обработку к успешному коммиту. Событие можно опубликовать и зарегистрировать в активной транзакции, даже если она затем откатится. Для контракта важен вызов транспорта. Синхронный слушатель помогает проверить порядок, но сам по себе не гарантирует доставку при остановке процесса после коммита. [Spring Framework 6.2 TransactionalEventListener](https://docs.spring.io/spring-framework/docs/6.2.0/javadoc-api/org/springframework/transaction/event/TransactionalEventListener.html), [Martin Fowler, Refactoring](https://refactoring.com/)
 
 Ревьюер сравнивает результаты, исключения, порядок эффектов и границы транзакции. В Spring Framework 6.2 в режиме прокси проверь, проходит ли вызов через прокси транзакционного бина. [Вопросы по паттернам рефакторинга](refactoring-patterns-interview.md), [Spring Framework Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html)
 
@@ -841,7 +849,8 @@ spring:
 ```text
 Горячий HTTP-метод при каждом запросе читает всех активных пользователей. В тесте 100 записей, в
 производственной копии около миллиона. Клиенты API могут перейти на постраничный контракт.
-Верхний лимит страницы по правилам команды равен 100. Что проверить и на каких данных оценить эффект?
+Новый контракт сохраняет фильтр активных пользователей и требует стабильного порядка.
+Верхний лимит страницы равен 100. Что проверить и на каких данных оценить эффект?
 ```
 
 Производительность проверяют **избирательно** — там, где она реально важна: горячие пути (часто вызываемый код) и работа с большими данными. На редком коде микрооптимизация — пустая трата сил. В зоне внимания: алгоритмическая сложность, N+1-запросы, создание объектов в циклах, блокировки. Без измерений требовать оптимизаций не стоит: лучше замечание в духе «при росте N здесь возможна проблема — стоит замерить».
@@ -850,16 +859,23 @@ spring:
 
 При массовом форматировании даты проверь, нужна ли повторная инициализация в цикле. Для значений `LocalDate` можно вынести неизменяемый `DateTimeFormatter` за цикл. Для исходных `Instant` задай тот же часовой пояс сравниваемых реализаций. Доля аллокаций и эффект на задержку проверяются на характерном профиле запросов.
 
-Для выдачи пользователей проверь ограничение размера страницы и устойчивую сортировку. Пример для Spring Data Commons 3.3. Контроллер преобразует ошибку параметров в 400, а метод ограничивает `page >= 0` и `1 <= size <= 100`. [Spring Data Commons 3.3 PageRequest](https://docs.spring.io/spring-data/data-commons/docs/3.3.x/api/org/springframework/data/domain/PageRequest.html)
+Для выдачи пользователей сохрани фильтр активных записей, ограничь размер страницы и сортируй по уникальному ID. Пример для Spring Data JPA 3.3. Сущность `User` имеет поля `id` и `active`. Контроллер преобразует ошибку параметров в 400, а метод ограничивает `page >= 0` и `1 <= size <= 100`. [Spring Data Commons 3.3 PageRequest](https://docs.spring.io/spring-data/data-commons/docs/3.3.x/api/org/springframework/data/domain/PageRequest.html)
 
 ```java
+interface UserRepository extends JpaRepository<User, Long> {
+    Page<User> findByActiveTrue(Pageable pageable);
+}
+
+// Метод сервиса использует внедрённый UserRepository.
 Page<User> getUsers(int page, int size) {
     if (page < 0 || size < 1 || size > 100) {
         throw new IllegalArgumentException("Invalid page or size");
     }
-    return userRepository.findAll(PageRequest.of(page, size, Sort.by("id")));
+    return userRepository.findByActiveTrue(PageRequest.of(page, size, Sort.by("id")));
 }
 ```
+
+В тестовой БД есть неактивные записи с ID 1 и 4, активные с ID 2, 3 и 5. При размере страницы 2 первая страница содержит ID 2 и 3, вторая содержит ID 5, а `getTotalElements()` возвращает 3 для обеих. Проверь задержку и план запроса на объёме, близком к рабочему. [Spring Data JPA 3.3.2, построение производного запроса](https://github.com/spring-projects/spring-data-jpa/blob/3.3.2/spring-data-jpa/src/main/java/org/springframework/data/jpa/repository/query/JpaQueryCreator.java)
 
 При большом смещении offset-пагинация и запрос подсчёта для `Page` могут остаться дорогими. Проверь план, глубину страниц и требования к общему количеству. Для публичного API отдельно согласуй формат пагинации и перевод неверных параметров в 400.
 
@@ -1097,7 +1113,7 @@ Pass 2 (глубокий, по необходимости):
 | **ISP** (Interface Segregation) | Клиент зависит от методов, которые не использует | Клиент чтения зависит от интерфейса с изменением и удалением |
 | **DIP** (Dependency Inversion) | Зависимость на конкретный класс | `new MySqlUserRepository()` внутри сервиса |
 
-Оркестратор может сохранять порядок команд и делегировать вычисление скидки и выбор каналов отдельным компонентам. Вынесение одной строки в фасад само по себе не доказывает SRP, тест скидки должен запускаться отдельно от транспорта.
+Оркестратор сохраняет порядок действий. Политика скидки вычисляет скидку, отдельная политика выбирает адресатов, а отправщик работает с уже выбранными адресатами. Тест скидки проверяет результат вычисления без подключения транспорта.
 
 ```java
 // BAD: один класс — три ответственности
@@ -1115,16 +1131,20 @@ public class OrderService {
     }
 }
 
-// GOOD: после ревью — разделить ответственности
+// После ревью. Компоненты передаются через конструктор.
 @Service
 public class OrderProcessingService {
     public void processOrder(Order order) {
-        validateAndApplyDiscount(order);
-        orderRepository.save(order);
-        orderNotificationFacade.notify(order);  // фасад для email + sms
+        orderValidator.validate(order);
+        order.applyDiscount(discountPolicy.calculate(order));
+        Order savedOrder = orderRepository.save(order);
+        var recipients = recipientPolicy.select(savedOrder);
+        notifier.send(savedOrder, recipients);
     }
 }
 ```
+
+Тест `DiscountPolicy` проверяет сумму скидки для входного заказа, а тест `RecipientPolicy` проверяет список адресатов при заданных настройках. Тест оркестратора фиксирует, что при сбое `save` отправщик не вызывается. Листинг показывает порядок вызовов. При требовании отправлять только после успешного коммита отдельно задай фазу отправки и проверь откат, как в Q16.
 
 **Пример нарушения OCP и комментарий ревьюера:**
 
@@ -1537,12 +1557,12 @@ suggestion (non-blocking): Имя selectedOrderFromCurrentSearch можно со
 - Проверь, что удалённый backend, его рабочая область, блокировка и права CI соответствуют окружению. В Terraform 1.10 доступна блокировка файла состояния S3 через `use_lockfile = true`. В Terraform 1.10 блокировки через S3 и DynamoDB могли работать вместе при миграции. В текущей документации backend блокировка через DynamoDB объявлена устаревшей. [Terraform 1.10 changelog](https://raw.githubusercontent.com/hashicorp/terraform/v1.10.0/CHANGELOG.md), [S3 backend](https://developer.hashicorp.com/terraform/language/backend/s3)
 - Сверь закреплённые версии провайдеров и модулей, переменные окружения и область IAM-прав. План с заменой или удалением разбирают и подтверждают по правилам команды. Последующий план без изменений проверяет сходимость для данной конфигурации и наблюдаемого состояния.
 
-**Фрагмент шаблона Pod для Kubernetes 1.35**
+**Фрагмент исправленного шаблона Pod для Kubernetes 1.35**
 
 ```yaml
 containers:
   - name: app
-    image: registry.example.invalid/app:1.2.3
+    image: registry.example.invalid/app@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
     resources:
       requests:
         memory: "256Mi"
@@ -1556,7 +1576,7 @@ containers:
         port: 8080
 ```
 
-Числа ресурсов условные, сверь их с профилем нагрузки. Для воспроизводимой выкладки закрепи образ по digest, если реестр допускает повторную публикацию тега `1.2.3`. Проверь, что endpoint возвращает успешный ответ только после готовности к работе. Для обычного Service без публикации неготовых адресов probe управляет допуском трафика. Liveness и startup используют по отдельным требованиям, а ошибочный liveness может создать цикл перезапусков. [Kubernetes 1.35 Images](https://v1-35.docs.kubernetes.io/docs/concepts/containers/images/), [Kubernetes 1.35 Probes](https://v1-35.docs.kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/)
+Числа ресурсов условные, сверь их с профилем нагрузки. В листинге указан учебный digest. Для выкладки подставь digest образа, прошедшего проверки. Проверь, что endpoint возвращает успешный ответ только после готовности к работе. Для обычного Service без публикации неготовых адресов probe управляет допуском трафика. Liveness и startup используют по отдельным требованиям, а ошибочный liveness может создать цикл перезапусков. [Kubernetes 1.35 Images](https://v1-35.docs.kubernetes.io/docs/concepts/containers/images/), [Kubernetes 1.35 Probes](https://v1-35.docs.kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/)
 
 **Чек-лист Kubernetes-ревью**
 - [ ] Resource requests/limits заданы для всех контейнеров
