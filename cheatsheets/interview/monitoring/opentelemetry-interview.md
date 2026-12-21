@@ -19,7 +19,7 @@ updated: "2026-04-25"
 ---
 # Вопросы на собеседовании: `OpenTelemetry`
 
-`OpenTelemetry (OTel)` — **vendor-neutral** стандарт для observability (родился из слияния OpenTracing + OpenCensus в 2019). 2-й по активности проект CNCF после Kubernetes. Стандарт де-факто для **distributed tracing**, набирает обороты в metrics и logs. Заменяет vendor-specific SDK (Datadog, NewRelic и т.д.).
+OpenTelemetry (OTel) стандартизирует инструментирование, обработку и передачу телеметрии. В примерах ниже используются Java SDK 1.69.0, Java agent 2.34.0 и Collector contrib 0.167.0 там, где важны детали реализации. Спецификация OTel, OTLP и semantic conventions версионируются отдельно.
 
 ## Полезные ссылки
 
@@ -85,664 +85,585 @@ updated: "2026-04-25"
 
 ## Q1. (!) Что такое OpenTelemetry?
 
-`OpenTelemetry (OTel)` — это open-source фреймворк и набор API для **сбора** и **экспорта** телеметрии, единый для трёх типов сигналов:
-- **Traces** — distributed tracing, путь запроса через сервисы
-- **Metrics** — числовые агрегаты (RPS, latency, использование ресурсов)
-- **Logs** — дискретные события
+```text
+В Java-сервисе уже собраны spans, метрики и записи логов.
+Команда меняет систему наблюдаемости. Ей нужны общий формат передачи,
+отдельная настройка экспорта и возможность выбирать хранилище и UI.
+```
 
-Ключевое свойство — **vendor-neutral**: вы инструментируете код один раз, а отправлять данные можете в любой backend (Datadog, Jaeger, New Relic, Honeycomb, Splunk, Tempo и т.д.) без правок этого кода.
+OpenTelemetry (OTel) даёт единые модели телеметрии, API и SDK инструментирования, OTLP для передачи и Collector для промежуточной обработки. Инструментирование определяет, какие операции и величины измерять. Настройка SDK или Collector определяет, куда отправлять данные.
 
-**В чём суть.** До OTel каждый вендор давал свой SDK, и переход на другую систему наблюдаемости означал переписывание инструментирования. OTel отделяет *что и как вы измеряете* от *куда это уходит*, поэтому смена бэкенда становится вопросом конфигурации.
-
-Проект входит в **CNCF** и стоит 2-м по активности после Kubernetes — это значит, что стандарт стабилен и поддержан индустрией.
+Jaeger, Tempo, Loki и другие системы могут хранить и показывать данные. Сам OpenTelemetry не предоставляет универсального хранилища, языка запросов или UI. Состав поддерживаемых сигналов и требуемый способ приёма проверяют у конкретного бэкенда. Тема охватывает traces, metrics и logs. Зрелость profiles оценивается отдельно. [Описание OpenTelemetry](https://opentelemetry.io/docs/what-is-opentelemetry/), [OTLP](https://opentelemetry.io/docs/specs/otlp/).
 
 ## Q2. (!) Зачем OTel вместо vendor SDK?
 
-Коротко: OTel убирает **vendor lock-in** — инструментируете код один раз, а бэкенд меняете конфигом, не трогая приложение.
+```text
+Микросервисы на Java и Go уже инструментированы через OpenTelemetry.
+Они отправляют OTLP в собственный Collector. Оба выбранных бэкенда
+принимают нужные сигналы. Алерты и дашборды написаны для старого бэкенда.
+Что из этой схемы можно перенести без правки приложений?
+```
 
-**Проблема vendor-specific SDK (Datadog, New Relic):**
-- Код жёстко завязан на конкретного вендора
-- Смена вендора означает переписывание всего инструментирования
-- Разный API в каждом языке — нет единой модели для команды
-- Полноценный lock-in: вы платите не только за продукт, но и за стоимость ухода
+Общие модели сигналов и API с привычными идиомами каждого языка отделяют инструментирование от экспорта. При стабильной точке входа Collector можно переключить или добавить exporter, оставив код и конфигурацию приложений прежними. Параллельная отправка позволяет сравнить представление данных на двух сторонах.
 
-**Что даёт OpenTelemetry:**
-- **Одно инструментирование — много бэкендов.** Вендорная привязка вынесена из кода в конфигурацию.
-- Смена вендора — правка конфига Collector, без правок и редеплоя приложения
-- Единый API во всех языках: одна ментальная модель для полиглот-команды
-- Open source — нет привязки к одному поставщику
-- Можно слать в несколько бэкендов параллельно (например, дешёвый self-hosted + дорогой SaaS только для критичного)
-
-**Текущее положение дел.** Большинство вендоров уже **принимают вход в формате OTLP** (Datadog, New Relic). По сути OTel выиграл войну стандартов, поэтому ставка на него — безопасный выбор.
+Это уменьшает зависимость от конкретного SDK поставщика. Язык запросов, дашборды, алерты, схемы аутентификации, обработка атрибутов и правила приёма остаются частью миграции. Фирменные возможности SDK могут потребовать отдельных изменений. См. [роль Collector](https://opentelemetry.io/docs/collector/) и Q23.
 
 ## Q3. (!) Три столпа наблюдаемости: traces, metrics, logs?
 
-Три типа сигналов (signals) описывают систему с разных сторон и **дополняют** друг друга: метрики говорят *что* сломалось, трейсы — *где*, логи — *почему*.
+```text
+За 5 минут доля ответов 5xx выросла с 0,1% до 3%.
+У запроса с ошибкой один из пяти участков занял 900 мс.
+Сервис записал сообщение «истёк таймаут ожидания соединения».
+Какой сигнал отвечает на каждый из трёх диагностических вопросов?
+```
 
-**Traces** — путь запроса через сервисы, дают ответ «где именно тормозит/падает».
-- Стабильны в OTel, широкая поддержка языков
-- Бэкенды: Jaeger, Tempo, Honeycomb, Datadog APM
+- **Metrics** показывают, как изменился агрегат по множеству запросов: доля ошибок, RPS, распределение задержек. Это удобный вход в диагностику и основа для алерта.
+- **Traces** показывают путь отдельной операции и длительность её участков. В примере можно найти сервис и спан с задержкой 900 мс.
+- **Logs** дают дискретные записи с временем, уровнем, телом и контекстом. Здесь запись уточняет, чего ждал сервис.
 
-**Metrics** — числовые агрегаты, дают ответ «что происходит в целом» (объём, латентность, ресурсы). Дёшевы и хорошо подходят для алертов.
-- Стабильны в OTel
-- Инструменты: Counter, Gauge, Histogram
-- Бэкенды: Prometheus, Datadog, CloudWatch
-
-**Logs** — дискретные события с деталями, дают ответ «почему». Самый объёмный и дорогой сигнал.
-- Самый молодой столп — стабилен в OTel с 2024, внедрение растёт
-- Бэкенды: Loki, ELK, Datadog Logs
-
-**Зрелость на сегодня.** Traces и metrics в OTel зрелые и production-ready; logs стабилизировались позже и пока внедряются активнее, чем используются.
+Сигналы дополняют друг друга, а идентификаторы и exemplars помогают между ними переходить. Наличие лога или медленного спана само по себе ещё не доказывает первопричину. Зрелость реализации зависит от языка и компонента (Q19). [Сигналы OpenTelemetry](https://opentelemetry.io/docs/concepts/signals/).
 
 ## Q4. Откуда взялся OpenTelemetry (OpenTracing + OpenCensus)?
 
-OTel родился из слияния двух конкурирующих проектов, чтобы прекратить раскол сообщества.
+```text
+В архиве проекта есть две инициативы: переносимый API распределённой
+трассировки и библиотека с реализациями трассировки и сбора метрик.
+В 2019 году возникла общая инициатива. Объясните связь трёх проектов.
+```
 
-- **OpenTracing** (2016) — спецификация tracing API, ранний стандарт. Описывал *интерфейс*, но не реализацию.
-- **OpenCensus** (2017) — библиотека от Google, покрывала tracing + metrics с готовой реализацией.
+**OpenTracing** определял переносимый API трассировки с отдельными реализациями. **OpenCensus**, начатый в Google, предоставлял библиотеки инструментирования трассировки и метрик. В 2019 году сообщества объединили работу в **OpenTelemetry**, проект CNCF.
 
-**Проблема:** два несовместимых стандарта делили рынок, и команды не знали, на что ставить — отсюда путаница и фрагментация.
-
-**Развязка — OpenTelemetry** (2019): слияние OpenTracing и OpenCensus в один проект. За ним встали **CNCF и большинство крупных вендоров** (Google, Microsoft, AWS, Datadog, Splunk, ...), что и обеспечило ему статус общего стандарта.
-
-**Итог.** OpenTracing и OpenCensus теперь **deprecated**, а OTel — единственный массовый стандарт. На собеседовании важно показать понимание этой эволюции: OTel взял интерфейсную часть от OpenTracing и реализацию от OpenCensus.
+Общий проект развил собственные API, SDK, модели сигналов и протокол. OpenTracing и OpenCensus архивированы. Миграция со старых API может потребовать адаптера или переноса инструментирования. Старый API и новый SDK нельзя считать взаимозаменяемыми только из-за общего происхождения. [История объединения в CNCF](https://www.cncf.io/blog/2019/05/21/a-brief-history-of-opentelemetry-so-far/), [совместимость с OpenTracing](https://opentelemetry.io/docs/specs/otel/compatibility/opentracing/).
 
 ## Q5. (!) Из чего состоит OTel: API, SDK, Collector?
 
-Три уровня, через которые проходит телеметрия:
-
+```text
+Библиотека checkout вызывает tracer.spanBuilder("checkout").startSpan().
+В одном приложении подключена настроенная реализация API, в другом
+есть только API. Первое приложение отправляет данные через отдельный
+процесс, который принимает OTLP и перенаправляет его в бэкенд.
+Где выполняются инструментирование, отбор спанов и пересылка?
 ```
-[App + OTel API] → [OTel SDK] → [OTel Collector] → [Backend(s)]
-```
 
-- **API** — контракт инструментирования (`Tracer.startSpan(...)`). Только интерфейсы, без логики экспорта. На него ссылается код приложения и библиотеки.
-- **SDK** — реализация API: создаёт спаны, батчит, семплирует и экспортирует. Это «движок», который можно настроить или заменить.
-- **Collector** — отдельный процесс между приложением и бэкендами: принимает, обрабатывает и экспортирует телеметрию.
+**API** даёт типы и методы для инструментирования. Библиотека может зависеть от API и использовать переданный Tracer без зависимости от конкретного SDK. При no-op реализации запись не попадёт в exporter, хотя API остаётся доступным.
 
-**Зачем разделять API и SDK** (ключевая идея архитектуры):
-- Код приложения и сторонние библиотеки зависят **только от API** — лёгкой зависимости без транзитивов. Библиотека может быть инструментирована, но если SDK не подключён, она просто ничего не делает (no-op).
-- SDK подключается и настраивается отдельно: можно поменять sampling, экспортер или вообще выключить телеметрию, не трогая бизнес-код.
+**SDK** реализует API и настраивается приложением или агентом. Трассировочный SDK решает, записывать ли спан, и передаёт завершённые спаны через processor к exporter. У метрик и логов собственные компоненты SDK. **Collector** работает отдельным процессом, принимает данные, обрабатывает и отправляет дальше. Он опционален: SDK может отправлять прямо в совместимый приёмник. [OpenTelemetry Java](https://opentelemetry.io/docs/languages/java/intro/).
 
 ## Q6. (!) OTel Collector — что это и зачем нужен?
 
-**OTel Collector** — отдельный процесс-посредник, который **принимает** телеметрию от приложений, **обрабатывает** её (фильтрация, sampling, трансформация) и **экспортирует** в один или несколько бэкендов.
+```text
+Три приложения поставляют traces по OTLP/gRPC. Команда хочет оставить
+один адрес назначения в приложениях, настроить очередь и фильтрацию
+в общей точке и на время миграции отправлять результат в два бэкенда.
+Оба бэкенда принимают OTLP/gRPC traces.
+```
 
-```mermaid
+Collector служит посредником между источниками и бэкендами. Конфигурация связывает приём, обработку и экспорт. В трассировочном pipeline можно указать два exporter, чтобы направлять обработанные спаны в оба места. Для метрик и логов используют отдельные pipelines со входами и выходами, которые поддерживают эти сигналы.
+
+~~~mermaid
 graph LR
     A[App 1] --> C[OTel Collector]
     B[App 2] --> C
     D[App 3] --> C
-    C --> Jaeger
-    C --> Prometheus
-    C --> Loki
-```
+    C --> J[Jaeger]
+    C --> T[Tempo]
+~~~
 
-Технически можно слать телеметрию из SDK прямо в бэкенд. Но Collector выносит всю «грязную» работу из приложения и развязывает его с инфраструктурой наблюдаемости.
-
-**Зачем он нужен:**
-- **Развязка (decoupling)** — приложения шлют всё в один локальный endpoint и не знают про конкретные бэкенды. Их можно менять, не трогая код.
-- **Централизованная конфигурация** — sampling и фильтрация настраиваются в одном месте, а не в десятках сервисов.
-- **Буферизация и батчинг** — Collector копит и упаковывает данные, снижая число сетевых вызовов.
-- **Multi-backend (fanout)** — один поток данных раздаётся сразу в несколько мест.
-- **Снижает overhead приложения** — тяжёлая обработка идёт в Collector, а не в JVM/рантайме сервиса.
-
-**Режимы развёртывания:**
-- **Agent** — sidecar или DaemonSet рядом с приложениями (низкая latency, локальная буферизация)
-- **Gateway** — отдельный центральный кластер коллекторов (тяжёлая обработка, единая точка)
-- **Both** — Agent → Gateway: каждый берёт свою часть работы
+SDK по-прежнему тратит ресурсы на инструментирование и передачу данных до Collector. Батчи сокращают число отправок, а настроенные очереди и повторы помогают пережить временный сбой. Для сохранения очереди после перезапуска нужна поддерживаемая постоянная очередь, например с расширением file_storage. Лимиты очереди, повторы и потеря диска ограничивают эту гарантию. [Конфигурация Collector](https://opentelemetry.io/docs/collector/configuration/), [доставка и отказы](https://opentelemetry.io/docs/collector/resiliency/).
 
 ## Q7. Что такое Receiver, Processor, Exporter в Collector?
 
-Это три типа компонентов, из которых собирается **pipeline** Collector: данные входят через receiver, проходят цепочку processor-ов и уходят через exporter.
-
 ```yaml
-# Collector config
+# Collector contrib 0.167.0, локальная фикстура. Клиент шлёт traces по gRPC.
+# Какой маршрут фактически включён? Появится ли у спана атрибут lab.env?
 receivers:
   otlp:
-    protocols: { grpc: { endpoint: 0.0.0.0:4317 }, http: { endpoint: 0.0.0.0:4318 } }
-  prometheus:
-    config: { scrape_configs: [...] }
+    protocols:
+      grpc:
+        endpoint: 127.0.0.1:4317
 
 processors:
-  batch:
-    timeout: 10s
   memory_limiter:
+    check_interval: 1s
     limit_mib: 512
-  attributes:
+  attributes/lab:
     actions:
-      - key: env
-        value: prod
+      - key: lab.env
+        value: fixture
         action: insert
+  batch:
+    timeout: 1s
 
 exporters:
-  otlp/jaeger:
-    endpoint: jaeger:4317
-  prometheusremotewrite:
-    endpoint: http://prometheus:9090/api/v1/write
-  loki:
-    endpoint: http://loki:3100/loki/api/v1/push
+  debug:
+    verbosity: detailed
 
 service:
   pipelines:
     traces:
       receivers: [otlp]
       processors: [memory_limiter, batch]
-      exporters: [otlp/jaeger]
-    metrics:
-      receivers: [otlp, prometheus]
-      processors: [batch]
-      exporters: [prometheusremotewrite]
+      exporters: [debug]
 ```
 
-- **Receiver** — принимает данные на вход в нужном формате (OTLP, Jaeger, Prometheus, ...).
-- **Processor** — обрабатывает поток в пути: батчинг, фильтрация, правка attributes, sampling, ограничение памяти. Порядок процессоров важен — они выполняются цепочкой.
-- **Exporter** — отправляет результат в бэкенд (Jaeger, Prometheus remote write, Loki, ...).
+**Receiver** otlp принимает спаны. **Processors** выполняются в порядке pipeline: сначала memory_limiter, затем batch. **Exporter** debug пишет детали в вывод Collector. Объявленный attributes/lab здесь не включён, поэтому lab.env сам по себе не появится. Если добавить attributes/lab между memory_limiter и batch, он добавит lab.env там, где атрибут ещё отсутствует. Для примера нужен contrib или собственный дистрибутив с этим процессором. В Core 0.167.0 attributes отсутствует.
 
-**Pipeline** связывает их в конкретный маршрут `receivers → processors → exporters` отдельно для каждого сигнала (traces / metrics / logs). Один и тот же receiver или exporter можно переиспользовать в нескольких pipeline.
-
-**На что обратить внимание в конфиге выше:** `memory_limiter` стоит **перед** `batch` — сначала защищаем коллектор от OOM, потом батчим. Это типичный рекомендуемый порядок.
+Receiver может принимать OTLP или сам опрашивать источники, как Prometheus receiver. Exporter может отправлять данные по сети, публиковать endpoint для scrape или писать диагностический вывод. Компонент можно указывать в нескольких pipelines, если он поддерживает каждый соответствующий сигнал. Для сетевого экспорта подставляют совместимые назначения, например OTLP traces в Jaeger. [Конфигурация](https://opentelemetry.io/docs/collector/configuration/), [манифест contrib 0.167.0](https://github.com/open-telemetry/opentelemetry-collector-releases/blob/v0.167.0/distributions/otelcol-contrib/manifest.yaml), [релиз 0.167.0](https://github.com/open-telemetry/opentelemetry-collector-releases/releases/tag/v0.167.0).
 
 ## Q8. Чем отличаются Agent и Gateway deployment?
 
-Это две топологии развёртывания Collector. Разница в том, где он живёт — рядом с приложением или централизованно.
+```text
+На каждом узле Kubernetes работает локальный Collector. Есть две
+центральные реплики contrib 0.167.0, каждая со своим tail_sampling.
+Один запрос прошёл через два узла. Его root и ERROR-span пришли к разным
+локальным Collector с одним trace ID. Центральные реплики могут меняться
+при масштабировании. Что требуется от маршрута перед tail_sampling?
+```
 
-**Agent (на каждом хосте, рядом с приложением):**
-- DaemonSet в K8s (pod на каждой node) или sidecar в pod
-- Низкая latency: приложение шлёт данные на localhost
-- Берёт на себя локальную буферизацию и сокращает число сетевых вызовов к удалённому коллектору
+**Agent** Collector работает рядом с источником, например как DaemonSet на каждом узле или sidecar. Sidecar и приложение в одном Pod могут использовать localhost. Приложение в отдельном Pod подключается к DaemonSet по настроенному адресу узла или сервиса, с соответствующей сетью и доступом. Agent может собирать локальные файлы и метрики хоста, сглаживать всплески очередью и передавать пакеты дальше.
 
-**Gateway (централизованно):**
-- Коллекторы в отдельном кластере, общие для многих сервисов
-- Централизованная обработка: sampling и фильтрация в одном месте
-- Проще в эксплуатации — конфигурация и обновления в одной точке
-- Больше ёмкости для буферизации и tail sampling (нужно видеть весь трейс)
+**Gateway** Collector принимает данные от многих источников и централизует обработку и отправку. Один экземпляр может собрать все поступившие спаны сам. С несколькими репликами tail_sampling каждого экземпляра видит только собственный вход. Обычная балансировка по соединению не обеспечивает сбор спанов одного трейса в одном месте.
 
-**Рекомендация:** в production обычно используют **Agent + Gateway** вместе:
-- **Agent** делает локальную буферизацию и базовую обработку рядом с приложением
-- **Gateway** делает тяжёлую обработку (tail sampling) и раздачу (fanout) в бэкенды
-
-Такая двухуровневая схема даёт и низкую latency на стороне приложения, и централизованный контроль.
+Для traces перед tail_sampling нужен маршрут по trace ID, например load_balancing exporter (routing_key: traceID) в contrib 0.167.0. Отправители должны согласованно видеть один набор downstream-реплик. Изменение набора, перезапуск, неодинаковое состояние resolver и поздние спаны могут нарушить полноту даже при таком маршруте. Agent + Gateway оправдан, если нужен локальный приём и центральная обработка. При простой топологии может хватить одного слоя. [Топология Agent → Gateway](https://opentelemetry.io/docs/collector/deploy/other/agent-to-gateway/), [load_balancing 0.167.0](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.167.0/exporter/loadbalancingexporter/README.md).
 
 ## Q9. (!) Чем отличается auto- от manual instrumentation?
 
-Два способа добавить телеметрию: автоматически для готовых библиотек или вручную для своего кода. На практике их комбинируют.
+```text
+Java 21, OTel Java agent 2.34.0. На тестовом запросе уже видны
+входящий HTTP-спан и JDBC-спан. Между ними вызывается собственный
+calculateDiscount(), который попадает в профиль задержки.
+Нужен отдельный спан для расчёта внутри того же запроса.
+```
 
-**Auto-instrumentation** — телеметрия для популярных библиотек (HTTP, DB, gRPC) подключается без правок кода.
+**Auto-instrumentation** покрывает поддерживаемые точки: HTTP, JDBC, gRPC, очереди и другие интеграции. Java agent, Python opentelemetry-instrument и Node.js auto-instrumentation подключаются по-разному. Для каждого варианта нужны установленные пакеты и совместимые версии библиотек.
 
 ```bash
-# Java
-java -javaagent:opentelemetry-javaagent.jar -jar app.jar
-
-# Python
-pip install opentelemetry-distro
+# Альтернативы для уже подготовленных приложений. Настройка экспорта отдельная.
+java -javaagent:opentelemetry-javaagent-2.34.0.jar -jar app.jar
 opentelemetry-instrument python app.py
-
-# Node.js
 node --require @opentelemetry/auto-instrumentations-node app.js
 ```
 
-Auto-инструментирование покрывает «технические границы» (входящие/исходящие вызовы), но не знает про вашу бизнес-логику.
-
-**Manual instrumentation** — явные спаны в коде там, где важна именно доменная семантика.
-
-```java
-Span span = tracer.spanBuilder("processOrder").startSpan();
-try (Scope scope = span.makeCurrent()) {
-    span.setAttribute("order.id", orderId);
-    processOrder();
-} finally {
-    span.end();
-}
-```
-
-**Рекомендация:** комбинировать. **Auto** — для инфраструктуры (HTTP, DB, очереди): быстрый старт, покрытие границ сервиса. **Manual** — для ключевых бизнес-операций, где нужны доменные атрибуты и понятные имена спанов. Auto даёт базовый каркас трейса, manual добавляет в него смысл.
+**Manual instrumentation** добавляет доменный спан calculate_discount через API. Запуск под текущим HTTP-контекстом даёт дочерний спан, если задача исполняется синхронно или контекст перенесён на worker. Существующие HTTP и JDBC спаны сохраняются. При переходе на ручное инструментирование той же системной границы проверяют, не появилось ли дублирование. Пример жизненного цикла в Q11. [Zero-code instrumentation](https://opentelemetry.io/docs/zero-code/), [поддерживаемые Java-библиотеки](https://opentelemetry.io/docs/zero-code/java/agent/supported-libraries/).
 
 ## Q10. (!) Как работает Java auto-instrumentation (javaagent)?
 
-**Java agent** — это JVM-агент, который подключается флагом `-javaagent` и инструментирует байткод классов на старте приложения (через bytecode manipulation). Поэтому правки исходников не нужны: агент сам «вшивает» спаны в известные ему библиотеки.
-
 ```bash
-# Download agent
-curl -L -O https://github.com/open-telemetry/opentelemetry-java-instrumentation/releases/latest/download/opentelemetry-javaagent.jar
-
-# Configure via env
-export OTEL_SERVICE_NAME=my-service
-export OTEL_TRACES_EXPORTER=otlp
-export OTEL_METRICS_EXPORTER=otlp
-export OTEL_EXPORTER_OTLP_ENDPOINT=http://collector:4317
-
-# Run
-java -javaagent:opentelemetry-javaagent.jar -jar app.jar
+# Java 21 и Java agent 2.34.0. HTTP-клиент приложения поддерживается агентом.
+# Локальный Collector слушает только OTLP/gRPC на 127.0.0.1:4317.
+# Других настроек протокола, конечного адреса или SDK нет.
+OTEL_SERVICE_NAME=checkout \
+OTEL_TRACES_EXPORTER=otlp \
+OTEL_METRICS_EXPORTER=none \
+OTEL_LOGS_EXPORTER=none \
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4317 \
+java -javaagent:opentelemetry-javaagent-2.34.0.jar -jar app.jar
 ```
 
-Конфигурация задаётся переменными окружения (`OTEL_*`), а не кодом — это удобно в контейнерах: один и тот же образ в разных окружениях настраивается переменными.
+JVM загружает агент через -javaagent до старта приложения. Агент регистрирует инструментацию Java и трансформирует байткод в поддерживаемых точках библиотек, например HTTP-клиента и JDBC. Его SDK обрабатывает и отправляет полученные спаны. Бизнес-операции вне известных точек расширяют вручную или явно настраивают инструментирование.
 
-**Что агент инструментирует автоматически:**
-- Spring Boot (контроллеры, бины)
-- HTTP-клиенты (HttpClient, OkHttp, RestTemplate, WebClient)
-- JDBC (все БД)
-- Kafka, RabbitMQ
-- Redis, MongoDB
-- gRPC
-- всего 100+ библиотек
-
-**Главное преимущество — нулевые правки кода:** достаточно положить jar агента рядом и добавить флаг запуска. Это делает Java одним из самых сильных языков по auto-instrumentation в OTel.
+У Java agent 2.x и OTel Spring Boot starter 2.x протокол по умолчанию http/protobuf. Самостоятельная Java SDK autoconfiguration по умолчанию выбирает grpc. Поэтому в данном запуске спаны могут создаваться, но экспорт на gRPC-only порт не пройдёт: порт сам по себе не переключает протокол. Здесь нужно добавить OTEL_EXPORTER_OTLP_PROTOCOL=grpc. Для выбранного транспорта оба конца должны совпадать. Адрес с http используется для локального незашифрованного стенда. [Java agent configuration](https://opentelemetry.io/docs/zero-code/java/agent/configuration/), [Java SDK configuration](https://opentelemetry.io/docs/languages/java/configuration/).
 
 ## Q11. Как создать manual span (ручной спан)?
 
-Когда нужно обернуть свой код в спан, паттерн всегда один: получить `Tracer` → построить и стартовать спан → сделать его «текущим» через `Scope` → в `finally` обязательно закрыть. Закрытие в `finally` — главное: незакрытый спан утекает и ломает трейс.
-
 ```java
+// Java SDK 1.69.0. Перед входом в метод текущий спан называется outer.
+// Tracer настроен для записи, операция синхронная, два запуска throwError=false/true.
+// Что будет текущим у каждого println и когда завершится спан order?
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.StatusCode;
 import io.opentelemetry.api.trace.Tracer;
+import io.opentelemetry.context.Scope;
 
-Tracer tracer = GlobalOpenTelemetry.getTracer("my-app");
-
-Span span = tracer.spanBuilder("process_order")
-    .setSpanKind(SpanKind.INTERNAL)
-    .startSpan();
-try (Scope scope = span.makeCurrent()) {
-    span.setAttribute("order.id", orderId);
-    span.setAttribute("user.id", userId);
-
-    processOrder(orderId);
-
-    span.setStatus(StatusCode.OK);
-} catch (Exception e) {
-    span.setStatus(StatusCode.ERROR, e.getMessage());
-    span.recordException(e);
-    throw e;
-} finally {
-    span.end();
+final class OrderTracing {
+    static void run(Tracer tracer, boolean throwError) {
+        Span order = tracer.spanBuilder("process_order").startSpan();
+        try (Scope scope = order.makeCurrent()) {
+            System.out.println(Span.current().getSpanContext().getSpanId());
+            if (throwError) {
+                throw new IllegalStateException("fixture failure");
+            }
+        } catch (IllegalStateException error) {
+            order.setStatus(StatusCode.ERROR);
+            order.recordException(error);
+            throw error;
+        } finally {
+            order.end();
+            System.out.println(Span.current().getSpanContext().getSpanId());
+        }
+    }
 }
 ```
 
-**Рекомендации:**
-- Оборачивай в try-finally — спан должен завершаться при любом исходе, иначе он утечёт
-- Делай спан текущим через `makeCurrent()` — иначе вложенные спаны не привяжутся к нему
-- Проставляй attributes для контекста (id, важные параметры)
-- Записывай исключения через `recordException` и выставляй статус `ERROR` — так трейс покажет, где именно упало
-- В норме ставь статус `OK`
+startSpan берёт текущий Context как родительский по умолчанию и создаёт спан. makeCurrent делает его текущим в scope. Первый println выдаёт ID process_order. При выходе из try Scope.close восстанавливает outer. Спан process_order в обоих запусках завершается отдельным вызовом end() в finally, где второй println показывает ID outer.
+
+В штатном запуске статус остаётся UNSET, этого достаточно для обычного успеха, если соглашения инструментации не требуют иного. Во втором запуске фиксируются статус ERROR и событие об исключении, которое дальше получает вызывающий код. Для реальных исключений проверь, что сообщение и stack trace допустимо отправлять в телеметрию. Для работы в другом потоке захвати и перенеси Context; один вызов makeCurrent в исходном потоке не делает его текущим на всех worker. [Tracing API](https://opentelemetry.io/docs/specs/otel/trace/api/), [Java API](https://opentelemetry.io/docs/languages/java/api/).
 
 ## Q12. Чем отличаются span attributes от events?
 
-Оба добавляют детали в спан, но по-разному: attributes описывают спан целиком, events — отмечают момент во времени внутри него.
-
-**Attributes** — пары ключ-значение (как теги), описывающие спан в целом. Без собственной метки времени.
-
-```java
-span.setAttribute("http.method", "GET");
-span.setAttribute("http.status_code", 200);
-span.setAttribute("db.system", "postgresql");
+```text
+HTTP SERVER-спан «GET /orders/{id}» выполнялся 100 мс. В начале известен
+метод GET, на 20-й и 65-й миллисекундах сработал один и тот же cache miss.
+В расследовании нужны метод всего запроса и обе отметки на шкале времени.
 ```
 
-**Events** — точечные события с собственной меткой времени *внутри* спана. Полезны, чтобы отметить «здесь случилось X» по ходу операции (промах кэша, медленный запрос), не плодя отдельные спаны.
+**Span attributes** описывают операцию целиком. У отдельной пары «ключ → значение» нет временной отметки. Для HTTP-метода здесь подходит http.request.method. Повторное присваивание одному ключу не превращает его в список событий.
 
-```java
-span.addEvent("Cache miss");
-span.addEvent("Slow query detected", Attributes.of(
-    AttributeKey.stringKey("query"), sql
-));
-```
-
-**Когда что выбирать:** attribute — для свойства всей операции (`http.method`, `order.id`); event — для отметки конкретного момента внутри неё.
-
-**Имена атрибутов** — следуй [Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/): стандартные ключи дают совместимость (interoperability), и бэкенды понимают их «из коробки».
+**Span events** представляют отдельные моменты. У каждого есть имя, timestamp и при необходимости собственные атрибуты. Два вызова addEvent("cache.miss") дадут две отметки, если позволяет лимит событий и спан записывается. Если нужно измерить начало и конец отдельной работы, со своим контекстом и дочерними операциями, стоит рассмотреть дочерний спан. [Спецификация Span](https://opentelemetry.io/docs/specs/otel/trace/api/#span), [HTTP conventions](https://opentelemetry.io/docs/specs/semconv/http/http-spans/).
 
 ## Q13. (!) Что такое trace, span и span context?
 
-Базовая иерархия трассировки: **span** — это узел, **trace** — дерево узлов, **span context** — идентификаторы, которые их сшивают.
-
-- **Trace** — все спаны одного запроса, объединённые общим `trace_id`. Образуют дерево от корневого спана.
-- **Span** — одна операция: HTTP-вызов, запрос к БД, вызов функции. У него есть имя, начало/конец, attributes и ссылка на родителя.
-- **Span context** — иммутабельный набор идентификаторов, который *передаётся* между спанами и сервисами для корреляции:
-  - `trace_id` — одинаковый для всех спанов трейса (16 байт / 32 hex-символа)
-  - `span_id` — уникальный для каждого спана (8 байт / 16 hex-символов)
-  - `trace_flags` — флаги, в т.ч. решение о sampling (трейсить ли этот запрос)
-
-Именно span context (а не сам спан) переносится по сети между сервисами — об этом следующий вопрос.
-
+```text
+Наблюдения из сохранённых spans:
+checkout: trace=T1, span=A, parent отсутствует
+POST payments: trace=T1, span=B, parent=A
+SQL: trace=T1, span=C, parent=B
+ночная сверка: trace=T2, span=D, link → (T1,B), parent отсутствует
+T1/T2 и A/B/C/D обозначают разные валидные ID. Какие операции в одном трейсе?
 ```
-Trace 0123456789abcdef0123456789abcdef
-├── Span (root): HTTP GET /orders/123
-│   ├── Span: SELECT FROM orders
-│   ├── Span: SELECT FROM users
-│   └── Span: HTTP POST /payments
-│       └── Span: SELECT FROM accounts
-```
+
+Trace объединяет спаны по TraceId. Спан имеет начало, конец, имя, контекст, атрибуты, события и, если есть, родителя. A, B и C составляют иерархию родительства, а D относится к T2. Ссылка D на B выражает зависимость без смены TraceId. Trace может отображаться частично, если спаны не пришли или были отброшены.
+
+**SpanContext** содержит неизменяемые TraceId (16 байт), SpanId (8 байт), TraceFlags и TraceState. В API есть признак удалённого контекста после извлечения из carrier. Родительский ID, время выполнения и список событий относятся к самому спану. По сети распространяют переносимую информацию контекста. [Tracing API](https://opentelemetry.io/docs/specs/otel/trace/api/#spancontext), [W3C Trace Context](https://www.w3.org/TR/trace-context/).
 
 ## Q14. (!) Как работает context propagation (W3C Trace Context)?
 
-**Context propagation** — передача span context между сервисами, чтобы спаны из разных сервисов склеились в один трейс. Без неё каждый сервис создавал бы изолированный трейс, и связи запроса терялись бы. Технически контекст передаётся через служебные HTTP-заголовки.
-
-**W3C Trace Context** — стандартный формат этих заголовков (стандарт W3C 2020), который понимают все вендоры:
+```http
+# Заголовки входящего HTTP-запроса в payments. Перед extract контекст пуст.
+# Инструментация извлекает tracecontext,baggage и создаёт SERVER-спан
+# с извлечённым контекстом как родительским, затем делает его текущим.
+traceparent: 00-0123456789abcdef0123456789abcdef-0123456789abcdef-01
+tracestate: vendor1=value1,vendor2=value2
+baggage: test.region=eu
+# Как связаны ID нового спана, исходный родитель и test.region?
 ```
-Headers:
-  traceparent: 00-0123456789abcdef0123456789abcdef-0123456789abcdef-01
-  tracestate: vendor1=value1,vendor2=value2
-```
 
-**Формат заголовков:**
-- `traceparent` = `version-traceId-spanId-flags` — обязательный заголовок с идентификаторами
-- `tracestate` = дополнительные данные конкретных вендоров (опционально)
+W3C Trace Context передаёт traceparent с версией, TraceId, ParentId и флагами. В этом примере новый спан сохраняет полученный TraceId, использует входной ParentId как идентификатор родителя и получает собственный SpanId. При следующем inject ParentId в заголовке берётся из контекста спана, который внедряется на исходящей стороне. tracestate опционален и несёт записи участников о состоянии трассировки. Флаг sampled сообщает о решении записи для данного контекста и не подтверждает наличие трейса в хранилище.
 
-С auto-instrumentation OTel SDK **сам** инжектит контекст в исходящие HTTP-запросы и извлекает его из входящих — разработчику ничего делать не нужно.
-
-**Граничный случай — async и messaging** (Kafka, RabbitMQ): там нет HTTP-заголовков, поэтому контекст инжектят в заголовки сообщения на стороне producer-а и извлекают в consumer-е. Если этого не сделать, трейс «обрывается» на очереди — частая причина разорванных трейсов.
+baggage отдельным propagator переносит test.region как прикладную пару. Она не превращается автоматически в span attribute, label метрики или полномочие. Через границы доверия ограничивают распространение baggage, исключают секреты и персональные данные. Поддерживаемая автоинструментация делает inject/extract на своих границах. В Kafka или RabbitMQ carrier обычно заголовки сообщения. Родительство или links у consumer выбираются по модели операции и conventions, например для одного сообщения или пакета. [Trace Context](https://www.w3.org/TR/trace-context/), [W3C Baggage](https://www.w3.org/TR/baggage/), [OTel propagators](https://opentelemetry.io/docs/specs/otel/context/api-propagators/).
 
 ## Q15. Чем отличается head- от tail-sampling?
 
-Трейсить каждый запрос дорого по хранилищу и сети, поэтому часть трейсов отбрасывают — это и есть sampling. Разница между head и tail — в **моменте** принятия решения, и отсюда вытекают их плюсы и минусы.
-
-**Head sampling** — решение в *начале* трейса, до того как он отработал:
-- Принимается на первом спане (часто вероятностно, например 10%)
-- Дёшево: не нужно буферизовать спаны, не оставленные сразу можно не создавать
-- Главный минус — решает «вслепую»: **может выбросить интересные трейсы** (ошибки, медленные), потому что в начале ещё не знает их исхода
-
-**Tail sampling** — решение *после* завершения всего трейса, когда исход уже известен:
-- Можно оставить **все** трейсы с ошибками, все медленные и небольшой процент нормальных
-- Цена — нужно **буферизовать** все спаны трейса в памяти до решения
-- Реализуется в Collector (Gateway), а не в SDK: только там виден весь трейс целиком
-
-```yaml
-# Tail sampling в Collector
-processors:
-  tail_sampling:
-    policies:
-      - name: errors-policy
-        type: status_code
-        status_code: { status_codes: [ERROR] }
-      - name: slow-policy
-        type: latency
-        latency: { threshold_ms: 1000 }
-      - name: random-policy
-        type: probabilistic
-        probabilistic: { sampling_percentage: 10 }
+```text
+Требуется оставлять каждый ERROR, когда его span виден до решения.
+Два прогона одного синтетического запроса. В первом Java SDK применяет
+ParentBased с 10% на корне, данный корневой трейс выпал из выборки.
+Во втором все SDK экспортируют все спаны. Один Collector contrib 0.167.0
+получает первый span в t=0, ERROR-span в t=4 с и последний span в t=18 с.
+Буфер достаточен, раннее решение по корню выключено, decision_wait=10s.
+Коллектор настроен на статус ERROR. Какой результат даёт каждый прогон?
 ```
 
-**Рекомендация:** для production-приложений с высоким трафиком предпочитают tail sampling — он сохраняет именно те трейсы, которые нужны для отладки (ошибки и медленные), вместо случайной выборки.
+При **head sampling** SDK решает, записывать ли спан в начале. ParentBased обычно наследует решение родителя. При указанных настройках первый трейс отброшен в SDK, Collector не восстановит его из будущего ERROR. Такой отбор уменьшает передачу и часть работы в приложении, но опирается на данные, известные при старте.
+
+При **tail sampling** Collector решает по полученным спанам одного trace ID. В режиме trace-complete решение основано на данных, доступных к концу окна ожидания, с учётом конкретных настроек. Здесь ERROR уже есть к моменту решения, поэтому трейс выбирается до прихода последнего спана. Обработка позднего спана зависит от того, доступно ли прежнее решение. Сам факт отбора не гарантирует полный трейс в хранилище.
+
+```yaml
+# Фрагмент для contrib 0.167.0. Включается в service.pipelines.traces.processors.
+# Отдельные политики OR в этом примере: сохранить ERROR, медленные и 10% остальных.
+processors:
+  tail_sampling:
+    sampling_strategy: trace-complete
+    decision_wait: 10s
+    decision_wait_after_root_received: 0s
+    num_traces: 50000
+    policies:
+      - name: errors
+        type: status_code
+        status_code: {status_codes: [ERROR]}
+      - name: slow
+        type: latency
+        latency: {threshold_ms: 1000}
+      - name: baseline
+        type: probabilistic
+        probabilistic: {sampling_percentage: 10}
+```
+
+Ограничения включают память, число отслеживаемых трейсов, задержку передачи, перезапуск и распределение спанов по репликам. Для нескольких экземпляров важен маршрут из Q8. Head sampling перед Collector уменьшает объём на входе, но лишает tail sampler всей уже отброшенной части. [Trace SDK sampler](https://opentelemetry.io/docs/specs/otel/trace/sdk/#sampling), [tail_sampling 0.167.0](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.167.0/processor/tailsamplingprocessor/README.md).
 
 ## Q16. (!) Какие бывают metric instruments (Counter, Gauge, Histogram)?
 
-Instrument — это тип метрики, и выбор зависит от природы величины: монотонно растёт, колеблется или нужно распределение. Неправильный выбор инструмента ломает агрегацию на бэкенде.
-
-**Counter** — монотонно возрастающее значение (только вверх): число запросов, ошибок, обработанных сообщений. Бэкенд считает производную (rate).
-```java
-LongCounter requests = meter.counterBuilder("http.requests")
-    .setDescription("HTTP request count")
-    .setUnit("1")
-    .build();
-requests.add(1, Attributes.of(AttributeKey.stringKey("method"), "GET"));
+```text
+Java SDK 1.69.0. Приложение получает четыре разных наблюдения:
+1) +1 на каждый обработанный запрос;
+2) +1 при открытии и -1 при закрытии соединения, доступны именно дельты;
+3) текущее значение queue.size() при каждом сборе, дельт и суммы по инстансам нет;
+4) задержки запросов 12, 24 и 700 мс, нужны бакеты распределения.
+Какой инструмент подходит для каждого входа?
 ```
 
-**UpDownCounter** — счётчик, который может расти и убывать: число активных соединений, размер очереди, баланс. В отличие от Counter, фиксирует *дельту* (+1/−1), а не абсолют.
+**Counter** принимает неотрицательные приращения, например requests.add(1). SDK суммирует их. Бэкенд может рассчитать скорость по cumulative данным с учётом сбросов. **UpDownCounter** принимает положительные и отрицательные приращения. Он подходит для активных соединений, если известны события открытия и закрытия.
 
-**Gauge** — мгновенный замер текущего значения через callback: CPU%, занятая память, размер очереди на момент опроса.
+**Gauge** записывает текущее измеренное значение. В примере уместен observable gauge: он считывает размер очереди в callback при сборе. Для аддитивного абсолютного наблюдения, которое нужно суммировать по источникам, также существует ObservableUpDownCounter. Если сценарий требует показать текущее значение одной очереди как снимок, gauge с Last Value естественно выражает этот смысл.
+
+**Histogram** записывает значения отдельных наблюдений. SDK агрегирует их, например в explicit buckets с count и sum. По распределению бэкенд оценивает перцентили. Из бакетов без исходных наблюдений точный p99 обычно не восстановить.
+
 ```java
-meter.gaugeBuilder("queue.size")
+// meter: io.opentelemetry.api.metrics.Meter настроенного SDK.
+// queue: потокобезопасная очередь. Callback следует зарегистрировать один раз.
+var requests = meter.counterBuilder("checkout.requests").setUnit("{request}").build();
+var connections = meter.upDownCounterBuilder("checkout.connections").build();
+var queueSize = meter.gaugeBuilder("checkout.queue.size").ofLongs()
     .buildWithCallback(measurement -> measurement.record(queue.size()));
+var duration = meter.histogramBuilder("checkout.duration").setUnit("ms").build();
+
+requests.add(1);
+connections.add(1);
+connections.add(-1);
+duration.record(12);
+duration.record(24);
+duration.record(700);
+// При штатном снятии регистрации callback: queueSize.close().
 ```
 
-**Histogram** — распределение значений по бакетам, типичный случай — latency.
-```java
-DoubleHistogram latency = meter.histogramBuilder("http.duration")
-    .setUnit("ms")
-    .build();
-latency.record(245.5, Attributes.of(...));
-```
-
-Histogram нужен, когда важно не среднее, а форма распределения: по бакетам бэкенд вычисляет перцентили (p50, p95, p99). Среднее скрывает «хвосты», а именно p99 показывает реальную боль пользователей.
+При сборах SDK применит настроенные aggregation и temporality (Q17). Выбор инструмента определяется входными наблюдениями и правилами агрегации, а интервал передачи задаёт reader. [Metrics API](https://opentelemetry.io/docs/specs/otel/metrics/api/), [Metrics SDK](https://opentelemetry.io/docs/specs/otel/metrics/sdk/).
 
 ## Q17. Что такое aggregation и чем push отличается от pull?
 
-Это две модели доставки метрик. Разница — кто инициирует передачу: приложение шлёт само (push) или бэкенд сам приходит за данными (pull).
+```text
+Два независимых запуска Java SDK 1.69.0. В каждом Histogram получает
+12, 24 и 700 мс, одна комбинация атрибутов, первая точка при сборе.
+Сохраняются explicit buckets с границами 20 и 100 мс, count и sum.
+A: PeriodicMetricReader отправляет OTLP/HTTP каждые 60 с.
+B: Java Prometheus exporter отдаёт /metrics на scrape каждые 15 с.
+Что агрегируется и кто инициирует обмен в каждом запуске?
+```
 
-**Push** — SDK периодически *отправляет* метрики наружу.
-- OTLP push из приложения в Collector, далее Collector → бэкенд
-- Удобно для коротко живущих и serverless-нагрузок, которые scrape может не застать
+Aggregation определяет, как отдельные измерения сворачиваются в точки. В этом примере при первом сборе SDK получает count=3, sum=736 мс и по одному измерению в бакетах до 20, (20; 100] и выше 100 мс. При преобразовании в классическую гистограмму Prometheus накопительные счётчики бакетов будут 1, 2 и 3 по соответствующим верхним границам. Их числовые подписи зависят от пересчёта единиц при экспорте. Настройки View могут менять набор атрибутов и aggregation. Delta описывает изменения за очередной интервал, cumulative накапливает данные с начала серии до сброса.
 
-**Pull** — бэкенд сам *собирает* (scrape) метрики с приложения.
-- Prometheus периодически скрейпит endpoint `/metrics`
-- Бэкенд контролирует частоту опроса и сразу видит, что таргет «жив»
+- **Push:** в A периодический reader инициирует экспорт OTLP. 60 секунд здесь явно заданы и соответствуют умолчанию Java SDK autoconfiguration для periodic reader. Короткоживущий процесс может завершиться раньше и требует корректного flush/shutdown.
+- **Pull:** в B Prometheus инициирует HTTP scrape. Интервал задаёт Prometheus. Приложение отвечает на scrape, который запрашивает сбор текущих точек.
 
-**OTel поддерживает обе модели:**
-- **Push** — через OTLP exporter
-- **Pull** — через Prometheus exporter, который отдаёт endpoint для скрейпа
-
-**Aggregation (агрегация)** — метрики не шлются на каждое событие, а накапливаются и сворачиваются за интервал (по умолчанию 60 сек). Это и есть то, что отличает метрики от сырых событий: они компактны по объёму.
+Участки могут сочетаться: приложение отправляет OTLP в Collector, а Prometheus скрейпит endpoint Collector. Это разные направления передачи. [Metrics SDK](https://opentelemetry.io/docs/specs/otel/metrics/sdk/), [Java readers и exporters](https://opentelemetry.io/docs/languages/java/configuration/).
 
 ## Q18. Что такое exemplars и как они связывают метрики с трейсами?
 
-**Exemplar** — это конкретный trace_id, прикреплённый к точке данных метрики как «образец». Он отвечает на вопрос, который агрегированная метрика сама ответить не может: «а покажи мне *пример* запроса, попавшего вот в этот бакет».
-
+```text
+Java SDK 1.69.0. Histogram checkout.duration записал 1500 мс в контексте
+sampled-спана T/S. Фильтр TRACE_BASED, требуемый бакет есть, резервуар
+выбрал измерение. Метрики по OTLP дошли до хранилища, которое сохранило
+exemplar. Затем traces pipeline Collector отбросил T по tail sampling.
+UI задан поиск трейса по trace ID. Что увидит оператор при переходе?
 ```
-Histogram bucket: 1000-2000ms
-  Exemplar: trace_id=abc123, value=1500ms
-```
 
-**Зачем это нужно.** Метрика говорит «p99 latency вырос», но не говорит почему — она агрегирована и теряет детали. Exemplar восстанавливает мост: кликаешь по точке на графике → переходишь по trace_id → видишь трейс того самого медленного запроса с полным разбором.
+Exemplar хранит конкретное измерение, время и, если есть контекст, TraceId и SpanId. В примере оператор увидит образец 1500 мс, но переход не найдёт T, если он больше нигде не сохранён. SDK принимал решение о допустимости образца до решения tail sampler.
 
-**Сценарий применения:** график p99 latency растёт → клик по exemplar → открывается конкретный медленный трейс → видно, какой именно спан (БД, внешний вызов) дал задержку.
-
-Поддерживается в Prometheus, Tempo, Datadog. Это ключевой инструмент перехода metrics → traces при отладке.
+TRACE_BASED допускает измерения в контексте sampled-спана. Резервуар выбирает часть допустимых измерений, поэтому sampled-спан не гарантирует exemplar. ALWAYS_ON допускает и измерения без контекста, а ALWAYS_OFF их выключает. Для перехода нужны сохранённые идентификаторы, поддержка протокола и экспортера на всём пути, хранилище метрик с exemplars, доступный трейс в правильном tenant и настроенная связь в UI. Пример в бакете иллюстрирует случай запроса и не равен вычисленному p99. [Metrics SDK Exemplar](https://opentelemetry.io/docs/specs/otel/metrics/sdk/#exemplar), [Java exemplar filter](https://opentelemetry.io/docs/languages/java/configuration/#properties-metrics).
 
 ## Q19. (!) Каков статус OTel Logs?
 
-Logs — самый молодой из трёх столпов: он **стабилизировался в OTel позже всего, в 2024**. Поэтому подход к логам отличается от traces/metrics.
-
-**Ключевая идея.** Логи — зрелая область с десятками существующих библиотек, и OTel не пытается их заменить. Вместо нового logging API он встраивается в то, что уже есть:
-
-- **OTLP Logs** — стандартизированный формат и протокол приёма логов от приложений.
-- **Log Bridge** — мост от существующих библиотек логирования (Log4j, Logback, ZapLogger) к OTel. Вы продолжаете писать логи как раньше, а мост перенаправляет их в OTLP-конвейер и автоматически привязывает к текущему трейсу.
-
-```java
-// Slf4j → OTel automatic
-logger.info("Processing order {}", orderId);
-// Auto-correlated с current trace span
+```text
+Команда оценивает logs для двух сервисов. Первый использует Java 21,
+OTel Java SDK 1.69.0 и Logback. Второй использует JavaScript SDK.
+Нужны OTLP Logs и мосты к существующим библиотекам. Достаточно ли
+статуса OTLP, чтобы объявить все участки стабильными?
 ```
 
-**Текущая зрелость.** Внедрение Logs растёт, но они всё ещё **менее зрелые**, чем traces и metrics: экосистема мостов и бэкендов пока догоняет. На собеседовании корректно сказать, что Logs стабильны, но это самый свежий из сигналов.
+В спецификации OTel 1.63.0 Logs Data Model, базовые Logs API и SDK имеют стабильный статус с отдельными пометками для развивающихся элементов. В OTLP 1.12.0 протокол для traces, metrics и logs Stable. Эти статусы описывают разные контракты.
+
+Таблица языковых реализаций отмечает Logs в Java как Stable, а в JavaScript как Development на момент сверки. Конкретный appender, агент, мост, semantic convention и компонент Collector имеют свой жизненный цикл. Статус SDK не наследуется ими автоматически. Для приложений типичная схема сохраняет Logback/Log4j или другую logging-библиотеку и передаёт её LogRecord через bridge. Другой вариант: Collector читает stdout или файлы соответствующим receiver. Возможность корреляции проверяют отдельно (Q20). [Logs Data Model](https://github.com/open-telemetry/opentelemetry-specification/blob/v1.63.0/specification/logs/data-model.md), [Logs API](https://github.com/open-telemetry/opentelemetry-specification/blob/v1.63.0/specification/logs/api.md), [Logs SDK](https://github.com/open-telemetry/opentelemetry-specification/blob/v1.63.0/specification/logs/sdk.md), [OTLP 1.12.0](https://opentelemetry.io/docs/specs/otlp/), [статусы по языкам](https://opentelemetry.io/docs/languages/#status-and-releases).
 
 ## Q20. Как коррелировать логи с трейсами?
 
-Суть корреляции в том, что каждая запись лога несёт `trace_id` и `span_id` текущего запроса. Без этого лог — изолированная строка; с ними он становится точкой входа во весь трейс.
-
+```text
+Локальная Java 21 фикстура: Logback пишет через активный OTel bridge,
+который захватывает текущий OTel Context на месте вызова logger.info.
+Запись A сделана внутри scope валидного спана.
+Запись B сделана после закрытия scope на потоке без другого спана.
+Трейс A уже сохранён и доступен UI в том же tenant. Где будет корреляция?
 ```
-2025-04-19 14:30:00 INFO [trace_id=abc123, span_id=def456] Processing order 12345
+
+У A bridge может перенести идентификаторы текущего спана в поля OTLP LogRecord TraceId и SpanId и записать TraceFlags. У B валидного текущего контекста уже нет. Это допустимо: идентификаторы в Logs Data Model опциональны.
+
+```text
+A INFO trace_id=0123456789abcdef0123456789abcdef span_id=0123456789abcdef processing demo order
+B INFO finished cleanup
 ```
 
-**Зачем это даёт силу.** Три сигнала сшиваются в единую картину инцидента:
-
-1. Видишь ошибку в логах → берёшь `trace_id` из записи
-2. Открываешь трейс по этому id в Jaeger/Tempo → видишь полный путь запроса через сервисы
-3. Находишь медленный спан → переходишь к связанным метрикам и exemplars
-
-**Как это включается.** При использовании Log Bridge OTel **подставляет trace_id/span_id автоматически** из текущего контекста — руками их прокидывать не нужно. В Datadog, Honeycomb, New Relic UI связывает logs ↔ traces «из коробки», превращая корреляцию в один клик.
+Это схематичное представление записей. Если вместо bridge читаются обычные текстовые файлы, trace_id и span_id должны попасть в текст при записи, например через MDC и layout. Затем receiver или backend извлекает эти поля. Таймстамп и соседство строк сами по себе не восстанавливают ID. Переход по TraceId требует сохранённого трейса, прав и настроенного поиска. В async-коде важно переносить контекст на фактическое место записи. [Logs Data Model](https://opentelemetry.io/docs/specs/otel/logs/data-model/#trace-context-fields), [Trace Context в не-OTLP логах](https://opentelemetry.io/docs/specs/otel/compatibility/logging_trace_context/).
 
 ## Q21. (!) Какие бэкенды поддерживают OTel?
 
-Практически весь рынок наблюдаемости. Удобно делить бэкенды на open-source (self-hosted) и SaaS/Enterprise — выбор между ними обычно сводится к компромиссу «стоимость владения vs стоимость эксплуатации».
+```text
+Collector выводит три сигнала: traces, metrics, logs. Есть Jaeger 2.23
+с включённым OTLP traces, Prometheus со включённым OTLP/HTTP receiver
+для metrics и Loki с настроенным OTLP/HTTP ingestion для logs.
+Назначения и доступы проверены. Как распределить сигналы?
+```
 
-**Open-source (self-hosted):**
-- **Jaeger** — traces
-- **Zipkin** — traces (более старый)
-- **Prometheus** — metrics
-- **Loki** (Grafana) — logs
-- **Tempo** (Grafana) — traces
-- **Mimir** (Grafana) — metrics
-- **OpenSearch / Elasticsearch** — logs / traces
-- **Cassandra** (как хранилище для Jaeger)
+В заданном стеке Jaeger принимает traces, Prometheus metrics, Loki logs. Название OTLP само по себе не говорит, какие сигналы разрешены у endpoint. Бэкенды могут использовать OTLP или отдельную интеграцию Collector:
 
-**SaaS / Enterprise:**
-- **Datadog**
-- **New Relic**
-- **Splunk**
-- **Honeycomb**
-- **Lightstep**
-- **AWS X-Ray** (через ADOT)
-- **Azure Monitor**
-- **Google Cloud Trace**
-- **Dynatrace**
+- Traces: Jaeger или Tempo по OTLP при соответствующем приёмнике. Zipkin можно подключить через exporter с протоколом Zipkin.
+- Metrics: Prometheus через scrape, OTLP/HTTP при включённом receiver или remote write с доступным приёмником. Mimir также нужно настраивать под выбранный вход.
+- Logs: Loki принимает OTLP/HTTP в поддерживаемой конфигурации. Для OpenSearch или Elasticsearch подбирают совместимый способ доставки. Cassandra в роли хранилища одной из конфигураций Jaeger не становится OTLP endpoint для приложений.
 
-**Главный вывод.** Практически **все** observability-вендоры сегодня принимают OTLP — войны стандартов завершены. На практике это значит: инструментируете через OTel один раз, а бэкенд выбираете и меняете по соображениям цены и удобства, а не по тому, «чей SDK уже вшит в код».
+У Datadog, New Relic, Honeycomb, Splunk, Dynatrace и облачных платформ проверяют доступный маршрут для каждого сигнала, регион, аутентификацию и ограничения. Например, AWS X-Ray можно подключать через AWS Distro for OpenTelemetry. [Jaeger APIs](https://www.jaegertracing.io/docs/2.23/architecture/apis/), [Prometheus OTLP](https://prometheus.io/docs/guides/opentelemetry/), [Loki OTLP](https://grafana.com/docs/loki/latest/send-data/otel/), [AWS Distro](https://aws-otel.github.io/).
 
 ## Q22. Что такое OTLP и как устроен его wire protocol?
 
-**OTLP (OpenTelemetry Protocol)** — родной wire-формат OTel для передачи телеметрии между приложением, Collector и бэкендами. Именно его универсальность («все принимают OTLP») и обеспечивает vendor-neutrality.
-
-**Кодирование** — Protocol Buffers: бинарный формат, компактный и быстрый при сериализации.
-
-**Два транспорта** под один и тот же формат:
-- **gRPC** на порту `:4317` — бинарный, эффективный, со стримингом; выбор по умолчанию для высоких нагрузок
-- **HTTP/protobuf** на порту `:4318` — проще пробивается через прокси/файрволы и проще отлаживать
-
-**Endpoint по умолчанию:** `localhost:4317` (gRPC).
-
-```yaml
-exporters:
-  otlp:
-    endpoint: "collector:4317"
-    tls:
-      insecure: true
+```text
+OTLP 1.12.0, локальный Collector слушает gRPC на 4317 и HTTP на 4318.
+Клиент A отправляет traces через OTLP/gRPC. Клиент B отправляет те же
+данные через OTLP/HTTP с бинарным Protobuf. B получает HTTP 200 с
+заполненным partial_success и rejected_spans=3. Какие запросы делают
+клиенты и должен ли B автоматически повторить этот экспорт?
 ```
 
-Итог: OTLP — общий стандарт, который принимают все вендорные бэкенды, поэтому код приложения остаётся одинаковым независимо от того, куда уходят данные.
+**OTLP** задаёт схему Protocol Buffers и обмен запросами Export и ответами между источником, Collector и приёмником. gRPC использует unary Export RPC соответствующего сигнала, а не клиентский streaming RPC. Обычно это порт 4317. OTLP/HTTP использует POST на /v1/traces, /v1/metrics или /v1/logs, обычно на 4318. Протокол разрешает бинарное Protobuf-представление и JSON-представление Protobuf по HTTP. Поддержку конкретного кодирования проверяют у реализации.
+
+В данном случае B отправляет POST /v1/traces с Content-Type application/x-protobuf. Заполненный partial_success сообщает, что часть спанов отклонена. Запрос целиком повторять нельзя по спецификации. Полный отказ обрабатывается по правилам retryable/non-retryable для соответствующего транспорта. Приём батча одним узлом ничего не гарантирует о его сохранности после всех последующих переходов. [OTLP 1.12.0](https://opentelemetry.io/docs/specs/otlp/).
 
 ## Q23. (!) Можно ли сменить бэкенд без изменения кода?
 
-**Да — и это и есть главная ценность OTel.** Вендорная привязка вынесена из кода приложения в конфигурацию Collector, поэтому смена бэкенда не затрагивает бизнес-логику.
-
-```bash
-# Switch from Jaeger to Datadog
-# Just change Collector config:
-
-# Before:
-exporters:
-  otlp/jaeger:
-    endpoint: jaeger:4317
-
-# After:
-exporters:
-  datadog:
-    api: { key: ${DD_API_KEY} }
+```text
+Java-сервисы отправляют traces по OTLP/gRPC на collector.lab:4317.
+Адрес, протокол и правила доступа к Collector сохраняются. Старый и
+новый trace-бэкенды принимают OTLP/gRPC. Для нового уже подготовлены TLS,
+учётные данные и проверка пригодности данных. Нужна параллельная отправка
+на время сравнения без изменения приложений. Какую часть схемы обновить?
 ```
 
-**Код приложения не меняется и не передеплоится** — достаточно поправить конфиг и перезапустить Collector. Можно даже слать в старый и новый бэкенд параллельно во время миграции, чтобы сравнить.
+Добавляют новое назначение в traces pipeline Collector, оставляя прежнее на время сравнения. При совместимых контрактах приложения сохраняют текущий endpoint, настройки SDK и код. Конфигурация Collector должна вступить в силу, например после штатного rollout. Это также создаёт дополнительную нагрузку и дублирующее потребление в двух бэкендах.
 
-В эпоху vendor SDK такая смена означала переписывание инструментирования и редеплой всех сервисов — отсюда и ценность развязки, которую даёт OTel.
+```yaml
+# Фрагмент для contrib 0.167.0; otlp receiver объявлен в конфигурации.
+# Адреса фиктивные, оба назначения используют TLS с доверенными сертификатами.
+exporters:
+  otlp_grpc/old:
+    endpoint: old-traces.lab:4317
+  otlp_grpc/new:
+    endpoint: new-traces.lab:4317
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      exporters: [otlp_grpc/old, otlp_grpc/new]
+```
+
+Поддерживаемые credentials добавляют способом, требуемым конкретным получателем. Если назначение принимает собственный протокол, нужен подходящий exporter или адаптер. При прямом экспорте из приложения смена endpoint может потребовать его перенастройки. Отдельно проверяют алерты, запросы, кардинальность и соответствие меток. [Конфигурация Collector](https://opentelemetry.io/docs/collector/configuration/), [манифест contrib 0.167.0](https://github.com/open-telemetry/opentelemetry-collector-releases/blob/v0.167.0/distributions/otelcol-contrib/manifest.yaml).
 
 ## Q24. (!) Что такое semantic conventions?
 
-**Semantic Conventions** — это согласованный словарь стандартных имён для attributes (и ресурсов). Они решают проблему «вавилонской башни»: без них каждый назвал бы HTTP-метод по-своему (`method`, `httpMethod`, `http_verb`), и инструменты не смогли бы автоматически понимать данные.
-
-```
-http.method  = "GET"
-http.status_code = 200
-http.url = "https://example.com/path"
-db.system = "postgresql"
-db.statement = "SELECT * FROM users"
-service.name = "order-service"
-service.version = "1.2.3"
+```text
+Два сервиса отправляют HTTP SERVER spans одной и той же операции.
+В A метод и код ответа записаны как method и responseCode, в B под
+другими кастомными ключами. Команда переходит на стабильные HTTP
+conventions 1.45.0. Нужны общие запросы по методу, статусу и шаблону пути.
+Какой контракт следует согласовать?
 ```
 
-**Зачем они нужны — совместимость (interoperability):** бэкенды и дашборды понимают данные «из коробки». Datadog UI знает, что `http.method` — это HTTP-метод, и строит по нему стандартные графики, потому что имя предопределено, а не кастомное.
+Semantic conventions задают имена, типы, смысл и требуемость атрибутов, а также соглашения для имён spans, метрик и других сущностей. Для HTTP SERVER span в выбранных conventions используют, например, http.request.method, http.response.status_code и http.route. http.route содержит малокардинальный шаблон, если фреймворк его знает. Для соответствующих HTTP CLIENT spans используется url.full с правилами редактирования чувствительных частей URL.
 
-**На практике:**
-- **Auto-instrumentation** использует semantic conventions сама — это одна из причин, почему авто-данные сразу красиво ложатся в дашборды.
-- **Вручную** не пиши строки руками, а импортируй готовые ключи из OTel-пакета (`SemanticAttributes.HTTP_METHOD`) — так не разойдёшься со стандартом и не словишь опечатку.
+```yaml
+http.request.method: GET
+http.response.status_code: 200
+http.route: /orders/{id}
+```
+
+Для DB CLIENT spans отдельные соглашения используют db.system.name (например, postgresql), db.operation.name и, при допустимом сборе, db.query.text. Текст запроса обрабатывают по правилам конфиденциальности. Поля service.name и service.version относятся к Resource (Q25).
+
+Старый инструментированный сервис может продолжать выдавать http.method, http.status_code или db.system. Версию conventions и настройки перехода проверяют в конкретной библиотеке/агенте. Например, для миграции старой HTTP-инструментации правила описывают режимы http и http/dup через OTEL_SEMCONV_STABILITY_OPT_IN. Общие ключи дают основу для переносимых запросов, а распознавание отображаемых полей зависит от backend. [HTTP spans 1.45.0](https://github.com/open-telemetry/semantic-conventions/blob/v1.45.0/docs/http/http-spans.md), [Database spans 1.45.0](https://github.com/open-telemetry/semantic-conventions/blob/v1.45.0/docs/db/database-spans.md).
 
 ## Q25. Что такое resource attributes?
 
-**Resource** описывает **источник** телеметрии — *кто* её произвёл: сервис, хост, контейнер, pod. Если span attributes отвечают «что произошло», то resource attributes отвечают «где и в каком инстансе».
-
-```yaml
-service.name: my-app
-service.version: 1.0.0
-service.namespace: production
-host.name: web-01
-container.id: abc123
-k8s.cluster.name: prod-eu-west-1
-k8s.pod.name: my-app-7d8f9b-xz2k
-deployment.environment: production
+```text
+Java сервис checkout запущен в двух pod. Версия и логическое имя
+сервиса общие, идентификаторы экземпляра разные. Для каждого запроса
+записывается свой HTTP route и результат. В трассах, метриках и логах
+нужен общий фильтр по версии и окружению. Какие данные описывают источник?
 ```
 
-Resource задаётся один раз и **автоматически прикрепляется к каждому** span/metric/log — поэтому потом в бэкенде можно фильтровать и группировать телеметрию по сервису, версии, окружению или поду.
+**Resource** описывает сущность, создавшую данные: сервис, инстанс, процесс, контейнер или host. В SDK нужный Resource связывают с провайдерами сигналов. OTLP группирует данные по ресурсу, поэтому одинаковые поля не требуется дублировать отдельными атрибутами на каждом span. Атрибуты span описывают конкретную операцию.
 
-**В K8s** заполнять это руками не нужно: OTel resource detector сам подтягивает `k8s.pod.name`, `k8s.cluster.name` и т.п. из окружения и K8s API. Особенно важен `service.name` — без него телеметрия не привязывается к сервису, и многие бэкенды просто не покажут её корректно.
+```yaml
+service.name: checkout
+service.namespace: storefront
+service.version: "1.0.0"
+service.instance.id: checkout-fixture-01
+deployment.environment.name: production
+host.name: worker-fixture-01
+k8s.cluster.name: shop-fixture
+k8s.pod.name: checkout-fixture-01
+```
+
+deployment.environment.name задаёт среду, service.namespace группирует логические сервисы. Вторая реплика должна иметь своё значение service.instance.id. В Java имя можно задать через OTEL_SERVICE_NAME при autoconfiguration. Без явного имени применимое SDK может заполнить unknown_service с суффиксом имени процесса, если он доступен. Явный service.name сохраняет группировку в бэкенде предсказуемой.
+
+Детекторы и k8sattributes processor добавляют только то, что могут определить из окружения, метаданных и настроенных правил ассоциации Pod. Для получения данных Kubernetes API нужны настройка и соответствующие права. Для метрик ресурсные атрибуты становятся labels только согласно отображению в конкретном экспортном пути, с последствиями для кардинальности. [Service resource](https://opentelemetry.io/docs/specs/semconv/resource/service/), [Deployment resource](https://opentelemetry.io/docs/specs/semconv/resource/deployment-environment/), [Kubernetes Attributes Processor](https://opentelemetry.io/docs/platforms/kubernetes/collector/components/#kubernetes-attributes-processor).
 
 ## Q26. Что включать в traces, чтобы избежать шума?
 
-Принцип: спан должен отражать **значимую границу** работы (вызов через сеть, дорогую операцию, ключевой бизнес-шаг). Слишком мелкие спаны раздувают объём, стоимость и затрудняют чтение трейса — это и есть «noise».
+```text
+В checkout нужны диагностика внешних таймаутов и длительность сверки
+заказа. HTTP и JDBC уже порождают спаны. На один запрос есть 500 коротких
+локальных операций в цикле, обычный cache miss редко заметен, но иногда
+делает внешний запрос. У /readyz отдельные метрики и алерт.
+Что оставить в трассах при ограниченном объёме?
+```
 
-**Стоит трейсить:**
-- HTTP-запросы (auto) — границы сервиса
-- Запросы к БД (auto) — частый источник тормозов
-- Вызовы внешних API (auto) — где сервис зависит от чужой латентности
-- Ключевые бизнес-операции (manual) — то, что хочется видеть в трейсе по смыслу
-- Долгоиграющие задачи и промахи кэша (cache misses) — объясняют скачки latency
+Отражай границы, которые помогают понять длительность и отказ: входящий HTTP, JDBC, внешний API и ключевой доменный шаг сверки. Для cache miss иногда достаточно события или метрики. Если промах запускает самостоятельный сетевой вызов, полезен спан этого вызова.
 
-**Не стоит трейсить:**
-- Очень частые мелкие операции (спан на каждый элемент цикла)
-- Health check endpoints — шумят и не несут информации
-- Отдачу статики
-- Тривиальные внутренние функции без сети и I/O
-
-Для неизбежно высокообъёмных операций применяй **sampling** вместо отключения трассировки целиком — так сохранишь видимость, но снизишь объём.
+Спан на каждую из 500 локальных операций затруднит чтение трейса и увеличит объём. Для поиска горячих функций скорее пригодится профилирование, для количества и распределений метрики, для отметок внутри спана события. Шумные /readyz можно исключить, если их диагностика уже покрыта наблюдением и SLO. Для высокочастотных, но ценных запросов оцени влияние sampling на ошибки и хвосты задержек. [Instrumentation](https://opentelemetry.io/docs/concepts/instrumentation/), [Sampling](https://opentelemetry.io/docs/concepts/sampling/).
 
 ## Q27. (!) Какие частые проблемы OTel в production?
 
-Большинство проблем сводятся к двум темам: **стоимость/объём данных** и **целостность контекста**. Полезно сгруппировать так на собеседовании.
+```text
+Синтетический инцидент, Collector contrib 0.167.0.
+До запуска задачи есть валидный текущий спан. Внутри worker текущего
+спана нет, дочерние операции видны с новыми TraceId. Экспорт Collector
+успешен. Независимо от этого после добавления order.id в labels гистограммы
+резко выросло число уникальных наборов labels. Какие два механизма проверить?
+```
 
-**Объём, стоимость и производительность:**
-1. **Overhead приложения** — инструментирование может съедать 5–10% CPU. Лечится агрессивным sampling.
-2. **Сетевые расходы** — слать все спаны напрямую дорого. Решается батчингом в Collector.
-3. **Стоимость хранилища** — SaaS-бэкенды (Datadog и т.д.) берут плату за объём принятых данных, и без sampling счёт растёт быстро.
-4. **Взрыв кардинальности** — атрибуты с высокой кардинальностью (`user_id`) множат временные ряды и раздувают метрики; часто это главный источник внезапных затрат.
+Проверь передачу Context при планировании и исполнении async-работы. Для Java явно захвати Context и подключи его при выполнении либо используй поддерживаемую инструментацию executors. На сетевой границе проверяй inject/extract и carrier (Q14). Из новых TraceId при успешном экспорте нельзя сделать вывод об очереди Collector.
 
-**Целостность контекста и эксплуатация:**
-5. **Потеря контекста в async** — пробрасывать span context через `CompletableFuture`, корутины и очереди непросто; в результате трейсы рвутся.
-6. **Различия вендоров** — даже OTLP-совместимые бэкенды имеют свои причуды в обработке.
-7. **Конфликты auto-instrumentation** — несколько агентов на одном процессе могут мешать друг другу.
-8. **Рассинхрон версий** — расхождение версий SDK / Agent / API ломает совместимость.
+Проверь кардинальность метрик отдельно. order.id почти уникален для каждого запроса. Удаление этого измерения через View или изменение инструментирования сокращает число рядов. Сами ID по необходимости и при допустимой политике остаются в трассах или логах. Строить trace ID как обычный label для корреляции тоже дорого. Для этого есть exemplars.
+
+Для других симптомов проверяй точки потери: очередь и дропы в SDK, принятые и отказанные данные receiver, память и заполнение очереди Collector, ошибки отправки exporter и приём на бэкенде. При дублировании спанов проверь перекрывающиеся агенты и ручное инструментирование. Overhead измеряй на рабочем профиле нагрузки и закреплённых версиях. Батчинг меняет число запросов и задержку, а смена sampling влияет на состав наблюдений. [Внутренняя телеметрия Collector](https://opentelemetry.io/docs/collector/internal-telemetry/), [Collector resiliency](https://opentelemetry.io/docs/collector/resiliency/), [Metrics SDK View](https://opentelemetry.io/docs/specs/otel/metrics/sdk/#view).
 
 ## Q28. Как оптимизировать стоимость OTel?
 
-Главная стратегия одна: **отдавать в бэкенд меньше данных, не теряя ценные**. Большинство приёмов — это либо отбор данных (sampling/фильтрация), либо снижение их «веса» (кардинальность, сжатие, агрегация).
+```text
+За сутки на вход Collector поступает 10 млн спанов. 1 млн относится к
+трейсам с ERROR, 9 млн к остальным. Для fixture считаем, что сохранены
+все ERROR-трейсы и выборка остальных содержит ровно 10% их спанов.
+Лимиты буфера и ожидание соблюдены. Бэкенд берёт условные 2 у.е. за
+миллион принятых спанов. Передача до Collector и его ресурсы оплачиваются
+отдельно. Какая часть затрат и насколько изменится?
+```
 
-**Уменьшить объём отправляемых данных:**
-1. **Sampling** — комбинация head + tail. Tail sampling особенно ценен: оставляет важные трейсы (ошибки, медленные), отбрасывает рутину.
-2. **Отбрасывай ненужные спаны** в Collector через filter processor (health-checks, статика).
-3. **Снижай кардинальность метрик** — не тегируй по `user_id` и другим высококардинальным полям: это главный множитель стоимости.
-4. **Сокращай число атрибутов** на спан до действительно полезных.
+Бэкенд получит 1 млн спанов из ERROR-трейсов и 0,9 млн из остальных. При заданной линейной цене стоимость приёма упадёт с 20 до 3,8 у.е. в сутки. Это экономия 16,2 у.е. или 81% статьи приёма. Расходы на доставку до Collector и его обработку такой расчёт не покрывает. В реальной системе вероятность отбора трейса не обещает точный процент спанов: размер трейсов неодинаков, возможны окна неполноты и потери.
 
-**Снизить «вес» и стоимость передачи/хранения:**
-5. **Сжимай** OTLP-трафик.
-6. **Батчируй** данные в Collector — меньше запросов, эффективнее передача.
-7. **Агрегируй метрики** на уровне Collector до отправки.
-8. **Хости бэкенды у себя** (Jaeger, Loki, Tempo) вместо дорогого SaaS, если есть ресурсы на эксплуатацию.
+Мера зависит от места возникновения расходов:
 
-**Порядок величин.** В Datadog принятые трейсы могут стоить **$0.10–1.00 за миллион спанов**, поэтому грамотный sampling на крупном трафике экономит десятки тысяч $/месяц — это самый результативный рычаг.
+- **CPU и передача до Collector:** убери ненужные точки инструментирования, оцени head sampling и работу приложения под нагрузкой. Отбор у источника уменьшает материал для постановки tail-условий.
+- **Приём и хранение в бэкенде:** фильтруй рутинный шум, добавь целевой tail sampling, сократи число тяжёлых атрибутов и срок хранения там, где допустимо. Два назначения считают отдельно.
+- **Кардинальность метрик:** оставь нужные измерения, сверяй View, границы бакетов и размер времени хранения. Дополнительное объединение рядов на промежуточном слое требует совместимых типов, temporality и правил слияния.
+- **Сетевые расходы:** сжатие уменьшает передаваемые байты ценой CPU, batching уменьшает число запросов ценой ожидания. Оплата может зависеть от числа принятых записей или рядов, а не от сжатого размера.
+- **Выбор бэкенда:** сравни цену SaaS с хранением, сетью, дежурствами и резервированием self-hosted. Учебный тариф выше иллюстрирует расчёт, без привязки к вендору.
+
+[OpenTelemetry Sampling](https://opentelemetry.io/docs/concepts/sampling/), [OTLP transport compression](https://opentelemetry.io/docs/specs/otlp/#protocol-details), [Metrics SDK](https://opentelemetry.io/docs/specs/otel/metrics/sdk/).
 
 ---
 
 ## See also
 
-- [Jaeger / Zipkin](jaeger-zipkin-interview.md) — backend-ы для traces
-- [ELK Stack](elk-stack-interview.md) — backend для logs
-- [Loki + Grafana](loki-grafana-interview.md) — backend для logs
-- [Prometheus + Grafana](prometheus-grafana-interview.md) — backend для metrics
-- [Observability](observability-interview.md) — общая концепция
-- [Метрики и трейсинг](metrics-tracing-interview.md) — базовые понятия
-- [Logging](../logging/logging-interview.md) — управление логами
-- [Стратегии логирования](logging-strategies-interview.md) — лучшие практики
-- [Микросервисы](../architecture/microservices-interview.md) — где нужен OTel
-- [Kubernetes](../devops/kubernetes-interview.md) — Collector в K8s
-- [Cloud-native Patterns](../cloud/cloud-native-patterns-interview.md) — pillar observability
-- [Application Profiling](../performance/application-profiling-interview.md) — альтернатива для профилирования
-- [Spring Boot Actuator](../frameworks/spring/spring-boot-actuator-interview.md) — Actuator + OTel
+- [Jaeger / Zipkin](jaeger-zipkin-interview.md). backend-ы для traces
+- [ELK Stack](elk-stack-interview.md). backend для logs
+- [Loki + Grafana](loki-grafana-interview.md). backend для logs
+- [Prometheus + Grafana](prometheus-grafana-interview.md). backend для metrics
+- [Observability](observability-interview.md). общая концепция
+- [Метрики и трейсинг](metrics-tracing-interview.md). базовые понятия
+- [Logging](../logging/logging-interview.md). управление логами
+- [Стратегии логирования](logging-strategies-interview.md). лучшие практики
+- [Микросервисы](../architecture/microservices-interview.md). где нужен OTel
+- [Kubernetes](../devops/kubernetes-interview.md). Collector в K8s
+- [Cloud-native Patterns](../cloud/cloud-native-patterns-interview.md). pillar observability
+- [Application Profiling](../performance/application-profiling-interview.md). альтернатива для профилирования
+- [Spring Boot Actuator](../frameworks/spring/spring-boot-actuator-interview.md). Actuator + OTel
 
 - [Jaeger и Zipkin](jaeger-zipkin-interview.md)
 - [Стратегии логирования](logging-strategies-interview.md)
 - [Loki и Grafana](loki-grafana-interview.md)
 - [Метрики и трейсинг](metrics-tracing-interview.md)
 - [Observability](observability-interview.md)
-- [Шпаргалка: OpenTelemetry](../../monitoring/tracing/opentelemetry.md) — теория
+- [Шпаргалка: OpenTelemetry](../../monitoring/tracing/opentelemetry.md). теория
