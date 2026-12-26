@@ -305,9 +305,11 @@ interface Triage {
 
 ```text
 LangChain4j 1.23.0, тестовая история без системного сообщения и tools.
-Три сообщения U1, A1, U2 добавляют по порядку. Оценщик в фикстуре считает
-для них 3, 4 и 3 токена соответственно. Сравните окно на 2 сообщения
-и окно на 5 оценённых токенов. Что увидит модель и где хранить полную историю?
+В два пустых окна по очереди добавляют U1, A1, U2. Оценщик в фикстуре
+даёт им 3, 4 и 3 токена соответственно. Оценка любого списка равна
+сумме оценок его сообщений без накладных расходов.
+Что вернёт messages() после U2 в окне на 2 сообщения и в окне на 5 токенов?
+Где хранить полную историю диалога?
 ```
 
 `LLM` без состояния — каждый вызов независим. Чтобы модель «помнила» диалог, историю сообщений хранят и подкладывают в каждый запрос. За это отвечает `ChatMemory`.
@@ -327,9 +329,15 @@ ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
 ChatMemory memory = TokenWindowChatMemory.withMaxTokens(2000, tokenCountEstimator);
 ```
 
-В 1.23.0 окно сохраняет системное сообщение при вытеснении обычных сообщений. При удалении `AiMessage` с запросом tool окно удаляет и следующие за ним осиротевшие результаты инструментов. В сценарии окно на два сообщения хранит `A1, U2`. В окне на пять оценённых токенов пара `A1, U2` стоит семь, поэтому после вытеснения остаётся `U2`. `TokenWindowChatMemory` удаляет сообщения целиком и требует `TokenCountEstimator`. Окно ограничивает переданную историю по локальной оценке и может расходиться с подсчётом провайдера. Хранилище по умолчанию находится в процессе. Для сохранения между перезапусками подключают постоянный `ChatMemoryStore`.
+В сценарии окно на два сообщения возвращает `[A1, U2]`. Токенное окно после добавления `A1` оценивает пару в `3 + 4 = 7` и вытесняет `U1`. После добавления `U2` оценка снова выше бюджета (`4 + 3 = 7`), поэтому окно вытесняет `A1` и возвращает `[U2]`.
+
+В 1.23.0 `TokenWindowChatMemory` оценивает список через `estimateTokenCountInMessages` и при вытеснении вычитает оценку сообщения из `estimateTokenCountInMessage`. Условие о сумме связывает эти два метода в фикстуре. Если оценка любого непустого списка включает ещё 3 токена упаковки, оценка списка с одним `U2` будет 6, и он тоже покинет окно.
+
+Окно сохраняет системное сообщение при вытеснении обычных сообщений. В токенном окне одно системное сообщение может превышать бюджет и всё равно остаться. При вытеснении `AiMessage` с запросом инструмента окно удаляет непосредственно следующие за ним сообщения с результатами инструментов. Бюджет окна относится к оценке истории. Полный запрос может включать дополнительные данные, например описания инструментов, а подсчёт провайдера может отличаться. Хранилище по умолчанию находится в процессе. Для сохранения самого окна между перезапусками подключают постоянный `ChatMemoryStore`.
 
 **Итог:** окно по сообщениям проще, окно по токенам лучше контролирует объём истории. Для полного журнала диалога нужна отдельная история.
+
+[TokenCountEstimator 1.23.0](https://github.com/langchain4j/langchain4j/blob/1.23.0/langchain4j-core/src/main/java/dev/langchain4j/model/TokenCountEstimator.java) · [Вытеснение в TokenWindowChatMemory 1.23.0](https://github.com/langchain4j/langchain4j/blob/1.23.0/langchain4j/src/main/java/dev/langchain4j/memory/chat/TokenWindowChatMemory.java#L178-L208)
 
 ## Q9. Как изолировать память между пользователями?
 
@@ -448,9 +456,11 @@ flowchart LR
 
 ```text
 LangChain4j 1.23.0. В локальном PDF есть извлекаемый текст.
-Требуется ограничить сегмент 300 оценёнными токенами, overlap до 30.
+Приложение задаёт бюджеты 300 токенов на сегмент и 30 на перекрытие.
+При выгрузке оно требует соблюдения обоих лимитов на готовом тексте.
 В черновике после загрузки PDF стоит DocumentSplitters.recursive(300, 30).
-Какую единицу считает этот вызов и как настроить подсчёт токенов?
+Какую единицу использует этот вызов, как задать токенные бюджеты и что
+нужно для проверки строгого ограничения?
 ```
 
 Документы читают через `DocumentLoader` (есть для файлов, URL, S3, Azure Blob и др.) и парсеры (`apache-tika`, `pdf`). Затем `DocumentSplitter` режет их на фрагменты нужного размера с перекрытием.
@@ -462,21 +472,24 @@ DocumentSplitter splitter = DocumentSplitters.recursive(300, 30, tokenCountEstim
 List<TextSegment> segments = splitter.split(doc);
 ```
 
-В 1.23.0 `recursive(300, 30)` ограничивает размер в символах, а перегрузка с `TokenCountEstimator` использует оценку токенов. В примере `path` указывает на PDF с текстом, `tokenCountEstimator` соответствует выбранному способу подсчёта, а PDF-парсер поставляется в `langchain4j-document-parser-apache-pdfbox:1.23.0-beta33`. Для скана без текстового слоя отдельно нужен механизм OCR.
+В 1.23.0 `recursive(300, 30)` использует длину Java-строки (`String.length()`, кодовые единицы UTF-16). Перегрузка с `TokenCountEstimator` использует оценку токенов. В примере `path` указывает на PDF с текстом, а парсер поставляется в `langchain4j-document-parser-apache-pdfbox:1.23.0-beta33`. Для скана без текстового слоя отдельно нужен механизм OCR.
 
-Перекрытие (`overlap`) может сохранить контекст на границе фрагментов, и может увеличить число эмбеддингов и повторов в выдаче. Overlap имеет верхнюю границу. В разбиении с перекрытием учитываются целые предложения, поэтому фактическая общая часть может быть короче. Размер фрагмента и overlap подбирают по корпусу и проверяют на поисковых запросах.
+Числа 300 и 30 задают бюджеты, по которым splitter собирает сегмент и перекрытие. Перед склейкой он складывает оценки текущего текста, новой части и разделителя. После склейки он заново измеряет полученный текст. При неаддитивной оценке эти результаты могут различаться. Например, два абзаца с оценками 145 и 150 и разделитель длиной 2 дают 297 при проверке склейки. Оценка готового текста может оказаться 301. Если на этом документ заканчивается, splitter 1.23.0 добавит сегмент без повторной проверки лимита.
+
+Перекрытие набирается из целых предложений и может быть короче заданного бюджета. При его сборке применяется та же проверка суммы оценок перед склейкой, поэтому повторное измерение готового перекрытия тоже может дать превышение. Для строгого контракта приложение измеряет готовые сегменты и фактические общие фрагменты согласованным токенизатором. При превышении оно меняет границы или доразбивает текст с повторной проверкой либо отклоняет результат. Перекрытие помогает сохранить контекст на стыке, но может увеличить число эмбеддингов и повторы в выдаче. Размер и перекрытие подбирают по корпусу и проверяют на поисковых запросах.
 
 **Итог:** загрузчик читает документ, парсер извлекает текст, splitter делает сегменты. Размер и перекрытие выбирают по качеству retrieval, а не по универсальному числу.
 
-[DocumentSplitters в 1.23.0](https://github.com/langchain4j/langchain4j/blob/1.23.0/langchain4j/src/main/java/dev/langchain4j/data/document/splitter/DocumentSplitters.java) · [PDFBox-модуль 1.23.0-beta33](https://github.com/langchain4j/langchain4j/blob/1.23.0/document-parsers/langchain4j-document-parser-apache-pdfbox/pom.xml)
+[DocumentSplitters в 1.23.0](https://github.com/langchain4j/langchain4j/blob/1.23.0/langchain4j/src/main/java/dev/langchain4j/data/document/splitter/DocumentSplitters.java) · [Сборка сегментов и перекрытия в 1.23.0](https://github.com/langchain4j/langchain4j/blob/1.23.0/langchain4j/src/main/java/dev/langchain4j/data/document/splitter/HierarchicalDocumentSplitter.java#L125-L225) · [SegmentBuilder 1.23.0](https://github.com/langchain4j/langchain4j/blob/1.23.0/langchain4j/src/main/java/dev/langchain4j/data/document/splitter/SegmentBuilder.java#L45-L108) · [PDFBox-модуль 1.23.0-beta33](https://github.com/langchain4j/langchain4j/blob/1.23.0/document-parsers/langchain4j-document-parser-apache-pdfbox/pom.xml)
 
 ## Q13. Что такое EmbeddingStore и EmbeddingStoreIngestor?
 
 ```text
-LangChain4j 1.23.0. Два готовых текстовых сегмента новой статьи
-индексируют локально. Фикстура возвращает для них векторы [1, 0] и [0, 1].
-Затем по вектору [1, 0] ищут ближайший фрагмент. Перезапуск процесса
-в этой проверке не моделируется. Как разделены запись, хранение и поиск?
+LangChain4j 1.23.0. Новый InMemoryEmbeddingStore изначально пуст.
+В него индексируют два фрагмента: «Возврат» с вектором [1, 0]
+и «Доставка» с [0, 1]. Затем в том же экземпляре ищут по [1, 0],
+запрашивая один результат без фильтра и без перезапуска процесса.
+Как разделены запись, хранение и поиск? Какой фрагмент вернёт поиск?
 ```
 
 - **`EmbeddingStore`** — векторное хранилище. Реализаций десятки: `pgvector`, `Chroma`, `Milvus`, `Pinecone`, `Elasticsearch`, `Redis`, а также `InMemoryEmbeddingStore` для тестов.
@@ -509,9 +522,11 @@ var result = store.search(EmbeddingSearchRequest.builder()
 System.out.println(result.matches().get(0).embedded().text()); // Возврат
 ```
 
-Два коротких документа образуют два сегмента. `ingest` вызывает модель эмбеддингов и записывает векторы вместе с сегментами. `search` использует уже заполненное хранилище. Для реального поиска используют совместимую модель эмбеддингов при индексации и обработке запроса. Повтор `ingest` сам по себе не обеспечивает обновление старых фрагментов по бизнес-ключу.
+Два коротких документа образуют два сегмента. `ingest` вызывает модель эмбеддингов и записывает векторы вместе с сегментами. `search` сравнивает векторы по косинусному сходству и возвращает «Возврат» из этого экземпляра. При равных оценках из одного сходства порядок вывести нельзя. Для реального поиска используют совместимую модель эмбеддингов при индексации и обработке запроса. Повтор `ingest` сам по себе не обеспечивает обновление старых фрагментов по бизнес-ключу.
 
 **Итог:** `EmbeddingStoreIngestor` объединяет этапы индексации. Хранилище выбирают по требованиям к объёму, фильтрации, обновлению, доступности и размещению данных; `InMemoryEmbeddingStore` полезен для локальных проверок.
+
+[InMemoryEmbeddingStore.search 1.23.0](https://github.com/langchain4j/langchain4j/blob/1.23.0/langchain4j/src/main/java/dev/langchain4j/store/embedding/inmemory/InMemoryEmbeddingStore.java#L165-L194)
 
 ## Q14. (!) Что такое ContentRetriever и продвинутый RAG?
 
@@ -618,20 +633,47 @@ LangChain4j 1.23.0. AI Service вызывает ChatModel с ChatRequest
 **Тестирование.** Детерминированный `ChatModel` или mock позволяет проверить маршрутизацию, права и разбор ответа без платного API. Отдельные интеграционные тесты проверяют реальную модель, tools и retrieval. `InMemoryEmbeddingStore` помогает проверить локальный RAG, но не поведение выбранной внешней БД.
 
 ```java
-List<ChatRequest> requests = new ArrayList<>();
-ChatModel model = new ChatModel() {
-    @Override
-    public ChatResponse doChat(ChatRequest request) {
-        requests.add(request);
-        return ChatResponse.builder().aiMessage(AiMessage.from("Тестовый ответ")).build();
-    }
-};
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
-Assistant assistant = AiServices.create(Assistant.class, model);
-String reply = assistant.chat("Покажи статус");
-assert reply.equals("Тестовый ответ");
-assert requests.size() == 1;
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.service.AiServices;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+class AssistantTest {
+    public interface Assistant {
+        String chat(String message);
+    }
+
+    @Test
+    void sendsUserMessageAndReturnsReply() {
+        List<ChatRequest> requests = new ArrayList<>();
+        ChatModel model = new ChatModel() {
+            @Override
+            public ChatResponse doChat(ChatRequest request) {
+                requests.add(request);
+                return ChatResponse.builder()
+                    .aiMessage(AiMessage.from("Тестовый ответ"))
+                    .build();
+            }
+        };
+
+        Assistant assistant = AiServices.create(Assistant.class, model);
+        String reply = assistant.chat("Покажи статус");
+
+        assertEquals("Тестовый ответ", reply);
+        assertEquals(1, requests.size());
+        assertEquals(List.of(UserMessage.from("Покажи статус")), requests.get(0).messages());
+    }
+}
 ```
+
+Проверки JUnit 5 выполняются и при отключённых JVM assertions. Последняя проверка фиксирует содержимое и тип единственного сообщения в запросе, поэтому тест поймает ошибку сборки промпта даже при неизменном ответе фикстуры.
 
 **Наблюдаемость.** Поддерживаемые реализации моделей принимают `ChatModelListener` для событий запроса, ответа и ошибки. В этой линии есть модуль `langchain4j-micrometer-metrics` с `MicrometerMetricsChatModelListener`. Он работает на уровне вызовов модели. Для задержки всей операции измеряйте вызов AI Service отдельно, включая поиск и инструменты. Listener не раскрывает автоматически всю цепочку AI Service и может содержать чувствительные сообщения, поэтому поля и кардинальность метрик ограничивают.
 
@@ -649,7 +691,7 @@ ChatModelListener listener = new ChatModelListener() {
 
 **Итог:** unit-тесты проверяют код без модели, интеграционные — совместимость компонентов. В проде измеряют ошибки, задержку и usage без записи полного содержимого сообщений в метрики.
 
-[Наблюдаемость](https://docs.langchain4j.dev/tutorials/observability/) · [Micrometer в 1.23.0](https://github.com/langchain4j/langchain4j/tree/1.23.0/langchain4j-micrometer-metrics)
+[ChatModel 1.23.0](https://github.com/langchain4j/langchain4j/blob/1.23.0/langchain4j-core/src/main/java/dev/langchain4j/model/chat/ChatModel.java#L37-L79) · [Наблюдаемость](https://docs.langchain4j.dev/tutorials/observability/) · [Micrometer в 1.23.0](https://github.com/langchain4j/langchain4j/tree/1.23.0/langchain4j-micrometer-metrics)
 
 ## Q18. Что такое guardrails и как их применять?
 
@@ -695,11 +737,13 @@ public static class StatusGuardrail implements OutputGuardrail {
 
 Синхронный вызов с обычным русским текстом из фикстуры завершается `OutputGuardrailException`. Приложение может вернуть свою ошибку без текста модели. `ObjectMapper` здесь относится к Jackson 2. При необходимости проверить исправимый ответ можно задать бюджет `maxRetries` и вернуть `reprompt(...)`. Права на чтение заказа проверяют в коде инструмента до доступа к данным, поскольку tool может выполниться раньше output guardrail.
 
+В примере `{"status":"ready"}` проходит проверку. Если у AI Service включена память между ходами, `fatal(...)` останавливает выдачу, но сам по себе не удаляет отвергнутый `AiMessage` из памяти. Чтобы при отказе убрать эту реплику, в 1.23.0 используйте `fatalWithMessageRemoval(...)` в ветках отказа. Политику полного журнала диалога приложение ведёт отдельно.
+
 Для callback-пути `TokenStream` в 1.23.0 зарегистрируйте `onCompleteResponse`. Ветка проверки output guardrail выполняется при наличии этого обработчика и буферизует текстовые фрагменты. При отклонении ответ попадает в обработку ошибок. При переписывании или reprompt исходный буфер и финальный проверенный `ChatResponse` могут содержать разный текст. Если публикация возможна только после проверки, публикуйте финальный текст из `onCompleteResponse` и не отправляйте клиенту предварительные или промежуточные события.
 
 **Итог:** guardrails помогают применять правила продукта вокруг AI Service. Выбирайте отказ, преобразование или ограниченный повтор по смыслу проверки; не считайте их универсальной гарантией безопасности.
 
-[Guardrails](https://docs.langchain4j.dev/tutorials/guardrails/) · [Обработка полного ответа в 1.23.0](https://github.com/langchain4j/langchain4j/blob/1.23.0/langchain4j/src/main/java/dev/langchain4j/service/AiServiceStreamingResponseHandler.java)
+[Guardrails](https://docs.langchain4j.dev/tutorials/guardrails/) · [Отказ с удалением реплики в 1.23.0](https://github.com/langchain4j/langchain4j/blob/1.23.0/langchain4j-core/src/main/java/dev/langchain4j/guardrail/OutputGuardrail.java#L226-L271) · [Обработка полного ответа в 1.23.0](https://github.com/langchain4j/langchain4j/blob/1.23.0/langchain4j/src/main/java/dev/langchain4j/service/AiServiceStreamingResponseHandler.java)
 
 ---
 
