@@ -72,12 +72,17 @@ Edge computing означает выполнение логики ближе к 
 ```text
 У сервиса есть один сервер в регионе Франкфурта и точки присутствия в Париже и Варшаве.
 HTTP-клиенты в обоих городах впервые запрашивают GET /legacy/catalog у сети доставки.
-Во всей цепочке кешей сети доставки нет сохранённого ответа для этого URL.
 Оба клиента получают по сети HTTP 308 с Location: /catalog.
-Журнал origin охватывает все входящие запросы к этому URL за время проверки. Обоих запросов в нём нет.
+Для каждого запроса проверили все уровни кеша по фактически использованным ключам,
+в том числе после возможного rewrite. Готовых ответов по этим ключам не было.
+Сквозная трассировка и полный журнал входящих запросов origin не показывают
+ни одного обращения, связанного с этими запросами, ни по одному пути.
+Корреляция сохраняется при rewrite и при использовании уже открытого соединения.
 ```
 
 В этом сценарии перенаправление формируется по пути запроса в сети доставки. Для него достаточно настроенного правила CDN или edge-функции.
+
+Rewrite меняет путь запроса. Если сеть переписала `/legacy/catalog` в `/redirect/catalog`, origin мог бы сам выдать 308 и записать в журнал только новый путь. Поэтому в опыте проверяют обращения по сквозному идентификатору и смотрят фактический ключ при каждой проверке кеша. Условие относится к запросам, на которые пришёл 308. Последующий переход на `/catalog` может обратиться к региону. [Cloudflare URL Rewrite Rules](https://developers.cloudflare.com/rules/transform/url-rewrite/) · [Ключи кеша Cloudflare](https://developers.cloudflare.com/cache/how-to/cache-keys/).
 
 Edge полезен для решения, которое можно принять по локальным данным запроса, доступному кешу или близко расположенному хранилищу. Маршрут до узла выбирает сеть провайдера; «ближайший» не обязательно означает географически ближайший.
 
@@ -167,7 +172,7 @@ Edge может проверить подпись JWT, допустимый ал
 
 Origin доверяет утверждениям edge **только если прямой обход origin закрыт** и клиент не может подставить доверенный заголовок. Перед добавлением своего заголовка edge удаляет одноимённый клиентский. Для критичных операций origin может повторно проверить права. Отзыв токена требует отдельной стратегии: короткий срок действия, проверка состояния или список отзыва; одна подпись не делает отзыв мгновенным.
 
-Пример псевдокода: `verifySignatureAndClaims(token, trustedKeys)` → удалить клиентский `X-User-ID` → добавить проверенный `sub` → отправить запрос на закрытый origin.
+В примере сервис принимает JWT от одного заранее настроенного issuer. Edge проверяет подпись и claims, включая точное значение `iss`, удаляет клиентский `X-User-ID`, устанавливает его из проверенного `sub` и отправляет запрос на закрытый origin. При нескольких issuer один и тот же `sub` может обозначать разных субъектов. Передавайте проверенную пару `(iss, sub)` или сопоставленный с ней внутренний ID. [RFC 7519 §4.1.2](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1.2).
 
 ## Q9. Как делать оптимизацию и ресайз изображений на edge?
 
@@ -204,6 +209,8 @@ Edge назначает участника в группу A или B. При п
 
 Например, общий кеш edge уже хранит свежие HTML для A и B без `Set-Cookie`. При первом визите участник A получает HTML варианта A, `Set-Cookie: exp=A` и `Cache-Control: private`. На повторных визитах участники с `exp=A` и `exp=B` получают каждый свой HTML из того же кеша edge. Оба готовых ответа идут с `Cache-Control: private`, поскольку следующий общий кеш различает записи только по URL.
 
+Если назначение зависит от текущего аккаунта или срока cookie, свежая приватная копия в браузере может отобразиться без вызова edge. Для такого сценария возвращайте готовый HTML с `Cache-Control: no-store` или требуйте ревалидацию через `Cache-Control: private, no-cache`. При ревалидации edge заново определяет группу, а валидатор должен различать её представление. Внутренние записи по группам при этом можно использовать повторно. [RFC 9111, повторное использование](https://www.rfc-editor.org/rfc/rfc9111.html#section-4) · [RFC 9111, no-cache и no-store](https://www.rfc-editor.org/rfc/rfc9111.html#section-5.2.2.4).
+
 Потоковая HTML-трансформация, например Cloudflare HTMLRewriter, позволяет изменить часть ответа без загрузки всего документа в память. Но даже она не отменяет необходимость правильно настроить `Cache-Control`, cookie, разделение вариантов и сбор метрик эксперимента. Если вариант выбирается случайно на каждом запросе, результат теста и пользовательский опыт искажаются.
 
 ## Q11. (!) Как работать с состоянием на edge?
@@ -236,18 +243,33 @@ Durable Object представляет собой объект Cloudflare с у
 
 ## Q13. Какие KV-хранилища есть на edge (Workers KV, DynamoDB Global)?
 
+```text
+Значение theme для одного ключа изменили с light на dark, запись подтверждена.
+После подтверждения читают тот же ключ в другом POP Workers KV.
+Отдельно сравнивают две таблицы DynamoDB Global Tables версии 2019.11.21 в режимах MREC и MRSC.
+В каждой таблице запись прошла в одной реплике, затем успешно выполнился GetItem
+с ConsistentRead=true из реплики другого региона. Более поздних записей в ключ нет.
+Где чтение может вернуть light и какие гарантии есть у транзакций в DynamoDB?
+```
+
 Workers KV — eventually-consistent хранилище, оптимизированное для частых чтений. Данные хранятся централизованно и кешируются в локациях Cloudflare после обращения. Изменение может быть видно в одной локации раньше другой; отрицательные lookup тоже кешируются. KV не подходит для атомарного read-modify-write по горячему ключу.
 
 DynamoDB Global Tables — отдельный мультирегиональный сервис AWS, а не KV в каждом POP CloudFront. Его репликация, режимы консистентности и задержка отличаются от Workers KV. Запрос из Lambda@Edge до таблицы проходит через сеть к региональному endpoint. Их нельзя объединять общим обещанием «мгновенное глобальное чтение и eventual запись».
 
-Выбор зависит от частоты записи, допустимой устарелости, близости данных к коду и требований к транзакциям. [Модель Workers KV](https://developers.cloudflare.com/kv/concepts/how-kv-works/) описана отдельно от гарантий DynamoDB.
+В Workers KV другой POP временно может вернуть `light`. В DynamoDB результат зависит от режима Global Tables.
+
+- **MREC** реплицирует асинхронно. Даже `GetItem` с `ConsistentRead=true` в другой реплике может вернуть `light`, пока туда не дошла запись `dark`. `TransactWriteItems` и `TransactGetItems` атомарны в регионе выполнения. Записи из одной транзакции могут стать видимыми в другом регионе по отдельности. [DynamoDB MREC](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/global-tables-mrec.html).
+- **MRSC** синхронно реплицирует запись как минимум в один другой участвующий регион до подтверждения. Успешный `GetItem` с `ConsistentRead=true` в любой реплике вернёт `dark`, если ключ больше не менялся. По умолчанию чтения остаются eventually consistent. `TransactWriteItems` и `TransactGetItems` в MRSC недоступны. [DynamoDB MRSC](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/global-tables-mrsc.html).
+
+Выбор зависит от частоты записи, допустимой устарелости, близости данных к коду и требований к транзакциям. [Модель Workers KV](https://developers.cloudflare.com/kv/concepts/how-kv-works/).
 
 ## Q14. (!) Какие ограничения у edge-runtime?
 
 ```text
 CloudFront Functions: viewer request, JavaScript runtime 2.0, flat-rate Pro.
 Функция опубликована, continuous deployment выключен. В дистрибуции настроен origin auth.
-Для сравнения: Lambda@Edge с Node.js и Cloudflare Workers с compatibility date 2026-08-04.
+Для сравнения берут Lambda@Edge с Node.js и Cloudflare Workers с compatibility date 2026-08-04.
+У Worker стандартная конфигурация этой даты, compatibility_flags = [].
 Какие сетевые вызовы и файловые операции доступны в этих средах?
 ```
 
@@ -255,7 +277,31 @@ CloudFront Functions: viewer request, JavaScript runtime 2.0, flat-rate Pro.
 
 - **CloudFront Functions** выполняются на viewer-событиях. На JavaScript runtime 2.0 с подходящим тарифом (например, flat-rate Pro) можно сделать до одного сетевого вызова за исполнение обработчика. `cf.fetch()` и `cf.beacon()` используют общую квоту. Цель задаётся ID настроенного origin той же дистрибуции и путём. Например, `cf.fetch()` может прочитать ответ от `auth` по пути `/status`, если весь ответ получен в пределах 1 секунды и укладывается в квоты. Вторая попытка в том же исполнении превышает лимит. `TestFunction` и вкладка Test в консоли дают `TypeError` при сетевом вызове. Дистрибуции с continuous deployment не поддерживают эти вызовы. Файлового API нет. [Сетевые вызовы](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/helper-functions-network-calls.html) · [Квоты](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/cloudfront-limits.html#limits-cloudfront-functions-network-calls) · [Тарифы](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/flat-rate-pricing-plan.html).
 - **Lambda@Edge** поддерживает сеть и файловый доступ в пределах своих квот, включая временную запись в `/tmp` среды исполнения. Вызов на `origin request` происходит только при отправке запроса к origin за ответом. [Сравнение AWS](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/edge-functions-choosing.html) · [Временное хранилище Lambda](https://docs.aws.amazon.com/lambda/latest/dg/configuration-ephemeral-storage.html) · [События CloudFront](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/lambda-cloudfront-trigger-events.html).
-- **Cloudflare Workers** предоставляют веб-API и исходящие TCP-сокеты. При включённой Node.js-совместимости `node:fs` работает с виртуальной ФС в памяти. Для compatibility date с `2026-08-04` Node.js-совместимость включена по умолчанию. Для дат с `2025-09-01` до этой границы достаточно включить `nodejs_compat`. Для более ранней даты дополнительно нужен `enable_nodejs_fs_module`. Флаг `disable_nodejs_fs_module` отключает модуль. Файлы `/bundle` доступны только для чтения. `/tmp` доступен для записи и изолирован на время одного запроса. Доступ к обычной ФС хоста и произвольным процессам ОС отсутствует. [Workers limits](https://developers.cloudflare.com/workers/platform/limits/) · [TCP sockets](https://developers.cloudflare.com/workers/runtime-apis/tcp-sockets/) · [Виртуальная файловая система Workers](https://developers.cloudflare.com/workers/runtime-apis/nodejs/fs/).
+- **Cloudflare Workers** предоставляют веб-API и исходящие TCP-сокеты. При включённой Node.js-совместимости `node:fs` работает с виртуальной ФС в памяти. Для compatibility date с `2026-08-04` Node.js-совместимость включена по умолчанию. Для дат с `2025-09-01` до этой границы достаточно включить `nodejs_compat`. Для более ранней даты дополнительно нужен `enable_nodejs_fs_module`. Флаг `disable_nodejs_fs_module` отключает модуль. Для отключения всей Node.js-совместимости на датах с `2026-08-04` применяют `no_nodejs_compat` и `no_nodejs_compat_v2`. [Флаги совместимости Workers](https://developers.cloudflare.com/workers/configuration/compatibility-flags/#nodejs-compatibility-flag). Файлы `/bundle` доступны только для чтения. `/tmp` доступен для записи и изолирован на время одного запроса. Доступ к обычной ФС хоста и произвольным процессам ОС отсутствует. [Workers limits](https://developers.cloudflare.com/workers/platform/limits/) · [TCP sockets](https://developers.cloudflare.com/workers/runtime-apis/tcp-sockets/) · [Виртуальная файловая система Workers](https://developers.cloudflare.com/workers/runtime-apis/nodejs/fs/).
+
+В конфигурации CloudFront из условия сервис `auth` сообщает о готовности ответом `200` с телом `ready`. При таком ответе функция пропускает viewer-запрос дальше. Для другого ответа или исключения при сетевом вызове, включая таймаут, функция возвращает 503. Пример использует один вызов и читает тело ответа.
+
+```js
+import cf from 'cloudfront';
+
+async function handler(event) {
+  try {
+    const response = await cf.fetch('/status', {
+      originId: 'auth',
+      includeBody: true
+    });
+    if (response.status === 200 && await response.text() === 'ready') {
+      return event.request;
+    }
+  } catch (error) {
+    console.log('Readiness check failed: ' + error.name);
+  }
+
+  return { statusCode: 503, statusDescription: 'Service Unavailable' };
+}
+```
+
+[CloudFront Functions, сетевые вызовы и обработка ошибок](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/helper-functions-network-calls.html#network-calls-fetch).
 
 <a id="q15-что-с-cold-start-на-edge"></a>
 
@@ -304,7 +350,9 @@ Workers поддерживают встроенные логи, tail для жи
 
 Публикацию и распространение кода по сети надо отличать от выбора доли трафика. В Workers версия фиксирует код и конфигурацию, а deployment направляет трафик на одну или две версии; Cloudflare поддерживает gradual deployment, version affinity и rollback. В первом сценарии можно загрузить v2 через `wrangler versions upload` и назначить доли 95% на v1 и 5% на v2 через `wrangler versions deploy`. В пределах одного deployment каждому ID Durable Object назначена одна версия. Worker v1 может обратиться к объекту с кодом v2, поэтому интерфейсы вызовов и формат данных должны работать в обе стороны. Доли задаются в deployment. Список `routes` задаёт маршруты. [Gradual deployments с Durable Objects](https://developers.cloudflare.com/workers/versions-and-deployments/gradual-deployments/with-durable-objects/).
 
-Ожидающее изменение жизненного цикла класса, например переименование через `migrations`, применяют отдельным `wrangler deploy` со 100% трафика. Релиз с таким изменением нельзя загрузить для gradual deployment. Это ограничение действует и для изменений жизненного цикла через декларативный `exports`. После применения Cloudflare блокирует rollback к версии до этого изменения. При обычном обновлении кода rollback создаёт деплой, который направляет 100% трафика Worker на выбранную допустимую версию по мере распространения конфигурации. Данные в подключённых хранилищах остаются в текущем состоянии. [Версии и деплои Workers](https://developers.cloudflare.com/workers/versions-and-deployments/) · [Ограничения rollback](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/#bindings).
+Ожидающее изменение жизненного цикла класса, например переименование через `migrations`, применяют отдельным `wrangler deploy` со 100% трафика. Загрузка версии и назначение долей выполняются отдельно для релизов, которым не требуется такой шаг. Эти операции не применяют ожидающую миграцию. В Wrangler до `4.131.0` команда `wrangler versions upload` в этом сценарии может вернуть `10211`. Отдельный деплой со 100% трафика нужен и для изменения жизненного цикла через декларативный `exports`. После применения переименования Cloudflare отклонит rollback к v1, опубликованной до миграции. [Cloudflare, gradual deployment и миграции](https://developers.cloudflare.com/workers/versions-and-deployments/gradual-deployments/#durable-objects) · [Ограничения rollback](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/#bindings).
+
+При обычном обновлении кода rollback создаёт деплой, который направляет 100% трафика Worker на выбранную допустимую версию по мере распространения конфигурации. Данные в подключённых хранилищах остаются в текущем состоянии. [Версии и деплои Workers](https://developers.cloudflare.com/workers/versions-and-deployments/).
 
 При переименовании работающего класса через декларативный `exports` указатель namespace и код Worker могут стать видимыми в разном порядке. В этот промежуток возможны ошибки вызова. Cloudflare описывает три деплоя. Сначала опубликуйте одну реализацию класса под обоими именами, оставив конфигурацию `exports` прежней. Затем примените переименование в `exports`, пока оба имени доступны в коде. После полного распространения второго деплоя удалите старый псевдоним из кода и опубликуйте его. [Cloudflare, переименование без перерыва в работе](https://developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/#avoid-downtime-during-a-rename).
 
