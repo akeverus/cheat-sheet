@@ -103,6 +103,7 @@ externalApi.request(callbackResult::complete, callbackResult::completeExceptiona
 | `*Async` с `Executor` | Указанный исполнитель |
 
 ```java
+// Обычный CompletableFuture в Java 26.
 CompletableFuture.supplyAsync(() -> "data")
     .thenApply(s -> s.toUpperCase())
     .thenApplyAsync(s -> s + "!", executor)
