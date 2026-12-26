@@ -619,21 +619,52 @@ PostgreSQL 17. pg_stat_statements включён, счётчики не сбра
 вызовы B и запросы, ожидающие прямо сейчас. Доступ к диагностике авторизован.
 ```
 
-Суммарно A занимает 160 с, B 9 с. A приоритетен по суммарному серверному времени, B по средней длительности отдельного вызова. Среднее за интервал считайте как `Δtotal_exec_time / Δcalls`. Сбор ведётся накопительно в разрезе БД, пользователя, queryid и признака top-level. Проверяйте потерю строк агрегатов и сбросы. Расширение требует `shared_preload_libraries` и `CREATE EXTENSION` в БД, где нужен SQL-интерфейс.
+За десять минут A занял 20 000 × 8 мс = 160 с, B занял 10 × 900 мс = 9 с. Если цель в том, чтобы сократить суммарное время выполнения, начните с A. У B выше среднее время вызова. Из среднего нельзя узнать, какие именно вызовы были медленными.
+
+**Вклад за интервал.** На одном сервере в одной диагностической сессии с автоматической фиксацией снимите все доступные ключи в начале и в конце интервала. Для сравнения запросов других пользователей нужны права на чтение их `queryid`, например роль `pg_read_all_stats`. В примере используется версия расширения `pg_stat_statements` из PostgreSQL 17 с полем `stats_since`. Для работы расширения нужны загрузка через `shared_preload_libraries` и установка SQL-интерфейса через `CREATE EXTENSION` в диагностической базе.
 
 ```sql
-SELECT dbid, userid, queryid, toplevel, calls, total_exec_time,
-       mean_exec_time, rows, shared_blks_hit, shared_blks_read
-FROM pg_stat_statements
-ORDER BY total_exec_time DESC LIMIT 20;
+CREATE TEMP TABLE snap_start AS
+SELECT dbid, userid, queryid, toplevel, stats_since, calls, total_exec_time
+FROM pg_stat_statements;
 
-SELECT pid, clock_timestamp() - query_start AS duration, wait_event_type, wait_event
-FROM pg_stat_activity
-WHERE state = 'active' AND pid <> pg_backend_pid()
-  AND query_start < clock_timestamp() - interval '5 seconds';
+-- Через 10 минут в той же сессии
+CREATE TEMP TABLE snap_end AS
+SELECT dbid, userid, queryid, toplevel, stats_since, calls, total_exec_time
+FROM pg_stat_statements;
+
+WITH delta AS (
+    SELECT dbid, userid, queryid, toplevel,
+           e.calls - s.calls AS n,
+           e.total_exec_time - s.total_exec_time AS elapsed_ms
+    FROM snap_start s JOIN snap_end e USING (dbid, userid, queryid, toplevel)
+    WHERE e.stats_since = s.stats_since
+      AND e.calls > s.calls
+      AND e.total_exec_time >= s.total_exec_time
+)
+SELECT dbid, userid, queryid, toplevel, n, elapsed_ms, elapsed_ms / n AS mean_ms
+FROM delta
+ORDER BY elapsed_ms DESC, dbid, userid, queryid, toplevel
+LIMIT 20;
 ```
 
-Значения первого запроса сохраняйте для расчёта дельт. Второй запрос показывает текущие активные операции и ожидания, в том числе блокировки. Slow log с `log_min_duration_statement` и APM помогают найти отдельный вызов, его контекст и хвост распределения. Для MySQL 8.0 похожие задачи решают slow query log и агрегаты Performance Schema. Учитывайте параметры доступа и объём логов, не отправляйте чувствительный SQL во внешние визуализаторы.
+Проверьте порядок действий на 22 ключах. У двадцати старых запросов было и осталось по 1 000 с. У A счётчик вырос с 1 до 161 с, у B с 1 до 10 с. По накопленному времени оба дважды оказались бы за пределами первой двадцатки. По приросту A занимает первое место, B второе.
+
+Запрос ранжирует только сопоставимые ключи с завершёнными вызовами. Новый или вытесненный ключ отсутствует в одном из снимков. При сбросе или повторном создании записи может измениться `stats_since`, даже если новые значения уже превысили старые. Проверьте такие строки отдельно через `FULL JOIN` по тем же четырём полям. Без подтверждения непрерывности сбора нельзя подставлять ноль вместо неизвестного начала или считать рейтинг полным.
+
+**Текущие ожидания.** В отдельном запросе посмотрите, какие активные процессы сейчас ждут события.
+
+```sql
+SELECT pid, statement_timestamp() - query_start AS query_age,
+       wait_event_type, wait_event
+FROM pg_stat_activity
+WHERE state = 'active' AND wait_event IS NOT NULL
+  AND pid <> pg_backend_pid();
+```
+
+`query_age` показывает возраст запроса. Длительность самого ожидания по нему определить нельзя. Чтобы оставить только долгие запросы среди ожидающих, добавьте `AND query_start < statement_timestamp() - interval '5 seconds'`. Так вы потеряете запрос, который стартовал две секунды назад и уже ждёт блокировку. Если нужны все долгие активные запросы, замените условие `wait_event IS NOT NULL` фильтром возраста. [PostgreSQL 17: pg_stat_activity](https://www.postgresql.org/docs/17/monitoring-stats.html#MONITORING-PG-STAT-ACTIVITY-VIEW)
+
+**Отдельные вызовы B.** Сопоставьте записи журнала медленных запросов с трассировками APM. При `log_min_duration_statement = '500ms'` завершившийся оператор длительностью 900 мс попадёт в журнал, а при пороге 1 с этот вызов можно пропустить. Для MySQL 8.0 похожие задачи решают slow query log и агрегаты Performance Schema. Учитывайте параметры доступа и объём логов, не отправляйте чувствительный SQL во внешние визуализаторы.
 
 ```sql
 LOAD 'auto_explain';
