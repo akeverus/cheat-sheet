@@ -160,7 +160,8 @@ public PaymentResult processPayment(PaymentRequest req) throws IOException, Time
 
 ```text
 Spring Retry 2.0.12. Вызванный через прокси метод
-PaymentResult processPayment(PaymentRequest req) исчерпал попытки на IOException.
+PaymentResult processPayment(PaymentRequest req) throws IOException, TimeoutException
+исчерпал попытки на IOException.
 Провайдер дедуплицирует платёж по неизменному ID. Recovery для IOException разрешён.
 У @Retryable параметр recover не задан. В том же классе ровно два @Recover:
 PaymentResult recoverIo(IOException e, PaymentRequest req)
@@ -171,9 +172,9 @@ PaymentResult recoverGeneral(Exception e, PaymentRequest req)
 
 **Сигнатура обработчика в Spring Retry 2.0.x:**
 - метод – в **том же классе**, что и `@Retryable`
-- **первый аргумент**, если он есть, принимает исключение подходящего типа. Обработчик без параметра `Throwable` может служить запасным вариантом
+- параметр исключения **необязателен**. Если он есть, он идёт первым и имеет тип `Throwable` или подходящий подтип
 - **возвращаемый тип совпадает** с типом `@Retryable`-метода – иначе результат некуда вернуть
-- после исключения можно принять аргументы исходного вызова в том же порядке, включая только начальную часть списка
+- аргументы исходного вызова идут в исходном порядке. Можно взять только начало списка. Например, при выборе без имени `@Recover PaymentResult fallback(PaymentRequest req)` служит запасным вариантом, если нет подходящего обработчика с исключением
 
 ```java
 @Recover
@@ -226,6 +227,8 @@ backOff.setInitialInterval(1000);
 backOff.setMultiplier(2.0);
 backOff.setMaxInterval(10000);
 ```
+
+**Проверка дедлайна.** Пусть каждая из семи попыток занимает ровно 2 с, других затрат нет. Успеет ли клиент за 30 с? Паузы суммарно занимают `1 + 2 + 4 + 8 + 10 + 10 = 35` с, весь цикл занимает 49 с. Пятая попытка заканчивается на 25-й секунде. Шестая началась бы на 35-й. Перед очередной паузой проверьте, хватит ли остатка на неё и сам вызов. `maxDelay` ограничивает одну паузу.
 
 ## Q6. Что такое RetryTemplate и когда его использовать?
 
@@ -522,6 +525,8 @@ class RecordListener {
 
 Используйте стабильный идентификатор единицы работы, например topic, partition и offset для Kafka. Kafka key обычно не уникален для записи. Локальный `RetryContextCache` сам по себе не переносит счётчик между процессами или через перезапуск. Для non-transactional контейнера Spring Kafka есть `DefaultErrorHandler` с `BackOff`. Для транзакционного сценария отдельно настраивают обработку после отката. [Spring Kafka 3.3: обработка ошибок](https://docs.spring.io/spring-kafka/reference/3.3/kafka/annotation-error-handling.html)
 
+**Сравните с Q8.** Пусть после третьей ошибки обращения идут через 1 и 2 с от неё. В обоих сценариях ключ внутри серии постоянен, контейнер продолжает доставку, обработчик всегда завершается ошибкой. В Q8 оба обращения попадут на разомкнутую цепь, всего будет три вызова шлюза. Здесь четвёртая доставка удалит контекст, а пятая начнёт новую серию. Суммарно обработчик выполнится четыре раза.
+
 ## Q13. Как добавить метрики и логирование через RetryListener?
 
 ```text
@@ -576,16 +581,23 @@ public RetryTemplate retryTemplate(MeterRegistry meterRegistry) {
 
 После ошибки и успеха `onError` увеличит счётчик один раз, а `close` получит `t == null` и запишет `success` с одной ошибкой. Если политика остановится после одной ошибки, число ошибок будет таким же, но `close` получит исключение и запишет `failure`. При успешном `RecoveryCallback` проверяйте отдельно `RetryContext.RECOVERED`. В этом случае `t` может содержать ошибку последней попытки, хотя клиент получил запасной результат.
 
+**Что считать в журнале?** В Q10 один клиентский вызов приводит к двум транзакциям, первая откатывается. В Q11 с Framework 7.0 одна внешняя подписка приводит к двум GET. Здесь последовательность `open → onError → onSuccess → close` описывает одну успешную операцию. Во всех трёх случаях счётчик ошибок отдельных попыток завысил бы число отказов, видимых клиенту.
+
 ## Q14. Как настроить разные retry-политики для разных методов?
 
 ```text
-Два идемпотентных метода одного Spring-бина в Spring Retry 2.0.12. syncData должен
-повторяться при IOException до пяти попыток с растущей паузой.
-getQuote должен повторяться при ServiceUnavailableException до двух
-попыток с фиксированной паузой. Методы вызываются через прокси.
+Java 21, Spring Retry 2.0.12, @EnableRetry. Два идемпотентных метода одного бина
+вызываются по отдельности через прокси. Нет @Recover и внешних повторов.
+Каждая попытка вызывает клиент один раз и передаёт исключение без обёртки.
+syncData вызывает void sync() throws java.io.IOException.
+Повтор только при IOException, всего до пяти попыток. Первая пауза 2000 мс,
+каждая следующая в 1,5 раза длиннее предыдущей, без случайного разброса.
+getQuote вызывает QuoteResponse quote(). ServiceUnavailableException в этом
+примере наследует RuntimeException. Повтор только при ServiceUnavailableException,
+всего до двух попыток с фиксированной паузой 500 мс. Лимиты включают первый вызов.
 ```
 
-Самый прямой способ – навесить `@Retryable` со своими параметрами на каждый метод отдельно. Политика срабатывает «по месту»: для разных операций – разное число попыток, свой набор исключений и свой backoff.
+Задайте фильтр, число попыток и паузу на каждом методе. В этих фрагментах `client` передан сервису через конструктор. Метод `syncData` пробрасывает проверяемое исключение клиента. Поэтому в Java ему нужен `throws IOException`. Аннотация `retryFor` влияет на решение прокси после ошибки и не заменяет объявление исключения. [JLS 21, раздел 11.2.3](https://docs.oracle.com/javase/specs/jls/se21/html/jls-11.html#jls-11.2.3)
 
 ```java
 @Retryable(
@@ -593,28 +605,46 @@ getQuote должен повторяться при ServiceUnavailableException 
     maxAttempts = 5,
     backoff = @Backoff(delay = 2000, multiplier = 1.5)
 )
-public void syncData() { ... }
+public void syncData() throws IOException {
+    client.sync();
+}
 
 @Retryable(
-    retryFor = {ServiceUnavailableException.class},
+    retryFor = ServiceUnavailableException.class,
     maxAttempts = 2,
     backoff = @Backoff(delay = 500)
 )
-public QuoteResponse getQuote() { ... }
+public QuoteResponse getQuote() {
+    return client.quote();
+}
 ```
 
-Если у большинства методов класса политика одинаковая, её можно вынести на **уровень класса**. Аннотация метода задаёт собственную политику целиком. Например, `@Retryable(maxAttempts = 5)` на методе не наследует классовый `retryFor`, поэтому нужный фильтр следует повторить:
+При пяти `IOException` подряд клиент получит пять обращений с четырьмя паузами `[2000, 3000, 4500, 6750]` мс. После последнего отказа вызывающий сразу получит пятую ошибку. Для `getQuote` две последовательные `ServiceUnavailableException` дадут два обращения с одной паузой 500 мс. Если любой из методов сразу бросит `IllegalArgumentException` без причины, он завершится после одного обращения. Сам по себе `throws` не задаёт фильтр. Пара `delay` и большего `maxDelay` без множителя допускает случайное уменьшение следующей паузы. [Spring Retry 2.0.12, Backoff](https://docs.spring.io/spring-retry/docs/2.0.12/apidocs/org/springframework/retry/annotation/Backoff.html)
+
+Общие настройки можно вынести на класс. Пусть у `DataClient` методы `fetchData` и `fetchCriticalData` возвращают `Data` и объявляют `throws IOException`.
+
 ```java
 @Service
 @Retryable(retryFor = IOException.class, maxAttempts = 3)
 public class ExternalApiService {
+    private final DataClient client;
 
-    public Data fetchData() { ... }      // унаследует class-level retry
+    public ExternalApiService(DataClient client) {
+        this.client = client;
+    }
+
+    public Data fetchData() throws IOException {
+        return client.fetchData();
+    }
 
     @Retryable(retryFor = IOException.class, maxAttempts = 5)
-    public Data fetchCriticalData() { ... }
+    public Data fetchCriticalData() throws IOException {
+        return client.fetchCriticalData();
+    }
 }
 ```
+
+При непрерывных `IOException` через прокси `fetchData` выполнится три раза, `fetchCriticalData` пять. Аннотация метода целиком заменяет политику класса. Если на методе оставить только `@Retryable(maxAttempts = 5)`, фильтр класса потеряется и повтор станет возможен также при `IllegalArgumentException`.
 
 ## Q15. Что произойдёт, если @Recover выбросит исключение?
 
@@ -694,6 +724,31 @@ class PaymentServiceTest {
 ```
 
 Тест предполагает `@EnableRetry` в конфигурации приложения, `PaymentService` с политикой Q3, обработчик для `IOException` из Q4 и конструктор тестовой заявки по ID. Единственный тестовый бин `Sleeper` заменяет ожидание, сохраняя работу аннотационного advice. Для отдельного теста программной политики можно вызвать `RetryTemplate` без backoff. [Spring Retry RetryConfiguration 2.0.12](https://github.com/spring-attic/spring-retry/blob/v2.0.12/src/main/java/org/springframework/retry/annotation/RetryConfiguration.java)
+
+**Проверка пауз из Q14.** В отдельном тестовом контексте заведите список `List<Long> pauses = new ArrayList<>()` и верните из единственного бина `Sleeper` ссылку `pauses::add`. Перед каждым опытом очистите список и заново настройте мок `sync()` на две `IOException` и успех. Сравните три отдельных запуска.
+
+- Вызов `syncData` через прокси даст три обращения, паузы `[2000, 3000]` мс и успех.
+- Вызов `this.syncData()` внутри метода без политики даст одно обращение, пустой список и первую `IOException`.
+- Для явного цикла в том же объекте передайте запись пауз самой политике. Снова получится три обращения и `[2000, 3000]` мс.
+
+```java
+ExponentialBackOffPolicy backoff = new ExponentialBackOffPolicy();
+backoff.setInitialInterval(2000);
+backoff.setMultiplier(1.5);
+backoff.setMaxInterval(30000);
+backoff.setSleeper(pauses::add);
+RetryTemplate template = RetryTemplate.builder()
+    .maxAttempts(5)
+    .retryOn(IOException.class)
+    .customBackoff(backoff)
+    .build();
+template.execute(ctx -> {
+    client.sync();
+    return null;
+});
+```
+
+**Проверка эффекта платежа.** В локальной модели провайдер записал платёж `P7`, но первый ответ потерялся. Без гарантии дедупликации сделайте одну отправку и запросите статус. В другом опыте провайдер атомарно сохраняет результат для того же ID и данных на весь срок повторов. Если второй ответ дошёл, проверьте две отправки `P7`, одно списание и отсутствие recovery. Если потеряны все три ответа, обработчик из Q4 вернёт `pending`. Клиенту по-прежнему нужна сверка, даже когда в журнале мока видно одно списание.
 
 ## Q17. Чем Spring Retry отличается от Resilience4j?
 
