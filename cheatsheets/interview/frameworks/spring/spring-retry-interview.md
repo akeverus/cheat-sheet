@@ -15,19 +15,19 @@ aliases:
 prerequisites:
   - "[[spring-retry]]"
 next: []
-updated: "2026-05-15"
+updated: "2026-12-26"
 ---
 # Вопросы на собеседовании: `Spring Retry`
 
-`Spring Retry` – библиотека автоматического повтора неудавшихся операций. Предоставляет аннотационный (`@Retryable`/`@Recover`) и программный (`RetryTemplate`) API. Основные примеры относятся к Spring Retry 2.0.x. Для подключения и тестов используется Spring Boot 3.5 / Spring Framework 6.2. Встроенный retry Spring Framework 7.0 рассматривается отдельно.
+`Spring Retry` – библиотека автоматического повтора неудавшихся операций. Предоставляет аннотационный (`@Retryable`/`@Recover`) и программный (`RetryTemplate`) API. Основные примеры относятся к Spring Retry 2.0.12. Для подключения и тестов используется Spring Boot 3.5 / Spring Framework 6.2. Встроенный retry Spring Framework 7.0 рассматривается отдельно.
 
-Дата последнего обновления: 2026-04-20
+Дата последнего обновления: 2026-12-26
 
 ## Полезные ссылки
 
 ### Официальная документация
 
-- [Spring Retry GitHub](https://github.com/spring-projects/spring-retry) — официальный репозиторий с документацией
+- [Spring Retry GitHub](https://github.com/spring-projects/spring-retry) – официальный репозиторий с документацией
 - [Spring Retry 2.0.12 API](https://docs.spring.io/spring-retry/docs/2.0.12/apidocs/)
 - [Resilience Features в Spring Framework 7.0](https://docs.spring.io/spring-framework/reference/7.0/core/resilience.html)
 
@@ -64,22 +64,24 @@ updated: "2026-05-15"
 ## Q1. (!) Что такое Spring Retry и для каких задач он предназначен?
 
 ```text
-Операция A один раз получает HTTP 503, затем ресурс восстанавливается.
-Операция B каждый раз получает ошибку валидации для тех же данных.
-Операция C отправляет платёж, затем клиент получает таймаут, а статус списания неизвестен.
+Есть время на один повтор после паузы. Клиент преобразует HTTP 503 в исключение.
+A читает каталог через GET без побочных эффектов. Первый ответ 503, затем сервис доступен.
+B каждый раз получает ошибку валидации для тех же данных.
+C отправляет платёж и получает таймаут. Статус списания неизвестен.
+Провайдер не гарантирует дедупликацию. Какую операцию можно автоматически повторить?
 ```
 
-`Spring Retry` — библиотека, которая автоматически повторяет операцию, если та упала с заданным исключением. Идея простая: при сбое метод вызывается заново — заданное число раз и с настраиваемой паузой между попытками. Это закрывает класс **временных (transient) сбоев**, которые проходят сами собой и не требуют вмешательства человека.
+`Spring Retry` повторяет вызов при заданных исключениях с ограничением числа попыток и настраиваемой паузой. Может ли следующий вызов дать другой результат? Допустимо ли повторно выполнить операцию, если предыдущий вызов уже подействовал?
 
-**Где это уместно** — когда ошибка с высокой вероятностью пропадёт при повторе:
+В A повторное чтение после восстановления каталога безопасно. В B нужно исправить входные данные. В C таймаут оставляет исход неизвестным. Сначала запросите статус платежа по идентификатору операции. Даже если статус пока недоступен, это ещё не подтверждает отсутствие списания. [RFC 9110, раздел 9.2.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2)
+
+**Где это уместно** – когда ошибка с высокой вероятностью пропадёт при повторе:
 - HTTP-обращения к нестабильным внешним API
 - сетевые вызовы с временными ошибками (таймауты, 5xx)
 - операции с БД при дедлоках или `OptimisticLockException`
 - чтение из очередей (Kafka, JMS)
 
-Ключевое слово – **временный**: повторять имеет смысл только то, что может починиться само (сеть моргнула, соседняя транзакция отпустила блокировку). Повтор запроса с неизменными невалидными данными обычно бессмысленен. Допустимость повтора для HTTP-статуса зависит от контракта ресурса и запроса.
-
-Перед повтором операции с побочным эффектом проверьте её идемпотентность. Например, при таймауте платёж мог уже пройти. Без ключа идемпотентности повторная отправка может создать второе списание.
+Для записи важен контракт сервера. Один и тот же ключ с теми же данными должен обозначать одну операцию на всём интервале повторов. Само наличие заголовка с ключом этого не гарантирует.
 
 В Spring Retry есть также базовый circuit breaker (Q8). Для ограничения скорости и изоляции нагрузки см. [Resilience4j](resilience4j-interview.md).
 
@@ -102,7 +104,7 @@ org.springframework.retry.annotation.Retryable к методу Spring-бина.
 </dependency>
 ```
 
-Аннотационный подход требует `@EnableRetry` — именно эта аннотация включает AOP-инфраструктуру, которая обрабатывает `@Retryable`:
+Аннотационный подход требует `@EnableRetry` – именно эта аннотация включает AOP-инфраструктуру, которая обрабатывает `@Retryable`:
 ```java
 @Configuration
 @EnableRetry
@@ -121,9 +123,14 @@ public Data readData() throws IOException {
     return gateway.read();
 }
 
-// Spring Retry 2.0.x, вызов через прокси, gateway.read() всегда выбрасывает IOException.
+// Spring Retry 2.0.12, @EnableRetry, один вызов readData через прокси.
+// gateway.read() только читает и каждый раз бросает новую IOException с номером вызова.
 // Обработчика @Recover и внешнего повтора нет.
 ```
+
+Прокси вызовет `readData` трижды. Клиент получит третью `IOException`. Параметр `maxAttempts` включает первый вызов, поэтому между попытками будет две паузы.
+
+Для платежа нужна дополнительная гарантия. Неизменяемый `PaymentRequest` содержит уникальный ID операции, созданный до входа в прокси. Шлюз передаёт этот ID как ключ идемпотентности при каждом вызове. Провайдер атомарно исключает повторное списание по ключу с теми же данными, включая параллельные обращения, и хранит результат дольше всего периода повторов.
 
 ```java
 @Retryable(
@@ -133,17 +140,17 @@ public Data readData() throws IOException {
     backoff = @Backoff(delay = 1000, multiplier = 2.0, maxDelay = 10000)
 )
 public PaymentResult processPayment(PaymentRequest req) throws IOException, TimeoutException {
-    return gateway.charge(req);
+    return gateway.charge(req); // ключ операции берётся из req.getId()
 }
 ```
 
-`@Retryable` — это AOP-обёртка: при вызове метода прокси ловит исключение, и если оно подходит под фильтр — вызывает метод заново, выдерживая паузу из `backoff`.
+`@Retryable` – это AOP-обёртка: при вызове метода прокси ловит исключение, и если оно подходит под фильтр – вызывает метод заново, выдерживая паузу из `backoff`.
 
 **Параметры:**
 - `retryFor` – какие исключения повторять (бывший `value`); при непустом списке он ограничивает набор типов для повтора
 - `noRetryFor` – типы, для которых повторы исключены (бывший `exclude`). При пересечении иерархий классификация учитывает конкретность типа
-- `maxAttempts` — максимум попыток **включая первую** (по умолчанию 3). То есть `maxAttempts = 3` — это один обычный вызов плюс два повтора, а не три повтора
-- `backoff` — пауза между попытками (см. Q5)
+- `maxAttempts` – максимум попыток **включая первую** (по умолчанию 3). То есть `maxAttempts = 3` – это один обычный вызов плюс два повтора, а не три повтора
+- `backoff` – пауза между попытками (см. Q5)
 
 В обычном stateless-вызове без recovery вызывающий получает последнее исключение. При доступном `@Recover` результат может прийти из него. `noRetryFor` отключает повторы для типа, но разрешает recovery. `notRecoverable` исключает recovery для типа, а в сочетании с `noRetryFor` исключение уходит вызывающему после первой неудачной попытки. [Spring Retry @Retryable](https://docs.spring.io/spring-retry/docs/2.0.12/apidocs/org/springframework/retry/annotation/Retryable.html)
 
@@ -152,41 +159,35 @@ public PaymentResult processPayment(PaymentRequest req) throws IOException, Time
 ## Q4. (!) Что такое @Recover и каковы требования к сигнатуре?
 
 ```text
-Spring Retry 2.0.x. Метод PaymentResult processPayment(PaymentRequest req)
-исчерпал попытки на IOException. В том же классе доступны два @Recover:
+Spring Retry 2.0.12. Вызванный через прокси метод
+PaymentResult processPayment(PaymentRequest req) исчерпал попытки на IOException.
+Провайдер дедуплицирует платёж по неизменному ID. Recovery для IOException разрешён.
+У @Retryable параметр recover не задан. В том же классе ровно два @Recover:
 PaymentResult recoverIo(IOException e, PaymentRequest req)
 PaymentResult recoverGeneral(Exception e, PaymentRequest req)
 ```
 
-`@Recover` даёт запасной результат, если политика закончила попытки и допускает восстановление для этой ошибки. Следующий пример показывает отдельный обработчик для `IOException`.
-
-```java
-@Recover
-public PaymentResult recoverPayment(IOException e, PaymentRequest req) {
-    log.error("Payment failed after retries for {}", req.getId(), e);
-    return PaymentResult.failed("Service unavailable");
-}
-```
+`@Recover` позволяет вернуть запасной результат после исчерпания попыток. Здесь будет вызван `recoverIo`. При выборе без имени `IOException` совпадает с типом ошибки точно, а `Exception` находится на один уровень выше. Если явно задать `@Retryable(recover = "recoverGeneral")`, подойдёт указанный общий метод. [Выбор обработчика в 2.0.12](https://github.com/spring-attic/spring-retry/blob/v2.0.12/src/main/java/org/springframework/retry/annotation/RecoverAnnotationRecoveryHandler.java)
 
 **Сигнатура обработчика в Spring Retry 2.0.x:**
-- метод — в **том же классе**, что и `@Retryable`
+- метод – в **том же классе**, что и `@Retryable`
 - **первый аргумент**, если он есть, принимает исключение подходящего типа. Обработчик без параметра `Throwable` может служить запасным вариантом
-- **возвращаемый тип совпадает** с типом `@Retryable`-метода — иначе результат некуда вернуть
+- **возвращаемый тип совпадает** с типом `@Retryable`-метода – иначе результат некуда вернуть
 - после исключения можно принять аргументы исходного вызова в том же порядке, включая только начальную часть списка
-
-**Как выбирается нужный @Recover.** Recover-методов может быть несколько, и Spring выбирает самый специфичный по типу исключения при обычном выборе без явно заданного имени. Для `IOException` сработает recover с параметром `IOException`, а не общий с `Exception`.
 
 ```java
 @Recover
-public PaymentResult recoverIOException(IOException e, PaymentRequest req) {
-    return PaymentResult.retry();          // специфичный
+public PaymentResult recoverIo(IOException e, PaymentRequest req) {
+    return PaymentResult.pending(req.getId());
 }
 
 @Recover
 public PaymentResult recoverGeneral(Exception e, PaymentRequest req) {
-    return PaymentResult.failed("error"); // общий fallback
+    return PaymentResult.needsReview(req.getId());
 }
 ```
+
+Оба обработчика сохраняют ID для сверки. В этом контракте `pending` означает, что статус нужно уточнить, а `needsReview` передаёт случай на ручную проверку. Потеря ответа не доказывает отказ платежа.
 
 Если recovery-обработчик настроен, но подходящую сигнатуру выбрать не удалось, возможен `ExhaustedRetryException` с исходным исключением в качестве причины. Встроенный `@Retryable` Framework 7.0 не использует `@Recover` библиотеки Spring Retry. [Spring Retry @Recover](https://docs.spring.io/spring-retry/docs/2.0.12/apidocs/org/springframework/retry/annotation/Recover.html)
 
@@ -210,7 +211,7 @@ Backoff – это пауза между попытками. Главная за
 // Экспоненциальная с потолком: 1s → 2s → 4s → 8s → 10s → 10s
 @Backoff(delay = 1000, multiplier = 2.0, maxDelay = 10000)
 
-// С джиттером (предотвращает thundering herd)
+// С джиттером (снижает риск thundering herd)
 @Backoff(delay = 1000, multiplier = 2.0, random = true)
 ```
 
@@ -229,18 +230,18 @@ backOff.setMaxInterval(10000);
 ## Q6. Что такое RetryTemplate и когда его использовать?
 
 ```text
-Дан вызов externalApi.call(data) в объекте, созданном через new.
+Spring Retry 2.0.12. Объект создан через new. externalApi.call(data) только читает данные.
 Нужны до трёх попыток при IOException, возрастающие паузы
 и fallbackResult(data) после исчерпания. Политика задаётся в вызывающем коде.
 ```
 
-`RetryTemplate` — программный (императивный) API для retry, без аннотаций и без AOP. Ты сам оборачиваешь нужный код в `execute(...)`, а шаблон управляет попытками и backoff. Это даёт контроль там, где аннотации не работают или негибки.
+`RetryTemplate` – программный (императивный) API для retry, без аннотаций и без AOP. Ты сам оборачиваешь нужный код в `execute(...)`, а шаблон управляет попытками и backoff. Это даёт контроль там, где аннотации не работают или негибки.
 
 **Когда брать `RetryTemplate` вместо `@Retryable`:**
-- retry нужен **не в Spring bean** (utility-метод, лямбда, статический код) — туда AOP-прокси не дотянется
+- retry нужен **не в Spring bean** (utility-метод, лямбда, статический код) – туда AOP-прокси не дотянется
 - политику надо **собирать динамически** в рантайме (число попыток/backoff из конфига)
 - нужен **recover-callback прямо в коде**, а не отдельным `@Recover`-методом
-- нужен **stateful retry** для транзакционных листенеров (Kafka, JMS) — см. Q12
+- нужен **stateful retry** для транзакционных листенеров (Kafka, JMS) – см. Q12
 
 ```java
 @Bean
@@ -265,7 +266,9 @@ retryTemplate.execute(
 ## Q7. Какие RetryPolicy реализации есть в Spring Retry?
 
 ```text
-Spring Retry 2.0.x. Для IOException допустимы три вызова вместе с первым,
+Spring Retry 2.0.12. Три независимых запуска RetryTemplate без внешнего повтора.
+В каждом запуске чтение всегда бросает исключение одного типа.
+Для IOException допустимы три вызова вместе с первым,
 для TimeoutException пять, для IllegalArgumentException только первый.
 Тип исключения виден непосредственно, без обёртки.
 ```
@@ -275,14 +278,14 @@ Spring Retry 2.0.x. Для IOException допустимы три вызова в
 | Политика | Когда продолжать повторы |
 |---|---|
 | `SimpleRetryPolicy` | пока не исчерпано фиксированное число попыток и исключение подходит по типу (дефолт) |
-| `AlwaysRetryPolicy` | всегда, бесконечно — осторожно, легко словить вечный цикл |
+| `AlwaysRetryPolicy` | всегда, бесконечно – осторожно, легко словить вечный цикл |
 | `NeverRetryPolicy` | после первой неудачной попытки повторов нет |
 | `TimeoutRetryPolicy` | пока при проверке политики не истёк таймаут. Выполняющаяся попытка не прерывается |
 | `ExceptionClassifierRetryPolicy` | по-разному в зависимости от типа исключения |
-| `CircuitBreakerRetryPolicy` | как вложенная политика, но с «предохранителем» — см. Q8 |
+| `CircuitBreakerRetryPolicy` | как вложенная политика, но с «предохранителем» – см. Q8 |
 | `CompositeRetryPolicy` | по комбинации нескольких политик (AND/OR-логика) |
 
-`ExceptionClassifierRetryPolicy` особенно полезен, когда одни ошибки заслуживают больше попыток, чем другие, а часть — не заслуживают повтора вовсе:
+`ExceptionClassifierRetryPolicy` особенно полезен, когда одни ошибки заслуживают больше попыток, чем другие, а часть – не заслуживают повтора вовсе:
 
 ```java
 // ExceptionClassifierRetryPolicy
@@ -294,11 +297,15 @@ policy.setPolicyMap(Map.of(
 ));
 ```
 
+Три независимых запуска дадут 3, 5 и 1 вызов соответственно. Внутри одного запуска классификатор хранит контекст для каждого экземпляра политики. Если первые две попытки дают `IOException`, а все последующие дают `TimeoutException`, вторая политика получит первую ошибку на третьем вызове и пятую на седьмом. Общий лимит можно задать через `CompositeRetryPolicy` с классификатором и отдельной `SimpleRetryPolicy` в режиме AND. [Контексты политик в 2.0.12](https://github.com/spring-attic/spring-retry/blob/v2.0.12/src/main/java/org/springframework/retry/policy/ExceptionClassifierRetryPolicy.java)
+
 ## Q8. Что такое CircuitBreakerRetryPolicy?
 
 ```text
-Spring Retry 2.0.x. Последовательные вызовы используют состояние с одним
-ключом. SimpleRetryPolicy(3), openTimeout = 5 с, resetTimeout = 20 с.
+Spring Retry 2.0.12. Один RetryTemplate с неизменным кэшем, без recovery.
+Каждое чтение использует DefaultRetryState("payment-status"). Вызовы последовательны.
+CircuitBreakerRetryPolicy оборачивает SimpleRetryPolicy(3).
+openTimeout = 5 с, resetTimeout = 20 с.
 Три вызова завершились подходящей ошибкой за первые 3 с.
 Что произойдёт с запросами через 1 с и 21 с после третьей ошибки?
 ```
@@ -315,72 +322,82 @@ circuitBreakerPolicy.setResetTimeout(20000);  // закрыть цепь сно�
 RetryTemplate template = new RetryTemplate();
 template.setRetryPolicy(circuitBreakerPolicy);
 
+// Выше однократная настройка. Далее при каждом обращении к общему template:
 PaymentResult result = template.execute(
     ctx -> gateway.readPaymentStatus(paymentId),
     new DefaultRetryState("payment-status")
 );
 ```
 
-**Чем это хуже полноценного CB.** Это упрощённый вариант для несложных случаев: нет состояния HALF_OPEN (пробного полуоткрытия для проверки, ожил ли сервис), нет метрик и нет Spring Boot auto-configuration. Если CB нужен всерьёз — наблюдаемость, HALF_OPEN, настройка через стартер — берите [Resilience4j](resilience4j-interview.md).
+Через 1 с шаблон отклонит обращение до вызова шлюза. Контекст цепи помечен как глобальный (`state.global`), поэтому обработка исчерпания не удалит его из кэша. Через 21 с проверка обнаружит, что с размыкания прошло больше 20 с, создаст новый контекст вложенной политики и допустит чтение. Его успех зависит от шлюза.
 
-В условии вызов через 1 с не дойдёт до операции, а через 21 с операция снова допустима. В этом варианте отдельные вызовы используют один ключ `DefaultRetryState`, поэтому проверяют одно состояние цепи. Обычный `execute(callback)` создаёт новый контекст на вызов. Повторное открытие доступа проверяется при следующем обращении после интервала, фоновый таймер для этого не нужен. [Исходник CircuitBreakerRetryPolicy 2.0.12](https://github.com/spring-attic/spring-retry/blob/v2.0.12/src/main/java/org/springframework/retry/policy/CircuitBreakerRetryPolicy.java)
+Сброс происходит при обращении. Отдельной квоты пробных вызовов `HALF_OPEN` здесь нет. Для такой квоты см. [Resilience4j](resilience4j-interview.md). Обычный `execute(callback)` без ключа начинает каждый вызов с новым контекстом. [CircuitBreakerRetryPolicy](https://github.com/spring-attic/spring-retry/blob/v2.0.12/src/main/java/org/springframework/retry/policy/CircuitBreakerRetryPolicy.java) · [RetryTemplate](https://github.com/spring-attic/spring-retry/blob/v2.0.12/src/main/java/org/springframework/retry/support/RetryTemplate.java)
 
 ## Q9. (!) Как ведёт себя @Retryable при self-invocation?
 
-Потому что `@Retryable` реализован через **Spring AOP proxy**, а внутренний вызов прокси не проходит. Spring оборачивает bean в прокси-объект, и всю retry-логику добавляет именно прокси — снаружи. Когда метод вызывает другой свой же метод через `this.method()`, вызов идёт напрямую по ссылке на реальный объект, минуя прокси. Прокси не видит этот вызов — значит, не видит и исключение, и повторять нечего.
-
-Это ровно та же ловушка, что и с `@Transactional`, и причина у неё одна — proxy-based AOP. Подробнее в [Spring AOP](spring-aop-interview.md).
-
 ```java
+// Spring Retry 2.0.12, @EnableRetry, Spring AOP без weaving.
+// Клиент один раз вызывает process через прокси. Внешнего повтора и @Recover нет.
+// gateway.readStatus только читает и всегда выбрасывает IOException.
 @Service
 public class PaymentService {
+    private final PaymentGateway gateway;
 
-    // Клиент вызывает process через Spring-прокси. gateway.charge выбрасывает IOException.
-    public void process(Payment p) throws IOException {
-        this.retryableMethod(p);
+    public PaymentService(PaymentGateway gateway) { this.gateway = gateway; }
+
+    public PaymentStatus process(String id) throws IOException {
+        return this.retryableMethod(id);
     }
 
-    @Retryable(retryFor = IOException.class)
-    public void retryableMethod(Payment p) throws IOException {
-        gateway.charge(p);
+    @Retryable(retryFor = IOException.class, maxAttempts = 3)
+    public PaymentStatus retryableMethod(String id) throws IOException {
+        return gateway.readStatus(id);
     }
 }
 ```
 
-**Решения** (все сводятся к одному: заставить вызов пройти через прокси):
+Шлюз получит один вызов. Клиент войдёт через прокси в `process`, а внутри объекта `this.retryableMethod(id)` вызовет метод напрямую. Поэтому собственный retry advice внутреннего метода не запустится. Исключение выйдет из `process` и будет видно внешнему advice, если он установлен. Политика на самом `process` повторила бы весь его код. Такую же границу нужно учитывать у `@Transactional`. [Spring AOP](spring-aop-interview.md) · [Self-invocation](https://docs.spring.io/spring-framework/reference/core/aop/proxying.html#_understanding_aop_proxies)
 
-1. **Вынести `@Retryable`-метод в отдельный bean (рекомендуется).** Вызов из другого бина идёт через прокси целевого бина, и retry работает. Это самый чистый вариант — заодно не путаешь обычную логику с retry-обёрткой:
+Вынесите чтение в отдельный бин и внедрите его в вызывающий сервис. При той же последовательности ошибок получится три обращения к шлюзу.
+
 ```java
 @Service
-public class PaymentRetryService {
-    @Retryable(retryFor = IOException.class)
-    public void charge(Payment p) throws IOException { gateway.charge(p); }
+class PaymentReader {
+    private final PaymentGateway gateway;
+
+    PaymentReader(PaymentGateway gateway) { this.gateway = gateway; }
+
+    @Retryable(retryFor = IOException.class, maxAttempts = 3)
+    public PaymentStatus read(String id) throws IOException {
+        return gateway.readStatus(id);
+    }
 }
-```
 
-2. **Self-inject через `@Lazy`** — внедрить ссылку на собственный прокси и звать метод через неё, а не через `this`. `@Lazy` нужен, чтобы разорвать циклическую зависимость бина на самого себя:
-```java
 @Service
-public class PaymentService {
-    @Autowired @Lazy
-    private PaymentService self;
+class PaymentFacade {
+    private final PaymentReader reader;
 
-    public void process(Payment p) throws IOException {
-        self.retryableMethod(p); // через proxy
+    PaymentFacade(PaymentReader reader) { this.reader = reader; }
+
+    public PaymentStatus process(String id) throws IOException {
+        return reader.read(id);
     }
 }
 ```
 
-3. **`RetryTemplate`** — вообще не зависит от AOP, так что проблемы self-invocation у него нет в принципе.
+В существующем классе можно внедрить ссылку на собственный прокси через `@Autowired @Lazy` и вызвать `self.retryableMethod(id)`. Так появляется зависимость бина от себя. Если нужна только локальная граница повтора, вызов `template.execute(ctx -> gateway.readStatus(id))` на настроенном экземпляре `RetryTemplate` позволяет обойтись без AOP.
 
 ## Q10. (!) Как правильно комбинировать @Retryable и @Transactional?
 
 ```text
-Spring Retry 2.0.x. В одном Spring-бине метод помечен @Retryable и
+Spring Retry 2.0.12. В одном Spring-бине метод помечен @Retryable и
 @Transactional. Вызов идёт через прокси, порядок advice стандартный,
 propagation = REQUIRED, внешней транзакции нет. На первом flush
 Spring Data выбрасывает OptimisticLockingFailureException, включённый
-в retryFor. Какая транзакция используется на второй попытке?
+в retryFor. В каждой попытке сущность читают заново в контексте JPA,
+привязанном к транзакции. После чтения версии 7 конкурент записал 8.
+Других изменений нет. При успешной записи версия растёт на единицу.
+Какая транзакция используется на второй попытке?
 ```
 
 Чтобы при каждой попытке заново пройти границу транзакции, retry-interceptor размещают снаружи transaction-interceptor. В Spring Retry 2.0.x порядок `@EnableRetry` по умолчанию равен `Ordered.LOWEST_PRECEDENCE - 1`, а стандартный transaction advice имеет `LOWEST_PRECEDENCE`. При таком порядке, отсутствии внешней транзакции и `REQUIRED` каждая попытка получает собственную транзакцию. Перестановка аннотаций над методом порядок advice не меняет. [Spring Retry @EnableRetry](https://docs.spring.io/spring-retry/docs/2.0.12/apidocs/org/springframework/retry/annotation/EnableRetry.html)
@@ -424,6 +441,8 @@ class TransactionalUpdates {
 }
 ```
 
+После отката первой транзакции вторая читает версию 8. Если переименование по-прежнему допустимо и меняет имя, успешный commit оставит версию 9.
+
 Здесь `ItemRepository` расширяет `JpaRepository<Item, Long>`. Правило повтора соответствует исключению, которое приложение получает после трансляции Spring Data. Загрузка по ID внутри попытки позволяет прочитать текущую версию вместо повторного сохранения того же устаревшего экземпляра. Если приложение получает исключение другого типа, фильтр повтора нужно согласовать с ним.
 
 В штатной конфигурации Spring Framework 7.0 встроенный retry advice также оборачивает transaction advice. Это другой механизм. На него нельзя переносить настройку `@EnableRetry(order = ...)` из библиотеки Spring Retry. [Spring Framework 7.0: порядок advice](https://docs.spring.io/spring-framework/reference/7.0/core/resilience.html#_combining_retryable_with_other_proxy_based_features)
@@ -432,12 +451,14 @@ class TransactionalUpdates {
 
 ```text
 WebClient возвращает холодный Mono из метода, вызванного через Spring-прокси.
-Сам метод возвращается успешно. Первая подписка получает ошибку HTTP 503.
+Сам метод возвращается успешно. Клиент подписывается один раз. Каждая подписка
+на источник делает GET. Первый GET даёт ошибку HTTP 503, следующий вернул бы данные.
+Разрешён один повтор сверх первого вызова, других механизмов повтора нет.
 Сравните @Retryable из Spring Retry 2.0.x и из Spring Framework 7.0
 при включённом соответствующем механизме и допустимом типе исключения.
 ```
 
-Аннотация `org.springframework.retry.annotation.Retryable` видит исключение, выброшенное при вызове метода. Если метод вернул `Mono` успешно, а ошибка пришла сигналом при подписке, библиотека Spring Retry этот сигнал не перехватывает. Наличие отдельного потока для этого различия неважно. В Reactor повтор задают через `retryWhen`:
+Аннотация `org.springframework.retry.annotation.Retryable` видит исключение, выброшенное при вызове метода. Если метод вернул `Mono` успешно, а ошибка пришла сигналом при подписке, библиотека Spring Retry этот сигнал не перехватывает. Наличие отдельного потока для этого различия неважно. Поэтому в первом случае будет один GET и ошибка. В Framework 7.0 встроенная аннотация повторно подпишется на источник, и клиент получит данные после двух GET. Для отдельного примера с тремя повторами в Reactor используют `retryWhen`.
 
 ```java
 webClient.get()
@@ -453,49 +474,65 @@ webClient.get()
 
 Что здесь происходит:
 - `Retry.backoff(3, ...)` задаёт до трёх повторных подписок сверх первой. Базовая пауза равна 500 мс и растёт экспоненциально
-- **`.filter(...)`** — повторяем только нужные ошибки (здесь `503 Service Unavailable`), остальное пробрасываем сразу
-- **`.jitter(0.5)`** — тот же джиттер против thundering herd, что и в Q5, но средствами Reactor
-- **`.onRetryExhaustedThrow(...)`** — что пробросить, когда попытки кончились
+- **`.filter(...)`** – повторяем только нужные ошибки (здесь `503 Service Unavailable`), остальное пробрасываем сразу
+- **`.jitter(0.5)`** – тот же джиттер против thundering herd, что и в Q5, но средствами Reactor
+- **`.onRetryExhaustedThrow(...)`** – что пробросить, когда попытки кончились
 
 Встроенный `org.springframework.resilience.annotation.Retryable` Spring Framework 7.0 умеет оборачивать реактивный результат средствами Reactor. Повтор подписки может повторить исходную операцию, поэтому выбор retry для вызовов с побочными эффектами зависит от идемпотентности. Для других политик WebClient можно применять декораторы из `resilience4j-reactor`. [Spring Framework 7.0](https://docs.spring.io/spring-framework/reference/7.0/core/resilience.html) · [Reactor RetryBackoffSpec](https://projectreactor.io/docs/core/release/api/reactor/util/retry/RetryBackoffSpec.html)
 
 ## Q12. Что такое Stateful Retry и когда он нужен?
 
 ```text
-В обработчике ошибка выходит за границу вызова, и транзакция откатывается.
-Одна и та же запись затем доставляется повторно в том же процессе.
-Известен стабильный ID доставки. Как учитывать попытки между вызовами?
+Spring Retry 2.0.12. Четыре последовательные доставки одной записи в один
+экземпляр listener, ID записи не меняется. Каждая доставка открывает транзакцию.
+processMessage всегда бросает IllegalStateException. Ошибка выходит наружу,
+транзакция откатывается. Нужен общий предел в три вызова processMessage.
+Доступен один RetryTemplate с SimpleRetryPolicy(3), локальный кэш без вытеснения,
+стандартный DefaultRetryState, без recovery. Как связать попытки?
 ```
 
-Разница между обычным (stateless) и stateful retry — в том, **где живёт счётчик попыток**. У обычного retry весь цикл попыток крутится внутри одного вызова: исключение ловится в том же стеке, и состояние держится в памяти. Stateful retry, наоборот, **сохраняет состояние между отдельными вызовами** — по ключу (`RetryState`), который идентифицирует конкретную единицу работы.
+Разница между обычным (stateless) и stateful retry – в том, **где живёт счётчик попыток**. У обычного retry весь цикл попыток крутится внутри одного вызова: исключение ловится в том же стеке, и состояние держится в памяти. Stateful retry, наоборот, **сохраняет состояние между отдельными вызовами** – по ключу (`RetryState`), который идентифицирует конкретную единицу работы.
 
 **Зачем это нужно – на примере транзакционного Kafka/JMS listener.** Здесь повтор устроен принципиально иначе: ошибка выходит из обработчика и транзакция откатывается. Повторная доставка зависит от брокера и конфигурации контейнера. Для Kafka контейнер может перечитать записи, например через `DefaultAfterRollbackProcessor`. Но это уже **новый, отдельный вызов** listener-а, а не продолжение предыдущего цикла – обычный stateless retry о прошлых попытках ничего не знает и каждый раз начинает счёт заново. Stateful retry решает проблему: по ключу сообщения он узнаёт, что эту единицу работы уже пытались обработать, и ведёт сквозной счётчик попыток поверх повторных доставок.
 
 ```java
-// RetryTemplate с stateful retry для Kafka
-RetryTemplate template = new RetryTemplate();
-template.setRetryPolicy(new SimpleRetryPolicy(3));
+// Контейнер повторно вызывает onMessage на одном экземпляре этого бина.
+@Component
+class RecordListener {
+    private final RetryTemplate template = new RetryTemplate();
+    private final RecordProcessor processor;
 
-// DefaultRetryState с ключом сообщения идентифицирует единицу работы;
-// состояние передаётся вторым аргументом execute
-template.execute(ctx -> {
-    processMessage(message);
-    return null;
-}, new DefaultRetryState(deliveryId));
+    RecordListener(RecordProcessor processor) {
+        this.processor = processor;
+        template.setRetryPolicy(new SimpleRetryPolicy(3));
+    }
+
+    public void onMessage(String deliveryId, String message) {
+        template.execute(ctx -> {
+            processor.processMessage(message);
+            return null;
+        }, new DefaultRetryState(deliveryId));
+    }
+}
 ```
+
+На доставках 1, 2 и 3 вызывается `processMessage`. Каждая ошибка, включая третью, выходит из `execute`. На четвёртой доставке шаблон находит три ошибки по тому же ключу. До входа в обработчик он обнаруживает исчерпание, удаляет обычный контекст из кэша и без recovery выбрасывает `ExhaustedRetryException`. Это отличие от глобального контекста цепи в Q8.
+
+Если контейнер продолжит доставку после удаления контекста, счёт начнётся заново. Для окончательной остановки настройте у контейнера обработку исчерпания, например передачу записи в отдельную очередь. Создание нового шаблона внутри `onMessage` теряло бы историю уже при второй доставке. [RetryTemplate 2.0.12](https://github.com/spring-attic/spring-retry/blob/v2.0.12/src/main/java/org/springframework/retry/support/RetryTemplate.java)
 
 Используйте стабильный идентификатор единицы работы, например topic, partition и offset для Kafka. Kafka key обычно не уникален для записи. Локальный `RetryContextCache` сам по себе не переносит счётчик между процессами или через перезапуск. Для non-transactional контейнера Spring Kafka есть `DefaultErrorHandler` с `BackOff`. Для транзакционного сценария отдельно настраивают обработку после отката. [Spring Kafka 3.3: обработка ошибок](https://docs.spring.io/spring-kafka/reference/3.3/kafka/annotation-error-handling.html)
 
 ## Q13. Как добавить метрики и логирование через RetryListener?
 
 ```text
-На первом вызове externalApi выбрасывает IOException, на втором возвращает
+Spring Retry 2.0.12, stateless RetryTemplate, maxAttempts = 3, без recovery.
+На первом чтении externalApi выбрасывает IOException, на втором возвращает
 данные. Требуется записать ошибку попытки и итог всей операции,
 используя один постоянный тег и сохраняя существующую политику повтора.
 ```
 
-`RetryListener` — это хук в жизненный цикл retry: он даёт перехватывать ключевые события, не засоряя бизнес-логику. Это штатное место для сквозных задач — метрик и логирования. Основные коллбэки:
-- `open` — перед началом цикла попыток
+`RetryListener` – это хук в жизненный цикл retry: он даёт перехватывать ключевые события, не засоряя бизнес-логику. Это штатное место для сквозных задач – метрик и логирования. Основные коллбэки:
+- `open` – перед началом цикла попыток
 - `onError` – на каждой неудачной попытке (здесь можно считать ошибки попыток, включая последнюю)
 - `onSuccess` перед завершением успешного вызова, с доступом к результату
 - `close` – после завершения цикла, успешного или нет (можно измерить длительность и зафиксировать итог)
@@ -528,26 +565,27 @@ public RetryTemplate retryTemplate(MeterRegistry meterRegistry) {
         @Override
         public <T, E extends Throwable> void close(
                 RetryContext ctx, RetryCallback<T, E> cb, Throwable t) {
-            if (ctx.getRetryCount() > 0) {
-                log.info("Retry finished with {} failed attempts for {}",
-                    ctx.getRetryCount(), ctx.getAttribute(RetryContext.NAME));
-            }
+            String outcome = t == null ? "success" : "failure";
+            log.info("Retry finished: method={}, outcome={}, failedAttempts={}",
+                ctx.getAttribute(RetryContext.NAME), outcome, ctx.getRetryCount());
         }
     });
     return template;
 }
 ```
 
+После ошибки и успеха `onError` увеличит счётчик один раз, а `close` получит `t == null` и запишет `success` с одной ошибкой. Если политика остановится после одной ошибки, число ошибок будет таким же, но `close` получит исключение и запишет `failure`. При успешном `RecoveryCallback` проверяйте отдельно `RetryContext.RECOVERED`. В этом случае `t` может содержать ошибку последней попытки, хотя клиент получил запасной результат.
+
 ## Q14. Как настроить разные retry-политики для разных методов?
 
 ```text
-Два метода одного Spring-бина в Spring Retry 2.0.x. syncData должен
+Два идемпотентных метода одного Spring-бина в Spring Retry 2.0.12. syncData должен
 повторяться при IOException до пяти попыток с растущей паузой.
 getQuote должен повторяться при ServiceUnavailableException до двух
 попыток с фиксированной паузой. Методы вызываются через прокси.
 ```
 
-Самый прямой способ — навесить `@Retryable` со своими параметрами на каждый метод отдельно. Политика срабатывает «по месту»: для разных операций — разное число попыток, свой набор исключений и свой backoff.
+Самый прямой способ – навесить `@Retryable` со своими параметрами на каждый метод отдельно. Политика срабатывает «по месту»: для разных операций – разное число попыток, свой набор исключений и свой backoff.
 
 ```java
 @Retryable(
@@ -581,13 +619,14 @@ public class ExternalApiService {
 ## Q15. Что произойдёт, если @Recover выбросит исключение?
 
 ```text
-Spring Retry 2.0.x. processPayment вызван через прокси, исчерпал попытки
-и передал управление подходящему @Recover. Вызванный из него
+Spring Retry 2.0.12. Провайдер дедуплицирует платёж по постоянному ID.
+processPayment вызван через прокси, retryFor = IOException.class, maxAttempts = 3.
+Каждая попытка бросает IOException, recovery разрешён. Есть один подходящий @Recover. Вызванный из него
 fallbackService.getFallbackResult выбрасывает IllegalStateException.
 Внешней политики повтора нет.
 ```
 
-В условии клиент получит `IllegalStateException`. Восстановление выполняется после завершения цикла попыток, поэтому исходная retry-политика повторять его не будет.
+После трёх вызовов processPayment и одного обращения к fallback клиент получит `IllegalStateException`. Восстановление выполняется после завершения цикла попыток, поэтому исходная retry-политика повторять его не будет.
 
 ```java
 @Recover
@@ -601,15 +640,16 @@ Checked-исключение из recovery может быть обёрнуто 
 ## Q16. Как протестировать логику retry в тестах?
 
 ```text
-Spring Boot 3.5. У PaymentService настроено maxAttempts = 3 и есть
-@Recover для IOException. Тестовая зависимость PaymentGateway при каждом
-вызове выбрасывает IOException. Нужно проверить число обращений
-и результат внедрённого сервиса.
+Spring Boot 3.5, Spring Retry 2.0.12, @EnableRetry. Тест вызывает внедрённый
+PaymentService через прокси. retryFor = IOException.class, maxAttempts = 3.
+Единственный @Recover для IOException возвращает PaymentResult.pending(req.getId()).
+Мок gateway.charge всегда бросает IOException, реальных списаний нет.
+ID заявки test-payment. Нужно проверить вызовы и результат без реальных пауз.
 ```
 
-Главное, что проверяют на собеседовании: **retry живёт в прокси, поэтому бин нужно поднимать через Spring-контекст**. Создашь `new MyService()` — получишь голый объект без прокси, и `@Retryable` не отработает: повтора не будет, тест проверит совсем не то. Нужен `@SpringBootTest` (или `@SpringJUnitConfig` с включённым AOP), чтобы инжектировался именно прокси.
+Главное, что проверяют на собеседовании: **retry живёт в прокси, поэтому бин нужно поднимать через Spring-контекст**. Создашь `new MyService()` – получишь голый объект без прокси, и `@Retryable` не отработает: повтора не будет, тест проверит совсем не то. Нужен `@SpringBootTest` (или `@SpringJUnitConfig` с включённым AOP), чтобы инжектировался именно прокси.
 
-Типовой подход — замокать зависимость так, чтобы она стабильно падала, и проверить **число вызовов** (что попыток было ровно `maxAttempts`) и срабатывание `@Recover`:
+Типовой подход – замокать зависимость так, чтобы она стабильно падала, и проверить **число вызовов** (что попыток было ровно `maxAttempts`) и срабатывание `@Recover`:
 
 ```java
 @SpringBootTest
@@ -638,7 +678,7 @@ class PaymentServiceTest {
 
         paymentService.processPayment(request); // после 3 неудач управление уйдёт в @Recover
 
-        verify(gateway, times(3)).charge(any()); // проверяем 3 попытки
+        verify(gateway, times(3)).charge(same(request)); // проверяем 3 попытки
     }
 
     @Test
@@ -647,8 +687,8 @@ class PaymentServiceTest {
 
         PaymentResult result = paymentService.processPayment(request);
 
-        assertThat(result.isSuccess()).isFalse();
-        assertThat(result.getError()).isEqualTo("Service unavailable");
+        assertThat(result).usingRecursiveComparison()
+            .isEqualTo(PaymentResult.pending(request.getId()));
     }
 }
 ```
@@ -658,9 +698,9 @@ class PaymentServiceTest {
 ## Q17. Чем Spring Retry отличается от Resilience4j?
 
 ```text
-Нужно повторять временно неудачные вызовы, ограничивать частоту запросов
+Spring Retry 2.0.12 и Resilience4j 2.x. Нужно повторять временно неудачные вызовы, ограничивать частоту запросов
 и изолировать работу внешнего сервиса. Дополнительно команда хочет
-проверять восстановление сервиса пробными вызовами после размыкания цепи.
+ограничить число пробных вызовов в полуоткрытом состоянии после размыкания цепи.
 ```
 
 Коротко: **Spring Retry даёт повтор и базовый circuit breaker, а Resilience4j добавляет отдельные политики изоляции и ограничения нагрузки**. Если нужен лишь retry в простом приложении – хватит Spring Retry; если строишь устойчивые микросервисы с Circuit Breaker, rate limiting и метриками – берёшь Resilience4j.
@@ -686,11 +726,11 @@ Spring Batch 6.0 и Spring Integration 7.0 перевели встроенные
 
 ## See also
 
-- [Resilience4j](resilience4j-interview.md) — полноценная fault tolerance: CB, RateLimiter, Bulkhead
-- [Spring @Transactional](spring-transaction-interview.md) — совместное использование с @Retryable
-- [Spring AOP](spring-aop-interview.md) — механизм proxy, self-invocation проблема
-- [Spring WebFlux](spring-webflux-interview.md) — реактивный retry через Reactor
-- [Spring Testing](spring-testing-interview.md) — тестирование @Retryable в @SpringBootTest
+- [Resilience4j](resilience4j-interview.md) – полноценная fault tolerance: CB, RateLimiter, Bulkhead
+- [Spring @Transactional](spring-transaction-interview.md) – совместное использование с @Retryable
+- [Spring AOP](spring-aop-interview.md) – механизм proxy, self-invocation проблема
+- [Spring WebFlux](spring-webflux-interview.md) – реактивный retry через Reactor
+- [Spring Testing](spring-testing-interview.md) – тестирование @Retryable в @SpringBootTest
 - [Spring Batch](spring-batch-interview.md) – повторы в step и их API в Batch 5 и 6
-- [Micrometer](../../monitoring/micrometer-interview.md) — метрики retry через RetryListener + MeterRegistry
-- [Distributed Systems](../../architecture/distributed-systems-interview.md) — теория: retry паттерны, idempotency
+- [Micrometer](../../monitoring/micrometer-interview.md) – метрики retry через RetryListener + MeterRegistry
+- [Distributed Systems](../../architecture/distributed-systems-interview.md) – теория: retry паттерны, idempotency
