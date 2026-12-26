@@ -239,7 +239,7 @@ flowchart TB
     V["Spring Framework 6.2.19. XML-адреса передают без префиксов и не переписывают"]
     A["Консольное приложение с Java-конфигурацией"]
     B["XML-сценарий 1. config/base.xml существует только внутри JAR в classpath"]
-    D["XML-сценарий 2. local/override.xml существует только относительно рабочей директории"]
+    D["XML-сценарий 2. local/override.xml доступен только как файл<br/>относительно рабочей директории.<br/>Рабочая директория в classpath не входит.<br/>Ресурса local/override.xml в classpath нет."]
     C["Веб-приложение на Servlet API"]
     V --- A
     V --- B
@@ -1663,7 +1663,8 @@ public class LoggingAspect {
 
 ```text
 Spring Framework 6.2.19. Один аспект содержит @Around, @Before,
-@AfterReturning, @AfterThrowing с параметром Exception ex и @After.
+@AfterReturning с параметром String result, связанным через returning,
+@AfterThrowing с параметром Exception ex и @After.
 Pointcut всех advice совпадает с методом. Вызов проходит через прокси.
 @Around вызывает proceed() один раз и пишет отметку выхода в finally.
 Сами advice без ошибок. Метод в первом запуске возвращает "ok",
