@@ -268,23 +268,38 @@ Java 17, LangChain4j 1.23.0, синхронный AI Service.
 Как получить Sentiment в обоих случаях и где проверить confidence?
 ```
 
-`AI Services` умеют возвращать не строку, а типизированный Java-объект, `enum`, `List` или булево. По умолчанию AI Service формирует инструкцию о формате и парсит ответ. Для поддерживаемых моделей можно отдельно включить JSON Schema/structured output. Возвращаемый Java-тип не гарантирует корректность значения без проверки.
+AI Service использует тип результата, чтобы описать ожидаемый ответ модели. Для адаптера A он добавляет к запросу текстовую инструкцию о формате и разбирает ответ в Java. Для B можно включить JSON Schema, например через `OpenAiChatModel.builder().supportedCapabilities(RESPONSE_FORMAT_JSON_SCHEMA).strictJsonSchema(true)`. Тогда AI Service передаст схему в запросе. Ни один из этих режимов не выводит интервал `[0, 1]` из типа `double`.
+
+Прямой возврат `Sentiment` подходит, если разборщик отклоняет пропуск обязательного числа и `null` до подстановки значения по умолчанию. Иначе у двух отзывов с одинаковыми `label` и `keywords` пропущенное поле и явное `"confidence": 0` могут дать один и тот же `0.0`. По готовому `Sentiment` восстановить различие уже нельзя.
+
+В обоих режимах можно проверить числовой узел в исходном JSON до преобразования в `Sentiment`. Если разбором занимается AI Service, удобнее вернуть промежуточный объект с `Double`. В этом примере разборщик сохраняет пропуск и `null` как `null` либо сразу отклоняет ответ. По контракту примера метка и каждое ключевое слово должны содержать текст, а список обязателен и может быть пустым.
 
 ```java
 record Sentiment(String label, double confidence, List<String> keywords) {}
 
+record Draft(String label, Double confidence, List<String> keywords) {
+    Sentiment checked() {
+        if (confidence == null || !(confidence >= 0 && confidence <= 1)) {
+            throw new IllegalArgumentException("confidence");
+        }
+        if (label == null || label.isBlank() || keywords == null
+                || keywords.stream().anyMatch(k -> k == null || k.isBlank())) {
+            throw new IllegalArgumentException("label or keywords");
+        }
+        return new Sentiment(label, confidence, List.copyOf(keywords));
+    }
+}
+
 interface Analyzer {
     @UserMessage("Проанализируй тональность отзыва: {{it}}")
-    Sentiment analyze(String review);
+    Draft analyze(String review);
 }
 
 Analyzer analyzer = AiServices.create(Analyzer.class, model);
-Sentiment s = analyzer.analyze("Доставка быстрая, но упаковка помятая");
-// Например, для JSON с label="mixed", confidence=0.7 и двумя keywords
-// получим Sentiment[label=mixed, confidence=0.7, keywords=[доставка, упаковка]].
+Sentiment s = analyzer.analyze("Доставка быстрая, но упаковка помятая").checked();
 ```
 
-Для синхронного `Analyzer` режим схемы можно включить на поддерживаемой модели, например через `OpenAiChatModel.builder().supportedCapabilities(RESPONSE_FORMAT_JSON_SCHEMA).strictJsonSchema(true)`. AI Service сформирует схему из возвращаемого типа и передаст её в запрос. При текстовом режиме он добавляет инструкцию о формате и парсит ответ на стороне Java. Несовместимый ответ может вызвать ошибку преобразования. JSON с `confidence = 1.4` по-прежнему требует прикладной проверки диапазона. Проверьте также наличие обязательных полей, включая значения, которые парсер мог заполнить по умолчанию.
+Для ответа `{"label":"mixed","confidence":0.7,"keywords":["доставка","упаковка"]}` метод `checked()` создаст `Sentiment` с оценкой `0.7`. Измените только `confidence`. Оба адаптера должны принять оценки `0` и `1`. Удаление поля или замена на `null` оставляет отзыв без оценки, а `1.4` выходит за верхнюю границу. Во всех трёх случаях приложение отклоняет результат, даже если разбор прошёл успешно.
 
 Для классификации удобно возвращать `enum`:
 
@@ -297,7 +312,7 @@ interface Triage {
 }
 ```
 
-**Итог:** AI Service убирает ручной разбор ответа, но обязательные поля, диапазоны и бизнес-инварианты проверяют после преобразования.
+**Итог.** Проверьте наличие обязательного числа, пока пропуск ещё отличим от нуля. Затем проверьте диапазон и остальные поля. Только после этих проверок передавайте результат в бизнес-логику.
 
 [Структурированный вывод](https://docs.langchain4j.dev/tutorials/structured-outputs/) · [Реализация AI Services 1.23.0](https://github.com/langchain4j/langchain4j/blob/1.23.0/langchain4j/src/main/java/dev/langchain4j/service/DefaultAiServices.java)
 
