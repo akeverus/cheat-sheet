@@ -78,7 +78,7 @@ updated: "2026-05-08"
 **Параметризованные тесты**
 - [Q19. (!) Что такое `parameterized tests`?](#q19--что-такое-parameterized-tests)
 - [Q20. Как использовать `@MethodSource` и `@CsvSource`?](#q20-как-использовать-methodsource-и-csvsource)
-- [Q21. Что такое `@DynamicTest` и когда использовать?](#q21-что-такое-dynamictest-и-когда-использовать)
+- [Q21. Что такое `DynamicTest` и когда использовать `@TestFactory`?](#q21-что-такое-dynamictest-и-когда-использовать-testfactory)
 
 **Структура и организация тестов**
 - [Q22. (!) Как организовать структуру тестов?](#q22--как-организовать-структуру-тестов)
@@ -155,7 +155,8 @@ void shouldReturnEmptyListWhenNoItemsFound() {
 
 ```text
 Тест скидки иногда падает после полуночи и при запуске отдельно от другого теста.
-Он создаёт пользователя, вызывает расчёт и печатает цену 850 без сравнения с контрактом. Скидка для PREMIUM составляет 15% от 1000.
+Он создаёт пользователя, вызывает расчёт и печатает цену без автоматической проверки.
+15 января 2026 года по UTC скидка для PREMIUM составляет 15% от 1000. Ожидаемая цена 850.
 ```
 
 Акроним **F.I.R.S.T** описывает пять свойств, которыми должен обладать хороший unit-тест:
@@ -170,7 +171,7 @@ void shouldReturnEmptyListWhenNoItemsFound() {
 
 ### Паттерн `AAA` (`Arrange-Act-Assert`)
 
-`F.I.R.S.T` говорит о свойствах теста, а `AAA` — о его внутренней структуре. Каждый тест делится на три блока: подготовка данных, одно действие, проверка результата. Такое разделение делает тест читаемым с первого взгляда.
+`F.I.R.S.T` описывает свойства теста. `AAA` задаёт его внутреннюю структуру. Каждый тест делится на три блока: подготовка данных, одно действие, проверка результата. Такое разделение делает тест читаемым с первого взгляда. Сервис принимает `Clock` через конструктор и получает дату акции через `LocalDate.now(clock)`. [Java 17, Clock.fixed](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/Clock.html#fixed(java.time.Instant,java.time.ZoneId))
 
 ```java
 @Test
@@ -178,7 +179,8 @@ void shouldApplyPremiumDiscount() {
     // Arrange — подготовка
     User premiumUser = new User("premium@example.com", UserType.PREMIUM);
     Product product = new Product("Laptop", 1000.0);
-    DiscountService service = new DiscountService();
+    Clock clock = Clock.fixed(Instant.parse("2026-01-15T12:00:00Z"), ZoneOffset.UTC);
+    DiscountService service = new DiscountService(clock);
 
     // Act — действие
     double finalPrice = service.applyDiscount(product, premiumUser);
@@ -588,20 +590,22 @@ void shouldHandleNullGracefully() {
 ## Q10. (!) Что такое `test doubles` (`mock`, `stub`, `spy`, `fake`)?
 
 ```text
-Тест A подставляет фиксированный ответ findById. Тест B требует одного вызова send.
-В C подмена записывает аргументы для дальнейшей проверки. В D репозиторий хранит записи в Map. В E переданный параметр вообще не используется.
+Определите роли дублёров по классификации Джерарда Месароша.
+A возвращает фиксированный ответ findById. В B дублёру заранее задают ожидание одного вызова send.
+В C дублёр только записывает аргументы, а тест читает историю после действия.
+D хранит записи репозитория в Map. E передаётся как параметр и остаётся неиспользованным.
 ```
 
 ```mermaid
 flowchart LR
     Tests["Проверки компонента"] --> A["A. Возвращает заданный результат"]
-    Tests --> B["B. Тест проверяет вызов"]
-    Tests --> C["C. Запоминает аргументы"]
+    Tests --> B["B. Ожидание задают заранее"]
+    Tests --> C["C. Тест читает историю после действия"]
     Tests --> D["D. Хранит данные в Map"]
     Tests --> E["E. Параметр не используется"]
 ```
 
-`Test doubles` («тестовые дублёры», по аналогии с дублёрами в кино) – объекты, подменяющие реальные зависимости в тестах ради скорости, детерминизма и изоляции. Общий термин для всех видов подмен ввёл Gerard Meszaros (xUnit Test Patterns); ниже – пять основных типов, различающихся ролью в тесте. В A используется stub, в B mock, в C spy в классификации Meszaros, в D fake, в E dummy.
+`Test doubles` («тестовые дублёры», по аналогии с дублёрами в кино) – объекты, подменяющие реальные зависимости в тестах ради скорости, детерминизма и изоляции. Общий термин для всех видов подмен ввёл Gerard Meszaros (xUnit Test Patterns); ниже – пять основных типов, различающихся ролью в тесте. В A используется stub, в B mock, в C spy в классификации Meszaros, в D fake, в E dummy. [Martin Fowler, классификация Meszaros](https://martinfowler.com/articles/mocksArentStubs.html#TheDifferenceBetweenMocksAndStubs)
 
 ```mermaid
 graph LR
@@ -809,10 +813,15 @@ Mockito 5.11.0 с настройками по умолчанию. Legacy-код 
 
 ```java
 @Test
-void shouldMockStaticMethod() {
+void shouldMockStaticMethod() throws Exception {
+    ExecutorService worker = Executors.newSingleThreadExecutor();
     try (MockedStatic<IdSource> ids = mockStatic(IdSource.class)) {
         ids.when(IdSource::next).thenReturn("order-42");
         assertEquals("order-42", IdSource.next());
+        Future<String> fromWorker = worker.submit(IdSource::next);
+        assertEquals("local", fromWorker.get(2, TimeUnit.SECONDS));
+    } finally {
+        worker.shutdownNow();
     }
     assertEquals("local", IdSource.next());
 }
@@ -1144,11 +1153,11 @@ void shouldValidateUserFromFile(String email, String password, boolean valid) {
 
 [Jupiter 5.10.3, источники аргументов](https://docs.junit.org/5.10.3/user-guide/#writing-tests-parameterized-tests-sources)
 
-## Q21. Что такое `@DynamicTest` и когда использовать?
+## Q21. Что такое `DynamicTest` и когда использовать `@TestFactory`?
 
 ```text
 Jupiter 5.10.3. Список кодов читается из локального файла во время прогона, сегодня там три строки.
-У подхода A один @TestFactory возвращает три DynamicTest. Нужно понимать, сколько раз исполнится @BeforeEach и где создавать независимую фикстуру.
+Один метод с @TestFactory возвращает три DynamicTest. Сколько раз выполнится @BeforeEach и где создавать независимую изменяемую фикстуру?
 ```
 
 `@Test` описывает один тест, `@ParameterizedTest` получает набор аргументов перед исполнением вызовов во время запуска. `@TestFactory` создаёт динамические узлы во время запуска: метод возвращает поток `DynamicTest`, число и содержимое которых определяются во время выполнения. Это нужно, когда набор проверок заранее неизвестен – например, данные приходят из внешнего источника (файл, БД, API):
@@ -1341,6 +1350,13 @@ void shouldDeactivateUser() {
     service.deactivate(user);
     assertThat(user.getStatus()).isEqualTo(UserStatus.INACTIVE);
 }
+
+@Test
+void shouldActivateUser() {
+    User user = aUser().email("alice@example.com").inactive().build();
+    service.activate(user);
+    assertThat(user.getStatus()).isEqualTo(UserStatus.ACTIVE);
+}
 ```
 
 Преимущество билдера — тест задаёт только те поля, что важны для проверяемого сценария (`aUser().inactive()`), а остальное берётся из дефолтов. Это делает намерение теста очевидным. **Альтернатива** — библиотеки `Instancio`, `EasyRandom` для автоматической генерации тестовых объектов, когда конкретные значения полей не важны.
@@ -1519,11 +1535,14 @@ void shouldDetectExpiredSubscription() {
 ## Q29. Как тестировать `Stream API` и `Optional`?
 
 ```text
-Фильтр возвращает Stream<String> из входного List: Alice active, Bob inactive, Charlie active.
-Порядок должен сохраниться. Поиск по email возвращает Optional<User> для Alice и пустой Optional для отсутствующего адреса.
+Java 17, AssertJ 3.27.3. service.activeNames(users) возвращает Stream<String>.
+Во входном списке по порядку идут Alice (active), Bob (inactive), Charlie (active).
+Контракт сохраняет порядок активных пользователей. Для поиска в репозитории есть
+Alice с адресом alice@example.com, а unknown@example.com отсутствует.
+Как проверить оба результата service.findByEmail(email), который возвращает Optional<User>?
 ```
 
-`Stream` представляет ленивый одноразовый конвейер, `Optional` представляет наличие или отсутствие значения. Для результата фильтра проверяйте содержимое и, если это часть контракта, порядок. Для `Stream` – материализовать его в коллекцию (`collect`) и проверить её содержимое; для `Optional` – использовать специальные методы AssertJ, которые сразу выражают намерения `isPresent()`/`isEmpty()` и достают значение через `.get()`.
+`Stream` представляет ленивый одноразовый конвейер, `Optional` представляет наличие или отсутствие значения. Для результата фильтра проверяйте содержимое и, если это часть контракта, порядок. Для `Stream` – один раз собрать фактический результат сервиса через `toList()` и сверить с ожидаемыми значениями. Для `Optional` в примере AssertJ проверяет содержимое через `hasValueSatisfying()`, а отсутствие через `isEmpty()`.
 
 ### `Stream` — собрать и проверить
 
@@ -1536,14 +1555,9 @@ void shouldFilterActiveUsers() {
         aUser().name("Charlie").build()
     );
 
-    List<String> activeNames = users.stream()
-        .filter(User::isActive)
-        .map(User::getName)
-        .collect(toList());
+    List<String> activeNames = service.activeNames(users).toList();
 
-    assertThat(activeNames)
-        .hasSize(2)
-        .containsExactly("Alice", "Charlie");
+    assertThat(activeNames).containsExactly("Alice", "Charlie");
 }
 ```
 
@@ -1551,15 +1565,19 @@ void shouldFilterActiveUsers() {
 
 ```java
 @Test
-void shouldHandleOptional() {
-    Optional<User> found = service.findByEmail("john@mail.com");
-    assertThat(found)
-        .isPresent()
-        .get()
-        .extracting(User::getName)
-        .isEqualTo("John");
+void shouldFindAliceAndReturnEmptyForUnknownAddress() {
+    // service использует мок repository.
+    User alice = aUser().name("Alice").email("alice@example.com").build();
+    when(repository.findByEmail("alice@example.com")).thenReturn(Optional.of(alice));
+    when(repository.findByEmail("unknown@example.com")).thenReturn(Optional.empty());
 
-    Optional<User> notFound = service.findByEmail("unknown@mail.com");
+    Optional<User> found = service.findByEmail("alice@example.com");
+    assertThat(found).hasValueSatisfying(user -> {
+        assertThat(user.getName()).isEqualTo("Alice");
+        assertThat(user.getEmail()).isEqualTo("alice@example.com");
+    });
+
+    Optional<User> notFound = service.findByEmail("unknown@example.com");
     assertThat(notFound).isEmpty();
 }
 ```
@@ -1944,7 +1962,10 @@ class PerformanceSensitiveTest {
 
 ```text
 Jupiter 5.10.3. В отчёте нужна длительность тела теста без @BeforeEach и @AfterEach.
-В одном классе есть обычные и параметризованные тесты. Как подобрать callbacks и хранить время между ними?
+Класс регистрирует один экземпляр TimingExtension. Параллельный запуск включён,
+для тестов действует режим CONCURRENT, доступно несколько рабочих потоков и нет блокировок ресурсов.
+Обычные тесты и отдельные вызовы параметризованных тестов могут пересекаться.
+Для каждого вызова нужен собственный старт. Какие callbacks выбрать и где хранить старт?
 ```
 
 `Extensions` — механизм расширения JUnit 5, заменяющий `@Rule` и `@RunWith` из JUnit 4. Используют lifecycle callbacks:
@@ -1972,8 +1993,7 @@ public class TimingExtension implements BeforeTestExecutionCallback,
     }
 
     private ExtensionContext.Store getStore(ExtensionContext context) {
-        return context.getStore(ExtensionContext.Namespace.create(
-            getClass(), context.getRequiredTestMethod()));
+        return context.getStore(ExtensionContext.Namespace.create(TimingExtension.class));
     }
 }
 
@@ -1997,9 +2017,13 @@ class MyServiceTest {
 | `ParameterResolver` | Инъекция параметров в тест |
 | `TestWatcher` | Наблюдение за результатами |
 
-`BeforeTestExecutionCallback` идёт после `@BeforeEach`, `AfterTestExecutionCallback` перед `@AfterEach`. Храните значение в `Store` контекста конкретного вызова, тогда повторы и параллельные тесты не перезапишут общий таймер. `System.nanoTime()` подходит для разности моментов. Пример измеряет исполнение тела и работу хуков внутри этой границы, а не чистое CPU-время.
+`BeforeTestExecutionCallback` идёт после `@BeforeEach`, `AfterTestExecutionCallback` перед `@AfterEach`. По умолчанию Jupiter запускает тесты последовательно. Для пересечения из условия включают параллельный запуск и задают подходящий режим исполнения, например `@Execution(CONCURRENT)` на тестовом классе.
 
-[Jupiter 5.10.3, порядок callbacks](https://docs.junit.org/5.10.3/user-guide/#extensions-execution-order)
+При порядке `before(1) → before(2) → after(1)` общее поле уже хранит старт второго вызова. Один и тот же ключ `"start"` можно использовать в каждом `Store` контекста конкретного вызова. Изоляцию обеспечивают разные контексты, даже когда у двух параметризованных вызовов один Java-метод и один namespace.
+
+`System.nanoTime()` подходит для измерения прошедшего времени. В измерение входят тело теста и работа внутри границ выбранной пары callbacks.
+
+[Jupiter 5.10.3, порядок callbacks](https://docs.junit.org/5.10.3/user-guide/#extensions-execution-order) · [Параллельный запуск](https://docs.junit.org/5.10.3/user-guide/#writing-tests-parallel-execution) · [Хранение состояния](https://docs.junit.org/5.10.3/user-guide/#extensions-keeping-state)
 
 ## Q39. Как тестировать конструкторы и билдеры?
 
@@ -2060,7 +2084,8 @@ void shouldOverrideDefaults() {
 
 ```text
 processOrder возвращает статус PROCESSED и время обработки. Порядок валидации и логирования контрактом не задан.
-Публикация события один раз явно оговорена. Какие проверки переживут перестановку внутренних вызовов?
+За этот вызов processOrder у выделенного publisher должен быть ровно один вызов publish.
+Аргумент события должен содержать ID заказа и статус PROCESSED. Какие проверки переживут перестановку внутренних вызовов?
 ```
 
 ### Золотые правила
@@ -2097,21 +2122,27 @@ void shouldProcessOrder() {
 
 // ✅ Хорошо: тест проверяет поведение
 @Test
-void shouldReturnProcessedOrderWithCorrectStatus() {
+void shouldReturnProcessedOrderAndPublishOneEvent() {
     Order result = service.processOrder(order);
 
     assertThat(result.getStatus()).isEqualTo(OrderStatus.PROCESSED);
     assertThat(result.getProcessedAt()).isNotNull();
+
+    ArgumentCaptor<OrderProcessed> event = ArgumentCaptor.forClass(OrderProcessed.class);
+    verify(publisher, times(1)).publish(event.capture());
+    assertThat(event.getValue().orderId()).isEqualTo(order.getId());
+    assertThat(event.getValue().status()).isEqualTo(OrderStatus.PROCESSED);
 }
 ```
 
-В исходном сценарии проверяйте статус, время и один вызов публикации. Последнее взаимодействие наблюдаемо за границей сервиса и входит в контракт. Проверки порядка логирования и шагов валидации привязали бы сценарий к текущей реализации.
+В примере `publisher` является свежим моком, а у него одна сигнатура `publish(OrderProcessed)`. Captor в `verify` считает все вызовы этой сигнатуры, затем проверки сверяют содержимое единственного аргумента. Если появится второй вызов с другим событием, проверка кратности упадёт. [Mockito 5.11.0, ArgumentCaptor](https://javadoc.io/doc/org.mockito/mockito-core/5.11.0/org/mockito/ArgumentCaptor.html) Проверки порядка логирования и шагов валидации привязали бы сценарий к текущей реализации.
 
 ## Q41. (!) Как работает `@ExtendWith` и когда писать собственный `Extension`?
 
 ```text
 Jupiter 5.10.3 и Mockito 5.11.0. В трёх классах повторяется подготовка управляемой фикстуры.
-Один класс уже регистрирует MockitoExtension. Нужно переиспользовать фикстуру и обеспечить её освобождение.
+Один класс уже регистрирует MockitoExtension. Каждый вызов теста должен получить собственную
+фикстуру, которую нужно освободить даже при падении assertion.
 ```
 
 `@ExtendWith` — механизм расширения JUnit 5, который позволяет подключать реализации `Extension` API для изменения поведения тестов: управления жизненным циклом, инъекции параметров, условного выполнения и т.д.
@@ -2175,19 +2206,6 @@ public class TimingExtension implements BeforeTestExecutionCallback,
     }
 }
 
-// Расширение с инъекцией параметров
-public class DatabaseExtension implements ParameterResolver {
-    @Override
-    public boolean supportsParameter(ParameterContext param, ExtensionContext ctx) {
-        return param.getParameter().getType().equals(DataSource.class);
-    }
-
-    @Override
-    public Object resolveParameter(ParameterContext param, ExtensionContext ctx) {
-        return createTestDataSource(); // создаём тестовую БД
-    }
-}
-
 // Программная регистрация через @RegisterExtension
 class MyTest {
     @RegisterExtension
@@ -2197,6 +2215,57 @@ class MyTest {
     void shouldRunFast() { ... }
 }
 ```
+
+Для примера с JDBC каждый обычный `@Test` получает свой `DataSource`. Фикстура владеет пулом HikariCP 5.1.0 и использует отдельную базу H2 2.3.232 в памяти. Этот сценарий проверяет ресурс JDBC и относится к интеграционным тестам.
+
+```java
+public class DatabaseExtension implements ParameterResolver {
+    private static final ExtensionContext.Namespace NAMESPACE =
+        ExtensionContext.Namespace.create(DatabaseExtension.class);
+
+    @Override
+    public boolean supportsParameter(ParameterContext param, ExtensionContext ctx) {
+        return param.getParameter().getType() == DataSource.class
+            && ctx.getTestMethod()
+                .filter(method -> method.isAnnotationPresent(Test.class))
+                .filter(method -> method.equals(param.getDeclaringExecutable()))
+                .isPresent();
+    }
+
+    @Override
+    public Object resolveParameter(ParameterContext param, ExtensionContext ctx) {
+        DatabaseFixture fixture = ctx.getStore(NAMESPACE).getOrComputeIfAbsent(
+            "database", key -> new DatabaseFixture(), DatabaseFixture.class);
+        return fixture.pool;
+    }
+
+    private static final class DatabaseFixture
+            implements ExtensionContext.Store.CloseableResource {
+        private final HikariDataSource pool = new HikariDataSource();
+
+        DatabaseFixture() {
+            pool.setJdbcUrl("jdbc:h2:mem:" + UUID.randomUUID());
+        }
+
+        @Override
+        public void close() {
+            pool.close();
+        }
+    }
+}
+
+@ExtendWith({MockitoExtension.class, DatabaseExtension.class})
+class DatabaseTest {
+    @Test
+    void shouldOpenConnection(DataSource dataSource) throws SQLException {
+        try (Connection connection = dataSource.getConnection()) {
+            assertTrue(connection.isValid(1));
+        }
+    }
+}
+```
+
+При падении `assertTrue` блок `try` закрывает аренду `Connection`, а Jupiter при закрытии Store этого вызова вызывает `DatabaseFixture.close()`. Так закрывается и сам пул. Резолвер ограничен параметрами обычного метода `@Test`. [HikariCP 5.1.0, HikariDataSource](https://github.com/brettwooldridge/HikariCP/blob/HikariCP-5.1.0/src/main/java/com/zaxxer/hikari/HikariDataSource.java)
 
 ### Ключевые callback-интерфейсы
 
@@ -2214,7 +2283,7 @@ class MyTest {
 
 Обычный helper подходит для явного вызова из одного сценария. Extension удобен для повторяемой настройки на стадиях Jupiter. В Jupiter 5.10.3 ресурс в `ExtensionContext.Store.CloseableResource`, помещённый в Store нужной области, закрывается вместе с этим Store. Для параметров с несколькими возможными резолверами ограничьте `supportsParameter` по типу и собственной аннотации, иначе конкурирующие резолверы приведут к ошибке.
 
-[Jupiter 5.10.3, регистрация расширений и Store](https://docs.junit.org/5.10.3/user-guide/#extensions-registration)
+[Jupiter 5.10.3, регистрация расширений](https://docs.junit.org/5.10.3/user-guide/#extensions-registration) · [Хранение ресурсов в Store](https://docs.junit.org/5.10.3/user-guide/#extensions-keeping-state)
 
 ## Q42. (!) Что такое `Mockito.STRICT_STUBS` и зачем включать строгий режим?
 
@@ -2247,23 +2316,34 @@ class OrderServiceTest {
 }
 ```
 
-В примере один вызов со стабом удовлетворяет `verifyNoMoreInteractions`. Чтобы закрепить кратность, отдельно вызовите `verify(repository, times(1)).findById(1L)`. `MockitoExtension` по умолчанию выбирает `STRICT_STUBS`. При ручном запуске сессии нужно завершить её, чтобы выполнилась проверка:
+В примере один вызов со стабом удовлетворяет `verifyNoMoreInteractions`. Чтобы закрепить кратность, отдельно вызовите `verify(repository, times(1)).findById(1L)`. `MockitoExtension` по умолчанию выбирает `STRICT_STUBS`. При ручном управлении сессией передайте исходную ошибку в `finishMocking(failure)`. Mockito 5.11.0 при таком завершении пропускает диагностику лишних стабов, чтобы она не заменила уже упавший assertion.
+
+Тест ниже использует поле `@Mock OrderRepository repository` в классе без `MockitoExtension`. Расширение передаёт ошибку в сессию само.
 
 ```java
-MockitoSession session = Mockito.mockitoSession()
-    .initMocks(this)
-    .strictness(Strictness.STRICT_STUBS)
-    .startMocking();
-try {
-    // Настройка, действие и assertions для отдельного теста.
-} finally {
-    session.finishMocking();
+@Test
+void detectsMissingOrder() throws Throwable {
+    MockitoSession session = Mockito.mockitoSession()
+        .initMocks(this)
+        .strictness(Strictness.STRICT_STUBS)
+        .startMocking();
+
+    Throwable failure = null;
+    try {
+        when(repository.findById(99L)).thenReturn(Optional.empty());
+        assertThat(new OrderService(repository).getOrder(99L)).isEmpty();
+    } catch (Throwable error) {
+        failure = error;
+        throw error;
+    } finally {
+        session.finishMocking(failure);
+    }
 }
 ```
 
 `WARN` диагностирует проблемы сообщениями, `LENIENT` отключает строгую диагностику. Для одной намеренно необязательной настройки можно применить `lenient().when(...)`, оставив общую проверку активной.
 
-[Mockito 5.11.0, Strictness](https://javadoc.io/static/org.mockito/mockito-core/5.11.0/org/mockito/quality/Strictness.html) · [PotentialStubbingProblem](https://javadoc.io/static/org.mockito/mockito-core/5.11.0/org/mockito/exceptions/misusing/PotentialStubbingProblem.html)
+[Mockito 5.11.0, Strictness](https://javadoc.io/static/org.mockito/mockito-core/5.11.0/org/mockito/quality/Strictness.html) · [PotentialStubbingProblem](https://javadoc.io/static/org.mockito/mockito-core/5.11.0/org/mockito/exceptions/misusing/PotentialStubbingProblem.html) · [MockitoSession](https://javadoc.io/doc/org.mockito/mockito-core/5.11.0/org/mockito/MockitoSession.html)
 
 ## Q43. Как использовать `@EnumSource` и `@ArgumentsSource` в параметризованных тестах?
 
@@ -2427,19 +2507,19 @@ class UserServiceTest {
     @Mock
     private EmailService emailService;
 
-    @InjectMocks
-    private UserService userService;  // реальный экземпляр, не мок
-
     @Test
-    void shouldSendWelcomeEmailOnRegistration() {
+    void shouldSaveUserAndSendWelcomeEmail() {
+        UserService userService = new UserService(userRepository, emailService);
+
         // Given
         User user = new User("alice@example.com", "Alice");
-        when(userRepository.save(any(User.class))).thenReturn(user);
+        when(userRepository.save(user)).thenReturn(user);
 
         // When
         userService.register(user);
 
         // Then
+        verify(userRepository).save(user);
         verify(emailService).sendWelcome(user.getEmail());
     }
 }
