@@ -1273,6 +1273,15 @@ graph LR
 
 ## Q25. Как настроить Grafana-дашборд для Spring Boot?
 
+```text
+Дашборд для my-app должен показывать p95 по завершённым HTTP-запросам
+всех реплик за последние 5 минут. В распределение входит каждый запрос
+из этой группы. Панель памяти нужна отдельно по каждому пулу heap
+на каждом экземпляре: доля занятых байтов от максимума этого пула.
+Границы бакетов одинаковы на всех репликах. Максимум пула бывает
+неопределённым. Возможны интервалы без запросов.
+```
+
 Дашборд для Spring Boot не обязательно строить с нуля — комьюнити уже подготовило готовые шаблоны под стандартные метрики Micrometer. Их импортируют в Grafana по числовому ID с grafana.com, после чего остаётся лишь указать источник данных (Prometheus).
 
 Готовые дашборды для импорта:
@@ -1284,16 +1293,17 @@ graph LR
 **Ключевые PromQL-запросы:**
 
 ```promql
-# p95 задержки HTTP-запросов
+# p95 задержки HTTP-запросов по всем репликам my-app
 histogram_quantile(0.95,
-  rate(http_server_requests_seconds_bucket{application="my-app"}[5m])
+  sum by (le) (rate(http_server_requests_seconds_bucket{application="my-app"}[5m]))
 )
 
 # Количество запросов в секунду
 rate(http_server_requests_seconds_count{application="my-app"}[1m])
 
-# Использование памяти JVM
-jvm_memory_used_bytes{area="heap"} / jvm_memory_max_bytes{area="heap"}
+# Доля использованной памяти по экземпляру и пулу heap с известным максимумом
+jvm_memory_used_bytes{application="my-app",area="heap"}
+  / (jvm_memory_max_bytes{application="my-app",area="heap"} > 0)
 
 # Количество активных потоков
 jvm_threads_live_threads{application="my-app"}
@@ -1301,7 +1311,9 @@ jvm_threads_live_threads{application="my-app"}
 
 Для production-сценариев рекомендуется сочетать метрики с трейсингом и логированием — подробнее в [Observability](../../monitoring/observability-interview.md).
 
-Запрос `histogram_quantile` использует серии `_bucket`. Для `http.server.requests` их можно включить через `management.metrics.distribution.percentiles-histogram[http.server.requests]=true`. При объединении классических гистограмм нескольких экземпляров сохраняйте границу бакета `le` в группировке.
+Запрос `histogram_quantile` использует серии `_bucket`. Для `http.server.requests` их можно включить через `management.metrics.distribution.percentiles-histogram[http.server.requests]=true`. Для объединения классических гистограмм нужны одинаковые границы бакетов на репликах. `sum by (le)` складывает скорости бакетов для всех запросов приложения, сохраняя границы. Число всех наблюдений задаёт бакет `+Inf`. Если наблюдений в окне нет, p95 не определён. Панель должна показывать отсутствие данных. [Prometheus histogram_quantile](https://prometheus.io/docs/prometheus/latest/querying/functions/#histogram_quantile)
+
+Для панели памяти делятся серии с совпадающими метками, в том числе `instance` и `id` пула. Сравнение `> 0` отбрасывает нулевые и отрицательные максимумы, сохраняя исходные положительные значения. Отсутствие подходящего максимума означает отсутствие данных для доли. Если максимум положительный, ноль занятых байтов даёт долю 0. [Правила сопоставления серий PromQL](https://prometheus.io/docs/prometheus/latest/querying/operators/#vector-matching) · [MemoryUsage.getMax() в Java 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/MemoryUsage.html#getMax())
 
 ---
 
@@ -1839,16 +1851,27 @@ scrape_configs:
 ## Q34. Как создать кастомный `@Endpoint` с операциями чтения и записи?
 
 ```text
+Spring Boot 3.5.16, Spring MVC. Java компилируется с -parameters.
+Actuator использует базовый путь /actuator. Эндпоинт features экспонирован
+по HTTP, чтение и запись разрешены, клиент авторизован.
+
 Map<String, Boolean> features = {"newUI": false, "betaSearch": true}
 Map<String, Boolean> getAllFeatures()
 Boolean getFeature(String featureName)
 toggleFeature(String featureName, boolean enabled)
 void removeFeature(String featureName)
-Требуется HTTP-управление флагами через Actuator. Изменение действует только
-на существующий флаг. Для отсутствующего имени клиент должен получить 404.
+
+Контракт клиента: POST /actuator/features/{featureName}
+Content-Type: application/json
+Тело запроса: {"enabled": true}
+
+Менять можно только существующий флаг. Для отсутствующего имени POST должен
+вернуть 404. DELETE /actuator/features/{featureName} может выполняться
+параллельно с POST для того же имени. POST не должен восстанавливать запись,
+если удаление уже произошло к моменту обновления.
 ```
 
-`@Endpoint` описывает операции, которые Boot может экспонировать по HTTP и JMX. Поведение задаётся тремя видами операций, которые маппятся на HTTP-методы предсказуемо: `@ReadOperation` → `GET`, `@WriteOperation` → `POST`, `@DeleteOperation` → `DELETE`. Параметр, помеченный `@Selector`, становится сегментом пути (`/actuator/features/{name}`), а остальные параметры write-операции читаются из тела запроса.
+`@Endpoint` описывает операции, которые Boot может экспонировать по HTTP и JMX. Поведение задаётся тремя видами операций, которые маппятся на HTTP-методы предсказуемо: `@ReadOperation` → `GET`, `@WriteOperation` → `POST`, `@DeleteOperation` → `DELETE`. Параметр, помеченный `@Selector`, становится сегментом пути (`/actuator/features/{name}`), а значение `enabled` в этом примере берётся из одноимённого поля JSON. Флаг компиляции `-parameters` сохраняет имена параметров для привязки. У каждой операции свой предикат маршрута. Если пометить `enabled` как `@Selector`, а `featureName` передавать в JSON, будет работать другой контракт: `POST /actuator/features/true` с телом `{"featureName":"newUI"}`. [Получение параметров в Spring Boot 3.5](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.implementing-custom.input) · [Формирование пути операции](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.implementing-custom.web.path-predicates)
 
 ```java
 @Component
@@ -1883,7 +1906,7 @@ public class FeatureFlagEndpoint {
 }
 ```
 
-`replace` обновляет только существующий ключ одной атомарной операцией. Если удаление произошло первым, запись не создаётся и POST возвращает 404. При успешной замене POST возвращает 204. В Q17 у `setFeature` другой контракт: он может создавать флаг. [ConcurrentHashMap.replace в Java 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html#replace(K,V))
+`replace` обновляет только существующий ключ одной атомарной операцией. Если удаление произошло первым, запись не создаётся и POST возвращает 404. Если замена произошла первой, POST возвращает 204, а следующий DELETE удаляет обновлённый флаг. Проверка наличия ключа с последующим `put` оставляет окно, в котором DELETE успевает удалить ключ, а `put` создаёт его снова. В Q17 у `setFeature` другой контракт: он может создавать флаг. [ConcurrentHashMap.replace в Java 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html#replace(K,V))
 
 **Экспозиция для HTTP-примеров:**
 
@@ -1913,7 +1936,7 @@ curl http://localhost:8080/actuator/features/newUI
 
 # POST /actuator/features/newUI  (WriteOperation)
 curl -X POST http://localhost:8080/actuator/features/newUI \
-  -H "Content-Type: application/vnd.spring-boot.actuator.v3+json" \
+  -H "Content-Type: application/json" \
   -d '{"enabled": true}'
 
 # DELETE /actuator/features/betaSearch
@@ -2105,9 +2128,11 @@ curl -X POST http://localhost:8080/actuator/loggers/com.cheatsheet.quiz.service 
 ## Q37. Что нового в Observability Spring Boot 3 — Micrometer Tracing и @Observed?
 
 ```text
-Метод createOrder с @Observed вызывается из другого Spring-бина.
+Spring Boot 3.5.16. Публичный метод createOrder с @Observed вызывается
+из другого Spring-бина через прокси. Обработка аннотации включена.
 Нужно измерить длительность в registry и увидеть span в бэкенде трассировки.
-Какие компоненты отвечают за оба сигнала в Spring Boot 3.5?
+Collector доступен. Рассматриваем вызов, отобранный для трассировки.
+Какие компоненты отвечают за оба сигнала?
 ```
 
 Главное изменение в `Spring Boot 3`: трассировка переехала из `Spring Cloud Sleuth` (deprecated) в **`Micrometer Tracing`**, который стал стандартным механизмом. Вместе с ним появилась концепция `Observation` и аннотация `@Observed`, объединяющая метрики и трейсинг.
@@ -2136,6 +2161,8 @@ runtimeOnly 'io.micrometer:micrometer-registry-prometheus'
 Этот вариант использует версии из BOM Boot 3.5. Настройте `management.otlp.tracing.endpoint=http://otel-collector:4318/v1/traces` и доступность OTLP/HTTP приёмника. [Boot 3.5 Tracing](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html)
 
 ### Декларативная инструментация с @Observed
+
+Подключите AOP и зарегистрируйте бин `ObservedAspect`, как в примере ниже. Зависимости сами по себе обработку аннотации не включают. В Spring Boot 3.5 второй вариант с той же зависимостью AOP состоит в том, чтобы установить `management.observations.annotations.enabled=true` и поручить Boot регистрацию аспекта. Для примера выберите один способ. [Поддержка аннотаций в Spring Boot 3.5](https://docs.spring.io/spring-boot/3.5/reference/actuator/observability.html#actuator.observability.annotations)
 
 ```java
 // ObservationRegistry предоставляет автоконфигурация Actuator
@@ -2225,7 +2252,7 @@ curl --fail --user ops -o heapdump http://127.0.0.1:8081/actuator/heapdump
 **Когда использовать:**
 - `OutOfMemoryError` близок или уже был, но JVM и HTTP-эндпоинт ещё доступны
 - Подозрение на memory leak
-- При наличии алёрта на heap usage > 85%
+- Если объём объектов, удерживаемых в куче после GC, устойчиво растёт и метрики не показывают причину
 
 **Риски production:**
 - Может вызвать паузу JVM. Стоимость зависит от JVM и объёма кучи
@@ -2633,6 +2660,14 @@ HTTP-проба считает успехом статусы 200–399. Readines
 
 ## Q43. Как настроить OTLP exporter для отправки трейсов и метрик в OpenTelemetry Collector?
 
+```text
+Spring Boot 3.5.16 передаёт метрики и трейсы в Collector. Его OTLP/HTTP
+приёмник слушает порт 4318. Коллектор должен отправлять метрики и трейсы
+в свои системы хранения.
+В отладочном опыте нужны все новые корневые трейсы без входящего родителя.
+Для метрик задан отдельный интервал отправки 30 секунд.
+```
+
 **OTLP** (OpenTelemetry Protocol) — стандартный протокол для отправки телеметрии (трейсы, метрики, логи) в OpenTelemetry Collector. Принципиальное отличие от Prometheus — это **push-модель**: приложение само активно отправляет данные в коллектор, а не ждёт scrape. Коллектор затем разводит сигналы по бэкендам (трейсы в Jaeger, метрики в Prometheus, логи в Loki), что развязывает приложение от конкретных систем хранения.
 
 ### Зависимости:
@@ -2657,7 +2692,7 @@ management:
         step: 30s                          # Интервал отправки метрик
   tracing:
     sampling:
-      probability: 1.0                     # 100% трейсов (dev), 0.1 в prod
+      probability: 1.0                     # 1.0 для всех новых корневых трейсов в отладочном опыте
 
 spring:
   application:
@@ -2689,7 +2724,7 @@ Spring Boot App
 
 **Что проверяют на собеседовании:** понимание разницы между push (OTLP) и pull (Prometheus scrape) моделями экспорта метрик; знание роли Micrometer Tracing и умение выбрать sampling с учётом нагрузки и требуемой детализации.
 
-Пример использует автоконфигурацию Spring Boot 3.5. Для трассировки и метрик заданы отдельные HTTP-адреса коллектора. [Spring Boot 3.5 Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/).
+Пример использует автоконфигурацию Spring Boot 3.5. Для трассировки и метрик заданы отдельные HTTP-адреса коллектора. `probability: 1.0` означает отбор всех новых корневых трейсов в условиях опыта. При `0.1` отбирается примерно 10% таких трейсов на достаточной выборке. Знаменатель для этой доли составляет число начатых корневых трейсов. При отсутствии таких трейсов измерять долю не по чему. Параметр не задаёт долю метрик. [Spring Boot 3.5 Tracing](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html) · [Spring Boot 3.5 Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/).
 
 ---
 
