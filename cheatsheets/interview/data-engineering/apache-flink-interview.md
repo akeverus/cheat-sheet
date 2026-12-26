@@ -197,7 +197,7 @@ env.execute("Word count");
 Две Kafka-партиции содержат события user=42 с event time 120 и 110 мс. После чтения применяют keyBy по userId, параллелизм обработки равен четырём. Как распределяются события и что можно вывести об их порядке?
 ```
 
-**`KeyedStream`** получается после keyBy. Один и тот же ключ направляется в одну subtask следующего keyed-оператора при данном распределении key groups. Оператор получает доступ к состоянию текущего ключа, например к счётчику пользователя. В примере оба события попадут к одному исполнителю. Слияние каналов после shuffle не устанавливает порядок по timestamp, поэтому 110 мс может прийти после 120 мс. Сортировка или реакция на опоздание требуют отдельной логики.
+**`KeyedStream`** получается после keyBy. Один и тот же ключ направляется в одну subtask следующего keyed-оператора при данном распределении key groups. Оператор получает доступ к состоянию текущего ключа, например к счётчику пользователя. В примере оба события попадут к одному исполнителю. Слияние каналов после shuffle не устанавливает порядок по timestamp, поэтому 110 мс может прийти после 120 мс. Оконное группирование по event time тоже оставляет порядок внутри окна открытым. Если выбранный набор нужно выдать по timestamp, его явно сортируют или буферизуют до watermark по заданной политике обработки опоздавших записей.
 
 Разные ключи могут распределиться по разным subtasks, но могут и попасть к одному исполнителю. Горячий ключ останется горячим при повышении параллелизма, если схема ключей не меняется. Keyed state и keyed timers работают на ключевом потоке. Для неключевых окон существует `windowAll`, которое собирает поток в одну subtask. Operator state также доступно без keyBy.
 
@@ -265,7 +265,7 @@ WatermarkStrategy<Event> strategy = WatermarkStrategy
 ## Q9. (!) Watermarks — как работают?
 
 ```text
-Оператор получает два активных входа. На них пришли watermarks 12 000 и 8 000 мс. Окно [0, 10 000) использует стандартный event-time-триггер. Второй вход замолкает. Когда возможна первая выдача и что изменится при настроенном обнаружении простоя?
+Flink 2.2. Для одного ключа в окне [0, 10 000) мс уже накоплены записи, используется стандартный EventTimeTrigger. Watermarks двух входов равны 12 000 и 8 000 мс. Второй вход замолкает, первый остаётся активным. Сравните случай, когда второй вход остаётся активным, и случай, когда он признан idle. Когда возможна первая выдача?
 ```
 
 **Watermark** сообщает оператору, насколько продвинулось event time. Это оценка прогресса: событие с timestamp на уровне watermark или раньше всё ещё может прийти. Оператор с несколькими активными входами продвигается по минимуму их watermarks. В примере минимум 8 000 мс, а стандартный триггер окна [0, 10 000) готов с 9 999 мс. Пока второй вход остаётся активным, первый не закроет окно сам. Если включён `withIdleness` и второй вход признан неактивным, минимум берётся по оставшимся активным входам. При возобновлении чтения watermark оператора назад не откатывается.
@@ -277,17 +277,17 @@ WatermarkStrategy<Event> strategy = WatermarkStrategy
 ## Q10. (!) Late data — стратегии?
 
 ```text
-Окно [0, 300 000) мс, стандартный EventTimeTrigger, allowed lateness 60 000 мс, задан side output. В окне уже было событие. Два новых события с timestamp 280 000 приходят при watermarks 310 000 и 359 999 мс соответственно. Что произойдёт с каждым?
+Flink 2.2. Один ключ, TumblingEventTimeWindows размером 300 000 мс со смещением 0. В окне [0, 300 000) мс уже была запись. Используются стандартный EventTimeTrigger, allowed lateness 60 000 мс и side output для поздних записей. Две записи с timestamp 280 000 мс приходят после обработки watermarks 310 000 и 359 999 мс соответственно. Что произойдёт с каждой?
 ```
 
-Стандартный `EventTimeTrigger` выдаёт первый результат при watermark ≥ end − 1 мс. Окно в условии срабатывает при 299 999 мс и удаляется при 359 999 мс. При 310 000 мс позднее событие ещё добавится в окно и вызовет повторную выдачу. При 359 999 мс окно уже очищено, поэтому следующее событие попадёт в side output. Это граница окна. Одного сравнения timestamp самой записи с watermark недостаточно.
+Стандартный `EventTimeTrigger` выдаёт первый результат, когда watermark достигает `end − 1 мс`. Здесь первый порог равен 299 999 мс, а очистка происходит на пороге 299 999 + 60 000 = 359 999 мс. При 310 000 мс запись обновит агрегат и вызовет повторную выдачу. Ко второму приходу единственное назначенное окно уже очищено. Условие поздней записи тоже выполнено: 280 000 + 60 000 ≤ 359 999 мс. Поэтому вторая запись попадёт в side output.
 
-При `allowed lateness` = 0 окно очищается при основном срабатывании. Запись, которую уже ни одно назначенное окно не примет, по умолчанию отбрасывается. Настроенный side output позволяет сохранить её для анализа или коррекции. Увеличение lateness продлевает жизнь состояния. Повторную выдачу downstream должен уметь применить как обновление, например по ключу (userId, windowStart).
+При нулевом допуске окно очищается при основном срабатывании. Flink 2.2 направляет позднюю запись в настроенный side output, если её пропустили все назначенные окна и `timestamp + allowed lateness ≤ watermark`. Без такого выхода оператор отбрасывает эту запись. Например, при sliding-окнах той же длины с шагом 60 000 мс вторую запись ещё примет окно [60 000, 360 000) мс, которое хранится до 419 999 мс. Тогда side output для неё не сработает. Увеличение lateness продлевает жизнь состояния. Повторную выдачу downstream должен уметь применить как обновление, например по ключу (userId, windowStart).
 
 ```java
 OutputTag<Event> late = new OutputTag<Event>("late-events") {};
 var main = events.keyBy(Event::userId)
-    .window(TumblingEventTimeWindows.of(Duration.ofMinutes(5)))
+    .window(TumblingEventTimeWindows.of(Duration.ofMinutes(5), Duration.ZERO))
     .allowedLateness(Duration.ofMinutes(1))
     .sideOutputLateData(late)
     .reduce((left, right) -> new Event(
@@ -297,7 +297,7 @@ DataStream<Event> rejected = main.getSideOutput(late);
 
 Фрагмент предполагает входной DataStream<Event> с назначенными timestamps и watermarks и тип Event с полями userId, timestampMillis, amount. Side output читается у результата оконного оператора main.
 
-[Триггеры, allowed lateness и side output](https://nightlies.apache.org/flink/flink-docs-release-2.2/docs/dev/datastream/operators/windows/#allowed-lateness)
+[Триггеры и allowed lateness](https://nightlies.apache.org/flink/flink-docs-release-2.2/docs/dev/datastream/operators/windows/#allowed-lateness) · [WindowOperator в Flink 2.2](https://github.com/apache/flink/blob/release-2.2/flink-runtime/src/main/java/org/apache/flink/streaming/runtime/operators/windowing/WindowOperator.java)
 
 ## Q11. (!) Что такое Tumbling windows?
 
@@ -335,18 +335,20 @@ var windowed = keyedStream.window(
 ## Q13. Что такое Session windows?
 
 ```text
-Flink 2.2, один ключ, event time, gap 15 минут. События с минутами 0, 15 и 31 дошли до соответствующих watermarks. Как образуются сессии, в том числе на границе gap?
+Flink 2.2. Один ключ, EventTimeSessionWindows с gap 15 минут, стандартный триггер и нулевой allowed lateness. События с метками 0, 15 и 31 мин приходят в этом порядке при watermark ниже 899 999 мс. Какие сессии образуются? Что изменится, если watermark достигнет 899 999 мс между первой и второй записью и останется на этой отметке до третьей?
 ```
 
-**Session window** строится из интервалов [timestamp, timestamp + gap), по одному на запись. Flink объединяет окна одного ключа при пересечении или касании. В примере [0, 15) и [15, 30) объединяются в [0, 30), а [31, 46) остаётся отдельным. Граница равенства в этой реализации относится к той же сессии.
+**Session window** строится из интервалов [timestamp, timestamp + gap), по одному на запись. Flink объединяет окна одного ключа при пересечении или касании. В примере [0, 15) и [15, 30) объединяются в [0, 30), а [31, 46) остаётся отдельным. Касание достаточно для слияния, пока оба окна существуют. Во втором порядке watermark 899 999 мс уже вызвал выдачу и очистку [0, 15). Запись с меткой 900 000 мс ещё своевременна, но создаёт отдельную сессию [15, 30). Запись на минуте 31 снова создаёт [31, 46).
 
 ```java
-var windowed = keyedStream.window(EventTimeSessionWindows.withGap(Duration.ofMinutes(15)));
+var windowed = keyedStream
+    .window(EventTimeSessionWindows.withGap(Duration.ofMinutes(15)))
+    .allowedLateness(Duration.ZERO);
 ```
 
 Завершение event-time сессии зависит от watermark и триггера. Если поздняя запись ещё допустима и соединяет две живые сессии, возможна повторная выдача объединённого результата. Сессии полезны для визитов на сайт и серий действий пользователя.
 
-[Окна сессий](https://nightlies.apache.org/flink/flink-docs-release-2.2/docs/dev/datastream/operators/windows/#session-windows)
+[Окна сессий](https://nightlies.apache.org/flink/flink-docs-release-2.2/docs/dev/datastream/operators/windows/#session-windows) · [Условие пересечения TimeWindow](https://github.com/apache/flink/blob/release-2.2/flink-runtime/src/main/java/org/apache/flink/streaming/api/windowing/windows/TimeWindow.java#L103-L109)
 
 ## Q14. Что такое Global windows?
 
@@ -368,12 +370,12 @@ var windowed = keyedStream.window(GlobalWindows.create())
 ## Q15. (!) Что такое state в Flink?
 
 ```text
-Два оператора считают события пользователя. Первый хранит сумму в поле объекта, второй в managed keyed state. Последний завершённый checkpoint содержит значение 7, после него обработано ещё два события. Что восстановится при рестарте с replay?
+Два оператора считают события одного пользователя. Первый хранит счётчик в поле объекта с начальным значением 0, копия поля в снимок не пишется. Второй использует managed keyed state. Последний завершённый checkpoint содержит значение 7 для второго оператора. После снимка оба обработали ещё два события, источник повторит их при восстановлении. Какие значения будут у счётчиков после replay?
 ```
 
 **State** хранит контекст между записями: счётчик по пользователю, сумму окна, последнюю цену или параметры модели. Простой `map` без памяти может обработать запись отдельно. Оператор с состоянием использует результат предыдущих событий.
 
-В примере управляемое keyed state восстанавливается со значением 7. Источник переигрывает две записи, и счётчик снова достигает 9. Обычное поле объекта после перезапуска инициализируется заново, если приложение само не включило его в управляемый снимок. Рабочее состояние может жить в памяти. Долговечность обеспечивает завершённый checkpoint в доступном после сбоя хранилище. Для согласованного восстановления нужны сохранённые позиции и возможность replay.
+В примере управляемое keyed state восстанавливается со значением 7. Источник переигрывает две записи, и счётчик снова достигает 9. Поле объекта стартует с 0 и после двух повторно обработанных событий достигает 2. Приложение может явно сохранять копию поля в managed operator state через `CheckpointedFunction` и восстанавливать её в `initializeState`. В таком варианте сохранённое значение 7 также дало бы 9 после replay. Рабочее состояние может жить в памяти. Долговечность обеспечивает завершённый checkpoint в доступном после сбоя хранилище. Для согласованного восстановления нужны сохранённые позиции и возможность replay.
 
 [Управляемое состояние](https://nightlies.apache.org/flink/flink-docs-release-2.2/docs/dev/datastream/fault-tolerance/state/) · [Восстановление](https://nightlies.apache.org/flink/flink-docs-release-2.2/docs/learn-flink/fault_tolerance/)
 
@@ -419,7 +421,7 @@ class CountPerUser extends KeyedProcessFunction<String, String, Long> {
 ## Q17. State backends — какие?
 
 ```text
-Flink 2.2. У TaskManager доступно 4 ГиБ JVM heap и локальный SSD, keyed state занимает около 20 ГиБ, а снимки должны пережить потерю узла. Какие решения требуются для рабочего состояния и для снимков?
+Flink 2.2. После размещения subtasks на одном TaskManager их рабочее keyed state суммарно требует около 20 ГиБ при хранении в heap. У этого TaskManager 4 ГиБ JVM heap и локальный SSD, снимки должны пережить потерю узла. Какие решения требуются для рабочего состояния и для снимков?
 ```
 
 **State backend** управляет рабочим состоянием и создаёт его снимки. **Checkpoint storage** отвечает за место хранения снимков. Эти решения задаются отдельно.
@@ -440,7 +442,7 @@ execution.checkpointing.dir: s3://flink-demo/checkpoints
 execution.checkpointing.interval: 30 s
 ```
 
-Выбор backend проверяют на реальном размере и шаблоне доступа. Размер памяти, диск и срок восстановления важнее универсального порога в гигабайтах.
+Выбор backend проверяют на реальном размере и шаблоне доступа. Для heap суммируют рабочее состояние всех subtasks на каждом TaskManager и оставляют запас под объекты приложения и накладные расходы. Например, четыре размещённые вместе subtasks по 1,2 ГиБ займут 4,8 ГиБ ещё до накладных расходов. Для RocksDB отдельно оценивают SSD, нативную память и время restore.
 
 [State Backends](https://nightlies.apache.org/flink/flink-docs-release-2.2/docs/ops/state/state_backends/) · [Checkpointing](https://nightlies.apache.org/flink/flink-docs-release-2.2/docs/dev/datastream/fault-tolerance/checkpointing/)
 
@@ -487,18 +489,20 @@ config.setCheckpointTimeout(600_000);
 ## Q20. (!) Как работает семантика Exactly-once?
 
 ```text
-Kafka → Flink 2.2 → Kafka. Checkpointing включён, источник может перечитать вход, принимающий клиент читает с read_committed. Job падает после обработки записи, но до завершения следующего checkpoint. Чем отличается исход для KafkaSink EXACTLY_ONCE и обычной записи, видимой сразу?
+Kafka → Flink 2.2 → Kafka. Режим checkpointing во Flink задан как EXACTLY_ONCE. Job восстанавливается из предыдущего завершённого и доступного checkpoint, источник может перечитать вход. Клиент читает с read_committed. Job падает после обработки записи, но до завершения следующего checkpoint. Чем отличается исход для KafkaSink с DeliveryGuarantee.EXACTLY_ONCE и обычной записи, видимой сразу?
 ```
 
 **Exactly-once для управляемого состояния** означает согласованный эффект после восстановления. Запись может обрабатываться повторно. Flink возвращает состояние и позиции входа к одному снимку, поэтому результат повторной обработки заменяет откатившийся эффект. Источник должен поддерживать replay с сохранённой позиции.
 
 **Сквозная гарантия** требует согласовать запись приёмника с checkpoint либо обеспечить идемпотентность именно наблюдаемого эффекта. В примере открытая Kafka-транзакция, связанная с незавершённым checkpoint, невидима при read_committed. При восстановлении запись перечитывается, а читатель получает эффект после фиксации успешного повторного прохода. При немедленной нетранзакционной записи первый результат мог уже стать видимым, и повтор создаст дубль.
 
+Режим checkpointing и гарантия sink задаются отдельно. Если checkpointing использует `AT_LEAST_ONCE`, оператор с несколькими входными каналами может включить в снимок запись, пришедшую после барьера по быстрому каналу. После восстановления источник может подать её снова. Счётчик тогда завысит сумму, даже если KafkaSink транзакционно опубликует результат, а клиент увидит только подтверждённые транзакции.
+
 Для KafkaSink задают `DeliveryGuarantee.EXACTLY_ONCE` и уникальный transactionalIdPrefix. Срок транзакции и лимит брокера подбирают с запасом под checkpoint и восстановление. Источник должен сохранить нужный диапазон offsets достаточно долго. Обычная доставка at-least-once допускает дубли. Идемпотентный upsert или атомарная дедупликация по устойчивому ID помогают, если они охватывают весь требуемый внешний эффект.
 
 Для JDBC есть отдельный XA-вариант, когда версия коннектора, драйвер и БД поддерживают XA. Документация Flink 2.2 для `JdbcSink.exactlyOnceSink` указывает maxRetries = 0. Коммит БД и произвольный HTTP-вызов из оператора этим автоматически не связываются.
 
-[Kafka sink и транзакции](https://nightlies.apache.org/flink/flink-docs-release-2.2/docs/connectors/datastream/kafka/#fault-tolerance) · [JDBC и XA](https://nightlies.apache.org/flink/flink-docs-release-2.2/docs/connectors/datastream/jdbc/)
+[Режимы согласованности снимка](https://nightlies.apache.org/flink/flink-docs-release-2.2/docs/concepts/stateful-stream-processing/#exactly-once-vs-at-least-once) · [Kafka sink и транзакции](https://nightlies.apache.org/flink/flink-docs-release-2.2/docs/connectors/datastream/kafka/#fault-tolerance) · [JDBC и XA](https://nightlies.apache.org/flink/flink-docs-release-2.2/docs/connectors/datastream/jdbc/)
 
 ## Q21. (!) Savepoints — отличие от checkpoints?
 
@@ -520,7 +524,7 @@ Kafka → Flink 2.2 → Kafka. Checkpointing включён, источник м
 ./bin/flink run -s "$SAVEPOINT_PATH" -p 8 ./newapp.jar
 ```
 
-Переменная `SAVEPOINT_PATH` содержит путь, возвращённый первой командой. Пример предполагает доступное хранилище и совместимую версию job. При обычном upgrade без намерения финализировать все event-time окна флаг `drain` не добавляют. Для параллельного A/B нужно отдельно развести внешние эффекты и идентификаторы транзакций. Для миграции схемы сначала проверяют совместимость формата state.
+Переменная `SAVEPOINT_PATH` содержит путь, возвращённый первой командой. Пример предполагает доступное хранилище и совместимую версию job. При обычном upgrade без намерения финализировать все event-time окна флаг `drain` не добавляют. Начиная с Flink 1.15 промежуточный savepoint сам по себе не коммитит побочные эффекты. Допустим, после такого снимка старая job продолжила работу, а более поздний checkpoint закоммитил записи в sink. Если затем остановить старую job и восстановить новую из раннего savepoint, уже опубликованный диапазон может примениться повторно. Для последовательного обновления используют stop-with-savepoint. Для параллельного A/B отдельно разводят внешние эффекты и идентификаторы транзакций. Для миграции схемы сначала проверяют совместимость формата state.
 
 [Savepoints и CLI](https://nightlies.apache.org/flink/flink-docs-release-2.2/docs/ops/state/savepoints/) · [Сравнение снимков](https://nightlies.apache.org/flink/flink-docs-release-2.2/docs/ops/state/checkpoints_vs_savepoints/)
 
@@ -545,7 +549,7 @@ graph LR
 ## Q23. (!) Чем различаются DataStream, Table и SQL API?
 
 ```text
-Поток заказов Flink 2.2 нужно агрегировать по пользователю и публиковать обновления суммы. Другой оператор должен вызывать таймер по ключу и хранить собственное состояние. Как распределить эти задачи между API и что должен принимать приёмник агрегата?
+Поток заказов Flink 2.2 нужно агрегировать по пользователю и публиковать обновления суммы. Другой оператор должен хранить произвольное состояние по ключу и регистрировать таймер через Java DataStream TimerService. Как распределить эти задачи между API и что должен принимать приёмник агрегата?
 ```
 
 **Java DataStream API** даёт явный граф, keyed state и таймеры. **Table API** выражает реляционные операции вызовами методов, **SQL** выражает их запросом. SQL и Table API используют общий planner. Конечные физические планы DataStream и Table/SQL могут различаться, поэтому равенство производительности не гарантируется. В Flink 2.2 отдельный Scala DataStream API уже удалён.
@@ -556,9 +560,18 @@ FROM orders
 GROUP BY userId
 ```
 
-Для неограниченных orders это динамическая таблица. Например, суммы 10 и 15 для alice дают сначала 10, затем 25 как обновление текущей строки. Приёмник должен понимать changelog, в том числе update или upsert по ключу, согласно плану. Для задачи с произвольным state и таймером на ключ подходит KeyedProcessFunction. Table и DataStream можно связать, но при конвертации проверяют схему, временные атрибуты и наличие обновлений.
+Для неограниченных orders это динамическая таблица. Например, суммы 10 и 15 для alice дают сначала 10, затем 25 как обновление текущей строки. Приёмник должен понимать changelog, в том числе update или upsert по ключу, согласно плану. Ту же группировку можно выразить через Java Table API. Здесь `orders` имеет поля `userId` и `amount`.
 
-[Интеграция Table и DataStream](https://nightlies.apache.org/flink/flink-docs-release-2.2/docs/dev/table/data_stream_api/) · [Dynamic Tables](https://nightlies.apache.org/flink/flink-docs-release-2.2/docs/concepts/sql-table-concepts/dynamic_tables/)
+```java
+import static org.apache.flink.table.api.Expressions.$;
+
+var totals = orders.groupBy($("userId"))
+    .select($("userId"), $("amount").sum().as("total"));
+```
+
+Для задачи из условия подходит `KeyedProcessFunction` с `TimerService`. В табличном стеке Flink 2.2 есть собственный API для работы со временем. `ProcessTableFunction` с set semantics, `PARTITION BY` и временным атрибутом, переданным через `on_time`, может хранить managed state, зарегистрировать event-time таймер через `TimeContext.registerOnTime` и обработать его в `onTimer`. Обычная реляционная группировка сама такой вызов не делает. При переходе между Table и DataStream проверяют схему, временные атрибуты и наличие обновлений.
+
+[Интеграция Table и DataStream](https://nightlies.apache.org/flink/flink-docs-release-2.2/docs/dev/table/data_stream_api/) · [Dynamic Tables](https://nightlies.apache.org/flink/flink-docs-release-2.2/docs/concepts/sql-table-concepts/dynamic_tables/) · [Table API](https://nightlies.apache.org/flink/flink-docs-release-2.2/docs/dev/table/tableapi/) · [Таймеры ProcessTableFunction](https://nightlies.apache.org/flink/flink-docs-release-2.2/docs/dev/table/functions/ptfs/#timers)
 
 ## Q24. ProcessFunction — что это?
 
@@ -584,42 +597,47 @@ ctx.timerService().deleteEventTimeTimer(deadline);
 ## Q25. (!) Что такое CEP (Complex Event Processing)?
 
 ```text
-Для одного ключа приходят START в 00:00, NOISE в 00:01, CHECK в 00:02, TRANSFER в 00:03. Общий лимит 10 минут в event time, watermarks продвигаются. Как повлияет строгая или допускающая пропуски смежность между START и CHECK?
+Flink CEP 2.2, один ключ, event time. Порядок прихода и timestamps: START 00:00, NOISE 00:01, CHECK 00:02, TRANSFER 00:03. Каждая запись поступает в CEP при watermark строго ниже её timestamp. Затем watermark проходит последнюю метку. Лимит совпадения 10 минут, CHECK → TRANSFER в обоих шаблонах использует next. Сравните next и followedBy на переходе START → CHECK.
 ```
 
 **Flink CEP** ищет последовательности событий. Строгая смежность `next` требует подходящей соседней записи, а `followedBy` разрешает пропустить неподходящие. В показанной последовательности NOISE разрывает строгую связь START → CHECK. При `followedBy` между START и CHECK и остальных заданных условиях совпадение включает START, CHECK и TRANSFER.
 
-Пример ядра Java-паттерна для Flink CEP 2.2. Вход `KeyedStream`<Event,String> имеет назначенные timestamps и watermarks. У Event есть метод kind(), eq возвращает условие SimpleCondition<Event>, сравнивающее kind с заданной строкой.
+Ниже оба шаблона для Flink CEP 2.2. У входа `KeyedStream<Event, String> events` назначены timestamps и watermarks. Между источником и CEP проходят все четыре записи. Метод `eq` возвращает `SimpleCondition<Event>`, сравнивающий `Event.kind()` с заданной строкой.
 
 ```java
-var pattern = Pattern.<Event>begin("start")
-    .where(eq("START"))
-    .followedBy("check").where(eq("CHECK"))
-    .next("transfer").where(eq("TRANSFER"))
-    .within(Duration.ofMinutes(10));
-var matches = CEP.pattern(events, pattern)
-    .select(match -> match.get("transfer").get(0).kind());
+static Pattern<Event, Event> pattern(boolean strict) {
+    var start = Pattern.<Event>begin("start").where(eq("START"));
+    var check = strict ? start.next("check") : start.followedBy("check");
+    return check.where(eq("CHECK"))
+        .next("transfer").where(eq("TRANSFER"))
+        .within(Duration.ofMinutes(10));
+}
+
+static DataStream<String> matches(KeyedStream<Event, String> events, boolean strict) {
+    return CEP.pattern(events, pattern(strict))
+        .select(match -> match.get("transfer").get(0).kind(), Types.STRING);
+}
 ```
 
-При продвижении watermark за события пример выдаст значение TRANSFER. CEP хранит частичные совпадения. Ограничение `within`, стратегия после совпадения и число однотипных событий влияют на число кандидатов и размер состояния. Сценарии включают антифрод, мониторинг и разбор clickstream.
+После продвижения watermark строгий шаблон оставляет выход пустым, а шаблон с `followedBy` выдаёт одну строку `TRANSFER`. Теперь допустим, что watermark дошёл до 00:01:30 перед поступлением NOISE, а остальные события по-прежнему своевременны. Flink CEP не передаст NOISE в автомат: timestamp опоздавшей записи меньше или равен текущему watermark. Для поведения автомата соседними станут START и CHECK, поэтому оба шаблона выдадут по одной строке `TRANSFER`. Опоздавшую запись можно наблюдать отдельно через `sideOutputLateData`. CEP хранит частичные совпадения. Ограничение `within`, стратегия после совпадения и число однотипных событий влияют на число кандидатов и размер состояния. Сценарии включают антифрод, мониторинг и разбор clickstream.
 
-[Flink CEP 2.2](https://nightlies.apache.org/flink/flink-docs-release-2.2/docs/libs/cep/)
+[Смежность в Flink CEP 2.2](https://nightlies.apache.org/flink/flink-docs-release-2.2/docs/libs/cep/#combining-patterns) · [Приём и обработка event-time записей в CepOperator](https://github.com/apache/flink/blob/release-2.2/flink-libraries/flink-cep/src/main/java/org/apache/flink/cep/operator/CepOperator.java#L228-L250)
 
 ## Q26. (!) Backpressure в Flink?
 
 ```text
-В UI Flink 2.2 source и map проводят много времени под backpressure, sink почти всё время занят. Средний вход 6 000 записей/с, приёмник подтверждает 4 000 записей/с. Lag Kafka растёт. Где проверять возможную причину?
+В UI Flink 2.2 source и map проводят много времени под backpressure, sink почти всё время занят. В течение пяти минут Kafka получает около 6 000 входных записей/с, приёмник подтверждает около 4 000 выходных записей/с. На одну входную запись приходится ровно одно подтверждение, фильтрации и повторов нет. Lag Kafka растёт. Где проверять возможную причину?
 ```
 
 ```mermaid
 graph LR
     K["Kafka · вход 6000/с"] --> S["Source · высокий backpressure"]
     S --> M["Map · высокий backpressure"]
-    M --> D["Sink · высокая занятость"]
+    M -->|1 входная запись на 1 подтверждение| D["Sink · высокая занятость"]
     D --> R["Приёмник · 4000 подтверждений/с"]
 ```
 
-**Backpressure** ограничивает отправителя, когда следующий этап не успевает принять данные. В сетевом обмене доступность буферов и кредитов ограничивает передачу. Если sink подтверждает примерно 4 000 записей/с при постоянном входе 6 000, в устойчивом режиме разница около 2 000 записей/с накапливается перед job или в источнике. Смена размеров буферов не увеличивает скорость внешней системы.
+**Backpressure** ограничивает отправителя, когда следующий этап не успевает принять данные. В сетевом обмене доступность буферов и кредитов ограничивает передачу. При соответствии 1:1 и устойчивых темпах разница составляет около 2 000 записей/с, за пять минут это 600 000 записей, поступивших в Kafka и ещё не подтверждённых приёмником. Точный прирост Kafka lag измеряют отдельно: часть записей может находиться в обработке. При фильтрации сравнение сырых скоростей теряет этот смысл. Если каждая третья запись отфильтрована, 4 000 выходов/с могут соответствовать обработке 6 000 входов/с. Тогда сверяют `recordsIn`, `recordsOut`, lag и метрики подтверждения по стадиям. Смена размеров буферов не увеличивает скорость внешней системы.
 
 Здесь первым проверяют sink и его зависимость. Большой `backPressuredTimeMsPerSecond` у `map` показывает, что downstream тормозит отправку. Сравните `busyTimeMsPerSecond`, `idleTimeMsPerSecond`, метрики приёмника, распределение по subtasks и lag источника. Проверяйте рост очереди, timeout checkpoint и skew. Дальше решение зависит от ограничения: ускорить запись, увеличить параллелизм при наличии ресурса у приёмника или снизить входную нагрузку.
 
