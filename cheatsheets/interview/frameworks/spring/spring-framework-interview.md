@@ -89,7 +89,7 @@ updated: "2026-10-07"
 
 **Профили, условия, события**
 - [Q29. (!) Что такое `@Profile` и как работают профили?](#q29--что-такое-profile-и-как-работают-профили)
-- [Q30. Что такое `@LookUp`?](#q30-что-такое-lookup)
+- [Q30. Что такое `@Lookup`?](#q30-что-такое-lookup)
 - [Q31. (!) Что такое `@Conditional` и как `Spring Boot` использует условные бины?](#q31--что-такое-conditional-и-как-spring-boot-использует-условные-бины)
 - [Q32. (!) Как работает механизм событий (`ApplicationEvent`) в `Spring`?](#q32--как-работает-механизм-событий-applicationevent-в-spring)
 - [Q33. (!) Иерархия `ApplicationContext`: parent-child контексты](#q33--иерархия-applicationcontext-parent-child-контексты)
@@ -236,12 +236,20 @@ public class PaymentService {
 
 ```mermaid
 flowchart TB
+    V["Spring Framework 6.2.19. XML-адреса передают без префиксов и не переписывают"]
     A["Консольное приложение с Java-конфигурацией"]
-    B["XML-конфигурация из classpath или файловой системы"]
+    B["XML-сценарий 1. config/base.xml существует только внутри JAR в classpath"]
+    D["XML-сценарий 2. local/override.xml существует только относительно рабочей директории"]
     C["Веб-приложение на Servlet API"]
+    V --- A
+    V --- B
+    V --- D
+    V --- C
 ```
 
-Для каждого приложения нужно выбрать подходящий способ создания контекста Spring. Для XML известно, откуда читается файл: из classpath или из файловой системы.
+Для каждого сценария выберите контекст, который читает конфигурацию указанным способом.
+
+Обычный путь без префикса `ClassPathXmlApplicationContext` трактует как путь в classpath, а `FileSystemXmlApplicationContext` как путь относительно рабочей директории. Если адреса можно менять, один `ClassPathXmlApplicationContext` загрузит и `classpath:config/base.xml`, и абсолютный `file:/opt/app/local/override.xml`. Такое решение использует другие входные условия. [Spring Framework 6.2.19: разрешение адресов](https://raw.githubusercontent.com/spring-projects/spring-framework/v6.2.19/spring-core/src/main/java/org/springframework/core/io/DefaultResourceLoader.java) · [FileSystemXmlApplicationContext](https://raw.githubusercontent.com/spring-projects/spring-framework/v6.2.19/spring-context/src/main/java/org/springframework/context/support/FileSystemXmlApplicationContext.java).
 
 **Иерархия контейнеров и варианты контекста**
 
@@ -420,7 +428,8 @@ public class AppConfig {
 // CacheWarmer зарегистрирован как компонент. Каков порядок его callback-ов
 // при успешном запуске и последующем закрытии контекста?
 //
-// Spring Framework 6.2: SearchConfig зарегистрирован в том же контексте.
+// Spring Framework 6.2.19: SearchConfig зарегистрирован в том же контексте.
+// bootstrapExecutor принимает задачу и запускает её в рабочем потоке.
 // searchIndex и searchService являются singleton без @Lazy.
 // Когда searchService получит SearchIndex? Может ли refresh() завершиться,
 // пока SearchIndex ещё создаётся?
@@ -507,11 +516,38 @@ graph TB
 
 **Фоновое создание при запуске (Spring Framework 6.2+):** `@Bean(bootstrap = Bean.Bootstrap.BACKGROUND)` позволяет выполнять создание конкретного бина в фоне, если в контексте есть бин `Executor` с именем `bootstrapExecutor`. Без него маркер игнорируется. Это параллелизм этапа создания бинов, а не вызов метода через `@Async`.
 
-Для обычного singleton фоновые задачи **завершаются до конца `refresh()`**: пометка не разрешает завершить этот этап с недостроенным бином. Зависимый бин с обычной, не ленивой инъекцией ждёт его создания и может снова сделать главный поток критическим путём. Ленивая точка инъекции с `@Lazy` или `ObjectProvider` у потребителя откладывает доступ; если и сам фоновый бин помечен `@Lazy`, его завершение допускается при первом фактическом обращении. Собственные зависимости фонового бина должны быть созданы прежде него. Польза определяется измерением времени старта и графом зависимостей. [Spring 6.2: фоновая инициализация](https://docs.spring.io/spring-framework/reference/6.2/core/beans/java/composing-configuration-classes.html).
+Для фонового non-lazy singleton контейнер ждёт завершения создания до успешного выхода из `refresh()`. В основном примере этот барьер возникает раньше, при разрешении прямого параметра `searchService(SearchIndex index)`. Его фабричный метод получает уже построенный индекс.
+
+Чтобы убрать ожидание из создания потребителя, замените фабрику и тип `SearchService` в `SearchConfig` такими вариантами:
+
+```java
+@Bean
+SearchService searchService(ObjectProvider<SearchIndex> index) {
+    return new SearchService(index);
+}
+
+record SearchService(ObjectProvider<SearchIndex> index) {
+    SearchIndex indexForQuery() {
+        return index.getObject();
+    }
+}
+```
+
+Потребитель получает провайдер. Первый запрос к индексу разрешается в `indexForQuery()`. Объявление фонового `SearchIndex` осталось non-lazy, поэтому барьер в конце старта сохраняется. Если и сам фоновый бин помечен `@Lazy`, его завершение может быть отложено до фактического обращения. `@Lazy` на точке внедрения concrete `SearchIndex` потребовал бы прокси-подкласс. `record` финален, поэтому для этой точки подходит `ObjectProvider<SearchIndex>`. При внедрении через интерфейс можно использовать ленивый прокси интерфейса.
+
+Для индекса с собственной зависимостью зарегистрируйте её раньше фонового бина или задайте явную зависимость через `@DependsOn("indexSource")`. При оценке выигрыша фиксируйте события. Например, рабочий поток уже строит индекс, поток `refresh()` выполняет независимую работу и затем доходит до фабрики потребителя. Прямая зависимость ждёт оставшееся время построения, а провайдер позволяет создать потребителя сразу. Если независимая работа прошла до старта индекса, перекрытия между ними не было. [Spring Framework 6.2.19: фоновая инициализация](https://raw.githubusercontent.com/spring-projects/spring-framework/v6.2.19/framework-docs/modules/ROOT/pages/core/beans/java/composing-configuration-classes.adoc) · [Создание ленивого прокси](https://raw.githubusercontent.com/spring-projects/spring-framework/v6.2.19/spring-context/src/main/java/org/springframework/context/annotation/ContextAnnotationAutowireCandidateResolver.java).
 
 ## Q11. Как создать статический `Bean`?
 
 Модификатор `static` позволяет контейнеру вызвать фабричный `@Bean`-метод без создания экземпляра конфигурационного класса. Момент вызова зависит от роли и жизненного цикла результирующего бина.
+
+```text
+Spring Framework 6.2.19. Фабрика в InfraConfig возвращает экземпляр
+PropertySourcesPlaceholderConfigurer. Он нужен на этапе обработки
+определений, а поля самого InfraConfig получают значения через @Value.
+Как изменить фабричный метод, чтобы контейнер обнаружил постпроцессор
+по типу на раннем этапе и вызвал фабрику без создания InfraConfig?
+```
 
 ```java
 @Configuration
@@ -533,6 +569,7 @@ public class InfraConfig {
 
 **Когда нужен статический `@Bean`:**
 - `BeanFactoryPostProcessor` и `BeanDefinitionRegistryPostProcessor` нужны рано для обработки определений. Статическая фабрика позволяет получить их без преждевременного создания конфигурационного бина.
+- Если убрать `static`, ранний вызов потребует экземпляр `InfraConfig`. Контейнер создаст его до завершения настройки обычной обработки аннотаций. Если сохранить `static`, но объявить возвращаемый тип `Object`, сигнатура не позволит распознать фабричный постпроцессор при раннем поиске по типу.
 - В примере именно роль `PropertySourcesPlaceholderConfigurer` как `BeanFactoryPostProcessor` определяет ранний вызов. Произвольный статический `@Bean` не получает такой приоритет. [Spring @Bean Javadoc](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/context/annotation/Bean.html).
 
 ## Q12. Как внедрить `Bean`?
@@ -884,9 +921,11 @@ config/
 | **Observer** | События | `ApplicationEvent`, `@EventListener` |
 | **Strategy** | Выбор реализации | `HandlerMapping`, `ViewResolver` |
 | **Adapter** | Интеграция | `HandlerAdapter`, `MessageConverter` |
-| **Decorator** | Обёртки | `BeanPostProcessor` оборачивает бины прокси |
-| **Composite** | Группа объектов предоставляет общий интерфейс | `CompositeHealthContributor` из Spring Boot Actuator |
+| **Decorator** | Обёртка добавляет поведение, сохраняя контракт | `TransactionAwareCacheDecorator` реализует `Cache`, делегирует доступ и откладывает обычные `put`, `evict` и `clear` до успешной фиксации активной синхронизированной транзакции |
+| **Composite** | Несколько объектов доступны через тот же интерфейс | `CompositeCacheManager` реализует `CacheManager` и возвращает первый найденный по имени кеш |
 | **Front Controller** | Веб | `DispatcherServlet` в [Spring MVC](spring-mvc-interview.md) |
+
+В примере Proxy вызов проходит через созданный контейнером посредник, который применяет advice. Декоратор кеша явно оборачивает объект `Cache` и добавляет поведение к его операциям. В Boot Actuator похожую композицию можно увидеть в `CompositeHealthContributor`, который группирует проверки здоровья.
 
 ## Q21. (!) Что такое `AOP`?
 
@@ -1212,6 +1251,9 @@ public class AlertService {
 `@Profile` — аннотация `Spring`, позволяющая регистрировать бины **только при активном профиле**. Профили — механизм для разделения конфигурации по средам.
 
 ```java
+// Spring Framework 6.2.19. Набор default profiles оставлен стандартным
+// {"default"}. Нет других определений DataSource. Конфигурацию сравнивают
+// при active profiles: dev, prod, dev вместе с prod и пустой набор.
 @Configuration
 @Profile("dev & !prod")
 public class DevDataSourceConfig {
@@ -1238,7 +1280,7 @@ public class ProdDataSourceConfig {
 }
 ```
 
-При `dev,prod` в этом примере регистрируется только конфигурация `prod` (Q40). Без обоих профилей ни одна из этих конфигураций не регистрируется.
+При `dev,prod` регистрируется только конфигурация `prod` (Q40). При пустом наборе active profiles контейнер использует стандартный профиль `default`, поэтому обе конфигурации пропускаются. Если при том же пустом наборе задать `spring.profiles.default=dev`, сработает конфигурация H2. При `spring.profiles.default=prod` сработает конфигурация PostgreSQL. При наличии active profiles выбор проверяется только по ним. [Spring Framework 6.2.19: AbstractEnvironment](https://raw.githubusercontent.com/spring-projects/spring-framework/v6.2.19/spring-core/src/main/java/org/springframework/core/env/AbstractEnvironment.java).
 
 Способы активации профиля:
 
@@ -1266,7 +1308,7 @@ public class ProdDataSourceConfig {
 
 **На собеседовании:** часто спрашивают, как организовать конфигурацию для `dev`/`staging`/`prod`. Рекомендация: общие свойства в `application.yml`, специфичные — в `application-{profile}.yml`. Секреты — через переменные окружения или vault, не в файлах.
 
-## Q30. Что такое `@LookUp`?
+## Q30. Что такое `@Lookup`?
 
 `@Lookup` переопределяет метод в сгенерированном подклассе. При каждом вызове метод запрашивает бин у контейнера. Для `prototype` это новый экземпляр. Для singleton возвращается тот же бин, а для request scope — бин текущего запроса.
 
@@ -1344,7 +1386,7 @@ public class CatalogCacheAutoConfiguration {
 }
 ```
 
-Это пример своей автоконфигурации поверх Redis. Класс регистрируют в `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`. `RedisCatalogCache` реализует `CatalogCache`. `@ConditionalOnSingleCandidate` проверяет, что зависимость `RedisConnectionFactory` можно однозначно разрешить среди учтённых бинов, например если есть один кандидат или один `@Primary`.
+Это пример своей автоконфигурации поверх Redis. Класс регистрируют в `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`. `RedisCatalogCache` реализует `CatalogCache`. В Boot 3.5.16 `@ConditionalOnSingleCandidate` смотрит на уже обработанные определения заданного типа. Реализация сначала исключает из поиска по типу бины с `autowireCandidate=false` или `defaultCandidate=false`. Условие выполняется для единственного оставшегося кандидата. Если их несколько, сначала ищется единственный `@Primary`. При отсутствии primary остаётся проверка на единственного кандидата без `@Fallback`. В этой версии одиночная фабрика с `@Fallback` проходит условие: проверка единственного кандидата предшествует фильтрации fallback. Вариант с `@Bean(defaultCandidate = false)` и `@Qualifier("catalogRedis")` на фабрике позволяет внедрить её в явно квалифицированную точку, а условие автоконфигурации эту фабрику пропустит. Произвольная инъекция по имени или квалификатору тоже подчиняется своему контракту разрешения. Наличие класса, наличие подходящего бина и доступность соединения с Redis проверяются отдельно. [Spring Boot 3.5.16: реализация OnBeanCondition](https://raw.githubusercontent.com/spring-projects/spring-boot/v3.5.16/spring-boot-project/spring-boot-autoconfigure/src/main/java/org/springframework/boot/autoconfigure/condition/OnBeanCondition.java).
 
 Условия по бинам видят определения, обработанные к моменту проверки. Boot обрабатывает пользовательские определения до автоконфигураций. Порядок между автоконфигурациями можно задать через `@AutoConfigureAfter`. Он относится к обработке определений. Порядок создания экземпляров определяется зависимостями и lifecycle. [Spring Boot 3.5: Auto-configuration](https://docs.spring.io/spring-boot/3.5/reference/features/developing-auto-configuration.html).
 
@@ -1620,16 +1662,63 @@ public class LoggingAspect {
 Следующий разбор показывает порядок, когда все перечисленные виды advice одного аспекта совпадают с методом и `@Around` вызывает `proceed()`. Если совпадают несколько advice одного типа в том же аспекте, порядок между ними не определён. Между аспектами учитывается их приоритет.
 
 ```text
-Один аспект содержит @Around, @Before, @AfterReturning, @AfterThrowing и @After.
-Все advice применимы к одному методу. @Around вызывает proceed() один раз.
-Рассмотрите два запуска: метод возвращает значение и метод бросает исключение.
+Spring Framework 6.2.19. Один аспект содержит @Around, @Before,
+@AfterReturning, @AfterThrowing с параметром Exception ex и @After.
+Pointcut всех advice совпадает с методом. Вызов проходит через прокси.
+@Around вызывает proceed() один раз и пишет отметку выхода в finally.
+Сами advice без ошибок. Метод в первом запуске возвращает "ok",
+а во втором бросает IllegalStateException. Каков порядок отметок?
 ```
 
 **Пример для разбора**
 
 ```
-@Around → @Before → метод → @AfterReturning / @AfterThrowing → @After → @Around (продолжение)
+Успех: around-in → before → target → returning:ok → after → around-out
+Ошибка: around-in → before → target → throwing:IllegalStateException → after → around-out
 ```
+
+В этом фрагменте `target` пишет сам целевой метод. Точка входа в аспект и выход видны в обоих прогонах.
+
+```java
+@Aspect
+class TraceAspect {
+    @Around("execution(* com.example.Work.run(..))")
+    Object trace(ProceedingJoinPoint call) throws Throwable {
+        System.out.println("around-in");
+        try {
+            return call.proceed();
+        } finally {
+            System.out.println("around-out");
+        }
+    }
+
+    @Before("execution(* com.example.Work.run(..))")
+    void before() {
+        System.out.println("before");
+    }
+
+    @AfterReturning(pointcut = "execution(* com.example.Work.run(..))",
+                    returning = "result", argNames = "result")
+    void returning(String result) {
+        System.out.println("returning:" + result);
+    }
+
+    @AfterThrowing(pointcut = "execution(* com.example.Work.run(..))",
+                   throwing = "ex", argNames = "ex")
+    void throwing(Exception ex) {
+        System.out.println("throwing:" + ex.getClass().getSimpleName());
+    }
+
+    @After("execution(* com.example.Work.run(..))")
+    void after() {
+        System.out.println("after");
+    }
+}
+```
+
+Если заменить `IllegalStateException` на `AssertionError`, `@AfterThrowing` с параметром `Exception` пропускается. Отметки `after` и `around-out` остаются. [Spring Framework 6.2.19: фильтрация по типу исключения](https://raw.githubusercontent.com/spring-projects/spring-framework/v6.2.19/spring-aop/src/main/java/org/springframework/aop/aspectj/AspectJAfterThrowingAdvice.java).
+
+Отдельный пример ниже показывает повтор и преобразование результата. Повторяемая операция должна быть идемпотентной либо защищать от повторного эффекта. Если нужна новая транзакция на каждую попытку, поместите её границу внутрь повтора, например делегируйте попытку отдельному проксируемому бину с `REQUIRES_NEW`. Повтор внутри одной транзакции может продолжиться после её пометки rollback-only.
 
 ```java
 @Aspect
@@ -1770,7 +1859,9 @@ public AlgorithmV2 algorithmV2() { return new AlgorithmV2(); }
 ```text
 Обычный Spring Framework 6.2, два Spring-бина.
 ReportController вызывает метод ReportService, формирующий отчёт.
-Нужно передать работу отдельному пулу и вернуть вызывающему коду результат в CompletableFuture.
+Нужно передать работу отдельному пулу reportExecutor и вернуть результат
+в CompletableFuture. Контроллер не должен выполнять отчёт сам даже
+при насыщении пула. Отказ принять задачу должен быть виден вызывающему коду.
 ```
 
 **Пример для разбора**
@@ -1780,22 +1871,48 @@ ReportController вызывает метод ReportService, формирующи
 @EnableAsync
 public class AsyncConfig implements AsyncConfigurer {
 
-    @Bean
-    @Override
-    public ThreadPoolTaskExecutor getAsyncExecutor() {
+    @Bean("reportExecutor")
+    public ThreadPoolTaskExecutor reportExecutor() {
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
         executor.setCorePoolSize(5);
         executor.setMaxPoolSize(20);
         executor.setQueueCapacity(100);
-        executor.setThreadNamePrefix("async-");
-        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
+        executor.setThreadNamePrefix("report-");
+        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.AbortPolicy());
         return executor;
     }
 
     @Override
     public AsyncUncaughtExceptionHandler getAsyncUncaughtExceptionHandler() {
         return (ex, method, params) ->
-            log.error("Async exception in {}: {}", method.getName(), ex.getMessage());
+            System.getLogger(method.getDeclaringClass().getName())
+                .log(System.Logger.Level.ERROR, "Async " + method.getName(), ex);
+    }
+}
+
+@Service
+class ReportService {
+    @Async("reportExecutor")
+    public CompletableFuture<String> generate(String reportId) {
+        String report = "report=" + reportId + ", thread=" + Thread.currentThread().getName();
+        return CompletableFuture.completedFuture(report);
+    }
+}
+
+@Component
+class ReportController {
+    private final ReportService reports;
+
+    ReportController(ReportService reports) {
+        this.reports = reports;
+    }
+
+    public CompletableFuture<String> request(String reportId) {
+        try {
+            return reports.generate(reportId);
+        } catch (TaskRejectedException ex) {
+            return CompletableFuture.failedFuture(ex);
+        }
     }
 }
 ```
@@ -1832,7 +1949,7 @@ public class OrderService {
 
     public void placeOrder(Order order) {
         orderRepo.save(order);
-        notifications.sendEmail(order.getEmail(), "Order confirmed"); // при насыщении пула здесь возможно синхронное выполнение
+        notifications.sendEmail(order.getEmail(), "Order confirmed");
     }
 
     public void processWithResult() throws Exception {
@@ -1842,7 +1959,7 @@ public class OrderService {
 }
 ```
 
-Пул объявлен как `@Bean`, поэтому Spring управляет его инициализацией и закрытием. Если метод с `CompletableFuture` выбрасывает исключение, возвращённый прокси future завершается с ошибкой. Исключение `void`-метода направляется обработчику необработанных асинхронных исключений. [Spring 6.2: EnableAsync](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/scheduling/annotation/EnableAsync.html).
+В примере нужны `TaskRejectedException` из `org.springframework.core.task` и обычные импорты Spring Async. Пул объявлен как `@Bean`, поэтому Spring управляет его инициализацией и закрытием. После принятия задачи вызывающий код получает future от прокси. При отклонении `AbortPolicy` сам вызов прокси бросает `TaskRejectedException` до возврата future. Контроллер здесь переводит этот отказ в уже завершённый с ошибкой future. Отдельные методы `NotificationService` в примере использования используют поиск исполнителя по умолчанию. Если метод с `CompletableFuture` выбрасывает исключение, возвращённый прокси future завершается с ошибкой. Исключение `void`-метода направляется обработчику необработанных асинхронных исключений. [Spring 6.2: EnableAsync](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/scheduling/annotation/EnableAsync.html).
 
 **Ловушки:**
 - Прокси-подкласс не перехватывает `final` и `private` методы. JDK-прокси перехватывает вызов через интерфейс даже при `final` у реализации соответствующего метода.
@@ -1850,17 +1967,19 @@ public class OrderService {
 - Исключения из `void`-методов нужно перехватывать через `AsyncUncaughtExceptionHandler`
 - В Spring Framework executor можно указать в `@Async("имя")` или настроить через `AsyncConfigurer`. При поиске по умолчанию Framework ищет единственный `TaskExecutor` или `Executor` с именем `taskExecutor`. Если подходящего бина нет, используется `SimpleAsyncTaskExecutor`.
 - Spring Boot 3.5 при стандартной автоконфигурации создаёт `ThreadPoolTaskExecutor`, а при включённых виртуальных потоках на Java 21+ — `SimpleAsyncTaskExecutor` на виртуальных потоках. Фактический выбор зависит от пользовательских бинов и настроек, включая `spring.task.execution.mode`. [Spring Boot 3.5: Task Execution and Scheduling](https://docs.spring.io/spring-boot/3.5/reference/features/task-execution-and-scheduling.html).
-- В примере при насыщении работающего пула `CallerRunsPolicy` может выполнить задачу прямо в вызывающем потоке. Если executor закрыт, эта политика отбрасывает задачу. [Java 21: CallerRunsPolicy](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.CallerRunsPolicy.html).
+- Контрпример: замените `AbortPolicy` на `CallerRunsPolicy`. Если работники и очередь заняты, работающий пул выполнит отчёт в потоке контроллера. Лог покажет имя этого потока, а future вернётся после выполнения. При shutdown политика молча отбрасывает отправленную задачу. Если ей передан runnable для завершения `CompletableFuture`, этот future останется незавершённым, пока внешний код сам не отменит или не завершит его. [Java 21: CallerRunsPolicy](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.CallerRunsPolicy.html).
 
 ## Q39. (!) Что такое `@EventListener` и как публиковать события асинхронно?
 
 `@EventListener` — декларативная альтернатива `ApplicationListener<E>`. Позволяет обрабатывать события без явной реализации интерфейса.
 
 ```java
-// Включён @EnableAsync с отдельным исполнителем задач.
-// Используется стандартный синхронный SimpleApplicationEventMulticaster.
-// register() вызывается через транзакционный прокси.
-// Сравните, где и когда выполняются обработчики при commit и rollback.
+// Spring Framework 6.2.19. Включён @EnableAsync, отдельный пул принимает задачу.
+// Стандартный синхронный SimpleApplicationEventMulticaster без ErrorHandler.
+// Другой бин вызывает register() через прокси. На момент публикации
+// активны императивная транзакция и её синхронизация.
+// Адрес заканчивается на @vip.com. Обычные синхронные слушатели завершаются
+// штатно до решения о фиксации. Сравните commit и rollback.
 
 public record UserRegistered(Long userId, String email, Instant occurredAt) {}
 
@@ -1905,6 +2024,29 @@ public class WelcomeEmailHandler {
 
 При стандартном multicaster метод `sendWelcome()` выполняется в потоке публикатора. `handleVipUser()` выполняется там же, если адрес удовлетворяет условию SpEL. Прокси `@Async` передаёт `initUserProfile()` исполнителю задач. Этот вызов может начаться до фиксации транзакции. `notifyAnalytics()` запускается только после успешного commit. Rollback не отменяет уже выполненную работу обычных слушателей и сам по себе не отменяет задачу, переданную исполнителю. [Spring 6.2: события контекста и асинхронные слушатели](https://docs.spring.io/spring/reference/6.2/core/beans/context-introduction.html).
 
+Отдельная трасса отказа. Пусть `sendWelcome()` стоит первым по `@Order` и бросает исключение, которое не перехватывается. Стандартный multicaster без `ErrorHandler` прерывает текущую рассылку. Если следующие обработчики ещё не вызваны, задача профиля не отправлена, а аналитика не зарегистрировала callback транзакции. Для неперехваченного `RuntimeException` стандартный `@Transactional` откатывает транзакцию. Если порядок не задан, нельзя заключить, какие вызовы успели произойти. [Spring Framework 6.2.19: SimpleApplicationEventMulticaster](https://raw.githubusercontent.com/spring-projects/spring-framework/v6.2.19/spring-context/src/main/java/org/springframework/context/event/SimpleApplicationEventMulticaster.java).
+
+Если `analyticsService.track(...)` пишет в БД, оформите запись в отдельном бине и вызовите через его прокси. Например, при настроенном JDBC и менеджере транзакций:
+
+```java
+@Service
+class AnalyticsService {
+    private final JdbcTemplate jdbc;
+
+    AnalyticsService(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void track(String eventName, Long userId) {
+        jdbc.update("insert into analytics(event_name, user_id) values (?, ?)",
+                    eventName, userId);
+    }
+}
+```
+
+Во время синхронного `AFTER_COMMIT` ресурсы исходной транзакции могут ещё быть привязаны к потоку. Для записи нужен собственный commit. `REQUIRES_NEW` создаёт новую транзакцию, а ошибка аналитики уже не может откатить регистрацию пользователя. Между исходным commit и выполнением слушателя процесс может остановиться. Если нужна доставка после перезапуска, запишите outbox в исходной транзакции, публикуйте из него после фиксации и обрабатывайте повтор по идентификатору события. [Spring Framework 6.2.19: TransactionalEventListener](https://raw.githubusercontent.com/spring-projects/spring-framework/v6.2.19/spring-tx/src/main/java/org/springframework/transaction/event/TransactionalEventListener.java).
+
 Обычный синхронный слушатель с возвращаемым значением может опубликовать его как следующее событие (Q32). Асинхронный слушатель для этого вызывает `ApplicationEventPublisher` явно.
 
 Порядок вызова аннотированных слушателей можно задать через `@Order`. Это не гарантирует порядок завершения асинхронных задач. [Spring 6.2: EventListener](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/context/event/EventListener.html).
@@ -1927,9 +2069,13 @@ public void secondHandler(UserRegistered event) { /* ... */ }
 `@Profile` определяет, регистрируется ли реализация. Несколько профилей могут быть активны одновременно. Например, при условиях `prod` и `dev | test` комбинация `prod,dev` регистрирует оба бина. В этом примере приоритет отдаём `prod`, а заглушку допускаем только при его отсутствии. Если ни одно условие не выполнено, обязательная зависимость от `PaymentGateway` не разрешится. [Spring: Bean Definition Profiles](https://docs.spring.io/spring-framework/reference/core/beans/environment.html#beans-definition-profiles).
 
 ```text
-Есть PaymentGateway, реализация для Stripe и заглушка.
-Для prod нужен Stripe даже при одновременно активном dev или test.
-В dev и test без prod нужна заглушка, а зависимость CheckoutService обязательна.
+Spring Framework 6.2.19. Есть два определения PaymentGateway: Stripe и заглушка.
+Зависимость CheckoutService обязательна. Для prod нужен Stripe даже при
+активном dev или test. В prod,dev заглушка должна отсутствовать и в
+List<PaymentGateway>. В dev и test без prod нужна заглушка.
+Если активен только staging, ни один шлюз не должен зарегистрироваться,
+а контекст с CheckoutService не должен успешно запуститься.
+Других определений PaymentGateway нет, зависимость StripeClient доступна.
 ```
 
 **Пример для разбора**
@@ -1981,6 +2127,8 @@ public class CheckoutService {
     }
 }
 ```
+
+При `prod,dev` в `List<PaymentGateway>` будет один Stripe. При `staging` обе профильные конфигурации отсеиваются. Обязательный параметр конструктора `CheckoutService` остаётся без кандидата, поэтому создание контекста завершается ошибкой. `@Primary` влияет на выбор при одиночной инъекции и не удаляет бин из списка.
 
 **Активация профиля:**
 ```yaml
