@@ -428,13 +428,14 @@ class OrderControllerTest {
 
 ## Q8. Как тестировать REST endpoint с JSON через MockMvc?
 
-В Spring Boot 3.5 тест запускает MVC с фильтрами Spring Security. Цепочка разрешает `POST /api/orders` пользователю с `ROLE_USER`, CSRF-защита включена, обработчик отказа стандартный. У DTO поле `customerId` помечено `@NotBlank`, аргумент контроллера объявлен как `@Valid @RequestBody` без `BindingResult`. Какой статус получит каждый запрос и на каком этапе завершится обработка?
+В Spring Boot 3.5 тест запускает MVC с фильтрами Spring Security. Цепочка разрешает `POST /api/orders` пользователю с `ROLE_USER`, CSRF-защита включена, обработчик отказа стандартный. У DTO поле `customerId` помечено `@NotBlank`, аргумент контроллера объявлен как `@Valid @RequestBody` без `BindingResult`. MVC настроен на рабочую проверку ограничений Bean Validation для аргументов с `@Valid`. Какой статус получит каждый запрос и на каком этапе завершится обработка?
 
 ```java
 // Boot 3.5.16. MockMvc выполняет фильтры настроенной цепочки Spring Security.
 // Цепочка разрешает POST /api/orders для ROLE_USER, CSRF включён.
 // Оба запроса идут с @WithMockUser(roles = "USER").
 // Метод create принимает @Valid @RequestBody OrderRequest без BindingResult.
+// MVC использует рабочий валидатор Bean Validation и при @Valid проверяет ограничения DTO.
 // Поле customerId помечено @NotBlank, JSON {} читается в DTO с customerId = null.
 // Действует стандартная обработка отказа в доступе и исключений MVC.
 // Какой статус и на каком этапе получит каждый запрос? Будет ли вызван сервис?
@@ -451,6 +452,8 @@ var second = mockMvc.perform(post("/api/orders")
 В первом запросе CSRF-фильтр отклоняет POST со статусом 403 до вызова MVC. Во втором запросе `csrf()` добавляет действительный токен. Конвертер читает `{}` как корректный JSON и создаёт DTO с пустым обязательным полем. Валидация аргумента вызывает `MethodArgumentNotValidException`, который стандартная обработка MVC переводит в 400. В обоих случаях метод контроллера и сервис создания заказа остаются невызванными. [Spring Security 6.5: CSRF в MockMvc](https://docs.spring.io/spring-security/reference/6.5/servlet/test/mockmvc/csrf.html) · [Spring Framework 6.2: RequestBody](https://docs.spring.io/spring-framework/reference/6.2/web/webmvc/mvc-controller/ann-methods/requestbody.html).
 
 В полном тесте успешная ветка дополнительно проверяет статус 201, заголовок `Location` и поле ответа через `jsonPath()`. В ветке с ошибкой можно проверить разрешённое MVC-исключение, чтобы отличить отказ валидации DTO от других причин статуса 400.
+
+В тестовый classpath добавьте `org.springframework.boot:spring-boot-starter-validation` версии из управления зависимостями Boot 3.5.16. Стартер подключает Hibernate Validator как реализацию Jakarta Bean Validation. Тестовый срез использует стандартную настройку MVC-валидатора. [Зависимости стартера Boot 3.5.16](https://github.com/spring-projects/spring-boot/blob/v3.5.16/spring-boot-project/spring-boot-starters/spring-boot-starter-validation/build.gradle).
 
 ```java
 @WebMvcTest(OrderController.class)
