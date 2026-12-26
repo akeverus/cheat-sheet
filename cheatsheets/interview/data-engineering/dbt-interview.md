@@ -179,7 +179,7 @@ select event_id, event_type from {{ source('raw', 'events') }}
 select * from {{ ref('stg_events') }}
 ```
 
-При смене `events_v2` обновляют `identifier`. Если использовать физическое имя напрямую, запрос всё ещё может работать, но dbt не получит из него ту зависимость, которую создали бы эти функции. Проверка разрешимости ссылки в проекте и проверка существования объекта в хранилище происходят на разных этапах. [ref](https://docs.getdbt.com/reference/dbt-jinja-functions/ref), [source](https://docs.getdbt.com/reference/dbt-jinja-functions/source).
+При смене имени `events_v2` обновляют `identifier`. Если таблица переехала в другую схему, отдельно обновляют `schema`. Если использовать физическое имя напрямую, запрос всё ещё может работать, но dbt не получит из него ту зависимость, которую создали бы эти функции. Проверка разрешимости ссылки в проекте и проверка существования объекта в хранилище происходят на разных этапах. [ref](https://docs.getdbt.com/reference/dbt-jinja-functions/ref), [source](https://docs.getdbt.com/reference/dbt-jinja-functions/source).
 
 ## Q7. (!) Способы материализации: table, view, incremental, ephemeral?
 
@@ -205,10 +205,12 @@ select * from {{ ref('stg_events') }}
 ## Q8. Snapshot — что это?
 
 ```text
-dbt Core 1.10.15. Источник хранит одну строку на user_id. В первый запуск
-у пользователя 10 статус trial и updated_at = 2025-01-01 09:00. Во второй
-запуск статус active и updated_at = 2025-01-02 10:00. Ключ стабилен,
-отметка меняется при каждом изменении, удалений нет. Нужна история статусов.
+dbt Core 1.10.15. Snapshot настроен с strategy: timestamp, unique_key: user_id,
+updated_at: updated_at и стандартными метаполями. dbt_valid_to_current не задан.
+Цели до первого запуска нет. Оба запуска успешны. Источник хранит одну строку
+на user_id. При первом запуске у пользователя 10 статус trial и updated_at =
+2025-01-01 09:00. При втором, 2025-01-02 в 12:00, статус active и updated_at =
+2025-01-02 10:00. Все отметки в одной часовой зоне, удалений нет.
 ```
 
 **Snapshot** хранит обнаруженные версии строки по схеме SCD Type 2. Стратегия `timestamp` сверяет `updated_at` для одного `unique_key`. В dbt Core 1.9+ snapshot можно объявить в YAML.
@@ -224,7 +226,7 @@ snapshots:
       updated_at: updated_at
 ```
 
-После двух `dbt snapshot` в результате две строки. У `trial` интервал имеет границы `2025-01-01 09:00` и `2025-01-02 10:00`. У `active` начало `2025-01-02 10:00`, а `dbt_valid_to` по умолчанию равен `NULL`. Стратегия `check` сравнивает заданные поля и подходит, если надёжного `updated_at` нет.
+После двух `dbt snapshot` у пользователя 10 две строки истории. У `trial` интервал имеет границы `2025-01-01 09:00` и `2025-01-02 10:00`. У `active` начало `2025-01-02 10:00`, а `dbt_valid_to` по умолчанию равен `NULL`. Границу версий задаёт отметка источника, поэтому время второго запуска, 12:00, на неё не влияет. При `strategy: check` с `check_cols: [status]` и без настроенного `updated_at` тот же переход получил бы границу по времени выполнения snapshot, около 12:00. При явно заданном `updated_at` у `check` временные поля могут брать значение из этой колонки, а изменения по-прежнему определяются сравнением `check_cols`.
 
 Изменение, которое источник успел перезаписать между двумя прогонами, snapshot не увидит. Для обработки исчезнувших строк отдельно выбирают политику `hard_deletes` и проверяют поддержку адаптером. [Snapshots](https://docs.getdbt.com/docs/build/snapshots).
 
@@ -376,6 +378,8 @@ where total < 0 or total is null
 
 `dbt test --select assert_order_totals_nonnegative` обнаружит заказы 2 и 4. Одно сравнение `total < 0` пропустило бы `NULL`. Для повторного применения к разным моделям то же правило можно оформить как generic test с аргументами. Итоговый статус зависит от настроек `severity`, `error_if` и `warn_if`.
 
+Код завершения команды сам по себе не содержит идентификаторов. Чтобы увидеть обе строки, запусти `dbt test --select assert_order_totals_nonnegative --store-failures` и выполни `select order_id, total from <отношение_из_лога> order by order_id` в хранилище. В сохранённом результате будут `(2, -3)` и `(4, NULL)`. Роли dbt нужны права на запись в схему результатов. [store_failures](https://docs.getdbt.com/reference/resource-configs/store_failures).
+
 ## Q14. Что даёт пакет dbt-utils?
 
 ```text
@@ -444,7 +448,29 @@ limit 1000
 
 Jinja в dbt формирует текст запроса. В этом примере `dbt compile` разрешит ссылку на `stg_orders`, подставит дату `2025-01-01` и оставит `limit 1000` для `dev`. При `prod` этой строки в SQL не будет. `env_var()` читает переменные окружения, а `var()` параметры проекта или запуска.
 
-Цикл Jinja может сгенерировать несколько выражений `SUM(CASE WHEN ...)` в одном `SELECT`, например для регионов `us`, `eu` и `asia`. Хранилище получит один запрос с тремя колонками. При отладке полезно проверить результат в `target/compiled/`. Ограничение `LIMIT` без `ORDER BY` не задаёт, какие именно строки попадут в выборку.
+Отдельная модель может сгенерировать три агрегата по регионам. `loop.last` позволяет поставить запятые только между выражениями.
+
+```sql
+-- models/revenue_by_region.sql
+{% set regions = ['us', 'eu', 'asia'] %}
+select
+{% for region in regions %}
+    sum(case when region = '{{ region }}' then amount else 0 end) as revenue_{{ region }}{% if not loop.last %},{% endif %}
+{% endfor %}
+from {{ ref('stg_orders') }}
+```
+
+Если `ref('stg_orders')` разрешается в `analytics.stg_orders`, после компиляции получится такой запрос с точностью до пробелов и кавычек идентификаторов.
+
+```sql
+select
+    sum(case when region = 'us' then amount else 0 end) as revenue_us,
+    sum(case when region = 'eu' then amount else 0 end) as revenue_eu,
+    sum(case when region = 'asia' then amount else 0 end) as revenue_asia
+from analytics.stg_orders
+```
+
+При отладке полезно проверить результат в `target/compiled/`. Ограничение `LIMIT` без `ORDER BY` не задаёт, какие именно строки попадут в выборку.
 
 ## Q17. Что такое hooks (on-run-start, post-hook)?
 
@@ -525,7 +551,8 @@ graph LR
 ```text
 После checkout у проекта Core 1.10.15 отсутствуют локально установленные
 пакеты. Нужно получить SQL одной модели для диагностики Jinja, затем запустить
-сборку с проверками и отдельно измерить свежесть источника.
+сборку с проверками и отдельно измерить свежесть raw.orders. Для этой
+таблицы источника настроены порог freshness и loaded_at_field.
 В проекте нет хуков и макросов с побочными эффектами.
 ```
 
@@ -542,7 +569,7 @@ graph LR
 | `dbt docs generate`, `dbt docs serve` | Собирает и обслуживает документацию |
 | `dbt run-operation имя_макроса` | Вызывает указанный макрос |
 
-В сценарии сначала выполняют `dbt deps`, потом `dbt compile --select orders` и смотрят SQL в `target/compiled/`. Для сборки с проверками подходит `dbt build`, а свежесть проверяют отдельно. При компиляции dbt может подключаться к DWH ради метаданных и выполнения макросов. Отсутствие материализации само по себе не гарантирует отсутствия SQL-запросов. [Compile](https://docs.getdbt.com/reference/commands/compile), [build](https://docs.getdbt.com/reference/commands/build).
+В сценарии сначала выполняют `dbt deps`, потом `dbt compile --select orders` и смотрят SQL в `target/compiled/`. Для сборки с проверками подходит `dbt build`, а для свежести выполняют `dbt source freshness --select source:raw.orders` и смотрят статус и `max_loaded_at` в `target/sources.json`. При компиляции dbt может подключаться к DWH ради метаданных и выполнения макросов. Отсутствие материализации само по себе не гарантирует отсутствия SQL-запросов. [Compile](https://docs.getdbt.com/reference/commands/compile), [build](https://docs.getdbt.com/reference/commands/build), [source freshness](https://docs.getdbt.com/reference/commands/source).
 
 ## Q21. (!) Чем dbt run отличается от dbt build?
 
@@ -563,7 +590,8 @@ dbt Core 1.10.15. stg_orders является родителем fact_orders, а
 dbt Core 1.10.15. В графе stg_orders → int_orders → fact_orders,
 dim_dates → fact_orders, а fact_refunds не связан с ними. Эталонный
 manifest.json находится в ./baseline. Относительно него изменился только
-int_orders. Как выбрать изменённую модель и её потребителей для CI?
+int_orders. Как выбрать для CI изменённую модель и её потребителей?
+Какие модели попадут в выборку, если считать только ресурсы типа model?
 ```
 
 Селекторы ограничивают набор узлов команды. `+int_orders` выбирает саму модель и её предков, здесь `stg_orders` и `int_orders`. `int_orders+` включает саму модель и потомка `fact_orders`. Чтобы добавить всех предков выбранных потомков, существует конструкция `@`. Имена, теги, пути и `--exclude` позволяют дополнительно уточнить набор.
@@ -573,7 +601,7 @@ dbt ls --select 'state:modified+' --state ./baseline --resource-type model
 dbt build --select 'state:modified+' --state ./baseline --defer --target ci
 ```
 
-Первая команда покажет `int_orders` и `fact_orders`. Вторая использует `state:modified+` для выбора, а `--defer` помогает разрешать ссылки на непостроенные в CI узлы по эталонному состоянию. Для этого нужны доступ к baseline-объектам и подходящая конфигурация targets. При наличии отношения в текущей схеме оно обычно имеет приоритет без `--favor-state`. Рабочий `target/` держат отдельно от `./baseline`, чтобы новый манифест не затёр эталон. Другие примеры методов: `tag:critical`, `path:models/staging`. [Селекторы](https://docs.getdbt.com/reference/node-selection/methods), [defer](https://docs.getdbt.com/reference/node-selection/defer).
+Первая команда покажет две модели, `int_orders` и `fact_orders`. При `build` косвенный выбор может добавить тесты, поэтому список моделей не перечисляет все выполняемые ресурсы. Вторая команда использует `state:modified+` для выбора, а `--defer` помогает разрешать ссылки на непостроенные в CI узлы по эталонному состоянию. Для этого нужны доступ к baseline-объектам и подходящая конфигурация targets. При наличии отношения в текущей схеме оно обычно имеет приоритет без `--favor-state`. Рабочий `target/` держат отдельно от `./baseline`, чтобы новый манифест не затёр эталон. Другие примеры методов: `tag:critical`, `path:models/staging`. [Селекторы](https://docs.getdbt.com/reference/node-selection/methods), [выбор тестов](https://docs.getdbt.com/reference/node-selection/test-selection-examples), [defer](https://docs.getdbt.com/reference/node-selection/defer).
 
 ## Q23. (!) Слоистая архитектура: staging, intermediate, marts?
 
@@ -595,7 +623,8 @@ Stripe отдаёт charges и customers. Нужно стандартизиро�
 
 ```sql
 -- dbt Core 1.10.15, dbt-duckdb 1.10.0, DuckDB 1.4.3
--- Цель orders уже есть. Запуск без --full-refresh.
+-- Цель orders уже существует как таблица. Запуск dbt run без --full-refresh.
+-- В конфигурации модели full_refresh: false.
 -- В цели (order_id, updated_at, amount): (1, 10:00, 50), (2, 10:15, 20).
 -- В источнике: (1, 10:10, 75), (2, 10:15, 20), (3, 10:20, 40).
 -- Все отметки в один день и часовой пояс, order_id уникален и NOT NULL.
@@ -610,7 +639,7 @@ where updated_at > (select max(updated_at) from {{ this }})
 
 Фильтр входа и стратегия записи делают разную работу. `is_incremental()` позволяет применить фильтр на повторном запуске. Он истинен, если цель уже таблица, модель настроена как `incremental` и пересборка не запрошена с учётом `full_refresh`. `this` указывает на текущую relation модели.
 
-В условии максимум цели равен `10:15`. В `MERGE` попадёт только заказ 3, которому добавится строка. Сумма заказа 1 останется `50`: запись с `10:10` отсеяна до сопоставления по `order_id`.
+В условии максимум цели равен `10:15`. В `MERGE` попадёт только заказ 3 с суммой `40`. Суммы заказов 1 и 2 останутся `50` и `20`. Запись заказа 1 с `10:10` отсекается до сопоставления по `order_id`.
 
 Если по контракту доставки хватает 30-минутного перекрытия и источник возвращает одну актуальную строку на заказ, для DuckDB фильтр можно заменить следующим.
 
@@ -626,21 +655,25 @@ where updated_at >= (
 {% endif %}
 ```
 
-Резервная отметка нужна на случай пустой цели, если данные гарантированно не старше неё. После такого запуска заказ 1 получит `75`, заказ 2 сохранит `20`, заказ 3 получит `40`. Ключ сопоставления сам по себе не проверяет уникальность и не компенсирует опоздания за границей перекрытия. Для ленты нескольких версий одного ключа сначала выбирают актуальную строку по детерминированному порядку. Удаления требуют отдельного контракта CDC или периодической сверки.
+Резервная отметка нужна на случай пустой цели, если данные гарантированно не старше неё. В примере граница перекрытия равна 09:45, поэтому отберутся все три строки. После такого запуска заказ 1 получит `75`, заказ 2 сохранит `20`, заказ 3 получит `40`. Ключ сопоставления сам по себе не проверяет уникальность и не компенсирует опоздания за границей перекрытия. Для ленты нескольких версий одного ключа сначала выбирают актуальную строку по детерминированному порядку. Удаления требуют отдельного контракта CDC или периодической сверки.
 
 - `merge` обновляет совпавшие ключи и вставляет новые записи при обычной конфигурации, показанной выше.
 - `append` добавляет результат запроса. Повтор той же порции требует отдельной защиты от дублей.
 - `delete+insert` заменяет строки по ключам через удаление и вставку.
 - `insert_overwrite` в BigQuery заменяет выбранные партиции, поэтому запрос должен дать полный набор строк нужных партиций.
 
-При первом построении и обычной пересборке через `--full-refresh` инкрементальная ветка выключена. Настройка ресурса `full_refresh` может переопределить флаг. Для поздних данных за границей окна требуется контролируемый backfill или пересборка, а `on_schema_change` сам по себе не пересчитывает историю. [Incremental models](https://docs.getdbt.com/docs/build/incremental-models), [dbt-duckdb](https://github.com/duckdb/dbt-duckdb#incremental-strategy-configuration), [full_refresh](https://docs.getdbt.com/reference/resource-configs/full_refresh).
+При первом построении цели ещё нет, поэтому фильтр выключен и модель создаёт таблицу из полного запроса. Если в dbt-duckdb 1.10.0 на месте цели уже есть представление, адаптер заменит его таблицей из полного запроса. При существующей таблице и эффективной полной пересборке адаптер тоже выполнит полный запрос. В этих случаях из показанного источника получатся суммы `75`, `20` и `40`, а стратегия `merge` не применяется.
+
+Настройка ресурса `full_refresh: true` включает пересборку и без флага, а `full_refresh: false` выключает пересборку по флагу. Когда настройка не задана, режим для существующей таблицы определяет `--full-refresh`. [Материализация dbt-duckdb 1.10.0](https://raw.githubusercontent.com/duckdb/dbt-duckdb/1.10.0/dbt/include/duckdb/macros/materializations/incremental.sql).
+
+Для поздних данных за границей окна требуется контролируемый backfill или пересборка, а `on_schema_change` сам по себе не пересчитывает историю. [Incremental models](https://docs.getdbt.com/docs/build/incremental-models), [dbt-duckdb](https://github.com/duckdb/dbt-duckdb#incremental-strategy-configuration), [full_refresh](https://docs.getdbt.com/reference/resource-configs/full_refresh).
 
 ## Q25. Что такое семантический слой (Semantic Layer)?
 
 ```text
-В модели orders одна строка на заказ. В январе два заказа на 30 и 20,
-в феврале один на 40. Два BI-клиента должны применять одну формулу
-выручки и запрашивать её по месяцам. Установлен MetricFlow-совместимый
+В модели orders одна строка на заказ. Два заказа на 30 и 20 датированы январём
+2025 года. Ещё один заказ на 40 датирован февралём 2025 года. Два BI-клиента
+должны применять одну формулу выручки и запрашивать её по месяцам. Установлен MetricFlow-совместимый
 стек с dbt Core 1.10.15 и календарём time spine.
 ```
 
@@ -703,10 +736,13 @@ dbt build --profiles-dir ./profiles --target "$CI_TARGET" \
 ## Q27. (!) Как интегрируют dbt с Airflow?
 
 ```text
-Airflow 3 и standard provider. Задача load_raw завершается только после
-доступности данных в хранилище. На воркере есть CLI dbt Core 1.10.15, адаптер,
-проект и профиль. Задача publish должна выполниться только после успешной
-сборки и тестов. При ненулевом exit code запуск должен считаться ошибкой.
+Airflow 3 и standard provider 1.22.1. Задача load_raw ждёт доступности данных.
+На воркере есть dbt Core 1.10.15, адаптер, проект и профиль. Bash-процесс
+стартует, проверяет локальную конфигурацию перед dbt build и может завершиться
+кодом 99 на этой проверке. Любой ненулевой код завершившейся Bash-команды,
+включая 99, должен давать статус failed задачи. Блокирующие тесты настроены
+так, чтобы нарушение давало ошибку dbt. Публикация допустима после успеха
+всей команды.
 ```
 
 Airflow управляет межсистемными зависимостями, а отдельная задача запускает dbt. Ниже фрагмент внутри DAG, где `load_raw` и `publish` уже объявлены. У `publish` стандартный trigger rule `all_success`.
@@ -718,7 +754,7 @@ build_marts = BashOperator(
     task_id="build_marts",
     cwd="/opt/dbt",
     bash_command=(
-        "set -e; "
+        "/opt/dbt/bin/check-config && "
         "dbt build --profiles-dir /opt/dbt/profiles --target prod"
     ),
     skip_on_exit_code=None,
@@ -726,7 +762,11 @@ build_marts = BashOperator(
 load_raw >> build_marts >> publish
 ```
 
-При падении data test с уровнем ошибки `dbt build` возвращает ненулевой код, `build_marts` переходит в failed, `publish` не запускается. Доступ к хранилищу настраивают отдельно, секреты подставляет среда исполнения. Если нужен граф Airflow по ресурсам dbt, [Astronomer Cosmos](https://astronomer.github.io/astronomer-cosmos/) умеет отобразить проект на задачи Airflow. Число задач и семантика тестов зависят от настроек Cosmos. [BashOperator](https://airflow.apache.org/docs/apache-airflow-providers-standard/stable/operators/bash.html).
+В этом примере локальный `check-config` возвращает 0 при готовности и 99 при ошибке конфигурации. Благодаря `&&` при ошибке проверки dbt не стартует, а Bash возвращает 99. При успешной проверке код всей команды совпадает с кодом `dbt build`. Для CLI dbt документированы коды 0, 1 и 2. Код 99 в сценарии принадлежит обвязке. `skip_on_exit_code=None` отключает перевод ненулевого exit code в skipped. При ненулевом коде завершившейся команды `build_marts` получает failed и `publish` не запускается. Ошибка запуска самого Bash-процесса обрабатывается как исключение и не имеет такого exit code.
+
+Data test с `severity: error` блокирует публикацию при срабатывании `error_if`. С `severity: warn` диагностика может появиться при нулевом коде dbt, и тогда `all_success` допускает публикацию. [Коды dbt](https://docs.getdbt.com/reference/exit-codes), [настройки тестов](https://docs.getdbt.com/reference/resource-configs/severity), [BashOperator 1.22.1](https://airflow.apache.org/docs/apache-airflow-providers-standard/stable/_api/airflow/providers/standard/operators/bash/index.html).
+
+Доступ к хранилищу настраивают отдельно, секреты подставляет среда исполнения. Если нужен граф Airflow по ресурсам dbt, [Astronomer Cosmos](https://astronomer.github.io/astronomer-cosmos/) умеет отобразить проект на задачи Airflow. Число задач и семантика тестов зависят от настроек Cosmos.
 
 ## Q28. Какие минусы dbt?
 
