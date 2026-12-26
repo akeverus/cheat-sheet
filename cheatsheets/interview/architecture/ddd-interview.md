@@ -653,23 +653,27 @@ void createUser(Email email, PhoneNumber phone, Age age) { ... }
 ## Q14. (!) Что такое Aggregate и Aggregate Root?
 
 ```text
-Заказ O-17 в статусе DRAFT: строка A = 2 × 100 ₽, строка B = 1 × 50 ₽, итог = 250 ₽.
-Инвариант: после завершения изменения итог равен сумме строк.
-Два пути: внешний код меняет количество в A напрямую либо передаёт заказу ID строки и новое количество.
-Как организовать изменение A с двух единиц на три, чтобы гарантировать инвариант?
+В заказе O-17 со статусом DRAFT две строки: A = 2 × 100 ₽, B = 1 × 50 ₽. Текущий итог 250 ₽.
+Приложение передаёт ID существующей строки и новое положительное количество.
+Прямая правка строки приложением и передача рассчитанного извне итога запрещены.
+После каждого успешного изменения количества итог должен равняться сумме всех строк.
+Для примера приложение передаёт ID A и количество 3. Где должно выполняться правило для любого допустимого изменения?
 ```
 
 ```mermaid
 flowchart LR
-    O["Заказ O-17, DRAFT, итог 250 ₽"] --- A["Строка A: 2 × 100 ₽"]
-    O --- B["Строка B: 1 × 50 ₽"]
-    C["Внешний код: установить количество A равным 3"] -.->|Путь 1| A
-    C -.->|Путь 2| O
+    APP["Приложение"] -->|"ID строки и новое положительное количество"| CMD["Запрос изменения: A, 3"]
+    subgraph O17["Заказ O-17, DRAFT, итог 250 ₽"]
+        A["Строка A: 2 × 100 ₽"]
+        B["Строка B: 1 × 50 ₽"]
+    end
+    RULE["После каждого успешного изменения итог равен сумме строк"]
+    LIMIT["Прямая правка строки и внешний итог запрещены"]
 ```
 
 **Aggregate** -- группа доменных объектов (`Entity` и `Value Object`), которые изменяются и сохраняются как единое целое. **Aggregate Root** -- одна «главная» сущность внутри группы, единственная дверь, через которую внешний код взаимодействует с агрегатом.
 
-Зачем это нужно: в богатой модели объекты связаны и должны быть согласованы (например, сумма заказа = сумме его строк). Если разрешить менять внутренние объекты напрямую, никто не гарантирует эту согласованность. Агрегат решает проблему так: корень становится единственным входом и стражем инвариантов, а внутренности скрыты. Заодно агрегат задаёт **границу транзакции** -- то, что меняется и сохраняется атомарно.
+Сумма заказа должна совпадать с суммой его строк. Корень владеет формулой и скрывает изменяемое состояние строк. Граница агрегата определяет, какие данные должны оставаться согласованными после каждого перехода.
 
 ```mermaid
 graph TB
@@ -688,7 +692,9 @@ graph TB
     EXT -.->|запрещено напрямую| OL1
 ```
 
-После изменения количеством управляет операция заказа. Она пересчитывает либо выводит из строк итог `350 ₽`. Прямая правка строки сама по себе такой гарантии не даёт.
+Вызов `changeQuantity(A, 3)` меняет строку внутри `Order`. Подытог A составит `3 × 100 ₽ = 300 ₽`, подытог B останется `50 ₽`. Метод `calculateTotal()` вернёт `350 ₽` и будет применять ту же формулу к любому допустимому изменению. Одна атомарная запись могла бы правильно сохранить конкретную пару значений с итогом 350 ₽. Формулу пришлось бы проверять отдельно, а прямая правка строки и внешний итог нарушили бы контракт задания.
+
+Если итог хранится в БД отдельно, репозиторий фиксирует обновлённую строку и вычисленный моделью итог в одной транзакции. При конфликте параллельных изменений нужна отдельная защита. Например, запись сверяет и меняет версию заказа при каждом изменении любой строки. При несовпадении версии команда откатывается, а возможный повтор читает актуальный заказ и заново применяет правило. При пессимистической схеме все пути записи берут одну блокировку заказа до чтения и изменения его строк.
 
 Правила агрегата (и зачем каждое):
 
@@ -698,12 +704,18 @@ graph TB
 4. **Ссылки между агрегатами обычно хранят по ID** -- это помогает не затягивать чужое состояние в границу инварианта. Удобство навигации само по себе не определяет границу агрегата.
 5. **Инварианты внутри агрегата** -- корень гарантирует согласованность всех своих данных после каждой операции.
 
+В листинге все цены в рублях. `Money` неизменяем и поддерживает умножение на количество. У строки свой ID в пределах заказа, поэтому выбор позиции не зависит от ID товара.
+
 ```java
+import java.util.LinkedHashMap;
+import java.util.Map;
+import org.springframework.data.domain.AbstractAggregateRoot;
+
 public class Order extends AbstractAggregateRoot<Order> {
     private final OrderId id;
     private final CustomerId customerId; // ссылка на другой агрегат по ID
     private OrderStatus status = OrderStatus.DRAFT;
-    private final List<OrderLine> lines = new ArrayList<>();
+    private final Map<OrderLineId, OrderLine> lines = new LinkedHashMap<>();
     private Address shippingAddress;
 
     public Order(OrderId id, CustomerId customerId, Address shippingAddress) {
@@ -712,17 +724,27 @@ public class Order extends AbstractAggregateRoot<Order> {
         this.shippingAddress = shippingAddress;
     }
 
-    public void addLine(ProductId productId, int quantity, Money price) {
-        if (status != OrderStatus.DRAFT) {
-            throw new OrderAlreadySubmittedException(id);
+    public void addLine(OrderLineId lineId, ProductId productId, int quantity, Money price) {
+        requireDraft();
+        requirePositiveQuantity(quantity);
+        if (lines.containsKey(lineId)) {
+            throw new IllegalArgumentException("Строка уже существует: " + lineId);
         }
-        lines.add(new OrderLine(productId, quantity, price));
+        lines.put(lineId, new OrderLine(productId, quantity, price));
+    }
+
+    public void changeQuantity(OrderLineId lineId, int quantity) {
+        requireDraft();
+        requirePositiveQuantity(quantity);
+        OrderLine line = lines.get(lineId);
+        if (line == null) {
+            throw new IllegalArgumentException("Неизвестная строка: " + lineId);
+        }
+        lines.put(lineId, new OrderLine(line.productId(), quantity, line.price()));
     }
 
     public void submit() {
-        if (status != OrderStatus.DRAFT) {
-            throw new OrderAlreadySubmittedException(id);
-        }
+        requireDraft();
         if (lines.isEmpty()) {
             throw new EmptyOrderException(id);
         }
@@ -731,14 +753,32 @@ public class Order extends AbstractAggregateRoot<Order> {
     }
 
     public Money calculateTotal() {
-        return lines.stream()
+        return lines.values().stream()
             .map(OrderLine::subtotal)
             .reduce(Money.ZERO, Money::add);
+    }
+
+    private void requireDraft() {
+        if (status != OrderStatus.DRAFT) {
+            throw new OrderAlreadySubmittedException(id);
+        }
+    }
+
+    private void requirePositiveQuantity(int quantity) {
+        if (quantity <= 0) {
+            throw new IllegalArgumentException("Количество должно быть положительным");
+        }
+    }
+
+    private record OrderLine(ProductId productId, int quantity, Money price) {
+        Money subtotal() {
+            return price.multiply(quantity);
+        }
     }
 }
 ```
 
-Повторный `submit()` отклоняется до смены статуса и регистрации события.
+У заказа O-17 вызов `addLine` для A и B подготавливает исходные строки с итогом 250 ₽. После `changeQuantity(A, 3)` итог становится 350 ₽. При изменении только количества на 4 итог составит 450 ₽. После `submit()` изменение количества отклоняется и итог остаётся прежним. Повторный `submit()` отклоняется до смены статуса и регистрации ещё одного события.
 
 ---
 
