@@ -81,8 +81,16 @@ Spring Boot предоставляет мощную тестовую инфра�
 **Сценарий для Boot 3.5.** Приложение добавляет профиль только в `main`. В тестовом окружении этот профиль больше нигде не задан. Что произойдёт при обычном `@SpringBootTest` и при запуске с `useMainMethod = ALWAYS`?
 
 ```java
+// Boot 3.5. Профиль local-orders задаётся только в этом main.
+// В каком тестовом контексте будет бин localOrderSource?
 @SpringBootApplication
 class OrdersApplication {
+    @Bean
+    @Profile("local-orders")
+    String localOrderSource() {
+        return "local";
+    }
+
     public static void main(String[] args) {
         SpringApplication app = new SpringApplication(OrdersApplication.class);
         app.setAdditionalProfiles("local-orders");
@@ -99,7 +107,7 @@ class DefaultStartupTest {}
 class MainStartupTest {}
 ```
 
-По умолчанию Boot создаёт контекст теста через `SpringApplication`, пропуская пользовательский `main`. В первом тесте профиль `local-orders` поэтому не активируется. Во втором Boot вызывает `main` и применяет добавленный там профиль. Режим `ALWAYS` требует наличия `main`; `WHEN_AVAILABLE` использует его при наличии и допускает обычную загрузку в остальных случаях. [Spring Boot 3.5: использование main в тестах](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html#testing.spring-boot-applications.using-main).
+По умолчанию Boot создаёт контекст теста через `SpringApplication`, пропуская пользовательский `main`. В первом тесте профиль `local-orders` поэтому не активируется, а `containsBean("localOrderSource")` вернёт `false`. Во втором Boot вызывает `main` и применяет добавленный там профиль, поэтому проверка наличия бина вернёт `true`. Режим `ALWAYS` требует наличия `main`; `WHEN_AVAILABLE` использует его при наличии и допускает обычную загрузку в остальных случаях. [Spring Boot 3.5: использование main в тестах](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html#testing.spring-boot-applications.using-main).
 
 **Пример интеграционного теста сервиса и репозитория.**
 
@@ -172,6 +180,8 @@ class OrderControllerHttpTest {
 
 `RANDOM_PORT` подходит для проверки через реальный HTTP. В режиме `MOCK` сервер не запускается. Для `MockMvc` в полном MVC-контексте добавьте `@AutoConfigureMockMvc`: сам `MOCK` клиент не подключает. [Spring Boot 3.5: Testing Spring Boot Applications](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html).
 
+В Boot 3.5 внедрённый `TestRestTemplate` дополняет относительный путь адресом тестового сервера. Обычному клиенту передайте полный URL, например `"http://localhost:" + port + "/api/orders"`, где `port` внедрён через `@LocalServerPort`.
+
 **Граница транзакции при реальном HTTP.** В Spring Boot 3.5 с Servlet-сервером при `RANDOM_PORT` или `DEFINED_PORT` тестовый метод и обработчик запроса выполняются в разных потоках. Если добавить к тесту выше `@Transactional`, Spring TestContext по умолчанию откатит транзакцию теста. Если сервис уже зафиксировал заказ в собственной транзакции при обработке POST, заказ останется в БД. Для такого теста очищайте данные после запроса отдельной фиксируемой операцией или используйте изолированную БД. По той же причине тестовые данные, подготовленные в незавершённой транзакции теста, могут быть невидимы обработчику HTTP. [Spring Boot 3.5 — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html).
 
 ## Q3. (!) Что такое test slices и зачем нужны?
@@ -194,35 +204,59 @@ class OrderControllerHttpTest {
 `@WebMvcTest` автоматически настраивает `MockMvc`. Полная конфигурация приложения загружается через `@SpringBootTest`, где для `MockMvc` нужна `@AutoConfigureMockMvc`. В примере Spring Security подключён, а правила приложения объявлены в отдельном классе `OrderSecurityConfiguration` с бином `SecurityFilterChain`. Обычная конфигурация с таким фабричным методом может остаться за пределами сканирования среза. Импорт подключает именно эту цепочку. Она должна разрешать `POST /api/orders` пользователю с `ROLE_USER`. При включённом CSRF запросу нужен валидный токен. [Spring Security: CSRF в MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/csrf.html).
 
 ```java
+// Boot 3.5.16, Servlet MVC. Нужно проверить только HTTP-контракт POST /api/orders.
+// Контроллер получает OrderService и OrderMapper. Для валидного запроса он
+// вызывает service.create(request), затем mapper.toResponse(order).
+// Ожидаемый контракт ответа: 201 и JSON с id созданного заказа.
+// Правило ROLE_USER и CSRF настроены в отдельной OrderSecurityConfiguration.
+// Как собрать тестовый контекст, отправить запрос и проверить маршрут и ответ?
+```
+
+Контроллер в этой фикстуре последовательно вызывает сервис и маппер. В тесте настройте маппер на возврат DTO с тем же ID, который вернул сервис. Проверки обработчика и вызовов дополняют проверку JSON.
+
+```java
+@PostMapping("/api/orders")
+ResponseEntity<OrderResponse> create(@Valid @RequestBody OrderRequest request) {
+    Order order = orderService.create(request);
+    return ResponseEntity.created(URI.create("/api/orders/" + order.id()))
+        .body(mapper.toResponse(order));
+}
+```
+
+```java
 @WebMvcTest(OrderController.class)
 @Import(OrderSecurityConfiguration.class)
 class OrderControllerTest {
 
-    @Autowired
-    private MockMvc mockMvc;
-
-    @MockitoBean
-    private OrderService orderService;  // моки сервиса
-
-    @MockitoBean
-    private OrderMapper mapper;
+    @Autowired MockMvc mockMvc;
+    @MockitoBean OrderService orderService;
+    @MockitoBean OrderMapper mapper;
 
     @Test
     @WithMockUser(roles = "USER")
     void createOrder_returns201() throws Exception {
-        Order order = new Order(1L, "CUST-1");
-        when(orderService.create(any())).thenReturn(order);
+        OrderRequest request = new OrderRequest("CUST-1");
+        Order order = new Order(1L, request.customerId());
+        when(orderService.create(request)).thenReturn(order);
+        when(mapper.toResponse(order)).thenReturn(new OrderResponse(order.id()));
 
         mockMvc.perform(post("/api/orders").with(csrf())
                 .contentType(APPLICATION_JSON)
                 .content("""
-                    { "customerId": "CUST-1" }
+                    {"customerId":"CUST-1"}
                     """))
+            .andExpect(handler().handlerType(OrderController.class))
+            .andExpect(handler().methodName("create"))
             .andExpect(status().isCreated())
             .andExpect(jsonPath("$.id").value(1));
+
+        verify(orderService).create(request);
+        verify(mapper).toResponse(order);
     }
 }
 ```
+
+Снимите только настройку `mapper.toResponse(order)`. При стандартном ответе Mockito для DTO маппер вернёт `null`. Обработчик по-прежнему будет вызван и вернёт 201, но проверка поля `$.id` упадёт.
 
 | Параметр | `@WebMvcTest` | `@SpringBootTest(MOCK)` |
 |---|---|---|
@@ -337,6 +371,15 @@ class OrderDtoJsonTest {
 
 Работа с ним строится как fluent-цепочка: формируем запрос → выполняем → проверяем ответ через matchers.
 
+```text
+Boot 3.5, Servlet MVC. GET /api/orders/{id} вызывает OrderService.findById(id).
+Для 1 сервис возвращает заказ CUST-1. Для 99 он бросает OrderNotFoundException.
+Срез подключил advice, который задаёт для этого исключения статус 404.
+Цепочка фильтров разрешает оба GET пользователю с ролью USER.
+Какие части HTTP-обработки выполнит MockMvc? Как проверить статус и тело
+и как получить сам результат для отдельной проверки исключения?
+```
+
 ```java
 @WebMvcTest(OrderController.class)
 @WithMockUser(roles = "USER")
@@ -375,6 +418,8 @@ class OrderControllerTest {
 
 Пример рассчитан на Spring Boot 3.5. При подключённых Spring Security и `spring-security-test` аннотация `@WithMockUser` задаёт тестовую аутентификацию. Правила загруженной цепочки должны разрешать пользователю с ролью `USER` оба GET-запроса. Иначе цепочка может отклонить запрос до вызова контроллера. Для результата 404 также предполагается, что MVC-срез загружает обработчик, сопоставляющий `OrderNotFoundException` с этим статусом. [Boot 3.5 — WebMvcTest](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/test/autoconfigure/web/servlet/WebMvcTest.html) · [Spring Security 6.5 — аутентификация в MockMvc](https://docs.spring.io/spring-security/reference/6.5/servlet/test/mockmvc/authentication.html)
 
+Для проверки границ уберите из среза только advice. Если на самом исключении нет `@ResponseStatus` и другой резолвер его не обрабатывает, тест больше не получит ожидаемый 404. В исходном сценарии полезно проверить выбранный handler и `getResolvedException()` вместе со статусом. При отказе фильтра MVC-обработчик в результате отсутствует.
+
 **Основные методы fluent API:**
 - `perform(request)` — выполнить смоделированный запрос
 - `andExpect(matcher)` — проверить ответ (статус, заголовок, тело через `jsonPath`); можно сцеплять несколько проверок
@@ -386,7 +431,13 @@ class OrderControllerTest {
 В Spring Boot 3.5 тест запускает MVC с фильтрами Spring Security. Цепочка разрешает `POST /api/orders` пользователю с `ROLE_USER`, CSRF-защита включена, обработчик отказа стандартный. У DTO поле `customerId` помечено `@NotBlank`, аргумент контроллера объявлен как `@Valid @RequestBody` без `BindingResult`. Какой статус получит каждый запрос и на каком этапе завершится обработка?
 
 ```java
-// Тест выполняется с @WithMockUser(roles = "USER").
+// Boot 3.5.16. MockMvc выполняет фильтры настроенной цепочки Spring Security.
+// Цепочка разрешает POST /api/orders для ROLE_USER, CSRF включён.
+// Оба запроса идут с @WithMockUser(roles = "USER").
+// Метод create принимает @Valid @RequestBody OrderRequest без BindingResult.
+// Поле customerId помечено @NotBlank, JSON {} читается в DTO с customerId = null.
+// Действует стандартная обработка отказа в доступе и исключений MVC.
+// Какой статус и на каком этапе получит каждый запрос? Будет ли вызван сервис?
 var first = mockMvc.perform(post("/api/orders")
     .contentType(APPLICATION_JSON)
     .content("{}"));
@@ -403,6 +454,7 @@ var second = mockMvc.perform(post("/api/orders")
 
 ```java
 @WebMvcTest(OrderController.class)
+@Import(OrderSecurityConfiguration.class)
 class OrderControllerTest {
 
     @Autowired
@@ -417,7 +469,7 @@ class OrderControllerTest {
     @Test
     @WithMockUser(roles = "USER")
     void createOrder_validRequest_returns201() throws Exception {
-        OrderRequest request = new OrderRequest("CUST-1", List.of("SKU-001"));
+        OrderRequest request = new OrderRequest("CUST-1");
         Order created = new Order(42L, "CUST-1");
 
         when(service.create(any(OrderRequest.class))).thenReturn(created);
@@ -428,8 +480,21 @@ class OrderControllerTest {
                     .content(objectMapper.writeValueAsString(request))
             )
             .andExpect(status().isCreated())
-            .andExpect(header().string("Location", containsString("/api/orders/42")))
+            .andExpect(header().string("Location", "/api/orders/42"))
             .andExpect(jsonPath("$.id").value(42));
+        verify(service).create(request);
+    }
+
+    @Test
+    @WithMockUser(roles = "USER")
+    void createOrder_withoutCsrf_stopsBeforeMvc() throws Exception {
+        mockMvc.perform(post("/api/orders")
+                .contentType(APPLICATION_JSON)
+                .content("{}"))
+            .andExpect(status().isForbidden())
+            .andExpect(result -> assertNull(result.getHandler()))
+            .andExpect(result -> assertNull(result.getResolvedException()));
+        verifyNoInteractions(service);
     }
 
     @Test
@@ -441,12 +506,49 @@ class OrderControllerTest {
                     .content("{}")  // JSON-объект без обязательных полей DTO
             )
             .andExpect(status().isBadRequest())
+            .andExpect(handler().methodName("create"))
             .andExpect(result -> assertInstanceOf(
                 MethodArgumentNotValidException.class, result.getResolvedException()));
         verifyNoInteractions(service);
     }
 }
 ```
+
+Для этого листинга используется отдельная конфигурация маршрута с обычным CSRF и штатный MVC-резолвер. В этой фикстуре контроллер формирует `OrderResponse` из результата сервиса. В Q4 тот же HTTP-контракт реализован через маппер.
+
+```java
+@Configuration(proxyBeanMethods = false)
+class OrderSecurityConfiguration {
+    @Bean
+    SecurityFilterChain orderChain(HttpSecurity http) throws Exception {
+        return http.authorizeHttpRequests(auth -> auth
+                .requestMatchers(HttpMethod.POST, "/api/orders").hasRole("USER")
+                .anyRequest().denyAll())
+            .build();
+    }
+}
+
+record OrderRequest(@NotBlank String customerId) {}
+record OrderResponse(long id) {}
+
+@RestController
+class OrderController {
+    private final OrderService service;
+
+    OrderController(OrderService service) {
+        this.service = service;
+    }
+
+    @PostMapping("/api/orders")
+    ResponseEntity<OrderResponse> create(@Valid @RequestBody OrderRequest request) {
+        Order order = service.create(request);
+        return ResponseEntity.created(URI.create("/api/orders/" + order.id()))
+            .body(new OrderResponse(order.id()));
+    }
+}
+```
+
+В 400 MVC уже выбрал handler `create`, но проверка аргумента остановила вызов его метода. Для контроля замените только тело второго запроса на валидный JSON, сохранив роль и токен. Успешная ветка подтверждает контракт ответа и вызов сервиса.
 
 **Про `jsonPath()`.** Он использует синтаксис JsonPath для адресации полей в JSON-ответе: `$` — корень, `$.field` — поле, `$.array[0]` — элемент массива, `$.array.length()` — функция над выборкой. Это позволяет проверять конкретные поля ответа, не десериализуя его в объект целиком.
 
@@ -465,13 +567,64 @@ class OrderControllerTest {
 **Сценарий для Spring Framework 6.2.19.** В контексте два singleton-бина типа `OrderService`: `liveOrders` отмечен `@Primary`, а `archiveOrders` — нет. Какой бин подменит следующий тест? Как выбрать другой?
 
 ```java
+// Spring Framework 6.2.19. В контексте ровно два singleton-бина OrderService.
+// liveOrders имеет @Primary, archiveOrders без @Primary. Оба кандидата для DI.
+// Обычный потребитель получает OrderService по типу без квалификатора.
 @SpringBootTest
 class OrderRoutingTest {
     @MockitoBean OrderService archiveOrders;
 }
+// Какой бин станет mock и что получит обычный потребитель?
+// Что изменится в отдельном контексте с явным name = "archiveOrders" на поле?
 ```
 
 Из оставшихся подходящих кандидатов реализация 6.2.19 проверяет `@Primary` перед резервным сопоставлением по имени поля. Поэтому тест заменит `liveOrders`. Чтобы подменить архивный сервис, укажите `@MockitoBean(name = "archiveOrders", enforceOverride = true)`. Тогда ошибка в имени приведёт к сбою подготовки контекста вместо появления нового мока. [Исходник Spring Framework 6.2.19](https://github.com/spring-projects/spring-framework/blob/v6.2.19/spring-test/src/main/java/org/springframework/test/context/bean/override/BeanOverrideBeanFactoryPostProcessor.java#L340-L366).
+
+Проверьте имена и типы объектов в двух отдельных TestContext. В фикстуре каждый настоящий бин возвращает свой идентификатор через `route()`.
+
+```java
+interface OrderService {
+    String route();
+}
+
+@Configuration(proxyBeanMethods = false)
+class RoutingConfig {
+    @Bean @Primary OrderService liveOrders() { return () -> "live"; }
+    @Bean OrderService archiveOrders() { return () -> "archive"; }
+}
+
+@SpringJUnitConfig(RoutingConfig.class)
+class ByTypeTest {
+    @MockitoBean OrderService archiveOrders;
+    @Autowired ApplicationContext context;
+    @Autowired OrderService injected;
+
+    @Test
+    void replacesPrimary() {
+        assertSame(archiveOrders, context.getBean("liveOrders"));
+        assertTrue(mockingDetails(injected).isMock());
+        assertSame(archiveOrders, injected);
+        assertFalse(mockingDetails(context.getBean("archiveOrders")).isMock());
+    }
+}
+
+@SpringJUnitConfig(RoutingConfig.class)
+class ByNameTest {
+    @MockitoBean(name = "archiveOrders", enforceOverride = true)
+    OrderService archiveOrders;
+    @Autowired ApplicationContext context;
+    @Autowired OrderService injected;
+
+    @Test
+    void replacesArchiveByName() {
+        assertSame(archiveOrders, context.getBean("archiveOrders"));
+        assertTrue(mockingDetails(archiveOrders).isMock());
+        assertSame(context.getBean("liveOrders"), injected);
+        assertFalse(mockingDetails(injected).isMock());
+        assertEquals("live", injected.route());
+    }
+}
+```
 
 **Сравнение локального мока и подмены бина.**
 
@@ -521,35 +674,40 @@ Spy полезен в двух случаях: проверить, что бин
 В примере `OrderService.create()` синхронно вызывает `publish(...)` и отдельно обращается к `sendEmail(...)` через внедрённый `OrderEventPublisher`. По контракту сервиса сбой отправки письма не должен прерывать создание заказа.
 
 ```java
+// Boot 3.5.16. В контексте один настоящий singleton OrderEventPublisher.
+// OrderService.create(request) сохраняет заказ, вызывает publish(event),
+// затем вызывает sendEmail(event) на том же издателе и возвращает заказ.
+// publish записывает событие в локальный буфер. Сбой письма допустим.
+// Как вызвать ошибку только в sendEmail и доказать выполнение этой ветки,
+// сохранение заказа и появление события в буфере?
+```
+
+В тестовой конфигурации репозиторий и издатель используют локальное хранилище. Репозиторий возвращает объект с присвоенным ID, а `OrderEventPublisher.events()` возвращает снимок буфера. Каждый запуск начинает с чистого состояния. Это позволяет наблюдать отдельно запись заказа, событие и попытку отправки.
+
+```java
 @SpringBootTest
 class OrderEventTest {
 
-    @MockitoSpyBean
-    private OrderEventPublisher eventPublisher;
-
-    @Autowired
-    private OrderService orderService;
+    @MockitoSpyBean OrderEventPublisher eventPublisher;
+    @Autowired OrderService orderService;
+    @Autowired OrderRepository repository;
 
     @Test
-    void createOrder_shouldPublishEvent() {
-        orderService.create(new OrderRequest("CUST-1"));
+    void createOrder_preservesOrderAndEventWhenEmailFails() {
+        doThrow(new IllegalStateException("Email unavailable"))
+            .when(eventPublisher).sendEmail(any(OrderCreatedEvent.class));
 
-        // Проверяем вызов реального бина
-        verify(eventPublisher, times(1)).publish(any(OrderCreatedEvent.class));
-    }
+        Order order = orderService.create(new OrderRequest("CUST-1"));
+        OrderCreatedEvent event = new OrderCreatedEvent(order.id());
 
-    @Test
-    void createOrder_withEmailFailure_shouldNotPropagateError() {
-        // Переопределить только один метод spy
-        doThrow(new RuntimeException("Email down"))
-            .when(eventPublisher).sendEmail(any());
-
-        // Остальное работает по-настоящему
-        assertThatCode(() -> orderService.create(new OrderRequest("CUST-1")))
-            .doesNotThrowAnyException();
+        verify(eventPublisher).sendEmail(event);
+        assertThat(repository.findById(order.id())).contains(order);
+        assertThat(eventPublisher.events()).containsExactly(event);
     }
 }
 ```
+
+Уберите только вызов `sendEmail(event)` из сервиса. Метод всё ещё вернёт заказ, а событие останется в буфере. В этой версии проверка `verify` упадёт, поэтому она ловит потерю ветки, которую пропустит одна проверка отсутствия исключения.
 
 **`@SpyBean` vs `@MockBean`:**
 - `@MockBean` — заглушка целиком: по умолчанию все методы возвращают `null`/`0`/пустую коллекцию, реальной логики нет
@@ -564,6 +722,16 @@ class OrderEventTest {
 В Spring Boot 3.5 `@TestConfiguration` добавляет определения бинов в тестовый контекст. Верхнеуровневый класс исключается штатным сканированием Boot. Для конкретного теста его можно подключить через `@Import`. Вложенный статический класс с `@TestConfiguration` Boot подключает вместе с основной конфигурацией теста. Вложенный обычный `@Configuration` при автоматическом поиске может занять место основной конфигурации. [Spring Boot 3.5 — тестовая конфигурация](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html#testing.spring-boot-applications.detecting-configuration).
 
 Импорт дополнительной конфигурации сам по себе сохраняет существующие определения. При регистрации второго определения с тем же именем действует политика переопределения бинов. В Boot 3.5 она по умолчанию запрещает такую замену. Для целевой подмены зависимости в тесте можно использовать `@MockitoBean` из Q9. [Spring Boot 3.5 — свойства приложения](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/index.html#application-properties.core.spring.main.allow-bean-definition-overriding).
+
+```text
+Boot 3.5. GET /api/time выводит время через ClockService.
+Обычный ClockService не вошёл в MVC-срез. Отдельный верхнеуровневый класс
+FixedClockConfig помечен @TestConfiguration и объявляет единственный
+ClockService с Instant.parse("2026-01-01T00:00:00Z").
+Что увидит @WebMvcTest до и после явного импорта этой конфигурации?
+```
+
+Без импорта срез не сможет внедрить `ClockService` в контроллер. С `@Import(FixedClockConfig.class)` тест получает заданный бин и может проверить точное время в GET. Если в этом же контексте уже есть одноимённый бин, импорт сам по себе не даёт права на переопределение. Ниже тот же способ подключения показан на тестовой цепочке Security.
 
 ```java
 @TestConfiguration
@@ -608,18 +776,19 @@ class OrderControllerTest {
 `@DirtiesContext` закрывает контекст и удаляет его из кеша в момент, заданный режимом. Новый контекст создаётся при следующем запросе той же конфигурации. Аннотация подходит для теста, который изменяет состояние общего контекста. [Spring TestContext: DirtiesContext](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-dirtiescontext.html).
 
 ```java
+// Одна JVM, классы выполняются последовательно. У них общий ключ TestContext.
+// Первый класс меняет singleton-реестр и отдельно фиксирует строку во внешней БД.
+// Второй читает реестр и эту строку. БД живёт независимо от контекста.
 @SpringBootTest
-@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
-class StatefulIntegrationTest {
-    // Текущий контекст закрывается после каждого метода
-}
+@DirtiesContext
+class ChangeRegistryTest {}
 
 @SpringBootTest
-@DirtiesContext  // default: AFTER_CLASS — после всех тестов в классе
-class DatabaseMigrationTest {
-    // Закрытие контекста не откатывает миграцию во внешней БД
-}
+class ReadRegistryTest {}
+// Когда закроется первый контекст? Что увидит второй класс в реестре и БД?
 ```
+
+В примере `AFTER_CLASS` закрывает контекст после первого класса. Второй получает свежий singleton с исходным состоянием. Зафиксированная строка находится во внешней БД и доступна из нового соединения. Если убрать аннотацию и контекст останется в кеше, второй класс увидит изменённый реестр и ту же строку.
 
 **Уровни `classMode`:**
 
@@ -642,6 +811,8 @@ Spring TestContext кеширует контексты в пределах JVM-�
 **Сценарий для Spring Boot 3.5 / Framework 6.2.** Два тестовых класса запускаются в одной JVM. Конфигурация приложения и профили совпадают. В приложении один бин типа `EmailService`. Могут ли классы использовать один контекст?
 
 ```java
+// Framework 6.2.19. Одна JVM, один singleton EmailService.
+// Остальные компоненты ключа кеша совпадают. Меняется только имя поля.
 @SpringBootTest
 class OrderTest {
     @MockitoBean EmailService emailService;
@@ -654,6 +825,8 @@ class UserTest {
 ```
 
 Обе подмены выбирают один тип бина. При этом имя поля может участвовать в выборе кандидата как резервный квалификатор и учитывается в конфигурации подмены для кеша. Разные имена полей здесь дают разные ключи контекста. Единое объявление подмены позволяет переиспользовать контекст, если совпадают и остальные части ключа. То же правило квалификаторов действует для `@MockitoSpyBean`. [Spring Framework 6.2: MockitoBean и MockitoSpyBean](https://docs.spring.io/spring-framework/reference/6.2/testing/annotations/integration-spring/annotation-mockitobean.html).
+
+Проверьте идентичность двух объектов `ApplicationContext` и статистику кеша после каждого класса. Затем укажите в обоих тестах одно явное имя существующего бина в `@MockitoBean(name = "...")`. Разные имена полей перестанут различать эти конфигурации подмен. При совпадении остального ключа и живом кеше оба класса получат один контекст. [Выбор поля в ключе подмены, Framework 6.2.19](https://github.com/spring-projects/spring-framework/blob/v6.2.19/spring-test/src/main/java/org/springframework/test/context/bean/override/BeanOverrideHandler.java).
 
 **Оптимизация:**
 
@@ -685,13 +858,17 @@ class UserTest extends BaseIntegrationTest {
 
 Модуль `spring-security-test` позволяет проверить авторизацию с подготовленной аутентификацией. В примере цепочка требует `ROLE_ADMIN` для `/admin/data` и использует HTTP Basic. Запрос без аутентификации получает 401 от `AuthenticationEntryPoint` этой цепочки. С form login он может получить редирект на страницу входа. [Spring Security: ExceptionTranslationFilter](https://docs.spring.io/spring-security/reference/6.5/api/java/org/springframework/security/web/access/ExceptionTranslationFilter.html).
 
-```xml
-<dependency>
-    <groupId>org.springframework.security</groupId>
-    <artifactId>spring-security-test</artifactId>
-    <scope>test</scope>
-</dependency>
+```java
+// Spring Security 6.5, MockMvc с фильтрами. GET /admin/data требует ROLE_ADMIN.
+// Для неаутентифицированного запроса цепочка использует HTTP Basic entry point.
+// Сам обработчик при вызове возвращает 200.
+// Первый запрос с @WithMockUser(roles = "ADMIN").
+// Отдельный второй запрос с @WithMockUser(roles = "USER").
+// Третий запрос без аутентификации. Каковы статусы трёх запросов?
+// Как отдельно проверить, что HTTP Basic действительно проверил пароль?
 ```
+
+Подключите `org.springframework.security:spring-security-test` со scope `test`.
 
 **`@WithMockUser`** — подставляет в `SecurityContext` аутентифицированного пользователя с заданными ролями прямо перед тестом:
 
@@ -772,38 +949,74 @@ Testcontainers поднимает реальную БД/брокер в Docker-�
 
 **Spring Boot 3.1+ — нативная интеграция.** Добавьте тестовую зависимость `org.springframework.boot:spring-boot-testcontainers` и нужный модуль Testcontainers.
 
-```java
-// src/test/java/...
-@TestConfiguration(proxyBeanMethods = false)
-public class TestcontainersConfig {
-
-    @Bean
-    @ServiceConnection  // Boot создаёт JdbcConnectionDetails
-    PostgreSQLContainer<?> postgresContainer() {
-        return new PostgreSQLContainer<>("postgres:16");
-    }
-
-    @Bean
-    @ServiceConnection(name = "redis")
-    GenericContainer<?> redisContainer() {
-        return new GenericContainer<>("redis:7").withExposedPorts(6379);
-    }
-}
-
-// Тест
-@SpringBootTest
-@Import(TestcontainersConfig.class)
-class UserRepositoryTest {
-    @Autowired UserRepository repository;
-
-    @Test
-    void findAll_withRealDatabase() {
-        // Реальный PostgreSQL через Testcontainers
-    }
-}
+```text
+Boot 3.5.16. Два класса последовательно запускаются в одной JVM.
+Во втором классе Spring возвращает тот же кэшированный контекст с тем же пулом JDBC.
+Сейчас контейнером управляет JUnit: оба класса наследуют static @Container,
+расширение @Testcontainers запускает его на класс и останавливает после класса.
+DataSource не объявлен вручную. Boot создаёт пул с URL первого запуска из
+унаследованного @DynamicPropertySource. Первый адрес P1 после остановки недоступен.
+К началу второго класса PostgreSQL работает по адресу P2, отличному от P1.
+Каждый класс пытается прочитать контрольную строку из своей начальной схемы.
+Что произойдёт с запросом второго класса? Как связать срок жизни PostgreSQL
+со сроком жизни общего пула и проверить работу подключения в обоих классах?
 ```
 
-Конфигурацию с `@Bean`-методами подключают обычным `@Import`. Отдельная аннотация `@ImportTestcontainers` — для другого случая: она подтягивает класс со **static-полями** контейнеров (без `@Bean`-методов для этих контейнеров).
+В этой фикстуре первый класс читает строку через пул по адресу P1. Второй получает тот же объект пула с прежним URL. Новый запуск PostgreSQL по P2 и изменившееся значение поставщика свойств не перенастраивают уже созданный пул. Проверяйте адрес настроенного пула отдельно от адреса запущенной БД и выполняйте запрос в каждом классе.
+
+**Рабочий пример для Boot 3.5.16.** Добавьте `spring-boot-starter-data-jpa`, драйвер PostgreSQL, тестовые зависимости `spring-boot-starter-test`, `spring-boot-testcontainers` и `org.testcontainers:postgresql`. Предполагается, что приложение сканирует сущность и репозиторий ниже. Скрипт `orders-init.sql` лежит в `src/test/resources`. Это начальные данные тестовой БД. В приложении с Flyway их можно подготовить отдельной тестовой миграцией.
+
+```sql
+CREATE TABLE order_fixture (
+    id bigint PRIMARY KEY,
+    customer_id text NOT NULL
+);
+INSERT INTO order_fixture (id, customer_id) VALUES (42, 'CUST-42');
+```
+
+```java
+@Entity
+@Table(name = "order_fixture")
+class StoredOrder {
+    @Id Long id;
+    @Column(name = "customer_id") String customerId;
+
+    protected StoredOrder() {}
+}
+
+interface OrderRepository extends JpaRepository<StoredOrder, Long> {}
+
+@TestConfiguration(proxyBeanMethods = false)
+class TestcontainersConfig {
+    @Bean
+    @ServiceConnection
+    PostgreSQLContainer<?> postgresContainer() {
+        return new PostgreSQLContainer<>("postgres:16-alpine")
+            .withInitScript("orders-init.sql");
+    }
+}
+
+@SpringBootTest(properties = "spring.jpa.hibernate.ddl-auto=validate")
+@Import(TestcontainersConfig.class)
+abstract class PostgresOrderTest {
+    @Autowired OrderRepository repository;
+
+    @Test
+    void readsSeedOrder() {
+        assertThat(repository.findById(42L))
+            .hasValueSatisfying(order -> assertThat(order.customerId).isEqualTo("CUST-42"));
+    }
+}
+
+class FirstOrderRepositoryTest extends PostgresOrderTest {}
+class SecondOrderRepositoryTest extends PostgresOrderTest {}
+```
+
+В этом варианте Spring держит один контейнер, пока жив общий контекст. Оба теста выполняют `findById(42L)` и проверяют поле из строки. Исправность запроса и повторное использование контекста проверяются независимо. Для второго свойства сравните объекты `ApplicationContext` и `DataSource` в общей JVM, а также настройку URL пула с адресом контейнера; результат чтения сам по себе допускает два отдельных запуска.
+
+Для Redis с `GenericContainer` Boot 3.5 понадобится имя образа в `@ServiceConnection(name = "redis")`, например при объявлении `new GenericContainer<>("redis:7").withExposedPorts(6379)`.
+
+Конфигурацию с `@Bean`-методами подключают обычным `@Import`. С `@ImportTestcontainers` Spring может импортировать статические объявления контейнеров и управлять ими в пределах контекста, если этими контейнерами не управляет JUnit. [Spring Boot 3.5, импорт объявлений контейнеров](https://docs.spring.io/spring-boot/3.5/reference/testing/testcontainers.html#testing.testcontainers.importing-configuration-interfaces).
 
 **JUnit управляет контейнером, свойства регистрируются вручную.** класс помечают `@Testcontainers` (JUnit-расширение, которое стартует и останавливает контейнеры с `@Container`), контейнер объявляют как `static`-поле (чтобы он стартовал один раз на класс), а адрес и креды прокидывают вручную через `@DynamicPropertySource`:
 
@@ -828,9 +1041,17 @@ class LegacyIntegrationTest {
 
 **Когда тесты проходят отдельно, а вместе падают.** Два класса наследуют статический `@Container` и метод `@DynamicPropertySource` из общей базы. После первого класса JUnit-расширение останавливает PostgreSQL. Spring может сохранить контекст в кеше, а при старте второго класса контейнер может получить новый порт. Если второй класс получил тот же контекст, его пул подключений по-прежнему настроен на старый адрес. Сбой проявится при обращении к БД.
 
-Если классы должны переиспользовать и контекст, и БД, объявите контейнер Spring-бином, как в первом примере. В Boot 3.5 контейнеры-бины запускаются до остальных бинов и останавливаются после их уничтожения при закрытии контекста. `@ServiceConnection` передаёт параметры подключения и может использоваться также на поле `@Container`. В последнем случае контейнером по-прежнему управляет расширение JUnit. [Spring Boot 3.5: жизненный цикл контейнеров](https://docs.spring.io/spring-boot/3.5/reference/testing/testcontainers.html#testing.testcontainers.lifecycle).
+Если классы должны переиспользовать и контекст, и БД, объявите контейнер Spring-бином, как в первом примере. В Boot 3.5 контейнеры-бины запускаются до остальных бинов и останавливаются после их уничтожения при закрытии контекста. `@ServiceConnection` передаёт параметры подключения и может использоваться также на поле `@Container`. Если поле обслуживает расширение JUnit, оно по-прежнему управляет контейнером. [Spring Boot 3.5: жизненный цикл контейнеров](https://docs.spring.io/spring-boot/3.5/reference/testing/testcontainers.html#testing.testcontainers.lifecycle).
 
 ## Q16. Что такое `RestTestClient` в Spring Framework 7 и когда он лучше `MockMvc`/`WebTestClient`?
+
+```text
+Spring Framework 7.0, GET /orders/1. Один Servlet-контроллер, одинаковые
+фильтры и данные в двух прогонах. Первый располагает настроенным MockMvc
+и не запускает сервер. Во втором сервер работает и известен его base URL.
+Как подключить RestTestClient в каждом прогоне и где понадобится сокет?
+Какие проверки статуса и JSON можно оставить одинаковыми?
+```
 
 `RestTestClient` появился в Spring Framework 7.0. Он строит синхронные запросы через `RestClient` и предоставляет fluent API для проверки HTTP-ответов. Для приложений на Boot 3.5 со штатным Spring Framework 6.2 применимы `MockMvc` и `WebTestClient`.
 
