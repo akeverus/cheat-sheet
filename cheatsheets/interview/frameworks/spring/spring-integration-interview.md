@@ -93,17 +93,23 @@ public class IntegrationConfig {}
 |-------|-----------|------------|
 | `DirectChannel` | Синхронный, в потоке отправителя | Последовательный вызов обработчика в текущем потоке |
 | `PublishSubscribeChannel` | Broadcast всем подписчикам | Уведомления, events |
-| `QueueChannel` | In-memory FIFO (требует poller) | Буферизация, развязка потоков |
+| `QueueChannel` | Буфер FIFO в памяти, чтение через `receive()` | Буферизация, развязка потоков |
 | `PriorityChannel` | Очередь с приоритетом | Приоритизация сообщений |
 | `ExecutorChannel` | Асинхронный (TaskExecutor) | Параллельная обработка |
 | `FluxMessageChannel` | Реактивный (Reactor) | Bridge к Spring WebFlux |
 
-При **point-to-point** доставке сообщение предназначено одному получателю (`DirectChannel`, `QueueChannel`, `ExecutorChannel`). При включённом failover диспетчер может попробовать другого обработчика после сбоя. При **publish-subscribe** доставке (`PublishSubscribeChannel`) канал рассылает сообщение подписчикам. Каналы с очередью (`QueueChannel`, `PriorityChannel`) развязывают отправителя и получателя по времени, но требуют poller, который вынимает из них сообщения.
+При **point-to-point** доставке сообщение предназначено одному получателю (`DirectChannel`, `QueueChannel`, `ExecutorChannel`). При включённом failover диспетчер может попробовать другого обработчика после сбоя. При **publish-subscribe** доставке (`PublishSubscribeChannel`) канал рассылает сообщение подписчикам. Для `QueueChannel` успешный `send()` подтверждает приём сообщения в очередь. Отправка может ждать свободного места при заполненном буфере. Endpoint читает очередь через poller, а прикладной код может вызвать `receive()` напрямую. Poller может извлечь сообщение, пока отправитель ещё находится в `send()`, либо после его возврата. Результат обработки не входит в результат отправки. Это разделение действует и для `PriorityChannel`, где порядок чтения задаёт приоритет.
 
 ```java
 @Bean public MessageChannel ordersInput() { return new DirectChannel(); }
 @Bean public MessageChannel ordersQueue() { return new QueueChannel(100); }
 @Bean public MessageChannel broadcasts() { return new PublishSubscribeChannel(); }
+
+// Три независимых запуска на Spring Integration 6.5.10, по одному send().
+// У ordersInput и broadcasts по два подписчика. Все обработчики успешны.
+// У ordersQueue есть свободное место, endpoint читает через запущенный poller.
+// Сколько получателей обработает сообщение в каждом случае?
+// Что насчёт обработки можно заключить из успешного send()?
 ```
 
 Неявные каналы между обычными шагами Java DSL обычно являются `DirectChannel`. Для императивной транзакции важны поток выполнения, общий транзакционный ресурс и настройки propagation. Например, `PublishSubscribeChannel` без executor тоже вызывает подписчиков в потоке отправителя. При передаче работы другому потоку транзакция отправителя туда автоматически не переносится (Q9).
@@ -347,7 +353,10 @@ private Object processOrder(String orderId, MessageHeaders headers) {
     throw new IllegalStateException("Order service unavailable");
 }
 
-// Два независимых запуска в Spring Integration 6.5, без gateway и retry advice.
+// Spring Integration 6.5.10. Два независимых запуска без gateway и retry advice.
+// Poller запущен в отдельном потоке со стандартным обработчиком ошибок.
+// В очереди есть место. Используется глобальный errorChannel, заголовок
+// errorChannel у исходного сообщения отсутствует.
 // В каждом запуске вызывается один из методов с соответствующим бином канала.
 void sendDirect(DirectChannel directInput) {
     directInput.send(new GenericMessage<>("order-1"));
@@ -359,7 +368,7 @@ void sendQueued(QueueChannel queuedInput) {
 // Где проявится ошибка каждого вызова обработчика?
 ```
 
-В первом запуске `DirectChannel` вызывает обработчик в стеке `send()`. Исключение возвращается вызывающему, обычно как `MessagingException` с причиной. Во втором запуске `send()` помещает сообщение в очередь. При стандартной обработке ошибок задача poller публикует сбой как `ErrorMessage`. Сначала учитывается канал в заголовке `errorChannel` исходного сообщения, затем используется глобальный `errorChannel`. Отдельные входные компоненты, например gateway, могут настраивать собственную обработку ошибок.
+В первом запуске `DirectChannel` вызывает обработчик в стеке `send()`. Исключение возвращается вызывающему, обычно как `MessagingException` с причиной. Во втором запуске `send()` помещает сообщение в очередь. Poller может извлечь его до или после возврата `send()`. Граница проходит по потокам исполнения. Отправитель узнаёт о приёме сообщения в очередь, а сбой обработчика стандартный обработчик ошибок poller публикует как `ErrorMessage`. Сначала учитывается канал в заголовке `errorChannel` исходного сообщения, затем используется глобальный `errorChannel`. Отдельные входные компоненты, например gateway, могут настраивать собственную обработку ошибок.
 
 `ErrorMessage` уже является сообщением. Его payload имеет тип `Throwable`. `getFailedMessage()` можно вызвать после проверки, что исключение относится к `MessagingException`. Метод может вернуть `null`.
 
@@ -524,11 +533,13 @@ IntegrationFlow statusFlow() {
         .get();
 }
 
-// В тесте нужно вызвать gateway.process("order-1") и отдельно
-// воспроизвести исключение только на endpoint orderHandler.
-// Spring Integration 6.5.10. В тестовой конфигурации с @EnableIntegration
-// интерфейс зарегистрирован через @Import(OrderStatusGateway.class).
-// У gateway не задан errorChannel. Как подменить шаг и проверить оба исхода?
+// Spring Integration 6.5.10. В конфигурации с @EnableIntegration интерфейс
+// зарегистрирован через @Import(OrderStatusGateway.class). У gateway нет errorChannel.
+// В каждом из двух независимых тестов клиент вызывает gateway.process("order-1").
+// В первом он должен получить строку "processed:order-1". Во втором только
+// orderHandler должен выбросить IllegalStateException("Service unavailable"),
+// и клиент должен поймать именно это исключение из вызова gateway.process.
+// Остальные компоненты потока остаются настоящими. Как построить оба теста?
 ```
 
 `@SpringIntegrationTest` добавляет в тестовый Spring-контекст инструменты Spring Integration, в том числе `MockIntegrationContext`. В примере `@SpringJUnitConfig` загружает конфигурацию видимого фрагмента. Класс `StatusFlowConfig` содержит оба метода `@Bean`, `@EnableIntegration` и `@Import(OrderStatusGateway.class)`. Для проверки всего Boot-приложения можно использовать `@SpringBootTest`. С помощью `substituteMessageHandlerFor` можно заменить обработчик endpoint по его ID и сохранить остальную конфигурацию. После теста `resetBeans()` восстанавливает исходные обработчики.
@@ -554,19 +565,18 @@ class OrderIntegrationTest {
 
     @Test
     void propagatesHandlerFailure() {
+        var failure = new IllegalStateException("Service unavailable");
         mockIntegrationContext.substituteMessageHandlerFor(
             "orderHandler", message -> {
-                throw new IllegalStateException("Service unavailable");
+                throw failure;
             });
 
-        assertThatThrownBy(() -> gateway.process("order-1"))
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessage("Service unavailable");
+        assertThatThrownBy(() -> gateway.process("order-1")).isSameAs(failure);
     }
 }
 ```
 
-Отдельный тест контракта `MessageChannel` может вызвать `input.send(new GenericMessage<>("order-1"))` с той же подменой. Для `DirectChannel` этот вызов видит `MessagingException` с причиной `IllegalStateException` и проверяет только участок от канала до обработчика.
+Отдельный тест контракта `MessageChannel` может вызвать `ordersInput.send(new GenericMessage<>("order-1"))` с той же подменой. Для `DirectChannel` этот вызов видит `MessagingException` с причиной `IllegalStateException` и проверяет только участок от канала до обработчика.
 
 Для теста одностороннего потока можно читать отдельный выходной `PollableChannel` через `receive(timeout)`. Для проверки доставки ошибок нужен источник, который публикует ошибку, и настроенный канал, например `QueueChannel`, заданный как канал ошибок poller. Тогда результат `receive(timeout)` проверяют на тип `ErrorMessage`, а его payload проверяют как исключение.
 
