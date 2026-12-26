@@ -210,12 +210,22 @@ Lineage хранит зависимости RDD и операции, позво�
 RDD[(String, Int)] без partitioner. P0 содержит (a,1), (b,2), P1 содержит (a,3), (b,4). Сравните mapValues(_ + 1) и reduceByKey(_ + _) с HashPartitioner(2).
 ```
 
+До преобразования обе партиции содержат записи с одинаковыми ключами.
+
+```mermaid
+flowchart LR
+    A["P0: (a,1), (b,2)"]
+    B["P1: (a,3), (b,4)"]
+```
+
 При `mapValues` каждая выходная партиция вычисляется из соответствующей входной. Узкая зависимость позволяет выполнить несколько операций одним pipeline внутри stage. При `reduceByKey` два значения ключа `a` и два значения ключа `b` надо свести вместе. Возникает shuffle, который разделяет stages. Результат редукции содержит `(a,4)` и `(b,6)`.
 
 ```mermaid
 flowchart LR
-    A["P0: a=1, b=2"] --> R["reduceByKey"]
-    B["P1: a=3, b=4"] --> R
+    A["P0: a=1, b=2"] --> M0["mapValues: a=2, b=3"]
+    B["P1: a=3, b=4"] --> M1["mapValues: a=4, b=5"]
+    A --> R["reduceByKey: a=4, b=6"]
+    B --> R
 ```
 
 В узкой зависимости вклад каждой родительской партиции ограничен дочерними партициями, которым она назначена. При shuffle входная партиция может направить записи в разные выходы. Название операции само по себе не доказывает новый обмен. Например, `reduceByKey` может переиспользовать совместимый partitioner, а `join` двух RDD с нужным одинаковым partitioner может обойтись без нового shuffle.
@@ -348,7 +358,7 @@ Seq(df.coalesce(4), df.coalesce(20), df.repartition(20))
 ## Q18. (!) Data skew — как решать?
 
 ```text
-Batch Spark 4.0.1. В таблице events один ключ получает 90% строк. Для агрегации нужна сумма amount, event_id уникален. В отдельном запросе есть inner equi-join с компактным справочником, помещающимся в память driver и executors. Какие меры подходят каждому запросу?
+Batch Spark 4.0.1. В таблице events один ключ получает 90% строк. Для агрегации нужна сумма целочисленного amount, event_id уникален. Частичные и итоговые суммы помещаются в BIGINT. В отдельном запросе есть inner equi-join с компактным справочником, помещающимся в память driver и executors. Какие меры подходят каждому запросу?
 ```
 
 При перекосе один task может обрабатывать намного больше данных, чем остальные. В Spark UI это видно по распределению длительности, shuffle read и spill по задачам. Для суммы сначала проверьте частичную агрегацию Spark. Если крупный ключ всё ещё даёт длинный хвост, можно распределить его по дополнительному полю, затем сложить частичные суммы. Исходный ключ сохраняется в отдельной колонке.
@@ -362,7 +372,9 @@ val partial = events
 val totals = partial.groupBy("key").agg(sum("subtotal").as("total"))
 ```
 
-Для ключа с суммами `12, 8, 5` промежуточные суммы по каждому salt в итоге дают `25`. Этот приём подходит для разложимого агрегата. Для среднего нужны и сумма, и число значений. В join нельзя независимо солить обе стороны: совпадения потеряются. Справочник из условия можно передать broadcast, при поддерживаемом типе обходя shuffle большой стороны. AQE умеет дробить отдельные перекошенные shuffle-партиции подходящих joins. Это не универсальное решение для любого `groupBy`. Для RDD возможен и пользовательский partitioner, но один ключ без дробления остаётся вместе.
+Для ключа с тремя частичными суммами `12, 8, 5` итог равен `25`. В Spark 4.0.1 `sum` целых значений возвращает `BIGINT` на обоих этапах. Для другого типа проверяйте переполнение, точность и выходную схему. Например, при входном `DECIMAL(10,2)` прямая сумма имеет тип `DECIMAL(20,2)`, а сумма частичных сумм имеет тип `DECIMAL(30,2)`. Для `FLOAT` и `DOUBLE` изменение порядка сложения может изменить округление. [Тип результата Sum в Spark 4.0.1](https://github.com/apache/spark/blob/v4.0.1/sql/catalyst/src/main/scala/org/apache/spark/sql/catalyst/expressions/aggregate/Sum.scala#L68-L75)
+
+Этот приём подходит для разложимого агрегата. Для среднего нужны и сумма, и число значений. В join нельзя независимо солить обе стороны: совпадения потеряются. Справочник из условия можно передать broadcast, при поддерживаемом типе обходя shuffle большой стороны. AQE умеет дробить отдельные перекошенные shuffle-партиции подходящих joins. Это не универсальное решение для любого `groupBy`. Для RDD возможен и пользовательский partitioner, но один ключ без дробления остаётся вместе.
 
 ## Q19. (!) Какие типы joins в Spark?
 
@@ -411,20 +423,33 @@ Sort-merge join сортирует входы внутри соответств�
 ## Q22. (!) Чем отличается cache() от persist()?
 
 ```text
-Spark Classic 4.0.1. Scala RDD и Scala DataFrame ещё не сохраняли; в PySpark есть отдельный свежий DataFrame. Для каждого вызывают cache(), затем count(). Какие применяются storage levels и на каком шаге заполняются блоки?
+Spark Classic 4.0.1. Сравниваются Scala RDD, Scala DataFrame и PySpark DataFrame.
+В SparkSession для Scala и в SparkSession для PySpark действует spark.sql.defaultCacheStorageLevel=MEMORY_AND_DISK, штатное значение настройки.
+RDD ранее не сохраняли. У двух DataFrame разные планы, и ни для одного из них в SQL-кэше нет записи с эквивалентным планом.
+Для каждого вызывают cache(), затем count(). Какие уровни хранения применяются и на каком шаге заполняются блоки?
 ```
 
-`cache()` использует уровень хранения по умолчанию, `persist(level)` задаёт его явно. У JVM RDD по умолчанию `MEMORY_ONLY`, у Scala Dataset/DataFrame `MEMORY_AND_DISK`. Эквивалентное хранимое представление для PySpark DataFrame называется `MEMORY_AND_DISK_DESER`. Кэш заполняется при вычислении партиций, в условии его вызывает `count()`.
+`cache()` использует уровень хранения по умолчанию, а `persist(level)` задаёт его явно. Для Scala RDD `cache()` выбирает `MEMORY_ONLY`. В Spark Classic 4.0.1 JVM Dataset берёт уровень из `spark.sql.defaultCacheStorageLevel` своей сессии. В PySpark Classic `DataFrame.cache()` вызывает тот же метод JVM Dataset. В заданной конфигурации Scala `MEMORY_AND_DISK` и PySpark `MEMORY_AND_DISK_DESER` обозначают один набор флагов `storageLevel`. Диск и память разрешены, off-heap выключен, `deserialized=true` и фактор репликации равен 1. [Настройки Spark SQL 4.0.1](https://spark.apache.org/docs/4.0.1/configuration.html#runtime-sql-configuration) · [Classic Dataset](https://github.com/apache/spark/blob/v4.0.1/sql/core/src/main/scala/org/apache/spark/sql/classic/Dataset.scala#L1431-L1446) · [PySpark Classic DataFrame](https://github.com/apache/spark/blob/v4.0.1/python/pyspark/sql/classic/dataframe.py#L439-L459)
+
+`storageLevel` показывает зарегистрированный уровень сразу после `cache()`. Блоки заполняются при вычислении партиций, в условии его запускает `count()`. Новый объект DataFrame может использовать существующую запись SQL-кэша, если Spark считает планы эквивалентными. Для смены уровня такой записи сначала используйте `unpersist`, при необходимости с ожиданием удаления. [Сопоставление планов в CacheManager](https://github.com/apache/spark/blob/v4.0.1/sql/core/src/main/scala/org/apache/spark/sql/execution/CacheManager.scala#L308-L329)
+
+В отдельном локальном приложении с пустым SQL-кэшем изменим настройку сессии. Этот `cache()` выбирает `DISK_ONLY`, `count()` возвращает `8`. В PySpark Classic с той же настройкой `cache()` тоже выберет `DISK_ONLY`, если план ещё не закэширован. Уровень Scala RDD от этой SQL-настройки не меняется.
 
 ```scala
 import org.apache.spark.storage.StorageLevel
 
-val df = spark.range(8).persist(StorageLevel.DISK_ONLY)
-df.count()
-df.unpersist()
+val diskSession = spark.newSession()
+diskSession.conf.set("spark.sql.defaultCacheStorageLevel", "DISK_ONLY")
+val df = diskSession.range(8).cache()
+try {
+  assert(df.storageLevel == StorageLevel.DISK_ONLY)
+  assert(df.count() == 8L)
+} finally {
+  df.unpersist(blocking = true)
+}
 ```
 
-Здесь отдельный DataFrame выбирает хранение на диске явно и возвращает `8`. Для смены уровня уже сохранённого набора сначала используют `unpersist`, при необходимости с ожиданием удаления. На уровне `MEMORY_ONLY` отсутствующий блок придётся пересчитать, а уровень с диском позволяет сохранить блок, который не удерживается в памяти. [Scala Dataset API](https://spark.apache.org/docs/4.0.1/api/scala/org/apache/spark/sql/Dataset.html) · [PySpark DataFrame.cache](https://spark.apache.org/docs/4.0.1/api/python/reference/pyspark.sql/api/pyspark.sql.DataFrame.cache.html)
+Тот же уровень можно указать для отдельного незакэшированного плана через `persist(StorageLevel.DISK_ONLY)` независимо от настройки сессии. Для `MEMORY_ONLY` отсутствующий блок придётся пересчитать. Уровень с диском позволяет сохранить доступный блок, который не удерживается в памяти.
 
 ## Q23. Какие бывают storage levels?
 
@@ -541,21 +566,31 @@ DStream представляет поток как последовательн�
 Spark 4.0.1, Structured Streaming. Spark сохраняет offset-диапазон Kafka в checkpoint, а Kafka ещё хранит записи. Синхронная запись прогресса. Trigger.ProcessingTime("2 seconds"), batch 41 длится 5 секунд и данные ждут. Kafka sink успел записать вывод, но batch не отмечен завершённым в checkpoint. Что происходит в штатном цикле и после рестарта с тем же checkpoint?
 ```
 
+```mermaid
+flowchart LR
+    T["Триггер: 2 секунды"] --- B["Batch 41: 5 секунд"]
+    B --- S["Вывод уже записан в Kafka"]
+    B --- C["Отметки о завершении нет"]
+```
+
 Micro-batch обрабатывает диапазон входных данных как ограниченный набор. Следующий batch одного запроса не выполняется одновременно с предыдущим. Когда batch занял 5 секунд при интервале 2 секунды, следующий при наличии данных может начаться сразу после окончания текущего. Trigger задаёт расписание, а предел чтения Kafka на один batch настраивается отдельно, например `maxOffsetsPerTrigger`.
 
 ```mermaid
 flowchart LR
-    K["Kafka offsets"] --> B["Batch 41"]
+    O["Offset log: диапазон входа"] --> B["Вычисление batch 41"]
     B --> S["Запись вывода в Kafka"]
-    B --> C["Отметка о завершении в checkpoint"]
+    S --> C["Commit log: batch завершён"]
+    S -.-> F["Точка сбоя: до commit log"]
 ```
 
-В точке сбоя из условия незавершённый batch может быть повторён из сохранённых offsets, если источник ещё хранит диапазон. Kafka sink Spark 4.0.1 имеет семантику at-least-once, поэтому в выходе возможны дубли. Для совместимого file sink + повторяемого источника Spark документирует exactly-once для зафиксированного файлового результата. Произвольные эффекты в `foreachBatch` требуют собственного контракта записи. Например, идентификатор batch пригоден для дедупликации при сохранении его вместе с результатом в одной транзакции в рамках того же запроса. Задержка зависит от очереди у источника, расписания, вычисления и записи. [Kafka Integration Guide](https://spark.apache.org/docs/4.0.1/streaming/structured-streaming-kafka-integration.html)
+При синхронном прогрессе Spark сначала сохраняет входные offsets, затем выполняет batch и пишет в sink. Запись в commit log появляется после успешного выполнения batch. В точке сбоя из условия незавершённый batch может быть повторён из сохранённых offsets, если источник ещё хранит диапазон. Kafka sink Spark 4.0.1 имеет семантику at-least-once, поэтому в выходе возможны дубли. Для совместимого file sink + повторяемого источника Spark документирует exactly-once для зафиксированного файлового результата. Произвольные эффекты в `foreachBatch` требуют собственного контракта записи. Например, идентификатор batch пригоден для дедупликации при сохранении его вместе с результатом в одной транзакции в рамках того же запроса. Задержка зависит от очереди у источника, расписания, вычисления и записи. [MicroBatchExecution 4.0.1](https://github.com/apache/spark/blob/v4.0.1/sql/core/src/main/scala/org/apache/spark/sql/execution/streaming/MicroBatchExecution.scala) · [Kafka Integration Guide](https://spark.apache.org/docs/4.0.1/streaming/structured-streaming-kafka-integration.html)
 
 ## Q30. (!) Watermark и late data?
 
 ```text
-Spark 4.0.1, один JSON file source, Structured Streaming micro-batch, UTC, Append и Parquet file sink. Окна по ts длиной 5 минут, withWatermark("ts","10 minutes") применён до агрегации. В первом batch для user_id=a обработаны события 12:01 и 12:16. Затем завершился служебный batch без новых событий с watermark 12:06. После него в одном batch для того же ключа приходят события 12:03 и 12:11. Как изменятся state и записанный результат?
+Spark 4.0.1, один JSON file source, Structured Streaming micro-batch, UTC, Append и Parquet file sink. Колонка ts имеет тип TimestampType. Все события относятся к одной дате.
+До агрегации задан withWatermark("ts", "10 minutes"). Подсчёт группирует по user_id и неперекрывающимся окнам ts длительностью 5 минут, с шагом 5 минут и нулевым смещением от эпохи UTC. Левая граница включена, правая исключена.
+В первом batch для user_id=a обработаны события 12:01 и 12:16. Затем завершился служебный batch без новых событий с watermark 12:06. После него в одном batch для того же пользователя приходят события 12:03 и 12:11. Как изменятся state и записанный результат?
 ```
 
 Watermark основан на наблюдённом event time, а не на настенных часах. Для одного входа Spark вычисляет порог на основе максимального обработанного timestamp минус заданная задержка и применяет обновлённое значение в последующих micro-batches. Если вход стоит, сам ход часов порог не продвигает.
@@ -564,7 +599,7 @@ Watermark основан на наблюдённом event time, а не на н
 import org.apache.spark.sql.functions._
 
 val counts = events.withWatermark("ts", "10 minutes")
-  .groupBy(window(col("ts"), "5 minutes"), col("user_id"))
+  .groupBy(window(col("ts"), "5 minutes", "5 minutes", "0 seconds"), col("user_id"))
   .count()
 
 val query = counts.writeStream.format("parquet").outputMode("append")
@@ -572,9 +607,9 @@ val query = counts.writeStream.format("parquet").outputMode("append")
   .start(outputDir)
 ```
 
-В условии служебный batch опубликовал `[12:00,12:05)` с `count=1` и удалил эту группу из state. В следующем batch watermark для фильтрации уже равен `12:06`. Строка `12:03` относится к закрытому окну и отбрасывается, `12:11` открывает `[12:10,12:15)`, которое ещё не записывается.
+В этой агрегации Spark сравнивает с соответствующим watermark конец окна. Условие фильтрации и удаления для применяемого порога имеет вид `window.end <= watermark`. В условии служебный batch опубликовал `[12:00,12:05)` с `count=1` и удалил эту группу из state. В следующем batch watermark для фильтрации уже равен `12:06`. Строка `12:03` относится к закрытому окну и отбрасывается. Строка `12:11` открывает окно `[12:10,12:15)` для пользователя `a`. В state остаются это окно и `[12:15,12:20)` от события `12:16`, каждое с `count=1`. Ни одно из этих двух окон пока не записывается.
 
-В реализации Spark 4.0.1 пороги фильтрации поздних строк и удаления состояния могут различаться в одном batch. Если отключить служебные batches и подать `12:03` сразу при первом применении `12:06` для очистки, фильтр ещё может использовать предыдущий порог. Тогда окно примет запись перед удалением и выйдет с `count=2`. Поэтому важен порядок batches, а для окон проверяют конец окна. [IncrementalExecution](https://github.com/apache/spark/blob/v4.0.1/sql/core/src/main/scala/org/apache/spark/sql/execution/streaming/IncrementalExecution.scala) · [StateStoreSaveExec](https://github.com/apache/spark/blob/v4.0.1/sql/core/src/main/scala/org/apache/spark/sql/execution/streaming/statefulOperators.scala)
+В реализации Spark 4.0.1 пороги фильтрации поздних строк и удаления состояния могут различаться в одном batch. Если отключить служебные batches и подать `12:03` сразу при первом применении `12:06` для очистки, фильтр ещё может использовать предыдущий порог. Тогда окно примет запись перед удалением и выйдет с `count=2`. Поэтому важен порядок batches. [IncrementalExecution](https://github.com/apache/spark/blob/v4.0.1/sql/core/src/main/scala/org/apache/spark/sql/execution/streaming/IncrementalExecution.scala) · [StateStoreSaveExec](https://github.com/apache/spark/blob/v4.0.1/sql/core/src/main/scala/org/apache/spark/sql/execution/streaming/statefulOperators.scala)
 
 Spark гарантирует, что watermark не отсеет записи с отставанием меньше настроенной задержки. Для более поздних обработка зависит от фактического порога, границ окон и момента выполнения. В Update изменившиеся результаты могут выходить до финализации, если sink поддерживает режим. В Complete агрегаты хранятся для вывода всей таблицы, и watermark не удаляет их из state. [Семантика watermark](https://spark.apache.org/docs/4.0.1/streaming/apis-on-dataframes-and-datasets.html#semantic-guarantees-of-aggregation-with-watermarking)
 
