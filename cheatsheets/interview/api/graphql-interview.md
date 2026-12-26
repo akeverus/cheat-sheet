@@ -99,7 +99,7 @@ updated: "2026-11-05"
 **Дополнительные темы**
 - [Q34. Что такое Persisted Queries и зачем они нужны?](#q34)
 - [Q35. Как масштабировать GraphQL Subscriptions через WebSocket?](#q35)
-- [Q36. Чем Schema Stitching отличается от Federation и почему Federation предпочтительнее?](#q36)
+- [Q36. Как выбрать между Schema Stitching и Federation для одного GraphQL API?](#q36)
 - [Q37. Как реализовать rate limiting в GraphQL через ограничение сложности запроса?](#q37)
 - [Q38. Как устроена обработка ошибок в GraphQL: partial responses и поле errors?](#q38)
 - [Q39. Как работает Apollo Federation 2 и что такое subgraph schemas?](#q39)
@@ -208,13 +208,15 @@ type Mutation { createUser(input: CreateUserInput!): User! }
 `Query` описывает чтение, `Mutation` — изменения, `Subscription` — поток результатов по событиям. Корневые поля mutation выполняются **последовательно в порядке запроса**. Для полей query такой порядок не требуется.
 
 ```graphql
-mutation {
-  first: updateUser(id: "1", name: "Анна") { id }
-  second: updateUser(id: "2", name: "Ирина") { id }
+# Обычное исполнение без инкрементальной доставки.
+# Все поля в примере существуют, ошибки выполнения исключены.
+mutation ProcessOrder {
+  acceptOrder(id: "123") { id state }
+  scheduleDelivery(orderId: "123") { id }
 }
 ```
 
-Последовательность касается корневых полей mutation. Она не даёт автоматической транзакции и не распространяет гарантию порядка на все вложенные резолверы. Побочные эффекты в полях query нарушают ожидаемую семантику чтения.
+GraphQL завершает формирование результата `acceptOrder`, включая `id` и `state`, прежде чем начнёт `scheduleDelivery`. Внутри результата `acceptOrder` порядок запуска `id` и `state` свободен. Тот факт, что `id` записан первым, не мешает движку решить `state` раньше или обработать оба поля параллельно. Последовательность корневых полей не создаёт транзакцию. Если перенести такой выбор полей в query над схемой чтения, гарантия корневого порядка исчезнет. [GraphQL September 2025, Normal and Serial Execution](https://spec.graphql.org/September2025/#sec-Normal-and-Serial-Execution)
 
 ---
 
@@ -224,7 +226,7 @@ mutation {
 
 ### Переменные
 
-Переменные параметризуют запрос, отделяя его структуру от конкретных значений. Текст запроса остаётся неизменным (его можно закэшировать, переиспользовать, занести в персистированные запросы), а данные приходят отдельно. Это безопаснее ручной конкатенации строк -- нет места для injection.
+Переменные параметризуют запрос, отделяя его структуру от конкретных значений. Текст запроса остаётся неизменным (его можно закэшировать, переиспользовать, занести в персистированные запросы), а данные приходят отдельно. Передача значений отдельно защищает структуру GraphQL-документа от подстановки строк. В слое доступа к данным по-прежнему нужны параметризованные запросы.
 
 ```graphql
 query GetUser($userId: ID!, $withPosts: Boolean!) {
@@ -251,8 +253,8 @@ query GetUser($userId: ID!, $withPosts: Boolean!) {
 Директива -- это аннотация (помечается `@`), которая меняет поведение выполнения или валидации, не меняя сами данные. Одни директивы работают в тексте запроса (управляют тем, включать поле или нет), другие -- в схеме (помечают поля, навешивают авторизацию).
 
 **Встроенные директивы** (применяются в запросе или схеме):
-- **`@include(if: Boolean)`** -- включить поле, если условие `true`
-- **`@skip(if: Boolean)`** -- пропустить поле, если условие `true`
+- **`@include(if: Boolean!)`** -- включить поле, если условие `true`
+- **`@skip(if: Boolean!)`** -- пропустить поле, если условие `true`
 - **`@deprecated(reason: String)`** -- пометить поле как устаревшее (на стороне схемы)
 
 ```graphql
@@ -262,6 +264,8 @@ type User {
     username: String @deprecated(reason: "Используйте поле name")
 }
 ```
+
+Аргумент `if` обеих директив требует ненулевого логического значения. [Спецификация GraphQL](https://spec.graphql.org/September2025/#sec-Type-System.Directives)
 
 **Пользовательские директивы** (на уровне схемы):
 ```graphql
@@ -412,23 +416,21 @@ public class BookController {
 
 ## Q11. Что такое проблема N+1 в GraphQL и как её решить?
 
+```graphql
+# books загружается одним обращением к БД. Авторы шести книг: A, A, B, C, C, D.
+# Вариант 1: author вызывает findById отдельно для каждой книги, без кэша.
+# Вариант 2: загрузчик живёт в рамках операции. Все ключи собираются за один
+# цикл диспетчеризации, репозиторий загружает набор ключей одним обращением.
+query {
+  books { title author { name } }
+}
+```
+
 **Проблема N+1** -- классическая просадка производительности: чтобы отдать список из N элементов со связанными данными, выполняется 1 запрос на сам список плюс ещё по одному запросу на каждый элемент (итого N+1).
 
 В `GraphQL` она проявляется особенно легко из-за модели резолверов: резолвер поля `author` вызывается отдельно для каждой книги из списка, и каждый вызов наивно бьёт в БД. Движок не знает, что эти вызовы можно объединить -- их нужно собрать самому.
 
-**Пример:**
-```graphql
-query {
-    books {          # 1 запрос: SELECT * FROM books
-        title
-        author {     # N запросов: SELECT * FROM authors WHERE id = ?
-            name     #   для каждой книги отдельный запрос
-        }
-    }
-}
-```
-
-Если в базе 100 книг, будет выполнено 1 + 100 = 101 SQL-запрос.
+При отдельных загрузках шесть вызовов `findById` вместе с запросом списка дают семь обращений. С `DataLoader` список загружается первым запросом, а четыре уникальных ключа A, B, C, D уходят одним запросом репозитория. Итого два обращения при заданном числе циклов диспетчеризации. При 100 книгах и одном запросе на автора каждой книги получилось бы 101 обращение без батчинга.
 
 **Решения:**
 
@@ -471,6 +473,13 @@ SELECT * FROM authors WHERE id IN (1, 2, 3, ...)  -- 1 запрос
 
 ## Q13. Какие подходы к пагинации существуют в GraphQL?
 
+```text
+Каталог отсортирован по неизменяемому уникальному id по возрастанию.
+Первая страница получена при id = [10, 20, 30, 40], размер страницы 2.
+Перед вторым запросом добавили id=15. Снимок между запросами не сохраняется.
+Сравните продолжение по последнему id и продолжение по позиции страницы.
+```
+
 Сама спецификация `GraphQL` пагинацию не навязывает -- это просто соглашение о форме аргументов и ответа. На практике используют два подхода: **offset-based** (страница + размер, как `LIMIT/OFFSET` в SQL) и **cursor-based** (курсор «после какого элемента продолжить»). Выбор -- это компромисс между удобством перехода на произвольную страницу и стабильностью при изменении данных.
 
 ### 1. Offset-based (страничная)
@@ -505,7 +514,7 @@ type BookConnection {
 
 type BookEdge {
     node: Book!
-    cursor: String!   # opaque cursor (обычно base64 от ID)
+    cursor: String!
 }
 
 type PageInfo {
@@ -516,8 +525,9 @@ type PageInfo {
 }
 ```
 
-**Плюсы:** стабильна при мутациях данных, эффективна для бесконечной прокрутки, хорошо масштабируется.
-**Минусы:** нельзя "прыгнуть" на произвольную страницу, сложнее в реализации.
+Непрозрачный курсор задаёт позицию продолжения. Внутри можно закодировать offset или значения ключей сортировки. Курсор с offset наследует сдвиг страниц при вставке и удалении. В условии второй запрос с `OFFSET 2` повторно выдаст `20`, а запрос по ключу `id > 20` выдаст `30` и `40`.
+
+Keyset требует детерминированного порядка. При сортировке по неуникальному ключу добавьте уникальное поле, например `id`, и сохраните оба значения в курсоре. Вставки и удаления до границы не сдвигают позицию. Вставка после границы может попасть в выдачу, удалённая строка пропадёт, а изменение ключа сортировки или принадлежности выборке может изменить состав следующих страниц. Для единого снимка нужны отдельные гарантии. Индекс по ключам сортировки помогает обходить большие смещения. Переход на произвольную страницу требует дополнительного механизма. [Spring Data Commons: Keyset Filtering](https://docs.spring.io/spring-data/commons/reference/repositories/scrolling.html)
 
 **Рекомендация:** для публичных API и мобильных приложений предпочтительна cursor-based пагинация. Для админ-панелей с таблицами -- offset-based может быть удобнее.
 
@@ -526,6 +536,14 @@ type PageInfo {
 <a id="q14"></a>
 
 ## Q14. Что такое Relay-спецификация для пагинации (Connections)?
+
+```text
+Каталог пользователей отсортирован по неизменяемому уникальному ID.
+Клиент выводит по две строки с ID и именем. При первой загрузке получены
+пользователи 10 и 20, дальше в каталоге есть 30 и 40. API следует Relay
+Cursor Connections. Клиент должен сохранить позицию каждой строки и
+запросить следующую порцию от позиции второй строки.
+```
 
 Relay Cursor Connections — соглашение о форме курсорной пагинации. Connection содержит `edges` и обязательное `pageInfo`; каждое ребро содержит `node` и `cursor`.
 
@@ -536,7 +554,7 @@ query { users(first: 10, after: "cursor") {
 } }
 ```
 
-Аргументы `first`/`after` и `last`/`before` поддерживают движение в обе стороны. Глобальный `Node` с уникальным ID описан отдельным соглашением Relay; он не является обязательным полем Connection.
+Для прохода вперёд сервер объявляет `first` и `after`, для прохода назад используются `last` и `before`. Relay требует поддержки хотя бы одного направления и допускает оба. В условии клиент берёт курсор ребра пользователя 20 и передаёт его в `after` с `first: 2`. Непрозрачное значение курсора приходит от сервера. Глобальный `Node` с уникальным ID описан отдельным соглашением Relay; оно задаёт отдельный контракт идентификации объектов. [Relay Cursor Connections](https://relay.dev/graphql/connections.htm)
 
 ---
 
@@ -557,7 +575,12 @@ HTTP-статус зависит от того, дошёл ли запрос д�
 Интроспекция позволяет запросить сведения о схеме через `__schema` и `__type`. Её используют IDE, генераторы клиентов и документация.
 
 ```graphql
-{ __type(name: "User") { name fields { name } } }
+query InspectUser {
+  __type(name: "User") {
+    name
+    fields { name }
+  }
+}
 ```
 
 В production доступ к интроспекции решают по модели угроз и потребностям клиентов. Отключение само по себе не защищает поля данных: нужны авторизация, ограничения стоимости запросов и контроль раскрываемых ошибок. Для публичного API интроспекция может быть полезной частью контракта.
@@ -669,8 +692,12 @@ graph TD
 
 ```graphql
 # Фрагмент SDL. BookService возвращает Page<Book> для списка.
+# page начинается с 0, size от 1 до 20 включительно. Пропуск аргумента
+# использует значение из SDL. Явный null запрещён для обоих аргументов.
+# findById может не найти книгу, а у книги может отсутствовать автор.
+# При неудачном создании сервис сообщает об ошибке.
 type Query {
-  books(page: Int = 0, size: Int = 10): BookPage!
+  books(page: Int! = 0, size: Int! = 10): BookPage!
   book(id: ID!): Book
 }
 type Mutation {
@@ -704,12 +731,13 @@ public class BookController {
         this.authorService = authorService;
     }
 
-    // Query: books(page: Int = 0, size: Int = 10): BookPage!
+    // Query: books(page: Int! = 0, size: Int! = 10): BookPage!
     @QueryMapping
-    public BookPage books(@Argument("page") Integer page, @Argument("size") Integer size) {
-        int pageNumber = page == null ? 0 : page;
-        int pageSize = size == null ? 10 : size;
-        Page<Book> result = bookService.findAll(PageRequest.of(pageNumber, pageSize));
+    public BookPage books(@Argument("page") int page, @Argument("size") int size) {
+        if (page < 0 || size < 1 || size > 20) {
+            throw new IllegalArgumentException("page must be >= 0 and size must be in [1, 20]");
+        }
+        Page<Book> result = bookService.findAll(PageRequest.of(page, size));
         return new BookPage(result.getContent(), Math.toIntExact(result.getTotalElements()),
             result.getTotalPages(), result.hasNext());
     }
@@ -736,7 +764,7 @@ public class BookController {
 record BookPage(List<Book> content, int totalElements, int totalPages, boolean hasNext) {}
 ```
 
-Здесь `bookService.findAll` возвращает `Page<Book>`. Контроллер формирует объект с полями `BookPage`. Пример предполагает, что счётчик помещается в GraphQL `Int`. Объектный тип страницы требует соответствующей структуры и метаданных.
+Здесь `bookService.findAll` возвращает `Page<Book>`. Контроллер формирует объект с полями `BookPage`. Пример предполагает, что счётчик помещается в GraphQL `Int`. `PageRequest.of` требует номер страницы от нуля и строго положительный размер. Политика API разрешает `size` от 1 до 20. Вызов без аргументов подставляет `page = 0` и `size = 10` из SDL. Явный `size: null` приводит к ошибке запроса до вызова контроллера. Значения `size: 0` и `size: 21` подходят типу `Int!`, но контроллер отклоняет их до `PageRequest.of` и вызова сервиса. Поскольку `books` объявлено как `BookPage!`, такая ошибка выполнения поднимается до `data: null`. Отсутствующая книга по `id` и отсутствующий автор могут дать `null`, поскольку эти поля nullable. Если создание не удалось, резолвер сигнализирует ошибку. Возврат `null` для `createBook: Book!` также вызовет ошибку исполнения и распространит `null` до корня операции. Ошибку аргумента можно классифицировать отдельно через `DataFetcherExceptionResolver`. [Spring Data: PageRequest](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/PageRequest.html)
 
 **Альтернатива для `Book.author`.** Замените метод с `@SchemaMapping` следующим методом в том же контроллере. Регистрируйте только один вариант. Отсутствие книги в возвращённой карте даёт `null` для nullable-поля `author`.
 
@@ -791,6 +819,13 @@ public User currentUser(@AuthenticationPrincipal UserDetails user) {
 
 ## Q21. Как подключить DataLoader в Spring for GraphQL?
 
+```text
+Spring for GraphQL. SDL: Book.author: Author (nullable).
+Шесть книг L1–L6 имеют ID авторов A, A, B, C, C, D соответственно.
+Один вызов findAllById по всем уникальным ID возвращает только A, B и C.
+Как собрать результаты одного пакета и обработать шестую книгу?
+```
+
 `Spring for GraphQL` даёт два способа подключить `DataLoader` -- от самого простого к более гибкому:
 
 ### 1. @BatchMapping (рекомендуемый)
@@ -808,14 +843,21 @@ public class BookController {
             .collect(Collectors.toSet());
         return authorRepository.findAllById(ids)
             .collectMap(Author::getId)
-            .map(authorsById -> books.stream()
-                .collect(Collectors.toMap(
-                    b -> b,
-                    b -> authorsById.get(b.getAuthorId())
-                )));
+            .map(authorsById -> {
+                Map<Book, Author> result = new LinkedHashMap<>();
+                for (Book book : books) {
+                    Author author = authorsById.get(book.getAuthorId());
+                    if (author != null) {
+                        result.put(book, author);
+                    }
+                }
+                return result;
+            });
     }
 }
 ```
+
+Ключ книги L6 отсутствует в карте. Проверка выполняется до добавления пары в результирующую карту. Если вместо этого сразу собрать пары через `Collectors.toMap` с `authorsById.get(...)` в качестве значения, отсутствующий автор даст `NullPointerException` при сборке карты всего пакета. `DataLoader` завершает загрузку для него значением `null`. Схема `author: Author` это допускает. При `author: Author!` GraphQL добавит ошибку и распространит `null` до ближайшей nullable-позиции. [Spring for GraphQL: Batch Mapping](https://docs.spring.io/spring-graphql/reference/controllers.html#controllers.batch-mapping)
 
 ### 2. Ручная регистрация через BatchLoaderRegistry
 
@@ -825,14 +867,10 @@ public class BookController {
 @Configuration
 public class DataLoaderConfig {
 
-    @Bean
-    public RuntimeWiringConfigurer runtimeWiringConfigurer(
-            BatchLoaderRegistry registry) {
+    DataLoaderConfig(BatchLoaderRegistry registry, AuthorRepository authorRepository) {
         registry.forTypePair(Long.class, Author.class)
             .registerMappedBatchLoader((authorIds, env) ->
-                Flux.fromIterable(authorRepository.findAllById(authorIds))
-                    .collectMap(Author::getId));
-        return wiringBuilder -> {};
+                authorRepository.findAllById(authorIds).collectMap(Author::getId));
     }
 }
 ```
@@ -903,11 +941,13 @@ query {
 | Depth limiting | Ограничение максимальной глубины запроса |
 | Query complexity | Оценка стоимости запроса по весам полей |
 | Rate limiting | Ограничение частоты запросов |
-| Persisted queries | Белый список разрешённых запросов |
+| Строгий allowlist | Выполнение только заранее одобренных операций |
 | Timeout | Ограничение времени выполнения |
 | Ограничение интроспекции | По требованиям к раскрытию схемы |
 | Валидация входных данных | Для всех аргументов |
 | Аутентификация/авторизация | На уровне резолверов |
+
+**APQ и allowlist.** APQ экономит трафик. При промахе клиент может дослать полный текст новой операции, если разрешена регистрация на лету. Строгий allowlist сверяет запрос с заранее опубликованным набором. Неизвестный ID и произвольный текст отклоняются. Возможность отправить полный текст уже разрешённой операции зависит от режима. [Apollo: Safelisting with Persisted Queries](https://www.apollographql.com/docs/graphos/platform/security/persisted-queries)
 
 [GraphQL September 2025: синтаксис фрагментов](https://spec.graphql.org/September2025/#sec-Language.Fragments)
 
@@ -918,22 +958,24 @@ query {
 ## Q23. Как ограничить глубину и сложность запросов?
 
 ```graphql
-# GraphQL Java 22.0. Лимит глубины: 4. Лимит сложности: 200.
+# GraphQL Java 22.0. Лимит глубины: 4. Лимит сложности: 450. Допуск при стоимости <= 450.
 # Корневое поле считается первым уровнем.
 # Скаляр: 1. Одиночный объект: 2 плюс стоимость дочерних полей.
 # Для Query.users: first * (5 плюс стоимость дочерних полей).
-# В учебной схеме first обязателен, profile возвращает один объект.
+# В учебной схеме first: Int!, диапазон от 1 до 100. profile возвращает один объект.
+# До расчёта запрос ограничен 10 000 посещениями полей с учётом раскрытия фрагментов.
+# Сравните три отдельные операции с first = 50, 51 и -1.
 query {
-  users(first: 100) {
+  users(first: 50) {
     name
     profile { displayName }
   }
 }
 ```
 
-Глубина измеряет число вложенных полей. Сложность оценивает работу по выбранной модели стоимости, включая число запрошенных элементов списка. В примере глубина равна 3, а сложность равна `100 × (5 + 1 + 2 + 1) = 900`. Поэтому проходит проверка глубины, а лимит сложности отклоняет операцию до вызова резолверов.
+Глубина измеряет число вложенных полей. Сложность оценивает работу по выбранной модели стоимости, включая число запрошенных элементов списка. Во всех трёх операциях глубина равна 3. При `first = 50` оценка равна `50 × (5 + 1 + 2 + 1) = 450`, поэтому проверка стоимости пропускает запрос. При `first = 51` оценка равна 459, и проверка отклоняет операцию до резолверов. При `first = -1` проверка диапазона отклоняет запрос до умножения. При верхнем допустимом `first = 100` исходная оценка равна 900, поэтому этот запрос тоже не проходит лимит стоимости.
 
-При автоконфигурации GraphQL в Spring Boot 3.3 зарегистрируйте два бина `Instrumentation`. В GraphQL Java 22.0 конструктор `MaxQueryComplexityInstrumentation(200)` по умолчанию добавляет единицу к стоимости дочерних полей. Для расчёта из условия передайте свой `FieldComplexityCalculator`. В учебной схеме `Query.users` объявлен с аргументом `first: Int!`. Допустимый диапазон для него проверяется отдельно или задаётся контрактом схемы.
+При автоконфигурации GraphQL в Spring Boot 3.3 зарегистрируйте два бина `Instrumentation`. В GraphQL Java 22.0 конструктор `MaxQueryComplexityInstrumentation(450)` по умолчанию добавляет единицу к стоимости дочерних полей. Для расчёта из условия передайте свой `FieldComplexityCalculator`. В учебной схеме `Query.users` объявлен с аргументом `first: Int!`. Все размеры страницы в этой схеме проходят через один показанный узел калькулятора. Калькулятор отклоняет `first` вне диапазона. Иначе отрицательное значение могло бы уменьшить итоговую сложность. Вес вычисляется через `long`. При неотрицательных весах вклад выше порога можно заменить на `limit + 1` без изменения решения о допуске. Для показанного кода требуется отдельный предварительный предел 10 000 посещений полей уже с учётом раскрытия фрагментов. GraphQL Java 22.0 суммирует вклады через `int`, а `10 000 × 451` помещается в `int`. Сам по себе предел размера тела запроса такой гарантии не даёт. [Исходник QueryComplexityCalculator 22.0](https://github.com/graphql-java/graphql-java/blob/v22.0/src/main/java/graphql/analysis/QueryComplexityCalculator.java)
 
 ```java
 @Configuration
@@ -945,13 +987,18 @@ class GraphQLConfig {
 
     @Bean
     Instrumentation maxQueryComplexityInstrumentation() {
-        return new MaxQueryComplexityInstrumentation(200, (env, childCost) -> {
+        int limit = 450;
+        return new MaxQueryComplexityInstrumentation(limit, (env, childCost) -> {
             String field = env.getFieldDefinition().getName();
             if ("Query".equals(env.getParentType().getName()) && "users".equals(field)) {
                 int first = (Integer) env.getArguments().get("first");
-                return first * (5 + childCost);
+                if (first < 1 || first > 100) {
+                    throw new graphql.execution.AbortExecutionException("first must be in [1, 100]");
+                }
+                return (int) Math.min(limit + 1L, first * (5L + childCost));
             }
-            return "profile".equals(field) ? 2 + childCost : 1 + childCost;
+            long baseCost = "profile".equals(field) ? 2L : 1L;
+            return (int) Math.min(limit + 1L, baseCost + childCost);
         });
     }
 }
@@ -1063,7 +1110,7 @@ Schema Stitching и Federation объединяют несколько схем 
 Сначала пишется SDL-схема, затем реализуются резолверы:
 
 ```graphql
-# schema.graphqls -- пишется первым
+# Фрагмент schema.graphqls
 type Query {
     book(id: ID!): Book
 }
@@ -1092,28 +1139,32 @@ public class BookController {
 Схема генерируется из аннотированного Java-кода:
 
 ```java
-// Схема генерируется автоматически из аннотаций
-@GraphQLApi
-public class BookApi {
-    @Query
-    public Book book(@Argument Long id) { ... }
-}
+import io.leangen.graphql.annotations.GraphQLArgument;
+import io.leangen.graphql.annotations.GraphQLQuery;
 
-@Type
-public class Book {
-    private Long id;
-    private String title;
-    private Author author;
+public class BookApi {
+    private final BookService books;
+
+    public BookApi(BookService books) {
+        this.books = books;
+    }
+
+    @GraphQLQuery(name = "book")
+    public Book book(@GraphQLArgument(name = "id") Long id) {
+        return books.findById(id);
+    }
 }
 ```
+
+В GraphQL SPQR сервис подключается через `new GraphQLSchemaGenerator().withOperationsFromSingleton(bookApi).generate()`. Генератор выводит тип `Book` из Java-модели, например из публичных геттеров. [GraphQL SPQR: генерация схемы](https://github.com/leangen/graphql-spqr#quick-start)
 
 **Плюсы:** единственный источник правды -- код, нет рассинхронизации, IDE-поддержка.
 **Минусы:** схема менее читаема для не-Java разработчиков, сложнее использовать как контракт.
 
 | Критерий | Schema-first | Code-first |
 |----------|-------------|------------|
-| Spring for GraphQL | Да (основной подход) | Нет (нужна SPQR или DGS) |
-| Netflix DGS | Да | Да |
+| Spring for GraphQL | Да | Генератор Java → SDL в стандартную конфигурацию не входит |
+| Netflix DGS | Да. [DGS Codegen](https://netflix.github.io/dgs/generating-code-from-schema/) генерирует Java из SDL | Генерация Java из SDL относится к schema-first |
 | GraphQL SPQR | Нет | Да (основной подход) |
 | Команда | Кросс-функциональная | Java-only |
 
@@ -1124,6 +1175,21 @@ public class Book {
 <a id="q29"></a>
 
 ## Q29. Как реализовать загрузку файлов в GraphQL?
+
+```mermaid
+flowchart LR
+    C["Клиент: photo.jpg (image/jpeg)"]
+    G["GraphQL API: метаданные записи"]
+    S["Объектное хранилище: байты файла"]
+```
+
+```text
+Клиент загружает photo.jpg с Content-Type image/jpeg и привязывает её к записи postId=1.
+Метаданные ведёт GraphQL API, байты хранятся в объектном хранилище.
+Мутация выдачи URL требует два аргумента, filename: String! и contentType: String!.
+Доступ к postId проверяется отдельно. Сравните передачу файла через GraphQL и
+загрузку напрямую в хранилище по показанному контракту.
+```
 
 Спецификация `GraphQL` намеренно не описывает загрузку файлов -- это язык для структурированных данных, а не для бинарных потоков. Поэтому используют один из двух обходных путей: протолкнуть файл прямо через GraphQL-запрос (multipart) или вынести бинарную передачу за пределы GraphQL (signed URL). Второй вариант на практике предпочтительнее.
 
@@ -1137,9 +1203,9 @@ type Mutation {
 }
 ```
 
+Скаляр задаёт тип входного значения. HTTP-обработчик отдельно разбирает `multipart/form-data`, читает части `operations` и `map` и подставляет объект файла в GraphQL-переменную. Штатный Spring for GraphQL не выполняет такое связывание. Пример на Spring MVC предполагает собственный multipart-обработчик, передающий `MultipartFile`, и coercion скаляра `Upload`, принимающий этот тип. [Spring for GraphQL: File Upload](https://docs.spring.io/spring-graphql/reference/transports.html#server-transports.http.file-upload) · [GraphQL multipart request specification](https://github.com/jaydenseric/graphql-multipart-request-spec)
+
 ```java
-// Spring for GraphQL не поддерживает Upload из коробки
-// Используется с DGS или кастомным скаляром
 @MutationMapping
 public FileInfo uploadFile(@Argument MultipartFile file) {
     String path = storageService.store(file);
@@ -1152,11 +1218,16 @@ public FileInfo uploadFile(@Argument MultipartFile file) {
 ```graphql
 type Mutation {
     createUploadUrl(filename: String!, contentType: String!): UploadUrl!
+    attachFile(fileId: String!, postId: ID!): AttachFileResult!
 }
 
 type UploadUrl {
     uploadUrl: String!     # pre-signed URL для PUT
     fileId: String!
+}
+
+type AttachFileResult {
+    success: Boolean!
 }
 ```
 
@@ -1166,13 +1237,15 @@ sequenceDiagram
     participant G as GraphQL API
     participant S3 as Object Storage
 
-    C->>G: mutation createUploadUrl(filename: "photo.jpg")
+    C->>G: mutation createUploadUrl(filename: "photo.jpg", contentType: "image/jpeg")
     G-->>C: {uploadUrl: "https://s3.../presigned", fileId: "abc"}
-    C->>S3: PUT uploadUrl + файл
+    C->>S3: PUT uploadUrl (Content-Type: image/jpeg) + файл
     S3-->>C: 200 OK
     C->>G: mutation attachFile(fileId: "abc", postId: "1")
     G-->>C: {success: true}
 ```
+
+Операции в схеме опускают поля выборки для краткости. Полный документ запрашивает `{ uploadUrl fileId }` у `createUploadUrl` и `{ success }` у `attachFile`. При подтверждении сервер проверяет права на запись, принадлежность `fileId` загрузившему пользователю и наличие допустимого объекта по выданному ключу. Для PUT клиент передаёт согласованный `Content-Type`.
 
 **Рекомендация:** используйте signed URL для файлов. `GraphQL` оптимизирован для структурированных данных, а не для бинарных потоков. Подробнее о работе с REST-эндпоинтами для загрузки файлов -- в [вопросах по HTTP & REST](http-rest-interview.md).
 
@@ -1183,9 +1256,12 @@ sequenceDiagram
 ## Q30. Как организовать батчинг запросов?
 
 ```text
-Клиент запрашивает имя пользователя с ID 1 и заголовки книг.
-Операции выполняются независимо. Клиент отправляет один HTTP POST.
-На эндпоинте включён HTTP-батчинг. Клиент задаёт operationName для каждой операции.
+POST /graphql принимает JSON-массив из независимых операций по контракту
+Apollo Router 2.8.0 (batch_http_link, maximum_size=10). Каждый элемент
+содержит query и operationName. Для успешного батча массив содержит один
+ответ на элемент в порядке запроса. Завершение операций может идти
+в любом порядке. Сначала отправлен GetUser, затем GetBooks. В этой трассе
+GetBooks завершился раньше GetUser. Как сопоставить ответы?
 ```
 
 Здесь речь о **батчинге на уровне транспорта** -- клиент кладёт несколько независимых `GraphQL`-операций в один HTTP-запрос (массив операций), а сервер возвращает массив ответов в том же порядке. Это не то же, что `DataLoader`: тот батчит запросы к данным *внутри* выполнения одной операции, а здесь объединяются сами операции, чтобы сэкономить на HTTP round-trips.
@@ -1193,7 +1269,7 @@ sequenceDiagram
 ```json
 [
     {
-        "query": "query GetUser { user(id: 1) { name } }",
+        "query": "query GetUser { user(id: \"1\") { name } }",
         "operationName": "GetUser"
     },
     {
@@ -1203,7 +1279,7 @@ sequenceDiagram
 ]
 ```
 
-Имя в `operationName` выбирает одноимённую операцию внутри её документа. В показанном контракте батчинга сервер возвращает массив ответов в порядке входных операций:
+Имя в `operationName` выбирает одноимённую операцию внутри её документа. Оно не нужно для поиска элемента в массиве ответа. Хотя `GetBooks` завершился раньше, клиент читает результат `GetUser` первым, а `GetBooks` вторым. Это контракт успешного HTTP-батча конкретного эндпоинта.
 ```json
 [
     { "data": { "user": { "name": "Alice" } } },
@@ -1228,6 +1304,8 @@ batching:
   mode: batch_http_link
   maximum_size: 10
 ```
+
+В Apollo Router 2.8.0 массив из 11 корректно оформленных элементов при таком лимите отклоняется целиком до выполнения. Ответ содержит HTTP `422` и один объект с `errors` и кодом `BATCH_LIMIT_EXCEEDED`. Ошибка отдельной операции в принятом батче может находиться в соответствующей позиции массива. Позиционный порядок ответа не задаёт порядок выполнения и не гарантирует транзакционность. [Apollo Router 2.8.0: обработка батча](https://github.com/apollographql/router/blob/v2.8.0/apollo-router/src/services/router/service.rs)
 
 **Отдельный способ улучшить время появления первых данных:** `@defer` и `@stream` директивы (экспериментальные), которые позволяют серверу отправлять части ответа по мере готовности, не дожидаясь завершения всех резолверов. Подробнее об оптимизации API-запросов -- в [вопросах по микросервисам](../architecture/microservices-interview.md).
 
@@ -1339,8 +1417,8 @@ client.subscribe(
 ## Q32. Что такое @defer и @stream директивы в GraphQL?
 
 ```graphql
-# Клиент и сервер поддерживают @defer и @stream.
-# В этом сценарии сервер применяет директивы и отдаёт готовые части без ожидания остальных.
+# GraphQL Java 22.0, экспериментальный режим включён.
+# HTTP-обработчик и клиент поддерживают формат инкрементального ответа этого примера.
 # id и status готовы сразу, customer и analytics готовы позже, в разные моменты.
 query GetOrder {
   order(id: "123") {
@@ -1388,7 +1466,7 @@ Content-Type: application/json
 --graphql--
 ```
 
-**`@stream` задаёт инкрементальную доставку элементов списка.** `initialCount` задаёт желаемый размер начальной порции. Сервер может объединять последующие элементы в одну часть.
+**В предложении WG `@stream` задаёт инкрементальную доставку элементов списка.** Этот запрос иллюстрирует предложение отдельно от примера на GraphQL Java 22.0. `initialCount` задаёт желаемый размер начальной порции. Сервер может объединять последующие элементы в одну часть.
 
 ```graphql
 query GetOrders {
@@ -1401,6 +1479,7 @@ query GetOrders {
 
 **Статус поддержки:**
 - `@defer` и `@stream` описаны предложением GraphQL WG. Клиенту и серверу нужна совместимая редакция протокола.
+- GraphQL Java 22.0 реализует экспериментальный `@defer`. Поддержка `@stream` в этой версии отсутствует. [Release notes GraphQL Java 22.0](https://github.com/graphql-java/graphql-java/releases/tag/v22.0)
 - Пример `@defer` из каталога Spring GraphQL использует Spring Boot 3.3.0, Spring for GraphQL 1.3.0 и экспериментальный API GraphQL Java 22.0. Он явно включает инкрементальное выполнение в контексте и подключает собственный WebFlux-обработчик для `multipart/mixed`.
 - Разделение ответа на MIME-части относится к формату тела HTTP. Сам формат не требует HTTP/2.
 
@@ -1447,43 +1526,31 @@ class OrderController {
 
 ## Q35. Как масштабировать GraphQL Subscriptions через WebSocket?
 
+```text
+Клиент C1 подписан на заказ 123 по WebSocket на ноде A, клиент C2
+на тот же заказ по WebSocket на ноде B. Обе подписки активны.
+Нода B обрабатывает одно обновление заказа. Затем C1 разрывает
+соединение, а C2 остаётся подключённым. Как провести событие к обоим
+клиентам и какие ресурсы нужно освободить при отключении C1?
+```
+
 **Корень сложности:** обычные запросы stateless — любой запрос идёт на любую ноду. А подписки живут поверх `WebSocket` — это stateful, долгоживущее соединение, привязанное к конкретной ноде. Когда нод несколько, событие, сгенерированное на одной ноде, должно дойти до клиентов, чьи WebSocket-соединения висят на других. Поэтому масштабирование подписок — это в первую очередь задача доставки событий между нодами.
-
-**Проблема горизонтального масштабирования:**
-
-```
-Client --WS--> Node1   \
-                        > Разные ноды не знают о подписках друг друга
-Client --WS--> Node2   /
-```
 
 **Решения:**
 
-1. **Sticky sessions** — все WebSocket-соединения клиента попадают на одну ноду (nginx `ip_hash`). Простое решение, но неравномерная нагрузка.
+1. **Sticky sessions** влияют на выбор ноды при создании соединения или переподключении. Уже открытый WebSocket обслуживает одна нода. Привязка клиента сама по себе не доставляет событие с B на A и не восстанавливает подписку или пропущенные события после падения A.
 
-2. **Pub/Sub через Redis** — каждый сервер публикует события в Redis-канал, все серверы подписаны и рассылают нужным клиентам:
+2. **Pub/Sub через Redis.** Нода B публикует обновление в `order:123`. На A `RedisMessageListenerContainer`, зарегистрированный как Spring-бин с `RedisConnectionFactory`, принимает событие и передаёт его локальному потоку подписки. Контейнер управляет Redis-соединением и подписками.
 
-```java
-// Spring WebSocket + Redis pub/sub
-@Service
-public class SubscriptionService {
-    private final RedisTemplate<String, Object> redisTemplate;
-
-    public Flux<OrderStatus> orderUpdates(String orderId) {
-        return Flux.create(sink -> {
-            MessageListenerAdapter adapter = new MessageListenerAdapter(
-                (MessageListener) (message, pattern) -> {
-                    OrderStatus status = deserialize(message.getBody());
-                    sink.next(status);
-                });
-            redisTemplate.execute(connection -> {
-                connection.subscribe(adapter, ("order:" + orderId).getBytes());
-                return null;
-            }, true);
-        });
-    }
-}
+```text
+C1 на A / C2 на B → отдельные локальные слушатели LA / LB для order:123
+Обновление e1 на B → Redis → LA → поток C1 → WebSocket C1
+                       Redis → LB → поток C2 → WebSocket C2
+WebSocket C1 закрыт → транспорт отменяет поток C1 → контейнер A удаляет LA
+LB остаётся зарегистрирован, поток C2 продолжает получать обновления
 ```
+
+В этой схеме каждому потоку соответствует отдельный слушатель. После обнаружения закрытого соединения сервер отменяет подписки с этого соединения. Для подписки на один заказ сервис регистрирует `addMessageListener(listener, topic)` и сохраняет ту же ссылку на слушатель до завершения потока. Затем вызывает `removeMessageListener(listener, topic)`. Например, `Flux.using` связывает регистрацию с выделением ресурса, а снятие слушателя с завершением, ошибкой или отменой подписки. Операции управления могут ждать Redis, поэтому при WebFlux выделение и очистку ресурса выполняют на подходящем рабочем планировщике. Redis Pub/Sub доставляет события по принципу at-most-once. Для воспроизведения пропущенных событий нужен журнал и позиция чтения. [Spring Data Redis: RedisMessageListenerContainer](https://docs.spring.io/spring-data/redis/docs/current/api/org/springframework/data/redis/listener/RedisMessageListenerContainer.html) · [Redis Pub/Sub: семантика доставки](https://redis.io/docs/latest/develop/pubsub/#delivery-semantics)
 
 3. **Dedicated WebSocket Gateway** — специализированный сервис для Subscriptions (например, Hasura, Ably); основной сервис публикует события через Kafka/Redis.
 
@@ -1497,9 +1564,18 @@ public class SubscriptionService {
 
 <a id="q36"></a>
 
-## Q36. Чем Schema Stitching отличается от Federation и почему Federation предпочтительнее?
+## Q36. Как выбрать между Schema Stitching и Federation для одного GraphQL API?
 
-Schema Stitching обычно централизует правила объединения в шлюзе. В Federation подграфы публикуют сведения о сущностях и полях, а router использует собранную supergraph-схему и планирует выполнение запросов.
+```text
+Каталог и отзывы уже работают как отдельные GraphQL API.
+Клиенту нужен один запрос: карточка товара и отзывы о нём. У сервисов общий ID товара.
+В одном проекте команды могут менять схемы обоих сервисов.
+В другом сервис отзывов сторонний и его схему менять нельзя. Какие условия влияют на выбор?
+```
+
+Schema Stitching объединяет исполняемые подсхемы через шлюз. Для связи товара с отзывами шлюзу нужен доступный запрос по общему ключу и правило делегирования или слияния типов. Эти настройки можно хранить в шлюзе. Подсхемы, которые команды могут менять, также могут передавать настройки директивами.
+
+В Federation сервисы предоставляют совместимые подграфы. Общий ключ описывается в схеме сущности. Подграфы поддерживают разрешение ссылок на сущности там, где оно требуется. Композиция проверяет схемы и формирует supergraph для планирования запросов router. Если сторонний сервис не умеет работать как подграф, для Federation понадобится адаптер. Для stitching важно, позволяет ли существующий API получить отзывы по ID товара. [Apollo Federation: композиция](https://www.apollographql.com/docs/graphos/schema-design/federated-schemas/composition) · [GraphQL Tools: stitching directives](https://the-guild.dev/graphql/stitching/docs/approaches/stitching-directives)
 
 В обоих подходах изменения схем нужно согласовывать и проверять. Публикация подграфа не гарантирует автоматической регистрации и независимого деплоя: это зависит от платформы и процесса доставки. Federation может уменьшить ручную логику шлюза, если команды владеют своими подграфами.
 
@@ -1526,7 +1602,9 @@ type User { id: ID!, name: String!, orders: [Order!] }
 type Order { id: ID! }
 
 # user существует. id и name загружаются успешно.
-# Резолвер User.orders выбрасывает исключение.
+# Резолвер User.orders выбрасывает OrdersUnavailableException.
+# Сервер связывает этот тип отказа с кодом SERVICE_UNAVAILABLE.
+# В HTTP-запросе передан только документ ниже, начиная со строки query.
 query {
   user(id: "1") {
     id
@@ -1538,7 +1616,7 @@ query {
 
 Результат выполнения GraphQL может содержать одновременно `data` и `errors`. При ошибке до исполнения спецификация предписывает вернуть `errors` без поля `data`. HTTP-статус зависит от транспорта, вида ошибки и медиатипа.
 
-**Структура ответа с ошибкой:**
+**Структура ответа с ошибкой.** Пример показывает известный отказ загрузки заказов, для которого API использует код `SERVICE_UNAVAILABLE`.
 
 ```json
 {
@@ -1552,7 +1630,7 @@ query {
   "errors": [
     {
       "message": "Failed to load orders",
-      "locations": [{"line": 12, "column": 5}],
+      "locations": [{"line": 5, "column": 5}],
       "path": ["user", "orders"],
       "extensions": {
         "code": "SERVICE_UNAVAILABLE",
@@ -1563,7 +1641,7 @@ query {
 }
 ```
 
-**Частичный ответ.** В условии список `orders: [Order!]` допускает `null`, поэтому ошибка оставляет `data.user.orders = null`, а `id` и `name` сохраняются. Для `orders: [Order!]!` ошибка распространилась бы до ближайшего nullable-родителя, в этой схеме до `user`. Если распространение достигает корня, результат выполнения содержит `data: null`. Путь ошибки указывает её исходное поле.
+**Частичный ответ.** В условии список `orders: [Order!]` допускает `null`, поэтому ошибка оставляет `data.user.orders = null`, а `id` и `name` сохраняются. Для `orders: [Order!]!` ошибка распространилась бы до ближайшего nullable-родителя, в этой схеме до `user`. Если распространение достигает корня, результат выполнения содержит `data: null`. Путь ошибки указывает исходное поле в дереве ответа. `locations` указывает позицию в отправленном документе, начиная с 1. В примере передаётся только операция, начиная со строки `query {`, поэтому `orders` находится на строке 5, в столбце 5. Если ошибку можно связать с точкой документа, спецификация рекомендует указать её позицию.
 
 **Типы ошибок в GraphQL:**
 
@@ -1583,23 +1661,19 @@ public class CustomExceptionResolver implements DataFetcherExceptionResolver {
     @Override
     public Mono<List<GraphQLError>> resolveException(Throwable ex,
             DataFetchingEnvironment env) {
-        if (ex instanceof NotFoundException e) {
+        if (ex instanceof OrdersUnavailableException) {
             GraphQLError error = GraphqlErrorBuilder.newError(env)
-                .message(e.getMessage())
-                .errorType(ErrorType.NOT_FOUND)
-                .extensions(Map.of("code", "NOT_FOUND"))
+                .message("Failed to load orders")
+                .extensions(Map.of("code", "SERVICE_UNAVAILABLE"))
                 .build();
             return Mono.just(List.of(error));
         }
-        // Для неизвестных исключений — скрыть детали от клиента
-        GraphQLError error = GraphqlErrorBuilder.newError(env)
-            .message("Internal error")
-            .errorType(ErrorType.INTERNAL_ERROR)
-            .build();
-        return Mono.just(List.of(error));
+        return Mono.empty();
     }
 }
 ```
+
+`OrdersUnavailableException` здесь прикладной тип для ожидаемого сбоя хранилища заказов. `Mono.empty()` передаёт неизвестное исключение дальше по цепочке. Если ни один резолвер его не обработал, Spring for GraphQL запишет исключение на уровне ERROR с идентификатором исполнения и вернёт клиенту обобщённую ошибку `INTERNAL_ERROR`. [Spring for GraphQL: Exceptions](https://docs.spring.io/spring-graphql/reference/request-execution.html#execution.exceptions)
 
 **Рекомендации:**
 - Никогда не пробрасывать стектрейс в поле `message` в проде -- это утечка внутренностей; наружу отдавать обобщённое сообщение
@@ -1624,6 +1698,15 @@ Router строит план для конкретной операции: за�
 
 ## Q40. GraphQL vs REST vs gRPC: когда что выбирать?
 
+```text
+У каталога три потребителя. Партнёрский браузер повторяет чтение одних
+и тех же карточек и может использовать общий HTTP-кэш. Веб и мобильный
+клиент читают связанные данные с разным набором полей за один вызов.
+Два внутренних сервиса непрерывно отправляют данные в обе стороны
+по одному соединению и генерируют клиент из контракта. Размер и время
+передачи полезной нагрузки пока не измеряли.
+```
+
 Коротко: эти три подхода занимают разные ниши. REST-подход удобен для ресурсных HTTP API, `GraphQL` -- для выборок с разными формами данных, `gRPC` -- для типизированных вызовов и потоков между сервисами. Их часто не противопоставляют, а комбинируют: внешний слой на `GraphQL`/`REST`, внутри -- `gRPC`.
 
 **Сравнительная таблица:**
@@ -1631,12 +1714,12 @@ Router строит план для конкретной операции: за�
 | Критерий | REST | GraphQL | gRPC |
 |----------|------|---------|------|
 | Клиент | Браузер, мобильный, сторонний | Браузер, мобильный (множество клиентов) | Backend-to-backend |
-| Формат | JSON/XML | JSON | Protobuf (бинарный) |
+| Формат | Определяет HTTP-контракт, например JSON | Обычно JSON в GraphQL over HTTP | Обычно бинарный Protocol Buffers |
 | Контракт | OpenAPI (опционально) | Schema (SDL) | `.proto` (обязательный) |
-| Streaming | Ограниченный (SSE) | Subscriptions (WebSocket) | Нативный (4 типа) |
-| Кэширование | Простое (HTTP-кэш) | Сложное (APQ, CDN) | Нет нативного |
+| Streaming | Зависит от HTTP-контракта, например SSE | Subscriptions через WebSocket или SSE при поддержке транспорта | Unary, server streaming, client streaming, bidirectional streaming |
+| Кэширование | HTTP-кэш при подходящем контракте | HTTP-кэш для подходящего GET, клиентский кэш по сущностям | Зависит от реализации клиента и сервиса |
 | Типизация | Нет стандарта | Строгая | Строгая |
-| Производительность | Средняя | Средняя | Высокая |
+| Производительность | Зависит от нагрузки, кэша и формата | Зависит от графа, резолверов и размера выборки | Зависит от схемы сообщений, нагрузки и транспорта |
 | Браузерная поддержка | Отличная | Отличная | gRPC-Web (через proxy) |
 | Learning curve | Низкий | Средний | Средний |
 
@@ -1644,7 +1727,6 @@ Router строит план для конкретной операции: за�
 - Публичный API для сторонних разработчиков
 - Простые CRUD-операции
 - Необходимо HTTP-кэширование из коробки
-- Нет строгих требований к производительности
 
 **Когда выбирать GraphQL:**
 - Разнородные клиенты с разными потребностями в данных (мобильный vs веб)
@@ -1656,16 +1738,16 @@ Router строит план для конкретной операции: за�
 - Высоконагруженное межсервисное взаимодействие внутри кластера
 - Streaming данных (телеметрия, события)
 - Строгий контракт и генерация кода обязательны
-- Latency критична (protobuf на 5-10x компактнее JSON)
+- Важен компактный бинарный формат. Сравнивайте на характерных сообщениях: размер Protobuf зависит от типов, номеров полей и значений. Размер на сети также зависит от сжатия и обрамления сообщений. [Protobuf: Encoding](https://protobuf.dev/programming-guides/encoding/)
 
-**Гибридный подход (рекомендуемый):**
+**Пример комбинирования подходов.**
 
 ```
 Mobile/Web Client → GraphQL API → (внутри) gRPC → Microservices
 External Partners → REST API  → (внутри) gRPC → Microservices
 ```
 
-GraphQL или REST — на внешнем слое (developer experience), gRPC — внутри инфраструктуры (производительность).
+В этом примере разделение API связано с требованиями клиентов. Внешний поток подписок можно настроить и через SSE. [Spring for GraphQL: SSE и WebSocket](https://docs.spring.io/spring-graphql/reference/transports.html) · [gRPC: типы RPC](https://grpc.io/docs/what-is-grpc/core-concepts/#service-definition)
 
 ---
 
