@@ -18,7 +18,7 @@ updated: "2026-05-14"
 ---
 # Вопросы на собеседовании: `Apache Airflow`
 
-`Apache Airflow` — самый популярный оркестратор workflow в data engineering. Создан в **Airbnb** (2014), Apache top-level с 2019. Workflow описываются как **DAG на Python**. Применяется для ETL, ML-пайплайнов и регулярных задач. Альтернативы: Prefect, Dagster, Argo Workflows, Luigi.
+`Apache Airflow` оркестрирует workflow в data engineering. Создан в **Airbnb** (2014), Apache top-level с 2019. Workflow описываются как **DAG на Python**. Применяется для ETL, ML-пайплайнов и регулярных задач. Альтернативы: Prefect, Dagster, Argo Workflows, Luigi.
 
 ## Полезные ссылки
 
@@ -112,10 +112,10 @@ graph LR
 
 При `all_success` загрузка становится готовой к планированию после успеха обеих входящих задач. Если `transform_users` завершилась в 00:04, а `transform_orders` в 00:07, загрузка готова после 00:07. Фактический старт зависит от доступной ёмкости. [Trigger rules](https://airflow.apache.org/docs/apache-airflow/3.4.0/core-concepts/dags.html#trigger-rules)
 
-- **Directed (направленный)** — стрелка `A → B` означает «B не стартует, пока не завершится A». Так задаётся порядок и зависимости.
+- **Directed (направленный).** Стрелка `A → B` объявляет `A` непосредственной upstream-задачей `B`. Условия допуска `B` задаёт её trigger rule. Например, при `one_success` и двух upstream-задачах `B` может стать готовой, когда вторая задача уже успешна, а `A` ещё выполняется.
 - **Acyclic (без циклов)** — если бы граф зацикливался (`A → B → A`), порядок выполнения определить было бы невозможно: каждая задача ждала бы саму себя. Запрет циклов — это гарантия, что у пайплайна есть начало и конец.
 
-**Важное требование на практике:** DAG должен быть **идемпотентным** — повторный запуск за тот же период должен давать тот же результат, не создавая дублей. Это нужно, потому что Airflow перезапускает упавшие задачи и backfill-ит исторические периоды; без идемпотентности перезапуск ломает данные.
+**Идемпотентность внешних эффектов.** Спроектируй запись так, чтобы повторная обработка того же периода давала тот же результат без дублей. Это важно для retries и backfill. Airflow проверяет структуру графа, а повторяемость записи обеспечивает код задачи. [Рекомендации к задачам](https://airflow.apache.org/docs/apache-airflow/3.4.0/best-practices.html)
 
 ## Q3. Архитектура Airflow — компоненты?
 
@@ -148,7 +148,7 @@ Dag bundle → DAG Processor → Metadata DB ↔ Scheduler → Executor → Work
 Что именно хранится:
 
 - **Состояние DAG runs и task instances** — `running`, `success`, `failed`, `up_for_retry` и т.д. (главное содержимое)
-- **Connections** — учётные данные к внешним системам (БД, API), в зашифрованном виде
+- **Connections** хранят параметры подключения к БД и API. При настроенном ключе Fernet Airflow шифрует пароль и дополнительные параметры (`extra`) при сохранении записи в Metadata DB. [Fernet в Airflow 3.4.0](https://airflow.apache.org/docs/apache-airflow/3.4.0/security/secrets/fernet.html)
 - **Variables** — значения конфигурации
 - **XComs** — небольшие данные, передаваемые между tasks
 - **Конфигурации пулов** — лимиты параллелизма для общих ресурсов
@@ -210,12 +210,24 @@ with DAG(
 `Operator` — это **шаблон одной операции**: готовый класс, который описывает, *что делает* задача (выполнить bash-команду, вызвать Python-функцию, отправить письмо). Ты не пишешь логику запуска с нуля — берёшь подходящий оператор и параметризуешь его. Один экземпляр оператора = один task в DAG.
 
 ```python
-PythonOperator(task_id='my_task', python_callable=func)
-BashOperator(task_id='my_task', bash_command='ls')
-EmptyOperator(task_id='dummy')
+# Airflow 3.4.0, Standard Provider. Три задачи одного DAG.
+from airflow.providers.standard.operators.bash import BashOperator
+from airflow.providers.standard.operators.empty import EmptyOperator
+from airflow.providers.standard.operators.python import PythonOperator
+from airflow.sdk import DAG
+
+
+def report():
+    return "ready"
+
+
+with DAG(dag_id="operator_examples", schedule=None) as dag:
+    PythonOperator(task_id="report", python_callable=report)
+    BashOperator(task_id="list_files", bash_command="ls")
+    EmptyOperator(task_id="marker")
 ```
 
-Важно различать два понятия: **operator** — это описание (определение в коде DAG), а при каждом запуске за конкретный период он порождает **task instance** — реальное выполнение этой задачи. Один оператор → много task instances (по одному на каждый run).
+Экземпляр **operator** в определении DAG описывает задачу. **Task instance** хранит состояние её выполнения в конкретном DAG run. У обычной задачи один task instance на run. У mapped task в одном run может быть несколько экземпляров с разными `map_index` (см. Q10).
 
 **Три категории операторов** (по тому, что они делают):
 - **Action** — выполняют действие (`BashOperator`, `PythonOperator`, `EmailOperator`)
@@ -226,11 +238,20 @@ EmptyOperator(task_id='dummy')
 
 <a id="q7--самые-частые-operators"></a>
 
+```text
+Airflow 3.4.0. Провайдеры установлены, подключения настроены.
+Три отдельных шага запускают готовый shell-скрипт, обновляют витрину
+двумя командами INSERT и UPDATE через PostgreSQL Connection с одним
+commit после успеха обеих команд и отправляют приложение на кластер Spark.
+Какие операторы выбрать для этих шагов?
+```
+
 | Operator | Назначение |
 |----------|------------|
 | `PythonOperator` | Вызвать Python функцию |
 | `BashOperator` | Выполнить bash команду |
 | `SQLExecuteQueryOperator` | Выполнить SQL через Connection к поддерживаемой СУБД |
+| `SqlSensor` | Повторять проверку SQL-условия до готовности или таймаута |
 | `KubernetesPodOperator` | Запустить под в K8s |
 | `SparkSubmitOperator` | Запустить Spark job |
 | `S3ToGCSOperator` | S3 → Google Cloud Storage |
@@ -241,7 +262,9 @@ EmptyOperator(task_id='dummy')
 | `TriggerDagRunOperator` | Запустить другой DAG |
 | `ExternalTaskSensor` | Дождаться task в другом DAG |
 
-В Airflow 3.4.0 `BashOperator`, `PythonOperator` и `BranchPythonOperator` поставляются в **Standard Provider**. `SQLExecuteQueryOperator` входит в **Common SQL Provider** и использует hook, выбранный по типу Connection. `SparkSubmitOperator` поставляется в **Apache Spark Provider**. Для Snowflake, BigQuery и других интеграций устанавливают нужные `apache-airflow-providers-*`. [Перенос операторов в провайдеры](https://airflow.apache.org/docs/apache-airflow/3.4.0/release_notes.html#provider-refactor-standardization) · [SQLExecuteQueryOperator](https://airflow.apache.org/docs/apache-airflow-providers-postgres/stable/operators.html)
+В Airflow 3.4.0 `BashOperator`, `PythonOperator` и `BranchPythonOperator` поставляются в **Standard Provider**. `SQLExecuteQueryOperator` входит в **Common SQL Provider** и использует hook, выбранный по типу Connection. `SparkSubmitOperator` поставляется в **Apache Spark Provider**. Для Snowflake, BigQuery и других интеграций устанавливают нужные `apache-airflow-providers-*`. [Перенос операторов в провайдеры](https://airflow.apache.org/docs/apache-airflow/3.4.0/release_notes.html#provider-refactor-standardization)
+
+Для шага записи в PostgreSQL передай обе команды в `sql` как список, задай `conn_id` и `autocommit=False`. Hook выполнит команды в одном подключении и вызовет commit после успешного выполнения обеих. `SqlSensor` тоже выполняет SQL через Connection. Его контракт подходит для опроса готовности, например через `SELECT EXISTS (...)`. [Common SQL Operator](https://airflow.apache.org/docs/apache-airflow-providers-common-sql/stable/operators.html) · [Реализация SqlSensor.poke](https://airflow.apache.org/docs/apache-airflow-providers-common-sql/stable/_modules/airflow/providers/common/sql/sensors/sql.html#SqlSensor.poke) · [SQLExecuteQueryOperator](https://airflow.apache.org/docs/apache-airflow-providers-postgres/stable/operators.html)
 
 ## Q8. Что такое TaskFlow API (Airflow 2.0+)?
 
@@ -420,12 +443,13 @@ with DAG(
 
 ```bash
 # Airflow 3.4.0. my_dag непартиционированный, ключи партиций не используются.
+# allowed_run_types допускает SCHEDULED и BACKFILL_JOB.
 # Расписание: CronDataIntervalTimetable("0 0 * * *", timezone="UTC").
 # start_date: 2025-01-01 00:00 UTC, end_date не задана.
 # Все пять периодов завершились. На каждую logical_date в 00:00 UTC не более одного run:
 # 01.01 success, 02.01 failed, 03.01 run отсутствует, 04.01 running, 05.01 queued.
 # Другого активного backfill нет. Состояния не меняются, блокировки свободны.
-# За какие даты пойдёт пересчёт и для каких дат появится новый DAG run?
+# Какие даты отберёт команда? Какие записи DAG run изменятся или появятся?
 airflow backfill create --dag-id my_dag \
     --from-date 2025-01-01T00:00:00Z \
     --to-date 2025-01-05T00:00:00Z \
@@ -434,13 +458,13 @@ airflow backfill create --dag-id my_dag \
 
 **Backfill** запускает или перезапускает обработку исторических периодов по расписанию DAG. Он нужен, например, чтобы рассчитать историю для нового DAG или обработать старые данные обновлённым кодом.
 
-На пересчёт попадут **2 и 3 января**. В Airflow 3.4.0 для этого непартиционированного DAG существующий `failed` run за 2 января переиспользуется: Airflow сбрасывает состояние его задач и ставит run в очередь backfill. Новая запись DAG run появится только за 3 января. Число записей вырастет с четырёх до пяти. Общая страница Backfill описывает `failed` как создание нового запуска. В исходниках 3.4.0 маршруты различаются. Для непартиционированного DAG существующий run проходит через `_handle_clear_run` с прежним `run_id`, а партиционированная ветка при допустимом повторе создаёт новый run. `success` пропускается в режиме `failed`. Если последний run ещё `running` или `queued`, эта дата пропускается во всех трёх режимах.
+На пересчёт попадут **2 и 3 января**. В Airflow 3.4.0 для этого непартиционированного DAG Airflow переиспользует существующий `failed` run за 2 января. Он сбрасывает состояние задач этого запуска, переводит его в `queued` и связывает с новым backfill через `backfill_id`. Тип запуска меняется на `BACKFILL_JOB`. Новая запись DAG run появится только за 3 января. Число записей вырастет с четырёх до пяти. Общая страница Backfill описывает `failed` как создание нового запуска. В исходниках 3.4.0 маршруты различаются. Для непартиционированного DAG существующий run проходит через `_handle_clear_run` с прежним `run_id`, а партиционированная ветка при допустимом повторе создаёт новый run. `success` пропускается в режиме `failed`. Если последний run ещё `running` или `queued`, эта дата пропускается во всех трёх режимах.
 
-- `none` создаёт только недостающие run.
+- `none` создаёт только недостающие run. В 3.4.0 запрос с этим режимом отклоняется, если у любой задачи задано `depends_on_past=True`.
 - `failed` также позволяет повторить дату с последним `failed`.
 - `completed` также позволяет повторить дату с последним `success`.
 
-`catchup` управляет автоматической историей, а явный backfill выбирает диапазон и режим отдельно. Сделай запись идемпотентной по интервалу, чтобы повторный расчёт обновлял результат без дублей. [Режимы backfill](https://airflow.apache.org/docs/apache-airflow/3.4.0/core-concepts/backfill.html) · [Ветки backfill в 3.4.0](https://github.com/apache/airflow/blob/3.4.0/airflow-core/src/airflow/models/backfill.py#L386) · [Сброс существующего run](https://github.com/apache/airflow/blob/3.4.0/airflow-core/src/airflow/models/backfill.py#L576)
+Если `allowed_run_types` исключает `BACKFILL_JOB`, Airflow 3.4.0 отклоняет команду с `DagRunTypeNotAllowed` до отбора дат. `catchup` управляет автоматической историей, а явный backfill выбирает диапазон и режим отдельно. Сделай запись идемпотентной по интервалу, чтобы повторный расчёт обновлял результат без дублей. [Режимы backfill](https://airflow.apache.org/docs/apache-airflow/3.4.0/core-concepts/backfill.html) · [Ветки backfill в 3.4.0](https://github.com/apache/airflow/blob/3.4.0/airflow-core/src/airflow/models/backfill.py#L386) · [Сброс существующего run](https://github.com/apache/airflow/blob/3.4.0/airflow-core/src/airflow/models/backfill.py#L614)
 
 ## Q14. (!) Чем execution_date отличается от logical_date?
 
@@ -673,8 +697,9 @@ with DAG(dag_id="postgres_checks", schedule=None) as dag:
 ```python
 # Airflow 3.4.0, Standard Provider 1.22.1. File Connection fs_default настроен.
 # Каталог /data доступен воркерам.
-# Готовый CSV публикуется под именем input.csv после завершения записи.
-# Сначала файла нет, затем он появляется. Что будет с каждой веткой?
+# Первая проверка начинается в 08:00. Файла ещё нет.
+# Готовый input.csv публикуют в 08:00:20. Файл остаётся доступен до завершения DAG.
+# Воркеры работают штатно. Что будет с каждой веткой?
 from airflow.providers.standard.operators.empty import EmptyOperator
 from airflow.providers.standard.sensors.filesystem import FileSensor
 from airflow.sdk import DAG
@@ -683,7 +708,9 @@ with DAG(dag_id="wait_for_input", schedule=None) as dag:
     wait_for_file = FileSensor(
         task_id="wait_file",
         filepath="/data/input.csv",
+        mode="poke",
         deferrable=False,
+        soft_fail=False,
         poke_interval=60,
         timeout=3600,
     )
@@ -693,7 +720,9 @@ with DAG(dag_id="wait_for_input", schedule=None) as dag:
     wait_for_file >> load
 ```
 
-**Sensor** ждёт условие, например появление файла, успешный SQL-запрос или завершение задачи в другом DAG. В примере `FileSensor` проверяет путь со стороны воркера и завершится успешно, когда увидит файл. `load` ждёт успеха по ребру `wait_file → load`. У `independent` этого ребра нет, и она может стартовать раньше при наличии свободного слота.
+**Sensor** ждёт условие, например появление файла, истинный результат SQL-проверки или нужное состояние задачи в другом DAG. `FileSensor` проверяет путь со стороны воркера. При штатной работе следующая проверка примерно в 08:01 увидит файл, и сенсор завершится успешно. `load` ждёт успеха по ребру `wait_file → load`. У `independent` этого ребра нет, и она может стартовать раньше при наличии свободного слота.
+
+Если проверки остаются отрицательными по истечении `timeout`, сенсор с `soft_fail=False` завершится с `AirflowSensorTimeout`. `load` с `all_success` тогда не допускается к выполнению. [Сенсоры Airflow 3.4.0](https://airflow.apache.org/docs/apache-airflow/3.4.0/core-concepts/sensors.html)
 
 Появление файла само по себе ничего не говорит о полноте содержимого. Писатель может записать его под временным именем и опубликовать готовый результат переименованием в той же файловой системе, если она поддерживает атомарное переименование.
 
@@ -710,8 +739,9 @@ with DAG(dag_id="wait_for_input", schedule=None) as dag:
 ```python
 # Airflow 3.4.0, Standard Provider 1.22.1. File Connection fs_default настроен.
 # Каталог /data доступен воркерам.
-# В 09:00 сенсор занимает последний слот воркера и пока не находит файл.
-# В 09:01 готова независимая задача. Файл появится в 09:02.
+# Сенсор занимает последний слот воркера. Первая проверка начинается
+# в 09:00 и сразу возвращает отрицательный результат. Ожидание только началось.
+# В 09:01 готова независимая задача. Файл появится в 09:02 и останется доступен.
 # Что произойдёт со слотом сенсора и кто назначит следующую проверку?
 from airflow.providers.standard.sensors.filesystem import FileSensor
 from airflow.sdk import DAG
@@ -721,13 +751,16 @@ with DAG(dag_id="wait_for_export", schedule=None) as dag:
         task_id="wait",
         filepath="/data/export.csv",
         deferrable=False,
+        soft_fail=False,
         mode="reschedule",
         poke_interval=300,
         timeout=3600,
     )
 ```
 
-После отрицательной проверки в 09:00 сенсор переходит в `up_for_reschedule` и освобождает слот. Его может занять независимая задача. Scheduler сможет снова поставить сенсор в очередь с 09:05, а воркер проверит файл, когда ему выделят ёмкость.
+После отрицательной проверки в 09:00 сенсор переходит в `up_for_reschedule` и освобождает слот. Его может занять независимая задача. Если перепланирование произошло в 09:00, Scheduler сможет снова поставить сенсор в очередь не раньше 09:05. Воркер проверит файл, когда ему выделят ёмкость.
+
+В режиме `reschedule` в бюджет ожидания входят паузы между проверками. Если очередная проверка снова отрицательная и с сохранённого начала ожидания прошло больше `timeout`, при `soft_fail=False` возникает `AirflowSensorTimeout`. Следующую проверку в этом случае не назначают. [BaseSensorOperator в Airflow 3.4.0](https://github.com/apache/airflow/blob/3.4.0/task-sdk/src/airflow/sdk/bases/sensor.py#L186)
 
 | Режим | Что происходит в ожидании | Что учитывать |
 |------|-----------|------|
@@ -780,7 +813,7 @@ helm install airflow apache-airflow/airflow
 Большинство правил сводятся к одному принципу: DAG должен **переживать перезапуск без вреда**, потому что Airflow по своей природе перезапускает задачи (retries, backfill, ручной rerun).
 
 1. **Идемпотентность** — повторный запуск за тот же период даёт тот же результат без дублей; основа всего остального
-2. **Атомарность** — task делает ровно одну вещь, чтобы при падении перезапустить только её, а не весь пайплайн
+2. **Атомарность и область повтора.** Фиксируй связанный набор изменений одной транзакцией или публикуй готовый результат целиком. Границы задачи определяют, какой код запустится снова при retry. Например, commit в БД и отдельный вызов API остаются двумя эффектами, даже если выполняются в одной задаче. После сбоя API повтор может снова затронуть уже зафиксированную запись. [Рекомендации к задачам](https://airflow.apache.org/docs/apache-airflow/3.4.0/best-practices.html)
 3. **Не импортируй тяжёлые библиотеки на верхнем уровне DAG.** DAG Processor периодически разбирает файлы. Тяжёлые импорты увеличивают время обновления сериализованного DAG.
 4. **Конфигурацию — в Variables/Connections**, а не в код, чтобы менять значения без правки и редеплоя DAG
 5. **Pools** — ограничивают параллелизм к общему ресурсу (БД, внешний API), чтобы пайплайн не положил его всплеском запросов
@@ -794,24 +827,14 @@ helm install airflow apache-airflow/airflow
 
 ## Q27. (!) Чем Airflow отличается от Prefect и Dagster?
 
-| Критерий | Airflow | Prefect | Dagster |
-|----------|---------|---------|---------|
-| Возраст | 2014 | 2018 | 2018 |
-| Статус | Apache top-level | Open-source | Open-source |
-| Описание workflow | DAG в Python | Tasks + Flows | Assets |
-| Локальная разработка | Сложная | Простая | Простая |
-| UI | Хороший | Современный | Современный |
-| Распространённость | Доминирует | Растёт | Растёт |
+Возьмём ежедневную витрину заказов. Пайплайн загружает данные за дату, при необходимости пересчитывает возвраты и публикует таблицу `orders_daily`.
 
-Главное различие — в **модели описания пайплайна**: Airflow мыслит задачами в DAG (императивно: «выполни шаги в таком порядке»), Dagster — *ассетами* (декларативно: «какие данные должны существовать»), Prefect — гибкими flow с акцентом на удобство разработки и динамику.
+| Что проверяем | Airflow 3.4.0 | Prefect 3 | Dagster 1.x |
+|---------------|---------------|-----------|-------------|
+| Как задать ход работы | Объявляем задачи и зависимости в DAG. Ветку перерасчёта выбирает отдельная задача ветвления, например `BranchPythonOperator`. | Описываем flow как Python-функцию. Обычная ветка `if` при выполнении flow определяет, вызывать ли задачу перерасчёта для текущего входа. | Описываем исходные и производные данные как assets. Зависимости показывают, какие данные нужны для вычисления `orders_daily`. |
+| Где увидеть публикацию витрины | Статус и логи задачи загрузки доступны в конкретном DAG run. Чтобы отдельно отслеживать обновление таблицы, её можно объявить как Airflow Asset и указать в `outlets`. | В flow run видны состояние и логи задачи публикации. Идентификатор опубликованной таблицы или партиции можно записать вместе с результатом выполнения. | Материализация `orders_daily` отражается в каталоге assets вместе с историей материализаций и зависимостями данных. |
 
-Сравнивай типизацию конкретного интерфейса. Например, Airflow проверяет входные значения `Param` по JSON Schema при ручном запуске DAG. Основные модели описаны в документации. [Airflow Params](https://airflow.apache.org/docs/apache-airflow/3.4.0/core-concepts/params.html) · [Prefect Flows](https://www.prefect.io/docs/v3/concepts/flows) · [Dagster Assets](https://dagster.io/docs/guides/build/assets)
-
-**Итог:**
-- **Airflow** — стандарт де-факто, огромное сообщество и экосистема провайдеров, но тяжелее в локальной разработке
-- **Prefect / Dagster** — моложе и удобнее локально (проще писать и тестировать), но меньше экосистема
-
-**Эмпирическое правило:** для нового проекта Prefect/Dagster часто берут ради скорости разработки; в enterprise по-прежнему доминирует Airflow — из-за зрелости, поддержки и широкой совместимости.
+Сравнивай типизацию конкретного интерфейса. Например, Airflow проверяет входные значения `Param` по JSON Schema при ручном запуске DAG. [Airflow Params](https://airflow.apache.org/docs/apache-airflow/3.4.0/core-concepts/params.html) · [Airflow Dags](https://airflow.apache.org/docs/apache-airflow/3.4.0/core-concepts/dags.html) · [Airflow Assets](https://airflow.apache.org/docs/apache-airflow/3.4.0/authoring-and-scheduling/asset-scheduling.html) · [Prefect Flows](https://www.prefect.io/docs/v3/concepts/flows) · [Dagster Assets](https://dagster.io/docs/guides/build/assets)
 
 ## Q28. Какие минусы у Airflow?
 
@@ -827,7 +850,7 @@ helm install airflow apache-airflow/airflow
 8. **`execution_date` vs `logical_date`** — историческая двойственность имени стабильно путает (см. Q14)
 9. **Болезненные обновления** — мажорные версии меняют API и могут ломать существующие DAG'и
 
-**Итог:** именно из-за этих минусов (особенно неудобной разработки) для новых проектов часто выбирают Prefect или Dagster; Airflow при этом остаётся стандартом в enterprise.
+Для выбора платформы проверь, сколько стоит сопровождение компонентов, как команда тестирует DAG и какую задержку запуска допускает её пайплайн. Сравни модели описания одного и того же пайплайна по Q27.
 
 ---
 
