@@ -15,7 +15,7 @@ aliases:
 prerequisites:
   - "[[gradle]]"
 next: []
-updated: "2026-04-25"
+updated: "2026-12-26"
 ---
 # Вопросы на собеседовании: `Gradle` и `Maven`
 
@@ -197,9 +197,8 @@ my-project/
 ## Q3. (!) Опишите жизненный цикл сборки Maven
 
 ```bash
+# Единственный запуск из корня проекта Maven 3.x с packaging jar
 mvn clean package
-mvn package
-mvn site
 ```
 
 ```mermaid
@@ -220,16 +219,19 @@ flowchart LR
 ```mermaid
 graph LR
     subgraph "clean lifecycle"
+        direction LR
         C1[pre-clean] --> C2[clean] --> C3[post-clean]
     end
 
-    subgraph "default lifecycle (основные фазы)"
+    subgraph "default (фрагмент)"
+        direction LR
         D1[validate] --> D2[compile] --> D3[test]
         D3 --> D4[package] --> D5[verify]
         D5 --> D6[install] --> D7[deploy]
     end
 
     subgraph "site lifecycle"
+        direction LR
         S1[pre-site] --> S2[site] --> S3[post-site] --> S4[site-deploy]
     end
 ```
@@ -237,6 +239,10 @@ graph LR
 При вызове фазы Maven проходит её и предыдущие фазы того же цикла. Работу выполняют привязанные цели. Автоматические привязки зависят от `packaging`, дополнительные задаются в POM. Так, `mvn package` у стандартного `jar`-проекта проходит компиляцию, тестирование и упаковку. `-DskipTests` меняет поведение поддерживающих этот параметр тестовых плагинов. Например, Surefire пропускает запуск unit-тестов, при этом компиляция тестов остаётся в плане.
 
 ```bash
+# Для сравнения запустите каждую команду отдельно
+mvn package
+mvn site
+
 # Очистить и собрать пакет, пропуская тесты
 mvn clean package -DskipTests
 
@@ -486,14 +492,63 @@ mvn dependency:analyze
 ## Q10. Как работают плагины в Maven?
 
 ```text
-Maven 3.x, packaging jar, JDK 21, команда mvn verify.
-В pluginManagement заданы maven-compiler-plugin (release=21) и execution
-repackage для spring-boot-maven-plugin. Секция build/plugins отсутствует.
+Maven 3.10.3 на JDK 21, packaging jar. Выполняют mvn verify в чистом проекте.
+В src/main/java/App.java лежит class App {}. Все нужные плагины доступны.
+Только в build/pluginManagement/plugins заданы maven-compiler-plugin:3.13.0
+с release=21 и spring-boot-maven-plugin:3.3.0 с execution repackage в package.
+Нет родителя, build/plugins, активных профилей или других привязок сверх стандартных.
 ```
 
 Компиляцию, упаковку и тесты выполняют цели плагинов. Maven запускает их по привязкам к фазам. Например, для проекта `jar` цель `compiler:compile` привязана к `compile`, а `surefire:test` к `test`.
 
-Подключить плагин означает: задать его координаты, при необходимости настроить через `<configuration>` и привязать его цели к нужным фазам через `<executions>`.
+Проверьте два условия по отдельности. Что включает цель в план сборки? Какую конфигурацию получит плагин, если цель запустится? Для примера из условия достаточно такого `pom.xml`.
+
+```xml
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>example.training</groupId>
+  <artifactId>sample</artifactId>
+  <version>1.0</version>
+  <packaging>jar</packaging>
+  <build>
+    <pluginManagement>
+      <plugins>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-compiler-plugin</artifactId>
+          <version>3.13.0</version>
+          <configuration><release>21</release></configuration>
+        </plugin>
+        <plugin>
+          <groupId>org.springframework.boot</groupId>
+          <artifactId>spring-boot-maven-plugin</artifactId>
+          <version>3.3.0</version>
+          <executions>
+            <execution>
+              <id>repackage</id>
+              <phase>package</phase>
+              <goals><goal>repackage</goal></goals>
+            </execution>
+          </executions>
+        </plugin>
+      </plugins>
+    </pluginManagement>
+  </build>
+</project>
+```
+
+В сокращённом журнале `mvn verify` ожидаются такие этапы (номера остальных плагинов опущены).
+
+```text
+compiler:3.13.0:compile (default-compile)
+Compiling 1 source file with javac [debug release 21] to target/classes
+jar:…:jar (default-jar)
+BUILD SUCCESS
+```
+
+Стандартная привязка для `jar` активирует компилятор. Он получает `release=21`. Для Boot такой привязки нет, поэтому в журнале нет `repackage` и получается обычный JAR. Версия компилятора существенна. Например, Maven 3.8.8 без явной версии для `jar` использует Compiler Plugin 3.1, а параметр `release` появился в 3.6.
+
+Следующий фрагмент показывает **другую сборку**, приложение с точкой входа `main`. Здесь плагины явно подключены в `build/plugins`, поэтому при `verify` выполняются также переупаковка и цели Failsafe.
 
 ```xml
 <build>
@@ -636,9 +691,9 @@ Parent `pom.xml`:
     <packaging>pom</packaging>
 
     <modules>
-        <module>domain</module>
-        <module>persistence</module>
         <module>app</module>
+        <module>persistence</module>
+        <module>domain</module>
     </modules>
 
     <dependencyManagement>
@@ -676,7 +731,7 @@ mvn install -rf persistence
 `BOM` **импортируют** через `scope: import` в свою секцию `dependencyManagement`. После этого зависимости из набора можно подключать без указания версии — её даст `BOM`.
 
 ```xml
-<!-- Фрагмент effective POM для Maven 3.x. Родитель этого проекта не управляет starter-web. -->
+<!-- Фрагмент исходного pom.xml для Maven 3.x. Родитель этого проекта не управляет starter-web. -->
 <dependencyManagement>
     <dependencies>
         <dependency>
@@ -704,6 +759,35 @@ mvn install -rf persistence
     </dependency>
 </dependencies>
 ```
+
+Выполните `mvn help:effective-pom`. В сокращённом выводе видны два разных места, где теперь указана версия.
+
+```xml
+<dependencyManagement>
+  <dependencies>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-web</artifactId>
+      <version>3.3.0</version>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-jdbc</artifactId>
+      <version>3.3.0</version>
+    </dependency>
+  </dependencies>
+</dependencyManagement>
+<dependencies>
+  <dependency>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-web</artifactId>
+    <version>3.3.0</version>
+    <scope>compile</scope>
+  </dependency>
+</dependencies>
+```
+
+В итоговой модели импорт заменён управляемыми записями. Из двух показанных стартеров проект запросил только `starter-web`. Для проверки фактического графа используйте `mvn dependency:tree`. Родитель проекта остаётся прежним.
 
 Преимущества `BOM`:
 - **Согласованность версий**. Автор набора рекомендует совместно использовать перечисленные версии. Переопределения и сочетание разных BOM требуют проверки
@@ -800,6 +884,14 @@ tasks.register("unused") {
 
 ## Q16. В чём разница между Groovy DSL и Kotlin DSL в Gradle?
 
+```text
+Gradle 9.9.4, JDK 21. Два отдельных проекта с плагином java и mavenCentral().
+build.gradle       dependencies { testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2' }
+build.gradle.kts   dependencies { testImplementation("org.junit.jupiter:junit-jupiter:5.10.2") }
+В обоих скриптах заменяют testImplementation на testImplementaton и запускают help.
+Одноимённых расширений и пользовательских методов нет.
+```
+
 Оба DSL описывают одну и ту же модель сборки, разница — в языке и его свойствах. Главный практический водораздел: **динамическая типизация Groovy против статической типизации Kotlin**, из которой вытекает почти всё остальное.
 
 | Аспект | Groovy DSL (`.gradle`) | Kotlin DSL (`.gradle.kts`) |
@@ -810,7 +902,9 @@ tasks.register("unused") {
 | Компиляция скриптов | Groovy | Kotlin. Время зависит от скриптов и состояния кэшей |
 | Примеры проектов | Существующие и новые проекты | Новые проекты, рекомендация `Gradle` |
 
-Статическая типизация Kotlin DSL означает: IDE знает структуру скрипта, даёт автодополнение и подсвечивает ошибки конфигурации **до запуска сборки**. В Groovy многие ошибки (опечатка в имени свойства) всплывают только в рантайме.
+С опечаткой `testImplementaton` компилятор Kotlin DSL сообщит о неразрешённой ссылке. В Groovy DSL ошибка появится при выполнении блока `dependencies` во время конфигурации, когда Gradle не найдёт такой метод. В обоих случаях до выполнения `help` дело не дойдёт.
+
+Ниже обе исправленные сборки запускают тесты Jupiter. Для стандартной задачи `test` в Gradle 9 явно добавьте в тестовый runtime совместимый launcher. В Gradle 8 его отсутствие мог скрывать сам дистрибутив.
 
 ```groovy
 // Groovy DSL: build.gradle
@@ -823,6 +917,7 @@ repositories { mavenCentral() }
 dependencies {
     implementation 'com.google.guava:guava:33.1.0-jre'
     testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.10.2'
 }
 
 test {
@@ -841,6 +936,7 @@ repositories { mavenCentral() }
 dependencies {
     implementation("com.google.guava:guava:33.1.0-jre")
     testImplementation("org.junit.jupiter:junit-jupiter:5.10.2")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.10.2")
 }
 
 tasks.test {
@@ -848,7 +944,7 @@ tasks.test {
 }
 ```
 
-С Gradle 8.0 Kotlin DSL выбирается по умолчанию в `gradle init`, когда доступны оба DSL. Статический анализ скриптов даёт IDE информацию для автодополнения и рефакторинга.
+С Gradle 8.2 Kotlin DSL выбирается по умолчанию в `gradle init`, когда доступны оба DSL. Статический анализ скриптов даёт IDE информацию для автодополнения и рефакторинга.
 
 ## Q17. Какова структура файлов Gradle-проекта?
 
@@ -1248,7 +1344,10 @@ buildCache {
 ```text
 Gradle 9.x. libs.versions.toml задаёт для demo:codec версию 1.0.
 На runtimeClasspath библиотека подключена через alias из каталога, и другая
-зависимость запрашивает demo:codec:2.0. Нет strict constraints, force, locks или локальных замен.
+зависимость запрашивает demo:codec:2.0. Других запросов codec нет.
+Доступны POM и JAR обеих версий и все остальные зависимости графа.
+Стандартное разрешение конфликтов без failOnVersionConflict(), strict constraints,
+force, locks и подстановок. Обе версии совместимы с атрибутами потребителя.
 ```
 
 **`Version Catalogs`** (с `Gradle 7.0+`, стабильно с `7.4+`) — единый TOML-файл (`gradle/libs.versions.toml`), где собраны версии, библиотеки, бандлы и плагины всего проекта. Решает типичную боль multi-module сборок: когда версия одной библиотеки прописана в десятке `build.gradle` и при обновлении часть мест забывают. Каталог делает источник версий одним, а доступ к зависимостям — типобезопасным (`libs.spring.boot.starter.web` с автодополнением). Заменяет старые подходы — `ext`-блоки и константы в `buildSrc`.
@@ -1296,7 +1395,9 @@ dependencies {
 }
 ```
 
-В этом сценарии обычное разрешение конфликта выбирает `2.0`. Декларация в каталоге остаётся `1.0`.
+Вернёмся к `demo:codec`. В секции `[versions]` можно записать `codec = "1.0"`, а в `[libraries]` указать `codec = { module = "demo:codec", version.ref = "codec" }`. Тогда `implementation(libs.codec)` запрашивает `1.0`. Группу алиасов из `[bundles]` подключают одним вызовом, как `libs.bundles.testing` выше.
+
+Проверьте `./gradlew dependencyInsight --dependency demo:codec --configuration runtimeClasspath`. При двух обычных запросах отчёт покажет переход `1.0 -> 2.0` из-за конфликта версий. TOML сохранит `1.0`. Если метаданные `2.0` доступны, но её JAR отсутствует, отчёт о графе ещё не гарантирует успех задачи, которой нужен файл. Получение JAR завершится ошибкой без автоматического отката к `1.0`.
 
 Преимущества:
 - **Типобезопасный доступ** — IDE автодополняет `libs.spring.boot.starter.web`
@@ -1804,14 +1905,20 @@ projects/
 
 ```text
 У example.training:platform:1.0 есть managed записи module-a:1.0 и module-b:1.0.
-Репозиторий содержит оба модуля. Maven 3.x импортирует BOM и объявляет только module-a.
+Доступны сам BOM, POM и JAR module-a:1.0, module-a:2.0 и module-b:1.0.
+Maven 3.x импортирует BOM и объявляет только module-a без версии.
+Gradle использует стандартное разрешение конфликтов без failOnVersionConflict() и подстановок.
 Gradle 9.x подключает platform и module-a, а в runtimeClasspath ещё запрошен module-a:2.0.
 Между module-a и module-b нет зависимости. В Gradle нет strict constraints, force или locks.
 ```
 
 BOM (Bill of Materials) публикует управляемые зависимости через `dependencyManagement` в проекте с `packaging=pom`.
 
+Для входных данных выше Maven подставляет `1.0` в прямую зависимость. В Gradle обычное ограничение платформы допускает более высокую запрошенную версию `2.0`. В обоих графах `module-b` отсутствует, поскольку ни один путь его не запрашивает.
+
 ### Создание BOM
+
+Дальше приведён отдельный пример `com.example:my-platform:1.0.0` без второго запроса версии.
 
 ```xml
 <!-- my-platform/pom.xml -->
@@ -1881,7 +1988,7 @@ dependencies {
 }
 ```
 
-При этих условиях Maven подключит `module-a:1.0`, Gradle выберет `module-a:2.0`. Импорт платформы сам по себе не подключает `module-b` в обоих случаях.
+Здесь оба потребителя получат `com.example:module-a:1.0.0`. Для повторения конфликта добавьте в Gradle `implementation("com.example:module-a:2.0")` при наличии этой версии в репозитории.
 
 ### Примеры известных BOM
 
@@ -1937,6 +2044,7 @@ my-project/
 ```kotlin
 // settings.gradle.kts основной сборки
 pluginManagement { includeBuild("build-logic") }
+include("module-a", "module-b")
 
 // build-logic/settings.gradle.kts
 rootProject.name = "build-logic"
@@ -1967,6 +2075,11 @@ checkstyle {
     configFile = rootProject.file("config/checkstyle/checkstyle.xml") // файл основной сборки
 }
 
+dependencies {
+    testImplementation("org.junit.jupiter:junit-jupiter:5.10.2")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.10.2")
+}
+
 tasks.test {
     useJUnitPlatform()
     finalizedBy(tasks.jacocoTestReport)
@@ -1976,13 +2089,16 @@ tasks.test {
 ### Применение в модуле
 
 ```kotlin
+// module-b/build.gradle.kts
+plugins { id("java-conventions") }
+
 // module-a/build.gradle.kts
 plugins {
     id("java-conventions")   // применить всё из конвенции
 }
 
 dependencies {
-    implementation("com.example:module-b")
+    implementation(project(":module-b"))
 }
 ```
 
@@ -1990,10 +2106,7 @@ dependencies {
 
 Gradle автоматически включает `buildSrc` и делает его классы доступными скриптам сборки. `build-logic` подключают явно, при этом это самостоятельная сборка со своими settings и зависимостями. Оба подхода поддерживают совместимые с Configuration Cache плагины. Изменение общей build-логики может инвалидировать записи кэша в обоих случаях. Проверяйте требования к выполняемому коду плагина отдельно от способа его подключения.
 
----|---|---|
-| Расположение | зарезервированная директория | любая, includeBuild в settings |
-| Configuration Cache | плохая поддержка | полная поддержка |
-| Рекомендация | устаревший подход | современный подход |
+Например, обращение к `project.version` внутри `doLast` нарушает требования Configuration Cache в обоих вариантах. Передайте версию задаче как входное свойство во время конфигурации и читайте это свойство в действии задачи.
 
 ---
 
@@ -2002,7 +2115,11 @@ Gradle автоматически включает `buildSrc` и делает е
 ```text
 Gradle 9.x, Java-библиотека example.training:sample:1.0-SNAPSHOT.
 Объявлены публикация mavenJava из компонента java и один Maven-репозиторий nexus.
-У него разные URL для snapshot и release. withSourcesJar и withJavadocJar не вызваны.
+Его настройка в build.gradle.kts при разных snapshotsUrl и releasesUrl:
+url = if (project.version.toString().endsWith("-SNAPSHOT")) snapshotsUrl else releasesUrl
+Оба адреса доступны и принимают запись соответствующего типа. Локальный Maven repo
+отдельный и доступен для записи. Сборка успешна, дополнительных артефактов нет.
+withSourcesJar и withJavadocJar не вызваны.
 Сравните publishMavenJavaPublicationToNexusRepository с publishToMavenLocal.
 ```
 
@@ -2021,6 +2138,7 @@ plugins {
 ### Настройка публикации
 
 ```kotlin
+// settings.gradle.kts содержит rootProject.name = "sample"
 group = "example.training"
 version = "1.0-SNAPSHOT"
 
@@ -2049,7 +2167,7 @@ publishing {
             // Snapshots и releases — разные репозитории
             val releasesUrl = uri("https://nexus.example.invalid/repository/maven-releases/")
             val snapshotsUrl = uri("https://nexus.example.invalid/repository/maven-snapshots/")
-            url = if (version.toString().endsWith("SNAPSHOT")) snapshotsUrl else releasesUrl
+            url = if (project.version.toString().endsWith("-SNAPSHOT")) snapshotsUrl else releasesUrl
 
             credentials(PasswordCredentials::class)
         }
@@ -2076,7 +2194,27 @@ java {
 }
 ```
 
-Для локальной учебной проверки вместо Nexus объявите отдельный файловый репозиторий `maven { name = "training"; url = uri(layout.buildDirectory.dir("training-repo")) }` и запустите `publishMavenJavaPublicationToTrainingRepository`. Плагины подписи и требования конкретного канала публикации настраиваются отдельно.
+Для проверки на диске оставьте исходный компонент без `withSourcesJar()` и `withJavadocJar()`. Замените весь блок `publishing.repositories` следующим фрагментом внутри `publishing`. Доступ к Nexus не потребуется.
+
+```kotlin
+repositories {
+    maven {
+        name = "nexus"
+        val snapshotsUrl = uri("build/repo/snapshots")
+        val releasesUrl = uri("build/repo/releases")
+        url = if (project.version.toString().endsWith("-SNAPSHOT")) snapshotsUrl else releasesUrl
+    }
+}
+```
+
+```bash
+./gradlew publishMavenJavaPublicationToNexusRepository
+./gradlew -Dmaven.repo.local="$PWD/build/local-m2" publishToMavenLocal
+```
+
+В чистом проекте после первой команды ищите JAR, POM и метаданные в `build/repo/snapshots/example/training/sample/1.0-SNAPSHOT/`. Имя JAR может включать метку времени и номер сборки. Версия `1.0` при том же имени публикации направит файлы в `build/repo/releases`. Адрес определяет условие в скрипте. Если жёстко задать `url = releasesUrl`, суффикс сам адрес не исправит, а сервер может отклонить такую запись.
+
+Вторая команда при исходной версии устанавливает `sample-1.0-SNAPSHOT.jar` и метаданные в `build/local-m2/example/training/sample/1.0-SNAPSHOT/`. Она не отправляет файлы в `nexus`. Для проверки именно этих путей используйте `rootProject.name = "sample"` в `settings.gradle.kts`. Подпись и требования удалённого репозитория настраивают отдельно.
 
 ### Переменные окружения в CI
 
@@ -2156,6 +2294,26 @@ public class TestUserBuilder {
     }
 }
 ```
+
+Для исходного `TestHelper` достаточно двух файлов при уже показанном подключении фикстур.
+
+```java
+// module-a/src/testFixtures/java/demo/TestHelper.java
+package demo;
+public class TestHelper {
+    public static String orderId() { return "order-7"; }
+}
+```
+
+```java
+// module-b/src/test/java/demo/OrderTest.java
+package demo;
+class OrderTest {
+    String id = TestHelper.orderId();
+}
+```
+
+Проверьте `:module-b:compileTestJava`. Если перенести вызов в `src/main/java` модуля B, одной тестовой зависимости для компиляции основного кода не хватит.
 
 Проект с фикстурами может разделять их публичные и внутренние зависимости через `testFixturesApi` и `testFixturesImplementation`. Для внешнего потребителя Gradle обычно выбирает вариант фикстур по capability через Gradle Module Metadata. Локальная зависимость между проектами использует модель вариантов напрямую.
 
