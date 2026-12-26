@@ -11,50 +11,50 @@
             {
               "order": 0,
               "label": "A",
-              "text": "Spring Messaging задаёт общие типы сообщений и единый клиент. Spring JMS, Spring AMQP и Spring Kafka меняют адрес брокера через одну фабрику подключений.",
+              "text": "Spring Messaging даёт общую модель сообщения и единую фабрику соединений. JMS, RabbitMQ, Kafka, Redis и STOMP поверх WebSocket используют эту фабрику с разными адресами.",
               "correct": false,
               "sections": {
-                "what_actually": "`Message<T>` унифицирует представление тела и заголовков в приложении. Фабрика Jakarta Messaging создаёт JMS-подключение, а `RabbitTemplate` и `KafkaTemplate` используют собственных клиентов.",
-                "source_of_confusion": "Универсальная форма сообщения напоминает API, под которым достаточно заменить драйвер. Здесь общий контракт заканчивается до настройки соединения и публикации.",
-                "if_it_were_true": "При единой фабрике параметры JMS destination подходили бы для публикации в RabbitMQ exchange, а переход на Kafka сводился бы к смене адреса.",
-                "how_it_should_be": "Оставьте обработку заказа общей, а подключение, адресацию и политику подтверждений настройте в адаптере каждого транспорта."
+                "what_actually": "`Message<T>` описывает представление данных. JMS, AMQP и Kafka используют раздельные клиентские API и фабрики подключения или создания клиентов.",
+                "source_of_confusion": "У JDBC одна модель подключения поверх драйверов. Общий тип сообщения легко ошибочно принять за такую же точку подмены транспорта.",
+                "if_it_were_true": "Если бы одна фабрика обслуживала эти транспорты сменой адреса, экземпляр фабрики ActiveMQ можно было бы сохранить при переходе издателя с JMS на RabbitMQ.",
+                "how_it_should_be": "При смене брокера проверьте конкретный клиент, адрес назначения и режим подтверждения. Общий бизнес-метод можно оставить за двумя адаптерами."
               }
             },
             {
               "order": 1,
               "label": "B",
-              "text": "Spring Messaging включает клиентов JMS, RabbitMQ и Kafka. Их отдельные стартеры добавляют настройки, сохраняя один набор классов в ядре.",
+              "text": "Spring Messaging поставляет клиентов JMS, RabbitMQ, Kafka и Redis вместе с моделью сообщений. Дополнительный модуль используется для STOMP поверх WebSocket.",
               "correct": false,
               "sections": {
-                "what_actually": "В `spring-messaging` есть общие контракты. `JmsTemplate` поставляется Spring JMS, `RabbitTemplate` поставляется Spring AMQP, `KafkaTemplate` поставляется Spring for Apache Kafka.",
-                "source_of_confusion": "Стартер одновременно добавляет библиотеки и включает автонастройку. Поэтому класс, доступный после добавления стартера, легко принять за часть общего модуля.",
-                "if_it_were_true": "Если бы AMQP-клиент входил в ядро, приложение с одной зависимостью `spring-messaging` смогло бы импортировать `RabbitTemplate`.",
-                "how_it_should_be": "Выбирайте модуль по клиенту, который реально устанавливает соединение. Для RabbitMQ с AMQP 0-9-1 подключайте Spring AMQP и конфигурируйте его шаблон."
+                "what_actually": "Клиенты принадлежат отдельным модулям. Например, `JmsTemplate` поставляет Spring JMS, а `RabbitTemplate` поставляет Spring AMQP.",
+                "source_of_confusion": "Стартер Boot подтягивает несколько зависимостей. Тип, доступный после подключения стартера, легко принять за часть общего ядра.",
+                "if_it_were_true": "Если бы Rabbit-клиент входил в Spring Messaging, зависимость только от `spring-messaging` уже позволяла бы импортировать `RabbitTemplate`.",
+                "how_it_should_be": "При выборе зависимости смотрите, где объявлены API клиента и его конфигурация. Подключайте адаптер брокера отдельно от общих классов приложения."
               }
             },
             {
               "order": 2,
               "label": "C",
-              "text": "Spring Messaging задаёт общую модель сообщений. JMS, RabbitMQ и Kafka подключаются отдельными интеграциями, а STOMP работает вместе со Spring WebSocket.",
-              "correct": true,
+              "text": "Spring Messaging задаёт общую модель для STOMP поверх WebSocket. Клиенты JMS, RabbitMQ, Kafka и Redis предоставляют обработчикам только нативные типы брокеров.",
+              "correct": false,
               "sections": {
-                "explanation": "`Message<T>` объединяет тело и заголовки, `MessageChannel` задаёт контракт отправки. Поддерживающая инфраструктура отображает сообщения на методы через `@MessageMapping`. JMS-провайдеры подключаются через Spring JMS, RabbitMQ по AMQP 0-9-1 через Spring AMQP, Kafka через Spring for Apache Kafka. Для Redis Pub/Sub есть Spring Data Redis.",
-                "example": "При переносе с ActiveMQ на RabbitMQ замените `@JmsListener` на адаптер с `@RabbitListener`. Оба могут вызывать `processOrder(Order)`. Для нового адаптера потребуются exchange, очередь, привязка и правила подтверждения.",
-                "when_to_apply": "Выносите обработку сообщения в отдельный метод, если один бизнес-сценарий должен работать с несколькими транспортами. Согласуйте, какие метаданные каждый адаптер обязан передать.",
-                "edge_cases": "Spring Framework 6 использует `jakarta.jms`. Для браузерных подписок простой STOMP-брокер может работать в приложении, а broker relay передаёт трафик внешнему STOMP-брокеру.",
-                "related": "Контракт сообщения помогает переносить бизнес-обработчик. Гарантии доставки и порядок подтверждений задаёт транспортная интеграция. [Spring Framework 6.2 Messaging API](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/messaging/package-summary.html)"
+                "what_actually": "На границе есть нативные сообщения, но адаптер может извлекать тело и заголовки. Например, Spring JMS поддерживает общий `org.springframework.messaging.Message<String>` как аргумент слушателя.",
+                "source_of_confusion": "В JMS-обработчике действительно можно принять `jakarta.jms.Message`. Возможность использовать нативный тип часто принимают за требование.",
+                "if_it_were_true": "Если бы JMS-слушатель поддерживал только нативные типы, сигнатура с общим `Message<String>` не смогла бы получить преобразованный `TextMessage` с заголовками.",
+                "how_it_should_be": "Выбирайте общий тип, когда нужны данные и заголовки, а нативный объект принимайте для операций конкретного протокола."
               }
             },
             {
               "order": 3,
               "label": "D",
-              "text": "Spring Messaging задаёт модель для STOMP. Интеграции JMS, RabbitMQ и Kafka передают слушателям только нативные сообщения своих брокеров.",
-              "correct": false,
+              "text": "Spring Messaging даёт общую модель сообщения и канала. Для JMS, RabbitMQ, Kafka и Redis нужны соответствующие интеграции, а для STOMP поверх WebSocket используется Spring WebSocket.",
+              "correct": true,
               "sections": {
-                "what_actually": "Сетевые форматы различаются. При входе в Spring обработчик может принять извлечённое тело либо сообщение общего типа, например `org.springframework.messaging.Message<String>` в JMS.",
-                "source_of_confusion": "`@MessageMapping` и каналы особенно заметны в WebSocket. У JMS обработчика на виду `@JmsListener`, хотя под ним тоже работает адаптация тела и заголовков.",
-                "if_it_were_true": "Если бы JMS-слушатель принимал только нативное сообщение, общий параметр `Message<String>` не мог бы получить тело и заголовки `TextMessage`.",
-                "how_it_should_be": "Берите общий контракт для прикладного обработчика. Используйте `jakarta.jms.Message` или канал AMQP отдельно, когда нужны операции конкретного транспорта."
+                "explanation": "`Message<T>` несёт тело и заголовки, `MessageChannel` задаёт контракт отправки. Поддерживающая инфраструктура связывает входящее сообщение с методом через `@MessageMapping`. JMS подключают через Spring JMS, RabbitMQ по AMQP 0-9-1 через Spring AMQP, Kafka через Spring for Apache Kafka, Redis Pub/Sub через Spring Data Redis.",
+                "example": "При переносе с ActiveMQ Classic на RabbitMQ два адаптера могут по очереди вызывать один `processOrder(Order)`. Вместо JMS destination появятся exchange и binding, а обработчик сохранит работу с тем же DTO.",
+                "when_to_apply": "Выносите прикладной метод за пределы транспортного адаптера, если его нужно вызывать из нескольких интеграций. Состав заголовков, разбор тела и правила ошибок согласуйте для каждого входа.",
+                "edge_cases": "В Spring 6 JMS использует `jakarta.jms`. Для STOMP подписки может обслуживать простой брокер внутри приложения. Внешний STOMP-брокер подключают через broker relay, сохраняя инфраструктуру обработки WebSocket.",
+                "related": "Общая форма сообщения облегчает адаптацию, а конвертер, маршрутизация и гарантии подтверждения зависят от интеграции. [Spring Framework 6.2 Messaging API](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/messaging/package-summary.html)"
               }
             }
           ]
@@ -71,50 +71,50 @@
             {
               "order": 0,
               "label": "A",
-              "text": "Подключить `spring-boot-starter-activemq` и задать URL брокера. Отправить JSON-строку автонастроенным `JmsTemplate`, задать `priority` в постпроцессоре и TTL в настройках шаблона.",
-              "correct": true,
+              "text": "Подключить `spring-boot-starter-activemq` и задать `spring.activemq.broker-url`. Передать JSON-строку в `JmsTemplate.convertAndSend`, а `priority` и `JMSExpiration` поставить в постпроцессоре.",
+              "correct": false,
               "sections": {
-                "explanation": "Boot 3.5 создаёт `ConnectionFactory` и `JmsTemplate` для настроенного ActiveMQ Classic. Стандартный конвертер превращает строку в `TextMessage`. Постпроцессор задаёт прикладное свойство `priority`, а провайдер при отправке вычисляет `JMSExpiration` из TTL. Заданный `spring.jms.template.time-to-live` включает явный QoS, если `qos-enabled` явно не выключен.",
-                "example": "С `spring.activemq.broker-url=tcp://localhost:61616` и `spring.jms.template.time-to-live=60s` шаблон отправляет текст. Провайдер назначит срок примерно через минуту после отправки.\n\n```java\njmsTemplate.convertAndSend(\"orders-queue\", orderJson, message -> {\n    message.setStringProperty(\"priority\", \"HIGH\");\n    return message;\n});\n```",
-                "when_to_apply": "Задавайте TTL на автонастроенном шаблоне, когда его публикациям подходит общий срок. Прикладное свойство можно использовать в selector на стороне получателя.",
-                "edge_cases": "На собственном шаблоне нужны `setTimeToLive(60_000)` и `setExplicitQosEnabled(true)`. Если в Boot явно задано `qos-enabled=false`, шаблон отправит с QoS продюсера и заданный TTL шаблона не применит.",
-                "related": "QoS JMS управляет временем жизни, режимом доставки и `JMSPriority`. Свойство `priority=HIGH` остаётся частью прикладных данных и само по себе порядок доставки не меняет. [Spring Boot 3.5 JMS](https://docs.spring.io/spring-boot/3.5/reference/messaging/jms.html)"
+                "what_actually": "Постпроцессор задаст прикладное свойство. Провайдер при отправке выставит `JMSExpiration` по действующему TTL и заменит записанное вручную значение.",
+                "source_of_confusion": "Интерфейс JMS позволяет вызывать сеттеры системных заголовков. Наличие сеттера выглядит так, будто продюсер может через него задавать QoS.",
+                "if_it_were_true": "Если бы запись `JMSExpiration` в постпроцессоре определяла TTL, указанное там время сохранилось бы и при TTL продюсера, равном нулю.",
+                "how_it_should_be": "Срок жизни передавайте через QoS вызова отправки. Оставьте постпроцессору прикладные свойства, которые потребитель может читать или проверять selector."
               }
             },
             {
               "order": 1,
               "label": "B",
-              "text": "Подключить `spring-boot-starter-activemq` и задать URL брокера. Отправить JSON-строку автонастроенным `JmsTemplate`, а `priority` и `JMSExpiration` поставить в постпроцессоре.",
-              "correct": false,
+              "text": "Подключить `spring-boot-starter-activemq` и задать `spring.activemq.broker-url`. Передать JSON-строку в `JmsTemplate.convertAndSend`, поставить `priority` в постпроцессоре, TTL задать через `spring.jms.template.time-to-live`.",
+              "correct": true,
               "sections": {
-                "what_actually": "Прикладное свойство сохранится. `JMSExpiration` выставляется провайдером при отправке по действующему TTL и перезапишет установленное заранее значение.",
-                "source_of_confusion": "Постпроцессор видит готовый `TextMessage`. В его API есть методы и для пользовательских свойств, и для системных заголовков.",
-                "if_it_were_true": "Если бы `setJMSExpiration` управлял сроком жизни, время через минуту сохранилось бы даже при фактическом TTL продюсера 0.",
-                "how_it_should_be": "Выставьте `priority` через `setStringProperty`. Для срока жизни примените `spring.jms.template.time-to-live=60s`, оставив явный QoS включённым."
+                "explanation": "Boot создаёт фабрику и шаблон для ActiveMQ Classic. Стандартный конвертер кладёт строку в `TextMessage`. При вызове send провайдер вычисляет `JMSExpiration` из QoS TTL. В Boot 3.5 настройка TTL включает явный QoS, если его не выключили явно.",
+                "example": "При URL `tcp://localhost:61616` и TTL `60s` отправьте заказ. Получатель увидит строковое свойство `priority=HIGH` и срок примерно через 60 секунд от времени отправки.\n\n```java\njmsTemplate.convertAndSend(\"orders-queue\", orderJson, m -> {\n    m.setStringProperty(\"priority\", \"HIGH\");\n    return m;\n});\n```",
+                "when_to_apply": "Настраивайте TTL шаблона для группы публикаций с одинаковым сроком жизни. Свойство `priority` подходит для selector `priority = 'HIGH'`.",
+                "edge_cases": "При ручной настройке используйте `setTimeToLive(60_000)` и `setExplicitQosEnabled(true)`. Если в Boot явно задать `spring.jms.template.qos-enabled=false`, шаблон применит штатный вызов отправки с QoS продюсера вместо своих значений.",
+                "related": "Прикладное свойство и системный `JMSPriority` независимы. Родственный параметр `spring.jms.template.priority` задаёт числовой приоритет QoS. [Spring Boot 3.5 JMS](https://docs.spring.io/spring-boot/3.5/reference/messaging/jms.html)"
               }
             },
             {
               "order": 2,
               "label": "C",
-              "text": "Подключить `spring-boot-starter-activemq` и задать URL брокера. Создать собственные `ConnectionFactory` и `JmsTemplate`, указать в шаблоне TTL, а в постпроцессоре `priority`.",
+              "text": "Подключить `spring-boot-starter-activemq` и задать `spring.activemq.broker-url`. Передать объект заказа в `JmsTemplate.convertAndSend`, поставить `priority` в постпроцессоре, TTL задать через `spring.jms.template.time-to-live`.",
               "correct": false,
               "sections": {
-                "what_actually": "Ручная фабрика и шаблон с явным QoS могут отправить сообщение, но условие оставляет стандартную автонастройку без этих бинов. Свой шаблон подменяет соответствующую автонастройку.",
-                "source_of_confusion": "Примеры на Spring Framework без Boot начинают с создания фабрики и шаблона. При переносе в Boot этот шаг часто сохраняют по привычке.",
-                "if_it_were_true": "Если бы собственные бины были обязательны, приложение со стартером и URL не могло бы внедрить готовый `JmsTemplate`.",
-                "how_it_should_be": "Внедряйте стандартный шаблон и передайте настройки через свойства Boot. Ручная фабрика имеет смысл, например, когда нужны несколько подключений с разными параметрами."
+                "what_actually": "Штатный JMS `SimpleMessageConverter` не преобразует DTO в JSON. Для подходящего `Serializable` он создаёт `ObjectMessage`, а неподдерживаемый объект вызовет ошибку.",
+                "source_of_confusion": "У Boot часто уже есть Jackson в веб-слое. Из общего названия `convertAndSend` нельзя вывести правила выбранного JMS-конвертера.",
+                "if_it_were_true": "Если бы стандартный конвертер сериализовал DTO в JSON, для `Serializable Order` потребитель получил бы `TextMessage` вместо `ObjectMessage`.",
+                "how_it_should_be": "Передайте готовую строку либо подключите JSON-конвертер и согласуйте его с получателем. Проверяйте тип нативного сообщения, если это часть контракта."
               }
             },
             {
               "order": 3,
               "label": "D",
-              "text": "Подключить `spring-boot-starter-activemq` и задать URL брокера. Передать объект `Order` штатному конвертеру `JmsTemplate`, указать в шаблоне TTL, а в постпроцессоре `priority`.",
+              "text": "Подключить `spring-boot-starter-activemq` и задать `spring.activemq.broker-url`. Передать JSON-строку в `JmsTemplate.convertAndSend`, задать `JMSPriority` в постпроцессоре, TTL задать через `spring.jms.template.time-to-live`.",
               "correct": false,
               "sections": {
-                "what_actually": "Штатный JMS `SimpleMessageConverter` преобразует строку в `TextMessage` и массив байтов в `BytesMessage`. Подходящий `Serializable` станет `ObjectMessage`, а объект неподдерживаемого типа вызовет ошибку преобразования.",
-                "source_of_confusion": "В HTTP-приложении Boot часто автоматически подключает Jackson. Название `convertAndSend` создаёт ожидание той же сериализации у JMS.",
-                "if_it_were_true": "Если бы штатный JMS-конвертер автоматически отдавал JSON, передача `Serializable Order` дала бы `TextMessage`, а потребителю хватило бы текстового JSON-парсера.",
-                "how_it_should_be": "Сериализуйте объект в строку перед отправкой или отдельно настройте JMS JSON-конвертер. Убедитесь, что получатель ожидает соответствующий формат сообщения."
+                "what_actually": "Числовой `JMSPriority` отличается от строкового свойства `priority`. Провайдер выставляет системный приоритет в send, а selector по `priority` ожидает отдельное свойство.",
+                "source_of_confusion": "В условии одно слово обозначает прикладной класс заказа. Такое имя легко спутать с одноимённой концепцией доставки JMS.",
+                "if_it_were_true": "Если бы системный приоритет представлял свойство `priority`, selector `priority = 'HIGH'` мог бы отобрать сообщение с высоким числовым `JMSPriority` даже без пользовательского свойства.",
+                "how_it_should_be": "Для маршрута потребителя используйте `setStringProperty(\"priority\", \"HIGH\")`. Приоритет доставки меняйте отдельно через явный JMS QoS, если он нужен."
               }
             }
           ]
@@ -131,50 +131,50 @@
             {
               "order": 0,
               "label": "A",
-              "text": "Подключить `@JmsListener` со строковым параметром. В обоих случаях подтвердить после выхода из метода, поэтому исключение оставит доставку для повтора.",
-              "correct": false,
+              "text": "Подключить `@JmsListener` с параметром `String`. В A DMLC подтвердит доставку до вызова, а в B контейнер откатит JMS-сессию и передаст решение о повторе брокеру.",
+              "correct": true,
               "sections": {
-                "what_actually": "В случае A нетранзакционный DMLC в `AUTO_ACKNOWLEDGE` подтверждает до вызова. В случае B стандартная фабрика Boot без JTA действительно использует откат JMS-сессии при вышедшем исключении.",
-                "source_of_confusion": "Spring AMQP `AUTO` учитывает исход listener. Сходное название заставляет ожидать такой же момент подтверждения от JMS `AUTO_ACKNOWLEDGE`.",
-                "if_it_were_true": "При подтверждении после метода в A выброшенный `RuntimeException` оставил бы доставку неподтверждённой. Для указанного DMLC подтверждение уже выполнено.",
-                "how_it_should_be": "Сверяйте реализацию контейнера вместе с режимом его сессии. Для отката доставки при ошибке используйте транзакционную сессию и передавайте исключение контейнеру."
+                "explanation": "Конвертер читает тело `TextMessage` как строку. Нетранзакционный DMLC с `AUTO_ACKNOWLEDGE` подтверждает при получении до бизнес-метода. Стандартная фабрика Boot 3.5 без JTA включает локальную транзакцию сессии. Вышедший `RuntimeException` приводит к rollback.",
+                "example": "Два альтернативных запуска `@JmsListener(destination = \"orders-queue\")` разбирают строку через `ObjectMapper`. Дайте бизнес-методу выбросить `RuntimeException`. В A этого исключения недостаточно для повторной доставки. В B при неизрасходованном бюджете брокер может повторить доставку и выставить `JMSRedelivered`.",
+                "when_to_apply": "Берите локальную транзакцию, если сбой обработки должен оставлять возможность повторить доставку. Настройте предел повторов и предусмотрите идемпотентность записи.",
+                "edge_cases": "Если исключение перехватить и нормально завершить метод, B может закоммитить JMS-сессию. Нетранзакционный DMLC в `CLIENT_ACKNOWLEDGE` подтверждает после успешной обработки, а при ошибке пытается восстановить доставку.",
+                "related": "Параметр `concurrency=\"3-10\"` меняет число потребителей, а `@Header` позволяет читать свойства. Поведение при исключении выбирает фабрика контейнера. [DMLC и подтверждения Spring Framework 6.2](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/jms/listener/AbstractMessageListenerContainer.html)"
               }
             },
             {
               "order": 1,
               "label": "B",
-              "text": "Подключить `@JmsListener` со строковым параметром. Оба контейнера подтвердят доставку до метода, поэтому исключение не запустит повтор ни в одном случае.",
+              "text": "Подключить `@JmsListener` с параметром `String`. В A и B контейнер подтвердит доставку после успешного выхода из метода, поэтому при сбое оба оставят сообщение для повтора.",
               "correct": false,
               "sections": {
-                "what_actually": "A подтверждает заранее. B получает транзакционную сессию от стандартной фабрики Boot 3.5 без JTA. Вышедшее исключение приводит к rollback, после чего действует политика повторной доставки.",
-                "source_of_confusion": "У Spring Framework и автонастроенного Boot контейнера похожие классы. Их настройки сессии при этом могут различаться.",
-                "if_it_were_true": "Если бы B подтверждал до метода, переключение `sessionTransacted` не влияло бы на судьбу сообщения после ошибки.",
-                "how_it_should_be": "Определите, какую `containerFactory` использует слушатель. Если фабрика создана вручную, проверьте `sessionTransacted` и настройки менеджера транзакций явно."
+                "what_actually": "В A `AUTO_ACKNOWLEDGE` у DMLC подтверждает до входа в метод. В B получение связано с коммитом локальной JMS-сессии, поэтому вышедшее исключение откатывает её.",
+                "source_of_confusion": "Название `AUTO_ACKNOWLEDGE` напоминает AMQP `AUTO`, в котором исход listener влияет на подтверждение.",
+                "if_it_were_true": "Если бы A ждала успешного завершения вызова, при выброшенном исключении контейнер ещё не выполнил бы ACK.",
+                "how_it_should_be": "Сверяйте режим по документации конкретного контейнера. Если требуется откат получения, подключите транзакционную фабрику и не поглощайте исключение."
               }
             },
             {
               "order": 2,
               "label": "C",
-              "text": "Подключить `@JmsListener` со строковым параметром. В A отменить автоматическое подтверждение через `Session.rollback`, а в B управлять повтором через `Message.acknowledge`.",
+              "text": "Подключить `@JmsListener` с параметром `String`. В A и B контейнер подтвердит доставку при получении, поэтому в обоих случаях ошибка метода завершит доставку без повтора.",
               "correct": false,
               "sections": {
-                "what_actually": "В A сессия нетранзакционная, поэтому `rollback()` неприменим. В B контейнер управляет коммитом и откатом сам, ручной `acknowledge()` транзакцию не заменяет.",
-                "source_of_confusion": "Методы `rollback` и `acknowledge` видны в API независимо от выбранного режима. Контракт каждого метода ограничивает допустимые вызовы.",
-                "if_it_were_true": "Если бы отмена автоматического подтверждения работала в A, слушатель мог бы вернуть уже подтверждённое сообщение вызовом `rollback()` после сбоя.",
-                "how_it_should_be": "Настройте транзакционную фабрику для отката. При выборе нетранзакционного `CLIENT_ACKNOWLEDGE` учитывайте, что подтверждение JMS относится к сообщениям сессии."
+                "what_actually": "Это описывает A. В стандартной фабрике Boot 3.5 без JTA B использует `sessionTransacted`, и при той же ошибке контейнер делает rollback вместо commit.",
+                "source_of_confusion": "Обе фабрики могут создавать один класс контейнера. Его поведение определяется настройками каждой сессии.",
+                "if_it_were_true": "Если бы B тоже подтверждала перед входом в метод, после получения до бизнес-вызова брокер уже мог бы считать доставку завершённой в обоих запусках.",
+                "how_it_should_be": "Проверьте бин фабрики, который выбрал `@JmsListener`. Наличие автоконфигурации и наличие своего DMLC дают разные предпосылки."
               }
             },
             {
               "order": 3,
               "label": "D",
-              "text": "Подключить `@JmsListener` со строковым параметром. В A доставка подтверждена до метода, в B исключение откатывает локальную JMS-сессию и оставляет брокеру возможность повтора.",
-              "correct": true,
+              "text": "Подключить `@JmsListener` с параметрами `String` и `Session`. В A вызвать `rollback()` после сбоя, в B вызвать `acknowledge()` перед обработкой, чтобы зафиксировать доставку.",
+              "correct": false,
               "sections": {
-                "explanation": "Стандартный JMS-конвертер извлекает из `TextMessage` строку. Нетранзакционный DMLC в режиме `AUTO_ACKNOWLEDGE` подтверждает сообщение ещё до бизнес-метода. Стандартная фабрика Boot 3.5 без JTA включает `sessionTransacted`. При исключении контейнер откатывает сессию, а политику повторной доставки применяет брокер.",
-                "example": "`@JmsListener(destination = \"orders-queue\")` получает JSON в `String`. Пусть `processOrder` выбрасывает `RuntimeException`. В A этот сбой не вызывает повтор доставки. В B после отката брокер может выдать тот же заказ с `JMSRedelivered=true` либо направить его в DLQ по исчерпанному бюджету.",
-                "when_to_apply": "Используйте транзакционную фабрику, когда ошибка обработчика должна оставить возможность повтора. Ограничьте число доставок и сохраняйте ключ обработанной операции вместе с бизнес-эффектом.",
-                "edge_cases": "Если перехватить исключение и успешно вернуть управление, B может зафиксировать сессию. При нетранзакционном `CLIENT_ACKNOWLEDGE` DMLC подтверждает после успешного вызова и пытается обеспечить повтор при ошибке. `concurrency=\"3-10\"` задаёт диапазон потребителей и не меняет правила подтверждения.",
-                "related": "Транзакция JMS охватывает операции той же сессии. Общий коммит JMS и БД требует совместимых XA-ресурсов и JTA-координатора. [Контейнер JMS Spring Framework 6.2](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/jms/listener/AbstractMessageListenerContainer.html)"
+                "what_actually": "В A `Session.rollback()` неприменим к нетранзакционной сессии. В B подтверждение получения является частью JMS-транзакции, которой управляет контейнер.",
+                "source_of_confusion": "Сигнатура слушателя может предоставить `Session` и `Message`. Их методы доступны даже в режиме, где конкретный вызов не даёт ожидаемого эффекта.",
+                "if_it_were_true": "Если бы оба вызова действовали указанным образом, A могла бы вернуть уже подтверждённую доставку, а B завершила бы её до отката контейнера.",
+                "how_it_should_be": "Сначала настройте семантику сессии. Для локальной транзакции передайте ошибку контейнеру, чтобы тот откатил получение."
               }
             }
           ]
@@ -191,50 +191,50 @@
             {
               "order": 0,
               "label": "A",
-              "text": "Объявить `Queue`, `DirectExchange` и привязку `orders.created.#`. Отправить JSON-байты через `send(\"orders.exchange\", key, message)`, указав `source=api` в свойствах сообщения.",
-              "correct": false,
+              "text": "Объявить `TopicExchange(\"orders.exchange\")`, `orders.queue` и binding `orders.created.#`. Вызвать `send(\"orders.exchange\", key, message)` с JSON-байтами и `source=api`. В очередь попадёт `orders.created.retail`.",
+              "correct": true,
               "sections": {
-                "what_actually": "`DirectExchange` сравнивает ключ буквально. Ни `orders.created.retail`, ни `orders.cancelled.eu` не равны `orders.created.#`.",
-                "source_of_confusion": "Spring позволяет создать привязки через похожий DSL для direct и topic. Одинаковая форма вызова скрывает разные правила брокера.",
-                "if_it_were_true": "Если бы direct раскрывал `#`, одна привязка приняла бы и `orders.created.retail`, и `orders.created.retail.mobile`.",
-                "how_it_should_be": "Выберите topic для семейства ключей. Direct годится, когда известны точные значения и для каждого можно задать отдельную привязку."
+                "explanation": "Стартер AMQP даёт клиент и шаблон. Если включено автообъявление, `RabbitAdmin` объявляет бины топологии. Topic сопоставляет ключ с binding до помещения сообщения в очередь. `send` принимает уже сформированный AMQP `Message`, сохраняя его JSON-тело.",
+                "example": "Вызов ниже отправит готовый JSON с заголовком. С ключом `orders.cancelled.eu` та же привязка маршрута не даст.\n\n```java\nMessage message = MessageBuilder.withBody(json.getBytes(StandardCharsets.UTF_8))\n    .setContentType(MessageProperties.CONTENT_TYPE_JSON)\n    .setHeader(\"source\", \"api\")\n    .build();\nrabbitTemplate.send(\"orders.exchange\", \"orders.created.retail\", message);\n```",
+                "when_to_apply": "Используйте `send` для готовых байтов. Если на входе DTO, выберите `convertAndSend` с JSON-конвертером и добавьте `source` через `MessagePostProcessor`.",
+                "edge_cases": "Jackson-конвертер сериализует переданную ему JSON-строку как строковое значение. При сырой отправке добавьте `__TypeId__=order`, если получатель определяет класс по такому заголовку. Переобъявление существующей очереди с несовместимыми аргументами завершится ошибкой брокера.",
+                "related": "Binding задаёт место доставки, конвертер определяет представление тела, а publisher return выявляет отсутствие маршрута при `mandatory`. [Spring AMQP 3.2 Broker Configuration](https://docs.spring.io/spring-amqp/reference/3.2/amqp/broker-configuration.html)"
               }
             },
             {
               "order": 1,
               "label": "B",
-              "text": "Объявить `Queue`, `TopicExchange` и привязку `orders.created.#`. Отправить JSON-байты через `send(\"orders.queue\", key, message)`, указав `source=api` в свойствах сообщения.",
+              "text": "Объявить `DirectExchange(\"orders.exchange\")`, `orders.queue` и binding `orders.created.#`. Вызвать `send(\"orders.exchange\", key, message)` с JSON-байтами и `source=api`. В очередь попадёт `orders.created.retail`.",
               "correct": false,
               "sections": {
-                "what_actually": "В этом вызове первый аргумент обозначает exchange. `orders.queue` является именем очереди, поэтому брокер обнаружит обращение к несуществующему exchange.",
-                "source_of_confusion": "`JmsTemplate` принимает destination первым аргументом. У `RabbitTemplate` также есть короткие перегрузки, которые скрывают default exchange.",
-                "if_it_were_true": "Если бы первый аргумент адресовал очередь, запись прошла бы в неё без обработки привязки `orders.created.#` на `orders.exchange`.",
-                "how_it_should_be": "Передайте имя exchange первым, routing key вторым. Если нужно адресовать очередь через default exchange, передайте `\"\"` и ключ, равный имени очереди."
+                "what_actually": "Direct сравнит оба ключа с буквальной строкой `orders.created.#`. Ни одна заданная публикация не имеет этого ключа.",
+                "source_of_confusion": "Одинаковые методы построения привязок позволяют передать строку с `#` обоим типам exchange. Правило сопоставления реализует брокер.",
+                "if_it_were_true": "Если бы direct раскрывал `#`, он пропустил бы ключ `orders.created.retail` и другие ключи с тем же началом.",
+                "how_it_should_be": "Используйте direct для закрытого перечня точных ключей. Для семьи `orders.created.#` объявите topic."
               }
             },
             {
               "order": 2,
               "label": "C",
-              "text": "Объявить `Queue`, `FanoutExchange` и привязку очереди к нему. Отправить JSON-байты через `send(\"orders.exchange\", key, message)`, указав `source=api` в свойствах сообщения.",
+              "text": "Объявить `TopicExchange(\"orders.exchange\")`, `orders.queue` и binding `orders.created.#`. Вызвать `send(\"\", \"orders.queue\", message)` с JSON-байтами и `source=api`. В очередь попадёт `orders.created.retail`.",
               "correct": false,
               "sections": {
-                "what_actually": "Fanout копирует обе публикации во все привязанные очереди. Ключ `orders.cancelled.eu` попадёт в `orders.queue` вместе с `orders.created.retail`.",
-                "source_of_confusion": "На одном подходящем ключе и одной очереди fanout выглядит как topic. Различие видно только при публикации ключа, который предполагается отфильтровать.",
-                "if_it_were_true": "Если бы fanout принимал решение по шаблону, две очереди можно было бы развести по `orders.created.#` и `orders.cancelled.#` его привязками.",
-                "how_it_should_be": "Используйте fanout для рассылки каждой публикации. Когда для очереди важен шаблон ключа, настройте topic и испытайте подходящий и неподходящий ключи."
+                "what_actually": "Вызов использует встроенный direct exchange с собственной автоматической привязкой по имени очереди. Оба сообщения уйдут в `orders.queue`, поскольку указанный routing key у них теперь одинаковый.",
+                "source_of_confusion": "Сокращённая отправка в очередь удобна для тестов и может выглядеть как другой синтаксис той же настроенной маршрутизации.",
+                "if_it_were_true": "Если бы default exchange применял binding пользовательского topic, он отфильтровал бы исходную публикацию `orders.cancelled.eu`, хотя в вызове этого ключа уже нет.",
+                "how_it_should_be": "Передайте `orders.exchange` и исходный ключ события. Встроенный exchange выбирайте, когда нужен маршрут строго по имени очереди."
               }
             },
             {
               "order": 3,
               "label": "D",
-              "text": "Объявить `Queue`, `TopicExchange` и привязку `orders.created.#`. Отправить JSON-байты через `send(\"orders.exchange\", key, message)`, указав `source=api` в свойствах сообщения.",
-              "correct": true,
+              "text": "Объявить `FanoutExchange(\"orders.exchange\")`, `orders.queue` и binding к нему. Вызвать `send(\"orders.exchange\", key, message)` с JSON-байтами и `source=api`. В очередь попадёт `orders.created.retail`.",
+              "correct": false,
               "sections": {
-                "explanation": "Стартер AMQP даёт автонастроенный `RabbitTemplate`. При включённом автообъявлении `RabbitAdmin` создаёт указанные бины на брокере. Topic проверяет ключ по привязке и кладёт в очередь только подходящую публикацию. `send` принимает уже собранное AMQP-сообщение.",
-                "example": "Для JSON `{\"id\":42}` следующий вызов сохраняет форму объекта и заголовок. Если заменить ключ на `orders.cancelled.eu`, очередь не получит публикацию.\n\n```java\nMessage message = MessageBuilder.withBody(json.getBytes(StandardCharsets.UTF_8))\n    .setContentType(MessageProperties.CONTENT_TYPE_JSON)\n    .setHeader(\"source\", \"api\")\n    .build();\nrabbitTemplate.send(\"orders.exchange\", \"orders.created.retail\", message);\n```",
-                "when_to_apply": "Используйте `send`, когда JSON уже сериализован. Для `convertAndSend` с Jackson передавайте DTO и добавляйте прикладной заголовок постпроцессором.",
-                "edge_cases": "Если передать готовую JSON-строку Jackson-конвертеру, он сериализует её как строковый JSON, и получатель DTO вместо объекта увидит строку. При договорённости о типах добавьте `__TypeId__=order`. Объявление существующей очереди с несовместимыми аргументами брокер отклонит.",
-                "related": "Binding отвечает за выбор очереди, конвертер за байты, а `mandatory` с publisher returns позволяет обнаружить отсутствие маршрута. [Spring AMQP 3.2 Broker Configuration](https://docs.spring.io/spring-amqp/reference/3.2/amqp/broker-configuration.html)"
+                "what_actually": "Fanout выбирает все подключённые очереди независимо от ключа. В целевой очереди окажутся и созданный, и отменённый заказ.",
+                "source_of_confusion": "С одной очередью и одним положительным примером оба типа exchange дают одинаковый результат. Фильтр виден только на другом ключе.",
+                "if_it_were_true": "Если бы fanout применял правило `orders.created.#`, публикации с ключом отмены не попадали бы в привязанную очередь.",
+                "how_it_should_be": "Используйте fanout, когда нужна каждая публикация. Для проверки topic закрепите положительный ключ, отрицательный и границу `orders.created`, где `#` покрывает ноль сегментов."
               }
             }
           ]
@@ -251,50 +251,50 @@
             {
               "order": 0,
               "label": "A",
-              "text": "A: `topic` для буквального ключа. B: `topic` для шаблона. C: `fanout` для рассылки. D: `headers` для проверки обоих заголовков.",
-              "correct": false,
+              "text": "A: `direct` для буквального совпадения. B: `topic` для общего шаблона. C: `fanout` для копии всем очередям. D: `headers` для проверки `region` и `format`.",
+              "correct": true,
               "sections": {
-                "what_actually": "В A нужно буквальное сравнение ключа привязки даже с `*` или `#`, а topic интерпретирует их как маски, когда они занимают сегмент. Остальные назначения подходят.",
-                "source_of_confusion": "Когда в ключе привязки нет масок, topic ведёт себя похоже на direct. Такой частный случай скрывает различие с буквальным сравнением.",
-                "if_it_were_true": "Если бы topic сравнивал `orders.*.eu` буквально, публикация `orders.created.eu` не прошла бы в A. По правилам topic она подходит.",
-                "how_it_should_be": "Проверьте вход, на котором знак маски должен означать сам себя. В таком случае используйте direct, а для одного шаблона на разные ключи оставьте topic."
+                "explanation": "Direct сравнивает ключи целиком. Topic интерпретирует сегменты привязки с `*` и `#`. Fanout копирует публикацию в каждую привязанную очередь. Headers читает свойства заголовков. Для обязательного совпадения обоих заданных атрибутов укажите `x-match=all`.",
+                "example": "Binding `orders.*.eu` пропускает `orders.created.eu` и `orders.cancelled.eu`, потому что `*` покрывает один сегмент между `orders` и `eu`. `orders.cancelled.mobile.eu` не подойдёт: между ними два сегмента.",
+                "when_to_apply": "Тип выбирайте по признаку, по которому брокер должен принять решение до выдачи сообщения. Если приложение не может перенести нужные атрибуты в routing key, настройте headers bindings.",
+                "edge_cases": "Замена `orders.created.*` на `orders.created.#` пропустит и ключ `orders.created`, поскольку `#` допускает ноль сегментов. `orders2.created` не подходит к шаблону `orders.#`, так как первый сегмент другой.",
+                "related": "Встроенный exchange `\"\"` имеет тип direct и автоматически использует имя очереди как ключ. В fanout копии распределяются по очередям, потребители одной очереди продолжают конкурировать. [RabbitMQ 4.2 Exchanges](https://www.rabbitmq.com/docs/4.2/exchanges)"
               }
             },
             {
               "order": 1,
               "label": "B",
-              "text": "A: `direct` для буквального ключа. B: `topic` для шаблона. C: `fanout` для рассылки. D: `headers` для проверки обоих заголовков.",
-              "correct": true,
+              "text": "A: `topic` для буквального совпадения. B: `topic` для общего шаблона. C: `topic` для копии всем очередям. D: `topic` для проверки `region` и `format`.",
+              "correct": false,
               "sections": {
-                "explanation": "Direct сравнивает строки ключей буквально. Topic проверяет слова, разделённые точками. Fanout рассылает публикацию всем привязанным очередям, не учитывая routing key. Headers проверяет заголовки по условиям привязки. Для `region=EU` одновременно с `format=json` нужен `x-match=all`.",
-                "example": "Привязка `orders.*.eu` пропускает `orders.created.eu` и `orders.cancelled.eu`. Ключ `orders.created.mobile.eu` не пройдёт, поскольку `*` покрывает ровно одно слово.",
-                "when_to_apply": "Выбирайте тип по данным для решения до помещения сообщения в очередь. Точное имя события подходит для direct, иерархия категорий для topic, полная рассылка для fanout, набор независимых атрибутов для headers.",
-                "edge_cases": "`orders.#` пропускает и сам ключ `orders`, поскольку `#` покрывает ноль или больше слов. `orders2.created` с этим binding не совпадёт. Встроенный exchange `\"\"` имеет тип direct и автоматически связывает очередь по её имени.",
-                "related": "Fanout копирует сообщение по очередям. Потребители внутри одной обычной очереди конкурируют между собой за доставку её копии. [RabbitMQ Exchanges](https://www.rabbitmq.com/docs/exchanges)"
+                "what_actually": "Topic справится с B и может имитировать C, если каждой очереди дать binding `#`. В A спецсимвол, занимающий сегмент, будет маской, а D вообще требует проверить заголовки вместо ключа.",
+                "source_of_confusion": "Topic с `#` действительно покрывает и широкую рассылку, и более узкие шаблоны. Это создаёт впечатление, что его выразительности хватит для любых данных сообщения.",
+                "if_it_were_true": "Если бы один topic покрывал и буквальную звёздочку, и заголовки, он мог бы отбрасывать `orders.created.eu` при буквальной привязке `orders.*.eu` и различать одинаковые ключи по `format` без изменения ключа.",
+                "how_it_should_be": "Проверяйте, где лежит различающий признак. Для литерала берите direct, для шаблона topic, для всех очередей fanout, для пары заголовков headers."
               }
             },
             {
               "order": 2,
               "label": "C",
-              "text": "A: `direct` для буквального ключа. B: `direct` для шаблона. C: `fanout` для рассылки. D: `headers` для проверки обоих заголовков.",
+              "text": "A: `direct` для буквального совпадения. B: `direct` для общего шаблона. C: `direct` для копии всем очередям. D: `direct` для проверки `region` и `format`.",
               "correct": false,
               "sections": {
-                "what_actually": "B требует одной привязки с общим шаблоном. Direct сравнит `orders.*.eu` как строку и не выберет маршрут ни для `orders.created.eu`, ни для `orders.cancelled.eu`.",
-                "source_of_confusion": "Две точные direct-привязки дали бы требуемые две доставки. Это не выполняет требование применить один общий шаблон.",
-                "if_it_were_true": "Если бы direct раскрывал маски, одной строки `orders.*.eu` хватало бы и для новых событий из `eu`, которых ещё не было при настройке.",
-                "how_it_should_be": "Выберите topic и один шаблон, если события разделяют структуру ключа. Для direct перечисляйте отдельные точные ключи, когда список закрыт."
+                "what_actually": "Direct реализует A. Для B понадобились бы отдельные буквальные правила. В C привязанные очереди с другим ключом ничего не получат, а в D direct не будет читать два заголовка.",
+                "source_of_confusion": "Точным ключом можно закодировать пару атрибутов и договориться, что все очереди привязаны с одним известным ключом. Такой план меняет интерфейс издателя и ограничивает маршруты.",
+                "if_it_were_true": "Если бы точный ключ обеспечивал весь набор требований, новая публикация `orders.shipped.eu` прошла бы по единственной строке `orders.*.eu` без добавления binding.",
+                "how_it_should_be": "Выбирайте direct при равенстве готовой строки. Для новых значений внутри семейства настраивайте шаблон, а заголовки проверяйте отдельным типом exchange."
               }
             },
             {
               "order": 3,
               "label": "D",
-              "text": "A: `direct` для буквального ключа. B: `topic` для шаблона. C: `fanout` для рассылки. D: `topic` для проверки обоих заголовков.",
+              "text": "A: `headers` для буквального совпадения. B: `headers` для общего шаблона. C: `fanout` для копии всем очередям. D: `headers` для проверки `region` и `format`.",
               "correct": false,
               "sections": {
-                "what_actually": "В D признаки даны как заголовки, а topic сопоставляет только сегменты routing key. Он не читает `region` и `format` из свойств сообщения.",
-                "source_of_confusion": "Если издатель закодирует признаки в ключе вроде `EU.json`, topic действительно сможет маршрутизировать по этому ключу. Это уже другой контракт публикации.",
-                "if_it_were_true": "Если бы topic сравнивал заголовки без их переноса в ключ, два сообщения с одним routing key и разными `region` попадали бы в разные очереди по одной привязке.",
-                "how_it_should_be": "Для признаков из заголовков настройте headers с `x-match=all`. Проверьте отрицательный пример, где совпадает регион, но формат равен `xml`."
+                "what_actually": "Headers подходит к D, fanout подходит к C. В A и B условие задано для routing key. Headers выбирает маршрут по отдельным полям заголовка и не применяет правила topic к ключу.",
+                "source_of_confusion": "Значение из routing key можно продублировать в заголовках и сравнивать как атрибут. Это работает только при отдельной договорённости с издателем.",
+                "if_it_were_true": "Если бы headers разбирал routing key как часть заголовочной привязки, две отправки без пользовательских заголовков могли бы пройти B по одному условию `orders.*.eu`.",
+                "how_it_should_be": "Для ключа выбирайте direct или topic по смыслу спецсимволов. Применяйте headers с `x-match=all`, когда издатель действительно передаёт обе пары имя и значение."
               }
             }
           ]
@@ -311,50 +311,50 @@
             {
               "order": 0,
               "label": "A",
-              "text": "Подписаться через `@RabbitListener` на очередь. В `MANUAL` подтвердить успех и вернуть оба сбоя через nack. В `AUTO` учитывать настройку и тип ошибки.",
+              "text": "Читать `orders.queue` через `@RabbitListener`. В `MANUAL` дать ACK на успех и nack с requeue на оба сбоя. В `AUTO` возвращать доставку при каждом исключении.",
               "correct": false,
               "sections": {
-                "what_actually": "`basicNack` с `requeue=true` возвращает даже неисправимый заказ. При рабочем DLX отклонение без возврата завершает его обработку в основной очереди и направляет в DLQ.",
-                "source_of_confusion": "Оба сбоя выглядят одинаково на уровне исключения. Повтор полезен, только если причина может исчезнуть между попытками.",
-                "if_it_were_true": "Если бы обе ошибки требовали возврата, сообщение с неизменяемым неверным форматом могло бы многократно занимать потребителя без прогресса.",
-                "how_it_should_be": "При ручном подтверждении возвращайте временный отказ, а фатальный отклоняйте через `basicNack(tag, false, false)`. Для временных ошибок ограничьте число попыток."
+                "what_actually": "Вручную `requeue=true` вернёт и неизлечимую ошибку. В `AUTO` `AmqpRejectAndDontRequeueException` или политика контейнера могут завершить доставку без возврата.",
+                "source_of_confusion": "Возврат действительно полезен при кратком сбое БД. Обычное исключение в стандартном AMQP-контейнере также часто приводит к requeue, если не задано иное.",
+                "if_it_were_true": "Если бы `AUTO` возвращал все ошибки, исключение `AmqpRejectAndDontRequeueException` всё равно оставляло бы эту доставку в рабочей очереди.",
+                "how_it_should_be": "Разделяйте устранимые и фатальные ошибки. Для фатальной используйте `basicNack(tag, false, false)` в ручном режиме либо отклонение без возврата через контейнер."
               }
             },
             {
               "order": 1,
               "label": "B",
-              "text": "Подписаться через `@RabbitListener` на очередь. В `MANUAL` подтвердить успех, временный сбой вернуть, фатальный отклонить. В `AUTO` возвращать при любом исключении.",
-              "correct": false,
+              "text": "Читать `orders.queue` через `@RabbitListener`. В `MANUAL` дать ACK на успех, nack с requeue на временный сбой и nack без requeue на фатальный. В `AUTO` учесть настройку возврата и класс ошибки.",
+              "correct": true,
               "sections": {
-                "what_actually": "Ручные исходы подходят. В `AUTO` настройка `defaultRequeueRejected=false` меняет результат обычной ошибки. Кроме того, классификация и специальные исключения могут переопределять возврат.",
-                "source_of_confusion": "С обычным исключением и стандартным `defaultRequeueRejected=true` доставка действительно возвращается. Это поведение часто принимают за гарантию режима.",
-                "if_it_were_true": "При безусловном возврате `AmqpRejectAndDontRequeueException` не мог бы изменить исход. Этот тип как раз запрещает requeue.",
-                "how_it_should_be": "Задайте общую политику контейнера и отдельно классифицируйте фатальные случаи. Для них используйте отклонение без возврата и проверьте маршрут в DLQ."
+                "explanation": "Слушатель получает доставку из очереди. Вручную он завершает её на исходном `Channel` по тегу. `requeue=true` возвращает сообщение в рабочую очередь, `requeue=false` разрешает dead lettering по настроенному маршруту. В `AUTO` Spring подтверждает успех, а для сбоя учитывает `defaultRequeueRejected` и классификацию.",
+                "example": "Для тега `17L` на исходном канале выполните ровно одну строку по исходу. Второй параметр `false` ограничивает действие этой доставкой.\n\n```java\nchannel.basicAck(17L, false);         // успех\nchannel.basicNack(17L, false, true);  // временный сбой\nchannel.basicNack(17L, false, false); // фатальный сбой\n```",
+                "when_to_apply": "Ручной режим подходит при явном решении о подтверждении конкретной доставки. Временные requeue ограничивайте бюджетом попыток, чтобы недоступный ресурс не вызвал непрерывную работу без прогресса.",
+                "edge_cases": "Фатальная конвертация до входа в listener обрабатывается контейнером. При стандартном обработчике Spring AMQP 3.2 новая доставка с такой ошибкой может быть отклонена без requeue даже в `MANUAL`. В `NONE` брокер не ждёт клиентский ACK.",
+                "related": "Ответ listener по `replyTo` или `@SendTo` и publisher confirm относятся к другим этапам. [Spring AMQP 3.2 Exception Handling](https://docs.spring.io/spring-amqp/reference/3.2/amqp/exception-handling.html)"
               }
             },
             {
               "order": 2,
               "label": "C",
-              "text": "Подписаться через `@RabbitListener` на очередь. В `MANUAL` подтвердить успех, временный сбой вернуть, фатальный отклонить. В `AUTO` учитывать настройку и тип ошибки.",
-              "correct": true,
+              "text": "Читать `orders.queue` через `@RabbitListener`. В `MANUAL` дать ACK на успех и nack без requeue на оба сбоя. В `AUTO` отклонять без возврата при каждом исключении.",
+              "correct": false,
               "sections": {
-                "explanation": "Обработчик `MANUAL` получает `Channel` и тег доставки. ACK завершает доставку, nack с возвратом оставляет её рабочей очереди, nack без возврата отправляет её в настроенный DLX. В `AUTO` Spring подтверждает успешную обработку. При исключении контейнер учитывает `defaultRequeueRejected` и способ классификации ошибки.",
-                "example": "Для доставки `17` на её канале выберите один из вызовов. Аргумент `multiple=false` ограничивает действие одним сообщением.\n\n```java\nchannel.basicAck(17L, false);         // успех\nchannel.basicNack(17L, false, true);  // временный сбой\nchannel.basicNack(17L, false, false); // фатальный сбой\n```",
-                "when_to_apply": "Берите `MANUAL`, когда приложению нужно явно связать ACK с окончанием обработки или выбрать судьбу конкретной доставки. Для общей политики обычно хватает `AUTO` с настроенной классификацией и ограничением повтора.",
-                "edge_cases": "Если конвертация упала до вызова метода, ручной код не получит тег. Стандартный `ConditionalRejectingErrorHandler` в Spring AMQP 3.2 по умолчанию отклоняет типичные фатальные ошибки преобразования без возврата даже в `MANUAL`. Новая доставка без `x-death` попадёт в DLQ при рабочем маршруте. В `NONE` брокер не ждёт подтверждения приложения.",
-                "related": "Consumer ACK завершает выдачу сообщения из очереди. Отправка ответа по `replyTo` или `@SendTo` относится к request-reply, а publisher confirm относится к приёму публикации. [Обработка ошибок Spring AMQP 3.2](https://docs.spring.io/spring-amqp/reference/3.2/amqp/exception-handling.html)"
+                "what_actually": "Ручной nack без возврата отправит в DLQ и временно не обработанный заказ. `AUTO` может вернуть обычную ошибку, если для неё действует `defaultRequeueRejected=true`.",
+                "source_of_confusion": "Политика отказа без возврата защищает очередь от сообщений, которые всегда дают ошибку. Такой исход можно принять за значение режима подтверждения.",
+                "if_it_were_true": "Если бы `AUTO` всегда отклонял без возврата, смена `defaultRequeueRejected` с false на true не изменила бы исход обычного неклассифицированного исключения.",
+                "how_it_should_be": "Настройте судьбу временной ошибки отдельно, в том числе задержку и предел повтора. Сохраняйте терминальный DLX для исчерпанных и фатальных доставок."
               }
             },
             {
               "order": 3,
               "label": "D",
-              "text": "Подписаться через `@RabbitListener` на exchange. В `MANUAL` подтвердить успех, временный сбой вернуть, фатальный отклонить. В `AUTO` учитывать настройку и тип ошибки.",
+              "text": "Читать `orders.queue` через `@RabbitListener`. В `MANUAL` завершать три исхода возвратом из метода или исключением. В `AUTO` подтверждать передачу до вызова независимо от ошибки.",
               "correct": false,
               "sections": {
-                "what_actually": "Режимы подтверждения описаны верно, но потребитель получает доставку из очереди. Exchange принимает публикацию и выбирает маршруты, а не выдаёт сообщения клиентам.",
-                "source_of_confusion": "Издатель передаёт `orders.exchange` при отправке. При похожих аннотациях адрес публикации легко принять за адрес подписки.",
-                "if_it_were_true": "Если бы слушатель получал сообщения непосредственно из exchange, он мог бы работать без `orders.queue` и её привязки.",
-                "how_it_should_be": "Укажите `queues = \"orders.queue\"` либо объявите binding вместе с очередью в настройке слушателя. В обоих случаях брокер выдаёт доставки из очереди."
+                "what_actually": "В `MANUAL` обычный возврат из метода не заменяет `basicAck`. В `AUTO` подтверждает контейнер после успешной обработки, а при ошибке выбирает политику отклонения.",
+                "source_of_confusion": "У `AUTO` приложение не вызывает ACK вручную. Отсутствие такого вызова похоже на брокерное автоматическое подтверждение режима `NONE`.",
+                "if_it_were_true": "Если бы `MANUAL` подтверждал обычный возврат, успешный метод без вызова ACK оставил бы ноль неподтверждённых доставок на открытом канале.",
+                "how_it_should_be": "Привяжите ручное действие к тегу доставки или выберите `AUTO` и дайте контейнеру управлять ACK по исходу вызова."
               }
             }
           ]
@@ -371,50 +371,50 @@
             {
               "order": 0,
               "label": "A",
-              "text": "Указать DLX и привязать к нему DLQ. В A и B уйдёт само сообщение, в C при `drop-head` уйдёт старое, а при `reject-publish` новое будет отклонено без DLX.",
-              "correct": true,
+              "text": "Объявить `orders.dlq` по имени как резервную очередь. В A и B уйдёт исходное сообщение, при `drop-head` уйдёт старое, при `reject-publish` новая публикация будет отклонена без DLX.",
+              "correct": false,
               "sections": {
-                "explanation": "RabbitMQ перепубликует в DLX доставку, исключённую из исходной очереди из-за reject без возврата, TTL сообщения или вытеснения. Для DLQ нужны существующий exchange и совпадающая привязка. У classic queue режим `reject-publish` оставляет старые сообщения на месте и отклоняет новую публикацию.",
-                "example": "В отдельном vhost настройте для `orders.queue` параметры ниже и привяжите DLQ к direct exchange `dlx` по ключу `orders.dlq`. Проверьте ветки на чистых очередях. Отклонение без requeue даёт `x-death.reason=rejected`. Один заказ без потребителя за 60 секунд даёт `expired`. Три публикации до истечения TTL вытесняют первую с причиной `maxlen`, в рабочей очереди остаются вторая и третья.\n\n```text\nx-dead-letter-exchange = dlx\nx-dead-letter-routing-key = orders.dlq\nx-message-ttl = 60000\nx-max-length = 2\nx-overflow = drop-head\n```",
-                "when_to_apply": "Используйте DLQ для отдельного разбора истёкших и неисправимых сообщений. Читайте причину и счётчик из `x-death`. Политики брокера подходят, когда эти параметры нужно менять без переобъявления очереди с другими аргументами.",
-                "edge_cases": "Без переопределения ключа брокер использует исходные ключи. Для `orders.created.eu` привязка direct DLX только на `orders.dlq` не сработает. При `reject-publish` третья публикация даст nack при включённых confirms. У classic queue `reject-publish-dlx` дополнительно направляет новую отклонённую публикацию в DLX. Quorum queue этот overflow не поддерживает, но при нужной настройке допускает at-least-once dead lettering.",
-                "related": "Лимит длины считает готовые к доставке сообщения. Publisher confirm помогает обнаружить отказ новой публикации, а `x-death` описывает исключение сообщения из очереди. Само наличие пути к DLQ не гарантирует доставку при сбое целевой очереди. [RabbitMQ 4.2 DLX](https://www.rabbitmq.com/docs/4.2/dlx) и [лимит очереди](https://www.rabbitmq.com/docs/4.2/maxlength)"
+                "what_actually": "RabbitMQ не связывает очереди по суффиксу. Без параметра или политики DLX на рабочей очереди указанные исключения не попадут в `orders.dlq`.",
+                "source_of_confusion": "Автоматизация проекта может объявлять DLX и bindings по соглашению об именах. В брокере связь появляется от этих операций.",
+                "if_it_were_true": "Если бы одного имени хватало, создание `orders.dlq` без изменения рабочей очереди или exchange перенаправило бы туда отказ с `requeue=false`.",
+                "how_it_should_be": "Сначала задайте DLX на источнике, затем проверьте объявление exchange, привязку получателя и ключ для dead lettering."
               }
             },
             {
               "order": 1,
               "label": "B",
-              "text": "Указать DLX и привязать к нему DLQ. В A и B уйдёт само сообщение, в C при `drop-head` и `reject-publish` вытеснится старое.",
+              "text": "Указать DLX на рабочей очереди и привязать к нему DLQ. В A уйдёт исходное сообщение, в B оно истечёт без DLX, а при обоих overflow в DLQ уйдёт новая публикация.",
               "correct": false,
               "sections": {
-                "what_actually": "`drop-head` действительно вытесняет старое сообщение. У classic queue режим `reject-publish` сохраняет уже накопленные записи и отклоняет новую публикацию без dead lettering.",
-                "source_of_confusion": "Оба режима настроены на один лимит, поэтому общее условие переполнения легко принять за одинаковое правило удаления.",
-                "if_it_were_true": "При одинаковом вытеснении очередь с лимитом два оставила бы №2 и №3 в обоих режимах. С `reject-publish` останутся №1 и №2.",
-                "how_it_should_be": "Выбирайте `reject-publish` для сохранения накопленных заданий. Включите confirms, чтобы издатель увидел отказ. Если необходимо ещё и направить новую отклонённую запись в DLX, у classic queue есть `reject-publish-dlx`."
+                "what_actually": "TTL сообщения входит в причины dead lettering. `drop-head` отправляет старую запись, а `reject-publish` отказывает новой до исключения записи из очереди и без DLX.",
+                "source_of_confusion": "Истечение TTL заметно как исчезновение сообщения, а переполнение видно в момент новой публикации. Момент события не обязательно совпадает с тем, какую запись брокер исключит.",
+                "if_it_were_true": "Если бы при обоих overflow уходила новая публикация, очередь с лимитом две записи после M1–M3 сохраняла бы M1/M2 и имела M3 в DLQ даже с `drop-head`.",
+                "how_it_should_be": "Проверяйте три причины отдельно по ID и `x-death`. Лимит очереди и TTL отдельных сообщений не следует смешивать с `x-expires`, истечением самой очереди."
               }
             },
             {
               "order": 2,
               "label": "C",
-              "text": "Указать DLX и привязать к нему DLQ. В A уйдёт отклонённое сообщение, в B истёкшее удалится, в C `drop-head` вытеснит старое, а `reject-publish` отклонит новое.",
-              "correct": false,
+              "text": "Указать DLX на рабочей очереди и привязать к нему DLQ. В A и B уйдёт исходное сообщение, при `drop-head` уйдёт старое, при `reject-publish` новая публикация будет отклонена без DLX.",
+              "correct": true,
               "sections": {
-                "what_actually": "Истечение TTL самого сообщения служит причиной dead lettering. При рабочем DLX и подходящем ключе сообщение из B появится в DLQ с причиной `expired`.",
-                "source_of_confusion": "TTL часто действительно приводит к исчезновению сообщения из рабочей очереди. Когда DLX отсутствует, получатель не видит отдельной доставки и воспринимает это как единственный исход.",
-                "if_it_were_true": "Если бы истёкшие сообщения всегда отбрасывались, очередь задержки на TTL и DLX не могла бы возвращать их в обработку.",
-                "how_it_should_be": "Для истечения сообщения настройте TTL и путь через DLX, проверьте `x-death`. Отдельно различайте истечение самой очереди по `x-expires`, при котором её сообщения по этому правилу в DLX не переходят."
+                "explanation": "RabbitMQ убирает доставку после отказа с `requeue=false`, истечения её TTL или вытеснения старой записи. Брокер перепубликует исключённую запись через DLX, а тот сопоставит ключ с привязкой. У classic queue `reject-publish` оставляет прежние записи и отклоняет новую публикацию.",
+                "example": "Свяжите `orders.dlq` с direct exchange `dlx` по ключу `orders.dlq` и задайте одноимённые `x-dead-letter-exchange` и `x-dead-letter-routing-key` на рабочей очереди соответственно как `dlx` и `orders.dlq`. При лимите в две готовые записи и трёх публикациях M1–M3 без потребления, до истечения TTL, `drop-head` оставит M2/M3 и переместит M1 с причиной `maxlen`. Отдельные опыты с отказом и с TTL покажут `rejected` и `expired`.",
+                "when_to_apply": "Используйте очередь разбора для истёкших и фатальных доставок. Диагностируйте причину по `x-death`. Политики брокера полезны, когда DLX должен меняться без переобъявления очереди.",
+                "edge_cases": "Без отдельного ключа RabbitMQ использует исходные routing keys. При `reject-publish` и confirms издатель третьей записи увидит `nack`. У classic queue `reject-publish-dlx` дополнительно отправит отклонённую новую запись в DLX, у quorum queue этот overflow недоступен.",
+                "related": "Лимит `x-max-length` считает готовые записи. Рабочая привязка определяет маршрут, а гарантия доставки при сбое приёмника зависит от режима dead lettering, например отдельно настроенного at-least-once для quorum queue. [RabbitMQ 4.2 DLX](https://www.rabbitmq.com/docs/4.2/dlx), [Queue Length Limit](https://www.rabbitmq.com/docs/4.2/maxlength)"
               }
             },
             {
               "order": 3,
               "label": "D",
-              "text": "Объявить `orders.dlq` как резервную очередь. A, B и вытеснение при `drop-head` уйдут туда по имени, а `reject-publish` отклонит новое сообщение.",
+              "text": "Указать DLX на рабочей очереди и привязать к нему DLQ. В A сообщение вернётся к слушателю, в B уйдёт в DLQ, а при обоих overflow туда уйдёт старая запись.",
               "correct": false,
               "sections": {
-                "what_actually": "Суффикс `.dlq` не даёт очереди специальных свойств. Исходная очередь должна указать DLX, а обменник должен иметь маршрут до `orders.dlq`.",
-                "source_of_confusion": "Имя отражает назначение очереди по соглашению приложения. В некоторых системах ресурсы действительно создаёт автоматизация и связь выглядит неявной.",
-                "if_it_were_true": "Если бы имени хватало, создание `orders.dlq` меняло бы исход `basicReject` у `orders.queue` без политики и без изменения привязок.",
-                "how_it_should_be": "Создайте DLX и binding, укажите DLX на исходной очереди. Сопоставьте ключ dead lettering с привязкой целевой очереди."
+                "what_actually": "Отказ с `requeue=false` делает A кандидатом на DLX. В `reject-publish` старые записи остаются, брокер отказывает новой публикации.",
+                "source_of_confusion": "`basicNack` выглядит одинаково при двух значениях `requeue`. У обоих overflow тоже один порог, хотя реакция на достижение порога разная.",
+                "if_it_were_true": "Если бы A возвращалась, можно было бы получить отклонённый ID из рабочей очереди без новой публикации даже после `requeue=false`. При рабочем маршруте он появляется в DLQ.",
+                "how_it_should_be": "Выбирайте requeue для повторной обработки и dead lettering для окончательного отказа. Сравнивайте `drop-head` и `reject-publish` по составу обеих очередей."
               }
             }
           ]
@@ -431,50 +431,50 @@
             {
               "order": 0,
               "label": "A",
-              "text": "В A JPA фиксирует и запись, и JMS-сессию, поэтому повтора после коммита БД не будет. В B коммит AMQP отдельный и может завершиться ошибкой после БД.",
+              "text": "В A JPA включает JMS-сессию и подтверждает доставку вместе с записью. В B JPA включает AMQP-канал и фиксирует публикацию вместе с записью. После коммита БД отдельного сбоя брокера не будет.",
               "correct": false,
               "sections": {
-                "what_actually": "В A `JpaTransactionManager` управляет БД, а контейнер владеет локальной JMS-сессией. После коммита JPA и до JMS commit остаётся возможность повторной доставки.",
-                "source_of_confusion": "`@Transactional` стоит на методе слушателя, поэтому кажется, что она охватывает и действия JMS-контейнера вокруг него.",
-                "if_it_were_true": "Если бы JPA фиксировала оба ресурса атомарно, уже сохранённый заказ не пришёл бы повторно из-за сбоя между двумя коммитами.",
-                "how_it_should_be": "Для локальных транзакций сохраните ключ обработки с заказом в одной БД-транзакции. Для общей транзакции JMS и БД потребовались бы XA-совместимые ресурсы и JTA."
+                "what_actually": "`JpaTransactionManager` управляет БД. JMS-сессией управляет слушательский контейнер, а транзакция RabbitMQ локальна для канала. В обоих сценариях остаётся граница между коммитами.",
+                "source_of_confusion": "Один метод и одна аннотация выглядят как общая транзакционная область. Общий вызов не подключает другой ресурс к протоколу совместной фиксации.",
+                "if_it_were_true": "Если бы оба коммита были атомарны, после успешной записи заказа в A получение уже было бы зафиксировано, а в B транзакционный канал уже зафиксировал бы публикацию.",
+                "how_it_should_be": "Для JMS и БД проверьте наличие двух XA-ресурсов и JTA, если нужна общая фиксация. Для RabbitMQ спроектируйте outbox и восстановление публикации."
               }
             },
             {
               "order": 1,
               "label": "B",
-              "text": "В A JPA и JMS фиксируются отдельно, поэтому возможна повторная доставка. В B `channelTransacted` подключает RabbitMQ к двухфазному коммиту JPA.",
+              "text": "В A JMS-сессия сначала подтверждает сообщение, затем JPA сохраняет заказ. В B вызов шаблона сначала фиксирует канал, затем коммитится JPA. После коммита БД оба действия брокера уже завершены.",
               "correct": false,
               "sections": {
-                "what_actually": "У AMQP 0-9-1 транзакция локальна для канала. Spring синхронизирует её завершение с активной внешней транзакцией, но коммит канала остаётся отдельной операцией после БД.",
-                "source_of_confusion": "У обоих ресурсов есть операция commit и приложение использует одну внешнюю аннотацию `@Transactional`. Это похоже на единое управление без общего протокола принятия решения.",
-                "if_it_were_true": "При настоящем двухфазном коммите координатор восстанавливал бы общее решение по обоим ресурсам. Локальный `tx.commit` такой возможности не даёт.",
-                "how_it_should_be": "Если намерение отправить событие должно сохраниться вместе с заказом, запишите его в outbox той же БД. Издатель повторяет публикацию и учитывает подтверждение брокера."
+                "what_actually": "В A контейнер коммитит транзакционную сессию после успешного выхода из обработчика через JPA-прокси. В B вызов публикации находится внутри метода, а коммит синхронизированного канала идёт после БД.",
+                "source_of_confusion": "Порядок строк программы показывает вызов API, а не порядок коммитов. Это особенно заметно у `convertAndSend` внутри транзакции.",
+                "if_it_were_true": "Если бы брокер фиксировался первым, падение сразу после успешного коммита БД уже не могло бы прервать следующий коммит JMS или AMQP, поскольку он был бы в прошлом.",
+                "how_it_should_be": "Запишите временную шкалу отдельно для вызова, JPA commit и broker commit. Проверьте сбой между последними двумя событиями."
               }
             },
             {
               "order": 2,
               "label": "C",
-              "text": "В A и B ресурсы фиксируются отдельно, но брокер завершает работу первым. Поэтому после коммита БД сбоя подтверждения JMS или публикации AMQP уже быть не может.",
+              "text": "В A JMS и JPA коммитятся раздельно, а в B канал фиксируется сам внутри `convertAndSend`. После коммита БД A ещё может повториться, тогда как в B исход публикации уже определён.",
               "correct": false,
               "sections": {
-                "what_actually": "В A JMS commit происходит после выхода слушателя из вызова через JPA-прокси. В B отправка выполняется внутри метода, но коммит синхронизированного канала отложен до завершения внешней транзакции.",
-                "source_of_confusion": "В коде вызов шаблона стоит раньше выхода из транзакционного метода. Успешный возврат из вызова шаблона легко принять за завершение AMQP commit.",
-                "if_it_were_true": "Если бы брокер обязательно фиксировался первым, доставка могла бы завершиться либо событие стать видимым ещё до неудачного коммита базы. Для заданного порядка характерно обратное окно.",
-                "how_it_should_be": "Размечайте отдельно вызов операции и момент коммита каждого ресурса. Проверяйте повтор JMS после записи и возможность восстановления публикации после ошибки канала."
+                "what_actually": "A допускает повтор после записи. В B активная транзакция Spring на том же потоке удерживает синхронизированный Rabbit-ресурс до завершения JPA. Возврат шаблона не доказывает успешный коммит канала.",
+                "source_of_confusion": "В отдельном вызове без внешней транзакции шаблон действительно сам завершает канал. При переносе публикации внутрь транзакционного сервиса эта граница меняется.",
+                "if_it_were_true": "Если бы шаблон фиксировал канал прямо внутри вызова, к моменту возврата `convertAndSend` транзакция канала уже завершилась бы даже до коммита заказа.",
+                "how_it_should_be": "Проверяйте наличие активной внешней синхронизации. Для обнаружения сбоя после JPA commit используйте захват ошибки `afterCompletion` или отдельный издатель из outbox."
               }
             },
             {
               "order": 3,
               "label": "D",
-              "text": "В A JPA и JMS фиксируются отдельно, поэтому доставка может повториться. В B канал AMQP синхронизирован с JPA, но его отдельный коммит может завершиться ошибкой после БД.",
+              "text": "В A JPA и JMS фиксируются отдельно, и заказ может прийти снова после коммита БД. В B транзакция канала завершится отдельно после JPA, поэтому при отказе запись останется, а исход публикации может быть неизвестен.",
               "correct": true,
               "sections": {
-                "explanation": "`sessionTransacted` охватывает приём и операции той же JMS-сессии. JPA фиксирует изменения в БД. В B `channelTransacted=true` откладывает завершение канала до конца внешней транзакции на том же потоке. Ошибка AMQP commit в `afterCompletion` не откатит уже сохранённый заказ и по умолчанию может остаться в логе при нормальном возврате вызывающему коду.",
-                "example": "В A заказ 42 сохранился до обрыва на JMS commit, и следующая доставка обнаружит существующую запись. В B после успешного коммита БД обрыв на Rabbit commit оставляет исход отправки неизвестным. Для диагностики включите `ConnectionFactoryUtils.enableAfterCompletionFailureCapture(true)` при запуске. В том же потоке после возврата из прокси, когда внешняя транзакция уже завершилась, вызовите `ConnectionFactoryUtils.checkAfterCompletion()`. При захваченной ошибке получите `AfterCompletionFailedException`, заказ при этом сохранён.",
-                "when_to_apply": "Для входящей JMS-доставки храните ключ обработки в транзакции с изменением заказа. Для исходящей AMQP-публикации используйте outbox, если даже сбой процесса между коммитами не должен стирать намерение отправки.",
-                "edge_cases": "Без активной внешней транзакции шаблон сам завершает локальную транзакцию канала. Publisher confirms и транзакционный режим несовместимы на канале. Если нужны оба режима, объявите отдельные шаблоны с подходящими фабриками и внедряйте их по имени. Собственный `RabbitTemplate` может заменить автонастроенный бин Boot.",
-                "related": "Outbox связывает событие с БД-изменением. Издатель может упасть после отправки до отметки о ней, поэтому потребителю нужен стабильный идентификатор события и идемпотентность. [Spring AMQP 3.2 Transactions](https://docs.spring.io/spring-amqp/reference/3.2/amqp/transactions.html)"
+                "explanation": "В A контейнер ведёт транзакцию приёма и операций той же JMS-сессии, а JPA управляет записью в БД. Прокси завершает JPA до коммита контейнера. В B Spring синхронизирует транзакционный канал на том же потоке с JPA. Ошибка AMQP commit в `afterCompletion` не отменяет уже сделанный коммит БД.",
+                "example": "В A запишите заказ 42 и оборвите JMS-подключение до удачного коммита сессии. При повторе обработчик встретит запись 42. В B при ошибке завершения канала включите `ConnectionFactoryUtils.enableAfterCompletionFailureCapture(true)` при старте. В вызывающем потоке после завершения внешнего прокси вызовите `ConnectionFactoryUtils.checkAfterCompletion()`. Если сбой захвачен, она выбросит `AfterCompletionFailedException`, а запись 42 останется.",
+                "when_to_apply": "Храните признак обработки входящего ID в одной транзакции с изменением БД. Для обязательной исходящей публикации храните намерение отправить событие в outbox вместе с записью заказа.",
+                "edge_cases": "Без внешней транзакции шаблон завершит канал в рамках операции. Включайте confirms на отдельном нетранзакционном канале. По умолчанию ошибка AMQP commit в `afterCompletion` может остаться в логе при нормальном возврате метода.",
+                "related": "XA и JTA с совместимыми ресурсами могут координировать JMS и БД. Для RabbitMQ outbox связывает намерение с коммитом БД, а возможные дубли публикации требует обрабатывать по ID. [Spring AMQP 3.2 Transactions](https://docs.spring.io/spring-amqp/reference/3.2/amqp/transactions.html)"
               }
             }
           ]
@@ -491,50 +491,50 @@
             {
               "order": 0,
               "label": "A",
-              "text": "A получит `ack`, B получит `NO_ROUTE` и затем `nack`. Оба результата описывают публикацию, исход обработки потребителем проверяется отдельно.",
+              "text": "A попадёт в очередь и получит `ack` без return. B попадёт в ту же очередь и получит `ack` без return. Ни один confirm не показывает исход обработки потребителем.",
               "correct": false,
               "sections": {
-                "what_actually": "Для B отсутствие маршрута приводит к `basic.return`, но брокер успешно завершает обработку самой публикации и даёт `ack`. A тоже получает `ack`, её очередь приняла.",
-                "source_of_confusion": "Для приложения ошибка маршрутизации означает неуспех, поэтому естественно ожидать отрицательный confirm. Протокол различает итог маршрута и confirm.",
-                "if_it_were_true": "Если бы B всегда давала nack, издатель мог бы обнаружить отсутствие маршрута по одному значению `ack=false`. Здесь это значение скорее указало бы на другой отказ.",
-                "how_it_should_be": "Проверяйте return даже при положительном confirm. В заданной топологии сочетание `ack` и отсутствия return отличает принятую публикацию A от немаршрутизированной B."
+                "what_actually": "В заданном topic очередь принимает только A. B с префиксом `orders.deleted` не совпадает с binding, поэтому получает return перед положительным confirm.",
+                "source_of_confusion": "При одной привязке легко принять exchange за рассылку без проверки ключа. Этот прогноз возможен с другим типом exchange.",
+                "if_it_were_true": "Если бы обе публикации маршрутизировались по заданной привязке, в опыте без потребителей можно было бы прочитать два ID, а у B после confirm `getReturned()` был бы пустым.",
+                "how_it_should_be": "Для проверки модели измените только тип exchange на `fanout` в отдельном vhost, сохранив имена, привязку, флаги, ключи и пустую очередь с местом для обеих записей. Тогда A и B получат `ack` без return и оба ID будут в очереди."
               }
             },
             {
               "order": 1,
               "label": "B",
-              "text": "A получит `ack` без возврата, B получит `NO_ROUTE`, затем `ack`. Оба результата описывают публикацию, исход обработки потребителем проверяется отдельно.",
+              "text": "A попадёт в очередь и получит `ack` без return. B не попадёт в очередь и получит `NO_ROUTE` перед `ack`. Ни один confirm не показывает исход обработки потребителем.",
               "correct": true,
               "sections": {
-                "explanation": "Exchange направляет A по `orders.created.#`, и очередь принимает сообщение. B не маршрутизируется, поэтому с `mandatory` RabbitMQ отсылает `basic.return` до положительного confirm. Режим correlated связывает сигналы отправки с переданным `CorrelationData`.",
-                "example": "Передайте отдельные `CorrelationData(\"42-create\")` и `CorrelationData(\"42-delete\")`. После завершения соответствующих future у A будет положительный confirm без возвращённого сообщения, у B положительный confirm и `getReturned()` с `NO_ROUTE`. Это можно увидеть даже при выключенном потребителе.",
-                "when_to_apply": "Используйте confirm и return вместе, когда нужно обнаружить и отказ брокера, и ошибку маршрута. Результат бизнес-обработки получайте отдельно, например коррелированным событием об обработке заказа.",
-                "edge_cases": "При рабочем alternate exchange с запасной очередью B могла бы получить один `ack`. Если очередь для A заполнена и использует `reject-publish`, A получит `nack`. Несуществующий exchange даёт ошибку канала. Потеря связи до confirm оставляет исход неизвестным, а повтор может создать дубликат.",
-                "related": "Consumer ACK относится к доставке из очереди. Publisher confirm сообщает о стороне публикации, включая принятие очередями по правилам их типа, и не ждёт выполнения обработчика. [RabbitMQ 4.2 Confirms](https://www.rabbitmq.com/docs/4.2/confirms) и [Alternate Exchanges](https://www.rabbitmq.com/docs/4.2/ae)"
+                "explanation": "Topic сравнивает ключ с `orders.created.#`. Для A маршрут и приём очередью успешны. Для B подходящих очередей нет, поэтому `mandatory` требует `basic.return`, а брокер подтверждает корректное завершение обработки публикации положительным confirm. `CorrelationData` связывает эти сигналы с конкретной попыткой.",
+                "example": "В свежей пустой очереди с отключённым listener запустите два вызова метода ниже с `(\"A\", \"orders.created.eu\")` и `(\"B\", \"orders.deleted.eu\")`. Дождитесь обоих future и проверьте ID сообщений в очереди. Ожидается `A true none`, `B true NO_ROUTE` и в очереди только A.\n\n```java\nstatic CorrelationData send(RabbitTemplate t, String id, String key) {\n    var data = new CorrelationData(id);\n    t.convertAndSend(\"orders.exchange\", key, \"probe\", m -> {\n        m.getMessageProperties().setMessageId(id);\n        return m;\n    }, data);\n    return data;\n}\nstatic void report(CorrelationData data) throws Exception {\n    var confirm = data.getFuture().get(10, TimeUnit.SECONDS);\n    var returned = data.getReturned();\n    System.out.printf(\"%s %s %s%n\", data.getId(), confirm.isAck(),\n        returned == null ? \"none\" : returned.getReplyText());\n}\n```",
+                "when_to_apply": "Собирайте отдельно результаты confirm и return, чтобы отличить ошибку приёма брокером от отсутствия маршрута. Ждите future с пределом, а бизнес-эффект проверяйте по событиям или хранилищу потребителя.",
+                "edge_cases": "При alternate exchange с рабочим маршрутом для B она может попасть в запасную очередь. Если в исходной очереди закончилось место и задан `reject-publish`, маршрутизируемая A может получить `nack`. При разрыве связи до confirm считайте исход неизвестным и учитывайте дубли при повторе.",
+                "related": "Publisher confirm относится к публикации, ACK потребителя к доставке. Для Spring AMQP 3.2 при подтверждённом return он уже доступен через `getReturned()` к завершению future с `ack`. [Spring AMQP 3.2 Confirms and Returns](https://docs.spring.io/spring-amqp/reference/3.2/amqp/template.html#template-confirms), [RabbitMQ 4.2 Confirms](https://www.rabbitmq.com/docs/4.2/confirms)"
               }
             },
             {
               "order": 2,
               "label": "C",
-              "text": "A и B получат `ack` без возврата, поскольку exchange принял обе публикации. Результаты обработки потребителем проверяются отдельно.",
+              "text": "A попадёт в очередь и получит `ack` без return после consumer ACK. B не попадёт в очередь и сразу получит `nack` без return. Confirm для A показывает завершение обработки.",
               "correct": false,
               "sections": {
-                "what_actually": "B не проходит привязку, запасного маршрута нет. `mandatory` требует вернуть её издателю с `NO_ROUTE`, сохраняя положительный confirm при отсутствии внутреннего сбоя.",
-                "source_of_confusion": "Без `mandatory` брокер мог бы подтвердить обе публикации без возврата. В заданном случае включён именно флаг, который различает их.",
-                "if_it_were_true": "Если бы флаг не влиял на B, издатель не увидел бы разницы между опечаткой в routing key и подходящим ключом в этой топологии.",
-                "how_it_should_be": "Регистрируйте publisher returns и используйте `mandatory` для нужных отправок. Сопоставляйте return с исходной попыткой и проверяйте конфигурацию маршрутов."
+                "what_actually": "Confirm для A может прийти при остановленном listener. RabbitMQ отправляет B `NO_ROUTE` и затем `ack`, потому что обработал публикацию без внутренней ошибки.",
+                "source_of_confusion": "Слово ACK встречается на обеих сторонах очереди, а отсутствие маршрута выглядит как отказ самой публикации. Протокол держит эти сигналы независимыми.",
+                "if_it_were_true": "Если бы A ждала обработчика, выключенный listener удерживал бы её future незавершённым. Если бы B завершалась только `nack`, `getReturned()` оставался бы пустым и у неё.",
+                "how_it_should_be": "Разделите приём публикации, выбор маршрута и обработку. Бизнес-успех подтверждайте отдельным сигналом по ID, а для маршрута разбирайте return даже при `ack`."
               }
             },
             {
               "order": 3,
               "label": "D",
-              "text": "A получит `ack` после ACK потребителя, B получит `NO_ROUTE` и `ack` сразу. Для A отдельное подтверждение бизнес-обработки уже не нужно.",
+              "text": "A попадёт в очередь и получит `ack` без return. B не попадёт в очередь и получит `NO_ROUTE` вместо confirm. Сигналы подтверждают результат маршрутизации, исход обработки проверяется отдельно.",
               "correct": false,
               "sections": {
-                "what_actually": "RabbitMQ подтверждает A, когда публикация принята согласно правилам очереди. Запуск обработчика и подтверждение доставки не нужны, чтобы получить этот confirm.",
-                "source_of_confusion": "Оба участника используют термины ack и nack. Они относятся к разным сообщениям протокола и разным участкам доставки.",
-                "if_it_were_true": "Если бы издательский ACK ждал потребителя, при остановленном listener future отправки оставался бы незавершённым даже после принятия A очередью.",
-                "how_it_should_be": "При необходимости введите отдельное наблюдаемое подтверждение эффекта, например событие `order.processed` по ID заказа. Издательский confirm используйте для решения об отправке."
+                "what_actually": "Return не закрывает publisher confirm. Для B брокер отправляет оба кадра, а Spring сохраняет возвращённое сообщение и завершает future с положительным confirm.",
+                "source_of_confusion": "Успех и ошибка в прикладном API часто представлены двумя взаимоисключающими результатами. Здесь одно событие описывает маршрут, а другое подтверждает обработку публикации брокером.",
+                "if_it_were_true": "Если бы return заменял confirm, для B пришёл бы `basic.return` без последующего `basic.ack` по номеру этой публикации.",
+                "how_it_should_be": "Собирайте два признака для каждого `CorrelationData`. В этой топологии `ack` с return отличает B от A, а отсутствие confirm при таймауте оставляет исход неизвестным."
               }
             }
           ]
@@ -551,50 +551,50 @@
             {
               "order": 0,
               "label": "A",
-              "text": "Ответы сопоставит корреляция `RabbitTemplate`, адресом по умолчанию станет Direct Reply-To. Сам `convertSendAndReceive` после пяти секунд без ответа вернёт `null`.",
-              "correct": true,
+              "text": "Сопоставить ответы по порядку запросов и вернуть их по `replyTo` через Direct Reply-To. Ответ B завершит ожидание A, если придёт первым. Сам вызов без ответа за пять секунд вернёт `null`.",
+              "correct": false,
               "sections": {
-                "explanation": "В синхронном вызове шаблон задаёт `replyTo` и связывает ожидающий вызов с идентификатором корреляции. Брокер с поддержкой Direct Reply-To использует псевдоочередь `amq.rabbitmq.reply-to`. Spring отправляет возвращённое слушателем значение по адресу запроса. Когда ответ не пришёл в срок, шаблон завершает ожидание без результата.",
-                "example": "Заказ 42 относится к A, заказ 43 к B. Если ответ B пришёл первым, он завершит ожидание для заказа 43. Когда в пять секунд истекает ожидание A, `convertSendAndReceive` возвращает `null`. Обёртка `requestOrder` из примера превращает его в `IllegalStateException`. Это третья граница наряду с `AsyncRabbitTemplate`, чей future при `receiveTimeout=5000` завершится `AmqpReplyTimeoutException`.",
-                "when_to_apply": "Синхронный RPC подходит, если клиенту нужен короткий немедленный результат. При повторе запроса после таймаута передайте тот же ключ бизнес-операции и дедуплицируйте эффект на стороне сервиса.",
-                "edge_cases": "Direct Reply-To доставляет ответ at-most-once и не хранит его при разрыве соединения. Для фиксированного `replyAddress` нужен соответствующий reply listener. Немаршрутизируемый запрос при `mandatory`, включённых returns и отсутствии своего `ReturnsCallback` может завершиться `AmqpMessageReturnedException` раньше таймаута.",
-                "related": "`correlationId` связывает ответ с конкретным ожидающим вызовом. Ключ бизнес-операции позволяет распознать и новый вызов после потери ответа. [Spring AMQP 3.2 Request/Reply](https://docs.spring.io/spring-amqp/reference/3.2/amqp/request-reply.html)"
+                "what_actually": "Шаблон ищет ожидающий вызов по корреляции, поэтому ответ B не завершает A. При истечении срока для A его синхронный вызов возвращает `null`.",
+                "source_of_confusion": "Если одновременно выполняется один запрос, порядок и корреляция дают одинаковое наблюдение. Ошибка видна лишь при нескольких ожидающих вызовах.",
+                "if_it_were_true": "Если бы ответы раздавались в порядке постановки ожиданий, первый ответ B дал бы вызову A данные заказа B.",
+                "how_it_should_be": "Проверяйте два параллельных запроса с обратным порядком ответов. Сопоставляйте ответ с вернувшим его вызовом, а не с первым свободным потоком."
               }
             },
             {
               "order": 1,
               "label": "B",
-              "text": "Ответы сопоставит порядок прихода к `RabbitTemplate`, адресом по умолчанию станет Direct Reply-To. Сам `convertSendAndReceive` после пяти секунд без ответа вернёт `null`.",
-              "correct": false,
+              "text": "Сопоставить ответы по корреляции `RabbitTemplate` и вернуть их по `replyTo` через Direct Reply-To. Ответ B завершит ожидание B даже раньше A. Сам вызов без ответа за пять секунд вернёт `null`.",
+              "correct": true,
               "sections": {
-                "what_actually": "Таймаут и адрес указаны верно. Ответы могут прийти в любом порядке, поэтому шаблон сопоставляет полученное сообщение с конкретным ожиданием по корреляции.",
-                "source_of_confusion": "При одном запросе в полёте первый ответ обычно относится к единственному ожиданию. Ошибка становится видна, когда запросов несколько.",
-                "if_it_were_true": "Если бы ответы раздавались в порядке прихода, быстрый ответ на B мог бы завершить ожидание A и вернуть результат чужого заказа.",
-                "how_it_should_be": "Сохраняйте идентификатор корреляции при отправке ответа. В самописном RPC храните ожидающий вызов по уникальному идентификатору и удаляйте его после ответа или таймаута."
+                "explanation": "Шаблон ставит адрес ответа и связывает корреляцию с ожидающим вызовом. На поддерживающем брокере адрес по умолчанию использует `amq.rabbitmq.reply-to`, без обычной очереди. Метод listener возвращает результат, который адаптер отправляет по адресу запроса. Таймаут завершает синхронное ожидание без результата.",
+                "example": "Запустите два параллельных `convertSendAndReceive(\"\", \"orders.requests\", request)` с совместимым конвертером. Задайте тестовые задержки: ответ B через две секунды, A через шесть, при коммите обоих заказов до отправки ответов. B возвращает свой DTO, вызов A возвращает `null` через пять секунд, а отдельный запрос к БД видит оба заказа.",
+                "when_to_apply": "Используйте синхронный запрос, если клиенту нужен результат в пределах короткого ожидания. Для повтора после таймаута давайте сервису тот же ID операции и проверяйте идемпотентность отдельно от корреляции.",
+                "edge_cases": "Обёртка может превратить `null` в `IllegalStateException`. `AsyncRabbitTemplate` при таком `receiveTimeout` завершит future с `AmqpReplyTimeoutException`. При `mandatory` и returns, без собственного `ReturnsCallback`, отсутствие маршрута даёт `AmqpMessageReturnedException`. Direct Reply-To доставляет ответы at-most-once.",
+                "related": "Корреляция различает ожидания в рамках RPC, ключ операции переживает повторный запрос. Для обычного фиксированного reply destination нужен соответствующий listener, для временных очередей есть `setUseTemporaryReplyQueues(true)`. [Spring AMQP 3.2 Request/Reply](https://docs.spring.io/spring-amqp/reference/3.2/amqp/request-reply.html)"
               }
             },
             {
               "order": 2,
               "label": "C",
-              "text": "Ответы сопоставит корреляция `RabbitTemplate`, адресом по умолчанию станет Direct Reply-To. Сам `convertSendAndReceive` после пяти секунд без ответа выбросит исключение.",
+              "text": "Сопоставить ответы по отдельным временным очередям, которые шаблон объявляет по умолчанию. Ответ B завершит ожидание B. Сам вызов без ответа за пять секунд выбросит исключение таймаута.",
               "correct": false,
               "sections": {
-                "what_actually": "В заданном синхронном API истечение времени ожидания даёт `null`. Бизнес-обёртка может выбросить исключение, а async-шаблон использует иной контракт future.",
-                "source_of_confusion": "Разработчик часто видит только вызов `requestOrder` или `get` на future. Их поведение легко приписать методу библиотеки.",
-                "if_it_were_true": "Если бы синхронный шаблон выбрасывал исключение на обычном таймауте, проверка `result == null` в клиентской обёртке не срабатывала бы по этой причине.",
-                "how_it_should_be": "Проверяйте `null` и обрабатывайте его как неизвестный исход запроса. Прикладное исключение определите на границе клиента и учитывайте возможность уже выполненного эффекта."
+                "what_actually": "При поддержке брокером используется Direct Reply-To. Синхронный шаблон на обычном таймауте возвращает `null`. Исключение может создавать слой, который его вызывает.",
+                "source_of_confusion": "У старых схем RPC на виду временная reply queue, а прикладной клиент часто выбрасывает исключение. Оба действия выглядят частью настройки по умолчанию.",
+                "if_it_were_true": "Если бы временная очередь и исключение были штатным поведением, при каждом запросе в трассировке было бы объявление очереди, а ветка проверки `result == null` в обёртке не обрабатывала бы таймаут.",
+                "how_it_should_be": "При необходимости временных очередей включите их явно. Отдельно закрепите, что возвращает шаблон и как прикладной клиент сообщает неизвестный исход."
               }
             },
             {
               "order": 3,
               "label": "D",
-              "text": "Ответы сопоставит корреляция `RabbitTemplate`, адрес задаст только `@SendTo` на обработчике. Сам `convertSendAndReceive` после пяти секунд без ответа вернёт `null`.",
+              "text": "Сопоставить ответы по корреляции, отправляя их только на адрес из `@SendTo`. Ответ B завершит ожидание B в этой очереди. Вызов без ответа за пять секунд выбросит исключение таймаута.",
               "correct": false,
               "sections": {
-                "what_actually": "Клиентский шаблон заполняет `replyTo`. Обработчик использует его для ответа, а `@SendTo` может задать адрес, когда в запросе нет `replyTo`.",
-                "source_of_confusion": "В примерах публикации событий с ответом аннотация часто содержит имя обычной очереди. Это самостоятельная настройка для входов без адреса ответа.",
-                "if_it_were_true": "Если бы единственным адресом был `@SendTo`, сервер не смог бы ответить по выданному брокером адресу Direct Reply-To без специальной аннотации.",
-                "how_it_should_be": "Используйте адрес из запроса, если его задаёт клиент. `@SendTo` оставьте для известного резервного маршрута, когда отправитель адрес ответа не передаёт."
+                "what_actually": "Шаблон заполняет `replyTo`, и этот адрес используется при наличии. Фиксированную очередь клиенту не задали, а штатный синхронный таймаут возвращает `null`.",
+                "source_of_confusion": "`@SendTo` часто встречается в методах, возвращающих ответ. Её можно принять за обязательное описание маршрута, хотя адрес способен передать сам клиент.",
+                "if_it_were_true": "Если бы адрес задавался исключительно аннотацией, unannotated `@RabbitListener` не смог бы отправить возвращённый результат по `replyTo` даже при корректном запросе.",
+                "how_it_should_be": "Используйте адрес из запроса. `@SendTo` подходит как резерв для входящих сообщений без `replyTo`. Преобразуйте `null` в прикладную ошибку на явной границе клиента."
               }
             }
           ]
@@ -611,50 +611,50 @@
             {
               "order": 0,
               "label": "A",
-              "text": "Оставить `SimpleMessageConverter` с обеих сторон. Задать `application/json` и сопоставить `order` с местным DTO через `DefaultClassMapper`.",
+              "text": "Настроить `SimpleMessageConverter` на обеих сторонах. У издателя поставить `application/json`, у получателя сопоставить `order` с `warehouse.Order` через `DefaultClassMapper`.",
               "correct": false,
               "sections": {
-                "what_actually": "`SimpleMessageConverter` обрабатывает строки, байты и `Serializable` по своим правилам. Он не использует этот mapper, а смена `contentType` не переписывает готовое тело сообщения.",
-                "source_of_confusion": "В HTTP медиатип может влиять на выбор сериализатора. В AMQP постпроцессор обычно выставляет метаданные уже после преобразования.",
-                "if_it_were_true": "Если бы смена заголовка меняла формат тела, AMQP-получатель смог бы прочитать Java-сериализацию как JSON, увидев `application/json`.",
-                "how_it_should_be": "Выберите JSON-конвертер до отправки и задайте отображение типов в нём. При отправке уже подготовленных байтов согласуйте самостоятельно и медиатип, и идентификатор."
+                "what_actually": "`SimpleMessageConverter` не вызывает `DefaultClassMapper`. Заголовок с медиатипом не преобразует Java-сериализацию в JSON и не задаёт логический ID.",
+                "source_of_confusion": "В HTTP медиатип может определять выбор конвертера, тогда как AMQP-постпроцессор обычно получает сообщение с уже записанным телом.",
+                "if_it_were_true": "Если бы заголовок преобразовывал тело, установка `application/json` на Java-сериализованном объекте заставила бы JSON-парсер принять эти же байты.",
+                "how_it_should_be": "Выберите JSON-конвертер до отправки, затем настройте mapper. Для заранее сериализованных байтов укажите тип тела и логический ID в AMQP-сообщении."
               }
             },
             {
               "order": 1,
               "label": "B",
-              "text": "Подключить `Jackson2JsonMessageConverter` с обеих сторон. Передавать `shop.Order` в заголовке и по этому общему имени восстанавливать `warehouse.Order` без отображения.",
-              "correct": false,
+              "text": "Настроить `Jackson2JsonMessageConverter` на обеих сторонах. У издателя сопоставить `order` с `shop.Order`, у получателя с `warehouse.Order` через `DefaultClassMapper`.",
+              "correct": true,
               "sections": {
-                "what_actually": "`shop.Order` является именем класса издателя и нарушает контракт `order`. По полному имени получатель будет искать этот класс, если конвертация настроена читать тип из заголовка. Само совпадение полей не сопоставляет два класса.",
-                "source_of_confusion": "Общий артефакт с одним DTO действительно позволяет сервисам использовать одно полное имя. Здесь классы намеренно лежат в разных пакетах.",
-                "if_it_were_true": "Если бы одинаковая структура JSON автоматически связывала классы, конвертер мог бы выбрать местный класс из нескольких DTO с одинаковыми полями. Для такого выбора ему нужны тип или правило.",
-                "how_it_should_be": "Договоритесь о логическом идентификаторе и настройте его отдельно в каждом сервисе. Общее имя класса подходит только при явно согласованной зависимости от общего DTO."
+                "explanation": "Jackson определяет байты тела, а mapper задаёт идентификатор в `__TypeId__`. Издатель получает `order` по своему классу, а получатель разрешает тот же ID в локальный класс. Схема полей должна оставаться совместимой.",
+                "example": "Объявите следующий бин в обоих сервисах, каждый со своим импортом `Order`. При отправке заказа с `id=42` проверьте JSON и `__TypeId__=order`. Получатель десериализует локальный `warehouse.Order` с `id=42`.\n\n```java\n@Bean\nMessageConverter orderConverter() {\n    var mapper = new DefaultClassMapper();\n    mapper.setIdClassMapping(Map.of(\"order\", Order.class));\n    mapper.afterPropertiesSet();\n    var converter = new Jackson2JsonMessageConverter();\n    converter.setClassMapper(mapper);\n    return converter;\n}\n```",
+                "when_to_apply": "Логический ID подходит при независимом размещении DTO в пакетах. В Boot 3.5 подходящий бин применяется к автонастроенным компонентам. Собственным шаблонам и фабрикам передайте его явно.",
+                "edge_cases": "`afterPropertiesSet()` строит обратную карту, если mapper создан внутри фабричного метода. Один ID не лечит несовместимую смену полей. Для Jackson 3 в Spring AMQP 4.x предусмотрен `JacksonJsonMessageConverter`.",
+                "related": "Для двустороннего Protobuf-конвертера задайте медиатип и схему, используйте `toByteArray()` при записи, `parseFrom()` при чтении и сообщайте о сбое через `MessageConversionException`. [Spring AMQP 3.2 Message Converters](https://docs.spring.io/spring-amqp/reference/3.2/amqp/message-converters.html)"
               }
             },
             {
               "order": 2,
               "label": "C",
-              "text": "Подключить `Jackson2JsonMessageConverter` с обеих сторон. Сопоставить `order` с `shop.Order` у издателя и с `warehouse.Order` у получателя.",
-              "correct": true,
+              "text": "Настроить `Jackson2JsonMessageConverter` на обеих сторонах. У издателя передавать `shop.Order` как идентификатор, у получателя выбирать `warehouse.Order` по совпадению полей JSON.",
+              "correct": false,
               "sections": {
-                "explanation": "Jackson преобразует DTO в JSON. `DefaultClassMapper` использует `__TypeId__` для отображения логического имени на класс. Обратная карта позволяет издателю записать `order` из `shop.Order`, а получатель по `order` выбирает собственный `warehouse.Order`.",
-                "example": "Объявите такой бин в обоих приложениях с их локальным импортом `Order`. Для mapper, созданного внутри метода, `afterPropertiesSet()` строит обратную карту. Отправка объекта с полем `id=42` даст JSON и `__TypeId__=order`, а получатель восстановит местный DTO со значением 42.\n\n```java\n@Bean\nMessageConverter jsonMessageConverter() {\n    DefaultClassMapper mapper = new DefaultClassMapper();\n    mapper.setIdClassMapping(Map.of(\"order\", Order.class));\n    mapper.afterPropertiesSet();\n    Jackson2JsonMessageConverter converter = new Jackson2JsonMessageConverter();\n    converter.setClassMapper(mapper);\n    return converter;\n}\n```",
-                "when_to_apply": "Подключайте логические имена, когда обмен должен пережить перенос DTO между пакетами. Boot 3.5 применяет подходящий бин конвертера к стандартным компонентам. Для явно создаваемых шаблона и фабрики настройте его вручную.",
-                "edge_cases": "Стабильный `order` не делает несовместимые изменения полей безопасными. Согласуйте эволюцию схемы или новую версию. В Spring AMQP 4.x для Jackson 3 предназначен `JacksonJsonMessageConverter`.",
-                "related": "Для Protobuf собственный `MessageConverter` сериализует через `toByteArray()` и восстанавливает через `parseFrom()`. Для нескольких схем нужно явно выбрать тип и версию перед декодированием. [Spring AMQP 3.2 Message Converters](https://docs.spring.io/spring-amqp/reference/3.2/amqp/message-converters.html)"
+                "what_actually": "Совпадающая структура помогает читать JSON в уже выбранный тип. Она не переписывает ID и не выбирает класс по сходству полей. Имя `shop.Order` вместо `order` нарушает контракт на проводе.",
+                "source_of_confusion": "Если оба приложения импортируют один DTO или получатель выводит тип из сигнатуры, обмен может работать и без логического отображения типов.",
+                "if_it_were_true": "Если бы один класс выводился из совпадающих полей, конвертеру пришлось бы выбирать и среди двух местных DTO с одинаковой схемой при том же входе.",
+                "how_it_should_be": "Закрепите ID по договорённости и проверьте метаданные на отправке. Если используете вывод типа по сигнатуре, считайте его отдельным правилом десериализации."
               }
             },
             {
               "order": 3,
               "label": "D",
-              "text": "Подключить `Jackson2JsonMessageConverter` с обеих сторон. Оставить заголовок типа пустым и поручить параметру `@RabbitListener` формировать логический идентификатор `order`.",
+              "text": "Настроить `Jackson2JsonMessageConverter` на обеих сторонах. У издателя опустить идентификатор типа, а у получателя получать `order` из конкретного параметра `@RabbitListener`.",
               "correct": false,
               "sections": {
-                "what_actually": "При конкретном параметре listener и подходящей конфигурации Spring AMQP может вывести класс для десериализации. Это локальное решение получателя, которое не добавляет `order` в сообщение издателя.",
-                "source_of_confusion": "Если одна очередь всегда принимает только `warehouse.Order`, такого вывода бывает достаточно, чтобы обработчик прочитал JSON. Условие дополнительно требует идентификатор на проводе.",
-                "if_it_were_true": "Если бы имя параметра listener задавало отправляемый ID, его переименование изменяло бы метаданные в сообщениях независимого продюсера.",
-                "how_it_should_be": "Выводите целевой класс из параметра, когда схема однозначна и отдельный ID по контракту не нужен. Для указанного формата настройте запись и чтение `order`."
+                "what_actually": "Тип конкретного параметра может помочь выбрать `warehouse.Order` при конвертации. Он не создаёт у независимого отправителя `__TypeId__=order`.",
+                "source_of_confusion": "Маршрут с одним DTO часто удобно обрабатывать по конкретной сигнатуре. Рабочая десериализация в этом сценарии ничего не доказывает о заголовке отправителя.",
+                "if_it_were_true": "Если бы параметр listener формировал метаданные удалённого издателя, смена типа только в получателе изменила бы заголовок нового сообщения на стороне отправки.",
+                "how_it_should_be": "Проверяйте контракт двумя наблюдениями: `__TypeId__` на проводе и фактический местный тип объекта после конвертации."
               }
             }
           ]
@@ -671,50 +671,50 @@
             {
               "order": 0,
               "label": "A",
-              "text": "Ограничить обработку тремя вызовами и искать `TransientException` в цепочке причин. После исчерпания отклонить без requeue. При трёх сбоях ждать 1, 2 и 4 секунды.",
+              "text": "Задать три повтора сверх первого, искать `TransientException` в цепочке причин и завершать через `RejectAndDontRequeueRecoverer`. После трёх таких сбоев будут паузы 1, 2 и 4 секунды, всего 7 секунд backoff.",
               "correct": false,
               "sections": {
-                "what_actually": "`maxAttempts(3)` включает первый вызов. Backoff срабатывает перед вторым и третьим, после третьего `recoverer` завершает обработку без задержки для следующей попытки.",
-                "source_of_confusion": "«Три повтора» означали бы четыре вызова и три паузы. Условие задаёт три общих вызова, считая первоначальный.",
-                "if_it_were_true": "Если бы третья пауза предшествовала повтору, обработчик стартовал бы в четвёртый раз примерно на седьмой секунде.",
-                "how_it_should_be": "Сначала установите предел общих вызовов. При исчерпании количество пауз равно пределу минус один, экспоненту применяйте только к существующим паузам."
+                "what_actually": "Пауза 4 секунды нужна лишь при четвёртом вызове. Условие включает первый вызов в предел трёх, поэтому после третьего нужен терминальный reject без ожидания.",
+                "source_of_confusion": "Число попыток легко прочитать как число повторов после первоначальной. Термины отличаются на один вызов и одну паузу.",
+                "if_it_were_true": "Если бы бюджет был три повтора, после третьего сбоя обработчик получил бы четвёртый вызов. При мгновенных ошибках он начался бы на седьмой секунде, поскольку `1 + 1 × 2 + 1 × 2 × 2 = 7` и ни одна пауза не достигает потолка 10 секунд.",
+                "how_it_should_be": "Считайте первый запуск частью `maxAttempts(3)`. Закрепите в тесте три отметки входа и отсутствие четвёртой."
               }
             },
             {
               "order": 1,
               "label": "B",
-              "text": "Ограничить обработку тремя вызовами и искать `TransientException` в цепочке причин. После исчерпания отклонить без requeue. При трёх сбоях ждать 1 и 2 секунды.",
-              "correct": true,
+              "text": "Задать три вызова всего, проверять только внешний тип и сразу отклонять `ListenerExecutionFailedException`. Если причина сбоя `TransientException` внутри типичной обёртки listener, пауз не будет.",
+              "correct": false,
               "sections": {
-                "explanation": "Stateless retry advice повторяет вызов обработчика для одной доставки. `traversingCauses()` распознаёт временный сбой внутри обёртки контейнера. Первая попытка выполняется без паузы, следом идут две паузы backoff. `RejectAndDontRequeueRecoverer` завершает неповторяемую ошибку или исчерпание бюджета отклонением без возврата.",
-                "example": "Добавьте advice в фабрику слушателя. Если каждый вызов мгновенно выдаёт временный сбой, запуски будут примерно в 0, 1 и 3 секунды. Четвёртого запуска не будет.\n\n```java\nRetryTemplate retry = RetryTemplate.builder()\n    .maxAttempts(3)\n    .exponentialBackoff(1000, 2, 10000)\n    .retryOn(TransientException.class)\n    .traversingCauses()\n    .build();\nfactory.setAdviceChain(RetryInterceptorBuilder.stateless()\n    .retryOperations(retry)\n    .recoverer(new RejectAndDontRequeueRecoverer())\n    .build());\n```",
-                "when_to_apply": "Stateless retry подходит для коротких пауз, когда нет внешней транзакции, которую требуется откатить между вызовами. Для своих транзакций на попытку открывайте их внутри повторяемого действия.",
-                "edge_cases": "Невосстановимая ошибка уходит к recoverer сразу, успех прекращает цикл. Для DLQ потребуется путь через DLX. Если внешняя транзакция должна откатиться и следующая доставка должна продолжить учёт, stateful retry связывает попытки по стабильному уникальному ID сообщения.",
-                "related": "Backoff здесь удерживает поток слушателя. Для длинных пауз используйте отдельные очереди задержки с TTL и DLX, атомарно резервируйте попытку в долговечном счётчике по ID и завершайте исчерпанный бюджет маршрутом в DLQ без обратной привязки. Outbox может сохранить решение о следующем маршруте перед ACK. [Spring AMQP 3.2 Retry and Recovery](https://docs.spring.io/spring-amqp/reference/3.2/amqp/resilience-recovering-from-errors-and-broker-failures.html)"
+                "what_actually": "Проверка внешнего типа действительно остановит обёрнутый сбой сразу. Требование состоит в обратном: распознать `TransientException` и внутри cause. С нужной политикой на трёх временных сбоях будут интервалы 1 и 2 секунды.",
+                "source_of_confusion": "Прямой вызов бизнес-метода в тесте часто выдаёт исключение без контейнерной обёртки. На таком тесте проверка внешнего класса выглядит достаточной.",
+                "if_it_were_true": "Если бы политика учитывала только внешний класс и получила обёрнутый временный сбой, она вызвала бы recoverer после первого вызова, который ещё не исчерпал бюджет.",
+                "how_it_should_be": "Включите `traversingCauses()` и проверку конкретного временного типа. Сравните запуск с завернутой причиной и необратимой ошибкой."
               }
             },
             {
               "order": 2,
               "label": "C",
-              "text": "Ограничить обработку тремя вызовами и проверять на `TransientException` только внешний тип ошибки. После исчерпания отклонить без requeue. Предусмотреть паузы 1 и 2 секунды.",
+              "text": "Задать три вызова всего и искать `TransientException` в цепочке причин. После пауз 1 и 2 секунды, всего 3 секунды, вернуть исчерпанную доставку в рабочую очередь.",
               "correct": false,
               "sections": {
-                "what_actually": "`ListenerExecutionFailedException` может обернуть `TransientException`. При проверке только внешнего типа retry advice завершит такой случай без двух ожидаемых повторов.",
-                "source_of_confusion": "Прямой вызов метода в юнит-тесте даёт исходное исключение без адаптера контейнера. Поэтому проверка по самому верхнему типу выглядит достаточной.",
-                "if_it_were_true": "Если бы внешняя ошибка сохраняла тот же класс, обёрнутый сбой расходовался бы по тому же бюджету без обхода причин.",
-                "how_it_should_be": "Укажите `retryOn(TransientException.class)` и `traversingCauses()`. Сравните ожидаемые исходы для временной причины внутри обёртки и для ошибки формата."
+                "what_actually": "Расчёт для одного цикла верен. Возврат после окончательного сбоя нарушает условие. Новая stateless-доставка начнёт отдельный цикл независимо от предыдущего.",
+                "source_of_confusion": "Следующий вызов listener выглядит одинаково при локальном retry и requeue, хотя значением счётчика управляют разные механизмы.",
+                "if_it_were_true": "Если бы после исчерпания всегда выполнялся requeue, рабочая очередь могла бы выдать тот же ID снова после третьего вызова даже при терминальной политике запроса.",
+                "how_it_should_be": "Используйте recoverer без requeue. Для отложенных доставок храните счётчик вне stateless-контекста и по исчерпании направляйте доставку в DLQ."
               }
             },
             {
               "order": 3,
               "label": "D",
-              "text": "Ограничить обработку тремя вызовами и искать `TransientException` в цепочке причин. После исчерпания вернуть доставку в рабочую очередь. При трёх сбоях ждать 1 и 2 секунды.",
-              "correct": false,
+              "text": "Задать три вызова всего, искать `TransientException` в цепочке причин и завершать через `RejectAndDontRequeueRecoverer`. При трёх таких сбоях будут паузы 1 и 2 секунды, всего 3 секунды backoff.",
+              "correct": true,
               "sections": {
-                "what_actually": "В рамках одной доставки расчёт верен. Requeue в конце нарушает условие и позволяет брокеру выдать заказ снова. Новый stateless цикл может снова потратить три вызова.",
-                "source_of_confusion": "Локальный повтор advice и повторная доставка извне одинаково вызывают listener, но имеют разные границы учёта.",
-                "if_it_were_true": "Если бы requeue сохранял исчерпанный бюджет stateless advice, новая доставка завершилась бы до первого вызова. В действительности контекст этой серии уже закончен.",
-                "how_it_should_be": "После окончательного отказа отклоняйте без возврата. Если повторы распределены по нескольким доставкам, храните отдельный долговечный бюджет и терминальный маршрут."
+                "explanation": "Первый вызов не ждёт. После первого временного сбоя действует начальный интервал 1 секунда. После второго интервал равен `min(1 × 2, 10)` секундам, где 2 и 10 заданы множителем и потолком. После третьего вызова бюджет исчерпан, recoverer отклоняет без requeue. Указанные 3 секунды складываются только из двух пауз, без времени обработки.",
+                "example": "Для мгновенных сбоев получите вызовы около 0, 1 и 3 секунд от первого входа. Код задаёт те же интервалы в миллисекундах.\n\n```java\nvar retry = RetryTemplate.builder()\n    .maxAttempts(3)\n    .exponentialBackoff(1_000, 2, 10_000)\n    .retryOn(TransientException.class)\n    .traversingCauses()\n    .build();\nfactory.setAdviceChain(RetryInterceptorBuilder.stateless()\n    .retryOperations(retry)\n    .recoverer(new RejectAndDontRequeueRecoverer())\n    .build());\n```",
+                "when_to_apply": "Stateless advice подходит, если паузы короткие и внешнюю транзакцию не требуется откатывать между вызовами. Транзакция отдельной попытки может открываться внутри повторяемого действия.",
+                "edge_cases": "Если первый сбой неповторяемый и цепочка не содержит `TransientException`, будет один вызов без backoff и тот же терминальный отказ. Для восстановления учёта между откатами и redelivery рассмотрите stateful retry со стабильным ключом. DLQ требует рабочего DLX.",
+                "related": "Backoff внутри advice занимает поток. Задержка через TTL и DLX освобождает его, но для общего бюджета между доставками нужен долговечный атомарный счётчик по ID и терминальный маршрут без цикла. [Spring AMQP 3.2 Retry and Recovery](https://docs.spring.io/spring-amqp/reference/3.2/amqp/resilience-recovering-from-errors-and-broker-failures.html)"
               }
             }
           ]
@@ -731,50 +731,50 @@
             {
               "order": 0,
               "label": "A",
-              "text": "Запустить embedded ActiveMQ Classic для A и `RabbitMQContainer` для B. Транспорт проверить чтением с таймаутом, а listener проверить запросом к БД сразу после отправки.",
+              "text": "Для A запустить embedded Classic, для B `RabbitMQContainer`. Для транспорта считать успешный возврат отправки достаточным. Для listener сразу проверить наличие строки по ID после отправки.",
               "correct": false,
               "sections": {
-                "what_actually": "Выбор брокеров подходит. Публикация возвращает управление раньше, чем listener обязательно успеет обработать сообщение и зафиксировать заказ.",
-                "source_of_confusion": "В синхронном сервисном тесте после возврата вызова результат уже наблюдаем. Здесь отправка и коммит выполняются в разных потоках и на разных границах.",
-                "if_it_were_true": "Если бы отправка ждала коммита, выключенный слушатель удерживал бы вызов шаблона до завершения обработки или до таймаута.",
-                "how_it_should_be": "Опросите БД с верхней границей по уникальному ID. Проверьте, что чтение видит новые коммиты и исходное состояние не содержит совпадающей строки."
+                "what_actually": "Оба брокера выбраны подходящим образом. Возврат из отправки не доказывает чтение, а проверка строки гоняется с работой listener и коммитом в другом потоке.",
+                "source_of_confusion": "Синхронные модульные тесты обычно выполняют вызов и сразу читают результат. Асинхронную доставку могут принять за такой же вызов.",
+                "if_it_were_true": "Если бы штатная отправка ждала обоих результатов, вызов с отключённым listener не завершился бы нормально раньше фиксации заказа.",
+                "how_it_should_be": "Читайте фактическую доставку и проверяйте её содержимое. Для прикладного эффекта опрашивайте наблюдаемое состояние до явного предела."
               }
             },
             {
               "order": 1,
               "label": "B",
-              "text": "Запустить embedded ActiveMQ Classic для A и встроенный брокер AMQP-стартера для B. Транспорт проверить чтением с таймаутом, а listener проверить ожиданием строки в БД.",
-              "correct": false,
+              "text": "Для A запустить embedded Classic, для B `RabbitMQContainer`. Для транспорта отправить и прочитать сообщение в выделенной очереди с таймаутом. Для listener отправить заказ во входную очередь и дождаться записи по его ID.",
+              "correct": true,
               "sections": {
-                "what_actually": "Стартер AMQP даёт клиент и инфраструктуру Spring, но не запускает RabbitMQ в JVM. В условиях B нужен настоящий брокер в Docker.",
-                "source_of_confusion": "У Boot действительно есть встроенный Classic с дополнительной библиотекой брокера. Похожие имена стартеров скрывают разницу между зависимостью брокера и AMQP-клиента.",
-                "if_it_were_true": "Если бы AMQP-стартер включал встроенный брокер, `RabbitTemplate` мог бы подключиться в B без запуска контейнера или внешней службы.",
-                "how_it_should_be": "Поднимите `RabbitMQContainer`. Boot 3.5 может передать реквизиты подключения через `@ServiceConnection`, а при ручной настройке можно подставить хост и отображённый порт через `@DynamicPropertySource`."
+                "explanation": "Boot 3.5 запускает Classic в JVM при наличии `activemq-broker` и включённом embedded без внешнего URL. RabbitMQ запускается в Docker. `@ServiceConnection` с `spring-boot-testcontainers` предоставляет подключение настройке Boot. Чтение из тестовой очереди проверяет маршрут и преобразование, отдельный запрос к БД проверяет работу слушателя.",
+                "example": "Для A задайте `spring.jms.template.receive-timeout=5s` и сравните отправленную UUID-строку с `receiveAndConvert`. Для B объявите отдельную очередь через `AmqpAdmin`. Используйте `Jackson2JsonMessageConverter` на шаблоне и фабрике listener, с согласованным mapping для `Order`. Для DTO `Order(UUID id)` транспортный тест проверяет, что `receiveAndConvert(queue, 5_000)` вернул объект `Order` с тем же ID. В тесте listener публикуйте во входную очередь:\n\n```java\nUUID id = UUID.randomUUID();\nrabbitTemplate.convertAndSend(\"\", \"orders.queue\", new Order(id));\nAwaitility.await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {\n    Long count = jdbcTemplate.queryForObject(\n        \"select count(*) from orders where id = ?\", Long.class, id);\n    assertEquals(1L, count.longValue());\n});\n```",
+                "when_to_apply": "Держите round trip без конкурирующих слушателей. Для проверки бизнес-эффекта поднимите реальный listener и тестовую БД, проверяйте уникальный ID и ограничивайте ожидание коммита.",
+                "edge_cases": "Если listener выключить, тест транспорта с выделенной очередью остаётся рабочим, а ожидание строки завершится таймаутом. Для опроса используйте чтение с видимостью новых коммитов, например PostgreSQL `READ COMMITTED` вне общей тестовой транзакции.",
+                "related": "Мок шаблона полезен для проверки параметров клиента без брокера. Сценарий сбоя listener и DLQ требует отдельной проверки исхода доставки. [Spring Boot 3.5 JMS](https://docs.spring.io/spring-boot/3.5/reference/messaging/jms.html), [Spring Boot 3.5 Testcontainers](https://docs.spring.io/spring-boot/3.5/reference/testing/testcontainers.html)"
               }
             },
             {
               "order": 2,
               "label": "C",
-              "text": "Запустить embedded ActiveMQ Classic для A и `RabbitMQContainer` для B. Транспорт и запись listener проверить чтением сообщения из входной очереди после отправки.",
+              "text": "Для A запустить embedded Classic, для B встроенный RabbitMQ из AMQP-стартера. Для транспорта прочитать сообщение с таймаутом. Для listener дождаться строки по ID.",
               "correct": false,
               "sections": {
-                "what_actually": "Чтение проверяет путь сообщения через брокер, но тест может забрать его у listener. Наличие доставки не подтверждает, что SQL-операция обработчика выполнена и зафиксирована.",
-                "source_of_confusion": "Обе проверки начинаются с публикации заказа. Использование одного приёма выглядит удобным, пока не отключить настоящий обработчик.",
-                "if_it_were_true": "Если бы чтение из входной очереди доказывало работу listener, тест смог бы подтвердить запись, даже запустив контекст без этого слушателя.",
-                "how_it_should_be": "Выделите очередь без слушателей для проверки транспорта. В тесте обработчика отправляйте в его входную очередь и проверяйте прикладной результат отдельно."
+                "what_actually": "Стартер AMQP даёт клиентскую инфраструктуру и не запускает сервер RabbitMQ в JVM. В B нет внешней службы, поэтому нужен контейнер с брокером.",
+                "source_of_confusion": "Для Classic библиотека брокера действительно запускает VM transport в том же процессе. Аналогию легко перенести на похожий стартер AMQP.",
+                "if_it_were_true": "Если бы AMQP-стартер запускал встроенный RabbitMQ, тест B смог бы установить реальное AMQP-соединение и объявить очередь без Docker или отдельного сервера.",
+                "how_it_should_be": "Запустите `RabbitMQContainer` с закреплённой версией образа. Используйте `@ServiceConnection` либо передайте хост и отображённый порт через `@DynamicPropertySource`."
               }
             },
             {
               "order": 3,
               "label": "D",
-              "text": "Запустить embedded ActiveMQ Classic для A и `RabbitMQContainer` для B. Транспорт проверить чтением с таймаутом, а listener проверить ожиданием закоммиченной строки по ID.",
-              "correct": true,
+              "text": "Для A запустить embedded Classic, для B `RabbitMQContainer`. Для транспорта и listener прочитать заказ из входной очереди с таймаутом и сравнить его ID после конвертации.",
+              "correct": false,
               "sections": {
-                "explanation": "Для A добавьте тестовую зависимость `activemq-broker`, оставьте embedded включённым и исключите внешний `spring.activemq.broker-url`. Для B запустите настоящий RabbitMQ в Docker. Boot 3.5 с `spring-boot-testcontainers` и `@ServiceConnection` передаст подключение автонастроенному клиенту. Транспортный round trip и эффект слушателя проверяют разные цепочки.",
-                "example": "Для обмена пошлите уникальный текст в выделенную очередь и прочитайте его вызовом `receiveAndConvert` с бюджетом пять секунд. Для обработчика, который действительно пишет заказ в тестовую БД, пошлите уникальный ID и ждите строку. При остановленном listener ожидание завершится по таймауту.\n\n```java\nUUID id = UUID.randomUUID();\nrabbitTemplate.convertAndSend(\"\", \"orders.queue\", new Order(id));\nAwaitility.await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {\n    Long count = jdbcTemplate.queryForObject(\n        \"select count(*) from orders where id = ?\", Long.class, id);\n    assertEquals(1L, count.longValue());\n});\n```",
-                "when_to_apply": "Проверяйте round trip для подключения, маршрута и конвертации. Отдельно проверяйте наблюдаемый эффект listener с настоящим входным маршрутом, тестовой БД и ограниченным временем ожидания.",
-                "edge_cases": "Фоновая обработка работает в другой транзакции. Не держите опрос на старом снимке. Используйте отдельное чтение с видимостью нового коммита, например при `READ COMMITTED`. Зафиксируйте версию Docker-образа для воспроизводимости.",
-                "related": "Мок шаблона проверяет параметры вызова, но не брокер и конвертацию. Обработку откатов, повторов и DLQ удобнее проверять отдельными сценариями, которые задают отказ целевого компонента. [Spring Boot 3.5 JMS](https://docs.spring.io/spring-boot/3.5/reference/messaging/jms.html) и [Testcontainers](https://docs.spring.io/spring-boot/3.5/reference/testing/testcontainers.html)"
+                "what_actually": "Успешное чтение DTO доказывает, что тест получил и десериализовал доставку. Реальный listener конкурирует за неё. Сравнение ID не проверяет запись и коммит.",
+                "source_of_confusion": "Десериализация и запись относятся к одному заказу. Прочитанный DTO выглядит убедительным результатом, хотя его получил тестовый клиент.",
+                "if_it_were_true": "Если бы чтение доказывало запись, полученный тестом DTO гарантировал бы строку по этому ID даже при отключённом listener.",
+                "how_it_should_be": "Проверяйте DTO на отдельной очереди. При `Jackson2JsonMessageConverter` подтвердите локальный `Order` и его ID. Для записи запускайте настоящий listener и дождитесь строки по этому ID."
               }
             }
           ]
@@ -791,50 +791,50 @@
             {
               "order": 0,
               "label": "A",
-              "text": "Spring JMS и Spring AMQP используют единый сетевой протокол. В обоих случаях отправитель выбирает destination, а selector решает, кому доставить сообщение.",
+              "text": "Spring JMS и Spring AMQP используют один сетевой протокол. Отправитель в обоих выбирает `Queue` или `Topic`, а selector решает, кому доставить сообщение.",
               "correct": false,
               "sections": {
-                "what_actually": "Jakarta Messaging описывает Java API и оставляет транспорт провайдеру. В Spring AMQP с RabbitMQ по AMQP 0-9-1 издатель отправляет в exchange, который выбирает очереди через bindings.",
-                "source_of_confusion": "Оба Spring-шаблона умеют отправлять и получать сообщения. Сходство их методов можно принять за совместимость сетевых клиентов.",
-                "if_it_were_true": "Если бы протокол совпадал, смена адреса была бы достаточна, чтобы клиент ActiveMQ Classic начал публиковать в RabbitMQ exchange тем же способом.",
-                "how_it_should_be": "Проверяйте API провайдера и транспорт отдельно. Для RabbitMQ по AMQP 0-9-1 используйте AMQP-клиент, а для Jakarta Messaging подключайте совместимого JMS-провайдера."
+                "what_actually": "Jakarta Messaging специфицирует API, не формат сети. RabbitMQ по AMQP 0-9-1 маршрутизирует публикацию через exchange и bindings.",
+                "source_of_confusion": "Оба клиента имеют шаблоны отправки и слушателей. Сходство API Spring может выглядеть как совместимость брокеров на проводе.",
+                "if_it_were_true": "Если бы один протокол был достаточен, клиент ActiveMQ Classic мог бы менять только URL и подключаться к RabbitMQ с теми же сетевыми командами.",
+                "how_it_should_be": "Выбирайте отдельный совместимый клиент. Уточняйте, что именно стандартизовано: Java-интерфейсы, протокол или соглашение приложения."
               }
             },
             {
               "order": 1,
               "label": "B",
-              "text": "Spring JMS использует API Jakarta Messaging с `Queue` и `Topic`, а selector фильтрует доставки. Spring AMQP для RabbitMQ публикует в exchange, где bindings определяют целевые очереди.",
+              "text": "Spring JMS даёт доступ к Jakarta Messaging: отправитель выбирает `Queue` или `Topic`, selector фильтрует доставку. В Spring AMQP с RabbitMQ по AMQP 0-9-1 exchange выбирает очереди по привязкам.",
               "correct": true,
               "sections": {
-                "explanation": "JMS стандартизует отправку в destination и выбор доставки по свойствам и заголовкам. Сетевой обмен реализует провайдер. RabbitMQ по AMQP 0-9-1 выбирает очереди для публикации на уровне exchange. Отдельный потребитель затем читает одну из этих очередей.",
-                "example": "JMS-потребитель очереди с selector `region = 'EU'` получает подходящие доставки, а остальные записи доступны другим подходящим потребителям. В RabbitMQ публикация `orders.eu` может сразу оказаться в очередях `eu` и `audit`, если обе привязки topic exchange подходят.",
-                "when_to_apply": "Выбирайте Spring JMS при требовании Jakarta Messaging и наличии провайдера. Если маршрут должен создавать копии в нескольких очередях RabbitMQ, настройте exchange и bindings согласно требованиям.",
-                "edge_cases": "При публикации в RabbitMQ с пустым именем обменника имя очереди используется как routing key встроенного direct exchange. AMQP 1.0 имеет другую модель протокола и не меняет правила этого примера AMQP 0-9-1.",
-                "related": "Selector действует на получение внутри JMS destination. Binding действует на выбор очередей при публикации. [Jakarta Messaging 3.1](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html) и [RabbitMQ Exchanges](https://www.rabbitmq.com/docs/exchanges)"
+                "explanation": "Jakarta Messaging задаёт Java API. Провайдер определяет транспорт. Selector JMS проверяет свойства и заголовки при доставке. В RabbitMQ AMQP 0-9-1 publisher указывает exchange и routing key, а тип и bindings выбирают очереди при публикации.",
+                "example": "В JMS потребитель с selector `region = 'EU'` не заберёт публикацию с `region = 'US'` из общей очереди. В RabbitMQ одна публикация `orders.eu` может одновременно оказаться в очередях `eu` и `audit`, если привязки к topic exchange подходят обеим.",
+                "when_to_apply": "Начните с доступного API брокера и требований к фильтрации. Для отбора получателя JMS используйте selector, а для помещения копий в несколько RabbitMQ-очередей опишите bindings.",
+                "edge_cases": "У RabbitMQ `\"\"` является встроенным direct exchange. Автоматический binding по имени очереди позволяет отправить туда без объявленного приложением exchange. AMQP 1.0 имеет иную модель и не задаёт правила этого примера.",
+                "related": "`JmsTemplate` и `RabbitTemplate` упрощают клиентские вызовы, но не унифицируют область маршрутизации и транзакций. [Jakarta Messaging 3.1](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html), [RabbitMQ 4.2 Exchanges](https://www.rabbitmq.com/docs/4.2/exchanges)"
               }
             },
             {
               "order": 2,
               "label": "C",
-              "text": "Spring JMS использует API Jakarta Messaging с exchange и routing key. Spring AMQP для RabbitMQ публикует в `Queue` или `Topic`, а selector выбирает доставку.",
+              "text": "Spring JMS использует Jakarta Messaging с exchange и routing key. В Spring AMQP с RabbitMQ `Topic` служит адресом подписки, а selector фильтрует сообщения получателю.",
               "correct": false,
               "sections": {
-                "what_actually": "Понятия `Queue` и `Topic` являются адресами JMS. Exchange и routing key относятся к модели RabbitMQ, где потребитель читает уже выбранную очередь.",
-                "source_of_confusion": "Названия JMS `Topic` и RabbitMQ `TopicExchange` похожи. Первое обозначает destination, второе сопоставляет ключи публикаций с привязками.",
-                "if_it_were_true": "Если бы JMS topic был RabbitMQ exchange, для подписчика нужно было бы задавать binding по правилам AMQP 0-9-1.",
-                "how_it_should_be": "Проектируйте queue или topic в терминах Jakarta Messaging. Для RabbitMQ задавайте exchange, очереди и bindings, если только не используете конкретный адаптер с отдельным контрактом."
+                "what_actually": "`Topic` относится к адресации JMS. `TopicExchange` в RabbitMQ распределяет публикации по очередям. Потребители AMQP читают доставки из своих очередей.",
+                "source_of_confusion": "В обоих названиях есть topic, и оба механизма поддерживают сценарии рассылки. Сходство цели не определяет модель адресов.",
+                "if_it_were_true": "Если бы JMS Topic был exchange AMQP, подписчику требовался бы AMQP binding с правилом маршрутизации, прежде чем он мог бы получить публикацию.",
+                "how_it_should_be": "Различайте JMS destination и RabbitMQ exchange. Для AMQP задайте очередь, которую читает получатель, и правило выбора этой очереди."
               }
             },
             {
               "order": 3,
               "label": "D",
-              "text": "Spring JMS использует API Jakarta Messaging с `Queue` и `Topic` и фильтрует доставки через selector. Spring AMQP для RabbitMQ направляет сообщения по имени очереди, а фильтрация всегда идёт после доставки.",
+              "text": "Spring JMS использует Jakarta Messaging с `Queue`, `Topic` и selector. В Spring AMQP с RabbitMQ publisher отправляет по имени очереди, и все условия маршрутизации проверяет код получателя.",
               "correct": false,
               "sections": {
-                "what_actually": "В RabbitMQ собственный exchange выбирает подходящие очереди до чтения потребителями. Короткая отправка в именованную очередь использует её автоматическую привязку к default exchange.",
-                "source_of_confusion": "Перегрузка с именем очереди похожа на прямую отправку в destination. Она скрывает выбор exchange, но не устраняет его из протокола.",
-                "if_it_were_true": "Если бы фильтрация шла всегда после доставки, европейский обработчик получал бы сообщения других регионов даже при узкой привязке `orders.eu`.",
-                "how_it_should_be": "Настройте bindings для отбора до помещения в очередь. Просматривайте данные в коде потребителя, когда решение зависит от состояния приложения."
+                "what_actually": "Сокращённая отправка в именованную очередь опирается на default exchange. Собственный exchange может фильтровать и размножать доставку до вызова listener.",
+                "source_of_confusion": "Клиент может скрыть пустое имя exchange. Такой вызов похож на JMS destination, хотя RabbitMQ всё равно выбирает очередь через привязку.",
+                "if_it_were_true": "Если бы фильтрация всегда выполнялась после чтения, очередь `eu` получила бы и европейский, и американский заказ при привязке `orders.eu`.",
+                "how_it_should_be": "Используйте bindings для условий маршрутизации до потребителя. Сложные решения по внешнему состоянию оставляйте в бизнес-обработчике."
               }
             }
           ]
@@ -851,50 +851,50 @@
             {
               "order": 0,
               "label": "A",
-              "text": "Для A взять очередь и считать ACK гарантией одного PDF. Для B взять Kafka с отдельными группами и перечитывать сохранённые события независимо от биллинга.",
+              "text": "Для A использовать очередь и положиться на ACK для единственного PUT и `READY`. Для B использовать Kafka, где общий коммит позиции обоих потребителей завершает чтение и оставляет историю доступной обеим группам.",
               "correct": false,
               "sections": {
-                "what_actually": "Kafka подходит для B. В A запись объекта, коммит метаданных и ACK происходят на трёх границах. Сбой после PUT до ACK оставляет объект и позволяет брокеру выдать ту же задачу ещё раз.",
-                "source_of_confusion": "Конкурирующие воркеры делят доставки. Выдачу одной доставки одному воркеру легко спутать с однократным внешним эффектом по ключу задачи.",
-                "if_it_were_true": "Если бы ACK обеспечивал один PDF, сбой до метаданных мог бы безопасно повторить запись по новому пути и всё равно оставить ровно один файл.",
-                "how_it_should_be": "Дайте задаче стабильный ключ объекта и условную запись. После сверки объекта зафиксируйте `READY` с уникальным `task_id`, затем подтвердите доставку."
+                "what_actually": "ACK действует на брокерную доставку, не на объектное хранилище. В Kafka billing и analytics получают независимые позиции через разные группы, общий offset не даёт каждому прочитать все записи.",
+                "source_of_confusion": "ACK и commit offset отмечают прогресс. Их легко принять за общую гарантию выполнения работы во всех связанных ресурсах.",
+                "if_it_were_true": "Если бы указанный общий прогресс решал обе задачи, сбой A после PUT ещё до ACK не требовал бы отдельной проверки объекта, а продвижение общей позиции не мешало бы аналитике начать независимо от биллинга.",
+                "how_it_should_be": "В A защищайте эффект ключом объекта и записью `READY`. В B ведите offsets разных групп и обеспечьте требуемое хранение данных журналом."
               }
             },
             {
               "order": 1,
               "label": "B",
-              "text": "Для A взять очередь и условно записывать PDF по `task_id`. Для B дать двум слушателям общую RabbitMQ-очередь и восстанавливать историю по отдельным позициям.",
+              "text": "Для A использовать очередь и условно записывать объект по `task_id` до фиксации `READY`. Для B использовать обычную RabbitMQ-очередь с двумя потребителями, где каждый хранит свою позицию и перечитывает подтверждённую историю.",
               "correct": false,
               "sections": {
-                "what_actually": "В A подход защищает файл при повторе при условии проверки готовности. В B слушатели обычной очереди делят доставки. У них нет независимых offsets для повторного чтения уже подтверждённых сообщений.",
-                "source_of_confusion": "Несколько потребителей обычной очереди похожи на участников группы Kafka. Здесь понадобились две группы, каждая из которых прочитает весь доступный поток.",
-                "if_it_were_true": "Если бы обычная очередь сохраняла независимые позиции слушателей, подтверждение биллингом не мешало бы аналитике позже запросить тот же диапазон.",
-                "how_it_should_be": "Используйте разные `group.id` в Kafka. Для рассылки без replay у RabbitMQ можно создать две очереди, а для чтения истории рассмотреть RabbitMQ Streams или отдельный журнал."
+                "what_actually": "A можно реализовать условной записью и сверкой при повторе. В B потребители одной обычной очереди конкурируют, а ACK завершает доставку. Независимых позиций по сохранённому журналу у такой очереди нет.",
+                "source_of_confusion": "Два потребителя одной очереди и несколько consumer groups выглядят как параллельное чтение. Только в первом случае они делят один набор доставок.",
+                "if_it_were_true": "Если бы обычная очередь имела независимые позиции на журнале, аналитика смогла бы снова получить конкретную запись после того, как биллинг подтвердил свою доставку и запись ушла из очереди.",
+                "how_it_should_be": "Используйте Kafka с разными группами или журнал RabbitMQ Streams. Две обычные очереди через отдельные bindings дают копии для двух получателей, но сами по себе не дают replay после ACK."
               }
             },
             {
               "order": 2,
               "label": "C",
-              "text": "Для A взять очередь и идемпотентно записывать объект и готовность по `task_id`. Для B взять Kafka с отдельными группами и перечитывать историю в пределах хранения.",
-              "correct": true,
+              "text": "Для A использовать очередь и фиксировать `READY` по уникальному `task_id` до PUT. Для B использовать Kafka с отдельными группами, где коммит биллинга обрезает доступную аналитику историю.",
+              "correct": false,
               "sections": {
-                "explanation": "Обычная очередь распределяет работу между воркерами, но может повторить доставку при сбое до ACK. Уникальность строки БД не защищает отдельный PUT. Стабильный ключ объекта и условная запись закрывают повтор PUT, сверка подтверждает наличие ожидаемого файла, а зафиксированный `READY` управляет его доступностью. Kafka хранит записи отдельно от позиций групп, поэтому биллинг и аналитика читают независимо.",
-                "example": "Для `task_id=42` неизменяемые входные данные и версия рендерера дают одинаковый PDF. Воркер условно пишет `reports/42.pdf` через `If-None-Match: *` в приватный бакет и падает до записи в БД. Повтор с тем же ключом получает `412`, сверяет контрольную сумму объекта и коммитит `READY` с ключом, после чего даёт ACK. Если потерялся ответ PUT, проверьте наличие файла и повторяйте условный PUT только при его отсутствии. При потерянном ACK повтор читает готовую строку и подтверждает доставку без записи нового файла. Аналитика тем временем может начать пересчёт в отдельной Kafka-группе со своего offset, пока биллинг продолжает со своего.",
-                "when_to_apply": "Выбирайте очередь для заданий с контролируемой повторной доставкой. Публикуйте PDF пользователю только по закоммиченному `READY` и защищайте объект от удаления и перезаписи в течение обработки и повторов. Для истории выбирайте политику хранения, которая покрывает горизонт пересчёта.",
-                "edge_cases": "При недоступности объекта или несовпадении суммы не выставляйте `READY`. Если метаданные пометить готовыми до записи, пользователь может получить ссылку на отсутствующий файл. Сдвиг offset назад не возвращает записи, удалённые retention, и старые значения, убранные compaction.",
-                "related": "В одной системе очередь может распределять команды, а журнал хранить историю событий для аудита и восстановления проекций. RabbitMQ Streams тоже поддерживает повторное чтение. Производительность сравнивайте на одинаковой нагрузке с учётом репликации и подтверждений. [Условная запись Amazon S3](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html), [Kafka Topic Configs](https://kafka.apache.org/43/configuration/topic-configs/) и [RabbitMQ Streams](https://www.rabbitmq.com/docs/streams)"
+                "what_actually": "Ранний `READY` позволяет выдать ссылку до успешного PUT. В Kafka позиция биллинга хранит только прогресс его группы и не обрезает историю для аналитики.",
+                "source_of_confusion": "Уникальная строка выглядит как гарантия готовности, хотя хранит только выбранное приложением состояние. Коммит позиции напоминает удаление сообщения из очереди после ACK.",
+                "if_it_were_true": "Если бы предложенный порядок был реализован, сразу после коммита `READY` и до PUT API мог бы увидеть готовую строку при ещё отсутствующем объекте. Если бы коммит группы обрезал историю, аналитика теряла бы соответствующий диапазон сразу при коммите биллинга.",
+                "how_it_should_be": "Коммитьте `READY` после проверки существования нужного объекта. Для пересчёта передвиньте offset аналитики или создайте отдельную группу, проверив retention и compaction."
               }
             },
             {
               "order": 3,
               "label": "D",
-              "text": "Для A взять очередь и условно записывать PDF по `task_id`. Для B взять Kafka с разными группами, но историю перечитывать только до первого коммита позиции биллингом.",
-              "correct": false,
+              "text": "Для A использовать очередь и идемпотентно фиксировать объект и `READY` по `task_id`. Для B использовать Kafka с отдельными группами и перечитывать события, пока они хранятся.",
+              "correct": true,
               "sections": {
-                "what_actually": "Коммит позиции биллинга сдвигает только его точку возобновления. Аналитическая группа может читать сохранённые записи до и после этой позиции, независимо от коммитов биллинга.",
-                "source_of_confusion": "ACK обычной очереди завершает судьбу принятой доставки. Коммит позиции Kafka внешне похож на ACK, хотя он не удаляет саму запись.",
-                "if_it_were_true": "Если бы позиция биллинга определяла хранение, каждый его коммит мог бы лишать отстающую аналитику ещё не обработанных событий.",
-                "how_it_should_be": "Храните позиции по отдельным группам. Для пересчёта заведите новую группу с подходящей начальной позицией или переустановите позиции аналитики. Историю ограничивают retention и compaction."
+                "explanation": "В A падение до ACK позволяет повторную доставку. Повтор может увидеть уже записанный объект при ещё отсутствующем `READY`. Условная запись по одному ключу защищает объект, отдельный коммит готовности открывает его клиенту. В Kafka offsets относятся к группе, а записи хранятся независимо от коммитов чтения.",
+                "example": "Для `task_id=42` зафиксируйте вход и версию рендерера. Условно запишите `reports/42.pdf` в приватный бакет через `If-None-Match: *`. Остановите воркер сразу после PUT. При повторе `412` означает, что ключ занят, поэтому воркер сверяет контрольную сумму. Сохраняет `READY` в строке с уникальным `task_id`, затем даёт ACK. До коммита API файл не выдаёт. Биллинг и аналитика тем временем могут иметь разные `group.id` и отдельно коммитить позиции.",
+                "when_to_apply": "Очередь подходит для распределения единиц работы. Условная запись требует стабильного ключа, неизменного входа и защиты объекта от удаления или перезаписи в течение возможных повторов. Журнал подходит, если горизонт хранения покрывает пересчёт.",
+                "edge_cases": "При потерянном ответе PUT проверьте объект и повторите условную запись, если его нет. При несовпадении содержимого оставьте задачу без `READY`. Потеря ACK после `READY` допускает redelivery, которую можно завершить без перезаписи PDF. При удалении или compaction старые события Kafka могут оказаться недоступны.",
+                "related": "Команды и события могут жить в двух системах. RabbitMQ Streams даёт replay под политикой хранения. При сравнении пропускной способности учитывайте размер сообщения, репликацию и подтверждения. [Условная запись Amazon S3](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html), [Kafka Topic Configs](https://kafka.apache.org/43/configuration/topic-configs/), [RabbitMQ Streams](https://www.rabbitmq.com/docs/streams)"
               }
             }
           ]

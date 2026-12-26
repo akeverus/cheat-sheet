@@ -281,7 +281,7 @@ A. Сопоставлять routing key с полным ключом привя�
    даже когда в нём встречаются символы * или #.
 B. Доставить события orders.created.eu и orders.cancelled.eu по общему шаблону.
 C. Отправить копию во все подключённые очереди.
-D. Выбрать маршрут по region = EU и format = json.
+D. Выбрать маршрут по заголовкам region = EU и format = json.
 Какой базовый тип exchange выбрать для каждой задачи?
 ```
 
@@ -507,10 +507,10 @@ ConnectionFactoryUtils.checkAfterCompletion();
 ## Q9. Что такое Publisher Confirms в RabbitMQ?
 
 ```text
-Spring AMQP 3.2, RabbitMQ 4.2. У orders.exchange одна привязка
+Spring AMQP 3.2, RabbitMQ 4.2. У orders.exchange типа topic одна привязка
 orders.created.# к целевой очереди. Alternate exchange и других маршрутов нет.
 Publisher confirms в режиме correlated, publisher returns и mandatory включены.
-Публикация A: orders.created.eu. Очередь принимает A, лимит не исчерпан.
+Публикация A: orders.created.eu. Лимит очереди позволяет принять обе записи.
 Публикация B: orders.deleted.eu. Внутреннего сбоя брокера нет.
 Какие сигналы получит издатель и что они говорят об обработке потребителем?
 ```
@@ -534,38 +534,43 @@ spring:
       mandatory: true
 ```
 
+Перед опытом объявите `orders.exchange` типа `topic` и одну привязку `orders.created.#` к свежей пустой очереди. Оставьте место для двух записей и отключите listener. Настройте нетранзакционный шаблон с приведёнными выше свойствами. Методы примера используют `RabbitTemplate`, `CorrelationData`, `List` и `TimeUnit`.
+
 ```java
-@Service
-@RequiredArgsConstructor
-public class ReliableOrderPublisher {
-    private final RabbitTemplate rabbitTemplate;
+static CorrelationData publish(RabbitTemplate template, String id, String key) {
+    var correlation = new CorrelationData(id);
+    template.convertAndSend("orders.exchange", key, "test order", message -> {
+        message.getMessageProperties().setMessageId(id);
+        return message;
+    }, correlation);
+    return correlation;
+}
 
-    @PostConstruct
-    public void configureCallbacks() {
-        rabbitTemplate.setConfirmCallback((correlation, ack, cause) -> {
-            if (ack) {
-                log.info("Message confirmed: {}", correlation);
-            } else {
-                log.error("Message NACK: {}, cause: {}", correlation, cause);
-                // retry or alert
-            }
-        });
+static void probe(RabbitTemplate template) throws Exception {
+    var a = publish(template, "A", "orders.created.eu");
+    var b = publish(template, "B", "orders.deleted.eu");
 
-        rabbitTemplate.setReturnsCallback(returned -> {
-            log.error("Message returned: {}, reason: {}",
-                returned.getMessage(), returned.getReplyText());
-        });
-    }
-
-    public void sendReliably(Order order) {
-        CorrelationData correlation = new CorrelationData(UUID.randomUUID().toString());
-        rabbitTemplate.convertAndSend("orders.exchange", "orders.created.eu",
-            order, correlation);
+    for (var publication : List.of(a, b)) {
+        var confirm = publication.getFuture().get(10, TimeUnit.SECONDS);
+        var returned = publication.getReturned();
+        System.out.printf("%s ack=%s return=%s%n", publication.getId(),
+            confirm.isAck(), returned == null ? "none" : returned.getReplyText());
     }
 }
 ```
 
-Вызов `sendReliably` инициирует публикацию. Прикладной результат определяют по confirm и return, а успешную обработку потребителем отслеживают отдельно. Пример использует нетранзакционный канал. Для request-reply из Q10 используйте шаблон без установленного здесь `ReturnsCallback`, если хотите, чтобы возврат немаршрутизированного запроса преобразовался в исключение ожидающего вызова.
+Используйте уникальный ID для каждой отправки в пределах прогона. Здесь тот же ID помещается в свойство сообщения `messageId`, чтобы после завершения обоих future сверить состав очереди по ID. В Spring AMQP 3.2 возвращённое сообщение уже доступно через `getReturned()` к моменту завершения future с `ack`, если брокер вернул публикацию. Таймаут ожидания future оставляет исход неизвестным. [Spring AMQP 3.2, Correlated Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/3.2/amqp/template.html#template-confirms).
+
+Для второго прогона возьмите отдельный vhost и повторите опыт с теми же именами, привязкой, настройками, публикациями и пустой очередью. Измените только тип `orders.exchange` на `fanout`. Перед запуском запишите прогноз для каждого ID. После вывода `probe` прочитайте очередь и сравните ID с прогнозом.
+
+| Тип exchange | A | B | ID в очереди |
+| --- | --- | --- | --- |
+| `topic` | `ack`, без return | `NO_ROUTE`, затем `ack` | A |
+| `fanout` | `ack`, без return | `ack`, без return | A, B |
+
+При `fanout` тип exchange направляет обе публикации в привязанную очередь независимо от ключа. Чтение очереди в опыте проверяет маршрутизацию. Бизнес-эффект проверяют отдельно при работающем listener. [Типы exchange RabbitMQ 4.2](https://www.rabbitmq.com/docs/4.2/exchanges).
+
+Для request-reply из Q10 используйте шаблон без пользовательского `ReturnsCallback`, если хотите, чтобы возврат немаршрутизированного запроса преобразовался в исключение ожидающего вызова.
 
 ## Q10. Что такое Request-Reply Pattern в Spring Messaging?
 
@@ -664,7 +669,7 @@ Spring AMQP 3.2, Spring Retry, слушатель orders.queue.
 Повторять только при TransientException, в том числе в cause.
 Первая пауза 1 с, множитель 2, потолок 10 с.
 При окончательном отказе доставка не должна возвращаться в рабочую очередь.
-Как настроить обработку и сколько пауз будет при трёх сбоях подряд?
+Как настроить обработку и сколько пауз будет если три вызова подряд завершаются TransientException?
 ```
 
 Зачем retry: многие сбои **временные** (БД на секунду недоступна, сетевой таймаут). Мгновенно сбрасывать такое сообщение в DLQ расточительно – разумнее повторить через паузу. Пример рассчитан на Spring AMQP 3.2 и Spring Retry.
