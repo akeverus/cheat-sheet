@@ -363,7 +363,17 @@ public ChatClient ragChatClient(ChatClient.Builder builder, VectorStore vectorSt
 Инструмент объявляют методом с аннотацией `@Tool`. В `description` укажите, в каких случаях модели стоит запрашивать этот инструмент. Spring AI строит входную JSON Schema по параметрам метода. Когда метод возвращает record, его значение сериализуется для передачи результата вызова. Сам тип результата не публикует модели выходную JSON Schema. [Tool Calling 2.0](https://docs.spring.io/spring-ai/reference/2.0/api/tools.html).
 
 ```java
-// Определяем инструмент как @Tool-метод в Spring-бине
+// Spring AI 2.0.2, OpenAiChatModel и ChatClient со штатными настройками.
+// У погодного сервиса только getWeather(String city, String unit),
+// метод возвращает WeatherResponse. Вход инструмента имеет тип WeatherRequest.
+//
+// B0. Объект WeatherTools подключён к текущему запросу ChatClient.
+// Пользователь спрашивает о текущей погоде. Кто выбирает инструмент
+// и задаёт аргументы, кто выполняет Java-метод и куда поступает результат?
+//
+// B1. Для отдельного запроса нужно зарегистрировать тот же инструмент
+// как callback с входом WeatherRequest, сохранив сигнатуру сервиса.
+// Как подключить его к штатному циклу ChatClient?
 @Component
 @RequiredArgsConstructor
 public class WeatherTools {
@@ -397,6 +407,8 @@ public class AssistantService {
 ```
 
 `.tools(weatherTools)` подключает Spring-бин с `@Tool`-методами к конкретному запросу. Можно передать несколько инструментов или явные `ToolCallback`; модель может не выбрать ни одного. **Само наличие Spring-бина не делает инструмент доступным для любого запроса.** Начиная с 2.0.1, fallback к общему `ToolCallbackResolver` выключен по умолчанию: выполняются инструменты, переданные через `.tools(...)`, `.defaultTools(...)` или `ToolCallingChatOptions.toolCallbacks(...)`. Не включайте глобальный fallback ради удобства, не оценив область доступа к инструментам. [Upgrade Notes 2.0.1](https://docs.spring.io/spring-ai/reference/upgrade-notes.html#tool-resolution-fallback-disabled-by-default).
+
+В Spring AI 1.0 поддерживающий инструменты `ChatModel` мог сам вести цикл вызовов, если callbacks были переданы в опциях и внутреннее исполнение было включено. При миграции на 2.0.2 проверьте точку вызова. Прямой вызов `OpenAiChatModel` возвращает запрос инструмента. Штатный цикл исполнения в приложении ведёт advisor `ChatClient`. [Tool execution в 1.0](https://docs.spring.io/spring-ai/reference/1.0/api/tools.html#_framework_controlled_tool_execution), [Миграция на 2.0](https://docs.spring.io/spring-ai/reference/upgrading/spring-ai-2-0.html), [OpenAiChatModel 2.0.2](https://github.com/spring-projects/spring-ai/blob/v2.0.2/models/spring-ai-openai/src/main/java/org/springframework/ai/openai/OpenAiChatModel.java).
 
 В Spring AI 2.0 прежнее разрешение обычного `Function`-бина по имени через `.toolNames(...)` удалено: для такого сценария зарегистрируйте явный `ToolCallback`. Порядок advisor-ов определяет, увидит ли memory каждый шаг цикла или только итоговый обмен; проверьте это при настройке истории. [Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html), [ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html).
 
