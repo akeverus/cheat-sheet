@@ -305,9 +305,19 @@ public FlatFileItemReader<Transaction> reader(
 
 **Выбор хранилища и граница версий:** в Spring Batch 5.0–5.1 ручная конфигурация `@EnableBatchProcessing` использовала JDBC-репозиторий. В Batch 5.2 появились MongoDB-репозиторий и `ResourcelessJobRepository`; последний уже тогда не сохранял метаданные. В Batch 6 изменилось **поведение по умолчанию**: `@EnableBatchProcessing` или `DefaultBatchConfiguration` без отдельного выбора хранилища даёт resourceless-репозиторий, который не подходит для перезапуска, конкурентного исполнения и обмена состоянием через `ExecutionContext`. Для ручной настройки персистентного хранилища в Batch 6 используют `@EnableJdbcJobRepository` или `@EnableMongoJobRepository`. Spring Boot 4.1 умеет автоконфигурировать in-memory, JDBC или MongoDB store; явный `@EnableBatchProcessing` либо наследование `DefaultBatchConfiguration` отключает эту автоконфигурацию.
 
-MongoDB-репозиторий хранит **метаданные задания**, а не входные или выходные записи: например, читать CSV и писать в PostgreSQL можно при `JobRepository` в MongoDB. Для его транзакций нужны `MongoTransactionManager` и серверная конфигурация с поддержкой многодокументных транзакций (например, replica set); коллекции и индексы должны существовать до выполнения задания (в Boot 4.1 их создание можно включить свойством `spring.batch.data.mongodb.schema.initialize=true`). Транзакция метаданных MongoDB сама по себе не делает запись в отдельный PostgreSQL атомарной вместе с ней: после сбоя повторная обработка требует идемпотентной записи или другого явно спроектированного механизма согласования. Сверяй [Spring Batch 5.2: новые реализации](https://docs.spring.io/spring-batch/reference/5.2/whatsnew.html), [Spring Batch 6 JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html), [Spring Boot 4.1 Batch](https://docs.spring.io/spring-boot/reference/io/spring-batch.html) и [MongoDB transactions](https://docs.spring.io/spring-data/mongodb/reference/mongodb/client-session-transactions.html).
+MongoDB-репозиторий хранит **метаданные задания**, а не входные или выходные записи: например, читать CSV и писать в PostgreSQL можно при `JobRepository` в MongoDB. Для его транзакций нужны `MongoTransactionManager` и серверная конфигурация с поддержкой многодокументных транзакций (например, replica set); коллекции и индексы должны существовать до выполнения задания (в Boot 4.1 их создание можно включить свойством `spring.batch.data.mongodb.schema.initialize=true`). Транзакция метаданных MongoDB и транзакция записи в PostgreSQL могут завершиться независимо. Сверяй [Spring Batch 5.2: новые реализации](https://docs.spring.io/spring-batch/reference/5.2/whatsnew.html), [Spring Batch 6 JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html), [Spring Boot 4.1 Batch](https://docs.spring.io/spring-boot/reference/io/spring-batch.html) и [MongoDB transactions](https://docs.spring.io/spring-data/mongodb/reference/mongodb/client-session-transactions.html).
+
+**Пример сбоя с двумя хранилищами.** В Batch 5.2.6 `TaskletStep` сохраняет позицию reader до commit порции. Пусть первые 300 строк уже зафиксированы. Writer отправил строки 301–400 в ещё открытую транзакцию PostgreSQL. MongoDB успела сохранить позицию 400, после чего JVM остановилась до commit PostgreSQL. После разрешённого перезапуска штатное чтение с позиции 400 пропустит строки 301–400. `UPSERT` по ID защищает от дубликатов при повторном чтении, но до пропущенных строк он не дойдёт. [TaskletStep 5.2.6](https://github.com/spring-projects/spring-batch/blob/v5.2.6/spring-batch-core/src/main/java/org/springframework/batch/core/step/tasklet/TaskletStep.java#L390-L404)
+
+Если можно выбрать JDBC-хранилище метаданных, используйте один ресурс PostgreSQL и одну транзакцию для результата и checkpoint порции. Сверьте, что writer и обновление контекста действительно участвуют в одной транзакции. Если MongoDB остаётся, храните в PostgreSQL авторитетную позицию для стабильного входа, например по ключу версии файла и экземпляра задания. Фиксируйте её в одной транзакции с результатами порции. Перед возобновлением сверяйте позиции и всегда открывайте reader по отметке из PostgreSQL. В примере он продолжит с 301-й строки. Если PostgreSQL успела записать строки, а метаданные отстали, позиция в PostgreSQL всё равно укажет начало следующей порции. Для незавершённого запуска сначала подтвердите остановку старой JVM и восстановите состояние попытки по процедуре из Q8.
 
 При ручной настройке `MongoTemplate`, который использует репозиторий, задайте на его `MappingMongoConverter` замену точки в ключах `Map`, например `setMapKeyDotReplacement("_")`. Это нужно для сохранения ключей `ExecutionContext` вроде `batch.version`. При выборе замены проверьте, что разные ключи, например `batch.version` и `batch_version`, не превращаются в одно и то же имя поля. [Spring Batch: настройка MongoDB JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html#configuring-a-mongodb-jobrepository)
+
+```text
+Spring Batch 5.2.6. Перезапускаемый импорт читает неизменяемый CSV со стабильным порядком строк.
+Рассмотрите две конфигурации. В первой история и состояние импорта должны пережить смену JVM.
+Во второй JobRepository настроен на MongoDB, а writer пишет в PostgreSQL через отдельный менеджер транзакций.
+```
 
 ```java
 @Configuration
@@ -406,6 +416,8 @@ Step exportStep(JobRepository repository,
 
 После записи файла `exportTasklet` сохраняет его путь через `stepExecution.getExecutionContext().putString("export.outputFile", outputFile)`. В компоненте следующего шага с `@StepScope` путь доступен через `@Value("#{jobExecutionContext['export.outputFile']}")`.
 
+**Пример восстановления.** В Batch 5.2.6 позиция reader и результаты первых 300 строк сохранены в одной JDBC-транзакции. Следующая порция откатилась после обработанного сбоя, а launcher сохранил статус `FAILED`. При повторном запуске с теми же идентифицирующими параметрами reader открывает тот же неизменённый файл с сохранённой позиции. Если JVM исчезла, а в репозитории осталась попытка `STARTED`, обычный запуск с прежним ключом отклонится до `ItemStream.open`. Сначала подтвердите, что старая попытка больше не работает, сверьте зафиксированные результаты с checkpoint и восстановите состояние запуска по эксплуатационной процедуре. [SimpleJobRepository 5.2.6](https://github.com/spring-projects/spring-batch/blob/v5.2.6/spring-batch-core/src/main/java/org/springframework/batch/core/repository/support/SimpleJobRepository.java#L125-L153)
+
 > **Для перезапуска:** reader продолжает с последней сохранённой позиции, если он поддерживает восстановление и входные данные подходят для повторного чтения. Действия незавершённого chunk могут выполниться повторно. Для эффектов вне транзакции отдельно проверьте идемпотентность. JDBC-репозиторий хранит контексты в `BATCH_STEP_EXECUTION_CONTEXT` и `BATCH_JOB_EXECUTION_CONTEXT`. Значения должны поддерживаться настроенным сериализатором. Простые числа и строки подходят для счётчиков и путей.
 
 ## Q9. (!) Что такое Step и какие модели обработки поддерживает Spring Batch?
@@ -417,8 +429,10 @@ Step exportStep(JobRepository repository,
 ```text
 Шаг A должен один раз удалить временный файл.
 Шаг B должен прочитать 1 000 строк, преобразовать их и записать порциями по 100.
-Какую модель Step выбрать для каждой задачи?
+Выберите штатную модель для каждой задачи. Для импорта не пишите собственный цикл чтения и checkpoint. Для удаления не создавайте искусственный поток из одного элемента.
 ```
+
+Оба сценария можно вручную собрать через разные API. Например, tasklet может импортировать по 100 строк за вызов с `CONTINUABLE`, если сам ведёт позицию и корректно восстанавливает её. Для одного удаления chunk-шагу нужен reader, выдающий единственный путь. В заданных условиях эти дополнительные компоненты не нужны.
 
 Контейнер вызывает `Tasklet.execute()` и проверяет возвращённый статус. При `FINISHED` шаг завершает цикл. При `CONTINUABLE` контейнер снова вызывает tasklet.
 
@@ -842,6 +856,7 @@ public CompositeItemProcessor<RawCustomer, Customer> compositeProcessor() {
 
 ```java
 @Component
+@Slf4j
 public class JobCompletionListener implements JobExecutionListener {
 
     @Override
@@ -852,7 +867,7 @@ public class JobCompletionListener implements JobExecutionListener {
     @Override
     public void afterJob(JobExecution jobExecution) {
         if (jobExecution.getStatus() == BatchStatus.COMPLETED) {
-            log.info("Job completed. Read: {}, Written: {}",
+            log.info("Job completed. Step read operations: {}, step write operations: {}",
                     jobExecution.getStepExecutions().stream()
                             .mapToLong(StepExecution::getReadCount).sum(),
                     jobExecution.getStepExecutions().stream()
@@ -862,10 +877,13 @@ public class JobCompletionListener implements JobExecutionListener {
 }
 ```
 
+Пример суммирует операции шагов непартиционированного задания. Если одна запись проходит через две фазы, обе операции входят в сумму. Для числа уникальных заказов считайте бизнес-результат выбранной фазы. В партиционированном задании не складывайте менеджера и worker-шаги. Если два worker записали 70 и 30 строк, менеджер уже может содержать их сумму 100. Сумма трёх счётчиков дала бы 200. Выберите один уровень агрегации, как в Q43. [DefaultStepExecutionAggregator 5.2.6](https://github.com/spring-projects/spring-batch/blob/v5.2.6/spring-batch-core/src/main/java/org/springframework/batch/core/partition/support/DefaultStepExecutionAggregator.java)
+
 2. **Аннотации** (не нужно реализовывать интерфейс):
 
 ```java
 @Component
+@Slf4j
 public class ItemReadErrorListener {
 
     @OnReadError
@@ -915,10 +933,13 @@ public Job importJob(JobRepository jobRepository, Step step,
 
 ```java
 @Component
-@Slf4j
 public class NotificationListener implements JobExecutionListener {
 
     private final NotificationService notificationService;
+
+    public NotificationListener(NotificationService notificationService) {
+        this.notificationService = notificationService;
+    }
 
     @Override
     public void afterJob(JobExecution jobExecution) {
@@ -935,10 +956,25 @@ public class NotificationListener implements JobExecutionListener {
 }
 ```
 
+Подключите бин к `Job`. Например, для задания с одним шагом достаточно:
+
+```java
+@Bean
+Job alertingJob(JobRepository repository, Step importStep, NotificationListener listener) {
+    return new JobBuilder("alertingJob", repository)
+            .listener(listener)
+            .start(importStep)
+            .build();
+}
+```
+
+В Batch 5.2.6 исключение из `afterJob` логируется, после чего Batch сохраняет итог попытки. Для обязательного уведомления отдельный процесс может перечитывать сохранённые терминальные статусы и отправлять их с дедупликацией по `JobExecution.id`. Для обнаружения исчезнувшего процесса отдельно контролируйте зависшие попытки. [AbstractJob 5.2.6](https://github.com/spring-projects/spring-batch/blob/v5.2.6/spring-batch-core/src/main/java/org/springframework/batch/core/job/AbstractJob.java#L315-L335)
+
 **`StepExecutionListener`** — перехватывает начало и завершение `Step`. Spring Batch 5.2 объединяет результат `afterStep()` с текущим `ExitStatus` через `ExitStatus.and()`. Возврат `null` оставляет текущий код и описание. Переходы `.on(...)` используют итоговый код выхода, а `BatchStatus` хранит состояние выполнения. У кода `COMPLETED_WITH_SKIPS` тот же приоритет, что у `COMPLETED`, и он выигрывает у него по алфавитному порядку. У `FAILED` приоритет выше. Произвольный код без стандартного префикса может иметь приоритет выше `FAILED`.
 
 ```java
 @Component
+@Slf4j
 public class ValidationStepListener implements StepExecutionListener {
 
     @Override
@@ -1125,13 +1161,21 @@ Spring Batch 6.0 добавил **local chunking**: чтение остаётс�
 В Batch 6.0 `taskExecutor(...)` распараллеливает вызовы `ItemProcessor`, а чтение и запись остаются последовательными в основном потоке. Поэтому потокобезопасность критична прежде всего для processor. Его вызов в worker не участвует автоматически в привязанной к основному потоку chunk-транзакции. Например, вызов сервиса с `@Transactional(REQUIRED)` через Spring-прокси при отсутствии транзакции в worker откроет отдельную транзакцию. Если сервис уже зафиксировал изменения, последующий сбой writer и откат чанка их не отменят. Если нужно распараллелить **целый чанк**, используйте local chunking или партиционирование (Q23/Q25).
 
 ```java
-// Spring Batch 6.0
+// Spring Batch 6.0.0. Одна порция в работе, TaskExecutor выделен этому шагу.
+// Общий выделенный JDBC-пул вмещает 5 соединений. Других клиентов у него нет.
+// Основной поток шага берёт одно соединение на всю транзакцию чанка.
+// Reader читает файл, writer и JDBC JobRepository используют соединение этой транзакции.
+// В каждом worker processor вызывает через Spring-прокси отдельный сервис.
+// Его @Transactional(REQUIRED) берёт своё соединение из того же JDBC-пула.
+// Сервис использует JdbcTemplate с тем же DataSource и только читает справочник.
+// Соединение возвращается в пул при завершении транзакции сервиса.
+// Вызовы сервиса завершаются независимо от writer, таймауты получения соединений не срабатывают.
 @Bean
 public Step multiThreadedStep(JobRepository jobRepository,
                               PlatformTransactionManager txManager,
                               ThreadPoolTaskExecutor taskExecutor) {
     return new StepBuilder("multiThreadedStep", jobRepository)
-            .<Customer, Customer>chunk(100)
+            .<Customer, Customer>chunk(30)
             .transactionManager(txManager)
             .reader(reader())
             .processor(processor())
@@ -1151,7 +1195,9 @@ public ThreadPoolTaskExecutor taskExecutor() {
 }
 ```
 
-В примере пул сначала использует до четырёх основных потоков, затем ставит задачи в очередь ёмкостью 25. Дополнительные потоки, вплоть до восьми суммарно, создаются, когда очередь заполнена. Если очередь и пул исчерпаны, стандартная политика отклоняет новые задачи. При подборе параметров следите за размером очереди, временем обработки и отклонениями задач. [ThreadPoolTaskExecutor](https://docs.spring.io/spring-framework/docs/7.0.x/javadoc-api/org/springframework/scheduling/concurrent/ThreadPoolTaskExecutor.html) · [ThreadPoolExecutor](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html)
+В примере пул сначала использует до четырёх основных потоков, затем ставит задачи в очередь ёмкостью 25. Дополнительные потоки, вплоть до восьми суммарно, создаются, когда очередь заполнена. Batch 6.0.0 отправляет задачи текущей порции до сбора результатов из `Future`. Одна порция из 30 элементов помещается в выделенный пул с общей ёмкостью 33 задачи. Если увеличить порцию до 100 и ни один обработчик не успеет закончить, стандартная политика отклонит отправку 34-й задачи. Writer для этой порции ещё не вызван, транзакция шага откатывается. Уже принятые задачи могут продолжиться, а отдельно зафиксированные эффекты processor сохранятся. Для следующего запуска после ошибки проверьте, что предыдущие задачи завершены и пул освободился. [ChunkOrientedStep 6.0.0](https://github.com/spring-projects/spring-batch/blob/v6.0.0/spring-batch-core/src/main/java/org/springframework/batch/core/step/item/ChunkOrientedStep.java#L358-L397) Из пяти JDBC-соединений одно занято до завершения транзакции чанка. Одновременно получить соединение могут до четырёх worker-ов. При исчерпании JDBC-пула следующий worker ждёт возврата соединения, занимая поток исполнителя. После завершения одной транзакции сервиса освободившееся соединение может взять другой worker. Этот расчёт ограничивает одновременные обращения к БД. Ёмкость исполнителя в 33 задачи учитывает работающие потоки, в том числе ожидающие JDBC, и очередь. [DataSourceTransactionManager 7.0.0](https://docs.spring.io/spring-framework/docs/7.0.0/javadoc-api/org/springframework/jdbc/datasource/DataSourceTransactionManager.html)
+
+При подборе параметров следите за размером очереди, временем обработки и отклонениями задач. [ThreadPoolTaskExecutor](https://docs.spring.io/spring-framework/docs/7.0.x/javadoc-api/org/springframework/scheduling/concurrent/ThreadPoolTaskExecutor.html) · [ThreadPoolExecutor](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html)
 
 Для Batch 5.2 `.chunk(100, txManager).taskExecutor(taskExecutor)` сохраняет старую семантику параллельного чанка. `SynchronizedItemStreamReader` может сериализовать `read()` у reader, который сам не потокобезопасен, но это не делает остальные компоненты безопасными и может нарушить точный перезапуск при повторной обработке элемента. Проверяйте число одновременных запросов к БД и ёмкость пула соединений. [Spring Batch 5.2, Scaling](https://docs.spring.io/spring-batch/reference/5.2/scalability.html), [Spring Batch 6, Scaling](https://docs.spring.io/spring-batch/reference/6.0/scalability.html), [SynchronizedItemStreamReader API](https://docs.spring.io/spring-batch/reference/api/org/springframework/batch/infrastructure/item/support/SynchronizedItemStreamReader.html).
 
@@ -1301,10 +1347,10 @@ public Job parallelJob(JobRepository jobRepository,
 **Conditional flow** позволяет ветвить выполнение: следующий шаг выбирается по `ExitStatus` предыдущего. Это превращает линейную цепочку шагов в граф — например, при ошибке валидации уйти на уведомление, а при наличии пропусков — на шаг ручного ревью. Переход `.on("КОД").to(step)` сопоставляет код выхода шага с шаблоном. Слушатель из Q20 добавляет код `COMPLETED_WITH_SKIPS`. Чтобы эта ветка сработала, зарегистрируйте `ValidationStepListener` через `.listener(...)` при построении `importStep`.
 
 ```text
-Шаги: validateStep, importStep, notifyStep, reviewStep, reportStep.
+Spring Batch 5.2.6. Шаги: validateStep, importStep, notifyStep, reviewStep, reportStep.
 Возможные ExitStatus: COMPLETED, FAILED, COMPLETED_WITH_SKIPS.
 Ошибки валидации требуют уведомления и завершения задания с ошибкой.
-Импорт с пропусками требует проверки перед отчётом. Обычный успешный импорт сразу допускает отчёт.
+Импорт с пропусками требует ревью. Отчёт разрешён только после COMPLETED ревью либо после обычного успешного импорта без пропусков. FAILED ревью завершает задание с ошибкой.
 Какие переходы задать по кодам выхода?
 ```
 
@@ -1523,11 +1569,17 @@ java -jar app.jar --spring.batch.job.name=dailyImportJob \
 
 `Spring Batch` тестируют на трёх уровнях: целиком `Job`, отдельный `Step` и каждый компонент (reader/processor/writer) изолированно. Для первых двух есть модуль `spring-batch-test`, для последнего достаточно обычного JUnit — компоненты это просто бины.
 
+```text
+Spring Boot 3.5, Spring Batch 5.2. Импорт состоит из проверки входного файла и отдельного importStep.
+CSV содержит 100 корректных клиентов с ID от 1 до 100, а целевая таблица перед тестом пуста.
+Нужно проверить преобразование одной записи, импорт отдельного шага и запуск всего задания.
+```
+
 ```groovy
 testImplementation 'org.springframework.batch:spring-batch-test'
 ```
 
-Пример рассчитан на Spring Boot 3.5 и Spring Batch 5.2. В тестовом контексте есть один `Job`, синхронный `JobLauncher` и `JobRepository` в выделенной тестовой БД. Файл `test-data.csv` содержит 100 корректных записей. Шаг импорта принимает параметр `inputFile` и может работать отдельно.
+Пример рассчитан на Spring Boot 3.5 и Spring Batch 5.2. В тестовом контексте есть один `Job`, синхронный `JobLauncher` и `JobRepository` в выделенной тестовой БД. Файл `test-data.csv` содержит 100 корректных записей с ID от 1 до 100. В тестовом профиле таблица `customers` изначально пуста, её ключ `id` совпадает с ID из CSV. Шаг импорта принимает параметр `inputFile` и может работать отдельно.
 
 `@SpringBatchTest` регистрирует `JobLauncherTestUtils`, `JobRepositoryTestUtils` и слушатели для `@StepScope` и `@JobScope`. Если в контексте несколько заданий, передайте нужное утилите через `setJob(...)`. Очистка метаданных Batch не удаляет данные, записанные writer. Для повторяемости тестов отдельно подготовьте бизнес-таблицы. В Batch 6 для новых тестов используется `JobOperatorTestUtils` (Q42).
 
@@ -1543,9 +1595,13 @@ class ImportJobTest {
     @Autowired
     private JobRepositoryTestUtils jobRepositoryTestUtils;
 
-    @AfterEach
-    void cleanup() {
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
+    @BeforeEach
+    void resetDatabase() {
         jobRepositoryTestUtils.removeJobExecutions();
+        jdbcTemplate.update("delete from customers");
     }
 
     @Test
@@ -1576,7 +1632,10 @@ class ImportJobTest {
                 .addString("inputFile", "classpath:test-data.csv")
                 .toJobParameters();
         JobExecution execution = jobLauncherTestUtils.launchStep("importStep", params);
+        List<Long> expectedIds = LongStream.rangeClosed(1, 100).boxed().toList();
+        List<Long> actualIds = jdbcTemplate.queryForList("select id from customers", Long.class);
         assertThat(execution.getStatus()).isEqualTo(BatchStatus.COMPLETED);
+        assertThat(actualIds).containsExactlyInAnyOrderElementsOf(expectedIds);
     }
 }
 ```
@@ -1589,7 +1648,7 @@ class ImportJobTest {
 
 ```java
 @Test
-void shouldFilterInvalidRecords() {
+void shouldFilterInvalidRecords() throws Exception {
     // Тестирование ItemProcessor без запуска Job
     CustomerProcessor processor = new CustomerProcessor();
 
@@ -1770,9 +1829,15 @@ public FlatFileItemReader<Order> orderReader(
 
 ## Q33. (!) Как работает `JobLauncher` и как запускать `Job` через `REST API`?
 
-В Spring Batch 5.2 `TaskExecutorJobLauncher` использует `JobRepository` для создания записи о попытке запуска. С `SyncTaskExecutor` задание выполняется в вызывающем потоке. С асинхронным исполнителем `run()` возвращает идентификатор попытки, а к моменту ответа выполнение уже может начаться или закончиться. При отказе исполнителя принять задачу реализация 5.2.2 сохраняет эту попытку со статусом `FAILED`. [Исходник TaskExecutorJobLauncher 5.2.2](https://raw.githubusercontent.com/spring-projects/spring-batch/v5.2.2/spring-batch-core/src/main/java/org/springframework/batch/core/launch/support/TaskExecutorJobLauncher.java)
+В Spring Batch 5.2 `TaskExecutorJobLauncher` использует `JobRepository` для создания записи о попытке запуска. С `SyncTaskExecutor` задание выполняется в вызывающем потоке. С асинхронным исполнителем `run()` возвращает идентификатор попытки, а к моменту ответа выполнение уже может начаться или закончиться. При отказе исполнителя принять задачу реализация 5.2.6 сохраняет эту попытку со статусом `FAILED`. [TaskExecutorJobLauncher 5.2.6](https://raw.githubusercontent.com/spring-projects/spring-batch/v5.2.6/spring-batch-core/src/main/java/org/springframework/batch/core/launch/support/TaskExecutorJobLauncher.java) · [TaskExecutorJobLauncher 5.2.2](https://raw.githubusercontent.com/spring-projects/spring-batch/v5.2.2/spring-batch-core/src/main/java/org/springframework/batch/core/launch/support/TaskExecutorJobLauncher.java)
 
 В Spring Boot 3.5 со стандартной автоконфигурацией выделим Batch ограниченный пул через `@BatchTaskExecutor`. Числа ниже задают ёмкость учебного примера. [Конфигурация Batch в Boot 3.5](https://docs.spring.io/spring-boot/3.5/how-to/batch.html)
+
+```text
+Spring Boot 3.5, Spring Batch 5.2.6. API принимает корректную дату импорта как identifying-параметр. Для этой даты нужна первая попытка, в JDBC JobRepository ещё нет истории.
+Исполнитель асинхронный, одновременно заняты 2 потока и все 8 мест очереди. До отправки новой задачи места не освобождаются.
+По контракту HTTP 202 подтверждает регистрацию попытки. По URI состояния доступны итог попытки и код выхода.
+```
 
 ```java
 @Configuration
@@ -1842,6 +1907,10 @@ public class BatchController {
     }
 }
 ```
+
+При заполненном пуле приведённый контроллер тоже вернёт `202` и `Location`. Launcher сохранит `FAILED`, даже если тело задания не запустилось. У попытки с исходным `ExitStatus.UNKNOWN` launcher добавит описание отказа в `ExitStatus`. Оператор может найти описание в метаданных попытки по ID из `Location`. Сообщения исключений могут содержать детали конфигурации, поэтому клиенту их не передают. Если контракт требует машинно читаемый код причины, фиксируйте отказ отдельно в момент отклонения задачи исполнителем, привязав событие к ID попытки. Сам статус `FAILED` также возможен после ошибки уже принятой задачи.
+
+Для другого контракта, где `202` означает приём в очередь, возвращайте его после явного подтверждения приёма, а при переполнении отвечайте `503`. Источник сигнала, например отдельная очередь команд запуска, должен отличать отказ приёма от сбоя после приёма. Чтение текущего `BatchStatus` после `run` этого различия не даёт.
 
 Если импорт должен запускаться только по API, в Boot задайте `spring.batch.job.enabled=false`. При отдельном сценарии запуска на старте можно включить штатный runner Boot или оставить его отключённым и вызвать тот же launcher из своего `CommandLineRunner`, передав явно выбранную бизнес-дату. Пул в примере хранит очередь в памяти процесса. Если принятый запрос должен пережить падение приложения, нужна отдельная долговечная очередь или схема восстановления.
 
@@ -1937,32 +2006,39 @@ public Step processOrdersStep(
 }
 ```
 
-Для заказа с нулевой суммой первый делегат возвращает `null`. Композит завершает обработку элемента, поэтому вызова `CustomerService` и записи заказа не будет. Spring Batch учитывает этот случай в `filterCount`. Если сервис обогащения выбросит исключение, показанный шаг завершится ошибкой. Для ожидаемых исключений можно отдельно настроить ограниченный `skip` или `retry` по типу ошибки. [Обработка элементов](https://docs.spring.io/spring-batch/reference/5.2/processor.html) · [Настройка skip](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/configuring-skip.html)
+Для заказа с нулевой суммой первый делегат возвращает `null`. Композит завершает обработку элемента, поэтому вызова `CustomerService` и записи заказа не будет. Spring Batch учитывает этот случай в `filterCount`. Для суммы 100 и клиента уровня `GOLD` валидация возвращает исходный `RawOrder`, обогащение вызывает `CustomerService.findById` и создаёт `EnrichedOrder`. Затем `DiscountProcessor` выставляет скидку 10. Writer получает обогащённый заказ с этой скидкой. Если сервис обогащения выбросит исключение, показанный шаг завершится ошибкой. Для ожидаемых исключений можно отдельно настроить ограниченный `skip` или `retry` по типу ошибки. [Обработка элементов](https://docs.spring.io/spring-batch/reference/5.2/processor.html) · [Настройка skip](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/configuring-skip.html)
 
 Тип результата каждого делегата должен подходить следующему. Если шаг обрабатывает чанки параллельно, один экземпляр делегата может обслуживать несколько потоков. `@StepScope` связывает экземпляр с `StepExecution`, поэтому делегаты и их зависимости всё равно должны выдерживать конкурентные вызовы. После отката чанка обработка элемента может повториться. Расчёт скидки присваивает значение, вычисленное из суммы и уровня клиента, поэтому повтор сам по себе не накапливает скидку. [Параллельная обработка](https://docs.spring.io/spring-batch/reference/5.2/scalability.html) · [Область шага](https://docs.spring.io/spring-batch/reference/5.2/step/late-binding.html)
 
 ## Q35. Как реализовать `ChunkListener` и `ItemWriteListener` для аудита?
 
-В Spring Batch 5.2 `beforeChunk` вызывается внутри транзакции перед обработкой порции. `afterChunk` выполняется после успешной фиксации, за пределами этой транзакции. `afterChunkError` вызывается после отката. Транзакционные ресурсы в этом обработчике ещё могут быть привязаны к потоку. Если запись об откате должна сохраняться в БД, вынесите её в отдельный Spring-бин с методом `@Transactional(propagation = Propagation.REQUIRES_NEW)` и вызывайте его через прокси. Такая запись фиксирует откат попытки. Шаг ещё может восстановиться при повторе.
+В Spring Batch 5.2 `beforeChunk` вызывается внутри транзакции перед обработкой порции. `afterChunk` вызывается после нормального возврата `TransactionTemplate.execute`. При собственной транзакции порции и обычном успешном commit это вызов после фиксации. `afterChunkError` вызывается после отката. Транзакционные ресурсы в этом обработчике ещё могут быть привязаны к потоку. Если запись об откате должна сохраняться в БД, вынесите её в отдельный Spring-бин с методом `@Transactional(propagation = Propagation.REQUIRES_NEW)` и вызывайте его через прокси. Такая запись фиксирует откат попытки. Шаг ещё может восстановиться при повторе.
 
 `ItemWriteListener` наблюдает попытку записи. `afterWrite` вызывается после возврата `ItemWriter.write()`, до commit. `onWriteError` получает ошибку и всю порцию, переданную writer. По одному этому вызову нельзя определить виновную запись или окончательный статус элементов.
 
 ```text
-Spring Batch 5.2, TaskletStep. Writer успешно вернулся, но commit порции ещё может завершиться ошибкой.
+Spring Batch 5.2.6, TaskletStep. Порция открыла собственную транзакцию, внешней транзакции нет.
+Writer успешно вернулся. Сравните два исхода: commit прошёл либо commit выбросил исключение. Программный rollback не используется.
 Доступны ItemWriteListener.afterWrite и ChunkListener.afterChunk(ChunkContext).
 Какой хук использовать для наблюдения за успешно зафиксированной порцией?
 ```
 
-Для наблюдения после успешного commit подходит `afterChunk(ChunkContext)` в `TaskletStep` 5.2. В новом chunk-шаге Spring Batch 6 хук `afterChunk(Chunk)` вызывается перед commit или rollback. [Слушатели 5.2](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/intercepting-execution.html) · [Слушатели 6.0](https://docs.spring.io/spring-batch/reference/6.0/step/chunk-oriented-processing/intercepting-execution.html)
+При успешном commit собственной транзакции в `TaskletStep` 5.2 выполнятся оба хука. `afterWrite` сработает при возврате writer, `afterChunk(ChunkContext)` после commit. Если commit выбросит исключение, `afterWrite` уже отработал, а `afterChunk` не вызывается. Если шаг через `REQUIRED` присоединился к внешней транзакции, обычный возврат из chunk-вызова ещё не подтверждает её commit. Для сигнала после фиксации внешней транзакции регистрируйте `TransactionSynchronization.afterCommit` в этой транзакции. Нормальный возврат из шаблона возможен и при локальном `rollbackOnly`, поэтому сам факт вызова `afterChunk` нельзя использовать как универсальное доказательство сохранения данных. [TaskletStep 5.2.6](https://github.com/spring-projects/spring-batch/blob/v5.2.6/spring-batch-core/src/main/java/org/springframework/batch/core/step/tasklet/TaskletStep.java#L218-L239) · [AbstractPlatformTransactionManager 6.2.19](https://github.com/spring-projects/spring-framework/blob/v6.2.19/spring-tx/src/main/java/org/springframework/transaction/support/AbstractPlatformTransactionManager.java#L687-L708) В новом chunk-шаге Spring Batch 6 хук `afterChunk(Chunk)` вызывается перед commit или rollback. [Слушатели 5.2](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/intercepting-execution.html) · [Слушатели 6.0](https://docs.spring.io/spring-batch/reference/6.0/step/chunk-oriented-processing/intercepting-execution.html)
 
 ```java
 @Component
+@Slf4j
 public class AuditChunkListener implements ChunkListener {
 
     private final AuditService auditService;
     private final MeterRegistry meterRegistry;
     
     private final ThreadLocal<Long> chunkStartTime = new ThreadLocal<>();
+
+    public AuditChunkListener(AuditService auditService, MeterRegistry meterRegistry) {
+        this.auditService = auditService;
+        this.meterRegistry = meterRegistry;
+    }
 
     @Override
     public void beforeChunk(ChunkContext context) {
@@ -2001,6 +2077,7 @@ public class AuditChunkListener implements ChunkListener {
 
 ```java
 @Component
+@Slf4j
 public class OrderWriteAuditListener implements ItemWriteListener<EnrichedOrder> {
 
     @Override
@@ -2023,7 +2100,7 @@ public class OrderWriteAuditListener implements ItemWriteListener<EnrichedOrder>
 }
 ```
 
-Для атомарного аудита успешных изменений сохраняйте запись аудита вместе с бизнес-данными в writer в той же транзакции. Тогда откат порции отменит обе записи. Если требуется отправить событие во внешнюю систему, в этой транзакции можно сохранить запись outbox для отдельной доставки. Один вызов `afterChunk` оставляет окно между фиксацией данных и внешней отправкой.
+Счётчики `StepExecution` в примере накоплены с начала выполнения шага. Таймер измеряет время текущей порции. Для атомарного аудита успешных изменений сохраняйте запись аудита вместе с бизнес-данными в writer в той же транзакции. Тогда откат порции отменит обе записи. Если требуется отправить событие во внешнюю систему, в этой транзакции можно сохранить запись outbox для отдельной доставки. Один вызов `afterChunk` оставляет окно между фиксацией данных и внешней отправкой.
 
 [ChunkListener 5.2.2](https://docs.spring.io/spring-batch/docs/5.2.2/api/org/springframework/batch/core/ChunkListener.html) · [ItemWriteListener 5.2.2](https://docs.spring.io/spring-batch/docs/5.2.2/api/org/springframework/batch/core/ItemWriteListener.html)
 
@@ -2031,8 +2108,13 @@ public class OrderWriteAuditListener implements ItemWriteListener<EnrichedOrder>
 
 ```java
 @Bean
-public Step processStep(..., AuditChunkListener chunkListener,
-                            OrderWriteAuditListener writeListener) {
+public Step processStep(JobRepository jobRepository,
+                        PlatformTransactionManager transactionManager,
+                        ItemReader<RawOrder> reader,
+                        ItemProcessor<RawOrder, EnrichedOrder> processor,
+                        ItemWriter<EnrichedOrder> writer,
+                        AuditChunkListener chunkListener,
+                        OrderWriteAuditListener writeListener) {
     return new StepBuilder("processStep", jobRepository)
         .<RawOrder, EnrichedOrder>chunk(100, transactionManager)
         .reader(reader)
@@ -2093,6 +2175,8 @@ Step workerStep(
 ```
 
 Для `orderPartitioner` используйте алгоритм из Q25 по фиксированному набору заказов. Например, при ID от 101 до 103 и `gridSize=10` получится три непустых диапазона. У `workerReader` задайте `@StepScope`, подставьте параметры из `stepExecutionContext` в `WHERE id BETWEEN :minId AND :maxId` и используйте уникальный ключ `id` для стабильной сортировки при постраничном чтении.
+
+Например, сообщение может содержать `stepName=workerStep`, `jobExecutionId=42` и `stepExecutionId=105`. Worker использует пару `(42, 105)` в `JobExplorer.getStepExecution` и получает из найденного `ExecutionContext` границы своего диапазона. Если один запрос получат два worker до завершения первого, одинаковые ID сами по себе не обеспечат эксклюзивное исполнение. Для повторяемой доставки делайте запись эффекта атомарной по устойчивому бизнес-ключу. Если нужно единственное владение шагом и согласованный ответ, проектируйте протокол захвата и восстановления результата отдельно. [StepExecutionRequestHandler 5.2.6](https://github.com/spring-projects/spring-batch/blob/v5.2.6/spring-batch-integration/src/main/java/org/springframework/batch/integration/partition/StepExecutionRequestHandler.java#L40-L66)
 
 Для Kafka настройте сериализацию запроса и результата и сохраните заголовки корреляции, которые нужны агрегатору ответов. Если менеджеров несколько, обеспечьте доставку ответов нужному экземпляру. Альтернатива в Spring Batch 5.2 — менеджер без входного канала опрашивает общий репозиторий через `JobExplorer`. В этом режиме можно убрать канал ответов worker и задать интервал опроса и таймаут менеджера. В обоих режимах учитывайте повторную доставку запросов и делайте внешние эффекты безопасными для повтора. [Spring Batch 5.2 — Remote Partitioning](https://docs.spring.io/spring-batch/reference/5.2/spring-batch-integration/sub-elements.html) · [Spring Batch 5.2 — API интеграции](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/integration/partition/package-summary.html) · [Spring Integration — Kafka](https://docs.spring.io/spring-integration/reference/kafka.html)
 
@@ -2212,7 +2296,7 @@ return new StepBuilder("importStep", jobRepository)
 В партиционировании работают два разных компонента, и их легко перепутать. **`Partitioner`** отвечает за *что делить*: он нарезает данные на разделы, складывая границы каждого (например, `minId`/`maxId`) в отдельный `ExecutionContext`. **`PartitionHandler`** отвечает за *как исполнять*: он берёт эти разделы и запускает worker-шаги — локально в потоках (`TaskExecutorPartitionHandler`) или на других JVM (`MessageChannelPartitionHandler`). **`gridSize`** задаёт запрашиваемое число разделов/`StepExecution`, а не размер chunk или гарантированное число одновременно работающих потоков: фактический параллелизм ограничен `TaskExecutor` и доступными worker-ами. См. [Spring Batch: Partitioning](https://docs.spring.io/spring-batch/reference/scalability.html).
 
 ```text
-Spring Batch 5.2.6. gridSize = 10, Partitioner вернул 12 разделов.
+Spring Batch 5.2.6. Это первый запуск JobInstance. Все 12 разделов, которые вернул Partitioner при gridSize = 10, новые.
 TaskExecutorPartitionHandler использует пул на 4 рабочих потока и очередь, которая вмещает оставшиеся задачи.
 Сколько разделов будет отправлено и сколько worker-шагов может одновременно исполняться?
 ```
@@ -2244,7 +2328,7 @@ public PartitionHandler partitionHandler(Step workerStep, TaskExecutor taskExecu
 
 `Partitioner` и `@StepScope`-reader с диапазонами показаны в Q25. Границы надо строить по фактическим `MIN(id)`/`MAX(id)` или другому устойчивому ключу, а не по `COUNT(*)`: ID могут иметь пропуски и начинаться не с 1. Пустой источник и `gridSize <= 0` обрабатывают отдельно. `gridSize` не заставляет `Partitioner` вернуть ровно столько разделов; число одновременных worker-шагов задаётся ресурсами исполнителя. Подбирайте его по размеру данных, CPU и I/O, измеряя результат.
 
-**Перезапуск в Spring Batch 5.2.6.** Имена разделов должны повторяться в пределах одного `JobInstance`. Например, если `workerStep:partition0` завершился, а `workerStep:partition1` упал, при обычном перезапуске первый раздел пропускается, а второй получает прежний `ExecutionContext`. Если reader сохраняет позицию в этом контексте, он может продолжить с последней точки сохранения. `SimpleStepExecutionSplitter` использует сохранённый размер сетки, поэтому смена `gridSize` между попытками сама по себе не переразбивает работу. Если разбиение вычисляется заново, используйте сохранённые границы или манифест из Q25, чтобы имена продолжали обозначать те же разделы. Если перечислить имена дешевле, чем вычислить границы, реализуйте `PartitionNameProvider` с теми же ключами, что у `Partitioner`. [Исходник SimpleStepExecutionSplitter 5.2.6](https://github.com/spring-projects/spring-batch/blob/v5.2.6/spring-batch-core/src/main/java/org/springframework/batch/core/partition/support/SimpleStepExecutionSplitter.java#L136-L249).
+**Перезапуск в Spring Batch 5.2.6.** Имена разделов должны повторяться в пределах одного `JobInstance`. Например, если `workerStep:partition0` завершился, а `workerStep:partition1` упал, при обычном перезапуске первый раздел пропускается, а второй получает прежний `ExecutionContext`. Если из тех же 12 разделов уже завершились восемь, а их повтор отключён, handler получит четыре оставшихся при условии, что все они допускают запуск. Если reader сохраняет позицию в этом контексте, он может продолжить с последней точки сохранения. `SimpleStepExecutionSplitter` использует сохранённый размер сетки, поэтому смена `gridSize` между попытками сама по себе не переразбивает работу. Если разбиение вычисляется заново, используйте сохранённые границы или манифест из Q25, чтобы имена продолжали обозначать те же разделы. Если перечислить имена дешевле, чем вычислить границы, реализуйте `PartitionNameProvider` с теми же ключами, что у `Partitioner`. [Исходник SimpleStepExecutionSplitter 5.2.6](https://github.com/spring-projects/spring-batch/blob/v5.2.6/spring-batch-core/src/main/java/org/springframework/batch/core/partition/support/SimpleStepExecutionSplitter.java#L136-L249).
 
 **Насыщение локального пула.** В 5.2.6 `TaskExecutorPartitionHandler` отправляет задачи на все разделы, прежде чем ждать результатов. Если ограниченный пул отклоняет задачу с `TaskRejectedException`, handler включает этот раздел в результат со статусом `FAILED`. Принятые задачи продолжают работу. При настройке учитывайте ёмкость очереди пула и пиковое число разделов, которое фактически возвращает `Partitioner`. [Исходник TaskExecutorPartitionHandler 5.2.6](https://github.com/spring-projects/spring-batch/blob/v5.2.6/spring-batch-core/src/main/java/org/springframework/batch/core/partition/support/TaskExecutorPartitionHandler.java#L81-L111).
 
@@ -2382,6 +2466,17 @@ jobOperator.startNextInstance("snapshotJob");
 
 **Граница версий:** пример ниже — для Spring Batch 5.2 и синхронного `JobLauncher`. В Batch 6 `JobLauncherTestUtils` помечен устаревшим; его заменяет `JobOperatorTestUtils` с `startJob(...)` и `startStep(...)`. Возможность запускать отдельный шаг и проверять его результат сохраняется. См. [Batch 5.2: тестирование](https://docs.spring.io/spring-batch/reference/5.2/testing.html) и [Batch 6: JobOperatorTestUtils](https://docs.spring.io/spring-batch/reference/api/org/springframework/batch/test/JobOperatorTestUtils.html).
 
+```text
+Spring Batch 5.2, синхронный JobLauncher, JDBC JobRepository и один Job с шагом importStep.
+Перед первым запуском целевая таблица пуста, истории для этого ключа JobInstance нет.
+Файл неизменен, содержит уникальные ID от 1 до 100 в этом порядке. Reader сохраняет позицию в ExecutionContext.
+Размер чанка 50. JDBC JobRepository и шаг настроены на один DataSource и один DataSourceTransactionManager.
+Writer пишет через JdbcTemplate с тем же DataSource. Вставки и checkpoint reader фиксируются или откатываются вместе в транзакции чанка.
+В первой попытке writer выбрасывает исключение после вставок второй порции. Retry и skip отключены.
+Перезапуск разрешён. Job снова запускают с теми же identifying-параметрами, сохранив файл, целевую таблицу и метаданные.
+При втором запуске writer работает без сбоя.
+```
+
 ```xml
 <!-- pom.xml -->
 <dependency>
@@ -2481,11 +2576,11 @@ class OrderItemReaderTest {
 
 `launchStep` запускает шаг внутри вспомогательного задания. Он проверяет обработку шага, а переходы и условия основного job flow проверяют запуском всего задания. Параметры для late binding передают явно. При асинхронном launcher перед проверкой итоговых счётчиков дожидаются терминального статуса.
 
-**Проверка перезапуска.** Возьмите отдельную фикстуру из 100 строк с уникальными ID, chunk размером 50 и reader, который сохраняет позицию в `ExecutionContext`. Настройте транзакционную запись в тестовую БД и одноразовый отказ на втором chunk без retry или skip. Запустите весь Job и проверьте `FAILED` и ровно 50 сохранённых ID. Затем в том же тесте повторите запуск с тем же `businessDate` (Q41), сохранив метаданные Batch, вход и записанные строки первой попытки. Проверьте три результата:
+**Проверка перезапуска.** Возьмите отдельную фикстуру с пустой целевой таблицей, 100 строками с уникальными ID, чанком размером 50 и reader, который сохраняет позицию в `ExecutionContext`. Для шага и JDBC JobRepository используйте общий DataSourceTransactionManager и один DataSource. Writer через JdbcTemplate использует соединение чанка, поэтому строки и checkpoint фиксируются атомарно. На второй порции writer записывает строки и затем один раз выбрасывает исключение, поэтому эта порция откатывается. Retry и skip отключены. Запустите весь Job и проверьте `FAILED` и точный набор сохранённых ID от 1 до 50. Затем в том же тесте повторите запуск с тем же набором идентифицирующих параметров, включая `businessDate` (Q41), сохранив метаданные Batch, вход и записанные строки первой попытки. Проверьте три результата:
 
 - Второй запуск создал новый `JobExecution` для того же `JobInstance`.
-- Второй запуск завершился со статусом `COMPLETED`, а шаг записал оставшиеся 50 строк.
-- После обеих попыток в бизнес-таблице есть каждый ожидаемый ID ровно один раз.
+- Второй запуск продолжился с ID 51 после сохранённой позиции 50 и завершился со статусом `COMPLETED`.
+- После перезапуска в бизнес-таблице есть все ID от 1 до 100, каждый ровно один раз.
 
 Этот сценарий проверяет восстановление с сохранённой позиции после rollback второго chunk. Если writer пишет за пределами транзакции, нужна отдельная проверка повторов внешнего эффекта. [Spring Batch 5.2 — модель JobInstance](https://docs.spring.io/spring-batch/reference/5.2/domain.html#jobinstance) · [Spring Batch 5.2 — chunk-oriented processing](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing.html).
 
