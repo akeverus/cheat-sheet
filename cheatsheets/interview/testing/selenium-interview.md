@@ -376,18 +376,19 @@ try {
 ## Q8. Что такое Selenium Grid и когда его использовать?
 
 ```text
-Grid 4.25.0 принимает команды RemoteWebDriver. У Node A свободен один слот Chrome,
-у Node B свободен один слот Firefox. Других слотов нет. Каждый вызов просит отдельную сессию
-и указывает точный browserName. Runner одновременно запрашивает Chrome, Firefox и ещё один Chrome.
-Команда click относится к уже созданной сессии Chrome на A. После её выполнения тест освобождает слот.
-Как Grid обслужит click и запрос второй сессии Chrome, если очередь успевает дождаться свободного слота?
+Selenium Grid 4.25.0. Сессия Chrome c1 уже занимает единственный слот Chrome на Node A.
+На Node B свободен один слот Firefox. Других слотов нет.
+Пока c1 активна, Grid получает от runner команду click(c1) и два независимых запроса
+на новые сессии: Firefox и Chrome c2. В обоих запросах указан точный browserName.
+После click тест успешно выполняет quit(c1). Слот A освобождается до дедлайна запроса c2.
+Как Grid обработает click и оба запроса на создание сессий?
 ```
 
 Selenium Grid обслуживает удалённые браузерные сессии на доступных Node. Тест использует RemoteWebDriver; параллельное исполнение Java-методов задаёт runner. Несколько потоков теста без свободных совместимых browser slots не дают автоматического линейного ускорения.
 
 В Grid 4 новую сессию Router передаёт в New Session Queue; Distributor подбирает подходящий слот Node и сохраняет соответствие session/Node в Session Map. Для команд **существующей** сессии Router получает её Node из Session Map и направляет команду туда. Distributor не выбирает новый Node для каждого click.
 
-В Q8 click идёт на A по ID существующей сессии. Пока A занят, свободный слот Firefox обслуживает запрос Firefox и не подходит для второй сессии Chrome. Второй Chrome может получить слот A после его освобождения, пока действует таймаут очереди. [Компоненты Selenium Grid](https://www.selenium.dev/documentation/grid/components/).
+В Q8 Router отправляет `click(c1)` на A по записи в Session Map. Distributor может выделить запросу Firefox подходящий слот B, пока A занят. Запрос `c2` ждёт подходящий слот в очереди. Успешный `quit(c1)` освобождает A, и Distributor может выделить этот слот для `c2` до истечения таймаута. [Компоненты Selenium Grid](https://www.selenium.dev/documentation/grid/components/).
 
 ```java
 WebDriver driver = new RemoteWebDriver(
@@ -495,45 +496,104 @@ Flaky-тест меняет исход без ожидаемого измене�
 - Сохраняйте достаточную диагностику исходного сбоя: screenshot, сообщения driver/браузера, данные и время событий. Изолируйте тестовые данные и сессии.
 - Ограниченный retry может временно уменьшить ущерб, но должен сохранять видимость первого сбоя. Это отдельная библиотека/интеграция, а не встроенное действие Jupiter @Tag.
 
-Пример для учебного приложения: после открытия `/results` элемент `result-status` должен показать `Ready`. DriverFactory взят из Q9; UI и его локаторы должны существовать в вашем стенде.
+Пример для учебного стенда с `/results` и фабрикой driver из Q9. При каждом опросе локатор заново находит текущий узел. Ожидание переживает временное отсутствие элемента и устаревшую ссылку.
 
-В Q10 передаём в `textToBe` локатор, чтобы каждая проверка могла найти текущий узел. В Selenium Java 4.25.0 условие возвращает `false` при `StaleElementReferenceException` и даёт wait продолжить опрос. При таймауте полезно сохранить последнее наблюдение о статусе, снимок и логи до завершения сессии. [ExpectedConditions 4.25.0](https://github.com/SeleniumHQ/selenium/blob/selenium-4.25.0/java/src/org/openqa/selenium/support/ui/ExpectedConditions.java).
+В Selenium Java 4.25.0 `textToBe(By, ...)` ловит любой `Exception` при поиске и чтении. Потеря сессии в этом условии может проявиться только как таймаут со старым текстом `Loading`. Здесь `FluentWait` без списка игнорируемых исключений и узкий `catch` дают `NoSuchSessionException` выйти сразу. [ExpectedConditions 4.25.0](https://github.com/SeleniumHQ/selenium/blob/selenium-4.25.0/java/src/org/openqa/selenium/support/ui/ExpectedConditions.java#L819), [FluentWait 4.25.0](https://github.com/SeleniumHQ/selenium/blob/selenium-4.25.0/java/src/org/openqa/selenium/support/ui/FluentWait.java#L178).
 
 ```java
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.openqa.selenium.By;
+import org.openqa.selenium.NoSuchElementException;
+import org.openqa.selenium.OutputType;
+import org.openqa.selenium.StaleElementReferenceException;
+import org.openqa.selenium.TakesScreenshot;
 import org.openqa.selenium.WebDriver;
-import org.openqa.selenium.support.ui.ExpectedConditions;
-import org.openqa.selenium.support.ui.WebDriverWait;
+import org.openqa.selenium.logging.LogType;
+import org.openqa.selenium.support.ui.FluentWait;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.time.Duration;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 class ResultUiTest {
     @Test
     @Tag("flaky")
     void showsReadyResult() {
         WebDriver driver = DriverFactory.getDriver();
-        driver.get(System.getProperty("ui.baseUrl", "http://localhost:8080") + "/results");
-        WebDriverWait wait = new WebDriverWait(driver, Duration.ofSeconds(10));
-        assertTrue(wait.until(ExpectedConditions.textToBe(By.id("result-status"), "Ready")));
+        AtomicReference<String> lastText = new AtomicReference<>("<текст ещё не прочитан>");
+        Throwable failure = null;
+        try {
+            driver.manage().timeouts().implicitlyWait(Duration.ZERO);
+            driver.get(System.getProperty("ui.baseUrl", "http://localhost:8080") + "/results");
+            By status = By.id("result-status");
+            new FluentWait<>(driver)
+                .withTimeout(Duration.ofSeconds(10))
+                .pollingEvery(Duration.ofMillis(200))
+                .withMessage(() -> "Ожидался Ready, последний текст: " + lastText.get())
+                .until(d -> {
+                    try {
+                        String text = d.findElement(status).getText();
+                        lastText.set(text);
+                        return "Ready".equals(text);
+                    } catch (NoSuchElementException | StaleElementReferenceException transientDom) {
+                        return false;
+                    }
+                });
+        } catch (RuntimeException | AssertionError primary) {
+            failure = primary;
+            captureDiagnostics(driver, lastText.get(), primary);
+            throw primary;
+        } finally {
+            try {
+                DriverFactory.quitDriver();
+            } catch (RuntimeException teardown) {
+                if (failure == null) {
+                    throw teardown;
+                }
+                if (failure != teardown) {
+                    failure.addSuppressed(teardown);
+                }
+            }
+        }
     }
 
-    @AfterEach
-    void tearDown() {
-        DriverFactory.quitDriver();
+    private static void captureDiagnostics(WebDriver driver, String lastText, Throwable primary) {
+        System.err.println("Последний прочитанный текст: " + lastText);
+        try {
+            byte[] png = ((TakesScreenshot) driver).getScreenshotAs(OutputType.BYTES);
+            Path directory = Files.createDirectories(Path.of("screenshots"));
+            Path file = directory.resolve("shows-ready-result-" + UUID.randomUUID() + ".png");
+            Files.write(file, png, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+        } catch (IOException | RuntimeException captureError) {
+            if (primary != captureError) {
+                primary.addSuppressed(captureError);
+            }
+        }
+        try {
+            driver.manage().logs().get(LogType.BROWSER).forEach(System.err::println);
+        } catch (RuntimeException logError) {
+            if (primary != logError) {
+                primary.addSuppressed(logError);
+            }
+        }
     }
 }
 ```
 
-Здесь @Test регистрирует Jupiter-тест, @Tag только помечает его. Включение/исключение тега настраивают при запуске; один тег не отключает тест и не добавляет повторы. Disabled отключает тест и требует осмысленной причины. Timeout и условие выбирают по контракту операции, сохраняя bounded ожидание.
+Если статус остаётся `Loading`, тест завершается таймаутом с последним прочитанным текстом. При потере сессии исходным исключением остаётся ошибка WebDriver, даже когда снять экран, получить журнал или завершить сессию уже невозможно. Доступность журнала зависит от браузера и конфигурации driver. Пример пишет журнал в вывод теста, а снимок в файл с отдельным именем на каждую попытку.
+
+Здесь `@Test` регистрирует Jupiter-тест, `@Tag` только помечает его. Включение и исключение тега настраивают при запуске. `@Disabled` отключает тест и требует осмысленной причины. Таймаут и условие выбирают по контракту приложения.
 
 <a id="q11"></a>
 ## Q11. Какие альтернативы Selenium существуют и чем они отличаются?
 
 ```text
-Команда пишет UI-тесты на Java и уже располагает доступным Selenium Grid с узлом macOS.
+Команда пишет UI-тесты на Java и уже располагает доступным Selenium Grid.
+Узел macOS объявляет свободный слот Apple Safari нужной версии, автоматизация Safari разрешена.
 Приёмочный прогон требует реальное приложение Apple Safari. В остальных прогонах нужны Firefox и Chrome.
 Коллега предлагает считать результат WebKit-прогона достаточным для Safari.
 Как соотносятся браузерные матрицы Selenium, Playwright, Cypress и Puppeteer с этими требованиями?
@@ -551,7 +611,7 @@ class ResultUiTest {
 
 Матрица зависит от версии и окружения; сверяйте её с официальной документацией. Playwright WebKit не является запуском приложения Apple Safari: для Safari-specific риска это различие существенно.
 
-Для требования Q11 нужен прогон Safari на macOS, например через SafariDriver и совместимый слот Grid. Прогоны Chrome и Firefox дополняют это покрытие. Проверки готовности элемента у Playwright помогают выполнить действие, а результат checkout или другой бизнес-операции проверяется отдельно. [Safari в Selenium](https://www.selenium.dev/documentation/webdriver/browsers/safari/), [браузеры Playwright](https://playwright.dev/java/docs/browsers), [actionability Playwright](https://playwright.dev/java/docs/actionability), [браузеры Cypress](https://docs.cypress.io/app/references/launching-browsers), [браузеры Puppeteer](https://pptr.dev/supported-browsers).
+Для требования Q11 можно запросить Safari через `RemoteWebDriver` с `SafariOptions`. Подготовленный узел macOS предоставляет совместимый слот и запускает Safari через `safaridriver`. Узел macOS без такого слота или с отключённой автоматизацией сам по себе рабочую сессию Safari не обеспечивает. Прогоны Chrome и Firefox дополняют это покрытие. Проверки готовности элемента у Playwright помогают выполнить действие, а результат checkout или другой бизнес-операции проверяется отдельно. [Safari в Selenium](https://www.selenium.dev/documentation/webdriver/browsers/safari/), [браузеры Playwright](https://playwright.dev/java/docs/browsers), [actionability Playwright](https://playwright.dev/java/docs/actionability), [браузеры Cypress](https://docs.cypress.io/app/references/launching-browsers), [браузеры Puppeteer](https://pptr.dev/supported-browsers).
 
 У Playwright click без force обычно проверяет visibility, stable, receives-events и enabled, а не только наличие узла. Эти проверки не заменяют ожидание бизнес-результата после действия. Небольшой Java-фрагмент без внешнего учебного сайта:
 
@@ -631,8 +691,10 @@ Upload не создаёт screenshots: их должен сохранить о�
 ```gherkin
 Feature: User Login
 
-  # Cucumber-JVM. Для первого сценария обнаружен glue с @Given("the login page is open").
-  # Для остальных строк реализации предстоит добавить. Приложение открывает браузерный UI.
+  # Cucumber-JVM обнаружил в glue ровно одно выражение для текста
+  # "the login page is open": @Given("the login page is open").
+  # Для шага входа и шага проверки приветствия реализаций пока нет.
+  # Сценарии относятся к браузерному UI.
   # Как Cucumber сопоставит шаги с glue и что должно управлять браузером?
   Scenario: Successful login
     Given the login page is open
@@ -647,7 +709,7 @@ BDD — совместная проработка поведения систе�
 
 Given/When/Then задают роль и структуру шагов. При поиске step definition сопоставляется **текст после keyword**, поэтому смена Given на Then не создаёт отдельное пространство имён для одинакового текста. `{string}` извлекает строковый параметр выражения.
 
-В Q13 уже найденное выражение `the login page is open` применимо и к строке с `Then` во втором сценарии. Это тот же исполняемый шаг с тем же действием. Чтобы второй сценарий действительно проверял состояние, задайте ему шаг с отдельным текстом и реализацией проверки. Для входа и сверки приветствия в первом сценарии нужны свои реализации. [Gherkin Reference](https://cucumber.io/docs/gherkin/reference/), [состояние сценария Cucumber](https://cucumber.io/docs/cucumber/state/).
+В Q13 уже найденное выражение `the login page is open` применимо и к строке с `Then` во втором сценарии. Это тот же исполняемый шаг с тем же действием. Чтобы второй сценарий действительно проверял состояние, задайте ему шаг с отдельным текстом. Например, `Then the login form is visible` можно связать с проверкой видимости поля `#username` и кнопки отправки. Для входа и сверки приветствия в первом сценарии нужны свои реализации. [Gherkin Reference](https://cucumber.io/docs/gherkin/reference/), [состояние сценария Cucumber](https://cucumber.io/docs/cucumber/state/).
 
 ```gherkin
 Feature: User Login
@@ -720,7 +782,8 @@ Gherkin полезен, когда примеры служат общей про
 Набор checkout-тестов запускают в произвольном порядке на Grid.
 Один сценарий оформляет заказ, пользуясь корзиной предыдущего. Кнопку выбирают по номеру строки,
 хотя у неё есть стабильный уникальный атрибут. Подтверждение иногда приходит после sleep(2000).
-При падении теста runner завершает JVM без явного закрытия удалённой сессии.
+Runner регистрирует обычное падение теста, после которого ещё может выполнить teardown.
+Сейчас он штатно завершает JVM, пропуская очистку браузерной сессии.
 Набор также гоняет 80 вариантов расчёта скидки, доступных через API.
 Какие решения исправят причины нестабильности и сохранят проверку сквозного пути?
 ```
@@ -731,7 +794,7 @@ Gherkin полезен, когда примеры служат общей про
 2. **Хрупкий локатор.** Позиционный XPath может выбрать другой элемент после перестановки узлов. Это не означает, что любой новый div ломает любой XPath. Поддерживаемый уникальный атрибут обычно даёт более ясный контракт.
 3. **Скрытая зависимость между тестами.** Один сценарий не должен незаметно готовить изменяемые данные для следующего. Неизменяемые общие fixtures допустимы, если тесты друг другу не мешают.
 4. **Общая конкурентная browser session.** Изолируйте driver, пользователей и данные; ThreadLocal сам по себе не задаёт lifecycle теста.
-5. **Забытый cleanup.** Закрывайте сессию при успешном и неуспешном тесте, учитывая ошибку создания и исключение quit. Завершение клиентской JVM не гарантирует освобождения удалённого Grid slot.
+5. **Забытый cleanup.** Настройте teardown, который попытается вызвать `quit()` для созданной сессии после успеха и обычного падения теста, до завершения runner. Учитывайте ошибку создания и исключение из `quit()`. При аварийной остановке JVM клиентский teardown может вообще не выполниться. Тогда освобождение слота зависит от серверной уборки, например от таймаута неактивной сессии `--session-timeout` на Node Grid. [Настройки Node Grid](https://www.selenium.dev/documentation/grid/configuration/cli_options/).
 6. **Лишнее дублирование подробных правил через UI.** Комбинации расчёта скидок обычно дешевле проверять unit/API-тестами. Но сквозное оформление заказа может требовать UI, поскольку проверяет интеграцию интерфейса с сервисами.
 
 Не заменяйте выбор уровня универсальным запретом «бизнес-логику никогда не проверяют через UI». Оставьте репрезентативные пользовательские пути там, где важен браузер, а подробные варианты правил проверяйте ниже. Без замера нельзя обещать конкретное число секунд выигрыша от такой замены.
