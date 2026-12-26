@@ -115,7 +115,7 @@ CompletableFuture.supplyAsync(() -> "data")
 CompletableFuture.supplyAsync(() -> httpClient.get(url), ioExecutor);
 ```
 
-В Java 24 документация ещё описывала создание отдельного потока на задачу, если общий пул не поддерживал параллелизм хотя бы два. При миграции сверяйте правило с версией JDK. [Java 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/concurrent/CompletableFuture.html).
+До JDK 25 при параллелизме общего пула ниже двух использовался отдельный поток на задачу. Начиная с JDK 25 обычный `CompletableFuture` по умолчанию использует общий пул и при такой настройке. Свою политику подкласс может задать через `defaultExecutor()`. [Java 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/concurrent/CompletableFuture.html) · [Изменения в JDK 25](https://www.oracle.com/java/technologies/javase/25all-relnotes.html).
 
 См. [`CompletableFuture` в Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CompletableFuture.html) и [`ForkJoinPool`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ForkJoinPool.html).
 
@@ -144,6 +144,7 @@ C. Загрузка пользователя и загрузка заказов 
 | `thenCombine(CompletionStage<U>, BiFunction)` | Объединение пары результатов | Объединить два этапа |
 
 **A. thenApply — трансформация:**
+
 ```java
 CompletableFuture<Integer> length = CompletableFuture
     .supplyAsync(() -> "hello")
@@ -151,6 +152,7 @@ CompletableFuture<Integer> length = CompletableFuture
 ```
 
 **B. thenCompose — цепочка зависимых вызовов (аналог flatMap):**
+
 ```java
 // Сначала найти user по email, потом загрузить его заказы
 CompletableFuture<List<Order>> orders = userService
@@ -162,6 +164,7 @@ CompletableFuture<List<Order>> orders = userService
 ```
 
 **C. thenCombine — результаты двух уже созданных задач:**
+
 ```java
 CompletableFuture<User> userFuture = userService.fetchUser(id);
 CompletableFuture<List<Order>> orderFuture = orderService.fetchOrders(id);
@@ -252,9 +255,11 @@ replica.complete("report");
 
 ## Q7. Как получить результаты из allOf?
 
-Для панели уже запущены три запроса. Как дождаться их общего успеха и собрать результат с исходными типами? Как изменится сборка, если профиль и данные счёта обязательны, а при ошибке загрузки заказов разрешён пустой список?
-
 ```java
+// Для панели уже запущены три запроса.
+// Задача 1. Соберите типизированную панель после успешного завершения всех трёх.
+// Задача 2. Соберите ту же панель, если при сбое заказов разрешён пустой список.
+// Профиль и данные счёта по-прежнему обязательны.
 CompletableFuture<User> userFuture = loadUser(id);
 CompletableFuture<List<Order>> orderFuture = loadOrders(id);
 CompletableFuture<AccountInfo> accountFuture = loadAccount(id);
@@ -278,6 +283,7 @@ UserDashboard dashboard = new UserDashboard(user, orders, account);
 ```
 
 **Для однотипных futures:**
+
 ```java
 List<CompletableFuture<String>> futures = ids.stream()
     .map(id -> CompletableFuture.supplyAsync(() -> fetchById(id)))
@@ -302,17 +308,27 @@ CompletableFuture<UserDashboard> dashboardWithFallback =
             userFuture.join(), ordersOrEmpty.join(), accountFuture.join()));
 ```
 
-`thenApply` собирает данные после успешного завершения агрегата. Внутренние `join()` в этот момент читают три готовых результата. Если профиль или данные счёта загрузились с ошибкой, агрегат завершится исключением после завершения всех входов и сборка будет пропущена. Если после восстановления прочитать исходный `orderFuture`, его `join()` по-прежнему выбросит исключение. Если клиенту важно отличить пустой результат от недоступности сервиса, сохраните признак сбоя рядом со списком. [Java SE 26 — allOf](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html#allOf(java.util.concurrent.CompletableFuture...))
+`thenApply` собирает данные после успешного завершения агрегата. Внутренние `join()` в этот момент читают три готовых результата. Если профиль или данные счёта загрузились с ошибкой, агрегат завершится исключением после завершения всех входов и сборка будет пропущена. Если после восстановления прочитать исходный `orderFuture`, его `join()` по-прежнему выбросит исключение. Если клиенту важно отличить пустой результат от недоступности сервиса, сохраните признак сбоя рядом со списком. [Java SE 26, allOf](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html#allOf(java.util.concurrent.CompletableFuture...)).
 
+Проверьте второй сценарий на трёх независимых запусках. В каждом ровно один запрос завершается с ошибкой.
+
+| Сбой | Исход панели после завершения всех веток |
+|---|---|
+| Загрузка профиля | Панель завершается с ошибкой загрузки профиля |
+| Загрузка заказов | Панель собирается с пустым списком |
+| Загрузка счёта | Панель завершается с ошибкой загрузки счёта |
 
 ---
 
 <a id="q8"></a>
 ## Q8. (!) Какое утверждение об exceptionally, handle и whenComplete верно?
 
-В каждом независимом запуске зарегистрируйте три обработчика на одном `source`, затем выполните одно из двух завершений в конце примера. Какие обработчики вызовутся и чем завершится каждый зависимый этап?
-
 ```java
+// В каждом запуске создайте новый source, зарегистрируйте те же три
+// обработчика и выполните только одно из двух завершений ниже.
+// B0. Какие обработчики вызовутся в каждом запуске и что получат на входе?
+// B1. Каковы типы a, b, c и какую причину ошибки покажет c.join()
+//     при каждом из двух исходов source?
 CompletableFuture<String> source = new CompletableFuture<>();
 
 var a = source.exceptionally(error -> "guest");
@@ -362,6 +378,8 @@ CompletableFuture<String> report = CompletableFuture.supplyAsync(() -> {
 });
 ```
 
+`Files.readString` гарантирует `IOException` при ошибке чтения. Для отсутствующего файла стандартный локальный провайдер обычно возвращает `NoSuchFileException`. Точный подкласс зависит от провайдера и обстоятельств чтения. [Java SE 26, Files.readString](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html#readString(java.nio.file.Path)).
+
 Если future создаёт адаптер callback API, он может передать полученную ошибку напрямую через `report.completeExceptionally(error)`. Для ошибки чтения в примере `join()` выбросит `CompletionException`, а `get()` — `ExecutionException`. У обеих обёрток причиной будет исходный `IOException`. При прямой отмене самого future оба метода выбрасывают `CancellationException`, как указано в Q10. [Java 26 CompletableFuture](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html).
 
 
@@ -369,9 +387,12 @@ CompletableFuture<String> report = CompletableFuture.supplyAsync(() -> {
 
 ## Q10. (!) Чем join() отличается от get()?
 
-Future отчёта ещё не завершён, и до конца вызова A никто его не меняет. Поток, вызвавший A, не прерывают. Вызовы A и B рассматриваются по отдельности: между ними поставщик завершает тот же future строкой `"report"`. Что получит каждый вызывающий?
-
 ```java
+// A вызывает readA(report). Источник остаётся незавершённым до выхода из A.
+// При входе флаг прерывания потока A сброшен, во время вызова A его не прерывают.
+// После выхода из A поставщик завершает тот же report строкой "report".
+// Только после этой записи B вызывает readB(report).
+// Как завершится каждый вызов?
 static String readA(CompletableFuture<String> report)
         throws InterruptedException, ExecutionException, TimeoutException {
     return report.get(100, TimeUnit.MILLISECONDS);
@@ -385,6 +406,23 @@ static String readB(CompletableFuture<String> report) {
 **Разбор.** Вызов A завершится с `TimeoutException`. Поставщик по-прежнему может записать результат в исходный future. Вызов B, сделанный после успешного завершения, сразу вернёт `"report"`.
 
 Если результат ещё не готов, оба метода ждут его и могут блокировать текущий поток. `join()` при ошибке вычисления бросает **unchecked** `CompletionException` и не объявляет проверяемых исключений — поэтому его удобно вызывать прямо в лямбдах Stream API. `get()` — метод из интерфейса `Future`: при ошибке он бросает **checked** `ExecutionException`, а при прерывании ожидания — `InterruptedException`. У `get()` есть перегрузка с таймаутом `get(timeout, unit)`; у `join()` такой перегрузки нет. Таймаут `get(timeout, unit)` завершает только ожидание вызывающего потока. Сам future может позже завершиться своим результатом. Для таймаута самого этапа в Java 9+ также есть `orTimeout` и `completeOnTimeout` — это другая операция.
+
+Если метод может передать `InterruptedException` вызывающему коду, оставьте его в сигнатуре, как в `readA`. Если граница API допускает только непроверяемое исключение, восстановите флаг потока и завершите вызов с ошибкой. Оборачивайте `ExecutionException` и `TimeoutException` отдельно от прерывания.
+
+```java
+static String readAtUncheckedBoundary(CompletableFuture<String> report) {
+    try {
+        return readA(report);
+    } catch (InterruptedException error) {
+        Thread.currentThread().interrupt();
+        throw new IllegalStateException("Report wait interrupted", error);
+    } catch (ExecutionException error) {
+        throw new CompletionException(error.getCause());
+    } catch (TimeoutException error) {
+        throw new CompletionException(error);
+    }
+}
+```
 
 | | `join()` | `get()` |
 |---|---|---|
@@ -416,6 +454,7 @@ CompletableFuture<String> report = shared.thenApply(name -> "User: " + name);
 Таймаут меняет **результат future**, но сам по себе не прерывает вычисление в пуле; оно может продолжиться, а поздний результат уже не изменит завершённый future. См. Q14 об отдельной отмене работы.
 
 **Java 9+:**
+
 ```java
 // orTimeout — завершается TimeoutException если не готово вовремя
 CompletableFuture<String> withTimeout = fetchUser(id)
@@ -428,6 +467,7 @@ CompletableFuture<String> withDefault = fetchUser(id)
 ```
 
 **Java 8 (workaround):**
+
 ```java
 public static <T> CompletableFuture<T> withTimeout(
         CompletableFuture<T> source, ScheduledExecutorService scheduler,
@@ -452,13 +492,17 @@ public static <T> CompletableFuture<T> withTimeout(
 
 ## Q12. Что такое complete() и completeExceptionally()?
 
-Что вернут два вызова завершения и чем закончится `join()`? Во втором независимом запуске поменяйте порядок вызовов `complete` и `completeExceptionally`, сохранив `join()` последним.
-
 ```java
+// Два независимых запуска. Что вернут обе попытки и чем закончится join()?
+// Запуск 1:
 CompletableFuture<String> reply = new CompletableFuture<>();
 boolean response = reply.complete("payload");
 boolean failure = reply.completeExceptionally(new IOException("connection closed"));
 String result = reply.join();
+
+// Запуск 2 выполните отдельно со свежим reply.
+// Сначала вызовите completeExceptionally с той же причиной, затем complete
+// с тем же значением. Вызовите reply.join() после обеих попыток.
 ```
 
 В первом запуске `response == true`, `failure == false`, а `join()` возвращает `"payload"`. Во втором `failure == true`, `response == false`, а `join()` выбрасывает `CompletionException` с причиной `IOException`. При конкурентных вызовах итог зависит от того, какая попытка первой завершит future. [Java SE 26 — CompletableFuture](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html)
@@ -517,15 +561,18 @@ B. API выдаёт последовательность событий. Пот�
 
 ## Q14. Что отменяет CompletableFuture.cancel(true) и как остановить исходную работу?
 
-В двух независимых запусках операция уже ждёт в прерываемом вызове. Какой результат получит клиент? В каком запуске рабочий поток получит запрос на прерывание?
-
 ```text
-В каждом запуске ThreadPoolExecutor.submit принимает новую задачу и возвращает task.
-Задача записывает итог в отдельный CompletableFuture<Result> result.
-После вызовов отмены клиент вызывает result.join().
+Два независимых запуска на обычном ThreadPoolExecutor в OpenJDK 26.
+В каждом submit возвращает task. Задача пишет итог в отдельный
+CompletableFuture<Result> result, который ещё не завершён.
+К началу отмены задача уже выполняется. Она ждёт в прерываемом вызове
+и остаётся в нём до прерывания или отдельного сигнала. Сигнал пока не подают.
+У result нет зарегистрированных продолжений, других вызовов отмены нет.
 
 A. Клиент вызывает только result.cancel(true).
-B. Клиент вызывает result.cancel(true), затем task.cancel(true).
+B. Клиент вызывает result.cancel(true), после возврата вызывает task.cancel(true).
+После указанных вызовов клиент читает result.join().
+Что получит клиент и в каком запуске запросят прерывание задачи?
 ```
 
 В обоих запусках `result.join()` выбрасывает `CancellationException`. В A уже начатое ожидание задачи продолжается. В B отмена `task` запрашивает прерывание рабочего потока. Реакция задачи зависит от того, как она обрабатывает прерывание.
@@ -544,13 +591,14 @@ Future<?> task = executor.submit(() -> {
     }
 });
 
-// При отмене запроса применяем оба действия явно.
-if (result.cancel(false)) {
-    task.cancel(true); // просим executor прервать исходную задачу
-}
+// Сценарий B из условия. Каждый вызов отвечает за свой объект.
+result.cancel(true);
+task.cancel(true);
 ```
 
-Этот пример предполагает, что `doInterruptibleWork()` поддерживает прерывание; для произвольного `supplyAsync` отдельный `Future` задачи обычно недоступен. См. [CompletableFuture.cancel](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html#cancel(boolean)) и [Future.cancel](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Future.html#cancel(boolean)) (Java 26).
+В OpenJDK 26 `result.cancel` сначала устанавливает состояние отмены, затем обрабатывает продолжения через `postComplete()`. Возвращаемое `true` сообщает, что `result` отменён. Оно не подтверждает прерывание рабочей задачи. Синхронный обработчик может задержать возврат из `cancel`. Например, если он ждёт выхода рабочей задачи, следующий вызов `task.cancel(true)` в том же потоке может вообще не начаться. В условии продолжений нет. В реальном коде обработчик не должен ждать действия, которое запланировано после его собственного возврата.
+
+Если задача ещё ждёт в очереди, успешная отмена через `task` предотвратит исполнение её тела. Прерывать рабочий поток для этой задачи тогда не требуется. Если задача уже завершилась, `task.cancel(true)` не изменит её итог. Если она успела записать значение в `result`, поздний вызов `result.cancel(true)` также не заменит его. У произвольного `supplyAsync` отдельный `Future` исходной задачи обычно недоступен. [Java SE 26, CompletableFuture.cancel](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html#cancel(boolean)) · [Java SE 26, Future.cancel](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Future.html#cancel(boolean)) · [OpenJDK 26, CompletableFuture](https://raw.githubusercontent.com/openjdk/jdk/jdk-26%2B35/src/java.base/share/classes/java/util/concurrent/CompletableFuture.java#L2416) · [OpenJDK 26, FutureTask](https://raw.githubusercontent.com/openjdk/jdk/jdk-26%2B35/src/java.base/share/classes/java/util/concurrent/FutureTask.java#L155).
 
 ## See also
 
