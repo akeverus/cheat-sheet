@@ -49,7 +49,7 @@ def double(value: int) -> int:
 double("a")
 ```
 
-CPython вернёт `"aa"`, потому что умножение строки на `2` повторяет её. Анализатор типов отметит несовместимый аргумент. Если API принимает только целое `quantity`, валидатор на входе примет `{"quantity": 2}` и отклонит `{"quantity": "2"}` до вызова обработчика.
+CPython вернёт `"aa"`, потому что умножение строки на `2` повторяет её. Анализатор типов отметит несовместимый аргумент. Если API принимает целое JSON-число, валидатор проверяет поле `quantity` после декодирования через `type(value) is int`. Для `{"quantity": 2}` обработчик получит `2`, и `double` вернёт `4`. Для `{"quantity": "2"}` и `{"quantity": true}` валидатор возвращает ошибку до вызова обработчика. Проверка `isinstance(value, int)` пропустила бы и `True`, поскольку `bool` наследуется от `int`.
 
 В Python 3.11–3.13 аннотации по умолчанию вычисляются при объявлении; `from __future__ import annotations` сохраняет их как строки. Начиная с Python 3.14 они по умолчанию вычисляются отложенно при обращении. Код, который читает аннотации во время выполнения, должен учитывать этот режим: `annotationlib.get_annotations()` (3.14+) позволяет выбрать формат, а запрос вычисленных значений может выполнить код аннотации. Это по-прежнему не превращает аннотации в проверку HTTP-входа. [Python `typing`](https://docs.python.org/3/library/typing.html), [`annotationlib`: annotation semantics](https://docs.python.org/3.15/library/annotationlib.html#annotation-semantics).
 
@@ -135,6 +135,8 @@ def notify(sender: Sender, message: str) -> None:
 ```
 
 Статический анализатор сравнивает сигнатуру `send`; обычный `isinstance(obj, Sender)` не работает. `@runtime_checkable` разрешает такую проверку, но она проверяет лишь наличие атрибутов, **не их типы или сигнатуры**. Для runtime-проверки входа это не полноценная валидация. Если важны общее состояние и поведение базового класса, обычное наследование или ABC может быть уместнее. [Спецификация Protocol](https://typing.python.org/en/latest/spec/protocol.html), [Python `typing`](https://docs.python.org/3/library/typing.html#typing.runtime_checkable).
+
+Совместимость включает вызовы по имени аргумента. Через `Sender` разрешён вызов `sender.send(message="готово")`. Клиент с методом `send(self, text: str)` выполнит позиционный вызов, а при вызове с `message=` поднимет `TypeError`. Анализатор поэтому отклонит такой клиент в позиции `Sender`. [Спецификация совместимости параметров](https://typing.python.org/en/latest/spec/callables.html#parameter-kinds).
 
 **Граница для динамических адаптеров.** С Python 3.12 проверка `isinstance` для runtime-протоколов ищет атрибуты через `inspect.getattr_static`. Прокси, который предоставляет метод только через `__getattr__`, может успешно вызвать этот метод, но не пройти проверку протокола. Если архитектура плагинов опирается на такую проверку, объявите метод явно на адаптере.
 
@@ -265,16 +267,42 @@ assert event["tags"] == ["received", "processed"]
 
 ```python
 # parser.pyi
-# В вызывающем коде raw имеет тип object.
-# Какой тип выведет анализатор для parse(str | None, raw)?
-# Какие гарантии о проверке raw даёт эта декларация?
+# Анализатор поддерживает PEP 747 и настроен на Python 3.15.
+# В вызывающем коде raw: object.
+# Рассмотрите parse(str | None, raw) без ожидаемого типа результата.
+# Какой тип выведет анализатор? Что декларация гарантирует о проверке raw?
 
 from typing import TypeForm
 
 def parse[T](schema: TypeForm[T], raw: object) -> T: ...
 ```
 
-Вызов `parse(str | None, raw)` связывает тип результата с `str | None` для анализатора типов. `TypeForm` описывает **статический контракт API**, а не готовый движок проверки. Само выражение `TypeForm(x)` во время выполнения возвращает `x`; из аннотации нельзя заключить, что `raw` проверен. Для внешнего JSON реализация должна отдельно обработать вложенные контейнеры, `TypedDict`, объединения и ошибки, либо использовать подходящий валидатор. Для Python 3.11–3.14 `TypeForm` отсутствует в стандартном `typing`; поддержку бэкпорта и анализатора типов проверяют отдельно. [PEP 747](https://peps.python.org/pep-0747/), [Python 3.15 `typing.TypeForm`](https://docs.python.org/3.15/library/typing.html#typing.TypeForm).
+Анализатор с поддержкой PEP 747 выводит `str | None` для вызова `parse(str | None, raw)` без ожидаемого типа результата. Он связывает `T` с выражением схемы в первом аргументе. Второй аргумент имеет объявленный тип `object`. `TypeForm` описывает **статический контракт API**, а не готовый движок проверки. Само выражение `TypeForm(x)` во время выполнения возвращает `x`; из аннотации нельзя заключить, что `raw` проверен. Для внешнего JSON реализация должна отдельно обработать вложенные контейнеры, `TypedDict`, объединения и ошибки, либо использовать подходящий валидатор. Для Python 3.11–3.14 `TypeForm` отсутствует в стандартном `typing`; поддержку бэкпорта и анализатора типов проверяют отдельно. [PEP 747](https://peps.python.org/pep-0747/), [Python 3.15 `typing.TypeForm`](https://docs.python.org/3.15/library/typing.html#typing.TypeForm).
+
+**Проверка одной схемы при выполнении.** Вот учебная реализация для `str | None` в файле `parser.py` рядом с показанным `parser.pyi`. Её контракт поддерживает только эту схему. Для другой формы она поднимает `TypeError`, а для неподходящего значения поддерживаемой схемы поднимает `ValueError`.
+
+```python
+# parser.py
+def parse(schema: object, raw: object) -> object:
+    if schema != (str | None):
+        raise TypeError("unsupported schema")
+    if raw is None or isinstance(raw, str):
+        return raw
+    raise ValueError("expected str or None")
+```
+
+```python
+# caller.py
+from parser import parse
+
+def parse_input(raw: object) -> None:
+    print(parse(str | None, raw))
+
+parse_input("partner")  # Выводит partner
+parse_input(42)         # ValueError
+```
+
+Тип вызова `parse` внутри `parse_input` в обоих случаях один и тот же. Изменение сырого значения меняет исход проверки в `parser.py`.
 
 **Схема из кода и схема из конфигурации.** Анализатор с поддержкой PEP 747 может вывести `TypeForm[list[int]]` для `TypeForm("list[int]")`. Во время выполнения этот вызов возвращает строку `"list[int]"`. При вызове `TypeForm(list[int])` реализация получает объект обобщённого типа. Если реализация поддерживает только объекты типов, она может отклонить `parse(TypeForm("list[int]"), raw)`. Анализатор примет этот вызов по показанной сигнатуре, а парсер получит строку. Для схем, которые приходят из внешнего JSON, можно сопоставлять разрешённые имена с заранее заданными объектами, например `"int-list"` с `list[int]`. Так приложение определяет набор доступных схем без исполнения входной строки. [PEP 747: явная форма типа](https://peps.python.org/pep-0747/#explicit-typeform-evaluation) · [PEP 747: ограничения произвольных форм](https://peps.python.org/pep-0747/#challenges-when-accepting-all-typeforms).
 
@@ -290,6 +318,8 @@ assert not matches_int_list([True])
 ```
 
 Вызов `isinstance(raw, list[int])` здесь вызовет `TypeError`. Если API принимает произвольные схемы, нужно явно определить поддерживаемые формы и поведение при неподдерживаемой схеме. [PEP 747: поддержка произвольных форм типов](https://peps.python.org/pep-0747/#challenges-when-accepting-all-typeforms), [PEP 585: обобщённые типы в isinstance](https://peps.python.org/pep-0585/#making-isinstance-obj-list-str-perform-a-runtime-type-check).
+
+**Связь с Q4.** Если реализация регистрирует `PartnerOrder` как поддерживаемую схему, `parse(PartnerOrder, raw)` даёт анализатору тип `PartnerOrder`. Реализация отдельно проверяет обязательный `order_id` и строковые значения дополнительных ключей. Для входа `{"order_id": 42, "source": "partner"}` проверка может вернуть оба поля. Чтобы затем передать только `order_id` как `FixedOrder`, создайте новый словарь с этим ключом. Аннотация сама поля не удаляет.
 
 ---
 
