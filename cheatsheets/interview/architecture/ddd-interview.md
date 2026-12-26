@@ -555,7 +555,7 @@ record DeliveryInstructions(List<String> steps) {
 }
 ```
 
-Ещё примеры простых значений:
+Ещё примеры простых значений. Проверка `Email` рассчитана на ограниченный ASCII-формат этого приложения. Регистр локальной части сохраняется. Только домен приводится к нижнему регистру через `Locale.ROOT`. [RFC 5321, §§ 2.3.11 и 2.4](https://www.rfc-editor.org/rfc/rfc5321.html#section-2.4)
 
 ```java
 public record Email(String value) {
@@ -565,9 +565,11 @@ public record Email(String value) {
     public Email {
         Objects.requireNonNull(value, "Email must not be null");
         if (!EMAIL_PATTERN.matcher(value).matches()) {
-            throw new IllegalArgumentException("Invalid email: " + value);
+            throw new IllegalArgumentException("Invalid email format");
         }
-        value = value.toLowerCase(); // нормализация
+        int at = value.indexOf('@');
+        value = value.substring(0, at + 1)
+            + value.substring(at + 1).toLowerCase(Locale.ROOT);
     }
 }
 
@@ -697,12 +699,18 @@ graph TB
 5. **Инварианты внутри агрегата** -- корень гарантирует согласованность всех своих данных после каждой операции.
 
 ```java
-public class Order {
+public class Order extends AbstractAggregateRoot<Order> {
     private final OrderId id;
     private final CustomerId customerId; // ссылка на другой агрегат по ID
-    private OrderStatus status;
+    private OrderStatus status = OrderStatus.DRAFT;
     private final List<OrderLine> lines = new ArrayList<>();
     private Address shippingAddress;
+
+    public Order(OrderId id, CustomerId customerId, Address shippingAddress) {
+        this.id = id;
+        this.customerId = customerId;
+        this.shippingAddress = shippingAddress;
+    }
 
     public void addLine(ProductId productId, int quantity, Money price) {
         if (status != OrderStatus.DRAFT) {
@@ -712,6 +720,9 @@ public class Order {
     }
 
     public void submit() {
+        if (status != OrderStatus.DRAFT) {
+            throw new OrderAlreadySubmittedException(id);
+        }
         if (lines.isEmpty()) {
             throw new EmptyOrderException(id);
         }
@@ -726,6 +737,8 @@ public class Order {
     }
 }
 ```
+
+Повторный `submit()` отклоняется до смены статуса и регистрации события.
 
 ---
 
@@ -747,7 +760,7 @@ public class Order {
 ### 2. Делайте агрегаты маленькими
 
 Большие агрегаты:
-- Создают конкуренцию за блокировки (`OptimisticLockException`)
+- При общей версии увеличивают вероятность конфликта версий (`OptimisticLockException`)
 - Загружают лишние данные из БД
 - Усложняют понимание кода
 
@@ -813,6 +826,13 @@ public class Order {
 
 ## Q17. Как реализовать Aggregate Root в Java/Spring?
 
+```text
+Spring Data. Счёт активен, на нём 1000 ₽, событий открытия в буфере уже нет.
+Вызов приложения: account.withdraw(300 ₽), затем repository.save(account).
+В отдельном прогоне с тем же начальным состоянием запрашивают списание 1200 ₽.
+Кто проверяет остаток и в какой момент Spring Data инициирует публикацию события?
+```
+
 Полный пример агрегата с использованием `Spring Data` и `AbstractAggregateRoot`:
 
 ```java
@@ -835,28 +855,48 @@ public class BankAccount extends AbstractAggregateRoot<BankAccount> {
     }
 
     public void deposit(Money amount) {
-        requireActive();
+        requireCanDeposit(amount);
         this.balance = balance.add(amount);
         transactions.add(Transaction.deposit(amount));
         registerEvent(new MoneyDepositedEvent(id, amount, balance));
     }
 
     public void withdraw(Money amount) {
-        requireActive();
-        if (balance.isLessThan(amount)) {
-            throw new InsufficientFundsException(id, balance, amount);
-        }
+        requireCanWithdraw(amount);
         this.balance = balance.subtract(amount);
         transactions.add(Transaction.withdrawal(amount));
         registerEvent(new MoneyWithdrawnEvent(id, amount, balance));
     }
 
     public void close() {
+        requireActive();
         if (!balance.isZero()) {
             throw new NonZeroBalanceException(id, balance);
         }
         this.status = AccountStatus.CLOSED;
         registerEvent(new AccountClosedEvent(id));
+    }
+
+    void requireCanDeposit(Money amount) {
+        requireActive();
+        requireValidAmount(amount);
+    }
+
+    void requireCanWithdraw(Money amount) {
+        requireActive();
+        requireValidAmount(amount);
+        if (balance.isLessThan(amount)) {
+            throw new InsufficientFundsException(id, balance, amount);
+        }
+    }
+
+    private void requireValidAmount(Money amount) {
+        if (!amount.currency().equals(balance.currency())) {
+            throw new IllegalArgumentException("Currencies must match");
+        }
+        if (!amount.isGreaterThan(Money.zero(amount.currency()))) {
+            throw new IllegalArgumentException("Amount must be positive");
+        }
     }
 
     private void requireActive() {
@@ -866,6 +906,8 @@ public class BankAccount extends AbstractAggregateRoot<BankAccount> {
     }
 }
 ```
+
+Списание 300 ₽ оставляет 700 ₽ и регистрирует событие в буфере. При отказе из-за недостатка средств буфер и остаток сохраняют исходное состояние. `close()` разрешён только для активного счёта с нулевым остатком. Повторное закрытие отклоняется до регистрации второго `AccountClosedEvent`.
 
 Репозиторий для агрегата:
 
@@ -1108,9 +1150,11 @@ public class JpaOrderRepository implements OrderRepository {
 ## Q22. (!) В чём разница между Domain Service и Application Service?
 
 ```text
-Перевод: 300 ₽ со счёта A с остатком 1000 ₽ на счёт B с остатком 500 ₽.
-Только положительная сумма, одна валюта и достаточный остаток. Если правило нарушено, оба баланса остаются прежними.
-Счета находятся в одной БД. Нужно загрузить оба счёта, применить правила и атомарно записать оба изменения.
+Перевод 300 ₽ с активного счёта A (1000 ₽) на активный счёт B (500 ₽).
+В отдельном прогоне A тот же, а B закрыт и имеет нулевой баланс.
+У A и B разные идентификаторы. Для перевода оба счёта должны быть активны. Требуются положительная сумма, одна валюта и достаточный остаток.
+При отказе по бизнес-правилу балансы, записи операций и буферы событий обоих объектов остаются прежними.
+Счета находятся в одной БД. Приложение должно загрузить оба счёта и атомарно записать успешный перевод. При сбое записи ни одно изменение не должно сохраниться в БД.
 Какие обязанности относятся к бизнес-правилам, а какие к выполнению сценария?
 ```
 
@@ -1119,32 +1163,25 @@ public class JpaOrderRepository implements OrderRepository {
 | Аспект | `Domain Service` | `Application Service` |
 |--------|------------------|----------------------|
 | **Слой** | Доменный слой | Слой приложения |
-| **Зависимости** | Только доменные объекты | Репозитории, инфра, доменные сервисы |
+| **Зависимости** | В этом примере только доменные объекты. Правило с внешними данными может зависеть от доменного порта | Репозитории, инфраструктура, доменные сервисы |
 | **Состояние** | Stateless | Stateless |
 | **Бизнес-логика** | Содержит доменную логику, не принадлежащую одному агрегату | Оркестрирует, не содержит бизнес-логику |
 | **Транзакции** | Не управляет транзакциями | Управляет транзакциями (`@Transactional`) |
 | **Входные/выходные типы** | Доменные объекты | DTO, команды |
 
 ```java
-// Domain Service — бизнес-правило, требующее два агрегата
+// TransferService находится в доменном пакете вместе с BankAccount из Q17.
 public class TransferService {
     public void transfer(BankAccount from, BankAccount to, Money amount) {
-        if (!amount.isGreaterThan(Money.zero(amount.currency()))) {
-            throw new IllegalArgumentException("Amount must be positive");
-        }
-        if (!from.getBalance().currency().equals(amount.currency())
-                || !to.getBalance().currency().equals(amount.currency())) {
-            throw new IllegalArgumentException("Currencies must match");
-        }
-        if (!from.canWithdraw(amount)) {
-            throw new InsufficientFundsException(from.getId());
-        }
+        from.requireCanWithdraw(amount);
+        to.requireCanDeposit(amount);
+
         from.withdraw(amount);
         to.deposit(amount);
     }
 }
 
-// Application Service — оркестрация
+// Сервис приложения координирует сохранение.
 @Service
 @RequiredArgsConstructor
 public class TransferApplicationService {
@@ -1166,7 +1203,9 @@ public class TransferApplicationService {
 }
 ```
 
-В примере используется одна транзакция для обоих счетов. При конкурентных переводах нужна защита от потерянных обновлений, например контроль версий при записи с откатом всей транзакции при конфликте. Если после перевода нужно отправить уведомление, его публикацию и повторную обработку проектируют отдельно от локального коммита.
+В примере у счетов разные идентификаторы. Во время вызова экземпляры агрегатов принадлежат одному сценарию и не меняются параллельно. Обе проверки выполняются до первой мутации. Методы счёта также защищают свои инварианты при отдельном вызове. После успешного перевода остатки составляют 700 ₽ у A и 800 ₽ у B. Если получатель закрыт, проверка завершает перевод до списания и регистрации событий. Эта гарантия относится к доменному отказу по указанным правилам. Откат транзакции защищает записи в БД, а уже изменённые Java-объекты и их буферы сам по себе не восстанавливает.
+
+Вызов `executeTransfer` проходит через Spring-прокси. Оба `save` участвуют в одной локальной транзакции с общим менеджером. При ошибке записи, которая приводит к rollback, изменения обоих счетов откатываются в БД. При конкурентных переводах нужна защита от потерянных обновлений, например контроль версий при записи с откатом всей транзакции при конфликте. Если после перевода нужно отправить уведомление, его публикацию и повторную обработку проектируют отдельно от локального коммита.
 
 Когда нужен `Domain Service`:
 
@@ -1390,7 +1429,7 @@ public class BankAccount {
 
 - **`CQRS` без `Event Sourcing`**: команды пишут в обычную реляционную БД, запросы читают из отдельного оптимизированного read-store. Состояние хранится как снимок.
 - **`Event Sourcing` без `CQRS`**: события дают историю, но чтение и запись идут через одну модель (восстановили агрегат -- и читаем, и меняем).
-- **`CQRS` + `Event Sourcing`** (естественный союз): команды порождают события → события ложатся в Event Store (он же write-store) → проекции «раскладывают» их в read-модель под запросы. Event Store бесплатно даёт поток событий для построения проекций.
+- **`CQRS` + `Event Sourcing`** (естественный союз): команды порождают события → события ложатся в Event Store (он же write-store) → проекции «раскладывают» их в read-модель под запросы. Event Store служит источником событий для проекций. Обработчик сохраняет позицию чтения, учитывает повторную доставку и умеет восстановить проекцию.
 
 ```mermaid
 graph TB
@@ -1424,6 +1463,7 @@ sequenceDiagram
     Note over S: Резерв товара зафиксирован
     O->>D: Создать доставку
     D-->>O: Окончательный отказ. Доставка не создана
+    Note over O,D: По бизнес-правилам заказ отменяется. Другого способа исполнить заказ нет
 ```
 
 **Saga** координирует цепочку локальных транзакций без единого атомарного коммита участников. При окончательном отказе завершённые шаги, для которых определена компенсация, исправляются отдельными бизнес-операциями. В примере отказ доставки требует освободить резерв и вернуть оплату.
@@ -1442,12 +1482,18 @@ sequenceDiagram
     OS->>SS: Зарезервировать товар
     SS-->>OS: Товар зарезервирован
     OS->>DS: Создать доставку
-    DS-->>OS: Доставка создана
-
-    Note over OS,DS: Если шаг 3 (Delivery) падает:
-    OS->>SS: Компенсация: вернуть товар
-    OS->>PS: Компенсация: вернуть оплату
+    alt Доставка создана
+        DS-->>OS: Доставка создана
+        Note over OS: Заказ переходит к исполнению
+    else Окончательный отказ
+        DS-->>OS: Доставка не создана
+        Note over OS: Заказ отменяется
+        OS->>SS: Освободить резерв
+        OS->>PS: Вернуть оплату
+    end
 ```
+
+При таймауте исход доставки остаётся неизвестным. Координатор сохраняет состояние ожидания и сверяет результат по идентификатору операции. Пока исход неизвестен, ветвь отмены из примера не запускается.
 
 Шаг фиксирует локальную транзакцию и передаёт результат следующему участнику или координатору. Для уже выполненных компенсируемых шагов определяют обратные бизнес-операции. Точки, после которых откат по бизнес-правилам невозможен, требуют отдельного проектирования.
 
@@ -1725,10 +1771,13 @@ public class JpaOrderRepository implements OrderRepository { /* ... */ }
 
 ```text
 Главный класс: com.example.shop.ShopApplication.
-В модуле catalog есть com.example.shop.catalog.CatalogApi и com.example.shop.catalog.internal.JpaProductStore.
-Модуль order вызывает CatalogApi.find(id) и отдельно импортирует JpaProductStore.
-Модули обнаруживаются по стандартной структуре пакетов Spring Modulith. Модуль catalog закрытый, без дополнительных именованных интерфейсов.
-Какие зависимости должен разрешать публичный контракт модуля?
+В модуле catalog есть публичные Java-типы com.example.shop.catalog.CatalogApi
+и com.example.shop.catalog.internal.JpaProductStore.
+Класс из пакета com.example.shop.order вызывает CatalogApi.find(id)
+и объявляет поле private JpaProductStore productStore.
+Spring Modulith 2.0.0 обнаруживает модули по стандартной структуре пакетов.
+Модуль catalog закрытый, без дополнительных именованных интерфейсов.
+Какие из двух зависимостей допустимы при ApplicationModules.verify()?
 ```
 
 `Spring Modulith` -- расширение `Spring`, позволяющее построить `DDD`-систему как модульный монолит: чёткие `Bounded Context` и слабая связанность, но без накладных расходов микросервисов (сети, отдельных деплоев, распределённых транзакций). Это золотая середина для старта -- структура микросервисов внутри одного процесса.
@@ -1774,7 +1823,7 @@ void verifyModularStructure() {
 }
 ```
 
-В исходном сценарии `CatalogApi` в базовом пакете входит в API закрытого модуля. `JpaProductStore` находится во внутреннем подпакете. Пока импорт внутреннего класса существует, `verify()` выявляет нарушение. [Spring Modulith, Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
+Публичный `CatalogApi` в базовом пакете входит в API закрытого модуля. Компилятор Java разрешает также сослаться на публичный `JpaProductStore` из внутреннего подпакета. Правило Spring Modulith строже: поле этого типа создаёт зависимость от внутренностей `catalog`, и `verify()` выявляет нарушение. Само объявление `import` без использования типа такой зависимости в скомпилированном классе не создаёт. Modulith анализирует классы через ArchUnit. [Правила верификации Spring Modulith](https://docs.spring.io/spring-modulith/reference/2.0/verification.html) · [ApplicationModules 2.0.0](https://github.com/spring-projects/spring-modulith/blob/2.0.0/spring-modulith-core/src/main/java/org/springframework/modulith/core/ApplicationModules.java)
 
 ---
 
@@ -1853,9 +1902,26 @@ public class Order {
 
 ## Q34. (!) Как связаны DDD и микросервисы?
 
+```mermaid
+flowchart TB
+    subgraph A["Одно развёртывание"]
+        AO["Модель заказов"]
+        AI["Модель запасов"]
+        AS["Модель доставки"]
+    end
+    subgraph B["Три развёртывания"]
+        BO["Сервис заказов"]
+        BI["Сервис запасов"]
+        BS["Сервис доставки"]
+    end
+    AO -.->|Та же модель| BO
+    AI -.->|Та же модель| BI
+    AS -.->|Та же модель| BS
+```
+
 Главная связь: `DDD` отвечает на самый трудный вопрос микросервисов -- **где провести границы**. Резать по техническим слоям или «по таблицам» приводит к распределённому монолиту, где сервисы намертво связаны. Стратегический `DDD` даёт правильный критерий: `Bounded Context` помогает выбрать смысловую границу сервиса, но соответствие не обязано быть один к одному.
 
-Каждый стратегический паттерн находит прямое отражение в микросервисах:
+Стратегические паттерны помогают описать границы и взаимодействие сервисов:
 
 - **`Bounded Context` помогает выбрать границу микросервиса** -- модель и язык показывают зоны самостоятельного владения, но деплой может объединять или делить контексты по другим требованиям.
 - **`Context Map` = карта взаимодействий** -- показывает, кто от кого зависит и через какой контракт.
@@ -1984,7 +2050,7 @@ void transfer_sufficientFunds_movesMoneyBetweenAccounts() {
 ERP, товар A-42: {"artNumber":"A-42","listPrice":1450.00,"availStatus":"RESERVED"}
 Цена передаётся в RUB. Модель заказов оперирует ProductId, Money и ProductAvailability.
 Отдельный вызов для отсутствующего товара завершается HTTP 404 по контракту ERP.
-Другой вызов не получает ответа ERP до истечения таймаута.
+Другой запрос отправлен в ERP, но истёк таймаут. В локальном кэше записи для этого товара нет.
 Что должна увидеть модель заказов в каждом из трёх случаев?
 ```
 
@@ -1995,11 +2061,14 @@ flowchart LR
     O --- E
     E --- F["Один запрос: товар не найден, HTTP 404"]
     E --- T["Другой запрос: ответа ERP до таймаута нет"]
+    T --- C["В локальном кэше нет записи для запрошенного товара"]
 ```
 
 **Anti-Corruption Layer (ACL)** — слой-переводчик между двумя `Bounded Context` с разными моделями. Защищает собственный контекст от «загрязнения» чужими концепциями и языком. В Spring `ACL` -- это обычно `@Component`, который инкапсулирует клиент к внешней системе и метод-транслятор: внутрь контекста выходят только доменные объекты, чужие DTO дальше не проходят.
 
 **Сценарий применения:** Order Context интегрируется с внешней ERP-системой (SAP), у которой своя модель данных (`artNumber`, `availStatus` и пр.). Задача `ACL` -- превратить эту чужую модель в доменный `Product` и не пустить ERP-термины в ядро.
+
+В примере используется Resilience4j 2.3.0 с включённым Spring AOP. Вызывающий код обращается к `findProduct` через внедрённый Spring-прокси. Клиент ERP преобразует HTTP 404 в `ErpProductNotFoundException`, а таймаут в `ErpServiceException`. Аспект получает выброшенный адаптером `ProductCatalogUnavailableException` и подбирает перегрузку по типу исключения. [Resilience4j 2.3.0, FallbackMethod](https://github.com/resilience4j/resilience4j/blob/v2.3.0/resilience4j-spring/src/main/java/io/github/resilience4j/fallback/FallbackMethod.java)
 
 ```java
 // Внешняя модель ERP (чужой язык/концепции)
@@ -2071,7 +2140,7 @@ graph LR
     end
 ```
 
-Для `RESERVED` переводчик отдаёт `LIMITED`. Подтверждённое отсутствие товара даёт `Optional.empty()`. Таймаут относится к недоступности каталога, поэтому заказ не должен интерпретировать его как отсутствие товара.
+Для `RESERVED` переводчик отдаёт `LIMITED`. Подтверждённое отсутствие товара даёт `Optional.empty()`. При таймауте и пустом кэше модель получает `ProductCatalogUnavailableException`. Если бы запись по нужному ID была в кэше и укладывалась в допустимый для чтения срок, fallback вернул бы её.
 
 В показанном варианте `Circuit Breaker` подключён к вызову адаптера для чтения, которое допускает устаревшие данные. `ProductCache.findAcceptable(id)` возвращает запись для запрошенного ID только при допустимом возрасте. При промахе кэша сохраняется техническая ошибка. Перегрузки fallback покрывают недоступность ERP и открытый breaker. Штатный ответ о том, что товар отсутствует, по-прежнему даёт пустой результат. [Resilience4j, fallback](https://resilience4j.readme.io/docs/getting-started-3#fallback-methods)
 
@@ -2226,7 +2295,7 @@ public class MoneyEmbeddable {
 ## See also
 
 - [Микросервисы](microservices-interview.md) — DDD как один из ориентиров для границ микросервисов
-- [Design Patterns](../design-patterns/design-patterns-interview.md) — GoF-паттерны в контексте доменного моделирования (Repository, Factory, Strategy)
+- [Design Patterns](../design-patterns/design-patterns-interview.md) с примерами порождающих паттернов GoF и Strategy
 - [Event-Driven паттерны](event-driven-patterns-interview.md) — доменные события, Outbox Pattern и событийная архитектура
 - [Clean Architecture](clean-architecture-interview.md) — слоёная архитектура, изоляция домена, порты и адаптеры
 - [CQRS и Event Sourcing](cqrs-event-sourcing-interview.md) — CQRS как надстройка над доменной моделью, Event Sourcing для агрегатов
@@ -2239,6 +2308,4 @@ public class MoneyEmbeddable {
 - [BFF Pattern](bff-pattern-interview.md)
 - [Стратегии кэширования](caching-strategies-interview.md)
 - [CAP-теорема](cap-theorem-interview.md)
-- [Clean Architecture](clean-architecture-interview.md)
-- [Паттерны согласованности](consistency-patterns-interview.md)
 - [Шпаргалка: Domain-Driven Design (DDD)](../../architecture/ddd.md) — теория
