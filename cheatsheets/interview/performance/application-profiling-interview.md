@@ -125,7 +125,7 @@ updated: "2026-12-26"
 ## Q1. (!) Что такое profiling и чем он отличается от мониторинга?
 
 ```text
-На одной реплике вырос расход CPU. Какой отчёт покажет, по каким цепочкам вызовов
+На реплике A за минуту вырос расход CPU. Какой отчёт покажет, по каким цепочкам вызовов
 распределялась процессорная работа внутри JVM в это окно?
 ```
 
@@ -444,15 +444,23 @@ graph LR
 java -agentpath:/path/to/libasyncProfiler.so=start,event=cpu,file=profile.html -jar myapp.jar
 ```
 
-**Программный API библиотеки async-profiler**
+**Программный API async-profiler 4.2**
+
+Отдельный пример для CPU. Подключите Java API и нативную библиотеку версии 4.2. Выберите доступный JVM для записи рабочий каталог, в котором ещё нет `profile.html`. Передайте в `workload` вычисление, которое выполняется достаточно долго для сбора выборок.
 
 ```java
-// В приложении с подключённой библиотекой и доступным нативным агентом
-AsyncProfiler profiler = AsyncProfiler.getInstance();
-profiler.execute("start,event=cpu,file=profile.html");
-// ... нагрузка ...
-profiler.execute("stop");
+static void profileCpu(Runnable workload) throws java.io.IOException {
+    var profiler = one.profiler.AsyncProfiler.getInstance();
+    profiler.execute("start,event=cpu");
+    try {
+        workload.run();
+    } finally {
+        profiler.execute("stop,flamegraph,file=profile.html");
+    }
+}
 ```
+
+Каждый вызов `execute` разбирает свою команду. Одиночный `stop` завершит сбор без выгрузки графа, даже если при старте указали имя файла. В `finally` команда задаёт и формат, и путь к отчёту. После остановки откройте новый `profile.html` и найдите в графе стеки переданного вычисления. Если выборок мало, повторите опыт с более длительной нагрузкой.
 
 ## Q11. Когда использовать JFR, а когда async-profiler?
 
