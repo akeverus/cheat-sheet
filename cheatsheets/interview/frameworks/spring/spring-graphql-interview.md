@@ -38,27 +38,24 @@ updated: 2026-05-31
 
 ## Q1. Что такое Spring GraphQL и в чём его преимущества перед REST?
 
-**Spring GraphQL** — официальная интеграция GraphQL в экосистему Spring (с версии Spring Boot 2.7+). Построена поверх GraphQL Java, поддерживает HTTP и WebSocket транспорты и даёт аннотации (`@QueryMapping`, `@MutationMapping`, `@SchemaMapping`), чтобы привязывать поля схемы к методам контроллеров — как `@RequestMapping` в REST.
+**Spring GraphQL** объединяет GraphQL Java со Spring. Поддержка в Spring Boot доступна с версии 2.7. Аннотации `@QueryMapping`, `@MutationMapping` и `@SchemaMapping` связывают поля схемы с методами контроллеров. Запросы можно отправлять по HTTP или WebSocket.
 
-**Главное преимущество перед REST.** Клиент сам решает, какие поля и какое дерево связей ему нужны, одним запросом. Это убирает две хронические боли REST:
-
-- **Over-fetching** — REST-endpoint возвращает фиксированный набор полей, и мобильному клиенту прилетает лишнее. В GraphQL клиент запрашивает только нужные поля.
-- **Under-fetching** — чтобы собрать экран, по REST приходится дёргать несколько endpoint-ов (заказ, потом его позиции, потом клиента). GraphQL отдаёт всё дерево за один round-trip.
+**Выбор данных клиентом.** В приложении для заказов мобильный список может запросить `{ ordersByCustomer(customerId: "c1") { id status } }`, а экран деталей добавить `items { productId quantity }` к тому же полю. GraphQL проверяет оба selection set по типизированной схеме. Так можно уменьшить over-fetching (лишние поля) и under-fetching (для экрана не хватило данных одного ответа). Контракт REST тоже может дать выбор полей и связей. Например, JSON:API 1.1 определяет sparse fieldsets и параметр `include`. [JSON:API 1.1](https://jsonapi.org/format/#fetching-sparse-fieldsets)
 
 | Критерий | REST | GraphQL |
 |----------|------|---------|
-| Over-fetching | Частое | Нет — клиент запрашивает только нужные поля |
-| Under-fetching | N+1 запросов | Одним запросом всё дерево |
-| Версионирование API | `/v1/`, `/v2/` | Схема эволюционирует без версий |
-| Типизация | OpenAPI/Swagger | Встроена в язык схемы (SDL) |
-| Subscriptions | SSE/WebSocket вручную | Встроены в спецификацию |
-| Кэширование | HTTP-кэш (легко) | Сложнее (один endpoint POST) |
+| Объём ответа | Зависит от контракта ресурса, иногда настраивается клиентом | Клиент задаёт поля и связи через selection set |
+| Составной экран | Связи можно включить в ответ, если контракт это поддерживает | Несколько полей и ветвей можно запросить за одну операцию |
+| Эволюция API | Возможны совместимое расширение или отдельная версия | `@deprecated` даёт клиентам время перейти. Удаление используемого поля ломает контракт |
+| Типизация | Например, описание контракта в OpenAPI | Типы и поля объявлены в SDL |
+| Подписки | Транспортный контракт задаёт API | Спецификация определяет операцию Subscription, транспорт выбирается отдельно |
+| Кэширование | Для cacheable GET можно использовать обычный HTTP-кэш | Для показанного Boot POST обычно нужны другие механизмы кэширования |
 
-**Компромисс.** Гибкость не бесплатна: HTTP-кэширование почти теряется (всё идёт одним `POST /graphql`), а гибкость клиента порождает N+1 на сервере (см. Q5). GraphQL выигрывает там, где много разнородных клиентов и связанных данных; для простого CRUD REST остаётся проще.
+Один сетевой запрос клиента может вызвать много запросов к хранилищу. Это серверная проблема N+1 из Q5, отдельная от того, сколько данных не хватало клиенту. Для простого CRUD готовых представлений ресурса часто достаточно. [Устаревание полей в спецификации GraphQL](https://spec.graphql.org/September2025/#sec--deprecated)
 
 ## Q2. Как настроить Spring GraphQL?
 
-Пример рассчитан на Spring Boot 3.5 и Spring for GraphQL 1.4. Для запуска нужны стартер, схема и HTTP-транспорт. По умолчанию Boot ищет `*.graphqls` и `*.gqls` в `classpath:graphql/**/`, обычно это `src/main/resources/graphql/`.
+Базовые примеры темы рассчитаны на Spring Boot 3.5.0, Spring for GraphQL 1.4.0 и GraphQL Java 24.0. У Q14 отдельно указана версия стороннего адаптера. Для запуска нужны стартер, схема и HTTP-транспорт. По умолчанию Boot ищет `*.graphqls` и `*.gqls` в `classpath:graphql/**/`, обычно это `src/main/resources/graphql/`.
 
 **Шаг 1 — зависимости.** `spring-boot-starter-graphql` плюс web- или webflux-стартер для транспорта:
 
@@ -143,7 +140,21 @@ enum OrderStatus {
 Резолвер — это метод в `@Controller`, привязанный к полю схемы. Есть два уровня:
 
 - **`@QueryMapping`** — точка входа: метод обрабатывает корневое поле `Query`. Аргументы запроса достаются через `@Argument`, имя метода по умолчанию совпадает с именем поля.
-- **`@SchemaMapping`** — резолвер вложенного поля: вызывается, только если клиент запросил это поле, и получает родительский объект первым параметром. Так подгружаются связи (например, `items` у `Order`) — лениво, без `JOIN`.
+- **`@SchemaMapping`** связывает метод с полем. Для вложенного поля резолвер вызывается, если оно входит в исполняемую выборку, и может получить родительский объект параметром. Так можно загружать связь только при запросе соответствующего поля.
+
+```graphql
+# Нужно связать получение заказа и получение его позиций с полями схемы.
+# Сервис позиций принимает ID родительского заказа. У items нет аргументов.
+type Query {
+    order(id: ID!): Order
+    ordersByCustomer(customerId: String!): [Order!]!
+}
+
+type Order {
+    id: ID!
+    items: [OrderItem!]!
+}
+```
 
 ```java
 @Controller
@@ -151,15 +162,19 @@ public class OrderController {
 
     private final OrderService orderService;
 
+    public OrderController(OrderService orderService) {
+        this.orderService = orderService;
+    }
+
     // @QueryMapping соответствует полю "order" в type Query
     @QueryMapping
-    public Order order(@Argument String id) {
+    public Order order(@Argument("id") String id) {
         return orderService.findById(id)
             .orElseThrow(() -> new OrderNotFoundException(id));
     }
 
     @QueryMapping
-    public List<Order> ordersByCustomer(@Argument String customerId) {
+    public List<Order> ordersByCustomer(@Argument("customerId") String customerId) {
         return orderService.findByCustomer(customerId);
     }
 }
@@ -171,6 +186,10 @@ public class OrderController {
 public class OrderItemResolver {
 
     private final OrderItemService itemService;
+
+    public OrderItemResolver(OrderItemService itemService) {
+        this.itemService = itemService;
+    }
 
     // Разрешает поле "items" для типа "Order"
     @SchemaMapping(typeName = "Order", field = "items")
@@ -187,7 +206,7 @@ public class OrderItemResolver {
 
 Mutation — это операция с побочным эффектом (создать, изменить, удалить); в GraphQL она отделена от `Query` явно, на уровне схемы. Реализуется методом с `@MutationMapping` в `@Controller` — всё симметрично query, меняется только аннотация.
 
-**Соглашение:** сложные аргументы заворачивают в `input`-тип. На схеме это `input CreateOrderInput`, на стороне Java удобно отразить его неизменяемым `record`. Spring сам десериализует переменные запроса в этот record по именам полей.
+**Соглашение:** сложные аргументы заворачивают в `input`-тип. На схеме это `input CreateOrderInput`, на стороне Java удобно отразить его неизменяемым `record`. Spring связывает поля входного объекта с компонентами record. Явное имя в `@Argument` позволяет связать аргумент GraphQL с параметром метода без зависимости от флага компилятора `-parameters`.
 
 ```java
 @Controller
@@ -196,12 +215,12 @@ public class OrderMutationController {
     private final OrderService orderService;
 
     @MutationMapping
-    public Order createOrder(@Argument CreateOrderInput input) {
+    public Order createOrder(@Argument("input") CreateOrderInput input) {
         return orderService.create(input);
     }
 
     @MutationMapping
-    public Order cancelOrder(@Argument String id) {
+    public Order cancelOrder(@Argument("id") String id) {
         return orderService.cancel(id);
     }
 }
@@ -252,56 +271,82 @@ public class OrderBatchResolver {
     // Spring GraphQL сам группирует вызовы и передаёт List<Order>
     @BatchMapping(typeName = "Order", field = "items")
     public Map<Order, List<OrderItem>> items(List<Order> orders) {
-        List<String> ids = orders.stream().map(Order::getId).toList();
+        List<String> ids = orders.stream().map(Order::getId).distinct().toList();
         Map<String, List<OrderItem>> byOrderId = itemService.findByOrderIds(ids)
             .stream().collect(Collectors.groupingBy(OrderItem::getOrderId));
-        return orders.stream().collect(
-            Collectors.toMap(o -> o, o -> byOrderId.getOrDefault(o.getId(), List.of()))
-        );
+        Map<Order, List<OrderItem>> result = new LinkedHashMap<>();
+        for (Order order : orders) {
+            result.put(order, byOrderId.getOrDefault(order.getId(), List.of()));
+        }
+        return result;
     }
 }
 ```
 
-**Решение 2 — DataLoader** (низкоуровневый, из GraphQL Java). Регистрируете batch-loader по имени; движок откладывает вызовы, собирает все запрошенные ключи и зовёт loader один раз за «тик» выполнения:
+**Решение 2. Именованный DataLoader** из GraphQL Java. Зарегистрируйте batch loader по имени и вызовите его из резолвера. При dispatch движок передаёт загрузчику накопившиеся ключи. За операцию может быть несколько dispatch, например на разных уровнях вложенности.
 
 ```java
 @Configuration
 public class OrderDataLoaderConfig {
 
-    // BatchLoaderRegistry создаёт автоконфигурация — его инжектят и в него регистрируются,
-    // а не объявляют своим @Bean
     public OrderDataLoaderConfig(BatchLoaderRegistry registry, OrderItemService itemService) {
         registry.<String, List<OrderItem>>forName("orderItemsLoader")
-            .registerMappedBatchLoader((orderIds, env) -> Mono.fromCallable(() ->
-                itemService.findByOrderIds(List.copyOf(orderIds)).stream()
-                    .collect(Collectors.groupingBy(OrderItem::getOrderId))));
+            .registerMappedBatchLoader((orderIds, env) -> Mono.fromCallable(() -> {
+                Map<String, List<OrderItem>> byOrderId =
+                    itemService.findByOrderIds(List.copyOf(orderIds)).stream()
+                        .collect(Collectors.groupingBy(OrderItem::getOrderId));
+
+                Map<String, List<OrderItem>> result = new LinkedHashMap<>();
+                for (String id : orderIds) {
+                    result.put(id, byOrderId.getOrDefault(id, List.of()));
+                }
+                return result;
+            }).subscribeOn(Schedulers.boundedElastic()));
+    }
+}
+
+@Controller
+class OrderItemDataLoaderResolver {
+    @SchemaMapping(typeName = "Order", field = "items")
+    CompletableFuture<List<OrderItem>> items(
+            Order order, DataFetchingEnvironment env) {
+        DataLoader<String, List<OrderItem>> loader = env.getDataLoader("orderItemsLoader");
+        return loader.load(order.getId());
     }
 }
 ```
 
 `@BatchMapping` сам регистрирует загрузчик и резолвер поля поверх DataLoader. Явная регистрация полезна, если один loader нужен нескольким полям или требуется отдельно настроить его параметры. Кэш DataLoader в обоих вариантах относится к конкретному запросу. [Маппинги контроллеров Spring for GraphQL](https://docs.spring.io/spring-graphql/reference/controllers.html).
 
+Регистрируйте только один из двух резолверов `Order.items`. В ручном варианте вызов блокирующего сервиса вынесен на `boundedElastic`. При реактивном доступе к данным загрузчик может вернуть реактивный результат сервиса напрямую.
+
+Для `[41, 42, 41]`, если позиция есть только у 41, после разрешения полей ожидаются `[[позиция 41], [], [позиция 41]]`. Первый вариант заполняет результат по каждому объекту `Order`, второй по каждому запрошенному ID. Без записи для 42 mapped loader вернул бы `null`, и поле `[OrderItem!]!` вызвало бы ошибку с распространением `null` по схеме. При включённом локальном кэше два вызова `load("41")` используют один future. Даже с выключенным кэшем остаётся batching. Формула `51 → 2` для исходной выборки предполагает один корневой запрос и один пакетный SQL-запрос. [Контракт mapped loader](https://github.com/graphql-java/java-dataloader#returning-a-map-of-results-from-your-batch-loader)
+
 ## Q6. Как реализовать GraphQL Subscriptions?
 
-Subscription — третий тип операции (после `Query` и `Mutation`): сервер пушит клиенту поток событий по мере их появления, а не отвечает разово. Идёт по WebSocket (поверх протокола `graphql-ws`), потому что нужно долгоживущее двунаправленное соединение.
+Subscription доставляет клиенту поток результатов по одной операции. В Spring for GraphQL резолвер может вернуть `Flux<T>`. Каждое событие проходит GraphQL-исполнение с указанным selection set.
 
-В Spring GraphQL резолвер подписки возвращает реактивный `Flux<T>` — каждый элемент потока становится отдельным сообщением клиенту. Соединение живёт, пока поток не завершится или клиент не отпишется.
+Spring for GraphQL поддерживает WebSocket, а начиная с 1.3 также HTTP SSE на MVC и WebFlux. У WebSocket-клиента `graphql-ws` согласуемый подпротокол называется `graphql-transport-ws`. Сообщение `complete` с ID завершает соответствующую операцию. Другие операции могут продолжаться на том же соединении. Переподключение само по себе не восстанавливает пропущенные события. [Spring for GraphQL 1.3](https://github.com/spring-projects/spring-graphql/wiki/Spring-for-GraphQL-1.3) · [Протокол graphql-ws](https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md)
 
 ```graphql
+# Клиент подписывается на один заказ, доступ к которому проверяется до подключения к потоку.
 type Subscription {
     orderStatusChanged(orderId: ID!): Order!
 }
 ```
 
 ```java
-// WebSocket transport (добавить spring-boot-starter-websocket)
+// Вариант на Spring MVC с spring-boot-starter-websocket.
 @Controller
 @RequiredArgsConstructor
 public class OrderSubscriptionController {
     private final OrderEventPublisher eventPublisher;
+    private final OrderAccess orderAccess;
 
     @SubscriptionMapping
-    public Flux<Order> orderStatusChanged(@Argument String orderId) {
+    public Flux<Order> orderStatusChanged(
+            @Argument("orderId") String orderId, Principal principal) {
+        orderAccess.requireReadAccess(principal, orderId);
         return eventPublisher.getOrderEvents()
             .filter(order -> order.getId().equals(orderId));
     }
@@ -315,17 +360,17 @@ spring:
       path: /graphql-ws
 ```
 
-Клиент использует `graphql-ws` протокол для подписки через WebSocket.
+В этом примере `requireReadAccess` выбрасывает исключение при отказе и выполняется до подключения к потоку. Фильтр по ID выбирает события заказа. Если право может измениться после старта, предусмотрите повторную проверку и прекращение доставки при отзыве доступа.
 
 ## Q7. Как обрабатывать ошибки в Spring GraphQL?
 
 Показанный адаптер обрабатывает исключение резолвера после валидации GraphQL-документа и начала выполнения. Ошибка поля попадает в `errors`. При штатной доставке результата выполнения HTTP-статус обычно равен 200, а тело может содержать и частичные `data`.
 
-Резолвер исключений полей не получает ошибки запроса до выполнения. Например, при согласованном `application/graphql-response+json` ошибка разбора или валидации документа может дать HTTP 4xx. Для таких ошибок при согласованном `application/json` сохраняется прежнее поведение с HTTP 200. [HTTP-транспорт Spring for GraphQL](https://docs.spring.io/spring-graphql/reference/transports.html).
+Резолвер исключений полей не получает ошибки запроса до выполнения. В штатном MVC-обработчике Spring for GraphQL 1.4.0 отправьте один и тот же документ `{ unknownField }` для схемы, где поля нет. При `Accept: application/graphql-response+json` ответ имеет HTTP 400, при `Accept: application/json` имеет HTTP 200. В обоих случаях есть ошибка валидации GraphQL, а резолвер поля не вызван. [HTTP-транспорт Spring for GraphQL](https://docs.spring.io/spring-graphql/reference/transports.html).
 
 Есть два подхода — выбирают по охвату:
 
-- **`DataFetcherExceptionResolver`** — глобальный `@Component`: ловит исключения из любого резолвера. Удобно для сквозных правил (`AccessDeniedException → FORBIDDEN`). `return null` означает «это не моё, передай дальше по цепочке».
+- **`DataFetcherExceptionResolver`** можно зарегистрировать как глобальный `@Component` для обработки исключений DataFetcher. Удобно для сквозных правил (`AccessDeniedException → FORBIDDEN`). У адаптера `return null` передаёт исключение дальше. Пустой список из `resolveToMultipleErrors` означает, что исключение разрешено без добавления записи в `errors`.
 - `@GraphQlExceptionHandler` в `@Controller` обрабатывает исключения его методов. Доступен с Spring GraphQL 1.2. В `@ControllerAdvice` обработчик может применяться к нескольким контроллерам.
 
 ```java
@@ -368,7 +413,18 @@ public class OrderController {
 }
 ```
 
+Для схемы с nullable `Query.order` проверьте `{ missing: order(id: "999") { id } present: order(id: "123") { id } }`. Если 999 отсутствует, а 123 найден, в `data` остаются `missing: null` и `present: {id: "123"}`. В `errors` у первой ветки путь `["missing"]` по псевдониму поля.
+
 ## Q8. Как тестировать Spring GraphQL?
+
+```java
+// Boot 3.5.0. Сервис заказов в тесте подменён.
+// Нужно проверить форму GraphQL-ответа и отдельно отказ HTTP-фильтра.
+@GraphQlTest(OrderController.class)
+@Import(OrderExceptionResolver.class)
+class OrderControllerTest {
+}
+```
 
 Два инструмента работают в паре:
 
@@ -378,8 +434,8 @@ public class OrderController {
 Запрос задают двумя способами: `documentName("getOrder")` — вынести `.graphql`-файл в `src/test/resources`, либо `document("{ ... }")` — заинлайнить строку.
 
 ```java
-// @GraphQlTest — тестовый слайс только для GraphQL
 @GraphQlTest(OrderController.class)
+@Import(OrderExceptionResolver.class)
 class OrderControllerTest {
 
     @Autowired
@@ -409,7 +465,9 @@ class OrderControllerTest {
         tester.document("{ order(id: \"999\") { id } }")
             .execute()
             .errors()
-            .expect(e -> e.getErrorType() == ErrorType.NOT_FOUND);
+            .expect(e -> e.getErrorType() == ErrorType.NOT_FOUND
+                && List.of("order").equals(e.getParsedPath()))
+            .verify();
     }
 }
 ```
@@ -425,6 +483,8 @@ query GetOrder($id: ID!) {
     }
 }
 ```
+
+`@Import` явно подключает `OrderExceptionResolver` из Q7. `expect` проверяет, что нашлась подходящая ошибка. `verify` требует, чтобы все ошибки были учтены. Если нужен ровно один элемент в `errors`, дополнительно проверьте размер через `errors().satisfy(errors -> assertThat(errors).hasSize(1))`. Тест HTTP-фильтра требует теста через настроенный HTTP-транспорт с цепочкой Spring Security. [GraphQlTester 1.4.0](https://github.com/spring-projects/spring-graphql/blob/v1.4.0/spring-graphql-test/src/main/java/org/springframework/graphql/test/tester/DefaultGraphQlTester.java)
 
 ## Q9. Что такое GraphQL Directives и как их использовать?
 
@@ -481,17 +541,24 @@ public class AuthDirectiveWiring implements SchemaDirectiveWiring {
 }
 ```
 
+При отсутствии `ROLE_ADMIN` обёртка в примере не вызывает исходный DataFetcher. Если зарегистрирован `OrderExceptionResolver` из Q7 и именно он обрабатывает исключение, ответ содержит `FORBIDDEN` с путём `["adminReport"]`. Поле `adminReport: Report!` находится в корневом типе, поэтому результат операции имеет `data: null`. SDL объявляет место проверки, классификацию исключения задаёт resolver.
+
 ## Q10. Как реализовать пагинацию в GraphQL?
 
 Для списков GraphQL часто используют курсорную пагинацию по спецификации Relay Connection. При keyset-пагинации граница страницы задаётся значениями полей сортировки. Вставки и удаления перед курсором не сдвигают эту границу. Обновления ключей сортировки и изменения состава выборки могут повлиять на обход между запросами.
 
 Спецификация задаёт обёртку `Connection` с `edges` и `pageInfo`. У ребра есть узел и курсор. Для движения вперёд клиент может передать `endCursor` предыдущей страницы как `after`. Если нужен `totalCount`, добавьте его в схему и предусмотрите отдельное вычисление.
 
-В Spring Boot 3.5 со Spring Data автоконфигурация подключает адаптеры `Window<T>` и `Slice<T>` для преобразования результата в Relay `Connection`, если используемая `CursorStrategy` поддерживает `ScrollPosition`. В этом примере `orderService.findPage` использует keyset-позицию и одинаковую сортировку на всех страницах. Поля сортировки ненулевые. Уникальный `id` определяет порядок заказов с одинаковым `created_at`. [Пагинация Spring for GraphQL](https://docs.spring.io/spring-graphql/reference/request-execution.html).
+В Spring Boot 3.5 со Spring Data автоконфигурация подключает адаптеры `Window<T>` и `Slice<T>` для преобразования результата в Relay `Connection`, если используемая `CursorStrategy` поддерживает `ScrollPosition`. В этом примере `orderService.findPage` использует ключевую пару `createdAt: Instant` и `id: Long` и одинаковую сортировку на всех страницах. Поля сортировки ненулевые. Уникальный `id` определяет порядок заказов с одинаковым `created_at`. [Пагинация Spring for GraphQL](https://docs.spring.io/spring-graphql/reference/request-execution.html).
 
 ```graphql
-# Листание только вперёд. orderService сортирует по created_at DESC, id DESC.
+# Листание вперёд, first = 2 в обоих запросах. Порядок created_at DESC, id DESC.
 # created_at и id не содержат NULL, id уникален.
+# Исходные строки (created_at, id): (T, 15), (T, 12), (T, 8), (T-1, 4).
+# Первая страница: 15, 12. До второго запроса вставили (T, 18).
+# Других изменений нет. Клиент передаёт endCursor первой страницы как after.
+# Сервер видит актуальный список: продолжение должно сохранить порядок
+# и начать сразу за последней выданной строкой без повторов и пропусков в хвосте.
 type Query {
     orders(first: Int, after: String): OrderConnection!
 }
@@ -523,6 +590,49 @@ public Window<Order> orders(ScrollSubrange subrange) {
 }
 ```
 
+Кодек курсора должен восстанавливать значения сортировки и их типы. В проверенной связке Boot 3.5.0, Spring for GraphQL 1.4.0 и Jackson 2.19.0 стандартный JSON-кодек не декодировал проверенный ключ типа `Long`. Для примера с `Instant` и `Long` зарегистрируйте узкий кодек для пары. `ScrollPositionCursorStrategy` отвечает за представление позиции, а внешний Base64-кодек задаёт строковый формат передачи. По контракту клиент использует курсор как непрозрачное значение. Сервер проверяет курсор и при каждом запросе заново применяет нужные фильтры и правила доступа. [Стандартный кодек v1.4.0](https://github.com/spring-projects/spring-graphql/blob/v1.4.0/spring-graphql/src/main/java/org/springframework/graphql/data/query/JsonKeysetCursorStrategy.java)
+
+```java
+@Bean
+EncodingCursorStrategy<ScrollPosition> orderCursorStrategy() {
+    CursorStrategy<Map<String, Object>> keys = new CursorStrategy<>() {
+        @Override
+        public boolean supports(Class<?> type) {
+            return Map.class.isAssignableFrom(type);
+        }
+
+        @Override
+        public String toCursor(Map<String, Object> position) {
+            Instant createdAt = (Instant) position.get("createdAt");
+            long id = (Long) position.get("id");
+            return createdAt + "|" + id;
+        }
+
+        @Override
+        public Map<String, Object> fromCursor(String cursor) {
+            String[] fields = cursor.split("\\|", -1);
+            if (fields.length != 2) {
+                throw new IllegalArgumentException("Invalid order cursor");
+            }
+            return Map.of("createdAt", Instant.parse(fields[0]), "id", Long.parseLong(fields[1]));
+        }
+    };
+    return CursorStrategy.withEncoder(new ScrollPositionCursorStrategy(keys), CursorEncoder.base64());
+}
+```
+
+Этот бин рассчитан на учебную схему с одним форматом ключей. Для схемы с несколькими форматами разделите стратегии по соответствующим полям. Неподходящий курсор должен давать клиенту ошибку. Приложение задаёт допустимый размер страницы независимо от того, как закодирована позиция.
+
+Во втором запросе актуальный порядок ID равен `18, 15, 12, 8, 4`. Смещение 2 от начала даёт `12, 8`, поэтому 12 повторяется. С границей `(T, 12)` условие для двух колонок DESC выглядит так:
+
+```sql
+WHERE created_at < :created_at
+   OR (created_at = :created_at AND id < :id)
+ORDER BY created_at DESC, id DESC
+```
+
+Первые две подходящие строки имеют ID `8, 4`. Запрос окна сохраняет те же фильтры и сортировку. Relay определяет форму соединения и непрозрачность курсора для клиента. Offset внутри курсора возможен, если контракт и изменения данных позволяют ему корректно продолжить обход. Keyset не создаёт общего снимка между HTTP-запросами. Изменение полей сортировки у существующей строки может переместить её через границу и вызвать пропуск или повтор. [Relay Cursor Connections](https://relay.dev/graphql/connections.htm)
+
 ## Q11. Как Spring GraphQL интегрируется с Spring Security?
 
 В примере Spring Boot 3.5 и Spring MVC HTTP-цепочка Spring Security аутентифицирует вызов и подготавливает контекст безопасности. Конфигурация с `@EnableMethodSecurity` включает перехват вызовов методов с `@PreAuthorize` на Spring-бинах.
@@ -541,6 +651,11 @@ class MethodSecurityConfig {
 
 @Controller
 public class OrderController {
+    private final OrderService orderService;
+
+    public OrderController(OrderService orderService) {
+        this.orderService = orderService;
+    }
 
     @QueryMapping
     @PreAuthorize("isAuthenticated()")
@@ -550,8 +665,9 @@ public class OrderController {
 
     @MutationMapping
     @PreAuthorize("hasRole('ADMIN')")
-    public void deleteOrder(@Argument String id) {
+    public boolean deleteOrder(@Argument("id") String id) {
         orderService.delete(id);
+        return true;
     }
 }
 ```
@@ -564,7 +680,15 @@ spring:
         enabled: true  # сопоставляет поля схемы с маппингами приложения
 ```
 
-В примере проверка `@PreAuthorize` запрещает вызов тела `deleteOrder`. Зарегистрированный `SecurityDataFetcherExceptionResolver` классифицирует отказ аутентифицированному пользователю как `FORBIDDEN`. Для анонимного пользователя тот же resolver может вернуть `UNAUTHORIZED`. Если ни security resolver, ни другой обработчик из Q7 не обработает исключение, GraphQL вернёт `INTERNAL_ERROR`. Отказ HTTP-цепочки до начала операции обрабатывается на уровне транспорта.
+Для проверки добавьте в учебную схему поля `Query.myOrders: [Order!]!` и `Mutation.deleteOrder(id: ID!): Boolean`. Пример валидного документа:
+
+```graphql
+mutation DeleteOrder {
+    deleteOrder(id: "42")
+}
+```
+
+Для `ROLE_ADMIN` при успешном удалении получаем `data.deleteOrder: true`. Для аутентифицированного пользователя только с `ROLE_USER` проверка `@PreAuthorize` запрещает вызов тела метода. Поле `deleteOrder` допускает `null`, поэтому ответ содержит `data.deleteOrder: null` и ошибку с путём `["deleteOrder"]`. Зарегистрированный `SecurityDataFetcherExceptionResolver` классифицирует отказ аутентифицированному пользователю как `FORBIDDEN`. Для анонимного пользователя тот же resolver может вернуть `UNAUTHORIZED`. Если ни security resolver, ни другой обработчик из Q7 не обработает исключение, GraphQL вернёт `INTERNAL_ERROR`. Отказ HTTP-цепочки до начала операции обрабатывается на уровне транспорта.
 
 Boot 3.5 может зарегистрировать servlet resolver автоматически при выполнении условий `GraphQlWebMvcSecurityAutoConfiguration`. В примере его наличие зафиксировано явно. [Method Security](https://docs.spring.io/spring-security/reference/6.5/servlet/authorization/method-security.html) · [SecurityDataFetcherExceptionResolver](https://docs.spring.io/spring-graphql/docs/1.4.x/api/org/springframework/graphql/execution/SecurityDataFetcherExceptionResolver.html).
 
@@ -605,7 +729,8 @@ type Customer {
 ```java
 @QueryMapping
 public Order order(@Argument("id") String id) {
-    return orderService.findById(id);
+    return orderService.findById(id)
+        .orElseThrow(() -> new OrderNotFoundException(id));
 }
 
 @MutationMapping
@@ -614,7 +739,9 @@ public Order createOrder(@Argument("input") CreateOrderInput input) {
 }
 
 @SubscriptionMapping
-public Flux<Order> orderStatusChanged(@Argument("orderId") String orderId) {
+public Flux<Order> orderStatusChanged(
+        @Argument("orderId") String orderId, Principal principal) {
+    orderAccess.requireReadAccess(principal, orderId);
     return orderEventPublisher.getOrderEvents()
         .filter(order -> order.getId().equals(orderId));
 }
@@ -627,23 +754,21 @@ public Customer customer(Order order) {
 
 ## Q13. Как работает introspection и когда его отключать?
 
-Introspection — встроенная в спецификацию возможность опросить саму схему: специальными полями `__schema` и `__type` клиент узнаёт все типы, поля и аргументы. На этом держится тулинг: GraphiQL и Apollo Sandbox строят автодополнение и документацию именно через introspection.
-
-**Когда отключать.** В production — как защита от разведки: introspection раскрывает потенциальному злоумышленнику полную карту API. Это снижает поверхность атаки (security through obscurity), но не заменяет настоящую авторизацию полей.
-
-**Компромисс.** После отключения интроспекции перестают работать GraphiQL и Apollo Sandbox — поэтому их и так держат выключенными на проде.
-
 ```yaml
-# Отключить introspection в production (защита от разведки схемы)
+# Boot 3.5.0 создаёт GraphQlSource через автоконфигурацию.
+# Клиент сравнивает запрос { __schema { queryType { name } } }
+# с известным запросом { order(id: "41") { id } }. Доступ к order разрешён.
 spring:
   graphql:
     schema:
       introspection:
-        enabled: false  # доступно с Spring Boot 3.x
+        enabled: false
 ```
 
+Introspection позволяет получить метаданные схемы через `__schema` и `__type`. В Boot 3.5.0 показанное свойство вызывает `Introspection.enabledJvmWide(false)` при автоконфигурации `GraphQlSource`. В GraphQL Java 24.0 запрет действует в пределах JVM, в том числе для другой схемы в том же процессе. Если приложение само создаёт `GraphQlSource` и автоконфигурация отступает, свойство само по себе не меняет эту настройку. [Автоконфигурация Boot 3.5.0](https://github.com/spring-projects/spring-boot/blob/v3.5.0/spring-boot-project/spring-boot-autoconfigure/src/main/java/org/springframework/boot/autoconfigure/graphql/GraphQlAutoConfiguration.java) · [Introspection в GraphQL Java 24.0](https://github.com/graphql-java/graphql-java/blob/v24.0/src/main/java/graphql/introspection/Introspection.java)
+
 ```java
-// Или через GraphQL Java: убрать интроспекционные поля из видимости схемы
+// Ограничение видимости при сборке конкретной схемы: убрать интроспекционные поля из видимости схемы
 // import static graphql.schema.visibility.NoIntrospectionGraphqlFieldVisibility.NO_INTROSPECTION_FIELD_VISIBILITY;
 @Bean
 public GraphQlSourceBuilderCustomizer introspectionCustomizer() {
@@ -653,7 +778,7 @@ public GraphQlSourceBuilderCustomizer introspectionCustomizer() {
 }
 ```
 
-Способов два: флаг `spring.graphql.schema.introspection.enabled: false` (Spring Boot 3.x) либо ограничение видимости полей средствами GraphQL Java через `GraphQlSourceBuilderCustomizer`.
+Для известной разрешённой бизнес-операции интроспекция не требуется. Отдельно опубликованный SDL, например через включённый schema printer из Q2, может остаться доступен. При выборе учитывайте политику публикации контракта и потребности клиентов. Инструменты теряют живой источник схемы, а инструменты с поддержкой сохранённого SDL могут продолжить проверку и автодополнение. Авторизация полей и операций остаётся отдельной проверкой.
 
 ## Q14. Как обрабатывать файловый upload в Spring GraphQL?
 
@@ -686,45 +811,61 @@ public Document uploadDocument(
 
 В WebFlux с соответствующей интеграцией параметр файла может иметь тип `FilePart`. Другой вариант использует отдельный HTTP-эндпоинт загрузки, а GraphQL-мутация принимает идентификатор уже загруженного файла.
 
+Для локального примера с подключённым адаптером и файлом `sample.txt` три части отправляются так:
+
+```bash
+curl http://localhost:8080/graphql \
+  -F 'operations={"query":"mutation Upload($file: Upload!, $orderId: ID!) { uploadDocument(file: $file, orderId: $orderId) { id } }","variables":{"file":null,"orderId":"42"}}' \
+  -F 'map={"0":["variables.file"]}' \
+  -F '0=@sample.txt;type=text/plain'
+```
+
+Часть `0` подставляется вместо `null` в `variables.file`. Для браузерного сценария с cookie сохраняйте действующую CSRF-защиту и передавайте токен, требуемый HTTP-цепочкой. Проверка прав на заказ и ограничение размера файла нужны независимо от CSRF. [Multipart request specification](https://github.com/jaydenseric/graphql-multipart-request-spec) · [GraphQL.org: загрузка файлов](https://graphql.org/learn/file-uploads/)
+
 ## Q15. Как отлаживать и мониторить GraphQL-запросы?
 
-Главная сложность мониторинга: у GraphQL один endpoint `/graphql`, поэтому стандартные HTTP-метрики (по URL/статусу) бесполезны — все запросы выглядят одинаково. Наблюдаемость встраивают на уровне выполнения GraphQL, не транспорта.
+```text
+Spring Boot 3.5.0 и Spring for GraphQL 1.4.0.
+Запросы идут через один POST /graphql. У двух операций выросло время ответа.
+Нужно отличить задержку транспорта от медленного поля или пакетной загрузки.
+Текст запроса и значения аргументов в журнал сохранять нельзя.
+```
 
-Три уровня инструментов, от отладки к продакшену:
+HTTP-метрики показывают доступность, статусы и длительность транспорта. Для локализации этапа исполнения используйте наблюдения Spring for GraphQL: `graphql.request`, `graphql.datafetcher` и `graphql.dataloader`. Последнее добавлено в 1.4. Boot 3.5 подключает GraphQL instrumentation при активной GraphQL-автоконфигурации, наличии нужных классов и бина `ObservationRegistry`. Регистрация наблюдений и публикация в конкретную систему мониторинга требуют соответствующей настройки. [Spring for GraphQL 1.4](https://github.com/spring-projects/spring-graphql/wiki/Spring-for-GraphQL-1.4#dataloader-observations) · [Автоконфигурация Boot 3.5](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/actuate/autoconfigure/observation/graphql/GraphQlObservationAutoConfiguration.html)
 
-- **`Instrumentation`** — хук в жизненный цикл выполнения запроса (`beginExecution` и т.п.). Через него логируют сам текст запроса и время выполнения — то, чего не видно в HTTP-логах.
-- **Логирование** — поднять уровень `org.springframework.graphql` и `graphql.execution` до `DEBUG`, чтобы видеть детали разбора и выполнения при отладке.
-- **Метрики** — Spring Boot Actuator + Micrometer публикуют семейство `graphql.*` (время выполнения, число ошибок) для дашбордов и алертов в production.
+Если долго выполняется `graphql.dataloader`, проверьте связанные наблюдения JDBC или другого клиента хранилища. Время загрузчика включает и другую работу, например преобразование результатов. Транспортное наблюдение позволяет сопоставить это с временем HTTP-запроса.
+
+`Instrumentation` позволяет добавить адресную диагностику. Следующий бин для учебного профиля пишет только длительность примерно 1% операций. Само имя операции тоже приходит от клиента. Если оно нужно в журнале, принимайте только заранее разрешённые имена. Текст GraphQL-документа может содержать чувствительный литерал даже без словаря переменных.
 
 ```java
-// Instrumentation для логирования запросов
 @Bean
-public Instrumentation loggingInstrumentation() {
+@Profile("local-graphql-diagnostics")
+public Instrumentation sampledTimingInstrumentation() {
     return new SimplePerformantInstrumentation() {
         @Override
         public @Nullable InstrumentationContext<ExecutionResult> beginExecution(
                 InstrumentationExecutionParameters params,
                 InstrumentationState state) {
-            String query = params.getQuery();
-            long start = System.currentTimeMillis();
+            if (ThreadLocalRandom.current().nextInt(100) != 0) {
+                return null;
+            }
+            long start = System.nanoTime();
             return SimpleInstrumentationContext.whenCompleted((result, ex) ->
-                log.info("GraphQL query completed in {}ms: {}",
-                    System.currentTimeMillis() - start, query)
-            );
+                log.info("GraphQL execution completed in {} ms",
+                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)));
         }
     };
 }
 ```
 
+Для диагностики на локальных синтетических данных можно временно повысить уровень логирования. Сначала проверьте, какие данные попадают в вывод именно в вашей версии.
+
 ```yaml
-# Включить logging для query execution
 logging:
   level:
     org.springframework.graphql: DEBUG
     graphql.execution: DEBUG
 ```
-
-Для production: Spring Boot Actuator выставляет метрики `graphql.*` (время выполнения, количество ошибок) через Micrometer.
 
 ## See also
 
