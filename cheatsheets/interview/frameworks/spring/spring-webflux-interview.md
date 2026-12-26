@@ -1174,6 +1174,10 @@ RouterFunction<ServerResponse> routes = RouterFunctions.route()
 @Component
 public class ChatWebSocketHandler implements WebSocketHandler {
 
+    private static final org.slf4j.Logger log =
+        org.slf4j.LoggerFactory.getLogger(ChatWebSocketHandler.class);
+
+    private final Object emissionLock = new Object();
     private final Sinks.Many<String> chatSink =
         Sinks.many().multicast().directBestEffort();
 
@@ -1182,13 +1186,8 @@ public class ChatWebSocketHandler implements WebSocketHandler {
         // Получение сообщений от клиента и публикация в sink
         Mono<Void> input = session.receive()
             .map(WebSocketMessage::getPayloadAsText)
-            .doOnNext(msg -> {
-                Sinks.EmitResult result = chatSink.tryEmitNext(session.getId() + ": " + msg);
-                if (result.isFailure()) {
-                    log.warn("Dropping chat message: {}", result);
-                }
-            })
-            .doOnError(ex -> log.error("WS error: {}", ex.getMessage()))
+            .doOnNext(msg -> publish(session.getId() + ": " + msg))
+            .doOnError(ex -> log.warn("WebSocket receive failed for {}", session.getId(), ex))
             .then();
 
         // Отправка сообщений всем подписчикам
@@ -1196,6 +1195,16 @@ public class ChatWebSocketHandler implements WebSocketHandler {
             .map(session::textMessage);
 
         return Mono.firstWithSignal(session.send(output), input);
+    }
+
+    private void publish(String message) {
+        Sinks.EmitResult result;
+        synchronized (emissionLock) {
+            result = chatSink.tryEmitNext(message);
+        }
+        if (result.isFailure()) {
+            log.warn("Chat message was not emitted: {}", result);
+        }
     }
 }
 
@@ -1221,9 +1230,11 @@ public class WebSocketConfig {
 
 `firstWithSignal` завершает обработку сессии по первому терминальному сигналу одной из двух веток и отменяет другую. `and` при нормальном завершении ждёт вторую ветку. Жизненным циклом соединения управляет реактивный адаптер. Терминальный сигнал одной сессии не передаётся в общий sink.
 
-`directBestEffort()` рассылает только подписчикам с доступным спросом и позволяет уйти всем клиентам, а затем снова подписаться на ту же шину. История не хранится. При `FAIL_ZERO_SUBSCRIBER`, `FAIL_OVERFLOW` или `FAIL_NON_SERIALIZED` пример отбрасывает сообщение целиком и пишет причину. Если подписчик с нулевым спросом пропустил сообщение, но его получил другой подписчик, `tryEmitNext` может вернуть `OK`.
+Все сессии вызывают `publish` одного экземпляра handler. Монитор охватывает вызов `tryEmitNext`: две публикации из разных сессий проходят его по очереди. Если у обоих клиентов на момент каждой эмиссии есть спрос, оба получат оба сообщения в одном порядке. Какая публикация войдёт первой, заранее неизвестно. В этом учебном примере синхронная ветка подписчика только создаёт кадр и передаёт его в асинхронную отправку. Контенция за монитор занимает event loop, поэтому под высокой нагрузкой отдельно проектируйте и измеряйте границу сериализации.
 
-**Проверка с двумя клиентами.** Поднимите сервер с этим маршрутом и подключите `ReactorNettyWebSocketClient`. Для теста инструментируйте общую шину счётчиком подписчиков и дождитесь двух подписок, прежде чем отправить сообщение. A отправляет один текст `hello`, B читает одно текстовое сообщение с окончанием `: hello` и закрывается. Дождитесь одной подписки и проверьте, что A ещё получает свои сообщения. Закройте A и дождитесь нуля подписок, затем повторите обмен с новой парой на том же сервере. Ограничьте ожидание каждого шага. Получение кадров проверяйте через WebSocket-клиент, а не через `WebTestClient`.
+`directBestEffort()` пропускает сообщение у подписчика без спроса, а `OK` означает, что сообщение принял хотя бы один подписчик шины. Это ещё не подтверждение записи кадра в сеть. `FAIL_ZERO_SUBSCRIBER` означает отсутствие подписчиков, `FAIL_OVERFLOW` при этой стратегии означает отсутствие спроса у всех. Оба исхода логируются. Конкурентные вызовы сессий через общий монитор исключают `FAIL_NON_SERIALIZED` для этого маршрута. При ошибке записи завершается только соответствующая сессия. Её подписка снимается, общий sink остаётся доступен новым клиентам и не хранит историю.
+
+**Проверка с двумя клиентами.** Подключите A и B через `ReactorNettyWebSocketClient`, дождитесь двух подписок на шину и обеспечьте спрос минимум на два сообщения у каждого. По одному стартовому сигналу отправьте с A и B тексты с разными ID. До проверки не закрывайте соединения. Каждый клиент должен получить оба ID, порядок списков совпадает. Отдельно закройте B, дождитесь одной подписки и проверьте, что A продолжает получать сообщения. Затем закройте A, дождитесь нуля подписок и повторите обмен с новой парой на том же сервере. Ограничьте ожидание каждого шага. В опыте со сбоем канала B проверьте те же границы подписок и обмен A.
 
 [WebFlux WebSocket](https://github.com/spring-projects/spring-framework/blob/v6.2.19/framework-docs/modules/ROOT/pages/web/webflux-websocket.adoc#L185) · [Стратегии Sinks в Reactor 3.7.0](https://github.com/reactor/reactor-core/blob/v3.7.0/reactor-core/src/main/java/reactor/core/publisher/SinksSpecs.java).
 
@@ -1627,19 +1638,24 @@ implementation("org.springframework.boot:spring-boot-starter-aop")
 implementation("org.springframework.boot:spring-boot-starter-actuator")
 ```
 
-**Circuit Breaker с Mono:**
-```java
-CircuitBreaker cb = CircuitBreakerRegistry.ofDefaults().circuitBreaker("userService");
+**Один breaker на клиент сервиса.** Создайте его при инициализации и сохраните в поле. Метод чтения использует тот же экземпляр для всех вызовов.
 
-Mono<User> result = userWebClient.get()
-    .uri("/users/{id}", id)
-    .retrieve()
-    .bodyToMono(User.class)
-    .transformDeferred(CircuitBreakerOperator.of(cb))    // оборачиваем в circuit breaker
-    .onErrorResume(CallNotPermittedException.class,      // CB открыт — fallback
-        ex -> Mono.just(User.fallback()))
-    .onErrorResume(ex -> Mono.error(new ServiceUnavailableException()));
+```java
+private final CircuitBreaker cb =
+    CircuitBreakerRegistry.ofDefaults().circuitBreaker("userService");
+
+Mono<User> getUser(long id) {
+    return userWebClient.get()
+        .uri("/users/{id}", id)
+        .retrieve()
+        .bodyToMono(User.class)
+        .transformDeferred(CircuitBreakerOperator.of(cb));
+}
 ```
+
+При открытом breaker оператор выдаёт `CallNotPermittedException` до подписки на источник. HTTP-запрос не отправляется. Если breaker разрешил подписку, HTTP 503 при настройках `retrieve()` по умолчанию даёт `WebClientResponseException.ServiceUnavailable`. Цепочка сохраняет оба сигнала, и вызывающий код может обработать их по-разному.
+
+**Проверка.** Настройте тестовый upstream на HTTP 503. При закрытом breaker подпишитесь один раз и проверьте одну HTTP-отправку и ошибку 503. Затем явно переведите тот же breaker в состояние `OPEN` и повторите подписку. Проверьте `CallNotPermittedException` и отсутствие прироста счётчика запросов.
 
 **Retry с Flux:**
 ```java
@@ -1657,7 +1673,7 @@ Mono<Response> response = apiClient.call()
     .transformDeferred(RateLimiterOperator.of(rateLimiter));
 ```
 
-**Через аннотации (Spring Boot Starter):**
+**Другой контракт с fallback через аннотацию.** Если при запрете допуска вызывающему коду полагается анонимный пользователь, обрабатывайте только `CallNotPermittedException`. В примере со Spring Boot Starter HTTP-ошибка по-прежнему выходит наружу.
 ```java
 @CircuitBreaker(name = "userService", fallbackMethod = "fallback")
 public Mono<User> getUser(Long id) {
@@ -1974,7 +1990,52 @@ void shouldGetUser() {
 }
 ```
 
-Для SSE используйте связку из Q18: `WebTestClient` проверяет статус и `Content-Type`, `StepVerifier` проверяет ID первого `ServerSentEvent<Event>` и отменяет подписку. Для проверки реальной передачи кадров и flush привяжите клиент к работающему HTTP-серверу.
+**Отдельная HTTP-фикстура для открытого SSE.** Первый кадр содержит ID и данные типа `String`, после него источник остаётся открыт. Привязка к контроллеру проверяет HTTP-контракт через тестовый обмен Spring без сетевого соединения.
+
+```java
+import java.time.Duration;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.http.MediaType;
+import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.test.web.reactive.server.WebTestClient;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.test.StepVerifier;
+
+class ProgressSseTest {
+    @RestController
+    static class ProgressController {
+        @GetMapping(path = "/progress", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+        public Flux<ServerSentEvent<String>> progress() {
+            var first = ServerSentEvent.builder("started").id("job-42:1").build();
+            return Flux.concat(Mono.just(first), Mono.never());
+        }
+    }
+
+    @Test
+    void checksFirstEventAndCancels() {
+        var client = WebTestClient.bindToController(new ProgressController()).build();
+        var result = client.get().uri("/progress")
+            .accept(MediaType.TEXT_EVENT_STREAM)
+            .exchange()
+            .expectStatus().isOk()
+            .expectHeader().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM)
+            .returnResult(new ParameterizedTypeReference<ServerSentEvent<String>>() {});
+
+        StepVerifier.create(result.getResponseBody())
+            .expectNextMatches(event -> "job-42:1".equals(event.id())
+                && "started".equals(event.data()))
+            .thenCancel()
+            .verify(Duration.ofSeconds(2));
+    }
+}
+```
+
+Для проверки передайте тот же payload с ID `job-42:2`. HTTP-статус и тип содержимого останутся прежними, а проверка кадра упадёт. `thenCancel()` проверяет сценарий отмены чтения со стороны клиента. Отмену у источника можно проверить отдельно по `doOnCancel` с ограниченным ожиданием. Для проверки записи и flush кадров через сеть нужен клиент, привязанный к реальному HTTP-серверу.
 
 **StepVerifier — unit-тесты реактивных цепочек:**
 ```java
@@ -2000,20 +2061,6 @@ class UserServiceTest {
         StepVerifier.create(userService.findById(99L))
             .expectError(UserNotFoundException.class)
             .verify();
-    }
-
-    @Test
-    void shouldStreamEvents() {
-        Flux<Event> events = Flux.just(
-            new Event("e1"), new Event("e2"), new Event("e3")
-        );
-        when(eventRepo.findAll()).thenReturn(events);
-
-        StepVerifier.create(userService.streamEvents())
-            .expectNext(new Event("e1"))
-            .expectNext(new Event("e2"))
-            .expectNext(new Event("e3"))
-            .verifyComplete();
     }
 
     @Test
