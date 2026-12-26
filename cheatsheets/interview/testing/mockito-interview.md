@@ -99,7 +99,7 @@ JUnit Jupiter запускает тест OrderService. По сценарию Pa
 ## Q2. Чем отличаются mock, stub, spy и fake?
 
 ```text
-Сервису нужен баланс 100; отдельно тест проверяет отправку receipt(42). В другом тесте сохраняют реальные методы счётчика с подменой одного метода. Для третьего сценария пишут репозиторий на Map. Какие роли выполняют двойники?
+В одном тесте зависимость возвращает заданный баланс 100, а у другой зависимости проверяют вызов receipt(42). В другом тесте счётчик выполняет реальные методы, кроме одного подменённого. Третий двойник, репозиторий на Map, принимает произвольную запись через save, затем find(id) читает сохранённое по ID и возвращает отсутствие для неизвестного ID. Какие роли выполняют двойники?
 ```
 
 Это **роли тестовых двойников**, а не четыре несовместимых Java-типа. В этой шпаргалке spy означает частичную подмену через API Mockito; в общей терминологии Test Spy может также означать двойник, который лишь записывает сведения о вызовах.
@@ -109,11 +109,13 @@ JUnit Jupiter запускает тест OrderService. По сценарию Pa
 | **Mock** | Проверить требуемые взаимодействия: аргументы, число или порядок вызовов | `verify(repo).save(entity)` |
 | **Stub** | Предоставить управляемый ответ для сценария | `when(repo.find(1)).thenReturn(entity)` |
 | **Spy в Mockito** | Сохранить нужную реальную логику и подменить выбранное поведение | `Mockito.spy(new MyService())` |
-| **Fake** | Дать упрощённую рабочую реализацию нужного контракта | Репозиторий на Map для тестового сценария |
+| **Fake** | Дать упрощённую рабочую реализацию нужного контракта | Репозиторий на Map, у которого последующее чтение зависит от вызова `save` |
 
 Stub отвечает за данные, которые получает SUT; mock-роль — за проверку его взаимодействий. Проверку результата или состояния SUT и проверку вызовов можно сочетать. В обычном Mockito один объект, созданный `mock(...)`, позволяет и настроить ответы через `when(...)`, и проверить историю через `verify(...)`: отдельный класс «stub» для этого не требуется. Название фабричного метода не определяет, какую роль использует конкретный тест.
 
 Spy существующего объекта в стандартной конфигурации копирует состояние вместо обязательного делегирования оригиналу. Поля-ссылки могут остаться общими, а отдельные значения полей — разойтись (Q6/Q31). Поэтому «обёртка над живым объектом» — ненадёжная модель его состояния.
+
+В тесте с Map вызов `save` для ранее неизвестного ID меняет результат `find`. Если Map содержит только заранее подготовленные ответы на `find` и не обрабатывает запись, такой двойник выполняет роль stub. [Роли тестовых двойников](https://martinfowler.com/bliki/TestDouble.html)
 
 Fake действительно выполняет упрощённую логику, но его возможности должны соответствовать проверяемому сценарию: Map-репозиторий не обещает транзакции, SQL-ограничения и изоляцию production-БД. Хранение в памяти — распространённый пример, а не обязательное определение fake. Выбор техники создания сам по себе не устанавливает роль двойника.
 
@@ -575,10 +577,28 @@ Mockito 5.11.0. Мок Gateway получил start(), send("a"), send("a") в �
 | `only()` | Ровно 1 вызов этого метода и никаких других на данном mock |
 
 ```java
-verify(service, times(2)).process(any());
-verify(service, atLeastOnce()).init();
-verify(service, only()).start();  // только этот метод и больше ничего
+interface Gateway {
+    void start();
+    void send(String value);
+}
+
+Gateway gateway = mock(Gateway.class);
+gateway.start();
+gateway.send("a");
+gateway.send("a");
+
+verify(gateway, times(2)).send("a");
+verify(gateway, never()).send("b");
+verify(gateway, atLeastOnce()).start();
+
+Gateway startOnly = mock(Gateway.class);
+startOnly.start();
+verify(startOnly, only()).start();
 ```
+
+Для первого мока `only()` на `start()` отклоняет историю с двумя отправками. В Mockito 5.11.0 до остальных проверок это `NoInteractionsWanted`. Если сначала выполнить все три проверки `gateway` из листинга, тот же `only()` падает с `NullPointerException` при формировании диагностики. Для мока `startOnly` проверка проходит. [Only в Mockito 5.11.0](https://github.com/mockito/mockito/blob/v5.11.0/src/main/java/org/mockito/internal/verification/Only.java#L20), [Reporter](https://github.com/mockito/mockito/blob/v5.11.0/src/main/java/org/mockito/internal/exceptions/Reporter.java)
+
+Точное число отправок проверяйте, если его задаёт контракт. Идемпотентный эффект может допускать несколько попыток.
 
 ---
 
@@ -813,26 +833,44 @@ class ArgThatExampleTest {
 Mockito 5.11.0. История моков: tx.begin(), audit.log("start"), repo.save("alice"), tx.commit(). Важен порядок begin, save, commit, вызов audit допускается между ними. Как проверить этот контракт?
 ```
 
-Обычный `verify()` проверяет факт вызова, но не его очерёдность. Когда порядок важен (открыть транзакцию → сохранить → закоммитить), используют `InOrder`: вы создаёте его для нужных моков и затем верифицируете вызовы в той последовательности, в какой они должны были произойти.
+Обычный `verify()` проверяет вызов без привязки к его месту в истории. `InOrder` ищет вызовы на выбранных моках в последовательности, заданной проверками.
 
 ```java
-@Test
-void shouldCallMethodsInOrder() {
-    // given
-    InOrder inOrder = inOrder(transactionManager, userRepository, auditService);
+import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
+import static org.mockito.Mockito.*;
 
-    // when
-    service.registerUser(userRequest);
+class TransactionOrderTest {
+    interface Tx {
+        void begin();
+        void commit();
+    }
 
-    // then
-    inOrder.verify(transactionManager).begin();
-    inOrder.verify(userRepository).save(any(User.class));
-    inOrder.verify(auditService).log(anyString());
-    inOrder.verify(transactionManager).commit();
+    interface Repo { void save(String user); }
+    interface Audit { void log(String message); }
+
+    @Test
+    void savesBetweenBeginAndCommit() {
+        Tx tx = mock(Tx.class);
+        Repo repo = mock(Repo.class);
+        Audit audit = mock(Audit.class);
+
+        tx.begin();
+        audit.log("start");
+        repo.save("alice");
+        tx.commit();
+
+        InOrder order = inOrder(tx, repo);
+        order.verify(tx).begin();
+        order.verify(repo).save("alice");
+        order.verify(tx).commit();
+    }
 }
 ```
 
-`InOrder` проверяет только **относительный** порядок перечисленных вызовов: между ними могут быть любые другие вызовы, это не считается нарушением. То есть `InOrder` отвечает на вопрос «A произошло раньше B?», а не «A и B шли подряд?».
+Если история стала `begin → commit → save`, последняя проверка не найдёт `commit` после `save`. В истории `begin → save("alice") → save("alice") → commit` относительный порядок операций сохранился, но проверка `order.verify(repo).save("alice")` завершится ошибкой: по умолчанию ожидается одно совпадение, а здесь два соседних. Если контракт требует две записи в этой истории, укажите `times(2)`. [Подсчёт совпадений в Mockito 5.11.0](https://github.com/mockito/mockito/blob/v5.11.0/src/main/java/org/mockito/internal/verification/checkers/NumberOfInvocationsChecker.java#L47)
+
+`order.verifyNoMoreInteractions()` проверяет хвост на моках, включённых в `InOrder`, после последнего проверенного по порядку вызова. Например, если включить `audit` в список моков, вызов `log("start")` перед `save` можно пропустить, и проверка хвоста всё равно пройдёт. Новый вызов `audit` после `commit` приведёт к ошибке. Для проверки всей истории на непроверенные обращения используйте `Mockito.verifyNoMoreInteractions(...)` с нужными моками. [InOrder в Mockito 5.11.0](https://github.com/mockito/mockito/blob/v5.11.0/src/main/java/org/mockito/InOrder.java)
 
 ---
 
@@ -1615,7 +1653,16 @@ class ConfiguredMockTest {
 ## Q38. Какие встроенные `Answer` доступны в Mockito?
 
 ```text
-Mockito 5.11.0. У интерфейса Builder методы Builder withName(String), Object metadata() и String build(). Ни один не застаблен. Как выбрать стандартный Answer для цепочки на том же объекте и что вернут metadata() и build() в этой конфигурации?
+Mockito 5.11.0. Интерфейс мока объявлен так:
+
+interface Builder {
+    Builder withName(String name);
+    Object metadata();
+    String build();
+}
+
+Все три метода абстрактны. Стабов нет. Как выбрать стандартный Answer
+для цепочки на том же объекте и что вернут metadata() и build()?
 ```
 
 `Answer` — обработчик invocation: он может использоваться как defaultAnswer или в thenAnswer. Встроенный enum Answers даёт готовые стратегии. Для default поведения незастабленных вызовов в **Mockito 5.11.0** важны следующие границы:
@@ -1643,7 +1690,7 @@ class AnswersExampleTest {
         int count(); String text(); List<String> items();
         Optional<String> maybe(); Child child();
     }
-    interface Builder { Builder name(String value); String build(); Object objectResult(); }
+    interface Builder { Builder withName(String name); Object metadata(); String build(); }
     interface Greeter {
         default String greeting() { return "real"; }
         String abstractValue();
@@ -1683,9 +1730,9 @@ class AnswersExampleTest {
     @Test
     void selfAppliesOnlyToSelectedReturnTypes() {
         Builder builder = mock(Builder.class, RETURNS_SELF);
-        assertSame(builder, builder.name("a").name("b"));
+        assertSame(builder, builder.withName("a").withName("b"));
         assertNull(builder.build());
-        assertNull(builder.objectResult()); // Object отдельно исключён в 5.11.0
+        assertNull(builder.metadata()); // Object отдельно исключён в 5.11.0
     }
 
     @Test
@@ -1698,6 +1745,8 @@ class AnswersExampleTest {
 ```
 
 SmartNull помогает диагностировать обращение к незастабленной зависимости, но не является обычным заполненным объектом; его диагностический toString отличается от вызова бизнес-метода. Для неподдерживаемого возвращаемого типа по-прежнему возможен null.
+
+Для абстрактного `withName` стратегия `CALLS_REAL_METHODS` возвращает стандартный результат `null`. Если бы `withName` был объявлен как `default Builder withName(String name) { return this; }`, выполнялось бы тело метода и возвращался бы тот же мок. В `RETURNS_SELF` решение принимается по типу результата, причём `Object` исключён. [CallsRealMethods](https://github.com/mockito/mockito/blob/v5.11.0/src/main/java/org/mockito/internal/stubbing/answers/CallsRealMethods.java), [TriesToReturnSelf](https://github.com/mockito/mockito/blob/v5.11.0/src/main/java/org/mockito/internal/stubbing/defaultanswers/TriesToReturnSelf.java)
 
 CALLS_REAL_METHODS не инициализирует поля автоматически и сам по себе не запускает конструктор мока: реальный код может упасть на незаполненном состоянии (Q42). Выбирайте стратегию по контракту теста; использование deep stubs или SmartNull не объявляется самым частым либо универсально лучшим.
 
@@ -1747,13 +1796,14 @@ class ArgumentChoiceTest {
     void matchesSeveralCallsWithoutManualCounter() {
         Repository repository = mock(Repository.class);
         when(repository.save(argThat(order ->
-            order != null && order.status().equals("PENDING")))).thenReturn(true);
+            order != null && "PENDING".equals(order.status())))).thenReturn(true);
 
         assertTrue(repository.save(new Order(1L, "PENDING")));
         assertTrue(repository.save(new Order(2L, "PENDING")));
         assertFalse(repository.save(new Order(3L, "CANCELLED")));
+        assertFalse(repository.save(new Order(4L, null)));
         verify(repository, times(2)).save(argThat(order ->
-            order != null && order.status().equals("PENDING")));
+            order != null && "PENDING".equals(order.status())));
     }
 }
 ```
