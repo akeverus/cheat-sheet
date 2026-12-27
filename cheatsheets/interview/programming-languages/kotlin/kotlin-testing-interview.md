@@ -692,42 +692,90 @@ class IsEvenSpec : FunSpec({
 ## Q15. Какие lifecycle hooks есть в Kotest
 
 ```text
-Kotest 6.0, FunSpec и SingleInstance, последовательный запуск. В спеке
-один context с двумя активными test без withData. Какие хуки выбрать для открытия
-общего ресурса, сброса перед каждым листом и наблюдения за всеми узлами?
+Kotest 6.0.0, FunSpec, SingleInstance, последовательный запуск. В спеке два
+корневых context. В первом два активных test, во втором один. Все три листа
+обычные, без withData. Оба контейнера и все листья должны видеть один общий
+открытый ресурс. Открытие и закрытие считают на экземпляр спеки, сброс
+состояния нужен перед телом каждого листа. Журнал регистрирует вход каждого
+контейнера и листа. Какие хуки отвечают за эти действия?
+
+Отдельно рассмотрите один лист с единственным checkAll. В успешном прогоне
+проверено три набора данных. Метки A обрамляют проверку каждого набора. Ресурс B
+должен оставаться открытым от начала checkAll до его завершения, включая
+выход при ошибке. Где привязать действия A и ресурс B?
 ```
 
-`Kotest` даёт развитую систему хуков жизненного цикла на уровне спецификации и отдельных тестов — аналог `@BeforeEach`/`@AfterAll` из JUnit, но с большей гранулярностью.
+Хуки Kotest охватывают экземпляр спеки, контейнеры и листовые тесты. В `SingleInstance` `beforeSpec` и `afterSpec` открывают и закрывают общий ресурс один раз для этой спеки. `beforeEach` и `afterEach` работают на каждом выполненном листе, `beforeContainer` и `afterContainer` работают на каждом выполненном контейнере. `beforeTest` и `beforeAny` видят оба типа узлов. Парные хуки `afterTest` и `afterAny` также получают результат выполнения узла. Отключённые узлы эти хуки пропускают. При `InstancePerRoot` пара `beforeSpec` и `afterSpec` относится к каждому выполняемому экземпляру отдельно. [Хуки Kotest 6.0](https://kotest.io/docs/6.0/framework/lifecycle-hooks.html)
 
 ```kotlin
+import io.kotest.core.spec.style.FunSpec
+
 class RepoSpec : FunSpec({
+    val journal = mutableListOf<String>()
 
-    beforeSpec { /* перед выполнением этого экземпляра спеки */ }
-    afterSpec  { /* после выполнения этого экземпляра спеки */ }
+    beforeSpec { journal += "open" }
+    beforeEach { journal += "reset" }
+    beforeTest { journal += "enter:${it.name.name}" }
+    afterTest { (testCase, result) ->
+        println("${testCase.name.name}: $result")
+    }
+    afterSpec {
+        journal += "close"
+        check(journal == listOf(
+            "open", "enter:first", "reset", "enter:two", "reset", "enter:three",
+            "enter:second", "reset", "enter:four", "close"
+        ))
+    }
 
-    beforeTest { testCase -> /* перед каждым тестом */ }
-    afterTest  { testCase, result -> /* после каждого, есть результат */ }
-
-    beforeEach { /* перед каждым leaf-тестом */ }
-    afterEach  { /* после каждого leaf-теста */ }
-
-    test("пример") { 1 shouldBe 1 }
+    context("first") {
+        test("two") {}
+        test("three") {}
+    }
+    context("second") {
+        test("four") {}
+    }
 })
 ```
 
-Тонкости, о которых спрашивают:
+На этой трассе получаем одно открытие, три сброса, пять записей о входе и одно закрытие. Если перенести открытие в `beforeContainer`, оно произойдёт два раза. В Kotest 6.0.0 `beforeEach` выполняется раньше `beforeTest` для того же листа. Как и в Q14, строки `withData(Map)` внутри `FunSpecContainerScope` в этой версии образуют дочерние контейнеры. Их увидит `beforeTest`, а листовой `beforeEach` для них не запустится. Переиспользуемые хуки можно оформить как слушатели и расширения. [Диспетчеризация хуков в Kotest 6.0.0](https://github.com/kotest/kotest/blob/v6.0.0/kotest-framework/kotest-framework-engine/src/commonMain/kotlin/io/kotest/engine/test/TestExtensions.kt#L53-L105)
 
-- Семантика по документации Kotest: `beforeTest` / `beforeAny` срабатывают перед **любым** test scope — и контейнерами (`context`/`describe`), и листовыми тестами; `beforeEach` — только перед **листовыми** тестами, а `beforeContainer` — только перед контейнерами. Для стилей с вложенными скоупами это различие особенно важно.
-- Хуки можно выносить в `TestListener` / `Extension` и переиспользовать между спеками — например, общая очистка БД.
-- Для property-тестов есть отдельные `beforeProperty` / `afterProperty`.
+Внутри одного листа `checkAll` оценивает свойство на нескольких наборах. Вокруг успешных итераций можно регистрировать действия через `PropTestListener.beforeTest()` и `afterTest()`, передав слушатель в `PropTestConfig`. Эти методы относятся к property-циклу. Одноимённые хуки `FunSpec` относятся к узлам дерева тестов. В Kotest 6.0.0 `beforeProperty { … }` и `afterProperty { … }` недоступны как хуки DSL `FunSpec`. Для ресурса на весь `checkAll` открываем его перед вызовом и освобождаем в `finally`. [PropTestListener в Kotest 6.0](https://kotest.io/docs/6.0/proptest/property-test-config.html#proptestlistener) · [Конфигурация 6.0.0](https://github.com/kotest/kotest/blob/v6.0.0/kotest-property/src/commonMain/kotlin/io/kotest/property/config.kt#L112-L140)
 
-При `SingleInstance` `beforeSpec` относится к одному экземпляру спеки. Если спека содержит `context` и два листовых `test`, `beforeTest` видит выполнение контейнера и листьев, а `beforeEach` получает только листья. Для фикстуры на один лист используйте `beforeEach`. Закрытие общего ресурса удобно привязать к `afterSpec` при явно выбранном режиме изоляции. Отключённые тесты не запускают свои хуки. [Вызов хуков в движке Kotest 6.0.0](https://github.com/kotest/kotest/blob/v6.0.0/kotest-framework/kotest-framework-engine/src/commonMain/kotlin/io/kotest/engine/test/TestExtensions.kt#L53-L75)
+```kotlin
+import io.kotest.common.ExperimentalKotest
+import io.kotest.property.Arb
+import io.kotest.property.PropTestConfig
+import io.kotest.property.PropTestListener
+import io.kotest.property.arbitrary.int
+import io.kotest.property.checkAll
 
-В запуске обычного `FunSpec` с `context("fixture")` и листьями `two` и
-`three` хук `beforeTest` получил `fixture, two, three`, а `beforeEach`
-получил `two, three`. Если в этом контексте те же кейсы объявить через
-`withData` из Q14, в версии 6.0.0 это будут дочерние контейнеры.
-`beforeTest` по-прежнему их увидит, `beforeEach` не сработает.
+@OptIn(ExperimentalKotest::class)
+suspend fun propertyTrace(): List<String> {
+    val journal = mutableListOf<String>()
+    val listener = object : PropTestListener {
+        override suspend fun beforeTest() {
+            journal += "A:open"
+        }
+        override suspend fun afterTest() {
+            journal += "A:close"
+        }
+    }
+
+    journal += "B:open"
+    try {
+        val config = PropTestConfig(iterations = 3, listeners = listOf(listener))
+        checkAll(config, Arb.int(1..100)) { value ->
+            journal += "check"
+            check(value in 1..100)
+        }
+    } finally {
+        journal += "B:close"
+    }
+    return journal
+}
+```
+
+Журнал начинается с `B:open`, затем трижды записывает `A:open → check → A:close` и завершается `B:close`. В примере A только помечает границы итерации. Если A действительно выделяет ресурс, который нужно освободить даже при сбое проверки, открывайте его в теле свойства и закрывайте там же через `try/finally`. В Kotest 6.0.0 `afterTest()` слушателя вызывается после возврата из внутренней проверки. Если ошибка вышла из неё, этот вызов можно пропустить. Локальный `finally` в теле свойства также охватывает вызовы этого тела при shrinking. [Цикл проверки в Kotest 6.0.0](https://github.com/kotest/kotest/blob/v6.0.0/kotest-property/src/commonMain/kotlin/io/kotest/property/internal/proptest.kt#L31-L68)
 
 ## Q16. Какие возможности Kotest добавляет поверх запуска через JUnit Platform
 
