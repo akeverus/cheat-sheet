@@ -465,6 +465,20 @@ testImplementation 'org.springframework.modulith:spring-modulith-docs'
 
 ## Q13. Что такое Named Interface в Spring Modulith и зачем он нужен?
 
+> [!quiz-input]
+> ```text
+> Spring Modulith 2.2.0. order является закрытым модулем.
+> Публичный OrderLookup объявлен в com.example.shop.order.api.
+> Публичный OrderPlaced объявлен в com.example.shop.order.events.
+> На пакете order.events стоит @NamedInterface("events").
+> У модуля-клиента единственная разрешённая зависимость:
+> @ApplicationModule(allowedDependencies = "order :: api")
+>
+> package-info.java для order.api:
+> @org.springframework.modulith.NamedInterface("api")
+> package com.example.shop.order.api;
+> ```
+
 Named Interface – это способ **дать модулю несколько именованных точек входа** вместо одной общей.
 
 По умолчанию публичный API модуля – это весь корень его пакета: всё, что лежит прямо в `order/`, видно соседям, а вложенные подпакеты соседям недоступны вовсе. Для маленького модуля это нормально, но у большого появляются разные грани – публичный API, типы событий, конфигурация – и хочется, чтобы соседи зависели только от нужной грани, а не от модуля целиком.
