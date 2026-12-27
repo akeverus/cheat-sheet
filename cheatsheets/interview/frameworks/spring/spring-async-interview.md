@@ -18,7 +18,7 @@ updated: 2026-05-31
 ---
 # Вопросы на собеседовании: `Spring @Async`
 
-`Spring @Async` — механизм декларативного асинхронного выполнения методов через AOP proxy. Отделяет запуск операции от её ожидания, используя пул потоков (`TaskExecutor`). Часто спрашивается в контексте улучшения latency и fire-and-forget операций.
+`Spring @Async` передаёт подходящий вызов исполнителю. В режиме `PROXY` это делает перехватчик Spring AOP. Возможность продолжить работу до завершения задачи зависит от исполнителя и способа ожидания результата.
 
 Дата последнего обновления: 2026-04-20
 
@@ -26,8 +26,8 @@ updated: 2026-05-31
 
 ### Официальная документация
 
-- [Spring Framework: Async](https://docs.spring.io/spring-framework/docs/current/reference/html/integration.html#scheduling-annotation-support-async) — официальная документация
-- [Baeldung: Spring Async](https://www.baeldung.com/spring-async) — практическое введение
+- [Spring Framework: Async](https://docs.spring.io/spring-framework/docs/current/reference/html/integration.html#scheduling-annotation-support-async), официальная документация
+- [Baeldung: Spring Async](https://www.baeldung.com/spring-async), практическое введение
 
 ## Содержание
 
@@ -61,57 +61,61 @@ updated: 2026-05-31
 
 ## Q1. (!) Что такое @Async и как его включить?
 
-`@Async` — аннотация, которая заставляет Spring выполнять метод в отдельном потоке вместо текущего. Вызывающий код получает управление **сразу**, не дожидаясь завершения метода, а сам метод работает асинхронно на пуле потоков Spring.
+```text
+Spring Framework 6.2.19, режим PROXY без AspectJ weaving.
+Контейнер управляет двумя бинами. Один вызывает доступный метод второго
+с @Async. Исполнитель с отдельными рабочими потоками уже настроен.
+В конфигурации пока не включена обработка этих аннотаций.
+```
 
-Смысл: вынести в фон операцию, которая не нужна вызывающему прямо сейчас (отправка письма, запись в лог, прогрев кэша), и не блокировать на ней основной поток. Это улучшает latency: HTTP-запрос отвечает пользователю, не дожидаясь, пока уйдёт письмо.
+Включите обработку `@Async` аннотацией `@EnableAsync` на конфигурации. При внешнем вызове через прокси Spring передаёт исполнителю работу, которую остаётся выполнить. Допустимость вызова зависит от вида прокси (см. Q11).
 
-Чтобы `@Async` заработал, нужно два шага: включить поддержку аннотацией `@EnableAsync` и пометить методы `@Async`.
-
-**Включение:**
 ```java
 @Configuration
 @EnableAsync
 public class AsyncConfig {}
 ```
 
-**Использование:**
 ```java
 @Service
 public class NotificationService {
-
     @Async
     public void sendEmail(String to, String subject) {
-        // выполняется в другом потоке
         emailClient.send(to, subject);
     }
 }
 
-// Вызов
+// В другом бине с внедрённым NotificationService
 notificationService.sendEmail("user@example.com", "Hello");
-// Возврат сразу, email отправляется в фоне
 ```
 
-**Итог:** `@Async` — это fire-and-forget через AOP. Вызывающий код не блокируется, работа уходит на пул потоков. За магией стоит прокси: Spring оборачивает бин, перехватывает вызов помеченного метода и отправляет его в `TaskExecutor` — поэтому `@Async` работает только на public-методах бина и не срабатывает при вызове внутри того же класса (см. Q9).
+При успешной отправке в пул вызывающий может продолжить до окончания отправки письма. Синхронный исполнитель или перегруженный пул с `CallerRunsPolicy` могут выполнить задачу в вызывающем потоке. Даже при отдельном рабочем потоке вызов `get()` сразу после `@Async` заставит вызывающего ждать результат. `void` подходит для запуска без возвращаемого результата. Для отслеживания завершения используйте future (см. Q2 и Q7).
 
 ## Q2. (!) Какие типы возврата поддерживает @Async?
 
-Метод может либо ничего не возвращать (`void`), либо возвращать «обещание» результата — `Future`-подобный тип, через который вызывающий код потом заберёт значение. Третьего не дано: начиная со Spring Framework 6.0 проверка активная, и на любом другом типе возврата вызов падает с `IllegalArgumentException: Invalid return type for async method (only Future and void supported)`. Раньше такой метод молча возвращал `null`, и ошибку замечали не сразу.
+```text
+Spring Framework 6.2.19. Внешние вызовы проходят через async-прокси,
+настроенный пул принимает задачи. Сравниваем объявленные типы методов
+в Java. Тела реализованы соответственно своим сигнатурам.
+```
+
+Метод может либо ничего не возвращать (`void`), либо возвращать «обещание» результата, `Future`-подобный тип, через который вызывающий код потом заберёт значение. Третьего не дано: начиная со Spring Framework 6.0 проверка активная, и на любом другом типе возврата вызов падает с `IllegalArgumentException: Invalid return type for async method (only Future and void supported)`. В 5.3.39 для неподдерживаемого ссылочного типа перехватчик подавал задачу исполнителю и возвращал `null` при успешной подаче. В 6.2.19 исключение о типе возникает до постановки задачи и тело не выполняется.
 
 | Тип возврата | Поведение | Рекомендация |
 |---|---|---|
-| `void` | Fire-and-forget | OK, но исключения теряются |
-| `Future<T>` | Старый JDK API | Legacy, не использовать |
+| `void` | Fire-and-forget | Ошибки тела передаются настроенному обработчику (см. Q8) |
+| `Future<T>` | Доступ к результату через `get()` | Когда хватает ожидания и отмены |
 | `CompletableFuture<T>` | Рекомендуется (Java 8+) | **Предпочтительно** |
 | `ListenableFuture<T>` | Spring-специфичный; deprecated с 6.0, удалён в 7.0 | Не использовать |
 | Любой другой | `IllegalArgumentException` при вызове | Ошибка разработчика |
 
-`CompletableFuture<T>` — выбор по умолчанию: его можно строить в цепочки (`thenApply`, `thenCompose`), комбинировать (`allOf`) и обрабатывать ошибки (`exceptionally`). `void` берут для чистого fire-and-forget, но тогда исключения не вернутся к вызывающему — их перехватит только глобальный handler (см. Q7).
+`CompletableFuture<T>` позволяет строить цепочки преобразований (`thenApply`, `thenCompose`), комбинировать (`allOf`) и обрабатывать ошибки (`exceptionally`). `void` берут для чистого fire-and-forget, но тогда исключения попадут в обработчик необработанных исключений (см. Q7).
 
-**Правильно:**
+**Пример с двумя future:**
 ```java
 @Async
 public CompletableFuture<User> findUserAsync(Long id) {
-    User user = userRepository.findById(id);
+    User user = userRepository.findById(id).orElseThrow();
     return CompletableFuture.completedFuture(user);
 }
 
@@ -121,7 +125,7 @@ userService.findUserAsync(1L)
     .thenAccept(name -> log.info("Got: {}", name));
 ```
 
-**Важно:** результат нужно самому обернуть в `CompletableFuture.completedFuture()` — внутри метода вы возвращаете уже готовый объект, а Spring лишь исполняет метод на другом потоке и не оборачивает значение за вас.
+Тело выполняет поиск и возвращает промежуточную future в соответствии с объявленным типом. `completedFuture(user)` подходит для уже вычисленного результата. Прокси возвращает отдельную future задачи и переносит в неё результат промежуточной future. Одна лишь декларация `CompletionStage<T>` не удовлетворяет проверке типа, даже если тело возвращает `CompletableFuture<T>`.
 
 ## Q3. Как работает @Async под капотом?
 
@@ -133,30 +137,21 @@ sequenceDiagram
     participant Service as Сервис
     participant Executor as TaskExecutor
 
+    Note over Caller,Executor: Spring Framework 6.2.19, режим PROXY<br/>Внешний вызов, у пула есть свободный рабочий поток
     Caller->>Service: asyncMethod()
+    Note right of Service: Тип возврата метода<br/>CompletableFuture<br/>Результат типа Data
 ```
 
-При `@EnableAsync` постпроцессор `AsyncAnnotationBeanPostProcessor` добавляет async-перехватчик к существующему прокси или создаёт прокси для подходящего бина. Вызов через прокси попадает в этот перехватчик. Он передаёт оставшуюся часть цепочки исполнителю. При работе с пулом тело метода исполняется в рабочем потоке, а вызывающий получает `CompletableFuture`, по которому можно дождаться результата или узнать об ошибке. Для метода с типом возврата `void` вызывающий не получает future.
+При `@EnableAsync` постпроцессор `AsyncAnnotationBeanPostProcessor` добавляет async-перехватчик к существующему прокси или создаёт прокси для подходящего бина. Вызов через прокси попадает в этот перехватчик. Он передаёт оставшуюся часть цепочки исполнителю. При работе с пулом тело метода исполняется в рабочем потоке, а вызывающий получает `CompletableFuture`, по которому можно дождаться результата или узнать об ошибке. Перехватчик ждёт результат промежуточной future внутри задачи на исполнителе. Он возвращает future отправленной задачи вызывающему без ожидания тела. К моменту возврата она уже может завершиться, если тело успело отработать. Для метода с типом возврата `void` вызывающий не получает future. При `SyncTaskExecutor` задача вместе с этим ожиданием выполняется прямо в вызывающем потоке.
 
 Для JDK-прокси вызов должен проходить через метод интерфейса. Прокси на основе подкласса перехватывает доступные переопределяемые методы. Прямой вызов `this.asyncMethod()` обходит перехватчик (см. Q9). Для асинхронного запуска при инициализации используйте отдельный Spring-бин, который из своего lifecycle-метода вызывает async-метод через прокси.
 
 ## Q4. (!) Какой executor используется по умолчанию?
 
-Зависит от того, есть ли в контексте бин `TaskExecutor`, — и здесь кроется типичный сюрприз на проде.
-
-**Чистый Spring Framework, без Boot:** если подходящего бина `TaskExecutor` в контексте нет, `AsyncExecutionInterceptor` подставляет `SimpleAsyncTaskExecutor`. Пула у него нет: он **создаёт новый поток на каждый вызов**. Под нагрузкой это легко порождает тысячи потоков, исчерпывает память и кладёт приложение — поэтому полагаться на такой дефолт в production опасно.
-
-**Spring Boot:** автоконфигурация сама создаёт бин `applicationTaskExecutor`, и до фолбэка дело не доходит. По умолчанию это настоящий пул — `ThreadPoolTaskExecutor` с параметрами:
-- `core-pool-size = 8`
-- `max-pool-size = Integer.MAX_VALUE`
-- `queue-capacity = Integer.MAX_VALUE`
-
-Но и здесь есть ловушка: безлимитная очередь означает, что при всплеске задачи копятся в памяти, а число «горячих» потоков не растёт выше 8, пока очередь не переполнится (а она почти бесконечна). То есть задачи будут стоять в очереди вместо распараллеливания.
-
-Отдельный случай — виртуальные потоки: при `spring.threads.virtual.enabled=true` на Java 21+ Boot отдаёт под `@Async` `SimpleAsyncTaskExecutor`, но уже на виртуальных потоках, где «поток на задачу» перестаёт быть проблемой.
-
 ```yaml
-# Явная конфигурация через application.yml (Spring Boot)
+# Spring Boot 3.5.16, платформенные потоки. Обычный режим автоконфигурации.
+# Нет Executor-бинов приложения и AsyncConfigurer. Сравниваем с Framework
+# 6.2.19 без Boot и без бинов исполнителя. Вызов @Async без имени.
 spring:
   task:
     execution:
@@ -168,13 +163,26 @@ spring:
       thread-name-prefix: app-async-
 ```
 
-**Рекомендация:** в production всегда задавайте executor явно — с конечным `max-size`, конечной `queue-capacity` и осознанной политикой отклонения (см. Q5). Дефолты любой версии под нагрузкой ведут себя плохо: старый создаёт неограниченно потоков, новый — неограниченно копит очередь.
+В чистом Spring Framework 6.2.19 неименованный `@Async` использует executor из `AsyncConfigurer`, если тот его предоставил. Иначе Spring пытается разрешить `TaskExecutor` по типу и при отсутствии подходящего кандидата ищет `Executor` с именем `taskExecutor`. Если подходящего бина нет, перехватчик создаёт `SimpleAsyncTaskExecutor`. Такой исполнитель создаёт поток на задачу и не переиспользует потоки.
+
+Для Spring Boot 3.5.16 в условиях примера автоконфигурация создаёт `applicationTaskExecutor`. Здесь свойства настраивают именно этот `ThreadPoolTaskExecutor`. Без свойств базовый размер платформенного пула равен восьми, а максимум и ёмкость очереди равны `Integer.MAX_VALUE`. Пул начинает расти сверх базового размера после заполнения очереди, поэтому с очередью такой ёмкости даже заметный всплеск обычно увеличивает ожидание в очереди.
+
+В обычном режиме бин типа `Executor`, зарегистрированный как кандидат по умолчанию, отключает автоконфигурацию этого исполнителя. Это ещё не гарантирует выбор пользовательского бина для `@Async`: в Framework действуют правила типа и имени. В режиме `spring.task.execution.mode=force` Boot создаёт `applicationTaskExecutor` и выбирает его для неименованного `@Async` даже при наличии другого `@Primary Executor`. Явный `AsyncConfigurer` сохраняет приоритет. Квалификатор `@Async("имя")` выбирает исполнитель для конкретного метода (см. Q5).
+
+С `spring.threads.virtual.enabled=true` на Java 21+ Boot автоконфигурирует `SimpleAsyncTaskExecutor` с виртуальными потоками. Настройки `pool` из примера к нему не применяются. Размер очереди и число платформенных либо виртуальных потоков сами по себе не ограничивают число обращений к внешней системе.
 
 ## Q5. Как сконфигурировать кастомный TaskExecutor?
 
+```text
+Пул для SMTP в Spring Framework 6.2.19 запущен. Основной размер 5,
+максимум 10, очередь на 100 задач. Рабочие потоки не запущены заранее.
+Подаём задачи в пустой пул без пауз. Каждая занятая задача удерживает
+поток до конца опыта. Задана политика CallerRunsPolicy.
+```
+
 Объявите бин `ThreadPoolTaskExecutor` и настройте размеры пула и очередь. Дав бину имя, можно держать несколько изолированных пулов (например, отдельный для email и отдельный для отчётов) и выбирать их через `@Async("имя")`.
 
-Про `initialize()`: у бина его вызывать не обязательно — `ThreadPoolTaskExecutor` реализует `InitializingBean`, и контейнер сам дёргает `afterPropertiesSet()`, который и создаёт внутренний `ThreadPoolExecutor`. Явный вызов нужен там, где объект бином не становится: например внутри `AsyncConfigurer.getAsyncExecutor()` (см. Q6) — без него пул останется несозданным.
+Про `initialize()`: у бина его вызывать не обязательно, `ThreadPoolTaskExecutor` реализует `InitializingBean`, и контейнер сам дёргает `afterPropertiesSet()`, который и создаёт внутренний `ThreadPoolExecutor`. Явный вызов нужен там, где объект бином не становится: например внутри `AsyncConfigurer.getAsyncExecutor()` без `@Bean` (см. Q6).
 
 ```java
 @Configuration
@@ -182,14 +190,13 @@ spring:
 public class AsyncConfig {
 
     @Bean(name = "emailExecutor")
-    public Executor emailExecutor() {
+    public ThreadPoolTaskExecutor emailExecutor() {
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
         executor.setCorePoolSize(5);
         executor.setMaxPoolSize(10);
         executor.setQueueCapacity(100);
         executor.setThreadNamePrefix("email-");
         executor.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
-        executor.initialize();
         return executor;
     }
 }
@@ -202,107 +209,138 @@ public void sendEmail(...) { ... }
 ```
 
 **Важные параметры `ThreadPoolTaskExecutor`:**
-- `corePoolSize` — потоки, которые держатся постоянно, даже без нагрузки.
-- `maxPoolSize` — потолок числа потоков. Новые потоки сверх `corePoolSize` создаются **только когда очередь уже заполнена**.
-- `queueCapacity` — размер очереди (`LinkedBlockingQueue`), где задачи ждут свободного потока.
-- `RejectedExecutionHandler` — что делать, когда переполнены и пул, и очередь: `AbortPolicy` (по умолчанию — бросить исключение), `CallerRunsPolicy` (выполнить в потоке вызывающего, естественный backpressure), `DiscardPolicy` (молча отбросить).
+- `corePoolSize` задаёт основной размер. По умолчанию эти потоки создаются по мере поступления задач. Если включить таймаут основных потоков, они могут завершаться при простое.
+- `maxPoolSize` ограничивает число рабочих потоков пула. При штатной работе пул растёт сверх `corePoolSize`, когда вставить задачу в очередь не удалось.
+- Положительный `queueCapacity` задаёт ёмкость `LinkedBlockingQueue`. При нулевой ёмкости `SynchronousQueue` передаёт задачу непосредственно свободному worker и не хранит ожидающие задачи.
+- `RejectedExecutionHandler`, что делать, когда переполнены и пул, и очередь: `AbortPolicy` (по умолчанию, бросить исключение), `CallerRunsPolicy` (выполнить в потоке вызывающего, естественный backpressure), `DiscardPolicy` (молча отбросить).
 
-**Эмпирическое правило про порядок заполнения:** сначала загружается `corePoolSize`, затем задачи копятся в очереди, и лишь после её переполнения пул растёт до `maxPoolSize`. Поэтому при большой `queueCapacity` `maxPoolSize` почти никогда не достигается — об этом часто спрашивают.
+Когда все основные потоки заняты, задачи сначала заполняют очередь. Если поставить очередную задачу в очередь не удалось, пул может вырасти до `maxPoolSize`.
+
+В примере задачи 1–5 занимают основные потоки, 6–105 заполняют очередь, 106–110 добавляют ещё пять рабочих потоков. Следующая подача из HTTP-потока выполнит отправку прямо в нём, пока пул работает. Два таких отправителя могут вместе с десятью worker выполнить двенадцать SMTP-вызовов параллельно. Жёсткий предел обеспечит ограничитель на самом вызове SMTP либо отказ от inline-исполнения с явным отклонением при насыщении и обработкой на границе (см. Q7).
+
+После shutdown `CallerRunsPolicy` отбрасывает задачу. Как и при `DiscardPolicy`, при молчаливом отбрасывании future отправленного вызова может остаться незавершённой. `AbortPolicy` делает отказ подачи наблюдаемым.
 
 ## Q6. Что такое AsyncConfigurer?
 
-`AsyncConfigurer` — интерфейс конфигурации, который задаёт сразу две вещи для всего приложения: **executor по умолчанию** (используется для `@Async` без явного имени) и **обработчик необработанных исключений** для `void`-методов. Реализуйте его в `@Configuration`-классе и переопределите два метода.
+```text
+Spring Framework 6.2.19, режим PROXY. Для методов @Async без имени
+нужен общий пул, а для экспорта свой именованный исполнитель.
+О сбое в теле фонового void-метода нужна запись в журнале.
+Все исполнители создаются и закрываются вместе с контекстом.
+```
+
+`AsyncConfigurer` задаёт **executor по умолчанию** для `@Async` без имени и **обработчик необработанных исключений** для `void`-методов. Реализуйте его в `@Configuration`-классе и переопределите два метода.
 
 ```java
 @Configuration
 @EnableAsync
 public class AsyncConfig implements AsyncConfigurer {
 
+    @Bean
     @Override
-    public Executor getAsyncExecutor() {
+    public ThreadPoolTaskExecutor getAsyncExecutor() {
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
         executor.setCorePoolSize(10);
         executor.setMaxPoolSize(50);
         executor.setQueueCapacity(200);
         executor.setThreadNamePrefix("app-async-");
-        executor.initialize();
         return executor;
     }
 
     @Override
     public AsyncUncaughtExceptionHandler getAsyncUncaughtExceptionHandler() {
-        return (throwable, method, params) -> 
-            log.error("Async error in {}: {}", method.getName(), throwable.getMessage());
+        return (throwable, method, params) ->
+            log.error("Async error in {}", method.getName(), throwable);
     }
 }
 ```
 
 **Разница с `@Bean` (когда что):**
-- `AsyncConfigurer` задаёт **executor по умолчанию** — его получают все `@Async` без аргумента. Удобно, когда нужен один общий пул на приложение.
-- Именованный `@Bean` (см. Q5) даёт **несколько executor'ов** на выбор через `@Async("name")` — когда разным задачам нужны отдельные пулы.
+- `AsyncConfigurer` задаёт **executor по умолчанию**. Его получают все `@Async` без аргумента. Удобно, когда нужен один общий пул на приложение.
+- Именованный `@Bean` (см. Q5) даёт **несколько executor'ов** на выбор через `@Async("name")`, если разным задачам нужны отдельные пулы.
 
-На практике их часто комбинируют: один дефолтный пул через `AsyncConfigurer` плюс пара специализированных именованных бинов.
+Их можно комбинировать: `getAsyncExecutor()` возвращает бин общего пула, а для экспорта можно выбрать именованный бин. Здесь `@Bean` делает пул управляемым: Spring инициализирует его и инициирует shutdown при закрытии контекста. Для экземпляра, созданного вручную вне контейнера, нужно отдельно обеспечить `initialize()` и `shutdown()`. При необходимости дождаться поставленных задач настройте политику завершения и ограничение ожидания.
 
 ## Q7. (!) Как обрабатывать исключения в @Async методах?
 
-Способ зависит от типа возврата, потому что метод выполняется на другом потоке — обычный `try/catch` вокруг вызова бесполезен: к моменту его выхода async-метод ещё даже не начал работать, исключение возникнет позже и в чужом потоке.
-
-- **Метод возвращает `CompletableFuture`** — исключение «упаковывается» в future, и его ловят на стороне вызывающего через `.exceptionally()` / `.handle()` (или оно вылетит при `.get()`).
-- **Метод возвращает `void`** — вернуть исключение некуда, поэтому Spring отдаёт его глобальному `AsyncUncaughtExceptionHandler` (см. Q8). Если handler не зарегистрирован — исключение просто залогируется и потеряется.
-
-**Для `CompletableFuture` — через `.exceptionally()` / `.handle()`:**
 ```java
-@Async
+// Spring Framework 6.2.19, @Async включён в режиме PROXY.
+// Вызывающий бин использует внедрённый DataService. Пул принимает обе задачи.
+// Ниже методы DataService. externalApi.call() бросает IllegalStateException в обоих вызовах.
+@Async("apiExecutor")
 public CompletableFuture<Data> fetchData() {
-    return CompletableFuture.supplyAsync(() -> externalApi.call());
+    return CompletableFuture.completedFuture(externalApi.call());
 }
 
-// Caller
-fetchData()
-    .exceptionally(ex -> {
-        log.error("Failed", ex);
-        return Data.empty();
-    })
-    .thenAccept(this::processData);
+@Async("apiExecutor")
+public void refreshData() {
+    externalApi.call();
+}
 ```
 
-**Для `void` методов — через `AsyncUncaughtExceptionHandler`:**
-`try/catch` вокруг вызова не поможет — исключение возникает в другом потоке и до вызывающего не доходит. Единственная точка перехвата — глобальный handler (см. Q8).
+`externalApi.call()` выполняется в задаче, уже отправленной Spring в `apiExecutor`. `completedFuture` нужна для успешного результата, который тело вычислило перед её созданием. Ошибка в `fetchData()` завершает future, возвращённую прокси, с исключением. Сбой `refreshData()` уходит обработчику `AsyncUncaughtExceptionHandler` (см. Q8).
 
-**Таблица поведения:**
+```java
+// Клиент вызывает внедрённый Spring-бин DataService через прокси.
+CompletableFuture<Data> result;
+try {
+    result = dataService.fetchData();
+} catch (TaskRejectedException rejected) {
+    log.warn("Data request rejected by apiExecutor", rejected);
+    return;
+}
 
-| Return type | Исключение |
-|---|---|
-| `CompletableFuture<T>` | Передаётся в `.exceptionally()` / `.get()` |
-| `Future<T>` | Оборачивается в `ExecutionException` при `.get()` |
-| `void` | Проглатывается, идёт в `AsyncUncaughtExceptionHandler` |
+result.exceptionally(ex -> {
+    log.error("Data request failed", ex);
+    return Data.empty();
+}).thenAccept(this::processData);
+```
+
+`try/catch` вокруг вызова полезен для синхронного отказа принять задачу. Например, управляемый `ThreadPoolTaskExecutor` с `AbortPolicy` выбрасывает `TaskRejectedException` при насыщении пула и очереди. Сбой внутри уже принятой задачи перехватывает async-инфраструктура, даже когда исполнитель запускает задачу в вызывающем потоке. `get()` на завершившейся с ошибкой future выбрасывает `ExecutionException`, а `join()` обычно выбрасывает `CompletionException`. Для `void` без пользовательского обработчика Spring записывает ошибку стандартным обработчиком.
+
+В Framework 6.2.19 перехватчик вызывает `get()` на внутренней future, которую вернуло тело. Если внутри `@Async` запустить блокирующий API-вызов через одноаргументный `supplyAsync`, Spring worker будет ждать задачу на исполнителе JDK. При этом к самому вызову API декораторы Spring-пула не применятся. Прямой вызов в теле использует один исполнитель и один переход.
 
 ## Q8. Что такое AsyncUncaughtExceptionHandler?
 
-`AsyncUncaughtExceptionHandler` — глобальный обработчик исключений, вылетевших из `void @Async`-методов. Это единственное место, где можно их перехватить: у такого метода нет future, через который ошибка вернулась бы вызывающему. В `handleUncaughtException` приходят само исключение, отражённый `Method` и аргументы вызова — то есть всё, чтобы залогировать, отправить алерт или метрику.
+```text
+Spring Framework 6.2.19, @Async работает через прокси.
+Пул принял вызов void sendDigest("job-42"). Тело выбросило исключение.
+Команде нужно записать ошибку, связать её с методом и заданием.
+job-42 является разрешённым для журналирования идентификатором.
+```
+
+`AsyncUncaughtExceptionHandler` вызывается, если из тела `void @Async` вышло исключение. Spring передаёт исключение, объект `Method` и исходные аргументы. В примере подключение сделано через `AsyncConfigurer`. Для журналирования используем только разрешённый идентификатор задания из известного метода и объект исключения со стеком.
 
 ```java
-@Component
-public class CustomAsyncExceptionHandler implements AsyncUncaughtExceptionHandler {
+@Configuration
+@EnableAsync
+public class DigestAsyncConfig implements AsyncConfigurer {
+    private static final Logger log = LoggerFactory.getLogger(DigestAsyncConfig.class);
+
     @Override
-    public void handleUncaughtException(Throwable ex, Method method, Object... params) {
-        log.error("Exception in async method {}: {}, params: {}",
-            method.getName(), ex.getMessage(), Arrays.toString(params));
-        
-        // Опционально — отправить alert
-        alertService.notifyError(method.getName(), ex);
+    public AsyncUncaughtExceptionHandler getAsyncUncaughtExceptionHandler() {
+        return (error, method, args) -> {
+            if (method.getDeclaringClass() == DigestService.class
+                    && method.getName().equals("sendDigest")
+                    && args.length == 1 && args[0] instanceof String jobId
+                    && jobId.matches("job-[0-9]+")) {
+                log.error("Async method {} failed for {}", method.getName(), jobId, error);
+            } else {
+                log.error("Async method {} failed", method.getName(), error);
+            }
+        };
     }
 }
 ```
 
-Регистрируется через `AsyncConfigurer.getAsyncUncaughtExceptionHandler()` (см. Q6).
-
-**Важно:** handler срабатывает **только для `void`-методов**. Для методов, возвращающих `CompletableFuture`, он не вызывается вообще — ошибка уходит в сам future, и обрабатывать её надо через `.exceptionally()` на стороне вызывающего (см. Q7).
+Учитывайте состав сообщений исключений при записи стека. Сами аргументы могут содержать чувствительные данные. `@Component` на обработчике без регистрации через `AsyncConfigurer` не заменяет стандартный обработчик. Сбой future наблюдается через future, а отказ принять задачу с выбрасывающей политикой получает вызывающий (см. Q7).
 
 ## Q9. (!) Почему @Async не работает при self-invocation?
 
 **Исходный вызов в режиме `PROXY`**
 ```java
+// Spring Framework 6.2.19. @Async включён в режиме PROXY.
+// Другой бин вызывает processOrder через внедрённый прокси.
 @Service
 public class OrderService {
 
@@ -318,13 +356,13 @@ public class OrderService {
 }
 ```
 
-Потому что `@Async` живёт в прокси, а не в самом объекте. Spring внедряет другим бинам не ваш объект, а прокси-обёртку вокруг него; именно прокси отправляет вызов на пул потоков. Когда метод того же класса зовёт `@Async`-метод как `this.method()`, вызов идёт напрямую к объекту `this`, минуя прокси, — async-логика не подключается, и метод выполняется синхронно в текущем потоке.
+В режиме `PROXY` перехватчик находится на прокси. Другой бин может вызвать метод через внедрённый прокси и тем самым передать работу в пул. Когда метод того же класса зовёт `@Async`-метод как `this.method()`, вызов идёт напрямую к объекту `this`, минуя прокси. Тогда async-логика не подключается, и метод выполняется синхронно в текущем потоке.
 
-То есть проблема не в `@Async` как таковом, а в общем свойстве Spring AOP: любые прокси-аннотации (`@Async`, `@Transactional`, `@Cacheable`) не работают при self-invocation по одной и той же причине.
+То есть проблема не в `@Async` как таковом, а в общем свойстве Spring AOP: любые прокси-аннотации (`@Async`, `@Transactional`, `@Cacheable`) не работают при self-invocation по той же причине.
 
-**Решения** (суть одна — пройти через прокси, а не через `this`):
+Оба способа проводят вызов через прокси.
 
-1. **Вынести метод в отдельный bean (рекомендуется):** вызов другого бина всегда идёт через его прокси. Это самый чистый вариант и заодно лучше разделяет ответственность.
+1. **Вынести метод в отдельный bean (рекомендуется):** вызов проходит через внедрённый прокси, если метод доступен этому виду прокси. Это самый чистый вариант и заодно лучше разделяет ответственность.
 ```java
 @Service
 public class EmailService {
@@ -343,7 +381,7 @@ public class OrderService {
 }
 ```
 
-2. **Self-injection через `@Lazy`:** внедрить в бин ссылку на собственный прокси и звать метод через неё. `@Lazy` нужен, чтобы разорвать циклическую зависимость бина на самого себя при создании.
+2. **Self-injection через `@Lazy`:** внедрить в бин ссылку на собственный прокси и звать метод через неё. `@Lazy` откладывает разрешение зависимости при создании бина. Ниже внедрение класса предполагает прокси на основе подкласса. Если используется JDK-прокси, внедряйте реализованный сервисом интерфейс, в котором объявлен `sendEmailAsync`.
 ```java
 @Service
 public class OrderService {
@@ -353,17 +391,25 @@ public class OrderService {
     public void processOrder(Order order) {
         self.sendEmailAsync(order); // через proxy
     }
+
+    @Async
+    public void sendEmailAsync(Order order) {
+        emailClient.send(order);
+    }
 }
 ```
 
-Это та же проблема и те же решения, что у `@Transactional` — см. [Spring AOP](spring-aop-interview.md).
+Ограничение относится и к `@Transactional`. См. [Spring AOP](spring-aop-interview.md).
 
 ## Q10. (!) Как @Async взаимодействует с @Transactional?
 
 В примере включены `@Async` и управление императивными транзакциями в режиме `PROXY`. Внешний вызов `processOrder` проходит через прокси, а исполнитель для async-задач использует отдельные рабочие потоки. Действуют стандартный порядок перехватчиков и настройки `@Transactional`.
 
 ```java
-// Режим PROXY. Внешний вызов processOrder проходит через прокси.
+// Spring Framework 6.2.19. Обе инфраструктуры включены в режиме PROXY:
+// @EnableAsync и @EnableTransactionManagement. Менеджер императивный.
+// Опущены объявления репозиториев. Вызовы обоих сервисов проходят через прокси.
+// При старте задачи в worker активной транзакции на нём нет.
 // Async-исполнитель использует отдельные рабочие потоки.
 // Порядок перехватчиков и propagation оставлены по умолчанию.
 @Service
@@ -395,49 +441,61 @@ public class NotificationService {
 
 Spring привязывает императивную транзакцию вызывающего к его потоку. При стандартном порядке перехватчиков async-перехватчик передаёт работу исполнителю до входа в транзакционный перехватчик `sendNotification`. В рабочем потоке транзакция вызывающего недоступна. При стандартном `REQUIRED` и отсутствии активной транзакции в этом потоке Spring открывает отдельную транзакцию. Откат в `processOrder` сам по себе её не отменит.
 
-До фиксации заказа асинхронная операция может попытаться прочитать ещё не видимые ей данные. Если обработку нужно запускать только после успешного коммита, опубликуйте событие внутри транзакции заказа и привяжите слушателя к фазе `AFTER_COMMIT`.
+До фиксации заказа асинхронная операция может попытаться прочитать ещё не видимые ей данные. Если обработку нужно запускать только после успешного коммита, опубликуйте событие внутри транзакции заказа и привяжите слушателя к фазе `AFTER_COMMIT`. Передайте ID заказа. В примере async-слушатель работает на отдельном worker и вызывает другой транзакционный бин через прокси. Этот бин перечитывает заказ в собственной транзакции. Если уведомление должно пережить остановку процесса между коммитом и запуском обработчика, сохраните задание в outbox в транзакции заказа и обрабатывайте его отдельно.
 
 ```java
 @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
 @Async
 public void onOrderPlaced(OrderPlacedEvent event) {
-    notificationService.send(event.getOrderId());
+    notificationWriter.sendForOrder(event.getOrderId()); // внедрённый отдельный бин
+}
+
+@Service
+class NotificationWriter {
+    @Transactional
+    public void sendForOrder(long orderId) {
+        Order order = orderRepository.findById(orderId).orElseThrow();
+        notificationRepository.save(new Notification(order));
+    }
 }
 ```
 
 ## Q11. Какие есть требования к @Async методам?
 
-Все требования — следствие одного факта: `@Async` реализован через CGLIB-прокси (подкласс вашего класса). Метод должен быть таким, чтобы прокси мог его переопределить и перехватить вызов извне.
-
-1. **Метод `public`** — прокси видит и перехватывает только публичные методы; `private`/`protected` остаются «внутренними» (для `protected` нужны `proxyTargetClass = true` + CGLIB).
-2. **Метод не `final`** — CGLIB наследуется от класса и переопределяет методы; `final` переопределить нельзя.
-3. **Метод не `static`** — AOP перехватывает вызовы на экземпляре, а статические методы к экземпляру не привязаны.
-4. **Без self-invocation** — внутренний вызов идёт мимо прокси (см. Q9).
-5. **Класс — это Spring bean** — прокси создаётся только для бинов контейнера; на `new MyService()` AOP не действует.
-
-**Типовая ошибка:**
 ```java
+// Spring Framework 6.2.19, @Async включён в режиме PROXY.
+// Другой бин вызывает process() через внедрённый DataProcessor.
 @Service
 public class DataProcessor {
-    
-    // ❌ private — не будет async
     @Async
-    private void processInternal() { ... }
-    
+    private void processInternal() {
+        reportStore.refresh();
+    }
+
     public void process() {
-        processInternal();  // даже при self-invocation — всё равно private
+        processInternal();
     }
 }
 ```
+
+В примере приватный метод недоступен прокси. Даже если сделать его публичным, вызов из `process()` на том же экземпляре обойдёт async-перехватчик. Один рабочий вариант: вынести `processInternal()` в отдельный бин, сделать метод доступным для его прокси и вызвать через внедрённую ссылку (см. Q9).
+
+Вид прокси определяет, какие методы можно перехватить.
+
+- JDK-прокси выставляет контракт интерфейса. Вызывайте публичный метод через этот интерфейс. `final` у реализации сам по себе не мешает перехвату: JDK-прокси делегирует вызов целевому объекту.
+- Прокси на основе подкласса должен иметь возможность переопределить метод. Подойдёт публичный или доступный переопределяемый `protected`-метод. Приватные и `final`-методы он переопределить не может. `final`-класс нельзя проксировать таким способом.
+- Оба вида перехватывают вызовы экземпляра, поэтому статический метод не подходит. Объект, созданный через `new` вне Spring, не получает прокси контейнера.
 
 ## Q12. Как комбинировать несколько @Async вызовов?
 
 Сервис собирает профиль, заказы и основные данные пользователя из трёх независимых источников. В примере `userLookup` внедрён как отдельный Spring-бин. Обработка `@Async` включена в режиме `PROXY`.
 
 ```java
-// UserAggregateService получает UserLookup через конструктор.
+// Spring Framework 6.2.19. @Async включён в режиме PROXY.
+// UserAggregateService получает прокси UserLookup через конструктор.
 // У исполнителя @Async три свободных рабочих потока.
 // Вызовы независимы и завершаются успешно за 200, 400 и 600 мс соответственно.
+// Накладными расходами подачи задач можно пренебречь.
 void requestParts(Long id) {
     CompletableFuture<User> user = userLookup.fetchUser(id);
     CompletableFuture<List<Order>> orders = userLookup.fetchOrders(id);
@@ -445,9 +503,9 @@ void requestParts(Long id) {
 }
 ```
 
-Объедините три future через `CompletableFuture.allOf(...)`. При доступных рабочих потоках операции могут перекрываться по времени. В этом примере суммарное ожидание при пренебрежимо малых накладных расходах близко к 600 мс. Реальное время зависит от запуска задач и доступности внешних ресурсов.
+Объедините три future через `CompletableFuture.allOf(...)`. При доступных рабочих потоках операции могут перекрываться по времени. В этом примере суммарное ожидание при пренебрежимо малых накладных расходах близко к 600 мс. Если ждать результат каждого вызова перед подачей следующего, это займёт около 1200 мс. Реальное время зависит от запуска задач и доступности внешних ресурсов.
 
-`allOf` завершается после всех переданных future. Если хотя бы одна завершается с ошибкой, общая стадия также завершается с ошибкой. После успешного завершения `thenApply` забирает готовые результаты через `join()`. Внешний `join()` нужен, если метод должен вернуть сам агрегат и вызывающий готов ждать. Для дальнейшей асинхронной обработки можно вернуть объединённую future.
+`allOf` возвращает `CompletableFuture<Void>` и завершается после всех переданных future. Если хотя бы одна завершается с ошибкой, общая стадия также завершается с ошибкой. После успешного завершения `thenApply` забирает готовые результаты через `join()`. Внешний `join()` нужен, если метод должен вернуть сам агрегат и вызывающий готов ждать. Для дальнейшей асинхронной обработки можно вернуть объединённую future.
 
 ```java
 @Service
@@ -499,80 +557,132 @@ public class UserAggregateService {
 
 ## Q13. Как передать контекст (SecurityContext, MDC) в @Async?
 
-`SecurityContext` (текущий пользователь) и `MDC` (контекст логирования, например `traceId`) хранятся в `ThreadLocal`, то есть живут на потоке вызывающего. На worker-потоке пула этот `ThreadLocal` **пуст** — поэтому в async-методе теряются и аутентификация, и сквозные поля логов. Чтобы их не терять, контекст нужно явно скопировать в задачу перед запуском на другом потоке.
-
-Для `SecurityContext` есть готовая обёртка executor'а; для `MDC` (и любого другого `ThreadLocal`) — `TaskDecorator`, который оборачивает каждую задачу, копируя контекст «на входе» и очищая «на выходе».
-
-**SecurityContext через `DelegatingSecurityContextAsyncTaskExecutor`:**
-```java
-@Bean
-public Executor asyncExecutor() {
-    ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
-    executor.initialize();
-    return new DelegatingSecurityContextAsyncTaskExecutor(executor);
-}
+```text
+Spring Framework 6.2.19, Spring Security 6.5.11 и Logback 1.5.18.
+Два запроса подают задачи в один пул. Первый передаёт alice и traceId=ab12.
+Второй анонимный и без traceId. Worker может быть переиспользован.
+При насыщении работающего пула задача может выполняться в вызывающем потоке.
+Его собственные поля должны сохраниться даже после сбоя задачи.
 ```
 
-**MDC через `TaskDecorator`** — декоратор снимает копию MDC в потоке вызывающего, восстанавливает её в worker-потоке перед `run()` и обязательно чистит в `finally`, чтобы контекст не «протёк» на следующую задачу того же потока:
+При стандартной стратегии `SecurityContextHolder` и MDC Logback контекст связан с потоком. Переиспользуемый worker не получает значения текущего запроса автоматически. Снимок MDC берём на каждой подаче. На потоке исполнения сохраняем прежнюю карту, устанавливаем карту задачи или очищаем MDC, а в `finally` восстанавливаем прежнее состояние. Это важно и для пула, и при исполнении в потоке вызывающего.
+
 ```java
-@Bean
-public Executor asyncExecutor() {
-    ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
-    executor.setTaskDecorator(runnable -> {
-        Map<String, String> mdc = MDC.getCopyOfContextMap();
+@Configuration
+@EnableAsync
+public class ContextAsyncConfig {
+
+    @Bean
+    public ThreadPoolTaskExecutor contextPool() {
+        ThreadPoolTaskExecutor pool = new ThreadPoolTaskExecutor();
+        pool.setCorePoolSize(2);
+        pool.setMaxPoolSize(2);
+        pool.setQueueCapacity(16);
+        pool.setThreadNamePrefix("ctx-async-");
+        pool.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
+        pool.setTaskDecorator(ContextAsyncConfig::withMdc);
+        return pool;
+    }
+
+    @Bean("contextExecutor")
+    public AsyncTaskExecutor contextExecutor(
+            @Qualifier("contextPool") ThreadPoolTaskExecutor pool) {
+        return new DelegatingSecurityContextAsyncTaskExecutor(pool);
+    }
+
+    static Runnable withMdc(Runnable task) {
+        Map<String, String> submitted = MDC.getCopyOfContextMap();
         return () -> {
+            Map<String, String> previous = MDC.getCopyOfContextMap();
             try {
-                if (mdc != null) MDC.setContextMap(mdc);
-                runnable.run();
+                replaceMdc(submitted);
+                task.run();
             } finally {
-                MDC.clear();
+                replaceMdc(previous);
             }
         };
-    });
-    executor.initialize();
-    return executor;
+    }
+
+    private static void replaceMdc(Map<String, String> context) {
+        if (context == null || context.isEmpty()) {
+            MDC.clear();
+        } else {
+            MDC.setContextMap(context);
+        }
+    }
 }
 ```
+
+```java
+// Метод Spring-бина. Другой бин вызывает его через прокси.
+@Async("contextExecutor")
+public void writeAuditEvent(long eventId) {
+    auditSink.write(eventId,
+        SecurityContextHolder.getContext().getAuthentication(),
+        MDC.get("traceId"));
+}
+```
+
+Квалификатор выбирает обёртку `contextExecutor`. Она включает `SecurityContext` текущего запроса в задачу, делегирует её управляемому `contextPool` и восстанавливает прежний security-контекст после исполнения. Это перенос текущего контекста, а не глубокая копия `SecurityContext` и находящейся в нём аутентификации. Карта MDC копируется при подаче. Если worker уже содержит `traceId`, задача без снимка всё равно увидит пустой MDC. При возврате восстанавливается прежняя карта потока, включая сценарий, где задача отработала inline и изменила `traceId` или завершилась с ошибкой. Как и в Q5, `CallerRunsPolicy` выполняет задачи inline только пока executor работает.
 
 ## Q14. Как тестировать @Async методы?
 
-**Проблема:** async-метод выполняется на другом потоке, поэтому в момент проверки (`verify`/`assert`) результат может быть ещё не готов — тест становится «плавающим» (то проходит, то нет). Есть три устойчивых подхода: убрать асинхронность, дождаться её или забрать результат через future.
+```text
+Spring Framework 6.2.19. Тест получает AsyncService через Spring-прокси.
+Один тест проверяет только запись в мок репозитория. Другой должен доказать,
+что тело исполнилось в потоке пула. Ожидание в тесте должно иметь таймаут.
+В приложении выбор неименованного исполнителя закреплён в AsyncConfigurer.
+```
 
-**Решение 1 — синхронный executor в тестах.** Подменяем пул на `SyncTaskExecutor`, который выполняет задачу прямо в текущем потоке. Асинхронность исчезает, тест становится детерминированным. Лучший вариант, когда сама многопоточность не является предметом проверки.
+Для проверки бизнес-логики используйте `SyncTaskExecutor` в минимальном тестовом контексте. В нём загружен только тестовый `AsyncConfigurer`, который возвращает этот исполнитель для неименованного `@Async`. `AsyncService.asyncMethod()` помечен `@Async` без квалификатора и вызывает `repository.save(...)`. Тест внедряет его прокси и объявляет подмену репозитория.
+
 ```java
-@TestConfiguration
-public class TestAsyncConfig {
-    @Bean @Primary
-    public Executor taskExecutor() {
-        return new SyncTaskExecutor();  // выполняет в текущем потоке
-    }
-}
-
-@SpringBootTest
-@Import(TestAsyncConfig.class)
+@SpringJUnitConfig({AsyncService.class, AsyncServiceTest.SyncConfig.class})
 class AsyncServiceTest {
     @Autowired AsyncService service;
+    @MockitoBean DataRepository repository;
+
+    @Configuration
+    @EnableAsync
+    static class SyncConfig implements AsyncConfigurer {
+        @Override
+        public Executor getAsyncExecutor() {
+            return new SyncTaskExecutor();
+        }
+    }
 
     @Test
-    void shouldProcessSync() {
-        service.asyncMethod();  // выполняется синхронно
+    void shouldSaveData() {
+        service.asyncMethod();
         verify(repository).save(any());
     }
 }
 ```
 
-**Решение 2 — `Awaitility` для ожидания результата.** Оставляем реальную асинхронность, но опрашиваем условие с таймаутом, пока оно не выполнится. Подходит для `void`-методов и побочных эффектов, где забрать значение через future нельзя:
+Если приложение сохраняет свой `AsyncConfigurer` в тестовом контексте, один бин `@Primary` не меняет возвращённый конфигуратором executor. Замените исполнитель в фактической точке выбора. Для `@Async("imports")` используйте тестовый бин под именем `imports`, а для выбора через `AsyncConfigurer` подключите тестовую конфигурацию вместо боевой.
+
+Для проверки смены потока создайте отдельный тестовый контекст с пулом и префиксом `test-async-`. Пусть `AsyncConfigurer` того контекста возвращает управляемый пул с `AbortPolicy`. Фиксируем поток внутри вызова репозитория, то есть в теле задачи. Один `verify` успешной записи прошёл бы и при обходе прокси.
+
 ```java
 @Test
-void shouldEventuallyProcess() {
+void shouldSaveOnWorker() {
+    String caller = Thread.currentThread().getName();
+    AtomicReference<String> worker = new AtomicReference<>();
+    doAnswer(invocation -> {
+        worker.set(Thread.currentThread().getName());
+        return invocation.getArgument(0);
+    }).when(repository).save(any());
+
     service.asyncMethod();
-    
-    await().atMost(5, SECONDS)
-        .untilAsserted(() -> verify(repository).save(any()));
+    await().atMost(5, SECONDS).untilAsserted(() -> {
+        verify(repository).save(any());
+        assertThat(worker.get()).startsWith("test-async-").isNotEqualTo(caller);
+    });
 }
 ```
 
-**Решение 3 — `CompletableFuture.get()` с таймаутом.** Если метод возвращает future, просто дождитесь результата с ограничением по времени и проверьте его. Таймаут обязателен, чтобы зависший метод не повесил тест:
+Для метода с результатом ждите future с ограничением времени и проверяйте значение. Для ошибки используйте `get` с таймаутом и проверьте причину `ExecutionException`.
+
 ```java
 @Test
 void shouldReturnResult() throws Exception {
@@ -584,36 +694,43 @@ void shouldReturnResult() throws Exception {
 
 ## Q15. Чем @Async отличается от CompletableFuture.supplyAsync?
 
-Это два способа сделать одно и то же — выполнить код на другом потоке, — но на разных уровнях. `@Async` декларативен: вешаете аннотацию, а всю обвязку (выбор пула, прокси, обработку ошибок для `void`) берёт на себя Spring. `CompletableFuture.supplyAsync` императивен: вы сами вызываете API, сами передаёте executor и сами строите цепочку — больше контроля, но и больше кода.
+```text
+Spring Framework 6.2.19 в режиме PROXY и Java 26.
+В одном случае вызывается метод другого Spring-бина с @Async,
+в другом вызывается supplyAsync с supplier. Сравниваем выбор исполнителя
+у перегрузок с явным executor и без него, а также условия вызова.
+```
+
+`@Async` поручает Spring отправить подходящий вызов метода исполнителю. `CompletableFuture.supplyAsync` отправляет переданный `Supplier` через API JDK даже без контейнера Spring. Оба могут выполнить задачу в вызывающем потоке, если исполнитель выполняет задачи inline.
 
 | Критерий | `@Async` | `CompletableFuture.supplyAsync` |
 |---|---|---|
 | Способ | Декларативный (аннотация) | Программный (API) |
-| Executor | Spring TaskExecutor | ForkJoinPool или custom |
-| Spring integration | Полная | Нет |
-| SecurityContext propagation | Через `DelegatingSecurityContextAsyncTaskExecutor` | Вручную |
-| Exception handling | `AsyncUncaughtExceptionHandler` (для void) | Встроенный в CF |
-| AOP ограничения | Self-invocation, proxy | Нет |
-| Читаемость | Декларативная | Императивная |
+| Executor | Из конфигурации Spring или по квалификатору `@Async` | Исполнитель JDK по умолчанию либо явно переданный `Executor` |
+| Перенос SecurityContext и MDC | Выбранный executor с обёрткой и декоратором из Q13 | Тот же настроенный executor можно явно передать в `supplyAsync` |
+| Ошибка тела | Через future или `AsyncUncaughtExceptionHandler` для `void` | Завершение возвращённой future с исключением |
+| Ограничения AOP | Self-invocation, proxy | Нет |
+
+Перегрузка `supplyAsync(supplier)` в Java 26 использует `ForkJoinPool.commonPool()`. В Java 21, если common pool не поддерживает параллелизм хотя бы два, эта перегрузка запускает отдельный поток на задачу. Выбор JDK не учитывает настройки Spring.
 
 **Когда что (эмпирическое правило):**
-- `@Async` — когда нужно «одним махом» сделать целый метод сервиса асинхронным и встроить его в инфраструктуру Spring (общий пул, security/MDC-пропагация, единый exception handler).
-- `CompletableFuture.supplyAsync` — когда нужен точечный контроль над конкретным pipeline: явно выбрать executor, собрать сложную цепочку преобразований, смешать async- и sync-шаги внутри одного метода.
+- `@Async` подходит для метода сервиса, который нужно отправлять на настроенный исполнитель Spring при каждом подходящем внешнем вызове.
+- `CompletableFuture.supplyAsync` подходит, если нужно отправить конкретную часть метода исполнителю и добавить её результат в цепочку преобразований.
 
-Важно: это не «или-или». `@Async`-метод обычно сам возвращает `CompletableFuture`, так что чаще их используют вместе — `@Async` запускает работу, а `CompletableFuture` склеивает результаты (см. Q12).
+`@Async`-метод может вернуть `CompletableFuture` для композиции по Q12. В программном варианте ниже `contextExecutor` внедрён с квалификатором и настроен по Q13. При отправке в тот же ограниченный пул второй задачи из уже исполняемой первой ожидание вложенной задачи может зависнуть, если все рабочие потоки ждут, а дочерние задачи остались в очереди.
 
 ```java
-// @Async — декларативно
-@Async
+// @Async, декларативно
+@Async("contextExecutor")
 public CompletableFuture<Order> fetchOrder(Long id) {
-    return CompletableFuture.completedFuture(orderRepo.findById(id));
+    return CompletableFuture.completedFuture(orderRepo.findById(id).orElseThrow());
 }
 
-// CompletableFuture — программно
+// CompletableFuture, программно
 public CompletableFuture<Order> fetchOrderProgrammatic(Long id) {
     return CompletableFuture.supplyAsync(
-        () -> orderRepo.findById(id),
-        customExecutor
+        () -> orderRepo.findById(id).orElseThrow(),
+        contextExecutor
     );
 }
 ```
@@ -622,12 +739,12 @@ public CompletableFuture<Order> fetchOrderProgrammatic(Long id) {
 
 ## See also
 
-- [Java CompletableFuture](../../programming-languages/java/java-completable-future-interview.md) — API для асинхронной композиции, thenApply/thenCompose/allOf
-- [Spring Scheduling](spring-scheduling-interview.md) — @Scheduled, часто используется вместе с @Async
-- [Spring AOP](spring-aop-interview.md) — механизм proxy, self-invocation, ограничения
-- [Spring @Transactional](spring-transaction-interview.md) — взаимодействие с @Async: новый поток = новая транзакция
-- [Spring Events](spring-events-interview.md) — @TransactionalEventListener + @Async комбинация
-- [Java Concurrency](../../programming-languages/java/java-concurrency-interview.md) — ThreadPoolExecutor, основа для TaskExecutor
-- [Spring Testing](spring-testing-interview.md) — тестирование @Async с SyncTaskExecutor и Awaitility
-- [Virtual Threads](../../programming-languages/java/java-virtual-threads-interview.md) — Virtual Threads как альтернатива TaskExecutor для IO-bound задач
-- [Spring WebFlux](spring-webflux-interview.md) — реактивный стек как альтернатива @Async
+- [Java CompletableFuture](../../programming-languages/java/java-completable-future-interview.md), API для асинхронной композиции, thenApply/thenCompose/allOf
+- [Spring Scheduling](spring-scheduling-interview.md), @Scheduled, часто используется вместе с @Async
+- [Spring AOP](spring-aop-interview.md), механизм proxy, self-invocation, ограничения
+- [Spring @Transactional](spring-transaction-interview.md), граница транзакции в worker при вызове через транзакционный прокси
+- [Spring Events](spring-events-interview.md), @TransactionalEventListener + @Async комбинация
+- [Java Concurrency](../../programming-languages/java/java-concurrency-interview.md), ThreadPoolExecutor, основа для TaskExecutor
+- [Spring Testing](spring-testing-interview.md), тестирование @Async с SyncTaskExecutor и Awaitility
+- [Virtual Threads](../../programming-languages/java/java-virtual-threads-interview.md), Virtual Threads как альтернатива TaskExecutor для IO-bound задач
+- [Spring WebFlux](spring-webflux-interview.md), реактивный стек как альтернатива @Async
