@@ -1,6 +1,8 @@
 package com.cheatsheet.quiz.infrastructure.render;
 
 import com.cheatsheet.quiz.config.app.AppProperties;
+import com.vladsch.flexmark.ast.FencedCodeBlock;
+import com.vladsch.flexmark.ast.Paragraph;
 import com.vladsch.flexmark.ext.gfm.strikethrough.StrikethroughExtension;
 import com.vladsch.flexmark.ext.gfm.tasklist.TaskListExtension;
 import com.vladsch.flexmark.ext.tables.TablesExtension;
@@ -36,6 +38,10 @@ public class MarkdownRenderService {
 
     /** Regex: один и более пробельных символов. */
     private static final String REGEX_WHITESPACE = "\\s+";
+
+    private static final String LEGACY_EXPLANATION_START = "**Развёрнутое объяснение.** ";
+    private static final String LEGACY_EXAMPLE = "**Пример.** ";
+    private static final String LEGACY_NEXT_SECTION = "\n\n**Когда применять.** ";
 
     /** Класс скролл-обёртки таблиц (components-table.css, table-scroll.js). */
     private static final String TABLE_SCROLL_CLASS = "table-scroll";
@@ -172,6 +178,42 @@ public class MarkdownRenderService {
         String html = HTML_RENDERER.render(document);
         String cleaned = Jsoup.clean(html, "", HTML_SAFELIST, NO_PRETTY_PRINT);
         return postProcess(cleaned);
+    }
+
+    public String toOptionExplanationHtml(String markdown) {
+        return toHtml(repairLegacyExampleFence(markdown));
+    }
+
+    // Старый формат MCQ приписывает открывающий fence к выделенному заголовку.
+    // Восстанавливаем границу только при рендере: импорт сравнивает сырой Markdown.
+    private String repairLegacyExampleFence(String markdown) {
+        if (markdown == null || !markdown.startsWith(LEGACY_EXPLANATION_START)) {
+            return markdown;
+        }
+        int heading = markdown.indexOf("\n\n" + LEGACY_EXAMPLE);
+        if (heading < 0) {
+            return markdown;
+        }
+        heading += 2;
+        int fence = heading + LEGACY_EXAMPLE.length();
+        if (!markdown.startsWith("```", fence) && !markdown.startsWith("~~~", fence)) {
+            return markdown;
+        }
+        int nextSection = markdown.indexOf(LEGACY_NEXT_SECTION, fence);
+        if (nextSection < 0) {
+            return markdown;
+        }
+        // Точное совпадение строки внутри уже корректного code block менять нельзя.
+        for (Node node = PARSER.parse(markdown).getFirstChild(); node != null; node = node.getNext()) {
+            if (node instanceof Paragraph && node.getStartOffset() == heading) {
+                Node example = PARSER.parse(markdown.substring(fence, nextSection)).getFirstChild();
+                if (example instanceof FencedCodeBlock code && code.getClosingMarker().isNotEmpty()) {
+                    return markdown.substring(0, fence - 1) + "\n\n" + markdown.substring(fence);
+                }
+                break;
+            }
+        }
+        return markdown;
     }
 
     /**

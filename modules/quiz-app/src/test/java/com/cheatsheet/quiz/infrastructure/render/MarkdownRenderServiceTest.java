@@ -1,6 +1,8 @@
 package com.cheatsheet.quiz.infrastructure.render;
 
 import com.cheatsheet.quiz.config.app.AppProperties;
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.Element;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -15,6 +17,59 @@ class MarkdownRenderServiceTest {
         AppProperties props = new AppProperties();
         props.getSearch().setPreviewMaxLength(200);
         service = new MarkdownRenderService(props);
+    }
+
+    @Test
+    void restoresLegacyMcqFenceWithoutSwallowingSections() {
+        String stored = """
+                **Развёрнутое объяснение.** Обоснование.
+
+                **Пример.** ```kotlin
+                val result = await()
+                ```
+                Итог примера.
+
+                **Когда применять.** В обработчике.
+
+                **Подводные камни.** Отмена.
+
+                **Связанные вопросы.** [[coroutines]]
+                """;
+        String canonical = stored.replace("**Пример.** ```", "**Пример.**\n\n```");
+        var original = Jsoup.parseBodyFragment(service.toHtml(stored));
+        assertThat(original.select("pre code").text()).contains("Когда применять");
+
+        String html = service.toOptionExplanationHtml(stored);
+        var body = Jsoup.parseBodyFragment(html).body();
+        assertThat(body.select("pre code.language-kotlin")).extracting(Element::wholeText)
+                .containsExactly("val result = await()\n");
+        assertThat(body.select("p").eachText()).contains("Итог примера.", "Когда применять. В обработчике.",
+                "Подводные камни. Отмена.");
+        assertThat(html).isEqualTo(service.toHtml(canonical))
+                .isEqualTo(service.toOptionExplanationHtml(canonical))
+                .isEqualTo(service.toOptionExplanationHtml(stored));
+    }
+
+    @Test
+    void leavesFenceLikeTextInCodeAndOutsideTheLegacyShape() {
+        String broken = """
+                **Развёрнутое объяснение.** Обоснование.
+
+                **Пример.** ```kotlin
+                val result = await()
+
+                **Когда применять.** В обработчике.
+                """;
+        String literal = broken.replace("Обоснование.", "Обоснование.\n\n````markdown") + "````\n";
+        for (String markdown : new String[] {
+                broken,
+                broken.replace("**Пример.** ```", "**Пример.** В обработчике. ```") + "```\n",
+                broken + "```\n",
+                literal,
+                "**Пример.** ```kotlin\nval result = await()\n```"
+        }) {
+            assertThat(service.toOptionExplanationHtml(markdown)).isEqualTo(service.toHtml(markdown));
+        }
     }
 
     @Test

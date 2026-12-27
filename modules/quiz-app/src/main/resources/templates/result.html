@@ -177,6 +177,12 @@
                 <div class="result-lead answer markdown-content" th:utext="${answerHtml}"></div>
             </div>
 
+            <details class="explanation-panel correct-reason"
+                     th:if="${result.correct != null and result.correct.explanation != null and !result.correct.explanation.isBlank()}">
+                <summary class="explanation-eyebrow">Пояснение к правильному варианту</summary>
+                <div class="answer markdown-content" th:utext="${@markdownRenderService.toOptionExplanationHtml(result.correct.explanation)}"></div>
+            </details>
+
             <!--/* Хендофф-3, Этап 4: distractor-анализ НА ПОВЕРХНОСТИ — компактные строки
                  «B — неверно. <причина>» по каждому НЕверному варианту (не под «Подробнее»). */-->
             <!--/* Разбор неверных вариантов — ПОД РАСКРЫТИЕМ. Замер 390×844: панель

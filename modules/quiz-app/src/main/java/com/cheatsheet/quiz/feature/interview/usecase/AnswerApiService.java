@@ -106,7 +106,7 @@ public class AnswerApiService {
         return ctx.result().options().stream()
                 .map(opt -> new OptionExplanationDto(
                         opt.id(),
-                        facade.renderMarkdown(opt.explanation()),
+                        facade.renderOptionExplanation(opt.explanation()),
                         opt.correct()))
                 .toList();
     }

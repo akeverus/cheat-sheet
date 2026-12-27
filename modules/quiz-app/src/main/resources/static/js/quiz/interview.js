@@ -290,14 +290,6 @@ export function initInterviewForm() {
       + `</p>`;
   }
 
-  // Отдельного блока «Правильный ответ: C. <текст варианта>» здесь больше нет.
-  // Тот же факт уже сказан дважды выше: вердикт называет букву («Правильный
-  // ответ C»), а сам вариант в списке несёт зелёную рамку и чип «Правильный
-  // ответ». Третье повторение — ровно тот случай, против которого написан
-  // комментарий в result.html («повторяло бы то же самое третий раз»), и
-  // одновременно единственное место, где два пути разбора расходились по
-  // составу блоков.
-
   function buildDistractorPanel(data) {
     const opts = data.optionExplanations || [];
     let rows = '';
@@ -336,6 +328,14 @@ export function initInterviewForm() {
         + `<div class="result-lead answer markdown-content">${hasLead ? leadHtml : fullHtml}</div>`
         + `</div>`
       : '';
+    const correctExplanation = (data.optionExplanations || []).find(option => option.id === data.correctOptionId);
+    const correctReason = sanitizeHtml(correctExplanation?.explanationHtml || '');
+    const correctReasonPanel = correctReason.trim()
+      ? `<details class="explanation-panel correct-reason">`
+        + `<summary class="explanation-eyebrow">Пояснение к правильному варианту</summary>`
+        + `<div class="answer markdown-content">${correctReason}</div>`
+        + `</details>`
+      : '';
     const additionalPanel = (hasLead && restHtml.trim())
       ? `<details class="explanation-panel additional-panel">`
         + `<summary class="explanation-eyebrow">Подробнее</summary>`
@@ -354,8 +354,8 @@ export function initInterviewForm() {
     // содержимого не создаётся, и если панель осталась одна, переключателя нет вовсе:
     // вкладка, у которой нет соседей, — это заголовок, притворяющийся управлением.
     const panels = [];
-    if (explanationPanel || additionalPanel) {
-      panels.push({ id: 'why', label: 'Почему это так', html: explanationPanel + additionalPanel });
+    if (explanationPanel || correctReasonPanel || additionalPanel) {
+      panels.push({ id: 'why', label: 'Почему это так', html: explanationPanel + correctReasonPanel + additionalPanel });
     }
     const distractors = buildDistractorPanel(data);
     if (distractors) {

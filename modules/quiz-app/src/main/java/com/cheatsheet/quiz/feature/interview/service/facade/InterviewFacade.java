@@ -66,6 +66,10 @@ public class InterviewFacade {
         return markdownRenderService.toHtml(markdown);
     }
 
+    public String renderOptionExplanation(String markdown) {
+        return markdownRenderService.toOptionExplanationHtml(markdown);
+    }
+
     public List<RelatedQuestion> findRelated(long questionId, String topic) {
         return relatedQuestionsService.findRelated(questionId, topic);
     }

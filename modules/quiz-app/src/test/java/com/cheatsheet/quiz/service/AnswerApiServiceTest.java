@@ -15,7 +15,9 @@ import com.cheatsheet.quiz.domain.QuestionType;
 import com.cheatsheet.quiz.domain.RelatedQuestion;
 import com.cheatsheet.quiz.domain.ReviewResult;
 import com.cheatsheet.quiz.domain.ReviewState;
+import com.cheatsheet.quiz.infrastructure.render.MarkdownRenderService;
 import jakarta.servlet.http.HttpSession;
+import org.jsoup.Jsoup;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -60,7 +62,15 @@ class AnswerApiServiceTest {
         long selectedOptionId = 2L;
         Question question = existingQuestion(questionId);
         AnswerOption optionA = new AnswerOption(1L, questionId, "A", false, 0, "OPENAI", "Неверно");
-        AnswerOption optionB = new AnswerOption(2L, questionId, "B", true, 1, "OPENAI", "Верно");
+        AnswerOption optionB = new AnswerOption(2L, questionId, "B", true, 1, "OPENAI", """
+                **Развёрнутое объяснение.** Верно.
+
+                **Пример.** ```kotlin
+                val result = await()
+                ```
+
+                **Когда применять.** В обработчике.
+                """);
         ReviewState reviewState = new ReviewState(questionId, 3, 3, 2.5, 1_700_000_000L, ReviewResult.CORRECT, 5, 2);
         AnswerResult answerResult = new AnswerResult(
                 question,
@@ -103,12 +113,11 @@ class AnswerApiServiceTest {
                 .thenReturn(context);
         when(facade.findRelated(questionId, "java"))
                 .thenReturn(List.of(new RelatedQuestion(900L, "Похожий вопрос", "java", 75.0)));
-        // Эхо-стаб: answerMarkdown ("Ответ") и explanation каждого варианта
-        // ("Верно"/"Неверно") теперь рендерятся через facade.renderMarkdown.
-        when(facade.renderMarkdown(any())).thenAnswer(inv -> {
-            Object md = inv.getArgument(0);
-            return md == null ? null : "<p>" + md + "</p>";
-        });
+        when(facade.renderMarkdown(question.answerMarkdown())).thenReturn("<p>Ответ</p>");
+
+        var renderer = new MarkdownRenderService(null);
+        when(facade.renderOptionExplanation(any())).thenAnswer(inv ->
+                renderer.toOptionExplanationHtml(inv.getArgument(0)));
 
         AnswerResponse body = service.buildAnswerResponse(command, session);
 
@@ -116,7 +125,17 @@ class AnswerApiServiceTest {
         assertThat(body.correctOptionId()).isEqualTo(2L);
         assertThat(body.selectedOptionId()).isEqualTo(2L);
         assertThat(body.answerHtml()).isEqualTo("<p>Ответ</p>");
-        assertThat(body.optionExplanations()).hasSize(2);
+        assertThat(body.optionExplanations()).satisfiesExactly(
+                wrong -> {
+                    assertThat(wrong.id()).isEqualTo(1L);
+                    assertThat(wrong.explanationHtml()).contains("<p>Неверно</p>");
+                },
+                correct -> {
+                    assertThat(correct.id()).isEqualTo(selectedOptionId);
+                    var html = Jsoup.parseBodyFragment(correct.explanationHtml());
+                    assertThat(html.select("pre code.language-kotlin").text()).isEqualTo("val result = await()");
+                    assertThat(html.select("p").eachText()).contains("Когда применять. В обработчике.");
+                });
         assertThat(body.answerDisplayMode()).isEqualTo("MINIMAL");
         assertThat(body.repetitions()).isEqualTo(3);
         assertThat(body.relatedQuestions()).hasSize(1);
@@ -178,12 +197,7 @@ class AnswerApiServiceTest {
         when(sessionSupport.processAnswer(any(InterviewSessionSupport.AnswerSubmission.class), eq(session)))
                 .thenReturn(context);
         when(facade.findRelated(questionId, "java")).thenReturn(List.of());
-        // Эхо-стаб: answerMarkdown ("Ответ") и explanation каждого варианта
-        // ("Верно"/"Неверно") теперь рендерятся через facade.renderMarkdown.
-        when(facade.renderMarkdown(any())).thenAnswer(inv -> {
-            Object md = inv.getArgument(0);
-            return md == null ? null : "<p>" + md + "</p>";
-        });
+        when(facade.renderMarkdown(question.answerMarkdown())).thenReturn("<p>Ответ</p>");
 
         AnswerResponse body = service.buildAnswerResponse(command, session);
 
@@ -227,12 +241,7 @@ class AnswerApiServiceTest {
         when(sessionSupport.processAnswer(any(InterviewSessionSupport.AnswerSubmission.class), eq(session)))
                 .thenReturn(context);
         when(facade.findRelated(questionId, "java")).thenReturn(List.of());
-        // Эхо-стаб: answerMarkdown ("Ответ") и explanation каждого варианта
-        // ("Верно"/"Неверно") теперь рендерятся через facade.renderMarkdown.
-        when(facade.renderMarkdown(any())).thenAnswer(inv -> {
-            Object md = inv.getArgument(0);
-            return md == null ? null : "<p>" + md + "</p>";
-        });
+        when(facade.renderMarkdown(question.answerMarkdown())).thenReturn("<p>Ответ</p>");
 
         ResponseEntity<AnswerResponse> response = service.toHttpResponse(command, session);
 
