@@ -94,6 +94,10 @@ updated: "2026-10-05"
 - Обращение к уже загруженной коллекции не запускает SELECT. При стандартной загрузке чтение списка из N заказов с одной коллекцией позиций может выполнить один запрос за корнями и ещё N запросов за позициями. Ищите их в SQL-логе вызова репозитория.
 - Начиная с 3.2 можно включить экспериментальный Single Query Loading через `JdbcMappingContext#setSingleQueryLoadingEnabled(true)`. В 4.1 этот режим применим к поддерживаемым методам чтения `CrudRepository` при подходящем диалекте и структуре агрегата. Например, вложенная коллекция, `@Embedded` или `AggregateReference` ведут к обычной загрузке. Методы с выводом запроса из имени и методы с `@Query` используют обычную загрузку. [Spring Data JDBC 4.1 — Loading Aggregates](https://docs.spring.io/spring-data/relational/reference/4.1/jdbc/entity-persistence.html#jdbc.loading-aggregates)
 
+Для подходящего агрегата без вложенных коллекций Single Query Loading в 4.1.3 можно проверить на PostgreSQL с включённым режимом. Штатные диалекты H2 и HSQLDB используют обычную загрузку. Это ограничение относится к чтению. Оба диалекта поддерживают `upsert` из Q17.
+
+При нескольких SELECT транзакция чтения удерживает JDBC-ресурс, но уровень изоляции определяет, какие данные увидят запросы. В PostgreSQL при `READ COMMITTED` конкурент может зафиксировать изменения после чтения корня и до чтения позиций. Тогда корень будет из одного снимка, а позиции из более нового. Для единого снимка используйте, например, одну транзакцию `REPEATABLE READ`.
+
 **Подводный камень:** большой агрегат с объёмными коллекциями каждый раз грузится полностью, и это может быть дорого. Отсюда правило: проектируйте агрегаты компактными, не складывая в один корень всё подряд.
 
 ```java
@@ -133,22 +137,20 @@ Set<OrderItem> items = order.getItems();
 
 ```mermaid
 graph TD
-    AR[Order — Aggregate Root] --> OI1[OrderItem 1]
-    AR --> OI2[OrderItem 2]
-    AR --> A[DeliveryAddress]
-    
-    style AR fill:#4CAF50,color:white
+    O[Order] --- I1[OrderItem 1]
+    O --- I2[OrderItem 2]
+    O --- A[DeliveryAddress]
 ```
 
 ```java
 @Table("orders")
-public class Order {        // Aggregate Root
+public class Order {
     @Id
     private Long id;
     private String status;
     
     @MappedCollection(idColumn = "order_id")
-    private Set<OrderItem> items;  // часть агрегата
+    private Set<OrderItem> items;
     
     @Embedded.Nullable
     private DeliveryAddress address;
@@ -175,6 +177,9 @@ public class Order {        // Aggregate Root
 
 **Вариант 1 — @Embedded (в одной таблице):**
 ```java
+// В Person храним адрес в той же строке, что и имя.
+// Отдельная задача: ShippingInfo занимает свою строку и входит в агрегат Order.
+// Доставку создают и изменяют только через Order. У заказа 0 или 1 доставка.
 @Table("persons")
 public class Person {
     @Id Long id;
@@ -204,7 +209,7 @@ public class Order {
     ShippingInfo shippingInfo;
 }
 ```
-В миграции создайте `shipping_info.order_id` как `NOT NULL UNIQUE REFERENCES orders(id)`. Внешний ключ связывает строку с заказом, а `UNIQUE` ограничивает связь одной строкой доставки на заказ. Собственное поле `@Id` у `ShippingInfo` необязательно. Для простого ID и стандартной стратегии в 4.1.3 имя обратной колонки без `idColumn` берётся из имени таблицы владельца (`orders`).
+В миграции создайте `shipping_info.order_id` как `NOT NULL UNIQUE REFERENCES orders(id)`. Внешний ключ связывает строку с заказом, а `UNIQUE` допускает максимум одну строку доставки на заказ. Заказ может существовать без неё. Собственное поле `@Id` у `ShippingInfo` необязательно. Для простого ID и стандартной стратегии в 4.1.3 имя обратной колонки без `idColumn` берётся из имени таблицы владельца (`orders`).
 
 ---
 
@@ -213,6 +218,11 @@ public class Order {
 Связь один-ко-многим оформляется полем `Set`, `List` или `Map` в агрегате. По умолчанию имена колонок выводятся через `NamingStrategy`. `@MappedCollection` позволяет задать имя обратной колонки `idColumn` и для `List` или `Map` имя колонки `keyColumn`. Обратную ссылку и ключ коллекции маппит родитель.
 
 ```java
+// Spring Data JDBC 4.1.3, PostgreSQL 18. Заказ уже существует.
+// Приложение вызывает save(order) в транзакции и передаёт кофейную позицию
+// с прежним ID 6, но на новом месте в списке. Этот ID передаётся явно.
+// В момент save есть строка returns со ссылкой на order_items.id = 6.
+// FK из returns задан как ON DELETE NO ACTION NOT DEFERRABLE.
 @Table("orders")
 public class Order {
     @Id
@@ -250,7 +260,8 @@ CREATE TABLE order_items (
 - `keyColumn` — для `List`/`Map`: колонка, хранящая порядок (индекс `List`) или ключ (`Map`).
 
 **Важный подводный камень — стратегия записи.** При `save(order)` для **существующего** агрегата Spring Data JDBC **удаляет все** `order_items` с данным `order_id` и вставляет коллекцию заново (delete-and-reinsert). Никакого «умного» merge по отдельным строкам, как в JPA, здесь нет. Последствия, о которых стоит знать на собеседовании:
-- Удаление и повторная вставка меняют жизненный цикл дочерней строки. Если при вставке передан сохранённый ID, он может остаться прежним. Если ID генерируется заново, он может измениться. Внешний FK на дочернюю строку может помешать удалению.
+- Без входящей ссылки, если кофе был на индексе 1 и стал первым в переданном списке, при повторной вставке он получит `position = 0`. При переданном ID 6 и показанном `GENERATED BY DEFAULT AS IDENTITY` ключ останется 6. Если передать `null` вместо ID, БД выдаст новый ключ, если следующее значение последовательности свободно. При смешивании явных и генерируемых ID возможен конфликт ключей. Стабильное значение ключа совместимо с заменой строки.
+- В видимом сценарии `NO ACTION NOT DEFERRABLE` проверяется в конце удаляющего SQL-оператора. Ссылка из `returns` не даст завершить DELETE, и повторная вставка с прежним ID не успеет помочь. Если заменить FK на `NO ACTION DEFERRABLE INITIALLY DEFERRED`, строку можно удалить и снова вставить с ID 6 до commit той же транзакции. Ссылка из `returns` тогда останется действительной. Если ID 6 к commit не восстановлен, отложенная проверка тоже завершится ошибкой. [PostgreSQL 18, CREATE TABLE](https://www.postgresql.org/docs/18/sql-createtable.html)
 - Для больших коллекций это дороже точечного UPDATE, что снова подталкивает держать агрегаты компактными.
 
 ---
@@ -379,7 +390,7 @@ public record Product(
 ) {}
 ```
 
-Если БД генерирует ID при вставке, используйте результат `Product saved = productRepository.save(product)`. При неизменяемой модели фреймворк может вернуть новый экземпляр с ID. Для копирования используется подходящий конструктор или метод вида `withId(...)`, если он определён. [Spring Data 4.1 — Object Mapping](https://docs.spring.io/spring-data/relational/reference/4.1/object-mapping.html)
+Если БД генерирует ID при вставке, используйте результат `Product saved = productRepository.save(product)`. При неизменяемой модели фреймворк может вернуть новый экземпляр с ID. Для копирования используется подходящий конструктор или метод вида `withId(...)`, если он определён. Если ID назначает приложение заранее, отдельно задайте способ определить, что объект новый (Q13). [Spring Data 4.1 — Object Mapping](https://docs.spring.io/spring-data/relational/reference/4.1/object-mapping.html)
 
 ---
 
@@ -421,6 +432,7 @@ WHERE id = ? AND version = ?  -- проверяет версию
 Те же базовые интерфейсы Spring Data, что и в JPA: вы наследуете `CrudRepository` (или его варианты), а реализацию генерирует фреймворк. Типичные варианты: готовые CRUD-методы, derived query methods (запрос выводится из имени метода вроде `findByNameContaining`) и SQL из `@Query` или именованного запроса. В примере `name`, `categoryId` и `price` являются свойствами корня `Product`. Для `Optional<Product>` запрос должен находить максимум одну строку.
 
 ```java
+// Product содержит скалярные свойства name, categoryId (Long) и price.
 @Repository
 public interface ProductRepository extends CrudRepository<Product, Long> {
     
@@ -446,6 +458,20 @@ public interface ProductRepository extends CrudRepository<Product, Long> {
 
 **Что сделает `save()` с заранее назначенным ID?** При стандартной проверке только по `@Id` заполненный идентификатор означает, что Spring Data JDBC выберет UPDATE, даже если строки с таким ID ещё нет. Если у нового объекта, например заказа с UUID, есть поле `@Version Long version` со значением `null`, стандартная проверка по версии выберет INSERT (см. Q12). При реализации `Persistable` решение задаёт `isNew()`. Когда вызывающему коду уже известно, что агрегат новый, можно явно вызвать `JdbcAggregateTemplate.insert()`.
 
+В 4.1.3 для корня без версии и дочерних строк UPDATE на 0 строк сам по себе может завершиться без исключения. Пусть `Product` имеет поля `id`, `name`, `price`, `categoryId` и в таблице нет ID 17. После каждого вызова записи проверяем результат запросом:
+
+```java
+Product product = new Product(17L, "Кофе", new BigDecimal("350.00"), 2L);
+
+productRepository.save(product);
+assertThat(productRepository.findById(17L)).isEmpty();
+
+template.insert(product);
+assertThat(productRepository.findById(17L)).contains(product);
+```
+
+Если добавить записываемое поле `@Version Long version`, для нового объекта передайте `null`. Тогда `save` выполнит INSERT с начальной версией 0. При повторном чтении вы получите `Long.valueOf(0)`, которое уже обозначает существующий объект. [Выполнение UPDATE в Spring Data JDBC 4.1.3](https://github.com/spring-projects/spring-data-relational/blob/4.1.3/spring-data-jdbc/src/main/java/org/springframework/data/jdbc/core/JdbcAggregateChangeExecutionContext.java)
+
 [Определение интерфейсов репозиториев](https://docs.spring.io/spring-data/relational/reference/repositories/definition.html) · [Сохранение агрегатов](https://docs.spring.io/spring-data/relational/reference/jdbc/entity-persistence.html).
 
 ---
@@ -467,7 +493,16 @@ List<Product> findByCategoryAndPriceRange(
 
 При возврате `Product` стандартный `RowMapper` ожидает колонки для всех свойств, используемых конструктором. Если у корня есть связь один-к-одному, стандартный маппинг ожидает колонки с префиксом свойства связи, например `details_description`. Коллекции дочерних сущностей загружаются отдельными запросами.
 
-**Проекция в DTO.** Для агрегированного результата можно явно задать `RowMapper`. В примере схема дополнена колонкой `order_items.product_id`, которая ссылается на товар. Запрос вернёт одну строку на товар и посчитает его позиции заказов. `COUNT(oi.id)` даёт ноль при отсутствии позиций. Количество разных заказов можно посчитать через `COUNT(DISTINCT oi.order_id)`.
+**Проекция в DTO.** Стандартный маппинг заполнит простой DTO из колонок с подходящими именами. Например, если в `products` есть товар с именем «Кофе», метод репозитория вернёт `ProductName("Кофе")` среди результатов:
+
+```java
+@Query("SELECT name FROM products ORDER BY id")
+List<ProductName> findProductNames();
+
+record ProductName(String name) {}
+```
+
+Для агрегированного результата можно явно задать `RowMapper`. В примере схема дополнена колонкой `order_items.product_id`, которая ссылается на товар. Запрос вернёт одну строку на товар и посчитает его позиции заказов. `COUNT(oi.id)` даёт ноль при отсутствии позиций. Количество разных заказов можно посчитать через `COUNT(DISTINCT oi.order_id)`.
 
 ```java
 @Query(
@@ -491,7 +526,7 @@ public static class ProductStatsRowMapper implements RowMapper<ProductStats> {
 }
 ```
 
-**Пагинация.** Spring Data JDBC не дописывает сортировку и пагинацию в строковый `@Query`. Если нужен ограниченный результат, задайте стабильный `ORDER BY` и ограничение в SQL вашего диалекта. Например, для PostgreSQL можно передать именованные параметры в `LIMIT :limit OFFSET :offset`.
+**Пагинация.** Spring Data JDBC не дописывает сортировку и пагинацию в строковый `@Query`. Если нужен ограниченный результат, задайте стабильный `ORDER BY` и ограничение в SQL вашего диалекта. Например, для PostgreSQL можно передать именованные параметры в `LIMIT :limit OFFSET :offset`, сортируя по уникальному ключу или добавляя его последним полем в `ORDER BY`. У поддерживаемого derived-метода с `Pageable` ограничение и сортировку может сформировать Spring Data JDBC.
 
 [Spring Data JDBC — Query Methods](https://docs.spring.io/spring-data/relational/reference/jdbc/query-methods.html#jdbc.query-methods.at-query).
 
@@ -532,6 +567,13 @@ void deleteByCategoryId(@Param("categoryId") Long categoryId);
 
 **Объединение нескольких операций в одну транзакцию.** Чтобы несколько вызовов репозиториев прошли атомарно, оборачивают сервисный метод в `@Transactional`. В примере метод вызывается через Spring-прокси, а оба вызова используют тот же JDBC-ресурс и менеджер транзакций с обычным распространением `REQUIRED`:
 ```java
+// processOrder вызывает другой Spring bean через прокси OrderService.
+// save и reserveItems работают в том же потоке с одним DataSource
+// и одним JdbcTransactionManager. Распространение REQUIRED.
+// Заказ уже есть в БД. В переданном заказе изменилось число единиц товара.
+// Резервирование пишет в таблицу reservations через JdbcTemplate.
+// После записи резерва наружу выходит IllegalStateException.
+// Действуют стандартные правила rollback. Исключение не перехватывается.
 @Service
 @Transactional
 public class OrderService {
@@ -550,6 +592,8 @@ public class OrderService {
 }
 ```
 
+Пусть в БД уже есть заказ с одной единицей товара, а в `processOrder` передали заказ с двумя единицами. Записи резерва для этого заказа до вызова нет. После выхода `IllegalStateException` за границу прокси прочитайте заказ и резервы отдельными запросами. У заказа останется одна единица товара, запись резерва отсутствует. При успешном возврате из метода обе записи фиксируются на границе показанной транзакции, если вызов начал её и commit прошёл. Вызов удалённого сервиса или локальный резерв с `REQUIRES_NEW` мог бы уже зафиксировать резерв к моменту отката заказа. [Распространение транзакций](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html) · [Правила отката](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/rolling-back.html)
+
 **Внешняя граница определяет свойства общей транзакции.** Если сервис уже открыл транзакцию с `REQUIRED`, вызов репозитория с тем же менеджером присоединится к ней. Например, вызов `save()` из сервиса с `@Transactional(readOnly = true)` сам не переключит соединение в режим записи. `readOnly` обычно передаётся JDBC-драйверу как подсказка. Будет ли СУБД отклонять запись, зависит от конфигурации и поддержки этого режима. Для сценария с записью задайте обычную транзакцию на границе сервиса. [Spring Data JDBC — транзакции](https://docs.spring.io/spring-data/relational/reference/jdbc/transactions.html).
 
 **Отличие от JPA.** Spring Data JDBC отправляет SQL в ходе вызова `save()`. Объект, загруженный из репозитория, можно менять в памяти, но автоматического отслеживания изменений и flush здесь нет. Успешный возврат из `save()` внутри сервисной транзакции ещё не подтверждает commit. Если следующая операция вызовет откат всей транзакции, изменение заказа тоже откатится.
@@ -558,19 +602,22 @@ public class OrderService {
 
 ## Q17. Когда использовать JdbcAggregateTemplate.upsert и каковы его ограничения?
 
-Начиная со **Spring Data JDBC 4.1**, `JdbcAggregateTemplate.upsert(instance)` записывает строку корня одной нативной SQL-командой. Например, в PostgreSQL `ON CONFLICT` по первичному ключу позволяет вставить строку либо обновить существующую. Решение принимает СУБД. Обычный `save()` выбирает INSERT или UPDATE по состоянию объекта (Q12 и Q13).
+Начиная со **Spring Data JDBC 4.1**, `JdbcAggregateTemplate.upsert(instance)` записывает строку корня одной нативной SQL-командой. Например, в PostgreSQL `ON CONFLICT` по первичному ключу позволяет вставить строку либо обновить существующую. Решение принимает СУБД без предварительного запроса Spring Data JDBC на существование строки. Обычный `save()` выбирает INSERT или UPDATE по состоянию объекта (Q12 и Q13).
 
 ```java
-// template внедрён как Spring bean; product.id уже назначен
-Product saved = template.upsert(product);
+// Spring Data JDBC 4.1.3, PostgreSQL 18.
+// order.id = 17 назначен приложением. Позиции входят в агрегат Order.
+// В БД у заказа 17 две позиции, в переданном order.items() одна.
+// Вызов выполняется в обычной сервисной транзакции через Spring bean.
+Order saved = template.upsert(order);
 ```
 
 Ограничения важнее краткости вызова:
 
 - **ID должен быть установлен** до вызова. Сценарий с ещё не выданным автоинкрементным ключом сюда не подходит.
-- **Диалект должен поддерживать однокомандный upsert.** Reference перечисляет PostgreSQL, H2, MySQL, MariaDB, SQL Server, Oracle, DB2 и HSQLDB. Синтаксис зависит от СУБД, например `MERGE` или `INSERT ... ON CONFLICT`. В MySQL диалект использует `ON DUPLICATE KEY UPDATE`. Там конфликт по другому уникальному ключу может направить обновление в строку с другим ID. Для агрегата с дочерними строками убедитесь, что конфликт при записи корня относится к переданному ID. [Spring Data Relational: UpsertRenderContexts](https://docs.spring.io/spring-data/relational/docs/4.1.x/api/org/springframework/data/relational/core/sql/render/UpsertRenderContexts.html) · [MySQL 8.4: ON DUPLICATE KEY UPDATE](https://dev.mysql.com/doc/refman/8.4/en/insert-on-duplicate.html)
-- **Optimistic locking пока не поддерживается.** Если корректность изменения зависит от `@Version` и обнаружения конфликтов, не подменяйте `save` вызовом `upsert`.
-- **Один upsert относится к строке корня.** В Spring Data JDBC 4.1.3 фреймворк затем отдельными командами удаляет прежние строки дочерних сущностей и вставляет строки из переданного агрегата. Например, если у существующего заказа две позиции, а в переданном заказе осталась одна, сохранённая коллекция будет состоять из этой одной позиции. Для атомарной записи корня и позиций вызов должен выполняться в общей транзакции.
+- **Диалект должен поддерживать однокомандный upsert.** Reference перечисляет PostgreSQL, H2, MySQL, MariaDB, SQL Server, Oracle, DB2 и HSQLDB. Синтаксис зависит от СУБД, например `MERGE` или `INSERT ... ON CONFLICT`. В MySQL диалект использует `ON DUPLICATE KEY UPDATE`. Там конфликт по другому уникальному ключу может направить обновление в строку с другим ID. Например, передаём заказ с PK 17 и `external_key`, который уже принадлежит заказу 42. MySQL может обновить строку 42, тогда как операции с детьми по-прежнему используют ID 17 из Java-объекта. Если заказ 17 тоже существует и ограничения допускают запись детей, общий commit может сохранить несовпадающие корень и коллекцию. Проверьте, что конфликт относится к переданному PK. [Spring Data Relational: UpsertRenderContexts](https://docs.spring.io/spring-data/relational/docs/4.1.x/api/org/springframework/data/relational/core/sql/render/UpsertRenderContexts.html) · [MySQL 8.4: ON DUPLICATE KEY UPDATE](https://dev.mysql.com/doc/refman/8.4/en/insert-on-duplicate.html)
+- **Optimistic locking пока не поддерживается.** Для обычной записываемой колонки `@Version` путь `upsert` в 4.1.3 записывает переданное значение без сравнения и увеличения. Например, PostgreSQL может заменить версию 5 на переданную 3. Тогда последующий `save` другого устаревшего снимка версии 3 успешно проверит версию и запишет 4. Если изменение должно обнаруживать конфликт, используйте версионированный `save` или SQL с явной проверкой и продвижением версии.
+- **Один upsert относится к строке корня.** В Spring Data JDBC 4.1.3 фреймворк затем отдельными командами удаляет прежние строки дочерних сущностей и вставляет строки из переданного агрегата. Например, если у существующего заказа две позиции, а в переданном заказе осталась одна, сохранённая коллекция будет состоять из этой одной позиции. Для атомарной записи корня и позиций вызов должен выполняться в общей транзакции. После её фиксации прочитайте заказ 17 через `orderRepository.findById(17L)`. Его список содержит ровно одну переданную позицию. При контролируемом тесте без конкурирующей записи это позволяет проверить итог всего агрегата.
 
 [Spring Data JDBC reference: Upsert](https://docs.spring.io/spring-data/relational/reference/jdbc/entity-persistence.html#upsert) · [Javadoc JdbcAggregateOperations.upsert](https://docs.spring.io/spring-data/relational/reference/api/java/org/springframework/data/jdbc/core/JdbcAggregateOperations.html#upsert(T)) · [WritingContext в Spring Data Relational 4.1.3](https://github.com/spring-projects/spring-data-relational/blob/4.1.3/spring-data-relational/src/main/java/org/springframework/data/relational/core/conversion/WritingContext.java).
 
