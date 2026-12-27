@@ -269,7 +269,8 @@ assertEquals("created", events.first().type)
 
 ```text
 MockK 1.14.6. У репозитория suspend fun fetchUser(id: Int): User.
-Тест вызывает service.loadName(1), который один раз обращается к fetchUser(1).
+У сервиса suspend fun loadName(id: Int): String.
+Тест напрямую вызывает service.loadName(1). Сервис один раз обращается к fetchUser(1).
 Как настроить имя "Алиса" и проверить ровно один suspend-вызов?
 ```
 
