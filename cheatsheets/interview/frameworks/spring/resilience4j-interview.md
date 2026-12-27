@@ -404,12 +404,13 @@ public void handleRateLimit() {}
 
 ## Q11. Как настроить RateLimiter в Spring Boot?
 
-Базовый набор параметров — в Q10. Здесь добавлен `timeout-duration > 0` (вызов подождёт слот вместо мгновенной ошибки) и `event-consumer-buffer-size` (размер кольцевого буфера событий лимитера). Лимит «5 за 60 секунд» здесь читается как `limit-for-period: 5` + `limit-refresh-period: 60s`:
+Базовые параметры лимитера разобраны в Q10. Здесь `timeout-duration` задаёт бюджет ожидания допуска, а `event-consumer-buffer-size` задаёт размер кольцевого буфера событий. Лимит в 5 разрешений за 60 секунд задают `limit-for-period: 5` и `limit-refresh-period: 60s`.
 
 ```yaml
 # Resilience4j 2.4.0, синхронный AtomicRateLimiter.
 # Все 5 разрешений текущего цикла использованы, резервирований нет.
-# До следующего цикла 2 с. Вызов через прокси, fallback не задан.
+# До следующего цикла 2 с. Поток не прерывается.
+# Вызов через прокси, fallback не задан.
 resilience4j:
   ratelimiter:
     instances:
@@ -420,16 +421,24 @@ resilience4j:
         event-consumer-buffer-size: 50
 ```
 
-**Программная конфигурация:**
+**Программный опыт с теми же параметрами допуска:**
+
 ```java
 RateLimiterConfig config = RateLimiterConfig.custom()
-    .limitForPeriod(10)
-    .limitRefreshPeriod(Duration.ofSeconds(1))
-    .timeoutDuration(Duration.ZERO)
+    .limitForPeriod(5)
+    .limitRefreshPeriod(Duration.ofSeconds(60))
+    .timeoutDuration(Duration.ofMillis(500))
     .build();
+RateLimiter limiter = RateLimiter.of("myService", config);
+Supplier<String> call = RateLimiter.decorateSupplier(limiter, upstream::fetch);
 ```
 
-`AtomicRateLimiter` рассчитывает время до доступного разрешения. Если оно укладывается в бюджет, лимитер резервирует разрешение и ждёт рассчитанное время. Если оно за пределами бюджета, разрешение не резервируется. В данном примере без прерывания поток ждёт около 500 мс и вызов завершается `RequestNotPermitted`. Буфер событий на бюджет ожидания не влияет. [AtomicRateLimiter 2.4.0](https://github.com/resilience4j/resilience4j/blob/v2.4.0/resilience4j-ratelimiter/src/main/java/io/github/resilience4j/ratelimiter/internal/AtomicRateLimiter.java#L297)
+Для каждого прогона создайте свежий лимитер и сразу израсходуйте пять разрешений через `limiter.acquirePermission()`. Вызовите `call.get()` за 2 с до границы первого цикла. Для второго прогона измените только момент вызова: 300 мс до границы. Отсчитывайте время монотонными часами от создания лимитера. Замерьте длительность `call.get()`, число обращений к заглушке `upstream.fetch()` и число свободных разрешений после границы цикла. В обоих прогонах поток не прерывается и других потребителей нет.
+
+- **До границы 2 с.** Следующее разрешение за пределами бюджета. `AtomicRateLimiter` ничего не резервирует, ждёт около 500 мс и завершает вызов с `RequestNotPermitted`. Заглушка получает 0 обращений. После обновления доступны все 5 разрешений.
+- **До границы 300 мс.** Следующее разрешение укладывается в бюджет. Лимитер резервирует его из следующего цикла, ждёт около 300 мс и пропускает одно обращение к заглушке. В обновлённом цикле остаётся 4 разрешения.
+
+Числа 500 и 300 мс описывают ожидание допуска. При замере успешного `call.get()` в длительность также входит выполнение заглушки, а фактическое время зависит от планирования потока. Буфер на 50 событий относится к диагностике Spring-интеграции. Он не входит в `RateLimiterConfig` и не влияет на допуск. [AtomicRateLimiter 2.4.0](https://github.com/resilience4j/resilience4j/blob/v2.4.0/resilience4j-ratelimiter/src/main/java/io/github/resilience4j/ratelimiter/internal/AtomicRateLimiter.java#L297)
 
 ## Q12. (!) Что такое Bulkhead и когда его использовать?
 
@@ -592,21 +601,71 @@ TimeLimiter → CircuitBreaker → RateLimiter → Bulkhead → Retry → Method
 
 **Как поменять порядок без программного API.** У каждого модуля есть свойство `resilience4j.<module>.<module>AspectOrder` — например, `resilience4j.retry.retryAspectOrder` и `resilience4j.circuitbreaker.circuitBreakerAspectOrder`. Если задать `retryAspectOrder` больше, чем `circuitBreakerAspectOrder`, то `CircuitBreaker` окажется снаружи `Retry` — и увидит все попытки одного логического вызова как один результат.
 
-Второй способ — программный API через `Decorators`: декораторы навешиваются явно, и порядок полностью под вашим контролем:
+**Два опыта с одинаковыми настройками.** Для аннотационного опыта оставьте зависимости Boot 3.5 из Q19, вызовите показанный метод через внедрённый прокси и используйте такие инстансы:
 
-**Программная альтернатива (явный порядок):**
-```java
-Decorators.ofSupplier(() -> paymentApi.process(payment))
-    .withCircuitBreaker(circuitBreaker)
-    .withRetry(retry)
-    .withRateLimiter(rateLimiter)
-    .decorate()
-    .get();
+```yaml
+resilience4j:
+  retry:
+    instances:
+      paymentRetry:
+        max-attempts: 3
+        wait-duration: 10ms
+        retry-exceptions:
+          - java.io.IOException
+          - java.util.concurrent.TimeoutException
+  circuitbreaker:
+    instances:
+      paymentCB:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 10
+        minimum-number-of-calls: 4
+        record-exceptions:
+          - java.io.IOException
+          - java.util.concurrent.TimeoutException
+  ratelimiter:
+    instances:
+      paymentRL:
+        limit-for-period: 10
+        limit-refresh-period: 60s
+        timeout-duration: 0ms
 ```
 
-Нюанс: в `Decorators` каждый следующий `with*` оборачивает предыдущий, поэтому в примере выше внешним будет `RateLimiter`, под ним `Retry`, а ближе всех к вызову — `CircuitBreaker`: каждая попытка, как и в дефолтном порядке, учитывается брейкером отдельно. Чтобы брейкер видел один результат на все попытки, `withCircuitBreaker` должен идти после `withRetry`.
+Для каждого опыта начните с пустого окна закрытого брейкера, 10 свободных разрешений в свежем цикле и новой заглушки `paymentApi`. На первом вызове заглушка выбрасывает `IOException`, на втором `TimeoutException`, на третьем возвращает `PaymentResult`. Вызов и снятие метрик должны уместиться в один цикл. Других потребителей этих инстансов нет.
 
-В указанном сценарии брейкер записывает два отказа и один успех. Лимитер допускает все три старта. В текущем цикле остаётся 7 разрешений из исходных 10. Если внутренний fallback вместо проброса ошибки вернёт результат, внешний Retry увидит этот результат. При стандартной политике, повторяющей вызов по исключению, дополнительной попытки тогда не будет. [Порядок аспектов и fallback](https://resilience4j.readme.io/docs/getting-started-3#aspect-order)
+Для программного опыта подключите `io.github.resilience4j:resilience4j-all:2.4.0`, которому принадлежит `io.github.resilience4j.decorators.Decorators`. Возьмите одноимённые инстансы из реестров в отдельном прогоне с тем же YAML. Внутри лямбды вызовите клиент напрямую, минуя аннотированный метод. Граница метода может пробросить checked-исключения клиента:
+
+```java
+public PaymentResult processExplicitly(Payment payment)
+        throws IOException, TimeoutException {
+    CircuitBreaker circuitBreaker = circuitBreakerRegistry.circuitBreaker("paymentCB");
+    Retry retry = retryRegistry.retry("paymentRetry");
+    RateLimiter rateLimiter = rateLimiterRegistry.rateLimiter("paymentRL");
+    try {
+        return Decorators.ofCheckedSupplier(() -> paymentApi.process(payment))
+            .withCircuitBreaker(circuitBreaker)
+            .withRetry(retry)
+            .withRateLimiter(rateLimiter)
+            .get();
+    } catch (IOException | TimeoutException e) {
+        throw e;
+    } catch (RuntimeException | Error e) {
+        throw e;
+    } catch (Throwable e) {
+        throw new IllegalStateException("Unexpected payment error", e);
+    }
+}
+```
+
+`ofCheckedSupplier` принимает лямбду, которая объявляет checked-исключения, а `get()` декоратора допускает `Throwable`. Сопоставление с контрактом метода делается на внешней границе, после цепочки, чтобы Retry и CircuitBreaker видели исходные типы исключений. Каждый следующий `with*` оборачивает уже построенную цепочку. Если нужен один результат CircuitBreaker на всю серию Retry, ставьте `withCircuitBreaker` после `withRetry`. [Decorators 2.4.0](https://github.com/resilience4j/resilience4j/blob/v2.4.0/resilience4j-all/src/main/java/io/github/resilience4j/decorators/Decorators.java)
+
+После вызова прочитайте счётчик заглушки, `getNumberOfFailedCalls()` и `getNumberOfSuccessfulCalls()` из метрик CircuitBreaker и `getAvailablePermissions()` из метрик RateLimiter.
+
+| Опыт | Обращения к API | Записи CircuitBreaker | Списано / осталось разрешений |
+|---|---:|---|---:|
+| Аннотации, `Retry(CB(RL(call)))` | 3 | 2 отказа и 1 успех | 3 / 7 |
+| Программный порядок, `RL(Retry(CB(call)))` | 3 | 2 отказа и 1 успех | 1 / 9 |
+
+Оба вызова возвращают результат третьей попытки. Во втором опыте внешний лимитер допускает всю операцию один раз. Внутренний брейкер по-прежнему видит каждую попытку. Если внутренний fallback вернёт результат вместо проброса ошибки, внешний Retry получит результат. При политике, повторяющей только по исключению, следующей попытки в этом случае не будет. [Порядок аспектов и fallback](https://resilience4j.readme.io/docs/getting-started-3#aspect-order)
 
 Если после первого отказа цепь открылась, вторая попытка может получить `CallNotPermittedException`. Если политика Retry повторяет только `IOException` и `TimeoutException`, на этом повторение прекратится. Если политика специально включает `CallNotPermittedException`, попытки Retry могут исчерпаться без новых запросов к API. Отказ внутреннего `RateLimiter` устроен иначе. Внешний CircuitBreaker уже допустил вызов, поэтому `RequestNotPermitted` может попасть в статистику отказов брейкера, если его политика так классифицирует ошибку. В обоих случаях upstream не вызывается. [Запись исходов в CircuitBreaker 2.4.0](https://github.com/resilience4j/resilience4j/blob/v2.4.0/resilience4j-circuitbreaker/src/main/java/io/github/resilience4j/circuitbreaker/internal/CircuitBreakerStateMachine.java#L185)
 
