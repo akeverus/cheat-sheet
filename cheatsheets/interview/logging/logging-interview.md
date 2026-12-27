@@ -95,6 +95,11 @@ updated: "2026-04-25"
 
 ## Q1. (!) Какие существуют фреймворки логирования в `Java`?
 
+> [!quiz-input]
+> ```text
+> Java 21. Приложение импортирует org.slf4j.Logger и зависит от slf4j-api 2.0.17. В разных сборках доступны logback-classic, log4j-slf4j2-impl с log4j-core или slf4j-jdk14. В каждой сборке подключён один провайдер.
+> ```
+
 В экосистеме `Java` логирование разделено на два слоя: **фасад** (API, к которому обращается ваш код) и **реализация** (бэкенд, который пишет логи). Это ключевая идея — код пишут против фасада, а реализацию подключают через classpath. Основные игроки:
 
 | Фреймворк | Роль | Особенности |
@@ -108,7 +113,7 @@ updated: "2026-04-25"
 ```mermaid
 graph TD
     APP["Код приложения"] --> SLF4J["SLF4J API"]
-    SLF4J --> |slf4j-api| BIND{Binding}
+    SLF4J --> |slf4j-api| BIND{Provider}
     BIND --> |logback-classic| LB["Logback"]
     BIND --> |log4j-slf4j2-impl| L4J2["Log4j2"]
     BIND --> |slf4j-jdk14| JUL["java.util.logging"]
@@ -133,11 +138,16 @@ public class OrderService {
 }
 ```
 
-**Главный тезис для собеседования:** в коде всегда импортируем `SLF4J` API (`org.slf4j.Logger`) и никогда — классы конкретной реализации (`ch.qos.logback`, `org.apache.logging.log4j`). Тогда смена бэкенда сводится к замене зависимости, а код не меняется вообще.
+Код, который использует только API SLF4J, сохраняет свои импорты при смене провайдера. Конфигурацию, расширения и зависимости бэкенда нужно согласовать отдельно.
 
 ## Q2. Из каких частей состоит система журналирования `Log4j`?
 
-Любая система логирования (`Log4j`, `Log4j2`, `Logback`) построена из одних и тех же кирпичиков. Запись проходит конвейер: `Logger` создаёт событие → `Filter` решает, пропускать ли его → `Appender` доставляет в назначение → `Layout`/`Encoder` форматирует вывод. Три из них (`Logger`, `Appender`, `Layout`) обязательны, `Filter` опционален.
+> [!quiz-input]
+> ```text
+> Log4j Core. События одного класса нужно направить и в консоль, и в файл. Для каждого приёмника можно задать представление, часть событий исключается по маркеру. Какая роль у каждого компонента?
+> ```
+
+В Log4j Core логгер принимает вызов. Уровни и фильтры определяют, пройдёт ли событие дальше. Конкретный вывод зависит от appender. Схема показывает один путь, где appender использует layout для формирования представления.
 
 ```mermaid
 graph LR
@@ -162,7 +172,14 @@ graph LR
 
 4. **`Filter`** — отбраковывает записи по уровню, маркеру или содержимому ещё до записи. Опционален, но удобен для тонкой маршрутизации (например, аудит в отдельный файл — см. Q21).
 
+Layout нужен при выводе в выбранном представлении. Например, Log4j Core AsyncAppender передаёт события вложенным appenders и сам layout не использует. Фильтры в Log4j Core можно ставить на нескольких этапах. [AsyncAppender](https://logging.apache.org/log4j/2.x/manual/appenders/delegating.html#AsyncAppender).
+
 ## Q3. Что такое `Logger` и как его создать?
+
+> [!quiz-input]
+> ```text
+> Класс com.example.service.UserService пользуется SLF4J. Конфигурация задаёт DEBUG для com.example.service и INFO для ROOT. Нужно получить именованный логгер для вызова из этого класса.
+> ```
 
 `Logger` — точка входа, через которую код создаёт лог-записи. Логгер именуют полным именем класса (передавая `MyClass.class` в фабрику) не случайно: имя задаёт позицию логгера в иерархии и позволяет управлять уровнем по пакетам через конфиг. Поле делают `static final` — один логгер на класс, без накладных расходов на создание.
 
@@ -192,6 +209,11 @@ public class UserService {
 
 ## Q4. Что такое `Appender` и какие типы существуют?
 
+> [!quiz-input]
+> ```text
+> Logback Classic. Для одного потока событий нужны три маршрута: stdout, архивируемый файл и ограниченная очередь перед медленным приёмником.
+> ```
+
 `Appender` отвечает за то, **куда** уходит лог-запись (консоль, файл, сокет), тогда как `Encoder` решает, **как** она выглядит. Один логгер может писать сразу в несколько аппендеров. Основные типы:
 
 | Appender | Назначение | Когда использовать |
@@ -200,7 +222,8 @@ public class UserService {
 | `FileAppender` | Один файл | Простые приложения |
 | `RollingFileAppender` | Файлы с ротацией | Prod (по размеру или дате) |
 | `AsyncAppender` | Обёртка, пишет асинхронно | Высокая нагрузка |
-| `SocketAppender` | TCP/UDP | Прямая отправка в `Logstash` |
+| `SocketAppender` Logback | Сериализованные события Logback по TCP | Совместимый принимающий компонент Logback |
+| `LogstashTcpSocketAppender` | JSON по TCP с соответствующим encoder | Сетевой приёмник с согласованным форматом |
 
 Пример конфигурации нескольких аппендеров в `logback-spring.xml`:
 
@@ -235,13 +258,18 @@ public class UserService {
 
 ## Q5. Что такое `Layout` / `Encoder` и как настроить формат?
 
-Это компонент, задающий **формат** строки лога. Терминология зависит от фреймворка: в `Log4j`/`Log4j2` он называется `Layout`, в `Logback` — `Encoder` (он не только форматирует, но и превращает событие в байты, что эффективнее). Формат описывают шаблоном (pattern) из спецификаторов.
+> [!quiz-input]
+> ```text
+> Logback Classic. Консольный вывод должен содержать уровень, сообщение и перевод строки. Для настройки доступны PatternLayout и PatternLayoutEncoder.
+> ```
+
+Это компонент, задающий **формат** строки лога. Терминология зависит от фреймворка: в `Log4j`/`Log4j2` он называется `Layout`, в Logback `PatternLayoutEncoder` применяет `PatternLayout` и кодирует текст в байты. Формат описывают шаблоном (pattern) из спецификаторов.
 
 Основные спецификаторы `PatternLayout`:
 
 | Спецификатор | Значение | Пример вывода |
 |-------------|----------|---------------|
-| `%d{ISO8601}` | Дата и время | `2026-04-11T14:30:00.123` |
+| `%d{ISO8601}` | Дата и время | `2026-04-11 14:30:00,123` |
 | `%level` / `%-5level` | Уровень (с паддингом) | `INFO ` |
 | `%thread` | Имя потока | `http-nio-8080-exec-1` |
 | `%logger{36}` | Имя логгера (сокращённое) | `c.e.s.UserService` |
@@ -258,14 +286,21 @@ public class UserService {
 <pattern>%d{ISO8601} %-5level [%thread] [traceId=%X{traceId}] %logger{36} - %msg%n</pattern>
 ```
 
+Для Logback 1.5.34 с явной зоной UTC шаблон `%d{ISO8601,UTC} %level %msg%n` выдаёт строку `2026-04-11 14:30:00,123 INFO Order accepted` для события с указанным временем. `%n` завершает строку системным переводом строки.
+
 ## Q6. (!) Перечислите уровни журналирования и когда какой использовать?
 
-Уровни задают **важность** записи и работают как порог: если у логгера выставлен `INFO`, всё, что ниже (`DEBUG`, `TRACE`), молча отбрасывается ещё до форматирования. Ключевой навык — выбрать правильный уровень: он определяет, попадёт ли запись в prod и поднимет ли алерт. Уровни от наименее к наиболее критичному:
+> [!quiz-input]
+> ```text
+> В сервисе штатное создание заказа, повтор после временного сбоя и окончательная недоступность платёжного шлюза. Логирование настраивается через SLF4J, оповещения настраиваются отдельно.
+> ```
+
+Уровни задают **важность** записи и работают как порог: если у логгера выставлен `INFO`, всё, что ниже (`DEBUG`, `TRACE`), молча отбрасывается ещё до форматирования. Ключевой навык – выбрать правильный уровень: он определяет, попадёт ли запись в prod и какие события сможет увидеть отдельное правило оповещения. Уровни от наименее к наиболее критичному:
 
 | Уровень | Когда использовать | Пример |
 |---------|-------------------|--------|
 | `TRACE` | Максимальная детализация, пошаговая отладка | Вход/выход из метода, значения переменных |
-| `DEBUG` | Отладочная информация для разработки | SQL-запросы, HTTP-ответы, промежуточные данные |
+| `DEBUG` | Отладочная информация для разработки | Длительность вызова, код HTTP-ответа, диагностические счётчики |
 | `INFO` | Значимые бизнес-события | Старт приложения, обработка заказа, логин пользователя |
 | `WARN` | Потенциальные проблемы, не ошибки | Fallback на дефолт, устаревший API, retry |
 | `ERROR` | Ошибки, требующие внимания | Недоступность внешнего сервиса, невалидные данные |
@@ -285,8 +320,7 @@ public class PaymentService {
                      payment.getOrderId(), result.getStatus());
             return result;
         } catch (PaymentGatewayException e) {
-            log.error("Payment failed: orderId={}, reason={}", 
-                      payment.getOrderId(), e.getMessage(), e);
+            log.error("Payment failed: orderId={}", payment.getOrderId(), e);
             throw e;
         }
     }
@@ -297,9 +331,16 @@ public class PaymentService {
 - **`DEBUG` отключён в prod** -- иначе объём логов взрывается
 - **`INFO`** -- основной рабочий уровень в prod; логировать бизнес-события, не технические детали
 - **`WARN`** -- ситуации, которые можно переждать, но надо мониторить
-- **`ERROR`** -- всегда с полным стек-трейсом; должен триггерить алерт
+- **`ERROR`** отмечает существенный сбой. Событие может не иметь исключения. При наличии исключения глубину вывода задаёт конфигурация. Алерт требует отдельного правила.
+
+В примере метод является выбранной точкой записи отказа. Вызывающая сторона обрабатывает проброшенный сбой без повторной диагностической записи того же отказа.
 
 ## Q7. Какие существуют способы конфигурирования логирования?
+
+> [!quiz-input]
+> ```text
+> Boot с Logback. В dev и prod нужны разные уровни одного пакета. Для одного логгера ещё нужны два приёмника с разными правилами вывода.
+> ```
 
 Логирование настраивают на двух уровнях: простые случаи (уровни по пакетам) — через `application.yml`, сложные (несколько аппендеров, фильтры, профили) — через XML-файл `Logback`. Спринговые расширения (`<springProfile>`, `<springProperty>`) работают только в `logback-spring.xml`, а не в обычном `logback.xml` — поэтому в Spring Boot предпочитают первый.
 
@@ -329,6 +370,11 @@ logging:
 
 ## Q8. (!) Зачем использовать `SLF4J` вместо прямого вызова `Log4j` или `Logback`?
 
+> [!quiz-input]
+> ```text
+> Java-библиотека вызывает только org.slf4j.Logger. Сервис A использует Logback, сервис B планирует Log4j 2. Библиотеки и сервисы выпускаются отдельно.
+> ```
+
 `SLF4J` — фасад (API) поверх реализаций логирования: код зависит только от абстракции, а конкретный бэкенд (`Logback`, `Log4j2`) подключается через classpath. Это та же идея, что `JDBC` для баз данных — единый интерфейс, сменный драйвер.
 
 Зачем это нужно на практике: в реальном приложении десятки библиотек тянут разные логгеры. `SLF4J` через мосты (`jul-to-slf4j`, `log4j-over-slf4j`) сводит их все к одному бэкенду — и весь вывод идёт в единый формат через одну конфигурацию.
@@ -338,30 +384,16 @@ logging:
 2. **Единый API для всех зависимостей** -- все библиотеки используют один фасад
 3. **Параметризованные вызовы** -- экономия CPU при отключённом уровне
 
-```java
-// ПРАВИЛЬНО: SLF4J API
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+В обычном приложении с SLF4J 2 для Logback подключают `logback-classic`. Для Log4j 2 подключают `log4j-slf4j2-impl` и бэкенд `log4j-core` одной версии Log4j. Оставляют один провайдер SLF4J. В Spring Boot можно исключить `spring-boot-starter-logging` из всех путей зависимостей и добавить `spring-boot-starter-log4j2`.
 
-private static final Logger log = LoggerFactory.getLogger(MyService.class);
-log.info("User {} logged in from {}", username, ipAddress);
-
-// НЕПРАВИЛЬНО: прямая зависимость на реализацию
-import org.apache.logging.log4j.LogManager;  // привязка к Log4j2
-import ch.qos.logback.classic.Logger;        // привязка к Logback
-```
-
-Переключение реализации -- только изменение зависимостей в `build.gradle`:
-
-```groovy
-// Logback (дефолт в Spring Boot)
-implementation 'ch.qos.logback:logback-classic'
-
-// Переключение на Log4j2
-implementation 'org.apache.logging.log4j:log4j-slf4j2-impl'
-```
+`log4j-slf4j2-impl` направляет SLF4J в Log4j 2. `log4j-to-slf4j` направляет Log4j API в SLF4J. Одновременная установка обоих создаёт цикл. `jul-to-slf4j` переводит события JUL в SLF4J при установке соответствующего handler. [Подключение Log4j 2](https://logging.apache.org/log4j/2.x/manual/installation.html).
 
 ## Q9. (!) Что такое `MDC` и как его использовать?
+
+> [!quiz-input]
+> ```text
+> Один worker последовательно обрабатывает запросы A и B. Внутри каждого запроса сообщения должны содержать его requestId. До входа на потоке уже может быть другой контекст.
+> ```
 
 MDC хранит строковые поля текущего потока. Например, фильтр кладёт в карту `requestId`, а Logback выводит его через `%X{requestId}` в каждой записи синхронного обработчика. Так по одному значению можно найти сообщения нескольких классов.
 
@@ -389,13 +421,18 @@ try {
 
 ## Q10. (!) Что такое структурированное логирование (`JSON`)?
 
+> [!quiz-input]
+> ```text
+> В stdout есть записи заказов. Сборщику нужно сравнивать числовой orderId, фильтровать по traceId и группировать по имени сервиса, даже если формулировка сообщения поменяется.
+> ```
+
 Структурированное логирование — вывод логов в виде `JSON` с фиксированными именованными полями вместо плоской строки. Главная цель — машинная обработка: по полю `orderId=42` можно искать и агрегировать точно, тогда как в текстовой строке тот же `42` теряется среди прочих чисел и требует хрупких regex/grok-парсеров.
 
-В контейнерах и Kubernetes это де-факто стандарт: приложение пишет JSON в stdout, агент (`Filebeat`, `Fluent Bit`) подбирает его без парсинга и кладёт в `ELK`/`Loki`/`Splunk` готовыми полями.
+В контейнерах и Kubernetes это де-факто стандарт: приложение пишет JSON в stdout, агент (`Filebeat`, `Fluent Bit`) разбирает оболочку контейнера и декодирует прикладной JSON. Именованные поля не приходится восстанавливать регулярными выражениями.
 
 **Обычный лог (текстовый):**
 ```
-2026-04-11 14:30:00.123 INFO [http-nio-8080-exec-1] c.e.OrderService - Order processed: orderId=42
+2026-04-11 14:30:00.123 INFO [http-nio-8080-exec-1] c.e.OrderService - Order processed: orderId=42 traceId=4bf92f3577b34da6a3ce929d0e0e4736 service=order-service
 ```
 
 **Структурированный лог (JSON):**
@@ -407,8 +444,8 @@ try {
   "logger": "com.example.OrderService",
   "message": "Order processed",
   "orderId": 42,
-  "traceId": "abc-123-def",
-  "spanId": "span-456",
+  "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "spanId": "00f067aa0ba902b7",
   "service": "order-service",
   "env": "prod"
 }
@@ -418,7 +455,7 @@ try {
 
 Зависимость:
 ```groovy
-implementation 'net.logstash.logback:logstash-logback-encoder:7.4'
+implementation 'net.logstash.logback:logstash-logback-encoder:8.1'
 ```
 
 Конфигурация `logback-spring.xml`:
@@ -442,7 +479,7 @@ implementation 'net.logstash.logback:logstash-logback-encoder:7.4'
             <encoder class="net.logstash.logback.encoder.LogstashEncoder">
                 <includeMdcKeyName>traceId</includeMdcKeyName>
                 <includeMdcKeyName>spanId</includeMdcKeyName>
-                <includeMdcKeyName>userId</includeMdcKeyName>
+                <fieldNames><logger>logger</logger></fieldNames>
                 <customFields>{"service":"order-service","env":"prod"}</customFields>
             </encoder>
         </appender>
@@ -465,7 +502,14 @@ log.info("Order processed: {}, {}",
 // JSON: {"message":"Order processed: orderId=42, amount=99.99","orderId":42,"amount":99.99}
 ```
 
+Человекочитаемая строка и JSON выше иллюстрируют запись одной операции. В JSON показана проекция полей, которые здесь нужны для поиска. В конфигурации JSON-поля traceId и spanId появляются, когда источник контекста записал их в MDC.
+
 ## Q11. Как настроить ротацию лог-файлов (`RollingFileAppender`)?
+
+> [!quiz-input]
+> ```text
+> Logback Classic, активный файл logs/app.log. Нужно отделять архивы по календарным дням, дробить большие дневные объёмы на части и удалять архивы старше 30 периодов с бюджетом 5 GB.
+> ```
 
 `RollingFileAppender` нужен, чтобы лог не разросся в один бесконечный файл и не забил диск. Он автоматически «прокатывает» (rolls over) лог в новый файл по времени и/или размеру, архивирует старые и удаляет самые древние по заданным лимитам. `SizeAndTimeBasedRollingPolicy` комбинирует оба триггера — новый файл и по дате, и при превышении размера.
 
@@ -476,11 +520,11 @@ log.info("Order processed: {}, {}",
     <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
         <!-- Новый файл каждый день -->
         <fileNamePattern>logs/app.%d{yyyy-MM-dd}.%i.log.gz</fileNamePattern>
-        <!-- Максимум 100MB на файл -->
+        <!-- Целевой порог ротации части -->
         <maxFileSize>100MB</maxFileSize>
         <!-- Хранить 30 дней -->
         <maxHistory>30</maxHistory>
-        <!-- Общий лимит 5GB -->
+        <!-- Бюджет архивов при очистке -->
         <totalSizeCap>5GB</totalSizeCap>
     </rollingPolicy>
     
@@ -492,36 +536,46 @@ log.info("Order processed: {}, {}",
 
 **Ключевые параметры:**
 - `maxFileSize` -- при достижении создаётся новый файл (индекс `%i`)
-- `maxHistory` -- число ротированных файлов/дней для хранения
-- `totalSizeCap` -- общий лимит на все файлы; при превышении удаляются самые старые
+- `maxHistory` -- количество календарных периодов хранения. При дневном шаблоне несколько частей с разными %i относятся к одному дню
+- `totalSizeCap` -- бюджет архивов при очистке. Активный файл и время до следующей очистки требуют отдельного запаса диска
 - `.gz` в `fileNamePattern` -- автоматическое сжатие архивных файлов
 
 ## Q12. (!) Почему параметризованные вызовы логгера предпочтительнее конкатенации?
 
-Короткий ответ: при конкатенации строка склеивается **до** вызова логгера и без всяких условий — даже если уровень отключён и запись будет выброшена. Параметризованный вызов передаёт логгеру отдельно шаблон и аргументы, поэтому форматирование (и дорогой `toString()`) происходит **только** если уровень реально включён.
+> [!quiz-input]
+> ```java
+> // SLF4J 2.0.17 с Logback Classic. DEBUG выключен.
+> // id уже вычислен. describe(order) создаёт дорогое строковое описание.
+> log.debug("Order " + id);
+> log.debug("Order {}", id);
+> log.debug("Details: {}", describe(order));
+> log.atDebug().addArgument(() -> describe(order)).log("Details: {}");
+> ```
+
+Java вычисляет выражения аргументов до вызова метода. Поэтому конкатенация и прямой вызов `describe(order)` выполняются даже при отключённом DEBUG. В шаблоне с готовым объектом логгер может пропустить подстановку и преобразование объекта в строку, когда уровень отключён.
+
+Для дорогого вычисления SLF4J 2.0.17 принимает `Supplier` через `addArgument`. Вызов `log("Details: {}", () -> describe(order))` не компилируется: перегрузки `log` принимают аргументы как `Object`, который не задаёт лямбде функциональный тип.
 
 ```java
-// ПЛОХО: конкатенация выполняется ВСЕГДА, даже если уровень DEBUG отключён
-log.debug("User " + user.getName() + " performed action " + action);
+void logDetails(org.slf4j.Logger log, Order order) {
+    log.atDebug().addArgument(() -> describe(order)).log("Details: {}");
+}
 
-// ХОРОШО: подстановка происходит ТОЛЬКО если DEBUG включён
-log.debug("User {} performed action {}", user.getName(), action);
-
-// ДЛЯ ТЯЖЁЛЫХ ОПЕРАЦИЙ: лямбда (Log4j2 или SLF4J 2.0+)
-log.atDebug().log("Expensive data: {}", () -> expensiveToString(data));
-
-// АЛЬТЕРНАТИВА: проверка уровня (SLF4J 1.x)
-if (log.isDebugEnabled()) {
-    log.debug("Expensive: {}", expensiveToString(data));
+void logDetailsWithGuard(org.slf4j.Logger log, Order order) {
+    if (log.isDebugEnabled()) {
+        log.debug("Details: {}", describe(order));
+    }
 }
 ```
 
-**Почему это важно:**
-- Конкатенация вызывает `toString()` и выделяет память **каждый раз**
-- При параметризации `SLF4J` проверяет уровень **до** форматирования
-- В hot path экономия может быть существенной (тысячи вызовов/сек)
+Это альтернативные реализации. Если DEBUG выключен, обе пропускают `describe`. При включённом уровне каждая вычисляет описание один раз на вызов. [LoggingEventBuilder](https://www.slf4j.org/apidocs/org/slf4j/spi/LoggingEventBuilder.html).
 
 ## Q13. Что такое асинхронный аппендер и когда его использовать?
+
+> [!quiz-input]
+> ```text
+> Logback Classic 1.5.34. Queue size 1024, discardingThreshold=20, neverBlock=false, maxFlushTime=1000 мс. ROOT=INFO. Вложенный appender удерживает worker. Рассмотрите независимо попытку INFO и попытку ERROR при 20, 19 и 0 свободных местах. Другие потоки очередь в этот момент не меняют.
+> ```
 
 У Logback Classic вызывающий поток передаёт событие в ограниченную очередь `AsyncAppender`. Рабочий поток забирает события и вызывает вложенный аппендер. Пока очередь успевает освобождаться, задержка записи в файл почти не влияет на время вызова логгера.
 
@@ -530,6 +584,7 @@ if (log.isDebugEnabled()) {
     <queueSize>1024</queueSize>
     <discardingThreshold>20</discardingThreshold>
     <neverBlock>false</neverBlock>
+    <maxFlushTime>1000</maxFlushTime>
     <appender-ref ref="FILE"/>
 </appender>
 <root level="INFO">
@@ -541,64 +596,45 @@ if (log.isDebugEnabled()) {
 
 `discardingThreshold=0` отключает раннее отбрасывание. Это помогает сохранить сообщения при кратком пике, если допустимо ожидание места. Длительное превышение скорости записи всё равно заполнит буфер. Аварийное завершение JVM уничтожит события, оставшиеся в памяти. Если запись аудита должна сохраниться вместе с заказом, один из вариантов состоит в записи события в таблицу в той же транзакции с последующей доставкой и обработкой повторов. [Очередь Logback](https://logback.qos.ch/xref/ch/qos/logback/core/AsyncAppenderBase.html), [уровни отбрасываемых событий](https://logback.qos.ch/xref/ch/qos/logback/classic/AsyncAppender.html).
 
+При штатной остановке контекста `maxFlushTime=1000` задаёт ожидание рабочего потока до одной секунды. Если приёмник остаётся заблокированным, завершение в пределах этого ожидания не подтверждено. Нулевое значение ждёт окончания работы без срока. Аварийная остановка процесса этот путь обходит.
+
 ## Q14. (!) Как связать логи с распределённой трассировкой?
 
-Идея: положить `traceId` и `spanId` в `MDC`, чтобы они попадали в каждую запись лога, и пробрасывать `traceId` между сервисами через HTTP-заголовки. Тогда по одному `traceId` в `Kibana` собирается весь путь запроса через все сервисы.
+> [!quiz-input]
+> ```text
+> Boot 3.4.13, Micrometer Tracing и W3C. Заказы вызывают оплату через HTTP. Нужно найти записи обоих сервисов и восстановить отношение клиентского и серверного участков. Для независимой корреляции приложение может переносить свой X-Correlation-Id.
+> ```
 
-Разница двух идентификаторов: `traceId` — общий на весь запрос (один на всю цепочку сервисов), `spanId` — уникален для каждого участка (вызова отдельного сервиса/операции). Вместе они дают и сквозную корреляцию, и понимание, на каком шаге что произошло.
+В трассе общий `traceId` и собственный `spanId` каждого участка. Например, исходящий HTTP-вызов сервиса заказов создаёт клиентский span. Принимающий сервис продолжает трассу своим серверным span. Если приложение пишет лог в активной области span, интеграция может передать его идентификаторы в MDC, откуда их берёт encoder.
 
 ```mermaid
 graph LR
-    CLIENT["Client"] -->|"X-Trace-Id: abc-123"| GW["API Gateway"]
-    GW -->|"X-Trace-Id: abc-123"| SVC_A["Order Service"]
-    SVC_A -->|"X-Trace-Id: abc-123"| SVC_B["Payment Service"]
-    SVC_A -->|"X-Trace-Id: abc-123"| SVC_C["Inventory Service"]
-    
-    SVC_A --> LOGS["ELK / Loki"]
-    SVC_B --> LOGS
-    SVC_C --> LOGS
-    
-    style LOGS fill:#FF5722,color:#fff
-    style GW fill:#4CAF50,color:#fff
+    A["Order: исходящий span S1"] -->|"traceparent: trace T, parent S1"| B["Payment: входящий span S2"]
+    A --> LA["Лог: T / S1"]
+    B --> LB["Лог: T / S2"]
+    LA --> SEARCH["Поиск по traceId = T"]
+    LB --> SEARCH
 ```
 
-**Реализация с `Spring Boot` + `Micrometer Tracing`:**
-
-```yaml
-# application.yml
-management:
-  tracing:
-    sampling:
-      probability: 1.0  # 100% трассировки (для dev)
-```
-
-```java
-// traceId и spanId автоматически попадают в MDC
-// через Micrometer Tracing (бывший Spring Cloud Sleuth)
-log.info("Payment processed for order={}", orderId);
-// Вывод: 2026-04-11 INFO [traceId=abc-123, spanId=def-456] Payment processed for order=42
-```
-
-**Ручная передача в `RestTemplate` / `WebClient`:**
+В Spring Boot 3.4.13 на обоих сервисах подключите `spring-boot-starter-actuator` и `io.micrometer:micrometer-tracing-bridge-brave`. Для примера используется W3C propagation на обеих сторонах. Чтобы отбирать все трассы в локальной проверке, задайте `management.tracing.sampling.probability=1.0`. Для отправки spans в хранилище задайте совместимый reporter и адрес приёмника. Выборка и передача заголовков сами по себе не сохраняют трассу.
 
 ```java
 @Bean
-public RestTemplate restTemplate(RestTemplateBuilder builder) {
-    return builder
-        .additionalInterceptors((request, body, execution) -> {
-            String traceId = MDC.get("traceId");
-            if (traceId != null) {
-                request.getHeaders().set("X-Trace-Id", traceId);
-            }
-            return execution.execute(request, body);
-        })
-        .build();
+RestTemplate paymentClient(RestTemplateBuilder builder) {
+    return builder.build();
 }
 ```
 
-Стандарты заголовков: W3C `traceparent`, B3 (`X-B3-TraceId`, `X-B3-SpanId`). Подробнее в [вопросах по наблюдаемости](../monitoring/observability-interview.md).
+Boot настраивает этот builder для Observations. Вызывайте клиент внутри активного контекста. У клиента из `new RestTemplate()` такой настройки по умолчанию нет. Аналогично используют настроенные `RestClient.Builder` и `WebClient.Builder`.
+
+В клиентском span S1 и серверном span S2 значения `traceId` одинаковы, `spanId` различаются. Запись до исходящего вызова обычно находится в другом активном span сервиса заказов. Отдельный `X-Correlation-Id` помогает искать связанные логи, а данные родителя и флаги tracer получает из `traceparent`. [Трассировка Spring Boot 3.4](https://docs.spring.io/spring-boot/3.4/reference/actuator/tracing.html), [W3C Trace Context](https://www.w3.org/TR/trace-context/#traceparent-header).
 
 ## Q15. Как не логировать чувствительные данные?
+
+> [!quiz-input]
+> ```text
+> В событие могут попасть поля запроса, аргументы, MDC и причина исключения. Консоль и файл используют разные encoder. В тесте доступны синтетические маркеры для проверки каждого пути.
+> ```
 
 Для каждого события выберите поля, которые нужны при расследовании. Например, для отказа во входе достаточно типа события, внутреннего идентификатора запроса и кода причины. Пароль, заголовок Authorization и тело запроса останутся за пределами события.
 
@@ -614,6 +650,11 @@ logger.atWarn()
 В тесте передайте различимые фиктивные значения пароля и токена, вызовите ошибочную ветку и проверьте весь закодированный вывод каждого используемого приёмника. Проверка должна также найти само событие и его диагностические поля, иначе молчащий appender даст ложный успех.
 
 ## Q16. Чем `Logback` отличается от `Log4j2`?
+
+> [!quiz-input]
+> ```text
+> Два Java 21 приложения вызывают SLF4J 2. Одно использует Logback Classic, другое Log4j Core. Приёмник, admission и формат сравниваются на одном потоке входных событий.
+> ```
 
 В приложении с обычным Spring Boot starter вызовы SLF4J по умолчанию обрабатывает Logback. Чтобы передать их Log4j Core, подключают starter для Log4j 2, который включает провайдер SLF4J. Приложение сохраняет вызовы через тот же фасад. [Документация Spring Boot](https://docs.spring.io/spring-boot/reference/features/logging.html)
 
@@ -631,7 +672,12 @@ implementation 'org.springframework.boot:spring-boot-starter-log4j2'
 
 ## Q17. Как уменьшить объём логов от сторонних библиотек?
 
-Сторонние библиотеки (`Spring`, `Hibernate`, `Kafka`, `Hikari`) на уровне `DEBUG`/`INFO` создают основной шум в логах. Решение опирается на иерархию логгеров: поднимаем порог для корневого пакета библиотеки — и весь её вывод ниже этого уровня отсекается. Задаём уровень по имени пакета:
+> [!quiz-input]
+> ```text
+> Hibernate ORM 6.x в Boot. Приложению нужен INFO, org.hibernate задан WARN, а для org.hibernate.orm.jdbc.bind остался явный TRACE. Нужно прекратить подробную диагностику параметров.
+> ```
+
+Сторонние библиотеки (`Spring`, `Hibernate`, `Kafka`, `Hikari`) на уровне `DEBUG`/`INFO` создают основной шум в логах. Решение опирается на иерархию логгеров: поднимаем порог для корневого пакета библиотеки – и этот порог наследуют потомки без собственного уровня. Задаём уровень по имени пакета:
 
 ```xml
 <!-- logback-spring.xml -->
@@ -643,7 +689,8 @@ implementation 'org.springframework.boot:spring-boot-starter-log4j2'
 <!-- SQL-запросы только в dev -->
 <springProfile name="dev">
     <logger name="org.hibernate.SQL" level="DEBUG"/>
-    <logger name="org.hibernate.type.descriptor.sql" level="TRACE"/>
+    <!-- Hibernate ORM 6.x, только для безопасных тестовых данных -->
+    <logger name="org.hibernate.orm.jdbc.bind" level="TRACE"/>
 </springProfile>
 ```
 
@@ -658,98 +705,76 @@ logging:
     org.apache.kafka: WARN
 ```
 
+Для Hibernate ORM 5.3 bind/extract-диагностика относится к `org.hibernate.type.descriptor.sql`. В ORM 6.x bind использует `org.hibernate.orm.jdbc.bind`. Уровень родителя не отменяет явный уровень дочернего логгера. Additivity отвечает за передачу уже допущенного события appenders предков. [Hibernate 5.3](https://docs.hibernate.org/orm/5.3/topical/html_single/logging/Logging.html), [Hibernate 6.5](https://docs.hibernate.org/orm/6.5/logging/logging.html).
+
 ## Q18. (!) Что такое `correlation id` и как его использовать в микросервисах?
 
-`Correlation id` — уникальный идентификатор одного пользовательского запроса, который генерируется на входе (gateway или первый сервис) и пробрасывается через все сервисы неизменным. Смысл — связать в одну цепочку записи, разбросанные по логам десятка сервисов: поиск по `correlationId:abc-123` в `Kibana` показывает полную историю запроса.
+> [!quiz-input]
+> ```text
+> WebFlux Boot 3.4.13. Оформление заказа проходит через HTTP и повторную доставку сообщения, которая может начать новый trace. Нужно искать все записи одной прикладной операции. Цепочка переключает scheduler.
+> ```
 
-Механика стандартная: на входе кладём id в `MDC`, при исходящих вызовах прокидываем его HTTP-заголовком (`X-Trace-Id`, W3C `traceparent`), на принимающей стороне снова достаём из заголовка в `MDC`. По сути это тот же `traceId` из трассировки (Q14), но термин `correlation id` подчёркивает именно роль «сшивки» логов.
+`correlationId` обозначает прикладную операцию. Например, оформление заказа может продолжаться через повторное сообщение и новый trace. Идентификатор операции остаётся прежним. Повтор можно различить по отдельному идентификатору сообщения или номеру попытки.
 
-```mermaid
-sequenceDiagram
-    participant Client
-    participant Gateway as API Gateway
-    participant OrderSvc as Order Service
-    participant PaySvc as Payment Service
-    participant Kibana
+В примере WebFlux сервис сам назначает ID на внешней границе. Между доверенными сервисами он передаётся в `X-Correlation-Id` и в метаданных сообщения. Входящие значения на доверенном маршруте проверяются по формату и длине. Для SLF4J 2 поле события называется `correlationId`. Grafana или Kibana ищут по тому же имени, если encoder и индекс сохранили поле.
 
-    Client->>Gateway: POST /orders
-    Gateway->>Gateway: Generate traceId=abc-123
-    Gateway->>OrderSvc: X-Trace-Id: abc-123
-    OrderSvc->>OrderSvc: MDC.put("traceId", "abc-123")
-    OrderSvc->>PaySvc: X-Trace-Id: abc-123
-    PaySvc->>PaySvc: MDC.put("traceId", "abc-123")
-    PaySvc-->>OrderSvc: 200 OK
-    OrderSvc-->>Gateway: 201 Created
-    
-    Note over Kibana: Поиск: traceId=abc-123<br/>показывает логи из ВСЕХ сервисов
+```java
+// На внешней границе WebFlux, без доверия к внешнему заголовку.
+return chain.filter(exchange)
+    .contextWrite(ctx -> ctx.put("correlationId", UUID.randomUUID().toString()));
 ```
-
-**Реализация `WebClient` filter для проброса `traceId`:**
 
 ```java
 @Bean
-public WebClient webClient() {
-    return WebClient.builder()
-        .filter((request, next) -> {
-            String traceId = MDC.get("traceId");
-            if (traceId != null) {
-                request = ClientRequest.from(request)
-                    .header("X-Trace-Id", traceId)
-                    .build();
-            }
-            return next.exchange(request);
-        })
-        .build();
+WebClient inventoryClient(WebClient.Builder builder) {
+    return builder.filter((request, next) -> Mono.deferContextual(ctx -> {
+        String id = ctx.get("correlationId");
+        ClientRequest outgoing = ClientRequest.from(request)
+            .headers(headers -> headers.set("X-Correlation-Id", id))
+            .build();
+        log.atInfo().addKeyValue("correlationId", id).log("Inventory request");
+        return next.exchange(outgoing);
+    })).build();
 }
 ```
+
+Этот клиент обслуживает цепочки, для которых фильтр или обработчик сообщения уже установил ID. `deferContextual` читает значение подписки после переключений scheduler. Пример использует Boot 3.4.13 и Reactor 3.7.x. Стандартный LogstashEncoder 8.1 пишет пары SLF4J 2 в JSON. Тот же клиент может отдельно переносить трассу через настроенный Boot builder и tracing bridge (Q14). [Reactor Context](https://projectreactor.io/docs/core/release/reference/advanced-contextPropagation.html).
 
 ## Q19. Как логировать исключения правильно?
 
-Два правила. Первое: передавайте исключение **последним аргументом** (не `e.getMessage()` в строку) — `SLF4J` распознаёт его и печатает полный stack trace. Второе: логируйте исключение **один раз**, на том уровне, где оно реально обрабатывается; «лог + rethrow» на каждом слое раздувает логи дублями одного и того же стека.
+> [!quiz-input]
+> ```java
+> // SLF4J 2.0.17. e имеет тип PaymentGatewayException.
+> // orderId безопасен для записи. Выбранный слой отвечает за исход отказа.
+> log.error("Payment failed: orderId={}", orderId, e);
+> log.error(e.getMessage());
+> ```
+
+Записывайте неожиданный сбой в точке обработки, где известны его последствия. Добавляйте разрешённые идентификаторы операции и передавайте `Throwable` отдельно. В SLF4J 2 `setCause` явно задаёт причину. В параметризованном вызове SLF4J последний `Throwable` обрабатывается отдельно от аргументов сообщения.
 
 ```java
-// ПРАВИЛЬНО: исключение как последний аргумент -- полный stack trace
-log.error("Failed to process order id={}", orderId, exception);
-
-// НЕПРАВИЛЬНО: теряется stack trace
-log.error("Error: " + exception.getMessage());
-
-// НЕПРАВИЛЬНО: дублирование -- лог + rethrow на каждом уровне
 try {
-    service.process(data);
-} catch (Exception e) {
-    log.error("Failed", e);  // логируем здесь...
-    throw e;                  // ...и выше снова логируем -- дубль
-}
-
-// ПРАВИЛЬНО: логировать один раз на верхнем уровне
-// Или: логировать на нижнем уровне и оборачивать в unchecked
-```
-
-**Паттерн для `@ControllerAdvice` -- единая точка логирования ошибок:**
-
-```java
-@RestControllerAdvice
-public class GlobalExceptionHandler {
-
-    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
-
-    @ExceptionHandler(Exception.class)
-    public ResponseEntity<ErrorResponse> handleException(Exception e, HttpServletRequest req) {
-        String traceId = MDC.get("traceId");
-        log.error("Unhandled exception: uri={}, traceId={}", req.getRequestURI(), traceId, e);
-        
-        return ResponseEntity.status(500)
-            .body(new ErrorResponse("Internal error", traceId));
-    }
+    service.process(orderId);
+} catch (PaymentGatewayException e) {
+    log.error("Payment failed: orderId={}", orderId, e);
+    return PaymentResult.temporarilyUnavailable();
 }
 ```
+
+Бэкенд может вывести стек, имя исключения и цепочку причин, если их включает encoder или layout. В безопасном контуре проверьте также сообщения вложенных причин. Вызов `log.error(e.getMessage())` передаёт строку, стека у такого события нет.
+
+Если слой переводит исключение в доменное, сохраните причину: `throw new OrderProcessingException("Payment unavailable", e)`. Запишите сбой на выбранной верхней границе. Локальная запись оправдана, когда этот слой сам отвечает за исход, а верхняя точка не дублирует тот же отказ.
 
 ## Q20. (!) Как интегрировать логи с `ELK`?
 
+> [!quiz-input]
+> ```text
+> Kubernetes с CRI. Filebeat 9.2.3 читает файлы контейнеров. Приложение пишет одну JSON-строку на событие. Elasticsearch и Kibana версии 9.2.x. Поиск по полям должен работать и после декодирования оболочки runtime.
+> ```
+
 `ELK` (`Elasticsearch` + `Logstash` + `Kibana`) — классический стек централизованного логирования, где каждая буква отвечает за свой этап: `Logstash` принимает и обрабатывает логи, `Elasticsearch` хранит и индексирует их для полнотекстового поиска, `Kibana` даёт UI с поиском и дашбордами. На практике добавляют четвёртый компонент — лёгкий агент `Filebeat`, который собирает логи с хостов и отдаёт их дальше.
 
-Ключевое условие интеграции: приложение должно писать логи в `JSON` (через `LogstashEncoder`) — иначе их пришлось бы парсить хрупкими grok-шаблонами в `Logstash`.
+В этом примере приложение пишет одну строку JSON на событие. ELK также принимает текст: при необходимости Logstash выделяет поля с помощью grok или dissect.
 
 ```mermaid
 graph LR
@@ -774,30 +799,47 @@ graph LR
 4. **Elasticsearch** -- индексирует и хранит
 5. **Kibana** -- поиск по `traceId:abc-123`, `level:ERROR`, дашборды
 
-**Конфигурация Filebeat:**
+**Прямой путь Filebeat 9.2.3 → Elasticsearch 9.2.x для CRI:**
 
 ```yaml
-# filebeat.yml
 filebeat.inputs:
-  - type: container
-    paths:
-      - /var/log/containers/*.log
-    json.keys_under_root: true
-    json.add_error_key: true
+  - type: filestream
+    id: orders-cri
+    paths: ["/var/log/containers/orders-*.log"]
+    prospector.scanner.symlinks: true
+    parsers:
+      - container:
+          format: cri
+          stream: all
+      - ndjson:
+          target: app
+          add_error_key: true
 
+setup.ilm.enabled: false
+setup.template.name: "app-logs"
+setup.template.pattern: "app-logs-*"
 output.elasticsearch:
-  hosts: ["http://elasticsearch:9200"]
+  hosts: ["https://elasticsearch:9200"]
+  api_key: "${ES_API_KEY}"
+  ssl.certificate_authorities: ["/etc/filebeat/certs/ca.crt"]
   index: "app-logs-%{+yyyy.MM.dd}"
 ```
 
+На узле агенту нужны каталог ссылок `/var/log/containers` и целевые CRI-файлы в `/var/log/pods`. Parser `container` снимает оболочку, `ndjson` декодирует сообщение в `app`. Для строки заказа из Q10 запрос использует `app.traceId` и `app.level`. Ключ и CA подаются при развёртывании. Шаблон устанавливают заранее или дают отдельному setup-процессу соответствующее разрешение. С выключенным ILM срок хранения индексов задайте отдельной политикой. При включённом ILM Filebeat игнорирует этот пользовательский `index`. Если нужна обработка Logstash, замените выход на Logstash и определите индекс на его стороне. Избегайте повторного JSON-декодирования одних и тех же полей. [Миграция filestream](https://www.elastic.co/docs/reference/beats/filebeat/migrate-to-filestream), [Elasticsearch output](https://www.elastic.co/docs/reference/beats/filebeat/elasticsearch-output#index-option-es).
+
 **Альтернативы ELK:**
-- `Grafana Loki` + `Promtail` -- легковесный, label-based (не full-text индексация)
+- Grafana Loki с Grafana Alloy. Loki индексирует метки. Promtail достиг EOL. [Статус Promtail](https://grafana.com/docs/loki/latest/send-data/promtail/).
 - `Splunk` -- enterprise решение
 - Cloud-native: AWS CloudWatch, GCP Cloud Logging, Azure Monitor
 
 Подробнее о `Elasticsearch` -- в [вопросах по Elasticsearch](../databases/elasticsearch-interview.md).
 
 ## Q21. Что такое `Markers` в `SLF4J`/`Logback` и когда их использовать?
+
+> [!quiz-input]
+> ```text
+> Logback Classic. Аудиторское событие вызывают как log.info(AUDIT, "Order approved"). У логгера эффективный WARN. На файловом appender настроен фильтр, пропускающий AUDIT.
+> ```
 
 `Marker` — именованная метка, навешиваемая на конкретную запись лога (первым аргументом). Это ортогональное уровню измерение: уровень говорит «насколько важно», маркер — «к какой категории относится» (AUDIT, SECURITY, PERFORMANCE). Главный сценарий — маршрутизация: по маркеру `AUDIT` отправить запись в отдельный файл с долгим сроком хранения, не трогая уровень.
 
@@ -842,7 +884,14 @@ public class AuditService {
 </appender>
 ```
 
+При эффективном WARN вызов `log.info(AUDIT, ...)` отсекается до фильтра appender. Можно выделить логгер `audit.events` с уровнем INFO, `additivity=false` и ссылкой на `AUDIT_FILE`. Другой вариант в Logback состоит в настройке `MarkerFilter` как `TurboFilter` с ACCEPT для AUDIT и NEUTRAL при несовпадении, после чего нужен appender, который получает эти события. Маршрут в отдельный файл сам по себе не гарантирует долговременную сохранность.
+
 ## Q22. Как настроить уровни логирования по окружению (`dev`/`prod`)?
+
+> [!quiz-input]
+> ```text
+> Spring Boot с Logback. В dev нужен DEBUG для com.example, в prod INFO. Во время инцидента оператор временно меняет уровень того же пакета через защищённый Actuator.
+> ```
 
 Цель — разные настройки для разных сред: в `dev` подробный читаемый лог (`DEBUG`, SQL, цветная консоль), в `prod` — лаконичный JSON (`INFO`+, без SQL). Есть три способа: секции `<springProfile>` в `logback-spring.xml`, отдельные `application-{profile}.yml` или динамическая смена уровня через Actuator без рестарта.
 
@@ -897,7 +946,14 @@ curl -X POST http://localhost:8080/actuator/loggers/com.example.myapp \
   -d '{"configuredLevel": "DEBUG"}'
 ```
 
+Для временного изменения используйте защищённый endpoint с включённым `loggers` и правами оператора. Перед POST запомните `configuredLevel` из GET. После диагностики отправьте прежнее значение, а для восстановления наследования отправьте пустой JSON-объект `{}`. Повторный GET показывает `configuredLevel` и `effectiveLevel` отдельно.
+
 ## Q23. Что такое `log sampling` и когда его применять?
+
+> [!quiz-input]
+> ```text
+> Поток всех входных запросов сервиса за пять минут. Нужно сохранить диагностику примерно для 1% запросов, и для каждого выбранного запроса нужны все его этапы. Обязательные события записываются в отдельном потоке.
+> ```
 
 Выборка ограничивает объём однотипных диагностических сообщений. Сначала определите единицу отбора. Для разбора пути запроса удобно один раз принять решение по его идентификатору и сохранить его на все этапы обработки.
 
@@ -909,13 +965,18 @@ if (sampled) {
 }
 ```
 
-Один и тот же идентификатор всегда попадёт в ту же корзину. При равномерном распределении хешей в выборку войдёт примерно один процент запросов. При повторном использовании одного ID выборка может оказаться смещённой. Счётчик каждого сотого события даст другую картину: решение будет зависеть от порядка вызовов, и часть этапов одного запроса исчезнет.
+Один и тот же идентификатор всегда попадёт в ту же корзину. При равномерном распределении хешей в выборку войдёт примерно один процент запросов. Измеренная доля равна числу отобранных запросов среди всех входных запросов в том же окне. При отсутствии запросов доля не определена. Ноль при ненулевом знаменателе означает, что ни один наблюдавшийся запрос не отобран. При повторном использовании одного ID выборка может оказаться смещённой. Счётчик каждого сотого события даст другую картину: решение будет зависеть от порядка вызовов, и часть этапов одного запроса исчезнет.
 
 Если команда обязалась сохранять каждое событие аудита, направьте его в отдельный канал до фильтра выборки. Маркер AUDIT в сообщении уровня INFO сам по себе такого исключения не создаёт. Сохранность при отказе приёмника требует отдельного механизма доставки (Q41).
 
 ## Q24. Как логировать в многопоточном и асинхронном коде?
 
-В сервисе с Logback поток, который выполняет задачу, имеет собственную карту MDC. Если запрос A передал работу в пул, простой вызов `runAsync(task, executor)` не связывает карту рабочего потока с запросом A. Снимок нужно получить при передаче задачи.
+> [!quiz-input]
+> ```text
+> SLF4J 2.0.17, Logback Classic 1.5.34 и один worker. Задача A передана с requestId=A, затем задача B приходит из пустого MDC. До выполнения у рабочего потока может быть собственная карта. Задача A может завершиться исключением.
+> ```
+
+В сервисе с SLF4J 2.0.17 и Logback Classic 1.5.34 поток, который выполняет задачу, имеет собственную карту MDC. Если запрос A передал работу в пул, простой вызов `runAsync(task, executor)` не связывает карту рабочего потока с запросом A. Снимок нужно получить при передаче задачи.
 
 ```java
 static Runnable withMdc(Runnable task) {
@@ -936,7 +997,14 @@ CompletableFuture.runAsync(withMdc(() -> processOrder(orderId)), executor);
 
 Пример использует SLF4J 2 и Logback. С версии 2.0 API допускает `null` в `setContextMap`. Для SLF4J 1.7 при пустом снимке вызывают `clear()` явно. Это важно и при входе: задача без идентификатора не должна увидеть старый идентификатор рабочего потока. Возврат прежней карты в `finally` сохраняет контекст и при исключении, и при выполнении вложенной задачи в вызывающем потоке. Оборачивать нужно каждую независимо отправляемую задачу или использовать настроенный декоратор пула (Q32). [Контракт MDC](https://www.slf4j.org/apidocs/org/slf4j/MDC.html).
 
+Проверка на одном worker: отправьте задачу из запроса A, затем задачу без ID. Снимок A видит только первая. Если она выбросит исключение, `finally` всё равно вернёт сохранённую карту исполнителя. При выполнении задачи в вызывающем потоке механизм сохраняет и его контекст.
+
 ## Q25. Что такое `Fluent API` в `Log4j2`?
+
+> [!quiz-input]
+> ```text
+> Логгер имеет тип org.apache.logging.log4j.Logger. Для одной записи об отказе заказа нужно передать уровень, orderId и Throwable. В проекте доступен Log4j 2 LogBuilder.
+> ```
 
 Цепочка начинается с выбора уровня и заканчивается вызовом `log()`. В Log4j 2 метод `withThrowable` прикрепляет исключение к событию. Тогда параметр сообщения и причина ошибки видны по отдельности. [Log4j Fluent API](https://logging.apache.org/log4j/2.x/manual/logbuilder.html)
 
@@ -955,6 +1023,11 @@ logger.atError().setCause(exception).log("Order {} failed", orderId);
 ```
 
 ## Q26. Как не раздувать логи при высокой нагрузке?
+
+> [!quiz-input]
+> ```text
+> Растёт объём логов. На batch сейчас пишется событие для каждой строки, а при отказе одного upstream одни и те же детали повторяются. Сквозной учёт отказов и обязательный аудит должны сохраниться.
+> ```
 
 Объём логов — это деньги (хранение в `Elasticsearch`/`Splunk`) и нагрузка на I/O. Под высокой нагрузкой главные источники раздувания — логи в горячих циклах, болтливые библиотеки и логирование целых объектов. Принцип: логировать **итоги, а не каждый шаг**, и ограничивать повторяющиеся сообщения rate-лимитом.
 
@@ -977,7 +1050,7 @@ log.info("Processed {} items", items.size());
 log.debug("Data: {}", data);  // а не "Data: " + data
 
 // 4. Rate limiting для повторяющихся ошибок
-private final RateLimiter logRateLimiter = RateLimiter.create(1.0); // 1 msg/sec
+private final RateLimiter logRateLimiter = RateLimiter.create(1.0);
 if (logRateLimiter.tryAcquire()) {
     log.error("Connection failed: host={}", host, e);
 }
@@ -989,7 +1062,14 @@ log.debug("Response: size={}, status={}", response.length(), response.getStatus(
 
 **Операционные метрики:** мониторить `ingestion lag` в системе сбора и стоимость хранения. Первыми под нож идут шумные `INFO`, а не `ERROR`.
 
+В примере `RateLimiter` из Guava хранится один раз на компонент и ограничивает среднюю частоту детальных записей повторяющегося сбоя. Накопленные разрешения могут дать короткий всплеск. Отдельный счётчик увеличивается при каждом отказе, включая отфильтрованные. Не применяйте этот лимит к обязательному аудиту.
+
 ## Q27. Как интегрировать логи с метриками (`Micrometer`, `Prometheus`)?
+
+> [!quiz-input]
+> ```text
+> Micrometer считает допущенные Logger события ERROR, включая повторы. Prometheus запрашивает все экземпляры order-service за пять минут. Отдельно требуется доля окончательно неуспешных платежей среди всех завершённых платежей сервиса за то же окно.
+> ```
 
 В Spring Boot с Actuator метрики событий Logback регистрирует интеграция с Micrometer. Чтобы Prometheus мог их читать, включите в зависимости `micrometer-registry-prometheus`, откройте endpoint для сборщика и настройте сбор с `/actuator/prometheus`. [Руководство Spring Boot Actuator](https://docs.spring.io/spring-boot/reference/actuator/metrics.html#actuator.metrics.supported.logger)
 
@@ -1006,14 +1086,21 @@ sum(rate(logback_events_total{application="order-service",level="error"}[5m]))
 
 Один сбой может породить несколько записей ERROR, например при повторных попытках. Для доли неуспешных платежей учитывайте исход каждой операции в точке её завершения. В метке оставьте ограниченный набор исходов, а идентификатор конкретного платежа сохраняйте в логе.
 
+У `LogbackMetrics` 1.14.13 счётчик относится к допущенным событиям логгера. Если отдельно запретить ERROR фильтром файлового appender, счётчик вырастет, а файл не получит запись. Для бизнес-доли за те же пять минут разделите число окончательно неуспешных платежей на число всех завершённых платежей этого сервиса в окне. Повторы попыток внутри платежа не входят в знаменатель по отдельности. При нулевом знаменателе доля отсутствует. Ноль при ненулевом знаменателе означает, что все наблюдавшиеся платежи завершились успешно. [LogbackMetrics 1.14.13](https://github.com/micrometer-metrics/micrometer/blob/v1.14.13/micrometer-core/src/main/java/io/micrometer/core/instrument/binder/logging/LogbackMetrics.java).
+
 ## Q28. Что такое `log aggregation` и зачем он нужен?
+
+> [!quiz-input]
+> ```text
+> Order, Payment и Inventory развёрнуты в нескольких pod. Идентификатор запроса присутствует в событиях. Во время расследования источники могут перезапуститься. Нужен поиск по операциям и источникам из одной точки.
+> ```
 
 `Log aggregation` — централизованный сбор логов со всех узлов в одно хранилище с единым поиском. Нужен потому, что в [распределённой системе](../architecture/distributed-systems-interview.md) логи одного запроса размазаны по десяткам подов; ходить `ssh` по каждой машине и читать локальные файлы нереально, тем более что поды в Kubernetes эфемерны — упал под, и его логи исчезли вместе с ним. Конвейер один и тот же: агент собирает → транспорт обогащает → хранилище индексирует → UI ищет, а `traceId` сшивает записи одного запроса.
 
 ```mermaid
 graph TB
     subgraph Kubernetes Cluster
-        POD1["Pod: order-svc<br/>stdout JSON"] --> AGENT1["DaemonSet:<br/>Filebeat/Promtail"]
+        POD1["Pod: order-svc<br/>stdout JSON"] --> AGENT1["DaemonSet:<br/>Filebeat/Alloy"]
         POD2["Pod: payment-svc<br/>stdout JSON"] --> AGENT1
         POD3["Pod: inventory-svc<br/>stdout JSON"] --> AGENT1
     end
@@ -1029,66 +1116,65 @@ graph TB
 ```
 
 **Компоненты:**
-- **Агенты сбора:** `Filebeat`, `Fluentd`, `Promtail`, `Vector`
+- **Агенты сбора:** `Filebeat`, `Fluentd`, `Grafana Alloy`, `Vector`
 - **Транспорт/обогащение:** `Logstash`, `Fluentd`
 - **Хранилище:** `Elasticsearch`, `Loki`, `Splunk`
 - **UI:** `Kibana`, `Grafana`
 - **Корреляция:** `traceId` / `correlation id` для связи записей одного запроса
 
-Без `traceId` расследование инцидента в распределённой системе остаётся крайне медленным -- это антипаттерн.
+Храните источник и согласованный идентификатор запроса. Для цепочки из нескольких traces полезен отдельный прикладной идентификатор операции (Q18).
 
 ## Q29. Как обеспечить консистентность формата логов в микросервисах?
 
-Зачем нужна консистентность: если десять сервисов пишут `traceId` под разными именами полей (`traceId`, `trace_id`, `tid`), единый поиск в `Kibana` ломается. Решение — вынести формат и набор обязательных полей в общий стартер (jar с автоконфигурацией и базовым `logback-base.xml`), который подключают все сервисы. Тогда формат задаётся в одном месте, а контракт полей можно версионировать и проверять в CI.
+> [!quiz-input]
+> ```text
+> Общие запросы для нескольких сервисов ожидают service, env, logger и level одного типа. traceId нужен для записи внутри активной трассы. Есть фоновые события. Сервисы обновляются независимо.
+> ```
 
-**Подход: shared-конфигурация через библиотеку:**
+Зафиксируйте имена, типы, обязательность и смысл полей. Например, все сервисы пишут `@timestamp`, `level`, `logger`, `message`, `service`, `env`. Записи с активной трассой также содержат `traceId` и `spanId`. Для фонового события вне трассы эти поля отсутствуют. Версию схемы согласуют с владельцами запросов и индексных шаблонов.
 
-```java
-// Общая библиотека logging-starter
-@Configuration
-public class LoggingAutoConfiguration {
+В Spring Boot 3.4 с LogstashEncoder 8.1 общий JAR может содержать ресурс `company-logging/base.xml`. Ниже отдельная настройка сервиса. `springProperty` подставляет имя из активного `Environment`. Значения настроек в этом примере ограничены буквами, цифрами и дефисами.
 
-    @Bean
-    public Filter traceIdFilter() {
-        return new TraceIdFilter();  // единый MDC фильтр
-    }
-}
+```xml
+<configuration>
+    <springProperty name="SERVICE" source="spring.application.name" defaultValue="orders"/>
+    <springProperty name="ENV" source="app.environment" defaultValue="dev"/>
+    <include resource="company-logging/base.xml"/>
+    <root level="INFO"><appender-ref ref="JSON"/></root>
+</configuration>
 ```
 
 ```xml
-<!-- shared logback-base.xml (include в каждом сервисе) -->
 <included>
     <appender name="JSON" class="ch.qos.logback.core.ConsoleAppender">
         <encoder class="net.logstash.logback.encoder.LogstashEncoder">
-            <includeMdcKeyName>traceId</includeMdcKeyName>
-            <includeMdcKeyName>spanId</includeMdcKeyName>
-            <includeMdcKeyName>userId</includeMdcKeyName>
-            <customFields>{"env":"${ENV:-dev}"}</customFields>
-            <!-- Единый набор обязательных полей -->
             <fieldNames>
-                <timestamp>@timestamp</timestamp>
+                <logger>logger</logger>
                 <version>[ignore]</version>
             </fieldNames>
+            <includeMdcKeyName>traceId</includeMdcKeyName>
+            <includeMdcKeyName>spanId</includeMdcKeyName>
+            <customFields>{"service":"${SERVICE}","env":"${ENV}"}</customFields>
         </encoder>
     </appender>
 </included>
 ```
 
-```xml
-<!-- logback-spring.xml в каждом сервисе -->
-<configuration>
-    <include resource="logback-base.xml"/>
-    <root level="INFO">
-        <appender-ref ref="JSON"/>
-    </root>
-</configuration>
+Для `spring.application.name=order-service` и `app.environment=prod` проекции двух закодированных строк имеют вид:
+
+```json
+{"level":"INFO","logger":"orders.Worker","message":"Order accepted","traceId":"4bf92f3577b34da6a3ce929d0e0e4736","spanId":"00f067aa0ba902b7","service":"order-service","env":"prod"}
+{"level":"INFO","logger":"orders.Worker","message":"Worker ready","service":"order-service","env":"prod"}
 ```
 
-**Обязательные поля контракта:** `@timestamp`, `level`, `logger`, `message`, `service`, `env`, `traceId`. Документировать контракт и версию формата; при изменении -- обратная совместимость.
-
-**Проверка в CI:** валидировать JSON-схему логов и наличие обязательных полей.
+Encoder читает уже установленные MDC-значения. Если в том же JAR нужна конфигурация бинов, например фильтр прикладного ID, Boot 3 обнаруживает класс с `@AutoConfiguration` через `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports` с полным именем класса на строке. Логирование инициализируется до такой автоконфигурации. XML должен работать самостоятельно. В CI разбирайте реальные строки целиком, проверяйте типы и условные поля. [LogstashEncoder](https://github.com/logfellow/logstash-logback-encoder/tree/logstash-logback-encoder-8.1#standard-fields), [Boot Auto-configuration Candidates](https://docs.spring.io/spring-boot/3.4/reference/features/developing-auto-configuration.html).
 
 ## Q30. Как логировать в реактивных стеках (`WebFlux`, `Project Reactor`)?
+
+> [!quiz-input]
+> ```text
+> WebFlux и Reactor. Запросы A и B проходят по одному scheduler, а цепочка может переключать потоки. Запись должна получить ID именно текущей подписки. Часть существующего кода читает MDC.
+> ```
 
 В WebFlux один поток может последовательно обслуживать сигналы разных подписок. Идентификатор запроса удобно поместить в Reactor Context в фильтре и читать там, где создаётся запись.
 
@@ -1113,93 +1199,63 @@ return Mono.deferContextual(ctx -> {
 
 ## Q31. (!) Как настроить EFK-стек (Elasticsearch, Fluent Bit, Kibana)?
 
-**EFK** — это ELK, где тяжёлый `Logstash` (на JVM) заменён лёгким **`Fluent Bit`** (на C, ~1 MB RAM против сотен MB у Logstash). Буквы стека: **E**lasticsearch (хранение), **F**luent Bit (сбор), **K**ibana (UI). Именно за счёт минимального потребления ресурсов EFK стал стандартом в Kubernetes: `Fluent Bit` крутится как DaemonSet на каждой ноде и подбирает stdout всех подов.
+> [!quiz-input]
+> ```text
+> Kubernetes, containerd/CRI, Fluent Bit 4.2.3 и Elasticsearch 9.2.x. Каждый узел хранит файлы контейнеров; stdout приложения содержит JSON-строки. Kibana должна видеть поля приложения и метаданные pod.
+> ```
 
-**Архитектура EFK:**
+EFK объединяет Fluent Bit для сбора, Elasticsearch для индексации и Kibana для поиска. В Kubernetes агент обычно развёрнут как DaemonSet и читает файлы контейнеров на своём узле. Приложение пишет JSON-строки в stdout, например через encoder Q10.
+
 ```
 [Java App] → stdout/stderr → [Fluent Bit DaemonSet] → [Elasticsearch] → [Kibana]
 ```
 
-**Шаг 1: настройка приложения для JSON в stdout**
+Пример для containerd/CRI, Fluent Bit 4.2.3 и Elasticsearch 9.2.x. DaemonSet монтирует `/var/log/containers` и `/var/log/pods` из узла с сохранением путей, сертификат CA в `/etc/fluent-bit/certs` и доступный на запись каталог состояния `/var/lib/fluent-bit`. Сервисному аккаунту требуются права на чтение нужных метаданных pod. Учётные данные ES приходят из Secret как `ES_USER` и `ES_PASSWORD`.
 
-```xml
-<!-- logback-spring.xml -->
-<configuration>
-    <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
-        <encoder class="net.logstash.logback.encoder.LogstashEncoder">
-            <includeMdcKeyName>traceId</includeMdcKeyName>
-            <includeMdcKeyName>spanId</includeMdcKeyName>
-            <includeMdcKeyName>userId</includeMdcKeyName>
-            <customFields>{"app":"order-service","env":"prod"}</customFields>
-        </encoder>
-    </appender>
-    <root level="INFO">
-        <appender-ref ref="STDOUT"/>
-    </root>
-</configuration>
+```ini
+[SERVICE]
+    Flush             5
+    storage.path      /var/lib/fluent-bit/buffer
+
+[INPUT]
+    Name              tail
+    Path              /var/log/containers/orders-*.log
+    Tag               kube.*
+    multiline.parser  cri
+    DB                /var/lib/fluent-bit/tail.db
+    storage.type      filesystem
+
+[FILTER]
+    Name              kubernetes
+    Match             kube.*
+    Kube_Tag_Prefix   kube.var.log.containers.
+    Merge_Log         On
+    Merge_Log_Key     app
+    Keep_Log          Off
+
+[OUTPUT]
+    Name              es
+    Match             kube.*
+    Host              elasticsearch
+    Port              9200
+    Logstash_Format   On
+    Logstash_Prefix   app-logs
+    Suppress_Type_Name On
+    HTTP_User         ${ES_USER}
+    HTTP_Passwd       ${ES_PASSWORD}
+    tls               On
+    tls.verify        On
+    tls.ca_file       /etc/fluent-bit/certs/ca.crt
 ```
 
-**Шаг 2: Fluent Bit ConfigMap (Kubernetes)**
-
-```yaml
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: fluent-bit-config
-data:
-  fluent-bit.conf: |
-    [SERVICE]
-        Flush        5
-        Daemon       Off
-        Log_Level    warn
-        Parsers_File parsers.conf
-
-    [INPUT]
-        Name             tail
-        Path             /var/log/containers/*.log
-        Parser           docker
-        Tag              kube.*
-        Refresh_Interval 5
-        Mem_Buf_Limit    50MB
-        Skip_Long_Lines  On
-
-    [FILTER]
-        Name                kubernetes
-        Match               kube.*
-        Kube_URL            https://kubernetes.default.svc:443
-        Merge_Log           On
-        Keep_Log            Off
-        K8S-Logging.Parser  On
-        K8S-Logging.Exclude On
-
-    [OUTPUT]
-        Name            es
-        Match           *
-        Host            elasticsearch
-        Port            9200
-        Logstash_Format On
-        Logstash_Prefix app-logs
-        Retry_Limit     False
-        tls             Off
-```
-
-**Шаг 3: индексный шаблон в Kibana**
-
-После запуска EFK в Kibana создают Index Pattern `app-logs-*`, затем ищут по полям:
-```
-traceId: "4bf92f3577b34da6a3ce929d0e0e4736" AND level: "ERROR"
-```
-
-**Преимущества EFK vs ELK:**
-| Критерий | ELK (Logstash) | EFK (Fluent Bit) |
-|----------|---------------|-----------------|
-| RAM | ~500 MB | ~1-10 MB |
-| CPU | высокий | низкий |
-| Конфигурация | Grok patterns | Lua/SQL filters |
-| K8s интеграция | требует агент | нативный DaemonSet |
-| Throughput | до 10K/s | до 200K/s |
+В Elasticsearch установите шаблон для `app-logs-*` с согласованными типами, например `keyword` для `app.traceId`. В Kibana выберите data view `app-logs-*` с временем `@timestamp`. Пример поиска: `app.traceId: "4bf92f3577b34da6a3ce929d0e0e4736" AND app.level: "ERROR"`. Для узлов с контейнерной оболочкой Docker нужен соответствующий parser. Пиковая пропускная способность зависит от размеров событий, буферов, фильтров и скорости приёмника, поэтому сравнивайте агенты на одном наборе входов. [Fluent Bit Kubernetes](https://docs.fluentbit.io/manual/installation/downloads/kubernetes), [выход Elasticsearch](https://docs.fluentbit.io/manual/data-pipeline/outputs/elasticsearch).
 
 ## Q32. Как правильно использовать MDC в многопоточном коде с thread pools?
+
+> [!quiz-input]
+> ```text
+> Spring, SLF4J 2 и Logback. @Async("orderExecutor") вызывается через прокси. Часть задач отправляется через CompletableFuture.runAsync(task) без второго аргумента. Декоратор зарегистрирован только в orderExecutor.
+> ```
 
 В Spring для `@Async` можно назначить конкретный исполнитель по имени. Декоратор снимает карту MDC при постановке задачи и возвращает прежнюю карту рабочего потока при завершении (реализация `withMdc` для SLF4J 2 приведена в Q24).
 
@@ -1236,7 +1292,14 @@ processOrderReactive(order)
 
 В Reactor 3.9 оператор выше по цепочке видит значение, которое подписчик передал через `contextWrite` ниже. Вызов SLF4J 2 добавляет поле к одному событию. Для поиска по полю нужен энкодер с поддержкой пар ключ-значение. При переходе между потоками значение остаётся в контексте подписки. [Примеры контекстного логирования в Reactor](https://projectreactor.io/docs/core/release/reference/faq.html).
 
+`CompletableFuture.runAsync(withMdc(task), executor)` использует указанный исполнитель. Перегрузка без executor использует стандартный исполнитель CompletableFuture, обычно common pool. Декоратор бина `orderExecutor` на него не распространяется. Очередь appender работает с уже созданным событием и не переносит контекст на поток прикладной задачи.
+
 ## Q33. Какие best practices по уровням логирования в production?
+
+> [!quiz-input]
+> ```text
+> Production, Hibernate ORM 6.x. Неожиданный отказ требует расследования, а один ожидаемый отказ обрабатывается штатно. На короткое окно нужно больше деталей без тела запроса, заголовков и значений bind.
+> ```
 
 Уровни в prod — это баланс: слишком много (`DEBUG` включён) — перегрузка диска, Kibana и счёта за хранение; слишком мало — нечем расследовать инцидент. Базовая раскладка: `root=WARN`, ваш код на `INFO`, шумные библиотеки на `WARN`, SQL и `DEBUG` выключены. Плюс типичные ошибки выбора уровня (ожидаемая ситуация под `ERROR`, дорогая конкатенация в `DEBUG`) и динамическая смена уровня через Actuator — чтобы поднять `DEBUG` на время инцидента без редеплоя.
 
@@ -1247,8 +1310,8 @@ processOrderReactive(order)
 | `ERROR` | Необработанная ошибка, требует вмешательства | Exception в бизнес-логике, недоступен DB |
 | `WARN` | Ожидаемая проблема, система деградирует | Retry #3, circuit breaker open, SLA на грани |
 | `INFO` | Ключевые бизнес-события | Заказ создан, платёж подтверждён, сервис запущен |
-| `DEBUG` | Техническая отладка (off в prod) | SQL-запросы, HTTP headers, входящие payload |
-| `TRACE` | Детальный flow (off всегда в prod) | Каждая итерация цикла, байты сетевого пакета |
+| `DEBUG` | Техническая отладка (off в prod) | Имя операции, код ответа, длительность, размер |
+| `TRACE` | Детальный flow (off всегда в prod) | Выбор этапа обработки на тестовых данных |
 
 **Конфигурация по окружениям:**
 ```yaml
@@ -1259,8 +1322,8 @@ logging:
     com.company.app: INFO
     com.company.app.security: WARN
     org.springframework: WARN
-    org.hibernate.SQL: ERROR        # не логировать SQL в prod
-    org.hibernate.type: OFF
+    org.hibernate.SQL: OFF
+    org.hibernate.orm.jdbc.bind: OFF
 
 # application-dev.yml
 logging:
@@ -1268,7 +1331,7 @@ logging:
     root: INFO
     com.company.app: DEBUG
     org.hibernate.SQL: DEBUG
-    org.hibernate.type.descriptor.sql: TRACE
+    org.hibernate.orm.jdbc.bind: TRACE
 ```
 
 **Типичные ошибки:**
@@ -1284,10 +1347,10 @@ catch (EntityNotFoundException e) {
 }
 
 // ПЛОХО: DEBUG с дорогой строковой конкатенацией
-log.debug("Request body: " + requestBody.toString());  // toString() вызывается всегда
+log.debug("Response metadata: " + describeResponse(status, size));
 
-// ХОРОШО: параметризованный вызов (toString() только если уровень активен)
-log.debug("Request body: {}", requestBody);
+// ХОРОШО: параметры из разрешённого набора
+log.debug("Response metadata: status={}, bytes={}", status, size);
 ```
 
 **Динамическое изменение уровня в runtime (Spring Boot Actuator):**
@@ -1303,7 +1366,14 @@ curl http://localhost:8080/actuator/loggers/com.company.app
 
 Это мощный инструмент для расследования инцидентов в production без редеплоя.
 
+YAML рассчитан на Hibernate 6.x. Для Hibernate 5.3 используйте `org.hibernate.type.descriptor.sql` согласно Q17. TRACE для bind-параметров допустим на безопасных тестовых данных. В production даже временный DEBUG использует отобранные метаданные. После окна расследования верните прежнее явное значение или наследуемый уровень по Q22.
+
 ## Q34. (!) Чем Log4j2 async loggers отличаются от Logback AsyncAppender?
+
+> [!quiz-input]
+> ```text
+> Сравните Log4j 2 async logger и Logback AsyncAppender на одинаковом медленном файле. Оба paths ограничены памятью. За короткий всплеск очередь может заполниться, а после него приёмник должен дочитать накопленное.
+> ```
 
 Logback Classic ставит событие в ограниченную очередь `AsyncAppender`. Рабочий поток вызывает вложенный аппендер. В Log4j 2 асинхронный логгер передаёт событие через кольцевой буфер LMAX Disruptor. Для этого в runtime нужна совместимая версия библиотеки Disruptor.
 
@@ -1324,23 +1394,44 @@ Logback Classic ставит событие в ограниченную очер
 
 Буфер помогает пережить короткий всплеск. Если приложение длительно создаёт 12 тысяч событий в секунду, а файл принимает 10 тысяч, запас в 8 тысяч мест при пустом буфере исчерпается примерно за четыре секунды. Дальше результат зависит от политики переполнения. При сравнении реализаций измеряйте задержку вызова логгера, количество реально записанных событий и время опустошения очереди после нагрузки. [Режимы Log4j 2](https://logging.apache.org/log4j/2.x/manual/async.html), [производительность](https://logging.apache.org/log4j/2.x/manual/performance.html).
 
-## Q35. Как работает Spring Boot Logging Auto-configuration?
-
-При старте `Spring Boot` сам определяет, какой бэкенд лежит в classpath, и настраивает его — поэтому логирование «просто работает» без единой строки конфига. Делает это абстракция `LoggingSystem`: она детектит реализацию (`Logback`/`Log4j2`), находит её конфиг-файл и поверх него накатывает свойства из `application.yml` (`logging.level.*`, `logging.file.*`, `logging.pattern.*`). Знание этого порядка важно, чтобы понимать, что чего переопределяет.
-
 ```mermaid
-graph TD
-    START[SpringApplication.run] --> DETECT[LoggingSystem.detect]
-    DETECT --> |logback-classic в classpath| LB[LogbackLoggingSystem]
-    DETECT --> |log4j-core в classpath| L4J[Log4j2LoggingSystem]
-    LB --> INIT[Инициализация logback-spring.xml<br/>или logback.xml]
-    INIT --> PROPS[Применение application.yml<br/>logging.level.*, logging.file.*, logging.pattern.*]
-    PROPS --> PROF[Активация springProfile секций]
+flowchart LR
+    A["Поток приложения Log4j 2"] --> B["Disruptor: async logger"]
+    B --> C["Appender"]
+    D["Поток приложения Logback"] --> E["Очередь AsyncAppender"]
+    E --> F["Вложенный appender"]
 ```
 
-Порядок поиска конфиг-файлов (`Logback`):
-1. `logback-spring.xml` — **рекомендуется**: поддерживает `<springProfile>`, `<springProperty>`
-2. `logback.xml` — стандартный, без Spring-расширений
+Для осмысленного сравнения используйте один тип приёмника и одинаковый формат. На полной очереди отдельно проверяйте ожидание, синхронный маршрут или потерю согласно политике каждого бэкенда. У Logback раннее отбрасывание Q13 может начаться до заполнения.
+
+## Q35. Как работает Spring Boot Logging Auto-configuration?
+
+> [!quiz-input]
+> ```text
+> Boot 3.4.13 с Logback. На classpath есть logback.xml и logback-spring.xml с разными console patterns. В Environment активен профиль prod, задан logging.level.com.example, logging.config отсутствует.
+> ```
+
+В Boot 3.4.13 логирование запускается до создания `ApplicationContext`. На `ApplicationStartingEvent` listener выбирает `LoggingSystem` и подготавливает бэкенд. К `ApplicationEnvironmentPreparedEvent` конфигурационные данные и активные профили уже доступны через `Environment`.
+
+```mermaid
+flowchart TD
+    A["ApplicationStartingEvent: выбор LoggingSystem"] --> E["ApplicationEnvironmentPreparedEvent: профили доступны"]
+    E --> C{"Задан logging.config?"}
+    C -->|Да| D["Явно указанный файл"]
+    C -->|Нет| S{"Есть стандартный файл Logback?"}
+    S -->|Да| F["Обычная конфигурация Logback"]
+    S -->|Нет| P{"Есть файл с суффиксом -spring?"}
+    P -->|Да| G["Spring-конфигурация с активными профилями"]
+    P -->|Нет| H["Дефолты Boot"]
+    D --> L["Уровни logging.level"]
+    F --> L
+    G --> L
+    H --> L
+```
+
+При явном `logging.config` конвенции поиска обходятся. Иначе Boot сначала учитывает обычную конфигурацию Logback. Если она уже применена и нет отдельного `LogFile`, Boot переинициализирует её. Только при отсутствии обычного файла Boot ищет вариант `-spring`. Если оба файла на classpath, сам по себе суффикс `-spring` не даёт приоритета. Используйте единственный `logback-spring.xml`, когда нужны `springProfile` или `springProperty`. [AbstractLoggingSystem 3.4.13](https://github.com/spring-projects/spring-boot/blob/v3.4.13/spring-boot-project/spring-boot/src/main/java/org/springframework/boot/logging/AbstractLoggingSystem.java), [LoggingApplicationListener 3.4.13](https://github.com/spring-projects/spring-boot/blob/v3.4.13/spring-boot-project/spring-boot/src/main/java/org/springframework/boot/context/logging/LoggingApplicationListener.java).
+
+`logging.level.*` меняет уровни указанных логгеров. `logging.file.*`, `logging.pattern.*`, `logging.charset.*` и `logging.structured.format.*` задают значения для стандартных конфигураций и для кастомных компонентов, которые явно используют соответствующие свойства. Они не переписывают произвольный appender.
 
 Ключевые свойства `application.yml`:
 
@@ -1382,56 +1473,46 @@ logging:
       console: logstash
 ```
 
-При старте `Spring Boot` выводит `[main]` логи до инициализации вашего конфига — это нормально; после загрузки `ApplicationContext` используется ваш конфиг.
-
 ## Q36. Что такое ECS Layout и зачем он нужен?
 
-`ECS` (Elastic Common Schema) — это согласованный словарь имён полей от Elastic: `log.level`, `service.name`, `trace.id` и т.д. `ECS Layout` пишет логи сразу в этих именах. Зачем: при кастомном формате (`LogstashEncoder`) имена полей вы придумываете сами, и готовые дашборды Kibana с ними не работают. С `ECS` логи из коробки совместимы с `Kibana Discover` и, главное, `Elastic APM` автоматически связывает их с трейсами по общему `trace.id` — лог и трейс одного запроса оказываются рядом.
+> [!quiz-input]
+> ```text
+> В Elasticsearch требуется поиск по log.level и service.name сразу по нескольким приложениям. В одном событии есть активная трасса, второе создано при старте вне трассы. ECS encoder и хранилище трасс настраиваются отдельно.
+> ```
 
-```json
-{
-  "@timestamp": "2026-04-13T12:00:00.123Z",
-  "log.level": "ERROR",
-  "log.logger": "com.myapp.service.OrderService",
-  "message": "Order processing failed",
-  "service.name": "order-service",
-  "service.version": "1.2.3",
-  "service.environment": "prod",
-  "trace.id": "4bf92f3577b34da6a3ce929d0e0e4736",
-  "span.id": "00f067aa0ba902b7",
-  "error.type": "com.myapp.exception.PaymentException",
-  "error.message": "Payment gateway timeout",
-  "error.stack_trace": "..."
-}
-```
-
-Настройка с `ecs-logging-java`:
-
-```groovy
-// build.gradle
-implementation 'co.elastic.logging:logback-ecs-encoder:1.6.0'
-```
+ECS определяет имена и смысл полей, например `log.level`, `service.name` и `trace.id`. Для Logback ниже выбран `co.elastic.logging:logback-ecs-encoder:1.6.0`. Пример запускается с Logback 1.5.34. Дополнительные MDC-поля появляются под своими именами, поэтому для ECS имя задаёт инструментирование или явно согласованное преобразование на входе.
 
 ```xml
-<!-- logback-spring.xml -->
-<appender name="ECS_CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
-    <encoder class="co.elastic.logging.logback.EcsEncoder">
-        <serviceName>${APP_NAME:-unknown}</serviceName>
-        <serviceVersion>${APP_VERSION:-0.0.0}</serviceVersion>
-        <serviceEnvironment>${SPRING_PROFILES_ACTIVE:-dev}</serviceEnvironment>
-        <includeOrigin>false</includeOrigin>
-    </encoder>
-</appender>
+<configuration>
+    <appender name="ECS" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder class="co.elastic.logging.logback.EcsEncoder">
+            <serviceName>order-service</serviceName>
+            <serviceVersion>1.2.3</serviceVersion>
+            <serviceEnvironment>prod</serviceEnvironment>
+            <includeOrigin>false</includeOrigin>
+        </encoder>
+    </appender>
+    <root level="INFO"><appender-ref ref="ECS"/></root>
+</configuration>
 ```
 
-Преимущества `ECS` перед кастомным `LogstashEncoder`:
-- Автоматически совместим с готовыми `Kibana` дашбордами
-- `Elastic APM` автоматически коррелирует логи с трейсами через `trace.id`
-- Стандарт полей — меньше сюрпризов при смене сервисов
+Проекции выходных документов для записи с MDC `trace.id` и записи без трассы:
+
+```json
+{"log.level":"INFO","log.logger":"orders.Worker","message":"Order accepted","service.name":"order-service","trace.id":"4bf92f3577b34da6a3ce929d0e0e4736"}
+{"log.level":"INFO","log.logger":"orders.Worker","message":"Worker ready","service.name":"order-service"}
+```
+
+Если Micrometer отдаёт ключ `traceId`, согласуйте преобразование `traceId` → `trace.id` отдельно. Аналогично для `spanId` и `span.id`. В примере ключ с точкой уже установлен источником. Автоматическое сопоставление в Elastic требует индексированного лога с нужным mapping, сохранённой трассы с тем же ID и доступных представлений. При unsampled trace поиск по логам ещё возможен, даже если соответствующего span в хранилище нет. [Elastic APM log correlation](https://www.elastic.co/docs/reference/apm/agents/java/logs).
 
 ## Q37. Как тестировать логирование с MemoryAppender в unit-тестах?
 
-Логи — такая же часть поведения, как возвращаемое значение, и их стоит проверять тестами: что критичное событие залогировано на нужном уровне (Q33) и что чувствительные данные туда **не** попали (Q15). Приём — подцепить к логгеру in-memory аппендер (`MemoryAppender` на базе `ListAppender`), который копит события в список, и затем ассертить их содержимое. Для unit-теста класса берут `MemoryAppender`, для интеграционного с проверкой реального формата — `OutputCaptureExtension`.
+> [!quiz-input]
+> ```text
+> Java 21, Logback Classic. Тест должен проверить одну запись на уровне INFO. Дополнительно есть требование, чтобы синтетический маркер чувствительного поля отсутствовал в реальном выводе. У класса до теста может быть унаследованный уровень.
+> ```
+
+Логи – такая же часть поведения, как возвращаемое значение, и их стоит проверять тестами: что критичное событие залогировано на нужном уровне (Q33) и что чувствительные данные туда **не** попали (Q15). Приём – подцепить к логгеру in-memory аппендер (`MemoryAppender` на базе `ListAppender`), который копит события в список, и затем ассертить их содержимое. В unit-тесте проверяйте свойства события. Для свойств закодированного вывода нужна отдельная проверка с активной конфигурацией.
 
 **Реализация `MemoryAppender`:**
 
@@ -1503,17 +1584,6 @@ class PaymentServiceLoggingTest {
     }
 
     @Test
-    void shouldNotLogCreditCardNumber() {
-        paymentService.processPayment(requestWithCard("4111111111111111"));
-
-        boolean cardInLogs = memoryAppender.list.stream()
-            .anyMatch(e -> e.getFormattedMessage().contains("4111111111111111"));
-        assertThat(cardInLogs)
-            .as("Credit card number should not appear in logs")
-            .isFalse();
-    }
-
-    @Test
     void shouldLogErrorOnGatewayFailure() {
         doThrow(new GatewayException("timeout")).when(gateway).charge(any());
 
@@ -1525,28 +1595,53 @@ class PaymentServiceLoggingTest {
 }
 ```
 
-**Альтернатива: `@SpringBootTest` + `OutputCaptureExtension`:**
+**Проверка реального вывода.** `ListAppender` проверяет объект события. Для теста JSON включите ту же конфигурацию encoder и те же правила фильтрации полей, что в проверяемом окружении. Например, тестовый профиль Boot 3.4.13 активирует ConsoleAppender с LogstashEncoder 8.1 из Q29 и пишет в stdout. Синтетический маркер подставьте в проверяемое чувствительное входное поле.
 
 ```java
 @SpringBootTest
+@ActiveProfiles("json-test")
 @ExtendWith(OutputCaptureExtension.class)
 class OrderServiceIntegrationLoggingTest {
+    @Autowired OrderService orderService;
+    private final ObjectMapper json = new ObjectMapper();
 
     @Test
-    void shouldWriteOrderCreatedAtInfo(CapturedOutput output) {
-        orderService.createOrder(new OrderRequest("user-1", 99.99));
+    void emitsOneSafeOrderEvent(CapturedOutput output) throws Exception {
+        String testSecret = "synthetic-sensitive-227";
+        orderService.createOrder(new OrderRequest("order-fixture-17", testSecret));
 
-        // Проверяем два фрагмента консольного вывода
-        assertThat(output.getOut())
-            .contains("\"level\":\"INFO\"")
-            .contains("\"message\":\"Order created\"");
+        List<JsonNode> matching = new ArrayList<>();
+        for (String line : output.getOut().lines().toList()) {
+            if (line.stripLeading().startsWith("{")) {
+                JsonNode event = json.readTree(line);
+                if ("order-fixture-17".equals(event.path("orderId").asText())) {
+                    matching.add(event);
+                }
+            }
+        }
+        assertThat(matching).hasSize(1);
+        JsonNode event = matching.getFirst();
+        assertThat(event.path("level").asText()).isEqualTo("INFO");
+        assertThat(event.path("message").asText()).isEqualTo("Order created");
+        assertThat(event.toString()).doesNotContain(testSecret);
+        assertThat(output.getAll()).doesNotContain(testSecret);
     }
 }
 ```
 
-`MemoryAppender` — для unit-тестов отдельного класса; `OutputCaptureExtension` — для интеграционных тестов с проверкой реального формата вывода.
+Фикстура Java 21 предполагает, что сервис добавляет `orderId` в событие как отдельное поле. Профиль включает синхронный console appender. Асинхронному выводу перед проверкой нужен наблюдаемый сигнал записи. Аналогичный тест ветки отказа подставляет отдельные маркеры в MDC, дополнительные поля и причину исключения, если эти каналы участвуют в записи. При нескольких приёмниках проверяйте каждый фактически закодированный выход. В unit-тесте `getLevel()` может вернуть `null`: его восстановление возвращает наследование. [ListAppender](https://logback.qos.ch/apidocs/ch.qos.logback.core/ch/qos/logback/core/read/ListAppender.html), [OutputCaptureExtension](https://docs.spring.io/spring-boot/3.4/api/java/org/springframework/boot/test/system/OutputCaptureExtension.html).
 
 ## Q38. Как использовать StructuredArguments для обогащения JSON-логов?
+
+> [!quiz-input]
+> ```java
+> // Java 21. LogstashEncoder 8.1 со стандартными провайдерами; INFO включён.
+> // value(...) и keyValue(...) из StructuredArguments, append(...) из Markers.
+> log.info("Order {}", value("orderId", 12345));
+> log.info("Order {}", keyValue("orderId", 12345));
+> log.info(append("orderId", 12345), "Order created");
+> // Сравните JSON-поле orderId и строку message для каждого вызова.
+> ```
 
 С помощью `StructuredArguments` из logstash-logback-encoder в отдельное событие можно добавить поля, по которым потом удобно искать и группировать записи. Для обычного `LogstashEncoder` оба вызова ниже добавляют JSON-поле `orderId` со значением `12345`. Различие видно в поле `message`. [Примеры StructuredArguments](https://github.com/logfellow/logstash-logback-encoder#event-specific-custom-fields)
 
@@ -1566,6 +1661,11 @@ log.info(append("orderId", 12345), "Order created");
 
 ## Q39. Как работает Log4j2 garbage-free logging?
 
+> [!quiz-input]
+> ```text
+> Log4j Core обслуживает интенсивный поток. Сравниваются одинаковые layout, appender и нагрузка. В одном вызове два готовых String, в другом вызов order.toJson() стоит в аргументе логгера.
+> ```
+
 При интенсивной записи логов временные объекты могут увеличить нагрузку на GC. В установившемся режиме Log4j Core переиспользует объекты через `ThreadLocal`, а совместимый layout может кодировать событие прямо в буфер appender. Эффект зависит от всей цепочки, включая код вызывающей стороны.
 
 ```java
@@ -1580,6 +1680,11 @@ logger.info("User {} placed order {}", userId, orderId);
 Чтобы оценить выигрыш, сравните профили аллокаций на одинаковой нагрузке после прогрева. Сохраните тот же layout, набор полей и приёмник. Для RollingFileAppender отдельно измерьте интервал ротации: у архивирования другой профиль аллокаций. [Руководство Log4j по garbage-free logging](https://logging.apache.org/log4j/2.x/manual/garbagefree.html)
 
 ## Q40. Как настроить Graylog / GELF для приёма логов из Java?
+
+> [!quiz-input]
+> ```text
+> Java с logback-gelf 6.0.1. На Graylog доступен GELF UDP input на 12201. Нужно согласовать транспорт и проверить обязательные поля и время события. Перед сетевым appender есть очередь в памяти.
+> ```
 
 `Graylog` — альтернатива ELK/EFK для централизованного логирования с поддержкой GELF. Спецификация GELF 1.1 требует поля `version`, `host` и `short_message`. Клиенту стоит передавать `timestamp` в секундах Unix с дробной частью. Без него Graylog подставляет время приёма. При задержке доставки на минуту это сдвинет событие на графике. [Спецификация GELF](https://go2docs.graylog.org/current/getting_in_log_data/gelf_format.html).
 
@@ -1605,17 +1710,12 @@ implementation 'de.siegmar:logback-gelf:6.0.1'
     <graylogHost>graylog.internal</graylogHost>
     <graylogPort>12201</graylogPort>
 
-    <layout class="de.siegmar.logbackgelf.GelfLayout">
+    <encoder class="de.siegmar.logbackgelf.GelfEncoder">
         <includeRawMessage>false</includeRawMessage>
         <includeLevelName>true</includeLevelName>
-        <includeMdcData>true</includeMdcData>
-
-        <!-- Статические поля -->
-        <staticField class="de.siegmar.logbackgelf.PatternGelfMessageAssembler$StaticField">
-            <name>service</name>
-            <value>${APP_NAME:-unknown}</value>
-        </staticField>
-    </layout>
+        <includeMdcData>false</includeMdcData>
+        <staticField>service:${APP_NAME:-orders}</staticField>
+    </encoder>
 </appender>
 
 <!-- Очередь в памяти ограничивает ожидание вызывающего потока. -->
@@ -1641,9 +1741,14 @@ implementation 'de.siegmar:logback-gelf:6.0.1'
 | Потеря данных | Возможна при UDP | Буферизация на агенте |
 | Настройка | Проще | Гибче |
 
-Рекомендация для production: TCP `GELF` + async appender; UDP — только если потеря допустима.
+UDP подходит для потока, где допустимы потери датаграмм. TCP уменьшает потери на транспортном участке при работающем соединении. Он не подтверждает успешную индексацию. При `neverBlock=true` полная очередь перед любым транспортом может потерять событие. Аварийное завершение также уничтожает очередь в памяти. Для чувствительных данных ограничьте поля ещё до encoder. [logback-gelf 6.0.1](https://repo.maven.apache.org/maven2/de/siegmar/logback-gelf/6.0.1/logback-gelf-6.0.1-sources.jar).
 
 ## Q41. Что такое Log Appender для Kafka и когда его применять?
+
+> [!quiz-input]
+> ```text
+> Индексация и аналитика читают один топик в независимых группах. RF=3, min.insync.replicas=2, producer acks=all. Рассмотрите сбой отправки и восстановление отстающего потребителя в пределах retention.
+> ```
 
 Kafka appender публикует событие в топик. Группа индексации и группа аналитики могут читать один поток независимо. Отставший потребитель догонит поток, пока нужные записи хранятся на брокере.
 
@@ -1654,7 +1759,7 @@ graph LR
     TOPIC --> ANALYTICS[Analytics consumer]
 ```
 
-Предположим, producer отправил запись и сразу потерял соединение. При `acks=0` он не ждёт ответа брокера. С `acks=1` достаточно подтверждения лидера, который может выйти из строя до репликации. С `acks=all` лидер ждёт подтверждения от текущих синхронных реплик. Например, при факторе репликации 3 и `min.insync.replicas=2` запись с `acks=all` получит ошибку, если в ISR останется только одна реплика. Приложение должно обработать окончательную ошибку отправки, в том числе при асинхронной доставке. [Kafka producer configs](https://kafka.apache.org/41/configuration/producer-configs/#producerconfigs_acks)
+Предположим, producer отправил запись и сразу потерял соединение. При `acks=0` он не ждёт ответа брокера. С `acks=1` достаточно подтверждения лидера, который может выйти из строя до репликации. С `acks=all` лидер ждёт подтверждения от текущих синхронных реплик. Например, при факторе репликации 3 и `min.insync.replicas=2` запись с `acks=all` получит ошибку, если в ISR останется только одна реплика. В Log4j 2 Kafka Appender `syncSend=true` ждёт результата отправки в пределах настроек. При исчерпании времени ожидания appender получает ошибку, а её видимость для вызывающего кода зависит от `ignoreExceptions` и окружающих appenders. При `syncSend=false` финальный сбой видит callback транспорта и фиксирует через Status Logger. Успешный возврат из вызова логирования не подтверждает публикацию. Настройте отдельное наблюдение за ошибками транспорта и исключите записи Kafka-клиента из маршрута в тот же Kafka appender. [Kafka producer configs](https://kafka.apache.org/41/configuration/producer-configs/#producerconfigs_acks)
 
 Файловый appender, подключённый к корневому логгеру вместе с Kafka appender, пишет каждое принятое событие. Чтобы восстановить пропущенные записи из файла, нужен процесс, который дочитывает сохранённые данные и учитывает повторы.
 
@@ -1662,7 +1767,14 @@ graph LR
 
 ---
 
+[Log4j Kafka Appender](https://logging.apache.org/log4j/2.x/manual/appenders/message-queue.html#KafkaAppender).
+
 ## Q42. (!) Что такое нативное структурированное логирование в Spring Boot 3.4 (`logging.structured.format`)?
+
+> [!quiz-input]
+> ```text
+> Spring Boot 3.4.13 со стандартной настройкой Logback. Нужен ECS в консоли и файле. Изначально путь файла не задан. Рассмотрите отдельно вариант со своим XML.
+> ```
 
 `Spring Boot 3.4` встроил структурированное логирование прямо в фреймворк — без сторонних энкодеров вроде `LogstashEncoder` (см. Q10). Достаточно property:
 
@@ -1687,6 +1799,8 @@ logging.structured.json.add.corpname=mycorp
 При стандартной конфигурации Boot применяет выбранный формат к указанному приёмнику. Для записи в файл задайте также `logging.file.name` или `logging.file.path`. Если приложение определяет appenders в собственном XML, в них нужно подключить структурированный encoder или layout и передать соответствующий формат. Для собственного формата можно реализовать `StructuredLogFormatter`. [Руководство Spring Boot](https://docs.spring.io/spring-boot/reference/features/logging.html#features.logging.structured)
 
 ---
+
+Свойство `logging.structured.json.add.corpname=mycorp` в примере дописывает строковое поле `"corpname":"mycorp"` в JSON стандартного форматтера. Для ECS имя сервиса берётся из отдельного свойства `logging.structured.ecs.service.name`. MDC добавляется под исходными именами; для `trace.id` вместо `traceId` настройте переименование или соответствующий источник.
 
 ## See also
 
