@@ -156,11 +156,20 @@ graph TD
 
 Несмотря на похожие имена, это разные вещи: `throw` (действие) выбрасывает исключение прямо сейчас, а `throws` (декларация) лишь объявляет в сигнатуре, что метод может его выбросить.
 
-**`throws`** — объявляет в сигнатуре метода, что он может выбросить исключение. Обязывает вызывающий код обрабатывать checked-исключения:
+**`throws`** объявляет в сигнатуре метода, что он может выбросить исключение. Вызывающий код должен перехватить объявленное checked-исключение или объявить его передачу дальше:
 
 ```java
 public void readFile(String path) throws IOException {
     Files.readAllBytes(Path.of(path));
+}
+```
+
+В одном объявлении можно перечислить несколько типов.
+
+```java
+void load(String path) throws IOException, SQLException {
+    readFile(path);
+    saveToDatabase(); // Метод объявляет throws SQLException.
 }
 ```
 
@@ -180,32 +189,28 @@ public void setAge(int age) {
 | Где используется | В теле метода | В сигнатуре метода |
 | Что принимает | Объект исключения | Класс(ы) исключений |
 | Количество | Одно исключение | Несколько через запятую |
-| Обязательность | Программист решает | Компилятор требует для checked |
+| Обязательность | Программист решает | Нужен для checked-выброса наружу, если подходящий обработчик внутри метода отсутствует |
 
 ## Q3. Как обработать `Exception` с помощью `try-catch-finally`?
 
-Код, способный выбросить исключение, оборачивают в `try`, ошибку ловят в `catch`, а гарантированную очистку выполняют в `finally`. `try` локализует опасный участок, `catch` реагирует на конкретный тип ошибки, `finally` выполняется всегда — независимо от того, было исключение или нет:
-
 ```java
 try {
-    // «Защищённый» код, который может выбросить исключение
     String content = Files.readString(Path.of("config.yml"));
 } catch (NoSuchFileException ex) {
-    // Обработка конкретного типа
     log.warn("Файл конфигурации не найден, используем значения по умолчанию", ex);
 } catch (IOException ex) {
-    // Обработка более общего типа
     log.error("Ошибка чтения конфигурации", ex);
 } finally {
-    // Выполняется ВСЕГДА — и при нормальном выходе, и при исключении
     log.info("Попытка чтения конфигурации завершена");
 }
 ```
 
+При завершении `try` по правилам языка `finally` выполняется после подходящего `catch`, если такой обработчик был вызван. Это распространяется на нормальный выход, `return` и неперехваченное исключение. Принудительное завершение JVM может прервать выполнение.
+
 Правила:
-- Блок `try` обязателен; `catch` и `finally` — хотя бы один из двух
+- У обычного `try` должен быть хотя бы один `catch` или `finally`. У `try-with-resources` с объявленным ресурсом оба блока могут отсутствовать.
 - Блоки `catch` проверяются последовательно — **дочерний тип должен стоять раньше родительского**, иначе ошибка компиляции
-- `finally` выполняется даже при `return` внутри `try` или `catch`
+- В `try-finally` код очистки пишут вручную. Для `AutoCloseable` конструкция `try-with-resources` сама вызывает `close()` и обрабатывает сбой закрытия по правилам Q13.
 
 ## Q4. Как поймать несколько `Exceptions`?
 
@@ -214,6 +219,9 @@ try {
 **1. Несколько блоков `catch`** (порядок от более специфичного к общему):
 
 ```java
+// Jackson 2.x, com.fasterxml.jackson.core.JsonParseException.
+// parseAndSave объявляет IOException и SQLException.
+// Этот фрагмент находится в методе с throws SQLException.
 try {
     parseAndSave(data);
 } catch (JsonParseException ex) {
@@ -240,24 +248,18 @@ try {
 try {
     riskyOperation();
 } catch (Exception ex) {
-    // Перехватывает ВСЁ, включая непредвиденные RuntimeException
+    // Перехватывает Exception и его подтипы, включая RuntimeException.
     log.error("Неожиданная ошибка", ex);
 }
 ```
+
+Фрагменты выполняются в методе, который объявляет оставшиеся checked-типы из `parseAndSave`. В Jackson 3 семейство `tools.jackson.core.JacksonException` стало unchecked, поэтому указанное родство с `IOException` относится к Jackson 2.x.
 
 В `multi-catch` типы не могут быть связаны наследованием — `catch (IOException | FileNotFoundException ex)` не скомпилируется, т.к. `FileNotFoundException` — подкласс `IOException`.
 
 ## Q5. (!) В чём разница между `Checked` и `Unchecked Exception`?
 
-В условии сравните компиляцию этих двух методов. Первый при чтении может выбросить `IOException`, второй при таком аргументе выбрасывает `NullPointerException`. В первом методе нужно обработать или объявить `IOException`. Второй метод компилируется и при вызове выбрасывает исключение.
-
-| Критерий | `Checked Exception` | `Unchecked Exception` |
-|----------|--------------------|-----------------------|
-| Наследование | `Throwable` и его подклассы вне веток `RuntimeException` и `Error` | `RuntimeException` и `Error` с их подклассами |
-| Проверка компилятором | Да — обязательно `try-catch` или `throws` | Нет — обработка опциональна |
-| Типичная причина | Внешние условия (I/O, сеть, БД) | Ошибки программирования (логика, валидация) |
-| Примеры | `IOException`, `SQLException`, `ClassNotFoundException` | `NullPointerException`, `IllegalArgumentException`, `ArrayIndexOutOfBoundsException` |
-| Восстановимость | Определяется конкретной ошибкой и контрактом | Тоже определяется конкретной ошибкой и контрактом |
+Оцените компиляцию каждого метода отдельно. Затем определите поведение скомпилированного метода при вызове.
 
 ```java
 void readConfig() {
@@ -268,6 +270,16 @@ void process() {
     Objects.requireNonNull(null);
 }
 ```
+
+`readConfig` требует обработать или объявить `IOException`. `process` компилируется и при вызове выбрасывает `NullPointerException`.
+
+| Критерий | `Checked Exception` | `Unchecked Exception` |
+|----------|--------------------|-----------------------|
+| Наследование | `Throwable` и его подклассы вне веток `RuntimeException` и `Error` | `RuntimeException` и `Error` с их подклассами |
+| Проверка компилятором | Да — обязательно `try-catch` или `throws` | Нет — обработка опциональна |
+| Типичная причина | Внешние условия (I/O, сеть, БД) | Ошибки программирования (логика, валидация) |
+| Примеры | `IOException`, `SQLException`, `ClassNotFoundException` | `NullPointerException`, `IllegalArgumentException`, `ArrayIndexOutOfBoundsException` |
+| Восстановимость | Определяется конкретной ошибкой и контрактом | Тоже определяется конкретной ошибкой и контрактом |
 
 На собеседовании важно упомянуть дискуссию о checked exceptions: многие фреймворки (включая `Spring`) предпочитают unchecked-исключения для снижения boilerplate-кода. В `Kotlin`, например, checked exceptions вообще отсутствуют (подробнее в [вопросах по Kotlin Exceptions](../kotlin/kotlin-exceptions-interview.md)).
 
@@ -285,8 +297,8 @@ void process() {
 Основные `Error`:
 - **`OutOfMemoryError`** — JVM не может выделить память, `GC` не помогает
 - **`StackOverflowError`** — переполнение стека (глубокая рекурсия)
-- **`NoClassDefFoundError`** — класс был доступен при компиляции, но не найден в runtime
-- **`ExceptionInInitializerError`** — исключение в статическом инициализаторе
+- **`NoClassDefFoundError`** означает, что JVM не смогла получить определение класса, или что класс уже помечен ошибочным после неудачной инициализации. Во втором случае следующая попытка инициализации завершится этим типом.
+- При первой неудачной инициализации выброшенный `Error` передаётся как есть. Другой `Throwable` JVM оборачивает в `ExceptionInInitializerError`, если может выделить объект обёртки.
 - **`UnsupportedClassVersionError`** — `.class` файл скомпилирован более новой версией Java
 
 ```java
@@ -317,7 +329,7 @@ public Order processOrder(OrderRequest request) {
         return repository.save(mapToOrder(request));
     } catch (DataAccessException ex) {
         throw new OrderProcessingException(
-            "Не удалось сохранить заказ: " + request.getId(), ex  // ex — cause
+            "Не удалось сохранить заказ: " + request.getId(), ex
         );
     }
 }
@@ -380,19 +392,19 @@ public class PaymentException extends RuntimeException {
 }
 ```
 
-Правило выбора базового класса: если вызывающий код **может и должен** восстановиться — наследовать от `Exception` (checked). Если это ошибка программиста или невосстановимая ситуация — от `RuntimeException` (unchecked).
+Выбирайте checked-тип, если контракт API должен обязать клиента **обработать или объявить** этот сбой. Возможность восстановления помогает принять решение. Unchecked-тип тоже можно обработать, если клиенту известна подходящая реакция.
 
 ## Q11. Каковы преимущества механизма `Exceptions`?
 
-Исключения отделяют «что делаем» от «что делать при ошибке» и не дают ошибке потеряться. Конкретные преимущества:
+Исключения отделяют «что делаем» от «что делать при ошибке». Конкретные преимущества:
 
 1. **Разделение логики и обработки ошибок** — основной код не засорён проверками возвращаемых кодов
 2. **Распространение по стеку вызовов** — исключение автоматически поднимается до обработчика, не нужно передавать вручную
 3. **Группировка по типам** — можно ловить `IOException` для всех I/O-ошибок, а не каждую по отдельности
-4. **Обязательность обработки** — для checked-исключений компилятор гарантирует, что ошибка не проигнорирована
+4. **Проверка контракта**. Для checked-выброса требуется подходящий `catch` или объявление в `throws`.
 5. **Информативность** — объект исключения несёт message, cause, stack trace
 
-В отличие от подхода с кодами ошибок (как в C), механизм исключений Java предотвращает ситуацию, когда ошибка «тихо проглатывается».
+Компилятор проверяет наличие обработчика или декларации. Пустой `catch (IOException ignored) {}` вокруг вызова, объявляющего `throws IOException`, компилируется и может скрыть сбой.
 
 ## Q12. (!) Что такое `try-with-resources` и как он работает?
 
@@ -455,7 +467,7 @@ try (var resource = new FaultyResource()) {
 }
 ```
 
-В примере наружу выходит исключение с сообщением «Ошибка в doWork». Исключение «Ошибка в close» доступно через `getSuppressed()`. Попытка закрытия выполняется для успешно инициализированного ненулевого ресурса.
+В примере наружу выходит исключение с сообщением «Ошибка в doWork». Исключение «Ошибка в close» доступно через `getSuppressed()`. Попытка закрытия выполняется для успешно инициализированного ненулевого ресурса. Здесь два разных объекта. Если тело и `close()` выбрасывают один и тот же экземпляр, вызов `addSuppressed` с самим собой бросит `IllegalArgumentException`.
 
 Доступ к suppressed:
 
@@ -474,32 +486,38 @@ try {
 
 ## Q14. Что такое `addSuppressed()` и `getSuppressed()`?
 
-Это методы класса `Throwable` для работы с подавленными (suppressed) исключениями — побочными ошибками, которые возникли уже на фоне основной и которые нельзя бросить, не потеряв главную:
+```text
+Ресурсы уже инициализированы, порядок попыток закрытия задан списком.
+R1.close() бросает AssertionError E со включённым suppression.
+R2.close() бросает тот же объект E.
+R3.close() бросает отдельный IOException F.
+Ручная очистка должна попытаться закрыть каждый ресурс. Ошибку E нужно
+передать наружу как причину обёртки. Где искать дополнительный сбой F?
+```
 
-- `addSuppressed(Throwable)` — прикрепляет подавленное исключение к текущему
-- `getSuppressed()` — возвращает массив `Throwable[]` всех подавленных исключений
-
-JVM вызывает их автоматически в `try-with-resources` (когда `close()` бросает исключение поверх основного). В своём коде они нужны, когда вы вручную освобождаете несколько ресурсов и не хотите потерять ни одной ошибки закрытия:
+`addSuppressed(Throwable)` присоединяет побочную ошибку к выбранному объекту, а `getSuppressed()` читает его список. В трансляции `try-with-resources` при сбое закрытия на фоне основной ошибки вызывается `addSuppressed`. Чтение списка выполняет прикладной код или средство диагностики.
 
 ```java
-public void closeAll(List<AutoCloseable> resources) {
+static void closeAll(List<AutoCloseable> resources) {
     Throwable primary = null;
     for (AutoCloseable resource : resources) {
         try {
             resource.close();
-        } catch (Exception ex) {
+        } catch (Throwable failure) {
             if (primary == null) {
-                primary = ex;
-            } else {
-                primary.addSuppressed(ex); // не теряем ошибки при close
+                primary = failure;
+            } else if (primary != failure) {
+                primary.addSuppressed(failure);
             }
         }
     }
     if (primary != null) {
-        throw new RuntimeException("Ошибка при закрытии ресурсов", primary);
+        throw new RuntimeException("Ошибка закрытия ресурсов", primary);
     }
 }
 ```
+
+Это политика учебной границы очистки. Метод принимает список ненулевых ресурсов в порядке закрытия и пытается завершить обход после каждого сбоя, включая `Error`. Повтор того же объекта не добавляет новой информации. Проверка идентичности защищает от self-suppression. В заданной трассе `wrapper.getSuppressed()` пуст, а `wrapper.getCause().getSuppressed()` содержит `F`. При отключённом suppression список причины останется пустым. При критическом отказе среды даже диагностика и следующие попытки закрытия могут оказаться невозможными.
 
 ## Q15. (!) Как выбросить `Exception` внутри лямбда-выражения?
 
@@ -552,6 +570,8 @@ files.forEach(unchecked(path -> Files.readString(path)));
 ```
 
 3. **Sneaky throws** (трюк со стиранием типов — см. Q18)
+
+Для `Consumer<Path>` компилятор отклонит и `path -> Files.readString(path)`, и `Files::readString`. Если цель имеет метод `void accept(Path path) throws IOException`, обе формы допустимы. Проверяется `throws` целевого метода.
 
 Подробнее о лямбдах — в [вопросах по Java 8](java-8-interview.md).
 
@@ -666,7 +686,7 @@ public class OrderNotFoundException extends RuntimeException {
 
 ## Q20. Когда использовать `RuntimeException` vs checked `Exception`?
 
-Эмпирическое правило: спросите себя, **может ли и обязан ли вызывающий код осмысленно отреагировать на ошибку прямо здесь**. Если да (повторить, взять fallback) — checked, заставляющий обработать. Если нет (это баг или ситуация, которую на месте всё равно не починить) — unchecked.
+Выбирайте checked-тип, если контракт должен потребовать от вызывающего кода **обработать или объявить** сбой. Возможная реакция клиента, например повтор операции или fallback, помогает обосновать выбор. Unchecked-тип подходит, когда такой обязанности на уровне компиляции нет.
 
 | Критерий | Checked `Exception` | `RuntimeException` |
 |----------|---------------------|--------------------|
@@ -675,7 +695,7 @@ public class OrderNotFoundException extends RuntimeException {
 | Тренд индустрии | Реже в новых API | Чаще — `Spring`, `Hibernate`, `Kotlin` |
 | `throws` в сигнатуре | Обязательно | Нет |
 
-Современная практика (особенно в `Spring`-экосистеме): почти все доменные исключения — **unchecked**. Checked используются только для ситуаций, где вызывающий код **обязан** принять решение (повторить, использовать fallback и т.д.).
+В Spring многие доменные исключения имеют тип **unchecked**. Клиент checked-API может передать сбой дальше через `throws`. Выбор типа сам по себе ничего не говорит о безопасности повтора.
 
 ## Q21. (!) Как правильно проектировать иерархию исключений?
 
@@ -688,28 +708,40 @@ public class OrderNotFoundException extends RuntimeException {
    - `IllegalArgumentException` — невалидный аргумент
    - `IllegalStateException` — объект в неправильном состоянии
    - `UnsupportedOperationException` — операция не поддерживается
-   - `NullPointerException` — аргумент `null` (с Java 14 — информативное сообщение)
+   - `NullPointerException` при нарушении требования к ненулевой ссылке
 5. **Не создавать исключение на каждую ошибку** — группировать по смыслу, иначе иерархия раздувается и теряет ценность
 6. **Именование**: `<Причина>Exception` — `OrderNotFoundException`, `PaymentDeclinedException`
 
+Helpful NPE появились в HotSpot JDK 14 и включены по умолчанию с JDK 15. Это касается подходящих исключений, созданных JVM. У явного `Objects.requireNonNull` действуют его собственные перегрузки для сообщения.
+
 Типичный шаблон — абстрактный базовый класс домена и конкретные подтипы под него. Тогда вызывающий код выбирает уровень детализации сам: ловит конкретный подтип, если умеет его обработать отдельно, либо общий предок — для единообразной реакции на любую ошибку домена.
 
-```java
-// Хорошая иерархия для платёжной системы
-public abstract class PaymentException extends RuntimeException { ... }
-public class PaymentDeclinedException extends PaymentException { ... }
-public class PaymentTimeoutException extends PaymentException { ... }
-public class InsufficientFundsException extends PaymentException { ... }
+```text
+PaymentException имеет подтипы PaymentDeclinedException,
+InsufficientFundsException и PaymentTimeoutException.
+Declined и InsufficientFunds означают окончательный отказ этой операции.
+Timeout означает, что ответ потерян: деньги уже могли списать.
+До первого запроса сохранён идентификатор операции. Провайдер позволяет
+проверить состояние по нему. Для одинаковых запросов с одним ключом
+дедупликация действует только в документированном окне провайдера.
+Как различить реакцию клиента на эти сбои?
+```
 
-// Вызывающий код может ловить как конкретные, так и общий PaymentException
+```java
 try {
-    paymentService.charge(order);
+    paymentService.charge(operation); // Ключ и параметры сохранены заранее.
 } catch (InsufficientFundsException ex) {
     notifyUser("Недостаточно средств");
+} catch (PaymentDeclinedException ex) {
+    recordDecline(operation, ex);
+} catch (PaymentTimeoutException ex) {
+    scheduleReconciliation(operation, ex);
 } catch (PaymentException ex) {
-    retryLater(order);
+    throw new PaymentProcessingException("Сбой обработки платежа", ex);
 }
 ```
+
+Сверка читает состояние исходной операции. Подтверждённое списание фиксируют без нового запроса на списание. Пока исход неизвестен, повтор той же операции допустим только с теми же параметрами и сохранённым ключом в пределах гарантии провайдера. Если гарантии уже нет, операция остаётся на сверке. Новый ключ не устраняет риск повторного списания. Общий `catch` здесь сохраняет причину и передаёт неожиданный сбой владельцу обработки.
 
 ## Q22. Что такое `try-catch-finally` и каков порядок выполнения?
 
@@ -730,11 +762,15 @@ public String readFirstLine(String path) {
         return "default";
     } finally {
         if (reader != null) {
-            try { reader.close(); } catch (IOException ignored) {}
+            try { reader.close(); } catch (IOException ignored) {
+                // Для разбора порядка: диагностика закрытия здесь теряется.
+            }
         }
     }
 }
 ```
+
+Если чтение и закрытие завершатся сбоем, пример вернёт `"default"`, а в журнал попадёт только ошибка чтения. Пустой обработчик демонстрирует порядок исполнения. Для рабочего кода нужно определить политику диагностики очистки.
 
 Начиная с `Java 7`, предпочтительнее использовать `try-with-resources` (см. Q12).
 
@@ -752,7 +788,7 @@ public int getValue() {
 }
 ```
 
-В первом примере метод вернёт `2`.
+В первом примере выражение `1` вычисляется до входа в `finally`. Возврат вызывающему коду ещё не завершён. `return` из `finally` завершает вызов со значением `2`.
 
 Ещё хуже — `return` в `finally` **подавляет исключения**:
 
@@ -776,10 +812,15 @@ public int getValue() {
 try {
     riskyOperation();
 } catch (Throwable t) {
-    log.error("Критическая ошибка", t);
-    // Попытка graceful shutdown
+    try {
+        log.error("Сбой на границе выполнения задачи", t);
+    } finally {
+        throw t;
+    }
 }
 ```
+
+Сигнатура метода должна учитывать checked-исключения из `riskyOperation()`. Логирование здесь выполняется по возможности. Даже при сбое диагностики этот пример передаёт исходный объект дальше.
 
 **Когда допустимо ловить `Throwable`:**
 - В верхнеуровневом обработчике потока (логирование перед завершением)
@@ -811,38 +852,49 @@ thread.start();
 **2. `Future.get()`** — через `ExecutorService`:
 
 ```java
-ExecutorService executor = Executors.newSingleThreadExecutor();
-Future<String> future = executor.submit(() -> {
-    throw new IOException("Ошибка I/O");
-});
-
-try {
-    String result = future.get(); // блокирующий вызов
-} catch (ExecutionException ex) {
-    Throwable cause = ex.getCause(); // IOException — оригинальное исключение
-    log.error("Задача завершилась с ошибкой", cause);
+// Java 21. Метод владеет пулом и закрывает его при выходе.
+try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
+    Future<String> future = executor.submit(() -> {
+        throw new IOException("Ошибка I/O");
+    });
+    try {
+        String result = future.get();
+        process(result);
+    } catch (ExecutionException ex) {
+        log.error("Задача завершилась с ошибкой", ex.getCause());
+    } catch (InterruptedException ex) {
+        future.cancel(true);
+        Thread.currentThread().interrupt();
+    }
 }
 ```
 
-**3. `CompletableFuture`** — реактивная обработка:
+`ExecutionException.getCause()` содержит сбой задачи. `InterruptedException` относится к ожидающему потоку. Отмена с прерыванием запрашивает остановку задачи. Задача должна сотрудничать с отменой, иначе закрытие пула может ждать её завершения.
+
+**3. `CompletableFuture`**. Обработка сбоя по стадиям:
 
 ```java
-CompletableFuture.supplyAsync(() -> riskyOperation())
+CompletableFuture<Void> completion = CompletableFuture
+    .supplyAsync(() -> riskyOperation())
     .exceptionally(ex -> {
-        log.error("Ошибка: {}", ex.getMessage());
+        log.error("Ошибка получения результата", ex);
         return fallbackValue;
     })
     .thenAccept(result -> process(result));
+
+completion.join(); // На границе, которая наблюдает итог всей цепочки.
 ```
+
+Если упадёт `process(result)`, стадия `thenAccept` завершится исключением. Предыдущий `exceptionally` этот сбой не обработает. В данном примере `join()` передаёт сбой завершившейся стадии через `CompletionException`.
 
 Подробнее — в [вопросах по Java Concurrency](java-concurrency-interview.md).
 
 ## Q26. Что такое `UncaughtExceptionHandler`?
 
-`Thread.UncaughtExceptionHandler` — это «последняя линия обороны» для исключения, которое не поймали внутри потока. JVM вызывает его перед тем, как поток умрёт, давая шанс залогировать ошибку, отправить алерт или записать метрику. Без него необработанное исключение просто уходит в `System.err` и легко теряется:
+`Thread.UncaughtExceptionHandler` получает исключение, которое не поймали внутри потока. JVM вызывает его перед тем, как поток умрёт, давая шанс залогировать ошибку, отправить алерт или записать метрику. Для потока без собственного обработчика JVM обращается к его группе.
 
 ```java
-// Глобальный обработчик для всех потоков
+// Резервный обработчик на уровне процесса.
 Thread.setDefaultUncaughtExceptionHandler((thread, ex) -> {
     log.error("FATAL: Необработанное исключение в потоке '{}': {}",
         thread.getName(), ex.getMessage(), ex);
@@ -850,11 +902,7 @@ Thread.setDefaultUncaughtExceptionHandler((thread, ex) -> {
 });
 ```
 
-Порядок поиска обработчика JVM:
-1. Обработчик конкретного потока (`thread.setUncaughtExceptionHandler`)
-2. Обработчик `ThreadGroup`
-3. Дефолтный обработчик (`Thread.setDefaultUncaughtExceptionHandler`)
-4. Если не найден — стек-трейс в `System.err`
+JVM вызывает обработчик конкретного потока или его `ThreadGroup`. Стандартная реализация группы делегирует родительской группе. В корне она передаёт сбой обработчику по умолчанию, если он задан. Без такого обработчика корневая группа пишет в `System.err`, кроме случая `ThreadDeath`. Переопределённая группа может реализовать свою политику.
 
 ## Q27. (!) Как правильно логировать исключения?
 
@@ -901,17 +949,25 @@ exception.printStackTrace(); // идёт в System.err, не в лог-файл
 
 **JUnit 5 — `assertThrows`:**
 
+```text
+В изолированной фикстуре заказ A42 отсутствует.
+Контракт: orderService.findById("A42") выбрасывает OrderNotFoundException
+с orderId "A42". Ошибка подготовки или сбой репозитория другого типа
+должны привести к падению теста.
+Выберите проверку, которая различит эти исходы.
+```
+
 ```java
 @Test
 void shouldThrowWhenOrderNotFound() {
     var exception = assertThrows(OrderNotFoundException.class,
-        () -> orderService.findById("non-existent-id")
-    );
+        () -> orderService.findById("A42"));
 
-    assertEquals("non-existent-id", exception.getOrderId());
-    assertThat(exception.getMessage()).contains("не найден");
+    assertEquals("A42", exception.getOrderId());
 }
 ```
+
+`assertThrows` принимает также подтип. Для контракта на точный тип есть `assertThrowsExactly`, начиная с JUnit Jupiter 5.8. Подготовка фикстуры должна выполняться до assertion.
 
 **AssertJ — более выразительный синтаксис:**
 
@@ -927,6 +983,14 @@ void shouldThrowWhenInvalidInput() {
 // Или через catchThrowable
 Throwable thrown = catchThrowable(() -> service.process(null));
 assertThat(thrown).isInstanceOf(IllegalArgumentException.class);
+```
+
+Проверка причины полезна, когда операция оборачивает инфраструктурный сбой. В этой фикстуре репозиторий бросает конкретный `SQLException databaseFailure`.
+
+```java
+assertThatThrownBy(() -> orderService.loadOrder("A42"))
+    .isInstanceOf(OrderProcessingException.class)
+    .satisfies(error -> assertThat(error.getCause()).isSameAs(databaseFailure));
 ```
 
 **Проверка, что исключение НЕ выбрасывается:**
@@ -949,9 +1013,12 @@ void shouldNotThrow() {
 try {
     processOrder();
 } catch (OrderProcessingException ex) {
-    Throwable root = ex.getCause();          // DataAccessException
-    Throwable deeper = root.getCause();      // SQLException
-    log.error("Корневая причина: {}", deeper.getMessage());
+    Throwable cause = ex.getCause();
+    if (cause != null && cause.getCause() != null) {
+        log.error("Два уровня причин при загрузке заказа", cause.getCause());
+    } else {
+        log.error("Сбой загрузки заказа", ex);
+    }
 }
 
 // initCause() — установить причину (один раз!)
@@ -960,7 +1027,7 @@ ioEx.initCause(new DiskFailureException("Диск повреждён"));
 // Повторный вызов initCause() бросит IllegalStateException
 ```
 
-Предпочтительнее использовать конструктор с `Throwable cause` вместо `initCause()` — это более идиоматично. Метод `initCause()` существует для обратной совместимости с исключениями, у которых нет конструктора с `cause`.
+Предпочтительнее использовать конструктор с `Throwable cause` вместо `initCause()`. Если причина ещё не инициализирована, `getCause()` возвращает `null` и `initCause()` ещё доступен. Если причина была явно задана как `null`, чтение даёт тот же результат, но `initCause()` уже бросит `IllegalStateException`. Метод `initCause()` существует для обратной совместимости с исключениями, у которых нет конструктора с `cause`.
 
 ## Q30. Что такое `AssertionError` и когда использовать `assert`?
 
@@ -994,8 +1061,8 @@ public void setName(String name) {
 
 **`OutOfMemoryError`:**
 - Не ловить в бизнес-коде — после OOM состояние JVM непредсказуемо
-- Диагностика: `-XX:+HeapDumpOnOutOfMemoryError` для автоматического heap dump
-- Профилактика: мониторинг памяти, поиск утечек (Eclipse MAT, VisualVM), увеличение `-Xmx`
+- При исчерпании Java heap сопоставьте метрики и heap dump. В HotSpot для поддерживаемых отказов выделения в Java heap включают `-XX:+HeapDumpOnOutOfMemoryError`.
+- Для нативного исчерпания, например ошибки создания потока, смотрите число потоков, лимиты ОС и потребление памяти процесса. Для памяти HotSpot можно заранее включить Native Memory Tracking. Увеличение `-Xmx` не устраняет эти причины и может сократить запас нативной памяти.
 - Подробнее — в [вопросах по управлению памятью](../../performance/memory-management-interview.md)
 
 **`StackOverflowError`:**
@@ -1004,15 +1071,15 @@ public void setName(String name) {
 - Увеличить стек потока: `-Xss` (временная мера)
 
 ```java
-// Безопасная рекурсия с базовым случаем
+// Рекурсия с базовым случаем и входом 0..12.
 public int factorial(int n) {
-    if (n < 0) throw new IllegalArgumentException("n < 0");
+    if (n < 0 || n > 12) throw new IllegalArgumentException("n outside 0..12");
     if (n <= 1) return 1;        // базовый случай!
     return n * factorial(n - 1);
 }
 ```
 
-Ловить `Error` допустимо только для логирования и graceful shutdown.
+Граница 12 учитывает диапазон `int`: `13!` в него не помещается. Ограничение входа также ограничивает глубину этой рекурсии. На верхней границе сбой можно зафиксировать по возможности и завершить единицу работы.
 
 ## Q32. Что такое `fail-fast` и `fail-safe` в контексте исключений?
 
@@ -1049,66 +1116,54 @@ iterator.next();
 
 ## Q33. Как обрабатывать исключения в `Spring` (`@ExceptionHandler`, `@ControllerAdvice`)?
 
-`Spring MVC` предоставляет централизованный механизм обработки исключений для REST API:
-
 ```java
+// Spring MVC 6.2. OrderNotFoundException принимает Long (см. Q38).
+// GET /api/orders/42: сервис возвращает Optional.empty().
+// Отдельно: сервис может выбросить ResponseStatusException(404),
+// а запрос PUT на этот путь не поддерживается.
 @RestController
 class OrderController {
+    private final OrderService orderService;
+
+    OrderController(OrderService orderService) {
+        this.orderService = orderService;
+    }
+
     @GetMapping("/api/orders/{id}")
-    Order getOrder(@PathVariable long id) {
+    Order getOrder(@PathVariable("id") Long id) {
         return orderService.findById(id)
             .orElseThrow(() -> new OrderNotFoundException(id));
     }
 }
 ```
 
-**Разбор примеров:**
+Обработчик в контроллере подходит для локального контракта. `@RestControllerAdvice` позволяет применить общее HTTP-сопоставление к нескольким контроллерам. В примере ниже 404 относится к отсутствующему заказу, а 500 формируется для явно выделенного неожиданного сбоя сервиса. Такой тип стоит вводить в адаптере для известной категории сбоев, сохраняя причину.
 
 ```java
 @RestControllerAdvice
-public class GlobalExceptionHandler {
+class OrderAdvice {
+    private static final Logger log = LoggerFactory.getLogger(OrderAdvice.class);
 
     @ExceptionHandler(OrderNotFoundException.class)
-    @ResponseStatus(HttpStatus.NOT_FOUND)
-    public ErrorResponse handleNotFound(OrderNotFoundException ex) {
-        return new ErrorResponse(
-            HttpStatus.NOT_FOUND.value(),
-            ex.getMessage(),
-            LocalDateTime.now()
-        );
+    ResponseEntity<OrderError> handleNotFound(OrderNotFoundException ex) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+            .body(new OrderError("order-not-found", ex.getOrderId()));
     }
 
-    @ExceptionHandler(IllegalArgumentException.class)
-    @ResponseStatus(HttpStatus.BAD_REQUEST)
-    public ErrorResponse handleBadRequest(IllegalArgumentException ex) {
-        return new ErrorResponse(
-            HttpStatus.BAD_REQUEST.value(),
-            ex.getMessage(),
-            LocalDateTime.now()
-        );
-    }
-
-    @ExceptionHandler(Exception.class)
-    @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
-    public ErrorResponse handleGeneral(Exception ex) {
-        log.error("Необработанная ошибка", ex);
-        return new ErrorResponse(
-            HttpStatus.INTERNAL_SERVER_ERROR.value(),
-            "Внутренняя ошибка сервера",  // Не раскрывать детали клиенту!
-            LocalDateTime.now()
-        );
+    @ExceptionHandler(OrderServiceFailure.class)
+    ResponseEntity<OrderError> handleUnexpected(OrderServiceFailure ex) {
+        log.error("Сбой сервиса заказов", ex);
+        return ResponseEntity.internalServerError()
+            .body(new OrderError("internal-error", null));
     }
 }
 
-public record ErrorResponse(int status, String message, LocalDateTime timestamp) {}
+record OrderError(String code, Long orderId) {}
 ```
 
-Приоритет поиска обработчика:
-1. `@ExceptionHandler` в самом контроллере
-2. `@ExceptionHandler` в `@ControllerAdvice` / `@RestControllerAdvice`
-3. Дефолтный обработчик Spring
+В MVC локальный `@ExceptionHandler` ищется прежде глобального. Если ни один handler не подошёл, остальные резолверы MVC могут обработать исключение. В этом сценарии `ResponseStatusException` сохраняет 404, а `HttpRequestMethodNotSupportedException` даёт 405. Общий `@ExceptionHandler(Exception.class)`, возвращающий 500, мог бы перехватить оба случая раньше штатных резолверов. Про вариант с `ProblemDetail` и сохранением ответов MVC см. Q42.
 
-Подробнее — в [вопросах по Spring Boot](../../frameworks/spring/spring-boot-interview.md) и [Spring MVC](../../frameworks/spring/spring-mvc-interview.md).
+Подробнее в [вопросах по Spring Boot](../../frameworks/spring/spring-boot-interview.md) и [Spring MVC](../../frameworks/spring/spring-mvc-interview.md).
 
 ## Q34. Антипаттерны обработки исключений
 
@@ -1116,13 +1171,16 @@ public record ErrorResponse(int status, String message, LocalDateTime timestamp)
 
 **1. Пустой `catch` (swallowing exceptions):**
 ```java
-// ПЛОХО — ошибка полностью потеряна
-try {
-    riskyOperation();
-} catch (Exception e) {
-    // ничего
+// При недоступной БД клиент получает 200, но заказ не сохранён.
+void submit(Order order) {
+    try {
+        repository.save(order);
+    } catch (DataAccessException failure) {
+    }
 }
 ```
+
+Пустой обработчик даёт методу завершиться нормально после ошибки сохранения. Веб-слой не получает признака сбоя. Для этого сценария ошибка должна дойти до границы, которая формирует ответ и регистрирует отказ.
 
 **2. `catch (Exception e)` везде:**
 ```java
@@ -1170,67 +1228,61 @@ throw new OrderNotFoundException(orderId);
 
 ## Q35. Как устроена цепочка исключений: `initCause()`, `getCause()`, `addSuppressed()`?
 
-Цепочка исключений (`Exception Chaining`) — это механизм, который сохраняет первопричину при оборачивании одного исключения в другое. Без неё при `throw new ServiceException("error")` теряется стектрейс исходной ошибки, и по логу невозможно понять, что реально пошло не так. Передача `cause` склеивает оба стека в один, и логгер печатает всю цепочку: верхнеуровневое доменное исключение → его cause → cause причины.
+Цепочка исключений (`Exception Chaining`) сохраняет первопричину при оборачивании одного исключения в другое. Без неё при `throw new ServiceException("error")` теряется стектрейс исходной ошибки, и по логу невозможно понять, что реально пошло не так. Каждый объект сохраняет свой стек. Средство диагностики может вывести цепочку, пройдя по `getCause()`.
 
 Есть два независимых механизма связи: **cause** (одна причина — что вызвало это исключение) и **suppressed** (набор побочных исключений, возникших по пути, например при закрытии ресурса).
 
 **`initCause()` и `getCause()`:**
+```text
+Тело операции выбрасывает AssertionError E со включённым suppression.
+Закрытие ресурса выбрасывает IOException F. В другом прогоне close()
+выбрасывает тот же экземпляр E. Тело и закрытие выполняются в Java.
+Ручная очистка должна сохранить исходный сбой, после чего внешний слой
+оборачивает его в UserLoadException. Где читать причину и ошибку закрытия?
+```
+
 ```java
-// При оборачивании всегда передавать original exception как cause
 public User loadUser(long id) {
     try {
         return userRepository.findById(id);
     } catch (SQLException e) {
-        // ХОРОШО — cause сохранён
         throw new UserLoadException("Failed to load user " + id, e);
-        // Эквивалентно:
-        // UserLoadException ex = new UserLoadException("...");
-        // ex.initCause(e); throw ex;
     }
 }
-
-// Доступ к причине
-try {
-    loadUser(42L);
-} catch (UserLoadException e) {
-    Throwable cause = e.getCause();          // SQLException
-    Throwable rootCause = ExceptionUtils.getRootCause(e);  // Apache Commons — идёт по цепочке
-    log.error("Root cause: {}", rootCause.getMessage());
-}
 ```
+
+Если класс предоставляет только конструктор с сообщением и оставляет причину неинициализированной, её можно установить один раз через `initCause(e)` (Q29).
 
 **`addSuppressed()` / `getSuppressed()`:**
 
 Когда основное исключение уже летит наверх, а попутно (например, в `finally` при закрытии ресурса) возникает второе — второе нельзя просто бросить, иначе первое потеряется. Его прикрепляют к основному как suppressed:
 
 ```java
-// Исключение в блоке finally не должно подавлять основное
-Exception primaryException = null;
-try {
-    connection.execute(sql);
-} catch (Exception e) {
-    primaryException = e;
-    throw e;
-} finally {
+static void runAndClose(AutoCloseable resource, Runnable work) throws Exception {
+    Throwable primary = null;
     try {
-        connection.close();
-    } catch (Exception closeException) {
-        if (primaryException != null) {
-            primaryException.addSuppressed(closeException);  // не теряем info
-        } else {
-            throw closeException;
+        work.run();
+    } catch (Throwable failure) {
+        primary = failure;
+        throw failure;
+    } finally {
+        try {
+            resource.close();
+        } catch (Throwable closeFailure) {
+            if (primary == null) {
+                throw closeFailure;
+            }
+            if (primary != closeFailure) {
+                primary.addSuppressed(closeFailure);
+            }
         }
     }
 }
-// try-with-resources делает это автоматически!
-
-// Получить suppressed
-for (Throwable suppressed : exception.getSuppressed()) {
-    log.warn("Suppressed: {}", suppressed.getMessage());
-}
 ```
 
-**Правило:** при оборачивании всегда передавайте исходное исключение как cause. `throw new ServiceException("error")` без `e` обрывает цепочку и теряет стектрейс первопричины — отладка по такому логу превращается в гадание.
+В первом прогоне `runAndClose` передаёт исходный `E`, а `E.getSuppressed()` содержит `F`. Во втором прогоне проверка идентичности сохраняет `E` без self-suppression. Если сбой возник только в `close()`, наружу передаётся сам сбой закрытия. Это ручная политика для освобождения ресурса. Для обычной работы с `AutoCloseable` предпочтительнее `try-with-resources`, у которого есть крайний случай self-suppression из Q13.
+
+Если внешний диагностический слой создаст `new UserLoadException("Сбой загрузки", primary)`, причина доступна через `wrapper.getCause()`, а ошибка закрытия через `wrapper.getCause().getSuppressed()`. На самой обёртке список будет пустым. При переводе ошибки между слоями сохраняйте реальную причину, если она есть.
 
 ---
 
@@ -1307,6 +1359,8 @@ try (
 
 В примере порядок попыток закрытия — `rs`, `stmt`, `conn`. Исключение при закрытии одного ресурса не отменяет попытки закрыть оставшиеся.
 
+При активной транзакции приложение должно явно завершить её через `commit` или `rollback` до закрытия. JDBC оставляет результат закрытия активной транзакции реализации. Возврат соединения в пул сам по себе не определяет исход транзакции.
+
 **Кастомный AutoCloseable:**
 ```java
 public class MeasuredTimer implements AutoCloseable {
@@ -1326,7 +1380,7 @@ public class MeasuredTimer implements AutoCloseable {
 try (MeasuredTimer t = new MeasuredTimer("processOrder")) {
     orderService.process(order);
 }
-// После выполнения блока — автоматически логирует время
+// При выходе из блока close() пишет длительность, в том числе после сбоя process().
 
 // Lock в try-with-resources:
 public class AutoLock implements AutoCloseable {
@@ -1336,13 +1390,14 @@ public class AutoLock implements AutoCloseable {
 }
 
 try (AutoLock lock = new AutoLock(reentrantLock)) {
-    // критическая секция — lock всегда освободится
+    // После успешного захвата Java вызовет close() при выходе из блока.
 }
 ```
 
 **Что происходит при исключении в close():**
 - Если тело блока бросило исключение И close() тоже — основное исключение пробрасывается, исключение из close() добавляется через `addSuppressed`, если у основного исключения включён suppression.
-- Если тело не бросало исключений — исключение из close() пробрасывается как основное.
+- Если тело завершилось без исключения, сбой `close()` передаётся наружу как основной.
+- Если тело и `close()` бросили один объект, автоматическая попытка присоединить его к самому себе завершится `IllegalArgumentException`. См. Q13 и ручную политику Q35.
 
 ---
 
@@ -1388,7 +1443,7 @@ public class InsufficientStockException extends DomainException {
 }
 ```
 
-**Зачем serialVersionUID:** `Throwable` реализует `Serializable`. Если поле отсутствует, Java вычисляет ID по структуре класса; после изменения класса десериализация может завершиться `InvalidClassException`. Явный ID полезен, когда старые сериализованные экземпляры должны оставаться совместимыми. Если исключения никогда не сериализуют, объявлять поле ради работы с исключениями не требуется.
+**Зачем serialVersionUID:** `Throwable` реализует `Serializable`. Если поле отсутствует, Java вычисляет ID по структуре класса; после изменения класса десериализация может завершиться `InvalidClassException`. Явный ID полезен, когда старые сериализованные экземпляры должны оставаться совместимыми. Одинаковый `serialVersionUID` сам по себе не делает несовместимое изменение формата совместимым. Если исключения никогда не сериализуют, объявлять поле ради работы с исключениями не требуется.
 
 ---
 
@@ -1427,6 +1482,7 @@ public interface ThrowingFunction<T, R> {
         return t -> {
             try { return f.apply(t); }
             catch (RuntimeException e) { throw e; }
+            catch (IOException e) { throw new UncheckedIOException(e); }
             catch (Exception e) { throw new RuntimeException(e); }
         };
     }
@@ -1437,6 +1493,8 @@ List<String> contents = paths.stream()
     .map(ThrowingFunction.wrap(Files::readString))
     .collect(toList());
 ```
+
+Стрим вызывает адаптер при терминальной операции. `IOException` сохраняется как причина `UncheckedIOException`. Уже unchecked-ошибка выходит тем же объектом.
 
 **3. Sneaky throw (Lombok @SneakyThrows):**
 ```java
@@ -1504,18 +1562,23 @@ catch (Exception e) {
 // DEBUG — технические детали (SQL, запросы, параметры)
 
 // ПРАВИЛО 5: структурированное логирование (MDC)
-MDC.put("orderId", String.valueOf(orderId));
-MDC.put("userId", String.valueOf(userId));
+Map<String, String> previousContext = MDC.getCopyOfContextMap();
 try {
+    MDC.put("orderId", String.valueOf(orderId));
+    MDC.put("userId", String.valueOf(userId));
     processOrder();
-} catch (Exception e) {
-    log.error("Order processing failed", e);  // MDC-поля попадут в запись, если вывод настроен их включать
+} catch (OrderProcessingException e) {
+    log.error("Order processing failed", e);
 } finally {
-    MDC.clear();
+    if (previousContext == null) {
+        MDC.clear();
+    } else {
+        MDC.setContextMap(previousContext);
+    }
 }
 ```
 
-**Что включать в message:** ключевые ID (orderId, userId, requestId), состояние входных данных (кратко), что пытались сделать. Не включать: пароли, токены, PII (персональные данные).
+**Что включать в message:** ключевые ID (orderId, userId, requestId), состояние входных данных (кратко), что пытались сделать. Пароли, токены и персональные данные исключайте из сообщения, MDC и сообщений причин. Передача `Throwable` может вывести сообщения всего дерева исключений. Если источник помещает туда чувствительные данные, нужна политика очистки в доверенной границе логирования.
 
 ---
 
@@ -1538,12 +1601,10 @@ public int parseOrDefault(String s, int defaultVal) {
 
 **Оптимизация — кастомное исключение без стектрейса:**
 ```java
-// Для sentinel-исключений (например, сигнал "нет элемента" в потоке)
+// Для каждого выброса создаётся отдельный объект.
 public class NoMoreElementsException extends RuntimeException {
-    public static final NoMoreElementsException INSTANCE = new NoMoreElementsException();
-
-    private NoMoreElementsException() {
-        super(null, null, true, false);  // 4й параметр: writableStackTrace=false
+    public NoMoreElementsException() {
+        super(null, null, true, false);
     }
 }
 
@@ -1555,86 +1616,86 @@ public class LightweightException extends RuntimeException {
 }
 ```
 
-**JIT и исключения:** JVM может оптимизировать повторяющиеся исключения. В HotSpot: если исключение бросается очень часто из одного места, JIT может убрать fillInStackTrace (стектрейс будет пустым). Это неожиданное поведение в production — логи теряют стектрейс.
+Четвёртый аргумент конструктора отключает запись стека. Третий оставляет suppression включённым. Свежий объект изолирует список suppressed для каждого выброса. Общий экземпляр с включённым suppression мог бы сохранить ошибки закрытия от предыдущего вызова.
+
+**JIT и исключения.** В HotSpot 26 компилятор C2 при определённых условиях может использовать заранее созданный объект без стека для некоторых неявных сбоев. На этот путь влияет `OmitStackTraceInFastThrow`. В показанном примере `Integer.parseInt("12x")` явно создаёт `NumberFormatException`. Частота вызова сама по себе не включает C2 fast throw для этого примера.
 
 ---
 
 ## Q42. Как организовать глобальную обработку исключений в Spring (`@ControllerAdvice`, `ProblemDetail`)?
 
-`@ControllerAdvice` + `@ExceptionHandler` дают единую точку обработки исключений для всех контроллеров: бизнес-код просто бросает доменное исключение, а advice превращает его в корректный HTTP-ответ с нужным статусом. Это убирает try-catch из контроллеров и позволяет унифицировать ответы для исключений, которые Spring MVC обрабатывает через этот advice. Сбои вне обработки MVC, например в Servlet-фильтре, требуют отдельной обработки.
-
-```java
-@RestController
-class OrderController {
-    @GetMapping("/api/orders/{id}")
-    Order getOrder(@PathVariable long id) {
-        return orderService.findById(id)
-            .orElseThrow(() -> new OrderNotFoundException(id));
-    }
-}
+```text
+Spring Boot 3.5.16, Spring MVC 6.2.19, стандартные резолверы исключений.
+Включено spring.mvc.problemdetails.enabled=true.
+GET /api/orders/42 выбрасывает OrderNotFoundException с Long id = 42.
+POST: подключён Bean Validation, аргумент @Valid @RequestBody,
+параметра BindingResult нет. Тело запроса нарушает ограничение DTO.
+Контракт POST требует 422. PUT на путь GET не поддерживается.
+Локальные обработчики в контроллере отсутствуют.
+Как организовать ответы MVC и приоритет обработчиков?
 ```
 
-**Разбор примеров:**
+Используем контроллер из Q33 и добавляем следующий advice. Это отдельная конфигурация для примера Q42. В контроллере POST подключён Bean Validation, например через `spring-boot-starter-validation`, и используется `@Valid @RequestBody` без параметра `BindingResult`. Код использует API Spring Framework 6.2.
 
 ```java
+@org.springframework.core.annotation.Order(-1)
 @RestControllerAdvice
-@Slf4j
-public class GlobalExceptionHandler {
+class ApiProblemAdvice extends ResponseEntityExceptionHandler {
+    private static final Logger log = LoggerFactory.getLogger(ApiProblemAdvice.class);
 
-    // Бизнес-исключения → 404
     @ExceptionHandler(OrderNotFoundException.class)
-    public ResponseEntity<ProblemDetail> handleNotFound(OrderNotFoundException ex) {
+    ResponseEntity<ProblemDetail> handleNotFound(OrderNotFoundException ex) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
-            HttpStatus.NOT_FOUND,
-            ex.getMessage()
-        );
+            HttpStatus.NOT_FOUND, "Заказ не найден");
+        problem.setType(URI.create("https://api.example.com/errors/order-not-found"));
         problem.setTitle("Order Not Found");
         problem.setProperty("orderId", ex.getOrderId());
         return ResponseEntity.status(HttpStatus.NOT_FOUND).body(problem);
     }
 
-    // Ошибки валидации → 422
-    @ExceptionHandler(MethodArgumentNotValidException.class)
-    public ResponseEntity<ProblemDetail> handleValidation(MethodArgumentNotValidException ex) {
-        ProblemDetail problem = ProblemDetail.forStatus(HttpStatus.UNPROCESSABLE_ENTITY);
+    @Override
+    protected ResponseEntity<Object> handleMethodArgumentNotValid(
+            MethodArgumentNotValidException ex, HttpHeaders headers,
+            HttpStatusCode status, WebRequest request) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+            HttpStatus.UNPROCESSABLE_ENTITY, "Некорректные данные заказа");
         problem.setTitle("Validation Failed");
-        List<String> errors = ex.getBindingResult().getFieldErrors().stream()
-            .map(e -> e.getField() + ": " + e.getDefaultMessage())
-            .toList();
-        problem.setProperty("errors", errors);
-        return ResponseEntity.unprocessableEntity().body(problem);
+        return handleExceptionInternal(ex, problem, headers,
+            HttpStatus.UNPROCESSABLE_ENTITY, request);
     }
 
-    // Неожиданные ошибки → 500
-    @ExceptionHandler(Exception.class)
-    public ResponseEntity<ProblemDetail> handleUnexpected(Exception ex, HttpServletRequest request) {
-        log.error("Unexpected error on {}", request.getRequestURI(), ex);
+    @ExceptionHandler(OrderServiceFailure.class)
+    ResponseEntity<ProblemDetail> handleUnexpected(OrderServiceFailure ex) {
+        log.error("Сбой сервиса заказов", ex);
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
-            HttpStatus.INTERNAL_SERVER_ERROR,
-            "An unexpected error occurred"
-        );
+            HttpStatus.INTERNAL_SERVER_ERROR, "Внутренняя ошибка сервера");
         return ResponseEntity.internalServerError().body(problem);
     }
 }
 ```
 
-**ProblemDetail (RFC 9457, заменивший RFC 7807, Spring 6+).** Ручной возврат `ProblemDetail` из обработчика не требует `spring.mvc.problemdetails.enabled=true`. Это свойство Boot включает автоконфигурацию обработки встроенных исключений MVC в формате Problem Details.
-```java
-// Стандартный формат ответа:
-// {
-//   "type": "https://example.com/errors/order-not-found",
-//   "title": "Order Not Found",
-//   "status": 404,
-//   "detail": "Order not found: 12345",
-//   "instance": "/api/orders/12345",
-//   "orderId": 12345    ← кастомное расширение
-// }
+Для `GET /api/orders/42` ответ имеет HTTP-статус 404 и тело `application/problem+json`. MVC подставляет текущий путь в `instance`, если поле не задано. Расширение `orderId` разрешено контрактом API.
 
-problem.setType(URI.create("https://api.example.com/errors/order-not-found"));
-problem.setInstance(URI.create(request.getRequestURI()));
+```json
+{
+  "type": "https://api.example.com/errors/order-not-found",
+  "title": "Order Not Found",
+  "status": 404,
+  "detail": "Заказ не найден",
+  "instance": "/api/orders/42",
+  "orderId": 42
+}
 ```
 
-**Порядок приоритетов обработчиков.** Сначала Spring MVC ищет подходящий метод в самом контроллере. Затем проверяет применимые advice в их порядке, который можно задать через `@Order`. Совпадение по причине в более приоритетном advice может выиграть у совпадения по корневому исключению в менее приоритетном. Внутри одного advice при совпадении с корневым исключением оно имеет приоритет над совпадением по причине.
+Унаследованные обработчики сохраняют статус и заголовки встроенных ошибок MVC. В частности, `ResponseStatusException(404)` сохраняет 404, а при неподдерживаемом методе клиент получит 405 и заголовок `Allow`. Узкий обработчик `OrderServiceFailure` отдаёт 500 с общим сообщением. У ошибок до входа в MVC, например в Servlet-фильтре, своя граница обработки.
+
+Ручной возврат `ProblemDetail` работает без `spring.mvc.problemdetails.enabled=true`. В Boot 3.5.16 при включённом свойстве и отсутствии бина `ResponseEntityExceptionHandler` автоконфигурация регистрирует свой обработчик с порядком `0`. В показанном листинге наследник `ResponseEntityExceptionHandler` уже есть, поэтому Boot свой бин не создаёт. `@Order(-1)` задаёт приоритет относительно других зарегистрированных advice.
+
+Другой вариант использует обычный `@RestControllerAdvice` с отдельным `@ExceptionHandler(MethodArgumentNotValidException.class)` без наследования. Если в контексте тогда есть встроенный advice Boot и оба обработчика применимы, обычный advice с `@Order(1)` уступит Boot: POST вернёт 400. С `@Order(-1)` сработает наш обработчик и вернёт 422 по контракту API. [Автоконфигурация Spring Boot 3.5.16](https://github.com/spring-projects/spring-boot/blob/v3.5.16/spring-boot-project/spring-boot-autoconfigure/src/main/java/org/springframework/boot/autoconfigure/web/servlet/WebMvcAutoConfiguration.java#L624-L635).
+
+Для Spring Framework 7 используйте `HttpStatus.UNPROCESSABLE_CONTENT` или `ResponseEntity.unprocessableContent()`.
+
+В одном advice совпадение по корневому исключению имеет приоритет перед совпадением по причине. Между разными advice порядок важнее: совпадение по причине в более приоритетном advice может выиграть у совпадения по корневому исключению в менее приоритетном. Формат тела описан в [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html).
 
 ---
 
