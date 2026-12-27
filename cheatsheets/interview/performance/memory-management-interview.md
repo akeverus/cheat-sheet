@@ -111,7 +111,7 @@ updated: "2026-04-25"
 ```text
 HotSpot JDK 21, Linux, G1, платформенные потоки. После прогрева
 занятый heap стабилен. Процесс загружает классы, компилирует
-горячие методы, создаёт потоки и выделяет NIO-буферы по 1 МиБ.
+горячие методы, создаёт потоки и выделяет буферы ByteBuffer.allocateDirect по 1 МиБ.
 Как распределить эти затраты и объяснить рост RSS при ровном heap?
 ```
 
@@ -123,7 +123,7 @@ flowchart TD
     P --> A["Объекты приложения"]
     P --> B["Метаданные классов и машинный код"]
     P --> C["Платформенные потоки"]
-    P --> D["NIO-буферы"]
+    P --> D["ByteBuffer.allocateDirect"]
 ```
 
 | Область | Что учитываем | Настройка или наблюдение |
@@ -139,8 +139,9 @@ RSS показывает резидентные страницы процесс�
 ## Q2. (!) Чем `heap` отличается от `stack` и когда какая область используется?
 
 ```text
-HotSpot JDK 21. Платформенный поток выполняет метод из примера.
-Объект сохраняется в поле сервиса, а переменные id и item локальны.
+HotSpot JDK 21. Платформенный поток выполняет Service.publish().
+Поле экземпляра: private Object saved;
+Тело метода: int id = 42; Object item = new int[] {id}; saved = item;
 После возврата из метода сервис остаётся достижимым из GC root.
 ```
 
@@ -298,7 +299,9 @@ flowchart LR
 
 Во время mixed collection G1 эвакуирует молодые регионы и выбранные старые регионы. Предпочтительны кандидаты, из которых можно освободить много памяти при разумной стоимости эвакуации с учётом цели паузы. Concurrent marking даёт данные о живых объектах. Adaptive IHOP оценивает, когда начать marking. `InitiatingHeapOccupancyPercent` задаёт исходную величину при адаптивном режиме, а не неизменный порог всего heap.
 
-Если место заканчивается и G1 не успевает его освободить, возможна STW Full GC, параллельная начиная с JDK 10. Объект размером не меньше половины региона считается humongous, размещается в последовательности регионов старого поколения и может усилить фрагментацию. Размер региона и варианты его настройки сверяют с конкретным JDK. [G1 JDK 21](https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-g1-garbage-collector1.html), [JEP 307](https://openjdk.org/jeps/307)
+Если место заканчивается и G1 не успевает его освободить, возможна STW Full GC, параллельная начиная с JDK 10. В OpenJDK HotSpot 21.0.10 G1 считает humongous объект, чей полный размер с заголовком и выравниванием строго больше половины региона. Такой объект занимает один или несколько последовательных регионов старого поколения и может усилить фрагментацию. Размер региона и варианты его настройки сверяют с конкретным JDK. [G1 JDK 21](https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-g1-garbage-collector1.html), [JEP 307](https://openjdk.org/jeps/307), [HotSpot 21.0.10, is_humongous](https://github.com/openjdk/jdk21u/blob/jdk-21.0.10%2B7/src/hotspot/share/gc/g1/g1CollectedHeap.hpp#L1064-L1071)
+
+Отдельный опыт. При регионе 1 МиБ, заголовке массива 16 байт и выравнивании 8 байт сравните два удерживаемых массива. У `byte[524272]` полный размер ровно 524 288 байт, у `byte[524273]` после округления 524 296 байт. Первый не относится к humongous, второй относится. На тихой фикстуре с `-XX:G1HeapRegionSize=1m -Xlog:gc+heap=info` можно сопоставить число `Humongous regions` после каждого выделения.
 
 ## Q10. Как работает `ZGC` и почему он обеспечивает паузы менее 1 мс?
 
@@ -315,7 +318,7 @@ HotSpot JDK 24 запускается с -XX:+UseZGC. Сервис выделя�
 ## Q11. Что такое `safepoint` и почему он важен для latency?
 
 ```text
-HotSpot JDK 21, -Xlog:safepoint=info. Для одной VM-операции:
+HotSpot JDK 21.0.10, -Xlog:safepoint=info. Учебная строка одной VM-операции:
 Reaching safepoint: 15000000 ns, Cleanup: 100000 ns,
 At safepoint: 895000 ns, Leaving safepoint: 5000 ns, Total: 16000000 ns.
 Какая часть остановки доминирует?
@@ -323,7 +326,7 @@ At safepoint: 895000 ns, Leaving safepoint: 5000 ns, Total: 16000000 ns.
 
 Глобальный safepoint позволяет JVM выполнить операцию при согласованном состоянии Java-потоков. Пример включает 15 мс на выход к safepoint, 0,1 мс на cleanup, 0,895 мс в фазе `At safepoint` и 0,005 мс на выход. Доминирует время достижения безопасного состояния. Одной строки недостаточно, чтобы назвать виновный поток или доказать, что потеря времени внутри GC.
 
-В HotSpot поток в native может уже считаться безопасным, а возврат к Java синхронизируется с safepoint. Долгий JNI-вызов сам по себе не объясняет TTSP. Смотрят конкретную VM-операцию, JFR и таймлайн. Частота проверок в циклах зависит от кода и JIT. Флаг `GuaranteedSafepointInterval` не задаёт верхнюю границу TTSP. [Логирование safepoint в OpenJDK 21](https://github.com/openjdk/jdk21u/blob/master/src/hotspot/share/runtime/safepoint.cpp)
+В HotSpot поток в native может уже считаться безопасным, а возврат к Java синхронизируется с safepoint. Долгий JNI-вызов сам по себе не объясняет TTSP. Смотрят конкретную VM-операцию, JFR и таймлайн. Частота проверок в циклах зависит от кода и JIT. Флаг `GuaranteedSafepointInterval` не задаёт верхнюю границу TTSP. Формат разбивки зависит от обновления HotSpot: в 21.0.4 отдельного поля `Leaving safepoint` в этой строке нет. [Логирование safepoint в OpenJDK 21.0.10](https://github.com/openjdk/jdk21u/blob/jdk-21.0.10%2B7/src/hotspot/share/runtime/safepoint.cpp#L1067-L1081)
 
 ## Q12. (!) Какие типы ссылок существуют в Java и чем они отличаются?
 
@@ -368,21 +371,24 @@ Java SE 21. WeakHashMap<Key, Value> остаётся сильно достижи
 
 ```text
 Java SE 21. SoftReference<byte[]> остаётся достижимой. Сильных
-ссылок на массив нет. Кэш должен удерживать объекты ровно 30 минут
-и ограничивать число записей до 10 000 независимо от поведения GC.
+ссылок на массив нет. Каждая принятая запись должна оставаться
+доступной до истечения 30 минут с момента приёма, независимо от GC.
+Кэш вмещает до 10 000 записей. Новую запись разрешено отклонить,
+если свободных мест нет.
 ```
 
 `SoftReference` допускает очистку по решению GC, учитывающему потребность в памяти. Спецификация требует очистить ссылки на все softly reachable объекты перед тем, как VM бросит `OutOfMemoryError`. Из этого не получается срок жизни, точный порядок LRU или защита от исчерпания нативной памяти. `SoftRefLRUPolicyMSPerMB` относится к политике HotSpot и не является TTL. [SoftReference JDK 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ref/SoftReference.html)
 
-Для задачи с заданной политикой используют управляемое вытеснение и expiration. В кэше с soft values очищенная ссылка может остаться в map. При конкурентном удалении после `ref.get() == null` используют `map.remove(key, ref)`, чтобы не удалить замену, которую успел положить другой поток. Размер ключей и обёрток учитывают отдельно.
+Для принятых записей нужны сильные ссылки и явный срок хранения. Правило приёма соблюдает предел вместимости без раннего вытеснения. Если 10 000 записей приняты в 12:00 и ещё живы в 12:01, следующую вставку отклоняют либо используют отдельно согласованное хранилище с той же гарантией. При автоматическом вытеснении по ёмкости TTL ограничивает срок сверху, а запись может исчезнуть раньше. В кэше с soft values очищенная ссылка может остаться в map. При конкурентном удалении после `ref.get() == null` используют `map.remove(key, ref)`, чтобы не удалить замену, которую успел положить другой поток. Размер ключей и обёрток учитывают отдельно.
 
 ## Q15. Зачем нужен `PhantomReference` и как он связан с `Cleaner`?
 
 ```text
-Java SE 21. Resource implements AutoCloseable. Cleaner хранит
-отдельное действие с идентификатором ресурса, которое не ссылается
-на Resource. В первом сценарии вызвали close(), во втором потеряли
-ссылку без close(). Как отличаются гарантии?
+Java SE 21. Отдельный State освобождает ресурс и не ссылается на
+Resource. Конструктор сохраняет cleanable = CLEANER.register(this, state).
+public void close() { cleanable.clean(); }
+Сравните последовательное явное закрытие достижимого экземпляра
+и потерю последней сильной ссылки на другой экземпляр без close().
 ```
 
 `PhantomReference.get()` всегда возвращает `null`. Если ссылка зарегистрирована в `ReferenceQueue`, GC может поставить её в очередь при обнаружении phantom reachability. Наблюдатель должен сам удерживать объект `PhantomReference` до обработки. `Cleaner` использует этот механизм и выполняет действие после обнаружения либо по вызову `clean()`, максимум один раз. Срок фонового запуска и выполнение при выходе из JVM не гарантированы. [Cleaner JDK 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ref/Cleaner.html)
@@ -407,7 +413,7 @@ final class Resource implements AutoCloseable {
 }
 ```
 
-Счётчик имитирует освобождение: после двух последовательных `close()` он равен 1. Для реального ресурса используют `try-with-resources`, а cleaner оставляют резервным путём. Внутренний объект, захвативший `this`, удерживал бы владельца. `finalize()` deprecated с JDK 9 и deprecated for removal с JDK 18. [JEP 421](https://openjdk.org/jeps/421)
+У живого экземпляра первый явный вызов выполняет действие в вызывающем потоке до возврата. Счётчик имитирует освобождение. После двух последовательных вызовов `close()` у этого экземпляра он равен 1. Если другой экземпляр потерял последнюю сильную ссылку без закрытия, для его отдельного счётчика в заданный момент возможны 0 и 1. Интерфейс `AutoCloseable` сам по себе не определяет связь с `Cleaner`. Другой дизайн может освобождать ресурс напрямую в идемпотентном `close()` и разделять состояние с резервным действием. Для реального ресурса используют `try-with-resources`, а cleaner оставляют резервным путём. Внутренний объект, захвативший `this`, удерживал бы владельца. `finalize()` deprecated с JDK 9 и deprecated for removal с JDK 18. [JEP 421](https://openjdk.org/jeps/421)
 
 ## Q16. (!) Как выявлять memory leak системно?
 
@@ -454,18 +460,28 @@ final class Context {
 }
 ```
 
-Также проверяют безразмерные коллекции, подписки без отписки и объекты старых class loaders. В дампе ищут сильный путь из долго живущего владельца. Утечка файлового дескриптора или connection pool возможна без существенного роста live heap. Потоки и соединения закрывают по их контракту. Интернирование строк само по себе не гарантирует вечного удержания: проверяйте существующие сильные ссылки и стоимость string table. [ThreadLocal JDK 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ThreadLocal.html)
+Также проверяют безразмерные коллекции, подписки без отписки и объекты старых class loaders. В дампе ищут сильный путь из долго живущего владельца. Для ThreadLocal начните с поиска кандидатов через OQL в Q18. Утечка файлового дескриптора или connection pool возможна без существенного роста live heap. Потоки и соединения закрывают по их контракту. Интернирование строк само по себе не гарантирует вечного удержания: проверяйте существующие сильные ссылки и стоимость string table. [ThreadLocal JDK 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ThreadLocal.html)
 
 ## Q18. Как анализировать heap dump с помощью Eclipse MAT?
 
 ```text
-В heap dump HotSpot JDK 21 у Cache shallow size 64 байта.
-Массив A размером 80 МиБ достижим только через Cache, а массив B
-размером 40 МиБ доступен ещё через Stats. Оба владельца живы.
-Какие байты покажут shallow, reachable и retained оценки?
+Heap dump HotSpot JDK 21. Все корни и сильные рёбра модели:
+R1 → Cache, R2 → Stats, Cache → A, Cache → B, Stats → B.
+Иных рёбер нет. Учитывайте размеры только Cache (64 байта),
+массива A (80 МиБ) и массива B (40 МиБ).
+Найдите shallow, reachable и retained size для Cache.
 ```
 
-Shallow size включает сам объект. В достижимом графе Cache есть оба массива. Из них в retained set попадёт только A: если убрать путь к Cache, B останется доступен через Stats. Доминатор X для Y лежит на каждом пути от корня к Y. Immediate dominator ближе всех к Y в этом отношении. Ребро dominator tree не обязательно соответствует Java-ссылке. [Eclipse MAT Dominator Tree](https://help.eclipse.org/latest/topic/org.eclipse.mat.ui.help/concepts/dominatortree.html)
+```mermaid
+flowchart LR
+    R1["GC root R1"] --> C["Cache"]
+    R2["GC root R2"] --> S["Stats"]
+    C --> A["A"]
+    C --> B["B"]
+    S --> B
+```
+
+Shallow size включает сам объект. В достижимом графе Cache есть оба массива. Из них в retained set попадёт только A: если убрать путь к Cache, B останется доступен по пути `R2 → Stats → B`. В указанном наборе shallow равен 64 байтам, reachable равен 120 МиБ + 64 байта, retained равен 80 МиБ + 64 байта. Если заменить только `R2 → Stats` на `Cache → Stats`, каждый путь к B пойдёт через Cache. Тогда retained вырастет до 120 МиБ + 64 байта в том же наборе. Доминатор X для Y лежит на каждом пути от корня к Y. Immediate dominator ближе всех к Y в этом отношении. Ребро dominator tree не обязательно соответствует Java-ссылке. [Eclipse MAT Dominator Tree](https://help.eclipse.org/latest/topic/org.eclipse.mat.ui.help/concepts/dominatortree.html)
 
 Начните с histogram и Leak Suspects, затем проверьте retained heap в dominator tree и объясните удержание через Paths to GC Roots. Большой retained size сам по себе может отражать нормальный рабочий набор. Пример OQL для поиска крупных `HashMap` по полю экземпляра в HotSpot:
 
@@ -473,7 +489,13 @@ Shallow size включает сам объект. В достижимом гр�
 SELECT * FROM java.util.HashMap WHERE size > 10000
 ```
 
-Результат покажет кандидатов. Поля OQL зависят от реализации класса в снимке. Heap dump не раскрывает содержимое нативных буферов.
+Для поиска записей ThreadLocal с ненулевым значением:
+
+```sql
+SELECT * FROM java.lang.ThreadLocal$ThreadLocalMap$Entry e WHERE e.value != null
+```
+
+Запрос даёт кандидатов. Для каждого проверьте поле `referent` слабой ссылки и сильный путь `Thread → threadLocals → table → Entry → value` через Paths to GC Roots. Сопоставьте время жизни значения с контрактом запроса. Ненулевое значение встречается и у нормальной записи. Поля OQL зависят от реализации класса в снимке. [Поля объектов в MAT OQL](https://help.eclipse.org/latest/topic/org.eclipse.mat.ui.help/reference/propertyaccessors.html) Heap dump не раскрывает содержимое нативных буферов.
 
 ## Q19. Как управлять `Metaspace` и предотвращать classloader leaks?
 
@@ -502,7 +524,7 @@ off-heap буфере. Данные те же. Контейнер имеет ж�
 
 Off-heap подходит для I/O с direct-буферами, плотных хранилищ, mmap и native interop. Сборщик продолжает видеть Java-обёртки, но не обходит отдельные записи внутри области байтов. Плотное представление может снизить давление на heap и GC. Выигрыш проверяют под нагрузкой, включая копирование, кодирование и случайный доступ. При NIO channel write часть байтов может остаться в буфере, а отсутствие промежуточной копии из heap не означает end-to-end zero copy.
 
-Бюджет памяти и способ освобождения задаются выбранным API. Для выделенного direct NIO это пул с ограничением и очистка по достижимости. Для FFM `Arena.ofConfined()` подходит детерминированное закрытие. Ручной вызов внутренних cleaner у NIO может оставить живые представления на освобождённую область.
+Бюджет памяти и способ освобождения задаются выбранным API. Для выделенного direct NIO это пул с ограничением и очистка по достижимости. В FFM `Arena.ofConfined()` позволяет закрыть область явно. В JDK 21 этот API требует включения preview на компиляции и запуске. В JDK 22 работает стандартный API из Q22. [Arena JDK 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/foreign/Arena.html) Ручной вызов внутренних cleaner у NIO может оставить живые представления на освобождённую область.
 
 Сопоставьте JVM buffer pool metrics, RSS и cgroup, а затем NMT на заранее включённом трекинге. NMT отражает категории JVM, покрытие нативных библиотек неполное. Heap dump может показать владельцев обёрток. [Native Memory Tracking JDK 21](https://docs.oracle.com/en/java/javase/21/vm/native-memory-tracking.html)
 
@@ -533,13 +555,20 @@ class MappedExample {
             view = channel.map(FileChannel.MapMode.READ_WRITE, 0, 4);
         }
         view.putInt(0, 42);
-        view.force();
         System.out.println(view.getInt(0));
+        view.force();
+        try (var reader = FileChannel.open(path, StandardOpenOption.READ)) {
+            var bytes = java.nio.ByteBuffer.allocate(4);
+            while (bytes.hasRemaining()) {
+                if (reader.read(bytes) < 0) throw new java.io.EOFException();
+            }
+            System.out.println(bytes.flip().getInt());
+        }
     }
 }
 ```
 
-Пример печатает `42`. Запускайте его в изолированном процессе и удаляйте временный файл после завершения процесса. `force()` для локального устройства записывает изменения отображения, но не снимает mapping. У `MappedByteBuffer` нет публичного `unmap()`, один вызов map с возвратом буфера ограничен `Integer.MAX_VALUE`. Если файл усечён, часть отображения может стать недоступной. Конкретный характер отказа зависит от JVM и ОС. В JDK 22 стандартный overload `FileChannel.map(..., Arena)` даёт управляемую область `MemorySegment`. [FileChannel JDK 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/FileChannel.html), [FileChannel JDK 22](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/nio/channels/FileChannel.html)
+Пример дважды печатает `42`. Сначала читаем прежнее отображение после закрытия исходного канала. После `force()` читаем те же байты через новый канал. Чтение через новый канал показывает видимость байтов, а гарантию записи на локальное устройство задаёт контракт `force()`. Запускайте его в изолированном процессе и удаляйте временный файл после завершения процесса. `force()` для локального устройства записывает изменения отображения, но не снимает mapping. У `MappedByteBuffer` нет публичного `unmap()`, один вызов map с возвратом буфера ограничен `Integer.MAX_VALUE`. Если файл усечён, часть отображения может стать недоступной. Конкретный характер отказа зависит от JVM и ОС. В JDK 22 стандартный overload `FileChannel.map(..., Arena)` даёт управляемую область `MemorySegment`. [FileChannel JDK 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/FileChannel.html), [FileChannel JDK 22](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/nio/channels/FileChannel.html)
 
 ## Q22. Что даёт Panama Foreign Memory API по сравнению с `Unsafe`?
 
@@ -562,9 +591,16 @@ final class SegmentExample {
             segment = arena.allocate(ValueLayout.JAVA_INT);
             segment.set(ValueLayout.JAVA_INT, 0, 42);
             System.out.println(segment.get(ValueLayout.JAVA_INT, 0));
+            try {
+                segment.get(ValueLayout.JAVA_INT, 4);
+                throw new AssertionError("Ожидался выход за границу");
+            } catch (IndexOutOfBoundsException ex) {
+                System.out.println(ex.getClass().getSimpleName());
+            }
         }
         try {
             segment.get(ValueLayout.JAVA_INT, 0);
+            throw new AssertionError("Область уже закрыта");
         } catch (IllegalStateException ex) {
             System.out.println(ex.getClass().getSimpleName());
         }
@@ -592,14 +628,24 @@ HotSpot выбирает расположение полей с учётом н�
 ## Q24. Как измерить реальный размер объекта в Java?
 
 ```text
-64-bit HotSpot JDK 21. Два владельца ссылаются на один массив.
-Нужно узнать размер одного владельца, затем размер графа, который
-из него достижим, и отдельно байты, которые он удерживает один.
+64-bit HotSpot JDK 21. Все корни и сильные рёбра модели:
+R1 → Owner1, R2 → Owner2, Owner1 → Array, Owner2 → Array.
+Иных рёбер нет. Shallow каждого владельца равен 16 байтам,
+общего массива Array равен 1040 байтам.
+Чем измерить shallow, reachable и retained для Owner1 и какие числа получить?
+```
+
+```mermaid
+flowchart LR
+    R1["GC root R1"] --> O1["Owner1"]
+    R2["GC root R2"] --> O2["Owner2"]
+    O1 --> A["Array"]
+    O2 --> A
 ```
 
 `Instrumentation.getObjectSize(obj)` возвращает зависящую от JVM оценку shallow size. Нужен агент, который получает `Instrumentation` в `premain`, манифест с `Premain-Class` и запуск `-javaagent:size-agent.jar`. JOL показывает layout экземпляра через `ClassLayout.parseInstance(obj).toPrintable()`. `GraphLayout.parseInstance(obj).totalSize()` обходит достижимые объекты и включает общий массив.
 
-Retained size в MAT считает память, которая стала бы недостижимой при удалении данного владельца. Массив доступен через второго владельца, поэтому в эту величину для первого он не войдёт. Параметры HotSpot и доступные JOL средства измерения влияют на точность. Ни одна из этих величин сама по себе не даёт RSS. [Instrumentation JDK 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.instrument/java/lang/instrument/Instrumentation.html), [OpenJDK JOL](https://github.com/openjdk/jol)
+Retained size в MAT считает память, которая стала бы недостижимой при удалении данного владельца. Из Owner1 достижимы сам Owner1 и Array, поэтому shallow и reachable равны 16 и 1056 байтам. Путь `R2 → Owner2 → Array` сохраняет массив после исключения Owner1 из корневого обхода, поэтому retained равен 16 байтам. Если заменить только `R2 → Owner2` на `Owner1 → Owner2`, граф из Owner1 будет включать обоих владельцев и массив, а обхода Owner1 не останется. Reachable и retained составят по 1072 байта. Параметры HotSpot и доступные JOL средства измерения влияют на точность. Ни одна из этих величин сама по себе не даёт RSS. [Instrumentation JDK 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.instrument/java/lang/instrument/Instrumentation.html), [OpenJDK JOL](https://github.com/openjdk/jol)
 
 ## Q25. Что такое Compressed Oops и как они экономят память?
 
@@ -821,9 +867,11 @@ groups:
         for: 10m
         labels:
           severity: warning
+        annotations:
+          runbook: "Проверить свежесть post-GC gauge, метки экземпляра и запас памяти cgroup"
 ```
 
-Порог иллюстративный. Для page сигнала учитывают риск близкого исчерпания cgroup или деградацию SLO. Отдельно проверяют отсутствие данных и рост allocation rate. Событие Micrometer `action="end of major GC"` не универсальный способ считать Full GC для всех сборщиков и версий. Для этого сверяют фактические метки и GC события. [Alerting rules Prometheus](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/)
+В runbook проверьте время последней подходящей сборки и обновления post-GC gauge, совпадение меток числителя и знаменателя, затем запас по `memory.current` и `memory.max` и счётчики `memory.events` для того же экземпляра. Свежий scrape не доказывает обновление значения после GC. В учебном примере при первом превышении в 12:00 и оценке каждую минуту firing наступает в 12:10. Если в 12:09 экземпляр исчез из результата выражения и вернулся в 12:10, отсчёт начинается снова. Пропущенный scrape может оставить ряд в результате из-за lookback. Порог иллюстративный. Для page сигнала учитывают риск близкого исчерпания cgroup или деградацию SLO. Отдельно проверяют отсутствие данных и рост allocation rate. Событие Micrometer `action="end of major GC"` не универсальный способ считать Full GC для всех сборщиков и версий. Для этого сверяют фактические метки и GC события. [Alerting rules Prometheus](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/)
 
 ## Q37. Какие anti-patterns memory tuning встречаются чаще всего?
 
@@ -873,7 +921,7 @@ flowchart LR
 
 На собеседовании свяжите симптом с проверяемым механизмом. Сначала назовите, какие данные собрали, в какой фазе нагрузки и почему они сопоставимы. Дальше покажите путь удержания и нарушение ожидаемого жизненного цикла. В учебном кейсе карта живёт дольше сессий и не ограничивает число записей. Исправление: управляемый кэш с пределом размера и сроком хранения, согласованным с семантикой сессии.
 
-Подтвердите результат повтором прежнего профиля нагрузки: проверьте число активных и истёкших записей, устойчивость post-GC live set, Full GC, p99 и throughput. Для сравнения заранее задайте окно, объём трафика и критерий успеха. Если приводите собственный случай, отделите свой вклад от командного и указывайте измеренные значения. В этом сценарии 50 и 200 мс описывают исходные наблюдения, эффект исправления ещё предстоит измерить.
+Подтвердите результат повтором прежнего профиля нагрузки: проверьте число активных и истёкших записей, устойчивость post-GC live set, Full GC, p99 и throughput. Для сравнения заранее задайте окно, объём трафика и критерий успеха. Например, повторите часовой профиль с 1000 запросов/с. На трёх сопоставимых post-GC наблюдениях после прогрева проверьте отсутствие восходящего тренда и накопления истёкших записей, p99 не выше 60 мс, throughput не ниже 1000 запросов/с и пик `memory.current` ниже `memory.max`. Это критерии прогона, измеренные результаты фиксируют отдельно. Если приводите собственный случай, отделите свой вклад от командного и указывайте измеренные значения. В этом сценарии 50 и 200 мс описывают исходные наблюдения, эффект исправления ещё предстоит измерить.
 
 ## See also
 
