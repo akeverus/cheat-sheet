@@ -87,7 +87,7 @@ updated: "2026-11-05"
 - [Q33. Как интегрировать Zipkin в Spring Boot приложение?](#q33-как-интегрировать-zipkin-в-spring-boot-приложение)
 
 **Расширенные темы: Micrometer, OpenTelemetry, SLI/SLO**
-- [Q34. (!) Какие типы инструментов предоставляет Micrometer — Counter, Gauge, Timer, DistributionSummary?](#q34--какие-типы-инструментов-предоставляет-micrometer--counter-gauge-timer-distributionsummary)
+- [Q34. (!) Как выбрать инструмент Micrometer для четырёх измерений?](#q34--какие-типы-инструментов-предоставляет-micrometer--counter-gauge-timer-distributionsummary)
 - [Q35. Что такое OpenTelemetry Collector и как его использовать?](#q35-что-такое-opentelemetry-collector-и-как-его-использовать)
 - [Q36. (!) Что такое SLI, SLO и SLA — определения, расчёт, error budget?](#q36--что-такое-sli-slo-и-sla--определения-расчёт-error-budget)
 - [Q37. Как работает tail-based sampling в трассировке?](#q37-как-работает-tail-based-sampling-в-трассировке)
@@ -575,7 +575,7 @@ base = 2 ** (2 ** (-scale))
 | scale | base | Пример положительных бакетов |
 |---|---|---|
 | 0 | 2 | (1, 2], (2, 4], (4, 8] |
-| 1 | √2 ≈ 1.4142 | (1, √2], (√2, 2], (2, 2√2] |
+| 1 | √2 ≈ 1.4142 | (1/√2, 1], (1, √2], (√2, 2], (2, 2√2] |
 
 Чем больше `scale`, тем мельче интервалы. Формат отдельно описывает положительную, отрицательную и нулевую области; таблица иллюстрирует только положительные значения. Выбор разрешения и ограничения числа бакетов определяют компромисс памяти и ошибки. [OTel Metrics Data Model, ExponentialHistogram](https://opentelemetry.io/docs/specs/otel/metrics/data-model/#exponentialhistogram).
 
@@ -718,7 +718,7 @@ datasources:
     url: http://tempo:3200
 ```
 
-Здесь `trace_id` — **пример имени label у exemplar**: замените его на фактическое имя из полученных данных (`traceID`, `trace_id` и другие варианты не взаимозаменяемы по написанию). `datasourceUid` должен совпасть с UID настроенного trace datasource. Это не инструкция добавлять уникальный trace ID в обычные labels временного ряда. Экспозиция, сбор exemplars и хранение traces включаются отдельно. [Grafana Prometheus configuration](https://grafana.com/docs/grafana/latest/datasources/prometheus/configure/).
+Здесь `trace_id` служит **примером имени label у exemplar**. Замените его на фактическое имя из полученных данных (`traceID`, `trace_id` и другие варианты не взаимозаменяемы по написанию). `datasourceUid` должен совпасть с UID настроенного trace datasource. Это не инструкция добавлять уникальный trace ID в обычные labels временного ряда. Экспозиция, хранение exemplars в Prometheus и хранение traces включаются отдельно. Перед настройкой ссылки проверьте, что API Prometheus возвращает exemplar для выбранного ряда и окна (Q38). [Grafana Prometheus configuration](https://grafana.com/docs/grafana/latest/datasources/prometheus/configure/).
 
 Для связи с логами отдельно настройте datasource, UID и извлечение ID под реальный формат логов. Ссылка не гарантирует наличие trace: он мог не сохраниться из-за sampling/сбоя или истечь по retention. При отсутствии exemplar используйте поиск по времени и атрибутам; причинную гипотезу проверяйте дополнительными данными.
 
@@ -822,26 +822,32 @@ final class OrderObservations {
 
 ## Q17. (!) Что такое cardinality метрик и почему она важна?
 
-```text
-В сервисе 20 маршрутов, 3 класса статуса и до миллиона пользователей. Для HTTP-счётчика обсуждаются userId, полный URL и шаблон маршрута. Как сравнить влияние этих вариантов на число рядов?
-```
+> [!quiz-input]
+>
+> ~~~text
+> Один HTTP-счётчик на одной реплике. Учитываем 20 шаблонов маршрута, три класса статуса и неизменные прочие labels. Наблюдалось 42 сочетания шаблона и класса. Среди запросов есть POST /api/orders/841 и POST /api/orders/842 со статусом 2xx. У обоих шаблон /api/orders/{id}. Всего возможно до миллиона пользователей.
+> Сравните верхнюю границу и фактическое число рядов при группировке по шаблону и классу. Что меняется, если подставить полный path или добавить userId?
+> ~~~
 
 `Cardinality` — число различных наборов значений лейблов для фиксированного имени метрики. Каждый фактически наблюдавшийся набор определяет отдельный временной ряд Prometheus. Новые значения `user_id` или `request_id` могут резко увеличить число рядов, расходы памяти, диска и стоимость запросов. Перегрузка и OOM возможны, но зависят от нагрузки и ресурсов; затраты и отказы измеряют на своей системе.
 
+**Независимые демонстрационные meters в одном registry.** Первые два показывают рост кардинальности. Третий воспроизводит два запроса из условия.
+
 ```java
-// ПЛОХО: высокая cardinality — user_id может иметь миллионы значений
-registry.counter("api.requests", "user_id", userId); // НЕ ДЕЛАТЬ!
+registry.counter("demo.api.requests.by.user", "user_id", userId).increment();
+for (String path : List.of("/api/orders/841", "/api/orders/842")) {
+    registry.counter("demo.api.requests.raw", "endpoint", path,
+            "method", "POST", "status_class", "2xx").increment();
+    registry.counter("demo.api.requests.templated", "endpoint", "/api/orders/{id}",
+            "method", "POST", "status_class", "2xx").increment();
+}
+```
 
-// ПЛОХО: URL с path-параметрами
-registry.counter("http.requests", "uri", "/api/users/12345"); // НЕ ДЕЛАТЬ!
+Проверьте экспорт Micrometer 1.13.2. У `demo_api_requests_raw_total` два ряда по 1, у `demo_api_requests_templated_total` один ряд со значением 2. Имена различаются, чтобы учебные варианты можно было запускать в одном registry, даже когда схемы тегов расходятся. Для условия целиком верхняя оценка равна 60, фактически наблюдалось 42 сочетания в том же scope. [Ограничение на ключи тегов](https://docs.micrometer.io/micrometer/reference/1.13/implementations/prometheus.html).
 
-// ХОРОШО: ограниченное множество значений
-registry.counter("api.requests",
-    "endpoint", "/api/orders",   // ограниченный набор эндпоинтов
-    "method", "POST",            // GET, POST, PUT, DELETE
-    "status", "200"              // ~10 статусов
-);
+Отдельная настройка для случаев, где из инструментации приходит сырой URI:
 
+```java
 // ХОРОШО: использовать MeterFilter для нормализации URI
 @Bean
 MeterRegistryCustomizer<MeterRegistry> uriNormalizer() {
@@ -926,9 +932,13 @@ histogram_quantile(0.99,
 
 ## Q20. Как экспортировать метрики в Prometheus из Java?
 
-```text
-Java-приложение уже регистрирует показания. Prometheus Operator обнаруживает Service с именованным портом http. Нужно начать сбор без отправки события при каждом изменении счётчика. Что настроить с обеих сторон?
-```
+> [!quiz-input]
+>
+> ~~~text
+> Spring Boot 3.3.2 уже регистрирует meters. Endpoint для scrape ещё нужно открыть. В namespace есть Service order-service с label app=order-service и именованным портом http.
+> Действующий Prometheus настроен через Operator. Для этой цели разрешены только ServiceMonitor с меткой release=prometheus в этом namespace. Готового job по аннотациям нет. Нет правил relabeling, которые бы читали аннотации для добавления цели или переопределяли путь и порт. Сеть и RBAC позволяют опрашивать Service.
+> Что настроить в приложении и для discovery, чтобы Prometheus начал pull-сбор?
+> ~~~
 
 Для scrape приложение публикует зарегистрированные meters через **доступный HTTP endpoint**, а Prometheus опрашивает его по своей конфигурации. В Java можно использовать registry/экспозицию клиентской библиотеки; сериализация и HTTP-публикация — разные обязанности. В Spring Boot 3.3 нужны Actuator, подходящий Prometheus registry, exposure и доступ сборщика (см. Q3/Q10). Один registry не создаёт универсальный HTTP endpoint. Стороны согласуют поддерживаемый формат scrape: возможны текстовые форматы и Protobuf, поэтому правило «scrape всегда только текст» неверно. [Prometheus content negotiation](https://prometheus.io/docs/instrumenting/content_negotiation/).
 
@@ -971,6 +981,8 @@ spec:
 
 Для этого ServiceMonitor должны быть установлены Prometheus Operator/CRD; Prometheus выбирает сам ServiceMonitor по labels/namespace, а его selector — нужный **Service**, не непосредственно Pods. `endpoints.port: http` ссылается на имя порта Service; также проверяют namespace, доступ и RBAC. Аннотации Pods работают только при соответствующем scrape/relabel config, а не автоматически у любого Prometheus. [Operator ServiceMonitors](https://prometheus-operator.dev/docs/developer/getting-started/).
 
+Operator формирует scrape-конфигурацию, а Prometheus выполняет Kubernetes discovery. После настройки проверьте, что в Targets появился нужный endpoint и последний scrape успешен (`up=1`). Если сменить в ServiceMonitor только `port` на имя, которого у Service нет, endpoint из условия не появится. В другом окружении уже действующий Kubernetes job может читать аннотации через target relabeling и собирать метрики без этого объекта. [Prometheus Operator API](https://prometheus-operator.dev/docs/api-reference/api/), [Prometheus 3.10 relabeling](https://prometheus.io/docs/prometheus/3.10/configuration/configuration/#relabel_config).
+
 **Короткие задачи:** Pushgateway полезен для некоторых service-level batch jobs, результат которых трудно успеть собрать обычным scrape. Это не универсальная замена pull для любого cron/процесса: pushed series живут отдельно от процесса и не удаляются автоматически, поэтому нужен управляемый жизненный цикл данных. Prometheus опрашивает gateway, а не исходную задачу; успешный scrape gateway не доказывает здоровье этой задачи. [When to use Pushgateway](https://prometheus.io/docs/practices/pushing/).
 
 ## Q21. Что такое exemplars и зачем они нужны?
@@ -994,9 +1006,12 @@ http_server_requests_seconds_bucket{method="POST",uri="/api/orders",le="0.5"} 12
 
 ## Q22. Как настроить алерты по метрикам (Prometheus, Alertmanager)?
 
-```text
-Опрос order-service идёт каждые 15 секунд. Нужно уведомлять дежурного, если опрос цели непрерывно неуспешен 5 минут, и объединять уведомления об однотипных сбоях. Где настроить эти условия?
-```
+> [!quiz-input]
+>
+> ~~~text
+> Prometheus 3.10. Один target order-service. Scrapes завершаются в :00, :15, :30 и :45 каждой минуты, минутная evaluation на :00 начинается после соответствующего scrape. Первая оценка в 10:00. Labels цели стабильны, пропусков и ошибок evaluation нет. У всех scrapes up=0, кроме 10:02:15, когда up=1.
+> Нужен алерт, если на последовательных оценках цель остаётся неуспешной 5 минут от первой такой оценки. Мгновенная оценка читает последний sample. Однотипные уведомления надо объединять. Когда состояние изменится и где задать каждое условие?
+> ~~~
 
 **Prometheus** вычисляет PromQL-правила и состояние каждого alert instance по его набору labels. **Alertmanager** получает alerts и управляет группировкой, дедупликацией, маршрутизацией и подавлением уведомлений. [Alerting overview](https://prometheus.io/docs/alerting/latest/overview/).
 
@@ -1015,6 +1030,7 @@ http_server_requests_seconds_bucket{method="POST",uri="/api/orders",le="0.5"} 12
 ```yaml
 groups:
   - name: application-alerts
+    interval: 1m
     rules:
       - alert: TargetScrapeFailing
         expr: up{job="order-service"} == 0
@@ -1034,6 +1050,10 @@ groups:
         annotations:
           summary: "Высокое заполнение pool {{ $labels.id }} на {{ $labels.instance }}"
 ```
+
+В 10:00 правило для цели переходит в pending. В 10:03 оно снова читает 0: после единицы в 10:02:15 пришли более свежие нулевые samples. С тем же label set алерт становится firing в 10:05. Если перенести единственный успешный scrape на 10:03:00, оценка в 10:03 уберёт элемент, новый pending начнётся в 10:04 и firing наступит в 10:09 при продолжающихся неудачах. YAML задаёт интервал оценок, время завершения scrape относительно оценки в примере задаёт сценарий.
+
+Для требования «каждый scrape за окно неуспешен» нужно смотреть на samples внутри окна. `max_over_time(up{job="order-service"}[5m]) == 0` исключает ряд с единицей в этом окне. Само выражение не подтверждает полноту и свежесть опросов. Нужна дополнительная проверка ожидаемых samples и исчезнувших targets. [Prometheus 3.10 alerting rules](https://prometheus.io/docs/prometheus/3.10/configuration/alerting_rules/).
 
 Первое правило не доказывает падение процесса и не замечает исчезнувший из discovery target. Второе проверяет конкретный pool только при определённом положительном max, не заполнение всей heap (Q12). Правила и пороги подбирают под измерения приложения; отсутствие ряда не равно нулевой ошибке и требует отдельной проверки missing data.
 
@@ -1070,9 +1090,10 @@ groups:
 ```text
 14:23:45.123 INFO  c.e.OrderController [traceId=4bf92f3577b34da6a3ce929d0e0e4736, spanId=00f067aa0ba902b7] - Creating order
 14:23:45.234 INFO  c.e.PaymentService [traceId=4bf92f3577b34da6a3ce929d0e0e4736, spanId=a3ce929d0e0e4736] - Processing payment
+14:23:45.300 INFO  c.e.OrderController [traceId=9bf92f3577b34da6a3ce929d0e0e4736, spanId=10f067aa0ba902b7] - Reading another order
 ```
 
-Общий trace ID одинаков, собственные span IDs различаются; родительскую связь эти строки сами не показывают. Один Logback-шаблон не заполняет MDC: нужен активный контекст и соответствующая интеграция. Boot 3.3 с Micrometer Tracing использует MDC для correlation IDs; перенос в собственные executor/async-пути тоже нужно проверить. Поиск по ID связывает доступные логи, но не гарантирует полного trace или всех логов запроса. [Boot 3.3 logging correlation](https://docs.spring.io/spring-boot/3.3/reference/actuator/tracing.html), [логирование](logging-strategies-interview.md).
+Первые две записи имеют общий trace ID и разные собственные span IDs. Третья относится к другому запросу; родительскую связь эти строки сами не показывают. Один Logback-шаблон не заполняет MDC: нужен активный контекст и соответствующая интеграция. Boot 3.3 с Micrometer Tracing использует MDC для correlation IDs; перенос в собственные executor/async-пути тоже нужно проверить. Поиск по ID связывает доступные логи, но не гарантирует полного trace или всех логов запроса. [Boot 3.3 logging correlation](https://docs.spring.io/spring-boot/3.3/reference/actuator/tracing.html), [логирование](logging-strategies-interview.md).
 
 
 ## Q24. Как уменьшить поток данных трассировки до хранилища?
@@ -1125,9 +1146,17 @@ processors:
 
 В показанном наборе обычных политик trace может быть выбран по ERROR, latency **или** вероятностной политике; 5% не задают общую долю сохранения и не ограничивают первые две политики. `expected_new_traces_per_sec` помогает выделению внутренних структур, а не задаёт лимит экспорта. Для приведённой latency-политики без `upper_threshold_ms` граница `threshold_ms` включительная в проверенной реализации. [Tail Sampling Processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.151.0/processor/tailsamplingprocessor/README.md), [latency evaluator](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.151.0/processor/tailsamplingprocessor/internal/sampling/latency.go).
 
+`status_code: ERROR` срабатывает при ERROR хотя бы у одного поступившего к моменту решения span. Бизнес-отказ с HTTP 200 может не выставлять такой статус. Для выборки этих отказов нужен явный доменный атрибут и соответствующая policy, пример в Q37.
+
 Лимиты числа атрибутов и событий span'а задают в SDK. Показанный `attributes` processor удаляет атрибут уже после получения данных Collector. Например, Java SDK поддерживает `otel.span.attribute.count.limit` и `otel.span.event.count.limit`. Числа `decision_wait`, `num_traces` и 5% в примере иллюстративны: их подбирают по нагрузке и проверяют по потерям и полноте трейсов. Tail sampler не восстановит ранее отброшенные span'ы и не гарантирует сохранение каждой ошибки. Срок хранения — отдельное решение в [Q27](#q27-как-уменьшить-объём-и-стоимость-хранения-трейсов-в-production). [OpenTelemetry Sampling](https://opentelemetry.io/docs/concepts/sampling/), [Java SDK configuration](https://opentelemetry.io/docs/languages/java/configuration/), [Tail Sampling Processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.151.0/processor/tailsamplingprocessor/README.md).
 
 ## Q25. Как выбрать между метриками и трейсами для отладки?
+
+> [!quiz-input]
+>
+> ~~~text
+> За окно 10:00–10:05 дежурному нужно сравнить долю ответов 5xx по маршрутам и выяснить, где ждал конкретный медленный запрос. HTTP-счётчики покрывают все завершённые запросы. Трейсы сохранены выборочно, с приоритетом ошибок. Trace известного медленного запроса доступен целиком. Какие источники использовать для каждой задачи?
+> ~~~
 
 Выбирайте данные по диагностическому вопросу и их охвату. **Метрики** дают агрегаты за период: частоту ошибок, распределение длительностей, нагрузку и тренды. **Трейс** показывает наблюдаемые операции выбранного запроса и связи между ними. Подробность одного trace не делает его статистикой всего сервиса и не доказывает причину задержки. [OpenTelemetry Metrics](https://opentelemetry.io/docs/concepts/signals/metrics/), [Traces](https://opentelemetry.io/docs/concepts/signals/traces/).
 
@@ -1146,6 +1175,12 @@ processors:
 Из трасс тоже строят агрегаты, например через span metrics в Q27. Их область наблюдения зависит от инструментации, sampling, потерь и срока хранения; доля ошибок в специально отобранных ошибочных trace не является долей ошибок всего сервиса. Разбор sampling — Q9/Q28, связь сигналов при инциденте — Q18. [OpenTelemetry Sampling](https://opentelemetry.io/docs/concepts/sampling/).
 
 ## Q26. Что такое RED-метрики и USE-метрики?
+
+> [!quiz-input]
+>
+> ~~~text
+> Для HTTP API доступны частота завершений, доля ошибок среди завершений и распределение длительности. У обслуживающего его пула занято 20 из 20 потоков, в очереди ждут 30 задач. Пул отдельно считает отказы приёма. По каким измерениям оценить API и по каким искать насыщение ресурса?
+> ~~~
 
 Это совместимые методологии выбора сигналов с разными **объектами наблюдения**:
 
@@ -1200,6 +1235,8 @@ service:
 
 В **0.151.0** тип connector — `span_metrics`, старое имя `spanmetrics` поддерживается как устаревший псевдоним. В старой **0.111.0** из Q35 был тип `spanmetrics`: эти примеры нельзя механически объединять. `histogram.unit: s` задан явно, чтобы не зависеть от смены единицы по умолчанию. [Metadata 0.151.0](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.151.0/connector/spanmetricsconnector/internal/metadata/generated_status.go), [metadata 0.111.0](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.111.0/connector/spanmetricsconnector/internal/metadata/generated_status.go), [Span Metrics Connector 0.151.0](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.151.0/connector/spanmetricsconnector/README.md).
 
+Пример подразумевает один writer для каждого потока метрик. Если несколько реплик connector пишут одинаковую идентичность в один backend, их накопительные счётчики могут перекрываться. Назначьте один writer на поток или сохраните в backend различие writers. В contrib 0.151.0 измерение `collector.instance.id` включается feature gate `connector.spanmetrics.includeCollectorInstanceID`. Агрегируйте скорости отдельных рядов после расчёта rate по каждому writer и проверьте, что маршрутизация не дублирует входные spans. Изменение retention trace backend сокращает время хранения и действует отдельно от выбора, какие traces экспортировать. [Single Writer Principle](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.151.0/connector/spanmetricsconnector/README.md#known-limitation-the-single-writer-principle).
+
 Счётчик `calls` отражает число наблюдаемых **span'ов** для набора измерений, а не автоматически число внешних пользовательских запросов. Один запрос создаёт несколько операций; определите сервис и вид span, по которым считаете входящие запросы, и ограничьте кардинальность имён span и измерений. Сам connector не знает вашу бизнес-единицу.
 
 Если SDK уже выполнил head sampling, ветка `span_metrics` увидит только оставшиеся span'ы; её показатели нельзя без проверки считать полными метриками трафика. Tail sampling по ошибкам и задержке после генерации метрик сохраняет больше нужных для отладки трейсов, но расходует память Collector и тоже не гарантирует каждую аномалию. Точность метрик, кардинальность измерений и стоимость хранения проверяют отдельно. [Collector architecture](https://opentelemetry.io/docs/collector/architecture/), [Span Metrics Connector](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.151.0/connector/spanmetricsconnector/README.md), [OpenTelemetry Sampling](https://opentelemetry.io/docs/concepts/sampling/).
@@ -1239,9 +1276,12 @@ graph LR
 
 ## Q29. Как связать метрики приложения с бизнес-метриками?
 
-```text
-Успешный checkout завершился в регионе ru с оплатой картой. Сумма заказа 1500 рублей. Команде нужны число завершений и распределение суммы. Как сопоставить сигналы с техническими метриками?
-```
+> [!quiz-input]
+>
+> ~~~text
+> Micrometer 1.13.2 и Prometheus. Checkout в регионе ru с оплатой картой возвращает 202, пока заказ ещё обрабатывается. Позже появляется одно подтверждённое завершение этого же заказа на 1500 RUB. Повтор запроса с тем же ID может вернуть 2xx без нового завершения.
+> Нужно считать новые подтверждённые завершения и видеть накопленное число их сумм не выше 1000 RUB и не выше 2000 RUB. Сравните два независимых прогона на пустых метриках одного региона: суммы [1500, 1500] и [500, 2500] RUB. В какой момент учитывать заказ и какие показания должны позволить различить прогоны?
+> ~~~
 
 Сопоставляйте технические сигналы (`RPS`, latency, ошибки) и **определённые бизнес-результаты** по согласованным времени и разрезам: региону, способу оплаты, продуктовой категории. На дашборде можно свести разные источники; перенос всех данных в Prometheus не является условием сопоставления. Совпадение падения заказов и роста latency помогает строить гипотезу, но само не доказывает причину.
 
@@ -1252,10 +1292,16 @@ graph LR
 ```java
 registry.counter("business.checkout.completed",
         "region", "ru", "payment_method", "card").increment();
-registry.summary("business.order.amount.rub", "region", "ru").record(1500.0);
+DistributionSummary.builder("business.order.amount.rub")
+        .tag("region", "ru")
+        .serviceLevelObjectives(1000, 2000)
+        .register(registry)
+        .record(1500.0);
 ```
 
 В реальном обработчике значения тегов нормализуют в ограниченные множества; не передают сырой exception reason, user ID или order ID. Это оперативные агрегаты, не финансовый реестр. [Micrometer counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html), [DistributionSummary](https://docs.micrometer.io/micrometer/reference/concepts/distribution-summaries.html).
+
+В Micrometer 1.13.2 `serviceLevelObjectives(1000, 2000)` задаёт рублёвые границы cumulative buckets. В экспозиции сравните `business_order_amount_rub_bucket{region="ru",le="1000.0"}`, тот же ряд с `le="2000.0"`, а также `_count` и `_sum`. При суммах 1500/1500 buckets дают 0 и 2, при 500/2500 дают 1 и 1. В обоих случаях count 2 и sum 3000 RUB. Проверяйте фактическое написание `le` в выбранной экспозиции и после ingestion. Без настройки buckets одинаковые count и sum не позволяют различить эти случаи. Само получение 202 и повторный 2xx счётчик завершений не увеличивают. [Micrometer 1.13, Histogram and Percentiles](https://docs.micrometer.io/micrometer/reference/1.13/concepts/histogram-quantiles.html).
 
 **PromQL для двух разных задач:**
 
@@ -1332,9 +1378,11 @@ tracestate: vendor1=opaqueValue1,vendor2=opaqueValue2
 
 ## Q32. Как настроить Micrometer с кастомными тегами для бизнес-метрик?
 
-```text
-Заказы поступают по трём известным каналам. Нужны число завершённых заказов по каналам и текущий размер общей очереди. Из источника также приходит уникальный ID заказа. Как выбрать meters и теги?
-```
+> [!quiz-input]
+>
+> ~~~text
+> Одни и те же экземпляры принимают заказы через все три канала: web, mobile и partner. Нужны число новых завершённых заказов по каналам и текущий размер общей очереди в экземпляре. У сборщика есть metadata целей, но нет отдельного потока событий о заказах. Из приложения доступны канал и уникальный ID заказа. Как выбрать meters и теги?
+> ~~~
 
 Укажите `tag`/`tags` при регистрации meter. Его имя и значения тегов определяют идентичность измерения; значения могут выбираться при работе приложения, но их множество нужно ограничить. Prometheus relabeling не узнает скрытый бизнес-исход вместо инструментации. Типы инструментов разобраны в Q34, связь бизнес-событий — в Q29.
 
@@ -1377,6 +1425,8 @@ public final class OrderMetrics {
 ```
 
 Здесь оба исхода зарегистрированы заранее, включая нулевой failure. Удерживайте сам `OrderMetrics` и выбирайте очередь с нужной потокобезопасностью. Gauge наблюдает этот объект очереди при измерении; повторная регистрация того же имени/tags с другой очередью не заменяет источник. Обычный builder использует weak reference, поэтому без сильной ссылки наблюдаемый объект может быть собран GC. [Micrometer gauges](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html).
+
+**Отдельное измерение логических завершений.** При новом подтверждённом завершении вызовите `registry.counter("orders.completed", "channel", channel).increment()` с проверенным значением `web`, `mobile` или `partner`. После одного завершения web и двух mobile в одном экземпляре ряды `orders_completed_total{channel="web"}` и `orders_completed_total{channel="mobile"}` увеличатся на 1 и 2 соответственно. Для общей очереди оставьте один Gauge этого объекта на экземпляр. Одна метка discovery на target не восстановит разрез по событиям внутри смешанного счётчика.
 
 **Доля неуспешных попыток по region:** числитель — failure, знаменатель — все исходы той же единицы и окна.
 
@@ -1460,11 +1510,16 @@ management:
 
 Zipkin выбирают по требованиям хранения, поиска, эксплуатации и поддерживаемым протоколам. Субъективная шкала «проще/богаче» не заменяет проверки конкретных версий backend; сравнение и OTLP-альтернативы — Q15.
 
-## Q34. (!) Какие типы инструментов предоставляет Micrometer — Counter, Gauge, Timer, DistributionSummary?
+<a id="q34--какие-типы-инструментов-предоставляет-micrometer--counter-gauge-timer-distributionsummary"></a>
 
-```text
-Поступило шесть событий, размер очереди изменился, операция заняла 150 мс, ответы содержали 512 и 256 байт. Какие инструменты Micrometer подходят для каждого измерения?
-```
+## Q34. (!) Как выбрать инструмент Micrometer для четырёх измерений?
+
+> [!quiz-input]
+>
+> ~~~text
+> За период поступило шесть событий. Очередь выросла до трёх, затем уменьшилась до одного элемента перед измерением. Одна операция завершилась за 150 мс. Два ответа содержали 512 и 256 байт.
+> Выберите инструмент Micrometer для каждого сигнала. Для самопроверки назовите результат измерения в конце описанного сценария.
+> ~~~
 
 Выбирайте инструмент по **смыслу наблюдения**, а не только по тому, что результат является числом:
 
@@ -1499,7 +1554,7 @@ payload.record(512);
 payload.record(256);
 ```
 
-Нужны imports Micrometer `Counter`, `Gauge`, `Timer`, `DistributionSummary`, `java.time.Duration` и `java.util.Queue`. Получились count Counter = 6, Timer count = 1 и время 150 ms, Summary count = 2 и сумма 768 bytes. Размер очереди Gauge прочитает при наблюдении. Timer/DistributionSummary уже имеют count: отдельный Counter для ровно тех же событий часто избыточен. Срок жизни Gauge и tags рассмотрены в Q32.
+Нужны imports Micrometer `Counter`, `Gauge`, `Timer`, `DistributionSummary`, `java.time.Duration` и `java.util.Queue`. Получились count Counter = 6, Timer count = 1 и время 150 ms, Summary count = 2 и сумма 768 bytes. В момент наблюдения Gauge прочитает 1, промежуточное значение 3 в этом показании не сохранится. Timer/DistributionSummary уже имеют count: отдельный Counter для ровно тех же событий часто избыточен. Срок жизни Gauge и tags рассмотрены в Q32.
 
 **LongTaskTimer** наблюдает ещё выполняющиеся задачи: active count, суммарную длительность активных задач и их max. Это не история завершённых длительностей обычного Timer.
 
@@ -1690,6 +1745,18 @@ processors:
 
 В этом наборе обычных политик срабатывание ERROR, latency **или** baseline может сохранить trace. 5% не ограничивают общую долю и не означают «5% только из оставшихся». При добавлении `drop` или других составных политик нужно заново проверить правила приоритета. [Tail sampler 0.151.0](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.151.0/processor/tailsamplingprocessor/README.md).
 
+Если бизнес-отказ возвращает HTTP 200 и ни один из полученных spans не получил статус ERROR, `status_code` его не распознает. Для нужного бизнес-исхода инструментация может записать `checkout.outcome=declined` как строковый атрибут span. Добавьте для этой цели самостоятельную policy в список `policies`:
+
+```yaml
+- name: declined-checkout
+  type: string_attribute
+  string_attribute:
+    key: checkout.outcome
+    values: [declined]
+```
+
+Проверьте две версии одной трассы с теми же HTTP 200, длительностью 200 мс и отказом базового отбора. Без этого атрибута и статуса ERROR условий для сохранения нет. С атрибутом на span, полученном до решения, policy отбирает trace. Для span, пришедшего после уже известного решения, действуют правила поздней обработки ниже. [OTel HTTP span status](https://opentelemetry.io/docs/specs/semconv/http/http-spans/), [Tail sampling config 0.151.0](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.151.0/processor/tailsamplingprocessor/config.go).
+
 В показанной latency-политике без `upper_threshold_ms` сравнение включительно: **500ms проходит**. Оценивается промежуток от самого раннего начала до самого позднего окончания среди полученных spans, а не сумма их длительностей. `num_traces` ограничивает число удерживаемых traces, не объём памяти в байтах; `expected_new_traces_per_sec` помогает выделению структур, не задаёт квоту экспорта. Числа примера подбирают по нагрузке. [Latency evaluator 0.151.0](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.151.0/processor/tailsamplingprocessor/internal/sampling/latency.go), [config 0.151.0](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.151.0/processor/tailsamplingprocessor/config.go).
 
 **Поздние spans:** пока решение известно, они могут унаследовать его, не меняя отбор. После удаления состояния возможна новая оценка части trace; кеши решений (`decision_cache`) помогают дольше помнить выбор сохранить/отбросить. Это не гарантия сохранить позднюю ошибку, не восстановление ранее потерянных данных и не долговечное хранилище spans. При перезапуске или переполнении возможны потери. [Late-arriving spans 0.151.0](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.151.0/processor/tailsamplingprocessor/README.md#late-arriving-spans).
@@ -1712,6 +1779,13 @@ processors:
 
 ## Q38. Что такое Exemplars и как они связывают метрики с трейсами?
 
+> [!quiz-input]
+>
+> ~~~text
+> Prometheus 3.10 успешно опрашивает /actuator/prometheus по OpenMetrics. В ответе приложения есть bucket с exemplar и нужным trace ID. Поиск в trace backend по этому ID успешен. Запрос query_exemplars к тому же Prometheus за интервал наблюдения и по тому же ряду возвращает пустой список. В Grafana перехода нет.
+> Что именно связывает bucket с отдельным trace и на каком этапе сначала продолжить диагностику?
+> ~~~
+
 Определение exemplar и его отличие от распределения — в [Q21](#q21-что-такое-exemplars-и-зачем-они-нужны). Для перехода **метрика → конкретный trace** exemplar должен содержать пригодный trace reference; общий exemplar не обязан иметь trace ID. Даже доступный trace остаётся примером запроса, а не доказательством причины вычисленного p99.
 
 Практически проверяют всю цепочку, а не только наличие кнопки в Grafana:
@@ -1724,7 +1798,26 @@ processors:
 | Grafana | Имя label exemplar совпадает с данными, а datasource UID ведёт к реальному trace backend; пример настройки — Q14. |
 | Trace backend | Указанный trace действительно записан и ещё доступен по retention; переданный ID этого не гарантирует. |
 
-Для **Boot 3.3** проверяйте связку выбранного Prometheus client и Micrometer Tracing: новый client использует `SpanContext`, legacy simpleclient — другой API. `publishPercentileHistogram()` настраивает histogram buckets, но не создаёт tracing context и не является универсальным условием exemplar: counters также поддерживаются. Не переносите `management.prometheus.metrics.export.exemplars-sampling: true` в конфигурацию без подтверждения выбранной версии: в проверенной metadata **Boot 3.3.2** такого свойства нет. [Boot 3.3 Prometheus integration](https://docs.spring.io/spring-boot/3.3/reference/actuator/metrics.html), [OpenMetrics 1.0](https://prometheus.io/docs/specs/om/open_metrics_spec/).
+Для **Boot 3.3** проверяйте связку выбранного Prometheus client и Micrometer Tracing: новый client использует `SpanContext`, legacy simpleclient использует `SpanContextSupplier`. `publishPercentileHistogram()` настраивает histogram buckets, но не создаёт tracing context и не является универсальным условием exemplar: counters также поддерживаются. Не переносите `management.prometheus.metrics.export.exemplars-sampling: true` в конфигурацию без подтверждения выбранной версии: в проверенной metadata **Boot 3.3.2** такого свойства нет. [Boot 3.3 Prometheus integration](https://docs.spring.io/spring-boot/3.3/reference/actuator/metrics.html), [OpenMetrics 1.0](https://prometheus.io/docs/specs/om/open_metrics_spec/).
+
+**Минимальная настройка хранения для Prometheus 3.10.** Запустите Prometheus с `--enable-feature=exemplar-storage` и добавьте в его действующую конфигурацию:
+
+```yaml
+storage:
+  exemplars:
+    max_exemplars: 10000
+```
+
+Буфер ограничен, поэтому берите свежий интервал, в котором произошёл успешный scrape с exemplar. Проверьте API до настройки Grafana, подставив базовый URL своего Prometheus и время опыта:
+
+```bash
+curl -fsS -G http://localhost:9090/api/v1/query_exemplars \
+  --data-urlencode 'query=http_server_requests_seconds_bucket{le="0.5"}' \
+  --data-urlencode "start=$START" \
+  --data-urlencode "end=$END"
+```
+
+Ищите нужный trace ID в `data[].exemplars[].labels`, затем проверьте совпадение имени label и поиск в trace backend. Пустой буфер, вытеснение и окно запроса могут дать пустой результат при успешном scrape. При повторе, где exemplar остался, а trace истёк по retention, API всё ещё может вернуть ID, но поиск в trace backend будет пуст. [Prometheus 3.10, exemplar storage](https://prometheus.io/docs/prometheus/3.10/feature_flags/#exemplars-storage), [HTTP API](https://prometheus.io/docs/prometheus/3.10/querying/api/#querying-exemplars).
 
 **Диагностика:** сначала найдите exemplar в фактической экспозиции приложения, затем — в данных Prometheus, и только после этого проверяйте ссылку Grafana. У Prometheus документирован experimental API `/api/v1/query_exemplars` для запроса exemplars по выражению и интервалу времени; интерфейс и поддержку проверяют для своей версии. Описанный здесь путь относится к OpenMetrics scrape, а не ко всем возможным транспортам телеметрии. [Prometheus HTTP API](https://prometheus.io/docs/prometheus/latest/querying/api/#querying-exemplars), [Grafana exemplars](https://grafana.com/docs/grafana/latest/fundamentals/exemplars/).
 
@@ -1816,6 +1909,8 @@ management:
 
 В **3.3.2** свойство `type` задаёт оба направления и перекрывает `consume`/`produce`; `b3` означает single-header, `b3_multi` — multi-header. `aws_xray` не входит в enum этого Boot-свойства; не переносите сюда имена из другой системы конфигурации. Это проверено по metadata/классам и binding именно 3.3.2, а не для всех версий Boot. [TracingProperties 3.3.2](https://github.com/spring-projects/spring-boot/blob/v3.3.2/spring-boot-project/spring-boot-actuator-autoconfigure/src/main/java/org/springframework/boot/actuate/autoconfigure/tracing/TracingProperties.java).
 
+Для отдельной пробы внешний тестовый клиент отправляет в сервис ровно один carrier за прогон: `traceparent`, `b3` или набор `X-B3-*`. Сам сервис вызывает downstream из worker через своего клиента с автонастроенным Boot builder. Зафиксируйте текущий trace ID в worker и входящий `traceparent` на стороне downstream: при рабочем переносе оба сохраняют trace ID входного carrier. Конфликт нескольких carrier, отсутствие bridge и пользовательский propagator проверяйте отдельными прогонами.
+
 **Standalone OTel Java Agent** использует, например, `OTEL_PROPAGATORS=tracecontext,baggage` или system property `otel.propagators`; `management.tracing.*` из Boot не является настройкой этого agent. Agent configuration file имеет Java properties format. Не смешивайте этот путь с Micrometer auto-configuration или OTel Spring Boot starter. [Agent configuration](https://opentelemetry.io/docs/zero-code/java/agent/configuration/), [propagator names/defaults](https://opentelemetry.io/docs/languages/java/configuration/#properties-general).
 
 **Ручной SDK:** propagators задают явно; B3 API доступен через `opentelemetry-extension-trace-propagators`, а не одним присутствием пустого SDK builder. `TextMapPropagator.composite(...)` вызывает компоненты в заданном порядке. Это не автоматическое согласование конфликтующих W3C/B3 IDs: при поддержке нескольких форматов определите приоритет и проверьте неоднозначные входящие заголовки. [Propagators API](https://opentelemetry.io/docs/specs/otel/context/api-propagators/).
@@ -1859,9 +1954,11 @@ W3C Baggage требует сохранять весь заголовок в п�
 
 ## Q41. Какие SLI использовать для разных типов сервисов?
 
-```text
-Есть HTTP API, поток обработки событий, хранилище и ночные задания. Для API важны завершённые запросы не дольше 500 мс. Как выбрать показатель для каждого сервиса и по каким измерениям проверить порог API?
-```
+> [!quiz-input]
+>
+> ~~~text
+> Есть HTTP API, поток обработки событий, хранилище и ночные задания. Для API берём все завершённые запросы job=api за одно пятиминутное окно. У всех экземпляров есть совместимые classic histograms. За это окно count вырос на 1000, bucket le="0.5" вырос на 970. Цель измерения: доля запросов этой группы с длительностью не больше 500 мс. Как выбрать измерения API и остальных сервисов?
+> ~~~
 
 Сначала опишите значимый для пользователя результат, область измерения, окно и критерий успеха. Класс сервиса помогает выбрать кандидатов, но не запрещает другие SLI: у pipeline тоже бывают availability и end-to-end latency, а у API — correctness. Ниже — направления выбора, без универсальных числовых SLO.
 
@@ -1880,11 +1977,11 @@ sum(rate(http_request_duration_seconds_bucket{job="api",le="0.5"}[5m]))
 sum(rate(http_request_duration_seconds_count{job="api"}[5m]))
 ```
 
-Это доля за 5 минут, ещё не сравнение с SLO. `histogram_quantile(0.99, ...) < 0.5` — другое представление с оценкой квантиля; bucket ratio прямо считает долю относительно выбранной границы. Потерянные запросы и незавершённые операции не появятся в histogram завершений сами. [Prometheus histograms](https://prometheus.io/docs/practices/histograms/).
+При приростах из условия доля равна 970 / 1000 = 97%. Нулевой прирост общего count означает отсутствие наблюдений в этой группе, а нулевой прирост bucket при положительном count означает 0% запросов в пределах порога. Это доля за 5 минут, ещё не сравнение с SLO. Выражение `histogram_quantile(0.99, ...) < 0.5` сравнивает с порогом оценку квантиля. Отношение bucket к count прямо считает долю относительно выбранной границы. Потерянные запросы и незавершённые операции не появятся в histogram завершений сами. [Prometheus histograms](https://prometheus.io/docs/practices/histograms/).
 
 **Для pipeline / Kafka consumer** время последнего `poll()` не измеряет возраст полезных данных: consumer может опрашивать пустой источник или отставать в обработке. Freshness измеряют по watermark результата либо доле обращений к данным с допустимым возрастом. Offset lag в записях тоже не равен секундам задержки без дополнительной модели. Throughput в записях/сек и доля успешно обработанного входа — разные величины. [Kafka 3.7.2 Consumer API](https://kafka.apache.org/37/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html), [SRE: pipeline SLOs](https://sre.google/workbook/data-processing/).
 
-**Для storage и jobs** нужен согласованный знаменатель. Доля успешных write-ответов измеряет успешность операций, а не сохранность записей позднее. У jobs деление двух несвязанных потоков «завершено сейчас / получено сейчас» смешивает разные поколения: сопоставляйте результаты с заданиями той же группы и deadline, не удваивая retry. Cache hit ratio полезен для диагностики, но сам по себе не доказывает доступность или корректность ответа пользователю.
+**Для storage и jobs** нужен согласованный знаменатель. Например, до сбоя сохраните список из 100 подтверждённых ID и контрольные значения их содержимого. После восстановления проверьте именно эти записи: если читаются 99 и у всех 99 содержимое совпадает, измеренная сохранность этой группы равна 99/100. Если чтению мешает временная недоступность, отделите её от подтверждённой потери повторной проверкой. Доля успешных write-ответов измеряет успешность операций, а не сохранность записей позднее. У jobs деление двух несвязанных потоков «завершено сейчас / получено сейчас» смешивает разные поколения: сопоставляйте результаты с заданиями той же группы и deadline, не удваивая retry. Cache hit ratio полезен для диагностики, но сам по себе не доказывает доступность или корректность ответа пользователю.
 
 SLI можно реализовать по логам, серверной/клиентской инструментации или blackbox-пробам; выбор источника определяет покрытие и слепые зоны. Пробы могут быть самой реализацией SLI, а не только дополнением. Небольшой набор ключевых типов помогает управлять целями; рекомендация «пять или меньше» — ориентир, не технический предел 3–5 для каждого сервиса. [SRE Workbook: Implementing SLOs](https://sre.google/workbook/implementing-slos/).
 
