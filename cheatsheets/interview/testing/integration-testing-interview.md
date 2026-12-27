@@ -1283,7 +1283,7 @@ graph LR
 ## Q19. В чём разница между `@MockBean` и `@SpyBean`?
 
 ```text
-Spring Boot 3.5 / Framework 6.2. В контексте по одному существующему бину EmailService и AuditService. Во время теста EmailService не должен отправлять письма, а AuditService должен выполнить настоящую запись; оба вызова надо проверить. Во втором классе планируется та же конфигурация. Чем задать обе подмены и что влияет на общий кеш?
+Spring Boot 3.5 / Framework 6.2. В контексте по одному существующему бину EmailService и AuditService. Во время теста EmailService не должен отправлять письма, а AuditService должен синхронно записать USER_CREATED с уникальным ID операции в той же транзакции, что и создание пользователя. Оба вызова надо проверить, как и наличие записи аудита после commit. Тест вне транзакции, вызов UserService через прокси возвращается после commit, база доступна через отдельное соединение. Во втором классе планируется та же конфигурация. Чем задать обе подмены и что влияет на общий кеш?
 ```
 
 `@MockBean` в Spring Boot заменяет бин мок-объектом Mockito. Ненастроенные методы используют стандартные ответы Mockito, например `null`, примитивный ноль или пустую коллекцию в зависимости от типа. `@SpyBean` оборачивает реальный объект, поэтому вызов обычно исполняет настоящий код. Для изменения ответа spy без вызова реального метода при настройке применяют `doReturn(...).when(spy)...`.
@@ -1294,35 +1294,45 @@ Spring Boot 3.5 / Framework 6.2. В контексте по одному сущ�
 | По умолчанию | Возвращает `null`/`0`/`false` | Вызывает реальный метод |
 | Когда использовать | Нужна полная изоляция от зависимости | Нужно перехватить часть вызовов |
 
+В примере `UserService.createUser(email, operationId)` открывает транзакцию, а `AuditService.log(eventType, operationId)` пишет в `audit_log(operation_id, event_type)`. Оба сервиса и проверочный `JdbcTemplate` используют одну тестовую БД. У каждого прогона свой ID операции и email. Данные можно удалить по этим идентификаторам после прогона или сбросить вместе с изолированной БД.
+
 ```java
 @SpringBootTest
 class NotificationTest {
 
-    // Полная замена – emailService не отправляет реальные письма
     @MockBean
     private EmailService emailService;
 
-    // Частичный мок – реальная логика + перехват
     @SpyBean
     private AuditService auditService;
 
     @Autowired
     private UserService userService;
 
+    @Autowired
+    private JdbcTemplate jdbc;
+
     @Test
-    void shouldCreateUserAndNotify() {
-        when(emailService.send(any()))
-            .thenReturn(true);
+    void shouldNotifyAndCommitAudit() {
+        UUID operationId = UUID.randomUUID();
+        String address = operationId + "@example.com";
+        when(emailService.send(any())).thenReturn(true);
 
-        userService.createUser("john@example.com");
+        userService.createUser(address, operationId);
 
-        verify(emailService).send(argThat(
-            email -> email.getTo().equals("john@example.com")));
-        // auditService вызван реально, но можно проверить
-        verify(auditService).log(eq("USER_CREATED"), any());
+        verify(emailService).send(argThat(email -> address.equals(email.getTo())));
+        verify(auditService).log("USER_CREATED", operationId);
+        Long auditRows = jdbc.queryForObject("""
+            SELECT count(*)
+            FROM audit_log
+            WHERE operation_id = ? AND event_type = ?
+            """, Long.class, operationId, "USER_CREATED");
+        assertEquals(1L, auditRows.longValue());
     }
 }
 ```
+
+Проверки Mockito фиксируют два вызова. Зафиксированную строку подтверждает SQL по ID операции и типу события. Тест не помечен `@Transactional`, поэтому после возврата прокси проверочный запрос получает соединение вне транзакции записи. Если оставить `AuditService.log` с пустым телом, обе проверки вызовов пройдут и пользователь сохранится, а запрос к `audit_log` вернёт 0. Так тест обнаруживает именно потерю аудита. [Spring Framework 6.2.19, привязка JDBC к транзакции](https://docs.spring.io/spring-framework/docs/6.2.19/javadoc-api/org/springframework/jdbc/datasource/DataSourceTransactionManager.html).
 
 **Ключ кеша.** Spring переиспользует контекст при совпадении ключа в одном процессе. Тестовые подмены входят в ключ наряду с профилями, свойствами и конфигурацией. При `@MockitoBean` имя поля служит запасным квалификатором, поэтому для одинаковых подмен в нескольких классах задавайте согласованные имена.
 
@@ -1331,7 +1341,7 @@ class NotificationTest {
 ## Q20. Как тестировать с `WireMock`: сценарии ошибок и задержки?
 
 ```text
-WireMock 3.x. У клиента read timeout 250 мс. В независимых тестах сервер задерживает ответ на 1 с, сразу возвращает 500 или выдаёт 503 и затем 200. Клиент синхронный, фоновых попыток нет. После первого 503 он должен повторить POST /api/charge один раз с прежним Idempotency-Key. Другие исходы повторять нельзя. Журнал запросов включён и очищается перед тестом. Какие результаты и число запросов нужно проверить?
+WireMock 3.x. У клиента read timeout 250 мс. В независимых тестах сервер задерживает ответ на 1 с, сразу возвращает 500 или выдаёт 503 и затем 200. Клиент синхронный, фоновых попыток нет. При возврате результата или исключения клиент закончил все попытки этой операции. Сервер может зарегистрировать ранее отправленный POST позже. После первого 503 он должен повторить POST /api/charge один раз с прежним Idempotency-Key. Другие исходы повторять нельзя. Журнал запросов включён и очищается перед тестом. Какие результаты и число запросов нужно проверить?
 ```
 
 Главная ценность `WireMock` – воспроизводить «плохое» поведение внешнего сервиса, которое в обычном тесте не получишь: таймаут, ответ 5xx, нестабильность с восстановлением. Именно на таких сценариях проверяется устойчивость клиента – отрабатывают ли таймауты, маппинг ошибок и retry-логика.
@@ -1340,59 +1350,84 @@ WireMock 3.x. У клиента read timeout 250 мс. В независимых
 - **Ошибка сервера** – `withStatus(500)` проверяет, превращается ли 5xx в нужное исключение.
 - **Stateful-сценарий** – через `inScenario(...)` и состояния первый запрос отвечает 503, следующий 200, что проверяет retry.
 
+Пример использует Spring Framework 6.2, Apache HttpClient 5.5 и WireMock 3.13.1. Тест создаёт настоящий `PaymentClient` с выделенным `RestClient`. Все попытки, которые планирует политика `PaymentClient`, проходят через этот `RestClient`. В Apache HttpClient отключены автоматические повторы и перенаправления. JUnit создаёт экземпляр класса для каждого тестового метода, поэтому сетевой клиент, стаб и счётчик у каждого прогона свои. `card` берётся из тестовой фикстуры.
+
 ```java
-@SpringBootTest
-@AutoConfigureWireMock(port = 0)
-@TestPropertySource(properties = {
-    "payment.service.url=http://localhost:${wiremock.server.port}",
-    "payment.service.read-timeout=250ms"
-})
 class PaymentErrorScenariosTest {
 
-    @Autowired
+    private final WireMockServer wireMock = new WireMockServer(
+        wireMockConfig().bindAddress("127.0.0.1").dynamicPort());
+    private final AtomicInteger chargeAttempts = new AtomicInteger();
+    private CloseableHttpClient httpClient;
     private PaymentClient paymentClient;
 
     @BeforeEach
-    void resetWireMock() {
-        WireMock.reset();
+    void setUp() {
+        wireMock.start();
+        httpClient = HttpClients.custom()
+            .disableAutomaticRetries()
+            .disableRedirectHandling()
+            .build();
+        var factory = new HttpComponentsClientHttpRequestFactory(httpClient);
+        factory.setReadTimeout(Duration.ofMillis(250));
+        RestClient restClient = RestClient.builder()
+            .baseUrl(wireMock.baseUrl())
+            .requestFactory(factory)
+            .requestInterceptor((request, body, execution) -> {
+                if (request.getMethod() == HttpMethod.POST
+                    && request.getURI().getPath().equals("/api/charge")) {
+                    chargeAttempts.incrementAndGet();
+                }
+                return execution.execute(request, body);
+            })
+            .build();
+        paymentClient = new PaymentClient(restClient);
+    }
+
+    @AfterEach
+    void tearDown() throws IOException {
+        try {
+            if (httpClient != null) {
+                httpClient.close();
+            }
+        } finally {
+            wireMock.stop();
+        }
     }
 
     @Test
     void shouldHandleTimeout() {
-        stubFor(post(urlEqualTo("/api/charge"))
+        wireMock.stubFor(post(urlEqualTo("/api/charge"))
             .willReturn(aResponse()
                 .withFixedDelay(1000)
                 .withStatus(200)));
 
         assertThrows(PaymentTimeoutException.class, () ->
             paymentClient.charge(BigDecimal.TEN, card, "order-17"));
-        await().atMost(Duration.ofSeconds(3)).untilAsserted(() ->
-            verify(1, postRequestedFor(urlEqualTo("/api/charge"))));
+        assertEquals(1, chargeAttempts.get());
     }
 
     @Test
     void shouldHandleServerError() {
-        stubFor(post(urlEqualTo("/api/charge"))
+        wireMock.stubFor(post(urlEqualTo("/api/charge"))
             .willReturn(aResponse()
                 .withStatus(500)
                 .withBody("Internal Server Error")));
 
         assertThrows(PaymentServiceException.class, () ->
             paymentClient.charge(BigDecimal.TEN, card, "order-17"));
-        await().atMost(Duration.ofSeconds(3)).untilAsserted(() ->
-            verify(1, postRequestedFor(urlEqualTo("/api/charge"))));
+        assertEquals(1, chargeAttempts.get());
     }
 
     @Test
     void shouldRetryOnTransientError() {
-        // Первый вызов – 503, второй – 200
-        stubFor(post(urlEqualTo("/api/charge"))
+        wireMock.stubFor(post(urlEqualTo("/api/charge"))
             .inScenario("Retry")
             .whenScenarioStateIs(STARTED)
             .willReturn(aResponse().withStatus(503))
             .willSetStateTo("RECOVERED"));
 
-        stubFor(post(urlEqualTo("/api/charge"))
+        wireMock.stubFor(post(urlEqualTo("/api/charge"))
             .inScenario("Retry")
             .whenScenarioStateIs("RECOVERED")
             .willReturn(aResponse()
@@ -1406,16 +1441,19 @@ class PaymentErrorScenariosTest {
             BigDecimal.TEN, card, "order-17");
 
         assertEquals(PaymentStatus.SUCCESS, result.getStatus());
-        verify(2, postRequestedFor(urlEqualTo("/api/charge"))
+        assertEquals(2, chargeAttempts.get());
+        wireMock.verify(2, postRequestedFor(urlEqualTo("/api/charge"))
             .withHeader("Idempotency-Key", equalTo("order-17")));
-        verify(2, postRequestedFor(urlEqualTo("/api/charge")));
+        wireMock.verify(2, postRequestedFor(urlEqualTo("/api/charge")));
     }
 }
 ```
 
 **Как работают Scenarios.** Обычный stub отвечает на каждый запрос одинаково. Scenario добавляет состояние: stub срабатывает только в нужном состоянии (`whenScenarioStateIs`) и переводит сценарий в следующее (`willSetStateTo`). Так и моделируется «упал, потом восстановился» – то, без чего не проверить retry и circuit breaker.
 
-`payment.service.read-timeout` в этом приложении связывается с сетевым клиентом. Для 500 и read timeout политика примера отключает retry; для 503 разрешена одна повторная попытка с тем же ключом. Перед каждым методом очищайте журнал, стабы и состояние сценариев, если конфигурация не делает это сама. [WireMock, delays](https://wiremock.org/docs/simulating-faults/), [stateful behaviour](https://wiremock.org/docs/stateful-behaviour/). После исключения дожидаемся появления запроса в журнале. Счётчик проверяет число POST в журнале на момент чтения. Для строгой проверки при задержанной регистрации нужен барьер завершения всех запросов на сервере. Если повторы фоновые, сначала дождитесь завершения всей серии, затем проверяйте окончательное число записей.
+Счётчик увеличивается перед передачей каждого POST HTTP-транспорту, включая попытку, завершившуюся таймаутом. Проверяем его после возврата синхронного клиента или выхода исключения, когда новых попыток этой операции уже не будет. Это число передач транспорту, а доставку на сервер подтверждает журнал WireMock. В сценарии 503 → 200 проверяем оба зарегистрированных POST и ключ каждого из них. Если приложение задаёт `payment.service.read-timeout` через конфигурацию, проверьте, что свойство попадает в фабрику, которую использует клиент. [Spring Framework 6.2.19, перехватчик](https://docs.spring.io/spring-framework/docs/6.2.19/javadoc-api/org/springframework/http/client/ClientHttpRequestInterceptor.html), [Apache HttpClient 5.5, настройки клиента](https://github.com/apache/httpcomponents-client/blob/rel/v5.5/httpclient5/src/main/java/org/apache/hc/client5/http/impl/classic/HttpClientBuilder.java), [WireMock, задержки](https://wiremock.org/docs/simulating-faults/), [сценарии](https://wiremock.org/docs/stateful-behaviour/).
+
+**Проверка на лишний повтор.** Временно разрешите одну повторную попытку после read timeout. При двух задержанных ответах тип исключения сохранится, а счётчик после завершения покажет 2 и проверка упадёт. Если удержать обработку второго POST до записи в журнал, в этот момент WireMock может показывать 1. После освобождения обработки журнал покажет 2. Обычная задержка ответа `withFixedDelay` сама по себе такой барьер не создаёт. WireMock регистрирует запрос перед отправкой ответа. [WireMock 3.13.1, запись запроса](https://github.com/wiremock/wiremock/blob/3.13.1/src/main/java/com/github/tomakehurst/wiremock/http/StubRequestHandler.java#L75).
 
 ## Q21. (!) Что такое контрактное тестирование?
 
