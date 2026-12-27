@@ -90,7 +90,7 @@ updated: "2026-04-25"
 | Cross-cutting concern | Без AOP | С AOP |
 |---|---|---|
 | Логирование | В каждом методе | Один аспект |
-| Транзакции | `@Transactional` (реализован через AOP) | Один аспект |
+| Транзакции | Явная граница через `TransactionTemplate` | `@Transactional` в proxy-режиме |
 | Безопасность | Проверки в каждом сервисе | Один аспект |
 | Метрики/трейсинг | В каждом методе | Один аспект |
 | Retry-логика | Обёртки повсюду | Один аспект |
@@ -130,29 +130,28 @@ public Order cancelOrder(long orderId) {
 
 | Термин | Аналогия | Пример |
 |---|---|---|
-| `JoinPoint` | Перекрёсток | Вызов `orderService.create()` |
+| `JoinPoint` | Перекрёсток | Выполнение метода `create()` при вызове через прокси |
 | `Pointcut` | Дорожный знак | "Все методы сервисного слоя" |
 | `Advice` | Действие на знак | Логировать входные параметры |
 | `Aspect` | Знак + действие вместе | Логирующий аспект |
 | `Weaving` | Установка знака | Создание прокси для перехвата |
 
-**Важное ограничение:** Spring AOP поддерживает только один тип JoinPoint — вызов метода. В отличие от AspectJ, перехватить конструктор, чтение/запись поля или статический инициализатор нельзя.
+Spring AOP моделирует только точки выполнения методов (`execution`), доступные через прокси. AspectJ дополнительно различает место вызова (`call`) и выполнение тела метода (`execution`) и поддерживает другие виды точек, включая доступ к полям и инициализацию.
 
 ## Q3. Чем Spring AOP отличается от AspectJ?
 
-Коротко: **Spring AOP** работает в рантайме через прокси и перехватывает только вызовы методов Spring-бинов; **AspectJ** модифицирует байткод (на этапе компиляции или загрузки класса) и может перехватывать что угодно в любом Java-классе. Spring AOP проще в настройке, но беднее по возможностям.
+Spring AOP применяет advice в цепочке вызова через прокси. AspectJ вплетает обработчики в байткод в области, которую охватывает weaving.
 
 | Критерий | Spring AOP | AspectJ |
 |---|---|---|
-| Механизм | Runtime proxy | Bytecode weaving |
-| JoinPoint types | Только вызов метода | Поле, конструктор, статик-блок, метод |
-| Применимость | Только Spring beans | Любой Java-класс |
-| Производительность | Прокси overhead | Нет overhead (compile-time) |
-| Сложность setup | Простой (autoconfigure) | Нужен AspectJ compiler / agent |
-| Self-invocation | Не перехватывает | Перехватывает |
-| Использование синтаксиса | AspectJ annotations (но не weaver) | AspectJ annotations + weaver |
+| Механизм | Прокси во время выполнения | Weaving при компиляции, после компиляции или при загрузке классов |
+| Join point | `execution` метода при вызове через прокси | `execution` и `call` методов и конструкторов, чтение и запись поля, статическая инициализация и другие поддерживаемые точки |
+| Область действия | Бины с автопроксированием или объекты с явно созданным прокси | Классы в области weaving, в том числе объекты вне Spring |
+| Самовызов | `this.method()` обходит прокси | Advice сработает, если weaving охватил соответствующий код и выражение совпало |
+| Настройка | Например, `@EnableAspectJAutoProxy` или `ProxyFactory` | Компилятор или weaver, для load-time weaving обычно агент и настройки области |
+| Стоимость выполнения | Вызов через прокси и цепочку advice | Выполнение вплетённого advice и необходимых проверок |
 
-**Вывод:** Spring AOP покрывает ~90% реальных задач (логирование, транзакции, метрики на уровне сервисных методов) и не требует отдельного компилятора. AspectJ берут, когда нужно перехватывать не-Spring-объекты, поля или конструкторы, обойти проблему self-invocation или убрать overhead прокси.
+Например, объект, созданный через `new`, можно передать в `ProxyFactory` и вызывать по возвращённой ссылке. Если требуется перехватить чтение поля или самовызов, нужно выбрать подходящий join point AspectJ и включить в weaving класс, содержащий эту точку. [Семантика AspectJ](https://eclipse.dev/aspectj/doc/latest/progguide/semantics.html) · [Режимы weaving](https://eclipse.dev/aspectj/doc/latest/devguide/ltw.html)
 
 ## Q4. Как Spring AOP создаёт прокси: JDK dynamic proxy vs CGLIB?
 
@@ -162,7 +161,7 @@ Spring AOP не меняет байткод целевого класса — в
 Клиент → Прокси-объект → [Advice срабатывает] → Целевой объект
 ```
 
-Технологию прокси Spring выбирает автоматически по одному правилу: **есть интерфейс — JDK Dynamic Proxy, нет интерфейса — CGLIB**.
+В обычной автоконфигурации прокси самого Framework без принудительного проксирования класса Spring выбирает JDK-прокси при наличии подходящего интерфейса. Для конкретной цели без такого интерфейса применяется CGLIB.
 
 **JDK Dynamic Proxy** (по умолчанию, если класс реализует интерфейс):
 
@@ -183,12 +182,14 @@ CGLIB генерирует подкласс целевого класса в р�
 С версии Spring Boot 2.x CGLIB используется по умолчанию даже при наличии интерфейса (`proxyTargetClass=true` выставлен в автоконфигурации), чтобы избежать сюрпризов с инъекцией по конкретному типу.
 
 ```java
-@EnableAspectJAutoProxy(proxyTargetClass = true)  // всегда CGLIB
+@EnableAspectJAutoProxy(proxyTargetClass = true)  // предпочитать прокси класса
 @Configuration
 public class AppConfig { }
 ```
 
-**Практическое следствие:** во все зависимости Spring внедряет именно прокси, а не реальный объект. Поле `@Autowired OrderService` ссылается на прокси, а не на `OrderServiceImpl` напрямую — поэтому advice и срабатывает на каждом вызове извне. Это же объясняет проблему self-invocation из Q5: внутренние вызовы `this.method()` прокси не проходят.
+**Практическое следствие.** При внедрении проксированного бина поле `@Autowired OrderService` получает ссылку на прокси. Advice запускается для вызовов, совпавших с pointcut. Вызов `this.method()` на экземпляре цели обходит прокси, как в Q5.
+
+У `proxyTargetClass = true` есть границы. Например, при типе цели, который сам является интерфейсом, `DefaultAopProxyFactory` выбирает JDK-прокси. В Framework 7.0+ настройку по умолчанию можно переопределить на уровне бина через `@Proxyable(INTERFACES)` при наличии интерфейса. Для JDK-прокси объяви обычный метод в интерфейсе. Модификатор `final` допустим у реализации этого метода. [Механизмы проксирования](https://docs.spring.io/spring-framework/reference/7.0/core/aop/proxying.html)
 
 ## Q5. Что такое проблема self-invocation и как её обойти?
 
@@ -197,14 +198,19 @@ public class AppConfig { }
 Самый болезненный случай — `@Transactional` и `@Cacheable`: они реализованы через AOP, поэтому при self-invocation новая транзакция или кэширование просто не включаются, и баг проявляется молча.
 
 ```java
-// Spring работает в proxy-режиме. Клиент вызвал processOrder через прокси,
-// и к моменту вызова saveOrder внешняя транзакция уже открыта.
+// Spring работает в proxy-режиме. Клиент вызывает processOrder через прокси.
+// Один императивный PlatformTransactionManager. Репозиторий работает с тем же
+// транзакционным ресурсом и присоединяется к текущей транзакции.
+// Записи с этим id до вызова нет. save выполняется успешно.
+// После сохранения внешний метод выбрасывает RuntimeException.
+// Действуют стандартные правила отката. После него клиент читает строку
+// в новой транзакции.
 @Service
 public class OrderService {
     @Transactional
     public void processOrder(Long id) {
-        validateOrder(id);
         saveOrder(id);
+        throw new IllegalStateException("Controlled rollback");
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -216,36 +222,12 @@ public class OrderService {
 
 В этом примере `saveOrder(id)` вызывается на том же объекте. Перехватчик транзакций для `saveOrder` не запускается, поэтому отдельной транзакции `REQUIRES_NEW` нет. Операция сохранения выполняется в открытой внешней транзакции.
 
-**Обходные пути** (от самого чистого к самому хитрому):
+После отката запрос в новой транзакции строки не найдёт. Если вынести `saveOrder` в другой бин и вызвать его через прокси, `REQUIRES_NEW` откроет независимую транзакцию. При успешном внутреннем коммите строка останется после внешнего отката.
 
-1. **Инжектировать сам себя** (Spring 4.3+) — поле получает прокси, и вызов через него снова проходит advice:
-
-```java
-@Service
-public class OrderService {
-
-    @Autowired
-    @Lazy
-    private OrderService self;  // прокси инжектируется
-
-    public void processOrder(Long id) {
-        self.saveOrder(id);  // через прокси — работает!
-    }
-}
-```
-
-2. **Достать текущий прокси через `AopContext.currentProxy()`** — работает, но связывает код с инфраструктурой Spring AOP:
-
-```java
-((OrderService) AopContext.currentProxy()).saveOrder(id);
-// Нужно @EnableAspectJAutoProxy(exposeProxy = true)
-```
-
-3. **Переместить метод в другой бин** — лучшее архитектурное решение: вызов метода через внедрённый прокси другого бина позволяет применить его транзакционные настройки.
-
-4. **Перейти на AspectJ** — он вплетает advice в байткод, поэтому перехватывает и внутренние вызовы тоже.
-
-**Итог:** self-invocation — самая частая ловушка Spring AOP, и опаснее всего она с `@Transactional`. Предпочтительное решение — выделить метод в отдельный Spring-компонент, а не латать дыру через self-injection или `AopContext`.
+1. Вынеси `saveOrder` в другой Spring-бин. Сервис вызывает его через внедрённый прокси, где применяется транзакционный атрибут.
+2. При self-injection вызови `self.saveOrder(id)` через внедрённую ссылку, например с `@Lazy`. Для JDK-прокси тип ссылки должен быть интерфейсом с методом `saveOrder`. Тип конкретного класса подходит для прокси класса.
+3. При `exposeProxy = true` в рамках внешнего вызова через этот прокси можно получить ссылку через `AopContext.currentProxy()`. Приводи её к интерфейсу для JDK-прокси или к классу для совместимого прокси класса.
+4. AspectJ с настроенным weaving может применить транзакционный advice и при самовызове.
 
 ## Q6. На каких бинах Spring AOP не работает?
 
@@ -260,15 +242,17 @@ public class OrderService {
 7. **Внутренние вызовы (`this.method()`)** — обходят прокси, см. проблему self-invocation в Q5
 
 ```java
-// UserService зарегистрирован в Spring, логирующий аспект настроен
-// на вызовы UserService.doSomething(). Оба вызова выполняются извне.
+// Spring Framework, CGLIB включён. UserService зарегистрирован как бин.
+// Класс наследуемый, doSomething() публичный и переопределяемый.
+// Pointcut совпадает с doSomething(). Advice увеличивает счётчик на 1.
+// Счётчик начинается с 0, других вызовов метода нет.
 UserService manual = new UserService();
 UserService managed = context.getBean(UserService.class);
 manual.doSomething();
 managed.doSomething();
 ```
 
-При обычном создании через `new` вызов через `manual` идёт напрямую. Если Spring обернул бин в подходящий прокси, вызов через `managed` проходит через advice. Ограничения `final` относятся к CGLIB. При JDK-прокси вызов через интерфейс может быть перехвачен даже при `final`-реализации метода. [Механизмы проксирования](https://docs.spring.io/spring-framework/reference/core/aop/proxying.html).
+При обычном создании через `new` вызов через `manual` идёт напрямую. В заданной конфигурации `managed` доступен по типу `UserService` и его вызов проходит через advice. В конце счётчик равен 1. Ограничения `final` относятся к CGLIB. При JDK-прокси вызов через интерфейс может быть перехвачен даже при `final`-реализации метода. [Механизмы проксирования](https://docs.spring.io/spring-framework/reference/core/aop/proxying.html).
 
 ## Q7. Как объявить аспект в Spring?
 
@@ -304,10 +288,10 @@ public class LoggingAspect {
 `@EnableAspectJAutoProxy` включает обработку бинов с `@Aspect` и создание прокси для подходящих целевых бинов.
 
 ```text
-A. Обычный Spring с Java-конфигурацией, без XML-настройки AOP.
-B. Spring Boot с включённой AOP-автоконфигурацией и AspectJ в classpath.
-В обоих приложениях зарегистрирован бин аспекта.
-В каком случае нужно явно включить обработку аспектов и какие настройки она позволяет задать?
+Обычный Spring. Java-конфигурация, без XML и других способов включения AOP.
+Spring Boot. Включена AOP-автоконфигурация, AspectJ в classpath.
+В обоих приложениях аспект и целевой бин зарегистрированы в одном контексте.
+В каком случае нужно явно включить обработку аспектов и какие настройки она даёт?
 ```
 
 ```java
@@ -317,18 +301,20 @@ public class AppConfig { }
 
 // Параметры:
 @EnableAspectJAutoProxy(
-    proxyTargetClass = true,  // всегда CGLIB (не только JDK proxy)
+    proxyTargetClass = true,  // предпочитать прокси класса
     exposeProxy = true        // позволяет использовать AopContext.currentProxy()
 )
 ```
 
 Два параметра управляют поведением прокси:
-- `proxyTargetClass = true` — всегда использовать CGLIB, даже если у класса есть интерфейс.
+- `proxyTargetClass = true` задаёт прокси класса по умолчанию для подходящих конкретных целей, включая классы с интерфейсами. Исключения см. в Q4.
 - `exposeProxy = true` — класть текущий прокси в `ThreadLocal`, чтобы он был доступен через `AopContext.currentProxy()` (нужно для обхода self-invocation из Q5).
 
 **Когда писать явно:**
 - **Spring Boot** — обычно не нужно. `AopAutoConfiguration` сам включает авто-проксирование при наличии AspectJ в classpath (стартер `spring-boot-starter-aop`). Аннотацию пишут руками, только если нужно поменять параметры (например, `exposeProxy = true`).
 - **Plain Spring без Boot** — нужно обязательно: либо `@EnableAspectJAutoProxy`, либо `<aop:aspectj-autoproxy/>` в XML. Иначе аспекты молча не сработают.
+
+`@EnableAspectJAutoProxy` действует в контексте, где её включили. Для бинов дочернего контекста при необходимости включи её и там. [Javadoc EnableAspectJAutoProxy](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/context/annotation/EnableAspectJAutoProxy.html)
 
 ## Q9. Как работает `execution` pointcut-выражение?
 
@@ -359,7 +345,7 @@ execution(* com.example.OrderService.create(OrderRequest, Principal))
 // Метод, возвращающий Order
 execution(Order com.example..*.*(..) )
 
-// Все методы интерфейса
+// Методы типа и подтипов, доступные через выбранный прокси
 execution(* com.example.OrderService+.*(..))  // + означает includes subtype
 ```
 
@@ -372,6 +358,8 @@ execution(* com.example.OrderService+.*(..))  // + означает includes sub
 | `+` | Тип + все подтипы |
 
 **Ловушка на собеседовании:** разница между `.*` (методы прямо в пакете) и `..*` (методы в пакете и всех подпакетах) — частый источник промахов, когда аспект «не ловит» нужные методы.
+
+Шаблон `OrderService+.*` по типу охватывает и дополнительные методы подтипа. Перехват возможен, если такой метод доступен через используемый прокси и вызов проходит через него.
 
 ## Q10. Какие designators есть в Spring AOP?
 
@@ -391,6 +379,16 @@ Designator (указатель) — это «тип» pointcut-выражени�
 | `bean` | По имени Spring-бина (Spring only) | `bean(orderService)` |
 
 Особенно полезен трюк с annotation-designator-ами: имя аннотации можно «связать» с параметром advice и получить доступ к её атрибутам прямо внутри метода:
+
+```text
+Два вызова через JDK-прокси с интерфейсом OrderService.
+orderService.create(request) и backupOrderService.create(request).
+Оба целевых объекта имеют класс DefaultOrderService. Метод реализации
+помечен @Loggable. request имеет фактический тип OrderRequest.
+Имена бинов совпадают с именами ссылок. Какие designators отбирают
+по объявленной сигнатуре метода, по фактическому типу аргумента,
+по аннотации метода и по имени бина?
+```
 
 ```java
 // Перехватить только методы классов с @Service
@@ -462,6 +460,11 @@ public class MetricsAspect {
 `@Pointcut` выносит выражение в отдельный именованный метод-маркер, чтобы не дублировать одну и ту же строку в каждом advice. Это даёт переиспользование, осмысленные имена и возможность комбинировать pointcut-ы между собой через `&&`, `||`, `!`:
 
 ```java
+// Три внешних вызова через прокси:
+// com.example.service.Orders.find() без @Audited;
+// com.example.service.Orders.create() с @Audited;
+// com.example.support.Diagnostics.inspect() с @Audited.
+// При рефакторинге сохранить правила отбора и тела advice.
 @Before("execution(* com.example.service.*.*(..))")
 public void beforeService(JoinPoint jp) {
     log.debug("Service method: {}", jp.getSignature());
@@ -491,9 +494,8 @@ public class ServiceAspect {
     public void beforeService(JoinPoint jp) { log.debug("Service method: {}", jp.getSignature()); }
 
     @Around("auditedServiceMethod()")
-    public Object audit(ProceedingJoinPoint pjp) throws Throwable {
-        // ...
-        return pjp.proceed();
+    public Object audit(ProceedingJoinPoint jp) throws Throwable {
+        return auditCall(jp);
     }
 }
 ```
@@ -502,24 +504,28 @@ public class ServiceAspect {
 
 Операторы для комбинирования: `&&` (и), `||` (или), `!` (не).
 
+Сравни три внешних вызова. Обычный метод из `com.example.service` запускает `beforeService`. Метод с `@Audited` из того же пакета запускает оба advice. Метод с `@Audited` за пределами пакета не совпадает ни с одним выражением. `auditCall(jp)` остался тем же, поэтому при совпадении сохраняется и его поведение.
+
 ## Q13. Какие типы Advice есть в Spring AOP?
 
 Пять типов advice отличаются моментом срабатывания относительно вызова метода и тем, насколько они могут вмешаться в результат. Первые четыре «обзорные» (просто реагируют на событие), пятый — `@Around` — единственный, кто полностью контролирует вызов:
 
-| Тип | Аннотация | Когда выполняется | Может изменить результат? |
+| Тип | Аннотация | Когда выполняется | Влияние на исход |
 |---|---|---|---|
 | Before | `@Before` | До метода | Может остановить вызов, выбросив исключение |
-| AfterReturning | `@AfterReturning` | После успешного возврата | Может изменить состояние доступного mutable-объекта |
-| AfterThrowing | `@AfterThrowing` | При выбросе исключения | Нет (но может обёртывать) |
-| After (finally) | `@After` | Всегда (finally) | Нет |
+| AfterReturning | `@AfterReturning` | После успешного возврата | Может изменить состояние доступного mutable-объекта. Замена ссылки недоступна |
+| AfterThrowing | `@AfterThrowing` | При исключении, совместимом с типом связываемого параметра | Собственный сбой advice может перекрыть исключение |
+| After (finally) | `@After` | При выходе из достигнутой вложенной цепочки | Собственный сбой advice может перекрыть возврат или исключение |
 | Around | `@Around` | Оборачивает вызов | Да (полный контроль) |
 
 ```text
-На один метод совпали пять advice одного аспекта. Каждый записывает
-своё событие, а внешняя обёртка отмечает вход и выход в finally.
-A. Метод возвращает изменяемый объект Result.
-B. Метод выбрасывает IllegalStateException.
-В каком порядке появятся события A и B? Как заменить возвращаемую ссылку?
+Spring Framework 7.0. С методом совпали пять advice одного аспекта.
+@AfterReturning принимает Object, @AfterThrowing принимает Exception.
+@Around записывает вход, ровно один раз вызывает proceed() в try,
+затем записывает выход в finally. Все записи выполняются штатно.
+В первом вызове метод возвращает изменяемый Result. Во втором он
+выбрасывает IllegalStateException. Каков порядок событий в обоих случаях?
+Как заменить ссылку, которую получит вызывающий?
 ```
 
 ```java
@@ -540,34 +546,33 @@ public void afterFinally() { }  // выполнится даже при искл
 
 **Эмпирическое правило:** если advice только реагирует на событие (залогировать, обновить метрику) — берите подходящий «обзорный» тип; если нужно подменить аргументы/результат, поймать исключение или вовсе не вызывать метод — только `@Around`.
 
+В аварийной ветке порядок такой: вход в `@Around`, `@Before`, метод, `@AfterThrowing`, `@After`, выход из `@Around`. При привязке обработчика к `IOException` событие `@AfterThrowing` в этой ветке исчезнет. При успехе изменение `result1.status` видно держателю `result1`. Для возврата `result2` внешнему коду нужно вернуть эту ссылку из `@Around`. Приоритет разных типов advice одного аспекта документирован начиная со Spring Framework 5.2.7. [Документация Spring 5.2](https://docs.spring.io/spring-framework/docs/5.2.21.RELEASE/spring-framework-reference/core.html#aop-ataspectj-advice-ordering)
+
 ## Q14. Как работает `@Around` advice?
 
 `@Around` — самый мощный тип advice: он полностью оборачивает вызов и сам решает, когда (и вызывать ли вообще) выполнить целевой метод через `pjp.proceed()`. Код до `proceed()` — это «before», код после — «after», а `try/catch` вокруг — это «throwing/finally» в одном месте. Поэтому через `@Around` реализуют транзакции, retry, кэширование, тайминги.
 
 ```text
-Два вызова catalog.find(42) проходят через один аспект.
+Два независимых вызова catalog.find(42) проходят через один аспект.
 Для первого вызова в кэше есть Product, для второго записи нет.
+При достижении метода он один раз вызывает репозиторий.
 При попадании репозиторий трогать нельзя. При промахе нужно выполнить
 обычный поиск и вернуть его результат либо дать исключению выйти наружу.
 Как построить advice и что увидит вызывающий код в каждом случае?
 ```
 
 ```java
-@Around("execution(* com.example.service.*.*(..))")
-public Object around(ProceedingJoinPoint pjp) throws Throwable {
-    String method = pjp.getSignature().toShortString();
-    log.info("Before: {}", method);
-
-    Object result;
-    try {
-        result = pjp.proceed();          // вызов целевого метода
-        log.info("After returning: {} → {}", method, result);
-    } catch (Exception e) {
-        log.error("Exception in: {}", method, e);
-        throw e;  // перебросить — иначе исключение "проглотится"
+@Around("execution(* com.example.service.Catalog.find(long))")
+public Object cachedFind(ProceedingJoinPoint pjp) throws Throwable {
+    long id = (Long) pjp.getArgs()[0];
+    Product cached = cache.get(id);
+    if (cached != null) {
+        log.debug("catalog.find cache_hit");
+        return cached;
     }
 
-    return result;  // ОБЯЗАТЕЛЬНО вернуть результат
+    log.debug("catalog.find cache_miss");
+    return pjp.proceed();
 }
 ```
 
@@ -580,6 +585,8 @@ public Object around(ProceedingJoinPoint pjp) throws Throwable {
 - Если advice пропускает исключения из `proceed()` без обработки, его сигнатура обычно объявляет `throws Throwable`
 
 В сценарии с кэшем advice может вернуть сохранённый `Product` сразу. При промахе он выполняет `proceed()` и возвращает результат вложенной цепочки. При исключении исходный сбой можно пропустить наружу.
+
+Фикстура использует кэш с `null` при отсутствии ключа и репозиторий со счётчиком обращений. Метод `find` вызывает репозиторий один раз. Для попадания счётчик остаётся прежним. Для промаха он растёт на 1 даже при исключении репозитория. Лог содержит имя операции и исход поиска в кэше. Аргументы, результат и содержимое исключения в него не попадают.
 
 ## Q15. Что такое `JoinPoint` и `ProceedingJoinPoint`?
 
@@ -609,13 +616,22 @@ public void before(JoinPoint jp) {
 ```java
 @Around("serviceLayer()")
 public Object around(ProceedingJoinPoint pjp) throws Throwable {
-    // pjp — всё что в JoinPoint +
-    pjp.proceed();         // вызвать метод с оригинальными args
-    pjp.proceed(newArgs);  // вызвать метод с изменёнными args
+    return pjp.proceed();
 }
 ```
 
 **Запомнить:** `getThis()` возвращает прокси, `getTarget()` — реальный объект под прокси; путать их — частая ошибка. А `ProceedingJoinPoint` существует **только** в `@Around`.
+
+Если нужно передать `find(long)` другой идентификатор, используй отдельное тело advice для этого pointcut. Spring AOP ожидает массив аргументов вложенного вызова в порядке параметров метода.
+
+```java
+@Around("execution(* com.example.service.Catalog.find(long))")
+public Object aroundWithReplacement(ProceedingJoinPoint pjp) throws Throwable {
+    return pjp.proceed(new Object[]{43L});
+}
+```
+
+Оба листинга показывают отдельные варианты. При двух вызовах `proceed` в одном advice вложенная цепочка может исполниться дважды.
 
 ## Q16. Как получить данные о перехваченном методе внутри advice?
 
@@ -623,6 +639,8 @@ public Object around(ProceedingJoinPoint pjp) throws Throwable {
 
 ```java
 // Клиент обращается к Spring-бину через JDK dynamic proxy.
+// Интерфейс скомпилирован без -parameters, реализация с -parameters.
+// @Loggable имеет RUNTIME retention и применяется к методам.
 interface OrderService {
     Order create(long customerId, int itemCount);
 }
@@ -644,18 +662,19 @@ public Object logMethod(ProceedingJoinPoint pjp, Loggable loggable) throws Throw
     Method method = AopUtils.getMostSpecificMethod(
         sig.getMethod(), pjp.getTarget().getClass());
 
-    // Параметры и аргументы
-    String[] paramNames = sig.getParameterNames();
+    // Параметры реализации и фактические аргументы вызова
+    Parameter[] parameters = method.getParameters();
+    List<String> paramNames = Arrays.stream(parameters)
+        .filter(Parameter::isNamePresent)
+        .map(Parameter::getName)
+        .toList();
     Object[] args = pjp.getArgs();
-    if (paramNames != null) {
-        log.debug("Параметры: {}", Arrays.toString(paramNames));
-    }
 
     // Аннотации метода
     Loggable annotation = method.getAnnotation(Loggable.class);
 
     // Тип возврата
-    Class<?> returnType = sig.getReturnType();
+    Class<?> returnType = method.getReturnType();
 
     // Имя класса
     String className = pjp.getTarget().getClass().getSimpleName();
@@ -668,9 +687,11 @@ public Object logMethod(ProceedingJoinPoint pjp, Loggable loggable) throws Throw
 
 `MethodSignature.getParameterNames()` может вернуть `null`, если Spring не нашёл метаданные имён. Для Java обычно сохраняют их с помощью `-parameters`. Синтетические имена вроде `arg0` возвращает Java Reflection через `Parameter.getName()` при отсутствии имени в метаданных. [Реализация MethodInvocationProceedingJoinPoint](https://raw.githubusercontent.com/spring-projects/spring-framework/main/spring-aop/src/main/java/org/springframework/aop/aspectj/MethodInvocationProceedingJoinPoint.java).
 
+В этой конфигурации имена `customerId` и `itemCount` читаются с реализации. Они могут отличаться от имён параметров интерфейса. Если метаданных нет, показывай тип или позицию аргумента, сохраняя порядок.
+
 ## Q17. Как управлять порядком выполнения аспектов?
 
-Когда к одному методу применяются несколько аспектов, они выстраиваются в цепочку прокси-вокруг-прокси, и порядок задаётся аннотацией `@Order` (или интерфейсом `Ordered`). Правило простое: **меньше число → выше приоритет → аспект «снаружи»**, то есть его `@Before` срабатывает раньше всех, а `@After` — позже всех (как у вложенных скобок).
+Когда к одному методу применяются несколько аспектов, один прокси может выполнить все подходящие advisor в одной цепочке. Приоритет аспектов задаётся `@Order` или интерфейсом `Ordered`. Правило простое: **меньше число → выше приоритет → аспект «снаружи»**, то есть его `@Before` срабатывает раньше, а `@After` позже (как у вложенных скобок).
 
 ```text
 Один вызов совпал с тремя @Around advice. Каждое выполняет вложенный
@@ -758,6 +779,13 @@ public @interface Retry {
     long delayMs() default 100;
 }
 
+// Отдельный фрагмент сервиса для сценария.
+@Retry(on = TemporaryCatalogException.class)
+public Product load(long id) throws InterruptedException {
+    return repository.load(id);
+}
+
+// Отдельный класс аспекта.
 @Aspect
 @Component
 @Slf4j
@@ -798,6 +826,8 @@ public class RetryAspect {
 
 **Нюанс:** не повторяемые исключения пробрасываются сразу, а после исчерпания попыток летит последнее пойманное. Готовые средства retry позволяют настроить задержки и фильтрацию исключений. В Spring Framework 7 есть своя аннотация `@Retryable` из пакета `org.springframework.resilience.annotation`. У неё `maxRetries` задаёт число повторов после первой попытки, тогда как `attempts` в примере задаёт общий лимит. [Spring Framework Resilience Features](https://docs.spring.io/spring-framework/reference/core/resilience.html).
 
+Повтор запускает вложенную часть цепочки, расположенную после retry-advice. Если транзакция оборачивает весь цикл, попытки могут делить одну физическую транзакцию. Она может остаться rollback-only даже после успешного третьего вызова. Для независимых коммитов расположи retry снаружи транзакционного advisor и обеспечь отдельную физическую транзакцию каждой попытке, например через `REQUIRES_NEW` на перехватываемом методе. При прерывании паузы пример восстанавливает флаг и прекращает цикл.
+
 ## Q20. Как измерить время выполнения метода через AOP?
 
 Принцип тот же, что у retry, только проще: `@Around` засекает время вокруг `proceed()` и пишет его в метрику. Чтобы получить полноценную метрику (а не просто лог), результат отдают в `Timer` Micrometer — запись остаётся в настроенном реестре метрик:
@@ -807,6 +837,9 @@ catalog.load(42) возвращает Product, catalog.load(99) выбрасыв
 CatalogUnavailableException. Нужно добавить обе длительности
 в Micrometer Timer, вернуть исходный Product и сохранить исключение.
 Измеряются синхронные вызовы Spring-бина через прокси.
+Используется SimpleMeterRegistry без MeterFilter. Таймер catalog.load
+успешно зарегистрирован с начальным count = 0. Старт и запись
+выполняются штатно. Других измерений этого таймера нет.
 ```
 
 ```java
@@ -844,12 +877,18 @@ public class TimingAspect {
 
 Для произвольного Spring-бина можно зарегистрировать `TimedAspect` как бин с нужным `MeterRegistry`, включить Spring AOP и поставить `io.micrometer.core.annotation.Timed` на метод, доступный через прокси. Для Prometheus отдельно подключают соответствующий registry и настраивают экспорт, например экспозицию `prometheus` в Actuator для сбора по HTTP. [Micrometer Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html).
 
+В примере `@Timed("catalog.load")` выбирает таймер `catalog.load`. Для `@Timed` без значения запасным именем служит короткая сигнатура метода. Два вызова с заданными условиями увеличивают `timer.count()` на 2. При `MeterFilter.DENY` реестр может выдать NOOP-таймер и тихо пропустить обе записи. Если сбой телеметрии не должен менять исход, отдельно обрабатывай настройку и старт замера перед вызовом и запись в `finally`. Исключение записи из `finally` может перекрыть исходное исключение приложения. [Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html)
+
 ## Q21. Как Spring Transactions используют AOP под капотом?
 
 ```java
-// Императивный Spring-сервис. Клиент вызывает importOrder через прокси.
-// Активной транзакции до вызова нет. Действуют стандартные правила
-// отката, а insertOrder завершается без ошибок.
+// Внешний вызов importOrder через прокси перехватывает транзакционный advisor.
+// До вызова транзакции нет. Один императивный PlatformTransactionManager.
+// Репозиторий использует тот же ресурс и участвует в транзакции сервиса.
+// Строки до вызова нет, insertOrder завершается успешно.
+// Сравни стандартное правило отката и rollbackFor = IOException.class.
+// Транзакция не помечена rollback-only. Завершение штатное.
+// После выхода клиент делает SELECT в новой транзакции.
 @Transactional(propagation = Propagation.REQUIRED)
 public void importOrder(Order order) throws IOException {
     repository.insertOrder(order);
@@ -863,6 +902,8 @@ public void importOrder(Order order) throws IOException {
 
 При self-invocation вызов аннотированного метода не проходит через прокси. Транзакционные настройки этого внутреннего метода не применяются отдельно, а работа может продолжаться в уже открытой внешней транзакции. [Using @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html).
 
+С тем же `IOException` клиент увидит строку при стандартном правиле и не увидит её при `rollbackFor = IOException.class`. Начиная с Framework 6.2 глобальную политику можно изменить, например через `@EnableTransactionManagement(rollbackOn = ALL_EXCEPTIONS)`. Вводная использует стандартное правило.
+
 ## Q22. Как тестировать AOP-аспекты?
 
 Главный нюанс: аспект применяется только через прокси, поэтому в обычном unit-тесте, где вы создаёте сервис через `new`, advice не сработает. Отсюда два уровня тестов — интеграционный (проверяет, что аспект реально *вплетается*) и юнит (проверяет *логику* самого advice в изоляции).
@@ -870,28 +911,30 @@ public void importOrder(Order order) throws IOException {
 **Вариант 1 — Integration test (Spring-контекст).** Берём бин из контекста — он уже обёрнут прокси, аспект задействован. Проверяем сам факт перехвата:
 
 ```java
-// Цель: проверить, отбирает ли pointcut вызов create, и отдельно
-// проверить поведение advice, когда целевой метод бросает исключение.
+// Spring Framework 6.2+. Для существующего LoggingAspect включено AOP.
+// com.example.orders.service.OrderService.create совпадает с pointcut Q18.
+// com.example.orders.support.Diagnostics.ping не совпадает с ним.
+// Оба бина берутся из контекста. create(validRequest()) возвращает Order.
+// Нужен тест границы pointcut и отдельный тест поведения advice при исключении.
 @SpringBootTest
 class LoggingAspectTest {
     @Autowired OrderService orderService;
-
-    @Test
-    void createOrder() {
-        orderService.create(validRequest());
-    }
+    @Autowired Diagnostics diagnostics;
 }
 ```
 
 ```java
 @SpringBootTest
 class LoggingAspectTest {
-
-    @Autowired OrderService orderService;  // прокси, аспект задействован
+    @Autowired OrderService orderService;
+    @Autowired Diagnostics diagnostics;
     @MockitoSpyBean LoggingAspect aspect;
 
     @Test
-    void orderCreate_shouldBeLogged() {
+    void logsCreateAndSkipsDiagnostics() throws Throwable {
+        diagnostics.ping();
+        verify(aspect, never()).logCall(any());
+
         orderService.create(validRequest());
         verify(aspect, times(1)).logCall(any());
     }
@@ -909,18 +952,40 @@ void logMethod_shouldLogCallInfo() throws Throwable {
 
     when(pjp.getSignature()).thenReturn(sig);
     when(sig.toShortString()).thenReturn("OrderService.create(..)");
-    when(pjp.proceed()).thenReturn(new Order());
+    Order expectedOrder = new Order();
+    when(pjp.proceed()).thenReturn(expectedOrder);
 
     Object result = aspect.logCall(pjp);
 
     verify(pjp).proceed();
-    assertNotNull(result);
+    assertSame(expectedOrder, result);
 }
 ```
 
-Для проверки границы pointcut добавь вызов, который должен остаться вне него, и убедись, что количество вызовов advice не выросло. Для проверки аварийной ветки в отдельном unit-тесте настрой `pjp.proceed()` на выброс заранее созданного исключения и проверь через `assertSame`, что advice выбросил тот же экземпляр. `@MockitoSpyBean` доступна в Spring Framework 6.2+. [Bean Overriding in Tests](https://docs.spring.io/spring/reference/testing/testcontext-framework/bean-overriding.html).
+`@MockitoSpyBean` доступна в Spring Framework 6.2+ и оборачивает существующий бин. Для проверки аварийной ветки настрой сигнатуру и сбой в той же фикстуре:
 
-**Вариант 3 — AspectJ Weaver в тестах.** Для сложных аспектов, которые тестируют через настоящий weaving: `aspectOf(MyAspect.class)` даёт доступ к текущему инстансу аспекта. Нужен редко.
+```java
+@Test
+void preservesOriginalFailure() throws Throwable {
+    LoggingAspect aspect = new LoggingAspect();
+    ProceedingJoinPoint pjp = mock(ProceedingJoinPoint.class);
+    MethodSignature sig = mock(MethodSignature.class);
+    when(pjp.getSignature()).thenReturn(sig);
+    when(sig.toShortString()).thenReturn("OrderService.create(..)");
+
+    IllegalStateException failure = new IllegalStateException("Test failure");
+    when(pjp.proceed()).thenThrow(failure);
+
+    Throwable observed = assertThrows(IllegalStateException.class, () -> aspect.logCall(pjp));
+
+    assertSame(failure, observed);
+    verify(pjp).proceed();
+}
+```
+
+[Bean Overriding in Tests](https://docs.spring.io/spring/reference/testing/testcontext-framework/bean-overriding.html).
+
+**Вариант 3. AspectJ Weaver в тестах.** Для сложных аспектов, которые тестируют через настоящий weaving: `Aspects.aspectOf(MyAspect.class)` даёт экземпляр подходящего woven-аспекта с singleton-моделью. Прямой вызов проверяет поведение экземпляра. Применение weaving проверь отдельно вызовом, совпадающим с pointcut.
 
 **Итог:** оптимальная стратегия — комбинация. Integration-тест подтверждает, что аспект *срабатывает* (прокси на месте, pointcut матчит), а unit-тест на мокнутом `ProceedingJoinPoint` детально проверяет *поведение* advice без накладных расходов на Spring-контекст.
 
