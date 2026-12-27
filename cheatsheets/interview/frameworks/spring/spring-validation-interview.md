@@ -76,10 +76,10 @@ updated: "2026-04-25"
 
 **Jakarta Validation** (прежнее имя — Bean Validation; JSR 380 — это версия 2.0 с пакетом `javax.validation`, а в Spring Boot 3.x работает Jakarta Validation 3.x с пакетом `jakarta.validation`) — стандарт, который описывает правила валидации прямо в модели через аннотации: вешаешь `@NotBlank`, `@Email`, `@Min` на поля DTO — и сам объект знает, что значит «корректный». Это декларативный подход: правила лежат рядом с данными, а не разбросаны по if-проверкам в коде. Стандарт описывает только API; конкретную проверку выполняет реализация — **Hibernate Validator** (референсная реализация).
 
-**Подключение в Spring Boot:**
+**Подключение в Spring Boot 3.5.16** с управляемыми версиями Spring Framework 6.2.19, Hibernate Validator 8.0.3.Final и Tomcat Embed EL 10.1.55:
 
 ```xml
-<!-- Maven -->
+<!-- Maven: Spring Boot 3.5.16, зависимости управляются BOM Boot. -->
 <dependency>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-validation</artifactId>
@@ -124,11 +124,23 @@ public class UserController {
 }
 ```
 
-При нарушении ограничения на `@Valid @RequestBody` Spring бросает `MethodArgumentNotValidException`, стандартный обработчик отдаёт `400 Bad Request`, и тело метода не выполняется — проверки идут «на входе», до бизнес-логики. Две оговорки: если сразу после валидируемого аргумента объявить `BindingResult`, метод всё-таки вызовется и разбирать ошибки придётся самому (см. Q4), а валидация аргументов методов сервиса бросает другое исключение со своим кодом ответа (см. Q11).
+При нарушении ограничения на `@Valid @RequestBody` Spring бросает `MethodArgumentNotValidException`, стандартный обработчик отдаёт `400 Bad Request`, и тело метода не выполняется - проверки идут «на входе», до бизнес-логики. Две оговорки: если сразу после валидируемого аргумента объявить `BindingResult`, метод всё-таки вызовется и разбирать ошибки придётся самому (см. Q4). Для проверки метода сервиса действует свой контракт исключений, а HTTP-статус определяется на веб-границе (см. Q11). Если приложение явно запускает Jakarta Validation через `Validation.buildDefaultValidatorFactory()` и провайдера нет, bootstrap завершается с `NoProviderFoundException`.
 
 ## Q2. Какие стандартные constraint-аннотации есть в Bean Validation?
 
-Стандарт предоставляет готовый набор ограничений на все частые случаи — в большинстве проектов своих валидаторов писать не приходится. Удобно держать их в голове сгруппированными по назначению.
+В отдельном примере сравниваются только три ограничения. Как изменится результат, если подставить значения из комментариев?
+
+```java
+// Строковые значения: null, "", " ", "x".
+// Значения списка: null, List.of(), List.of("x").
+record RequiredText(@NotNull String value) {}
+record NonEmptyText(@NotEmpty String value) {}
+record NonBlankText(@NotBlank String value) {}
+record RequiredList(@NotNull List<String> value) {}
+record NonEmptyList(@NotEmpty List<String> value) {}
+```
+
+**Разбор.** Стандарт предоставляет готовый набор ограничений на все частые случаи - в большинстве проектов своих валидаторов писать не приходится. Удобно держать их в голове сгруппированными по назначению.
 
 **Null/empty проверки** (главная путаница на собеседовании — разница между тремя):
 
@@ -138,7 +150,7 @@ public class UserController {
 | `@NotEmpty` | "text", [1] | `null`, "", [] |
 | `@NotBlank` | "text" | `null`, "", " " |
 
-Логика по нарастанию строгости: `@NotNull` — только не-`null`; `@NotEmpty` — ещё и непустая (длина > 0), работает со строками, коллекциями, массивами, мапами; `@NotBlank` — только для строк, дополнительно отсекает строки из одних пробелов (`trim().length() > 0`). Для текстовых полей почти всегда нужен именно `@NotBlank`.
+Логика по нарастанию строгости: `@NotNull` - только не-`null`; `@NotEmpty` - ещё и непустая (длина > 0), работает со строками, коллекциями, массивами, мапами; `@NotBlank` принимает `CharSequence` и требует хотя бы один непробельный символ. Для обычного ASCII-пробела результат одинаков в Hibernate Validator 8.0.3.Final, 8.0.6.Final и 9.2.0.Final. Для одного `U+2003` результат различается: 8.0.6.Final использует `trim()` и пропускает строку, а 9.2.0.Final использует `isBlank()` и отклоняет её. Ограничение на строку нельзя применять к списку.
 
 **Числовые:**
 
@@ -220,66 +232,91 @@ public class UserService {
 | Применимость | Поля, параметры, методы | Класс, параметры, методы |
 | Использование в MVC | Для request body, параметров | Для request body + группы |
 
+При вызове `update` Spring передаёт провайдеру `UpdateGroup` как группу проверки объекта. Например, каскад может дать путь `address.city`, а ограничение на идентификаторе запроса в выбранной группе даст путь `id`.
+
 **Эмпирическое правило:** `@Valid` — когда надо провалидировать вложенные объекты, `@Validated` — когда нужны группы или валидация методов сервиса. На request body в контроллере чаще ставят `@Valid`; `@Validated(Group.class)` подключают, как только появляются разные правила для create/update.
 
 ## Q4. Как обработать ошибки валидации в контроллере?
 
-Когда валидация падает, Spring бросает исключение. Чтобы не отдавать клиенту голый стектрейс, его перехватывают и превращают в аккуратный JSON-ответ. Стандартное место для этого — глобальный обработчик `@RestControllerAdvice` с `@ExceptionHandler`: он один на всё приложение и собирает ошибки полей в единый формат.
+```java
+// Spring Boot 3.5.16, Spring MVC 6.2.19, Jakarta Validator подключён.
+// Контроллер без @Validated на классе. Во всех HTTP-запросах JSON читается.
+// 1. POST /users: {"name":" "}.
+// 2. POST /users/local: {"name":" "}. Тело метода проверяет errors.hasErrors().
+// 3. POST /users/batch?batchSize=0: {"name":"Ada"}.
+// 4. POST /users: {"name":"Ada"}. Вызванный через прокси сервис возвращает null
+//    из метода с @NotNull на результате. Сравните место сбоя и реакцию HTTP.
+record UserRequest(@NotBlank String name) {}
 
-Ключевой нюанс — исключений два, и они разные в зависимости от того, *откуда* пришли данные:
+@PostMapping("/users")
+User create(@Valid @RequestBody UserRequest req) { return service.create(req); }
+
+@PostMapping("/users/local")
+ResponseEntity<?> createLocal(@Valid @RequestBody UserRequest req, BindingResult errors) { ... }
+
+@PostMapping("/users/batch")
+ResponseEntity<?> createBatch(@Valid @RequestBody UserRequest req, BindingResult errors,
+                              @RequestParam @Positive int batchSize) { ... }
+```
+
+**Разбор.** При проверке отдельного `@RequestBody` (также `@RequestPart` или `@ModelAttribute`) ошибки доступны в соседнем `BindingResult`. Без него первая сигнатура даёт `MethodArgumentNotValidException` и 400 до вызова контроллера. Вторая позволяет самому методу вернуть 400. `MethodArgumentNotValidException` наследуется от `BindException`, который встречается в старом коде с `@ModelAttribute`.
+
+Прямое ограничение `@Positive` в третьей сигнатуре включает встроенную проверку метода. Соседний `BindingResult` принимает ошибки DTO, но ошибка `batchSize` ему не принадлежит. Spring выдаёт `HandlerMethodValidationException` до вызова контроллера. Начиная со Spring Framework 6.1 встроенная проверка использует статус 400 для входа и 500 для результата. Класс контроллера с `@Validated` вместо неё использует AOP, если настроена прокси-валидация.
+
+В четвёртом случае тело сервиса уже выполнилось. Нарушение контракта результата прокси по умолчанию поднимает как `ConstraintViolationException`. Это внутренняя ошибка, для которой внешний ответ содержит только нейтральный код 500. Если сервис сообщает об известной ошибке входа, сопоставляйте с 4xx именно это доменное событие на границе API.
+
+**Формат HTTP-ответа.** В DTO ошибки копируются только известные публичные имена полей, стабильные коды и сообщения из фиксированного каталога. Ошибка объекта остаётся в списке с областью `object`. Если поле не входит в публичный контракт, используется та же область. Не сериализуйте исходные `FieldError` или `ConstraintViolation`: они содержат отвергнутое значение, а интерполированное сообщение тоже может содержать данные запроса.
 
 ```java
 @RestControllerAdvice
-public class GlobalExceptionHandler {
+class ValidationAdvice {
+    record Issue(String scope, String field, String code, String message) {}
+    record ValidationErrorResponse(List<Issue> errors) {}
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
-    public ResponseEntity<ValidationErrorResponse> handleValidationErrors(
-            MethodArgumentNotValidException ex) {
-
-        List<ValidationError> errors = ex.getBindingResult().getFieldErrors()
-            .stream()
-            .map(e -> new ValidationError(e.getField(), e.getDefaultMessage()))
-            .toList();
-
-        return ResponseEntity.badRequest().body(new ValidationErrorResponse(errors));
+    ResponseEntity<ValidationErrorResponse> invalidBody(MethodArgumentNotValidException ex) {
+        return ResponseEntity.badRequest().body(safeErrors(ex.getBindingResult()));
     }
 
-    // Для @Validated на сервисном уровне
+    @ExceptionHandler(HandlerMethodValidationException.class)
+    ResponseEntity<ValidationErrorResponse> invalidMethod(HandlerMethodValidationException ex) {
+        var issue = ex.isForReturnValue()
+            ? new Issue("server", null, "internal_error", "Внутренняя ошибка")
+            : new Issue("request", null, "invalid_request", "Проверьте параметры запроса");
+        return ResponseEntity.status(ex.getStatusCode())
+            .body(new ValidationErrorResponse(List.of(issue)));
+    }
+
+    // В этом API сервисное исключение означает нарушение внутреннего контракта.
     @ExceptionHandler(ConstraintViolationException.class)
-    public ResponseEntity<ValidationErrorResponse> handleConstraintViolation(
-            ConstraintViolationException ex) {
+    ResponseEntity<ValidationErrorResponse> internalViolation(ConstraintViolationException ex) {
+        var issue = new Issue("server", null, "internal_error", "Внутренняя ошибка");
+        return ResponseEntity.internalServerError()
+            .body(new ValidationErrorResponse(List.of(issue)));
+    }
 
-        List<ValidationError> errors = ex.getConstraintViolations().stream()
-            .map(v -> new ValidationError(
-                v.getPropertyPath().toString(),
-                v.getMessage()))
-            .toList();
-
-        return ResponseEntity.badRequest().body(new ValidationErrorResponse(errors));
+    static ValidationErrorResponse safeErrors(Errors errors) {
+        return new ValidationErrorResponse(errors.getAllErrors().stream()
+            .map(error -> {
+                if (error instanceof FieldError field && "name".equals(field.getField())) {
+                    return new Issue("field", "name", "invalid_name", "Проверьте имя");
+                }
+                return new Issue("object", null, "invalid_object", "Проверьте данные");
+            })
+            .toList());
     }
 }
-
-// собственные типы, чтобы не сталкиваться со Spring: org.springframework.validation.FieldError
-// и org.springframework.web.ErrorResponse заняты фреймворком
-record ValidationError(String field, String message) {}
-record ValidationErrorResponse(List<ValidationError> errors) {}
 ```
 
-- `MethodArgumentNotValidException` — когда невалиден `@RequestBody`/`@RequestPart` (тело читается конвертером и биндится в объект, ошибки собираются в `BindingResult`). Для `@Valid @ModelAttribute` без `BindingResult` в Spring 6 прилетает тоже `MethodArgumentNotValidException` (в Spring 5 там был `BindException`); совместимость сохранена тем, что `MethodArgumentNotValidException` наследуется от `BindException`, поэтому хендлер, объявленный на `BindException`, накрывает оба случая.
-- `HandlerMethodValidationException` — начиная со Spring Boot 3.2 при невалидных `@RequestParam`, `@PathVariable`, `@RequestHeader` прямо в контроллере: method validation там встроена, `@Validated` на классе не нужен — более того, с этой аннотацией встроенная проверка отключается (Spring отдаёт валидацию AOP-прокси, чтобы не проверять дважды), и нарушения снова прилетают как `ConstraintViolationException`. Spring штатно переводит её в `400`, отдельный хендлер нужен только ради своего формата ответа.
-- `ConstraintViolationException` — когда невалидны аргументы метода обычного бина (`@Validated` на сервисе, см. Q11).
-
-Хендлер для `ConstraintViolationException` регистрировать обязательно: без него ошибка из сервисного слоя «протечёт» как `500 Internal Server Error` вместо `400`.
-
-**Вариант через `BindingResult`** — если хочется обработать ошибки прямо в методе, а не глобально. Добавляешь `BindingResult` параметром сразу после валидируемого объекта (порядок важен!), и тогда Spring не бросает исключение, а складывает ошибки туда — ответственность за реакцию переходит к тебе:
+Локальная обработка использует тот же формат. Для детальных ошибок встроенной проверки метода можно пройти результаты по параметрам через `HandlerMethodValidationException.visitResults(...)` и сопоставить их с публичным каталогом.
 
 ```java
-@PostMapping
-public ResponseEntity<?> create(@Valid @RequestBody UserRequest req, BindingResult result) {
-    if (result.hasErrors()) {
-        return ResponseEntity.badRequest().body(result.getAllErrors());
+@PostMapping("/users/local")
+ResponseEntity<?> createLocal(@Valid @RequestBody UserRequest req, BindingResult errors) {
+    if (errors.hasErrors()) {
+        return ResponseEntity.badRequest().body(ValidationAdvice.safeErrors(errors));
     }
-    return ResponseEntity.ok(userService.create(req));
+    return ResponseEntity.ok(service.create(req));
 }
 ```
 
@@ -288,15 +325,18 @@ public ResponseEntity<?> create(@Valid @RequestBody UserRequest req, BindingResu
 По умолчанию валидатор проверяет только поля самого объекта и **не заходит внутрь** вложенных. Чтобы он спустился глубже и проверил ограничения на полях вложенного объекта, на это поле вешают `@Valid` — это явное разрешение «провалидируй и его тоже».
 
 ```java
+// Опыт A: orderRef="ORD-17", shippingAddress.zip="12", остальные поля валидны.
+// Проверьте A дважды: с @Valid на shippingAddress и после её удаления.
+// Опыт B: адрес корректен, items=[null]. Считайте, что проверяется Default.
 public class OrderRequest {
     @NotNull
     private String orderRef;
 
-    @Valid  // запустить валидацию Address
+    @Valid
     @NotNull
     private Address shippingAddress;
 
-    @Valid  // валидировать каждый элемент списка
+    @Valid
     @NotEmpty
     private List<OrderItemRequest> items;
 }
@@ -308,7 +348,7 @@ public class Address {
 }
 ```
 
-На примере выше: для `List<OrderItemRequest>` пара `@Valid + @NotEmpty` означает «список не пуст И каждый его элемент валиден» — `@Valid` распространяется на элементы коллекции, а не только на саму ссылку.
+В этом примере `@NotEmpty` отклоняет пустой список и `null` вместо списка. Каскад проверяет ненулевые элементы. Список из одного `null` проходит обе проверки, если на типе элемента нет `@NotNull`. Для запрета таких элементов подойдёт `@NotEmpty List<@NotNull @Valid OrderItemRequest>`. Наличие адреса и содержимое его полей проверяются разными ограничениями. Порядок независимых проверок в одной группе по умолчанию не гарантирован.
 
 **Подводный камень:** без `@Valid` на `shippingAddress` валидатор проверит лишь `shippingAddress != null` (из-за `@NotNull`), но кривой `zip` или пустой `city` внутри `Address` пройдут незамеченными. Это классическая «дыра» — объект формально не `null`, но внутри мусор.
 
@@ -321,7 +361,8 @@ public class Address {
 Группа — это просто маркерный интерфейс (без методов). У ограничения указываешь `groups = ...`, а в контроллере через `@Validated(Группа.class)` выбираешь, какой набор активировать:
 
 ```java
-// Объявляем группы
+// Сравните create и update для id=null, name="Ada", password=" ".
+// Отдельно сравните вызовы для id=7, name="Ada", password="ok".
 public interface OnCreate {}
 public interface OnUpdate {}
 
@@ -347,7 +388,7 @@ public ResponseEntity<?> update(
         @Validated(OnUpdate.class) @RequestBody UserRequest req) { ... }
 ```
 
-**Важный нюанс:** ограничение без явного `groups` попадает в группу `Default.class`. Поэтому `@Validated(OnCreate.class)` проверит только ограничения с `OnCreate`, но **не** проверит те, что без группы — они в `Default` и в выборку не попадут. Если нужны оба набора, указывают обе группы: `@Validated({Default.class, OnCreate.class})`.
+**Важный нюанс:** ограничение без явного `groups` попадает в группу `Default.class`. Поэтому `@Validated(OnCreate.class)` проверит только ограничения с `OnCreate`, но **не** проверит те, что без группы - они в `Default` и в выборку не попадут. Если нужны оба набора, указывают обе группы: `@Validated({Default.class, OnCreate.class})` или объявляют `OnCreate extends Default`, если наследование нужно во всех её применениях. Для первого входа из листинга create отклонит пароль, update отклонит отсутствие id. Для второго create отклонит наличие id, update пройдёт проверку. Если полезная нагрузка и жизненный цикл операций существенно различаются, отдельные DTO выражают их контракт проще.
 
 `@GroupSequence` задаёт **порядок** проверки групп: следующая группа проверяется только если предыдущая прошла без ошибок. Это позволяет делать дешёвые проверки раньше дорогих — например, сначала формат поля, и только потом обращение к БД на уникальность:
 
@@ -380,22 +421,22 @@ public @interface Phone {
 }
 ```
 
-**Шаг 2 — реализовать `ConstraintValidator<A, T>`** (`A` — аннотация, `T` — тип проверяемого поля). Метод `initialize()` вызывается один раз и читает параметры аннотации, `isValid()` — собственно проверка для каждого значения:
+**Шаг 2 - реализовать `ConstraintValidator<A, T>`** (`A` - аннотация, `T` - тип проверяемого поля). Метод `initialize()` читает параметры аннотации до первой проверки этим экземпляром, `isValid()` - собственно проверка для каждого значения:
 
 ```java
 public class PhoneValidator implements ConstraintValidator<Phone, String> {
 
-    private String regexp;
+    private Pattern pattern;
 
     @Override
     public void initialize(Phone annotation) {
-        this.regexp = annotation.regexp();
+        this.pattern = Pattern.compile(annotation.regexp());
     }
 
     @Override
     public boolean isValid(String value, ConstraintValidatorContext context) {
         if (value == null) return true;  // null проверяет @NotNull отдельно
-        return value.matches(regexp);
+        return pattern.matcher(value).matches();
     }
 }
 ```
@@ -412,23 +453,20 @@ public class UserRequest {
 }
 ```
 
-**Эмпирическое правило:** для форматных ограничений в `isValid()` не проверять `null` — за обязательность поля отвечает отдельный `@NotNull`, поэтому на `null` возвращают `true`. Исключение — ограничения, которые сами требуют наличия значения (как `@NotNull`/`@NotEmpty`): они на `null` обязаны возвращать `false`. Так каждое ограничение отвечает за одно, и `@Phone` без `@NotNull` корректно пропускает пустое необязательное поле, не превращая отсутствие значения в ошибку формата.
+**Эмпирическое правило:** для форматных ограничений в `isValid()` не проверять `null` - за обязательность поля отвечает отдельный `@NotNull`, поэтому на `null` возвращают `true`. Ограничения обязательности вроде `@NotNull` и `@NotEmpty` отклоняют `null`. В этом примере отсутствующий телефон проходит, а `""` не соответствует шаблону. Номер `1234567` проходит для `cityPhone`, где регулярное выражение переопределено, и отклоняется для `phone`. `initialize()` выполняется до первого использования конкретного экземпляра, а провайдер может использовать уже инициализированный экземпляр повторно.
 
 ## Q8. Как реализовать кросс-field валидацию?
 
-Пароли должны совпадать. При несовпадении ошибка должна относиться к полю `confirmPassword`. Как задать и реализовать такую проверку?
-
 ```java
-public class RegisterRequest {
-    @NotBlank private String password;
-    @NotBlank private String confirmPassword;
-}
+// password="alice-123", confirmPassword="alice-321".
+// При несовпадении клиент должен получить ошибку на confirmPassword.
+// Входные значения не должны попадать в публичное сообщение.
+record RegisterRequest(@NotBlank String password, @NotBlank String confirmPassword) {}
 ```
 
-**Разбор.** Обычное ограничение видит только одно поле. Когда правило связывает **несколько полей** (`password == confirmPassword`, `startDate < endDate`), валидатору нужен доступ ко всему объекту. Поэтому аннотацию вешают на **класс**, а не на поле, и валидатор реализуют как `ConstraintValidator<..., Object>` — на вход приходит весь объект, из которого через `BeanWrapperImpl` достают нужные поля по имени.
+**Разбор.** Проверка сравнивает два свойства одного объекта. Ограничение уровня класса получает DTO целиком. Для одного типа используйте типизированный валидатор.
 
 ```java
-// Аннотация на уровне класса
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)
 @Constraint(validatedBy = PasswordMatchValidator.class)
@@ -436,79 +474,58 @@ public @interface PasswordMatch {
     String message() default "Пароли не совпадают";
     Class<?>[] groups() default {};
     Class<? extends Payload>[] payload() default {};
-
-    String password();
-    String confirmPassword();
 }
 
-// Validator
+@PasswordMatch
+record RegisterRequest(@NotBlank String password, @NotBlank String confirmPassword) {}
+
 public class PasswordMatchValidator
-        implements ConstraintValidator<PasswordMatch, Object> {
-
-    private String passwordField;
-    private String confirmPasswordField;
-
+        implements ConstraintValidator<PasswordMatch, RegisterRequest> {
     @Override
-    public void initialize(PasswordMatch annotation) {
-        this.passwordField = annotation.password();
-        this.confirmPasswordField = annotation.confirmPassword();
-    }
-
-    @Override
-    public boolean isValid(Object obj, ConstraintValidatorContext ctx) {
-        try {
-            Object pass = new BeanWrapperImpl(obj).getPropertyValue(passwordField);
-            Object confirm = new BeanWrapperImpl(obj).getPropertyValue(confirmPasswordField);
-            boolean valid = Objects.equals(pass, confirm);
-            if (!valid) {
-                ctx.disableDefaultConstraintViolation();
-                ctx.buildConstraintViolationWithTemplate(ctx.getDefaultConstraintMessageTemplate())
-                   .addPropertyNode(confirmPasswordField)
-                   .addConstraintViolation();
-            }
-            return valid;
-        } catch (Exception e) {
-            return false;
+    public boolean isValid(RegisterRequest request, ConstraintValidatorContext context) {
+        if (request == null || Objects.equals(request.password(), request.confirmPassword())) {
+            return true;
         }
+        context.disableDefaultConstraintViolation();
+        context.buildConstraintViolationWithTemplate(context.getDefaultConstraintMessageTemplate())
+            .addPropertyNode("confirmPassword")
+            .addConstraintViolation();
+        return false;
     }
-}
-
-// Применение
-@PasswordMatch(password = "password", confirmPassword = "confirmPassword")
-public class RegisterRequest {
-    @NotBlank private String password;
-    @NotBlank private String confirmPassword;
-
-    // BeanWrapperImpl читает свойства через геттеры, а не через приватные поля —
-    // без них getPropertyValue бросит NotReadablePropertyException
-    public String getPassword() { return password; }
-    public String getConfirmPassword() { return confirmPassword; }
 }
 ```
 
-**Зачем `disableDefaultConstraintViolation()` + `addPropertyNode()`:** по умолчанию ошибка класс-уровневого ограничения привязывается ко всему объекту, и фронту непонятно, какое поле подсветить. Этот блок отключает дефолтную привязку и перевешивает сообщение на конкретное поле (`confirmPassword`) — тогда клиент покажет ошибку прямо под нужным input.
+Без `addPropertyNode("confirmPassword")` нарушение привязалось бы к объекту. Вызов `addConstraintViolation()` регистрирует путь на поле. Обязательность обоих значений проверяет `@NotBlank`.
+
+Если аннотация действительно нужна для разных DTO, имена свойств можно передавать как параметры и получать значения через `BeanWrapperImpl`. Такой вариант требует читаемых JavaBean-свойств и проверки конфигурации. Опечатка в имени свойства или исключение геттера означают ошибку приложения. Сообщение «Пароли не совпадают» относится только к результату сравнения.
 
 ## Q9. Как создать stateful validator с инъекцией Spring-бинов?
 
-Иногда валидатору нужны зависимости — например, проверка уникальности email требует обращения к `UserRepository`. Проблема в том, что «голый» Hibernate Validator создаёт валидаторы через `new`, и в такой объект Spring ничего не заинжектит. Решение — отдать создание валидаторов Spring-контейнеру: тогда `@Autowired` внутри валидатора работает как в обычном бине.
-
-В Spring Boot это уже настроено из коробки: `LocalValidatorFactoryBean` подставляет `SpringConstraintValidatorFactory`, а она создаёт валидатор через `AutowireCapableBeanFactory.createBean()` — то есть с полным циклом внедрения зависимостей. Помечать класс `@Component` для этого не обязательно; ставят его обычно ради единообразия и чтобы валидатор было видно как компонент:
-
 ```java
-@Component  // Spring управляет жизненным циклом
-public class UniqueEmailValidator implements ConstraintValidator<UniqueEmail, String> {
+// Spring Boot 3.5.16. Сравните два вызова validate() для email="used@example.org".
+// В первом используется бин jakarta.validation.Validator из контекста.
+// Во втором Validator получен через Validation.buildDefaultValidatorFactory().
+// UserRepository зарегистрирован как Spring-бин, existsByEmail(...) возвращает true.
+record Registration(@UniqueEmail String email) {}
 
-    @Autowired  // DI работает!
-    private UserRepository userRepository;
+public class UniqueEmailValidator implements ConstraintValidator<UniqueEmail, String> {
+    private final UserRepository users;
+
+    public UniqueEmailValidator(UserRepository users) {
+        this.users = users;
+    }
 
     @Override
-    public boolean isValid(String email, ConstraintValidatorContext ctx) {
-        if (email == null) return true;
-        return !userRepository.existsByEmail(email);
+    public boolean isValid(String email, ConstraintValidatorContext context) {
+        return email == null || !users.existsByEmail(email);
     }
 }
+```
 
-@Target(ElementType.FIELD)
+**Разбор.** В Boot `LocalValidatorFactoryBean` с контекстом использует `SpringConstraintValidatorFactory`. Фабрика создаёт экземпляр через `AutowireCapableBeanFactory.createBean()`, поэтому работает внедрение через конструктор без `@Component` у валидатора. Стандартный bootstrap с фабрикой провайдера не знает о Spring-бинах. В этом примере нет конструктора без аргументов, и провайдер не сможет создать валидатор. Если оставить конструктор без аргументов и поле `@Autowired`, ошибка проявится при обращении к невнедрённому полю. Даже `""` вызывает репозиторий, поскольку это значение отличается от `null`.
+
+```java
+@Target({ElementType.FIELD, ElementType.RECORD_COMPONENT})
 @Retention(RetentionPolicy.RUNTIME)
 @Constraint(validatedBy = UniqueEmailValidator.class)
 public @interface UniqueEmail {
@@ -518,13 +535,18 @@ public @interface UniqueEmail {
 }
 ```
 
-**Подводный камень:** DI работает только если валидация идёт через Spring-инфраструктуру. Если получить `jakarta.validation.Validator` напрямую (минуя Spring), валидаторы снова создаются через `new` — `@Autowired` останется `null`, и при первом обращении к репозиторию валидатор упадёт.
+Провайдер может повторно использовать экземпляр и вызывать `isValid()` из нескольких потоков. Храните в экземпляре зависимости и параметры ограничения. Данные текущего запроса держите в локальных переменных.
+
+Проверка доступности email помогает рано сообщить о конфликте. Два конкурентных запроса могут получить свободный email до первой записи. Окончательно уникальность обеспечивает `UNIQUE` в БД. Приложение обрабатывает конфликт при записи или фиксации транзакции.
 
 ## Q10. Как работает композиция constraints?
 
 Два поля имени должны соблюдать одинаковые правила. Как собрать эти ограничения в одну переиспользуемую аннотацию и управлять тем, какие нарушения получит клиент?
 
 ```java
+// firstName="7", lastName="Ada"; остальные ограничения отсутствуют.
+// Сравните число нарушений для firstName с одной общей ошибкой
+// композиции и с отдельной ошибкой каждого нарушенного ограничения.
 public class UserRequest {
     @NotNull
     @NotBlank
@@ -571,40 +593,50 @@ public class UserRequest {
 - **без него** — каждое нарушенное вложенное ограничение даёт свою ошибку (клиент увидит и «слишком короткое», и «недопустимый символ» по отдельности);
 - **с ним** — проверка составляющих ограничений останавливается при первом нарушении. Возвращается нарушение составного ограничения `@PersonName` с его сообщением («Некорректное имя»). Отдельные нарушения составляющих в результат не попадают.
 
-Выбор зависит от того, что удобнее пользователю: точные подсказки по каждому правилу или единый лаконичный вердикт.
+Для `firstName="7"` нарушены `@Size` и `@Pattern`. Без свёртки будет два нарушения, со свёрткой одно. Порядок проверки составляющих не гарантирован. Выбор зависит от того, что удобнее пользователю: точные подсказки по каждому правилу или единый лаконичный вердикт.
 
 ## Q11. Как включить валидацию на уровне сервиса (не только контроллера)?
 
-В веб-слое Bean Validation срабатывает на аргументах методов контроллера: `@Valid` у `@RequestBody`/`@ModelAttribute` разворачивает `HandlerMethodArgumentResolver`, а ограничения прямо на `@RequestParam`/`@PathVariable` с версии Spring 6.1 проверяет встроенная method validation. Вне веба автоматически валидируются `@Validated`-`@ConfigurationProperties` при старте и JPA-сущности перед сохранением. А вот аргументы обычного сервиса, вызванного напрямую (из другого сервиса, из теста, из обработчика Kafka), сами по себе не проверяются. Чтобы проверять аргументы методов любого бина, нужен `MethodValidationPostProcessor` — он навешивает на бин AOP-прокси, который валидирует параметры при каждом вызове:
-
 ```java
-@Configuration
-public class ValidationConfig {
-    @Bean
-    public MethodValidationPostProcessor methodValidationPostProcessor() {
-        return new MethodValidationPostProcessor();
-    }
-}
-```
+// Boot 3.5.16, Hibernate Validator присутствует, используется прокси класса.
+// Spring управляет сервисом и UserRepository из Q9. В репозитории уже есть used@example.org.
+// Через полученный из контекста бин вызовите create(new CreateUserRequest("used@example.org"))
+// и findById(0L). Отдельно вызовите createInternally с тем же DTO.
+// Сравните автоконфигурацию Boot и замену постпроцессора на экземпляр без настроек.
+record CreateUserRequest(@UniqueEmail String email) {}
 
-В Spring Boot объявлять этот бин вручную обычно не нужно — `ValidationAutoConfiguration` добавляет `MethodValidationPostProcessor` автоматически. Останется только пометить класс `@Validated` (именно она включает прокси-валидацию для этого бина):
-
-```java
 @Service
-@Validated  // AOP-прокси для валидации методов
-public class UserService {
+@Validated
+class UserService {
+    public User create(@Valid @NotNull CreateUserRequest req) { return store(req); }
+    public User findById(@Positive Long id) { return load(id); }
+    public User createInternally(CreateUserRequest req) { return this.create(req); }
+}
+```
 
-    public User create(@Valid @NotNull CreateUserRequest req) {
-        return repository.save(mapper.toEntity(req));
-    }
+**Разбор.** В Boot при наличии провайдера и без пользовательского `MethodValidationPostProcessor` автоконфигурация поставляет постпроцессор и связывает его с доступным Spring Validator через `setValidatorProvider`. Достаточно пометить бин `@Validated` и вызвать перехватываемый метод через прокси. Для прокси класса класс и метод должны допускать наследование и переопределение. Для JDK-прокси вызов идёт через интерфейс. Прямой вызов обычного объекта, `new UserService(...)` или `this.create(...)` внутри бина эту проверку не запускает.
 
-    public User findById(@Positive Long id) {
-        return repository.findById(id).orElseThrow();
+В обоих внешних вызовах с автоконфигурацией возникает `ConstraintViolationException` до исполнения тела. В первом случае каскад доходит до `@UniqueEmail` и провайдер получает валидатор с репозиторием. Во втором срабатывает `@Positive`. Внутренний вызов проходит в `store`; его собственные проверки или ограничение БД могут сработать позже. При `setAdaptConstraintViolations(true)` прокси вместо обычного `ConstraintViolationException` сообщает о нарушениях через `MethodValidationException`.
+
+Вручную объявленный постпроцессор отключает соответствующую автоконфигурацию Boot. У экземпляра без настройки используется Jakarta bootstrap. Такой валидатор сможет проверить `@Positive`, но фабрика по умолчанию не сможет создать `UniqueEmailValidator` с обязательным конструктором из Q9. MVC при этом может по-прежнему использовать Spring Validator.
+
+Для ручной конфигурации передайте провайдер бина `LocalValidatorFactoryBean`, настроенного в том же Spring-контексте. В примере он единственный Jakarta Validator. Если их несколько, укажите нужный бин через `@Qualifier` или сделайте его основным. Статический фабричный метод позволяет зарегистрировать постпроцессор на ранней фазе, а `ObjectProvider` откладывает запрос валидатора:
+
+```java
+@Configuration(proxyBeanMethods = false)
+class ValidationConfig {
+    @Bean
+    static MethodValidationPostProcessor methodValidationPostProcessor(
+            ObjectProvider<jakarta.validation.Validator> springValidator) {
+        var processor = new MethodValidationPostProcessor();
+        processor.setValidatorProvider(springValidator);
+        processor.setProxyTargetClass(true);
+        return processor;
     }
 }
 ```
 
-При нарушении бросается `ConstraintViolationException` (а не `MethodArgumentNotValidException`, как в контроллере) — это важно помнить при настройке обработчика ошибок (см. Q4).
+В обычном Spring без Boot отдельно объявите бин `LocalValidatorFactoryBean`. Вместо отложенной поставки можно явно вызвать `setValidator(...)` с уже настроенным экземпляром. Результат и статус HTTP разделяйте так же, как в Q4. У проверок `@ConfigurationProperties` и JPA свои точки запуска.
 
 ## Q12. Чем отличается валидация в Spring MVC от валидации на сервисном уровне?
 
@@ -618,13 +650,24 @@ public class UserService {
 | Применимость | Аргументы методов-обработчиков; тот же резолверный механизм работает и для `@Payload @Valid` в слушателях сообщений | Любой проксируемый Spring-бин |
 | Self-invocation | N/A | Не работает (AOP проблема) |
 
+Для сравнения вызовите `save(null)` с ограничением `@NotNull` через полученный из контекста прокси и из соседнего метода бина как `this.save(null)`. По умолчанию первый вызов выдаёт `ConstraintViolationException` до тела метода. Второй доходит до тела, если вызывающий метод сам не отклоняет аргумент.
+
 **Про self-invocation:** валидация на сервисном уровне идёт через прокси, поэтому вызов одного метода бина из другого метода **этого же** бина (`this.method()`) проходит мимо прокси — и не валидируется. Это та же ловушка, что у `@Transactional`.
 
 **Рекомендация:** держать валидацию входных данных на контроллере (fail fast — отсекаем мусор на границе системы), а `@Validated` на сервисах применять точечно — как страховочный контракт для бинов, которые вызываются в обход HTTP-слоя (фоновые задачи, обработчики событий).
 
 ## Q13. Как кастомизировать сообщения об ошибках валидации?
 
-Сообщения задают тремя способами по нарастанию гибкости: текст прямо в аннотации (проще всего), ссылка на ключ в `.properties` (даёт i18n и переиспользование), плюс интерполяция плейсхолдеров внутри текста. Выбор зависит от того, нужна ли локализация и повторное использование формулировок.
+```java
+// Hibernate Validator 8.0.3.Final, штатный интерполятор и Jakarta EL доступны.
+// Шаблон задан в message самой аннотации. Проверяем значение name = "x".
+// Сравните роль каждого токена, порядок подстановки и итоговый текст.
+record UserRequest(@Size(min = 2,
+    message = "min={min}, cost=${min}, name=${validatedValue}, literal={validatedValue}")
+    String name) {}
+```
+
+**Разбор.** Сообщения задают тремя способами по нарастанию гибкости: текст прямо в аннотации (проще всего), ссылка на ключ в `.properties` (даёт i18n и переиспользование), плюс интерполяция плейсхолдеров внутри текста. Выбор зависит от того, нужна ли локализация и повторное использование формулировок.
 
 **1. Текст прямо в `message`** — годится для простых случаев и быстрых прототипов:
 
@@ -648,18 +691,35 @@ user.email.invalid=Некорректный email
 private String name;
 ```
 
-**Spring-специфика:** сам стандарт отдаёт `ValidationMessages.properties` реализации — их читает Hibernate Validator. Spring Boot поверх этого пропускает сообщения через `MessageSource` приложения: ключ вида `{user.name.required}` резолвится из общего `messages.properties` по текущей локали и без всякой настройки, а уже потом отрабатывает стандартный интерполятор. В чистом Spring без Boot такой связки нет — там у `LocalValidatorFactoryBean` явно задают `setValidationMessageSource(messageSource)`.
+**Spring-специфика:** сам стандарт отдаёт `ValidationMessages.properties` реализации - их читает Hibernate Validator. Spring Boot поверх этого пропускает сообщения через `MessageSource` приложения: ключ вида `{user.name.required}` разрешается через общий `messages.properties` по текущей локали, а уже потом отрабатывает стандартный интерполятор. Для автоконфигурации `MessageSource` в Boot нужен базовый `src/main/resources/messages.properties`; одного `messages_ru.properties` недостаточно. В чистом Spring без Boot такой связки нет - там у `LocalValidatorFactoryBean` явно задают `setValidationMessageSource(messageSource)`.
 
 **3. Интерполяция плейсхолдеров** внутри текста сообщения — чтобы вставить параметры ограничения или само проверяемое значение:
 - `{min}`, `{max}`, `{value}` — атрибуты аннотации (например, границы `@Size`);
 - `${validatedValue}` — проверяемое значение, через выражение EL;
 - `${formatter.format('%1$.2f', validatedValue)}` — форматирование значения через EL.
 
-Разница в скобках принципиальна: `{...}` — это ключ/атрибут сообщения, `${...}` — выражение EL, вычисляемое в момент формирования ошибки.
+Атрибуты ограничения подставляются раньше выражений EL. Поэтому сообщение из видимого примера будет `min=2, cost=$2, name=x, literal={validatedValue}`. `${min}` сперва содержит совпадение с параметром `{min}`, а у `{validatedValue}` нет одноимённого атрибута или ключа. Для числового значения, например суммы `1.5` при минимуме `2`, `${formatter.format('%1$.2f', validatedValue)}` даст `1.50` при английской локали.
+
+`ParameterMessageInterpolator` подставляет параметры, но оставляет EL без вычисления. В Hibernate Validator 8 EL для пользовательского нарушения, созданного через `ConstraintValidatorContext`, по умолчанию отключён даже со штатным интерполятором. Для публичного ответа используйте сообщения из каталога и избегайте подстановки персональных данных, секретов и иных входных значений.
 
 ## Q14. Что такое Spring Validator interface и когда его использовать?
 
-`org.springframework.validation.Validator` — программная альтернатива декларативной Bean Validation: вместо аннотаций на полях логику пишут кодом в отдельном классе. Интерфейс задаёт два метода: `supports()` сообщает, какие типы умеет проверять этот валидатор, а `validate()` содержит сами проверки и складывает найденные проблемы в `Errors` через `rejectValue()`. Подход выигрывает там, где правила сложные, ветвящиеся и опираются на несколько полей сразу — описывать такое аннотациями неудобно.
+```java
+// Один контроллер принимает разные цели привязки, order и customer.
+// OrderValidator проверяет только Order. Для items=[] правило запрещает создание.
+// Остальные поля корректны. Customer должен проверяться по собственным правилам.
+// Где подключить OrderValidator, чтобы правило заказа действовало для order
+// и не мешало привязке и валидации customer?
+@PostMapping("/orders")
+ResponseEntity<?> create(@Valid @ModelAttribute("order") Order order,
+                         BindingResult errors) { ... }
+
+@PostMapping("/customers")
+ResponseEntity<?> createCustomer(@Valid @ModelAttribute("customer") Customer customer,
+                                 BindingResult errors) { ... }
+```
+
+**Разбор.** `org.springframework.validation.Validator` - программная альтернатива декларативной Bean Validation: вместо аннотаций на полях логику пишут кодом в отдельном классе. Интерфейс задаёт два метода: `supports()` сообщает, какие типы умеет проверять этот валидатор, а `validate()` содержит сами проверки и складывает найденные проблемы в `Errors` через `rejectValue()`. Подход выигрывает там, где правила сложные, ветвящиеся и опираются на несколько полей сразу - описывать такое аннотациями неудобно.
 
 ```java
 @Component
@@ -691,16 +751,30 @@ public class OrderValidator implements Validator {
 
 ```java
 @RestController
-public class OrderController {
+class OrderController {
+    private final OrderValidator orderValidator;
 
-    @Autowired private OrderValidator validator;
+    OrderController(OrderValidator orderValidator) {
+        this.orderValidator = orderValidator;
+    }
 
-    @InitBinder
-    public void initBinder(WebDataBinder binder) {
-        binder.addValidators(validator);
+    @InitBinder("order")
+    void initOrderBinder(WebDataBinder binder) {
+        binder.addValidators(orderValidator);
+    }
+
+    @PostMapping("/orders")
+    ResponseEntity<?> create(@Valid @ModelAttribute("order") Order order,
+                             BindingResult errors) {
+        if (errors.hasErrors()) {
+            return ResponseEntity.badRequest().body("invalid_order");
+        }
+        return ResponseEntity.noContent().build();
     }
 }
 ```
+
+Здесь `@InitBinder("order")` совпадает с именем цели, указанным на аргументе. `@Valid` запускает проверку, а `errors.getFieldError("items").getCode()` возвращает `order.items.empty` для заказа без товаров. Если добавлять `OrderValidator` для любой цели, при `Customer` проверка `supports()` на регистрации приведёт к `IllegalStateException`. Другой способ сузить регистрацию заключается в проверке типа `binder.getTarget()`.
 
 **Сценарии применения:**
 - ветвящиеся правила, охватывающие объект целиком, а не отдельное поле;
@@ -713,49 +787,42 @@ public class OrderController {
 
 ## Q15. Как валидировать элементы коллекции в контроллере?
 
-Когда на вход приходит список (bulk-операция, набор тегов), часто нужно проверить не только саму коллекцию, но и каждый её элемент. Есть три рабочих приёма — выбор зависит от того, тело это или query-параметры и хочется ли заводить отдельный DTO.
-
-**Вариант 1 — DTO-обёртка вокруг коллекции.** Самый надёжный и читаемый способ: список заворачивают в DTO, на поле ставят `@Valid + @NotEmpty`. `@Valid` распространяется на элементы — каждый `CreateUserRequest` проверяется, а ошибки приходят как обычный `MethodArgumentNotValidException` с понятными путями вида `users[0].email`:
-
 ```java
-// DTO обёртка
-public class BulkRequest {
-    @Valid
-    @NotEmpty
-    private List<CreateUserRequest> users;
-}
+// Boot 3.5.16, Spring MVC 6.2.19, Jakarta Validator подключён.
+// Все методы в контроллере без @Validated на классе и без BindingResult.
+// A: POST /bulk/wrapped {"users":[{"email":"bad"}]}.
+// B: POST /bulk/direct [{"email":"bad"}]. Отдельно повторите B с [].
+// C: GET /search?tags=java&tags=%20. Элементы tags после привязки: ["java"," "].
+// Сравните уровень проверки и место нарушения, видимые вызывающему.
+record CreateUserRequest(@NotBlank @Email String email) {}
+record BulkRequest(@NotEmpty List<@Valid CreateUserRequest> users) {}
 
-@PostMapping("/bulk")
-public ResponseEntity<?> createBulk(@Valid @RequestBody BulkRequest req) { ... }
+@PostMapping("/bulk/wrapped")
+void wrapped(@Valid @RequestBody BulkRequest request) {}
+
+@PostMapping("/bulk/direct")
+void direct(@RequestBody List<@Valid CreateUserRequest> users) {}
+
+@GetMapping("/search")
+void search(@RequestParam("tags") List<@NotBlank String> tags) {}
 ```
 
-**Вариант 2 — `List` параметром напрямую, без обёртки** (ограничения в generic доступны с Bean Validation 2.0, то есть со Spring Boot 2.0). В сигнатуре используют ограничение внутри generic — `List<@Valid CreateUserRequest>`. Экономит DTO-обёртку, но валидация идёт через метод-уровень, и тип ошибки зависит от того, помечен ли класс `@Validated`: с этой аннотацией проверку выполняет AOP-прокси и прилетает `ConstraintViolationException`, без неё на Spring Boot 3.2+ работает встроенная method validation и прилетает `HandlerMethodValidationException`, который Spring сам переводит в `400`. До 3.2 `@Validated` была обязательна:
+**Разбор.** В A резолвер аргумента проверяет DTO-обёртку. Некорректный email даёт `MethodArgumentNotValidException` с путём поля `users[0].email`. `@NotEmpty` на свойстве проверяет также размер списка. Каскад на типе элемента проверяет содержимое ненулевых элементов. При требовании исключить `null` добавьте `@NotNull` к типу элемента.
+
+В B и C Spring MVC 6.2.19 распознаёт аннотации на аргументе типа `List` и запускает встроенную проверку метода. Невалидный элемент даёт `HandlerMethodValidationException` с результатом для соответствующего параметра и индексом элемента. В B без `@NotEmpty` пустой список проходит. Ошибки тела и query в этих сценариях имеют HTTP-статус 400.
 
 ```java
-@Validated  // на Boot 3.2+ аннотацию убирают: она отключает встроенную method validation
-@RestController
-public class UserController {
+// Чтобы изменить правила для коллекции целиком, добавьте ограничения на параметр.
+@PostMapping("/bulk/direct")
+void direct(@RequestBody @NotEmpty List<@Valid CreateUserRequest> users) {}
 
-    @PostMapping("/bulk")
-    public ResponseEntity<?> createBulk(
-            @Valid @RequestBody @NotEmpty List<@Valid CreateUserRequest> users) { ... }
-}
+@GetMapping("/search")
+void search(@RequestParam("tags") @NotEmpty @Size(max = 100) List<@NotBlank String> tags) {}
 ```
 
-**Вариант 3 — коллекция в `@RequestParam`.** Тот же приём с ограничением в generic, но для query-параметров: `@NotBlank` внутри `List<@NotBlank String>` проверяет каждый тег, а `@Size`/`@NotEmpty` на самом параметре — список целиком:
+В 6.1.0 обнаружение встроенной проверки учитывало прямое ограничение и `@Valid` на самом параметре типа `List`. Одной аннотации внутри `List<...>` было недостаточно для запуска. В 6.1.21 и 6.2.19 такая аннотация учитывается. Поддержка ограничений типа в провайдере появилась ещё в Bean Validation 2.0 и сама по себе не гарантирует запуска проверки при HTTP-вызове.
 
-```java
-@Validated  // на Boot 3.2+ не нужна — без неё те же ограничения проверит встроенная method validation
-@RestController
-public class SearchController {
-
-    @GetMapping("/search")
-    public List<User> search(
-            @RequestParam @NotEmpty @Size(max = 100) List<@NotBlank String> tags) { ... }
-}
-```
-
-Ключевой приём вариантов 2 и 3 — ограничение **внутри** угловых скобок generic (`List<@Valid ...>`, `List<@NotBlank ...>`). Это валидация type-аргумента, появившаяся с Bean Validation 2.0; ограничение перед самим параметром (`@NotEmpty List<...>`) проверяет коллекцию как целое.
+Если класс контроллера помечен `@Validated` и подключён AOP-постпроцессор, проверка метода идёт через прокси. По умолчанию он сообщает о нарушении через `ConstraintViolationException` с путём Jakarta Validation. Это отличается от `BindingResult` DTO и от структурированного результата встроенного MVC. Для собственного формата и статуса применяйте политику Q4.
 
 ## Q16. Типичные ошибки при работе с Bean Validation?
 
@@ -765,11 +832,16 @@ public class SearchController {
 |---|---|---|
 | Валидация не срабатывает | Забыли `@Valid`/`@Validated` | В контроллере — на параметр; для сервиса — `@Validated` на классе, иначе прокси не создастся |
 | Вложенные объекты не валидируются | Нет `@Valid` на поле | Добавить `@Valid` на поле вложенного объекта |
-| `ConstraintViolationException` вместо 400 | Прилетела из сервисного бина, хендлера нет | Добавить `@ExceptionHandler(ConstraintViolationException.class)`; ошибки параметров контроллера Spring и так отдаёт как 400 |
+| Нарушение из прокси сервиса | Параметр или результат не соответствует контракту сервиса | Определить на границе API, является ли событие известной ошибкой клиента. Нарушение результата обычно означает 500, детали значения в ответе скрыты |
 | Кастомный validator не получает DI | Валидатор создан не Spring-фабрикой — например, через `Validation.buildDefaultValidatorFactory()` | Валидировать через Spring-бин `Validator` (`LocalValidatorFactoryBean`) — тогда зависимости внедряются, `@Component` для этого не требуется |
 | Self-invocation не валидируется | AOP проблема | Вынести в отдельный бин или inject self |
 | Groups не работают | Используется `@Valid` вместо `@Validated` | Для групп нужен `@Validated(Group.class)` |
-| `null` не проходит `@NotBlank` | `@NotBlank` включает проверку null | Нормальное поведение; `@NotBlank` = `@NotNull` + не пусто |
+| `null` не проходит `@NotBlank` | `@NotBlank` включает проверку null | Нормальное поведение; `@NotBlank` отклоняет `null`, пустую строку и строку из одних пробельных символов |
+
+В JPA при `jakarta.persistence.validation.mode=AUTO` и наличии провайдера жизненный цикл по умолчанию проверяет группу `Default` на pre-persist и pre-update. Например, `entityManager.persist(new Customer(""))` для сущности с `@NotBlank String name` приводит к нарушению Bean Validation на событии сохранения. При обновлении существующего объекта до фиксации можно явно вызвать `flush()`, чтобы наблюдать проверку записи. Без провайдера в режиме AUTO автоматической проверки нет.
+
+При автоматической проверке Jakarta Persistence 3.2 обход ассоциаций с другими сущностями запрещён. Для вложенного `@Embeddable` ставьте `@Valid` там, где нужен каскад. Связанная сущность проверяется на собственном событии жизненного цикла или при явном вызове подходящего валидатора. Флаг каскада операции JPA и обход Bean Validation решают разные задачи.
+
 
 ---
 
