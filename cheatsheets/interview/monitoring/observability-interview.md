@@ -115,9 +115,11 @@ updated: "2026-05-15"
 
 ## Q1. (!) Как коротко объяснить observability и отличие от мониторинга?
 
-```text
-Алерт уже сообщил о росте задержки. Деградировали запросы с ранее не исследованной комбинацией версии и региона. Команда может фильтровать записанную телеметрию по обоим полям без повторного развёртывания. Какую способность системы это проверяет?
-```
+> [!quiz-input]
+>
+> ~~~text
+> Алерт уже сообщил о росте задержки. Деградировали запросы с ранее не исследованной комбинацией версии и региона. Команда может фильтровать записанную телеметрию по обоим полям без повторного развёртывания. Какую способность системы это проверяет?
+> ~~~
 
 Главное отличие – в типе вопросов, на которые система может ответить. `Monitoring` отвечает на заранее известные вопросы («вышли ли мы за порог?»), а `observability` позволяет расследовать сценарии, которые вы не предусмотрели заранее («почему именно этот поток запросов деградировал?»).
 
@@ -147,7 +149,7 @@ graph LR
 ## Q2. Как построить сильный ответ на вопрос по observability?
 
 ```text
-Кейс для собеседования. Пулы до и после исправления измеряли на сопоставимой нагрузке в одинаковых 30-минутных окнах. p99 вырос до 900 мс, доля 5xx до 2,8%. В trace видно ожидание повторов HTTP, в логах есть их причины. После изменения политики повторов получены 280 мс и 0,4%. Как построить ответ, объясняющий вклад и проверку результата?
+Кейс для собеседования. Метрики до и после исправления измеряли на сопоставимой нагрузке в одинаковых 30-минутных окнах. p99 вырос до 900 мс, доля 5xx до 2,8%. В trace видно ожидание повторов HTTP, в логах есть их причины. После изменения политики повторов получены 280 мс и 0,4%. Как построить ответ, объясняющий вклад и проверку результата?
 ```
 
 Рабочий шаблон на 40-60 секунд:
@@ -160,9 +162,11 @@ graph LR
 
 ## Q3. (!) Как связаны три столпа observability?
 
-```text
-У сервиса заказов растёт p99. В дашборде есть метрики по маршруту и версии, в Tempo сохранены трейсы, в логах есть поле traceId. У метрик нет постоянного лейбла traceId. Как сузить область поиска и сопоставить два отдельных события?
-```
+> [!quiz-input]
+>
+> ~~~text
+> У сервиса заказов растёт p99. В дашборде есть метрики по маршруту и версии, в Tempo сохранены трейсы, в логах есть поле traceId. У метрик нет постоянного лейбла traceId. Как сузить область поиска и сопоставить два отдельных события?
+> ~~~
 
 Три столпа – это три взаимодополняющих сигнала телеметрии, каждый отвечает на свой класс вопросов. По отдельности они дают неполную картину, ценность появляется именно на стыке.
 
@@ -427,6 +431,8 @@ scrape_configs:
       - targets: ['127.0.0.1:8080']
 ```
 
+Высокий churn бывает и без отдельной метки с ID. Если в `handler` записывать фактический путь `/orders/471`, каждый новый номер заказа добавит значение. Шаблон маршрута `/orders/{id}` сохраняет полезный срез без роста числа значений вместе с числом заказов. Даже два успешных scrape по 9000 разных непересекающихся серий дадут 18 000 серий за период.
+
 При 10 001 sample весь scrape помечается неудачным. Лимит одного scrape не ограничивает число разных серий между scrape. Диагностический ID можно оставить полем лога или атрибутом span с подходящей политикой доступа, объёма и индексации. [Конфигурация Prometheus](https://prometheus.io/docs/prometheus/latest/configuration/configuration/)
 
 ## Q9. Как подключить Prometheus-метрики в Spring Boot приложении?
@@ -530,9 +536,11 @@ Scrape направьте на `/actuator/prometheus` при стандартн�
 
 ## Q11. Как устроен ELK-стек и чем отличается EFK?
 
-```text
-Локальный кластер: приложения пишут JSON в stdout. Агент читает контейнерные логи на узлах, обрабатывает их и отправляет в Elasticsearch. Поиск ведётся через Kibana. Меняется только компонент сбора и обработки. Что характеризует варианты ELK и EFK?
-```
+> [!quiz-input]
+>
+> ~~~text
+> Локальный кластер: приложения пишут JSON в stdout. Агент читает контейнерные логи на узлах, обрабатывает их и отправляет в Elasticsearch. Поиск ведётся через Kibana. Меняется только компонент сбора и обработки. Что характеризует варианты ELK и EFK?
+> ~~~
 
 Это два варианта одного конвейера «сбор → хранение → просмотр логов», различаются только средним звеном – агентом сбора. **ELK** = `Elasticsearch` (хранение и поиск) + `Logstash` (сбор и обработка) + `Kibana` (UI). **EFK** заменяет `Logstash` на `Fluentd`/`Fluent Bit`. Хранилище (`Elasticsearch`) и UI (`Kibana`) общие.
 
@@ -560,7 +568,7 @@ Loki индексирует метки потока. Текст и structured me
 ## Q12. Как настроить structured logging в Spring Boot?
 
 ```text
-Spring Boot 3.5.16, стандартная конфигурация Logback, вывод в stdout, сборщик ожидает ECS JSON. У приложения уже есть Micrometer Tracing. Как настроить формат и добавить свой контекст в рамках одного вызова, сохранив существующие поля MDC?
+Spring Boot 3.5.16, стандартная конфигурация Logback, stdout, сборщик ожидает ECS JSON. Micrometer Tracing уже записал traceId и spanId в MDC. Внешний синхронный вызов также установил orderType=pickup. Вложенная операция должна писать в лог orderType=online. После её выхода, в том числе по исключению, внешний вызов продолжает с orderType=pickup и теми же traceId и spanId. Как настроить формат и организовать этот контекст?
 ```
 
 Начиная со `Spring Boot 3.4` есть встроенная поддержка structured logging:
@@ -599,28 +607,31 @@ logging:
 Добавление контекста через `MDC` (Mapped Diagnostic Context):
 
 ```java
+import java.util.function.Supplier;
 import org.slf4j.MDC;
 
-@RestController
-public class OrderController {
-
-    @PostMapping("/orders")
-    public Order createOrder(@RequestBody OrderRequest request) {
-        String previousOrderType = MDC.get("orderType");
-        MDC.put("orderType", request.getType().name());
-        try {
-            log.info("Creating order");  // энкодер включит orderType
-            return orderService.create(request);
-        } finally {
-            if (previousOrderType == null) {
-                MDC.remove("orderType");
-            } else {
-                MDC.put("orderType", previousOrderType);
-            }
+static <T> T withOrderType(String orderType, Supplier<T> action) {
+    String previousOrderType = MDC.get("orderType");
+    MDC.put("orderType", orderType);
+    try {
+        return action.get();
+    } finally {
+        if (previousOrderType == null) {
+            MDC.remove("orderType");
+        } else {
+            MDC.put("orderType", previousOrderType);
         }
     }
 }
+
+// Внутри внешнего вызова с orderType=pickup:
+return withOrderType("online", () -> {
+    log.info("Creating order");
+    return orderService.create(request);
+});
 ```
+
+В логе вложенного вызова виден `online`, после выхода снова виден `pickup`. Если исходно ключа не было, после выхода он снова отсутствует. `MDC.remove("orderType")` без сохранения прежнего значения корректен только для второго случая. Остальные ключи этот helper не меняет. Разбор касается одного потока.
 
 Для стандартного Logback в Boot 3.5 ECS формат включает MDC. Micrometer Tracing использует `traceId` и `spanId`. Для OTel Java agent с инструментированием Logback действуют другие имена, см. Q15. [Spring Boot 3.5: structured logging](https://docs.spring.io/spring-boot/3.5/reference/features/logging.html#features.logging.structured)
 
@@ -720,10 +731,12 @@ Micrometer Tracing в Spring Boot 3.5 использует `traceId` и `spanId`
 # В datasource Loki → Derived Fields:
 Name: trace_id
 Regex: "trace_id"\s*:\s*"([a-f0-9]{32})"
-Internal link → Tempo datasource
+Internal link: включён
+Data source: существующий Tempo datasource
+URL/query: ${__value.raw}
 ```
 
-Проверьте переход по сохранённому trace ID. Лог может содержать валидный ID без доступного трейса, например при sampling или истечении retention.
+Проверьте переход по сохранённому trace ID. Лог может содержать валидный ID без доступного трейса, например при sampling или истечении retention. [Grafana: derived fields](https://grafana.com/docs/grafana/latest/datasources/loki/configure/#configure-derived-fields)
 
 ## Q16. Что такое exemplars и когда они реально полезны?
 
@@ -750,18 +763,22 @@ Spring Boot 3.5 с `micrometer-registry-prometheus` поддерживает exe
 
 ## Q17. (!) Что такое OpenTelemetry и почему это стандарт де-факто?
 
-```text
-Одна Java-библиотека используется в двух командах с разными tracing backend. Оба backend принимают данные через доступные экспортёры, а приложение контролирует runtime-конфигурацию. Что можно оставить общим в библиотеке и где настраивается путь передачи данных?
-```
+> [!quiz-input]
+>
+> ~~~text
+> Одна Java-библиотека используется в двух командах с разными tracing backend. Оба backend принимают данные через доступные экспортёры, а приложение контролирует runtime-конфигурацию. Что можно оставить общим в библиотеке и где настраивается путь передачи данных?
+> ~~~
 
 `OpenTelemetry` (`OTel`) – это vendor-neutral фреймворк для сбора, обработки и экспорта телеметрии (метрики, логи, трейсы). Стандартом де-факто он стал потому, что решил главную боль рынка – vendor lock-in: раньше переход с одного APM на другой означал переинструментировать весь код, теперь инструментация едина, а замену backend часто можно выполнить на границе экспорта. Запросы, дашборды и схемы индексации при миграции проверяют отдельно. Сам OTel – результат слияния `OpenTracing` и `OpenCensus` под эгидой `CNCF`, то есть консолидация двух конкурировавших стандартов в один.
 
 Почему это стандарт:
-- **Vendor-neutral** – один SDK, экспорт в любой backend (`Prometheus`, `Jaeger`, `Datadog`, `New Relic`)
+- **Vendor-neutral**: библиотека создаёт spans через OTel API. Приложение настраивает SDK, head sampling и экспорт. Collector при наличии в тракте может обработать и направить дальше только полученные данные.
 - **Единый контекст** – trace context связывает логи и spans. Метрики могут ссылаться на trace выборочно через exemplars
 - **Автоинструментация** – Java agent без изменения кода
 - **CNCF Graduated** с 11 мая 2026 года. Совместимость backend зависит от сигналов, экспортёра, семантических соглашений и настроек. [Карточка CNCF](https://www.cncf.io/projects/opentelemetry/)
 - **W3C Trace Context** – стандартизированный формат передачи контекста
+
+Библиотека остаётся общей при смене транспорта или backend. Если она сама открывает транспорт для spans, выбор приёмника и политика отправки становятся частью её runtime-контракта. Смена экспортёра приложения не заменит этот транспорт. [OTel Trace SDK](https://opentelemetry.io/docs/specs/otel/trace/sdk/#sampling) · [Конфигурация Collector](https://opentelemetry.io/docs/collector/configuration/)
 
 ~~~mermaid
 graph TB
@@ -905,27 +922,29 @@ public class PaymentService {
 
 ## Q20. Что такое OpenTelemetry Collector и зачем он нужен?
 
-```text
-Три сервиса отправляют OTLP. Требуется применить политику фильтрации в одном месте и независимо направлять сигналы. При сбое backend локальная очередь Collector ограничена, процесс может быть перезапущен. Какую роль играет Collector и какие гарантии зависят от настроек?
-```
+> [!quiz-input]
+>
+> ~~~text
+> Три сервиса отправляют OTLP. Требуется применить политику фильтрации в одном месте и независимо направлять сигналы. При сбое backend локальная очередь Collector ограничена, процесс может быть перезапущен. Какую роль играет Collector и какие гарантии зависят от настроек?
+> ~~~
 
 `OTel Collector` – это прокси/агрегатор телеметрии между приложениями и backend'ами. Идея в том, чтобы вынести всю логику обработки и маршрутизации телеметрии из приложений в отдельный процесс. SDK отправляет данные в Collector по OTLP с собственными таймаутами, очередью и политикой повторов; куда, как и сколько отправлять дальше – забота Collector. Это развязывает приложение и инфраструктуру наблюдаемости.
 
 ~~~mermaid
 graph LR
-    App1[Service A] -->|OTLP| Collector
-    App2[Service B] -->|OTLP| Collector
-    App3[Service C] -->|OTLP| Collector
+    App1[Service A] -->|OTLP| R
+    App2[Service B] -->|OTLP| R
+    App3[Service C] -->|OTLP| R
 
     subgraph "OTel Collector"
         R[Receivers] --> P[Processors]
         P --> E[Exporters]
     end
 
-    Collector -->|scrape endpoint| Prometheus
-    Collector -->|OTLP| Tempo
-    Collector -->|OTLP| Loki
-    Collector -->|отдельный маршрут| Other[Другой backend]
+    E -->|scrape endpoint| Prometheus
+    E -->|OTLP| Tempo
+    E -->|OTLP| Loki
+    E -->|отдельный маршрут| Other[Другой backend]
 ~~~
 
 Пайплайн Collector: **Receivers → Processors → Exporters**
@@ -957,13 +976,13 @@ processors:
         action: upsert
 
 exporters:
-  otlp/tempo:
+  otlp_grpc/tempo:
     endpoint: 127.0.0.1:14317
     tls:
       insecure: true
   prometheus:
     endpoint: 127.0.0.1:8889
-  otlphttp/loki:
+  otlp_http/loki:
     endpoint: http://127.0.0.1:3100/otlp
 
 service:
@@ -971,7 +990,7 @@ service:
     traces:
       receivers: [otlp]
       processors: [memory_limiter, batch]
-      exporters: [otlp/tempo]
+      exporters: [otlp_grpc/tempo]
     metrics:
       receivers: [otlp]
       processors: [memory_limiter, batch]
@@ -979,22 +998,25 @@ service:
     logs:
       receivers: [otlp]
       processors: [memory_limiter, attributes, batch]
-      exporters: [otlphttp/loki]
+      exporters: [otlp_http/loki]
 ```
 
 Зачем Collector, а не прямой экспорт:
 - **Буферизация** сглаживает краткие сбои при включённых очередях и повторах. Потери возможны при заполнении очереди, истечении повторов или перезапуске процесса с очередью в памяти
+  Например, если в момент аварийного завершения Collector 200 элементов находятся только в очереди в памяти, ещё не доставлены и отправитель их не повторяет, эти 200 элементов после рестарта потеряны.
 - **Обработка** – фильтрация, добавление атрибутов, tail-based sampling
 - **Роутинг** – одна точка для отправки в несколько backends
 - **Изоляция** – смена backend не требует передеплоя приложений
 
-В примере Prometheus опрашивает exporter на порту 8889. Loki получает logs через OTLP/HTTP по пути `/otlp/v1/logs` после добавления пути сигнала экспортёром. Для межузловой передачи задают учётные данные, TLS и лимиты. [Collector configuration](https://opentelemetry.io/docs/collector/configuration/) · [Loki: OTLP](https://grafana.com/docs/loki/latest/send-data/otel/)
+В примере Prometheus опрашивает exporter на порту 8889. Loki получает logs через OTLP/HTTP по пути `/otlp/v1/logs` после добавления пути сигнала экспортёром. В Collector 0.153.0 типы OTLP-экспортёров называются `otlp_grpc` и `otlp_http`. Здесь `otlp` остаётся именем receiver. Для межузловой передачи задают учётные данные, TLS и лимиты. [Collector configuration](https://opentelemetry.io/docs/collector/configuration/) · [Loki: OTLP](https://grafana.com/docs/loki/latest/send-data/otel/)
 
 ## Q21. Как устроен стек Grafana и что входит в LGTM?
 
-```text
-В Grafana надо связать LogQL-запрос по логам, TraceQL-поиск трейсов и PromQL-график по долговременным метрикам. Сигналы хранятся отдельно, а Grafana видит три datasource. Какую роль играет каждый компонент LGTM?
-```
+> [!quiz-input]
+>
+> ~~~text
+> На одном экране дежурному нужно связать LogQL-запрос по логам, TraceQL-поиск трейсов и PromQL-график по долговременным метрикам. Сигналы хранятся в трёх отдельных источниках данных. Сопоставьте каждый запрос с одним из компонентов LGTM и укажите, в каком компоненте дежурный увидит результаты.
+> ~~~
 
 **LGTM** – это open-source observability stack от `Grafana Labs`, закрывающий все три столпа одним связным набором инструментов с общим UI. Аббревиатура – это четыре продукта по столпам: метрики, логи, трейсы плюс единая визуализация.
 
@@ -1207,7 +1229,9 @@ processors:
         probabilistic: {sampling_percentage: 10}
 ```
 
-В Collector Contrib 0.153.0 `decision_wait` ограничивает ожидание после первого полученного span в стандартном режиме. Полнота зависит от маршрутизации, запаздывания, ёмкости и потерь. Для нескольких реплик нужен стабильный маршрут по trace ID. [Tail sampling processor 0.153.0](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.153.0/processor/tailsamplingprocessor/README.md) · [Граница latency в коде 0.153.0](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.153.0/processor/tailsamplingprocessor/internal/sampling/latency.go)
+В Collector Contrib 0.153.0 `decision_wait` ограничивает ожидание после первого полученного span в стандартном режиме. Полнота зависит от маршрутизации, запаздывания, ёмкости и потерь. Для нескольких реплик нужен стабильный маршрут по trace ID. Если буфер достигает лимита `num_traces`, Collector может вытеснить старый trace до решения. Поздний ERROR также может не повлиять на уже принятое решение.
+
+В контрольном опыте три trace полностью доступны до решения. У первого есть ERROR, второй имеет длительность ровно 1000 мс, третий имеет длительность 999 мс без ERROR и не проходит вероятностный отбор. При этих условиях сохраняются первый и второй. [Tail sampling processor 0.153.0](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.153.0/processor/tailsamplingprocessor/README.md) · [Граница latency в коде 0.153.0](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.153.0/processor/tailsamplingprocessor/internal/sampling/latency.go)
 
 ## Q27. Как управлять стоимостью логов и трейсов?
 
@@ -1324,9 +1348,11 @@ Observability может сократить два ключевых времен
 
 ## Q31. Как внедрять observability в CI/CD и релизный процесс?
 
-```text
-Canary и stable маркируются раздельно. Для нового релиза политика требует долю 5xx < 1% при достаточном числе запросов в каждом 5-минутном окне. Prometheus вернул пустой результат сразу после запуска canary. Успешное прохождение проверки обязательно для promotion. Как обработать этот результат?
-```
+> [!quiz-input]
+>
+> ~~~text
+> Canary и stable маркируются раздельно. Для новой версии за каждое 5-минутное окно проверяют долю ответов 5xx среди всех учтённых ответов этой же версии. Успех требует долю строго меньше 1% и оценку объёма не ниже 100 ответов. Сразу после запуска canary запрос Prometheus вернул пустой вектор. Успешная проверка обязательна для promotion. Как обработать этот результат?
+> ~~~
 
 Идея – превратить телеметрию из «послеаварийного» инструмента в часть контура релиза: пусть данные observability сами решают, безопасен ли деплой, и откатывают его без человека. Тогда плохой релиз ловится за минуты автоматикой, а не за часы по жалобам. Что для этого делают:
 
@@ -1339,7 +1365,8 @@ Canary и stable маркируются раздельно. Для нового 
 graph LR
     Deploy["Deploy (Canary 5%)"] --> Compare["Сравнить SLI"]
     Compare -->|"SLI OK"| Promote["Promote → 100%"]
-    Compare -->|"SLI degraded"| Rollback["Auto Rollback"]
+    Compare -->|"SLI вне порога при достаточном объёме"| Rollback["Откат по политике"]
+    Compare -->|"Пустой результат или недостаточный объём"| Pause["Пауза: текущая проверка Inconclusive"]
 
     Promote --> Validate["Post-deploy validation"]
     Validate -->|"30 min OK"| Done["✓ Release complete"]
@@ -1366,7 +1393,6 @@ spec:
           query: |
             (
               sum(increase(http_requests_total{outcome="bad",app="{{args.service}}",version="{{args.version}}"}[5m]))
-              or vector(0)
             )
             /
             (sum(increase(http_requests_total{app="{{args.service}}",version="{{args.version}}"}[5m])) >= 100)
@@ -1378,14 +1404,18 @@ spec:
       count: 5
 ```
 
-Запрос предполагает, что все bad запросы отмечены `outcome="bad"` в том же семействе счётчиков. Пустая выборка (например, при < 100 запросах) не проходит проверку. В inline analysis статус Inconclusive требует вмешательства, Failed прерывает rollout. Ограничения окна и количества запросов задаёт команда. [Argo Rollouts: Prometheus](https://argo-rollouts.readthedocs.io/en/stable/analysis/prometheus/)
+Фикстура считает каждый ответ ровно один раз. `outcome="bad"` обозначает только 5xx, серия этого исхода инициализируется нулём на каждом canary target. Сумма по всем исходам даёт знаменатель для той же версии и сервиса. Пример предполагает достаточное покрытие scrape всех этих target. Если пропала лишь часть target, одной проверки суммарного объёма мало, нужна отдельная проверка покрытия.
+
+`increase` экстраполирует прирост к границам окна. Например, при 270 с между крайними samples и 91 фактическом ответе между ними оценка может составить примерно 101,1 за 300 с. Если 100 ответов являются жёстким минимумом, используйте источник точного количества событий в окне. [Prometheus: increase](https://prometheus.io/docs/prometheus/latest/querying/functions/#increase)
+
+Если знаменатель ниже порога, отсутствует либо отсутствует вся серия числителя, результат пуст. При ненулевом достаточном знаменателе и нулевом приросте bad-счётчика результат равен 0. В inline analysis с `inconclusiveLimit: 0` первая неопределённая оценка завершает этот AnalysisRun как Inconclusive и приостанавливает продвижение. После прогрева нужна отдельная проверка в новом прогоне или согласованная процедура возобновления. Статус Failed при выходе SLI за порог ведёт к прерыванию rollout. [Argo Rollouts: Prometheus](https://argo-rollouts.readthedocs.io/en/stable/analysis/prometheus/) · [Argo Rollouts: Inconclusive](https://argo-rollouts.readthedocs.io/en/stable/features/analysis/#inconclusive-runs)
 
 Так observability становится частью качества релиза, а не "послерелизной задачей".
 
 ## Q32. (!) Какие anti-patterns в observability встречаются чаще всего?
 
 ```text
-Scrape каждые 15 с, перезапусков нет. Между двумя scrape произошло 30 успешных операций; число одновременно активных операций к моменту второго scrape вернулось к нулю. Требуется посчитать темп завершённых операций. Какой способ инструментации сохранит информацию между scrape?
+Два соседних scrape одного процесса разделены 15 с, перезапусков нет. Между ними 30 операций завершились успешно. В момент обоих scrape активных операций нет. Требуется измерить средний темп успешных завершений по этому процессу в этом интервале. Какая инструментация сохранит нужные события и какой темп получится?
 ```
 
 Большинство провалов observability сводятся к двум корневым ошибкам: собирать данные без цели (отсюда расходы и шум) и собирать их без контекста для корреляции (отсюда невозможность диагностики). Ниже – самые частые антипаттерны и как их закрывать.
@@ -1402,7 +1432,9 @@ Scrape каждые 15 с, перезапусков нет. Между двум�
 | `DEBUG` в production | Огромный объём логов, деградация I/O | Dynamic log levels через Actuator |
 | Все метрики – `Gauge` | Пропуск завершённых операций, если gauge показывает только число активных | Использовать `Counter` для rate-метрик |
 
-При неизменном процессе counter сохраняет прирост 30. Для двух наблюдений с разницей 15 секунд средний темп в этом интервале равен 2/с. В Prometheus `rate()` работает по окну и экстраполирует границы; мгновенный gauge активных задач отвечает на другой вопрос.
+Увеличивайте Counter один раз при каждом успешном завершении. В заданном процессе разность двух показаний равна 30, средний темп за измеренные 15 с составляет `30 / 15 = 2` успешных завершения/с. Если в том же интервале добавятся 15 завершений с ошибкой, успехов по-прежнему 2/с. Для общего темпа отдельный счётчик всех исходов или сумма их приростов даст `45 / 15 = 3` завершения/с.
+
+Gauge активных задач равен 0 в обеих точках. Эти наблюдения совместимы и с отсутствием работы, и с 45 завершениями между scrape. Для рабочего ряда Prometheus применяют `rate()` к счётчику на окне с достаточным числом samples. `rate()` учитывает сбросы и экстраполирует границы окна, тогда как расчёт выше использует ровно два заданных показания и фактический интервал между ними. [Prometheus: rate](https://prometheus.io/docs/prometheus/latest/querying/functions/#rate)
 
 ## Q33. Как оценить зрелость observability в команде?
 
@@ -1493,13 +1525,13 @@ processors:
         action: insert
 
 exporters:
-  otlp:
+  otlp_grpc:
     endpoint: 127.0.0.1:14317  # Grafana Tempo
     tls:
       insecure: true          # только локальная фикстура
   prometheus:
     endpoint: "127.0.0.1:8889"
-  otlphttp/loki:
+  otlp_http/loki:
     endpoint: http://127.0.0.1:3100/otlp
 
 service:
@@ -1507,7 +1539,7 @@ service:
     traces:
       receivers: [otlp]
       processors: [memory_limiter, filter/errors, batch]
-      exporters: [otlp]
+      exporters: [otlp_grpc]
     metrics:
       receivers: [otlp, prometheus]
       processors: [memory_limiter, resource, batch]
@@ -1515,7 +1547,7 @@ service:
     logs:
       receivers: [otlp]
       processors: [memory_limiter, batch]
-      exporters: [otlphttp/loki]
+      exporters: [otlp_http/loki]
 ```
 
 **Режимы деплоя.** Ключевой выбор – где запускать Collector. Для полноценного tail sampling соберите все нужные spans одного trace на одном экземпляре до решения. В распределённой системе это обычно выделенный gateway или несколько реплик с маршрутизацией по trace ID. Агент отдельного сервиса обычно видит только часть trace.
@@ -1535,7 +1567,7 @@ service:
 
 ---
 
-В показанном pipeline filter удалит ERROR span, сохранив два UNSET. Для отбора целых трейсов по наличию ERROR настройте `tail_sampling` как в Q26. Это сохранит три spans при соблюдении условий задачи. [Filter processor 0.153.0](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.153.0/processor/filterprocessor/README.md)
+В показанном pipeline filter удалит ERROR span, сохранив два UNSET. Для отбора целых трейсов по наличию ERROR настройте `tail_sampling` как в Q26. Это сохранит три spans при соблюдении условий задачи. Если перед единственной политикой отбора по ERROR поставить этот filter, sampler получит два UNSET и не экспортирует ни одного span данного trace. [Filter processor 0.153.0](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.153.0/processor/filterprocessor/README.md)
 
 ## Q35. Что такое Continuous Profiling и как его делают (Pyroscope, Grafana Phlare, eBPF)?
 
@@ -1757,7 +1789,7 @@ processors:
         status_code: {status_codes: [ERROR]}  # trace со span ERROR, если он доступен к решению
       - name: slow-policy
         type: latency
-        latency: {threshold_ms: 1000}         # trace длительностью от 1000 мс по полученным spans по полученным spans
+        latency: {threshold_ms: 1000}         # trace длительностью от 1000 мс по полученным spans
       - name: sample-otherwise
         type: probabilistic
         probabilistic: {sampling_percentage: 5} # около 5% по вероятностной политике
@@ -1830,11 +1862,15 @@ modules:
 
 2. **Critical path monitoring** – проверить конкретный бизнес-сценарий:
 ```javascript
-// Playwright Test, локальная checkout-фикстура с тестовой оплатой
+// Playwright Test, отдельный прогон в локальной checkout-фикстуре
+// После успешной тестовой оплаты сервер возвращает ID нового тестового заказа.
 await page.goto('https://shop.fixture.test/');
 await page.fill('#email', 'test@example.com');
 await page.click('#checkout');
 await expect(page).toHaveURL(/\/confirmation$/);
+const confirmation = page.getByTestId("test-order-confirmation");
+await expect(confirmation).toBeVisible();
+await expect(confirmation).toHaveText(/^Тестовый заказ TEST-[0-9]+ подтверждён$/);
 ```
 
 3. **Географический мониторинг** – из разных регионов:
@@ -1847,6 +1883,8 @@ await expect(page).toHaveURL(/\/confirmation$/);
 - Не обнаруживает проблемы, специфичные для конкретных данных или пользователей
 - Может измерять задержку и этапы заранее выбранного сценария. RUM показывает распределения для реальных сессий
 - Требует поддержки скриптов при изменении UI/API
+
+Фикстура создаёт этот DOM-блок только по подтверждённому результату текущего checkout. При ошибке тестовой оплаты URL может совпасть, но подтверждения с ID заказа не будет.
 
 В кейсе HTTPS probe проверяет доступность из точки запуска, а сценарий checkout проверяет путь до тестового подтверждения. В Blackbox Exporter смотрите `probe_success`. Успешный HTTP-ответ самого exporter ещё не подтверждает успех пробы. Частоту, географию и критичность задают по SLO и сценарию. [Blackbox Exporter](https://github.com/prometheus/blackbox_exporter/blob/master/CONFIGURATION.md)
 
@@ -1877,7 +1915,7 @@ Observation.createNotStarted("order.process", registry)
 ## Q42. Как работают ObservationRegistry и ObservationHandler?
 
 ```text
-Micrometer Observation 1.15.12. В registry зарегистрирован только DefaultMeterObservationHandler с SimpleMeterRegistry. Predicate разрешает наблюдение, выполнение заканчивается успешно.
+Micrometer Observation 1.15.12. В новом registry зарегистрирован только DefaultMeterObservationHandler с новым SimpleMeterRegistry. Используются настройки обработчика по умолчанию. Predicate разрешает наблюдение, выполнение заканчивается успешно.
 
 Observation.createNotStarted("order.process", registry)
     .lowCardinalityKeyValue("type", "online")
@@ -1905,7 +1943,14 @@ assertThat(registry)
 
 **Итог:** хендлеры – это «куда уходит наблюдение». Добавив новый `ObservationHandler`, вы получаете новый сигнал (метрику, спан, лог) из той же инструментации, не трогая бизнес-код.
 
-В кейсе после успешного завершения есть одна запись в `Timer` `order.process`. Для span необходим tracing handler и его инфраструктура. `TestObservationRegistry` проверяет факт наблюдения и ключи. Проверка экспорта требует настроенного exporter и приёмника. [Micrometer: Observation components](https://docs.micrometer.io/micrometer/reference/1.15/observation/components.html)
+В чистой фикстуре на 1.15.12 обычный `Timer` `order.process` получает одну запись. Во время вызова `LongTaskTimer` `order.process.active` показывает одну активную задачу. После stop он остаётся в реестре и показывает 0 активных задач. Обычный Timer продолжит записывать длительность завершений, если отключить только long-task meter:
+
+```java
+registry.observationConfig().observationHandler(new DefaultMeterObservationHandler(
+    meterRegistry, DefaultMeterObservationHandler.IgnoredMeters.LONG_TASK_TIMER));
+```
+
+Для span необходим tracing handler и его инфраструктура. `TestObservationRegistry` проверяет факт наблюдения и ключи. Проверка экспорта требует настроенного exporter и приёмника. [Micrometer: Observation components](https://docs.micrometer.io/micrometer/reference/1.15/observation/components.html)
 
 ## See also
 
