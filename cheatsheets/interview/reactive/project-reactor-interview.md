@@ -733,13 +733,36 @@ Flux<Product> products = cache.getProducts()
 `take(n)` передаёт до n первых элементов и при достижении лимита отменяет подписку на источник. `skip(n)` отбрасывает первые n и передаёт остаток. При досрочном завершении короткого источника `skip` может ничего не выдать. До получения отмены источник мог уже выполнить работу, например из-за предварительной выборки соседнего оператора.
 
 ```java
-// Отсчёт от подписки на каждый источник, спрос не ограничен.
-Flux<Long> data = Flux.interval(Duration.ofMillis(100));
-Mono<Void> signal = Mono.delay(Duration.ofMillis(250)).then();
-Flux<Long> observed = data
-    .doOnCancel(() -> log.add("cancel"))
-    .takeUntilOther(signal);
-// Проследите значения и terminal. Сравните с take(2) и skip(2).
+// reactor-core и reactor-test 3.9.0. В каждом прогоне свежие часы с 0 мс.
+// Конечный подписчик запрашивает без ограничения. Сначала подписка, затем ход часов.
+static void run(BiFunction<Flux<Long>, Mono<Void>, Flux<Long>> select, long stopMs) {
+    VirtualTimeScheduler clock = VirtualTimeScheduler.create();
+    Consumer<String> log = event ->
+        System.out.println(clock.now(TimeUnit.MILLISECONDS) + " ms " + event);
+
+    try {
+        Flux<Long> data = Flux.interval(Duration.ofMillis(100), clock)
+            .doOnCancel(() -> log.accept("cancel data"));
+        Mono<Void> signal = Mono.delay(Duration.ofMillis(stopMs), clock).then();
+        Disposable subscription = select.apply(data, signal).subscribe(
+            value -> log.accept("next " + value),
+            error -> log.accept("error " + error.getClass().getSimpleName()),
+            () -> log.accept("complete"));
+        try {
+            clock.advanceTimeBy(Duration.ofMillis(350));
+        } finally {
+            System.out.println("Конец наблюдения. Очистка теста.");
+            subscription.dispose();
+        }
+    } finally {
+        clock.dispose();
+    }
+}
+
+// Три независимых вызова из теста. Спрогнозируйте журнал до отметки очистки.
+run((data, signal) -> data.takeUntilOther(signal), 250);
+run((data, signal) -> data.take(2), 250);
+run((data, signal) -> data.skip(2), 250);
 ```
 
 ```java
@@ -767,7 +790,9 @@ Flux.range(1, 10).skip(7); // 8, 9, 10
 Flux.interval(Duration.ofMillis(100)).skip(Duration.ofSeconds(1));
 ```
 
-При пустом завершении сигнального источника на 250 мс `takeUntilOther` завершает выход после двух тиков и отменяет открытый источник данных.
+В первом прогоне данные дают 0 и 1 на 100 и 200 мс. На 250 мс управляющий `Mono<Void>` завершается без значения. `takeUntilOther` отменяет ещё открытый источник данных и посылает конечному подписчику `onComplete`. У `take(2)` тот же префикс, а отмена и `onComplete` приходят уже на 200 мс. У `skip(2)` первое видимое значение 2 приходит на 300 мс. К концу наблюдения подписка остаётся открытой. Отмена при очистке принадлежит тесту.
+
+В повторном прогоне с `takeUntilOther` замени только 250 на 150 мс. Сначала спрогнозируй ряд, затем проверь журнал. Конечный подписчик получает только 0 на 100 мс. Отмена данных и `onComplete` приходят на 150 мс. Эти точные отметки относятся к общим виртуальным часам. У таймеров на реальном исполнителе порядок фактического выполнения может зависеть от доступности работников.
 
 ---
 
