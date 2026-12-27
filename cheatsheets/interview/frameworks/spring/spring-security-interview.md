@@ -125,7 +125,7 @@ updated: "2026-10-07"
 
 - **Аутентификация** («кто ты») — форма входа, `Basic`, `JWT`, `OAuth2`, `LDAP`
 - **Авторизация** («что тебе можно») — по URL-паттернам и по методам через `@PreAuthorize`
-- **Защита от атак** — `CSRF`, `XSS`, clickjacking, session fixation (подробнее в [OWASP Top 10](../../security/owasp-top10-interview.md))
+- **Веб-защита** включает CSRF-токены, защиту от фиксации сессии и заголовки, ограничивающие, например, встраивание страницы. Для защиты от XSS приложение экранирует вывод по контексту и очищает разрешённый HTML. Настроенная политика CSP дополняет эти меры. [OWASP Top 10](../../security/owasp-top10-interview.md)
 - **Управление сессиями** — таймауты, ограничение одновременных сессий
 - **Хеширование паролей** — `BCrypt`, `Argon2`, `SCrypt`
 
@@ -133,7 +133,17 @@ updated: "2026-10-07"
 
 ## Q2. (!) Как устроена архитектура фильтров `Spring Security`?
 
+> [!quiz-input]
+> ```text
+> Две цепочки зарегистрированы в порядке @Order(1), затем @Order(2).
+> @Order(1): securityMatcher("/api/**"), HTTP Basic.
+> @Order(2): securityMatcher("/**"), formLogin.
+> GET /api/orders совпадает с обоими matcher. Какие фильтры будут применены?
+> ```
+
 `Spring Security` встраивается в запрос как **цепочка `Servlet`-фильтров**, а не как магия внутри контроллеров. Один-единственный `Servlet`-фильтр (`DelegatingFilterProxy`) делегирует управление в `FilterChainProxy`, а тот прогоняет запрос через нужный `SecurityFilterChain`. Каждый фильтр в цепочке отвечает строго за свою задачу и передаёт запрос дальше:
+
+На схеме показан один из возможных наборов фильтров внутри выбранной цепочки. Состав зависит от включённых механизмов.
 
 ```mermaid
 graph TD
@@ -168,14 +178,22 @@ graph TD
 
 ## Q3. (!) В чём разница между аутентификацией и авторизацией?
 
-Коротко: **аутентификация отвечает на вопрос «кто ты», авторизация — «что тебе можно».** Сначала система устанавливает личность (по логину/паролю, токену, сертификату), и только потом, зная личность и её роли, решает, пускать ли к ресурсу. Порядок всегда такой: нельзя проверить права раньше, чем установлена личность.
+> [!quiz-input]
+> ```text
+> GET /api/admin требует ROLE_ADMIN. Используется штатный HTTP Basic.
+> Запрос A передаёт неверный пароль учётной записи с ролью USER.
+> Запрос B передаёт верный пароль той же учётной записи.
+> Клиент не передаёт X-Requested-With. Какие проверки определят исходы A и B?
+> ```
 
-В `Spring Security` это два разных места в цепочке фильтров: аутентификацией занимается `AuthenticationManager`, а проверкой прав — `AuthorizationFilter`. Отсюда и разные HTTP-коды ошибок: `401 Unauthorized` — «не знаю, кто ты», `403 Forbidden` — «знаю, но тебе сюда нельзя».
+Аутентификация устанавливает, кто предъявил учётные данные. Авторизация решает, может ли этот субъект выполнить операцию. Если маршрут разрешён через `permitAll`, подтверждённая личность для допуска не требуется.
+
+Для запроса A проверка credentials завершается отказом HTTP Basic с 401. В запросе B аутентификация проходит, но имеющейся роли USER недостаточно для маршрута, поэтому результат 403. Для form login точка входа может отправить редирект вместо 401.
 
 | Аспект | Аутентификация | Авторизация |
 |--------|---------------|-------------|
 | Вопрос | «Кто ты?» | «Что тебе можно?» |
-| Когда | Первая | После аутентификации |
+| Когда | При предъявлении credentials | При проверке правила маршрута или метода |
 | Данные | Логин/пароль, токен, сертификат | Роли, разрешения (authorities) |
 | Результат | `Authentication` объект | Разрешение или `AccessDeniedException` |
 | HTTP-код ошибки | `401 Unauthorized` | `403 Forbidden` |
@@ -191,7 +209,7 @@ sequenceDiagram
     Client->>AuthFilter: Запрос с credentials
     AuthFilter->>AuthManager: authenticate(Authentication)
     AuthManager-->>AuthFilter: Authentication (principal + authorities)
-    AuthFilter->>AuthFilter: SecurityContextHolder.setContext(...)
+    AuthFilter->>AuthFilter: Сохранение Authentication в SecurityContext
     AuthFilter->>AuthzFilter: Продолжение цепочки
     AuthzFilter->>AuthzFilter: Проверка authorities
     alt Доступ разрешён
@@ -207,7 +225,7 @@ sequenceDiagram
 
 `SecurityFilterChain` — центральный бин конфигурации `Spring Security 6+`, заменивший устаревший `WebSecurityConfigurerAdapter`. Вы описываете правила через `HttpSecurity` (DSL с лямбдами) и возвращаете готовую цепочку как `@Bean` — Spring сам соберёт из неё нужный набор фильтров.
 
-Минимальная конфигурация для REST API:
+Минимальная конфигурация API с HTTP Basic. CSRF остаётся включённым: браузер может автоматически повторить Basic credentials.
 
 ```java
 @Configuration
@@ -217,7 +235,6 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         return http
-            .csrf(csrf -> csrf.disable())
             .sessionManagement(session -> 
                 session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
@@ -286,7 +303,7 @@ public UserDto currentUser(@AuthenticationPrincipal UserDetails user) {
 
 Аутентификация в `Spring Security` — это конвейер с чётким разделением ответственности: фильтр собирает данные, `AuthenticationManager` оркеструет проверку, `AuthenticationProvider` проверяет конкретный тип учётных данных. Такое разделение позволяет добавить новый способ входа (например, LDAP или одноразовый код), не трогая существующие.
 
-Поток для входа по логину/паролю:
+DAO-путь входа по логину и паролю через `DaoAuthenticationProvider`:
 
 ```mermaid
 sequenceDiagram
@@ -318,13 +335,16 @@ sequenceDiagram
 - **`UserDetailsService`** — загружает пользователя по имени (обычно из БД)
 - **`PasswordEncoder`** — сравнивает введённый пароль с хешем
 
-`ProviderManager` выбирает провайдер по методу `supports()`: каждый провайдер сообщает, какой тип `Authentication` он умеет обрабатывать. Это и есть механизм расширения — свой провайдер встраивается в цепочку рядом со стандартными.
+`supports()` отсеивает провайдеры по типу `Authentication`. Если поддерживающий провайдер вернул `null` или отказал обычным `BadCredentialsException`, следующий может успешно аутентифицировать запрос. `AccountStatusException` и зависящий от инфраструктуры `InternalAuthenticationServiceException` прекращают перебор.
 
-Кастомный `AuthenticationProvider` (например, проверка через внешний сервис):
+Отдельный пример провайдера для внешнего сервиса. Зарегистрируйте этот бин в нужной цепочке через `http.authenticationProvider(customAuthProvider)`. Если несколько провайдеров поддерживают один тип, явно определите их состав и порядок. Тип `ExternalCredentialService` обозначает клиент с методом `boolean verify(String username, String password)`.
 
 ```java
 @Component
+@RequiredArgsConstructor
 public class CustomAuthProvider implements AuthenticationProvider {
+
+    private final ExternalCredentialService externalService;
 
     @Override
     public Authentication authenticate(Authentication authentication) {
@@ -334,7 +354,7 @@ public class CustomAuthProvider implements AuthenticationProvider {
         // Своя логика проверки (LDAP, внешний сервис и т.д.)
         if (externalService.verify(username, password)) {
             return new UsernamePasswordAuthenticationToken(
-                username, password, List.of(new SimpleGrantedAuthority("ROLE_USER")));
+                username, null, List.of(new SimpleGrantedAuthority("ROLE_USER")));
         }
         throw new BadCredentialsException("Invalid credentials");
     }
@@ -376,14 +396,12 @@ public class CustomUserDetailsService implements UserDetailsService {
 }
 ```
 
-Подключение почти бесплатное: если `UserDetailsService` объявлен бином, `Spring Security` автоматически отдаст его в `DaoAuthenticationProvider`. Явная привязка нужна, только когда вы сами собираете `AuthenticationManager` (например, чтобы задать конкретный `PasswordEncoder`):
+Глобальная настройка может автоматически создать DAO-провайдер при одном подходящем бине `UserDetailsService`, если глобальный менеджер ещё не настроен. При нескольких сервисах или собственном менеджере задайте соответствие явно. Для формата хешей `{bcrypt}…` используйте `DelegatingPasswordEncoder` из Q8.
 
 ```java
 @Bean
-public AuthenticationManager authManager(HttpSecurity http,
-        UserDetailsService uds, PasswordEncoder encoder) throws Exception {
-    var provider = new DaoAuthenticationProvider();
-    provider.setUserDetailsService(uds);
+public AuthenticationManager authManager(UserDetailsService uds, PasswordEncoder encoder) {
+    var provider = new DaoAuthenticationProvider(uds);
     provider.setPasswordEncoder(encoder);
     return new ProviderManager(provider);
 }
@@ -393,16 +411,16 @@ public AuthenticationManager authManager(HttpSecurity http,
 
 Пароли никогда не хранят в открытом виде — только их **необратимый хеш**, посчитанный медленным адаптивным алгоритмом. `PasswordEncoder` отвечает за два действия: захешировать пароль при регистрации (`encode`) и сравнить введённый пароль с хешем при входе (`matches`). Медленность здесь — фича: чем дороже один хеш, тем тяжелее перебор по украденной базе.
 
-Базовая настройка — объявить бин:
+Этот бин совместим с форматом `{bcrypt}…` из Q7:
 
 ```java
 @Bean
 public PasswordEncoder passwordEncoder() {
-    return new BCryptPasswordEncoder(12); // cost factor 12
+    return PasswordEncoderFactories.createDelegatingPasswordEncoder();
 }
 ```
 
-`cost factor` (work factor) задаёт число итераций: каждое увеличение на единицу удваивает время хеширования. 12 — разумный баланс между защитой и скоростью входа.
+`encode(rawPassword)` создаёт хеш с солью, а `matches(rawPassword, storedHash)` сверяет пароль с сохранённым результатом. Два вызова `encode` для одного пароля могут дать разные строки. Параметры стойкости выбирают по времени проверки на своём оборудовании.
 
 | Алгоритм | Класс | Рекомендация |
 |----------|-------|-------------|
@@ -414,11 +432,10 @@ public PasswordEncoder passwordEncoder() {
 `DelegatingPasswordEncoder` решает проблему миграции: он хранит в самом хеше префикс с именем алгоритма (`{bcrypt}…`, `{argon2}…`) и при проверке сам выбирает нужный энкодер. Это позволяет постепенно перевести базу на новый алгоритм, не ломая старые хеши:
 
 ```java
-@Bean
-public PasswordEncoder passwordEncoder() {
-    return PasswordEncoderFactories.createDelegatingPasswordEncoder();
-    // Хранит в формате: {bcrypt}$2a$12$... , {argon2}...
-}
+// Отдельный вариант для хранилища без префикса {bcrypt}
+PasswordEncoder bcrypt = new BCryptPasswordEncoder(12);
+String stored = bcrypt.encode(rawPassword); // формат $2a$12$…
+boolean valid = bcrypt.matches(rawPassword, stored);
 ```
 
 **Подводный камень:** хранить пароли в открытом виде (префикс `{noop}`) допустимо **только** в тестах и демках. В production это прямая утечка всех паролей при компрометации БД.
@@ -446,7 +463,7 @@ public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
 }
 ```
 
-`UsernamePasswordAuthenticationFilter` автоматически перехватывает `POST /login` и читает параметры `username` и `password` — поэтому именно так должны называться поля формы. Пример формы для `Thymeleaf`:
+`UsernamePasswordAuthenticationFilter` автоматически перехватывает `POST /login` и читает параметры `username` и `password` – поэтому именно так должны называться поля формы. Приложение обслуживает `GET /login` и отображает форму. Имена полей можно поменять через `.usernameParameter("email").passwordParameter("passcode")`, согласовав их с HTML. После успешного входа сохранённый в request cache запрос имеет приоритет над `/dashboard`. Флаг `defaultSuccessUrl("/dashboard", true)` делает редирект на dashboard обязательным. Пример формы для `Thymeleaf`:
 
 ```html
 <form th:action="@{/login}" method="post">
@@ -458,6 +475,14 @@ public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
 
 ## Q10. Как настроить `HTTP Basic` аутентификацию?
 
+> [!quiz-input]
+> ```text
+> Spring Security 6.5.11. HTTPS API требует HTTP Basic с realm "My API".
+> Для обычного запроса без credentials требуется стандартный challenge.
+> GET /api/profile приходит без Authorization и без X-Requested-With.
+> Разберите ответ и способ передачи credentials в следующем запросе.
+> ```
+
 `HTTP Basic` — простейшая схема аутентификации: клиент передаёт логин и пароль в заголовке каждого запроса, без формы и без сессии. Сервер на закрытый ресурс отвечает `401` с заголовком `WWW-Authenticate`, и браузер показывает системное окно ввода. Включается одной строкой `httpBasic`.
 
 ```java
@@ -465,9 +490,7 @@ public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
 public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
     return http
         .authorizeHttpRequests(auth -> auth.anyRequest().authenticated())
-        .httpBasic(basic -> basic
-            .realmName("My API")
-            .authenticationEntryPoint(new CustomBasicAuthEntryPoint()))
+        .httpBasic(basic -> basic.realmName("My API"))
         .build();
 }
 ```
@@ -476,6 +499,8 @@ public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
 
 - **Когда подходит:** внутренние API, machine-to-machine, простые интеграции — только поверх HTTPS.
 - **Когда не стоит:** публичные API и браузерные клиенты — там предпочтительнее `JWT` или `OAuth2`, поскольку Basic шлёт пароль с каждым запросом и не поддерживает отзыв доступа.
+
+Обычный запрос получает `401` с `WWW-Authenticate: Basic realm="My API"`. В Spring Security 6.5 стандартная настройка выделяет запросы с `X-Requested-With: XMLHttpRequest`: для них точка входа возвращает 401 без Basic challenge. Переданный в DSL собственный `AuthenticationEntryPoint` заменяет используемый обработчик, поэтому его заголовки зависят от реализации.
 
 ## Q11. (!) Как интегрировать `Spring Security` с `JWT`?
 
@@ -528,19 +553,32 @@ public SecurityFilterChain securityFilterChain(HttpSecurity http,
 
 ## Q12. (!) Как написать `JWT`-фильтр (`JwtAuthenticationFilter`)?
 
-**Условие.** Все запросы идут на защищённый маршрут. Декодер принимает `<valid-jwt>` и отвергает `<expired-jwt>`. Как фильтр обработает каждый запрос и кто сформирует отказ?
-
-```text
-Позиция: после загрузки SecurityContext, до авторизации
-Маршрут /api/data требует аутентификации.
-В начале каждого запроса SecurityContext пуст.
-В этой цепочке нет других способов аутентификации.
-Декодер принимает <valid-jwt> и отклоняет <expired-jwt>.
-
-Запрос A: GET /api/data
-Запрос B: GET /api/data | Authorization: Bearer <valid-jwt>
-Запрос C: GET /api/data | Authorization: Bearer <expired-jwt>
-```
+> [!quiz-input]
+> ```text
+> Spring Security 6.5.11. /api/data требует аутентификации.
+> Порядок: SecurityContextHolderFilter → JwtAuthenticationFilter →
+> AnonymousAuthenticationFilter → ExceptionTranslationFilter → AuthorizationFilter.
+> На входе контекст пуст. Других способов подтверждения личности нет.
+> Во фрагменте entryPoint соответствует BearerTokenAuthenticationEntryPoint фильтра.
+> Для ExceptionTranslationFilter настроена своя Bearer-точка входа.
+> Результаты декодера: <valid-jwt> принят, <expired-jwt> отклонён.
+>
+> try {
+>     if (token != null) {
+>         Authentication result = manager.authenticate(bearer(token));
+>         context.setAuthentication(result);
+>     }
+> } catch (AuthenticationException failure) {
+>     SecurityContextHolder.clearContext();
+>     entryPoint.commence(request, response, failure);
+>     return;
+> }
+> chain.doFilter(request, response);
+>
+> A: GET /api/data
+> B: GET /api/data, Authorization: Bearer <valid-jwt>
+> C: GET /api/data, Authorization: Bearer <expired-jwt>
+> ```
 
 **Разбор.** В Spring Security 6.5 штатный вариант для JWT — OAuth2 Resource Server. В собственном фильтре можно использовать те же компоненты извлечения, аутентификации и формирования отказа. В примере `AuthenticationManager` настроен с `JwtAuthenticationProvider` и `JwtDecoder`, который проверяет подпись, срок действия, issuer и audience по политике API.
 
@@ -579,7 +617,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
 Без Bearer-токена фильтр продолжает цепочку с текущим контекстом. Для защищённого маршрута запрос без аутентификации может быть отклонён позднее, через настроенную точку входа. Ошибка разбора Bearer-заголовка или проверки токена обрабатывается в самом фильтре. `BearerTokenAuthenticationEntryPoint` формирует отказ и заголовок `WWW-Authenticate` по типу ошибки, например 401 с `invalid_token`. Вызов остальной цепочки находится за пределами этого обработчика ошибок.
 
-Собственный фильтр добавляют только в нужную цепочку после загрузки контекста и до авторизации. При использовании `oauth2ResourceServer(...)` эту работу выполняет штатный `BearerTokenAuthenticationFilter`.
+В описанной цепочке зарегистрируйте отдельный экземпляр фильтра через `http.addFilterBefore(jwtFilter, AnonymousAuthenticationFilter.class)`. Настройте Bearer entry point для позднего отказа в `exceptionHandling`. При использовании Spring Boot избегайте второй регистрации того же фильтра в Servlet-контейнере. При использовании `oauth2ResourceServer(...)` эту работу выполняет штатный `BearerTokenAuthenticationFilter`.
+
+Для A собственный фильтр пропускает запрос без подтверждённой личности. В цепочке может появиться `AnonymousAuthenticationToken`, которого недостаточно для `authenticated()`; на поздний отказ отвечает точка входа `ExceptionTranslationFilter`. В B фильтр устанавливает успешную аутентификацию и запрос проходит правило маршрута. В C фильтр сам завершает запрос через свой entry point. `ExceptionTranslationFilter` расположен позже и в этой ветке не вызывается.
 
 ## Q13. Как реализовать endpoint выдачи `JWT`-токена?
 
@@ -592,7 +632,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 public class AuthController {
 
     private final AuthenticationManager authManager;
-    private final JwtService jwtService;
+    private final AccessTokens accessTokens;
+    private final RefreshGrants refreshGrants;
 
     @PostMapping("/login")
     public ResponseEntity<AuthResponse> login(@RequestBody AuthRequest request) {
@@ -601,8 +642,8 @@ public class AuthController {
                 request.username(), request.password()));
 
         UserDetails user = (UserDetails) auth.getPrincipal();
-        String accessToken = jwtService.generateToken(user, Duration.ofMinutes(15));
-        String refreshToken = jwtService.generateToken(user, Duration.ofDays(7));
+        String accessToken = accessTokens.issueForOrdersApi(user, Duration.ofMinutes(15));
+        String refreshToken = refreshGrants.open(user.getUsername(), Duration.ofDays(7));
 
         return ResponseEntity.ok(new AuthResponse(accessToken, refreshToken));
     }
@@ -611,6 +652,8 @@ public class AuthController {
 record AuthRequest(String username, String password) {}
 record AuthResponse(String accessToken, String refreshToken) {}
 ```
+
+Это пример внутреннего сервиса выдачи, с одним заранее известным клиентом. `AccessTokens` выпускает подписанный JWT с `iss` из конфигурации, `sub` пользователя, `aud=orders-api` и обязательным `exp`. API проверяет эти поля по своей политике. `RefreshGrants` возвращает случайный непрозрачный секрет, а на сервере сохраняет его хеш, пользователя, идентификатор клиента, срок и статус grant. Этот секрет не имеет формата JWT и принимается только endpoint обновления. Для нескольких клиентов grant привязывают к уже установленной личности клиента. OAuth2-выдачу лучше реализовать средствами Authorization Server. [RFC 8725 §3.12](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.12)
 
 Чтобы инжектить `AuthenticationManager` в контроллер, в `Spring Security 6` его нужно явно достать из `AuthenticationConfiguration` и объявить бином:
 
@@ -632,28 +675,25 @@ Refresh-токен решает дилемму JWT: access-токен делаю
 |--------|-------|--------|
 | JWT refresh-токен | Stateless | Нельзя отозвать до истечения |
 | Refresh-токен в БД | Можно отозвать, ротировать | Запрос к БД при каждом обновлении |
-| HttpOnly cookie | Защита от XSS | Уязвим к CSRF |
+| HttpOnly cookie | JavaScript не может прочитать cookie | Браузер прикладывает cookie автоматически, нужна CSRF-защита |
 
 ```java
 @PostMapping("/refresh")
-public ResponseEntity<AccessTokenResponse> refresh(@RequestBody RefreshRequest request) {
-    String refreshToken = request.refreshToken();
-    
-    if (!jwtService.isRefreshTokenValid(refreshToken)) {
-        return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
-    }
-    
-    String username = jwtService.extractUsername(refreshToken);
-    UserDetails user = userDetailsService.loadUserByUsername(username);
-    
-    String newAccessToken = jwtService.generateToken(user, Duration.ofMinutes(15));
-    return ResponseEntity.ok(new AccessTokenResponse(newAccessToken));
+public ResponseEntity<AuthResponse> refresh(@RequestBody RefreshRequest request) {
+    return refreshGrants.rotateForConfiguredClient(
+            request.refreshToken(), accessTokens)
+        .map(ResponseEntity::ok)
+        .orElseGet(() -> ResponseEntity.status(HttpStatus.UNAUTHORIZED).build());
 }
+
+record RefreshRequest(String refreshToken) {}
 ```
 
-Это обновление access-токена **без ротации**. `isRefreshTokenValid` проверяет в том числе назначение токена, чтобы endpoint не принимал access-токен. Клиент продолжает использовать прежний refresh-токен до его истечения или отзыва, если отзыв предусмотрен.
+`rotateForConfiguredClient` обозначает прикладную операцию для того же клиента, что и в Q13. Она ищет grant по хешу предъявленного секрета, проверяет клиента, срок и состояние grant, а также статус учётной записи по политике приложения. Успешная операция фиксирует ротацию в хранилище до отправки новой пары клиенту. Access JWT из Q13 не соответствует записи refresh grant. В варианте без ротации проверки grant те же, но ответ содержит только новый access-токен и старый refresh остаётся действующим.
 
 При ротации сервер атомарно погашает старый refresh-токен и выпускает новый, сохраняя связь в рамках одного grant. Повторное предъявление погашенного токена позволяет обнаружить повторное использование и отозвать действующий refresh-токен этого grant. Для публичных OAuth-клиентов RFC 9700 §4.14.2 требует ротацию либо привязку refresh-токена к отправителю.
+
+Пример времени: access выдан в 10:00 со сроком до 10:15, refresh успешно заменён в 10:05. Само погашение старого refresh не отзывает старый access. Если API проверяет JWT локально и у него нет отдельной проверки отзыва, access остаётся пригодным до `exp` с учётом настроенного допуска часов.
 
 **Рекомендация:** для отзываемых токенов храните refresh-токены в БД или `Redis` и проверяйте их при каждом обновлении — чисто stateless JWT-refresh нельзя отозвать до истечения срока. Подробнее об OAuth2-потоках — в [вопросах по OAuth2](../../security/oauth2-interview.md).
 
@@ -683,49 +723,50 @@ spring:
 
 ```java
 @Bean
-public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+public SecurityFilterChain filterChain(HttpSecurity http, ExternalIdentities identities) throws Exception {
     return http
         .authorizeHttpRequests(auth -> auth
             .requestMatchers("/", "/login/**").permitAll()
             .anyRequest().authenticated())
         .oauth2Login(oauth2 -> oauth2
-            .loginPage("/login")
             .userInfoEndpoint(userInfo -> userInfo
-                .userService(customOAuth2UserService))
-            .successHandler(oAuth2SuccessHandler))
+                .oidcUserService(googleOidcUsers(identities))
+                .userService(githubOAuth2Users(identities))))
         .build();
 }
 ```
 
-Чаще всего после входа нужно завести или обновить пользователя в своей БД — для этого расширяют `DefaultOAuth2UserService`: вызывают `super.loadUser()` (он сходит к провайдеру за профилем), а затем синхронизируют локальную запись:
+Штатная страница входа показывает ссылки на регистрации. При настройке `loginPage("/login")` приложение должно само отдать страницу по `GET /login` со ссылками `/oauth2/authorization/google` и `/oauth2/authorization/github`.
+
+Два делегата загружают профили своими протоколами. `ExternalIdentities` обозначает сервис приложения с методами `resolveOidc(String issuer, String subject)` и `resolveGitHub(String id)`, которые находят или создают локальную запись по внешнему ключу:
 
 ```java
-@Service
-@RequiredArgsConstructor
-public class CustomOAuth2UserService extends DefaultOAuth2UserService {
+OAuth2UserService<OidcUserRequest, OidcUser> googleOidcUsers(ExternalIdentities identities) {
+    var delegate = new OidcUserService();
+    return request -> {
+        OidcUser user = delegate.loadUser(request);
+        identities.resolveOidc(user.getIssuer().toString(), user.getSubject());
+        return user;
+    };
+}
 
-    private final UserRepository userRepository;
-
-    @Override
-    public OAuth2User loadUser(OAuth2UserRequest request) {
-        OAuth2User oAuth2User = super.loadUser(request);
-        String email = oAuth2User.getAttribute("email");
-        
-        // Создать или обновить пользователя в БД
-        userRepository.findByEmail(email)
-            .orElseGet(() -> userRepository.save(
-                new User(email, oAuth2User.getAttribute("name"))));
-        
-        return oAuth2User;
-    }
+OAuth2UserService<OAuth2UserRequest, OAuth2User> githubOAuth2Users(ExternalIdentities identities) {
+    var delegate = new DefaultOAuth2UserService();
+    return request -> {
+        OAuth2User user = delegate.loadUser(request);
+        identities.resolveGitHub(user.getName()); // для регистрации GitHub principal name берётся из id
+        return user;
+    };
 }
 ```
+
+Ключ Google с `openid` состоит из `(iss, sub)`. Ключ GitHub включает пространство имён GitHub и ID пользователя. Email может измениться, совпасть между провайдерами или отсутствовать в профиле GitHub. Совпадение email само по себе не связывает учётные записи. Привязку выполняют отдельно, подтверждая владение текущей локальной и новой внешней учётной записью. [OIDC Core §5.7](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability)
 
 ## Q16. Как настроить `Spring Security` как `OAuth2 Resource Server`?
 
 Resource Server — это роль приложения, которое **само не логинит** пользователей, а только принимает уже выданные кем-то `Bearer`-токены и проверяет их. Типичный случай: микросервис за внешним IdP (Keycloak, Auth0). Приложению достаточно знать, где взять публичные ключи провайдера, — подпись токена оно проверит локально, без обращения к IdP на каждый запрос.
 
-Указываем `issuer-uri` (или напрямую `jwk-set-uri`) в `application.yml`:
+Для Boot 3.5 с автоматически настроенным декодером задаём ожидаемые issuer и audience. Явный URL JWKS убирает запрос к metadata для discovery, а `issuer-uri` продолжает задавать проверку `iss`:
 
 ```yaml
 spring:
@@ -734,7 +775,8 @@ spring:
       resourceserver:
         jwt:
           issuer-uri: https://auth.example.com/realms/my-realm
-          # или jwk-set-uri для прямого указания ключей
+          jwk-set-uri: https://auth.example.com/realms/my-realm/protocol/openid-connect/certs
+          audiences: orders-api
 ```
 
 ```java
@@ -764,6 +806,8 @@ public JwtAuthenticationConverter jwtAuthConverter() {
 ```
 
 `JwtAuthenticationConverter` здесь решает частую проблему: провайдер кладёт роли в свой claim (например, `roles`), а `Spring Security` по умолчанию ждёт `scope`. Конвертер переопределяет, из какого claim брать права и какой префикс добавлять (`ROLE_`), чтобы заработали `hasRole(...)`. Саму подпись токена `Spring Security` валидирует автоматически по ключам с JWKS-endpoint провайдера.
+
+Один `jwk-set-uri` задаёт источник ключей. Ожидаемого issuer он не задаёт. При собственном `JwtDecoder` проверки issuer, audience и обязательных claims включают в сам декодер. Если политика требует присутствия `exp`, дополнительно проверьте это требование: проверка времени у стандартного валидатора и обязательность claim являются отдельными настройками. [Spring Security 6.5, JWT](https://docs.spring.io/spring-security/reference/6.5/servlet/oauth2/resource-server/jwt.html)
 
 ## Q17. (!) Как настроить авторизацию по URL-паттернам?
 
@@ -796,14 +840,14 @@ public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
 }
 ```
 
-**Главный подводный камень — порядок.** `requestMatchers` проверяются сверху вниз, и **первое совпадение выигрывает**. Если поставить `anyRequest()` или широкий паттерн раньше специфичного правила, специфичное никогда не сработает. Правило простое: от частного к общему, `anyRequest()` — всегда последним.
+**Главный подводный камень – порядок.** `requestMatchers` проверяются сверху вниз, и **первое совпадение выигрывает**. Ранний широкий matcher может перекрыть более узкое правило. Попытку добавить matcher после `anyRequest()` DSL отклоняет при сборке конфигурации, поэтому это правило ставят последним.
 
 Различия по типу проверки:
 
 - `hasRole("ADMIN")` ожидает authority с префиксом `ROLE_` (`ROLE_ADMIN`) и добавляет его сам.
 - `hasAuthority("REPORT_VIEW")` сверяет authority дословно, без префикса.
 
-В `Spring Security 6` вместо `antMatchers()` используется `requestMatchers()` (`AntPathRequestMatcher` под капотом). Есть также `MvcRequestMatcher` — для точного соответствия маршрутам [Spring MVC](spring-mvc-interview.md), устойчивого к нюансам вроде trailing slash.
+В Security 6.5 строковый `requestMatchers` может выбрать `MvcRequestMatcher` при наличии Spring MVC и соответствующего servlet-контекста. В Security 7 DSL использует `PathPatternRequestMatcher`. Для явного выбора в 6.5 можно передать объект `PathPatternRequestMatcher.withDefaults().matcher("/api/admin/**")`. Пути задаются без context path. [Руководство по миграции на Security 7](https://docs.spring.io/spring-security/reference/6.5/migration-7/web.html)
 
 ## Q18. (!) Как работают `@PreAuthorize`, `@PostAuthorize` и `@Secured`?
 
@@ -813,7 +857,7 @@ Method security переносит проверку прав с уровня URL
 
 ```java
 @Configuration
-@EnableMethodSecurity  // заменяет @EnableGlobalMethodSecurity
+@EnableMethodSecurity(securedEnabled = true, jsr250Enabled = true)
 public class MethodSecurityConfig {
 }
 ```
@@ -837,8 +881,8 @@ public class ArticleService {
     public Article findArticle(Long id) { ... }
 
     // Комбинация условий
-    @PreAuthorize("hasRole('ADMIN') or #article.author == authentication.name")
-    public void updateArticle(Article article) { ... }
+    @PreAuthorize("hasRole('ADMIN') or @articleSecurity.isOwner(#id, authentication)")
+    public void updateArticle(Long id, ArticleDto changes) { ... }
 
     // @Secured — упрощённый вариант (без SpEL)
     @Secured({"ROLE_ADMIN", "ROLE_MODERATOR"})
@@ -861,7 +905,18 @@ public class ArticleService {
 
 **Подводный камень AOP-прокси:** аннотация не сработает при вызове метода **изнутри того же бина** (self-invocation) — вызов идёт мимо прокси. Защищаемый метод должен вызываться извне, через бин.
 
+В примере имена параметров `#id` и `#userId` доступны при компиляции с `-parameters`. Для записи проверка читает владельца из доверенного источника по ID. Если право может измениться между проверкой и записью, сама операция хранения также ограничивает изменение актуальным условием доступа, как в Q20.
+
 ## Q19. Как использовать `@PreFilter` и `@PostFilter`?
+
+> [!quiz-input]
+> ```text
+> Spring Security 6.5.11, @EnableMethodSecurity и стандартный expression handler.
+> Сервис вызывают через прокси. Вход preview: изменяемый ArrayList с документами
+> alice и bob. Текущий пользователь alice. Отдельный метод возвращает список
+> тех же документов из БД. Требуется показать только документы пользователя
+> в preview и в ответе. Как различаются точки фильтрации?
+> ```
 
 Если `@PreAuthorize`/`@PostAuthorize` принимают решение «всё или ничего» для всего вызова, то `@PreFilter` и `@PostFilter` работают тоньше — **отсеивают отдельные элементы коллекции** по доступу. `@PreFilter` чистит входную коллекцию перед вызовом метода, `@PostFilter` — возвращаемую после. Внутри выражения текущий элемент доступен как `filterObject`.
 
@@ -869,19 +924,21 @@ public class ArticleService {
 @Service
 public class DocumentService {
 
-    // Из входного списка останутся только документы текущего пользователя
     @PreFilter("filterObject.owner == authentication.name")
-    public void batchDelete(List<Document> documents) {
-        documentRepository.deleteAll(documents);
+    public List<Document> preview(List<Document> candidates) {
+        return List.copyOf(candidates);
     }
 
-    // Из результата останутся только документы с доступом
-    @PostFilter("filterObject.accessLevel <= authentication.principal.level")
+    @PostFilter("filterObject.owner == authentication.name")
     public List<Document> findAll() {
         return documentRepository.findAll();
     }
 }
 ```
+
+В 6.5.11 `@PreFilter` для изменяемой коллекции меняет переданный контейнер перед вызовом метода. Если коллекция неизменяема, стандартный handler может вернуть отфильтрованную копию, но pre-interceptor этой версии игнорирует возвращённое значение. Массив в аргументе pre-interceptor явно отклоняет. `@PostFilter` использует возвращённый handler контейнер, поэтому для результата копия коллекции или новый массив объектов могут дойти до вызывающего кода. Для Map выражение видит `Map.Entry`; для нескольких аргументов задайте `filterTarget`. [PreFilter 6.5.11](https://github.com/spring-projects/spring-security/blob/6.5.11/core/src/main/java/org/springframework/security/authorization/method/PreFilterAuthorizationMethodInterceptor.java) · [Handler 6.5.11](https://github.com/spring-projects/spring-security/blob/6.5.11/core/src/main/java/org/springframework/security/access/expression/method/DefaultMethodSecurityExpressionHandler.java)
+
+Массовое удаление проверяет доступ к строкам независимо от типа входной коллекции. Вариант для политики «удалить только свои»: в транзакции выполнить `DELETE FROM document WHERE id IN (:ids) AND owner_id = :currentOwner`. Идентификатор владельца берётся из аутентифицированного principal. Для политики «всё или ничего» сравните число удалённых строк с числом уникальных ID и откатите транзакцию при несовпадении.
 
 **Подводный камень `@PostFilter`:** метод сначала достаёт **все** записи из БД, и только потом `Spring` отсеивает лишние в памяти. На большой выборке это и лишняя нагрузка на БД, и зря потраченная память — для таких случаев фильтруйте прямо в SQL-запросе (по `WHERE owner = :user`), а не аннотацией.
 
@@ -896,10 +953,11 @@ Domain object security — это авторизация на уровне **к�
 public Article updateArticle(Long id, ArticleDto dto) { ... }
 
 @Component("articleSecurity")
+@RequiredArgsConstructor
 public class ArticleSecurity {
+    private final ArticleRepository articleRepository;
     public boolean isOwner(Long articleId, Authentication auth) {
-        Article article = articleRepository.findById(articleId).orElseThrow();
-        return article.getAuthor().equals(auth.getName());
+        return articleRepository.existsByIdAndAuthor(articleId, auth.getName());
     }
 }
 ```
@@ -911,22 +969,33 @@ public class ArticleSecurity {
 public void editArticle(Long id) { ... }
 
 @Component
+@RequiredArgsConstructor
 public class CustomPermissionEvaluator implements PermissionEvaluator {
+    private final PermissionRepository permissionRepository;
+
+    @Override
+    public boolean hasPermission(Authentication auth, Object target, Object permission) {
+        return target instanceof Article article
+            && hasPermission(auth, article.getId(), "Article", permission);
+    }
+
     @Override
     public boolean hasPermission(Authentication auth, 
             Serializable targetId, String targetType, Object permission) {
-        // Логика проверки прав на конкретный объект
-        return permissionRepository
-            .exists(auth.getName(), targetId, targetType, permission.toString());
+        return targetId instanceof Long id && "Article".equals(targetType)
+            && permission instanceof String action
+            && permissionRepository.exists(auth.getName(), id, targetType, action);
     }
 }
 ```
+
+Зарегистрируйте этот evaluator в `static @Bean` типа `MethodSecurityExpressionHandler`, как в Q33. Примеры предполагают `-parameters`. Если владелец может измениться между проверкой и записью, ограничьте сам `UPDATE` условием `WHERE id = :id AND author = :currentUser` и обработайте ноль изменённых строк как отсутствие доступной записи. Имя в `currentUser` получает сервер из контекста.
 
 **Когда что брать:** вариант 1 — для точечных проверок «свой/чужой»; вариант 2 — когда таких проверок много и нужна единая точка. Для полноценных ACL-сценариев (наследование прав, разрешения на иерархии объектов) существует отдельный модуль `spring-security-acl` с таблицами разрешений в БД — но он тяжёлый, и без реальной потребности его обычно не берут.
 
 ## Q21. (!) Как настроить `CORS` в `Spring Security`?
 
-CORS (Cross-Origin Resource Sharing) — браузерный механизм, который по умолчанию запрещает JS-коду с одного origin (`https://frontend.example.com`) делать запросы к API на другом (`https://api.example.com`). Чтобы разрешить такие запросы, сервер должен явно перечислить доверенные origin, методы и заголовки. В `Spring Security` это делается через `CorsConfigurationSource`, который подключается вызовом `cors(...)`.
+CORS (Cross-Origin Resource Sharing) – браузерный механизм, который ограничивает кросс-origin доступ JavaScript к ответу. Для запросов с preflight он также решает, отправит ли браузер основной запрос. Чтобы разрешить такие запросы, сервер должен явно перечислить доверенные origin, методы и заголовки. В `Spring Security` это делается через `CorsConfigurationSource`, который подключается вызовом `cors(...)`.
 
 ```java
 @Bean
@@ -934,6 +1003,7 @@ public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
     return http
         .cors(cors -> cors.configurationSource(corsConfigurationSource()))
         .authorizeHttpRequests(auth -> auth.anyRequest().authenticated())
+        .oauth2ResourceServer(oauth -> oauth.jwt(Customizer.withDefaults()))
         .build();
 }
 
@@ -963,7 +1033,9 @@ public CorsConfigurationSource corsConfigurationSource() {
 - `exposedHeaders` нужен, чтобы JS мог прочитать нестандартные заголовки ответа (например, `X-Total-Count`).
 - `maxAge` кэширует результат preflight, снижая число `OPTIONS`-запросов.
 
-Аннотацию `@CrossOrigin` на контроллере тоже можно использовать, но конфигурация `SecurityFilterChain` имеет приоритет. Подробнее о безопасности веб-приложений — в [вопросах по безопасности приложений](../../security/application-security-interview.md).
+Можно описать CORS через `@CrossOrigin` в MVC. В этом листинге security-цепочка явно использует свой `CorsConfigurationSource`, поэтому preflight оценивается по заданной в нём политике. Подробнее о безопасности веб-приложений – в [вопросах по безопасности приложений](../../security/application-security-interview.md).
+
+В примере настроен `JwtDecoder`, как в Q16. Допустимый preflight для GET с запрашиваемым заголовком `Authorization` получает нужные CORS-заголовки без аутентификации. Затем отдельный GET с отклонённым Bearer-токеном получает отказ аутентификации. Простой кросс-origin запрос может быть отправлен без preflight. При недопустимом origin браузер ограничит чтение ответа, поэтому CORS не заменяет правила прав и CSRF-защиту.
 
 ## Q22. (!) Как работает `CSRF`-защита и когда её отключать?
 
@@ -1016,17 +1088,26 @@ SecurityFilterChain webFilterChain(HttpSecurity http) throws Exception {
 @Bean
 public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
     return http
-        .sessionManagement(session -> session
-            .sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED)
-            .maximumSessions(1)                         // 1 сессия на пользователя
-            .maxSessionsPreventsLogin(true)              // блокировать новый вход
-            .expiredUrl("/login?expired")                // редирект при истечении
-            .and()
-            .sessionFixation().migrateSession()          // защита от session fixation
-            .invalidSessionUrl("/login?invalid"))
+        .authorizeHttpRequests(auth -> auth.anyRequest().authenticated())
+        .formLogin(form -> form.permitAll())
+        .sessionManagement(session -> {
+            session.sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED);
+            session.sessionFixation(fixation -> fixation.migrateSession());
+            session.invalidSessionUrl("/login?invalid");
+            session.maximumSessions(1)
+                .maxSessionsPreventsLogin(true)
+                .expiredUrl("/login?expired");
+        })
         .build();
 }
+
+@Bean
+public HttpSessionEventPublisher httpSessionEventPublisher() {
+    return new HttpSessionEventPublisher();
+}
 ```
+
+Это конфигурация для Servlet-приложения Spring Boot с настроенным источником пользователей и стандартным локальным `SessionRegistryImpl`. Boot регистрирует бин listener в Servlet-контейнере. События уничтожения сессии позволяют реестру удалить запись при выходе или таймауте. При активной первой сессии второй вход отклоняется. После уничтожения первой сессии и обработки события лимит снова допускает вход. `expiredUrl` относится к сессии, помеченной истёкшей политикой concurrent sessions; отсутствующий или уже недействительный ID обрабатывается отдельно через `invalidSessionUrl`.
 
 `migrateSession()` при входе выдаёт новый ID сессии и переносит в неё атрибуты — старый навязанный ID становится бесполезным. Это и есть защита от session fixation.
 
@@ -1039,7 +1120,7 @@ public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
 | `NEVER` | Не создавать, но использовать если есть |
 | `STATELESS` | Никогда (для JWT/REST API) |
 
-Для JWT-API ставят `STATELESS` — тогда `Spring Security` не создаёт и не читает сессию вовсе, что и нужно для масштабируемого stateless-сервиса. Таймаут сессии (для сессионных приложений) настраивается в `application.yml`:
+Для JWT-API ставят `STATELESS` – тогда `Spring Security` не создаёт и не читает сессию вовсе, что и нужно для масштабируемого stateless-сервиса. Сам код приложения при этом всё ещё может создать HTTP-сессию. Таймаут сессии (для сессионных приложений) настраивается в `application.yml`:
 
 ```yaml
 server:
@@ -1052,23 +1133,26 @@ server:
 
 `Remember Me` оставляет пользователя залогиненным после закрытия браузера и истечения сессии — за счёт отдельной долгоживущей cookie. При следующем визите `Spring Security` восстанавливает аутентификацию по этой cookie, не спрашивая пароль. Включается блоком `rememberMe`.
 
-Есть два механизма хранения. По умолчанию — **hash-based**: cookie содержит подписанный хеш из имени, срока и `key`. Надёжнее — **persistent tokens**: токены хранятся в БД (`JdbcTokenRepositoryImpl`), что позволяет их отзывать и ротировать.
+Есть два механизма хранения. По умолчанию – **hash-based**: cookie содержит имя, срок и подпись, рассчитанную с учётом хеша пароля и `key`. Смена пароля меняет ожидаемую подпись и инвалидирует такую cookie. Надёжнее – **persistent tokens**: токены хранятся в БД (`JdbcTokenRepositoryImpl`), что позволяет их отзывать и ротировать.
 
 ```java
 @Bean
-public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+public SecurityFilterChain filterChain(HttpSecurity http, UserDetailsService userDetailsService,
+        PersistentTokenRepository tokens, @Value("${app.remember-me.key}") String key) throws Exception {
     return http
+        .authorizeHttpRequests(auth -> auth.anyRequest().authenticated())
+        .formLogin(Customizer.withDefaults())
         .rememberMe(remember -> remember
-            .key("uniqueSecretKey")
+            .key(key)
             .tokenValiditySeconds(604800)  // 7 дней
             .userDetailsService(userDetailsService)
             // Для хранения в БД (persistent tokens):
-            .tokenRepository(persistentTokenRepository()))
+            .tokenRepository(tokens))
         .build();
 }
 
 @Bean
-public PersistentTokenRepository persistentTokenRepository() {
+public PersistentTokenRepository persistentTokenRepository(DataSource dataSource) {
     JdbcTokenRepositoryImpl repo = new JdbcTokenRepositoryImpl();
     repo.setDataSource(dataSource);
     return repo;
@@ -1077,6 +1161,19 @@ public PersistentTokenRepository persistentTokenRepository() {
 
 Чтобы пользователь мог включить эту опцию, в форме входа нужен чекбокс с `name="remember-me"` — `Spring Security` ищет именно этот параметр. **Подводный камень безопасности:** Remember-Me снижает защиту (украденная cookie = доступ без пароля), поэтому критичные операции стоит требовать переаутентификации, даже если пользователь «запомнен».
 
+Для JDBC заведите таблицу миграцией до запуска приложения. Ниже схема для `JdbcTokenRepositoryImpl` в Security 6.5:
+
+```sql
+CREATE TABLE persistent_logins (
+    username VARCHAR(64) NOT NULL,
+    series VARCHAR(64) PRIMARY KEY,
+    token VARCHAR(64) NOT NULL,
+    last_used TIMESTAMP NOT NULL
+);
+```
+
+Храните `app.remember-me.key` в конфигурации секретов. Правило `fullyAuthenticated()` исключает вход через remember-me и анонимную аутентификацию. Если операции нужен свежий парольный вход, отдельно проверяйте возраст или тип подтверждения.
+
 ## Q25. Как обеспечить безопасность сессий в кластере?
 
 Проблема кластера: по умолчанию сессия живёт в памяти одного узла. Если балансировщик отправит следующий запрос на другой узел, тот о сессии ничего не знает — пользователя «разлогинит». Два решения: либо вынести сессии в общее внешнее хранилище, либо вовсе отказаться от сессий.
@@ -1084,75 +1181,62 @@ public PersistentTokenRepository persistentTokenRepository() {
 **Решение 1 — общее хранилище сессий через `Spring Session`** (обычно `Redis`). Все узлы читают и пишут сессии в один `Redis`, поэтому любой из них обслужит запрос:
 
 ```yaml
-# application.yml
+# Spring Boot 3.5: spring-session-data-redis и spring-boot-starter-data-redis
 spring:
   session:
-    store-type: redis
+    timeout: 30m
   data:
     redis:
       host: redis.internal
       port: 6379
 ```
 
-```java
-@Configuration
-@EnableRedisHttpSession(maxInactiveIntervalInSeconds = 1800)
-public class SessionConfig {
-}
-```
+Boot 3.5 выбирает Redis-хранилище по доступному модулю. Для ручной настройки вместо автонастройки можно использовать `@EnableRedisHttpSession(maxInactiveIntervalInSeconds = 1800)`.
 
 `SecurityContext` сериализуется в `Redis` вместе с сессией, и при запросе на любой узел восстанавливается по cookie `SESSION`. Плюс — привычная сессионная модель работает в кластере прозрачно; минус — внешняя зависимость и сериализация на каждый запрос.
+
+Общий репозиторий сессий сам по себе не делает локальный `SessionRegistryImpl` общим. Для кластерного учёта используйте `SpringSessionBackedSessionRegistry` с индексируемым репозиторием. Если нужен строгий лимит при одновременных входах, проверку и резервирование места надо согласовать между узлами. [Spring Session](spring-session-interview.md)
 
 **Решение 2 — stateless-архитектура с `JWT`.** Сессий нет вообще: каждый запрос несёт самодостаточный токен, проверяемый локально на любом узле. Кластеризация сессий не нужна, но появляется своя цена — отозвать ещё не истёкший токен нельзя, поэтому для этого заводят blacklist (например, в `Redis`).
 
 ## Q26. Как обработать ошибки аутентификации и авторизации?
 
-По умолчанию `Spring Security` отвечает на отказы HTML-страницами или редиректом на форму входа — для REST API это неудобно. Нужно подменить две точки обработки: `AuthenticationEntryPoint` срабатывает, когда пользователь **не аутентифицирован** (`401`), а `AccessDeniedHandler` — когда аутентифицирован, но **прав не хватает** (`403`). Оба подключаются через блок `exceptionHandling` и для API возвращают JSON вместо HTML.
+На защищённом HTTP API точка входа `AuthenticationEntryPoint` формирует запрос на аутентификацию. Если подтверждённая личность есть, но прав недостаточно, применяется `AccessDeniedHandler`. Для формы входа могут использоваться редиректы. Для HTTP 401 требуется challenge в `WWW-Authenticate`. [RFC 9110 §15.5.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.2)
+
+Пример для Bearer API. Публичный код имеет фиксированное значение. Клиент не получает сообщение исходного исключения:
 
 ```java
 @Bean
-public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
-    return http
-        .exceptionHandling(ex -> ex
-            .authenticationEntryPoint(new CustomAuthEntryPoint())
-            .accessDeniedHandler(new CustomAccessDeniedHandler()))
-        .build();
-}
-
-// 401 — не аутентифицирован
-@Component
-public class CustomAuthEntryPoint implements AuthenticationEntryPoint {
-    @Override
-    public void commence(HttpServletRequest request, HttpServletResponse response,
-            AuthenticationException ex) throws IOException {
-        response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-        response.setContentType("application/json");
-        response.getWriter().write("""
-            {"error": "Unauthorized", "message": "%s"}
-            """.formatted(ex.getMessage()));
-    }
-}
-
-// 403 — нет прав
-@Component
-public class CustomAccessDeniedHandler implements AccessDeniedHandler {
-    @Override
-    public void handle(HttpServletRequest request, HttpServletResponse response,
-            AccessDeniedException ex) throws IOException {
+SecurityFilterChain api(HttpSecurity http, ObjectMapper json) throws Exception {
+    var bearer = new BearerTokenAuthenticationEntryPoint();
+    AuthenticationEntryPoint entryPoint = (request, response, failure) -> {
+        // Общий публичный challenge без диагностических данных из failure
+        bearer.commence(request, response,
+            new InsufficientAuthenticationException("Bearer authentication required"));
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        json.writeValue(response.getOutputStream(), Map.of("code", "UNAUTHENTICATED"));
+    };
+    AccessDeniedHandler denied = (request, response, failure) -> {
         response.setStatus(HttpServletResponse.SC_FORBIDDEN);
-        response.setContentType("application/json");
-        response.getWriter().write("""
-            {"error": "Forbidden", "message": "Недостаточно прав"}
-            """);
-    }
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        json.writeValue(response.getOutputStream(), Map.of("code", "ACCESS_DENIED"));
+    };
+
+    return http
+        .authorizeHttpRequests(auth -> auth.anyRequest().authenticated())
+        .exceptionHandling(errors -> errors
+            .authenticationEntryPoint(entryPoint).accessDeniedHandler(denied))
+        .oauth2ResourceServer(oauth -> oauth
+            .jwt(Customizer.withDefaults()).authenticationEntryPoint(entryPoint))
+        .build();
 }
 ```
 
-**Когда что использовать:** JSON-обработчики — для REST API и SPA; для классических form-based приложений вместо них берут редирект — `failureUrl("/login?error")` при неудачном входе и `accessDeniedPage("/403")` при нехватке прав. Важно различать: ошибки на этапе фильтров перехватывает именно `ExceptionTranslationFilter`, а не `@ExceptionHandler` контроллера — до контроллера запрос с отказом просто не доходит.
+`ExceptionTranslationFilter` обрабатывает отказ ниже по цепочке, например при обращении без токена. Штатный Bearer-фильтр может завершить запрос сам при ошибке credentials. Поэтому общий entry point в примере настроен и на цепочку, и на фильтр Resource Server. Политика примера намеренно выдаёт один код 401. Если API различает ошибки протокола Bearer, сопоставляйте их с публичным набором кодов и допускайте штатные статусы и поля challenge, например `invalid_token` для отклонённого токена. Приведённый JSON-обработчик 403 использует минимальный контракт приложения. Для стандартного Bearer-ответа с `insufficient_scope` применяют `BearerTokenAccessDeniedHandler`.
 
 ## Q27. (!) Как защитить `REST API` с помощью `Spring Security`?
 
-Защита REST API — это сборка из уже разобранных кирпичиков в одну stateless-конфигурацию. Логика такая: REST не использует cookie-сессии, поэтому CSRF отключаем, а сессии переводим в `STATELESS`; аутентификацию берёт на себя JWT-фильтр; ошибки отдаём в JSON. Ниже — типовой каркас, который дальше дополняется деталями под проект.
+Защита REST API – это сборка из уже разобранных кирпичиков в одну stateless-конфигурацию. Маршруты этой цепочки принимают только явно заданный Bearer-заголовок. Поэтому в ней можно отключить CSRF. `STATELESS` отдельно запрещает сохранять и восстанавливать контекст безопасности через HTTP-сессию. Для ошибок используется контракт Q26. Ниже – типовой каркас, который дальше дополняется деталями под проект.
 
 ```java
 @Configuration
@@ -1164,13 +1248,13 @@ public class RestSecurityConfig {
     public SecurityFilterChain filterChain(HttpSecurity http,
             JwtAuthenticationFilter jwtFilter) throws Exception {
         return http
+            .securityMatcher("/api/**")
             .csrf(csrf -> csrf.disable())
             .cors(cors -> cors.configurationSource(corsConfig()))
             .sessionManagement(s -> 
                 s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/api/auth/**").permitAll()
-                .requestMatchers("/actuator/health").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/public/**").permitAll()
                 .requestMatchers("/api/admin/**").hasRole("ADMIN")
                 .anyRequest().authenticated())
@@ -1186,13 +1270,15 @@ public class RestSecurityConfig {
 
 Чек-лист безопасности REST API:
 
-1. `CSRF` отключён — оправдано только потому, что аутентификация stateless (не cookie-based)
+1. `CSRF` отключён только для цепочки, принимающей явный Bearer-заголовок. Cookie и Basic credentials для этих маршрутов не используются.
 2. `CORS` настроен по whitelist origins, а не `*`
-3. Сессии — `STATELESS`, сервер ничего не хранит между запросами
+3. `STATELESS` задаёт работу Spring Security без сессионного контекста. Прикладное хранилище и состояние refresh grant остаются отдельными.
 4. `JWT`-фильтр выполняет аутентификацию на каждом запросе
 5. `@PreAuthorize` добавляет авторизацию на уровне методов поверх URL-правил
 6. Кастомные `401`/`403` отдаются в JSON, а не HTML
 7. Rate limiting — на уровне фильтра или API Gateway (см. Q28)
+
+Цепочка ограничена `/api/**`. Для web и management нужны свои правила или закрывающая цепочка. Методы `corsConfig`, `customEntryPoint` и `customAccessDeniedHandler` обозначают прикладные настройки из Q21 и Q26. Если применяется собственный фильтр Q12, его точка входа также должна использовать выбранный контракт отказов.
 
 Подробнее о конфигурации [Spring Boot](spring-boot-interview.md) и структуре контроллеров — в [Spring MVC](spring-mvc-interview.md).
 
@@ -1200,14 +1286,21 @@ public class RestSecurityConfig {
 
 Rate limiting ограничивает число запросов от одного клиента за интервал — защита от перебора паролей, скрейпинга и DoS. В `Spring Security` его **нет из коробки**, поэтому реализуют через собственный фильтр (обычно поверх библиотеки `Bucket4j` с алгоритмом token bucket) или выносят на уровень API Gateway.
 
-Пример фильтра «20 запросов в минуту на IP»:
+Пример локального token bucket на IP для `POST /api/auth/login`. Ёмкость 20 и непрерывное пополнение 20 разрешений за минуту. При полном bucket возможен начальный всплеск до 20 запросов, затем добавляются новые разрешения. Это лимит ёмкости и скорости, поэтому число допущенных запросов в произвольном минутном интервале может превышать 20.
 
 ```java
-@Component
 public class RateLimitFilter extends OncePerRequestFilter {
 
-    // Bucket4j: 20 запросов в минуту на IP
+    // Bucket4j 8.x: ёмкость 20, greedy refill 20 разрешений/мин
     private final Map<String, Bucket> buckets = new ConcurrentHashMap<>();
+
+    private final RequestMatcher login = PathPatternRequestMatcher.withDefaults()
+        .matcher(HttpMethod.POST, "/api/auth/login");
+
+    @Override
+    protected boolean shouldNotFilter(HttpServletRequest request) {
+        return !login.matches(request);
+    }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request,
@@ -1235,8 +1328,10 @@ public class RateLimitFilter extends OncePerRequestFilter {
 Регистрация в `SecurityFilterChain`:
 
 ```java
-http.addFilterBefore(rateLimitFilter, UsernamePasswordAuthenticationFilter.class);
+http.addFilterBefore(new RateLimitFilter(), UsernamePasswordAuthenticationFilter.class);
 ```
+
+Этот экземпляр регистрируется один раз в цепочке, обслуживающей login. Не объявляйте тот же фильтр Servlet-бином с автоматической регистрацией Boot. За прокси `getRemoteAddr()` указывает на ближайший сетевой узел; реальный адрес клиента берут из доверенной конфигурации прокси.
 
 **Подводный камень in-memory варианта:** `ConcurrentHashMap` локален для одного узла — в кластере каждый инстанс считает запросы по отдельности, и реальный лимит умножается на число узлов. Плюс карта по IP растёт без очистки (риск утечки памяти). Поэтому для production счётчики выносят в `Redis` (распределённый лимит на весь кластер) либо используют API Gateway — например, `Spring Cloud Gateway` с фильтром `RequestRateLimiter`.
 
@@ -1271,9 +1366,22 @@ http.addFilterBefore(rateLimitFilter, UsernamePasswordAuthenticationFilter.class
 **Разбор.** Тестировать безопасность нужно так же, как бизнес-логику: с моком текущего пользователя, без реального логина. Модуль `spring-security-test` даёт два подхода — аннотации (`@WithMockUser` ставит фиктивную аутентификацию в контекст до выполнения теста) и request-post-processors (`.with(jwt())`, `.with(csrf())` — добавляют аутентификацию или CSRF-токен прямо в конкретный `MockMvc`-запрос). В примере DELETE разрешён роли ADMIN, контроллер при успешном удалении возвращает 200, а точка входа для анонимного запроса возвращает 401. Все три DELETE передают CSRF-токен, чтобы проверять именно авторизацию.
 
 ```java
-@WebMvcTest(ArticleController.class)
+@WebMvcTest(ArticleControllerTest.Routes.class)
 @Import(ArticleControllerTest.TestSecurity.class)
 class ArticleControllerTest {
+
+    @RestController
+    static class Routes {
+        @DeleteMapping("/api/articles/{id}")
+        ResponseEntity<Void> deleteArticle() {
+            return ResponseEntity.ok().build();
+        }
+
+        @GetMapping("/api/profile")
+        Map<String, String> profile() {
+            return Map.of("name", "fixture");
+        }
+    }
 
     @Autowired
     private MockMvc mockMvc;
@@ -1328,6 +1436,8 @@ class ArticleControllerTest {
 }
 ```
 
+Это slice Spring Boot 3.5 с включёнными security filters и зависимостью `spring-security-test`. Два локальных маршрута не зависят от репозиториев и проверяют только HTTP-политику. `.with(jwt())` подставляет аутентификацию, поэтому проверка подписи и конфигурация Resource Server требуют отдельного теста.
+
 Ключевые аннотации и утилиты:
 
 | Инструмент | Назначение |
@@ -1341,7 +1451,7 @@ class ArticleControllerTest {
 
 ## Q30. Как настроить двухфакторную аутентификацию (2FA)?
 
-**Начиная со Spring Security 7**, MFA поддерживается на уровне авторизации: механизм входа добавляет `FactorGrantedAuthority` для пройденного фактора, а правила доступа могут требовать несколько факторов. Для распространённого сценария «пароль + одноразовый токен (OTT)» можно включить требование сразу для всех правил:
+**В Spring Security 7.0.7**, MFA поддерживается на уровне авторизации: механизм входа добавляет `FactorGrantedAuthority` для пройденного фактора, а правила доступа могут требовать несколько факторов. Для распространённого сценария «пароль + одноразовый токен (OTT)» можно включить требование сразу для всех правил:
 
 ```java
 @EnableMultiFactorAuthentication(authorities = {
@@ -1351,14 +1461,17 @@ class ArticleControllerTest {
 @Configuration
 class SecurityConfig {
     @Bean
-    SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+    SecurityFilterChain securityFilterChain(HttpSecurity http,
+            OneTimeTokenGenerationSuccessHandler deliveryHandler) throws Exception {
         http.authorizeHttpRequests(auth -> auth.anyRequest().authenticated())
             .formLogin(Customizer.withDefaults())
-            .oneTimeTokenLogin(Customizer.withDefaults());
+            .oneTimeTokenLogin(ott -> ott.tokenGenerationSuccessHandler(deliveryHandler));
         return http.build();
     }
 }
 ```
+
+Зарегистрируйте бин `deliveryHandler` для доставки одноразовой ссылки по подтверждённому каналу. Обоим механизмам нужен настроенный источник пользователей. В минимальной локальной фикстуре это `InMemoryUserDetailsManager` и тестовый обработчик, сохраняющий токен для проверки в тесте. Для рабочего приложения источник и доставка подключаются отдельно. Формы login и OTT отправляют CSRF-токены.
 
 Аннотация добавляет к правилам авторизации требование обоих факторов; `formLogin` и `oneTimeTokenLogin` настраивают механизмы, которые могут их предоставить. Для отдельных маршрутов вместо глобального требования используют `AuthorizationManagerFactories.multiFactor()` или `hasAllAuthorities(...)`. **Одна аннотация без механизмов входа не создаёт второй фактор.**
 
@@ -1366,9 +1479,18 @@ OTT в Spring Security — одноразовый **токен входа**, а 
 
 ## Q31. (!) Как работает `SecurityContext` в async-методах и `@Async`?
 
-Корень проблемы: `SecurityContextHolder` по умолчанию хранит контекст в `ThreadLocal`, то есть привязывает его к потоку, обрабатывающему запрос. Метод с `@Async` выполняется в **другом** потоке из пула, у которого свой пустой `ThreadLocal` — поэтому `SecurityContextHolder.getContext()` там вернёт анонимный контекст, и `auth` будет `null`. Решений три, с разными компромиссами.
+> [!quiz-input]
+> ```text
+> MODE_THREADLOCAL. Один заранее запущенный worker пула, его контекст пуст.
+> В вызывающем потоке submit задачи A происходит с Authentication alice.
+> Следующий submit задачи B происходит с другим контекстом, Authentication bob.
+> Обе задачи приняты и выполняются последовательно на том же worker.
+> Каждая читает SecurityContextHolder. Как сохранить личность каждой задачи?
+> ```
 
-**Решение 1 — стратегия `MODE_INHERITABLETHREADLOCAL`.** Контекст автоматически копируется в дочерние потоки:
+Корень проблемы: `SecurityContextHolder` по умолчанию хранит контекст в `ThreadLocal`, то есть привязывает его к потоку, обрабатывающему запрос. Метод с `@Async` выполняется в **другом** потоке из пула, у которого свой `ThreadLocal`. В заданной трассе без переноса обе задачи увидят пустой контекст и `auth == null`. Решений три, с разными компромиссами.
+
+**Решение 1 – стратегия `MODE_INHERITABLETHREADLOCAL`.** Дочерний поток наследует значение при создании:
 
 ```java
 @Bean
@@ -1381,7 +1503,7 @@ public MethodInvokingFactoryBean securityContextStrategy() {
 }
 ```
 
-Подвох: `InheritableThreadLocal` копирует контекст лишь в **момент создания** дочернего потока. А пул потоков (`ThreadPoolExecutor`) потоки переиспользует, а не создаёт заново на каждую задачу, — поэтому с пулами эта стратегия фактически не работает. Годится только для «сырого» `new Thread()`.
+Подвох: `InheritableThreadLocal` наследует ссылку на значение лишь в **момент создания** дочернего потока. А пул потоков (`ThreadPoolExecutor`) потоки переиспользует, а не создаёт заново на каждую задачу, – поэтому с пулами эта стратегия фактически не работает. Годится только для «сырого» `new Thread()`.
 
 **Решение 2 — `DelegatingSecurityContextAsyncTaskExecutor` (рекомендуется).** Обёртка над executor'ом, которая захватывает контекст в вызывающем потоке и переустанавливает его в рабочем перед каждой задачей — поэтому корректно работает с пулами:
 
@@ -1397,11 +1519,13 @@ public class AsyncConfig implements AsyncConfigurer {
         executor.setMaxPoolSize(10);
         executor.setQueueCapacity(25);
         executor.initialize();
-        // Оборачиваем — копирует SecurityContext в каждый async-поток
+        // Обёртка устанавливает захваченный контекст на время задачи
         return new DelegatingSecurityContextAsyncTaskExecutor(executor);
     }
 }
 ```
+
+При обёртке без фиксированного контекста A увидит alice, B увидит bob. Обёртка берёт контекст при submit, устанавливает его на время выполнения и восстанавливает прежний контекст worker в `finally`. Если он был пуст, holder очищается. Глубокой копии объекта эта операция не создаёт. Поэтому в трассе при смене личности установлен отдельный объект контекста для bob.
 
 **Решение 3 — явная передача контекста.** Самый ручной способ: захватить контекст в вызывающем потоке, передать параметром и установить в рабочем (обязательно очистив в `finally`, чтобы не «протёк» в переиспользуемый поток пула). Работает всегда, но добавляет boilerplate:
 
@@ -1455,9 +1579,9 @@ spring:
     oauth2:
       resourceserver:
         jwt:
-          issuer-uri: https://auth-server.example.com   # auto-discovery через OIDC
-          # или явно:
+          issuer-uri: https://auth-server.example.com
           jwk-set-uri: https://auth-server.example.com/.well-known/jwks.json
+          audiences: my-api
 ```
 
 **`SecurityFilterChain` для Resource Server:**
@@ -1472,7 +1596,7 @@ public class ResourceServerConfig {
         http
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/api/public/**").permitAll()
-                .requestMatchers("/api/admin/**").hasAuthority("SCOPE_admin")
+                .requestMatchers("/api/admin/**").hasRole("ADMIN")
                 .anyRequest().authenticated()
             )
             .oauth2ResourceServer(oauth2 -> oauth2
@@ -1501,7 +1625,9 @@ public class ResourceServerConfig {
 }
 ```
 
-**Кастомный `JwtDecoder` с дополнительной валидацией.** По умолчанию `Spring` проверяет подпись, срок и issuer. Но часто нужно убедиться, что токен предназначен именно вашему API — это claim `audience`. Свой валидатор отклонит чужой токен, даже если он валидно подписан тем же IdP:
+Токен с `roles: ["ADMIN"]` даёт `ROLE_ADMIN` и проходит правило admin. `scope: "admin"` без роли этого права не даёт: converter читает только `roles`. Для использования scopes и ролей вместе объединяют результаты двух конвертеров.
+
+**Кастомный `JwtDecoder` с дополнительной валидацией.** При настроенном `issuer-uri` Boot проверяет подпись, временные ограничения и issuer. Но часто нужно убедиться, что токен предназначен именно вашему API – это claim `audience`. Свой валидатор отклонит чужой токен, даже если он валидно подписан тем же IdP:
 
 ```java
 @Bean
@@ -1510,10 +1636,10 @@ public JwtDecoder jwtDecoder() {
         .withJwkSetUri("https://auth-server.example.com/.well-known/jwks.json")
         .build();
     
-    // Добавляем кастомный валидатор клеймов
+    // Этот бин заменяет Boot decoder и задаёт свои проверки
     OAuth2TokenValidator<Jwt> audienceValidator = token -> {
         List<String> audiences = token.getAudience();
-        if (audiences.contains("my-api")) {
+        if (audiences != null && audiences.contains("my-api")) {
             return OAuth2TokenValidatorResult.success();
         }
         return OAuth2TokenValidatorResult.failure(
@@ -1559,23 +1685,24 @@ public List<User> getUsers() { ... }
 @PreAuthorize("#username == authentication.name")
 public UserProfile getProfile(String username) { ... }
 
-// Проверка поля объекта
-@PreAuthorize("#order.owner == authentication.name")
-public void cancelOrder(Order order) { ... }
+// Проверка владельца по доверенной записи
+@PreAuthorize("@orderSecurity.isOwner(#id, authentication)")
+public void cancelOrder(Long id) { ... }
 ```
 
 **Кастомный `PermissionEvaluator` для domain object security.** Когда логика прав сложнее, чем «свой/чужой», её выносят в `PermissionEvaluator` — единую точку, которую вызывает `hasPermission()`. Он реализует две перегрузки: по уже загруженному объекту и по его id с типом (чтобы достать объект самому):
 
 ```java
 @Component
+@RequiredArgsConstructor
 public class DocumentPermissionEvaluator implements PermissionEvaluator {
 
     private final DocumentRepository documentRepository;
 
     @Override
     public boolean hasPermission(Authentication auth, Object targetDomainObject, Object permission) {
-        if (targetDomainObject instanceof Document doc) {
-            return switch (permission.toString()) {
+        if (targetDomainObject instanceof Document doc && permission instanceof String action) {
+            return switch (action) {
                 case "READ"   -> doc.isPublic() || doc.getOwner().equals(auth.getName());
                 case "WRITE"  -> doc.getOwner().equals(auth.getName());
                 case "DELETE" -> doc.getOwner().equals(auth.getName()) 
@@ -1590,8 +1717,8 @@ public class DocumentPermissionEvaluator implements PermissionEvaluator {
     @Override
     public boolean hasPermission(Authentication auth, Serializable targetId,
                                   String targetType, Object permission) {
-        if ("Document".equals(targetType)) {
-            Document doc = documentRepository.findById((Long) targetId).orElse(null);
+        if ("Document".equals(targetType) && targetId instanceof Long id) {
+            Document doc = documentRepository.findById(id).orElse(null);
             return doc != null && hasPermission(auth, doc, permission);
         }
         return false;
@@ -1607,7 +1734,7 @@ public class DocumentPermissionEvaluator implements PermissionEvaluator {
 public class MethodSecurityConfig {
 
     @Bean
-    public MethodSecurityExpressionHandler methodSecurityExpressionHandler(
+    public static MethodSecurityExpressionHandler methodSecurityExpressionHandler(
             DocumentPermissionEvaluator evaluator) {
         DefaultMethodSecurityExpressionHandler handler =
             new DefaultMethodSecurityExpressionHandler();
@@ -1623,12 +1750,14 @@ public class MethodSecurityConfig {
 @PreAuthorize("hasPermission(#docId, 'Document', 'READ')")
 public Document getDocument(Long docId) { ... }
 
-@PreAuthorize("hasPermission(#doc, 'WRITE')")
-public Document updateDocument(Document doc) { ... }
+@PreAuthorize("hasPermission(#docId, 'Document', 'WRITE')")
+public Document updateDocument(Long docId, DocumentChanges changes) { ... }
 
 @PostAuthorize("hasPermission(returnObject, 'READ')")
 public Document findDocument(Long id) { ... }
 ```
+
+Статический `@Bean` публикует handler до инициализации конфигурации method security. Для выражений с `#docId` компилируйте с `-parameters` или укажите имя через `@P("docId")`. Перегрузка по объекту пригодна для уже загруженного доверенного результата. Входной DTO не определяет владельца документа: для записи evaluator загружает запись по ID. При конкурентной смене прав операция обновления сама проверяет текущее условие доступа на уровне хранения.
 
 **`@PostFilter` — фильтрация коллекции после выполнения метода:**
 
@@ -1666,20 +1795,21 @@ public class MethodSecurityConfig { }
 | `@Secured` | До выполнения | Только проверка роли, без SpEL |
 | `@RolesAllowed` | До выполнения | JSR-250, аналог `@Secured` |
 
-**`@PreFilter` — фильтрация входных данных:**
+**`@PreFilter` в безопасном примере для чтения:**
 
 ```java
-// Удаляет из списка элементы, к которым нет доступа
-@PreFilter("hasPermission(filterObject, 'WRITE')")
-public void deleteDocuments(List<Document> documents) {
-    // documents уже отфильтрован перед вызовом
-    documentRepository.deleteAll(documents);
+// Spring Security 6.5.11, candidates – изменяемый список
+@PreFilter("hasPermission(filterObject, 'READ')")
+public List<Document> preview(List<Document> candidates) {
+    return List.copyOf(candidates);
 }
 ```
 
+Выражение использует evaluator из Q33. Для массовой записи правило хранения из Q19 остаётся обязательным независимо от типа контейнера.
+
 **Важные нюансы:**
 - `@PostAuthorize` — метод выполняется, но результат блокируется → побочные эффекты уже произошли
-- `@PreFilter`/`@PostFilter` работают только с коллекциями (List, Set, array)
+- В 6.5.11 `@PreFilter` отвергает аргумент-массив, а неизменяемая коллекция может дойти до метода неизменённой. `@PostFilter` может вернуть отфильтрованную копию результата, включая новый массив. Для Map `filterObject` представляет пару ключ–значение. См. Q19.
 - В `filterObject` — текущий элемент коллекции
 - В `returnObject` — возвращаемое значение метода
 
@@ -1742,6 +1872,8 @@ public class SecurityConfig {
 
 В этом примере отключение ограничено API-цепочкой и эквивалентно исключению `/api/**` из области проверки CSRF. Web-цепочка сохраняет CSRF-токен в сессии через `HttpSessionCsrfTokenRepository`. Формы передают `_csrf`, а CORS-конфигурация разрешает стандартный для этого репозитория заголовок `X-CSRF-TOKEN`.
 
+Для UI с серверной сессией можно отдать токен в HTML-форме или в аутентифицированном `GET /csrf`. Контроллер принимает аргумент `CsrfToken` и возвращает клиенту имя заголовка и `getToken()`; вызов материализует отложенный токен. UI сохраняет сессионную cookie и посылает полученное значение в `X-CSRF-TOKEN` при изменяющем запросе. После login или logout нужно заново получить токен подходящим для текущего состояния сессии способом.
+
 **Паттерн `Double Submit Cookie`** — стандартный способ отдать CSRF-токен в SPA. `Spring` кладёт токен в cookie `XSRF-TOKEN` (с `withHttpOnlyFalse`, чтобы JS мог его прочитать), фронтенд читает его и дублирует в заголовок `X-XSRF-TOKEN`. Сервер сверяет cookie и заголовок. Для Spring Security 6.5 настройте обработчик SPA, который читает немаскированное значение из заголовка и обеспечивает выдачу свежего токена после логина и логаута. Фрагмент ниже показывает альтернативный репозиторий для SPA. При таком выборе добавьте `X-XSRF-TOKEN` в разрешённые CORS-заголовки web-цепочки и настройте описанный обработчик. [Spring Security 6.5 — CSRF](https://docs.spring.io/spring-security/reference/6.5/servlet/exploits/csrf.html)
 
 ```java
@@ -1754,7 +1886,7 @@ public class SecurityConfig {
 
 ## Q36. Как ограничить доступ к `Actuator`-эндпоинтам через `SecurityFilterChain`?
 
-Actuator-эндпоинты (`/env`, `/heapdump`, `/loggers`, `/shutdown`) раскрывают конфигурацию, секреты и дают управление приложением — оставить их открытыми в production равносильно дыре в безопасности. Правильный подход: вынести Actuator в **отдельный** `SecurityFilterChain` с более высоким `@Order`, открыть анонимам только `health`/`info` (для k8s-проб), а остальное закрыть ролью. Матчинг — через `EndpointRequest`, а не вручную по путям, чтобы не зависеть от base-path.
+Actuator-эндпоинты (`/env`, `/heapdump`, `/loggers`, `/shutdown`) раскрывают конфигурацию, секреты и дают управление приложением – оставить их открытыми в production равносильно дыре в безопасности. Правильный подход: вынести Actuator в **отдельный** `SecurityFilterChain` с более высоким `@Order`, разрешить нужные health-маршруты для проб и ограничить остальное ролью. `info` имеет смысл открывать только после оценки публикуемых данных. Матчинг – через `EndpointRequest`, а не вручную по путям, чтобы не зависеть от base-path.
 
 **Выделенный `SecurityFilterChain` для Actuator:**
 
@@ -1768,14 +1900,13 @@ public class ActuatorSecurityConfig {
         http
             .securityMatcher(EndpointRequest.toAnyEndpoint())
             .authorizeHttpRequests(auth -> auth
-                // health и info доступны всем (для K8s probes)
-                .requestMatchers(EndpointRequest.to(HealthEndpoint.class, InfoEndpoint.class))
+                // На выделенном management listener доступны health-маршруты
+                .requestMatchers(EndpointRequest.to(HealthEndpoint.class))
                     .permitAll()
                 // остальные — только ACTUATOR_ADMIN
                 .anyRequest().hasRole("ACTUATOR_ADMIN")
             )
-            .httpBasic(Customizer.withDefaults())
-            .csrf(AbstractHttpConfigurer::disable);
+            .httpBasic(Customizer.withDefaults());
         return http.build();
     }
 }
@@ -1791,28 +1922,34 @@ management:
         include: health, info, metrics, prometheus, loggers
   endpoint:
     health:
-      show-details: when-authorized  # детали только аутентифицированным
+      show-details: when-authorized
       show-components: when-authorized
+      roles: ACTUATOR_ADMIN
+      probes:
+        enabled: true
   server:
-    port: 8081  # отдельный порт для Actuator
+    port: 8081
+    address: 127.0.0.1 # пример для локального proxy или агента
 ```
 
 **Пользователь для Actuator (In-Memory для простоты):**
 
 ```java
 @Bean
-public UserDetailsService actuatorUsers() {
-    UserDetails actuatorAdmin = User.withDefaultPasswordEncoder()
-        .username("actuator")
-        .password("secret")
+public UserDetailsService actuatorUsers(PasswordEncoder encoder,
+        @Value("${app.actuator.password}") String password) {
+    UserDetails actuatorAdmin = User.withUsername("actuator")
+        .password(encoder.encode(password))
         .roles("ACTUATOR_ADMIN")
         .build();
     return new InMemoryUserDetailsManager(actuatorAdmin);
 }
 ```
 
+CSRF остаётся включённым, в том числе для изменяющих запросов `loggers` с Basic. Пример пользователя рассчитан на приложение с одним таким сервисом и настроенным `PasswordEncoder`. Если в приложении уже есть отдельный источник пользователей, явно привяжите management-провайдер к этой цепочке. Для остальных маршрутов сохраните свою цепочку.
+
 **Важные практики:**
-- Вынести Actuator на отдельный порт (`management.server.port`) — недоступен снаружи
+- Отдельный порт меняет адресацию. Сетевой доступ ограничивают адресом прослушивания, сетевой политикой или proxy. Для примера с loopback внешний kubelet не сможет напрямую вызвать management listener: предоставьте ему нужные `/actuator/health/liveness` и `/actuator/health/readiness` по доступному маршруту либо настройте дополнительные health paths на основном порту.
 - Открывать только нужные эндпоинты (`include`), не использовать `include: "*"`
 - Эндпоинты `/shutdown`, `/env` (POST) — отключить в production или жёстко ограничить
 - Использовать `EndpointRequest.to(...)` вместо ручного матчинга путей — устойчиво к смене base-path
@@ -1894,6 +2031,19 @@ public class SecurityConfig {
 
 ## Q38. Как настроить OAuth2 Resource Server через spring-security-oauth2-resource-server?
 
+> [!quiz-input]
+> ```text
+> Spring Boot 3.5.16, Servlet Resource Server. Два отдельных профиля,
+> учётные данные передаются только явным Authorization: Bearer.
+>
+> Профиль JWT: API проверяет подпись имеющимися публичными ключами,
+> iss и aud. Проверка активности у AS на каждый запрос не допускается.
+> Профиль opaque: активность токена нужно сверять с AS на каждый запрос.
+> В AS есть endpoint проверки активности, он принимает оба формата.
+> Результат проверки активности в API не кешируется.
+> Как настроить проверку в каждом профиле?
+> ```
+
 **OAuth2 Resource Server** — режим, когда приложение не логинит пользователей само, а доверяет токенам от внешнего Authorization Server (Keycloak, Auth0, Okta). Стартер делает почти всё за вас: достаточно указать, где брать публичные ключи, и `Spring` сам подключит `BearerTokenAuthenticationFilter`, скачает ключи и будет валидировать подпись токенов. Поддерживаются два типа токенов — самодостаточный JWT (валидация локально по ключам) и opaque-токен (валидация через introspection-запрос к серверу).
 
 ### Зависимость:
@@ -1910,10 +2060,9 @@ spring:
     oauth2:
       resourceserver:
         jwt:
-          # Spring Boot автоматически скачивает публичные ключи с этого endpoint
-          jwk-set-uri: https://keycloak.example.com/realms/my-realm/protocol/openid-connect/certs
-          # Или через issuer-uri (auto-discovery через .well-known/openid-configuration)
           issuer-uri: https://keycloak.example.com/realms/my-realm
+          jwk-set-uri: https://keycloak.example.com/realms/my-realm/protocol/openid-connect/certs
+          audiences: my-api
 ```
 
 ### SecurityFilterChain для Resource Server:
@@ -1953,7 +2102,7 @@ public JwtAuthenticationConverter jwtAuthenticationConverter() {
 
 ### Opaque token (introspection):
 
-Opaque-токен — это непрозрачная строка без полезной нагрузки внутри. Проверить его локально нельзя, поэтому Resource Server на каждый запрос обращается к introspection-эндпоинту Authorization Server, который и сообщает, валиден ли токен и какие у него права. Плюс — токен можно отозвать мгновенно; минус — сетевой вызов на каждый запрос:
+Opaque-токен здесь служит непрозрачным идентификатором. В профиле opaque Resource Server вызывает introspection endpoint на каждый запрос, а AS возвращает признак активности и данные для авторизации. Отзыв станет виден API после обновления состояния у AS и при отсутствии кеша успешного ответа у API и посредников. Сетевая зависимость влияет на задержку и доступность.
 
 ```yaml
 spring:
@@ -1966,6 +2115,8 @@ spring:
           client-secret: ${INTROSPECTION_SECRET}
 ```
 
+В JWT-профиле цепочка выбирает `.jwt(...)` и локально проверяет токен с issuer и audience. JWKS может обновляться по сети при загрузке или ротации ключей. В opaque-профиле с собственным бином цепочки используйте `.oauth2ResourceServer(oauth -> oauth.opaqueToken(Customizer.withDefaults()))` вместо JWT DSL. Интроспекция JWT тоже возможна, если AS её поддерживает. Такая проверка нужна, например, когда активность JWT требуется сверять у AS при каждом вызове. В заданном JWT-профиле она нарушила бы ограничение на сетевую проверку активности. [Spring Security 6.5, opaque token](https://docs.spring.io/spring-security/reference/6.5/servlet/oauth2/resource-server/opaque-token.html)
+
 ---
 
 ## Q39. Как использовать JwtDecoder и BearerTokenAuthenticationFilter?
@@ -1973,6 +2124,8 @@ spring:
 **Условие.** Resource Server защищает `/api/data` и использует такие настройки. Как распределяются извлечение токена, аутентификация и проверка JWT?
 
 ```text
+Spring Boot 3.5, штатный JwtDecoder из автонастройки.
+Собственный bean JwtDecoder и переопределение decoder в DSL отсутствуют.
 GET /api/data
 Authorization: Bearer <jwt>
 
@@ -2025,6 +2178,8 @@ public JwtDecoder jwtDecoder() throws Exception {
 }
 ```
 
+Каждый приведённый бин декодера заменяет Boot-автонастройку. Сам выбор источника ключей не применяет свойства Boot `issuer-uri` и `audiences`. При любом варианте источника подключите валидаторы своей политики, как в следующем примере.
+
 ### Кастомная валидация claims:
 
 ```java
@@ -2037,7 +2192,7 @@ public JwtDecoder jwtDecoder() {
     OAuth2TokenValidator<Jwt> withIssuer =
         JwtValidators.createDefaultWithIssuer("https://auth.example.com");
     OAuth2TokenValidator<Jwt> audienceValidator =
-        jwt -> jwt.getAudience().contains("my-api")
+        jwt -> jwt.getAudience() != null && jwt.getAudience().contains("my-api")
             ? OAuth2TokenValidatorResult.success()
             : OAuth2TokenValidatorResult.failure(
                 new OAuth2Error("invalid_token", "Wrong audience", null));
@@ -2096,6 +2251,24 @@ public class SessionConfig {
 
 - **Аннотации** (`@WithMockUser`, `@WithUserDetails`) — ставят аутентификацию в `SecurityContext` на весь тестовый метод. `@WithMockUser` создаёт фиктивного пользователя из переданных роли/authorities, `@WithUserDetails` грузит реального через ваш `UserDetailsService`.
 - **Request-post-processors** (`.with(jwt())`, `.with(opaqueToken())`, `.with(csrf())`) — добавляют аутентификацию или CSRF-токен в конкретный `MockMvc`-запрос. Незаменимы для тестов Resource Server (JWT/opaque-токены), где контекст задаётся самим токеном.
+
+Примеры ниже используют одну цепочку с включённой CSRF-защитой и точкой входа 401. Маршруты возвращают 200 для чтения, 201 для успешного создания и 204 для удаления. `/api/profile` отдаёт email пользователя из тестового `customUserDetailsService`. Эти маршруты и сервис должны присутствовать в тестовом контексте.
+
+```java
+@Bean
+SecurityFilterChain testChain(HttpSecurity http) throws Exception {
+    return http.authorizeHttpRequests(auth -> auth
+            .requestMatchers(HttpMethod.GET, "/api/admin/orders").hasRole("ADMIN")
+            .requestMatchers(HttpMethod.DELETE, "/api/orders/*").hasRole("ADMIN")
+            .requestMatchers(HttpMethod.POST, "/api/orders").hasAuthority("SCOPE_orders:write")
+            .requestMatchers(HttpMethod.GET, "/api/orders").hasRole("USER")
+            .requestMatchers("/api/profile").authenticated()
+            .anyRequest().denyAll())
+        .exceptionHandling(errors -> errors.authenticationEntryPoint(
+            new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
+        .build();
+}
+```
 
 ### @WithMockUser — имитация аутентифицированного пользователя:
 
@@ -2163,6 +2336,7 @@ void jwtAuthenticatedRequest() throws Exception {
 @Test
 void opaqueTokenRequest() throws Exception {
     mockMvc.perform(post("/api/orders")
+            .with(csrf())
             .with(opaqueToken()
                 .authorities(new SimpleGrantedAuthority("SCOPE_orders:write")))
             .contentType(MediaType.APPLICATION_JSON)
@@ -2185,10 +2359,12 @@ public @interface WithAdminUser {}
 @Test
 @WithAdminUser
 void adminCanDeleteOrder() throws Exception {
-    mockMvc.perform(delete("/api/orders/1"))
+    mockMvc.perform(delete("/api/orders/1").with(csrf()))
         .andExpect(status().isNoContent());
 }
 ```
+
+Эти тесты проверяют авторизацию с уже подготовленной аутентификацией. Для проверки Bearer pipeline подключите Resource Server и отправьте заголовок `Authorization`; управляемый `JwtDecoder` или `OpaqueTokenIntrospector` позволяет проверить вызов проверки и дальнейший маппинг. Криптографическую проверку JWT тестируют отдельно с реальным декодером и тестовыми ключами.
 
 ---
 
@@ -2205,6 +2381,7 @@ void adminCanDeleteOrder() throws Exception {
 // Аутентифицированный вызывающий поток вызывает currentUsername() через Spring-прокси.
 // taskExecutor — обычный ThreadPoolTaskExecutor без переноса контекста.
 // Задача принята и выполняется на рабочем потоке пула.
+// В начале задачи SecurityContext worker пуст: Authentication отсутствует.
 // Какое значение будет доступно вызывающему коду при завершении future?
 
 @Service
@@ -2240,7 +2417,7 @@ public AsyncTaskExecutor taskExecutor() {
 // В Application.java или @Configuration
 SecurityContextHolder.setStrategyName(
     SecurityContextHolder.MODE_INHERITABLETHREADLOCAL);
-// Копирует контекст в дочерние потоки через InheritableThreadLocal
+// Наследует контекст при создании дочернего потока
 // Не работает с пулами потоков!
 ```
 
@@ -2302,19 +2479,21 @@ public class AsyncService {
 public class OrderService {
 
     // Выполняет запрос, потом проверяет что заказ принадлежит текущему пользователю
-    @PostAuthorize("returnObject.userId == authentication.name or hasRole('ADMIN')")
+    @PostAuthorize("returnObject.userId == principal.userId or hasRole('ADMIN')")
     public Order getOrder(Long orderId) {
         return orderRepository.findById(orderId)
             .orElseThrow(() -> new OrderNotFoundException(orderId));
     }
 
     // Полезно когда нельзя проверить права без загрузки объекта из БД
-    @PostAuthorize("returnObject.department == authentication.details.department")
+    @PostAuthorize("returnObject.department == principal.department")
     public Employee getEmployeeDetails(Long id) {
         return employeeRepository.findById(id).orElseThrow();
     }
 }
 ```
+
+Пример использует тип principal приложения с `getUserId()` и `getDepartment()`. Идентификатор в principal и `Order.userId` имеют один тип и относятся к одному пространству идентификаторов. Стандартный `Authentication.details` в Servlet-стеке содержит данные запроса и сам по себе не даёт бизнес-атрибут department.
 
 **Минус @PostAuthorize:** метод уже выполнился (SQL-запрос уже сделан) перед отказом в доступе. Для дорогих операций предпочтительнее `@PreAuthorize`.
 
@@ -2364,7 +2543,7 @@ http.webAuthn(webAuthn -> webAuthn
 Зависимость `org.springframework.security:spring-security-webauthn` добавляют отдельно от основного модуля. Для хранения учётных данных нужны два репозитория:
 
 - `PublicKeyCredentialUserEntityRepository` — пользователи (WebAuthn user entity).
-- `UserCredentialRepository` — записи credentials с публичными ключами, привязанные к пользователю. Встроенное хранение в памяти подходит для примера; в рабочем приложении нужна постоянная реализация, например JDBC.
+- `UserCredentialRepository` – записи credentials с публичными ключами, привязанные к пользователю. Встроенное хранение в памяти подходит для примера; в рабочем приложении нужна постоянная реализация, например `JdbcPublicKeyCredentialUserEntityRepository` и `JdbcUserCredentialRepository` с соответствующей схемой БД.
 
 **Граница версий:** при `userVerification = REQUIRED` и распределённом HTTP-хранилище сессий Spring Security 6.4.0–6.4.18, 6.5.0–6.5.11, 7.0.0–7.0.6 и 7.1.0 подвержены [CVE-2026-47841](https://spring.io/security/cve-2026-47841/): после сериализации сессии проверка пользователя могла быть пропущена. Для этого сочетания условий нужны исправленные версии, например 7.0.7/7.1.1; для 6.4/6.5 в advisory указаны enterprise-патчи 6.4.19/6.5.12. Актуальную настройку модуля и репозиториев см. в [Spring Security Passkeys](https://docs.spring.io/spring-security/reference/servlet/authentication/passkeys.html).
 
@@ -2372,7 +2551,7 @@ http.webAuthn(webAuthn -> webAuthn
 
 ## Q45. Что такое One-Time Token Login в Spring Security 6.4?
 
-Вход по одноразовому токену (passwordless, «magic link»): пользователь вводит логин, получает одноразовую ссылку/токен (обычно по email), переходит по ней — и аутентифицирован. Включается через DSL `http.oneTimeTokenLogin()`.
+Вход по одноразовому токену (passwordless, «magic link»): пользователь вводит логин, получает одноразовую ссылку/токен (обычно по email), открывает ссылку и подтверждает вход отправкой токена. Сам переход по ссылке открывает форму. Включается через DSL `http.oneTimeTokenLogin()`.
 
 ```java
 http.oneTimeTokenLogin(ott -> ott
@@ -2382,8 +2561,14 @@ http.oneTimeTokenLogin(ott -> ott
 
 Ключевые компоненты:
 
-- `OneTimeTokenService` — генерация и проверка токена (одноразовость, TTL).
-- `OneTimeTokenGenerationSuccessHandler` — что сделать с выпущенным токеном (отправить письмо/SMS). Есть готовый редирект-handler и кастомные реализации (например, через Redis-хранилище токенов).
+- `OneTimeTokenService` выпускает токен и потребляет его при допустимом входе. Он отвечает за TTL и одноразовость.
+- `OneTimeTokenGenerationSuccessHandler` – что сделать с выпущенным токеном (отправить письмо/SMS). Обработчик редиректа только возвращает браузеру переход на страницу. Для доставки письма нужен свой обработчик. Хранилище токенов относится к `OneTimeTokenService`.
+
+При стандартных маршрутах и включённом CSRF последовательность такая:
+
+1. `POST /ott/generate` с именем пользователя и валидным CSRF-токеном вызывает выдачу OTT. Настроенный обработчик доставляет ссылку `/login/ott?token=…`.
+2. `GET /login/ott?token=…` открывает форму. Последующий `POST /login/ott` с полем `token` и валидным CSRF-токеном до истечения OTT потребляет его и аутентифицирует пользователя.
+3. Повторный POST с тем же OTT и отдельным действительным CSRF-токеном отклоняется, поскольку OTT уже потреблён. Это отдельная проверка от срока и CSRF.
 
 **Итог:** passwordless-вход без хранения паролей на сервере. Безопасность держится на коротком TTL и защищённости канала доставки (email) — если почта скомпрометирована, скомпрометирован и вход.
 
@@ -2395,7 +2580,7 @@ Token Exchange — это grant `urn:ietf:params:oauth:grant-type:token-exchange
 
 Сценарий — цепочка микросервисов. Сервис A получил токен пользователя и должен вызвать сервис B **от имени пользователя**, но с другой аудиторией (`audience`) и суженным набором `scope`. Вместо того чтобы слепо пробрасывать исходный токен дальше (плохо: B получает токен с лишними правами и не той аудиторией), A обменивает его на новый, специально выписанный для B.
 
-Поддерживает делегирование (`delegation` — «A действует от имени user») и имперсонацию (`impersonation`).
+Протокол поддерживает делегирование и имперсонацию. При делегировании `subject_token` указывает на субъекта, от имени которого совершается вызов. Если AS поддерживает модель действующей стороны, `actor_token` может представить сервис A, а claim `act` в выданном токене может сообщить B, кто действует от имени субъекта. Наличие пользовательского `sub` само по себе не подтверждает наличие `act`. B проверяет свою audience и требуемые scopes. [RFC 8693](https://www.rfc-editor.org/rfc/rfc8693.html)
 
 `Spring Security 6.3` сделал token-exchange first-class в OAuth2 Client: появился соответствующий `OAuth2AuthorizedClientProvider`, токен-обмен подключается в `OAuth2AuthorizedClientManager`.
 
