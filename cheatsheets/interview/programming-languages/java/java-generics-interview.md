@@ -463,7 +463,58 @@ Cat oldest = new SmartCage<>(List.of(new Cat(2), older)).getOldest();
 - `T extends Object & Comparable<T>` — OK (`Object` как класс стоит первым).
 - `T extends Comparable<T> & Animal` — **ошибка**, если `Animal` — класс: класс обязан быть первым.
 
-В листинге `oldest == older`. Если бы `Animal` уже реализовывал `Comparable<Animal>`, `Cat` не мог бы реализовать ещё и `Comparable<Cat>`. Для использования унаследованного порядка здесь подходит граница `T extends Animal & Serializable & Comparable<? super T>` с реализацией `compareTo(Animal)` в `Animal`. [JLS §4.4](https://docs.oracle.com/javase/specs/jls/se26/html/jls-4.html#jls-4.4)
+В первом листинге `oldest == older`. Здесь `Cat` задаёт свой естественный порядок через `Comparable<Cat>`.
+
+В отдельном примере естественный порядок по возрасту задан в `Animal`. Класс `Cat` наследует `Comparable<Animal>` и добавляет `Serializable`. Поэтому для клетки достаточно границы `T extends Animal & Serializable`. Метод `Collections.max` принимает естественный порядок, объявленный для самого `T` или его супертипа. Для `T = Cat` таким супертипом служит `Animal`. [Java SE 26, Collections.max](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Collections.html#max(java.util.Collection))
+
+Сохрани этот пример отдельно как `InheritedOrderDemo.java`.
+
+```java
+import java.io.Serializable;
+import java.util.Collections;
+import java.util.List;
+
+class Animal implements Comparable<Animal> {
+    private final int age;
+
+    Animal(int age) {
+        this.age = age;
+    }
+
+    @Override
+    public int compareTo(Animal other) {
+        return Integer.compare(age, other.age);
+    }
+}
+
+final class Cat extends Animal implements Serializable {
+    Cat(int age) {
+        super(age);
+    }
+}
+
+class SmartCage<T extends Animal & Serializable> {
+    private final List<T> animals;
+
+    SmartCage(List<T> animals) {
+        this.animals = List.copyOf(animals);
+    }
+
+    T getOldest() {
+        return Collections.max(animals);
+    }
+}
+
+class InheritedOrderDemo {
+    public static void main(String[] args) {
+        Cat older = new Cat(8);
+        Cat oldest = new SmartCage<>(List.of(new Cat(2), older)).getOldest();
+        System.out.println(oldest == older); // true
+    }
+}
+```
+
+Если добавить к границе клетки `& Comparable<? super T>`, компилятор отклонит саму декларацию `SmartCage`: `T` получит `Comparable<Animal>` через `Animal` и вторую параметризацию `Comparable<? super T>` через явную границу. Чтобы сохранить унаследованный порядок, убери добавленную границу и оставь `T extends Animal & Serializable`. По той же причине объявление `implements Comparable<Cat>` у этого `Cat` конфликтовало бы с уже унаследованным `Comparable<Animal>`. Гибкая граница `<T extends Comparable<? super T>>` подходит для отдельного алгоритма, который не задаёт одновременно сравнимый суперкласс, как в Q12 и Q39. [JLS 26 §4.4](https://docs.oracle.com/javase/specs/jls/se26/html/jls-4.html#jls-4.4) · [JLS 26 §8.1.5](https://docs.oracle.com/javase/specs/jls/se26/html/jls-8.html#jls-8.1.5)
 
 ## Q12. Что такое `Recursive Type Bound` (`T extends Comparable<T>`)?
 
