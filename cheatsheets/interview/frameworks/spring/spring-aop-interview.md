@@ -324,7 +324,9 @@ public class AppConfig { }
 execution([modifier] return-type [class-pattern.]method-name(params) [throws exceptions])
 ```
 
-Каждую часть можно заменить на `*` (любое значение этого сегмента). Разберём на примерах от общего к частному:
+Если видимость метода не важна, опусти необязательный шаблон модификаторов. Например, `execution(public * save(..))` ограничивает совпадение публичными методами, а `execution(* save(..))` оставляет видимость без ограничения со стороны pointcut. Запись `execution(* * save(..))` синтаксически неверна: в позиции модификатора `*` недопустима. Отбор по выражению и возможность перехватить метод через конкретный прокси проверяются отдельно. [Грамматика execution в Spring AOP](https://docs.spring.io/spring-framework/reference/7.0/core/aop/ataspectj/pointcuts.html).
+
+Разберём на примерах от общего к частному:
 
 ```java
 // Все публичные методы
@@ -353,8 +355,8 @@ execution(* com.example.OrderService+.*(..))  // + означает includes sub
 
 | Символ | Значение |
 |---|---|
-| `*` | Один сегмент (один компонент пути / один тип) |
-| `..` | Любое количество пакетов (в package path) или параметров (в args) |
+| `*` | В позиции типа возврата подходит любой тип. В имени типа звёздочка внутри сегмента не захватывает точку. В списке параметров `(*)` подходит ровно один параметр любого типа |
+| `..` | Ноль или больше сегментов в пути пакета либо параметров в списке |
 | `+` | Тип + все подтипы |
 
 **Ловушка на собеседовании:** разница между `.*` (методы прямо в пакете) и `..*` (методы в пакете и всех подпакетах) — частый источник промахов, когда аспект «не ловит» нужные методы.
@@ -590,11 +592,13 @@ public Object cachedFind(ProceedingJoinPoint pjp) throws Throwable {
 
 ## Q15. Что такое `JoinPoint` и `ProceedingJoinPoint`?
 
-Оба — это «контекст перехваченного вызова», который Spring передаёт в advice первым параметром. Разница в одной возможности: `ProceedingJoinPoint` умеет запускать целевой метод (`proceed()`), а `JoinPoint` — нет.
-
-`JoinPoint` доступен в любом advice и даёт информацию о вызове, но управлять им не может:
+В Spring AOP контекст перехваченного вызова можно получить через первый параметр advice. Сравним контракт связывания этого параметра для `@Before` и `@Around`.
 
 ```java
+// Spring Framework 7.0.9, Spring AOP через прокси.
+// Для @Before и @Around сравни документированные объявления первого
+// параметра, через который Spring передаёт сам контекст вызова.
+// Учитывай только API объявленного типа, без приведения объекта контекста.
 @Before("serviceLayer()")
 public void before(JoinPoint jp) {
     jp.getSignature();           // Signature метода (имя, тип, класс)
@@ -611,7 +615,9 @@ public void before(JoinPoint jp) {
 }
 ```
 
-`ProceedingJoinPoint` — наследник `JoinPoint`, добавляющий `proceed()`. Именно поэтому он применим только в `@Around`: только там advice сам отвечает за запуск метода.
+В `@Before` объявляй первый параметр как `JoinPoint`. Через него доступны сигнатура, аргументы и объекты вызова. `getThis()` возвращает прокси, `getTarget()` возвращает цель. Интерфейс `JoinPoint` не объявляет метода `proceed()`.
+
+Для `@Around` документация задаёт первым параметром `ProceedingJoinPoint`. Этот интерфейс расширяет `JoinPoint` и добавляет `proceed()`, который выполняет оставшуюся цепочку. Вложенный вызов доходит до цели, если остальные advice его пропускают. [Объявление advice в Spring Framework 7.0](https://docs.spring.io/spring-framework/reference/7.0/core/aop/ataspectj/advice.html).
 
 ```java
 @Around("serviceLayer()")
@@ -619,8 +625,6 @@ public Object around(ProceedingJoinPoint pjp) throws Throwable {
     return pjp.proceed();
 }
 ```
-
-**Запомнить:** `getThis()` возвращает прокси, `getTarget()` — реальный объект под прокси; путать их — частая ошибка. А `ProceedingJoinPoint` существует **только** в `@Around`.
 
 Если нужно передать `find(long)` другой идентификатор, используй отдельное тело advice для этого pointcut. Spring AOP ожидает массив аргументов вложенного вызова в порядке параметров метода.
 
@@ -631,7 +635,9 @@ public Object aroundWithReplacement(ProceedingJoinPoint pjp) throws Throwable {
 }
 ```
 
-Оба листинга показывают отдельные варианты. При двух вызовах `proceed` в одном advice вложенная цепочка может исполниться дважды.
+Эти два тела `@Around` проверяй в отдельных прогонах. При внешнем вызове `find(42L)` без других advice первое передаёт цели `42L`, второе передаёт `43L`. Оба вызывают вложенную цепочку по одному разу и возвращают её результат. Два вызова `proceed` в одном advice могут дважды выполнить вложенную цепочку.
+
+**Диагностика реализации.** В Spring AOP 7.0.9 объект в параметре `JoinPoint` у `@Before` на прокси может быть экземпляром `MethodInvocationProceedingJoinPoint`. В изолированном примере с единственным `@Before` вызов `proceed(new Object[]{43L})` после приведения объекта контекста на входе `find(42L)` дал два выполнения цели с `43L`. Первый вызов прошёл через копию текущего вызова, второй сделал исходный interceptor после завершения `@Before`. В этой реализации перед продолжением изменился массив аргументов исходного вызова. Для прикладного кода используй документированное связывание: объявление `ProceedingJoinPoint` первым параметром `@Before` Spring отвергает при построении advice. [Связывание параметров](https://github.com/spring-projects/spring-framework/blob/v7.0.9/spring-aop/src/main/java/org/springframework/aop/aspectj/AbstractAspectJAdvice.java) · [Реализация proceed](https://github.com/spring-projects/spring-framework/blob/v7.0.9/spring-aop/src/main/java/org/springframework/aop/aspectj/MethodInvocationProceedingJoinPoint.java).
 
 ## Q16. Как получить данные о перехваченном методе внутри advice?
 
