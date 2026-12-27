@@ -242,10 +242,13 @@ public class UserService {
 // Spring Boot 3.5.16, Spring MVC 6.2.19, Jakarta Validator подключён.
 // Контроллер без @Validated на классе. Во всех HTTP-запросах JSON читается.
 // 1. POST /users: {"name":" "}.
-// 2. POST /users/local: {"name":" "}. Тело метода проверяет errors.hasErrors().
+// 2. POST /users/local: {"name":" "}.
+//    При errors.hasErrors() метод createLocal возвращает HTTP 400.
 // 3. POST /users/batch?batchSize=0: {"name":"Ada"}.
 // 4. POST /users: {"name":"Ada"}. Вызванный через прокси сервис возвращает null
-//    из метода с @NotNull на результате. Сравните место сбоя и реакцию HTTP.
+//    из метода с @NotNull на результате. По контракту API нарушение проверки
+//    результата сервиса отображается в HTTP 500 с нейтральным сообщением.
+// Сравните место сбоя и реакцию HTTP во всех четырёх ветках.
 record UserRequest(@NotBlank String name) {}
 
 @PostMapping("/users")
@@ -640,6 +643,32 @@ class ValidationConfig {
 
 ## Q12. Чем отличается валидация в Spring MVC от валидации на сервисном уровне?
 
+```java
+// Spring Boot 3.5.16, Spring MVC 6.2.19, Jakarta Validator подключён.
+// MVC: POST /validate с читаемым JSON {"name":" "}.
+// На классе контроллера нет @Validated, у метода нет BindingResult.
+record Dto(@NotBlank String name) {}
+
+@PostMapping("/validate")
+void validate(@Valid @RequestBody Dto dto) { /* обработка */ }
+
+// Сервис зарегистрирован как Spring-бин. Для него действует AOP-прокси
+// с проверкой методов (MethodValidationPostProcessor, группа Default).
+@Validated
+class UserService {
+    public void save(@NotNull @Valid Dto dto) { /* запись */ }
+
+    public void importBatch() {
+        this.save(null); // без собственной проверки аргумента
+    }
+}
+
+// Два независимых вызова. proxy получен из контекста Spring.
+proxy.save(null);
+proxy.importBatch(); // внутри вызывается this.save(null)
+// Сравните, что запускает проверку и в каких случаях выполняется тело метода.
+```
+
 Это два разных механизма: в контроллере валидацию запускает MVC при разборе запроса, на сервисном уровне — AOP-прокси при вызове метода. Отсюда тянутся все различия — разный тип исключения, доступность `BindingResult` и важное ограничение AOP с self-invocation.
 
 | Аспект | Spring MVC (@Valid в контроллере) | Сервисный уровень (@Validated + MethodValidation) |
@@ -650,7 +679,9 @@ class ValidationConfig {
 | Применимость | Аргументы методов-обработчиков; тот же резолверный механизм работает и для `@Payload @Valid` в слушателях сообщений | Любой проксируемый Spring-бин |
 | Self-invocation | N/A | Не работает (AOP проблема) |
 
-Для сравнения вызовите `save(null)` с ограничением `@NotNull` через полученный из контекста прокси и из соседнего метода бина как `this.save(null)`. По умолчанию первый вызов выдаёт `ConstraintViolationException` до тела метода. Второй доходит до тела, если вызывающий метод сам не отклоняет аргумент.
+В HTTP-сценарии резолвер проверяет DTO после чтения JSON. Из-за пробела в `name` возникает `MethodArgumentNotValidException` до тела обработчика. При внешнем `proxy.save(null)` прокси проверяет `@NotNull` на параметре. В стандартном режиме он выбрасывает `ConstraintViolationException` до тела `save`. Вызов `proxy.importBatch()` входит в тело `importBatch`, а внутренний `this.save(null)` доходит до тела `save`.
+
+Если убрать `@NotNull`, оставив только `@Valid`, внешний `proxy.save(null)` тоже дойдёт до тела. Каскадная проверка пропускает `null` и проверяет поля переданного объекта только при его наличии.
 
 **Про self-invocation:** валидация на сервисном уровне идёт через прокси, поэтому вызов одного метода бина из другого метода **этого же** бина (`this.method()`) проходит мимо прокси — и не валидируется. Это та же ловушка, что у `@Transactional`.
 
