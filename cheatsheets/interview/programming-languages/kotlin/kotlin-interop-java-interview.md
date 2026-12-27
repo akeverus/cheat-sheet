@@ -143,7 +143,7 @@ fun f(): Int = 42
 ```mermaid
 graph TD
     A["Kotlin source<br/>Utils.kt"] --> B["Kotlin compiler<br/>kotlinc"]
-    B --> C["JVM bytecode<br/>файловый фасад"]
+    B --> C["JVM bytecode<br/>результат компиляции Kotlin"]
     D["Java source<br/>Main.java"] --> E["Java compiler<br/>javac"]
     E --> F["JVM bytecode<br/>Main.class"]
     C --> G["JVM Runtime"]
@@ -160,7 +160,7 @@ graph TD
 | `companion object` | `MyClass.Companion.method()` |
 | Свойство `val name: String` | Геттер `getName()` |
 | Свойство `var count: Int` | `getCount()` + `setCount()` |
-| Extension-функция | Статический метод с receiver как первый параметр |
+| Top-level extension-функция | Статический метод файлового фасада с extension receiver как первым параметром |
 
 **Ключевая мысль:** без специальных аннотаций код всё равно вызывается – просто синтаксис на стороне `Java` получается громоздким (`Companion.method()`, `INSTANCE.method()`, `getName()`). Аннотации `@JvmStatic`, `@JvmOverloads`, `@JvmField` и `@JvmName` позволяют спроектировать нужную форму Java API.
 
@@ -338,13 +338,14 @@ class HttpRequest @JvmOverloads constructor(
 ## Q5. Как из `Java` вызвать extension-функцию `Kotlin`?
 5
 ```kotlin
-// StringUtils.kt, без файловых аннотаций. Java передаёт "Hello World!".
+// StringUtils.kt, top-level объявление без файловых аннотаций.
+// Java передаёт "Hello World!".
 package com.example
 fun String.toSlug(): String =
     lowercase().replace(" ", "-").replace(Regex("[^a-z0-9-]"), "")
 ```
 
-Extension-функция – это не метод класса, а статический метод, у которого receiver передан первым параметром. Никакой «магии» здесь нет: `String.toSlug()` в байткоде превращается в `toSlug(String)`, и из `Java` его так и вызывают – как статический метод класса-обёртки:
+Top-level extension компилируется в статический метод файлового фасада. У `String.toSlug()` первый параметр JVM-метода содержит extension receiver типа `String`. Само объявление оставляет класс `String` прежним.
 
 ```kotlin
 // файл StringUtils.kt
@@ -374,6 +375,27 @@ String slug = Strings.toSlug("Hello World!");
 ```
 
 Если несколько файлов используют одно `@JvmName`, нужно добавить `@file:JvmMultifileClass` – тогда все функции объединяются в один фасадный класс.
+
+У member extension появляется ещё один получатель. Это экземпляр класса-владельца, или dispatch receiver. Обычная member extension компилируется в экземплярный метод этого класса, а extension receiver передаётся аргументом.
+
+```kotlin
+// Extensions.kt
+class Receiver
+
+fun Receiver.probe() = "top"
+
+class Owner {
+    fun Receiver.probe() = "member"
+}
+```
+
+```java
+Receiver receiver = new Receiver();
+ExtensionsKt.probe(receiver);  // "top"
+new Owner().probe(receiver);   // "member"
+```
+
+При переопределении member extension виртуальная диспетчеризация идёт по классу владельца. Перегрузка по extension receiver выбирается по его статическому типу. [Member extensions в Kotlin](https://kotlinlang.org/docs/extensions.html#declaring-extensions-as-members).
 
 <a id="q6"></a>
 
@@ -739,11 +761,21 @@ fun connect(source: Source<Animal>, sink: Sink<Animal>) {}
 
 Это соответствие описывает безопасность типов, а не обещает буквальный wildcard в каждой JVM-сигнатуре. Компилятор учитывает позицию типа и может убрать избыточный wildcard для конкретного `final`-типа. Для Java API проверяйте сгенерированную сигнатуру, особенно если её читает DI или reflection. В примере `javap` показывает `connect(Source<? extends Animal>, Sink<? super Animal>)`. Оба аргумента допустимы. Источник выдаёт `Dog`, который можно читать как `Animal`, а приёмник `Object` умеет принимать `Animal`. `@JvmSuppressWildcards` и `@JvmWildcard` управляют представлением сигнатур (Q15).
 
+Star projection позволяет работать с неизвестным аргументом типа в пределах безопасных операций. У `Source<*>` можно прочитать значение как `Any?`. У `Sink<*>` вход проецируется в `Nothing`, поэтому вызвать `write` с конкретным значением, включая `null`, нельзя. Обе функции ниже принимают в Java типы с `?`, что проверено по сигнатурам именно этого примера.
+
+```kotlin
+fun peek(source: Source<*>): Any? = source.read()
+fun inspect(sink: Sink<*>): String = sink.toString()
+```
+
+[Star projections в Kotlin](https://kotlinlang.org/docs/generics.html#star-projections).
+
 <a id="q15"></a>
 
 ## Q15. Когда нужны аннотации `@JvmSuppressWildcards` и `@JvmWildcard`?
 15
 ```kotlin
+// Kotlin/JVM 2.4.10, без дополнительных настроек wildcard.
 interface Handler
 class Dispatcher(private val handlers: List<Handler>)
 fun available(): List<Handler> = emptyList()
@@ -767,7 +799,6 @@ class Dispatcher(private val handlers: List<@JvmSuppressWildcards Handler>)
 
 Когда это спасает:
 - в DI-контейнере, который использует точное совпадение ключей, `List<? extends Foo>` и `List<Foo>` могут быть разными ключами
-- `suspend`-функции: их результат уезжает в скрытый параметр `Continuation`, поэтому wildcard появляется даже у «return-типа» – отсюда привычный `@JvmSuppressWildcards` на возвратах `suspend`-методов в Retrofit
 - библиотечные API, где один wildcard тянет за собой каскад wildcards по всему `Java`-коду клиента
 
 **`@JvmWildcard`** – обратная аннотация: добавляет wildcard там, где `Kotlin` по умолчанию его не ставит:
@@ -778,6 +809,24 @@ fun available(): List<@JvmWildcard Handler> = emptyList()
 ```
 
 Используется реже – в основном для совместимости с `Java`-API, ожидающими wildcard-типы.
+
+У `suspend` исходный тип результата оказывается внутри параметра `Continuation`. Внешний wildcard описывает аргумент `Continuation`. Внутренний описывает аргумент `List`. Позиция аннотации определяет, какой из них меняется.
+
+```kotlin
+suspend fun normal(): List<Handler> = emptyList()
+suspend fun exactElement(): List<@JvmSuppressWildcards Handler> = emptyList()
+
+@JvmSuppressWildcards
+suspend fun exactContinuation(): List<Handler> = emptyList()
+```
+
+```java
+Object normal(Continuation<? super List<? extends Handler>> completion);
+Object exactElement(Continuation<? super List<Handler>> completion);
+Object exactContinuation(Continuation<List<Handler>> completion);
+```
+
+Retrofit 3.0.0 при определении типа ответа берёт нижнюю границу внешнего `? super` или использует точный аргумент `Continuation`. В первом объявлении до следующего этапа дойдёт `List<? extends Handler>`. Во втором и третьем дойдёт `List<Handler>`. Если конкретный адаптер или конвертер отвергает вложенный wildcard, проверяйте именно его требования и фактическую JVM-сигнатуру метода. [Retrofit 3.0.0, извлечение типа ответа](https://github.com/square/retrofit/blob/3.0.0/retrofit/src/main/java/retrofit2/HttpServiceMethod.java#L42-L49). [Реализация getParameterLowerBound](https://github.com/square/retrofit/blob/3.0.0/retrofit/src/main/java/retrofit2/Utils.java#L315-L321).
 
 <a id="q16"></a>
 
@@ -798,16 +847,8 @@ System.out.println(NamesKt.mutable());
 
 ```mermaid
 graph TD
-    subgraph "Kotlin type system"
-        A["List&lt;T&gt;<br/>(read-only)"]
-        B["MutableList&lt;T&gt;<br/>(read-write)"]
-        B --> A
-    end
-    subgraph "JVM bytecode"
-        C["java.util.List&lt;T&gt;"]
-    end
-    A -.-> C
-    B -.-> C
+    A["readOnly()"] --> C["Общая коллекция backing"]
+    B["mutable()"] --> C
     style A fill:#e8f5e9
     style B fill:#ffebee
     style C fill:#e3f2fd
@@ -1018,13 +1059,17 @@ Java теперь может вызвать `IdsKt.describe(new UserId(42L))` (�
 ## Q21. Как предоставить Java-клиенту удобный вызов Kotlin `suspend`-функции?
 21
 ```kotlin
-// Java-клиент требует CompletableFuture<User>; его поток нельзя блокировать.
-// Операция должна принадлежать переданному CoroutineScope.
+// Kotlin/JVM 2.4.10, kotlinx.coroutines 1.10.2.
+// Владелец передаёт CoroutineScope с активным родительским Job и Dispatchers.Default.
+// Вызов приходит с обычного Java-потока вне пула этого dispatcher.
+// Операция должна оставаться дочерней у этого Job и выполняться на dispatcher scope.
+// Верните CompletableFuture<User> без ожидания результата в потоке Java.
+// Момент завершения future относительно возврата из адаптера не задан.
 data class User(val id: Long)
 suspend fun fetchUser(id: Long): User = User(id)
 ```
 
-Для заданного неблокирующего контракта используйте `scope.future` и верните `CompletableFuture<User>`. Низкоуровневая Java-сигнатура функции из примера возвращает `Object` и принимает `long` и `Continuation<? super User>`. Результат может прийти напрямую или позже через continuation, если компиляторный протокол вернул маркер `COROUTINE_SUSPENDED`.
+Для заданного контракта используйте `scope.future` с настройками по умолчанию и сразу верните `CompletableFuture<User>`. Низкоуровневая Java-сигнатура функции из примера возвращает `Object` и принимает `long` и `Continuation<? super User>`. Результат может прийти напрямую или позже через continuation, если компиляторный протокол вернул маркер `COROUTINE_SUSPENDED`.
 
 ```mermaid
 graph LR
@@ -1036,7 +1081,7 @@ graph LR
 
 **1. Обёртка с `CompletableFuture`** (если Java API ожидает future):
 
-В `kotlinx.coroutines` 1.7+ `future` доступен в JVM-артефакте `kotlinx-coroutines-core`. В старых версиях для него требовался `kotlinx-coroutines-jdk8`. Адаптер запускает дочернюю корутину в переданном `scope`. Отмена future отменяет соответствующую корутину.
+В `kotlinx.coroutines` 1.7+ `future` доступен в JVM-артефакте `kotlinx-coroutines-core`. В старых версиях для него требовался `kotlinx-coroutines-jdk8`. Для scope из вводной билдер использует его `Job` как родителя и наследует `Dispatchers.Default`. Отмена родителя отменяет дочернюю операцию. Отмена возвращённого future отменяет корутину. Выполнение блокирующего кода внутри неё при этом прерывается только при поддержке отмены этим кодом или адаптером.
 
 ```kotlin
 import kotlinx.coroutines.CoroutineScope
@@ -1047,7 +1092,7 @@ import java.util.concurrent.CompletableFuture
 
 // Адаптер для Java
 fun fetchUserAsync(id: Long, scope: CoroutineScope): CompletableFuture<User> =
-    scope.future { fetchUser(id) }  // scope имеет явный жизненный цикл
+    scope.future { fetchUser(id) }  // вызывающий соблюдает контракт scope из вводной
 ```
 
 ```java
@@ -1056,6 +1101,10 @@ fun fetchUserAsync(id: Long, scope: CoroutineScope): CompletableFuture<User> =
 CompletableFuture<User> future = UserServiceKt.fetchUserAsync(42L, scope);
 future.thenAccept(user -> System.out.println(user.getId()));
 ```
+
+Сам `CoroutineScope` в сигнатуре не гарантирует ни родительский `Job`, ни нужную диспетчеризацию. Пользовательская реализация scope с `EmptyCoroutineContext` может выполнить операцию без управляемого родителя. С `Dispatchers.Unconfined` синхронная часть тела до первой приостановки может пройти прямо в Java-потоке. Если адаптер сам задаёт dispatcher через `scope.future(Dispatchers.Default)`, передача этого элемента контекста сохраняет исходного родителя. Передавать другой `Job` в контекст билдера для этой задачи нельзя.
+
+Даже при диспетчеризации операция может завершиться до возврата future. Вызовы `get()` и `join()` в Java ждут незавершённый результат. Если внутри адаптера добавится блокирующий I/O, ему нужен рассчитанный на такую работу dispatcher. [Контракт future](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines.future/future.html). [Dispatchers.Unconfined](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/-dispatchers/-unconfined.html).
 
 **2. Обёртка с `runBlocking`** (блокирует поток; допустима лишь при явно синхронном контракте):
 
@@ -1203,6 +1252,22 @@ User updated = user.copy("Bob", user.getAge()); // нельзя пропусти
 
 Чтобы упростить, можно добавить builder-паттерн или фабричные методы вручную для `Java`-потребителей.
 
+Копирование поверхностное. Ссылочное свойство из primary constructor по умолчанию остаётся ссылкой на тот же объект. Свойства в теле класса не входят в параметры `copy`.
+
+При добавлении `val city: String = ""` в primary constructor метод `copy(String, int)` сменится на `copy(String, int, String)`. Старый Java-байткод, вызывающий прежний метод, получит `NoSuchMethodError`. Если клиент уже использует отдельный top-level адаптер `withName`, обновлённая библиотека может сохранить именно его JVM-сигнатуру.
+
+```kotlin
+// User.kt. Компилируется с обеими версиями User.
+fun User.withName(name: String): User = copy(name = name)
+```
+
+```java
+// Получили User через существующий API, который также сохраняет свой контракт.
+User renamed = UserKt.withName(user, "Bob");
+```
+
+Совместимость адаптера относится к его вызову. Если Java-клиент напрямую вызывает старый конструктор `User(String, int)`, эту сигнатуру нужно сохранить отдельно.
+
 <a id="q26"></a>
 
 ## Q26. Какие практики делают `Kotlin` API удобным для `Java`-клиентов (fluent API без знания про `Companion`)?
@@ -1229,9 +1294,11 @@ class Client private constructor() {
 
 ```mermaid
 graph LR
-    A["Получить Client.Builder"] --> B["Установить timeout(30)"]
+    A["Получить Client.Builder"] --> B["Вызвать timeout(30)"]
     B --> C["Вызвать build() и получить Client"]
 ```
+
+В учебном коде `timeout` проверяет положительность и возвращает текущий builder. Для реальной настройки builder должен сохранить значение и передать его в создаваемый клиент.
 
 **Чек-лист для `Java`-friendly API:**
 
@@ -1303,6 +1370,8 @@ data class Coordinates(val latitude: Double, val longitude: Double)
 // c.latitude()    // accessor без get-префикса
 // c.longitude()
 ```
+
+Класс с `@JvmRecord` наследуется от `java.lang.Record` и получает record-accessors. Сгенерированные для Kotlin `data class` методы остаются. Например, у `Coordinates` есть `latitude()`, `component1()` и `copy(double, double)`. [Java records в Kotlin](https://kotlinlang.org/docs/jvm-records.html).
 
 **Ограничения `@JvmRecord`:**
 - Требует JVM target 16+
@@ -1381,15 +1450,17 @@ public static String getName(long id) { return id == 1 ? "Ada" : null; }
 
 ```kotlin
 // Java API без аннотаций nullability
-val service: UserService = getUserService() // UserService! – platform type
+val service: UserService = getUserService() // Java-выражение имеет тип UserService!, переменная имеет тип UserService
 
 // Опасно: переменная выведена как platform type
 val inferred = service.getName() // платформенный тип, null допускается
 
 // Опасно: platform type в цепочке вызовов
-val upper = service.getName().uppercase() // NPE если getName() == null
+val uncheckedUpper = service.getName().uppercase() // NPE если getName() == null
+```
 
-// Безопасно: явное присваивание nullable
+```kotlin
+// Альтернатива для того же service: явное присваивание nullable
 val name: String? = service.getName()
 val upper = name?.uppercase() ?: "UNKNOWN"
 ```
@@ -1489,7 +1560,7 @@ public static Optional<String> findName(long id) { return Optional.empty(); }
 |--------|-------------------|-------------|
 | Механизм | Контейнер наличия значения | Nullable-тип и ссылка, которая может быть `null` |
 | Представление | Объект. Фактические аллокации зависят от реализации и оптимизации. | Для `String?` отдельный контейнер не нужен. Nullable-примитивы обычно требуют boxing. |
-| Вложенность | `Optional<Optional<T>>` – анти-паттерн | `T??` – запрещено |
+| Вложенность | `Optional<Optional<T>>` – анти-паттерн | Повторный `?` избыточен. `T??` означает тот же nullable-тип, что и `T?`. Kotlin/JVM 2.4.10 принимает запись с предупреждением. |
 | Проверка | В runtime (`.isPresent()`) | В compile-time |
 | Необработанное отсутствие | `get()` для пустого контейнера бросает `NoSuchElementException` | Прямое разыменование `String?` требует проверки или явной операции вроде `!!` |
 | Сериализация | `java.util.Optional` не реализует `Serializable` | Зависит от формата, сериализатора и типа значения |
@@ -1626,7 +1697,7 @@ class Config {
 ## Q36. Как extension-функции `Kotlin` выглядят в байткоде? Что вернёт `Java`-вызов `AnimalExtKt.speak(new Dog())` при `fun Animal.speak() = "generic"` и `fun Dog.speak() = "woof"`?
 36
 ```text
-// AnimalExt.kt. У Animal и Dog нет методов с именем speak.
+// AnimalExt.kt, top-level объявления. У Animal и Dog нет методов speak.
 open class Animal
 class Dog : Animal()
 fun Animal.speak() = "generic"
@@ -1638,7 +1709,7 @@ AnimalExtKt.speak(new Dog());
 AnimalExtKt.speak(animal);
 ```
 
-Extension-функции компилируются в статические методы с receiver первым параметром. Два объявления из вводной дают статические перегрузки `speak(Animal)` и `speak(Dog)`.
+Top-level extension-функции из вводной компилируются в статические методы файлового фасада `AnimalExtKt`. Extension receiver становится первым параметром каждой перегрузки: `speak(Animal)` и `speak(Dog)`. Обычная member extension принадлежит классу-владельцу и вызывается через его экземпляр, как в Q5.
 
 
 Java разрешает статическую перегрузку по compile-time типу выражения. У `new Dog()` тип `Dog`, поэтому `AnimalExtKt.speak(new Dog())` вызовет `speak(Dog)` и вернёт `"woof"`. Если аргумент – переменная `Animal animal = new Dog()`, выберется `speak(Animal)` и вернётся `"generic"`. То же правило статического выбора важно при вызове extension из Kotlin через переменную базового типа.
@@ -1707,7 +1778,8 @@ fun findByEmail(email: String): User? = repo.findByEmail(email)
 interface Handler
 class Service(val handlers: List<Handler>)
 // В контейнере зарегистрирован List<Handler>.
-// Нужно сохранить параметр List<Handler> в Kotlin и точный тип в Java.
+// Требуется сохранить прямой параметр конструктора List<Handler> в Kotlin.
+// Java должна видеть в этом параметре точный List<Handler>.
 ```
 
 `List` в Kotlin ковариантен. Если `Handler` – интерфейс, Kotlin/JVM 2.4.10 для `class Service(val handlers: List<Handler>)` сгенерировал Java-конструктор с `List<? extends Handler>`. DI-инструмент, сопоставляющий generic-типы буквально, может не приравнять его к `List<Handler>`.
@@ -1717,7 +1789,25 @@ interface Handler
 class Service(val handlers: List<@JvmSuppressWildcards Handler>)
 ```
 
-В локальной проверке `javap` показал для такого конструктора `List<Handler>`. Для `final`-типа элемента компилятор может убрать wildcard и без аннотации. Поэтому сначала проверьте реальную JVM-сигнатуру, а затем ставьте `@JvmSuppressWildcards` там, где действительно нужен точный тип. Для пары из вводной wildcard находится на параметре конструктора. У обычного возвращаемого `List<Handler>` правило генерации другое (Q15). `Provider<List<...>>` запрашивает другой контракт DI и сам по себе исходный wildcard не убирает.
+В локальной проверке `javap` показал для такого конструктора `List<Handler>`. Для `final`-типа элемента компилятор может убрать wildcard и без аннотации. Поэтому сначала проверьте реальную JVM-сигнатуру, а затем ставьте `@JvmSuppressWildcards` там, где действительно нужен точный тип. Для пары из вводной wildcard находится на параметре конструктора. У обычного возвращаемого `List<Handler>` правило генерации другое (Q15). Форма зависимости влияет на то, где компилятор ставит wildcard. Сравните отдельный пример на Kotlin/JVM 2.4.10 и `javax.inject:javax.inject:1`:
+
+```kotlin
+import javax.inject.Inject
+import javax.inject.Provider
+
+interface Handler
+class Direct @Inject constructor(val handlers: List<Handler>)
+class Wrapped @Inject constructor(val handlers: Provider<List<Handler>>)
+class Exact @Inject constructor(val handlers: List<@JvmSuppressWildcards Handler>)
+```
+
+```text
+Direct(java.util.List<? extends Handler>)
+Wrapped(javax.inject.Provider<java.util.List<Handler>>)
+Exact(java.util.List<Handler>)
+```
+
+Это три JVM-сигнатуры, которые показал `javap`. Для Dagger внешний `Provider<T>` в параметре инъекции разворачивается при вычислении ключа зависимости. При том же qualifier `Wrapped` запрашивает ключ `List<Handler>`, но клиент получает провайдер для отложенного получения списка через `get()`. По условию нужен прямой параметр списка. Его сохраняет `Exact`. [Правила ключей Dagger](https://dagger.dev/semantics/#signatures). [Вариантность Kotlin/JVM](https://kotlinlang.org/docs/java-to-kotlin-interop.html#variant-generics).
 
 ## See also
 
