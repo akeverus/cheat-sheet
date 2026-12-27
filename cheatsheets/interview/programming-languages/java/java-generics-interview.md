@@ -62,7 +62,7 @@ updated: "2026-05-20"
 - [Q17. В чём разница между `<T>` и `<?>`?](#q17-в-чём-разница-между-t-и-)
 
 **PECS и вариантность**
-- [Q18. (!) Что такое `PECS` (`Producer Extends, Consumer Super`)?](#q18--что-такое-pecs-producer-extends-consumer-super)
+- [Q18. (!) Как объявить источник и назначение при переносе элементов?](#q18--что-такое-pecs-producer-extends-consumer-super)
 - [Q19. (!) Как дженерики работают с наследованием (инвариантность)?](#q19--как-дженерики-работают-с-наследованием-инвариантность)
 - [Q20. Что такое ковариантность, контравариантность и инвариантность?](#q20-что-такое-ковариантность-контравариантность-и-инвариантность)
 
@@ -84,7 +84,7 @@ updated: "2026-05-20"
 - [Q29. Почему нельзя создать `List<String>[]`?](#q29-почему-нельзя-создать-liststring)
 - [Q30. Как получить `Class<T>` для generic-типа в runtime?](#q30-как-получить-classt-для-generic-типа-в-runtime)
 - [Q31. Что такое `@SuppressWarnings("unchecked")` и когда использовать?](#q31-что-такое-suppresswarningsunchecked-и-когда-использовать)
-- [Q32. Как сериализовать объекты с generic-полями?](#q32-как-сериализовать-объекты-с-generic-полями)
+- [Q32. Как записать и прочитать `Wrapper<User>`, восстановив тип поля `data`?](#q32-как-сериализовать-объекты-с-generic-полями)
 - [Q33. (!) Что такое `Super Type Token` и как это используется?](#q33--что-такое-super-type-token-и-как-это-используется)
 - [Q34. Дженерики и `instanceof` — какие проверки допустимы?](#q34-дженерики-и-instanceof--какие-проверки-допустимы)
 - [Q35. Как `var` с Java 10 влияет на типы дженериков?](#q35-как-var-с-java-10-влияет-на-типы-дженериков)
@@ -143,6 +143,7 @@ list.add("hello");
 list.add(42);
 Integer value = (Integer) list.get(0);
 
+// Независимый фрагмент для проверки компиляции.
 List<String> typedList = new ArrayList<>();
 typedList.add("hello");
 typedList.add(42);
@@ -165,17 +166,18 @@ String s = typedList.get(0); // каст не нужен
 **3. Возможность писать обобщённые алгоритмы:**
 
 ```java
-public static <T extends Comparable<T>> T max(List<T> list) {
+public static <T extends Comparable<? super T>> T max(List<T> list) {
     return list.stream().max(Comparator.naturalOrder()).orElseThrow();
 }
-// Работает с любым Comparable: Integer, String, LocalDate...
+// Принимает непустые списки Integer, String и LocalDate.
+// На пустом списке orElseThrow() выбрасывает NoSuchElementException.
 ```
 
 ## Q3. Чем `Generic Method` отличается от `Generic Type`?
 
 Разница — в области видимости параметра типа.
 
-- **Generic-тип** — параметр объявлен на уровне класса/интерфейса (`class Box<T>`) и доступен во всех нестатических методах. Тип фиксируется один раз при создании объекта: у `Box<String>` все методы работают со `String`.
+- **Generic-тип** – параметр объявлен на уровне класса/интерфейса (`class Box<T>`) и доступен во всех нестатических методах. При обращении через ссылку `Box<String>` члены, использующие параметр класса, имеют статический тип с подстановкой `String`.
 - **Generic-метод** — параметр объявлен перед возвращаемым типом (`static <T> T first(...)`) и живёт только внутри метода. Тип выводится заново на каждом вызове.
 
 ```java
@@ -196,25 +198,29 @@ public class Utils {
 ```java
 String first = Utils.firstOrNull(List.of("a", "b")); // T = String
 // Явное указание типа (редко нужно):
-String first = Utils.<String>firstOrNull(someList);
+String explicit = Utils.<String>firstOrNull(List.of("a", "b"));
 ```
 
-**Ключевое следствие:** generic-метод может быть как в generic-классе, так и в обычном, и может быть статическим. Параметр типа класса (`T` из `Box<T>`) в статическом контексте недоступен — он привязан к экземпляру, а у статического метода экземпляра нет. Поэтому статические утилиты (`Collections.max`, `Arrays.asList`) объявляют собственный параметр типа.
+**Ключевое следствие:** generic-метод может быть как в generic-классе, так и в обычном, и может быть статическим. Параметр типа класса (`T` из `Box<T>`) в статическом контексте недоступен. Поэтому статические утилиты (`Collections.max`, `Arrays.asList`) объявляют собственный параметр типа.
 
 ## Q4. (!) Что такое `Type Inference` (вывод типов)?
 
 **Type Inference** (вывод типов) — способность компилятора сам определить параметр типа из контекста, чтобы его не приходилось писать руками. Компилятор смотрит на типы аргументов метода и на целевой тип (тип переменной слева, ожидаемый тип параметра) и подставляет подходящий `T`.
 
 ```java
-Integer result = returnType(42);
-String text = returnType("hello");
+static <T> T identity(T value) {
+    return value;
+}
 
-List<String> list = new ArrayList<>();
+Integer result = identity(42);
+String text = identity("hello");
 
-List<String> sorted = sort(list, Comparator.comparing(String::length));
+List<String> names = new ArrayList<>();
+names.addAll(List.of("Ana", "Bo"));
+names.sort(Comparator.comparing(String::length));
 ```
 
-В Java 8 вывод типов был значительно улучшен — компилятор стал учитывать **целевой тип** (target type) в более широком контексте, включая аргументы лямбда-выражений. Подробнее об этом в [вопросах по Java 8](java-8-interview.md).
+Diamond `<>` появился в Java 7 и выводит аргументы создаваемого класса. У generic-конструктора могут быть собственные параметры типа. Java 8 расширила использование целевого типа, в том числе при вложенных вызовах и выводе типов параметров лямбд. Подробнее об этом в [вопросах по Java 8](java-8-interview.md).
 
 ## Q5. Какие соглашения об именовании параметров типа?
 
@@ -234,25 +240,23 @@ List<String> sorted = sort(list, Comparator.comparing(String::length));
 
 ## Q6. (!) Что такое `Type Erasure` и зачем оно нужно?
 
-**Type Erasure** (стирание типов) преобразует generic-типы в стёртые типы для исполнения. Аргументы типа могут сохраняться в метаданных объявлений, как в Q8. В runtime JVM не видит, что это был `List<String>` — для неё это просто `List`.
-
-**Зачем так сделали:** обратная совместимость. Дженерики добавили в Java 5, а до этого код десять лет писали на raw-коллекциях. Чтобы старый и новый байт-код работали вместе (старый `List` и новый `List<String>` — один и тот же класс), generic-информацию решили не тащить в runtime.
+**Type Erasure** (стирание типов) задаёт, как Java отображает типы исходника в типы JVM. Например, дескриптор поля типа `List<String>` содержит `List`, а метаданные объявления могут хранить `List<String>` (Q8). Выбор стирания позволил постепенно переводить старый код и библиотеки на дженерики с сохранением совместимости.
 
 ```mermaid
-graph LR
-    A["Исходный тип List&lt;String&gt;"]
-    B["Исходный тип List&lt;Integer&gt;"]
+flowchart LR
+    A["List&lt;String&gt;"] -->|"создан через"| B["new ArrayList&lt;String&gt;()"]
+    C["List&lt;Integer&gt;"] -->|"создан через"| D["new ArrayList&lt;Integer&gt;()"]
+    B --> E["Сравните результаты getClass()"]
+    D --> E
 ```
 
-Это значит, что `List<String>` и `List<Integer>` — это **один и тот же класс** в runtime:
-
+Оба экземпляра `ArrayList` дают один и тот же `Class`. Для `LinkedList<Integer>` получится другой класс. Результат `getClass()` определяется реализацией экземпляра.
 
     List<String> strings = new ArrayList<>();
     List<Integer> integers = new ArrayList<>();
-
-    // true! В runtime оба — просто ArrayList
+    List<Integer> linked = new LinkedList<>();
     System.out.println(strings.getClass() == integers.getClass()); // true
-
+    System.out.println(strings.getClass() == linked.getClass());   // false
 
 ## Q7. (!) Как `Type Erasure` преобразует generic-код?
 
@@ -261,10 +265,15 @@ graph LR
 **1. Неограниченный тип заменяется на `Object`:**
 
 ```java
-public class Box<T> {
-    private T value;
-    public T get() { return value; }
+class Box<T> {
+    private final T value;
+
+    Box(T value) { this.value = value; }
+    T get() { return value; }
 }
+
+Box<String> box = new Box<>("hello");
+String value = box.get();
 ```
 
 После стирания поле `value` и возвращаемое значение `get()` имеют тип `Object`. Компилятор при необходимости добавляет приведение в месте вызова.
@@ -288,17 +297,19 @@ public class NumberBox {
 
 ```java
 // Исходный код
-List<String> list = new ArrayList<>();
+List<String> list = List.of("hello");
 String s = list.get(0);
 
 // Что генерирует компилятор (упрощённо)
-List list = new ArrayList();
+List list = List.of("hello");
 String s = (String) list.get(0); // вставленный каст
 ```
 
+С `javap -c -s` у вызывающего метода видны вызов `Box.get:()Ljava/lang/Object;` и `checkcast java/lang/String`. Метаданные generic-объявления можно посмотреть отдельно через `javap -v`.
+
 ## Q8. (!) Доступна ли информация о generic-типе во время выполнения?
 
-В общем случае **нет** — параметр типа стирается, и в runtime его не достать. Но есть важное исключение: если generic-аргумент «зашит» в **сигнатуру класса** при наследовании (например, `class CatCage implements Cage<Cat>`), он попадает в метаданные класса и доступен через рефлексию. Стирается параметр типа переменной (`List<String> x`), а не конкретизация в `extends`/`implements`.
+У экземпляра `ArrayList` вызов `getClass()` возвращает класс реализации без аргумента типа этой ссылки. У объявления класса, поля или метода может быть атрибут `Signature`. Он хранит generic-интерфейсы и суперкласс, тип поля, аргументы и возвращаемый тип метода. Объявленный generic-тип доступен через рефлексию. [JVMS §4.7.9](https://docs.oracle.com/javase/specs/jvms/se26/html/jvms-4.html#jvms-4.7.9)
 
 ```java
 interface Cage<T> {}
@@ -334,6 +345,26 @@ System.out.println(ref.getType()); // java.util.List<java.lang.String>
 
 Этот приём называется **Super Type Token** и активно используется в Jackson, Spring и других фреймворках. Подробнее в Q33.
 
+У поля и метода generic-тип доступен независимо от наследования.
+
+```java
+class Names {
+    List<String> names = new ArrayList<>();
+
+    List<String> copy(List<String> source) {
+        return new ArrayList<>(source);
+    }
+}
+
+var field = Names.class.getDeclaredField("names");
+var method = Names.class.getDeclaredMethod("copy", List.class);
+System.out.println(field.getType());                // interface java.util.List
+System.out.println(field.getGenericType());         // java.util.List<java.lang.String>
+System.out.println(method.getGenericReturnType());  // java.util.List<java.lang.String>
+System.out.println(method.getGenericParameterTypes()[0]);
+System.out.println(new Names().names.getClass());   // class java.util.ArrayList
+```
+
 ## Q9. Что такое `Reifiable` и `Non-Reifiable` типы?
 
 Разница в том, доживает ли полная информация о типе до runtime. **Reifiable** («овеществляемый») — тип, который JVM знает полностью; **non-reifiable** — тип, часть информации о котором стёрта. Тип элемента при создании массива должен быть реифицируемым. Для `instanceof` с Java 16 допускаются и нереифицируемые типы, если статический тип операнда позволяет проверяемое приведение без unchecked conversion. Тип аргумента в рантайме при этом не проверяется. [JLS §15.20.2](https://docs.oracle.com/javase/specs/jls/se26/html/jls-15.html#jls-15.20.2)
@@ -362,20 +393,26 @@ List<String>[] lists = new List<String>[10];
 
 ## Q10. (!) Что такое `Bounded Type Parameter` (ограниченный параметр типа)?
 
-**Bounded Type Parameter** — параметр типа с верхней границей, заданной через `extends`: `<T extends Number>` принимает только `Number` и его подтипы. Граница даёт две вещи сразу: сужает допустимые аргументы и позволяет вызывать методы граничного типа внутри generic-кода (иначе `T` стирался бы в `Object` и кроме методов `Object` ничего не было бы доступно).
+**Bounded Type Parameter** – параметр типа с верхней границей, заданной через `extends`: `<T extends Number>` принимает только `Number` и его подтипы. Граница даёт две вещи сразу: сужает допустимые аргументы и позволяет вызывать методы граничного типа внутри generic-кода по статическим правилам для границ (см. Q11).
 
 ```java
 public class MathBox<T extends Number> {
-    private T value;
+    private final T value;
+
+    MathBox(T value) { this.value = value; }
 
     public double doubleValue() {
         return value.doubleValue();
     }
 }
 
-MathBox<Integer> intBox = new MathBox<>();
-MathBox<Double> dblBox = new MathBox<>();
-MathBox<String> strBox = new MathBox<>();
+MathBox<Integer> intBox = new MathBox<>(42);
+MathBox<Double> dblBox = new MathBox<>(2.5);
+System.out.println(intBox.doubleValue());
+System.out.println(dblBox.doubleValue());
+
+// Независимая проверка компиляции:
+// MathBox<String> strBox = new MathBox<>("x");
 ```
 
 Ограничение типа в generic-методе:
@@ -393,21 +430,40 @@ public static <T extends Comparable<T>> T max(T a, T b) {
 Параметр типа может требовать сразу нескольких границ, разделённых `&` — тогда аргумент должен удовлетворять всем им одновременно. Класс (если есть) идёт первым, далее — интерфейсы. Зачем: чтобы внутри метода были доступны методы всех заявленных типов (например, и `Comparable`, и собственные методы класса).
 
 ```java
-public class SmartCage<T extends Animal & Serializable & Comparable<T>> {
-    private List<T> animals = new ArrayList<>();
+class Animal {}
 
-    public T getOldest() {
-        return Collections.max(animals);
+final class Cat extends Animal implements Serializable, Comparable<Cat> {
+    private final int age;
+
+    Cat(int age) { this.age = age; }
+
+    @Override
+    public int compareTo(Cat other) {
+        return Integer.compare(age, other.age);
     }
 }
+
+class SmartCage<T extends Animal & Serializable & Comparable<T>> {
+    private final List<T> animals;
+
+    SmartCage(List<T> animals) { this.animals = List.copyOf(animals); }
+
+    T getOldest() { return Collections.max(animals); }
+}
+
+// Запуск на непустом списке:
+Cat older = new Cat(8);
+Cat oldest = new SmartCage<>(List.of(new Cat(2), older)).getOldest();
 ```
 
 Правила (причина — после стирания первая граница становится фактическим типом `T`, а у класса может быть только один суперкласс):
 - Максимум **один класс** в bounds, и он должен идти **первым**.
-- **Интерфейсов** — сколько угодно.
+- Можно указать несколько интерфейсов. Стирания границ должны быть попарно различны. Тип не может быть подтипом двух разных параметризаций одного generic-интерфейса. Члены пересечения должны быть совместимы.
 - `T extends Serializable & Comparable<T>` — OK (только интерфейсы).
 - `T extends Object & Comparable<T>` — OK (`Object` как класс стоит первым).
 - `T extends Comparable<T> & Animal` — **ошибка**, если `Animal` — класс: класс обязан быть первым.
+
+В листинге `oldest == older`. Если бы `Animal` уже реализовывал `Comparable<Animal>`, `Cat` не мог бы реализовать ещё и `Comparable<Cat>`. Для использования унаследованного порядка здесь подходит граница `T extends Animal & Serializable & Comparable<? super T>` с реализацией `compareTo(Animal)` в `Animal`. [JLS §4.4](https://docs.oracle.com/javase/specs/jls/se26/html/jls-4.html#jls-4.4)
 
 ## Q12. Что такое `Recursive Type Bound` (`T extends Comparable<T>`)?
 
@@ -415,6 +471,7 @@ public class SmartCage<T extends Animal & Serializable & Comparable<T>> {
 
 ```java
 public static <T extends Comparable<T>> T max(List<T> list) {
+    // Контракт вызова: непустой список без null.
     T result = list.get(0);
     for (T item : list) {
         if (item.compareTo(result) > 0) {
@@ -424,6 +481,8 @@ public static <T extends Comparable<T>> T max(List<T> list) {
     return result;
 }
 ```
+
+На пустом списке `get(0)` выбрасывает `IndexOutOfBoundsException`. Если допустимо сравнение с супертипом, используйте `Comparable<? super T>`, как в Q39.
 
 Другой классический пример — `Enum`:
 
@@ -441,14 +500,34 @@ public enum Color { RED, GREEN, BLUE }
 Паттерн используется в Builder-ах, чтобы метод базового билдера возвращал тип наследника, а не базового класса (тогда цепочка `.withName(...).withAge(...)` сохраняет конкретный тип):
 
 ```java
-public abstract class Builder<T extends Builder<T>> {
+abstract class Builder<T extends Builder<T>> {
+    protected String name;
     public T withName(String name) {
         this.name = name;
         return self();
     }
     protected abstract T self();
 }
+
+final class PersonBuilder extends Builder<PersonBuilder> {
+    private int age;
+
+    PersonBuilder withAge(int age) {
+        this.age = age;
+        return this;
+    }
+
+    Person build() { return new Person(name, age); }
+
+    @Override
+    protected PersonBuilder self() { return this; }
+}
+
+record Person(String name, int age) {}
+Person person = new PersonBuilder().withName("Ana").withAge(30).build();
 ```
+
+Граница задаёт тип результата `self()`. Возврат текущего объекта обеспечен реализацией `return this` в `PersonBuilder`.
 
 ## Q13. (!) Что такое `Wildcard Type` и какие виды бывают?
 
@@ -457,24 +536,29 @@ public abstract class Builder<T extends Builder<T>> {
 Три вида wildcards:
 
 ```mermaid
-graph LR
-    A["Списки Integer, Number и Object"]
-    B["Клиентский метод"]
-    C["Чтение элемента и передача Integer"]
+flowchart LR
+    A["Списки Integer, Number и Object"] -->|"передаём списки"| B["Клиентский метод"]
+    B --> C["С каким типом читается элемент?"]
+    B --> D["В какой список можно добавить Integer?"]
 ```
 
-| Вид | Синтаксис | Чтение | Запись | Пример |
+| Вид | Синтаксис | Чтение | Добавление нового значения | Пример |
 |-----|-----------|--------|--------|--------|
-| `Upper Bounded` | `? extends T` | Как `T` | Нельзя (кроме `null`) | `List<? extends Number>` |
-| `Unbounded` | `?` | Как `Object` | Нельзя (кроме `null`) | `List<?>` |
+| `Upper Bounded` | `? extends T` | Как `T` | Нельзя добавить произвольное ненулевое значение | `List<? extends Number>` |
+| `Unbounded` | `?` | Как `Object` | Нельзя добавить произвольное ненулевое значение | `List<?>` |
 | `Lower Bounded` | `? super T` | Как `Object` | Можно `T` и подтипы | `List<? super Integer>` |
+
+Совместимость записи с типами Java и поддержка операции коллекцией проверяются отдельно. Допустимость `null` на уровне типа не означает, что реализация списка его принимает. Захват одного неизвестного типа позволяет переставлять элементы списка (Q18).
 
 ## Q14. (!) Что такое `Upper Bounded Wildcard` (`? extends T`)?
 
-`? extends T` означает «какой-то один неизвестный тип, который является `T` или его подтипом». Применяется, когда коллекция выступает источником данных — мы из неё **читаем** (producer). Прочитанные элементы гарантированно являются `T`, поэтому читать как `T` безопасно; а вот добавлять нельзя — конкретный подтип неизвестен.
+`? extends T` означает «какой-то один неизвестный тип, который является `T` или его подтипом». Применяется, когда коллекция выступает источником данных – мы из неё **читаем** (producer). Элемент можно прочитать как `T`, а добавить произвольное ненулевое значение нельзя, поскольку конкретный подтип неизвестен.
 
 ```java
-public class Farm {
+interface Animal {}
+record Cat(String name) implements Animal {}
+
+class Farm {
     private List<Animal> animals = new ArrayList<>();
 
 
@@ -483,15 +567,16 @@ public class Farm {
     }
 }
 
+Farm farm = new Farm();
 List<Cat> cats = List.of(new Cat("Мурка"), new Cat("Барсик"));
 farm.addAnimals(cats);
 ```
 
-**Подводный камень:** в `List<? extends Animal>` нельзя добавлять элементы (кроме `null`). За `? extends Animal` может скрываться `List<Cat>`, и добавить туда `Dog` было бы небезопасно — поэтому компилятор запрещает `add` вообще:
+**Подводный камень:** в `List<? extends Animal>` нельзя передать произвольный ненулевой элемент в `add`. За `? extends Animal` может скрываться `List<Cat>`, и добавить туда `Dog` было бы небезопасно – поэтому компилятор отклоняет и передачу произвольного `Animal`. Операции вроде `clear()` и перестановка с захватом типа возможны при поддержке соответствующей операции (см. Q18):
 
 ```java
 List<? extends Number> numbers = new ArrayList<Integer>();
-numbers.add(42);    // Compilation error!
+// numbers.add(42); // отдельная проверка: ошибка компиляции
 numbers.add(null);  // OK — null допустим для любого типа
 Number n = numbers.get(0); // OK — читать как Number можно
 ```
@@ -552,6 +637,8 @@ List<Object> objectList = new ArrayList<String>();    // Compilation error!
 
 `List<Object>` требует именно `List<Object>`, а `List<?>` принимает список любого типа.
 
+`List<?>.add` не принимает произвольное ненулевое значение. При поддержке изменения списка можно удалить элементы или выполнить перестановку через захват одного неизвестного типа (Q18).
+
 ## Q17. В чём разница между `<T>` и `<?>`?
 
 Главное различие: `<T>` даёт типу **имя**, на которое можно ссылаться (и тем самым связать вход с выходом метода), а `<?>` — анонимный тип, на который сослаться нельзя.
@@ -576,17 +663,22 @@ public static void printAll(List<?> list) {
 
 Подробный анализ выбора между `<T>` и `<?>` описан в статье [Type Parameter vs Wildcard — Baeldung](https://www.baeldung.com/java-generics-type-parameter-vs-wildcard).
 
-## Q18. (!) Что такое `PECS` (`Producer Extends, Consumer Super`)?
+Компилятор может дать неизвестному типу временное имя при вызове generic-helper. Это полезно при переносе существующих элементов внутри одного `List<?>`. Независимые `List<?>` по-прежнему не гарантируют одинаковый аргумент типа (Q18).
+
+## Q18. (!) Как объявить источник и назначение при переносе элементов?
+
+<a id="q18--что-такое-pecs-producer-extends-consumer-super"></a>
 
 **PECS** (Producer Extends, Consumer Super) — мнемоника, которая отвечает на вопрос «какой wildcard выбрать». Смотрите на роль коллекции относительно вашего метода:
 - **Producer Extends** — коллекция **отдаёт** вам элементы (вы из неё читаете) → `? extends T`.
 - **Consumer Super** — коллекция **принимает** ваши элементы (вы в неё пишете) → `? super T`.
 
-Почему именно так: из `? extends T` безопасно читать (всё внутри — `T`), но опасно писать; в `? super T` безопасно писать `T`, но читать можно лишь как `Object`. PECS просто закрепляет это правило мнемоникой.
+Из `? extends T` можно читать как `T`. Добавление произвольного ненулевого значения компилятор отвергает. В `? super T` можно передать значение типа `T`, а прочитанный элемент имеет статический тип `Object`.
 
 ```mermaid
-graph LR
-    A["Список Integer"] -->|"входные данные"| B["Операция копирования"] -->|"место назначения"| C["Список Number"]
+flowchart LR
+    A["List&lt;Integer&gt;: источник"] -->|"читаем элементы по порядку"| B["Один generic-метод с двумя параметрами"]
+    B -->|"добавляем элементы через add"| C["Изменяемый List&lt;Number&gt;: назначение"]
 ```
 
 Примеры из JDK, следующие принципу PECS:
@@ -617,12 +709,30 @@ graph LR
         }
     }
 
+    // Назначение поддерживает add.
     List<Integer> ints = List.of(1, 2, 3);
     List<Number> nums = new ArrayList<>();
     transfer(ints, nums); // Integer extends Number, Number super Integer
 
 
-**Подводный камень:** если коллекция одновременно и producer, и consumer (и читаем, и пишем), wildcard не подойдёт — используйте точный тип `List<T>` без `?`.
+Существующие элементы одного `List<?>` можно и читать, и переставлять. Например, `Collections.reverse` принимает `List<?>`. В helper компилятор связывает чтение и запись с одним захваченным типом.
+
+    static void swapEnds(List<?> list) {
+        swapCaptured(list);
+    }
+
+    private static <E> void swapCaptured(List<E> list) {
+        if (list.size() < 2) return;
+        int last = list.size() - 1;
+        E first = list.get(0);
+        list.set(0, list.get(last));
+        list.set(last, first);
+    }
+
+    List<Integer> values = new ArrayList<>(List.of(1, 2, 3));
+    swapEnds(values); // [3, 2, 1]
+
+Для перестановки список должен поддерживать `set`. При добавлении нового `T` извне аргумент назначения должен принимать `T`, как в `List<? super T>`. Если API и возвращает элементы как `T`, и принимает произвольный входной `T` в тот же список, обе операции можно связать через `List<T>`. [JLS §5.1.10](https://docs.oracle.com/javase/specs/jls/se26/html/jls-5.html#jls-5.1.10)
 
 ## Q19. (!) Как дженерики работают с наследованием (инвариантность)?
 
@@ -662,24 +772,27 @@ List<? super String> contravariant = strings;    // OK — контравари�
 | **Инвариантность** | `F<A>` и `F<B>` не связаны вообще | `List<T>` | — |
 
 ```mermaid
-graph LR
-    A["List&lt;Integer&gt;"]
-    B["List&lt;Number&gt;"]
-    C["List&lt;Object&gt;"]
-    D["List&lt;? extends Number&gt;"]
-    E["List&lt;? super Integer&gt;"]
+flowchart TB
+    A["Даны ссылки на списки Integers и Numbers"] --> B["Integer является подтипом Number"]
+    B --> C["List&lt;Integer&gt; и List&lt;Number&gt;"]
+    B --> D["List&lt;? extends Integer&gt; и List&lt;? extends Number&gt;"]
+    B --> E["List&lt;? super Integer&gt; и List&lt;? super Number&gt;"]
+    C --> F["В каком направлении допустимо присваивание в каждой паре?"]
+    D --> F
+    E --> F
 ```
 
-**Подводный камень:** массивы в Java ковариантны (в отличие от дженериков), и за это приходится платить runtime-проверкой при каждой записи — а при нарушении прилетает `ArrayStoreException`. Именно из-за этой дыры дженерики сделали инвариантными:
+**Массивы.** Ковариантность разрешает использовать `String[]` через ссылку `Object[]`. При записи JVM проверяет фактический тип элемента массива. В следующем примере запись выбрасывает `ArrayStoreException`:
 
 
     Object[] array = new String[3]; // OK — массивы ковариантны
     array[0] = 42; // Компилируется, но ArrayStoreException в runtime!
 
+Между точными `List<Integer>` и `List<Number>` присваивание запрещено в обе стороны. Ссылку `List<? extends Integer>` можно присвоить переменной `List<? extends Number>`. Для нижних границ направление обратное: `List<? super Number>` можно присвоить переменной `List<? super Integer>`. Если список принимает любой `Number`, он принимает и `Integer`. [JLS §4.5.1](https://docs.oracle.com/javase/specs/jls/se26/html/jls-4.html#jls-4.5.1)
 
 ## Q21. (!) Что такое `Raw Type` и зачем избегать?
 
-**Raw Type** — generic-класс, использованный без аргумента типа: `List` вместо `List<String>`. Это не то же самое, что `List<Object>` — raw type отключает generic-проверки целиком, как будто дженериков нет. Существует только ради совместимости с кодом, написанным до Java 5.
+**Raw Type** – generic-класс, использованный без аргумента типа: `List` вместо `List<String>`. Это не то же самое, что `List<Object>` – через raw-ссылку исчезает гарантия о типе элементов, а некоторые операции сопровождаются unchecked-предупреждениями. Существует только ради совместимости с кодом, написанным до Java 5.
 
 ```java
 List rawList = new ArrayList();
@@ -687,6 +800,7 @@ rawList.add("hello");
 rawList.add(42);
 String s = (String) rawList.get(1);
 
+// Независимый фрагмент для проверки компиляции.
 List<String> typedList = new ArrayList<>();
 typedList.add("hello");
 typedList.add(42);
@@ -698,7 +812,7 @@ typedList.add(42);
 **Почему избегать raw types:**
 1. Теряется типобезопасность — ошибки обнаруживаются только в runtime
 2. Компилятор выдаёт предупреждения `unchecked`
-3. Присвоение raw type параметризованному типу отключает проверки: `List<String> list = rawList;` — компилируется с предупреждением, но опасно
+3. Присваивание `List<String> list = rawList;` даёт unchecked conversion. Добавление `list.add(42)` через типизированную ссылку компилятор отвергнет. Старый raw-алиас всё ещё может изменить тот же список.
 
 **Правило:** если тип не важен, используйте `<?>` вместо raw type: `List<?>` вместо `List`.
 
@@ -707,11 +821,13 @@ typedList.add(42);
 Да, скомпилируется — но с **предупреждениями** (unchecked warnings), а не ошибками. Компилятор сознательно не запрещает raw types ради обратной совместимости с кодом до Java 5; предупреждение — его способ сказать «так делать нежелательно»:
 
 ```java
+// javac -Xlint:unchecked, без -Werror.
 List list = new ArrayList();
 list.add("text");
 
 List<String> typed = list;
 String s = typed.get(0);
+// При отдельном повторе: list.set(0, 42) перед чтением.
 ```
 
 Присваивание raw-ссылки переменной `List<String>` даёт unchecked-предупреждение. В показанном запуске первый элемент действительно строка, поэтому чтение проходит.
@@ -719,21 +835,22 @@ String s = typed.get(0);
 
 Хотя обратная совместимость и стирание типов позволяют опускать параметры типа, это **плохая практика**. Всегда указывайте параметр типа или хотя бы `<?>`.
 
+При замене первого элемента на `42` через raw-ссылку чтение как `String` выбросит `ClassCastException`. `-Xlint:unchecked` показывает детали unchecked-вызова и преобразования. `-Xlint:rawtypes` отдельно диагностирует использование raw-типа. `-Werror` прерывает сборку при выданных предупреждениях.
+
 ## Q23. (!) Что такое `Bridge Methods` и зачем они в дженериках?
 
-**Bridge method** — синтетический (сгенерированный компилятором, отсутствующий в исходнике) метод, который чинит полиморфизм, сломанный стиранием типов. Проблема: после стирания сигнатура из generic-интерфейса и сигнатура вашей реализации перестают совпадать, и `@Override` уже не «цепляется». Bridge-метод восстанавливает совпадение. Разберём на примере.
+**Bridge method** компилятор генерирует для диспетчеризации по стёртому дескриптору. В исходнике `@Override` корректен: после подстановки `MyDate` в `Comparable<MyDate>` параметр `compareTo` имеет тип `MyDate`. В JVM интерфейсный вызов использует дескриптор с `Object`.
 
 ```java
-public interface Comparable<T> {
-    int compareTo(T other);
-}
-
-public class MyDate implements Comparable<MyDate> {
+record MyDate(long epochDay) implements Comparable<MyDate> {
     @Override
-    public int compareTo(MyDate other) { // сигнатура с MyDate
-        return this.date.compareTo(other.date);
+    public int compareTo(MyDate other) {
+        return Long.compare(epochDay, other.epochDay);
     }
 }
+
+Comparable<MyDate> earlier = new MyDate(10);
+int result = earlier.compareTo(new MyDate(20));
 ```
 
 После стирания `Comparable<T>` становится `Comparable` с методом `compareTo(Object)`. Но `MyDate` имеет `compareTo(MyDate)` — другая сигнатура! Компилятор генерирует **bridge-метод**:
@@ -745,13 +862,13 @@ public int compareTo(Object other) {
 }
 ```
 
-Можно обнаружить bridge-методы через рефлексию:
+Вызов через интерфейс возвращает `-1`. `javap -c -v` показывает `invokeinterface Comparable.compareTo:(Ljava/lang/Object;)I` у вызывающего кода и `ACC_BRIDGE, ACC_SYNTHETIC` у моста. Тот же метод можно найти через рефлексию. Сравнивайте имя, тип параметра и `isBridge()`:
 
 ```java
 for (Method m : MyDate.class.getDeclaredMethods()) {
     if (m.isBridge()) {
         System.out.println("Bridge: " + m);
-        // Bridge: public int MyDate.compareTo(Object)
+        // Bridge: public int MyDate.compareTo(java.lang.Object)
     }
 }
 ```
@@ -768,17 +885,24 @@ rawList.add(42);
 String s = strings.get(0);
 ```
 
-Heap pollution также возникает при использовании varargs с дженериками:
+Загрязнение возможно и через массив varargs. Сначала сравним его с отдельным примером представления массива через `Arrays.asList`:
+
+Представление массива само по себе не демонстрирует загрязнение. Изменения видны через обе ссылки.
 
 ```java
-@SafeVarargs // подавляет предупреждение
-static <T> List<T> asList(T... elements) {
-    // В объявлении тип T[]; реальный компонент массива зависит от вызова
-    return Arrays.asList(elements);
-}
+String[] names = {"Ana"};
+List<String> aliases = Arrays.asList(names);
+aliases.set(0, "Bo");
+System.out.println(names[0]); // Bo
+names[0] = "Cy";
+System.out.println(aliases.get(0)); // Cy
+
+Number[] numbers = new Integer[]{1};
+List<Number> backed = Arrays.asList(numbers);
+backed.set(0, 2.5); // ArrayStoreException: фактический массив имеет тип Integer[]
 ```
 
-Компилятор предупреждает о потенциальном heap pollution через `unchecked` warnings. Аннотация `@SafeVarargs` допустима только на `final`, `static` или `private` методах, где автор гарантирует безопасность.
+Загрязнение из Q25 устроено иначе. Фактический компонент `List[]` допускает запись `List.of(42)` через `Object[]`, а чтение элемента как `String` падает позднее. `@SafeVarargs` не меняет проверки JVM. Для передачи наружу представления массива нужно отдельно учитывать алиасы и контракт записи.
 
 ## Q25. Как работают дженерики с `varargs` (`T... args`)?
 
@@ -812,13 +936,29 @@ static void unsafe(List<String>... lists) {
     String value = lists[0].get(0); // ClassCastException
 }
 
-// Вызов toArray("a", "b") сам по себе не доказывает ошибку:
-// для аргументов String компилятор может передать String[].
+unsafe(List.of("ok")); // падает на чтении значения как String
 ```
+
+При вызове в fixed arity передаётся готовый массив. При varargs-вызове компилятор создаёт массив, и его компонент зависит от типа элемента, выведенного в этом месте. `@SafeVarargs` допустима на varargs-конструкторах, `static` и `final` varargs-методах, а с Java 9 и на `private` varargs-методах.
+
+```java
+static <T> T[] collect(T... values) {
+    return values;
+}
+
+static <T> T[] wrap(T value) {
+    return collect(value);
+}
+
+String[] direct = collect("a", "b"); // массив String[]
+String[] indirect = wrap("a");       // отдельный запуск: ClassCastException
+```
+
+Внутри показанного `wrap` компилятор создаёт `Object[]`, поскольку у его `T` нет явной границы. Тип результата внешнего вызова выводится как `String[]`, поэтому исключение возникает на внешнем `checkcast`. При прямом вызове с двумя строками создаётся `String[]`. [JLS §15.12.4.2](https://docs.oracle.com/javase/specs/jls/se26/html/jls-15.html#jls-15.12.4.2)
 
 ## Q26. Как дженерики работают в статических методах и полях?
 
-Ключевой момент: статика принадлежит классу, а параметр типа — экземпляру. **Статическое поле** не может использовать параметр типа класса, потому что поле одно на все экземпляры, а у `Box<String>` и `Box<Integer>` его тип был бы разным — противоречие:
+Параметр типа объявлен у класса и применяется при статической параметризации ссылки. В статическом контексте класса параметр этого класса использовать нельзя. Например, у `Box<String>` и `Box<Integer>` было бы одно общее статическое поле:
 
 ```java
 public class Box<T> {
@@ -840,7 +980,7 @@ public class Utils {
 
 ## Q27. (!) Можно ли использовать примитивы как generic-тип?
 
-**Нет.** Причина прямо вытекает из стирания: `T` превращается в `Object`, а примитивы (`int`, `double`) не наследуются от `Object` и в `Object`-переменную не помещаются. Поэтому вместо примитивов используют **классы-обёртки** (`Integer`, `Double`), а Java автоматически конвертирует туда-обратно (autoboxing):
+В Java 26 аргумент типа должен быть ссылочным типом или wildcard. Примитивы `int` и `double` использовать на этой позиции нельзя. Поэтому вместо примитивов используют **классы-обёртки** (`Integer`, `Double`), а Java автоматически конвертирует туда-обратно (autoboxing):
 
 ```java
 List<int> primitiveInts = new ArrayList<>();
@@ -850,12 +990,12 @@ Map<String, double> primitiveMap = new HashMap<>();
 Map<String, Double> map = new HashMap<>();
 ```
 
-**Компромисс — производительность:** autoboxing создаёт объект-обёртку на каждое значение, что увеличивает потребление памяти и нагрузку на GC. В горячих циклах и на больших объёмах данных это заметно. Для таких сценариев используйте специализированные API без боксинга:
+**Стоимость boxing.** boxing может добавлять аллокации, но создание новой обёртки на каждую операцию не гарантируется. Для boxing константных `int` из диапазона от −128 до 127 гарантирована идентичность объектов для одного значения. Фактическую стоимость проверяют на рабочей нагрузке. [JLS §5.1.7](https://docs.oracle.com/javase/specs/jls/se26/html/jls-5.html#jls-5.1.7) Для таких сценариев используйте специализированные API без боксинга:
 
 ```java
 // JDK — примитивные стримы без боксинга
-IntStream.range(0, 1000).sum();
-LongStream.of(1L, 2L, 3L).average();
+System.out.println(IntStream.range(0, 1000).sum()); // 499500
+System.out.println(LongStream.of(1L, 2L, 3L).average().orElseThrow()); // 2.0
 
 // Eclipse Collections, Trove — примитивные коллекции
 // IntArrayList, LongHashSet и т.д.
@@ -863,9 +1003,11 @@ LongStream.of(1L, 2L, 3L).average();
 
 Подробнее о примитивах и обёртках — в [вопросах по системе типов Java](java-types-interview.md).
 
+У Project Valhalla есть отдельная работа по расширению дженериков. В Java SE 26 прямой аргумент-примитив в `List<int>` по-прежнему запрещён. [JLS §4.5.1](https://docs.oracle.com/javase/specs/jls/se26/html/jls-4.html#jls-4.5.1)
+
 ## Q28. Можно ли создать массив generic-типа (`new T[]`)?
 
-**Нельзя:** `new T[]` не компилируется. Массив в runtime обязан знать тип своих элементов (он проверяет его при каждой записи), а `T` к этому моменту уже стёрт — JVM просто не знает, массив чего создавать. Есть три обходных пути:
+**Нельзя:** `new T[]` не компилируется. Массив в runtime обязан знать тип своих элементов (он проверяет его при каждой записи), а `T` к этому моменту уже стёрт – JVM просто не знает, массив чего создавать. Вот объявление для проверки:
 
 ```java
 class Box<T> {
@@ -876,23 +1018,31 @@ class Box<T> {
 **Разбор примера**
 
 ```java
-public class Box<T> {
-    // Обходной путь 1 — каст с подавлением предупреждения
-    @SuppressWarnings("unchecked")
-    private T[] uncheckedItems = (T[]) new Object[10]; // работает, но небезопасно
-
-    // Обходной путь 2 — через Class<T>
-    @SuppressWarnings("unchecked")
-    public static <T> T[] createArray(Class<T> type, int size) {
-        return (T[]) java.lang.reflect.Array.newInstance(type, size);
-    }
-
-    // Обходной путь 3 (рекомендуемый) — использовать List<T>
-    private List<T> items = new ArrayList<>();
+static <T> T[] createArray(IntFunction<T[]> factory, int size) {
+    return factory.apply(size);
 }
+
+String[] names = createArray(String[]::new, 10);
 ```
 
-**Рекомендация:** используйте `ArrayList<T>` вместо массивов generic-типов — это и безопаснее, и удобнее.
+Переданный конструктор создаёт массив нужного класса. Если API принимает `Class<T>`, отдельно проверьте, что это токен ссылочного типа.
+
+```java
+static <T> T[] createArray(Class<T> type, int size) {
+    if (type.isPrimitive()) {
+        throw new IllegalArgumentException("Reference component type required");
+    }
+    // Array.newInstance использует именно переданный ссылочный компонент.
+    @SuppressWarnings("unchecked")
+    T[] result = (T[]) java.lang.reflect.Array.newInstance(type, size);
+    return result;
+}
+
+String[] strings = createArray(String.class, 10);
+// Отдельный вызов: createArray(int.class, 10) даёт IllegalArgumentException.
+```
+
+`int.class` имеет статический тип `Class<Integer>`. Без проверки рефлексия создала бы `int[]`, и приведение к стёртому `Object[]` упало бы внутри метода. Приведение `(T[]) new Object[n]` тоже не меняет фактический класс массива. При неограниченном `T` ошибка может возникнуть у клиента, получающего `String[]`. При `T extends Number` к `Number[]` приводят уже внутри реализации. Если массив не входит в контракт, достаточно `List<T>`.
 
 ## Q29. Почему нельзя создать `List<String>[]`?
 
@@ -914,56 +1064,63 @@ String value = stringLists[0].get(0);
 List<List<String>> listOfLists = new ArrayList<>(); // безопасно
 ```
 
+Массив `List<?>[]` создать можно, поскольку тип элемента реифицируем. Разные параметризации допустимы, но общего обещания о типе содержимого нет.
+
+```java
+List<?>[] lists = new List<?>[2];
+lists[0] = List.of("Ana");
+lists[1] = List.of(42);
+Object value = lists[1].get(0);
+```
+
 ## Q30. Как получить `Class<T>` для generic-типа в runtime?
 
-Из-за стирания `T` сам по себе в runtime недоступен, поэтому информацию о типе нужно «протащить» через какой-то reifiable канал. Три рабочих подхода — от самого надёжного к самому гибкому:
-
-**1. Передать `Class<T>` явно (самый надёжный):** тип приходит как обычное значение-объект `Class`, никакой магии:
+Выберите, какие сведения о типе передать репозиторию при создании, чтобы один и тот же код мог читать одиночный объект и список объектов. JSON не содержит имён Java-классов.
 
 ```java
-public class Repository<T> {
-    private final Class<T> entityClass;
+record User(String name) {}
 
-    public Repository(Class<T> entityClass) {
-        this.entityClass = entityClass;
-    }
+String oneJson = """
+    {"name":"Ana"}
+    """;
+String manyJson = """
+    [{"name":"Ana"},{"name":"Bo"}]
+    """;
+// Repository<T>.deserialize(String json) возвращает T.
+// Какие данные о типе нужны для Repository<User> и Repository<List<User>>?
+```
 
-    public T deserialize(String json) {
-        return objectMapper.readValue(json, entityClass);
+**Отдельный класс.** `Class<User>` можно передать обычным аргументом. В Jackson 2.20.0 вызов `readValue` для строки объявляет checked-исключение.
+
+```java
+record User(String name) {}
+
+record Repository<T>(ObjectMapper mapper, Class<T> entityClass) {
+    T deserialize(String json) throws JsonProcessingException {
+        return mapper.readValue(json, entityClass);
     }
 }
 
-var repo = new Repository<>(User.class);
+var mapper = new ObjectMapper();
+var repo = new Repository<>(mapper, User.class);
+User user = repo.deserialize("{\"name\":\"Ana\"}");
 ```
 
-**2. Рефлексия через подкласс:** аргумент типа, зашитый в `extends`, сохраняется в метаданных класса (см. Q8) и достаётся рефлексией:
+**Вложенный тип.** `List<User>` описывает `ParameterizedType`, который нельзя привести к `Class<List<User>>`. Jackson принимает `TypeReference<List<User>>`, а Spring для типизированного вызова принимает `ParameterizedTypeReference<List<User>>` (Q33).
 
 ```java
-public abstract class AbstractRepository<T> {
-    private final Class<T> entityClass;
+String manyJson = "[{\"name\":\"Ana\"},{\"name\":\"Bo\"}]";
+var token = new TypeReference<List<User>>() {};
+Type listType = token.getType();
+System.out.println(listType instanceof ParameterizedType); // true
+List<User> users = mapper.readValue(manyJson, token);
 
-    @SuppressWarnings("unchecked")
-    protected AbstractRepository() {
-        ParameterizedType pt = (ParameterizedType) getClass().getGenericSuperclass();
-        this.entityClass = (Class<T>) pt.getActualTypeArguments()[0];
-    }
-}
-
-// Тип User сохраняется в метаданных UserRepository.class
-public class UserRepository extends AbstractRepository<User> { }
-```
-
-**3. TypeReference (Jackson) / ParameterizedTypeReference (Spring):** тот же приём из подхода 2, но через анонимный подкласс — позволяет передать даже вложенный тип вроде `List<User>` (см. Q33):
-
-```java
-// Jackson
-List<User> users = objectMapper.readValue(json,
-    new TypeReference<List<User>>() {});
-
-// Spring RestTemplate
-List<User> users = restTemplate.exchange(url, HttpMethod.GET, null,
+// RestTemplate: тип ответа передаётся явно
+List<User> remoteUsers = restTemplate.exchange(url, HttpMethod.GET, null,
     new ParameterizedTypeReference<List<User>>() {}).getBody();
 ```
+
+Метаданные класса `UserRepository extends AbstractRepository<User>` содержат `User.class` в первом аргументе прямого generic-суперкласса. Если `AuditedUserRepository extends UserRepository`, его прямой суперкласс представлен обычным `Class`. Если прямой аргумент равен `List<User>`, он представлен `ParameterizedType`. Алгоритм, который без проверки приводит прямой суперкласс к `ParameterizedType`, а его первый аргумент к `Class`, не обслуживает эти два случая. Явный токен снимает зависимость от формы иерархии.
 
 ## Q31. Что такое `@SuppressWarnings("unchecked")` и когда использовать?
 
@@ -976,27 +1133,27 @@ List<String> unsuppressed = (List<String>) someObject;
 List<String> list = (List<String>) someObject;
 ```
 
-**Когда допустимо использовать:**
-- Приведение из raw type при работе с legacy API
-- `(T[]) new Object[n]` — внутри generic-класса
-- Десериализация с известным типом
-- Framework-код (Spring, Jackson) где приведение неизбежно
+Подавляйте предупреждение локально, когда инвариант можно сформулировать и проверить. Сам переход от raw API или сам вызов десериализатора о соблюдении инварианта ничего не говорит.
 
-**Рекомендации:**
-1. Применяйте на **минимальной области** — на переменную, не на весь метод или класс
-2. **Всегда** добавляйте комментарий, объясняющий безопасность приведения
-3. По возможности рефакторьте код, чтобы убрать необходимость в подавлении
+Если результат должен иметь один ссылочный runtime-класс, вызов `targetClass.cast(result)` проверяет его без unchecked cast. Для списка с известным типом элементов можно проверить вход и сформировать отдельную копию.
 
 ```java
-@SuppressWarnings("unchecked") // безопасно: deserialize всегда возвращает T для данного Class<T>
-T result = (T) deserializer.deserialize(data, targetClass);
+static <T> List<T> copyChecked(List<?> source, Class<T> type) {
+    List<T> result = new ArrayList<>(source.size());
+    for (Object item : source) {
+        result.add(type.cast(item)); // null сохраняется
+    }
+    return result;
+}
 ```
 
-## Q32. Как сериализовать объекты с generic-полями?
+Несовместимый ненулевой элемент приводит к `ClassCastException`. Изменение исходного списка через старый raw-алиас после копирования не подменяет элементы копии. Гарантия относится к классу каждого элемента, а не к вложенной параметризации, мутабельности самого элемента или конкурентному изменению списка при обходе. Пример локального подавления с проверкой фактического класса массива приведён в Q28.
 
-Сериализация (объект → JSON) проблем не вызывает: библиотека видит реальные объекты и их классы. Сложность — в десериализации (JSON → объект): по JSON-строке нельзя восстановить, что внутри `Wrapper` лежал именно `User`, ведь `T` стёрт. Решение — явно передать тип через Super Type Token (Q33).
+## Q32. Как записать и прочитать `Wrapper<User>`, восстановив тип поля `data`?
 
-**Исходная модель и сериализация**
+<a id="q32-как-сериализовать-объекты-с-generic-полями"></a>
+
+**Исходная модель и задача**
 
 ```java
 class Wrapper<T> {
@@ -1004,34 +1161,56 @@ class Wrapper<T> {
     public String metadata;
 }
 
+record User(String name) {}
+
 Wrapper<User> original = new Wrapper<>();
-original.data = user;
-String json = objectMapper.writeValueAsString(original);
+original.data = new User("Ana");
+original.metadata = "import";
+
+// Запишите original как JSON и прочитайте его обратно.
+// Десериализованное data должно быть экземпляром User.
+// Jackson 2.20.0, стандартное отображение свойств, без имён Java-типов в JSON.
 ```
 
 **Разбор примера**
 
+У стандартного `ObjectMapper` для показанной модели `writeValueAsString` сериализует поля обёртки и фактический объект `User`. Получается JSON `{"data":{"name":"Ana"},"metadata":"import"}`, если показать свойства в порядке `data`, затем `metadata`. Выбор сериализатора зависит от модели и настройки mapper, например от явного статического типа или пользовательского сериализатора.
+
 ```java
-Wrapper<User> wrapper = objectMapper.readValue(json,
+var mapper = new ObjectMapper();
+String json = mapper.writeValueAsString(original);
+Wrapper<User> restored = mapper.readValue(json,
     new TypeReference<Wrapper<User>>() {});
+
+System.out.println(restored.data.name()); // Ana
+System.out.println(restored.metadata);    // import
+
+Wrapper<?> raw = mapper.readValue(json, Wrapper.class);
+System.out.println(raw.data.getClass());  // class java.util.LinkedHashMap
 ```
 
-**Gson — `TypeToken`:**
+Фрагмент с Jackson выполняется в методе с `throws JsonProcessingException` или обработкой этого исключения. Тип локальной переменной слева не передаётся mapper. Один `Wrapper.class` оставляет параметр `T` без подстановки, а один `User.class` запросил бы объект пользователя в корне JSON. Для абстрактного `User` отдельно нужен контракт выбора конкретного подтипа.
+
+**Gson 2.14.0.** Тот же сценарий с другим mapper.
 
 ```java
+var gson = new Gson();
+String gsonJson = gson.toJson(original);
 Type type = new TypeToken<Wrapper<User>>() {}.getType();
-Wrapper<User> wrapper = gson.fromJson(json, type);
+Wrapper<User> gsonRestored = gson.fromJson(gsonJson, type);
+System.out.println(gsonRestored.data.name()); // Ana
 ```
 
-**Общий принцип:** и `TypeReference`, и `TypeToken` используют приём Super Type Token (Q33), чтобы сохранить информацию о generic-типе.
+Обе библиотеки принимают описание полной параметризации через super type token (Q33). [Jackson ObjectMapper](https://github.com/FasterXML/jackson-databind/blob/jackson-databind-2.20.0/src/main/java/com/fasterxml/jackson/databind/ObjectMapper.java) · [Gson TypeToken](https://github.com/google/gson/blob/gson-parent-2.14.0/gson/src/main/java/com/google/gson/reflect/TypeToken.java)
 
 ## Q33. (!) Что такое `Super Type Token` и как это используется?
 
-**Super Type Token** — приём, позволяющий «протащить» полный generic-тип (включая вложенный, как `Map<String, List<Integer>>`) в runtime в обход стирания. Идея: стирается тип переменной, но не аргумент типа, зашитый в `extends` суперкласса (см. Q8). Создав анонимный подкласс `new TypeReference<...>() {}`, мы фиксируем нужный тип в его сигнатуре и затем достаём рефлексией.
+**Super Type Token** передаёт параметризованный тип в runtime через метаданные объявления. У анонимного подкласса `new TypeReference<Map<String, List<Integer>>>() {}` его generic-суперкласс содержит и тип ключей, и вложенный тип значений. Это один из способов сохранить необходимый `Type` (см. Q8 об объявлениях полей и методов).
 
 ```java
 String json = "{\"group\":[1,2,3]}";
 Map<String, List<Integer>> result;
+// Jackson 2.20.0, стандартный ObjectMapper.
 // Заполните result данными из json, сохранив тип элементов списка.
 ```
 
@@ -1056,7 +1235,16 @@ System.out.println(ref.getType());
 // java.util.Map<java.lang.String, java.util.List<java.lang.Integer>>
 ```
 
-В примере с JSON можно передать Jackson его собственный `TypeReference<Map<String, List<Integer>>>` через `new com.fasterxml.jackson.core.type.TypeReference<Map<String, List<Integer>>>() {}` в `objectMapper.readValue(json, ...)`. Так десериализатор получает и тип карты, и тип её значений.
+Минимальный учебный `TypeReference` выше рассчитан на прямой параметризованный подкласс. Для JSON используйте библиотечный токен. В Jackson 2.20.0 такой вызов в методе с `throws JsonProcessingException` восстанавливает и карту, и список чисел.
+
+```java
+var mapper = new ObjectMapper();
+Map<String, List<Integer>> result = mapper.readValue(json,
+    new com.fasterxml.jackson.core.type.TypeReference<Map<String, List<Integer>>>() {});
+System.out.println(result.get("group").get(0).getClass()); // class java.lang.Integer
+```
+
+Если внутри generic-метода создать Jackson-токен `new TypeReference<List<T>>() {}`, его метаданные содержат переменную типа `T`, а не аргумент конкретного вызова. Gson 2.14.0 по умолчанию отклоняет такой `new TypeToken<List<T>>() {}` с `IllegalArgumentException`. Конкретный токен можно передать с места вызова, где известен `User`, или собрать тип из `User.class` через `TypeFactory.constructCollectionType` в Jackson либо `TypeToken.getParameterized` в Gson. [Jackson TypeReference](https://github.com/FasterXML/jackson-core/blob/jackson-core-2.20.0/src/main/java/com/fasterxml/jackson/core/type/TypeReference.java) · [Gson TypeToken](https://github.com/google/gson/blob/gson-parent-2.14.0/gson/src/main/java/com/google/gson/reflect/TypeToken.java)
 
 **Где используется:**
 - **Jackson:** `new TypeReference<List<User>>() {}` для десериализации
@@ -1070,6 +1258,7 @@ System.out.println(ref.getType());
 Для ссылки типа `Object` проверка `instanceof List<String>` запрещена: в runtime нельзя отличить `List<String>` от `List<Integer>`. Можно проверить реифицируемый тип, например `List<?>`, raw `List` или конкретный класс. Начиная с Java 16 проверка нереифицируемого типа допустима в отдельных случаях, когда статический тип выражения уже делает приведение безопасным; она не проверяет тип элементов в runtime.
 
 ```java
+// Java 26. Каждую проверку оцениваем независимо.
 Object obj = new ArrayList<String>();
 
 if (obj instanceof List<String>) { }
@@ -1086,22 +1275,25 @@ List<Integer> integers = new ArrayList<>();
 boolean arrayList = integers instanceof ArrayList<Integer>;
 ```
 
-Если нужно проверить тип элементов, приходится делать это явно:
+Если нужно проверить тип самих элементов, обходите список явно. В этом примере любой несовместимый элемент или `null` отклоняет весь вход:
 
 ```java
 public static <T> List<T> checkedList(List<?> raw, Class<T> type) {
     List<T> result = new ArrayList<>();
     for (Object item : raw) {
-        if (type.isInstance(item)) {
-            result.add(type.cast(item));
+        if (!type.isInstance(item)) {
+            throw new IllegalArgumentException("Unexpected element: " + item);
         }
+        result.add(type.cast(item));
     }
     return result;
 }
-// Или использовать Collections.checkedList для runtime-проверок
+// checkedList(List.of("x", 42), String.class) выбрасывает IllegalArgumentException.
 ```
 
-Последняя проверка допустима с Java 16. У выражения уже есть статический тип `List<Integer>`, поэтому в рантайме достаточно проверить класс `ArrayList`. [JLS §15.20.2](https://docs.oracle.com/javase/specs/jls/se26/html/jls-15.html#jls-15.20.2)
+Проверка `integers instanceof ArrayList<Integer>` из первой вставки допустима с Java 16. У выражения уже есть статический тип `List<Integer>`, поэтому в рантайме достаточно проверить класс `ArrayList`. [JLS §15.20.2](https://docs.oracle.com/javase/specs/jls/se26/html/jls-15.html#jls-15.20.2)
+
+`Collections.checkedList` проверяет новые записи через обёртку. Уже находящиеся в исходном списке значения она не проверяет. Записи по старому алиасу в обход обёртки также не проверяются.
 
 ## Q35. Как `var` с Java 10 влияет на типы дженериков?
 
@@ -1117,19 +1309,30 @@ var map = Map.of("key", 1);
 В первом объявлении тип переменной — `ArrayList<String>`, во втором — `Map<String, Integer>`. `var` фиксирует статический тип по выражению справа.
 
 
-`var` не стирает generic-информацию — компилятор выводит полный параметризованный тип. Но `var` нельзя использовать для полей класса, параметров методов и возвращаемых типов.
+`var list = new ArrayList<>()` выводит `ArrayList<Object>`: у diamond здесь нет целевого типа вроде `List<String>`. Если у инициализатора есть захваченная переменная типа, как у `source` типа `List<? extends Number>` в `var alias = source`, правило для `var` применяет восходящую проекцию. В этом примере `alias` имеет тип `List<? extends Number>`. `var` применим к локальным переменным, а с Java 11 допускается в списке параметров лямбды, например `(var name) -> name.length()` в контексте `ToIntFunction<String>`. Для поля, параметра метода или возвращаемого типа `var` не подходит. [JLS §14.4.1](https://docs.oracle.com/javase/specs/jls/se26/html/jls-14.html#jls-14.4.1)
+
+Отдельное изменение Java 17: sealed-иерархию можно сочетать с параметрами типов. `sealed` ограничивает набор реализаций, а `T` связывает успешный результат с типом значения.
+
+```java
+sealed interface Result<T> permits Success, Failure {}
+record Success<T>(T value) implements Result<T> {}
+record Failure<T>(String message) implements Result<T> {}
+
+Result<String> result = new Success<>("Ana");
+```
 
 ## Q36. (!) В чём разница между `? extends T` и `? super T`? Когда что выбирать?
 
 `? extends T` (upper bounded) — «тип `T` или его подтип», из такой коллекции безопасно читать. `? super T` (lower bounded) — «тип `T` или его супертип», в такую коллекцию безопасно писать. Выбор между ними определяет принцип **PECS** (`Producer Extends, Consumer Super`): смотрите, чем коллекция является для вашего метода — источником (читаем → extends) или приёмником (пишем → super).
 
 ```java
+// Назначение содержит три элемента и поддерживает замену через set.
 List<Number> dest = new ArrayList<>(List.of(0, 0, 0));
 List<Integer> src = List.of(1, 2, 3);
 Collections.copy(dest, src);
 ```
 
-В сигнатуре `copy(List<? super T> dest, List<? extends T> src)` источник выдаёт значения, а назначение принимает их. В примере `dest` уже содержит три элемента и поддерживает `set`, поэтому после вызова он содержит `[1, 2, 3]`. Если заменить его пустым `ArrayList`, вызов по-прежнему скомпилируется, но выбросит `IndexOutOfBoundsException`. `copy` заменяет существующие элементы без расширения списка. [Collections.copy](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Collections.html#copy(java.util.List,java.util.List))
+В сигнатуре `copy(List<? super T> dest, List<? extends T> src)` источник выдаёт значения, а назначение принимает их. В примере `dest` уже содержит три элемента и поддерживает `set`, поэтому после вызова он содержит `[1, 2, 3]`. Если заменить его на `new ArrayList<Number>(3)` с ёмкостью 3 и размером 0, вызов по-прежнему скомпилируется, но выбросит `IndexOutOfBoundsException`. `copy` заменяет существующие элементы без расширения списка. Если задача состоит в дописывании, нужен `dest.addAll(src)` для назначения с поддержкой `addAll` либо цикл с `add` для назначения с поддержкой `add`. [Collections.copy](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Collections.html#copy(java.util.List,java.util.List))
 
 ```java
 // ? extends T — из этой коллекции ЧИТАЕМ (producer)
@@ -1150,30 +1353,37 @@ static void addNumbers(List<? super Integer> list) {
 // Работает с List<Integer>, List<Number>, List<Object>
 ```
 
-**Правило PECS в одном примере:**
+**Правило PECS на примере стека.** `ArrayDeque` в этой реализации не принимает `null`.
+
 ```java
-// Generic stack с PECS
 class Stack<E> {
-    // pushAll — src = producer, используем extends
-    void pushAll(Iterable<? extends E> src) {
-        for (E e : src) push(e);
+    private final Deque<E> elements = new ArrayDeque<>();
+
+    void pushAll(Iterable<? extends E> source) {
+        for (E element : source) {
+            elements.push(element);
+        }
     }
 
-    // popAll — dst = consumer, используем super
-    void popAll(Collection<? super E> dst) {
-        while (!isEmpty()) dst.add(pop());
+    void popAll(Collection<? super E> destination) {
+        while (!elements.isEmpty()) {
+            destination.add(elements.pop());
+        }
     }
 }
 
 Stack<Number> stack = new Stack<>();
-stack.pushAll(List.of(1, 2, 3));        // List<Integer> extends Number ✅
+stack.pushAll(List.of(1, 2, 3));
 Collection<Object> dest = new ArrayList<>();
-stack.popAll(dest);                      // Collection<Object> super Number ✅
+stack.popAll(dest);
+System.out.println(dest); // [3, 2, 1]
 ```
+
+Назначение должно принимать все переданные элементы. При отказе `add` текущее значение уже удалено из стека вызовом `pop()`, а предыдущие добавления не откатываются.
 
 ## Q37. (!) Как работает `Type Erasure` на практике и какие проблемы создаёт?
 
-`Type Erasure` — удаление generic-информации при компиляции: каждый параметр типа заменяется на свою верхнюю границу (`Object`, если границы нет, иначе — первый bound). Дальше важны не столько детали процесса, сколько его последствия — что из-за стирания становится невозможным. Их и спрашивают на собеседовании.
+При `Type Erasure` параметр типа отображается в стирание первой границы либо в `Object`, если явной границы нет. Generic-метаданные объявления могут сохраниться отдельно от дескриптора (Q8).
 
 ```java
 public class Pair<A, B> {
@@ -1203,12 +1413,12 @@ void process(List<Integer> list) { } // ОШИБКА КОМПИЛЯЦИИ — er
 T[] arr = new T[10]; // ОШИБКА — обходной путь через рефлексию
 
 // 4. Исключения нельзя параметризовать
-// class MyException<T> extends Exception { } // нельзя catch (MyException<String> e)
+// Само объявление generic-подкласса Throwable запрещено.
+// class MyException<T> extends Exception { }
 
 // Получение типа в runtime — через Class<T>
 class TypeSafeContainer<T> {
     private final Class<T> type;
-    private T value;
 
     TypeSafeContainer(Class<T> type) { this.type = type; }
 
@@ -1218,6 +1428,8 @@ class TypeSafeContainer<T> {
 }
 
 TypeSafeContainer<String> c = new TypeSafeContainer<>(String.class);
+System.out.println(c.getValue("Ana")); // Ana
+// Отдельный вызов: c.getValue(42) сразу выбрасывает ClassCastException.
 ```
 
 ## Q38. Что такое generic-методы и как компилятор выводит тип?
@@ -1226,7 +1438,7 @@ Generic-метод объявляет собственные параметры 
 
 ```java
 class CollectionExamples {
-    public static <T extends Comparable<T>> T max(List<T> list) {
+    public static <T extends Comparable<? super T>> T max(List<T> list) {
         return list.stream().max(Comparator.naturalOrder()).orElseThrow();
     }
 
@@ -1243,23 +1455,27 @@ Integer maxInt = CollectionExamples.max(List.of(3, 1, 4, 1, 5));
 List<String> empty = Collections.<String>emptyList();
 ```
 
+`max` ожидает непустой список без `null`. Для пустого потока `orElseThrow()` выбрасывает `NoSuchElementException`.
+
 **Type inference (вывод типа):**
 ```java
-// Java 8+ — target type inference
+// Diamond с типом назначения доступен с Java 7
 List<String> list = new ArrayList<>(); // T выводится из List<String>
 
-// Java 8 — inference через chain
+// Stream и вывод типов в цепочке доступны с Java 8; List.of требует Java 9+
 Map<String, List<Integer>> complex = Stream.of("a", "b")
     .collect(Collectors.toMap(
         s -> s,
         s -> List.of(s.length()) // компилятор выводит List<Integer>
     ));
 
-// Иногда нужна подсказка
+// Stream.toList() доступен с Java 16
 List<Object> mixed = Stream.of("str", 42)
-    .<Object>map(x -> x) // явный тип для разрешения неоднозначности
+    .<Object>map(x -> x) // тип элемента следующего Stream теперь Object
     .toList();
 ```
+
+Смешанные аргументы `Stream.of("str", 42)` сами по себе допустимы. Явный аргумент типа у `map` фиксирует `Stream<Object>` перед вызовом `toList()`, чтобы результат имел тип `List<Object>`.
 
 ## Q39. Что такое `Comparable<T>` vs `Comparator<T>` с точки зрения дженериков?
 
@@ -1271,53 +1487,79 @@ record Version(int major, int minor, int patch) {}
 List<Version> versions = List.of(
     new Version(2, 1, 0), new Version(1, 5, 0), new Version(2, 0, 3)
 );
-// Естественный порядок: major, minor, patch по возрастанию.
-// Порядок для отчёта: major по возрастанию, затем minor по убыванию.
+// Два независимых запуска, каждый сортирует изменяемую копию versions.
+// 1. Можно дополнить объявление Version. Задайте естественный порядок
+//    по major, затем minor, затем patch. Все три ключа по возрастанию.
+// 2. Version оставляем как показано. Только для отчёта сортируем
+//    по major по возрастанию, при равенстве по minor по убыванию.
+// Как задать оба порядка и какие последовательности получатся?
 ```
 
 **Разбор примера**
 
+В первом запуске дополните объявление `Version` естественным порядком. В этом запуске исходный список создаётся уже с дополненным типом.
+
 ```java
-// Comparable — класс "знает" как себя сравнивать
-class Version implements Comparable<Version> {
-    final int major, minor, patch;
-
-    Version(int major, int minor, int patch) {
-        this.major = major; this.minor = minor; this.patch = patch;
-    }
-
+record Version(int major, int minor, int patch) implements Comparable<Version> {
     @Override
     public int compareTo(Version other) {
-        // Comparator.comparingInt используется для цепочки сравнений
-        return Comparator.comparingInt((Version v) -> v.major)
-            .thenComparingInt(v -> v.minor)
-            .thenComparingInt(v -> v.patch)
+        return Comparator.comparingInt(Version::major)
+            .thenComparingInt(Version::minor)
+            .thenComparingInt(Version::patch)
             .compare(this, other);
     }
 }
 
-// Generic-ограничение: T extends Comparable<T> — T умеет сравнивать себя с T
+List<Version> versions = List.of(
+    new Version(2, 1, 0), new Version(1, 5, 0), new Version(2, 0, 3)
+);
+List<Version> natural = new ArrayList<>(versions);
+natural.sort(null);
+```
+
+Результат по возрастанию: `1.5.0, 2.0.3, 2.1.0`. Во втором запуске используйте исходный `record Version` и исходный список из условия.
+
+```java
+Comparator<Version> byMinorDescending =
+    Comparator.comparingInt(Version::minor).reversed();
+Comparator<Version> forReport =
+    Comparator.comparingInt(Version::major).thenComparing(byMinorDescending);
+
+List<Version> report = new ArrayList<>(versions);
+report.sort(forReport);
+```
+
+`forReport` даёт `1.5.0, 2.1.0, 2.0.3`. При равных `major` и `minor` стабильная сортировка сохраняет порядок этих элементов из списка. Вызов `sort(null)` на изменяемой копии показанного списка с исходным `record` выбрасывает `ClassCastException`.
+
+```java
 static <T extends Comparable<T>> T min(T a, T b) {
     return a.compareTo(b) <= 0 ? a : b;
 }
 
-// Более гибкое ограничение: T extends Comparable<? super T>
-// Позволяет использовать Comparable, объявленный в суперклассе
-static <T extends Comparable<? super T>> void sort(List<T> list) {
+static <T extends Comparable<? super T>> void sortByNaturalOrder(List<T> list) {
     list.sort(Comparator.naturalOrder());
 }
 
-// Comparator — функциональный интерфейс, поддерживает композицию
-Comparator<Version> byMajor = Comparator.comparingInt(v -> v.major);
-Comparator<Version> byMinorDesc = Comparator.<Version, Integer>comparing(v -> v.minor)
-    .reversed();
-Comparator<Version> compound = byMajor.thenComparing(byMinorDesc);
+class Parent implements Comparable<Parent> {
+    private final int rank;
 
-List<Version> versions = new ArrayList<>(List.of(
-    new Version(2, 1, 0), new Version(1, 5, 0), new Version(2, 0, 3)
-));
-versions.sort(compound);
+    Parent(int rank) { this.rank = rank; }
+
+    @Override
+    public int compareTo(Parent other) {
+        return Integer.compare(rank, other.rank);
+    }
+}
+
+final class Child extends Parent {
+    Child(int rank) { super(rank); }
+}
+
+List<Child> children = new ArrayList<>(List.of(new Child(2), new Child(1)));
+sortByNaturalOrder(children);
 ```
+
+`Child` наследует `Comparable<Parent>`. Граница `Comparable<? super T>` принимает такой тип, поскольку метод `compareTo(Parent)` принимает и `Child`. [List.sort](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/List.html#sort(java.util.Comparator))
 
 **Ключевая разница с generic-точки зрения:**
 
@@ -1338,7 +1580,7 @@ versions.sort(compound);
 Бонус по сравнению с `List<Object>`: `<?>` принимает `List<String>`, `List<Integer>` и любой другой, тогда как `List<Object>` из-за инвариантности (Q19) — только буквально `List<Object>`.
 
 ```java
-void printAll(List<?> list) {
+static void printAll(List<?> list) {
     for (Object obj : list) {
         System.out.println(obj);
     }
@@ -1348,24 +1590,32 @@ printAll(List.of(1, 2, 3));
 printAll(List.of("a", "b"));
 printAll(List.of(1.0, 2.0));
 
-static <T> boolean isHomogeneous(List<?> list) {
+// Пустой список даёт true, любое значение null даёт false.
+// Иначе сравниваем точные runtime-классы всех элементов.
+static boolean isHomogeneous(List<?> list) {
     if (list.isEmpty()) return true;
-    Class<?> type = list.get(0).getClass();
-    return list.stream().allMatch(e -> e.getClass() == type);
+    Object first = list.get(0);
+    if (first == null) return false;
+
+    Class<?> type = first.getClass();
+    return list.stream().allMatch(element -> element != null
+        && element.getClass() == type);
 }
 
 List<Integer> ints = List.of(1, 2, 3);
-List<Object> objs = ints;
 List<?> wild = ints;
+
+// Независимая строка для проверки компиляции:
+// List<Object> objs = ints;
 ```
 
 **Сравнение трёх форм wildcards:**
 
 ```java
-// 1. <?> — unbounded: только читать как Object, не добавлять
+// 1. <?> – unbounded: читать как Object, нельзя добавить произвольный ненулевой объект
 void print(List<?> list) { list.forEach(System.out::println); }
 
-// 2. <? extends T> — upper bounded: читать как T, не добавлять (Producer Extends)
+// 2. <? extends T> – upper bounded: читать как T, нельзя добавить произвольное ненулевое значение
 double sum(List<? extends Number> list) {
     return list.stream().mapToDouble(Number::doubleValue).sum();
 }
@@ -1375,6 +1625,8 @@ void fill(List<? super Integer> list, int count) {
     for (int i = 0; i < count; i++) list.add(i);
 }
 ```
+
+При поддержке изменения списка можно удалять элементы или переставлять их с захватом типа (Q18). `isHomogeneous` сравнивает runtime-классы элементов и не восстанавливает generic-аргумент списка.
 
 ---
 
