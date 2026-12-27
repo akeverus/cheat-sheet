@@ -735,14 +735,37 @@ fun interface Transformer<T, R> {
 val upper: Transformer<String, String> = Transformer { it.uppercase() }
 ```
 
-| Аспект | `Java` SAM-интерфейс | `Kotlin` `fun interface` |
+| Аспект | Java SAM-интерфейс | Kotlin `fun interface` |
 |---|---|---|
-| SAM-conversion из `Kotlin` | Да (всегда) | Да (с `Kotlin` 1.4) |
-| SAM-conversion из `Java` | Да (через лямбду `Java`) | Да |
-| Обычный `interface` без `fun` | N/A | SAM-conversion **не** работает |
-| Несколько абстрактных методов | N/A – не SAM | Ошибка компиляции при `fun` |
+| Лямбда в Kotlin | Поддерживается для Java SAM | Поддерживается начиная с Kotlin 1.4 |
+| Лямбда в Java | Поддерживается для Java SAM | Поддерживается, если сгенерированный JVM-интерфейс функционален по правилам Java |
+| Объявление интерфейса | `@FunctionalInterface` просит компилятор проверить контракт | Ключевое слово `fun` включает SAM-конверсию в Kotlin |
+| Несколько независимых абстрактных контрактов | Интерфейс перестаёт быть функциональным | Компилятор Kotlin отклоняет такой `fun interface` |
 
-В примере Kotlin может создать `Transformer` лямбдой. Для `PlainTransformer` в Kotlin нужен, например, `object : PlainTransformer { override fun apply(input: String) = input.uppercase() }`. Java видит оба интерфейса с одним абстрактным методом и принимает лямбду для обоих. Для Java общий критерий учитывает, в частности, abstract-методы, совместимые с публичными методами `Object`, и исключает sealed-интерфейсы.
+В примере Kotlin может создать `Transformer` лямбдой. Для `PlainTransformer` в Kotlin нужен, например, `object : PlainTransformer { override fun apply(input: String) = input.uppercase() }`. Java видит оба интерфейса с одним абстрактным методом и принимает лямбду для обоих.
+
+По JLS §9.8 Java исключает `sealed`-интерфейсы и отбрасывает при проверке абстрактные методы с той же сигнатурой, что у публичного экземплярного метода `Object`. Среди оставшихся абстрактных методов должен быть метод, чья сигнатура является подсигнатурой сигнатур всех этих методов и чей тип результата подставим вместо их типов результата. Поэтому декларации одного контракта, унаследованные от нескольких интерфейсов, могут вместе образовать SAM. Например, интерфейс Java с `void run()` и `boolean equals(Object other)` подходит для лямбды, поскольку `equals` исключается из проверки.
+
+Проверь отдельно, как на Java-клиента влияет реализация метода в Kotlin. Скомпилируй этот интерфейс в двух каталогах Kotlin/JVM 2.4.10 с `-jvm-target 17`. В первом прогони `-jvm-default=enable`, во втором `-jvm-default=disable`.
+
+```kotlin
+fun interface WithDefault {
+    fun run(): String
+    fun label(): String = "task"
+}
+```
+
+Для каждого каталога посмотри `javap` и попробуй собрать Java-клиента с `javac --release 21`.
+
+```java
+class Client {
+    WithDefault task = () -> "ok";
+}
+```
+
+С `enable` метод `label()` имеет JVM-реализацию по умолчанию, и Java-лямбда компилируется. С `disable` реализация попадает в `WithDefault.DefaultImpls`, а сам `label()` остаётся абстрактным методом интерфейса. У Java-клиента тогда два независимых абстрактных контракта, и та же лямбда отвергается.
+
+[JLS 21 §9.8](https://docs.oracle.com/javase/specs/jls/se21/html/jls-9.html#jls-9.8) · [Генерация JVM default-методов в Kotlin](https://kotlinlang.org/docs/interfaces.html#jvm-default-method-generation-for-interface-functions)
 
 <a id="q14"></a>
 
@@ -843,7 +866,7 @@ NamesKt.readOnly().add("Lin");
 System.out.println(NamesKt.mutable());
 ```
 
-Суть в одном факте: разделение на read-only и mutable существует только в системе типов `Kotlin` на этапе компиляции, а в байткоде остаётся один и тот же `java.util.List`. `Kotlin` даёт два интерфейса – read-only (`List`, `Set`, `Map`) без мутирующих методов и `Mutable*` с ними, – но обе пары интерфейсов отображаются на соответствующие интерфейсы `java.util`. Из-за этого граница между языками теряет информацию о мутабельности, и отсюда растут все подводные камни ниже.
+В исходнике Kotlin `List<T>` задаёт API для чтения, а `MutableList<T>` добавляет операции изменения. На JVM оба типа отображаются на `java.util.List`, поэтому Java видит у обеих функций из вводной возвращаемый тип `List<String>`. Для `Set` и `Map` действует такое же отображение соответствующих пар типов на интерфейсы `java.util`.
 
 ```mermaid
 graph TD
@@ -882,7 +905,23 @@ List<String> mutable = MyKt.getMutableNames();
 mutable.add("Charlie");      // OK
 ```
 
-> **Частая ошибка на собеседованиях:** считать, что `Kotlin` read-only коллекции immutable. Они не immutable – просто интерфейс не содержит мутирующих методов. Под капотом может быть `MutableList`, и `Java`-код может его мутировать. Подробнее – в [вопросах по коллекциям Kotlin](kotlin-collections-interview.md).
+Проверка `is MutableList<*>` в Kotlin/JVM учитывает тип объекта и маркерные интерфейсы Kotlin. Она определяет возможность приведения к этому типу. Поддержка конкретной операции, например `add`, зависит от реализации списка. На Kotlin/JVM 2.4.10 и JDK 21 это видно в трёх наблюдениях.
+
+```kotlin
+fun main() {
+    val kotlinEmpty: Any = emptyList<String>()
+    val javaNames = java.util.List.of("Ada")
+    val javaValue: Any = javaNames
+
+    println(kotlinEmpty is MutableList<*>) // false
+    println(javaValue is MutableList<*>)   // true
+    javaNames.add("Lin")                   // UnsupportedOperationException
+}
+```
+
+> **Частая ошибка на собеседованиях.** Тип `List<T>` в Kotlin ограничивает операции через конкретную ссылку. Другие ссылки на тот же объект могут менять его, как в примере с `backing`. Положительная проверка `is MutableList<*>` сама по себе ничего не обещает о результате `add`. Подробнее в [вопросах по коллекциям Kotlin](kotlin-collections-interview.md).
+
+[Отображение Java-типов в Kotlin](https://kotlinlang.org/docs/java-interop.html#mapped-types) · [Проверка Kotlin/JVM 2.4.10](https://github.com/JetBrains/kotlin/blob/v2.4.10/libraries/stdlib/jvm/runtime/kotlin/jvm/internal/TypeIntrinsics.java) · [Контракт Java 21 List.of](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html#unmodifiable)
 
 <a id="q17"></a>
 
