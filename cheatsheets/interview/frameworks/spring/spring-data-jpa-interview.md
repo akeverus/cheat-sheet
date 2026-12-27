@@ -663,6 +663,38 @@ public class UserService {
 
 ## Q11. (!) Как работает `propagation` транзакций?
 
+> [!quiz-input]
+> ```java
+> // Вызовы placeOrder и recordAttempt проходят через Spring-прокси разных бинов.
+> // recordAttempt завершается успешно. Затем внешняя транзакция откатывается.
+>
+> @Service
+> @RequiredArgsConstructor
+> public class OrderService {
+>
+>     private final OrderRepository orderRepository;
+>     private final AuditService auditService;
+>
+>     @Transactional
+>     public void placeOrder(OrderRequest request) {
+>         auditService.recordAttempt("ORDER_ATTEMPTED");
+>         orderRepository.save(new Order(request));
+>     }
+> }
+>
+> @Service
+> @RequiredArgsConstructor
+> public class AuditService {
+>
+>     private final AuditRepository auditRepository;
+>
+>     @Transactional(propagation = Propagation.REQUIRES_NEW)
+>     public void recordAttempt(String action) {
+>         auditRepository.save(new AuditLog(action));
+>     }
+> }
+> ```
+
 `Propagation` (распространение) определяет, что делать, когда `@Transactional`-метод вызван внутри уже идущей транзакции: присоединиться к ней, открыть новую, приостановить текущую или вообще запретить такой вызов.
 
 По умолчанию — `REQUIRED`: метод участвует в существующей физической транзакции либо создаёт её при отсутствии. `REQUIRES_NEW` приостанавливает внешнюю транзакцию и создаёт независимую; `NESTED` при поддержке менеджера использует savepoint внутри одной физической транзакции.
@@ -1340,6 +1372,23 @@ public void batchInsertWithFlushControl(List<CreateUserRequest> requests) {
 
 ## Q22. (!) Что такое `FetchType LAZY` vs `EAGER`?
 
+> [!quiz-input]
+> ```java
+> // Jakarta Persistence 3.2. Сравните показанный fetch с заменой LAZY на EAGER.
+>
+> @Entity
+> public class User {
+>
+>     @Id
+>     private Long id;
+>     @ManyToOne(fetch = FetchType.LAZY)
+>     @JoinColumn(name = "department_id")
+>     private Department department;
+>     @OneToMany(mappedBy = "user", fetch = FetchType.LAZY)
+>     private List<Order> orders;
+> }
+> ```
+
 `FetchType` задаёт политику загрузки связи. По Jakarta Persistence 3.2 `EAGER` — **обязательство** загрузить её до выдачи результата, `LAZY` — **подсказка** отложить загрузку: провайдер вправе загрузить её раньше. Ни одна из стратегий сама по себе не задаёт форму SQL.
 
 | Связь | FetchType по умолчанию | Важная граница |
@@ -1499,6 +1548,49 @@ public interface UserRepository extends JpaRepository<User, Long> {
 **Подводный камень:** JOIN по коллекции размножает строки **на уровне SQL**. Hibernate 6+ удаляет дубликаты корневых сущностей из результата fetch join в памяти; `DISTINCT` не нужен только ради этого. `Set` вместо `List` не устраняет декартово произведение и не является средством исправления SQL. Для нескольких коллекций и пагинации оценивайте план, объём строк и версию Hibernate. [Jakarta Persistence 3.2, entity graphs](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2); [Spring Data JPA, `@EntityGraph`](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html); [Hibernate ORM 7.4, fetch joins и DISTINCT](https://docs.hibernate.org/orm/7.4/userguide/html_single/).
 
 ## Q25. Что такое `CascadeType` и когда применять каскады?
+
+> [!quiz-input]
+> ```java
+> // Сначала сохраните новый заказ с новыми позициями.
+> // В другой транзакции загрузите тот же заказ, вызовите removeItem для
+> // управляемой позиции и выполните flush. Сравните состояние строк в БД.
+>
+> @Entity
+> public class Order {
+>     @Id
+>     @GeneratedValue(strategy = GenerationType.IDENTITY)
+>     private Long id;
+>     @OneToMany(mappedBy = "order",
+>                cascade = {CascadeType.PERSIST, CascadeType.MERGE},
+>                orphanRemoval = true)
+>     private List<OrderItem> items = new ArrayList<>();
+>
+>     public void addItem(OrderItem item) {
+>         items.add(item);
+>         item.setOrder(this);
+>     }
+>
+>     public void removeItem(OrderItem item) {
+>         items.remove(item);
+>         item.setOrder(null);
+>     }
+> }
+>
+> @Entity
+> public class OrderItem {
+>     @Id
+>     @GeneratedValue(strategy = GenerationType.IDENTITY)
+>     private Long id;
+>
+>     @ManyToOne(fetch = FetchType.LAZY)
+>     @JoinColumn(name = "order_id")
+>     private Order order;
+>
+>     private String productName;
+>     private int quantity;
+>     private BigDecimal price;
+> }
+> ```
 
 `CascadeType` задаёт, какие операции над сущностью распространяются по конкретной связи. Например, при `persist(order)` каскад `PERSIST` распространяет сохранение на новые `OrderItem`; Spring Data `save()` выберет `persist` для нового `Order` или `merge` для существующего по своей стратегии определения нового объекта.
 
@@ -2246,6 +2338,20 @@ count | exists | delete | remove   By  [Conditions]
 
 ## Q37. (!) Как использовать `Specification` API для построения динамических запросов?
 
+> [!quiz-input]
+> | Параметр | Условие |
+> | --- | --- |
+> | Версия | Spring Data JPA 4.1.1. |
+> | Исходные данные | Товар 1 активен, бренд отсутствует. Товар 2 неактивен, бренд A. Товар 3 неактивен, бренд B. |
+> | Повторное использование | Одна реализация `hasBrandName(brand)` используется и в `active.and(hasBrandName(brand))`, и в `active.or(hasBrandName(brand))`. |
+> | Бренд не задан | При `brand == null` набор товаров в каждой композиции должен совпасть с отдельным запросом по `active`. |
+> | Бренд задан | При `brand = "A"` OR допускает товар по активности или совпадению бренда. Активный товар с отсутствующей связью `brand` должен остаться в выборке. |
+>
+> ```java
+> public interface ProductRepository extends JpaRepository<Product, Long>,
+>         JpaSpecificationExecutor<Product> { }
+> ```
+
 `Specification` — функциональный интерфейс Spring Data, тонкая обёртка над JPA `Criteria API`. Один объект `Specification` описывает один предикат (`WHERE`-условие), а лямбда внутри получает `root` (корень запроса), `query` и `cb` (`CriteriaBuilder`) для построения этого условия типобезопасно.
 
 Сила — в композиции: спецификации комбинируются через `.and()`/`.or()`, поэтому динамический фильтр собирается из независимых, переиспользуемых кусочков. Включается это наследованием репозитория от `JpaSpecificationExecutor`, который добавляет метод `findAll(Specification, Pageable)`.
@@ -2323,6 +2429,16 @@ public class ProductSearchService {
 ```
 
 `isActive().or(hasBrandName("A"))` с `LEFT JOIN` сохраняет активные продукты без бренда. При `INNER JOIN` они отсекаются до проверки OR. Для проверки наличия связи можно также выразить отдельную ветку через `EXISTS`. В 4.1.1 `Specification.where(null)` без указания типа неоднозначен из-за двух перегрузок. Типизированный null вместо спецификации отклоняется. `null`, возвращённый из `toPredicate`, означает отсутствие предиката. Для необязательной спецификации возвращайте `Specification.unrestricted()`. [Исходник Specification 4.1.1](https://github.com/spring-projects/spring-data-jpa/blob/4.1.1/spring-data-jpa/src/main/java/org/springframework/data/jpa/domain/Specification.java).
+
+На тех же трёх товарах сравните одинаковую реализацию для обоих операторов. В таблице перечислены ID в порядке возрастания.
+
+| Вход и композиция | Отсутствующая спецификация и LEFT для заданного бренда | `cb.disjunction()` и тот же LEFT для заданного бренда |
+| --- | --- | --- |
+| Бренд не задан, OR | [1] | [1] |
+| Бренд не задан, AND | [1] | [] |
+| Бренд A, OR | [1, 2] | [1, 2] |
+
+`cb.disjunction()` без аргументов даёт ложный предикат. `active OR FALSE` сохраняет результат, а `active AND FALSE` исключает все строки. `Specification.unrestricted()` не участвует ни в одной композиции. При заданном A замена LEFT на INNER оставляет только [2]. Соединение убирает товар 1 из входных строк ещё до оценки предиката OR. Сначала проверьте, какие строки допускает JOIN, затем проверьте логический оператор.
 
 **Устранение повторов корневых объектов после JOIN коллекции:**
 
