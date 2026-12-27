@@ -28,14 +28,14 @@ updated: "2026-05-08"
 
 ### Официальная документация
 
-- [Spring Boot Testing](https://docs.spring.io/spring-boot/docs/current/reference/html/features.html#features.testing) — официальная документация по тестированию
-- [Testcontainers](https://www.testcontainers.org/) — документация Testcontainers
-- [WireMock](https://wiremock.org/docs/) — мокирование HTTP-сервисов
-- [Testing Pyramid](https://martinfowler.com/articles/practical-test-pyramid.html) — практическая тестовая пирамида
-- [Contract Testing — Pact](https://docs.pact.io/) — контрактное тестирование
-- [Baeldung: Integration Testing in Spring](https://www.baeldung.com/integration-testing-in-spring) — подробный гайд
-- [Baeldung: Spring Boot Testcontainers](https://www.baeldung.com/spring-boot-testcontainers-integration-test) — Testcontainers + Spring Boot
-- [Baeldung: Built-in Testcontainers Support](https://www.baeldung.com/spring-boot-built-in-testcontainers) — Spring Boot 3.1+ поддержка
+- [Spring Boot Testing](https://docs.spring.io/spring-boot/docs/current/reference/html/features.html#features.testing) – официальная документация по тестированию
+- [Testcontainers](https://www.testcontainers.org/) – документация Testcontainers
+- [WireMock](https://wiremock.org/docs/) – мокирование HTTP-сервисов
+- [Testing Pyramid](https://martinfowler.com/articles/practical-test-pyramid.html) – практическая тестовая пирамида
+- [Contract Testing – Pact](https://docs.pact.io/) – контрактное тестирование
+- [Baeldung: Integration Testing in Spring](https://www.baeldung.com/integration-testing-in-spring) – подробный гайд
+- [Baeldung: Spring Boot Testcontainers](https://www.baeldung.com/spring-boot-testcontainers-integration-test) – Testcontainers + Spring Boot
+- [Baeldung: Built-in Testcontainers Support](https://www.baeldung.com/spring-boot-built-in-testcontainers) – Spring Boot 3.1+ поддержка
 
 ## Содержание
 
@@ -107,7 +107,7 @@ updated: "2026-05-08"
 ## Q1. (!) Что такое интеграционное тестирование и чем оно отличается от `unit`-тестирования?
 
 ```text
-OrderService рассчитывает скидку 15% с цены 100. При сохранении заказа production использует PostgreSQL 16. Нужно отдельно проверить расчёт 85 и то, что запись проходит ограничения и читается после сохранения. Как разделить проверки?
+OrderService рассчитывает скидку 15% от исходной цены 100 для PREMIUM. При сохранении заказа production использует PostgreSQL 16. Нужно отдельно проверить итоговую сумму и то, что запись проходит ограничения и читается после сохранения. Как разделить проверки?
 ```
 
 **Интеграционное тестирование** проверяет совместную работу нескольких компонентов через выбранные границы. Unit-тест проверяет небольшую единицу поведения. Ему могут хватить обычные объекты и данные, а при необходимости он заменяет отдельную зависимость двойником.
@@ -158,7 +158,7 @@ graph TB
 ### Пример: `unit` vs `integration`
 
 ```java
-// Unit-тест — тестируем только бизнес-логику
+// Unit-тест – тестируем только бизнес-логику
 @Test
 void shouldCalculateDiscount() {
     DiscountService service = new DiscountService();
@@ -166,10 +166,10 @@ void shouldCalculateDiscount() {
     BigDecimal discount = service.calculateDiscount(
         BigDecimal.valueOf(100), UserType.PREMIUM);
 
-    assertEquals(0, new BigDecimal("15.00").compareTo(discount));
+    assertEquals(0, new BigDecimal("85.00").compareTo(BigDecimal.valueOf(100).subtract(discount)));
 }
 
-// Integration-тест — тестируем взаимодействие с БД
+// Integration-тест – тестируем взаимодействие с БД
 @SpringBootTest
 @Testcontainers
 class OrderIntegrationTest {
@@ -193,25 +193,25 @@ class OrderIntegrationTest {
 
     @Test
     void shouldSaveOrderWithDiscount() {
-        // Фикстуры: PREMIUM-клиент и товар ценой 1000.
+        // Фикстуры: PREMIUM-клиент и товар ценой 100.
         Order order = orderService.createOrder(userId, productId, 1);
         Order saved = orderRepository.findById(order.getId()).orElseThrow();
 
         assertNotNull(order.getId());
-        assertEquals(0, new BigDecimal("850").compareTo(saved.getTotalPrice()));
-        assertEquals(OrderStatus.CONFIRMED, order.getStatus());
+        assertEquals(0, new BigDecimal("85").compareTo(saved.getTotalPrice()));
+        assertEquals(OrderStatus.CONFIRMED, saved.getStatus());
     }
 }
 ```
 
 **Когда нужен именно интеграционный тест.** Если проверяемое поведение зависит от чего-то внешнего по отношению к классу, мок этого «внешнего» сделает тест бессмысленным:
 
-- взаимодействие с БД — SQL-запросы, маппинг сущностей, ограничения схемы;
-- HTTP-клиент к внешнему сервису — корректность запроса и разбора ответа;
-- конфигурация `Spring` — собирается ли контекст, верно ли связаны бины;
-- транзакционная логика — коммит при успехе, rollback при ошибке.
+- взаимодействие с БД – SQL-запросы, маппинг сущностей, ограничения схемы;
+- HTTP-клиент к внешнему сервису – корректность запроса и разбора ответа;
+- конфигурация `Spring` – собирается ли контекст, верно ли связаны бины;
+- транзакционная логика – коммит при успехе, rollback при ошибке.
 
-Бизнес-логику без внешних зависимостей (расчёт скидки, валидация) тестировать интеграционно не нужно — это работа unit-тестов, они в разы быстрее.
+Бизнес-логику без внешних зависимостей (расчёт скидки, валидация) тестировать интеграционно не нужно – это работа unit-тестов, они в разы быстрее.
 
 ## Q2. Какие типы интеграционного тестирования существуют?
 
@@ -223,11 +223,11 @@ class OrderIntegrationTest {
 
 ### 1. Big Bang
 
-Все компоненты интегрируются разом. Реализовать просто (ничего не надо мокировать), но при падении непонятно, какой из узлов сломался — ошибку трудно локализовать.
+Все компоненты интегрируются разом. Реализовать просто (ничего не надо мокировать), но при падении непонятно, какой из узлов сломался – ошибку трудно локализовать.
 
 ### 2. Top-Down
 
-Идём сверху вниз: от верхних слоёв (`API`/`UI`) к нижним, заменяя ещё не готовые нижние уровни на `stub`. Плюс — рано проверяем пользовательские сценарии; минус — нужно писать заглушки.
+Идём сверху вниз: от верхних слоёв (`API`/`UI`) к нижним, заменяя ещё не готовые нижние уровни на `stub`. Плюс – рано проверяем пользовательские сценарии; минус – нужно писать заглушки.
 
 ### 3. Bottom-Up
 
@@ -239,7 +239,7 @@ class OrderIntegrationTest {
 
 ### 5. Component Integration (рекомендуемый для Spring)
 
-Группу связанных компонентов тестируют как единый блок. Именно так строят тесты в `Spring Boot`: `@SpringBootTest` поднимает весь контекст, а test slices (`@WebMvcTest`, `@DataJpaTest`) — только нужный срез.
+Группу связанных компонентов тестируют как единый блок. Именно так строят тесты в `Spring Boot`: `@SpringBootTest` поднимает весь контекст, а test slices (`@WebMvcTest`, `@DataJpaTest`) – только нужный срез.
 
 ```mermaid
 graph TD
@@ -267,16 +267,16 @@ graph LR
 ## Q3. (!) Как работает `@SpringBootTest` и когда его использовать?
 
 ```text
-Spring Boot 3.5, Spring MVC, встроенный Tomcat. Один тест должен выполнить запрос через реальный сокет на свободном порту и пройти через контроллер, сервис и репозиторий. Другому нужен тот же контекст, но HTTP-сокет для него не нужен. Чем различаются конфигурации?
+Spring Boot 3.5, Spring MVC, встроенный Tomcat. Порт вручную через server.port не задают. В обоих тестах нужна полная конфигурация приложения с контроллером, сервисом и репозиторием. Первый выполняет запрос по TCP, свободный порт должна выбрать ОС при запуске. Во втором нужно проверить MVC без запуска слушающего сервера. Как настроить каждый тест?
 ```
 
 `@SpringBootTest` загружает конфигурацию приложения через `SpringApplication`. Реальный состав бинов зависит от профилей, источника конфигурации, автоконфигурации и тестовых подмен. В Boot 3.5 режим `MOCK` по умолчанию не открывает HTTP-порт. Для MVC можно добавить `@AutoConfigureMockMvc`, чтобы отправлять запросы в памяти.
 
-Цена за достоверность — скорость: контекст со всеми бинами стартует секунды, поэтому `@SpringBootTest` берут только когда реально нужна полная сборка. Для проверки одного слоя есть более лёгкие test slices (см. ниже).
+Цена за достоверность – скорость: контекст со всеми бинами стартует секунды, поэтому `@SpringBootTest` берут только когда реально нужна полная сборка. Для проверки одного слоя есть более лёгкие test slices (см. ниже).
 
 ### Режимы `webEnvironment`
 
-Параметр `webEnvironment` управляет тем, поднимать ли HTTP-сервер и какой клиент использовать для запросов.
+Параметр `webEnvironment` определяет, запускается ли HTTP-сервер. Клиент выбирают отдельно. Даже при работающем сервере можно подключить MockMvc, но его запросы не проходят через сокет.
 
 | Режим | Что делает | Когда использовать |
 |-------|-----------|-------------------|
@@ -322,11 +322,11 @@ class FullIntegrationTest {
 
 Правило простое: не поднимайте весь контекст ради одного слоя.
 
-- тестируете **только** контроллер — `@WebMvcTest`;
-- тестируете **только** репозиторий — `@DataJpaTest`;
-- тестируете бизнес-логику без Spring — обычный `unit`-тест без аннотаций.
+- тестируете **только** контроллер – `@WebMvcTest`;
+- тестируете **только** репозиторий – `@DataJpaTest`;
+- тестируете бизнес-логику без Spring – обычный `unit`-тест без аннотаций.
 
-Каждый лишний `@SpringBootTest` замедляет сборку, поэтому держите его для сквозных сценариев. Подробнее о test slices — в [вопросах по unit-тестированию](unit-testing-interview.md).
+Каждый лишний `@SpringBootTest` замедляет сборку, поэтому держите его для сквозных сценариев. Подробнее о test slices – в [вопросах по unit-тестированию](unit-testing-interview.md).
 
 HTTP-клиент и сервер при `RANDOM_PORT` работают в разных потоках. Откат транзакции теста не откатывает работу сервера. См. Q17. [Spring Boot 3.5, режимы запуска](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html#testing.spring-boot-applications.with-running-server).
 
@@ -336,7 +336,7 @@ HTTP-клиент и сервер при `RANDOM_PORT` работают в ра�
 Spring Boot 3.5. Три независимые проверки: POST с невалидным JSON и реальным MVC advice, JPQL-выборка репозитория, формат поля даты в DTO. Для каждой нужен минимальный Spring-контекст. Какие части приложения должны участвовать?
 ```
 
-**Test Slices** — аннотации Spring Boot, которые поднимают **только нужный срез** контекста, а не всё приложение. Например, `@WebMvcTest` загружает контроллеры и web-инфраструктуру, но не поднимает обычные сервисы и репозитории. Меньший контекст обычно ускоряет тест, но конкретное время зависит от конфигурации и окружения.
+**Test Slices** – аннотации Spring Boot, которые поднимают **только нужный срез** контекста, а не всё приложение. Например, `@WebMvcTest` загружает контроллеры и web-инфраструктуру, но не поднимает обычные сервисы и репозитории. Меньший контекст обычно ускоряет тест, но конкретное время зависит от конфигурации и окружения.
 
 ### Основные test slices
 
@@ -495,7 +495,7 @@ class UserApiIntegrationTest {
             .andExpect(status().isCreated())
             .andReturn().getResponse().getHeader("Location");
 
-        // Retrieve — реальный сервис + реальная БД
+        // Retrieve – реальный сервис + реальная БД
         mockMvc.perform(get(location))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.name").value("John"));
@@ -705,7 +705,7 @@ class ProductRepositoryTest {
 ## Q10. Как подключить `Testcontainers` через `@DynamicPropertySource`?
 
 ```text
-Spring Boot 3.5 / Spring Framework 6.2. Статические контейнеры PostgreSQL и Redis запускает JUnit-расширение до обращения к параметрам подключения. Внутренний порт Redis 6379 назначен на случайный порт хоста. Как передать JDBC URL, учётные данные и внешний адрес Redis в Environment?
+Spring Boot 3.5 / Spring Framework 6.2. Тестовая JVM работает на хосте вне сети контейнеров. Статические контейнеры PostgreSQL и Redis запускает JUnit-расширение до обращения к параметрам подключения. Внутренний порт Redis 6379 назначен на случайный порт хоста. Как передать JDBC URL, учётные данные и внешний адрес Redis в Environment?
 ```
 
 Хост и проброшенный порт определяются инфраструктурой запуска. Метод `@DynamicPropertySource` регистрирует `Supplier` для каждого Spring-свойства. Значение вычисляется при разрешении свойства. К этому моменту контейнер должен уже работать. Для Redis с одним открытым портом `getFirstMappedPort()` указывает на него, а общий вариант для конкретного порта использует `getMappedPort(6379)`.
@@ -758,7 +758,7 @@ class MultiContainerTest {
 
 **Правила, без которых не заработает:**
 
-- метод с `@DynamicPropertySource` обязан быть `static` — Spring зовёт его при подготовке контекста, до создания экземпляра теста;
+- Spring при подготовке контекста вызывает статический метод с одним параметром `DynamicPropertyRegistry`. Поставщики вычисляют значения при разрешении свойств. Порядок создания экземпляра теста для этого контракта несущественен.
 - `@DynamicPropertySource` ничего не запускает. В показанном варианте за статические поля отвечает расширение Testcontainers. Если адрес из унаследованного метода меняется между классами, нельзя использовать старый контекст с устаревшими параметрами. Выберите стабильный ресурс на время жизни кеша либо пересоздавайте контекст. [Spring Framework 6.2, dynamic properties](https://docs.spring.io/spring-framework/reference/6.2/testing/testcontext-framework/ctx-management/dynamic-property-sources.html).
 
 ## Q11. (!) Что такое `@ServiceConnection` в Spring Boot 3.1+?
@@ -782,7 +782,7 @@ static void props(DynamicPropertyRegistry r) {
     r.add("spring.datasource.password", postgres::getPassword);
 }
 
-// Spring Boot 3.1+ — автоматическая конфигурация
+// Spring Boot 3.1+ – автоматическая конфигурация
 @Container
 @ServiceConnection
 static PostgreSQLContainer<?> postgres =
@@ -824,7 +824,7 @@ class ModernTestcontainersTest {
 
 ### Testcontainers для DevServices (Spring Boot 3.1+)
 
-Ту же `@ServiceConnection` можно вынести в отдельный `@TestConfiguration` и переиспользовать двумя способами: подключать к тестам через `@Import`, а ещё — поднимать инфраструктуру **при локальном запуске** приложения через `./gradlew bootTestRun`. Тогда не нужно держать запущенный `docker compose` для локальной разработки — контейнеры стартуют вместе с приложением:
+Ту же `@ServiceConnection` можно вынести в отдельный `@TestConfiguration` и переиспользовать двумя способами: подключать к тестам через `@Import`, а ещё – поднимать инфраструктуру **при локальном запуске** приложения через `./gradlew bootTestRun`. Тогда не нужно держать запущенный `docker compose` для локальной разработки – контейнеры стартуют вместе с приложением:
 
 ```java
 @TestConfiguration(proxyBeanMethods = false)
@@ -866,7 +866,7 @@ Testcontainers Java 1.21.x, два последовательных класса
 Контейнер запускают вручную в инициализаторе общего базового класса. Инициализация выполняется один раз для этого класса в его загрузчике. Наследники делят контейнер в той же JVM. При штатной конфигурации Ryuk удаляет обычные контейнеры при завершении сеанса. Если расширение JUnit останавливает унаследованный `@Container` после первого класса, второй класс может получить кешированный Spring-контекст с уже закрытым адресом.
 
 ```java
-// Базовый класс — контейнер запускается один раз на все тесты
+// Базовый класс – контейнер запускается один раз на все тесты
 public abstract class AbstractIntegrationTest {
 
     static final PostgreSQLContainer<?> POSTGRES;
@@ -902,9 +902,13 @@ class UserServiceTest extends AbstractIntegrationTest {
 
 ### 2. Reusable Containers (экспериментально в Testcontainers 1.21.x)
 
+В домашнем каталоге пользователя добавьте в `~/.testcontainers.properties` отдельную строку.
+
+```properties
+testcontainers.reuse.enable=true
+```
+
 ```java
-// В `/.testcontainers.properties:
-// testcontainers.reuse.enable=true
 static final PostgreSQLContainer<?> postgres =
     new PostgreSQLContainer<>("postgres:16").withReuse(true);
 
@@ -977,17 +981,19 @@ class MultiServiceIntegrationTest {
 }
 ```
 
-**Эмпирическое правило.** `@ServiceConnection` — для всего, что библиотека умеет настраивать сама; `@DynamicPropertySource` — только для контейнеров без автоматической поддержки. Так в тесте остаётся минимум шаблонного кода.
+**Эмпирическое правило.** `@ServiceConnection` – для всего, что библиотека умеет настраивать сама; `@DynamicPropertySource` – только для контейнеров без автоматической поддержки. Так в тесте остаётся минимум шаблонного кода.
 
 `publishedOrders` здесь тестовый читатель Kafka, заранее подписанный на тестовый топик. Он сохраняет прочитанные сообщения по ID, поэтому повторный опрос смотрит один накопленный журнал. Если контейнеры общаются друг с другом внутри Docker, потребуется общая сеть с алиасами и внутренними портами. JVM снаружи использует хост и mapped port. [Testcontainers, Kafka](https://java.testcontainers.org/modules/kafka/).
 
 ## Q14. (!) Как тестировать с реальной базой данных?
 
 ```text
-Репозиторий запускает production-миграции PostgreSQL 16 и использует фильтр attributes @> CAST(? AS jsonb). При данных {"tier":"premium"} и {"tier":"basic"} фильтр должен вернуть только premium. От полной конфигурации приложения результат не зависит. Как проверить запрос?
+PostgreSQL 16, Spring Boot 3.5. На пустой базе нужно проверить две вещи в одном прогоне. Сначала должны примениться исходные миграции Flyway из релиза. На созданной ими таблице orders(id bigint, attributes jsonb) нужно выполнить запрос репозитория без изменения SQL. Полная сборка приложения не требуется.
+SELECT id FROM orders WHERE attributes @> CAST(? AS jsonb)
+Параметр {"tier":"premium"}. Данные 17 → {"tier":"premium"}, 18 → {"tier":"basic"}. Как организовать тест и проверить весь результат?
 ```
 
-Выбор сводится к одному вопросу: насколько важна совместимость с production-БД. Если запрос простой и переносимый - хватит быстрой `H2`. Если используются диалект-специфичные вещи (например, оператор PostgreSQL `@>` для `jsonb`) - нужен `Testcontainers` с настоящей БД, иначе тест либо пропустит баг, либо вовсе не запустит такой SQL.
+Если Hibernate создаст таблицу сам, запрос может пройти даже при ошибке в миграции. Подключите Flyway с теми же файлами и настройками схемы, что у релиза. В примере в classpath есть поддержка PostgreSQL для Flyway, тестовые миграции и другие источники DDL отключены. Проверка маппинга Hibernate выполняется после миграций.
 
 ### Стратегия выбора
 
@@ -1002,9 +1008,15 @@ class MultiServiceIntegrationTest {
 ### Пример с `@DataJpaTest` и `Testcontainers`
 
 ```java
-@DataJpaTest
+@DataJpaTest(properties = {
+    "spring.flyway.enabled=true",
+    "spring.flyway.locations=classpath:db/migration",
+    "spring.jpa.hibernate.ddl-auto=validate",
+    "spring.sql.init.mode=never"
+})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Testcontainers
+@Import(OrderSearchRepository.class)
 class OrderRepositoryTest {
 
     @Container
@@ -1013,49 +1025,42 @@ class OrderRepositoryTest {
         new PostgreSQLContainer<>("postgres:16");
 
     @Autowired
-    private TestEntityManager entityManager;
-
+    JdbcTemplate jdbc;
     @Autowired
-    private OrderRepository orderRepository;
+    OrderSearchRepository orders;
 
     @Test
-    void shouldFindOrdersByStatus() {
-        // Arrange
-        Order order1 = new Order(userId, BigDecimal.valueOf(100), OrderStatus.PAID);
-        Order order2 = new Order(userId, BigDecimal.valueOf(200), OrderStatus.PENDING);
-        entityManager.persistAndFlush(order1);
-        entityManager.persistAndFlush(order2);
-
-        // Act
-        List<Order> paidOrders = orderRepository
-            .findByStatus(OrderStatus.PAID);
-
-        // Assert
-        assertEquals(1, paidOrders.size());
-        assertEquals(BigDecimal.valueOf(100), paidOrders.get(0).getTotal());
+    void filtersByTierOnReleaseSchema() {
+        jdbc.update("INSERT INTO orders(id, attributes) VALUES (?, CAST(? AS jsonb))",
+            17L, "{\"tier\":\"premium\"}");
+        jdbc.update("INSERT INTO orders(id, attributes) VALUES (?, CAST(? AS jsonb))",
+            18L, "{\"tier\":\"basic\"}");
+        assertThat(orders.matching("{\"tier\":\"premium\"}")).containsExactly(17L);
     }
+}
 
-    @Test
-    void shouldUseNativeQuery() {
-        // PostgreSQL-специфичный запрос
-        entityManager.persistAndFlush(new Order(userId,
-            BigDecimal.valueOf(100), OrderStatus.PAID));
+@Repository
+class OrderSearchRepository {
+    private final JdbcTemplate jdbc;
 
-        BigDecimal total = orderRepository.calculateTotalRevenue();
+    OrderSearchRepository(JdbcTemplate jdbc) { this.jdbc = jdbc; }
 
-        assertEquals(BigDecimal.valueOf(100), total);
+    List<Long> matching(String filter) {
+        return jdbc.queryForList(
+            "SELECT id FROM orders WHERE attributes @> CAST(? AS jsonb)",
+            Long.class, filter);
     }
 }
 ```
 
 Подробнее о работе с `JPA` и `Hibernate` -- в [вопросах по Hibernate](../databases/hibernate-interview.md) и [Spring Data JPA](../frameworks/spring/spring-data-jpa-interview.md).
 
-Для проверки `jsonb` примените production-миграцию к PostgreSQL, сохраните два документа из условия, выполните `flush` и проверьте, что выборка возвращает только запись `premium`. Тест над H2 проверяет интеграцию с H2. Явный `replace = NONE` в примере нужен, если требуется безусловный запрет замены; начиная с Boot 3.4 для распознанного автонастроенного тестового подключения достаточно `NON_TEST`.
+`@>` проверяет включение документа. Без предиката в результат попадёт и 18, а при слишком строгом фильтре потеряется 17. JDBC отправляет вставки сразу. При подготовке через JPA перед JDBC-чтением нужен `flush()`. Чистый старт не проверяет обновление старой схемы с накопленными данными. Для него нужен отдельный прогон с предыдущей версии. В Boot 3.4+ для распознанного тестового подключения автонастройки достаточно `NON_TEST`, здесь `NONE` явно запрещает замену. [PostgreSQL 16, JSON](https://www.postgresql.org/docs/16/functions-json.html)
 
 ## Q15. Как тестировать транзакции в интеграционных тестах?
 
 ```text
-Spring Framework 6.2. Вызов идёт через proxy. Сервис вставляет заказ и при отказе оплаты выбрасывает наружу PaymentException (RuntimeException). Сбой гарантированно возникает после отправки INSERT. Два клиента используют разные тестовые ID; тест должен проверить состояние БД и после отказа, и после успеха. Как исключить влияние тестовой транзакции?
+Spring Framework 6.2. Вызов идёт через транзакционный прокси сервиса с @Transactional(propagation = REQUIRED, rollbackFor = PaymentException.class). Других правил отката нет. Вставка использует эту же транзакцию. Сервис вставляет заказ и при отказе оплаты выбрасывает наружу PaymentException (RuntimeException). Сбой гарантированно возникает после отправки INSERT. Два клиента используют разные тестовые ID; тест должен проверить состояние БД и после отказа, и после успеха. Как исключить влияние тестовой транзакции?
 ```
 
 ```java
@@ -1082,7 +1087,7 @@ class TransactionIntegrationTest {
         // Arrange
         User user = userRepository.save(new User("john@example.com"));
 
-        // Act — orderService.createWithPayment() помечен @Transactional
+        // Act – orderService.createWithPayment() помечен @Transactional
         assertThrows(PaymentException.class, () -> {
             orderService.createWithPayment(user.getId(),
                 productId, invalidCard);
@@ -1105,7 +1110,7 @@ class TransactionIntegrationTest {
 }
 ```
 
-При отказе исключение выходит из проксированного метода, и отдельное чтение видит ноль строк. При успехе отдельное чтение видит заказ. Для проверки реального rollback важно, чтобы до ошибки запись уже ушла в БД, например через `saveAndFlush`. `flush` отправляет SQL, а окончательный commit или rollback остаётся обязанностью транзакции. В этом тесте собственная транзакция метода теста отсутствует. Для checked-исключения настройте правило отката, если оно отличается от применимого по умолчанию. [Spring Framework 6.2, test-managed transactions](https://docs.spring.io/spring-framework/reference/6.2/testing/testcontext-framework/tx.html).
+Без внешней транзакции REQUIRED открывает транзакцию на вызов. При отказе исключение выходит из проксированного метода, и отдельное чтение видит ноль строк. При успехе отдельное чтение видит заказ. Для проверки реального rollback важно, чтобы до ошибки запись уже ушла в БД, например через `saveAndFlush`. `flush` отправляет SQL, а окончательный commit или rollback остаётся обязанностью транзакции. В этом тесте собственная транзакция метода теста отсутствует. Для checked-исключения настройте правило отката, если оно отличается от применимого по умолчанию. [Spring Framework 6.2, test-managed transactions](https://docs.spring.io/spring-framework/reference/6.2/testing/testcontext-framework/tx.html).
 
 ## Q16. Как управлять тестовыми данными через `@Sql` и `Flyway`?
 
@@ -1175,47 +1180,43 @@ class FlywayIntegrationTest {
 }
 ```
 
-**Как разделить ответственность.** У инструментов разные роли: `Flyway` отвечает за **схему** (та же, что в production — миграции прогоняются при старте контекста), а `@Sql` — за **данные конкретного теста** (декларативно, до и после метода). Не кладите тестовые INSERT-ы в production-миграции: они уедут на прод вместе со схемой. Тестовые данные держите отдельно — в `@Sql`-скриптах или отдельной Flyway-локации, как `classpath:db/testdata` выше.
+**Как разделить ответственность.** У инструментов разные роли: `Flyway` отвечает за **схему** (та же, что в production – миграции прогоняются при старте контекста), а `@Sql` – за **данные конкретного теста** (декларативно, до и после метода). Не кладите тестовые INSERT-ы в production-миграции: они уедут на прод вместе со схемой. Тестовые данные держите отдельно – в `@Sql`-скриптах или отдельной Flyway-локации, как `classpath:db/testdata` выше.
 
 В первом листинге `users.sql` вставляет три PREMIUM-строки с ID 301–303, `cleanup.sql` удаляет их по ID. Маршрут фильтрует по типу и возвращает JSON-массив, других PREMIUM-строк в схеме нет. `ISOLATED` выполняет скрипт в отдельной транзакции с коммитом. Это нужно, когда подготовленные данные читает другой поток или HTTP-сервер. Если проверка идёт в одном потоке и использует rollback для изоляции, допустима подготовка в общей тестовой транзакции. Cleanup должен удалять только ID, принадлежащие тесту. [Spring Framework 6.2, @Sql](https://docs.spring.io/spring-framework/reference/6.2/testing/testcontext-framework/executing-sql.html).
 
 ## Q17. В чём опасность `@Transactional` на интеграционных тестах?
 
 ```text
-Spring Framework 6.2, JPA. Изолированы два случая: вызов сервиса с REQUIRED и чтение LAZY-коллекции после возврата из сервиса (OSIV отключён); POST по TCP к RANDOM_PORT, который пишет в БД в серверной транзакции. На тестовом методе есть @Transactional. Что откатится и какие ошибки может скрыть тест?
+Spring Framework 6.2, Hibernate, OSIV выключен, загрузка вне сессии запрещена. Два отдельных теста с @Transactional и стандартным откатом. Один JpaTransactionManager и одна persistence unit.
+В первом случае тест вызывает сервис через транзакционный прокси REQUIRED в потоке теста. Сервис записывает изменение и возвращает управляемого User с неинициализированной LAZY-коллекцией orders. Тест читает её после возврата. В обычном вызове внешней транзакции нет.
+Во втором тесте POST по TCP на RANDOM_PORT выполняется в другом потоке и успешно фиксирует заказ до ответа. Состояние БД читают независимо после завершения каждого теста. Что откатится и какую ошибку может скрыть первая проверка?
 ```
 
 Тестовая транзакция в стандартной конфигурации Spring Test привязана к потоку теста и откатывается после метода. В ней может участвовать вызов сервиса с `REQUIRED` из того же потока. Запрос по TCP при `RANDOM_PORT` обрабатывает сервер в своём потоке, поэтому его коммит требует отдельной очистки.
 
 1. **Lazy loading.** Внутри теста ленивые коллекции догружаются - сессия ещё открыта. Если persistence context к моменту обращения в production уже закрыт (например, OSIV выключен) и коллекция не инициализирована, чтение её элементов вызывает `LazyInitializationException`.
-2. **Отложенный flush.** Hibernate сбрасывает изменения в БД лениво. Если транзакция откатывается без `flush`, SQL до базы не доходит — нарушения ограничений и ошибки запросов просто не проявятся.
+2. **Отложенный flush.** Hibernate сбрасывает изменения в БД лениво. Если транзакция откатывается без `flush`, SQL до базы не доходит – нарушения ограничений и ошибки запросов просто не проявятся.
 3. **Транзакционные границы.** Проксированный `REQUIRES_NEW` использует независимую транзакцию. Её commit переживает тестовый rollback, а незакоммиченные фикстуры внешней транзакции могут быть ей невидимы.
 
 ```java
-// ПЛОХО — тест скрывает LazyInitializationException
+// Одна и та же заранее сохранённая фикстура с заказом.
 @Test
-@Transactional // rollback после теста
-void shouldGetUserOrders() {
-    User user = userRepository.findById(1L).get();
-    // Работает в тесте (одна транзакция), падает в production
+@Transactional
+void readsInTestTransaction() {
+    User user = userService.updateAndLoad(userId);
+    assertFalse(Hibernate.isInitialized(user.getOrders()));
     assertFalse(user.getOrders().isEmpty());
 }
 
-// ХОРОШО — тест без @Transactional, ручная очистка
 @Test
-void shouldGetUserOrders() {
-    User user = userService.getUserWithOrders(1L);
-    assertFalse(user.getOrders().isEmpty());
-}
-
-@AfterEach
-void cleanup() {
-    orderRepository.deleteAll();
-    userRepository.deleteAll();
+void readsAfterServiceTransaction() {
+    User user = userService.updateAndLoad(userId);
+    assertFalse(Hibernate.isInitialized(user.getOrders()));
+    assertThrows(LazyInitializationException.class, () -> user.getOrders().size());
 }
 ```
 
-Этот вопрос на собеседовании отделяет тех, кто понимает транзакции, от тех, кто просто «слышал про `@Transactional`».
+Второй метод воспроизводит границу обычного вызова. Если контракт требует доступных заказов, исправьте загрузку в сервисе и проверьте содержимое после возврата. Для HTTP-сценария запомните ID созданного заказа. После завершения тестовой транзакции прочитайте его через отдельную транзакцию и удалите только этот заказ и принадлежащие тесту фикстуры в зафиксированной транзакции. В Spring Test для этого подходит `@AfterTransaction`. Для метода без тестовой транзакции очистите свои записи в `@AfterEach`.
 
 Используйте rollback для изоляции, например в JPA-срезе, когда проверяете запрос и явно вызываете `flush` перед проверкой SQL. Проверки настоящего коммита, отдельных потоков и границ сервиса выполняйте без общей тестовой транзакции. Для них подготовьте зафиксированные данные и очищайте их по принадлежащим тесту ключам.
 
@@ -1225,7 +1226,7 @@ void cleanup() {
 Клиент PaymentClient делает POST /api/charge, передаёт JSON с числовым amount 100.00 и должен прочитать transactionId txn_123. Нужен реальный локальный HTTP-обмен, внешний сервис недоступен. Как проверить URL, тело запроса и разбор ответа, используя свободный порт?
 ```
 
-`WireMock` поднимает настоящий HTTP-сервер, который отвечает заранее заданными заглушками (`stub`). Это нужно, чтобы протестировать **свой** HTTP-клиент, не дёргая реальный внешний сервис: вы описываете, на какой запрос какой ответ вернуть, и проверяете, что клиент правильно его формирует и разбирает. В отличие от `@MockBean` на клиенте, здесь тестируется и сам сетевой слой — сериализация, заголовки, обработка статусов. Модуль Spring Cloud Contract даёт аннотацию `@AutoConfigureWireMock`, которая поднимает сервер автоматически.
+`WireMock` поднимает настоящий HTTP-сервер, который отвечает заранее заданными заглушками (`stub`). Это нужно, чтобы протестировать **свой** HTTP-клиент, не дёргая реальный внешний сервис: вы описываете, на какой запрос какой ответ вернуть, и проверяете, что клиент правильно его формирует и разбирает. В отличие от `@MockBean` на клиенте, здесь тестируется и сам сетевой слой – сериализация, заголовки, обработка статусов. Модуль Spring Cloud Contract даёт аннотацию `@AutoConfigureWireMock`, которая поднимает сервер автоматически.
 
 ```java
 @SpringBootTest
@@ -1297,11 +1298,11 @@ Spring Boot 3.5 / Framework 6.2. В контексте по одному сущ�
 @SpringBootTest
 class NotificationTest {
 
-    // Полная замена — emailService не отправляет реальные письма
+    // Полная замена – emailService не отправляет реальные письма
     @MockBean
     private EmailService emailService;
 
-    // Частичный мок — реальная логика + перехват
+    // Частичный мок – реальная логика + перехват
     @SpyBean
     private AuditService auditService;
 
@@ -1330,14 +1331,14 @@ class NotificationTest {
 ## Q20. Как тестировать с `WireMock`: сценарии ошибок и задержки?
 
 ```text
-WireMock 3.x. У клиента read timeout 250 мс. В независимых тестах сервер задерживает ответ на 1 с, сразу возвращает 500 или выдаёт 503 и затем 200. Повтор разрешён только для 503 и с тем же ключом операции. Какие результаты и число запросов нужно проверить?
+WireMock 3.x. У клиента read timeout 250 мс. В независимых тестах сервер задерживает ответ на 1 с, сразу возвращает 500 или выдаёт 503 и затем 200. Клиент синхронный, фоновых попыток нет. После первого 503 он должен повторить POST /api/charge один раз с прежним Idempotency-Key. Другие исходы повторять нельзя. Журнал запросов включён и очищается перед тестом. Какие результаты и число запросов нужно проверить?
 ```
 
-Главная ценность `WireMock` — воспроизводить «плохое» поведение внешнего сервиса, которое в обычном тесте не получишь: таймаут, ответ 5xx, нестабильность с восстановлением. Именно на таких сценариях проверяется устойчивость клиента — отрабатывают ли таймауты, маппинг ошибок и retry-логика.
+Главная ценность `WireMock` – воспроизводить «плохое» поведение внешнего сервиса, которое в обычном тесте не получишь: таймаут, ответ 5xx, нестабильность с восстановлением. Именно на таких сценариях проверяется устойчивость клиента – отрабатывают ли таймауты, маппинг ошибок и retry-логика.
 
-- **Задержка** — `withFixedDelay(ms)` заставляет проверять таймаут клиента.
-- **Ошибка сервера** — `withStatus(500)` проверяет, превращается ли 5xx в нужное исключение.
-- **Stateful-сценарий** — через `inScenario(...)` и состояния первый запрос отвечает 503, следующий 200, что проверяет retry.
+- **Задержка** – `withFixedDelay(ms)` заставляет проверять таймаут клиента.
+- **Ошибка сервера** – `withStatus(500)` проверяет, превращается ли 5xx в нужное исключение.
+- **Stateful-сценарий** – через `inScenario(...)` и состояния первый запрос отвечает 503, следующий 200, что проверяет retry.
 
 ```java
 @SpringBootTest
@@ -1365,6 +1366,8 @@ class PaymentErrorScenariosTest {
 
         assertThrows(PaymentTimeoutException.class, () ->
             paymentClient.charge(BigDecimal.TEN, card, "order-17"));
+        await().atMost(Duration.ofSeconds(3)).untilAsserted(() ->
+            verify(1, postRequestedFor(urlEqualTo("/api/charge"))));
     }
 
     @Test
@@ -1376,11 +1379,13 @@ class PaymentErrorScenariosTest {
 
         assertThrows(PaymentServiceException.class, () ->
             paymentClient.charge(BigDecimal.TEN, card, "order-17"));
+        await().atMost(Duration.ofSeconds(3)).untilAsserted(() ->
+            verify(1, postRequestedFor(urlEqualTo("/api/charge"))));
     }
 
     @Test
     void shouldRetryOnTransientError() {
-        // Первый вызов — 503, второй — 200
+        // Первый вызов – 503, второй – 200
         stubFor(post(urlEqualTo("/api/charge"))
             .inScenario("Retry")
             .whenScenarioStateIs(STARTED)
@@ -1408,9 +1413,9 @@ class PaymentErrorScenariosTest {
 }
 ```
 
-**Как работают Scenarios.** Обычный stub отвечает на каждый запрос одинаково. Scenario добавляет состояние: stub срабатывает только в нужном состоянии (`whenScenarioStateIs`) и переводит сценарий в следующее (`willSetStateTo`). Так и моделируется «упал, потом восстановился» — то, без чего не проверить retry и circuit breaker.
+**Как работают Scenarios.** Обычный stub отвечает на каждый запрос одинаково. Scenario добавляет состояние: stub срабатывает только в нужном состоянии (`whenScenarioStateIs`) и переводит сценарий в следующее (`willSetStateTo`). Так и моделируется «упал, потом восстановился» – то, без чего не проверить retry и circuit breaker.
 
-`payment.service.read-timeout` в этом приложении связывается с сетевым клиентом. Для 500 и read timeout политика примера отключает retry; для 503 разрешена одна повторная попытка с тем же ключом. Перед каждым методом очищайте журнал, стабы и состояние сценариев, если конфигурация не делает это сама. [WireMock, delays](https://wiremock.org/docs/simulating-faults/), [stateful behaviour](https://wiremock.org/docs/stateful-behaviour/).
+`payment.service.read-timeout` в этом приложении связывается с сетевым клиентом. Для 500 и read timeout политика примера отключает retry; для 503 разрешена одна повторная попытка с тем же ключом. Перед каждым методом очищайте журнал, стабы и состояние сценариев, если конфигурация не делает это сама. [WireMock, delays](https://wiremock.org/docs/simulating-faults/), [stateful behaviour](https://wiremock.org/docs/stateful-behaviour/). После исключения дожидаемся появления запроса в журнале. Счётчик проверяет число POST в журнале на момент чтения. Для строгой проверки при задержанной регистрации нужен барьер завершения всех запросов на сервере. Если повторы фоновые, сначала дождитесь завершения всей серии, затем проверяйте окончательное число записей.
 
 ## Q21. (!) Что такое контрактное тестирование?
 
@@ -1418,7 +1423,7 @@ class PaymentErrorScenariosTest {
 OrderService читает email как строку из GET /api/users/123. UserService предлагает удалить email; HTTP 200 и тесты обоих сервисов по отдельности пока зелёные. Общего стенда нет. Какие проверки обнаружат несовместимость до выпуска и чего они не проверят?
 ```
 
-**Контрактное тестирование** проверяет, что два сервиса по-прежнему «понимают» друг друга, не поднимая их вместе. Consumer (вызывающий) фиксирует свои ожидания к API — какие поля и форматы ему нужны, — а Provider (поставщик) автоматически проверяет, что его реальный ответ этим ожиданиям соответствует.
+**Контрактное тестирование** проверяет, что два сервиса по-прежнему «понимают» друг друга, не поднимая их вместе. Consumer (вызывающий) фиксирует свои ожидания к API – какие поля и форматы ему нужны, – а Provider (поставщик) автоматически проверяет, что его реальный ответ этим ожиданиям соответствует.
 
 Контракт обнаруживает несовместимость, если consumer-тест выполняет реальный код клиента, ожидание входит в договор, а provider-верификация запускается на кандидатной версии и её результат учитывает release gate. Зелёный контракт распространяется на проверенные взаимодействия и состояния. Инфраструктуру, недоступность сети и сквозной бизнес-процесс проверяют отдельно.
 
@@ -1544,7 +1549,7 @@ class UserServiceProviderTest {
 }
 ```
 
-Связующее звено — **Pact Broker**: consumer публикует туда pact-файлы, provider их оттуда забирает для верификации. Broker заодно хранит историю версий и показывает матрицу совместимости (какая версия consumer'а работает с какой версией provider'а). Для простых случаев файлы можно держать прямо в репозитории (`@PactFolder`).
+Связующее звено – **Pact Broker**: consumer публикует туда pact-файлы, provider их оттуда забирает для верификации. Broker заодно хранит историю версий и показывает матрицу совместимости (какая версия consumer'а работает с какой версией provider'а). Для простых случаев файлы можно держать прямо в репозитории (`@PactFolder`).
 
 Пример Pact JVM 4.6.x использует пакеты `consumer.junit5` и `provider.junit5` с `PactVerificationInvocationContextProvider`. Состояние должно быть зафиксировано до сетевого запроса, поэтому тест провайдера не оборачивает подготовку в откатываемую тестовую транзакцию. Для Broker публикуйте verification result с версией проверенного provider; перед деплоем проверяйте совместимость нужных версий и окружения. [Pact JVM, consumer JUnit 5](https://docs.pact.io/implementation_guides/jvm/consumer/junit5), [provider JUnit 5](https://docs.pact.io/implementation_guides/jvm/provider/junit5).
 
@@ -1556,7 +1561,7 @@ Spring Cloud Contract 4.3, Spring Boot 3.5. GET /api/users/123 должен ве
 
 Spring Cloud Contract 4.3 с Boot 3.5 генерирует provider-тесты и WireMock-стабы из одной спецификации Groovy или YAML. Producer собирает и публикует артефакт стабов. Само ожидание может предложить consumer. Типичный процесс:
 
-1. провайдер описывает контракт — пару «запрос → ответ»;
+1. провайдер описывает контракт – пару «запрос → ответ»;
 2. плагин генерирует из контракта тест, который проверяет реальный контроллер провайдера;
 3. тот же контракт публикуется как артефакт со стабами (WireMock), который потребитель скачивает и гоняет против своего клиента.
 
@@ -1620,7 +1625,7 @@ class OrderServiceContractTest {
 Регистрация пользователя должна пройти через реальный HTTP и сохранить строку PostgreSQL. Для e-mail запрещена отправка в сеть, но нужно увидеть адрес получателя. Разбор внешнего HTTP-протокола e-mail в этом тесте не требуется. Где провести границу компонента и что проверить?
 ```
 
-Изолированно — значит проверять **один** сервис целиком, но без поднятия всей экосистемы. Реальной оставляют собственную инфраструктуру сервиса (его БД через `Testcontainers`), а соседние сервисы заменяют моками или контрактными стабами. Так тест остаётся быстрым и стабильным: падение соседнего сервиса или общего стенда на него не влияет.
+Изолированно – значит проверять **один** сервис целиком, но без поднятия всей экосистемы. Реальной оставляют собственную инфраструктуру сервиса (его БД через `Testcontainers`), а соседние сервисы заменяют моками или контрактными стабами. Так тест остаётся быстрым и стабильным: падение соседнего сервиса или общего стенда на него не влияет.
 
 ### Component Testing -- тестирование одного сервиса
 
@@ -1664,22 +1669,47 @@ class UserServiceComponentTest {
 }
 ```
 
-**Пирамида для микросервисов** — от быстрых и многочисленных к медленным и редким:
+**Пирамида для микросервисов** – от быстрых и многочисленных к медленным и редким:
 
-1. **Unit-тесты** — бизнес-логика без Spring; их большинство.
-2. **Component tests** — один сервис + его БД, соседи замоканы; проверяют сервис целиком.
-3. **Contract tests** — стыки между сервисами вместо дорогих интеграций (см. Q21–Q23).
-4. **E2E** — реальная связка нескольких сервисов; только критичные пути, минимум штук, потому что медленны и хрупки.
+1. **Unit-тесты** – бизнес-логика без Spring; их большинство.
+2. **Component tests** – один сервис + его БД, соседи замоканы; проверяют сервис целиком.
+3. **Contract tests** – стыки между сервисами вместо дорогих интеграций (см. Q21–Q23).
+4. **E2E** – реальная связка нескольких сервисов; только критичные пути, минимум штук, потому что медленны и хрупки.
 
 ## Q25. (!) Как тестировать `Kafka` с `Testcontainers`?
 
 ```text
-Spring Kafka 3.3 / Testcontainers 1.21.x. Топик order-events создан для теста, группа новая и читает с earliest. Формат значения JSON. Валидное событие e-17 должно создать строку обработки; строка "{bad-json" должна уйти в DLT при настроенной обработке ошибок. Какие наблюдения различат запись в брокер, обработку и ошибку разбора?
+Spring Kafka 3.3, Testcontainers 1.21.x. Созданы пустые order-events и order-events.DLT с одной партицией каждый. Producer использует StringSerializer и acks=all, заголовков типа нет. Новая группа читает с earliest. Listener ожидает OrderEvent, ошибки разбора направляются в DLT с исходными байтами и заголовками причины и позиции.
+Для e-17 отправляем {"eventId":"e-17","orderId":17,"type":"CREATED","amount":100}, для bad-18 отправляем {bad-json. Строк обработки ещё нет. Как отличить подтверждение брокера от обработки e-17 и сбоя разбора bad-18?
 ```
 
 `KafkaContainer` поднимает настоящий брокер в Docker, а `@ServiceConnection` предоставляет `KafkaConnectionDetails` для автонастройки адреса брокера. Дальше тест работает как обычное приложение: `KafkaTemplate` шлёт событие, реальный `@KafkaListener` его обрабатывает.
 
 Главная тонкость - **асинхронность**. Между `send()` и обработкой консьюмером проходит время, поэтому проверять результат сразу нельзя. `Awaitility` может опрашивать наблюдаемый эффект до готовности или таймаута. Фиксированная задержка перед проверкой не подтверждает завершение обработки.
+
+В конфигурации потребителя указываем тип события, поскольку строковый producer не передаёт Java-тип. В примере ключи строковые, `com.example.orders.OrderEvent` доступен listener. Свойства относятся к тестовому профилю Boot 3.5.
+
+```properties
+spring.kafka.producer.acks=all
+spring.kafka.producer.key-serializer=org.apache.kafka.common.serialization.StringSerializer
+spring.kafka.producer.value-serializer=org.apache.kafka.common.serialization.StringSerializer
+spring.kafka.consumer.auto-offset-reset=earliest
+spring.kafka.consumer.key-deserializer=org.apache.kafka.common.serialization.StringDeserializer
+spring.kafka.consumer.value-deserializer=org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+spring.kafka.consumer.properties[spring.deserializer.value.delegate.class]=org.springframework.kafka.support.serializer.JsonDeserializer
+spring.kafka.consumer.properties[spring.json.value.default.type]=com.example.orders.OrderEvent
+spring.kafka.consumer.properties[spring.json.trusted.packages]=com.example.orders
+```
+
+У фабрики record-listener установлен следующий обработчик через `factory.setCommonErrorHandler(errorHandler(bytes))`. В метод errorHandler передаём отдельный шаблон публикации ошибок с `StringSerializer` для ключа и `ByteArraySerializer` для значения. Здесь обрабатываем сбой десериализации значения. Если туда же направляются ошибки бизнес-кода с объектом события, понадобится сериализатор и для этого типа.
+
+```java
+DefaultErrorHandler errorHandler(KafkaTemplate<String, byte[]> bytes) {
+    var recoverer = new DeadLetterPublishingRecoverer(bytes,
+        (record, error) -> new TopicPartition("order-events.DLT", 0));
+    return new DefaultErrorHandler(recoverer, new FixedBackOff(0L, 0L));
+}
+```
 
 ```java
 @SpringBootTest
@@ -1696,13 +1726,18 @@ class KafkaIntegrationTest {
     @Autowired
     ProcessedOrderRepository processedOrders;
 
+    @Autowired
+    DltReader dltReader;
+
     @Test
     void shouldProduceAndConsumeEvent() throws Exception {
-        rawProducer.send("order-events", "e-17",
+        var sent = rawProducer.send("order-events", "e-17",
                 """
                 {"eventId":"e-17","orderId":17,"type":"CREATED","amount":100}
                 """)
-            .get(5, TimeUnit.SECONDS);
+            .get(5, TimeUnit.SECONDS).getRecordMetadata();
+        assertEquals("order-events", sent.topic());
+        assertTrue(sent.offset() >= 0);
 
         await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
             assertTrue(processedOrders.existsByEventId("e-17")));
@@ -1710,22 +1745,40 @@ class KafkaIntegrationTest {
 
     @Test
     void shouldRouteMalformedJsonToDlt() throws Exception {
-        rawProducer.send("order-events", "bad-18", "{bad-json")
-            .get(5, TimeUnit.SECONDS);
+        var sent = rawProducer.send("order-events", "bad-18", "{bad-json")
+            .get(5, TimeUnit.SECONDS).getRecordMetadata();
+        assertEquals("order-events", sent.topic());
+        assertTrue(sent.offset() >= 0);
 
-        await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
-            assertTrue(dltReader.received("bad-18", "{bad-json")));
+        ConsumerRecord<String, byte[]> dlt =
+            dltReader.awaitKey("bad-18", Duration.ofSeconds(10));
+        assertEquals("order-events.DLT", dlt.topic());
+        assertEquals("bad-18", dlt.key());
+        assertArrayEquals("{bad-json".getBytes(UTF_8), dlt.value());
+        var h = dlt.headers();
+        assertEquals(sent.topic(), new String(
+            h.lastHeader(KafkaHeaders.DLT_ORIGINAL_TOPIC).value(), UTF_8));
+        assertEquals(sent.partition(), ByteBuffer.wrap(
+            h.lastHeader(KafkaHeaders.DLT_ORIGINAL_PARTITION).value()).getInt());
+        assertEquals(sent.offset(), ByteBuffer.wrap(
+            h.lastHeader(KafkaHeaders.DLT_ORIGINAL_OFFSET).value()).getLong());
+        String trace = new String(
+            h.lastHeader(KafkaHeaders.DLT_EXCEPTION_STACKTRACE).value(), UTF_8);
+        assertTrue(trace.contains("DeserializationException"));
+        assertTrue(trace.contains("JsonParseException"));
     }
 }
 ```
 
-Альтернатива без Docker -- `@EmbeddedKafka` из `spring-kafka-test`:
+`DltReader` здесь обозначает тестовую обёртку над независимым consumer с `StringDeserializer` и `ByteArrayDeserializer`. До отправки он назначает себе партицию 0 DLT через `assign` и устанавливает `seek(partition, 0L)`. Метод `awaitKey` опрашивает её до общего дедлайна. Для этого входа Jackson 2 сообщает `JsonParseException`. Проверка причины предполагает стандартный заголовок стека Spring Kafka. При иной политике заголовков запишите причину в recoverer и сопоставьте её с той же позицией. Один ключ в общем DLT не различает ошибки разбора и обработки.
+
+Альтернатива без Docker с теми же настройками producer и отдельным топиком для проверки отправки:
 
 ```java
 @SpringBootTest
 @EmbeddedKafka(
     partitions = 1,
-    topics = {"order-events"})
+    topics = {"producer-probe"})
 class EmbeddedKafkaTest {
 
     @Autowired
@@ -1733,30 +1786,31 @@ class EmbeddedKafkaTest {
 
     @Test
     void shouldSendMessage() throws Exception {
-        var sent = kafkaTemplate.send("order-events", "test-message")
+        var sent = kafkaTemplate.send("producer-probe", "test-message")
             .get(5, TimeUnit.SECONDS);
-        assertEquals("order-events", sent.getRecordMetadata().topic());
+        assertEquals("producer-probe", sent.getRecordMetadata().topic());
+        assertTrue(sent.getRecordMetadata().offset() >= 0);
     }
 }
 ```
 
-**Что выбрать.** `@EmbeddedKafka` — это in-JVM брокер: не нужен Docker, старт быстрее, удобно в CI без Docker. Но он не идентичен production-брокеру и может разойтись в поведении. `Testcontainers` гоняет настоящий образ Kafka — медленнее, зато достовернее. Эмпирическое правило: `@EmbeddedKafka` для быстрых тестов логики продюсера/консьюмера, `Testcontainers` — когда важна точность интеграции. Подробнее — в [вопросах по Kafka](../messaging/kafka-interview.md).
+**Что выбрать.** `@EmbeddedKafka` – это in-JVM брокер: не нужен Docker, старт быстрее, удобно в CI без Docker. Но он не идентичен production-брокеру и может разойтись в поведении. `Testcontainers` гоняет настоящий образ Kafka – медленнее, зато достовернее. Эмпирическое правило: `@EmbeddedKafka` для быстрых тестов логики продюсера/консьюмера, `Testcontainers` – когда важна точность интеграции. Подробнее – в [вопросах по Kafka](../messaging/kafka-interview.md).
 
-Для первого примера настройте отдельный producer со `StringSerializer`, JSON-десериализацию listener через `ErrorHandlingDeserializer` и обработчик с `DeadLetterPublishingRecoverer`. Producer для DLT должен уметь отправить исходный `byte[]` при сбое десериализации. `dltReader` подписан на DLT с собственной группой и хранит прочитанные записи по ключу. `null` не имитирует битый JSON: это Kafka-запись с отсутствующим значением, в compacted topic её можно использовать как tombstone. Подтверждение `send` показывает результат отправки по настройкам producer, а запись по `eventId` показывает работу consumer. [Spring Kafka 3.3, ошибки и DLT](https://docs.spring.io/spring-kafka/reference/3.3/kafka/annotation-error-handling.html).
+При `acks=all` успешное завершение отправки с назначенным offset подтверждает запись в пределах гарантий текущего набора синхронных реплик. На одном брокере это не проверяет репликацию между узлами. При `acks=0` future может вернуть имя топика с offset −1 без подтверждения брокера. Обработку доказывает отдельное чтение строки по `eventId`. Значение `null` в compacted topic может обозначать tombstone и не заменяет битый JSON. [Spring Kafka 3.3, ошибки и DLT](https://docs.spring.io/spring-kafka/reference/3.3/kafka/annotation-error-handling.html).
 
 ## Q26. Как тестировать асинхронные операции?
 
 ```text
-Awaitility 4.x и Java 21. После создания заказа worker в другой транзакции должен создать ровно одно уведомление ORDER_CREATED с тем же ID заказа. Есть и отдельный метод, который возвращает CompletableFuture. Состояние может появиться через 100 мс или 3 с. Как дождаться каждого результата с верхней границей?
+Awaitility 4.x и Java 21. После создания заказа worker в другой транзакции должен создать уведомление ORDER_CREATED с тем же ID заказа. Есть и отдельный метод, который возвращает CompletableFuture. Состояние может появиться через 100 мс или 3 с. Проверяем первое появление уведомления и результат future. Как ограничить время ожидания каждого результата?
 ```
 
-Проблема асинхронного теста: результат появляется не в момент вызова, а «когда-нибудь потом» — после обработки в другом потоке. Проверять сразу после вызова рано (данных ещё нет), а ставить фиксированный `Thread.sleep` плохо вдвойне: на медленной машине не дождётся (флак), на быстрой — впустую потратит время.
+Проблема асинхронного теста: результат появляется не в момент вызова, а «когда-нибудь потом» – после обработки в другом потоке. Проверять сразу после вызова рано (данных ещё нет), а ставить фиксированный `Thread.sleep` плохо вдвойне: на медленной машине не дождётся (флак), на быстрой – впустую потратит время.
 
-Правильный приём — **активное ожидание условия**: опрашивать систему до тех пор, пока ожидаемое не наступит, но не дольше таймаута.
+Правильный приём – **активное ожидание условия**: опрашивать систему до тех пор, пока ожидаемое не наступит, но не дольше таймаута.
 
 ### `Awaitility` -- стандарт для ожидания асинхронных результатов
 
-`await().atMost(timeout).untilAsserted(...)` периодически выполняет блок assert'ов и считает тест успешным при первом прохождении; если за `atMost` условие не выполнилось — падает. Так тест завершается сразу по готовности, а не по таймеру.
+`await().atMost(timeout).untilAsserted(...)` периодически выполняет блок assert'ов и считает тест успешным при первом прохождении; если за `atMost` условие не выполнилось – падает. Так тест завершается сразу по готовности, а не по таймеру.
 
 ```java
 @SpringBootTest
@@ -1773,19 +1827,18 @@ class AsyncIntegrationTest extends AbstractIntegrationTest {
 
     @Test
     void shouldSendNotificationAsync() {
-        // Act — создание заказа запускает асинхронную отправку
+        // Act – создание заказа запускает асинхронную отправку
         Order order = orderService.createOrder(userId, productId, 1);
 
-        // Assert — ждём, пока async-обработчик создаст уведомление
+        // Assert – ждём, пока async-обработчик создаст уведомление
         await()
             .atMost(Duration.ofSeconds(10))
             .pollInterval(Duration.ofMillis(500))
             .untilAsserted(() -> {
                 List<Notification> notifications =
                     notificationRepository.findByOrderId(order.getId());
-                assertEquals(1, notifications.size());
-                assertEquals("ORDER_CREATED",
-                    notifications.get(0).getType());
+                assertTrue(notifications.stream().anyMatch(n ->
+                    "ORDER_CREATED".equals(n.getType())));
             });
     }
 
@@ -1801,7 +1854,7 @@ class AsyncIntegrationTest extends AbstractIntegrationTest {
 }
 ```
 
-Условие проверяет конкретный ID, результат должен быть виден из новой транзакции. Если нужна гарантия «ровно один эффект для двух доставок», сначала подтвердите обработку обеих доставок, затем проверяйте счётчик (Q27). `get(timeout)` ограничивает ожидание вызывающего потока, а задача может продолжить выполнение. Обычный JUnit `assertTimeout` измеряет время после возврата вызова и не прерывает зависший `get()`. [Awaitility, usage](https://github.com/awaitility/awaitility/wiki/Usage), [Java 21, Future.get](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Future.html#get(long,java.util.concurrent.TimeUnit)).
+Следующая попытка worker может записать дубль уже после успешной проверки. Условие проверяет конкретный ID, результат должен быть виден из новой транзакции. Если нужна гарантия «ровно один эффект для двух доставок», сначала подтвердите обработку обеих доставок, затем проверяйте счётчик (Q27). `get(timeout)` ограничивает ожидание вызывающего потока, а задача может продолжить выполнение. Обычный JUnit `assertTimeout` измеряет время после возврата вызова и не прерывает зависший `get()`. [Awaitility, usage](https://github.com/awaitility/awaitility/wiki/Usage), [Java 21, Future.get](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Future.html#get(long,java.util.concurrent.TimeUnit)).
 
 ## Q27. Как тестировать `message-driven` архитектуру?
 
@@ -1809,7 +1862,7 @@ class AsyncIntegrationTest extends AbstractIntegrationTest {
 Брокер может повторно доставить OrderCreated с eventId=e-17. Обработчик создаёт запись начисления; повтор не должен создавать вторую. Как распределить проверки producer, consumer, сквозной доставки и дубля? Как установить, что обе доставки действительно состоялись?
 ```
 
-В message-driven системе продюсер и консьюмер развязаны через брокер и не вызывают друг друга напрямую. Поэтому их тестируют по отдельности — продюсера и консьюмера — и лишь часть сценариев гоняют сквозь реальный брокер. Отдельно проверяют то, что свойственно именно очередям: идемпотентность (дубль сообщения) и обработку «ядовитых» сообщений (DLQ).
+В message-driven системе продюсер и консьюмер развязаны через брокер и не вызывают друг друга напрямую. Поэтому их тестируют по отдельности – продюсера и консьюмера – и лишь часть сценариев гоняют сквозь реальный брокер. Отдельно проверяют то, что свойственно именно очередям: идемпотентность (дубль сообщения) и обработку «ядовитых» сообщений (DLQ).
 
 ### Стратегия тестирования
 
@@ -1850,7 +1903,7 @@ graph LR
 ## Q28. Как организовать интеграционные тесты в `CI/CD`?
 
 ```text
-Gradle 8.x, JUnit 5. Дешёвые unit-тесты занимают 2 мин, DB-интеграции 8 мин, контрактные проверки 3 мин. CI должен останавливать дорогие стадии при падении обязательных ранних проверок. Docker доступен в integration job. Как разделить задачи и задать зависимости?
+Gradle 8.14, JUnit 5, GitHub Actions. Unit занимает 2 мин, DB 8 мин, contract 3 мин, E2E 15 мин. Ошибка unit должна исключить запуск остальных проверок. DB и contract не используют результаты друг друга и не должны ждать друг друга. Для E2E нужны обе проверки. Доступны два свободных runner, для DB есть Docker. Как разделить задачи и задать зависимости?
 ```
 
 Ключевая идея - **fail fast**: дешёвые и быстрые тесты идут первыми, и пайплайн обрывается на первом же провале, не тратя время на дорогие стадии. Вариант для этого сценария: сначала unit, затем независимые проверки контракта и БД по зависимостям, после обязательных проверок дорогой E2E. Порядок интеграционных и контрактных стадий зависит от их стоимости и входных артефактов.
@@ -1859,22 +1912,20 @@ Gradle 8.x, JUnit 5. Дешёвые unit-тесты занимают 2 мин, D
 
 ```mermaid
 graph LR
-    S["Изменение"] --> U["Unit: 2 мин"]
-    S --> I["Интеграция с БД: 8 мин"]
-    S --> C["Контракты: 3 мин"]
-    S --> E["E2E: 15 мин"]
+    subgraph tasks["Состав проверок и длительность"]
+        U["Unit 2 мин"]
+        I["DB 8 мин"]
+        C["Contract 3 мин"]
+        E["E2E 15 мин"]
+    end
 ```
 
 ```mermaid
 graph LR
-    subgraph "CI Pipeline"
-        UNIT["Unit Tests<br/>1-2 мин"] --> INT["Integration Tests<br/>5-10 мин"]
-        INT --> CT["Contract Tests<br/>2-3 мин"]
-        CT --> E2E["E2E Tests<br/>10-20 мин"]
-    end
-
-    UNIT -- "fail fast" --> STOP1[Stop]
-    INT -- "fail" --> STOP2[Stop]
+    U["Unit"] --> D["DB"]
+    U --> C["Contract"]
+    D --> E["E2E"]
+    C --> E
 ```
 
 ### Gradle конфигурация
@@ -1901,37 +1952,50 @@ check.dependsOn integrationTest
 
 ### GitHub Actions
 
+В проекте настроены Gradle Wrapper, Java 21 и отдельные задачи `contractTest` и `e2eTest`. Каждый job получает свой checkout. В примере runner предоставляет JDK 21 по переменной `JAVA_HOME_21_X64`.
+
 ```yaml
 name: Integration Tests
 on: [push, pull_request]
-
 jobs:
-  integration-tests:
+  unit:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          java-version: '21'
-          distribution: 'temurin'
-
-      - name: Run integration tests
-        run: ./gradlew integrationTest
-        # Testcontainers использует Docker, который
-        # доступен в GitHub Actions из коробки
+      - run: JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew test
+  db:
+    needs: unit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew integrationTest
+  contract:
+    needs: unit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew contractTest
+  e2e:
+    needs: [db, contract]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew e2eTest
 ```
 
-**Почему `Testcontainers` упрощает CI.** Без него инфраструктуру (БД, брокер) пришлось бы поднимать вручную в pipeline — через `services:` в GitHub Actions/GitLab CI и синхронизировать с тестами. С `Testcontainers` всё описано в коде теста и стартует само; от CI требуется только доступный Docker-демон, который в большинстве раннеров есть из коробки.
+При падении unit GitHub Actions пропускает DB и contract, а вслед за ними E2E. Если падает только contract, уже запущенная DB может завершиться. E2E не стартует. При успехе без накладных расходов путь через DB занимает 2 + 8 + 15 = 25 минут. Testcontainers запускает зависимости в DB job через доступный Docker API. [GitHub Actions, needs](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idneeds)
 
-`shouldRunAfter test` задаёт предпочтительный порядок при совместном запуске, но не добавляет зависимость и не запускает `test` из `./gradlew integrationTest`. Для обязательного раннего gate задайте зависимость jobs (например `needs: unit-tests`) либо отдельный последовательный шаг в CI. Проверяйте доступность Docker на выбранном runner. [Gradle 8.14, task ordering](https://docs.gradle.org/8.14.3/userguide/controlling_task_execution.html#sec:ordering_tasks).
+`shouldRunAfter test` задаёт предпочтительный порядок при совместном запуске, но не добавляет зависимость и не запускает `test` из `./gradlew integrationTest`. Для обязательного раннего gate задайте зависимость jobs (например `needs: unit`) либо отдельный последовательный шаг в CI. Проверяйте доступность Docker на выбранном runner. [Gradle 8.14, task ordering](https://docs.gradle.org/8.14.3/userguide/controlling_task_execution.html#sec:ordering_tasks).
 
 ## Q29. Как ускорить интеграционные тесты?
 
 ```text
-В одной JVM Spring TestContext показывает 36 cache miss на 40 классов, контейнеры стартуют 20 раз. Классы отличаются настройками и наборами подмен, хотя часть тестов проверяет только MVC. Как найти основной расход и сократить его, сохранив границы проверок?
+В одном прогоне 40 классов в одной JVM Spring TestContext зарегистрировал 36 промахов кеша. Общее число обращений к этому кешу за прогон, включая попадания и промахи, неизвестно. Контейнеры стартовали 20 раз. Классы отличаются настройками и наборами подмен, хотя часть тестов проверяет только MVC. Как найти основной расход и сократить его, сохранив границы проверок?
 ```
 
-Два главных источника медленности — пересоздание `ApplicationContext` и повторный старт контейнеров. Поэтому самые крупные выигрыши дают приёмы, которые делают и то и другое **один раз**.
+Число классов не задаёт число обращений к кешу. Доля промахов за прогон равна `miss / (hit + miss)` для одного кеша в этой JVM. При отсутствии обращений наблюдений нет. Ноль при положительном знаменателе означает, что все обращения попали в кеш.
+
+Два возможных источника задержек – пересоздание `ApplicationContext` и повторный старт контейнеров. Поэтому самые крупные выигрыши дают приёмы, которые делают и то и другое **один раз**.
 
 ### 1. Переиспользование `ApplicationContext`
 
@@ -1982,7 +2046,7 @@ spring:
 JUnit Jupiter 5.x должен параллельно выполнять классы, но последовательно методы внутри класса. Два класса используют одну схему PostgreSQL и сейчас очищают таблицу целиком в @AfterEach. Что изменить в настройках и в работе с данными, чтобы классы не удаляли чужие строки?
 ```
 
-Параллелизм ускоряет прогон, но безопасен только при одном условии: тесты не делят изменяемое состояние. Поэтому задача из двух частей — включить параллельность в JUnit 5 и обеспечить изоляцию данных, чтобы тесты не мешали друг другу в общей БД.
+Параллелизм ускоряет прогон, но безопасен только при одном условии: тесты не делят изменяемое состояние. Поэтому задача из двух частей – включить параллельность в JUnit 5 и обеспечить изоляцию данных, чтобы тесты не мешали друг другу в общей БД.
 
 ### JUnit 5 параллельность
 
@@ -2028,10 +2092,10 @@ class ParallelSafeTest extends AbstractIntegrationTest {
 ## Q31. (!) Как бороться с flaky-тестами?
 
 ```text
-Подписка действует календарный месяц по UTC. Тест ждёт 200 мс перед проверкой уведомления, использует сегодняшний день и фиксированный порт. В CI ошибки появляются на медленных раннерах и в начале суток. Как отдельно убрать каждый источник нестабильности?
+Дата окончания подписки вычисляется как LocalDate.now(clock).plusMonths(1) в UTC. Контрольные даты активации 15 и 31 января 2026 года. Тест ждёт 200 мс перед проверкой уведомления, использует сегодняшний день и фиксированный порт. В CI ошибки появляются на медленных раннерах и в начале суток. Как отдельно убрать каждый источник нестабильности?
 ```
 
-**Flaky-тест** — тест, который то проходит, то падает на одном и том же коде. Он опаснее честно красного: команда привыкает «перезапустить, авось позеленеет», и в итоге перестаёт верить CI вообще. Почти всегда корень — недетерминизм: общее состояние, зависимость от времени или порядка, гонки. Лечение — не «перезапускать», а убирать сам источник недетерминизма.
+**Flaky-тест** – тест, который то проходит, то падает на одном и том же коде. Он опаснее честно красного: команда привыкает «перезапустить, авось позеленеет», и в итоге перестаёт верить CI вообще. Почти всегда корень – недетерминизм: общее состояние, зависимость от времени или порядка, гонки. Лечение – не «перезапускать», а убирать сам источник недетерминизма.
 
 Основные причины и решения:
 
@@ -2069,22 +2133,24 @@ class StableTest {
 }
 ```
 
-Сохраняйте историю исходов теста на одинаковой версии, длительности, seed и диагностические логи. Повтор помогает воспроизвести сбой и оценить частоту, а проход при повторе не устраняет исходную причину. В примере Framework 6.2 `@TestBean` подставляет фиксированные часы приложения. [Spring Framework 6.2, @TestBean](https://docs.spring.io/spring-framework/reference/6.2/testing/annotations/integration-spring/annotation-testbean.html).
+Для активации 31 января подставьте `2026-01-31T10:00:00Z` в фабрику часов и ожидайте `2026-02-28`. Метод `plusMonths` выбирает последний допустимый день, если в целевом месяце исходного числа нет. Для 15 января результат 15 февраля, поэтому формула «всегда конец следующего месяца» неверна.
+
+Сохраняйте историю исходов теста на одинаковой версии, длительности, seed и диагностические логи. Повтор помогает воспроизвести сбой, а проход при повторе не устраняет исходную причину. В примере Framework 6.2 `@TestBean` подставляет фиксированные часы приложения. [Spring Framework 6.2, @TestBean](https://docs.spring.io/spring-framework/reference/6.2/testing/annotations/integration-spring/annotation-testbean.html).
 
 ## Q32. Что такое Test Fixtures и как их организовать?
 
 ```text
-Набор тестов проверяет обычного и PREMIUM-пользователя. У них девять одинаковых полей, но разные email и тариф. PostgreSQL можно запустить один раз на класс, строки с email нельзя делить между тестами. Как подготовить окружение и сделать отличия данных явными?
+Методы одного класса последовательно проверяют пользователей REGULAR и PREMIUM. У них девять одинаковых полей, но разные email и тарифы. PostgreSQL должен стартовать ровно один раз на класс. Каждый тест сохраняет свои строки. В месте создания пользователя должны быть видны только различия, включая оба тарифа, без повторения общих полей. Как организовать фикстуры?
 ```
 
-**Test Fixtures** — заранее подготовленное окружение и данные, на которых выполняется тест. Чем больше тестов, тем важнее их организация: если каждый тест собирает объекты руками, любое изменение модели ломает десятки тестов сразу. Цель фикстур — собрать создание тестовых данных в одном месте и сделать его читаемым.
+**Test Fixtures** – заранее подготовленное окружение и данные, на которых выполняется тест. Чем больше тестов, тем важнее их организация: если каждый тест собирает объекты руками, любое изменение модели ломает десятки тестов сразу. Цель фикстур – собрать создание тестовых данных в одном месте и сделать его читаемым.
 
 ### Паттерны
 
 Два классических способа убрать дублирование при создании объектов:
 
 ```java
-// 1. Builder — гибкое создание тестовых объектов
+// 1. Builder – гибкое создание тестовых объектов
 class TestUserBuilder {
     private String email = "default@test.com";
     private String name = "Test User";
@@ -2105,8 +2171,12 @@ class TestUserBuilder {
     }
 }
 
-// 2. Object Mother — фабрика типовых объектов
+// 2. Object Mother – фабрика типовых объектов
 class TestData {
+    public static User regularUser(String email) {
+        return new TestUserBuilder().withEmail(email).build();
+    }
+
     public static User premiumUser(String email) {
         return new TestUserBuilder()
             .withEmail(email)
@@ -2120,31 +2190,40 @@ class TestData {
     }
 }
 
-// Использование
+// В классе теста с изолированными строками и товаром ценой 100
+@Test
+void shouldKeepRegularPrice() {
+    User user = userRepository.save(TestData.regularUser(
+        "regular-" + UUID.randomUUID() + "@example.test"));
+    Order order = orderService.create(user.getId(), productId);
+    assertEquals(0, BigDecimal.valueOf(100).compareTo(order.getTotal()));
+}
+
 @Test
 void shouldApplyPremiumDiscount() {
     User user = userRepository.save(TestData.premiumUser(
-        "premium-" + UUID.randomUUID() + "@test.com"));
+        "premium-" + UUID.randomUUID() + "@example.test"));
     Order order = orderService.create(user.getId(), productId);
-    assertEquals(BigDecimal.valueOf(85), order.getTotal());
+    assertEquals(0, BigDecimal.valueOf(85).compareTo(order.getTotal()));
 }
 ```
 
 ### Где что готовить
 
-Распределение по жизненному циклу — главный принцип: дорогое делаем один раз, изолирующее — на каждый тест.
+Распределение по жизненному циклу – главный принцип: дорогое делаем один раз, изолирующее – на каждый тест.
 
-- `@BeforeAll` — дорогая инициализация один раз на класс (запуск контейнеров);
-- `@BeforeEach` — то, что нужно изолировать между тестами: seed данных, очистка;
-- базовый класс (`AbstractIntegrationTest`) — общие контейнеры и конфигурация для всех наследников;
-- `@Sql` — декларативная загрузка SQL-данных под конкретный тест.
+- `@BeforeAll` – дорогая инициализация один раз на класс (запуск контейнеров);
+- `@BeforeEach` – то, что нужно изолировать между тестами: seed данных, очистка;
+- базовый класс (`AbstractIntegrationTest`) – общие контейнеры и конфигурация для всех наследников;
+- `@Sql` – декларативная загрузка SQL-данных под конкретный тест.
 
-Builder позволяет явно переопределить существенные для теста поля, Object Mother задаёт типовые комбинации. В интеграционном тесте transient-объект сначала сохраняют, чтобы получить ID. Отдельно удаляют строки теста или откатывают подходящую тестовую транзакцию.
+Для последовательных методов используйте одно статическое поле `@Container` под управлением `@Testcontainers`. Отдельный контейнер на метод изолирует данные, но нарушает ограничение на число стартов. В сокращённом Builder из общих полей показано только имя. Builder позволяет явно переопределить существенные для теста поля, Object Mother задаёт типовые комбинации. В интеграционном тесте transient-объект сначала сохраняют, чтобы получить ID. Отдельно удаляют строки теста или откатывают подходящую тестовую транзакцию.
 
 ## Q33. Как тестировать кеширование?
 
 ```text
-Spring Cache + Redis, cache products, обновление цены должно инвалидировать ключ. В начале кеш пуст для id=42, цена в БД 100. Два чтения, обновление до 200, третье чтение. Нужны проверка результата и свидетельство обращения к реальному источнику; TTL отсчитывает Redis. Что наблюдать?
+Spring Boot 3.5, Redis 7, кеш products, стандартный строковый ключ products::42. Только тест меняет данные. В начале ключа нет, в БД цена 100. Дважды читаем товар 42 через прокси, меняем цену на 200 и после коммита читаем ещё раз. Обновление должно инвалидировать ключ. Обновление синхронное, других причин удаления ключа нет. В этом сценарии TTL отключён, доступен spy реального репозитория.
+В отдельном прогоне без обновлений TTL равен 2 с. Ключ может исчезнуть только по истечении срока. Дедлайн проверки 5 с. Как подтвердить загрузку, попадание, инвалидацию и истечение срока?
 ```
 
 Проверяйте возвращаемое значение и обращения к источнику по одному ключу. Одинаковые ответы сами по себе не позволяют различить попадание в кеш и два чтения из БД. Для проверки всей связки с Redis нужен эффективный `RedisCacheManager`, вызов сервиса через Spring proxy и чистый ключ на старте. Предполагается, что конфигурация приложения включает кэширование, а сериализатор Redis умеет записать и прочитать возвращаемый Product.
@@ -2155,7 +2234,7 @@ Spring Cache + Redis, cache products, обновление цены должно
 class CacheIntegrationTest extends AbstractIntegrationTest {
 
     @Container
-    @ServiceConnection
+    @ServiceConnection(name = "redis")
     static GenericContainer<?> redis =
         new GenericContainer<>("redis:7-alpine")
             .withExposedPorts(6379);
@@ -2169,12 +2248,14 @@ class CacheIntegrationTest extends AbstractIntegrationTest {
     @Autowired
     private CacheManager cacheManager;
 
-    private Long productId;
+    @Autowired
+    StringRedisTemplate redisKeys;
+
+    private final Long productId = 42L;
 
     @BeforeEach
     void prepareProduct() {
-        productId = productRepository.save(
-            new Product("Laptop", new BigDecimal("100.00"))).getId();
+        // Фикстура с ID 42 и ценой 100 уже зафиксирована для каждого метода.
         cacheManager.getCache("products").evict(productId);
         clearInvocations(productRepository);
     }
@@ -2182,17 +2263,17 @@ class CacheIntegrationTest extends AbstractIntegrationTest {
     @AfterEach
     void cleanup() {
         cacheManager.getCache("products").evict(productId);
-        productRepository.deleteById(productId);
+        // Строку 42 удаляет SQL-фикстура после каждого метода.
     }
 
     @Test
     void shouldCacheProductLookup() {
 
-        // Первый вызов — идёт в БД
+        // Первый вызов – идёт в БД
         Product first = productService.findById(productId);
         verify(productRepository, times(1)).findById(productId);
 
-        // Второй вызов — из кеша, БД не вызывается
+        // Второй вызов – из кеша, БД не вызывается
         Product second = productService.findById(productId);
         verify(productRepository, times(1)).findById(productId); // всё ещё 1
 
@@ -2202,11 +2283,16 @@ class CacheIntegrationTest extends AbstractIntegrationTest {
     @Test
     void shouldEvictCacheOnUpdate() {
 
-        // Загружаем в кеш
-        productService.findById(productId);
-
-        // Обновление инвалидирует кеш
+        String key = "products::" + productId;
+        assertEquals(0, BigDecimal.valueOf(100).compareTo(
+            productService.findById(productId).getPrice()));
+        assertEquals(0, BigDecimal.valueOf(100).compareTo(
+            productService.findById(productId).getPrice()));
+        verify(productRepository, times(1)).findById(productId);
+        assertTrue(redisKeys.hasKey(key));
+        assertEquals(-1L, redisKeys.getExpire(key, TimeUnit.MILLISECONDS).longValue());
         productService.updatePrice(productId, BigDecimal.valueOf(200));
+        assertFalse(redisKeys.hasKey(key));
         // Метод обновления сам может читать репозиторий.
         clearInvocations(productRepository);
 
@@ -2218,17 +2304,35 @@ class CacheIntegrationTest extends AbstractIntegrationTest {
 }
 ```
 
-Проверьте промах, повторное чтение с попаданием, обновление с последующей загрузкой свежей цены и реальный TTL, если его задаёт Redis. Java `Clock` не управляет временем Redis. Для Redis проверьте наблюдаемое состояние ключа с коротким TTL и ограниченным ожиданием. Для локального кеша с внедряемым источником времени можно использовать управляемый ticker. [Spring Data Redis 3.5, TTL](https://docs.spring.io/spring-data/redis/reference/3.5/redis/redis-cache.html).
+Метод обновления завершает транзакцию и синхронную инвалидацию до возврата. Если оставить короткий TTL, ключ может исчезнуть сам и тест ошибочно примет это за результат обновления. Spy считает вызовы метода репозитория. Для подсчёта физических запросов нужна отдельная запись SQL на уровне JDBC.
+
+В отдельном контексте Boot с автонастроенным RedisCacheManager задайте `spring.cache.redis.time-to-live=2s`. Используйте ту же чистую фикстуру. Во время ожидания проверяйте ключ напрямую, чтобы не заполнить кеш заново.
+
+```java
+@Test
+void expiresWithoutUpdate() {
+    String key = "products::42";
+    productService.findById(42L);
+    assertTrue(redisKeys.hasKey(key));
+    long ttl = redisKeys.getExpire(key, TimeUnit.MILLISECONDS);
+    assertTrue(ttl > 0 && ttl <= 2000);
+    await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
+        assertFalse(redisKeys.hasKey(key)));
+}
+```
+
+По умолчанию RedisCacheConfiguration не ограничивает срок. Фиксированный Java `Clock` не управляет временем Redis. [Spring Data Redis 3.5, TTL](https://docs.spring.io/spring-data/redis/reference/3.5/redis/redis-cache.html).
 
 ## Q34. Что такое `Smoke Testing` после деплоя?
 
 ```text
-После выкладки версии v18 доступен адрес https://staging.example.test. Нужен быстрый сигнал по readiness и одному безопасному прикладному GET, который должен ответить 200 и сообщить версию. Как проверить именно развёрнутый экземпляр и что делать при провале?
+После выкладки версии v18 адрес https://staging.example.test на время проверки закреплён за одной новой репликой. Общий дедлайн 15 с. При провале продвижение запрещено. Нужен быстрый сигнал по readiness и одному безопасному прикладному GET, который должен ответить 200 и сообщить версию. Как проверить именно развёрнутый экземпляр и что делать при провале?
 ```
 
 **Smoke test после выкладки** обращается к развёрнутой сборке в целевом окружении. Он проверяет несколько критичных признаков, например readiness и безопасный прикладной GET. Наличие БД в проверке зависит от состава readiness-группы и поведения маршрута. Локальный `@SpringBootTest(RANDOM_PORT)` полезен как предварительная проверка сборки, но обслуживается другим процессом и не проверяет целевой ingress или окружение.
 
 ```java
+@Timeout(value = 15, unit = TimeUnit.SECONDS)
 @Tag("smoke")
 class DeploymentSmokeTest {
     @Test
@@ -2248,7 +2352,7 @@ class DeploymentSmokeTest {
 }
 ```
 
-**Место в процессе.** Smoke-тесты гоняют в pipeline сразу после каждого деплоя; их падение — триггер на rollback или алерт. Они не заменяют полноценные интеграционные тесты (те уже отработали раньше, до выкатки), а лишь подтверждают, что развёрнутая сборка живёт в целевом окружении. Подробнее о стратегиях деплоя — в [вопросах по стратегиям деплоя](../cicd/deployment-strategies-interview.md).
+Установите в HTTP-клиенте таймауты подключения и чтения, например по 2 с. На уровне CI ограничьте запуск теста общим дедлайном 15 с с принудительной остановкой процесса. Аннотация JUnit сама по себе не гарантирует прерывание сетевого ввода. При ошибке или истечении срока остановите продвижение и сообщите дежурному. На общем ingress две проверки могли бы попасть на разные реплики. Тогда результат говорит только о маршруте. Подробнее о стратегиях деплоя в [вопросах по стратегиям деплоя](../cicd/deployment-strategies-interview.md).
 
 ## Q35. (!) Какие best practices для интеграционного тестирования?
 
@@ -2281,8 +2385,8 @@ class DeploymentSmokeTest {
 ### 6. Организуйте тесты по уровням
 
 ```
-src/test/java/          — unit-тесты
-src/integrationTest/    — интеграционные тесты
+src/test/java/          – unit-тесты
+src/integrationTest/    – интеграционные тесты
 ```
 
 ### 7. Не дублируйте unit-покрытие
@@ -2393,7 +2497,7 @@ class UserRepositoryTest {
 | `@DataJpaTest` | JPA, репозитории, EntityManager, Flyway | Контроллеры, сервисы, `@Service` бины |
 | `@WebMvcTest` | MVC контроллеры, `@ControllerAdvice`, Security | Сервисы, репозитории, БД |
 | `@JsonTest` | Jackson ObjectMapper, `@JsonComponent` | Контроллеры, сервисы, репозитории |
-| `@SpringBootTest` | Весь контекст | — |
+| `@SpringBootTest` | Весь контекст | – |
 
 **Проверьте, какой `DataSource` запущен.** В Spring Boot 3.5/4.1 `replace = NON_TEST` задан по умолчанию: автонастроенный Testcontainers `DataSource` с URL из `@DynamicPropertySource` не подменяется embedded-БД. Для явного запрета замены в другой конфигурации можно поставить `replace = NONE`. `entityManager.clear()` в примере убирает управляемые сущности из first-level cache перед повторным чтением; это помогает проверять фактический запрос, но не заменяет проверку SQL и состояния БД. [Spring Boot 3.5, `Replace.NON_TEST`](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/test/autoconfigure/jdbc/AutoConfigureTestDatabase.Replace.html).
 
@@ -2451,7 +2555,8 @@ class OrderDtoJsonTest {
               "id": 1,
               "customerName": "Alice",
               "amount": 99.99,
-              "status": "PENDING"
+              "status": "PENDING",
+              "createdAt": "2026-04-13T12:34:56"
             }
             """;
 
@@ -2459,7 +2564,8 @@ class OrderDtoJsonTest {
         ObjectContent<OrderDto> result = this.json.parse(json);
 
         assertThat(result.getObject()).isEqualTo(
-            new OrderDto(1L, "Alice", new BigDecimal("99.99"), OrderStatus.PENDING, null, null));
+            new OrderDto(1L, "Alice", new BigDecimal("99.99"), OrderStatus.PENDING,
+                LocalDateTime.of(2026, 4, 13, 12, 34, 56), null));
     }
 
     @Test
@@ -2482,27 +2588,27 @@ class OrderDtoJsonTest {
 ## Q38. (!) Как использовать `RestAssured` для интеграционных API-тестов?
 
 ```text
-REST Assured 5.x, Spring Boot 3.5. Два класса параллельно запускают серверы на случайных портах. POST /api/v1/orders с productId=42 и quantity=2 должен вернуть 201, Location и JSON со статусом PENDING. Товар уже подготовлен. Как привязать запросы к своим серверам и какие свойства ответа проверить?
+REST Assured 5.x, Spring Boot 3.5. Два параллельных класса используют разные контексты с отдельными PostgreSQL и серверами на случайных портах. Методы внутри класса выполняются последовательно. POST /api/v1/orders с productId=42 и quantity=2 должен вернуть 201, Location и JSON со статусом PENDING. Товар уже подготовлен. Как привязать запросы к своим серверам и какие свойства ответа проверить?
 ```
 
-`REST Assured` — библиотека для тестирования REST API с выразительным DSL в стиле `given-when-then` (задаём запрос → шлём → проверяем ответ). Ключевое отличие от `MockMvc`: запросы идут по **настоящей** сети к поднятому серверу (`RANDOM_PORT`), поэтому проходят весь стек — фильтры, сервлеты, сериализацию, реальные HTTP-статусы. Это делает её естественным выбором для E2E-тестов API.
+`REST Assured` – библиотека для тестирования REST API с выразительным DSL в стиле `given-when-then` (задаём запрос → шлём → проверяем ответ). Ключевое отличие от `MockMvc`: запросы идут по **настоящей** сети к поднятому серверу (`RANDOM_PORT`), поэтому проходят весь стек – фильтры, сервлеты, сериализацию, реальные HTTP-статусы. Это делает её естественным выбором для E2E-тестов API.
 
 ```java
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@Testcontainers
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+    properties = "fixture.suite=orders-a")
+@Import(OrderApiRestAssuredTest.Database.class)
 class OrderApiRestAssuredTest {
 
     @LocalServerPort
     private int port;
 
-    @Container
-    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
-
-    @DynamicPropertySource
-    static void configureProperties(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", postgres::getJdbcUrl);
-        registry.add("spring.datasource.username", postgres::getUsername);
-        registry.add("spring.datasource.password", postgres::getPassword);
+    @TestConfiguration(proxyBeanMethods = false)
+    static class Database {
+        @Bean
+        @ServiceConnection
+        PostgreSQLContainer<?> postgres() {
+            return new PostgreSQLContainer<>("postgres:16-alpine");
+        }
     }
 
     private RequestSpecification request() {
@@ -2570,6 +2676,8 @@ class OrderApiRestAssuredTest {
 | Настройка | Проще для API-тестов | Требует `MockMvcRequestBuilders` |
 | Обработка запроса | Контейнер сервлетов и его сеть | DispatcherServlet и настроенные фильтры в памяти |
 | Подходит для | E2E API-тестов | Слайс-тестов контроллеров |
+
+Во втором классе импортируйте ту же конфигурацию и задайте `fixture.suite=orders-b`. Разные тестовые свойства разделяют ключи кеша TestContext. Жизненным циклом бина контейнера управляет каждый контекст Boot. Расширение JUnit 5 Testcontainers не поддерживает параллельный запуск. Перед каждым методом подготовьте только его данные, после завершения удалите их по ID, иначе заказ после POST изменит результат пагинации.
 
 Настройка через `request()` оставляет порт и путь в спецификации запроса. Глобальные `RestAssured.port` и `basePath` могут конфликтовать между классами в одной JVM. В примере формат списка использует Spring Data page DTO с метаданными `page.size`, а форма 404 задана advice приложения. [REST Assured, usage](https://github.com/rest-assured/rest-assured/wiki/Usage).
 
@@ -2670,7 +2778,7 @@ JWT-фабрика относится к отдельной конфигурац
 Spring Boot 3.5, PaymentGatewayClient получает автонастроенный RestTemplateBuilder и base URL https://gateway.example.test. Нужно проверить исходящий POST /charge, JSON с amount=99.99, разбор transactionId и реакцию на 500. Реальные сокеты в этом тесте не нужны. Как собрать проверку?
 ```
 
-`@RestClientTest` — это слайс для **исходящих** HTTP-вызовов: он поднимает только инфраструктуру HTTP-клиентов (`RestTemplateBuilder`/`RestClient`) и подставляет `MockRestServiceServer`. Этот mock-сервер перехватывает запросы клиента «на лету» — без реального сетевого соединения и без поднятия отдельного сервера (как у WireMock). На нём задают ожидаемый запрос и ответ, а затем проверяют, что клиент верно сформировал запрос и разобрал ответ.
+`@RestClientTest` – это слайс для **исходящих** HTTP-вызовов: он поднимает только инфраструктуру HTTP-клиентов (`RestTemplateBuilder`/`RestClient`) и подставляет `MockRestServiceServer`. Этот mock-сервер перехватывает запросы клиента «на лету» – без реального сетевого соединения и без поднятия отдельного сервера (как у WireMock). На нём задают ожидаемый запрос и ответ, а затем проверяют, что клиент верно сформировал запрос и разобрал ответ.
 
 ```java
 // Тестируемый HTTP-клиент
@@ -2748,12 +2856,12 @@ class PaymentGatewayClientTest {
 - [Mockito](mockito-interview.md)
 - [Mutation Testing](mutation-testing-interview.md)
 - [Property-based Testing](property-based-testing-interview.md)
-- [Unit Testing](unit-testing-interview.md) — изолированные тесты без внешних зависимостей
-- [Стратегии тестирования](test-strategies-interview.md) — пирамида тестов, выбор уровня
-- [Test Automation](test-automation-interview.md) — автоматизация и запуск в pipeline
-- [Testcontainers](testcontainers-interview.md) — подробная шпаргалка по Docker-контейнерам для тестов
-- [Spring Data JPA](../frameworks/spring/spring-data-jpa-interview.md) — тестирование слоя репозиториев с `@DataJpaTest`
-- [Spring Boot](../frameworks/spring/spring-boot-interview.md) — конфигурация, профили, auto-configuration
-- [Docker](../devops/docker-interview.md) — контейнеризация, на которой построен Testcontainers
-- [Kafka](../messaging/kafka-interview.md) — тестирование event-driven архитектуры
-- [Cucumber и BDD](cucumber-bdd-interview.md) — приёмочные тесты в стиле BDD с `@CucumberContextConfiguration`
+- [Unit Testing](unit-testing-interview.md) – изолированные тесты без внешних зависимостей
+- [Стратегии тестирования](test-strategies-interview.md) – пирамида тестов, выбор уровня
+- [Test Automation](test-automation-interview.md) – автоматизация и запуск в pipeline
+- [Testcontainers](testcontainers-interview.md) – подробная шпаргалка по Docker-контейнерам для тестов
+- [Spring Data JPA](../frameworks/spring/spring-data-jpa-interview.md) – тестирование слоя репозиториев с `@DataJpaTest`
+- [Spring Boot](../frameworks/spring/spring-boot-interview.md) – конфигурация, профили, auto-configuration
+- [Docker](../devops/docker-interview.md) – контейнеризация, на которой построен Testcontainers
+- [Kafka](../messaging/kafka-interview.md) – тестирование event-driven архитектуры
+- [Cucumber и BDD](cucumber-bdd-interview.md) – приёмочные тесты в стиле BDD с `@CucumberContextConfiguration`
