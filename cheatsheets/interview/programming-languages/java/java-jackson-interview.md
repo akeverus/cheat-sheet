@@ -241,7 +241,8 @@ List<Map<String, Object>> list = mapper.readValue(array, new TypeReference<>() {
 // Jackson 2.18, новый ObjectMapper без Spring, модулей и аннотаций.
 record User(long id) {}
 String input = "{\"id\":7,\"nickname\":\"Ada\"}";
-// Новый ключ допустим только для User. Остальные DTO должны остаться строгими.
+// Для User допустимы nickname и любые будущие неизвестные ключи,
+// например timezone. Остальные DTO должны остаться строгими.
 ```
 
 Для этого DTO достаточно `@JsonIgnoreProperties(ignoreUnknown = true)`. Чтение даст `User(7)`, а остальные классы сохранят строгую настройку. У чистого Jackson 2 `FAIL_ON_UNKNOWN_PROPERTIES` включён по умолчанию: неизвестное поле вызывает `UnrecognizedPropertyException`. В Jackson 3 этот флаг по умолчанию выключен; Spring Boot также может задать своё значение. Проверь настройку конкретного mapper. Для потребителя расширяемого внешнего API неизвестные поля можно игнорировать, если это допускает контракт.
@@ -383,6 +384,7 @@ passwordHash исключён из обоих направлений. Вход �
 - `@JsonIgnoreProperties(ignoreUnknown = true)` — другой смысл того же аннотатора: не падать на лишних полях во входящем JSON (локальный аналог `FAIL_ON_UNKNOWN_PROPERTIES = false`).
 
 ```java
+@JsonIgnoreProperties(ignoreUnknown = true)
 public class User {
     @JsonProperty("user_name")
     private String username;
@@ -669,15 +671,24 @@ public class MoneyDeserializer extends StdDeserializer<Money> {
 ## Q20. Как вызвать default-сериализатор из кастомного?
 
 ```text
-Jackson 2.18, standalone, payload верхнего уровня. Для обычного User(id=7)
-уже найден стандартный bean-сериализатор. Он пишет целый JSON-объект.
-В одном сценарии нужна обёртка, которая ведёт метрику и сохраняет JSON.
-Во втором сценарии нужно добавить поле schema в тот же объект. Как различаются решения?
+Jackson 2.18.2, standalone, стандартное включение свойств, без аннотаций
+и контекстных настроек. Корневой объект задан как record User(int id, String name) {}
+со значением new User(7, null). Стандартный bean-сериализатор пишет объект целиком.
+
+В первом сценарии нужно зарегистрировать обёртку для метрики успешной записи.
+На первом writeValueAsString у нового mapper кэш сериализаторов пуст.
+Обёртка должна сохранить стандартный жизненный цикл исходного сериализатора
+и тот же JSON, включая ключ name со значением JSON null.
+Во втором, отдельном сценарии нужно добавить поле schema на уровне полей User,
+сохранив остальные поля. Как различаются решения?
 ```
 
 Если нужен свой сериализатор с сохранением стандартной записи объекта, получи исходный сериализатор через `BeanSerializerModifier.modifySerializer` и передай его в обёртку. Вызов `delegate.serialize(value, gen, provider)` запишет обычный JSON для объекта. Нельзя безусловно вызвать `gen.writeStringField` после этого вызова: делегат уже закрыл объект.
 
 ```java
+record User(int id, String name) {}
+User user = new User(7, null);
+ObjectMapper mapper = new ObjectMapper();
 SimpleModule module = new SimpleModule();
 module.setSerializerModifier(new BeanSerializerModifier() {
     @Override
@@ -688,6 +699,8 @@ module.setSerializerModifier(new BeanSerializerModifier() {
     }
 });
 mapper.registerModule(module);
+String json = mapper.writeValueAsString(user);
+// Для сравнения запиши тот же user через отдельный новый ObjectMapper без модуля.
 
 // Для корневого User без @JsonTypeInfo и без контекстных настроек свойства.
 final class UserSerializer extends JsonSerializer<User> implements ResolvableSerializer {
@@ -713,7 +726,9 @@ final class UserSerializer extends JsonSerializer<User> implements ResolvableSer
 }
 ```
 
-В примере обёртка передаёт `resolve` стандартному сериализатору, чтобы тот подготовил обработчики свойств. Результат остаётся `{"id":7}`. Для обобщённой обёртки отдельно учитывайте контекстную конфигурацию и запись с идентификатором типа. [Вызов resolve в Jackson 2.18.2](https://github.com/FasterXML/jackson-databind/blob/jackson-databind-2.18.2/src/main/java/com/fasterxml/jackson/databind/ser/SerializerCache.java)
+Обычный mapper и mapper с этой обёрткой пишут `{"id":7,"name":null}`. Если оставить только делегирование `serialize` и убрать поддержку `ResolvableSerializer`, первый вызов с новым mapper запишет `{"id":7}`. Обе обёртки могут обновить метрику после успешной записи, но во втором случае теряется ключ `name`.
+
+При добавлении обработчика в кэш Jackson 2.18.2 вызывает `resolve` у зарегистрированного сериализатора, если тот реализует `ResolvableSerializer`. Стандартный bean-сериализатор при этом назначает обработчик `null` для свойства, которое нужно включить. Обёртка, передающая только `serialize`, пропускает этот шаг. На `new User(7, "Ada")` разницы в JSON можно не увидеть: обработчик ненулевого значения может быть найден при записи. Повторный lookup корневого `User` через provider из самой обёртки снова найдёт зарегистрированный обработчик. Для общей обёртки отдельно учитывай контекстную настройку и запись с идентификатором типа. [Кэш сериализаторов Jackson 2.18.2](https://github.com/FasterXML/jackson-databind/blob/jackson-databind-2.18.2/src/main/java/com/fasterxml/jackson/databind/ser/SerializerCache.java) · [Подготовка обработчиков свойств](https://github.com/FasterXML/jackson-databind/blob/jackson-databind-2.18.2/src/main/java/com/fasterxml/jackson/databind/ser/std/BeanSerializerBase.java)
 
 Если нужно добавить поле в тот же JSON-объект, настрой виртуальное свойство через `@JsonAppend` или изменяй список `BeanPropertyWriter` в `BeanSerializerModifier.changeProperties`. Одна лишь обёртка вокруг готового сериализатора не даёт безопасно дописать поле после закрывающей скобки.
 
@@ -1052,15 +1067,17 @@ String input = "{\"status\":\"PAUSED\"}";
 
 В примере `InvalidFormatException` указывает на значение `PAUSED` по пути `Order["status"]`. Ключ распознан, но значение не входит в `Status`. Для закрытого контракта сохраните отказ и верните клиенту ошибку входных данных. При других симптомах проверьте тип исключения, путь к полю и конфигурацию конкретного mapper.
 
-| Ошибка | Причина | Фикс |
+| Симптом | Что проверить | Что делать |
 |---|---|---|
-| `UnrecognizedPropertyException` | unknown поле в JSON | `FAIL_ON_UNKNOWN_PROPERTIES = false` или `@JsonIgnoreProperties(ignoreUnknown = true)` |
-| `InvalidDefinitionException: Cannot construct instance ... no Creators` | нет default-конструктора + нет `@JsonCreator` | добавить no-args конструктор или `@JsonCreator` |
+| `UnrecognizedPropertyException` | входной ключ отсутствует в схеме DTO | В закрытом контракте исправь вход и сохрани отказ. В расширяемом контракте допускай незнакомые ключи в согласованной области, например через `@JsonIgnoreProperties(ignoreUnknown = true)` на конкретном DTO. |
+| `InvalidDefinitionException: Cannot construct instance ... no Creators` | mapper не нашёл подходящий способ создать DTO из данного JSON | Проверь форму токена, видимость конструктора и имена параметров. Для изменяемого bean может подойти доступный конструктор без аргументов, для неизменяемого DTO можно явно описать creator. |
 | `InvalidDefinitionException: Java 8 date/time type ... not supported` (Jackson 2) | отсутствует `JavaTimeModule` | зарегистрировать модуль |
 | `LocalDateTime` записался массивом | модуль есть, включён `WRITE_DATES_AS_TIMESTAMPS` | выключить режим timestamps или задать формат поля |
-| `Infinite recursion (StackOverflowError)` | циклическая связь (parent-child) | `@JsonManagedReference` + `@JsonBackReference` или `@JsonIdentityInfo` |
-| `InvalidFormatException: not a valid ... representation` | неизвестное значение enum | `READ_UNKNOWN_ENUM_VALUES_AS_NULL` либо `@JsonEnumDefaultValue` вместе с `READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE` |
+| Рекурсия при записи: `StackOverflowError` или ошибка превышения глубины, например `JsonMappingException` с причиной `StreamConstraintsException` | Проверь путь в исключении и граф объектов на повтор той же ссылки, например `Parent.child → Child.parent`. Ошибка глубины сама по себе возможна и у глубокого ациклического графа. | Задай форму JSON: исключи обратную ссылку парой `@JsonManagedReference` и `@JsonBackReference` либо передавай повторные ссылки через идентификаторы с `@JsonIdentityInfo`. |
+| `InvalidFormatException: not a valid ... representation` | значение не входит в известный набор enum | В закрытом контракте исправь вход и сохрани отказ. В расширяемом контракте согласуй fallback: `READ_UNKNOWN_ENUM_VALUES_AS_NULL` при допустимом `null` либо `@JsonEnumDefaultValue` вместе с `READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE`. |
 | `Could not resolve type id ...` | неизвестный discriminator в полиморфизме | сопоставить маркер с явным списком `@JsonSubTypes`, отклонять неизвестный тип |
+
+В Jackson 2.18.2 предел вложенности при записи по умолчанию равен 1000. В цикле `Parent.child → Child.parent` сериализация может упереться в него, даже если исходных объектов всего два. Не повышай лимит до выяснения причины. [StreamWriteConstraints в Jackson 2.18.2](https://github.com/FasterXML/jackson-core/blob/jackson-core-2.18.2/src/main/java/com/fasterxml/jackson/core/StreamWriteConstraints.java)
 
 <a id="q31"></a>
 ## Q31. Насколько `Jackson` быстр и когда использовать альтернативы?
