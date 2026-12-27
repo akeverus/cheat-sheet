@@ -417,7 +417,7 @@ spec:
 ## Q5. (!) Как обеспечить zero-downtime при деплое?
 
 ```text
-Перед RollingUpdate доступны три реплики v1. Параметры: maxSurge=1, maxUnavailable=0. К началу удаления пода v1 его замена уже доступна. При удалении t=0 стартует preStop, через 5 с приложение получает SIGTERM. Запросу в этот момент ещё нужно 28 с, общий бюджет завершения пода равен 30 с. Успеет ли запрос завершиться?
+Перед RollingUpdate доступны три реплики v1. Параметры: maxSurge=1, maxUnavailable=0. К началу удаления пода v1 его замена уже доступна. При удалении t=0 стартует preStop, через 5 с приложение получает SIGTERM. После SIGTERM приложение дослуживает активные запросы в режиме graceful shutdown. Его собственный таймаут на эту фазу равен 30 с с момента получения сигнала. Запросу в этот момент ещё нужно 28 с, общий бюджет завершения пода равен 30 с с начала удаления. Успеет ли запрос завершиться?
 ```
 
 ```mermaid
@@ -497,7 +497,7 @@ spring:
     timeout-per-shutdown-phase: 30s
 ```
 
-На шкале приложению остаётся 25 с после `SIGTERM`, а запросу нужно 28 с. При завершении процесса по истечении бюджета запрос может оборваться. В исправленном примере у пода 40 с, из которых 5 с занимает hook. На одну фазу Spring Boot отводится до 30 с. Оставшиеся 5 с служат запасом в этой модели. Если приложение имеет другие фазы остановки, учитывайте их в общем бюджете. Отдельно измеряйте, когда прокси перестаёт отправлять новые запросы на выводимый под. [Kubernetes: завершение Pod](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-termination) · [Kubernetes: PreStop](https://kubernetes.io/docs/concepts/containers/container-lifecycle-hooks/) · [Spring Boot 3.5: Graceful Shutdown](https://docs.spring.io/spring-boot/3.5/reference/web/graceful-shutdown.html).
+На шкале приложению остаётся 25 с после `SIGTERM`, а запросу нужно 28 с. При заданных условиях приложению хватило бы собственного таймаута, но бюджет пода истекает в t=30 с, за 3 с до расчётного завершения запроса. В исправленном примере у пода 40 с, из которых 5 с занимает hook. На одну фазу Spring Boot отводится до 30 с. Оставшиеся 5 с служат запасом в этой модели. Если приложение имеет другие фазы остановки, учитывайте их в общем бюджете. Отдельно измеряйте, когда прокси перестаёт отправлять новые запросы на выводимый под. [Kubernetes: завершение Pod](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-termination) · [Kubernetes: PreStop](https://kubernetes.io/docs/concepts/containers/container-lifecycle-hooks/) · [Spring Boot 3.5: Graceful Shutdown](https://docs.spring.io/spring-boot/3.5/reference/web/graceful-shutdown.html).
 
 ## Q6. Что такое rollback и как его выполнить в Kubernetes?
 
@@ -824,6 +824,7 @@ sequenceDiagram
 set -eu
 
 APP_URL="${1:?Укажите URL окружения}"
+EXPECTED_BUILD_ID="${2:-}"
 http_code() {
   curl --silent --show-error --connect-timeout 2 --max-time 3 \
     --output /dev/null --write-out '%{http_code}' "$APP_URL$1"
@@ -845,7 +846,20 @@ if [ "$health_passed" != true ]; then
   exit 1
 fi
 
-if ! code=$(http_code /api/v1/status) || [ "$code" != 200 ]; then
+if [ -n "$EXPECTED_BUILD_ID" ]; then
+  if ! response=$(curl --silent --show-error --connect-timeout 2 --max-time 3 \
+      --write-out $'\n%{http_code}' "$APP_URL/api/v1/status") ||
+      [ "${response##*$'\n'}" != 200 ]; then
+    echo 'FAIL: /api/v1/status did not return 200' >&2
+    exit 1
+  fi
+  if ! printf '%s\n' "${response%$'\n'*}" |
+      jq -es --arg expected "$EXPECTED_BUILD_ID" \
+        'length == 1 and (.[0].buildId == $expected)' >/dev/null; then
+    echo 'FAIL: /api/v1/status did not identify the expected build' >&2
+    exit 1
+  fi
+elif ! code=$(http_code /api/v1/status) || [ "$code" != 200 ]; then
   echo 'FAIL: /api/v1/status did not return 200' >&2
   exit 1
 fi
@@ -855,7 +869,7 @@ echo 'All smoke tests passed'
 
 После пяти ответов `503` проверка завершается с кодом 1. Дальнейшее действие задаёт pipeline: например, блокирует promotion и уведомляет дежурного. Автоматический откат применяют по отдельной политике с известной целью. [curl: таймауты и HTTP-статусы](https://curl.se/docs/manpage.html).
 
-**Что проверять:** health endpoint (200) и один-два критичных для бизнеса API. Время выполнения — секунды, не минуты. Важно не путать ответственность: smoke test не заменяет интеграционные и e2e-тесты — те более тяжёлые и гоняются *до* деплоя в prod (на staging), а smoke лишь подтверждает, что выкаченная версия жива.
+**Что проверять:** health endpoint (200) и один-два критичных для бизнеса API. Время выполнения — секунды, не минуты. Базовый запуск проверяет здоровье маршрута и статус API. Для продвижения передавайте вторым аргументом обязательный для выпуска ID сборки. В режиме с ID нужны Bash, curl и jq. Проверяются HTTP 200 и JSON с точным `buildId` в одном ответе `/api/v1/status`. Прикладной маршрут отдаёт ID из содержимого образа, без кэша на пути smoke. Такой прогон подтверждает конкретный ответ кандидата на проверяемом маршруте. Он не доказывает, что все запросы во всём окружении уже обслуживает этот образ, и не заменяет интеграционные тесты.
 
 ## Q15. Как обеспечить откат (rollback) при проблемах после деплоя?
 
@@ -873,9 +887,15 @@ echo 'All smoke tests passed'
 
 ## Q16. Что такое dark launch и когда его применять?
 
+> [!quiz-input]
+> ```text
+> Сервис сначала вычисляет рекомендации legacy для реального запроса. При включённом флаге в выборку попадает 1% запросов. Для кандидата доступны отдельные два рабочих потока и очередь на 32 задачи. Executor принимает постановку через execute; когда оба потока заняты и очередь заполнена, AbortPolicy выбрасывает RejectedExecutionException. Входная запись неизменяема, кандидат работает на изолированных данных и может отвечать 200 мс или завершаться с ошибкой.
+> Как подключить кандидата для dark launch? Как должен вести себя основной запрос при свободной очереди и при отказе постановки?
+> ```
+
 **Dark launch** — это выкатка новой функциональности, которая уже развёрнута и обрабатывает реальный трафик, но её результат пользователю не показывается (или показывается лишь частично). Близкий приём — **shadow traffic** (теневой трафик): копия боевых запросов зеркалируется на новую версию, но клиент всегда получает ответ от старой.
 
-Смысл — **проверить новый код под настоящей нагрузкой и на настоящих данных, ничем не рискуя для пользователя**. Вы видите реальные ошибки, latency и поведение под пиком ещё до того, как новая версия начнёт влиять на чей-либо опыт.
+Dark launch позволяет измерить задержки и ошибки кандидата на реальных входах. Выделенный пул и изоляция данных снижают риск, но конкуренция за CPU, память или сеть всё ещё может повлиять на основной путь.
 
 ```mermaid
 graph LR
@@ -942,7 +962,7 @@ public class RecommendationService {
 }
 ```
 
-Вызов кандидата ставится в очередь после возврата legacy. Для примера зарегистрируйте отдельный пул. При заполнении очереди пул отказывает в постановке задачи, и основной запрос продолжает работу. `User` в этом примере неизменяемый. Кандидат работает с изолированной копией данных, отдельным пулом подключений и без боевых внешних эффектов. Выборка в 1% снижает нагрузку, а ошибки и отказы постановки измеряются отдельно.
+После завершения legacy код передаёт выбранный вход пулу и возвращает уже вычисленные рекомендации. При свободном worker задача может начаться сразу в его потоке, а при занятых workers ждёт в очереди. Когда заняты оба потока и заполнена очередь, обработчик фиксирует отказ постановки и возвращает тот же результат legacy. Основной поток тратит время на выборку, постановку и учёт отказа, но не ждёт вычисления кандидата. `User` в этом примере неизменяемый. Кандидат работает с изолированной копией данных, отдельным пулом подключений и без боевых внешних эффектов. Выборка в 1% снижает нагрузку, а ошибки и отказы постановки измеряются отдельно.
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -1017,6 +1037,12 @@ spec:
 
 ## Q19. Как деплоить приложение с зависимостями от внешних сервисов?
 
+> [!quiz-input]
+> ```text
+> Клиент и сервис-провайдер выкатываются независимо. Часть запросов ещё попадает на v1, где обязателен old_field. Сервер v2 принимает old_field и new_field. В новой сборке клиента есть поддержка new_field. В одном прогоне новый клиент попадает на v1, в другом зависимость отвечает дольше дедлайна запроса.
+> Что нужно проверить до выкладки и как ограничить последствия отказа зависимости?
+> ```
+
 Корень проблемы: в распределённой системе вы не деплоите всё одновременно, поэтому в момент выкатки сервисы временно оказываются на *разных* версиях. Значит, релиз должен быть безопасен при любой комбинации версий, которая может встретиться. Отсюда подходы:
 
 1. **Контракты и совместимость API** — новая версия обязана работать со старыми версиями зависимостей (backward compatibility), чтобы рассинхрон во время выкатки не ломал систему.
@@ -1026,7 +1052,9 @@ spec:
 
 **Практика:** contract testing (`Pact`) проверяет совместимость *до* деплоя — потребитель и провайдер согласуют контракт, и pipeline падает, если новая версия его нарушает. При breaking change порядок строгий: сначала провайдер с поддержкой обеих версий API, потом потребители.
 
-Порядок деплоя: при обратно совместимых изменениях (новые поля, старые не удалены) можно деплоить потребителей и провайдеров в любом порядке. При breaking change — сначала деплой провайдера с поддержкой старого и нового контракта, затем потребителей на новый контракт, затем удаление старого в провайдере.
+В примере новый клиент можно выложить первым, если он продолжает посылать запрос с `old_field` на общий маршрут. Этот запрос принимают v1 и v2. Переход на запрос только с `new_field` выполняйте после вывода v1 с этого маршрута либо направляйте его на подтверждённо совместимый маршрут. Свободный порядок выкладки требует, чтобы обе версии клиента работали с каждым сервером, на который могут попасть. При несовместимом изменении сначала расширьте контракт провайдера, затем переключите потребителей и после этого удалите прежний контракт.
+
+В contract tests отдельно проверьте новый клиент с v1 и старый клиент с v2. На вызов зависимости выделяйте время из оставшегося дедлайна основного запроса. Для безопасных повторов ограничьте число попыток и общий бюджет. Повтор того же несовместимого запроса не исправляет контракт.
 
 ## Q20. Что такое blue-green для баз данных и в чём сложность?
 
@@ -1279,15 +1307,15 @@ spec:
 ## Q28. Что такое backward/forward compatibility при деплое API?
 
 ```text
-Потребители и серверы обновляются независимо. Старые клиенты ещё отправляют old_field, новые собираются отправлять new_field. Как выкатить изменение и когда безопасно прекратить поддержку старого поля?
+При независимой выкладке общий маршрут ведёт на v1 и v2. Текущий запрос клиента содержит old_field. Сервер v1 требует old_field и игнорирует неизвестные поля. Сервер v2 может принять оба формата. Новая сборка клиента уже умеет сформировать запрос только с new_field, переключение формата ещё не включено. Как выкатить изменение и когда убрать поддержку old_field?
 ```
 
 ```mermaid
 flowchart LR
     C1["Клиент v1 использует поле old_field"] --- API["Один API, версии обновляются независимо"]
-    C2["Клиент v2 использует new_field"] --- API
-    API --- S1["Часть запросов ещё обслуживает сервер v1"]
-    API --- S2["Сервер v2 уже развёрнут рядом"]
+    C2["Клиент v2 подготовил new_field, переключение формата ещё выключено"] --- API
+    API --- S1["Часть запросов обслуживает v1, где обязателен old_field"]
+    API --- S2["Сервер v2 рядом, принимает оба формата"]
 ```
 
 Эти два свойства описывают, выдержит ли API рассинхрон версий, который неизбежен во время деплоя (клиенты и серверы обновляются не одновременно):
@@ -1297,7 +1325,7 @@ flowchart LR
 
 Почему это важно для деплоя: при Rolling Update в один момент в проде есть и старая, и новая версия, и трафик ходит между ними в обе стороны. Совместимость в обе стороны — это то, что позволяет выкатывать сервисы по очереди, не координируя «big bang».
 
-При деплое микросервисов — трёхэтапный подход:
+Оставьте `{"old_field":7}` на смешанном маршруте. Вариант `{"new_field":7}` не проходит валидацию на v1, даже если тот игнорирует незнакомое поле. Развёртывание клиента с поддержкой нового формата можно провести отдельно от переключения. Запрос только с `new_field` отправляйте после удаления v1 с общего маршрута или по отдельному маршруту, который гарантирует совместимость. Перед удалением `old_field` проверьте, что по старому формату больше нет вызовов и его не вернёт согласованный откат клиента.
 
 ```mermaid
 sequenceDiagram
@@ -1306,8 +1334,8 @@ sequenceDiagram
     participant T3 as Этап 3
     
     Note over T1: Деплой сервера v2<br/>(поддержка v1 + v2 контракта)
-    Note over T2: Деплой клиентов<br/>(переход на v2 контракт)
-    Note over T3: Деплой сервера v3<br/>(удаление v1 контракта)
+    Note over T2: Клиенты готовы, пока шлют old_field<br/>После вывода v1 с маршрута включают new_field
+    Note over T3: После ухода старых запросов<br/>Удаление старого формата
 ```
 
 Нарушение совместимости требует версионирования API или координации «big bang» деплоя. Contract testing (`Pact`) проверяет совместимость до деплоя.
@@ -1722,10 +1750,10 @@ helm upgrade --install myapp ./charts/myapp \
 ## Q34. Как настроить деплой через GitHub Actions в Kubernetes?
 
 ```text
-Workflow запускается на pull_request к main и на push в защищённую main. PR проходит сборку и тесты без публикации образа. Публикация возвращает digest. Требование: тот же образ проходит staging и smoke, затем может попасть в production после проверки настроенного environment.
+Workflow запускается на pull_request к main и на push в защищённую main. PR проходит сборку и тесты без публикации образа. Публикация сохраняет digest и уникальный ID сборки, встроенный в образ. В staging общий URL может кратковременно вернуть ответ прежней версии даже после успешного rollout status. Для продвижения требуется подтверждение кандидата на /api/v1/status и прохождение правил production environment.
 ```
 
-В GitHub Actions один job собирает и публикует образ. Следующие jobs по очереди проводят этот же digest через staging и production. Staging job держит одну группу `concurrency` от начала установки до конца smoke. Других писателей у этого staging нет. Если в том же репозитории есть ещё workflow с доступом на запись, их staging jobs используют ту же группу. Группа действует в пределах репозитория и не защищает от ручного деплоя или записи из другой системы. В примере runner получает доступ к registry и нужному кластеру из настроенного окружения. Helm-чарт принимает `image.digest` и выводит ссылку `repository@digest`. В staging после установки ждём завершения rollout, затем проверяем URL этого релиза. В примерах Q34, Q35 и Q38 чарт создаёт Deployment `myapp`, а staging URL указывает на его Service. Если маршрутизация обновляется отдельно, включите в smoke проверку версии по этому же адресу.
+В GitHub Actions один job собирает и публикует образ. Следующие jobs по очереди проводят этот же digest через staging и production. Staging job держит одну группу `concurrency` от начала установки до конца smoke. Других писателей у этого staging нет. Если в том же репозитории есть ещё workflow с доступом на запись, их staging jobs используют ту же группу. Группа действует в пределах репозитория и не защищает от ручного деплоя или записи из другой системы. Helm-чарт из Q33 выводит ссылку `repository@digest`. Dockerfile принимает `BUILD_ID` как build arg и сохраняет его в конечном образе, откуда приложение читает ID для `/api/v1/status`. Build job сохраняет пару `digest → build ID` из одной публикации. Помечать ответ ID через прокси или переменную выкладки нельзя: ID должен прийти из ответившего приложения. Ниже шаг аутентификации к кластеру оставлен за пределами листинга. Добавьте его после checkout в каждом deploy job. Он должен выдать kubeconfig нужного кластера и выбрать контекст до первого вызова Helm. Правила и секреты GitHub Environment сами контекст не создают. В примерах Q34, Q35 и Q38 staging URL ведёт на Service для Deployment `myapp`. Smoke обращается к этому URL без кэша и сверяет build ID по контракту Q14. [GitHub: environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments) · [Kubernetes: kubeconfig](https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/).
 
 ```yaml
 # .github/workflows/deploy.yml
@@ -1746,6 +1774,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       image-digest: ${{ steps.publish.outputs.digest }}
+      build-id: gha-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v4
 
@@ -1784,6 +1813,7 @@ jobs:
           context: .
           push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           tags: ${{ steps.meta.outputs.tags }}
+          build-args: BUILD_ID=gha-${{ github.run_id }}-${{ github.run_attempt }}
 
   deploy-staging:
     concurrency:
@@ -1796,18 +1826,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Внешний шаг: получить kubeconfig и выбрать контекст staging.
       - name: Deploy to staging
+        env:
+          IMAGE_DIGEST: ${{ needs.build.outputs.image-digest }}
         run: |
           helm upgrade --install myapp ./charts/myapp \
             -f charts/myapp/values-staging.yaml \
-            --set-string image.digest=${{ needs.build.outputs.image-digest }} \
+            --set-string "image.digest=${IMAGE_DIGEST:?Нет digest}" \
             --namespace staging \
             --wait --timeout 5m
 
       - name: Smoke test
+        env:
+          EXPECTED_BUILD_ID: ${{ needs.build.outputs.build-id }}
         run: |
           kubectl rollout status deployment/myapp -n staging --timeout=5m
-          bash ./scripts/smoke-test.sh https://myapp-staging.example.com
+          bash ./scripts/smoke-test.sh https://myapp-staging.example.com \
+            "${EXPECTED_BUILD_ID:?Нет ID сборки}"
 
   deploy-prod:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -1817,20 +1853,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Внешний шаг: получить kubeconfig и выбрать контекст production.
       - name: Deploy to production
+        env:
+          IMAGE_DIGEST: ${{ needs.build.outputs.image-digest }}
         run: |
           helm upgrade --install myapp ./charts/myapp \
             -f charts/myapp/values-prod.yaml \
-            --set-string image.digest=${{ needs.build.outputs.image-digest }} \
+            --set-string "image.digest=${IMAGE_DIGEST:?Нет digest}" \
             --namespace production \
             --atomic --timeout 5m
 
       - name: Smoke test production
-        run: bash ./scripts/smoke-test.sh https://myapp.example.com
+        env:
+          EXPECTED_BUILD_ID: ${{ needs.build.outputs.build-id }}
+        run: |
+          bash ./scripts/smoke-test.sh https://myapp.example.com \
+            "${EXPECTED_BUILD_ID:?Нет ID сборки}"
 
 ```
 
-На `pull_request` оба deploy job пропускаются. На `push` в `main` оба получают один digest от шага публикации. Production ждёт успешного staging job вместе со smoke этого запуска и отдельно ждёт required reviewers, заданных в настройках GitHub Environment `production`. Правила окружения должны разрешать деплой из защищённой `main`. Флаг Helm 3 `--atomic` покрывает сбой самого upgrade. Smoke после upgrade выполняется отдельно, и его провал требует отдельной политики с известной рабочей ревизией, как в Q35. [GitHub: условия jobs](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-jobs-with-conditions) · [GitHub: deployment approvals](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments) · [GitHub: concurrency](https://docs.github.com/en/actions/concepts/workflows-and-actions/concurrency) · [Docker: выход digest](https://github.com/docker/build-push-action#outputs) · [Helm 3: upgrade](https://helm.sh/docs/v3/helm/helm_upgrade/).
+На `pull_request` оба deploy job пропускаются. На `push` в `main` оба получают один digest от шага публикации. Успешный `rollout status` подтверждает состояние Deployment. Даже при HTTP 200 от прежнего pod smoke завершится ошибкой, если его build ID отличается от ожидаемого. Production ждёт успешного staging job вместе со smoke этого запуска и отдельно ждёт required reviewers, заданных в настройках GitHub Environment `production`. Правила окружения должны разрешать деплой из защищённой `main`. Флаг Helm 3 `--atomic` покрывает сбой самого upgrade. Smoke после upgrade выполняется отдельно, и его провал требует отдельной политики с известной рабочей ревизией, как в Q35. [GitHub: условия jobs](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-jobs-with-conditions) · [GitHub: deployment approvals](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments) · [GitHub: concurrency](https://docs.github.com/en/actions/concepts/workflows-and-actions/concurrency) · [Docker: выход digest](https://github.com/docker/build-push-action#outputs) · [Helm 3: upgrade](https://helm.sh/docs/v3/helm/helm_upgrade/).
 
 ## Q35. Как настроить деплой через GitLab CI в Kubernetes?
 
@@ -1838,9 +1881,9 @@ jobs:
 После успешного staging pipeline должен обновить уже работающий production-релиз. Запуск разрешён группе эксплуатации, согласование выдаёт отдельная группа. Перед запуском рабочая ревизия Helm 17. Рассмотрите два сбоя: тот же запуск завершается ошибкой до изменения релиза или создаёт ревизию 18 и затем проваливает smoke.
 ```
 
-В GitLab CI один образ проходит dev, staging и production. Для `myapp` registry запрещает переназначать опубликованные теги. Job публикации создаёт тег из commit SHA и уникального ID job, затем передаёт его через dotenv. Повторная сборка того же коммита получит другой тег. `when: manual` требует явного запуска job. Право запуска и обязательные approvals задаются в настройках protected environment `production`: группа эксплуатации входит в Allowed to deploy, а для отдельной группы настроено обязательное deployment approval. После согласования уполномоченный оператор запускает job.
+В GitLab CI один образ проходит dev, staging и production. Для `myapp` registry запрещает переназначать опубликованные теги. Job публикации создаёт тег из commit SHA и уникального ID job, затем передаёт его через dotenv. Повторная сборка того же коммита получит другой тег. Dockerfile сохраняет этот тег в образе как `BUILD_ID` по контракту Q34. Dev, staging и production явно очищают `image.digest`, потому что непустой digest имеет приоритет над тегом в Q33. `when: manual` требует явного запуска job. Право запуска и обязательные approvals задаются в настройках protected environment `production`: группа эксплуатации входит в Allowed to deploy, а для отдельной группы настроено обязательное deployment approval. После согласования уполномоченный оператор запускает job.
 
-Пример предполагает, что защищённые runners уже имеют доступ к registry и нужным кластерам, а образ deploy jobs содержит Bash, Helm 3, kubectl, jq и curl. Job сборки образа использует выделенный Docker runner с настроенным DinD по TLS и общим томом клиентских сертификатов. Учётные данные registry берутся из защищённых переменных. Job staging удерживает `resource_group: myapp-staging` на время установки и smoke. Все записи в это окружение выполняются jobs той же группы в одном проекте. Следующие стадии получают тег из того же job публикации. Подтверждение production должно уложиться в срок хранения артефакта, в примере 7 дней.
+Пример предполагает, что защищённые runners уже имеют доступ к registry и нужным кластерам, а образ deploy jobs содержит Bash, Helm 3, kubectl, jq и curl. Job сборки образа использует выделенный Docker runner с настроенным DinD по TLS и общим томом клиентских сертификатов. Учётные данные registry берутся из защищённых переменных. Job staging удерживает `resource_group: myapp-staging` на время установки и smoke. Все записи в это окружение выполняются jobs той же группы в одном проекте. Staging job сравнивает build ID в ответе `/api/v1/status` с тегом из job публикации. Следующие стадии получают тот же тег. Раздельные проверки rollout и ответа нужны даже под `resource_group`: блокировка сериализует писателей, но сеть может ещё направлять запросы к предыдущей версии. Подтверждение production должно уложиться в срок хранения артефакта, в примере 7 дней.
 
 ```yaml
 # .gitlab-ci.yml
@@ -1888,7 +1931,7 @@ docker:
   script:
     - printf '%s' "$REGISTRY_PASSWORD" | docker login "$REGISTRY" --username "$REGISTRY_USERNAME" --password-stdin
     - IMAGE_TAG="gitlab-${CI_COMMIT_SHORT_SHA}-${CI_JOB_ID}"
-    - docker build -t "$REGISTRY/$IMAGE_NAME:$IMAGE_TAG" .
+    - docker build --build-arg "BUILD_ID=$IMAGE_TAG" -t "$REGISTRY/$IMAGE_NAME:$IMAGE_TAG" .
     - docker push "$REGISTRY/$IMAGE_NAME:$IMAGE_TAG"
     - printf 'IMAGE_TAG=%s\n' "$IMAGE_TAG" > image.env
   artifacts:
@@ -1904,7 +1947,7 @@ deploy-dev:
   script:
     - helm upgrade --install $IMAGE_NAME ./charts/myapp
         -f charts/myapp/values-dev.yaml
-        --set-string "image.tag=$IMAGE_TAG"
+        --set-string "image.tag=$IMAGE_TAG" --set-string "image.digest="
         --namespace dev
         --wait --timeout 5m
   environment:
@@ -1920,11 +1963,11 @@ deploy-staging:
   script:
     - helm upgrade --install $IMAGE_NAME ./charts/myapp
         -f charts/myapp/values-staging.yaml
-        --set-string "image.tag=$IMAGE_TAG"
+        --set-string "image.tag=$IMAGE_TAG" --set-string "image.digest="
         --namespace staging
         --wait --timeout 5m
     - kubectl rollout status deployment/myapp -n staging --timeout=5m
-    - bash ./scripts/smoke-test.sh https://myapp-staging.example.com
+    - bash ./scripts/smoke-test.sh https://myapp-staging.example.com "${IMAGE_TAG:?Нет ID сборки}"
   environment:
     name: staging
     url: https://myapp-staging.example.com
@@ -1936,7 +1979,7 @@ deploy-prod:
   image: registry.example.com/ci/helm-tools:3.14
   resource_group: myapp-production
   script:
-    - bash ./scripts/deploy-prod.sh "$CI_JOB_ID" "image.tag=$IMAGE_TAG"
+    - bash ./scripts/deploy-prod.sh "$CI_JOB_ID" "${IMAGE_TAG:?Нет тега}"
   environment:
     name: production
     url: https://myapp.example.com
@@ -1954,7 +1997,7 @@ deploy-prod:
 set -euo pipefail
 
 run_id="${1:?Укажите ID запуска}"
-image_value="${2:?Укажите image.tag или image.digest}"
+image_tag="${2:?Укажите неизменяемый тег образа}"
 release=myapp
 namespace=production
 description="deploy $run_id"
@@ -1963,9 +2006,10 @@ prior=$(helm status "$release" -n "$namespace" -o json |
   jq -er 'select(.info.status == "deployed") | .version')
 
 if helm upgrade "$release" ./charts/myapp -n "$namespace" \
-    -f charts/myapp/values-prod.yaml --set-string "$image_value" \
+    -f charts/myapp/values-prod.yaml \
+    --set-string "image.tag=$image_tag" --set-string "image.digest=" \
     --description "$description" --wait --timeout 5m &&
-    bash ./scripts/smoke-test.sh https://myapp.example.com; then
+    bash ./scripts/smoke-test.sh https://myapp.example.com "$image_tag"; then
   exit 0
 fi
 
@@ -2207,7 +2251,7 @@ Jenkins Multibranch Pipeline запускается на main и feature-вет�
 
 Jenkins Declarative Pipeline делит доставку на этапы. `input` с `submitter` запрашивает подтверждение у указанных пользователей или групп. Администраторы Jenkins сохраняют право подтверждения. `beforeInput true` проверяет условие ветки до показа запроса, а `withKubeConfig` выдаёт доступ к нужному кластеру внутри блока.
 
-Пример использует тот же `scripts/deploy-prod.sh` из Q35. Агенту нужны Bash, Helm 3, kubectl, jq и curl. Для staging и production используются отдельные блокировки. Каждый писатель окружения работает на том же Jenkins controller и использует соответствующий lock. Staging lock охватывает установку и smoke. В примере registry запрещает переназначать опубликованные теги, а единственный job публикации на main формирует отдельный тег для каждого BUILD_NUMBER.
+Пример использует тот же `scripts/deploy-prod.sh` из Q35. Агенту нужны Bash, Helm 3, kubectl, jq и curl. Для staging и production используются отдельные блокировки. Каждый писатель окружения работает на том же Jenkins controller и использует соответствующий lock. Staging lock охватывает установку и smoke. В примере registry запрещает переназначать опубликованные теги, а единственный job публикации на main формирует отдельный тег для каждого BUILD_NUMBER. Dockerfile сохраняет тег как `BUILD_ID`. Как в Q35, непустой digest переопределил бы тег, поэтому в каждом deploy передаётся пустой `image.digest`. Smoke под staging lock сверяет HTTP 200 и ID сборки в ответе проверяемого API.
 
 ```groovy
 pipeline {
@@ -2240,7 +2284,7 @@ pipeline {
                 script {
                     def tag = "jenkins-${env.GIT_COMMIT[0..7]}-${env.BUILD_NUMBER}"
                     docker.withRegistry("https://${REGISTRY}", 'registry-creds') {
-                        def img = docker.build("${REGISTRY}/${IMAGE_NAME}:${tag}")
+                        def img = docker.build("${REGISTRY}/${IMAGE_NAME}:${tag}", "--build-arg BUILD_ID=${tag} .")
                         img.push()
                     }
                     env.IMAGE_TAG = tag
@@ -2257,10 +2301,10 @@ pipeline {
                             set -eu
                             helm upgrade --install "$IMAGE_NAME" "./charts/$IMAGE_NAME" \\
                               -f charts/myapp/values-staging.yaml \\
-                              --set-string "image.tag=$IMAGE_TAG" \\
+                              --set-string "image.tag=$IMAGE_TAG" --set-string "image.digest=" \\
                               --namespace staging --wait --timeout 5m
                             kubectl rollout status deployment/myapp -n staging --timeout=5m
-                            bash ./scripts/smoke-test.sh https://myapp-staging.example.com
+                            bash ./scripts/smoke-test.sh https://myapp-staging.example.com "${IMAGE_TAG:?Нет ID сборки}"
                         '''
                     }
                 }
@@ -2280,7 +2324,7 @@ pipeline {
             steps {
                 lock(resource: 'myapp-production') {
                     withKubeConfig([credentialsId: 'kubeconfig-prod']) {
-                        sh 'bash ./scripts/deploy-prod.sh "$BUILD_TAG" "image.tag=$IMAGE_TAG"'
+                        sh 'bash ./scripts/deploy-prod.sh "$BUILD_TAG" "${IMAGE_TAG:?Нет тега}"'
                     }
                 }
             }
