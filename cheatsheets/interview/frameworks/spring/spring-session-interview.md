@@ -19,7 +19,7 @@ updated: 2026-05-31
 ---
 # Вопросы на собеседовании: `Spring Session`
 
-`Spring Session` — механизм хранения HTTP-сессий вне приложения (Redis, JDBC, MongoDB, Hazelcast). Позволяет масштабировать stateful приложения горизонтально без sticky sessions и обеспечивает session replication между инстансами. Спрашивается в контексте микросервисов и session clustering.
+Spring Session позволяет нескольким экземплярам приложения читать и сохранять сессии через общий репозиторий. При совместимой конфигурации это убирает требование sticky sessions. Доступность и репликацию самого хранилища настраивают отдельно.
 
 Дата последнего обновления: 2026-05-14
 
@@ -41,7 +41,7 @@ updated: 2026-05-31
 
 **Какую проблему решает.** По умолчанию HTTP-сессия живёт в памяти Tomcat — то есть привязана к одному конкретному узлу. В кластере из N узлов запрос пользователя через балансировщик может попасть на другой сервер, где этой сессии нет, и пользователь её «теряет» (например, его разлогинивает). Исторические обходные пути — sticky sessions (балансировщик закрепляет клиента за узлом) или Tomcat Session Replication (узлы реплицируют сессии между собой) — либо ограничивают балансировку, либо плохо масштабируются.
 
-**Как решает.** Spring Session перехватывает работу с сессией и хранит её во внешнем сторе (Redis, JDBC, MongoDB), общем для всех узлов. Любой узел кластера видит одну и ту же сессию по её ID из cookie — узлы становятся stateless и взаимозаменяемыми.
+**Как решает.** Spring Session перехватывает работу с сессией и хранит её во внешнем сторе (Redis, JDBC, MongoDB), общем для всех узлов. Узлы читают уже сохранённую сессию по общему ID. Например, A записал в Redis атрибут `cartId=42`. Когда следующий запрос с той же cookie поступит на B, он получит `42` при доступном Redis и совместимой конфигурации. Серверное состояние остаётся в хранилище.
 
 ```java
 // Подключение
@@ -50,11 +50,24 @@ updated: 2026-05-31
 public class SessionConfig { }
 ```
 
-**Поддерживаемые хранилища:** Redis (`spring-session-data-redis`), JDBC (`spring-session-jdbc`), MongoDB (`spring-session-mongodb`), Hazelcast.
+В servlet-приложении Boot 3.5 может автоконфигурировать Redis (`spring-session-data-redis`), JDBC (`spring-session-jdbc`), Hazelcast или MongoDB при наличии нужных модулей и инфраструктуры. В Boot 4 штатные стартеры и автоконфигурация покрывают Redis и JDBC. Интеграции с Hazelcast и MongoDB в этом случае настраивают отдельно.
 
 ## Q2. Как настроить Redis Session Store?
 
-Достаточно добавить стартер `spring-session-data-redis` — в Spring Boot 3.x стор определяется автоматически по зависимости на classpath, а свойство `spring.session.store-type` из Boot 2.x **удалено**. Boot автоконфигурирует фильтр и репозиторий, дальше работа с сессией идёт прозрачно. Если на classpath случайно оказалось несколько сторов, выбор фиксируют явной аннотацией (`@EnableRedisHttpSession`, `@EnableJdbcHttpSession` и т.п.).
+> [!quiz-input]
+> ```text
+> Servlet-приложение на Spring Boot 3.5.16 использует автоконфигурацию.
+> Есть рабочий RedisConnectionFactory и только одна реализация стора для
+> Spring Session. Репозиторий и аннотации @Enable*HttpSession не заданы.
+> Нужно вынести сессии в Redis и разделить ключи двух приложений.
+> Уже добавлена зависимость:
+> <dependency>
+>     <groupId>org.springframework.session</groupId>
+>     <artifactId>spring-session-data-redis</artifactId>
+> </dependency>
+> ```
+
+В Spring Boot 3.5 библиотека `spring-session-data-redis` вместе с `RedisConnectionFactory` позволяет Boot настроить репозиторий и фильтр. Например, фабрику даёт `spring-boot-starter-data-redis` с настройками соединения. В Boot 3.0 убрали свойство `spring.session.store-type`. В Boot 2.7.18 значение `redis` могло явно выбрать тип стора при наличии нужной инфраструктуры. В Boot 4 для Redis используют `spring-boot-starter-session-data-redis`; для Boot 4.2 namespace задаёт `spring.session.data.redis.namespace`. При нескольких поддерживаемых модулях Boot 3.5 выбирает первый подходящий в порядке Redis, JDBC, Hazelcast, MongoDB. Явная конфигурация через `@Enable*HttpSession` позволяет управлять выбором самостоятельно.
 
 **Зависимость:**
 
@@ -70,7 +83,7 @@ public class SessionConfig { }
 ```yaml
 spring:
   session:
-    timeout: 30m              # время жизни сессии
+    timeout: 30m              # максимальный период бездействия
     redis:
       namespace: myapp:session
       flush-mode: on-save     # или immediate
@@ -80,7 +93,7 @@ spring:
       port: 6379
 ```
 
-Ключевые параметры: `namespace` задаёт префикс ключей (чтобы несколько приложений не пересекались в одном Redis), а `flush-mode` определяет, когда изменения пишутся в Redis — `on-save` (по умолчанию, запись в конце запроса, эффективнее) или `immediate` (сразу при изменении атрибута, нужно для редких сценариев с межзапросной видимостью).
+Ключевые параметры: `namespace` задаёт префикс ключей (чтобы ключи нескольких приложений не совпадали в одном Redis). Доступ к чужим ключам ограничивают полномочия Redis. Параметры `spring.data.redis.host` и `port` задают адрес соединения, а `flush-mode` определяет, когда изменения пишутся в Redis – `on-save` (по умолчанию, запись в конце запроса, эффективнее) или `immediate` (сразу при изменении атрибута, нужно для редких сценариев с межзапросной видимостью).
 
 **Транспорт session ID настраивается отдельно.** По умолчанию ID ездит в cookie с именем `SESSION`; бин `DefaultCookieSerializer` (реализация `CookieSerializer`) позволяет поменять имя cookie, домен и path, а главное — атрибут `SameSite` через `setSameSite(...)` (по умолчанию `Lax`; для cross-site сценариев вроде iframe нужен `None` вместе с `Secure`). Для REST API без cookie регистрируют бин `HttpSessionIdResolver` через `HeaderHttpSessionIdResolver.xAuthToken()` — тогда session ID передаётся в заголовке `X-Auth-Token`: сервер возвращает его в ответе на логин, клиент шлёт в каждом следующем запросе.
 
@@ -96,7 +109,14 @@ spring:
 
 ## Q3. Как настроить JDBC Session Store?
 
-JDBC-стор хранит сессии в реляционной БД — подходит, когда Redis нет, а отдельную инфраструктуру под сессии заводить не хочется. Подключается стартером `spring-session-jdbc`: как и с Redis, Spring Boot 3.x выбирает стор по classpath — указывать `store-type: jdbc` не нужно, это свойство удалено в Boot 3.0.
+> [!quiz-input]
+> ```text
+> Spring Boot 3.5.16, servlet, настроенный DataSource и spring-session-jdbc.
+> Сессии должны храниться в общей БД. Нужно физически удалять истёкшие строки,
+> даже если клиент после истечения больше не отправит ни одного запроса.
+> ```
+
+JDBC-стор хранит сессии в реляционной БД – подходит, когда Redis нет, а отдельную инфраструктуру под сессии заводить не хочется. Подключается модулем `spring-session-jdbc`: как и с Redis, Spring Boot 3.x выбирает стор по classpath – указывать `store-type: jdbc` не нужно, это свойство удалено в Boot 3.0.
 
 **Зависимость:**
 
@@ -127,26 +147,34 @@ spring:
 -- SPRING_SESSION_ATTRIBUTES (SESSION_PRIMARY_ID, ATTRIBUTE_NAME, ATTRIBUTE_BYTES)
 ```
 
-**Важный нюанс — очистка.** В отличие от Redis, у БД нет встроенного TTL, поэтому истёкшие сессии не удаляются сами. Spring Boot заводит периодическую задачу-уборщик, удаляющую просроченные строки; её расписание настраивается через `spring.session.jdbc.cleanup-cron`.
+**Важный нюанс – очистка.** В отличие от Redis, у БД нет встроенного TTL, поэтому истёкшие сессии не удаляются сами. При автоконфигурации Boot задаёт расписание уборки через `spring.session.jdbc.cleanup-cron`. По умолчанию задача запускается в начале каждой минуты. Для отдельного стенда можно включить инициализацию схемы как в YAML. Если DDL выполняет Flyway или Liquibase, примените миграцию с обеими таблицами и поставьте `initialize-schema: never`.
 
-**Компромисс:** JDBC проще в эксплуатации (используется уже имеющаяся БД), но запись/чтение сессии на каждый запрос даёт лишнюю нагрузку на основную базу — для высокой нагрузки Redis предпочтительнее.
+Пусть две записи истекли в 10:30:05, а следующий плановый запуск будет в 10:31:00. В 10:30:30 строка клиента, который ушёл и больше не обращается, ещё может быть в таблице. Прямой `findById` для **другой** истёкшей записи в Spring Session JDBC 3.5.7 удаляет найденную строку и возвращает `null`. В 10:31 плановая задача удаляет оставшуюся просроченную строку, если уборка выполнится успешно.
+
+**Компромисс:** JDBC проще в эксплуатации (используется уже имеющаяся БД), но запись/чтение сессии на путях с доступом к сессии делит ресурсы БД с основными запросами. Выбор между JDBC и Redis зависит от профиля нагрузки и эксплуатации.
 
 ## Q4. Как Spring Session интегрируется с Spring Security?
 
-Интеграция бесшовная: Spring Security хранит контекст аутентификации в HTTP-сессии, а Spring Session подменяет эту сессию внешним стором — отдельной настройки «связать их» не требуется. Поверх этого Spring Security даёт управление сессиями: политику создания, лимит одновременных сессий, страницу истечения.
+При входе через форму Spring Security сохраняет контекст аутентификации в HTTP-сессии. Если фильтр Spring Session уже настроен перед Spring Security, этот же контекст сохраняется в общем репозитории. Поверх этого Spring Security даёт управление сессиями: политику создания, лимит одновременных сессий, страницу истечения.
 
 ```java
 @Configuration
 @EnableWebSecurity
+// Упрощённое приложение: UserDetailsService задан отдельно.
+// Реестр для кластера добавляется отдельно, см. Q12.
 public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
         http
+            .authorizeHttpRequests(auth -> auth
+                .requestMatchers("/session-expired").permitAll()
+                .anyRequest().authenticated())
+            .formLogin(Customizer.withDefaults())
             .sessionManagement(session -> session
                 .sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED)
                 .maximumSessions(1)              // максимум 1 активная сессия на пользователя
-                .maxSessionsPreventsLogin(false) // old сессия истекает при новом логине
+                .maxSessionsPreventsLogin(false) // разрешить новый вход и пометить прежнюю сессию
                 .expiredUrl("/session-expired")
             );
         return http.build();
@@ -157,19 +185,28 @@ public class SecurityConfig {
 ```java
 // Получение информации о текущей сессии
 @GetMapping("/me")
-public SessionInfo getCurrentSession(HttpSession session) {
+public SessionInfo getCurrentSession(HttpSession session, Principal principal) {
     return new SessionInfo(
-        session.getId(),
-        (String) session.getAttribute("username"),
+        principal.getName(),
         session.getCreationTime(),
         session.getLastAccessedTime()
     );
 }
 ```
 
+Листинг задаёт локальный реестр по умолчанию. При превышении лимита настройка `false` разрешает вход и помечает наименее недавно использованную сессию истёкшей. При следующем запросе с ней `ConcurrentSessionFilter` завершит её и применит настроенное поведение `expiredUrl`, если сессия ещё существует.
+
 **Как они работают вместе.** Spring Security кладёт `SecurityContext` (с `Authentication` пользователя) в сессию как обычный атрибут. Раз сессия теперь во внешнем сторе, авторизованное состояние автоматически становится общим для всего кластера — пользователь остаётся залогинен на любом узле. А благодаря индексу по `PRINCIPAL_NAME` репозиторий `FindByIndexNameSessionRepository` умеет найти все сессии конкретного пользователя (см. Q5) — это основа для «выйти со всех устройств» и concurrency control.
 
 ## Q5. Что такое FindByIndexNameSessionRepository и зачем он нужен?
+
+> [!quiz-input]
+> ```text
+> Boot 3.5, репозиторий RedisIndexedSessionRepository. Активные записи S1
+> и S2 индексированы под именем alice, S3 под именем bob.
+> Сервису нужно перечислить сессии alice и отозвать найденный набор.
+> Чем будет отличаться запуск при обычном RedisSessionRepository?
+> ```
 
 `FindByIndexNameSessionRepository` — расширение базового `SessionRepository`, которое умеет искать сессии не только по ID, но и по индексу (чаще всего — по имени пользователя). Это даёт возможность найти **все** сессии конкретного человека.
 
@@ -201,39 +238,52 @@ public class SessionManagementService {
 public class SessionConfig { }
 ```
 
-**Подводный камень.** Поиск по индексу работает только при `@EnableRedisIndexedHttpSession` — обычный `@EnableRedisHttpSession` индекс не строит, и `findByPrincipalName` вернёт пусто. Нативно эту индексацию поддерживает Redis (через дополнительные индекс-ключи); это плата за функцию — больше записей в стор на каждую сессию.
+В примере поиск по `alice` вернёт S1 и S2. Индекс строит репозиторий, когда имя задано атрибутом индекса или извлекается из сохранённого `SecurityContext`. Для сессии без имени записи в индексе может не быть. Поддержка индекса добавляет в Redis служебные ключи и операции записи.
+
+У Boot 3.5 есть два способа выбрать индексируемый Redis: `spring.session.redis.repository-type=indexed` при автоконфигурации или ручное включение через `@EnableRedisIndexedHttpSession`. Базовый `RedisSessionRepository` не реализует индексный интерфейс. Если другого подходящего бина нет, показанная инъекция завершится ошибкой при старте. Пустая карта возможна при рабочем индексном поиске без совпадений.
+
+Цикл удаления обрабатывает набор, полученный поиском. Для отзыва при смене пароля новый вход, завершившийся после получения этого набора, требует отдельного правила допуска.
 
 ## Q6. Как обрабатывать события сессий?
 
-Spring Session публикует события жизненного цикла сессии как обычные Spring-события, поэтому ловить их можно через `@EventListener`. Три ключевых события: `SessionCreatedEvent` (создана), `SessionDeletedEvent` (явно удалена, например при logout) и `SessionExpiredEvent` (истекла по таймауту). Это удобные точки для аудита, освобождения связанных ресурсов или уведомления пользователя.
+> [!quiz-input]
+> ```text
+> Servlet, Spring Session 3.5.7, один Redis, RedisIndexedSessionRepository.
+> Уведомления keyevent для DEL и expired включены, подписчик подключён.
+> В t=0 сохранена S1 с 30 минутами бездействия, дальше запросов с ней нет.
+> В t=30 минут приложение пробует findById(S1). В Redis ещё виден hash S1.
+> Как сопоставить доступность сессии, событие и время удаления hash?
+> ```
+
+Индексируемый Redis-репозиторий преобразует уведомления Redis в события Spring. `SessionCreatedEvent` связан с первой записью сессии. Для удаления и истечения слушатели получают `SessionDeletedEvent` и `SessionExpiredEvent`. Для обоих исходов можно обработать общий `SessionDestroyedEvent`.
 
 ```java
 @Component
-public class SessionEventListener {
+class SessionEventListener {
+    private final SessionResources resources;
 
-    @EventListener
-    public void onSessionCreated(SessionCreatedEvent event) {
-        String sessionId = event.getSessionId();
-        log.info("Session created: {}", sessionId);
+    SessionEventListener(SessionResources resources) {
+        this.resources = resources;
     }
 
     @EventListener
-    public void onSessionDeleted(SessionDeletedEvent event) {
-        log.info("Session deleted: {}", event.getSessionId());
-        // очистка ресурсов, связанных с сессией
-    }
-
-    @EventListener
-    public void onSessionExpired(SessionExpiredEvent event) {
-        log.info("Session expired: {}", event.getSessionId());
-        // можно уведомить пользователя
+    void onSessionDestroyed(SessionDestroyedEvent event) {
+        resources.releaseIfPresent(event.getSessionId());
     }
 }
 ```
 
-**Важный нюанс для Redis.** Истёкший ключ в Redis удаляется молча — само по себе приложение об этом не узнает. Чтобы получать `SessionExpiredEvent` и `SessionDeletedEvent`, нужны keyspace notifications со значением `notify-keyspace-events Egx`: `E` включает канал keyevent, `g` добавляет обобщённые команды (в том числе `DEL`), `x` — события по истечению ключа. Spring Session пытается выставить это значение сам при старте, но на защищённом Redis автоматическая настройка не проходит и флаги задают вручную. Без них эти события просто не придут.
+В примере `SessionResources` представляет прикладной реестр ресурсов. `releaseIfPresent` должен выдерживать повтор. ID сессии передаётся внутри приложения для поиска ресурсов. Для журналов используйте отдельный корреляционный идентификатор.
 
-**Второй нюанс — тип репозитория.** События публикует только indexed-репозиторий: с `@EnableRedisIndexedHttpSession` (`RedisIndexedSessionRepository`) listener получает все три события, а с обычным `@EnableRedisHttpSession` (`RedisSessionRepository`) события не публикуются вообще — listener молчит без какой-либо ошибки. Если события нужны, включайте indexed-вариант.
+1. В t=30 минут `findById` уже отвергает сессию по времени бездействия.
+2. Истечение служебного ключа `sessions:expires:<id>` даёт событие `expired`. При явном удалении используется событие `del` того же ключа. Доставка уведомления о TTL может запаздывать.
+3. Основной hash обычно живёт ещё около пяти минут после логического истечения, чтобы обработчик мог прочитать данные истёкшей сессии. Наличие hash не доказывает, что сессия действительна.
+
+Для событий удаления и истечения нужны флаги `Egx` в `notify-keyspace-events`. Если Redis запрещает `CONFIG`, попытка применить штатную конфигурацию может сорвать старт. Настройте флаги на стороне Redis и зарегистрируйте бин `ConfigureRedisAction.NO_OP` вместо автоматической настройки. Сам `NO_OP` уведомлений не включает.
+
+Обычный `RedisSessionRepository` этих событий не публикует. Для indexed-варианта Redis Pub/Sub не хранит уведомления для отключённых подписчиков. В Cluster слушатель может пропустить события с других узлов. Для освобождения ресурсов с гарантией используйте повторяемую обработку и независимую периодическую сверку с фактическим состоянием.
+
+[Redis sessions и события](https://docs.spring.io/spring-session/reference/3.5/api.html)
 
 ## Q7. Как настроить timeout сессии?
 
@@ -242,63 +292,74 @@ Timeout — это период бездействия (max inactive interval), 
 **Глобально** — одно свойство для всех сессий:
 
 ```yaml
-# Глобальный timeout для всех сессий
+# Spring Boot 3.5, автоконфигурация Spring Session
 spring:
   session:
-    timeout: 30m   # 30 минут (ISO 8601 duration)
+    timeout: 30m   # сокращённая запись Boot, ISO 8601: PT30M
 ```
 
-**Программно и по условию** — через `setMaxInactiveInterval`. Внизу пример: при создании сессии админам выдаётся увеличенный таймаут. Обратите внимание на разницу путей: если таймаут меняется у `HttpSession` внутри запроса, сессию сохранит `SessionRepositoryFilter` в конце обработки; а если вы работаете с объектом `Session` из репозитория (как в слушателе ниже), сохранить его нужно явным `save` — иначе новое значение в стор не попадёт:
+**Программно.** На текущем запросе `HttpSession#setMaxInactiveInterval` принимает секунды. Изменение сохранит `SessionRepositoryFilter`. Время жизни cookie задаётся отдельно. Даже если браузер ещё отправляет cookie, истёкшая запись на сервере уже не восстанавливается по ней.
+
+**По роли.** Вызовите настройку в обработчике успешного входа после того, как применена стратегия фиксации сессии. Если сессия создана до логина, новый `SessionCreatedEvent` при записи `SecurityContext` не гарантирован.
 
 ```java
-// Программное управление timeout
-@PostMapping("/keep-alive")
-public void keepAlive(HttpSession session) {
-    session.setMaxInactiveInterval(1800);  // 30 минут в секундах
-}
+// savedRequestHandler: экземпляр SavedRequestAwareAuthenticationSuccessHandler.
+.formLogin(form -> form.successHandler((request, response, authentication) -> {
+    boolean admin = authentication.getAuthorities().stream()
+        .anyMatch(authority -> authority.getAuthority().equals("ROLE_ADMIN"));
+    request.getSession().setMaxInactiveInterval(admin ? 28_800 : 1_800);
+    savedRequestHandler
+        .onAuthenticationSuccess(request, response, authentication);
+}))
+```
 
-// Разный timeout для разных ролей
-@EventListener
-public void onSessionCreated(SessionCreatedEvent event) {
-    Session session = sessionRepository.findById(event.getSessionId());
-    SecurityContext context = (SecurityContext) session.getAttribute(
-        HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY);
-    Authentication auth = context != null ? context.getAuthentication() : null;
+Если работа идёт напрямую через репозиторий, проверьте, что сессия ещё есть, и явно сохраните изменение. Интерфейс `Session` принимает `Duration`.
 
-    if (auth != null && auth.getAuthorities().stream()
-            .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN"))) {
-        session.setMaxInactiveInterval(Duration.ofHours(8));
-        sessionRepository.save(session);
+```java
+static <S extends Session> boolean changeIdleTimeout(
+        SessionRepository<S> repository, String id, Duration timeout) {
+    S session = repository.findById(id);
+    if (session == null) {
+        return false;
     }
+    session.setMaxInactiveInterval(timeout);
+    repository.save(session);
+    return true;
 }
 ```
+
+Этот пример меняет найденную запись. При параллельных изменениях через HTTP согласуйте порядок обновления и удаления отдельно.
 
 ## Q8. Как реализовать кастомную сериализацию сессии?
 
-**Условие.** Идёт rolling deploy Spring Boot 3.5 со Spring Session 3.5. В Redis уже есть активные сессии, записанные стандартным Java-сериализатором. Старые и новые узлы используют один Redis, namespace и cookie. У новых узлов добавлен следующий бин. Что произойдёт при чтении существующей сессии на новом узле?
-
-```java
-@Configuration
-class SessionConfig {
-
-    @Bean
-    RedisSerializer<Object> springSessionDefaultRedisSerializer() {
-        return new GenericJackson2JsonRedisSerializer();
-    }
-}
-```
+> [!quiz-input]
+> ```java
+> // Spring Boot 3.5.16 и Spring Session Redis 3.5.7, rolling deploy.
+> // Старые и новые узлы используют один Redis, namespace и cookie.
+> // Redis уже содержит действующую сессию, записанную старым узлом
+> // стандартным Java-сериализатором. Запрос с её cookie попадает на новый
+> // узел, где добавлен следующий бин. Что произойдёт при чтении?
+> @Configuration
+> class SessionConfig {
+>
+>     @Bean
+>     RedisSerializer<Object> springSessionDefaultRedisSerializer() {
+>         return new GenericJackson2JsonRedisSerializer();
+>     }
+> }
+> ```
 
 **Разбор.** Spring Session для Redis по умолчанию использует Java Serialization. Бин с именем `springSessionDefaultRedisSerializer` переопределяет сериализатор. JSON упрощает отладку, но совместимость типов и версий классов всё равно нужно проверять. Для объектов Spring Security может потребоваться `ObjectMapper` с соответствующими модулями Jackson.
 
-Новый сериализатор не читает старые Java-байты, а старые узлы не читают данные, записанные в JSON. В зависимости от обработки сбоя пользователь может получить ошибку запроса или потерять доступ к сессии.
+Новый сериализатор не читает старые Java-байты, а старые узлы не читают данные, записанные в JSON. При чтении старого значения как JSON декодер может выбросить `SerializationException`. Итоговый HTTP-ответ зависит от обработки исключения.
 
-Для сохранения сессий можно сначала развернуть на всех узлах совместимое чтение обоих форматов с записью в старом формате. Затем переключить запись на JSON, сохраняя чтение старых данных до их миграции или истечения TTL. Новый namespace изолирует форматы, но сам по себе не переносит сессии. Если повторный вход допустим, можно переключиться на новый namespace и завершить прежние сессии.
+Для сохранения сессий можно сначала развернуть на всех узлах совместимое чтение обоих форматов с записью в старом формате. Затем переключить запись на JSON, сохраняя чтение старых данных до их миграции или истечения TTL. Изменённые поля могут записываться по отдельности, поэтому в одном hash на переходном этапе возможны значения обоих форматов. Откат до версии, которая читает только Java, безопасен по формату лишь до начала записи JSON либо после обратной миграции данных. Ограничьте допустимые типы десериализации и доступ к Redis. Java-десериализация недоверенных данных опасна, а полиморфный JSON также требует проверки типов. Новый namespace разделяет форматы ключами, а для сохранения сессий потребуется перенос. Если повторный вход допустим, можно переключиться на новый namespace и завершить прежние сессии.
 
 [Spring Session 3.5 — Redis Configurations](https://docs.spring.io/spring-session/reference/3.5/configuration/redis.html)
 
 ## Q9. Как использовать Spring Session с WebFlux (реактивный стек)?
 
-В реактивном стеке нет блокирующего `HttpSession` — его роль играет `WebSession`, а конфигурация включается аннотацией `@EnableRedisWebSession` (вместо `@EnableRedisHttpSession` из MVC). Зависимость та же — `spring-session-data-redis`.
+В реактивном стеке нет блокирующего `HttpSession` – его роль играет `WebSession`, а конфигурация включается аннотацией `@EnableRedisWebSession` (вместо `@EnableRedisHttpSession` из MVC). Зависимость та же, `spring-session-data-redis`. Нужна `ReactiveRedisConnectionFactory`. В Boot 3.5 при автоконфигурации Redis WebSession ручная аннотация не нужна. При ручной конфигурации можно выбрать индексируемый вариант через `@EnableRedisIndexedWebSession`, доступный с Spring Session 3.3.
 
 ```xml
 <dependency>
@@ -314,28 +375,25 @@ class SessionConfig {
 public class ReactiveSessionConfig { }
 ```
 
-Работа с `WebSession` тоже неблокирующая: методы возвращают `Mono`/`Publisher`, поэтому доступ к сессии встраивается в реактивную цепочку, а не блокирует поток.
+Получение через `ServerWebExchange#getSession()` и операции реактивного репозитория возвращают `Mono`. У уже полученной `WebSession` методы `getId()`, `getMaxIdleTime()` и чтение атрибутов синхронны. Они читают объект в памяти.
 
 ```java
 @RestController
-@RequiredArgsConstructor
 public class ReactiveController {
 
     @GetMapping("/session")
-    public Mono<String> getSessionInfo(WebSession session) {
-        return Mono.fromCallable(() ->
-            "Session ID: " + session.getId() +
-            ", Max Idle: " + session.getMaxIdleTime()
-        );
+    public Mono<String> getSessionInfo(ServerWebExchange exchange) {
+        return exchange.getSession()
+            .map(session -> "Max Idle: " + session.getMaxIdleTime());
     }
 }
 ```
 
-**Итог:** `WebSession` — реактивный аналог `HttpSession`, а интеграция со стором подхватывается автоматически при наличии зависимости и аннотации. Прикладной код не вызывает блокирующих методов и остаётся полностью реактивным.
+Получение пустой `WebSession` само по себе не запускает её. Для запуска можно записать атрибут или вызвать `start()`. В показанном обработчике чтение настройки бездействия не создаёт сохранённую сессию, если её не запустил другой компонент.
 
 ## Q10. Как Spring Session работает в кластере?
 
-Суть: состояние сессии вынесено в общий стор, поэтому каждый узел при запросе подгружает её по ID из cookie и пишет обратно — узлы остаются stateless и взаимозаменяемыми.
+Состояние сессии вынесено в общий репозиторий. При обращении к сессии каждый узел может найти её по ID из cookie и сохранить изменения.
 
 ```text
 Browser ─── LB ─┬─ App1 ─┐
@@ -352,7 +410,9 @@ Browser ─── LB ─┬─ App1 ─┐
 5. Делает сессию доступной через `HttpSession`.
 6. После обработки сохраняет изменённую сессию обратно в Redis.
 
-**Главное следствие — нет sticky sessions.** Балансировщик не обязан закреплять клиента за узлом: любой узел обработает любой запрос. Это упрощает масштабирование (узлы можно добавлять/убирать свободно) и отказоустойчивость (падение узла не теряет сессии — они в Redis).
+Sticky sessions не нужны для чтения общего состояния, когда узлы согласованы по cookie, namespace и сериализации, а Redis доступен. Смена узла сохраняет уже записанное состояние. При падении во время запроса изменения, ещё не дошедшие до Redis, могут потеряться.
+
+Общий репозиторий не сериализует прикладные обновления. Если два запроса прочитали `visits=7` и каждый записал `8`, итог будет `8` после двух инкрементов. Для счётчика, где важен каждый инкремент, используйте отдельную атомарную операцию в хранилище.
 
 ## Q11. Как мигрировать с HTTP Session на Spring Session Redis?
 
@@ -361,84 +421,111 @@ Browser ─── LB ─┬─ App1 ─┐
 ```text
 Старый пул A/B: HttpSession контейнера, отдельная память каждого узла
 Новый пул C/D: Spring Session, общий Redis
-Активная сессия пользователя создана и обновлялась на узле A
+Активная сессия пользователя создана и обновлялась на узле A.
+Redis пуст для этого пользователя. Запрос с прежней cookie идёт прямо на C.
+Активный вход нужно сохранить, а A вывести к фиксированному сроку,
+даже если клиент продолжает обращаться и продлевать idle timeout.
+Что произойдёт с запросом на C и что потребуется к моменту вывода A?
 ```
 
 **Разбор.** Фильтр Spring Session подменяет контейнерную реализацию `HttpSession`. Переход на Redis не переносит локальные данные, поэтому C не найдёт сессию A даже при передаче того же идентификатора. Пустой `MapSessionRepository` имеет собственное хранилище и не получает доступ к сессиям контейнера.
 
-При постепенном выводе старых узлов можно направлять прежние сессии на их узлы до естественного завершения, а новые создавать в Redis. Если старые узлы нужно отключить раньше, потребуется явный перенос. Для этого миграционный слой должен прочитать прежнюю сессию, перенести нужные атрибуты и остаток срока жизни, согласовать идентификатор или перевыпустить cookie и учесть параллельные обновления. Если повторный вход допустим, можно переключить пользователей без переноса состояния.
+При дренировании прежние сессии направляют на их узлы, а новые создают в Redis. Активность может продлевать idle timeout, поэтому один дренаж не обеспечивает заданный срок вывода A. Для оставшихся активных сессий к сроку нужен перенос:
+
+1. На A получить атрибуты, включая контекст аутентификации, и вычислить остаток срока бездействия. Истёкшие сессии не переносить.
+2. Согласовать остановку записи на A с переносом, например временно сериализовать запросы для этого ID и сохранить последний снимок в Redis до переключения маршрута. Dual-write требует собственной координации и сам не прочитает ранее созданные сессии контейнера.
+3. После успешного сохранения перевести запросы на новый пул. При новом ID ответ должен установить новую cookie, а переходный маршрут должен корректно обработать ещё не обновлённые cookie. Убедиться, что C читает перенесённый контекст, прежде чем отключать A. Если повторный вход допустим, можно переключить пользователей без переноса состояния.
 
 [Spring Session 3.5 — HttpSession Integration](https://docs.spring.io/spring-session/reference/3.5/http-session.html)
 
 ## Q12. Что такое Session Concurrency Control?
 
+> [!quiz-input]
+> ```text
+> Два узла на Spring Security 6.5 и Spring Session 3.5 используют общий
+> индексируемый репозиторий. Лимит равен трём, новый вход при исчерпании
+> лимита запрещён. У пользователя уже две сохранённые сессии. Два входа
+> на A и B проверяют допуск до сохранения любой новой сессии. Дополнительной
+> координации между узлами нет. Что гарантирует конфигурация при таком порядке?
+> ```
+
 **Concurrency Control** — ограничение числа одновременных активных сессий одного пользователя (например, «не больше 3 устройств»). Типичные применения: защита аккаунта, лицензионные ограничения, запрет на одновременный вход с разных мест.
 
-При срабатывании лимита есть два поведения, задаваемых `maxSessionsPreventsLogin`: либо завершить самую старую сессию и пустить новый вход (`false`), либо заблокировать новый логин до закрытия одной из существующих сессий (`true`).
+При срабатывании лимита есть два поведения, задаваемых `maxSessionsPreventsLogin`: либо пометить наименее недавно использованную сессию истёкшей и пустить новый вход (`false`), либо заблокировать новый логин до закрытия одной из существующих сессий (`true`).
 
 ```java
+// Servlet, Spring Session 3.5, Security 6.5.
+// Redis-репозиторий выбран как indexed, UserDetailsService настроен.
 @Bean
 public SecurityFilterChain filterChain(HttpSecurity http,
                                         SessionRegistry sessionRegistry) throws Exception {
-    http.sessionManagement(session -> session
+    http.authorizeHttpRequests(auth -> auth.anyRequest().authenticated())
+        .formLogin(Customizer.withDefaults())
+        .sessionManagement(session -> session
         .maximumSessions(3)                    // максимум 3 сессии
         .maxSessionsPreventsLogin(true)        // блокировать новый логин если лимит исчерпан
-        .sessionRegistry(sessionRegistry)      // необходимо для Redis
+        .sessionRegistry(sessionRegistry)      // общий индексируемый репозиторий
     );
     return http.build();
 }
 
 @Bean
-public SessionRegistry sessionRegistry() {
-    return new SpringSessionBackedSessionRegistry<>(
-        (FindByIndexNameSessionRepository) sessionRepository);
+public SessionRegistry sessionRegistry(
+        RedisIndexedSessionRepository sessionRepository) {
+    return new SpringSessionBackedSessionRegistry<>(sessionRepository);
 }
 ```
 
-**Ключевой момент для кластера.** Стандартный `SessionRegistry` хранит данные о сессиях в памяти одного узла, поэтому в кластере лимит «протекает»: разные узлы не видят сессий друг друга. `SpringSessionBackedSessionRegistry` решает это — он реализует `SessionRegistry` поверх Spring Session, считая активные сессии прямо из общего стора через `FindByIndexNameSessionRepository`. Поэтому в кластере concurrency control работает корректно только с ним.
+**Ключевой момент для кластера.** Стандартный `SessionRegistry` хранит данные о сессиях в памяти одного узла, поэтому в кластере лимит «протекает»: разные узлы не видят сессий друг друга. `SpringSessionBackedSessionRegistry` решает это – он реализует `SessionRegistry` поверх Spring Session, считая активные сессии прямо из общего стора через `FindByIndexNameSessionRepository`. При обычном Redis-репозитории показанный типизированный бин создать не из чего. Общий реестр видит сессии, уже сохранённые и доступные по индексу. Он не даёт атомарного допуска.
+
+Например, лимит равен трём, две сессии уже сохранены, на A и B одновременно идут два входа одного пользователя. Оба могут увидеть по две сессии до того, как любой из новых входов сохранится и появится в индексе. Оба проходят проверку, и после сохранения сессий становится четыре. Если нужен строгий предел, участок координации должен покрыть проверку и публикацию сессии в индексе либо атомарное резервирование слота. Освобождение блокировки до публикации оставляет прежнее окно. Для резервирования нужны также освобождение при ошибке входа и согласование с истечением и удалением.
 
 ## Q13. Чем Spring Session отличается от Tomcat Session Manager?
 
-Коротко: Tomcat Session Manager привязывает сессию к памяти конкретного узла и контейнера, а Spring Session выносит её в общий внешний стор и не зависит от контейнера. Отсюда вытекают и остальные различия:
+Сравним стандартный локальный менеджер Tomcat 10.1 и Spring Session с общим хранилищем в Boot 3.5. Tomcat также поддерживает сохранение между запусками и отдельные кластерные менеджеры с репликацией. Свойства этих конфигураций отличаются от локального сценария.
 
 | Критерий | Tomcat Session Manager | Spring Session |
 |----------|------------------------|----------------|
 | Хранилище | Память Tomcat | Redis/JDBC/MongoDB |
-| Кластер | Sticky sessions / Replication | Любой узел |
-| Контейнер | Tomcat-зависимо | Любой (Tomcat/Jetty/Undertow) |
+| Кластер | Для доступа к локальной сессии запрос направляют на узел-владелец | Любой совместимый узел при доступном общем хранилище |
+| Контейнер | Tomcat | Servlet-контейнеры Boot 3.5, включая Tomcat, Jetty и Undertow |
 | Реактивный стек | Нет | Есть (WebSession) |
 | Find-by-user | Нет | Через FindByIndexNameSessionRepository |
-| Наблюдаемость | Ограничена | Actuator `/sessions` endpoint |
+| Наблюдаемость | Метрики и управление Tomcat | Actuator `/sessions` при подключении и настройке, поиск по имени требует индекса |
 
-**Вывод:** Spring Session предпочтительнее в облачных и контейнерных средах, где инстансы эфемерны — их в любой момент пересоздают, масштабируют и перезапускают, а сессии в общем сторе это переживают без потерь.
+В Boot 4.0 поддержка Undertow убрана. Перенос сессий во внешний репозиторий помогает при пересоздании инстансов, если сохранённое состояние остаётся доступным и совместимым. Доступность репозитория и поведение кластера при отказах проверяются отдельно.
 
 ## Q14. Как настроить мониторинг сессий через Actuator?
 
-**Условие.** Приложение использует Spring Boot 3.5 и `FindByIndexNameSessionRepository`. Сессия `abc123` существует и принадлежит `john.doe@example.com`. Оператор аутентифицирован, правила Spring Security разрешают оба запроса, а для DELETE выполнены требования CSRF. Какие операции доступны при такой конфигурации?
+> [!quiz-input]
+> ```yaml
+> # Servlet, Spring Boot 3.5.16 с Actuator, RedisIndexedSessionRepository.
+> # Точка входа Actuator /actuator. Стор доступен. Сессия abc123 активна
+> # и индексирована под john.doe@example.com.
+> # Оператор аутентифицирован. Spring Security пропускает оба запроса,
+> # для DELETE требования CSRF выполнены.
+> # GET    /actuator/sessions?username=john.doe%40example.com
+> # DELETE /actuator/sessions/abc123
+> # Что произойдёт с каждым запросом при этой конфигурации?
+> management:
+>   endpoints:
+>     access:
+>       max-permitted: read-only
+>     web:
+>       exposure:
+>         include: sessions, health, metrics
+>   endpoint:
+>     sessions:
+>       access: unrestricted
+> ```
 
-```yaml
-management:
-  endpoints:
-    access:
-      max-permitted: read-only
-    web:
-      exposure:
-        include: sessions, health, metrics
-  endpoint:
-    sessions:
-      access: unrestricted
-```
-
-```http
-GET /actuator/sessions?username=john.doe%40example.com
-DELETE /actuator/sessions/abc123
-```
-
-**Разбор.** GET возвращает сессии пользователя. DELETE недоступен, потому что глобальный потолок `read-only` ограничивает даже endpoint с уровнем `unrestricted`. Для удаления эффективный уровень должен быть `unrestricted`. При уровне `none` endpoint недоступен целиком.
+**Разбор.** GET по имени возвращает список сессий пользователя, включая `abc123`. Глобальный потолок `read-only` оставляет операции чтения даже при локальном `unrestricted`. Операция DELETE не публикуется, сессия от этого вызова не удалится. Для удаления эффективный уровень должен быть `unrestricted`. При уровне `none` endpoint недоступен целиком.
 
 HTTP-экспозиция публикует разрешённые операции по HTTP. Права оператора определяет Spring Security. При собственной `SecurityFilterChain` приложение задаёт правила доступа к Actuator, включая права на просмотр и удаление. При включённой CSRF-защите запрос DELETE должен пройти её проверку.
 
-**Метрики.** Метрики `tomcat.sessions.*` относятся к сессиям контейнера. Для Spring Session можно добавить метрику по внешнему хранилищу. В JDBC следует считать записи с неистёкшим сроком, а в Redis учитывать формат ключей и правила очистки выбранного репозитория. Подсчёт всех ключей namespace включает служебные записи.
+В Boot 3.5.16 endpoint может работать и с обычным `SessionRepository`. В базовом Redis-варианте `GET /actuator/sessions/abc123` ищет запись по ID. Для `GET /actuator/sessions?username=...` реализации нужен индексный репозиторий; без него операция возвращает `null`, что для HTTP GET отображается как 404. При разрешённой операции удаление по ID также использует базовый репозиторий.
+
+**Метрики.** Метрики `tomcat.sessions.*` относятся к сессиям контейнера. Например, при работе с индексируемой Redis-сессией список Actuator может содержать её, хотя счётчик активных сессий Tomcat равен нулю. Для Spring Session можно добавить метрику по внешнему хранилищу. В JDBC следует считать записи с неистёкшим сроком, а в Redis учитывать формат ключей и правила очистки выбранного репозитория. Подсчёт всех ключей namespace включает служебные записи.
 
 [Spring Boot 3.5 — Application Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/index.html) · [Actuator Endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html) · [Sessions API](https://docs.spring.io/spring-boot/3.5/api/rest/actuator/sessions.html)
 
@@ -448,15 +535,15 @@ Spring Session решает проблему общего серверного �
 
 **Когда он избыточен:**
 
-1. **Stateless JWT-аутентификация** — всё состояние пользователя несёт сам токен, серверное хранилище сессий не нужно. Spring Session здесь лишний.
+1. **Bearer API с JWT.** Если каждый запрос аутентифицируется по токену, а прикладной сценарий не требует HTTP-сессии, общий репозиторий не нужен этому API. Настройте проверку токена для своего issuer и audience.
 
 2. **Одноузловые приложения без HA** — раз узел один, «потерять сессию на другом узле» невозможно: стандартных in-memory HTTP-сессий достаточно.
 
-3. **Высоконагруженные read-heavy сценарии** — каждый запрос читает (и часто пишет) сессию из стора; при большом RPM это лишний сетевой round-trip и нагрузка на Redis/БД на горячем пути.
+3. **Горячие маршруты с частым доступом к сессии.** На этих запросах чтение и сохранение сессии добавляют сетевой ввод-вывод и нагрузку на хранилище. На маршрутах, которые не обращаются к сессии, чтение из репозитория может не понадобиться.
 
-4. **Микросервисы без общей сессии** — на API Gateway состояние логина (OAuth2/OpenID Connect) уместнее держать на Authorization Server, а сами сервисы делать stateless.
+4. **Микросервисы без общей сессии.** Внутренние сервисы могут принимать Bearer-токены. BFF при этом может хранить самостоятельную сессию браузера для OAuth2/OIDC-входа.
 
-**Альтернатива:** Spring Security + JWT + `SessionCreationPolicy.STATELESS` — сервер не хранит сессию вообще, состояние едет в токене.
+**Граница настройки.** При `SessionCreationPolicy.STATELESS` Spring Security не создаёт HTTP-сессию для `SecurityContext` и не загружает из неё контекст. Прикладной вызов `request.getSession()` или другая конфигурация всё ещё могут создать сессию.
 
 ## See also
 
