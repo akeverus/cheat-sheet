@@ -225,11 +225,12 @@ class JacksonExample {
 ## Q7. Как использовать records в Spring?
 
 ```text
-Spring MVC 6.2 с Jackson 2.19 и настроенной Jakarta Validation 3.0.
-В слое данных используется Spring Data JPA 3.5 с поддерживаемым Hibernate ORM 6.x.
-В приложении есть POST /orders с @Valid @RequestBody, запрос сводки заказа
-только с id и total, управляемая @Entity Order и вложенное значение Money
-без собственной идентичности. Где можно выбрать record и кто его создаёт?
+Java 21. Spring MVC 6.2 с Jackson 2.19 и настроенной Jakarta Validation 3.0.
+Слой данных использует Spring Data JPA 3.5 и Hibernate ORM 6.6.
+Есть POST /orders с @Valid @RequestBody, запрос сводки заказа с id и total
+и управляемая @Entity Order. Её атрибут Money без собственной идентичности
+отображается обычным @Embedded без собственного EmbeddableInstantiator.
+Где можно выбрать record и кто создаёт экземпляры?
 ```
 
 В Spring MVC запрос десериализует Jackson. При наличии настроенного валидатора `@Valid @RequestBody` запускает валидацию полученного DTO. Record подходит и для ответа, когда приложение выбирает поля, которые отдаёт клиенту. Например, вход запроса и его обработчик могут выглядеть так:
@@ -263,7 +264,7 @@ java.util.List<OrderInfo> findByStatus(OrderStatus status);
 
 Управляемая `@Entity Order` остаётся обычным классом. Jakarta Persistence 3.2 прямо запрещает record как сущность. Среди требований к классу сущности есть нефинальность и доступный провайдеру конструктор без аргументов. Объявление такого конструктора у record путём делегирования не делает его допустимой сущностью.
 
-У `Money` отдельный контракт. Это значение внутри сущности, для которого можно объявить `@Embeddable record Money(long minorUnits, String currency) {}`, а на атрибуте сущности использовать `@Embedded`. Hibernate ORM 6.2 поддерживает такое отображение обычного встраиваемого значения как расширение, а Jakarta Persistence 3.2 включает Java records в переносимый контракт для embeddable-типов. В Hibernate ORM 6.2 пример не переносится автоматически на `@EmbeddedId`. [Hibernate ORM 6.2, embeddables](https://docs.hibernate.org/orm/6.2/introduction/html_single/), [Jakarta Persistence 3.2, §§2.1 и 2.7](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2)
+У `Money` отдельный контракт. Это значение внутри сущности, для которого можно объявить `@Embeddable record Money(long minorUnits, String currency) {}`, а на атрибуте сущности использовать `@Embedded`. Hibernate ORM поддерживает такое отображение обычного встраиваемого значения без собственного instantiator начиная с 6.2. В стеке из условия ORM 6.6 реализует Jakarta Persistence 3.1 и предоставляет это отображение как расширение. Переносимый контракт для embeddable records появился в Jakarta Persistence 3.2. В Hibernate ORM 6.2 этот пример не переносится автоматически на `@EmbeddedId`. [Hibernate ORM 6.2, embeddables](https://docs.hibernate.org/orm/6.2/introduction/html_single/#embeddable-objects), [Hibernate ORM 6.6, совместимость](https://hibernate.org/orm/releases/6.6/), [Jakarta Persistence 3.2, §§2.1 и 2.7](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2)
 
 ## Q8. Поддерживают ли records pattern matching?
 
@@ -305,10 +306,13 @@ class Delivery {
 
 ```text
 Java 21. Дан record Pair<A, B>(A first, B second) {}.
-Начальное значение: new Pair<>("age", 30) типа Pair<String, Integer>.
-Добавьте мысленно две независимые операции: поменять компоненты местами
-и заменить второй компонент на true, сохранив первый.
-Какие типы результатов должны иметь эти методы и где объявить новый параметр типа?
+Исходное значение: Pair<String, Integer> initial = new Pair<>("age", 30);
+Две независимые операции над initial: поменять компоненты местами через swap()
+и заменить второй компонент без изменения первого через withSecond(...).
+Клиенты вызывают initial.withSecond(true) и initial.withSecond("unknown").
+Эти два вызова должны работать с одной сигнатурой, которая сохраняет
+точный тип произвольного нового второго аргумента в результате.
+Какие типы имеют результаты трёх вызовов и где объявить параметры типов?
 ```
 
 Параметры типа record объявляются после его имени. Обычный метод может использовать их в сигнатуре и вводить собственный параметр типа. В `swap()` результат использует два уже известных типа в другом порядке. `withSecond(...)` вводит новый параметр `C`, потому что тип второго значения определяется аргументом конкретного вызова.
@@ -330,29 +334,38 @@ class PairExample {
     public static void main(String[] args) {
         Pair<String, Integer> initial = new Pair<>("age", 30);
         Pair<Integer, String> swapped = initial.swap();
-        Pair<String, Boolean> changed = initial.withSecond(true);
+        Pair<String, Boolean> flag = initial.withSecond(true);
+        Pair<String, String> label = initial.withSecond("unknown");
         System.out.println(swapped); // Pair[first=30, second=age]
-        System.out.println(changed); // Pair[first=age, second=true]
+        System.out.println(flag); // Pair[first=age, second=true]
+        System.out.println(label); // Pair[first=age, second=unknown]
     }
 }
 ```
 
-Значения `int` и `boolean` упаковываются в `Integer` и `Boolean` при использовании как аргументов типов. В прикладном коде именованные компоненты часто лучше передают смысл, чем универсальные `first` и `second`. Например, `record Lookup<K, V>(K key, V value) {}` описывает пару из ключа и значения. Для замены `Map.Entry` проверьте, требуются ли клиентам методы его интерфейса. [JLS 21 §§8.1.2, 8.4.4, 8.10](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.10)
+Значения `int` и `boolean` упаковываются в `Integer` и `Boolean` при использовании как аргументов типов. Ограничение вроде `<C extends Number>` сужает допустимые типы, но само по себе допускает `null`. Если значение обязательно, проверьте его при создании объекта или задайте контракт nullability, который проверяет анализатор. [JLS 21 §4.1](https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.1)
+
+В прикладном коде именованные компоненты часто лучше передают смысл, чем универсальные `first` и `second`. Например, `record Lookup<K, V>(K key, V value) {}` описывает пару из ключа и значения. Для замены `Map.Entry` проверьте, требуются ли клиентам методы его интерфейса. [JLS 21 §§8.1.2, 8.4.4, 8.10](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.10)
 
 ## Q10. Как сделать record с валидацией через Bean Validation?
 
 ```text
-Java 21, Jakarta Validation 3.0, Spring MVC 6.2 с настроенным Validator.
+Java 21, Jakarta Validation 3.0 и Spring MVC 6.2 с настроенным Validator.
 Дано record Registration(@NotBlank String username, @Min(18) int age) {}.
-Компактного конструктора нет. Ввод: username = "", age = 17.
+Конструктор с собственной проверкой отсутствует. Вход: username = "", age = 17.
 Сравните прямой new, validator.validate(...) для созданного объекта и POST
-с @Valid @RequestBody Registration в методе без BindingResult.
-Когда обнаружатся нарушения и будет ли вызван метод контроллера?
+с телом application/json {"username":"","age":17} и параметром
+@Valid @RequestBody Registration.
+Оба пути валидации используют группу Default и собирают все нарушения без fail-fast.
+У метода контроллера только этот параметр, обработка ошибок Spring MVC штатная.
+Когда обнаружатся нарушения, сколько их вернёт validate(...) и вызовется ли контроллер?
 ```
 
-В условии вызов `new Registration("", 17)` создаёт объект. Аннотации ограничений сами по себе не запускают проверку при обычном `new`. Для созданного объекта `validator.validate(registration)` вернёт два нарушения: пустое имя и возраст ниже 18. При успешно прочитанном JSON с теми же данными Spring MVC запускает валидацию тела до входа в контроллер. Без соседнего `BindingResult` и при стандартной обработке ошибок метод не вызовется, а HTTP-ответ будет `400`.
+В условии вызов `new Registration("", 17)` создаёт объект. Аннотации ограничений сами по себе не запускают проверку при обычном `new`. Для созданного объекта `validator.validate(registration)` вернёт два нарушения: пустое имя и возраст ниже 18. При успешно прочитанном JSON с теми же данными Spring MVC запускает валидацию тела до входа в контроллер. Без соседнего `Errors` или `BindingResult` Spring выбрасывает `MethodArgumentNotValidException` до вызова метода. Штатный обработчик Spring MVC возвращает HTTP `400`.
 
-Следующий пример запускает проверку вне Spring. Нужны Jakarta Validation 3.0 и реализация, например Hibernate Validator 8, с доступным интерполятором сообщений.
+Число элементов в наборе, возвращённом `validate(...)`, и решение отклонить запрос определяются отдельно. Например, при включённом `failFast(true)` в Hibernate Validator 8 программная проверка этого объекта возвращает одно нарушение без гарантии, какое именно. MVC с тем же валидатором всё равно отклонит запрос. Число элементов в теле HTTP-ответа зависит от формата обработки ошибок. [Hibernate Validator 8, fail-fast](https://docs.hibernate.org/validator/8.0/reference/en-US/html_single/#section-fail-fast)
+
+Следующий пример запускает проверку вне Spring с дополнительными ограничениями. Для `buildDefaultValidatorFactory()` нужны API Jakarta Validation 3.0, реализация Hibernate Validator 8 и реализация Jakarta EL для штатной интерполяции сообщений, например Expressly 5. Вызов `validate` использует группу `Default` без fail-fast.
 
 ```java
 import jakarta.validation.Validation;
@@ -370,13 +383,16 @@ class ValidationExample {
         var request = new Registration("", "ada@example.com", 17, "Ada");
         try (var factory = Validation.buildDefaultValidatorFactory()) {
             var violations = factory.getValidator().validate(request);
-            long count = violations.stream()
+            long properties = violations.stream()
                 .map(v -> v.getPropertyPath().toString()).distinct().count();
-            System.out.println(count); // 2 свойства: username и age
+            System.out.println(violations.size()); // 3 нарушения
+            System.out.println(properties); // 2 свойства, username и age
         }
     }
 }
 ```
+
+Для пустого `username` в примере нарушены `@NotBlank` и `@Size`, для `age` нарушено `@Min`. Несколько нарушений могут относиться к одному свойству.
 
 Ограничения с подходящими целями переносятся на члены record по правилам Q6. Для проверки параметров конструктора существует отдельный API `ExecutableValidator.validateConstructorParameters(...)`. Его вызов или соответствующая интеграция нужны явно. Если инвариант обязан выполняться при любом обычном создании record, обеспечьте его в каноническом конструкторе. Для веб-границы учитывайте контракт ошибки: исключение при десериализации и нарушения после `@Valid` обрабатываются на разных этапах. [Jakarta Validation 3.0](https://jakarta.ee/specifications/bean-validation/3.0/jakarta-bean-validation-spec-3.0.html), [Spring MVC 6.2, RequestBody](https://github.com/spring-projects/spring-framework/blob/v6.2.19/framework-docs/modules/ROOT/pages/web/webmvc/mvc-controller/ann-methods/requestbody.adoc)
 
@@ -464,9 +480,17 @@ class SerializationExample {
 ```text
 Java 21 без preview. У платежа два исхода: либо успех с номером чека
 и суммой в копейках, либо отказ с кодом и сообщением.
-Четыре поля обязательны в своих вариантах. Новый исход Pending должен выявить
-неполный разбор при перекомпиляции switch-выражения без default.
-Как представить набор исходов и данные каждого отдельного исхода?
+Четыре поля обязательны в своих вариантах. Прежнее выражение для result
+статического типа PaymentResult содержит ровно две ветки без when:
+
+switch (result) {
+    case Success(var receipt, var amount) -> receipt + ": " + amount;
+    case Failure(var code, var message) -> code + ": " + message;
+}
+
+После добавления допустимого исхода Pending прежнее выражение оставят
+без изменений и перекомпилируют вместе с моделью. Как представить набор
+исходов и данные каждого исхода? Что покажет перекомпиляция?
 ```
 
 Каждый исход имеет собственный набор компонентов. `Success` содержит номер чека **и** сумму, поэтому его тип представляет произведение. `Failure` аналогично содержит код **и** сообщение. Тип `PaymentResult` представляет сумму: экземпляр относится к одному из двух исходов. Если поля обязательны, проверка ненулевых ссылочных значений остаётся задачей конструктора, как в примере.
@@ -497,7 +521,7 @@ sealed interface PaymentResult {
 }
 ```
 
-Компилятор выводит разрешённые прямые реализации из одного файла. С явным `permits` новый вариант нужно также добавить туда. Если в эту иерархию добавить `record Pending(String id) implements PaymentResult {}` и перекомпилировать код, оставшийся без новой ветки `switch` не пройдёт проверку полноты. Ветка `default` могла бы поглотить этот вариант. Отдельно согласуйте поведение для `null`: в показанном `switch` он приводит к `NullPointerException`.
+Компилятор выводит разрешённые прямые реализации из одного файла. С явным `permits` новый вариант нужно также добавить туда. Если в эту иерархию добавить `record Pending(String id) implements PaymentResult {}` и перекомпилировать код, оставшийся без новой ветки `switch` не пройдёт проверку полноты. Выражение с общей веткой `case PaymentResult other -> ...` или с `default` уже покрывало бы `Pending` и компилировалось бы дальше. Если селектор может быть `null`, добавьте отдельную ветку `case null` для обработки этого значения. В показанном выражении `null` приводит к `NullPointerException`. [JLS 21 §§14.11.1.1–2](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11.1.1)
 
 Есть и обобщённые, и рекурсивные ADT. Например:
 
