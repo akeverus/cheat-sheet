@@ -316,10 +316,12 @@ public void handleDlt(
 > [!quiz-input]
 > ```text
 > Spring Boot 3.5.16, Spring Kafka 3.3.x.
+> В обоих сценариях потребители Kafka-выходов используют
+> isolation.level=read_committed.
 > 1. orders-2@48, сохранённая позиция группы 48. Контейнер открывает
 >    Kafka-транзакцию через KafkaTransactionManager. Listener отправляет
 >    в orders-audit и orders-ready через шаблон с той же ProducerFactory.
->    Выходы читаются с read_committed. Сравните commit и abort.
+>    Сравните commit и abort.
 > 2. Отдельный синхронный вызов сервиса через Spring-прокси.
 >    @Transactional(transactionManager = "jpaTransactionManager").
 >    Сервис сохраняет заказ и отправляет событие через шаблон
