@@ -198,12 +198,14 @@ public class UserService {
 
 ## Q2. (!) Какова иерархия репозиториев в `Spring Data`?
 
-```java
-interface Accounts extends Repository<User, Long> {}
-interface Orders extends CrudRepository<Order, Long> {}
-interface Products extends PagingAndSortingRepository<Product, Long> {}
-interface Customers extends JpaRepository<Customer, Long> {}
-```
+> [!quiz-input]
+> ```java
+> // Spring Data JPA 4.1.1. Сравните операции по наследованию.
+> interface Accounts extends Repository<User, Long> {}
+> interface Orders extends CrudRepository<Order, Long> {}
+> interface Products extends PagingAndSortingRepository<Product, Long> {}
+> interface Customers extends JpaRepository<Customer, Long> {}
+> ```
 
 Какие операции доступны каждому интерфейсу по наследованию в Spring Data JPA 4.1.1?
 
@@ -285,15 +287,19 @@ List<User> findActiveByLastNameNative(@Param("status") String status,
 
 ## Q4. Как Spring Data JPA 4.1.1 реализует методы репозитория при обычном запуске и с AOT?
 
-```java
-interface UserSearch {
-    void refreshSearchIndex(long userId);
-}
-
-interface UserRepository extends JpaRepository<User, Long>, UserSearch {
-    Optional<User> findByEmail(String email);
-}
-```
+> [!quiz-input]
+> ```java
+> // UserSearchImpl implements UserSearch и обнаружен в области сканирования
+> // по стандартному суффиксу Impl. Сравните обычный запуск и сборку
+> // с включённым Spring AOT для JPA-репозиториев на Hibernate.
+> interface UserSearch {
+>     void refreshSearchIndex(long userId);
+> }
+>
+> interface UserRepository extends JpaRepository<User, Long>, UserSearch {
+>     Optional<User> findByEmail(String email);
+> }
+> ```
 
 Сравните унаследованный `save`, `findByEmail` и метод подключённого пользовательского фрагмента `refreshSearchIndex`.
 
@@ -322,7 +328,7 @@ graph LR
 4. При выводе из имени `PartTree` разбирает метод (например, `findByEmail`). В Spring Data JPA 4.x `JpaQueryCreator` строит JPQL. В ветке 3.x для этого использовался Criteria API
 5. Методы с `@Query` — напрямую в `JPQL` или нативный `SQL`
 
-**AOT-режим в Spring Data JPA 4.1.1** переносит анализ и генерацию реализаций *подходящих query methods* на этап сборки. Он поддерживает derived methods, `@Query`/`@NativeQuery`, named queries и ряд других форм; для них создаются исходники фрагмента репозитория и JSON-метаданные. Базовый CRUD и методы, реализованные пользовательским fragment, этим механизмом не заменяются. AOT может ускорить запуск и обычного JVM-приложения, не только native image, но часть решений (например, диалект БД) фиксируется при сборке. По умолчанию JPA AOT собирает метаданные через in-memory Hibernate без обращения к рабочей БД; при необходимости можно включить использование `EntityManagerFactory` через `spring.aot.jpa.repositories.use-entitymanager=true`. Ограничения 4.1.1: `ScrollPosition`/keyset и dynamic projections не генерируются; для `QueryRewriter` поддерживается класс с конструктором без аргументов, не bean. Сгенерированный класс — внутренняя деталь Spring Data, вызывать его напрямую не следует. [Spring Data JPA AOT reference](https://docs.spring.io/spring-data/jpa/reference/jpa/aot.html).
+**AOT-режим в Spring Data JPA 4.1.1** переносит анализ и генерацию реализаций *подходящих query methods* на этап сборки. Он поддерживает derived methods, `@Query`/`@NativeQuery`, named queries и ряд других форм; для них создаются исходники фрагмента репозитория и JSON-метаданные. Базовый CRUD и методы, реализованные пользовательским fragment, этим механизмом не заменяются. AOT может ускорить запуск и обычного JVM-приложения, не только native image, но часть решений (например, диалект БД) фиксируется при сборке. AOT-оптимизация JPA-репозиториев в 4.1.1 поддерживает Hibernate. По умолчанию она собирает метаданные через in-memory Hibernate без обращения к рабочей БД; при необходимости можно включить использование `EntityManagerFactory` через `spring.aot.jpa.repositories.use-entitymanager=true`. Ограничения 4.1.1: `ScrollPosition`/keyset и dynamic projections не генерируются; для `QueryRewriter` поддерживается класс с конструктором без аргументов. Получение `QueryRewriter` из Spring-контекста в этом AOT-механизме не поддерживается. Сгенерированный класс - внутренняя деталь Spring Data, вызывать его напрямую не следует. [Spring Data JPA AOT reference](https://docs.spring.io/spring-data/jpa/reference/jpa/aot.html).
 
 **Проверка перед выкладкой.** Допустим, приложение собрано с AOT для PostgreSQL, а среда тестирования запускает этот артефакт на H2. Если при сборке зафиксировалось решение, зависящее от диалекта, смены JDBC URL может быть недостаточно. Запустите собранный артефакт с той же СУБД, что и в целевой среде, и вызовите через интерфейс репозитория как сгенерированный метод, так и метод с `ScrollPosition` (см. Q43). Отсутствие второго метода в сгенерированном фрагменте означает, что он исключён из этой оптимизации. Работу обоих методов проверяют при запуске приложения, поскольку сбор метаданных при AOT не проверяет запросы на целевой БД.
 
@@ -368,7 +374,7 @@ public interface UserRepository extends JpaRepository<User, Long> {
     List<User> findByStatusAndLastNameContainingIgnoreCase(
             UserStatus status, String lastNamePart);
 
-    // Сортировка и лимит
+    // PostgreSQL. В БД users.created_at имеет ограничение NOT NULL.
     List<User> findTop10ByStatusOrderByCreatedAtDesc(UserStatus status);
 
     // Проверка существования
@@ -381,9 +387,11 @@ public interface UserRepository extends JpaRepository<User, Long> {
     List<User> findByAddress_City(String city);
 
     // Поток нужно потребить и закрыть в рамках внешней транзакции
-    Stream<User> findByStatus(UserStatus status);
+    Stream<User> streamByStatus(UserStatus status);
 }
 ```
+
+Метод выбирает до десяти пользователей заданного статуса по убыванию даты. При равных датах состав на границе десятки не определён. Для воспроизводимого выбора добавьте уникальный критерий, например `findTop10ByStatusOrderByCreatedAtDescIdAsc`. Это не меняет позицию NULL. Если колонка допускает NULL, в PostgreSQL при `DESC` они идут первыми по умолчанию. Например, один NULL и десять датированных совпадений дадут одну пустую дату и девять дат. Если нужны только датированные записи, добавьте `CreatedAtIsNotNull`. Если пустые даты должны участвовать после датированных, задайте явный порядок `created_at DESC NULLS LAST, id ASC` в SQL. [PostgreSQL 18, ORDER BY](https://www.postgresql.org/docs/18/queries-order.html).
 
 `Stream<T>` может удерживать ресурсы JDBC: потребляйте и закрывайте его через `try`-with-resources **внутри транзакции вызывающего сервиса**. Транзакция только на методе репозитория может завершиться до чтения возвращённого потока. Сам `Stream` не гарантирует, что провайдер и драйвер читают строки порциями. [Spring Data JPA query methods](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html); [return types](https://docs.spring.io/spring-data/jpa/reference/repositories/query-return-types-reference.html); [transactionality](https://docs.spring.io/spring-data/jpa/reference/jpa/transactions.html).
 
@@ -420,13 +428,15 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     @Query("SELECT o FROM Order o WHERE o.status = :status")
     Page<Order> findByStatus(@Param("status") OrderStatus status, Pageable pageable);
 
-    // @Modifying для UPDATE/DELETE
+    @Transactional
     @Modifying
     @Query("UPDATE Order o SET o.status = :status WHERE o.createdAt < :before")
     int archiveOldOrders(@Param("status") OrderStatus status,
                          @Param("before") LocalDateTime before);
 }
 ```
+
+Метод `archiveOldOrders` вызывается через репозиторий с доступной для записи транзакцией. Аргумент `status` имеет тип `OrderStatus`, как и свойство `Order.status`. `@Modifying` переключает выполнение на DML. [Транзакции Spring Data JPA](https://docs.spring.io/spring-data/jpa/reference/jpa/transactions.html).
 
 При стандартной стратегии `CREATE_IF_NOT_FOUND` запрос ищется в таком порядке:
 1. `@Query` на методе
@@ -444,6 +454,7 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
 Пример предполагает схему `products.category_id → categories.id` из Q42. Параметр `cat` содержит имя категории. При нативной пагинации Spring Data может вывести `count` для простого SQL; сложный запрос требует подходящего парсера, например JSqlParser, либо явного `countQuery`. Проверяйте полученный count и сортировку на целевой БД. [Spring Data JPA query methods](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html).
 
 ```java
+// Spring Data JPA 4.1.1, Hibernate и PostgreSQL.
 public interface ProductRepository extends JpaRepository<Product, Long> {
 
     // Простой нативный запрос
@@ -453,7 +464,7 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
                                      @Param("maxPrice") BigDecimal maxPrice);
 
     // Нативный с пагинацией и явным count-запросом
-    @Query(value = "SELECT * FROM products WHERE active = true ORDER BY rating DESC",
+    @Query(value = "SELECT * FROM products WHERE active = true ORDER BY rating DESC, id ASC",
            countQuery = "SELECT COUNT(*) FROM products WHERE active = true",
            nativeQuery = true)
     Page<Product> findTopRated(Pageable pageable);
@@ -480,6 +491,8 @@ interface ProductSummary {
 }
 ```
 
+Именованные параметры в этом нативном SQL поддерживает Hibernate. Для переносимого нативного запроса JPA гарантирует позиционную привязку. Интерфейсная проекция по алиасам относится к Spring Data JPA. Для DTO с несовместимым порядком или типами колонок задайте явный маппинг, например `@SqlResultSetMapping`. `id` разрешает равенство рейтингов. Для этого порядка передавайте `Pageable` без дополнительной сортировки. [Jakarta Persistence 3.2](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2). [Spring Data JPA, проекции](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html).
+
 **Подводный камень:** автоматическое построение `count` работает для простого нативного SQL, но не покрывает произвольный диалект и сложный запрос. Для сложной пагинации используйте JSqlParser либо задайте явный `countQuery` и проверьте результат на целевой БД.
 
 ## Q8. Что такое `@Modifying` и когда его использовать?
@@ -491,20 +504,21 @@ interface ProductSummary {
 ```java
 public interface UserRepository extends JpaRepository<User, Long> {
 
-    // Bulk UPDATE — один запрос вместо загрузки N сущностей
+    // Вызовы через Spring-репозиторий. Все методы выполняются в транзакции записи.
     @Transactional
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("UPDATE User u SET u.status = :newStatus WHERE u.lastLoginAt < :before")
     int deactivateInactiveUsers(@Param("newStatus") UserStatus newStatus,
                                  @Param("before") LocalDateTime before);
 
-    // Bulk DELETE
+    // Для удаления передайте UserStatus.DELETED и дату отсечения.
     @Transactional
     @Modifying
-    @Query("DELETE FROM User u WHERE u.status = 'DELETED' AND u.deletedAt < :before")
-    int purgeDeletedUsers(@Param("before") LocalDateTime before);
+    @Query("DELETE FROM User u WHERE u.status = :status AND u.deletedAt < :before")
+    int purgeDeletedUsers(@Param("status") UserStatus status,
+                          @Param("before") LocalDateTime before);
 
-    // Нативный INSERT (например, для таблицы связей)
+    // Нативный INSERT для таблицы связей, пример на Hibernate
     @Transactional
     @Modifying
     @Query(value = "INSERT INTO user_roles (user_id, role_id) VALUES (:userId, :roleId)",
@@ -555,6 +569,50 @@ public interface ProductRepository extends BaseRepository<Product> {
 
 ## Q10. (!) Что такое `@Transactional` и как она работает через прокси?
 
+> [!quiz-input]
+> ```java
+> // Контроллер вызывает processPayment на Spring-бине через прокси.
+> // До вызова активной транзакции нет. Используются PostgreSQL и JpaTransactionManager
+> // с HibernateJpaDialect и удержанием JDBC-соединения (ON_CLOSE).
+> @Service
+> @Transactional(readOnly = true)
+> public class OrderService {
+>
+>     private final OrderRepository orderRepository;
+>     private final PaymentService paymentService;
+>
+>     public OrderService(OrderRepository orderRepository, PaymentService paymentService) {
+>         this.orderRepository = orderRepository;
+>         this.paymentService = paymentService;
+>     }
+>
+>     public Order findById(Long id) {
+>         return orderRepository.findById(id)
+>             .orElseThrow(() -> new OrderNotFoundException(id));
+>     }
+>
+>     @Transactional
+>     public Order createOrder(CreateOrderRequest request) {
+>         Order order = new Order();
+>         order.setStatus(OrderStatus.CREATED);
+>         order.setTotal(request.total());
+>         return orderRepository.save(order);
+>     }
+>
+>     @Transactional(
+>         isolation = Isolation.REPEATABLE_READ,
+>         timeout = 10,
+>         rollbackFor = PaymentException.class
+>     )
+>     public Order processPayment(Long orderId) throws PaymentException {
+>         Order order = findById(orderId);
+>         paymentService.charge(order);
+>         order.setStatus(OrderStatus.PAID);
+>         return orderRepository.save(order);
+>     }
+> }
+> ```
+
 `@Transactional` задаёт правила транзакции для метода или класса. В стандартном proxy-режиме Spring применяет их при вызове **через прокси** бина: JDK-прокси работает через интерфейс, class-based прокси создаётся через CGLIB. Одна аннотация без включённого управления транзакциями и вызова через соответствующий прокси не даёт эффекта.
 
 При вызове извне прокси обращается к `TransactionManager`: с распространением `REQUIRED` он начинает транзакцию, если её нет, или участвует в существующей. После вызова метода применяется правило завершения; физический `COMMIT`/`ROLLBACK` происходит на границе владельца транзакции. По умолчанию откат вызывают `RuntimeException` и `Error`, но не checked-исключения. Для последних укажите `rollbackFor` или, начиная со Spring Framework 6.2, настройте глобальный `rollbackOn = ALL_EXCEPTIONS`.
@@ -578,50 +636,12 @@ sequenceDiagram
     else Исключение с правилом отката
         P->>TM: rollback(status)
     end
-    Note over TM,DB: Физическое завершение — на внешней границе транзакции
+    Note over TM,DB: Физическое завершение на границе владельца транзакции
     P-->>C: результат или исключение
 ```
 
-```java
-@Service
-@Transactional(readOnly = true) // на уровне класса — все методы read-only
-public class OrderService {
 
-    private final OrderRepository orderRepository;
-    private final PaymentService paymentService;
-
-    public OrderService(OrderRepository orderRepository, PaymentService paymentService) {
-        this.orderRepository = orderRepository;
-        this.paymentService = paymentService;
-    }
-
-    // read-only наследуется от класса
-    public Order findById(Long id) {
-        return orderRepository.findById(id)
-            .orElseThrow(() -> new OrderNotFoundException(id));
-    }
-
-    @Transactional // переопределяем — этот метод пишет
-    public Order createOrder(CreateOrderRequest request) {
-        Order order = new Order();
-        order.setStatus(OrderStatus.CREATED);
-        order.setTotal(request.total());
-        return orderRepository.save(order);
-    }
-
-    @Transactional(
-        isolation = Isolation.REPEATABLE_READ,
-        timeout = 10,
-        rollbackFor = PaymentException.class // откат и для checked exception
-    )
-    public Order processPayment(Long orderId) throws PaymentException {
-        Order order = findById(orderId); // self-вызов: действует внешняя транзакция
-        paymentService.charge(order); // если выбросит PaymentException — rollback
-        order.setStatus(OrderStatus.PAID);
-        return orderRepository.save(order);
-    }
-}
-```
+Если `PaymentService` обращается к отдельной платёжной системе, уже подтверждённое списание переживёт ошибку SQL или отказ локального коммита. `rollbackFor` касается ресурсов, которыми управляет выбранный менеджер транзакций. Для такого платежа фиксируйте отдельно его идентификатор и исход. После неопределённого завершения сверяйте его у провайдера и восстанавливайте локальное состояние с учётом идемпотентности. [Spring Framework, правила отката](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/rolling-back.html).
 
 **Критический подводный камень — self-invocation:** внутренний вызов `this.method()` минует прокси. Настройки `@Transactional` вызываемого метода не применяются: если внешней транзакции нет, новая не появится; если она есть, выполнение остаётся внутри неё.
 
@@ -700,19 +720,29 @@ public class AuditService {
 - **Оптимистический** (`@Version`, при необходимости явный `OPTIMISTIC`) — версия автоматически проверяется при обновлении или удалении versioned-сущности. Явный `OPTIMISTIC` защищает также чтение versioned-сущности без последующего изменения. Типичный вариант не удерживает долгую блокировку сразу; спецификация допускает и другую реализацию. При конфликте возникает `OptimisticLockException`, проверка может откладываться до `flush`/`commit`.
 
 ```java
+// Сервис вызывается через прокси. Account.version имеет @Version.
+@Service
+@RequiredArgsConstructor
+class AccountReader {
+    private final AccountRepository accounts;
+
+    @Transactional
+    public Account inspect(Long id) {
+        // Для сравнения замените вызов одним из двух других методов.
+        return accounts.findByIdForUpdate(id).orElseThrow();
+    }
+}
+
 public interface AccountRepository extends JpaRepository<Account, Long> {
 
-    // Пессимистическая блокировка для конкурирующих обновлений
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT a FROM Account a WHERE a.id = :id")
     Optional<Account> findByIdForUpdate(@Param("id") Long id);
 
-    // Согласованное чтение с блокировкой до конца транзакции
     @Lock(LockModeType.PESSIMISTIC_READ)
     @Query("SELECT a FROM Account a WHERE a.id = :id")
     Optional<Account> findByIdForConsistentRead(@Param("id") Long id);
 
-    // Явный OPTIMISTIC полезен и при чтении без последующего UPDATE
     @Lock(LockModeType.OPTIMISTIC)
     @Query("SELECT a FROM Account a WHERE a.id = :id")
     Optional<Account> findByIdForVersionCheck(@Param("id") Long id);
@@ -742,6 +772,8 @@ public void debitOptimistically(Long accountId, BigDecimal amount) {
 }
 ```
 
+Все показанные запросы с явным режимом, отличным от `NONE`, в том числе `OPTIMISTIC`, требуют активной транзакции, к которой присоединён persistence context. Иначе JPA выбросит `TransactionRequiredException`. Одно лишь наличие `@Lock` транзакцию не открывает. [Jakarta Persistence 3.2](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2).
+
 | Стратегия | Гарантия и применение |
 |-----------|-----------------------|
 | `PESSIMISTIC_WRITE` | Немедленная блокировка до конца транзакции; конкурирующие обновления |
@@ -759,7 +791,6 @@ public void debitOptimistically(Long accountId, BigDecimal amount) {
 ### Закрытая интерфейсная проекция
 
 ```java
-// Spring создаёт интерфейсный прокси и может ограничить top-level SELECT
 public interface UserSummary {
     String getFirstName();
     String getLastName();
@@ -774,7 +805,7 @@ public interface UserRepository extends JpaRepository<User, Long> {
 ### DTO-проекция (class-based)
 
 ```java
-// Record или класс с подходящим конструктором; DTO не проксируется
+// Этот record объявлен в пакете com.example.dto.
 public record UserDto(String firstName, String lastName, String email) {}
 
 public interface UserRepository extends JpaRepository<User, Long> {
@@ -829,7 +860,6 @@ public interface OrderWithUser {
 ```java
 public interface UserRepository extends JpaRepository<User, Long> {
 
-    // Тип проекции передаётся как параметр
     <T> List<T> findByStatus(UserStatus status, Class<T> type);
 
     <T> Optional<T> findByEmail(String email, Class<T> type);
@@ -930,6 +960,8 @@ public class OrderController {
 ```
 
 **`JOIN FETCH` коллекции + `Pageable` проверяйте отдельно.** В Hibernate 6 и версиях 7 до 7.4 такой запрос мог загрузить все подходящие строки и применить лимит в JVM. В Hibernate 6.6 настройка `hibernate.query.fail_on_pagination_over_collection_fetch=true` вместо пагинации в памяти приводит к исключению. С Hibernate 7.4 пагинация с collection fetch join выполняется корректно в БД, если СУБД поддерживает лимит/offset во вложенном запросе; для неподдерживаемого диалекта остаётся дорогой вариант в памяти. В примере `LEFT JOIN FETCH` сохраняет заказы без позиций, а строки заказов с несколькими позициями размножаются в результате соединения. Размер страницы задан в заказах. `countQuery` считает заказы для метаданных `Page` и выполняется отдельно, когда нужен общий итог. Сам запрос данных и место применения лимита от `countQuery` не меняются. Если важна переносимая предсказуемость, сначала выберите страницу ID родителей, затем отдельным запросом загрузите их коллекции и восстановите порядок страницы. [Spring Data Paging](https://docs.spring.io/spring-data/jpa/reference/repositories/query-methods-details.html), [Hibernate 6.6 QuerySettings](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/cfg/QuerySettings.html#FAIL_ON_PAGINATION_OVER_COLLECTION_FETCH), [Hibernate 7.4 What's New](https://docs.hibernate.org/orm/7.4/whats-new/#limits-and-fetch-joins).
+
+Заказ с 30 позициями даёт 30 строк соединения, но занимает одно из 20 мест на странице заказов. Для двухшагового варианта сохраните последовательность ID и восстановите её в приложении. `IN (:ids)` сам порядок не задаёт. При PostgreSQL `READ COMMITTED` второй SELECT видит новый снимок. Если после выбора 20 ID другая транзакция удалила один заказ, загрузка графа может вернуть 19 заказов. Если нужен один снимок, выполните оба чтения в одной транзакции с подходящей изоляцией (например, PostgreSQL `REPEATABLE READ`) либо используйте один проверенный запрос с поддерживаемым планом. Спецификация JPA оставляет результат `setFirstResult`/`setMaxResults` с collection fetch join неопределённым. Указанное поведение Hibernate зависит от версии и диалекта. [PostgreSQL 18, изоляция](https://www.postgresql.org/docs/18/transaction-iso.html). [Jakarta Persistence 3.2](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2).
 
 **В `Spring MVC` при включённой Spring Data web support** можно принять `Pageable` напрямую как параметр контроллера: resolver создаст его из query-параметров `page`, `size`, `sort`. Spring Boot включает web support автоконфигурацией при нужных зависимостях:
 
@@ -1119,6 +1151,27 @@ public class Product extends AuditableEntity {
 
 ## Q19. (!) Какие состояния имеет сущность в `JPA`?
 
+> [!quiz-input]
+> ```java
+> // Вызов через Spring-прокси. Persistence context присоединён к транзакции.
+> @Transactional
+> public void entityLifecycleDemo() {
+>     User user = new User("John");
+>
+>     entityManager.persist(user);
+>     user.setEmail("john@example.com");
+>
+>     entityManager.flush();
+>
+>     entityManager.detach(user);
+>     user.setEmail("new@example.com");
+>
+>     User merged = entityManager.merge(user);
+>
+>     entityManager.remove(merged);
+> }
+> ```
+
 Сущность в `JPA` проходит четыре состояния, и от текущего состояния зависит, попадут ли ваши изменения в БД. Понимание этого цикла — ключ к работе с `Persistence Context` (кэшем первого уровня) и к объяснению странных багов вроде «поменял поле, а в БД ничего не изменилось».
 
 Коротко о состояниях:
@@ -1134,24 +1187,6 @@ public class Product extends AuditableEntity {
 | **Detached** | Был managed, но больше не связан с текущим контекстом | Нет | Состояние БД не обязано совпадать с объектом |
 | **Removed** | Помечен на удаление | Да, до завершения операции | Удаление синхронизируется при flush/commit |
 
-```java
-@Transactional
-public void entityLifecycleDemo() {
-    User user = new User("John");
-
-    entityManager.persist(user);
-    user.setEmail("john@example.com");
-
-    entityManager.flush();
-
-    entityManager.detach(user);
-    user.setEmail("new@example.com");
-
-    User merged = entityManager.merge(user);
-
-    entityManager.remove(merged);
-}
-```
 
 ```mermaid
 stateDiagram-v2
@@ -1160,7 +1195,9 @@ stateDiagram-v2
     Managed --> Detached: detach() / clear() / close()
     Managed --> Removed: remove() / delete()
     Detached --> Managed: merge() → managed-результат
-    Removed --> [*]: commit → DELETE
+    Removed --> Removed: flush может отправить DELETE
+    Removed --> [*]: commit фиксирует удаление
+    Removed --> [*]: rollback отменяет изменения БД
     Managed --> Managed: flush() → SQL
     Managed --> Detached: commit при transaction-scoped PC
 
@@ -1175,6 +1212,8 @@ stateDiagram-v2
         merge не меняет исходный экземпляр.
     end note
 ```
+
+После `flush()` транзакцию всё ещё можно откатить, даже если SQL `DELETE` уже отправлен. После rollback прежние Java-объекты не служат снимком состояния БД. Проверяйте его в новом контексте.
 
 **Семантика `save()` поверх этих состояний.** Spring Data JPA выбирает `EntityManager.persist()` для сущности, которую считает новой, и `EntityManager.merge()` для остальных. После `persist()` сам аргумент становится managed. При `merge(detached)` состояние копируется в **возвращённый** managed-экземпляр (он может уже существовать в контексте), а аргумент остаётся detached. При `merge(managed)` возвращается тот же экземпляр. Поэтому при неизвестном состоянии объекта используйте результат `save()`.
 
@@ -1755,7 +1794,7 @@ spring:
       hibernate:
         cache:
           use_second_level_cache: true  # можно указать явно; с провайдером default true
-          region.factory_class: org.hibernate.cache.jcache.JCacheRegionFactory
+          region.factory_class: jcache
         javax:
           cache:
             provider: org.ehcache.jsr107.EhcacheCachingProvider
@@ -1788,7 +1827,16 @@ public class Category {
 | `NONSTRICT_READ_WRITE` | Допускает временно устаревшие чтения | Редкие записи, допустима слабая согласованность |
 | `TRANSACTIONAL` | Транзакционная стратегия при поддержке JTA и провайдера | Когда она действительно нужна и поддерживается |
 
-Кэш коллекции `@OneToMany` хранит **идентификаторы** элементов, а не автоматически их состояние; для дочерних сущностей нужен собственный кэш, если требуются попадания без БД. Изменения коллекции инвалидируют её запись в кэше. [Hibernate ORM 7.4, caching](https://docs.hibernate.org/orm/7.4/userguide/html_single/); [Hibernate ORM 7.4, JCache](https://docs.hibernate.org/orm/7.4/userguide/html_single/#caching-provider-jcache).
+Кэш коллекции `@OneToMany` хранит **идентификаторы** элементов, а не автоматически их состояние; для дочерних сущностей нужен собственный кэш, если требуются попадания без БД. При переносе продукта из категории A в B меняется owning side `Product.category`. Если обновить только её, Hibernate 7.4 по умолчанию может оставить устаревшие ID в ранее закэшированных обратных коллекциях. Настройка `hibernate.cache.auto_evict_collection_cache` по умолчанию выключена. Синхронизируйте обе стороны связи в одной транзакции.
+
+```java
+// product, from и to загружены в одной транзакции, from != to.
+from.getProducts().remove(product);
+product.setCategory(to);
+to.getProducts().add(product);
+```
+
+Чтобы проверить инвалидацию, загрузите обе коллекции в кэш, перенесите продукт и зафиксируйте транзакцию. В свежих контекстах проверьте, что A не содержит ID продукта, а B содержит его ровно один раз. Вариант, где обновляется только owning side, тоже проверяйте на выбранном маппинге, если полагаетесь на явное включение `hibernate.cache.auto_evict_collection_cache`. [Hibernate ORM 7.4, caching](https://docs.hibernate.org/orm/7.4/userguide/html_single/); [Hibernate ORM 7.4, JCache](https://docs.hibernate.org/orm/7.4/userguide/html_single/#caching-provider-jcache).
 
 ## Q30. Что такое `Soft Delete` и как реализовать?
 
@@ -1846,33 +1894,59 @@ public class Document {
 
     private String title;
     private String content;
+
+    public Long getId() { return id; }
+    public String getTitle() { return title; }
 }
 
 public interface DocumentRepository extends JpaRepository<Document, Long> {}
 
-@Service
-@RequiredArgsConstructor
-public class DocumentReader {
-    private final EntityManager entityManager;
-    private final DocumentRepository documents;
+record DocumentSummary(Long id, String title) {}
 
-    @Transactional(readOnly = true)
-    public List<Document> findForTenant(String tenantId) {
-        Session session = entityManager.unwrap(Session.class);
-        session.enableFilter("tenantFilter")
-               .setParameter("tenantId", tenantId);
-        try {
-            return documents.findAll();
-        } finally {
-            session.disableFilter("tenantFilter");
+@Component
+@RequiredArgsConstructor
+class DocumentReader {
+    private final EntityManagerFactory factory;
+    private final CurrentTenant currentTenant;
+
+    public List<DocumentSummary> findForCurrentTenant() {
+        // CurrentTenant возвращает проверенный ID из контекста аутентификации.
+        String tenantId = currentTenant.requireId();
+        try (Session session = factory.unwrap(SessionFactory.class).openSession()) {
+            var tx = session.beginTransaction();
+            try {
+                session.enableFilter("tenantFilter").setParameter("tenantId", tenantId);
+                List<DocumentSummary> result = session.createSelectionQuery(
+                    "select d from Document d order by d.id", Document.class)
+                    .getResultList().stream()
+                    .map(d -> new DocumentSummary(d.getId(), d.getTitle()))
+                    .toList();
+                tx.commit();
+                return result;
+            } catch (RuntimeException ex) {
+                if (tx.isActive()) tx.rollback();
+                throw ex;
+            }
         }
     }
 }
 ```
 
+Пример для resource-local транзакций. `DocumentReader` владеет новой `Session`. Фильтр действует с первого чтения до закрытия сессии и не меняет фильтры внешней транзакции. DTO собираются внутри этой области. Чтение в отдельной транзакции не видит незакоммиченные записи внешней. Если необходимо читать в общей транзакции, задавайте проверенный tenant при создании её контекста и сохраняйте этот tenant до закрытия. Метод, который присоединился к чужой сессии, не должен выключать установленный её владельцем фильтр.
+
 **Граница безопасности:** фильтр можно не включить, выключить слишком рано или обойти прямым SQL; ленивая загрузка после `disableFilter` также требует отдельной проверки. Для строгой изоляции арендаторов проверяйте все пути чтения/записи и права в БД; в PostgreSQL дополнительно доступна [Row-Level Security](https://www.postgresql.org/docs/current/ddl-rowsecurity.html). `applyToLoadByKey` тоже проверяйте с ассоциациями: отфильтрованный обязательный target может нарушить ожидания к связи; сочетание с `@NotFound(IGNORE)` Hibernate отдельно отмечает как риск потери данных. [Hibernate ORM 7.4, `@Filter`](https://docs.hibernate.org/orm/7.4/userguide/html_single/#pc-filter).
 
 ## Q32. Как создать custom repository implementation?
+
+> [!quiz-input]
+> ```java
+> // Spring Data JPA 4.1.1. Используется стандартный суффикс,
+> // реализация находится в сканируемом пакете, ручной регистрации нет.
+> // Какие декларации нужно добавить для подключения findUsersWithComplexCriteria?
+> interface UserRepositoryCustom {
+>     List<User> findUsersWithComplexCriteria(UserSearchCriteria criteria);
+> }
+> ```
 
 Когда derived-методов, `@Query` и `Specification` недостаточно для собственной логики доступа к данным, добавляют **фрагмент репозитория**: интерфейс с нужными методами, его реализацию и основной репозиторий, наследующий этот интерфейс вместе с `JpaRepository`. Spring Data собирает их в один репозиторий; фрагмент можно переиспользовать в нескольких репозиториях. Для простого динамического фильтра сначала достаточно `Specification` из [Q17](#q17--что-такое-specifications-и-как-их-использовать).
 
@@ -1886,7 +1960,6 @@ public interface UserRepositoryCustom {
     List<User> findUsersWithComplexCriteria(UserSearchCriteria criteria);
 }
 
-// Имя реализации строится от интерфейса фрагмента
 @RequiredArgsConstructor
 public class UserRepositoryCustomImpl implements UserRepositoryCustom {
 
@@ -1912,7 +1985,6 @@ public class UserRepositoryCustomImpl implements UserRepositoryCustom {
     }
 }
 
-// Основной репозиторий собирает базовый и пользовательский фрагменты
 public interface UserRepository extends JpaRepository<User, Long>, UserRepositoryCustom {
     Optional<User> findByEmail(String email);
 }
@@ -1971,6 +2043,16 @@ class UserRepositoryTest {
     @Autowired
     private TestEntityManager entityManager;
 
+    @Autowired
+    private DataSource dataSource;
+
+    @Test
+    void usesContainerDatabase() throws SQLException {
+        try (var connection = dataSource.getConnection()) {
+            assertThat(connection.getMetaData().getURL()).isEqualTo(postgres.getJdbcUrl());
+        }
+    }
+
     @Test
     void findByEmail_shouldReturnUser_whenExists() {
         // given
@@ -1979,6 +2061,7 @@ class UserRepositoryTest {
         user.setFirstName("John");
         user.setStatus(UserStatus.ACTIVE);
         entityManager.persistAndFlush(user);
+        entityManager.clear();
 
         // when
         Optional<User> found = userRepository.findByEmail("test@example.com");
@@ -2096,6 +2179,34 @@ public class ProductService {
 
 ## Q36. (!) Как работают derived query methods и каков их синтаксис?
 
+> [!quiz-input]
+> ```java
+> public interface UserRepository extends JpaRepository<User, Long> {
+>
+>     // SELECT u FROM User u WHERE u.email = ?1
+>     Optional<User> findByEmail(String email);
+>
+>     // SELECT u FROM User u WHERE u.firstName = ?1 AND u.lastName = ?2
+>     List<User> findByFirstNameAndLastName(String firstName, String lastName);
+>
+>     // SELECT u FROM User u WHERE u.age BETWEEN ?1 AND ?2 ORDER BY u.lastName ASC
+>     List<User> findByAgeBetweenOrderByLastNameAsc(int minAge, int maxAge);
+>
+>     // SELECT COUNT(u) FROM User u WHERE u.status = ?1
+>     long countByStatus(UserStatus status);
+>
+>     @Transactional
+>     void deleteByDeletedAtIsNotNull();
+>
+>     // Проверка существования
+>     boolean existsByEmail(String email);
+>
+>     // PostgreSQL. В БД users.created_at имеет ограничение NOT NULL.
+>     List<User> findTop5ByStatusOrderByCreatedAtDesc(UserStatus status);
+>     Optional<User> findFirstByEmailOrderByCreatedAtDesc(String email);
+> }
+> ```
+
 **Derived query methods** (запросы по имени метода) — механизм, где имя метода задаёт тип операции, предикат и, при необходимости, сортировку или лимит. Spring Data JPA разбирает имя и строит соответствующий JPA-запрос; конкретный SQL зависит от провайдера и диалекта. [Spring Data JPA 4.1.1, query methods](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html); [keywords](https://docs.spring.io/spring-data/jpa/reference/repositories/query-keywords-reference.html).
 
 **Структура имени метода:**
@@ -2126,32 +2237,8 @@ count | exists | delete | remove   By  [Conditions]
 
 **Примеры:**
 
-```java
-public interface UserRepository extends JpaRepository<User, Long> {
 
-    // SELECT u FROM User u WHERE u.email = ?1
-    Optional<User> findByEmail(String email);
-
-    // SELECT u FROM User u WHERE u.firstName = ?1 AND u.lastName = ?2
-    List<User> findByFirstNameAndLastName(String firstName, String lastName);
-
-    // SELECT u FROM User u WHERE u.age BETWEEN ?1 AND ?2 ORDER BY u.lastName ASC
-    List<User> findByAgeBetweenOrderByLastNameAsc(int minAge, int maxAge);
-
-    // SELECT COUNT(u) FROM User u WHERE u.status = ?1
-    long countByStatus(UserStatus status);
-
-    // Сначала выбирает сущности, затем удаляет каждую через JPA
-    void deleteByDeletedAtIsNotNull();
-
-    // Проверка существования
-    boolean existsByEmail(String email);
-
-    // Ограничение результата (TOP / FIRST)
-    List<User> findTop5ByStatusOrderByCreatedAtDesc(UserStatus status);
-    Optional<User> findFirstByEmailOrderByCreatedAtDesc(String email);
-}
-```
+`findTop5ByStatusOrderByCreatedAtDesc` ограничивает уже отсортированные совпадения. При равной дате добавьте уникальный второй ключ, например `findTop5ByStatusOrderByCreatedAtDescIdAsc`. Если дата допускает NULL, обычный PostgreSQL `DESC` помещает их перед датами даже с таким вторым ключом. Для отбора только датированных записей добавьте `CreatedAtIsNotNull`, для их приоритета без исключения NULL используйте явный `NULLS LAST`. [PostgreSQL 18, ORDER BY](https://www.postgresql.org/docs/18/queries-order.html).
 
 `deleteBy...` не является одним bulk `DELETE`: он сначала выбирает подходящие сущности и удаляет их по одной, чтобы сработали JPA callbacks. Для большого числа строк это требует памяти; объявленному методу нужна транзакционная граница. Подробности и альтернатива через `@Modifying @Query` — в [Q33](#q33-что-такое-derived-delete-и-deleteby).
 
@@ -2207,7 +2294,7 @@ public class ProductSpecs {
     public static Specification<Product> hasBrandName(String brandName) {
         if (brandName == null) return Specification.unrestricted();
         return (root, query, cb) -> {
-            Join<Product, Brand> brandJoin = root.join("brand", JoinType.INNER);
+            Join<Product, Brand> brandJoin = root.join("brand", JoinType.LEFT);
             return cb.equal(brandJoin.get("name"), brandName);
         };
     }
@@ -2235,7 +2322,9 @@ public class ProductSearchService {
 }
 ```
 
-**Избегание дублирования JOIN (для агрегированных запросов):**
+`isActive().or(hasBrandName("A"))` с `LEFT JOIN` сохраняет активные продукты без бренда. При `INNER JOIN` они отсекаются до проверки OR. Для проверки наличия связи можно также выразить отдельную ветку через `EXISTS`. В 4.1.1 `Specification.where(null)` без указания типа неоднозначен из-за двух перегрузок. Типизированный null вместо спецификации отклоняется. `null`, возвращённый из `toPredicate`, означает отсутствие предиката. Для необязательной спецификации возвращайте `Specification.unrestricted()`. [Исходник Specification 4.1.1](https://github.com/spring-projects/spring-data-jpa/blob/4.1.1/spring-data-jpa/src/main/java/org/springframework/data/jpa/domain/Specification.java).
+
+**Устранение повторов корневых объектов после JOIN коллекции:**
 
 ```java
 public static Specification<Product> withDistinctRoot() {
@@ -2245,6 +2334,8 @@ public static Specification<Product> withDistinctRoot() {
     };
 }
 ```
+
+`distinct(true)` устраняет повторы корневых результатов. Каждый независимый вызов `root.join(...)` по-прежнему может создать отдельное соединение. В `SimpleJpaRepository` 4.1.1 distinct у Criteria count-запроса приводит к `countDistinct(root)`. Проверьте total на корне с несколькими совпавшими дочерними строками. У отдельной count-спецификации должны сохраниться условия отбора корней. [SimpleJpaRepository 4.1.1](https://github.com/spring-projects/spring-data-jpa/blob/4.1.1/spring-data-jpa/src/main/java/org/springframework/data/jpa/repository/support/SimpleJpaRepository.java).
 
 [Spring Data JPA Specification API](https://docs.spring.io/spring-data/jpa/reference/api/java/org/springframework/data/jpa/domain/Specification.html).
 
@@ -2257,7 +2348,6 @@ public static Specification<Product> withDistinctRoot() {
 ### 1. Interface-based Projection
 
 ```java
-// Интерфейс — Spring Data создаёт прокси
 public interface UserSummary {
     Long getId();
     String getFirstName();
@@ -2270,7 +2360,6 @@ public interface UserSummary {
 
 public interface UserRepository extends JpaRepository<User, Long> {
     List<UserSummary> findByStatus(UserStatus status);
-    // Закрытая проекция позволяет выбрать только атрибуты из геттеров
 }
 ```
 
@@ -2379,8 +2468,8 @@ src/main/resources/db/migration/
 ```sql
 -- V3__add_audit_columns.sql
 ALTER TABLE products
-    ADD COLUMN created_at TIMESTAMP NOT NULL DEFAULT NOW(),
-    ADD COLUMN updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
+    ADD COLUMN created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    ADD COLUMN updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     ADD COLUMN created_by VARCHAR(100) NOT NULL DEFAULT 'system',
     ADD COLUMN updated_by VARCHAR(100) NOT NULL DEFAULT 'system',
     ADD COLUMN version BIGINT NOT NULL DEFAULT 0;
@@ -2388,6 +2477,8 @@ ALTER TABLE products
 -- Индекс для аудит-запросов
 CREATE INDEX idx_products_created_by ON products(created_by);
 ```
+
+Для полей `Instant` из Q18 с маппингом по умолчанию Hibernate 7.4 использует `TIMESTAMP_UTC`. На PostgreSQL ему соответствует `timestamp with time zone` (`TIMESTAMPTZ`). У `timestamp without time zone` другая семантика. Сверяйте фактический тип колонки явно: `ddl-auto=validate` учитывает эквивалентность типов у диалекта и JDBC-метаданные, поэтому успешная проверка не гарантирует точное совпадение DDL. Если маппинг переопределён, сверяйте DDL с его ожидаемым типом. [PostgreSQLDialect Hibernate 7.4.18](https://github.com/hibernate/hibernate-orm/blob/7.4.18/hibernate-core/src/main/java/org/hibernate/dialect/PostgreSQLDialect.java).
 
 **Порядок при стандартной автоконфигурации Spring Boot:**
 1. `DataSource` инициализируется
@@ -2458,7 +2549,7 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
 }
 ```
 
-При загрузке коллекции соединением одна корневая сущность может занимать несколько строк SQL. Hibernate 7.4 умеет применять лимит и смещение к корневым сущностям в БД, если диалект поддерживает их в подзапросе. На более ранних версиях или при отсутствии такой поддержки Hibernate может выполнить пагинацию в памяти. Для предсказуемого плана можно сначала выбрать страницу ID, затем загрузить коллекции по этим ID либо использовать порционную загрузку через `@BatchSize`. [Hibernate 7.4, Limits and Fetch Joins](https://docs.hibernate.org/orm/7.4/whats-new/).
+При загрузке коллекции соединением одна корневая сущность может занимать несколько строк SQL. Hibernate 7.4 умеет применять лимит и смещение к корневым сущностям в БД, если диалект поддерживает их в подзапросе. На более ранних версиях или при отсутствии такой поддержки Hibernate может выполнить пагинацию в памяти. Для предсказуемого плана можно сначала выбрать страницу ID, затем загрузить коллекции по этим ID и восстановить исходный порядок либо использовать порционную загрузку через `@BatchSize`. В двухшаговом варианте `IN` не сохраняет порядок, а при PostgreSQL `READ COMMITTED` удаление между SELECT может сократить страницу. Если нужна общая версия данных, используйте подходящую изоляцию в одной транзакции или один поддерживаемый запрос, как в Q15. [Hibernate 7.4, Limits and Fetch Joins](https://docs.hibernate.org/orm/7.4/whats-new/).
 
 `MultipleBagFetchException` возникает при одновременной загрузке соединением нескольких коллекций, отображённых Hibernate как bag. Одна из проверок — как замаппирована каждая коллекция. Тип Java `List` сам по себе этого не определяет.
 
@@ -2483,10 +2574,14 @@ Page<Order> findByStatus(@Param("status") OrderStatus status, Pageable pageable)
 **Базовый синтаксис:**
 
 ```java
+// Вызов updateStatusByIds из транзакционного сервиса, транзакция записи.
+// ids содержит хотя бы один существующий ID. В том же persistence context
+// загружен один из этих User, у него изменён lastName, изменения ещё не сброшены.
+// Для status передано значение UserStatus, отличное от текущего в БД.
 public interface UserRepository extends JpaRepository<User, Long> {
 
-    @Modifying
-    @Transactional   // транзакцию также можно открыть в сервисе
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Transactional
     @Query("UPDATE User u SET u.status = :status WHERE u.id IN :ids")
     int updateStatusByIds(
         @Param("status") UserStatus status,
@@ -2504,6 +2599,8 @@ public interface UserRepository extends JpaRepository<User, Long> {
 ```
 
 **Критически важно: синхронизация с Persistence Context**
+
+В первом примере `flush` синхронизирует изменение `lastName`, bulk-запрос записывает новый статус, а `clear` отсоединяет все сущности. Старая ссылка на `User` не обновляется. Повторная загрузка в той же транзакции читает оба новых значения. Для пустого списка ID вызывающий код может сразу вернуть 0.
 
 Hibernate кэширует сущности в `PersistenceContext` (1-й уровень кэша). После выполнения `@Modifying`-запроса (который идёт напрямую в БД, минуя кэш) кэш становится устаревшим.
 
@@ -2548,7 +2645,7 @@ int insertPriceAuditEntries(
 );
 ```
 
-**Возвращаемые типы:** в Spring Data JPA 4.1.1 поддерживаются `int`/`Integer` и `long`/`Long` для количества затронутых строк, а также `void`, когда результат не нужен. [Spring Data JPA 4.1.1 JpaQueryExecution](https://github.com/spring-projects/spring-data-jpa/blob/4.1.1/spring-data-jpa/src/main/java/org/springframework/data/jpa/repository/query/JpaQueryExecution.java).
+**Возвращаемые типы:** в Spring Data JPA 4.1.1 поддерживаются `int`/`Integer` и `long`/`Long` и `void`. JPA `executeUpdate()` возвращает `int`. Для JPQL счётчик относится к затронутым сущностям, для нативного SQL он отражает число строк по правилам запроса и драйвера. Возврат `long` со стороны репозитория не расширяет диапазон исходного счётчика. [Spring Data JPA 4.1.1 JpaQueryExecution](https://github.com/spring-projects/spring-data-jpa/blob/4.1.1/spring-data-jpa/src/main/java/org/springframework/data/jpa/repository/query/JpaQueryExecution.java).
 
 ---
 
@@ -2571,9 +2668,11 @@ interface OrderRepository extends Repository<Order, Long> {
 Window<Order> window = repo.findFirst20ByOrderByIdAsc(ScrollPosition.keyset());
 if (!window.isEmpty() && window.hasNext()) {
     ScrollPosition next = window.positionAt(window.size() - 1);
-    // Передайте next в следующий вызов метода репозитория.
+    Window<Order> nextWindow = repo.findFirst20ByOrderByIdAsc(next);
 }
 ```
+
+Offset-позиция эксклюзивна. `ScrollPosition.offset()` обозначает старт до первой записи, а `ScrollPosition.offset(0)` обозначает уже прочитанную первую запись и продолжает со второй.
 
 **Keyset-пагинация** продолжает выборку от последнего ключа. Для сортировки по ID это соответствует `WHERE id > :lastId ORDER BY id`. База избегает пропуска строк через `OFFSET`, а стоимость зависит от плана и подходящего индекса.
 
