@@ -71,6 +71,10 @@ updated: "2026-05-14"
 
 ## Q1. (!) Что такое Resilience4j и чем отличается от Hystrix?
 
+```text
+Сравниваются Hystrix 1.5.18 на JVM и модули Resilience4j 2.4.0.
+```
+
 `Resilience4j` — легковесная библиотека отказоустойчивости для Java/Kotlin. Она даёт набор готовых паттернов защиты межсервисных вызовов (Circuit Breaker, Retry, Rate Limiter, Bulkhead, Time Limiter) и пришла на смену Netflix Hystrix, который с 2018 года в maintenance-режиме и больше не развивается.
 
 Ключевая идея — каждый паттерн это **декоратор** вокруг вашего вызова: вы оборачиваете обычный метод, а библиотека добавляет вокруг него логику повторов, ограничений и fast-fail. Подключать можно только нужные модули — лишнего в classpath не появится.
@@ -80,19 +84,23 @@ updated: "2026-05-14"
 | Критерий | Hystrix | Resilience4j |
 |---|---|---|
 | Статус | Deprecated (2018) | Активно поддерживается |
-| Зависимости | Много (RxJava, Archaius...) | Нет (с 2.0 — zero dependencies) |
-| Потоковая модель | ThreadPool по умолчанию | Semaphore по умолчанию |
+| Зависимости | Много (RxJava, Archaius...) | Ядро 2.4.0 без Vavr, с `slf4j-api` |
+| Потоковая модель | `HystrixCommand`: `THREAD`. `HystrixObservableCommand`: семафор | Семафор или выделенный пул задаёт Bulkhead |
 | Rate Limiter | Нет | Есть |
 | Reactive | Ограниченно | RxJava, Reactor поддержка |
 | Spring Boot 3 | Не поддерживается | Полная поддержка |
 
-Про зависимости: ядро Resilience4j 1.x тянуло за собой Vavr, но в версии 2.0 (Java 17+) от него отказались — у 2.x, на который рассчитан `resilience4j-spring-boot3`, внешних библиотечных зависимостей нет вообще.
+Начиная с Resilience4j 2.0 нужен Java 17 или новее. В 2.0 из ядра убрали Vavr. В POM ядра 2.4.0 остаётся `slf4j-api`. [POM ядра 2.4.0](https://central.sonatype.com/artifact/io.github.resilience4j/resilience4j-core/2.4.0)
 
-Главное различие на собеседовании — **потоковая модель**. Hystrix по умолчанию изолировал каждый вызов в отдельном thread pool (дорого по памяти и контекст-свитчам). Resilience4j по умолчанию использует семафор: тот же поток, что и вызывающий, просто с ограничением на число одновременных вызовов — дёшево, но без принудительного таймаута (для него нужен отдельный `TimeLimiter`).
+В Hystrix 1.5.18 у `HystrixCommand` по умолчанию стратегия `THREAD`. Команды с одним ключом пула разделяют пул и могут переиспользовать его потоки. `HystrixObservableCommand` по умолчанию использует семафор. В Resilience4j синхронный семафорный Bulkhead ограничивает одновременность в вызывающем потоке, а ThreadPoolBulkhead выделяет свои потоки. CircuitBreaker сам не добавляет Bulkhead и не устанавливает дедлайн вызова. [Стратегии Hystrix](https://github.com/Netflix/Hystrix/wiki/Configuration#executionisolationstrategy)
 
-**Итог:** Resilience4j — стандарт де-факто для отказоустойчивости в микросервисах на Spring Boot 2/3, и именно его реализацию использует Spring Cloud Circuit Breaker.
+Spring Cloud Circuit Breaker предоставляет адаптер для Resilience4j.
 
 ## Q2. Какие модули входят в Resilience4j?
+
+```text
+Resilience4j 2.4.0. Сравниваются обычное JVM-приложение и приложение на Spring Boot 3.5.
+```
 
 Библиотека модульная: каждый паттерн — отдельный артефакт, который можно подключить независимо. Ядро (`resilience4j-circuitbreaker` и др.) не зависит от Spring и работает в любом JVM-приложении; Spring-интеграция — отдельный модуль поверх.
 
@@ -107,9 +115,18 @@ updated: "2026-05-14"
 | `resilience4j-spring-boot3` | Spring Boot auto-configuration |
 | `resilience4j-micrometer` | Метрики через Micrometer |
 
-**На практике** в Spring Boot достаточно одной зависимости `resilience4j-spring-boot3`: она тянет все паттерны и Micrometer-интеграцию транзитивно, а аннотации (`@CircuitBreaker`, `@Retry` и т.д.) включаются auto-configuration. Отдельные core-модули берут, только когда нужен Resilience4j без Spring.
+Для Spring Boot 3 зависимость `resilience4j-spring-boot3` приносит через `resilience4j-spring6` модули защиты, а также мост `resilience4j-micrometer`. Для перехвата аннотаций нужен Spring AOP и вызов через прокси. Для HTTP-метрик добавьте Actuator, доступный `MeterRegistry` и настройте доступ к `metrics` (Q17 и Q19). В приложении без Spring можно подключить нужные модули по отдельности. [Подключение к Boot 3](https://resilience4j.readme.io/docs/getting-started-3#setup)
 
 ## Q3. (!) Как работает CircuitBreaker?
+
+```mermaid
+flowchart TD
+    A["Resilience4j 2.4.0. Новый CLOSED, окно COUNT_BASED"]
+    B["Размер окна 4, минимум 4 учтённых вызова<br/>Порог ошибок 50% от всех учтённых вызовов окна"]
+    C["Вызовы завершаются по очереди<br/>1: успех, 2: учитываемый отказ<br/>3: успех, 4: учитываемый отказ<br/>Игнорируемых и медленных вызовов нет"]
+    D["Пауза OPEN: 10 с<br/>Старт вызова 5 через 1 мс после завершения вызова 4"]
+    A --> B --> C --> D
+```
 
 `CircuitBreaker` защищает систему от каскадных сбоев: когда downstream-сервис нестабилен, он «размыкает цепь» и сразу возвращает ошибку или fallback, не тратя поток на заведомо обречённый вызов и не ожидая таймаута.
 
@@ -118,19 +135,11 @@ updated: "2026-05-14"
 - Брейкер ведёт **статистику последних вызовов** в скользящем окне (sliding window, см. Q5).
 - Пока доля отказов ниже порога — он в состоянии `CLOSED` и пропускает всё как есть.
 - Как только набрана минимальная выборка и доля отказов достигает порога (`failureRateThreshold`) — переходит в `OPEN` и **мгновенно** отклоняет вызовы с `CallNotPermittedException`, давая упавшему сервису время восстановиться.
-- Через `waitDurationInOpenState` следующий вызов инициирует переход (или он происходит автоматически при соответствующей настройке). Брейкер допускает ограниченное число тестовых вызовов (`HALF_OPEN`) и по их результату решает, вернуться в `CLOSED` или снова в `OPEN`.
+- По умолчанию переход в `HALF_OPEN` инициирует первый запрос на допуск после `waitDurationInOpenState`. При `automaticTransitionFromOpenToHalfOpenEnabled=true` переход планируется таймером и возможен без нового запроса. Брейкер допускает ограниченное число тестовых вызовов (`HALF_OPEN`) и по их результату решает, вернуться в `CLOSED` или снова в `OPEN`.
 
 **Зачем это нужно.** Без брейкера каждый вызов к зависшему сервису висит до таймаута, занимая поток. Под нагрузкой потоки кончаются — и падает уже ваш сервис, тянет за собой соседей. Брейкер обрывает эту цепочку: лучше быстро вернуть деградированный ответ, чем медленно умереть всем вместе.
 
-```mermaid
-flowchart LR
-    A["COUNT_BASED: окно 4, минимум 4, порог ошибок 50%"]
-    B["Вызовы 1–4: успех, ошибка, успех, ошибка"]
-    C["Вызов 5 сразу после завершения вызова 4"]
-    A --> B --> C
-```
-
-Если ошибки учитываются и порог медленных вызовов не достигнут, после четвёртого вызова доля ошибок составляет ровно 50%. Брейкер открывается, и пятый вызов в пределах периода ожидания получает `CallNotPermittedException`. [CircuitBreaker](https://resilience4j.readme.io/docs/circuitbreaker)
+После четвёртого вызова в окне четыре учтённых исхода. Два отказа из четырёх дают ровно 50%. Сравнение с порогом включает равенство. Брейкер открывается, и пятый вызов в пределах периода ожидания получает `CallNotPermittedException`. [CircuitBreaker](https://resilience4j.readme.io/docs/circuitbreaker)
 
 ## Q4. (!) Какие состояния у CircuitBreaker?
 
@@ -138,8 +147,8 @@ flowchart LR
 
 | Состояние | Описание | Переход |
 |---|---|---|
-| `CLOSED` | Нормальная работа, запросы проходят | → OPEN при `failureRate >= threshold` |
-| `OPEN` | Все запросы отклоняются сразу | → HALF_OPEN после `waitDurationInOpenState` |
+| `CLOSED` | Нормальная работа, запросы проходят | → OPEN при достижении любого из двух порогов после набора минимальной выборки |
+| `OPEN` | Все запросы отклоняются сразу | → HALF_OPEN по запросу после паузы или по таймеру при включённом автоматическом переходе |
 | `HALF_OPEN` | Пропускается `permittedCalls` запросов для теста | → CLOSED или OPEN по результату теста |
 | `METRICS_ONLY` | Пропускает вызовы и ведёт статистику без автоматического открытия | Явный переход |
 | `DISABLED` | CircuitBreaker выключен, всё проходит | Ручной переход |
@@ -148,11 +157,13 @@ flowchart LR
 Логика переходов:
 
 - **CLOSED → OPEN** — доля отказов (или медленных вызовов) в окне достигла порога после набора минимальной выборки. Запросы перестают доходить до сервиса.
-- **OPEN → HALF_OPEN** — истёк `waitDurationInOpenState`. Брейкер осторожно пробует, ожил ли сервис, пропуская ограниченное число тестовых вызовов.
+- После паузы `OPEN → HALF_OPEN` произойдёт при следующем запросе на разрешение. При `automaticTransitionFromOpenToHalfOpenEnabled=true` таймер запускает переход без запроса. Пробные вызовы в обоих режимах приходят от клиентов.
 - **HALF_OPEN → CLOSED** — обе доли в тестовой выборке ниже своих порогов, нагрузка возвращается полностью.
 - **HALF_OPEN → OPEN** — хотя бы одна доля в тестовой выборке достигла своего порога, начинается новый период ожидания.
 
 **DISABLED и FORCED_OPEN** — это «ручной» режим (maintenance, отладка): автоматические переходы выключены. `DISABLED` пропускает всё мимо логики брейкера, `FORCED_OPEN` всё отклоняет. Статистика вызовов в этих состояниях не записывается. События переходов публикуются. [CircuitBreaker](https://resilience4j.readme.io/docs/circuitbreaker)
+
+Если разрешены три пробы и одна зависла, двух завершений может не хватить для оценки. При `maxWaitDurationInHalfOpenState=0` отдельного предела пребывания в `HALF_OPEN` нет. В 2.4.0 положительная длительность задаёт таймер перехода, по умолчанию обратно в `OPEN`, если состояние к тому времени сохранилось. В программном API 2.4.0 цель таймера можно изменить на `CLOSED` через `transitionToStateAfterWaitDuration`. Таймер меняет состояние брейкера. Дедлайн зависшей операции задаётся отдельно. [Автомат 2.4.0](https://github.com/resilience4j/resilience4j/blob/v2.4.0/resilience4j-circuitbreaker/src/main/java/io/github/resilience4j/circuitbreaker/internal/CircuitBreakerStateMachine.java)
 
 ## Q5. Что такое sliding window в CircuitBreaker?
 
@@ -179,7 +190,7 @@ resilience4j:
         minimum-number-of-calls: 5
 ```
 
-**Важно:** `minimum-number-of-calls` задаёт минимум вызовов прежде чем начать считать. При минимуме в один вызов первый учитываемый сбой может достичь порога.
+**Важно:** `minimum-number-of-calls` задаёт минимум вызовов в текущем окне, прежде чем доли доступны для проверки порогов. Для каждой доли знаменатель одинаковый: число учтённых завершённых вызовов в окне. При меньшей выборке метрика доли недоступна (`-1` в API 2.4.0). При минимуме в один вызов первый учитываемый сбой может достичь порога.
 
 ## Q6. Какие ключевые параметры конфигурации CircuitBreaker?
 
@@ -191,7 +202,7 @@ resilience4j:
 - `slow-call-rate-threshold` + `slow-call-duration-threshold` — порог длительности и доли медленных вызовов. Успешный вызов может одновременно учитываться как медленный. Доли отказов и медленных вызовов сравниваются со своими порогами отдельно.
 - `minimum-number-of-calls` — минимум вызовов в окне, прежде чем брейкер вообще начнёт считать долю отказов. При значении 1 пороги можно проверить уже после первого учитываемого вызова.
 - `wait-duration-in-open-state` — сколько держать `OPEN`, прежде чем пробовать `HALF_OPEN`.
-- `record-exceptions` / `ignore-exceptions` — что считать сбоем, а что пропускать мимо статистики (например, бизнес-ошибки валидации — не повод размыкать цепь).
+- `record-exceptions` задаёт классы, которые считаются сбоями. При явно заданном списке исключение вне списка учитывается как успех, если его не игнорируют. `ignore-exceptions` исключает исход из обеих долей и имеет приоритет в показанной конфигурации. Классификация для статистики сама по себе не меняет исключение, которое получит вызывающий код.
 
 ```yaml
 resilience4j:
@@ -214,9 +225,15 @@ resilience4j:
           - com.example.BusinessException
 ```
 
+Пример для этого YAML. После четырёх быстрых успехов `BusinessException` оставит четыре учтённых вызова, поэтому пороги ещё не проверяются. Если убрать `BusinessException` из `ignore-exceptions`, она по-прежнему вне `record-exceptions` и даст пятый учтённый вызов как успех. В обоих запусках без fallback исключение дойдёт до вызывающего. [Классификация CircuitBreaker 2.4.0](https://github.com/resilience4j/resilience4j/blob/v2.4.0/resilience4j-circuitbreaker/src/main/java/io/github/resilience4j/circuitbreaker/internal/CircuitBreakerStateMachine.java#L202)
+
 ## Q7. Как настроить CircuitBreaker в Spring Boot?
 
 ```java
+// Spring Boot 3.5, Resilience4j 2.4.0, Spring AOP включён.
+// Используются прокси классов CGLIB.
+// Сравниваются вызовы из другого бина на внедрённом PaymentService
+// и на экземпляре того же класса, созданном вручную вне Spring.
 @Service
 public class PaymentService {
     // Имя инстанса в application.yml: paymentService
@@ -226,7 +243,7 @@ public class PaymentService {
 }
 ```
 
-Два шага: объявить инстанс в `application.yml` (параметры из Q6) и повесить аннотацию `@CircuitBreaker` на метод, указав то же имя инстанса. Аннотация работает через Spring AOP, поэтому публичный метод в примере вызывают через прокси бина (ограничения — в Q20).
+Два шага: объявить инстанс в `application.yml` (параметры из Q6) и повесить аннотацию `@CircuitBreaker` на метод, указав то же имя инстанса. Spring AOP перехватывает внешний вызов `service.processPayment(payment)`, если `service` получен из контейнера как CGLIB-прокси. У экземпляра `new PaymentService(...)`, созданного вручную вне контейнера, такого прокси нет. В обоих случаях синтаксис вызова одинаковый. [Spring AOP и прокси](https://docs.spring.io/spring-framework/reference/core/aop/proxying.html)
 
 В аннотации при необходимости задают `fallbackMethod` — метод того же класса, который вернёт деградированный ответ, когда вызов не прошёл или цепь разомкнута:
 
@@ -259,6 +276,10 @@ public ErrorResponse handleCircuitOpen(CallNotPermittedException ex) {
 
 ## Q8. Чем Resilience4j Retry отличается от Spring Retry?
 
+```text
+Spring Retry 2.0.8 и Resilience4j 2.4.0. В приложении есть Micrometer MeterRegistry.
+```
+
 Оба делают одно и то же — повторяют упавший вызов с настраиваемым backoff. Функционально они близки, и для простого ретрая разница невелика. Выбор обычно диктует остальной стек: если в проекте уже стоит Resilience4j ради Circuit Breaker, логично взять и его Retry — тогда оба паттерна комбинируются одной цепочкой и метрики единообразны.
 
 | Критерий | Spring Retry | Resilience4j Retry |
@@ -267,18 +288,25 @@ public ErrorResponse handleCircuitOpen(CallNotPermittedException ex) {
 | Аннотация | `@Retryable` | `@Retry` |
 | Backoff | `@Backoff(multiplier=2)` | `wait-duration` + `exponential-backoff-multiplier` |
 | Интеграция с CB | Нет | `@CircuitBreaker(name)` + `@Retry(name)` |
-| Метрики | Нет (нужен доп. код) | Micrometer out-of-the-box |
+| Метрики | `MetricsRetryListener` с 2.0.8, нужна регистрация | Micrometer при подключённой интеграции |
 | Реактивный стек | Нет | RxJava / Reactor |
 
-Главные плюсы Resilience4j Retry на собеседовании: **из коробки комбинируется с CircuitBreaker** (по умолчанию `Retry` — внешний аспект, поэтому каждая retry-попытка проходит через брейкер и учитывается им как отдельный вызов; агрессивные ретраи могут сами разомкнуть цепь — см. Q15), **даёт Micrometer-метрики без доп. кода** и **работает с реактивным стеком** (Reactor/RxJava). Spring Retry проще, если в проекте больше ничего из Resilience4j нет.
+Главные плюсы Resilience4j Retry на собеседовании: **из коробки комбинируется с CircuitBreaker** (по умолчанию `Retry` - внешний аспект, поэтому каждая retry-попытка проходит через брейкер и учитывается им как отдельный вызов; агрессивные ретраи могут сами разомкнуть цепь - см. Q15), **публикует свои Micrometer-метрики через подключённую интеграцию** и **работает с реактивным стеком** (Reactor/RxJava). Spring Retry проще, если в проекте больше ничего из Resilience4j нет.
+
+В Spring Retry 2.0.8+ для программного `RetryTemplate template` с настроенным `MeterRegistry meterRegistry` достаточно вызова `template.registerListener(new MetricsRetryListener(meterRegistry))`. Класс listener находится в `org.springframework.retry.support`.
+
+Listener записывает таймер `spring.retry` на всю операцию от начала до её итогового результата, включая повторы. [Javadoc MetricsRetryListener](https://docs.spring.io/spring-retry/docs/current/apidocs/spring.retry/org/springframework/retry/support/MetricsRetryListener.html)
 
 ## Q9. Как настроить Retry в Spring Boot?
 
 Инстанс описывается в `application.yml`, метод помечается `@Retry(name = ...)`. Ключевые параметры: `max-attempts` (сколько всего попыток, **включая** первую), `wait-duration` (пауза между ними) и `exponential-backoff-multiplier` (растущая задержка, чтобы не добивать и без того перегруженный сервис).
 
-**Важный нюанс** — `retry-exceptions` / `ignore-exceptions`: ретраить имеет смысл только **транзиентные** ошибки (сеть, таймаут, 5xx). Повторять `ValidationException` или 4xx бессмысленно — результат не изменится, а нагрузку вы умножите.
+В `retry-exceptions` и `ignore-exceptions` задавайте классы ошибок по контракту клиента и операции. Здесь повторяем чтение через `RestTemplate` при `ResourceAccessException` и HTTP 503, который стандартный обработчик Spring Framework 6.2 отдаёт как `HttpServerErrorException.ServiceUnavailable`. Прочие HTTP-статусы не входят в эту политику.
 
 ```yaml
+# Spring Boot 3.5, Resilience4j 2.4.0, вызов чтения через Spring-прокси.
+# RestTemplate со стандартным обработчиком ошибок получает HTTP 503
+# на каждую попытку. Длительностью HTTP-обмена пренебрегаем.
 resilience4j:
   retry:
     instances:
@@ -288,8 +316,8 @@ resilience4j:
         enable-exponential-backoff: true
         exponential-backoff-multiplier: 2
         retry-exceptions:
-          - java.io.IOException
           - org.springframework.web.client.ResourceAccessException
+          - org.springframework.web.client.HttpServerErrorException$ServiceUnavailable
         ignore-exceptions:
           - com.example.ValidationException
 ```
@@ -300,22 +328,26 @@ public class OrderService {
 
     @Retry(name = "orderService", fallbackMethod = "orderFallback")
     public Order fetchOrder(Long id) {
-        return orderApiClient.getOrder(id);
+        return restTemplate.getForObject("/orders/{id}", Order.class, id);
     }
 
-    public Order orderFallback(Long id, Exception ex) {
-        return Order.empty(id); // возвращаем дефолт после всех попыток
+    public Order orderFallback(Long id, HttpServerErrorException.ServiceUnavailable ex) {
+        return Order.empty(id);
     }
 }
 ```
 
-При трёх попытках выполняются две паузы: 500 мс и 1 с. [Конфигурация Retry](https://resilience4j.readme.io/docs/getting-started-3#configuration)
+`RestTemplate` здесь настроен с базовым URL. При трёх ответах 503 старты идут в моменты 0, 500 и 1500 мс. После последнего 503 типизированный fallback вернёт `Order.empty(id)`. Если исчерпаны попытки из-за `ResourceAccessException` или возникла `ValidationException`, подходящего fallback в этом примере нет и вызывающий получит исключение.
+
+Для записи сетевой сбой оставляет неизвестным исход первой попытки. Например, сервер мог создать заказ до разрыва соединения. Повтор записи безопасен только при гарантиях идемпотентности операции, например при повторной отправке с тем же ключом и дедупликации на сервере. [Конфигурация Retry](https://resilience4j.readme.io/docs/getting-started-3#configuration)
+
+[Обработчик статусов RestTemplate 6.2.19](https://github.com/spring-projects/spring-framework/blob/v6.2.19/spring-web/src/main/java/org/springframework/web/client/DefaultResponseErrorHandler.java)
 
 ## Q10. (!) Как работает RateLimiter?
 
 `RateLimiter` ограничивает число вызовов за единицу времени. Две типичные задачи: защитить downstream от перегрузки (своё throttling) и не превысить квоту внешнего API, который сам вернёт 429, если слать слишком часто.
 
-**Алгоритм** — упрощённый token bucket: в начале каждого `limitRefreshPeriod` счётчик разрешений сбрасывается до `limitForPeriod`. Каждый вызов забирает одно разрешение. Когда разрешения кончились, вызов **ждёт** освобождения слота до `timeoutDuration`; если за это время слот не появился — выбрасывается `RequestNotPermitted`.
+В синхронном `AtomicRateLimiter` 2.4.0 время делится на фиксированные циклы `limitRefreshPeriod`. В каждом цикле доступно `limitForPeriod` разрешений за вычетом ранее сделанных резервирований. Разрешение списывается при допуске. Завершение вызова его не возвращает.
 
 Отсюда два режима поведения, которые задаёт `timeoutDuration`:
 
@@ -325,6 +357,10 @@ public class OrderService {
 **Отличие от Bulkhead:** RateLimiter ограничивает частоту (вызовов в секунду), Bulkhead — одновременность (сколько вызовов выполняется параллельно). Это разные оси, их часто комбинируют.
 
 ```yaml
+# Resilience4j 2.4.0, синхронный AtomicRateLimiter.
+# Одна попытка списывает одно разрешение. Других потребителей нет.
+# В цикле [0, 1 с) 9 попыток уже допущены. Ещё две начинаются
+# в 0,999 с и 1,001 с от начала этого цикла.
 resilience4j:
   ratelimiter:
     instances:
@@ -333,6 +369,8 @@ resilience4j:
         limit-refresh-period: 1s
         timeout-duration: 0
 ```
+
+Обе попытки получают разрешение. Первая тратит десятое разрешение текущего цикла, вторая получает первое разрешение следующего. Возле границы два полных цикла могут дать до 20 допусков внутри одного скользящего секундного интервала. Для внешней квоты, которая считается по скользящей секунде, нужна соответствующая модель ограничения. [AtomicRateLimiter 2.4.0](https://github.com/resilience4j/resilience4j/blob/v2.4.0/resilience4j-ratelimiter/src/main/java/io/github/resilience4j/ratelimiter/internal/AtomicRateLimiter.java)
 
 ```java
 @RateLimiter(name = "externalApi", fallbackMethod = "rateLimitFallback")
@@ -345,19 +383,33 @@ public String rateLimitFallback(RequestNotPermitted ex) {
 }
 ```
 
-Когда лимит исчерпан, наружу логично отдавать ровно тот же статус, что отдал бы перегруженный API, — HTTP 429 (Too Many Requests):
+В первом варианте при отказе в допуске аспект вызывает `rateLimitFallback`. Контроллер получает строку вместо исключения. Например, если он возвращает строку как тело обычного ответа, клиент получит 200.
+
+Для отдельного HTTP-варианта вызовите через Spring-прокси метод `callExternalApiForHttp` без fallback. Тогда `RequestNotPermitted` доходит до обработчика контроллера или `@RestControllerAdvice`.
 
 ```java
+// Метод бина, вызываемый контроллером
+@RateLimiter(name = "externalApi")
+public String callExternalApiForHttp() {
+    return externalClient.fetch();
+}
+
+// Метод контроллера или @RestControllerAdvice
 @ExceptionHandler(RequestNotPermitted.class)
 @ResponseStatus(HttpStatus.TOO_MANY_REQUESTS)  // 429
 public void handleRateLimit() {}
 ```
+
+Этот путь возвращает HTTP 429 при локальном отказе в допуске. Upstream в таком случае не вызывается. [RateLimiterAspect 2.4.0](https://github.com/resilience4j/resilience4j/blob/v2.4.0/resilience4j-spring6/src/main/java/io/github/resilience4j/spring6/ratelimiter/configure/RateLimiterAspect.java)
 
 ## Q11. Как настроить RateLimiter в Spring Boot?
 
 Базовый набор параметров — в Q10. Здесь добавлен `timeout-duration > 0` (вызов подождёт слот вместо мгновенной ошибки) и `event-consumer-buffer-size` (размер кольцевого буфера событий лимитера). Лимит «5 за 60 секунд» здесь читается как `limit-for-period: 5` + `limit-refresh-period: 60s`:
 
 ```yaml
+# Resilience4j 2.4.0, синхронный AtomicRateLimiter.
+# Все 5 разрешений текущего цикла использованы, резервирований нет.
+# До следующего цикла 2 с. Вызов через прокси, fallback не задан.
 resilience4j:
   ratelimiter:
     instances:
@@ -377,7 +429,16 @@ RateLimiterConfig config = RateLimiterConfig.custom()
     .build();
 ```
 
+`AtomicRateLimiter` рассчитывает время до доступного разрешения. Если оно укладывается в бюджет, лимитер резервирует разрешение и ждёт рассчитанное время. Если оно за пределами бюджета, разрешение не резервируется. В данном примере без прерывания поток ждёт около 500 мс и вызов завершается `RequestNotPermitted`. Буфер событий на бюджет ожидания не влияет. [AtomicRateLimiter 2.4.0](https://github.com/resilience4j/resilience4j/blob/v2.4.0/resilience4j-ratelimiter/src/main/java/io/github/resilience4j/ratelimiter/internal/AtomicRateLimiter.java#L297)
+
 ## Q12. (!) Что такое Bulkhead и когда его использовать?
+
+```text
+Синхронные вызовы API-A, API-B и API-C занимают потоки одного пула Tomcat.
+В пуле 200 потоков. API-C зависает. Семафор для API-C допускает 20
+одновременных вызовов, max-wait-duration: 0. Отклонённые запросы
+сразу завершаются. Других причин удержания потоков в этом сценарии нет.
+```
 
 `Bulkhead` (переборка) — паттерн изоляции ресурсов: каждому downstream выделяется ограниченный «бюджет» одновременных вызовов (семафор или отдельный пул потоков), чтобы один зависший сервис не выел все потоки и не утопил весь ваш сервис.
 
@@ -393,11 +454,29 @@ RateLimiterConfig config = RateLimiterConfig.custom()
 **С Bulkhead:**
 - API-C — максимум 20 concurrent вызовов
 - При переполнении → `BulkheadFullException` сразу
-- Остальные 180 потоков доступны для API-A и API-B
+- API-C удерживает не более 20 потоков на время обращения к нему. До 180 потоков остаются доступны для API-A и API-B.
+
+При положительном ожидании разрешения 20 потоков могут работать с API-C, а остальные 180 временно ждать семафор. Защита общего пула в примере зависит от нулевого ожидания и быстрого завершения отклонённых запросов.
 
 **Чем отличается от CircuitBreaker:** брейкер реагирует на долю отказов *постфактум* и отключает сервис целиком; Bulkhead *превентивно* ограничивает одновременность, не позволяя одному медленному downstream забрать больше выделенной квоты. Их часто ставят вместе.
 
 ## Q13. Какие типы Bulkhead поддерживает Resilience4j?
+
+```java
+// Spring Boot 3.5, Resilience4j 2.4.0, вызовы извне через прокси.
+// asyncService: отдельный пул Bulkhead, есть место для обоих вызовов.
+// ioExecutor: отдельный исполнитель, не пул Bulkhead.
+// В обоих методах fetch() выполняет блокирующий I/O.
+@Bulkhead(name = "asyncService", type = Bulkhead.Type.THREADPOOL)
+public CompletableFuture<String> direct() {
+    return CompletableFuture.completedFuture(externalClient.fetch());
+}
+
+@Bulkhead(name = "asyncService", type = Bulkhead.Type.THREADPOOL)
+public CompletableFuture<String> delegated() {
+    return CompletableFuture.supplyAsync(() -> externalClient.fetch(), ioExecutor);
+}
+```
 
 Два типа, отличаются механизмом изоляции:
 
@@ -408,8 +487,8 @@ RateLimiterConfig config = RateLimiterConfig.custom()
 
 В чём разница:
 
-- **SEMAPHORE** — самый дешёвый вариант. Вызов выполняется в **том же потоке**, что и вызывающий код, семафор лишь считает число одновременных входов. Память не растёт, но и принудительного таймаута нет (поток занят, пока вызов не вернётся). Подходит для синхронных вызовов.
-- **THREADPOOL** — вызов уходит в **отдельный пул** с очередью. Вызывающий поток освобождается сразу (возвращается `CompletableFuture`), переполнение очереди даёт `BulkheadFullException`. Дороже по ресурсам, но даёт настоящую асинхронную изоляцию — это близкая к Hystrix модель.
+- **SEMAPHORE** требует меньше ресурсов. Вызов выполняется в **том же потоке**, что и вызывающий код, семафор лишь считает число одновременных входов. Не нужен отдельный пул. Вызывающий поток занят до завершения операции и может ждать допуск перед ней, если настроено положительное ожидание. Подходит для синхронных вызовов.
+- **THREADPOOL** выполняет вызов в отдельном пуле с очередью. Вызывающий поток освобождается сразу (возвращается `CompletableFuture`), при насыщении аспект 2.4.0 возвращает future, завершённый с `BulkheadFullException`. Отдельный пул и очередь требуют ресурсов, зато изолируют исполнение от вызывающего потока.
 
 **SEMAPHORE:**
 ```yaml
@@ -446,7 +525,7 @@ public CompletableFuture<String> asyncCall() {
 }
 ```
 
-Аспект запускает тело метода в пуле Bulkhead, поэтому и `fetch()` выполняется там. Вложенный `supplyAsync()` без явного executor передал бы сам вызов другому исполнителю. [BulkheadAspect 2.4.0](https://github.com/resilience4j/resilience4j/blob/v2.4.0/resilience4j-spring6/src/main/java/io/github/resilience4j/spring6/bulkhead/configure/BulkheadAspect.java)
+Аспект запускает тело метода в пуле Bulkhead, поэтому и `fetch()` выполняется там. В `delegated()` сам `fetch()` выполняет `ioExecutor`. Рабочий поток Bulkhead в Spring-аспекте 2.4.0 ждёт результат вложенного future через `get()`. Вариант `supplyAsync()` без явно указанного executor также передаст I/O исполнителю `CompletableFuture`. [BulkheadAspect 2.4.0](https://github.com/resilience4j/resilience4j/blob/v2.4.0/resilience4j-spring6/src/main/java/io/github/resilience4j/spring6/bulkhead/configure/BulkheadAspect.java)
 
 ## Q14. Когда нужен TimeLimiter?
 
@@ -480,13 +559,17 @@ resilience4j:
 ## Q15. (!) Как комбинировать несколько аннотаций?
 
 ```java
-// Стандартный порядок аспектов. Retry допускает три попытки.
-// Брейкер остаётся закрытым, лимитер выдаёт разрешения.
-// Первые два вызова API завершаются учитываемой ошибкой, третий успешен.
+// Resilience4j 2.4.0, внешний вызов через Spring-прокси, без fallback.
+// Порядок аспектов не переопределён. Retry допускает три попытки.
+// API: IOException, TimeoutException, успех. Retry повторяет обе ошибки.
+// CircuitBreaker записывает обе как отказы, а его пороги
+// и минимум выборки оставляют его CLOSED во всём сценарии.
+// Лимитер: 10 свободных разрешений. Все старты в одном цикле,
+// один допуск на старт, других потребителей нет.
 @CircuitBreaker(name = "paymentCB")
 @RateLimiter(name = "paymentRL")
 @Retry(name = "paymentRetry")
-public PaymentResult processPayment(Payment payment) {
+public PaymentResult processPayment(Payment payment) throws IOException, TimeoutException {
     return paymentApi.process(payment);
 }
 ```
@@ -495,7 +578,7 @@ public PaymentResult processPayment(Payment payment) {
 
 **Официальный порядок по умолчанию (внешний → внутренний):** `Retry( CircuitBreaker( RateLimiter( TimeLimiter( Bulkhead( метод )))))`. То есть `Retry` — самый внешний декоратор, а `Bulkhead` — ближе всех к методу.
 
-**Главное следствие:** раз `Retry` снаружи, каждая retry-попытка заново проходит через `CircuitBreaker` и учитывается им как **отдельный** вызов. Это известный подводный камень: агрессивные ретраи сами накручивают статистику отказов и могут разомкнуть цепь — тогда очередная попытка получит `CallNotPermittedException`, даже не дойдя до сервиса. `RateLimiter` и `Bulkhead` тоже проверяются на каждой попытке, а не один раз на логический вызов.
+**Главное следствие:** раз `Retry` снаружи, каждая retry-попытка заново проходит через `CircuitBreaker` и учитывается им как **отдельный** вызов. Серия отказов может разомкнуть цепь. Вызов, отклонённый открытым брейкером, увеличивает счётчик отклонений и не расходует разрешение внутреннего RateLimiter. Для вызова, который брейкер пропустил, проверяются внутренние RateLimiter и Bulkhead.
 
 В статьях и конспектах часто встречается перевёрнутая схема:
 ```
@@ -523,20 +606,25 @@ Decorators.ofSupplier(() -> paymentApi.process(payment))
 
 Нюанс: в `Decorators` каждый следующий `with*` оборачивает предыдущий, поэтому в примере выше внешним будет `RateLimiter`, под ним `Retry`, а ближе всех к вызову — `CircuitBreaker`: каждая попытка, как и в дефолтном порядке, учитывается брейкером отдельно. Чтобы брейкер видел один результат на все попытки, `withCircuitBreaker` должен идти после `withRetry`.
 
-В указанном сценарии брейкер записывает два отказа и один успех. Если внутренний fallback вместо проброса ошибки вернёт результат, внешний Retry увидит этот результат. При стандартной политике, повторяющей вызов по исключению, дополнительной попытки тогда не будет. [Порядок аспектов и fallback](https://resilience4j.readme.io/docs/getting-started-3#aspect-order)
+В указанном сценарии брейкер записывает два отказа и один успех. Лимитер допускает все три старта. В текущем цикле остаётся 7 разрешений из исходных 10. Если внутренний fallback вместо проброса ошибки вернёт результат, внешний Retry увидит этот результат. При стандартной политике, повторяющей вызов по исключению, дополнительной попытки тогда не будет. [Порядок аспектов и fallback](https://resilience4j.readme.io/docs/getting-started-3#aspect-order)
+
+Если после первого отказа цепь открылась, вторая попытка может получить `CallNotPermittedException`. Если политика Retry повторяет только `IOException` и `TimeoutException`, на этом повторение прекратится. Если политика специально включает `CallNotPermittedException`, попытки Retry могут исчерпаться без новых запросов к API. Отказ внутреннего `RateLimiter` устроен иначе. Внешний CircuitBreaker уже допустил вызов, поэтому `RequestNotPermitted` может попасть в статистику отказов брейкера, если его политика так классифицирует ошибку. В обоих случаях upstream не вызывается. [Запись исходов в CircuitBreaker 2.4.0](https://github.com/resilience4j/resilience4j/blob/v2.4.0/resilience4j-circuitbreaker/src/main/java/io/github/resilience4j/circuitbreaker/internal/CircuitBreakerStateMachine.java#L185)
 
 ## Q16. Как работает fallback в Resilience4j?
 
-`fallbackMethod` — это метод того же класса, на который Resilience4j переключается, когда защищённый вызов бросает исключение. Срабатывает на любые исключения паттернов (`CallNotPermittedException` от разомкнутой цепи, `BulkheadFullException`, `RequestNotPermitted`, `TimeoutException`) и на «обычные» ошибки самого вызова. Это «план Б»: вернуть кэш, дефолт или заглушку вместо пятисотки.
+В Resilience4j 2.4.0 `fallbackMethod` задаёт имя обработчика в иерархии целевого класса. На него можно направить ошибку паттерна (`CallNotPermittedException`, `BulkheadFullException`, `RequestNotPermitted` или `TimeoutException`) либо ошибку самого вызова. Обработчик может вернуть кэш или запасной результат.
 
 **Правила:**
-- Та же сигнатура аргументов + один параметр `Exception` (или его подтип)
-- Может быть несколько перегрузок для разных типов исключений
-- Должен быть в том же классе (ограничение AOP — см. Q20)
+- Полная форма повторяет типы исходных параметров в том же порядке и заканчивается параметром `Throwable` или его подтипа. Допустима короткая форма только с параметром ошибки.
+- Тип результата должен быть совместим с типом результата защищённого метода. Можно объявить перегрузки с разными типами ошибки.
+- Если запасной ответ строит отдельный бин, делегируйте ему из подходящего метода целевого класса.
 
-**Как выбирается перегрузка:** Resilience4j ищет fallback с **наиболее специфичным** типом исключения, подходящим под брошенное. Поэтому метод с `CallNotPermittedException` сработает именно на разомкнутую цепь, а общий с `Exception` — на остальные совместимые исключения.
+**Как выбирается перегрузка:** Resilience4j ищет fallback с **наиболее специфичным** типом исключения, подходящим под фактически переданный объект ошибки. Поэтому метод с `CallNotPermittedException` сработает именно на разомкнутую цепь, а общий с `Exception` - на остальные совместимые исключения.
 
 ```java
+// Spring Boot 3.5, Resilience4j 2.4.0.
+// Внешний вызов getUser(42L) через Spring-прокси.
+// Брейкер userService в OPEN и отклоняет допуск.
 @CircuitBreaker(name = "userService", fallbackMethod = "userFallback")
 public User getUser(Long id) {
     return userApi.findById(id);
@@ -549,16 +637,24 @@ public User userFallback(Long id, CallNotPermittedException ex) {
 }
 ```
 
+Для `getUser(42L)` при отказе брейкера выбирается перегрузка с `CallNotPermittedException`, и она обращается к кэшу. Если фактическая ошибка имеет тип `IOException`, подходит `Exception`. Ошибка типа `Error` с таким параметром несовместима. [Правила FallbackMethod 2.4.0](https://github.com/resilience4j/resilience4j/blob/v2.4.0/resilience4j-spring6/src/main/java/io/github/resilience4j/spring6/fallback/FallbackMethod.java#L99)
+
 ## Q17. Как настроить Actuator метрики для Resilience4j?
 
 Для метрик нужны Actuator, интеграция `resilience4j-micrometer` (входит в `resilience4j-spring-boot3`) и настроенный `MeterRegistry`. Для вывода CircuitBreaker в health отдельно включите регистрацию индикатора через `management.health.circuitbreakers.enabled` и участие нужного инстанса через `register-health-indicator`. HTTP exposure управляет доступностью маршрута по HTTP. Допуск клиента задаётся конфигурацией безопасности.
 
 ```yaml
+# Spring Boot 3.5, Resilience4j 2.4.0, Actuator и MeterRegistry подключены.
+# svc сейчас в OPEN. У клиента есть доступ к указанным endpoint.
 management:
   endpoints:
     web:
       exposure:
         include: health,metrics,circuitbreakers,retries
+  endpoint:
+    health:
+      show-components: when_authorized
+      show-details: when_authorized
   health:
     circuitbreakers:
       enabled: true
@@ -571,13 +667,14 @@ resilience4j:
     instances:
       svc:
         register-health-indicator: true
+        allow-health-indicator-to-fail: false
 ```
 
 **Доступные эндпоинты:**
-- `GET /actuator/health` — общее здоровье и вклад включённых CircuitBreaker
+- `GET /actuator/health` возвращает сводный статус, компоненты и детали по правилам health и доступу клиента
 - `GET /actuator/circuitbreakers` — список зарегистрированных инстансов CircuitBreaker
 - `GET /actuator/retries` — список retry instances
-- `GET /actuator/metrics/resilience4j.circuitbreaker.state` — Micrometer метрики
+- `GET /actuator/metrics/resilience4j.circuitbreaker.state` возвращает значения Micrometer для выбранной метрики
 
 **Ключевые Micrometer метрики:**
 ```
@@ -589,7 +686,9 @@ resilience4j.retry.calls{name="svc", kind="successful_without_retry"}
 resilience4j.retry.calls{name="svc", kind="failed_with_retry"}
 ```
 
-Метрика `state` представляет отдельный gauge для каждого состояния и инстанса. Текущее состояние получает значение 1, остальные — 0. [Эндпоинты и метрики](https://resilience4j.readme.io/docs/getting-started-3#metrics-endpoint) · [Health indicator 2.4.0](https://github.com/resilience4j/resilience4j/blob/v2.4.0/resilience4j-spring-boot3/src/main/java/io/github/resilience4j/springboot3/circuitbreaker/monitoring/health/CircuitBreakersHealthIndicator.java) · [Реализация метрик 2.4.0](https://github.com/resilience4j/resilience4j/blob/v2.4.0/resilience4j-micrometer/src/main/java/io/github/resilience4j/micrometer/tagged/AbstractCircuitBreakerMetrics.java)
+Метрика `state` представляет отдельный gauge для каждого состояния и инстанса. Текущее состояние получает значение 1, остальные 0. В этом примере `/actuator/metrics/resilience4j.circuitbreaker.state?tag=name:svc&tag=state:open` вернёт `VALUE=1`. Фильтры выбирают один gauge. [Эндпоинты и метрики](https://resilience4j.readme.io/docs/getting-started-3#metrics-endpoint) · [Health indicator 2.4.0](https://github.com/resilience4j/resilience4j/blob/v2.4.0/resilience4j-spring-boot3/src/main/java/io/github/resilience4j/springboot3/circuitbreaker/monitoring/health/CircuitBreakersHealthIndicator.java) · [Реализация метрик 2.4.0](https://github.com/resilience4j/resilience4j/blob/v2.4.0/resilience4j-micrometer/src/main/java/io/github/resilience4j/micrometer/tagged/AbstractCircuitBreakerMetrics.java)
+
+Health оценивается отдельно. При `OPEN` индикатор 2.4.0 кладёт в детали экземпляра статус `CIRCUIT_OPEN` по умолчанию. С `allow-health-indicator-to-fail: true` этот статус будет `DOWN`. На верхнеуровневый статус влияют `StatusAggregator` и состав выбранной health group. Видимость компонентов и вложенных деталей регулируется `show-components`, `show-details` и авторизацией. Используйте отдельную health group для брейкера, если её статус нужен для диагностики и не должен определять готовность приложения.
 
 ## Q18. Как работают события (Events) в Resilience4j?
 
@@ -598,7 +697,12 @@ resilience4j.retry.calls{name="svc", kind="failed_with_retry"}
 Типичные события CircuitBreaker: `onStateTransition` (смена состояния), `onFailureRateExceeded` (порог отказов пробит), `onCallNotPermitted` (вызов отклонён разомкнутой цепью), `onError`/`onSuccess`.
 
 ```java
-// Подписка на события CircuitBreaker
+// Spring Boot 3.5, Resilience4j 2.4.0.
+// Показаны обе регистрации. myService переходит из CLOSED в OPEN.
+// Отдельный Spring-бин регистрирует обработчик через @EventListener:
+// @EventListener
+// public void onSpringEvent(CircuitBreakerOnStateTransitionEvent event) { ... }
+// В приложении нет других настроек передачи событий между этими регистрациями.
 CircuitBreaker circuitBreaker = circuitBreakerRegistry.circuitBreaker("myService");
 circuitBreaker.getEventPublisher()
     .onStateTransition(event -> 
@@ -610,26 +714,29 @@ circuitBreaker.getEventPublisher()
         log.warn("Call not permitted"));
 ```
 
-**В Spring Boot** автоконфигурация подписывает буфер событий на издателя инстанса. Этот буфер читает Actuator endpoint событий. Для обработки в `@EventListener` приложение может явно подписаться на издателя инстанса и опубликовать нужное событие через Spring `ApplicationEventPublisher`. [CircuitBreakerConfiguration 2.4.0](https://github.com/resilience4j/resilience4j/blob/v2.4.0/resilience4j-spring6/src/main/java/io/github/resilience4j/spring6/circuitbreaker/configure/CircuitBreakerConfiguration.java)
+**В Spring Boot** автоконфигурация подписывает буфер событий на издателя инстанса. Этот буфер читает `/actuator/circuitbreakerevents`. Для HTTP-доступа добавьте `circuitbreakerevents` к `management.endpoints.web.exposure.include` из Q17 и разрешите доступ нужному клиенту. `/actuator/circuitbreakers` перечисляет инстансы. Для обработки в `@EventListener` приложение может явно подписаться на издателя инстанса и опубликовать нужное событие через Spring `ApplicationEventPublisher`. [CircuitBreakerConfiguration 2.4.0](https://github.com/resilience4j/resilience4j/blob/v2.4.0/resilience4j-spring6/src/main/java/io/github/resilience4j/spring6/circuitbreaker/configure/CircuitBreakerConfiguration.java)
+
+При показанной регистрации переход увидит обработчик `onStateTransition`. Он вызывается синхронно. Если нужен удалённый мониторинг, складывайте события в ограниченный буфер для фоновой отправки. Ожидание ответа системы мониторинга в обработчике увеличит время защищённого вызова. [Events endpoint 2.4.0](https://github.com/resilience4j/resilience4j/blob/v2.4.0/resilience4j-spring-boot3/src/main/java/io/github/resilience4j/springboot3/circuitbreaker/monitoring/endpoint/CircuitBreakerEventsEndpoint.java) · [EventProcessor 2.4.0](https://github.com/resilience4j/resilience4j/blob/v2.4.0/resilience4j-core/src/main/java/io/github/resilience4j/core/EventProcessor.java#L56)
 
 ## Q19. Какие зависимости нужны для Spring Boot?
 
 ```text
-Spring Boot 3.5
-В проекте подключены:
+Spring Boot 3.5, Java 17+. Версии Boot-зависимостей управляются Boot BOM.
+В проекте подключены только указанные стартеры:
   spring-boot-starter-web
-  resilience4j-spring-boot3
+  resilience4j-spring-boot3:2.4.0
 
 Нужны аннотации @CircuitBreaker и @Retry, а также метрики Actuator.
 ```
 
-Минимально нужны три артефакта, и про **AOP легко забыть** — без него аннотации `@CircuitBreaker`/`@Retry` молча не работают (proxy не создаётся, метод вызывается напрямую). Actuator подключают для метрик и health-индикаторов.
+В этом проекте добавьте `spring-boot-starter-aop` для перехвата `@CircuitBreaker` и `@Retry` и `spring-boot-starter-actuator` для метрик и health. Метод вызывайте через Spring-прокси. HTTP-доступ к `metrics` настраивается отдельно (Q17).
 
-**Spring Boot 3 (рекомендуется):**
+**Spring Boot 3.5 с Boot BOM:**
 ```xml
 <dependency>
     <groupId>io.github.resilience4j</groupId>
     <artifactId>resilience4j-spring-boot3</artifactId>
+    <version>2.4.0</version>
 </dependency>
 <dependency>
     <groupId>org.springframework.boot</groupId>
@@ -641,19 +748,26 @@ Spring Boot 3.5
 </dependency>
 ```
 
-**Spring Boot 2:**
+**Исторический пример для Spring Boot 2:**
 ```xml
 <dependency>
     <groupId>io.github.resilience4j</groupId>
     <artifactId>resilience4j-spring-boot2</artifactId>
+    <version>2.3.0</version>
 </dependency>
 ```
 
 `resilience4j-spring-boot3` включает: `resilience4j-circuitbreaker`, `resilience4j-retry`, `resilience4j-ratelimiter`, `resilience4j-bulkhead`, `resilience4j-timelimiter`, `resilience4j-micrometer`.
 
+Для исторической сборки на Boot 2 также нужны Java 17 для Resilience4j 2.3.0, `spring-boot-starter-aop` и `spring-boot-starter-actuator` из линии Boot 2. Артефакт `resilience4j-spring-boot2` исключён из 2.4.0. [POM Boot 2 для 2.3.0](https://central.sonatype.com/artifact/io.github.resilience4j/resilience4j-spring-boot2/2.3.0) · [Модули 2.4.0](https://github.com/resilience4j/resilience4j/blob/v2.4.0/settings.gradle)
+
+Для Boot 4.0 используйте отдельную линию, `io.github.resilience4j:resilience4j-spring-boot4:2.4.0`, `org.springframework.boot:spring-boot-starter-aspectj` и `org.springframework.boot:spring-boot-starter-actuator` с версиями Boot 4.0. [POM Boot 4 для 2.4.0](https://central.sonatype.com/artifact/io.github.resilience4j/resilience4j-spring-boot4/2.4.0) · [Руководство по переходу на Boot 4.0](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.0-Migration-Guide)
+
 ## Q20. Каковы ограничения аннотационного подхода?
 
 ```java
+// Spring Boot 3.5, Resilience4j 2.4.0, прокси Spring AOP без AspectJ weaving.
+// Контроллер вызывает placeOrder на внедрённом Spring-бине OrderService.
 @Service
 public class OrderService {
     public void placeOrder(Order order) {
