@@ -890,13 +890,13 @@ Testing in Production включает проверки и измерения н
 **Ситуация.**
 
 ```text
-PIT с DEFAULTS меняет amount >= 100 на amount > 100. Тесты с суммами 90 и 120 исполняют условие и проходят на обеих версиях. Как интерпретировать результат?
+PIT с DEFAULTS меняет amount >= 100 на amount > 100. Тесты с суммами 90 и 120 исполняют условие и проходят на обеих версиях. Сумма 100 допустима. Метод возвращает результат сравнения как boolean. Как интерпретировать результат?
 ```
 
 
 PIT меняет байткод и запускает тесты, выбранные по покрытию и времени выполнения. KILLED означает, что тест обнаружил изменение. SURVIVED означает, что запущенные тесты его не отличили. Для кода без покрывающих тестов PIT сообщает NO_COVERAGE. Эквивалентный в рамках контракта мутант может выжить даже при адекватных тестах.
 
-В сценарии тесты исполняют условие. При amount = 100 исходное выражение даёт true, изменённое даёт false. Утверждение о результате ровно на пороге отличит эти версии. [PIT: Basic concepts](https://pitest.org/quickstart/basic_concepts/)
+В сценарии тесты исполняют условие. При amount = 100 исходное выражение даёт true, изменённое даёт false. Утверждение о результате ровно на пороге отличит эти версии. Если контракт допускал бы только 90 и 120, сравнение на 100 было бы недостижимо через публичный метод. Наблюдаемость по контракту важна и тогда, когда метод использует сравнение внутри, а его вызывающая сторона видит только итоговый эффект. [PIT: Basic concepts](https://pitest.org/quickstart/basic_concepts/), [PIT: Conditionals Boundary Mutator](https://pitest.org/quickstart/mutators/#CONDITIONALS_BOUNDARY).
 
 ### Типы мутаций
 
@@ -1006,13 +1006,16 @@ void shouldProcessAsyncEvent() {
             Order order = orderRepository.findById(orderId);
             assertThat(order).isNotNull();
             assertThat(order.getStatus()).isEqualTo(Status.PROCESSED);
+            assertThat(deadline - System.nanoTime())
+                .as("Статус наблюдён в пределах исходных 2 с")
+                .isNotNegative();
         });
 }
 ```
 
 Отслеживайте нестабильные исходы для одной версии кода и сохраняйте первое падение вместе с результатами повторов. Карантин ограничивает шум, если у теста есть владелец и сохраняется отдельный сигнал. Повторный запуск сам по себе причину не устраняет.
 
-Awaitility подходит для ожидания наблюдаемого асинхронного эффекта. Запись ищут по уникальному ID. Если публикация заняла 300 мс, на ожидание остаётся около 1,7 с. Опрос может заметить статус позже фактической фиксации. Для проверки точного времени эффекта фиксируйте момент коммита. Если нужно ограничить время самого теста, ограничьте также блокирующую публикацию и чтение. Если запись может появиться позже, отсутствие считается ещё не выполненным условием. Для логики времени полезны управляемые часы, для заданного чередования потоков подходят барьеры. [Awaitility 4.x Usage](https://github.com/awaitility/awaitility/wiki/Usage)
+Awaitility подходит для ожидания наблюдаемого асинхронного эффекта. Запись ищут по уникальному ID. Если публикация заняла 300 мс, на ожидание остаётся около 1,7 с. Awaitility отсчитывает переданный остаток с начала своего ожидания. Из-за паузы между расчётом и запуском опрос может закончиться за исходным дедлайном. Последнее утверждение проверяет исходный монотонный дедлайн после успешного чтения. Оно ограничивает время наблюдения статуса, которое может быть позднее момента фиксации. Если проверяете SLA самого эффекта, нужна отдельная отметка его завершения на сопоставимой шкале времени. Чтобы ограничить длительность теста, настройте таймауты блокирующей публикации и чтения. [Awaitility 4.2.2: ConditionAwaiter](https://github.com/awaitility/awaitility/blob/awaitility-4.2.2/awaitility/src/main/java/org/awaitility/core/ConditionAwaiter.java). Если запись может появиться позже, отсутствие считается ещё не выполненным условием. Для логики времени полезны управляемые часы, для заданного чередования потоков подходят барьеры. [Awaitility 4.x Usage](https://github.com/awaitility/awaitility/wiki/Usage)
 
 ## Q18. Какие стратегии тестирования микросервисов?
 
@@ -1183,7 +1186,7 @@ public class LegacyOrderProcessor {
 
 ### Уровни тестирования
 
-Фрагменты для Spring Boot 3.3, Spring Kafka 3.2.x, Testcontainers Java 1.20.6 и Awaitility 4.x предполагают изолированный топик, готовый consumer и уникальные order ID и event ID. Используется org.testcontainers.kafka.ConfluentKafkaContainer. Отправитель получает topic, partition и offset из RecordMetadata. Обработчик видит те же координаты в ConsumerRecord. Event ID остаётся ключом бизнес-дедупликации. Десять секунд от начала первой отправки включают подтверждение обеих отправок и чтение результата из основной БД. Для верхней границы времени теста настройте также таймауты блокирующей части send и запросов к БД. [Kafka 3.7: RecordMetadata](https://kafka.apache.org/37/javadoc/org/apache/kafka/clients/producer/RecordMetadata.html), [Testcontainers: Kafka module](https://java.testcontainers.org/modules/kafka/)
+Фрагменты для Spring Boot 3.3, Spring Kafka 3.2.x, Testcontainers Java 1.20.6 и Awaitility 4.x предполагают изолированный топик, готовый consumer и уникальные order ID и event ID. Используется org.testcontainers.kafka.ConfluentKafkaContainer. Отправитель получает topic, partition и offset из RecordMetadata. Обработчик видит те же координаты в ConsumerRecord. Event ID остаётся ключом бизнес-дедупликации. Десять секунд от начала первой отправки включают подтверждение обеих отправок и чтение результата из основной БД. Остаток задаёт относительное окно Awaitility. После успешных проверок тест сверяет время наблюдения с исходным дедлайном. Так позднее наблюдение не пройдёт, даже если поток вытеснен между расчётом остатка и запуском Awaitility. Для верхней границы времени теста настройте также таймауты блокирующей части send и запросов к БД. [Kafka 3.7: RecordMetadata](https://kafka.apache.org/37/javadoc/org/apache/kafka/clients/producer/RecordMetadata.html), [Testcontainers: Kafka module](https://java.testcontainers.org/modules/kafka/)
 
 ```java
 // 1. Unit: проверяем формирование события
@@ -1225,6 +1228,9 @@ class KafkaIntegrationTest {
                 assertThat(orderRepo.findById(orderId).map(Order::getStatus))
                     .contains(CONFIRMED);
                 assertThat(effectRepo.countByEventId(orderEvent.id())).isEqualTo(1);
+                assertThat(deadline - System.nanoTime())
+                    .as("Все условия наблюдены в пределах исходных 10 с")
+                    .isNotNegative();
             });
     }
 
@@ -1660,7 +1666,7 @@ void shouldReturnDiscountedPriceForPremiumCustomer() {
 **Ситуация.**
 
 ```text
-JUnit Jupiter, Testcontainers Java 1.20.6. В классе активировано расширение через @Testcontainers, PostgreSQL объявлен как static @Container. Оба метода используют одну схему. До чтения вторым методом первый уже закоммитил строку в постоянной таблице, очистки нет. Обоснованно ли ожидание пустой таблицы?
+JUnit Jupiter, Testcontainers Java 1.20.6. В классе активировано расширение через @Testcontainers, PostgreSQL объявлен как static @Container. Оба метода используют одну схему. Первый метод закоммитил строку в постоянной таблице. Второй выполняет обычный SELECT при READ COMMITTED после этого коммита. Очистки нет. Обоснованно ли ожидание пустой таблицы?
 ```
 
 
@@ -1678,7 +1684,7 @@ JUnit Jupiter, Testcontainers Java 1.20.6. В классе активирова�
 | Поле экземпляра `@Container` | Запуск и остановка для каждого тестового метода |
 | Ручной запуск / singleton pattern | Границы задаёт выбранный код управления; это отдельный подход |
 
-Общий контейнер класса может содержать данные предыдущего метода. Очистка таблиц, отдельные схемы или другая стратегия изоляции выбираются явно; свежий контейнер не заменяет анализ внешних томов и ресурсов. JUnit-интеграция документирована для последовательных тестов; параллельный запуск требует отдельного решения и не обещан этим примером.
+Контейнер общий для обоих методов. Обычный SELECT при READ COMMITTED получает снимок на начало запроса и видит строку, которую первый метод закоммитил до этого запроса. При REPEATABLE READ снимок может быть получен до коммита и скрыть строку до новой транзакции. Данные при этом остаются в таблице. [PostgreSQL 16: уровни изоляции](https://www.postgresql.org/docs/16/transaction-iso.html). Очистка таблиц, отдельные схемы или другая стратегия изоляции выбираются явно; свежий контейнер не заменяет анализ внешних томов и ресурсов. JUnit-интеграция документирована для последовательных тестов; параллельный запуск требует отдельного решения и не обещан этим примером.
 
 ### Минимальный пример с PostgreSQL и JDBC
 
@@ -1819,7 +1825,7 @@ Order order = anOrder().withProduct("Book").withPrice(new BigDecimal("29.99")).c
 **Ситуация.**
 
 ```text
-Изменение одного селектора сломало 20 UI-тестов. Их тексты читаются как команды драйвера. Для соседнего API тесты уже переиспользуют один клиент. Как локализовать изменения?
+Изменение одного селектора сломало 20 UI-тестов. Их тексты читаются как команды драйвера. Для соседнего API тесты уже переиспользуют один клиент. В UI-сценариях должны остаться видны действия пользователя и ожидаемый итог заказа. Как локализовать изменение селектора и убрать из сценариев повторяемый поиск элемента и ожидание?
 ```
 
 ```mermaid
@@ -1830,6 +1836,8 @@ flowchart LR
 
 
 Фреймворк автоматизации — это не «ещё один инструмент», а слоистая архитектура, цель которой — чтобы тесты выражали *что* проверяется, не зная *как* это технически делается. Когда детали (селекторы UI, эндпоинты API, драйверы) спрятаны в нижних слоях, смена URL или верстки правится в одном месте, а не в сотне тестов. Без такой структуры автотесты быстро превращаются в неподдерживаемый набор копипасты.
+
+Например, сценарий показывает, что пользователь подтверждает заказ, и проверяет отображаемый статус. Page Object выполняет поиск кнопки, ожидание доступности и нажатие, а тест содержит проверку статуса. Общая константа селектора тоже локализует его замену, но оставляет операции драйвера и ожидания в тестах. [Selenium: Page Object Models](https://www.selenium.dev/documentation/test_practices/encouraged/page_object_models/).
 
 ### Архитектура фреймворка
 
@@ -2435,7 +2443,7 @@ PIT 1.15.3 по умолчанию пишет отчёт без подкатал
 **Ситуация.**
 
 ```text
-Order Service принимает заказ по HTTP и вызывает API оплаты. Реальный Payment Service поднимать нельзя. При ответе 201 нужно подтвердить итоговый статус через API, один вызов оплаты и наличие зафиксированной строки заказа именно в PostgreSQL со схемой после миграций. Где провести границу проверки и какие данные наблюдать?
+Order Service принимает заказ по HTTP и вызывает API оплаты. Реальный Payment Service поднимать нельзя. POST возвращает 201 и новый ID заказа. В изолированной БД только сервис может записать заказ с этим ID. Нужно подтвердить статус CONFIRMED в мигрированном PostgreSQL на снимке первой проверки БД, которая начинается после получения ответа POST. Статус через GET и один вызов оплаты проверяются отдельно. Как провести границу теста и подтвердить состояние строки независимо от HTTP-ответов?
 ```
 
 
@@ -2461,7 +2469,7 @@ Order Service принимает заказ по HTTP и вызывает API о
 
 ### Реализация с Spring Boot
 
-Фрагмент для Spring Boot 3.3, Spring Cloud Contract WireMock 4.1.x и Testcontainers Java 1.20.6. Приложение, миграции и клиент оплаты уже есть. Миграции создают таблицу public.orders с первичным ключом id типа bigint и текстовым status. Контракт приложения обещает фиксацию строки со статусом CONFIRMED к моменту ответа 201. Если приложение подтверждает заказ асинхронно, дождитесь наблюдаемого статуса за оговорённый срок. [Spring Boot 3.3: testing](https://docs.spring.io/spring-boot/3.3/reference/testing/spring-boot-applications.html), [Spring Cloud Contract 4.1: WireMock](https://docs.spring.io/spring-cloud-contract/reference/4.1/project-features-wiremock.html)
+Фрагмент для Spring Boot 3.3, Spring Cloud Contract WireMock 4.1.x и Testcontainers Java 1.20.6. Приложение, миграции и клиент оплаты уже есть. Миграции создают таблицу public.orders с первичным ключом id типа bigint и текстовым status. Первое наблюдение после POST в этом тесте выполняется обычным SELECT через новое JDBC-соединение с READ COMMITTED. Снимок берётся на начало запроса. Повторных попыток чтения нет. Для асинхронного контракта с отдельным сроком ожидания понадобится другой сценарий с заданным дедлайном. [Spring Boot 3.3: testing](https://docs.spring.io/spring-boot/3.3/reference/testing/spring-boot-applications.html), [Spring Cloud Contract 4.1: WireMock](https://docs.spring.io/spring-cloud-contract/reference/4.1/project-features-wiremock.html)
 
 ```java
 // Компонентный тест с реальным HTTP, PostgreSQL и WireMock
@@ -2509,6 +2517,20 @@ class OrderComponentTest {
             .statusCode(201)
             .extract().jsonPath().getString("id");
 
+        // Первое наблюдение после POST. Используем ID из ответа.
+        try (var connection = DriverManager.getConnection(
+                postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())) {
+            connection.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+            try (var statement = connection.prepareStatement(
+                    "SELECT status FROM public.orders WHERE id = ?")) {
+                statement.setLong(1, Long.parseLong(orderId));
+                try (var row = statement.executeQuery()) {
+                    assertTrue(row.next(), "Заказ должен быть виден в PostgreSQL");
+                    assertEquals("CONFIRMED", row.getString("status"));
+                }
+            }
+        }
+
         // Проверяем, что платёж был запрошен
         paymentStub.verify(1, postRequestedFor(urlEqualTo("/payments/charge")));
 
@@ -2520,23 +2542,13 @@ class OrderComponentTest {
         .then()
             .statusCode(200)
             .body("status", equalTo("CONFIRMED"));
-
-        // Читаем ту же строку через отдельное JDBC-соединение после ответа.
-        try (var connection = DriverManager.getConnection(
-                postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
-             var statement = connection.prepareStatement(
-                 "SELECT status FROM public.orders WHERE id = ?")) {
-            statement.setLong(1, Long.parseLong(orderId));
-            try (var row = statement.executeQuery()) {
-                assertTrue(row.next(), "Заказ должен быть записан в PostgreSQL");
-                assertEquals("CONFIRMED", row.getString("status"));
-            }
-        }
     }
 }
 ```
 
-JDBC-фрагмент использует java.sql.DriverManager, java.sql.SQLException и assertions из JUnit Jupiter. Вызов GET проверяет публичное поведение сервиса. Прямой SELECT дополнительно проверяет доступную другому соединению запись в той же БД. Если GET отдаёт CONFIRMED из кеша, а записи в PostgreSQL нет, проверка row.next() упадёт. WireMock отдельно подтверждает вызов оплаты в заданном сценарии.
+JDBC-фрагмент использует java.sql.Connection, java.sql.DriverManager, java.sql.SQLException и утверждения JUnit Jupiter. Если GET мог бы вернуть CONFIRMED из кеша, а строки с полученным ID нет в снимке PostgreSQL, проверка row.next() завершится ошибкой. GET отдельно проверяет публичный статус, а WireMock сверяет число обращений к оплате на момент проверки.
+
+Успешный SELECT подтверждает, что строка с этим ID и статусом была видна отдельному соединению на снимке запроса. Коммит между ответом 201 и снимком также даст зелёный тест. Коммит после получения снимка уже не изменит результат этого SELECT. Чтобы проверить порядок коммита и отправки 201, в отдельном тесте управляйте задержкой коммита или наблюдайте оба события на стороне сервиса. [PostgreSQL 16: READ COMMITTED](https://www.postgresql.org/docs/16/transaction-iso.html#XACT-READ-COMMITTED).
 
 ### Преимущества Component Tests
 
