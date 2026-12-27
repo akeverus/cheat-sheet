@@ -259,15 +259,24 @@ suspend fun loadData() = coroutineScope {
 ## Q5. (!) В чём разница между `launch` и `async`?
 
 ```kotlin
-// Обычный родительский Job у coroutineScope. Исключение внутри async не поймано.
+// kotlinx.coroutines 1.11.0. Обычный родительский Job у coroutineScope.
+// Отмены извне нет. Никто не отменяет log отдельно.
 suspend fun load() = coroutineScope {
-    val log = launch { delay(1_000); println("done") }
+    val log = launch(start = CoroutineStart.UNDISPATCHED) {
+        try {
+            awaitCancellation()
+        } finally {
+            println("log finished")
+        }
+    }
     val result = async<Int> { error("failed") }
-    // result.await() не вызывается.
+    // Исключение не перехватывается. result.await() не вызывается.
 }
 ```
 
-В этом примере сбой `async` приводит к отмене обычного родителя и ожидающего соседа даже без `await()`. `coroutineScope` пробрасывает ошибку вызывающему после завершения детей. `join()` ждёт завершения `launch`, но не извлекает результат или причину сбоя как `await()`.
+`UNDISPATCHED` выполняет тело `launch` в текущем потоке до первой приостановки. К моменту создания сбойного `async` сосед уже вошёл в `awaitCancellation()`. Сбой отменяет обычного родителя и активного соседа даже без `await()`. Сосед выполняет `finally`, затем `coroutineScope` передаёт ошибку вызывающему. `join()` ждёт завершения `launch`. Результат `Deferred` и его исключение получают через `await()`.
+
+При старте `DEFAULT` порядок вызовов билдеров сам по себе не определяет, когда начнутся их тела. Например, диспетчер может отложить сбойный `async` до завершения соседнего `launch { delay(1_000); println("done") }`. Тогда `done` уже напечатано к моменту ошибки, а завершившийся сосед сохраняет успешный исход. Возможен и сбой до первого входа соседа в тело.
 
 Оба билдера запускают корутину, но различаются по тому, нужен ли результат. `launch` – fire-and-forget: запустил и забыл, возвращает `Job` для управления. `async` – для вычисления, которое вернёт значение: возвращает `Deferred<T>`, и результат забирается через `await()`.
 
@@ -329,7 +338,7 @@ suspend fun loadSequential() {
 suspend fun loadParallel() = coroutineScope {
     val user = async(Dispatchers.IO) { fetchUser() }
     val posts = async(Dispatchers.IO) { fetchPosts() }
-    show(user.await(), posts.await()) // обе задачи запущены до ожидания результатов
+    show(user.await(), posts.await()) // обе задачи запланированы до ожидания результатов
 }
 ```
 
@@ -532,20 +541,22 @@ class OrderService : AutoCloseable {
 ## Q12. В чём разница между `GlobalScope` и scope с жизненным циклом?
 
 ```text
-Android. До onCleared() ViewModel запустила две задачи с одним и тем же
-отменяемым suspend-вызовом: одну через viewModelScope.launch, другую через
-GlobalScope.launch. Job ни одной задачи вручную не отменяют.
+AndroidX, стандартный viewModelScope. На момент очистки ViewModel обе задачи
+ещё ждут в одном и том же отменяемом suspend-вызове. Одна запущена через
+viewModelScope.launch, другая через GlobalScope.launch(Dispatchers.Main.immediate).
+Job ни одной задачи вручную не отменяют.
 ```
 
-У `GlobalScope` нет собственного `Job`, который связывал бы все запуски с владельцем. В примере `onCleared()` отменит работу в `viewModelScope`. Запуск в `GlobalScope` не получит эту отмену. На JVM такая корутина сама по себе не удерживает процесс от завершения.
+У `GlobalScope` нет собственного `Job`, который связывал бы все запуски с владельцем. При очистке ViewModel AndroidX отменяет стандартный `viewModelScope` перед вызовом `onCleared()`. Запуск в `GlobalScope` не получит эту отмену. На JVM такая корутина сама по себе не удерживает процесс от завершения.
 
 ```kotlin
-// ПЛОХО – утечка корутины
-class MyViewModel {
+// Привязку к жизненному циклу здесь теряет даже задача на Main.
+class DetachedViewModel : ViewModel() {
+    @OptIn(DelicateCoroutinesApi::class)
     fun load() {
-        GlobalScope.launch {
-            val data = fetchData() // продолжит работу после уничтожения ViewModel
-            updateUI(data)         // возможна работа с уже закрытым экраном
+        GlobalScope.launch(Dispatchers.Main.immediate) {
+            val data = fetchData()
+            updateUI(data) // возможен вызов после очистки ViewModel
         }
     }
 }
@@ -660,17 +671,17 @@ flowchart TD
 - **Cancelled** – отмена завершена; это финальное состояние, при котором `isCompleted` тоже `true`.
 
 ```kotlin
-val job = scope.launch {
-    println("Working...")
-    delay(1000)
-    println("Done")
+// Scope активен. В этом опыте gate никто не открывает и отмены извне нет.
+val gate = CompletableDeferred<Unit>()
+val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+    gate.await()
 }
 
 println(job.isActive)      // true
 println(job.isCompleted)   // false
 println(job.isCancelled)   // false
 
-job.cancel()               // переход в Cancelling
+job.cancel()               // запрос отмены, завершение может быть немедленным
 job.join()                 // ожидание завершения
 
 println(job.isCancelled)   // true
@@ -743,7 +754,7 @@ val job = scope.launch(Dispatchers.Default) {
 | Когда использовать | В тяжёлых циклах, когда нужно дать другим корутинам поработать | Когда нужна только проверка отмены без приостановки |
 
 ```kotlin
-// yield – приостанавливает и проверяет отмену
+// yield проверяет отмену и может уступить выполнение
 scope.launch {
     hugeList.forEach { item ->
         processItem(item)
@@ -789,7 +800,7 @@ val result = withTimeoutOrNull(3000) {
 } ?: fallbackValue
 ```
 
-**Важный нюанс:** таймаут – это та же кооперативная отмена, что и в Q16. Если внутри блока нет точек приостановки, по истечении срока ничего не прервётся – отмена сработает только когда дело дойдёт до ближайшей проверки. Поэтому в тяжёлых вычислениях под таймаутом добавляйте `ensureActive()` или `yield()`, иначе `withTimeout(3000)` может проработать гораздо дольше трёх секунд.
+**Важный нюанс:** таймаут использует кооперативную отмену, как в Q16. `ensureActive()` обнаруживает уже запрошенную отмену. Если CPU-цикл занял единственный поток исполнителя, на котором стоит таймер, проверка сама по себе не даст таймеру выполниться. Разбивайте вычисление на порции и уступайте выполнение между ними, например через `yield()` на диспетчере с очередью. Если сигнал отмены доставляется независимо от занятого потока, достаточно периодической проверки `ensureActive()`. `withTimeout(3000)` не гарантирует возврат за три секунды.
 
 ## Q19. (!) Как распространяются исключения в корутинах?
 
@@ -1250,14 +1261,23 @@ flowchart LR
 ## Q29. Как преобразовать cold `Flow` в hot (`shareIn`, `stateIn`)?
 
 ```text
-Активный внешний scope, kotlinx.coroutines 1.11.0.
-Cold upstream открывает соединение при сборе и работает до отмены.
+kotlinx.coroutines 1.11.0. Два отдельных опыта на виртуальном времени,
+с общим scheduler у подписчиков и активного внешнего scope в каждом опыте.
 Сравните shareIn с replay = 1 и stateIn с initialValue = 0.
-В обоих случаях WhileSubscribed(5000, 0). Все подписчики ушли
-на 6 секунд, затем один подписался снова.
+Оба используют WhileSubscribed(5_000, 0). Upstream открывает соединение,
+выдаёт номер своего запуска (первый номер 1) и ждёт отмены.
+В finally закрытие соединения занимает ровно 2_000 мс виртуального времени
+в NonCancellable. Значений при очистке нет.
+На отметке 0 первый подписчик получил 1 и ушёл. Дальше выполняются
+все задачи, готовые на каждой отметке, включая задачи на отметках таймеров.
+На 8_000 мс новый подписчик начинает сбор. До него других подписчиков нет.
+Сравните момент запроса остановки, кэш непосредственно перед новой
+подпиской и запуск upstream после неё.
 ```
 
-Через 5 секунд без подписчиков upstream останавливается и при нулевом `replayExpirationMillis` сразу сбрасывается replay-кэш. У `stateIn` сброс возвращает `initialValue`. На новой подписке upstream запускается заново. Порядок наблюдения начального значения и новой эмиссии у `StateFlow` зависит от планирования.
+В этом опыте в 5 000 мс истекает таймер простоя и sharing-корутина запрашивает отмену текущего сбора. Предыдущий сбор остаётся в `finally` до 7 000 мс. Нулевой `replayExpirationMillis` убирает дополнительное ожидание перед сбросом после остановки. В 1.11.0 `collectLatest` на смене команды сначала отменяет предыдущий сбор и дожидается его завершения, затем выполняет сброс.
+
+В 8 000 мс перед новой подпиской `shareIn` имеет пустой `replayCache`, а `stateIn` содержит `initialValue = 0`. Заново запущенный upstream выдаёт 2. У `StateFlow` подписчик может сразу увидеть 2, если новая эмиссия опередит наблюдение 0. Для сравнения, при возврате в 6 000 мс очистка ещё идёт и кэш содержит 1. В таком опыте новую эмиссию можно получить только после завершения предыдущего сбора.
 
 `shareIn` и `stateIn` превращают cold `Flow` в горячий и решают конкретную проблему: при cold-потоке каждый коллектор запускает источник заново (повторный сетевой запрос, повторная подписка на БД). Эти операторы разделяют **один текущий запуск** upstream в переданном scope и разделяют (мультикастят) его результат между всеми подписчиками. Разница между ними – в типе результата: `stateIn` даёт `StateFlow` (нужно состояние с текущим значением), `shareIn` – `SharedFlow` (нужен поток событий).
 
@@ -1271,7 +1291,7 @@ class UserRepository(
         emit(api.fetchCurrentUser())
     }.stateIn(
         scope = scope,
-        started = SharingStarted.WhileSubscribed(5000), // останавливается через 5с без подписчиков
+        started = SharingStarted.WhileSubscribed(5000), // задержка до запроса остановки: 5 с без подписчиков
         initialValue = null
     )
 
@@ -1291,7 +1311,7 @@ class UserRepository(
 Стратегии запуска:
 - `Eagerly` – запускается в переданном scope без ожидания подписчиков.
 - `Lazily` – стартует при первом подписчике и не останавливается из-за их последующего ухода.
-- `WhileSubscribed(stopTimeoutMillis, replayExpirationMillis)` – стартует при первом подписчике и останавливается через `stopTimeoutMillis` после ухода последнего. Например, `WhileSubscribed(5000)` сохраняет upstream при кратковременном пересоздании экрана (поворот устройства), но останавливает его после пяти секунд без подписчиков.
+- `WhileSubscribed(stopTimeoutMillis, replayExpirationMillis)` – стартует при первом подписчике и запрашивает остановку через `stopTimeoutMillis` после ухода последнего. `WhileSubscribed(5000)` даёт подписчику вернуться в течение пятисекундного интервала простоя. По умолчанию replay сохраняется после остановки, а `replayExpirationMillis = 0` задаёт сброс без дополнительной паузы после завершения остановки.
 
 Штатное завершение upstream само по себе не завершает горячий поток. Ошибка upstream завершает sharing-корутину и обрабатывается по правилам её scope. Если подписчикам нужен сигнал об окончании или ошибке, оформите его значением до оператора разделения.
 
@@ -1432,7 +1452,7 @@ sealed class Command {
 
 fun CoroutineScope.counterActor(): SendChannel<Command> {
     val channel = Channel<Command>()
-    launch {
+    val worker = launch {
         var total = 0
         for (cmd in channel) {
             when (cmd) {
@@ -1441,9 +1461,16 @@ fun CoroutineScope.counterActor(): SendChannel<Command> {
             }
         }
     }
-    return channel // отправитель закрывает вход, когда сообщений больше не будет
+    worker.invokeOnCompletion { cause ->
+        if (cause != null) {
+            channel.cancel(CancellationException("Обработчик остановлен", cause))
+        }
+    }
+    return channel
 }
 ```
+
+Когда отправитель закончил, он вызывает `close()`. Цикл дочитывает принятые сообщения и завершается штатно. Если worker аварийно завершился или был отменён, обработчик завершения отменяет почтовый ящик и освобождает ожидающих отправителей с исключением. Обработка уже отправленного сообщения к этому моменту могла не состояться.
 
 ## Q33. Как вызывать suspend-функции из обычного кода?
 
@@ -1451,7 +1478,8 @@ fun CoroutineScope.counterActor(): SendChannel<Command> {
 JVM, kotlinx.coroutines 1.11.0. suspend load() возвращает данные.
 Обычный main может ждать синхронно. Callback компонента должен вернуться сразу.
 Java API требует CompletableFuture<Data>. Для фоновых вызовов
-у компонента уже есть lifecycle scope.
+у компонента есть активный lifecycle scope с Dispatchers.Default.
+Фоновая работа запускается с обычным CoroutineStart.DEFAULT.
 ```
 
 У `future` запуск связан с переданным scope. На JVM расширение `kotlinx.coroutines.future.future` входит в `kotlinx-coroutines-core` версии 1.11.0. Завершение или отмена возвращённого `CompletableFuture` извне отменяет корутину.
@@ -1468,7 +1496,7 @@ fun main() {
 
 // 2. CoroutineScope.launch – fire-and-forget
 class MyService {
-    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
 
     fun doWork() {
         scope.launch {
@@ -1476,6 +1504,8 @@ class MyService {
             processData(data)
         }
     }
+
+    fun close() = scope.cancel() // вызывается владельцем при завершении компонента
 }
 
 // 3. Spring suspend-контроллер – фреймворк создаёт корутину
@@ -1492,7 +1522,7 @@ fun fetchDataFuture(): CompletableFuture<Data> =
     scope.future { fetchData() }
 ```
 
-Как выбрать мост: `runBlocking` – когда результат нужен синхронно и поток блокировать допустимо (`main`, тесты, край Java-интеропа); `scope.launch` – fire-and-forget внутри живого компонента; suspend-контроллер – когда мост создаёт фреймворк (Spring, Ktor); `future { }` – когда наружу нужно отдать `CompletableFuture` для Java. Подробнее о взаимодействии с Java-кодом – в [вопросах по Kotlin-Java Interop](kotlin-interop-java-interview.md).
+В обычном `main` можно использовать `runBlocking` для синхронного результата, если поток разрешено блокировать. `scope.launch` подходит для фоновой работы внутри живого компонента. Здесь `Dispatchers.Default` со стартом `DEFAULT` ставит тело в очередь. С `Dispatchers.Unconfined` или стартом `UNDISPATCHED` начало тела может выполниться прямо в callback до первой приостановки. В suspend-контроллере мост создаёт фреймворк, например Spring. Билдер `future { }` отдаёт `CompletableFuture` вызывающему Java-коду. Подробнее о взаимодействии с Java-кодом см. в [вопросах по Kotlin-Java Interop](kotlin-interop-java-interview.md).
 
 ## Q34. (!) Распространённые ошибки при работе с корутинами
 
@@ -1548,9 +1578,9 @@ scope.launch { Thread.sleep(1000) }
 scope.launch { delay(1000) }
 ```
 
-**5. Запуск корутины в `init` или конструкторе без scope:**
+**5. Запуск корутины в `init` без привязки к владельцу:**
 ```kotlin
-// ПЛОХО – корутина переживёт объект
+// GlobalScope не связан с жизненным циклом объекта
 class MyClass {
     init { GlobalScope.launch { loadData() } }
 }
@@ -1699,20 +1729,33 @@ implementation("org.jetbrains.kotlinx:kotlinx-coroutines-reactor")
 
 ## Q37. Чем `Flow` отличается от `RxJava`?
 
-```text
-JVM. Есть быстрый источник и медленный потребитель. Для Flow рассматривается
-cold flow без buffer, для RxJava 3 сравниваются Observable и Flowable.
-Нужно учесть обратное давление и чем владелец завершает подписку.
+```kotlin
+// JVM, kotlinx.coroutines 1.11.0 и RxJava 3.
+// Сопоставьте этот сбор с Observable и Flowable из RxJava.
+// Сравните согласование скорости и способ остановки подписки владельцем.
+val source = flow {
+    for (value in 1..3) {
+        emit(value)
+    }
+}
+val collection = scope.launch {
+    source.collect { value ->
+        delay(100)
+        process(value)
+    }
+}
 ```
 
-Оба решают одну задачу – реактивные/асинхронные потоки данных с операторами. Главное концептуальное различие: `Flow` построен **поверх корутин** и наследует их structured concurrency (отмена, scope, backpressure через suspend), тогда как `RxJava` – самостоятельная библиотека со своей моделью планировщиков (`Scheduler`) и ручным управлением подписками (`Disposable`).
+В первом примере прямой `collect` выполняет обработку каждого значения в цепочке `emit`. Пока обработчик ждёт в `delay`, вызов `emit` не возвращается. Так последовательный сбор согласует скорость с медленным обработчиком. Владелец отменяет `collection` или его родительский scope.
+
+`RxJava` использует собственную модель планировщиков (`Scheduler`). У `Flowable` низкоуровневый `Subscriber` получает `Subscription` для `request(n)` и `cancel()`. У `Observable` такого протокола спроса нет. Перегрузки `subscribe` с лямбдами возвращают `Disposable` для обоих типов.
 
 | | `Flow` | `RxJava` |
 |---|---|---|
 | Зависимость | Часть `kotlinx.coroutines` | Отдельная библиотека |
 | Язык | Kotlin-first | Java-first |
 | Backpressure | Последовательная цепочка согласует скорость через suspend | `Flowable` учитывает запросы downstream; у `Observable` такого контракта нет |
-| Отмена | Через structured concurrency | `Disposable` + ручное управление |
+| Отмена | Отмена Job сбора или его родителя | `Subscription.cancel()` или `Disposable.dispose()`, в зависимости от API подписки |
 | Обработка ошибок | `catch`, `retry` + coroutine exception handling | `onError*` операторы |
 | Hot streams | `StateFlow`, `SharedFlow` | `Subject`, `Processor` |
 
@@ -1727,12 +1770,27 @@ Observable.fromCallable { fetchData() }
         { error -> showError(error) }
     )
 
-// Flow – эквивалент
+// Отдельный пример Flow: upstream работает на IO
 flow { emit(fetchData()) }
     .flowOn(Dispatchers.IO)
     .catch { error -> showError(error) }
     .collect { data -> showData(data) } // уже на нужном потоке
 ```
+
+Если `flowOn(Dispatchers.IO)` меняет диспетчер, upstream и downstream выполняются в разных корутинах и обмениваются значениями через канал с буфером. Источник тогда может опередить обработчик в пределах ёмкости. Холодные `callbackFlow` и `channelFlow` тоже используют канал. Холодность определяет запуск источника для каждого сбора. Скорость отправки определяется операторами и настройками канала.
+
+Для постепенной миграции модуль `kotlinx-coroutines-rx3:1.11.0` предоставляет адаптер для `ObservableSource`.
+
+```kotlin
+import io.reactivex.rxjava3.core.Observable
+import kotlinx.coroutines.rx3.asFlow
+
+suspend fun collectLegacy() {
+    Observable.just(1, 2).asFlow().collect { value -> println(value) }
+}
+```
+
+Адаптер использует канал. При необходимости размер буфера задаётся оператором `buffer` после `asFlow()`. Преобразование сохраняет ограничения исходного `Observable`, у которого отсутствует контракт `request(n)`.
 
 **Когда что:** для новых Kotlin-проектов выбирают `Flow` – он уже вписан в модель корутин и удобен для suspend-кода. `RxJava` остаётся актуален в крупных проектах с большим объёмом Java-кода или там, где нужны возможности и типы, уже используемые в этой экосистеме. Подробнее – в [вопросах по RxJava](../../reactive/rxjava-interview.md).
 
@@ -1847,7 +1905,7 @@ merge(flowA, flowB).collect { println(it) }
 // Все четыре значения. Один возможный порядок: A1, B1, A2, B2.
 ```
 
-**`flatMapMerge`** – конкурентная трансформация каждого элемента в Flow:
+`flatMapMerge` вызывает `transform` последовательно, а возвращённые внутренние потоки собирает конкурентно в пределах `concurrency`. Чтобы загрузки могли перекрываться, поместите `loadUser` в тело внутреннего `flow`. Suspend-вызов непосредственно в `transform` задержал бы переход к следующему идентификатору.
 
 ```kotlin
 // Конкурентная загрузка данных для каждого id
@@ -1876,10 +1934,4 @@ ids.flatMapMerge { id ->
 - [Java Concurrency](../java/java-concurrency-interview.md) – многопоточность в Java для сравнения моделей
 - [RxJava](../../reactive/rxjava-interview.md) – реактивные потоки, сравнение с `Flow`
 - [Spring Boot](../../frameworks/spring/spring-boot-interview.md) – интеграция корутин со Spring WebFlux
-
-- [DSL в Kotlin](kotlin-dsl-interview.md)
-- [исключения в Kotlin](kotlin-exceptions-interview.md)
-- [интероп Kotlin и Java](kotlin-interop-java-interview.md)
-- [Kotlin](kotlin-interview.md)
-- [сериализация в Kotlin](kotlin-serialization-interview.md)
 - [Тестирование на Kotlin](kotlin-testing-interview.md) – `runTest`, `TestDispatcher`, MockK `coEvery`, Turbine для `Flow`
