@@ -65,7 +65,7 @@ updated: "2026-11-07"
 
 **Дженерики и TypeReference**
 - [Q16. Как десериализовать `List<Foo>` или сложный generic-тип?](#q16)
-- [Q17. Почему `readValue(json, List.class)` возвращает `List<LinkedHashMap>`?](#q17)
+- [Q17. Что произойдёт при чтении через `readValue(json, List.class)`?](#q17)
 
 **Кастомные сериализаторы**
 - [Q18. Как написать кастомный сериализатор?](#q18)
@@ -187,7 +187,8 @@ public class JacksonConfig {
 
 ```text
 A. Вход: поток с большим JSON-массивом. Обрабатываем элементы по одному.
-B. Вход: небольшой JSON переменной структуры. Нужен доступ к узлам по пути.
+B. Вход: небольшой JSON переменной структуры. Нужен повторный доступ к узлам
+   по разным путям без повторного чтения входного потока.
 C. Вход: JSON известной схемы. На выходе нужен типизированный Java DTO.
 ```
 
@@ -212,6 +213,8 @@ String name = root.path("name").asText();
 // databind
 User u = mapper.readValue(json, User.class);
 ```
+
+У потокового парсера есть метод `readValueAs(User.class)`. Созданный через `mapper.getFactory()` парсер делегирует этот вызов установленному codec. У `new JsonFactory()` без codec этот вызов завершится `IllegalStateException`.
 
 Для обычной модели удобно data binding; tree полезен при динамичной структуре; streaming — при постепенной обработке крупных данных.
 
@@ -313,8 +316,9 @@ ObjectMapper mapper = new ObjectMapper();
 
 ```text
 Jackson 2.18. Общий mapper уже работает в нескольких потоках.
-Обычный ответ для {"id":7,"name":"Ada"} должен оставаться компактным.
+Обычный ответ для {"id":7,"name":"Ada, Jr."} должен оставаться компактным.
 Только одно диагностическое представление нужно записать с переносами и отступами.
+После разбора оба представления должны давать одинаковое JSON-дерево.
 ```
 
 Есть два способа — точечный (на один вызов) и глобальный (на весь mapper):
@@ -326,7 +330,7 @@ String pretty = mapper.writerWithDefaultPrettyPrinter().writeValueAsString(obj);
 mapper.enable(SerializationFeature.INDENT_OUTPUT);
 ```
 
-Точечный writer запишет те же поля с отступами и переносами, а общий mapper сохранит компактный вывод. Отступы увеличивают размер представления до сжатия.
+Точечный writer запишет те же поля с отступами и переносами, а общий mapper сохранит компактный вывод. Вставка отступа после каждой запятой затронет и значение `"Ada, Jr."`. Pretty printer форматирует границы JSON-токенов и сохраняет строку. Отступы увеличивают размер представления до сжатия.
 
 <a id="q9"></a>
 ## Q9. Как настроить стратегию именования полей (`snake_case`)?
@@ -579,7 +583,7 @@ List<User> users = mapper.readValue(input, type);
 ```
 
 <a id="q17"></a>
-## Q17. Почему `readValue(json, List.class)` возвращает `List<LinkedHashMap>`?
+## Q17. Что произойдёт при чтении через `readValue(json, List.class)`?
 
 ```java
 // Jackson 2.18, стандартный mapper, без кастомного связывания типов.
@@ -683,7 +687,7 @@ Jackson 2.18.2, standalone, стандартное включение свойс
 сохранив остальные поля. Как различаются решения?
 ```
 
-Если нужен свой сериализатор с сохранением стандартной записи объекта, получи исходный сериализатор через `BeanSerializerModifier.modifySerializer` и передай его в обёртку. Вызов `delegate.serialize(value, gen, provider)` запишет обычный JSON для объекта. Нельзя безусловно вызвать `gen.writeStringField` после этого вызова: делегат уже закрыл объект.
+Если нужен свой сериализатор с сохранением стандартной записи объекта, получи исходный сериализатор через `BeanSerializerModifier.modifySerializer` и передай его в обёртку. Подготовленный делегат при вызове `serialize(value, gen, provider)` запишет стандартный JSON для объекта. Нельзя безусловно вызвать `gen.writeStringField` после этого вызова: делегат уже закрыл объект.
 
 ```java
 record User(int id, String name) {}
@@ -730,27 +734,86 @@ final class UserSerializer extends JsonSerializer<User> implements ResolvableSer
 
 При добавлении обработчика в кэш Jackson 2.18.2 вызывает `resolve` у зарегистрированного сериализатора, если тот реализует `ResolvableSerializer`. Стандартный bean-сериализатор при этом назначает обработчик `null` для свойства, которое нужно включить. Обёртка, передающая только `serialize`, пропускает этот шаг. На `new User(7, "Ada")` разницы в JSON можно не увидеть: обработчик ненулевого значения может быть найден при записи. Повторный lookup корневого `User` через provider из самой обёртки снова найдёт зарегистрированный обработчик. Для общей обёртки отдельно учитывай контекстную настройку и запись с идентификатором типа. [Кэш сериализаторов Jackson 2.18.2](https://github.com/FasterXML/jackson-databind/blob/jackson-databind-2.18.2/src/main/java/com/fasterxml/jackson/databind/ser/SerializerCache.java) · [Подготовка обработчиков свойств](https://github.com/FasterXML/jackson-databind/blob/jackson-databind-2.18.2/src/main/java/com/fasterxml/jackson/databind/ser/std/BeanSerializerBase.java)
 
-Если нужно добавить поле в тот же JSON-объект, настрой виртуальное свойство через `@JsonAppend` или изменяй список `BeanPropertyWriter` в `BeanSerializerModifier.changeProperties`. Одна лишь обёртка вокруг готового сериализатора не даёт безопасно дописать поле после закрывающей скобки.
+Если нужно добавить поле в тот же JSON-объект, настрой виртуальное свойство через `@JsonAppend` или изменяй список `BeanPropertyWriter` в `BeanSerializerModifier.changeProperties`. Одна лишь обёртка вокруг готового сериализатора не даёт безопасно дописать поле после закрывающей скобки. Для этой отдельной ветки можно объявить виртуальное свойство через атрибут writer. Здесь `User` берётся из примера выше.
+
+```java
+@JsonAppend(attrs = @JsonAppend.Attr("schema"))
+abstract class UserWithSchema {}
+
+ObjectMapper schemaMapper = new ObjectMapper().addMixIn(User.class, UserWithSchema.class);
+String jsonWithSchema = schemaMapper.writer()
+        .withAttribute("schema", "v1")
+        .writeValueAsString(new User(7, null));
+```
+
+В результате поля `id`, `name` и `schema` лежат на одном уровне. Значения соответственно равны `7`, JSON `null` и строке `"v1"`.
 
 <a id="q21"></a>
 ## Q21. Что такое `Module` / `SimpleModule` в `Jackson`?
 
 ```text
-Jackson 2.18, два заранее настраиваемых mapper. Один должен читать и писать
-Money в особом формате и связывать абстрактный тип Shape с Circle.
-Второй использует обычные правила. Как сгруппировать расширения для первого?
+Jackson 2.18.2, два новых ObjectMapper. Настройки применяются до первого вызова.
+record Money(BigDecimal amount, Currency currency) {}
+interface Shape {}
+record Circle(int radius) implements Shape {}
+
+У Money и Shape нет аннотаций и общей настройки. Первый mapper работает
+с внешней схемой Money для USD. Домен примера ограничен суммами со scale 2,
+которые в центах помещаются в long. Поле minorUnits содержит целое число
+центов как JSON-число, поле ccy содержит строку "USD". Сумма 19.90 USD
+соответствует документу {"minorUnits":1990,"ccy":"USD"} в обоих направлениях.
+После чтения нужен равный Money, включая scale 2. Этот же mapper должен
+читать {"radius":5} в объявленный Shape и получать Circle(5) без маркера типа.
+Второй mapper сохраняет штатное чтение и запись Money и штатное поведение Shape.
+Как сгруппировать настройки первого mapper?
 ```
 
-`Module` — это пакет расширений Jackson: один объект, который за раз регистрирует в mapper-е набор сериализаторов, десериализаторов, маппингов «абстрактный тип → реализация» и т. п. Смысл — собрать связанную функциональность в переиспользуемую единицу и подключать её одной строкой `registerModule(...)`, вместо россыпи отдельных вызовов. Именно так оформлены и стандартные расширения (поддержка `java.time`, Kotlin), и твои собственные.
+`Module` объединяет расширения, которые регистрируются на конкретном mapper. `SimpleModule` в Jackson 2 позволяет задать обработчики чтения и записи по отдельности и связать абстрактный тип с конкретной реализацией. [API SimpleModule 2.18.2](https://javadoc.io/static/com.fasterxml.jackson.core/jackson-databind/2.18.2/com/fasterxml/jackson/databind/module/SimpleModule.html)
+
+Следующий пример использует объявления из условия. Обработчики относятся к внешней схеме Q21. В Q18 и Q19 у суммы другая схема, со строковым полем `amount`.
 
 ```java
-SimpleModule m = new SimpleModule("MyModule");
-m.addSerializer(Money.class, new MoneySerializer());
-m.addDeserializer(Money.class, new MoneyDeserializer());
-m.setAbstractTypes(new SimpleAbstractTypeResolver()
-        .addMapping(Shape.class, Circle.class));
-mapper.registerModule(m);
+JsonSerializer<Money> centsWriter = new StdSerializer<Money>(Money.class) {
+    @Override
+    public void serialize(Money value, JsonGenerator gen, SerializerProvider provider)
+            throws IOException {
+        long cents = value.amount().movePointRight(2).longValueExact();
+        gen.writeStartObject();
+        gen.writeNumberField("minorUnits", cents);
+        gen.writeStringField("ccy", value.currency().getCurrencyCode());
+        gen.writeEndObject();
+    }
+};
+JsonDeserializer<Money> centsReader = new StdDeserializer<Money>(Money.class) {
+    @Override
+    public Money deserialize(JsonParser parser, DeserializationContext context)
+            throws IOException {
+        JsonNode node = parser.readValueAsTree();
+        JsonNode cents = node.path("minorUnits");
+        if (!cents.isIntegralNumber() || !cents.canConvertToLong()
+                || !"USD".equals(node.path("ccy").textValue())) {
+            return context.reportInputMismatch(Money.class, "Expected long minorUnits and ccy USD");
+        }
+        return new Money(BigDecimal.valueOf(cents.longValue(), 2), Currency.getInstance("USD"));
+    }
+};
+SimpleModule externalMoney = new SimpleModule("external-money");
+externalMoney.addSerializer(Money.class, centsWriter);
+externalMoney.addDeserializer(Money.class, centsReader);
+externalMoney.addAbstractTypeMapping(Shape.class, Circle.class);
+
+ObjectMapper first = new ObjectMapper().registerModule(externalMoney);
+ObjectMapper second = new ObjectMapper();
+Money original = new Money(new BigDecimal("19.90"), Currency.getInstance("USD"));
+String external = first.writeValueAsString(original);
+Money restored = first.readValue(external, Money.class);
+Shape shape = first.readValue("{\"radius\":5}", Shape.class);
+String standard = second.writeValueAsString(original);
 ```
+
+У `first` документ содержит числовое `minorUnits: 1990` и строковое `ccy: "USD"`. `restored.equals(original)` возвращает `true`, а `restored.amount().scale()` равен 2. Параметр `2` в `BigDecimal.valueOf` восстанавливает scale независимо от числа завершающих нулей. Связь абстрактных типов позволяет получить `Circle(5)` без маркера типа. У `second` документ имеет штатную форму `{"amount":19.90,"currency":"USD"}`. Mapper читает эту форму обратно, а при чтении объекта с `radius` как `Shape` сообщает, что абстрактный тип создать нельзя.
+
+Для контроля оставь у нового mapper тот же `centsWriter` и ту же связь Shape с Circle, но убери регистрацию `centsReader`. Запись Money и чтение Circle сохранятся. Чтение внешней схемы Money со штатными настройками даст `UnrecognizedPropertyException` на `minorUnits`, потому что стандартный reader ожидает компоненты record `amount` и `currency`. На схеме Q18–Q19 штатный reader, напротив, уже умеет преобразовать строку `"19.90"` в объявленный `BigDecimal` со scale 2. Потребность в отдельном reader определяется входным форматом.
 
 В Jackson 2 доступны готовые `JavaTimeModule`, `Jdk8Module`, `ParameterNamesModule` и `KotlinModule`; `findAndRegisterModules()` ищет через `ServiceLoader` доступные модули, которые объявили себя провайдерами. В Jackson 3 поддержка основных типов Java 8 встроена, поэтому зависимости и регистрацию этих модулей при миграции пересматривают. Для своих расширений в Jackson 3 используют `JacksonModule` и `JsonMapper.builder().addModule(...)`.
 
@@ -919,7 +982,7 @@ try (JsonParser p = mapper.getFactory().createParser(input)) {
 }
 ```
 
-Для двух элементов из условия обработчик получит `User(7)`, затем `User(8)`. Проверка хвоста применяется ко всему массиву. Внутри массива reader читает лишь один объект, поэтому следующий элемент или `END_ARRAY` допустимы. Оборванный JSON даёт ошибку. Уже обработанные элементы требуют отдельного контракта на повтор или откат.
+Для двух элементов из условия обработчик получит `User(7)`, затем `User(8)`. После `START_ARRAY` цикл читает первый объект и вызывает `process` для 7, затем повторяет шаг для 8. Только после `END_ARRAY` и проверки конца входа документ принят. Если поток оборвётся сразу после первого объекта, `process` для 7 уже выполнен, а чтение следующего токена завершится ошибкой. Внутри массива reader читает лишь один объект, поэтому следующий элемент или `END_ARRAY` допустимы. Оборванный JSON даёт ошибку. Уже обработанные элементы требуют отдельного контракта на повтор или откат.
 
 <a id="q27"></a>
 ## Q27. Что такое Tree Model (`JsonNode`)?
@@ -945,7 +1008,7 @@ ObjectNode obj = mapper.createObjectNode()
 obj.putArray("items").add(1).add(2).add(3);
 ```
 
-Для отсутствующего `name` вызов `get` возвращает Java `null`, а `path` возвращает `MissingNode`. В примере `name` будет `"unknown"`; цикл напечатает `java` и `json`. При явном JSON `null` оба вызова возвращают `NullNode`.
+Для отсутствующего `name` вызов `get` возвращает Java `null`, а `path` возвращает `MissingNode`. В примере `name` будет `"unknown"`; цикл напечатает `java` и `json`. При явном JSON `null` оба вызова возвращают `NullNode`. Если добавить только `"name":null` в объект `user`, то `root.path("user").path("name").isNull()` станет `true`, а `asText("unknown")` по-прежнему вернёт `"unknown"`.
 
 <a id="q28"></a>
 ## Q28. Как настроить `ObjectMapper` в Spring Boot?
@@ -1003,7 +1066,25 @@ public ObjectMapper objectMapper() {
 
 **Для Boot 3.5:** `Jackson2ObjectMapperBuilderCustomizer` дополняет builder автонастроенного mapper без полной замены bean. При собственном `@Bean ObjectMapper` Boot отступает от создания своего mapper, и его настройки/регистрацию модулей нужно проверить отдельно.
 
-**Для Spring Boot 4 с Jackson 3:** по умолчанию автоконфигурируется `JsonMapper`; для точечной донастройки используется `JsonMapperBuilderCustomizer`. Старый `Jackson2ObjectMapperBuilderCustomizer` относится к временной поддержке Jackson 2 и помечен deprecated. Порядок проверок при миграции приведён в Q32. [Boot 3.5](https://docs.spring.io/spring-boot/3.5/how-to/spring-mvc.html#howto.spring-mvc.customize-jackson-objectmapper) · [Boot 4.1](https://docs.spring.io/spring-boot/4.1/how-to/spring-mvc.html)
+**Для Spring Boot 4 с Jackson 3:** по умолчанию автоконфигурируется `JsonMapper`; для точечной донастройки используется `JsonMapperBuilderCustomizer`. Старый `Jackson2ObjectMapperBuilderCustomizer` относится к временной поддержке Jackson 2 и помечен deprecated. Порядок проверок при миграции приведён в Q32. Один и тот же вариант настройки отступов через Java имеет такой вид в каждом стеке.
+
+```java
+// Boot 3.5, SerializationFeature из com.fasterxml.jackson.databind
+@Bean
+Jackson2ObjectMapperBuilderCustomizer indentJackson2() {
+    return builder -> builder.featuresToEnable(SerializationFeature.INDENT_OUTPUT);
+}
+```
+
+```java
+// Boot 4.1, SerializationFeature из tools.jackson.databind
+@Bean
+JsonMapperBuilderCustomizer indentJackson3() {
+    return builder -> builder.enable(SerializationFeature.INDENT_OUTPUT);
+}
+```
+
+Поправка проверяется по телу ответа реального MVC-конвертера. Оба callback настраивают builder соответствующего стека. [Boot 3.5](https://docs.spring.io/spring-boot/3.5/how-to/spring-mvc.html#howto.spring-mvc.customize-jackson-objectmapper) · [Boot 4.1](https://docs.spring.io/spring-boot/4.1/how-to/spring-mvc.html)
 
 <a id="q29"></a>
 ## Q29. Что такое `@JsonView` и когда его использовать?
