@@ -465,15 +465,18 @@ class UserController {
 ## Q11. Как обрабатывать исключения в Kotlin Spring приложении?
 
 ```text
-Spring MVC 6.2.19, два @RestController. При GET /users/99 сервис
-бросает UserNotFoundException, у которого message может быть null.
-При POST /users корректный JSON нарушает ограничение DTO: используется
-@Valid @RequestBody, без BindingResult и ограничений на других параметрах.
-Нужны единая структура ответа, 404 и 400, диспетчеризация по типу
-исключения средствами MVC и отсутствие try/catch в контроллерах.
+Spring MVC 6.2.19, два @RestController, провайдер Jakarta Validation
+подключён. При GET /users/99 сервис бросает UserNotFoundException
+с message == null. При POST /users тело {"name":""} успешно прочитано
+в DTO, но нарушает ограничение имени. Используется @Valid @RequestBody,
+без BindingResult и ограничений на других параметрах.
+Для GET нужен 404, для POST 400. Формат ошибок общий.
+MVC должен сам выбрать отдельный метод для каждого типа исключения
+по объявленным типам. В обработчиках нет ручного ветвления по типу,
+в контроллерах нет try/catch.
 ```
 
-Вынесите общий формат ответа в `@RestControllerAdvice`, а обработчики разделите по типу. При пустом `message` используйте сообщение по умолчанию. Для ошибок DTO можно сохранить несколько нарушений одного поля через `groupBy`.
+Вынесите общий формат ответа в `@RestControllerAdvice`, а обработчики разделите по типу. При `message == null` используйте сообщение по умолчанию. Оператор `?:` сохраняет пустую строку. Для ошибок DTO можно сохранить несколько нарушений одного поля через `groupBy`.
 
 ```kotlin
 import java.time.Instant
@@ -533,7 +536,7 @@ fun describe(request: ServerHttpRequest): List<String> {
 Какой результат получим для одного экземпляра запроса и почему?
 ```
 
-Расширение выбирается по объявленному типу выражения. Здесь `describe(...)` вернёт `["http", "server"]`, хотя обе ссылки указывают на один объект. Функция верхнего уровня представлена на JVM статическим методом с получателем в первом параметре. Если у самого типа есть подходящий метод с такой же сигнатурой, при вызове приоритет у члена типа.
+Расширение выбирается по статическому типу выражения в точке вызова, включая уточнение типа через smart cast. Здесь `describe(...)` вернёт `["http", "server"]`, хотя обе ссылки указывают на один объект. Функция верхнего уровня представлена на JVM статическим методом с получателем в первом параметре. Если у самого типа есть подходящий метод с такой же сигнатурой, при вызове приоритет у члена типа.
 
 ```kotlin
 import java.util.Optional
@@ -556,13 +559,15 @@ fun <T : Any> Mono<T>.logOnError(tag: String): Mono<T> =
 
 ```text
 Spring Security 6.5.11, два отдельных приложения: MVC и WebFlux.
-Оба являются JWT resource server, декодеры настроены. GET /api/me
-доступен только после аутентификации. Контроллеру нужен Jwt principal,
-а сервису WebFlux внутри suspend-вызова нужна та же Authentication.
-Какие DSL, типы цепочек и способы чтения контекста подходят?
+Оба являются JWT resource server со стандартным JWT-конвертером
+и настроенными декодерами. GET /api/me требует аутентификации.
+Контроллеру нужен Jwt principal. В WebFlux suspend-контроллер напрямую
+вызывает suspend-сервис в корутине этого запроса. Мост к Reactor
+подключён. Сервису нужна та же Authentication после приостановки.
+Какие DSL, типы цепочек и способы получения principal и контекста подходят?
 ```
 
-Kotlin DSL настраивает объект безопасности. Чтобы зарегистрировать цепочку, вызовите `build()`. У MVC это `HttpSecurity` и `SecurityFilterChain`, у WebFlux это `ServerHttpSecurity` и `SecurityWebFilterChain`. Импорты оператора `invoke` различаются.
+В Spring Security 6.5.11 MVC DSL настраивает `HttpSecurity`. Вызов `http.build()` возвращает `SecurityFilterChain`. В WebFlux блок `http { ... }` сам строит и возвращает `SecurityWebFilterChain` из `ServerHttpSecurity`. Верните результат блока. Повторный вызов `build()` на том же объекте вызовет ошибку. Импорты оператора `invoke` различаются.
 
 ```kotlin
 // MVC, отдельное приложение
@@ -571,7 +576,11 @@ import org.springframework.context.annotation.Configuration
 import org.springframework.security.config.annotation.web.builders.HttpSecurity
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity
 import org.springframework.security.config.annotation.web.invoke
+import org.springframework.security.core.annotation.AuthenticationPrincipal
+import org.springframework.security.oauth2.jwt.Jwt
 import org.springframework.security.web.SecurityFilterChain
+import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.RestController
 
 @Configuration(proxyBeanMethods = false)
 @EnableWebSecurity
@@ -589,24 +598,36 @@ class ServletSecurity {
         return http.build()
     }
 }
+
+@RestController
+class ServletMeController {
+    @GetMapping("/api/me")
+    fun me(@AuthenticationPrincipal jwt: Jwt): String = jwt.subject
+}
 ```
 
 ```kotlin
 // WebFlux, отдельное приложение
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.reactor.awaitSingle
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.security.config.annotation.web.reactive.EnableWebFluxSecurity
 import org.springframework.security.config.web.server.ServerHttpSecurity
 import org.springframework.security.config.web.server.invoke
+import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.security.core.context.ReactiveSecurityContextHolder
+import org.springframework.security.oauth2.jwt.Jwt
 import org.springframework.security.web.server.SecurityWebFilterChain
+import org.springframework.stereotype.Service
+import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.RestController
 
 @Configuration(proxyBeanMethods = false)
 @EnableWebFluxSecurity
 class ReactiveSecurity {
     @Bean
-    fun chain(http: ServerHttpSecurity): SecurityWebFilterChain {
+    fun chain(http: ServerHttpSecurity): SecurityWebFilterChain =
         http {
             authorizeExchange {
                 authorize("/api/public/**", permitAll)
@@ -614,19 +635,29 @@ class ReactiveSecurity {
             }
             oauth2ResourceServer { jwt { } }
         }
-        return http.build()
+}
+
+@Service
+class CurrentUserService {
+    suspend fun authenticatedName(): String {
+        delay(10)
+        return ReactiveSecurityContextHolder.getContext().awaitSingle().authentication.name
     }
 }
 
-suspend fun authenticatedName(): String =
-    ReactiveSecurityContextHolder.getContext().awaitSingle().authentication.name
+@RestController
+class ReactiveMeController(private val currentUser: CurrentUserService) {
+    @GetMapping("/api/me")
+    suspend fun me(@AuthenticationPrincipal jwt: Jwt): String =
+        "${jwt.subject}:${currentUser.authenticatedName()}"
+}
 ```
 
-В обоих контроллерах используйте `@AuthenticationPrincipal jwt: Jwt`, если principal в данной цепочке действительно `Jwt`. При стандартном JWT-конвертере `authentication.name` соответствует `sub`. Роли из произвольного JWT claim сами не превращаются в `ROLE_ADMIN`. Если контракт использует такой claim, настройте преобразование authorities.
+В обоих приложениях запрос без токена к `GET /api/me` получает 401. С действительным JWT, у которого `sub = "u-42"`, MVC возвращает `u-42`, а WebFlux возвращает `u-42:u-42`. Первое значение в ответе WebFlux получено из аргумента контроллера, второе из `Authentication` после `delay`. При стандартном JWT-конвертере principal имеет тип `Jwt`, а `authentication.name` берётся из `sub`. Для ролей из произвольного claim, например для `ROLE_ADMIN`, нужно настроить преобразование authorities.
 
-В синхронном MVC стандартный `SecurityContextHolder` хранит контекст в `ThreadLocal`. При реактивном выполнении `ReactiveSecurityContextHolder` читает Reactor Context подписки. Корутина, вызванная WebFlux с корутинным мостом, может читать его после приостановки. Для сценария без гарантированной аутентификации учитывайте пустой контекст, например через `awaitSingleOrNull()`. Чтение bearer-токена, аутентификация и авторизация остаются обязанностью настроенной цепочки.
+В синхронном MVC стандартный `SecurityContextHolder` хранит контекст в `ThreadLocal`. Доступ к его значению после смены потока требует отдельного переноса. В WebFlux `ReactiveSecurityContextHolder` читает Reactor Context подписки. Адаптер `kotlinx-coroutines-reactor` делает его доступным в корутине запроса и передаёт при подписке из `awaitSingle()`. Обычная приостановка сохраняет контекст корутины независимо от потока возобновления. Это относится к связанному с запросом вызову сервиса. На публичном маршруте контекст может отсутствовать или содержать анонимную аутентификацию. `awaitSingleOrNull()` позволяет обработать отсутствие контекста, а тип principal проверяется отдельно. Чтение bearer-токена, аутентификация и авторизация остаются обязанностью цепочки безопасности.
 
-[Spring Security 6.5, Servlet Kotlin DSL](https://docs.spring.io/spring-security/reference/6.5/servlet/configuration/kotlin.html), [WebFlux Security](https://docs.spring.io/spring-security/reference/6.5/reactive/configuration/webflux.html).
+[Spring Security 6.5, Servlet Kotlin DSL](https://docs.spring.io/spring-security/reference/6.5/servlet/configuration/kotlin.html), [WebFlux Security](https://docs.spring.io/spring-security/reference/6.5/reactive/configuration/webflux.html), [JWT в WebFlux](https://docs.spring.io/spring-security/reference/6.5/reactive/oauth2/resource-server/jwt.html), [Spring Framework 6.2.19, корутины](https://github.com/spring-projects/spring-framework/blob/v6.2.19/framework-docs/modules/ROOT/pages/languages/kotlin/coroutines.adoc).
 
 ## Q14. Какие типичные ошибки при использовании Kotlin + Spring?
 
