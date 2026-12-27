@@ -461,7 +461,8 @@ val String.lastChar: Char
 
 **Важные нюансы** (часто спрашивают на собеседовании):
 
-1. **Разрешаются статически** — выбор функции делается по объявленному типу переменной на этапе компиляции, а не по фактическому типу объекта в рантайме. Это принципиальное отличие от обычных (виртуальных) методов, и именно здесь чаще всего ошибаются:
+1. **Разрешаются статически.** Компилятор выбирает расширение по статическому типу выражения в точке вызова, с учётом smart cast. После проверки `is Circle` внутри ветви статический тип стабильного `shape` позволяет выбрать расширение для `Circle`. [Smart casts](https://kotlinlang.org/docs/typecasts.html#smart-casts).
+
 ```kotlin
 open class Shape
 class Circle : Shape()
@@ -469,8 +470,13 @@ class Circle : Shape()
 fun Shape.name() = "Shape"
 fun Circle.name() = "Circle"
 
-val shape: Shape = Circle()
-println(shape.name()) // "Shape" — не "Circle"!
+fun main() {
+    val shape: Shape = Circle()
+    println(shape.name()) // Shape
+    if (shape is Circle) {
+        println(shape.name()) // Circle
+    }
+}
 ```
 
 2. Расширение само по себе не даёт прав доступа к закрытым членам receiver. Права определяет место объявления.
@@ -1798,40 +1804,43 @@ fun main() = runBlocking {
 
 ## Q38. (!) Какая польза от `@JvmStatic`, `@JvmOverloads` и `@JvmField`?
 
-```text
-Kotlin/JVM. У Config есть companion-фабрика make(), свойство VERSION: String
-со стандартным getter и backing field в том же companion и метод connect(host: String, port: Int = 8080).
-Java-клиенту нужны Config.make(), Config.VERSION как поле и connect("host")
-без ручных мостов. Какие объявления надо аннотировать и что станет доступно?
+```kotlin
+// Kotlin/JVM 2.4.10
+class Config {
+    companion object {
+        public val VERSION: String = "1.0"
+        fun make(): Config = Config()
+    }
+
+    fun connect(host: String, port: Int = 8080): String = "$host:$port"
+}
+
+// Java-клиенту нужны Config.make(), Config.VERSION как поле
+// и вызовы connect("host") и connect("host", 443) на экземпляре.
+// Какие объявления нужно аннотировать? Ручные мосты добавлять нельзя.
 ```
 
-**Разбор примера.** `@JvmStatic` ставится на `make`, `@JvmField` на `VERSION` с backing field и стандартным getter, `@JvmOverloads` на `connect`. Java получает статический метод и поле, а у экземпляра две сигнатуры `connect(String, int)` и `connect(String)`. Метод на companion сохраняется.
+**Разбор примера.** `@JvmStatic` на `make` добавляет статический метод `Config.make()` и сохраняет `Config.Companion.make()`. Для обычного публичного `val VERSION` с backing field подходит `@JvmField`. Java получает `public static final String VERSION`. `@JvmOverloads` на `connect` сохраняет `connect(String, int)` и добавляет `connect(String)`, который передаёт порт `8080`.
 
-Эти аннотации управляют Java API, который Kotlin-компилятор выдаёт на JVM. У них разные задачи:
-
-| Аннотация | Польза для Java | Важная граница |
+| Аннотация | Что увидит Java | Где действует |
 |---|---|---|
-| `@JvmStatic` на функции companion | Добавляет static-метод внешнего класса | Метод companion остаётся доступным; это не создание companion object |
-| `@JvmOverloads` | Генерирует перегрузки, подставляющие default-значения | Java вызывает конкретные сигнатуры, а не Kotlin named/default arguments |
-| `@JvmField` | Открывает свойство как поле без сгенерированных getter/setter | В companion поле static; в обычном экземпляре оно не становится static только от аннотации |
+| `@JvmStatic` | Статический метод или статический аксессор свойства | В примере метод добавляется во внешний класс, метод companion сохраняется |
+| `@JvmOverloads` | Перегрузки с подстановкой значений по умолчанию | Java вызывает конкретную сигнатуру, обязательные параметры остаются |
+| `@JvmField` | Поле без сгенерированных getter/setter | У companion поле статическое, а у обычного свойства экземпляра оно принадлежит экземпляру |
 
 ```kotlin
 // Config.kt
 class Config {
     companion object {
-        @JvmStatic
-        fun createDefault() = Config()
-
         @JvmField
-        val VERSION = "1.0"
+        public val VERSION: String = "1.0"
+
+        @JvmStatic
+        fun make(): Config = Config()
     }
 
     @JvmOverloads
-    fun connect(
-        host: String = "localhost",
-        port: Int = 8080,
-        ssl: Boolean = false
-    ): String = "$host:$port:$ssl"
+    fun connect(host: String, port: Int = 8080): String = "$host:$port"
 }
 ```
 
@@ -1839,19 +1848,17 @@ class Config {
 // JavaClient.java
 public class JavaClient {
     public static void main(String[] args) {
-        Config config = Config.createDefault();
-        System.out.println(Config.VERSION);
-        System.out.println(config.connect());
-        System.out.println(config.connect("api.example.test"));
-        System.out.println(config.connect("api.example.test", 443));
-        System.out.println(config.connect("api.example.test", 443, true));
+        Config config = Config.make();
+        System.out.println(Config.VERSION);             // 1.0
+        System.out.println(config.connect("host"));     // host:8080
+        System.out.println(config.connect("host", 443)); // host:443
     }
 }
 ```
 
-В этом примере получаются `connect()`, `connect(String)`, `connect(String, int)` и полная сигнатура с тремя параметрами. Аннотация не генерирует все возможные комбинации пропущенных аргументов. Без `@JvmStatic` фабрика была бы доступна как `Config.Companion.createDefault()`. С аннотацией этот путь тоже сохраняется. Без `@JvmField` обычный companion getter имел бы вид `Config.Companion.getVERSION()`.
+У `VERSION` без `@JvmField` доступен getter `Config.Companion.getVERSION()`. Аннотация `@JvmStatic` на этом свойстве добавила бы `Config.getVERSION()`. Для прямого доступа к полю нужно свойство с backing field, которое допускает `@JvmField`. Аннотацию нельзя поставить на `private`, `open`, `override`, `const` или делегированное свойство. Один из примеров запрета: companion реализует интерфейс с `val VERSION` и объявляет `override val VERSION: String = "1.0"`.
 
-`@JvmField` требует backing field и не применяется к private, open/override, const или delegated property. Для конструктора, у которого все параметры имеют defaults, Kotlin/JVM может предоставить public zero-argument constructor и без `@JvmOverloads`; правило «из Java только полная сигнатура без аннотации» нужно ограничивать обычными методами. [Calling Kotlin from Java](https://kotlinlang.org/docs/java-to-kotlin-interop.html), [JvmStatic](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.jvm/-jvm-static/), [JvmOverloads](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.jvm/-jvm-overloads/), [JvmField](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.jvm/-jvm-field/).
+`@JvmOverloads` последовательно убирает параметры со значением по умолчанию справа налево, оставляя обязательные параметры на месте. Например, для `fun connect(host: String = "localhost", port: Int, ssl: Boolean = false)` добавятся `connect(String, int)` и `connect(int)`. Вызов `connect(443)` использует `"localhost"` и `false`. Перегрузка `connect(int, boolean)` не появится. При значениях по умолчанию у всех трёх параметров появятся `connect(String, int)`, `connect(String)` и `connect()` в дополнение к полной сигнатуре. У класса, все параметры первичного конструктора которого имеют значения по умолчанию, Kotlin/JVM может предоставить публичный конструктор без параметров и без этой аннотации. [Calling Kotlin from Java](https://kotlinlang.org/docs/java-to-kotlin-interop.html), [JvmStatic](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.jvm/-jvm-static/), [JvmOverloads](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.jvm/-jvm-overloads/), [JvmField](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.jvm/-jvm-field/).
 
 ## Q39. Что такое плагины `allOpen` и `noArg`?
 
