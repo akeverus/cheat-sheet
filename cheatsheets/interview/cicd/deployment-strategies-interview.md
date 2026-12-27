@@ -667,7 +667,7 @@ spec:
 
 ## Q10. (!) Что такое deployment pipeline и какие этапы в него входят?
 
-**Deployment pipeline** — это автоматизированная цепочка этапов, проводящая изменение от коммита до продакшена. Центральный принцип — **build once, deploy many**: артефакт (образ с тегом по git SHA) собирается ровно один раз, а дальше один и тот же неизменный артефакт промотируется по окружениям. Так вы тестируете и катите в прод *именно тот бинарник*, что прошёл проверки, а не пересобранную копию, которая теоретически может отличаться.
+**Deployment pipeline** проводит изменение от коммита до продакшена через сборку и проверки. Принцип **build once, deploy many** означает, что CI один раз публикует образ, фиксирует digest и продвигает этот же digest через окружения. Тег с Git SHA или SemVer подходит как идентификатор образа, если реестр технически запрещает переназначать его. Сама схема именования такой защиты не даёт.
 
 ```mermaid
 graph LR
@@ -691,27 +691,25 @@ graph LR
     style DP fill:#3498db,color:#fff
 ```
 
-Раз артефакт неизменен, то всё, что различается между окружениями, выносят наружу: конфигурация, переменные и секреты подставляются по окружению, а образ остаётся тем же. Этапы выстраивают по принципу «fail fast» — самые быстрые и дешёвые проверки (unit-тесты) идут первыми, дорогие (e2e, ручной approval) — ближе к проду. Подробнее о проектировании пайплайнов — в [вопросах по CI/CD пайплайнам](pipeline-design-interview.md).
+Окружение подставляет свои параметры, секреты и адреса хранилищ. Общий образ фиксирует состав поставки, а конфигурация и данные остаются самостоятельными входами. По принципу **fail fast** быстрые unit-тесты идут первыми, а дорогие E2E-проверки и ручной approval ближе к проду. Подробнее в [вопросах по CI/CD пайплайнам](pipeline-design-interview.md).
 
-**Практика:** один и тот же образ (`myapp:${GIT_SHA}` или semver) промотировать по окружениям; конфигурация — `ConfigMap / Secrets` по окружению. После деплоя в prod — этап проверки метрик (error rate, latency); при деградации — автоматический rollback (`Flagger`, `Argo Rollouts`) или алерт.
+**Практика.** Запишите `registry.example.com/myapp@sha256:…` в манифесты staging и prod. Храните настройки окружения в своих ConfigMap и Secrets и отдельно учитывайте состояние данных при проверке и откате. После production-деплоя проверьте долю ошибок и latency. При деградации настройте алерт или автоматический откат через Flagger либо Argo Rollouts. [Kubernetes: имена образов, теги и digest](https://kubernetes.io/docs/concepts/containers/images/#image-names).
 
 ## Q11. Что такое immutable deployment и чем он лучше in-place update?
 
-**Immutable deployment** — это деплой, при котором работающий сервер или контейнер никогда не правят «на месте»: новая версия — это всегда новый образ или инстанс, а старый целиком уничтожается. Противоположность — **in-place update**, когда код и конфигурацию обновляют на том же инстансе (зашли по SSH, подменили jar, перезапустили).
+При **immutable deployment** новую версию выкатывают заменой экземпляров. При **in-place update** код или настройки обновляют на действующем экземпляре, например подменяют JAR и перезапускают процесс.
 
-Преимущество immutable вытекает из одной идеи: **раз инстанс никто не трогает руками, его состояние полностью определяется образом**. Отсюда предсказуемость, простой откат и отсутствие «дрейфа конфигурации» — расхождения между серверами, которое накапливается, когда их годами правят по отдельности.
+Digest позволяет воспроизвести содержимое образа. Ссылка по тегу даёт ту же гарантию, когда реестр запрещает переназначение тега. Согласованная замена экземпляров уменьшает дрейф от ручных правок. Состояние работающего сервиса также зависит от ConfigMap, Secrets, переменных окружения, томов и внешних данных. Например, два пода с одним digest и разными ConfigMap могут обращаться к разным БД.
 
 | Характеристика | Immutable | In-place |
 |---|---|---|
-| Предсказуемость | Высокая (образ = артефакт) | Низкая (дрейф конфигурации) |
-| Откат | Развернуть предыдущий образ | Сложно воспроизвести |
-| Одинаковость инстансов | Гарантирована | Может расходиться |
-| Скорость деплоя | Зависит от образа | Быстрее (замена файлов) |
-| Аудит | Полный (тег образа → версия кода) | Сложно отследить |
+| Предсказуемость | Образ и конфигурацию можно закрепить отдельно | Результат зависит от предыдущего состояния экземпляра |
+| Откат | Вернуть проверенный образ и совместимую конфигурацию | Восстановить изменённые файлы и настройки |
+| Одинаковость инстансов | Один digest фиксирует содержимое образа | Локальные модификации могут расходиться |
+| Скорость деплоя | Зависит от загрузки образа и запуска | Зависит от обновления файлов и перезапуска |
+| Аудит | Digest можно связать со сборкой, конфигурацию с её ревизией | Нужен учёт изменений на каждом экземпляре |
 
-В [Kubernetes](../devops/kubernetes-interview.md) деплой по сути immutable: при обновлении образа создаются новые поды с новым образом, старые удаляются; конфигурация инжектируется через `ConfigMap / Secrets`, не меняя образ. Откат — `kubectl rollout undo`.
-
-**Практика:** не менять образ «на месте» (не exec в под и не заменять бинарник); конфигурация только через `ConfigMap / Secrets` или переменные при старте. Образ собирать в CI из кода; тег образа = версия для трассируемости и отката.
+В [Kubernetes](../devops/kubernetes-interview.md) обновление образа в шаблоне Deployment создаёт новые поды. `kubectl rollout undo` возвращает прежнюю ревизию шаблона, а содержимое ConfigMap, томов и БД управляется отдельно. Для воспроизводимого возврата закрепляйте версии конфигурации и проверяйте совместимость с текущими данными. [Kubernetes: образы](https://kubernetes.io/docs/concepts/containers/images/#image-names) · [Kubernetes: откат Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-back-a-deployment).
 
 ## Q12. Как организовать деплой в несколько окружений (dev, staging, prod)?
 
@@ -783,29 +781,30 @@ flowchart LR
 
 ```mermaid
 sequenceDiagram
-    participant CI as CI/CD Pipeline
+    participant CI as Пайплайн
     participant DB as База данных
     participant V1 as Приложение v1
     participant V2 as Приложение v2
-    
-    Note over CI: Шаг 1: backward-compatible миграция
-    CI->>DB: ALTER TABLE ADD COLUMN new_col (nullable)
-    Note over DB: v1 и v2 могут работать с этой схемой
-    
-    Note over CI: Шаг 2: Rolling Update
-    CI->>V2: Деплой v2 (использует new_col)
-    V1->>DB: Работает (игнорирует new_col)
-    V2->>DB: Работает (использует new_col)
-    
-    Note over CI: Шаг 3: cleanup миграция (следующий релиз)
-    CI->>DB: ALTER TABLE DROP COLUMN old_col
+
+    CI->>DB: Expand: добавить nullable new_col
+    CI->>DB: Включить синхронизацию колонок при записи
+    V1->>DB: Запись old_col, БД заполняет new_col в той же транзакции
+    CI->>DB: Backfill из текущего old_col под блокировками строк
+    CI->>DB: Сверить заполнение и эквивалентность колонок
+    CI->>V2: Переключить чтение на new_col
+    Note over V1,V2: В период перекрытия обе версии сохраняют совместимую запись
+    Note over CI,DB: Дождаться ухода старых читателей и окончания окна возврата
+    CI->>DB: Перевести запись на new_col через совместимый переход
+    CI->>DB: Удалить old_col после ухода всех обращений к ней
 ```
 
 **Подходы:**
 1. **Backward-compatible миграции** — изменение схемы устроено так, что и старая, и новая версия приложения работают с ней; сначала применяют миграцию, потом катят код. Самый безопасный вариант.
 2. **Миграция в момент деплоя** (на старте приложения) — проще, но рискованнее: при откате кода схема уже изменена, и нужны обратные миграции.
 
-**Expand-contract pattern** — каноничный способ сделать даже «опасное» изменение совместимым, разбив его на релизы: *expand* (добавить новый столбец/таблицу, ничего не ломая) → мигрировать данные → переключить код → *contract* (удалить старое только в следующем релизе, когда старой версии в проде уже нет). Так на каждом шаге схема совместима с обеими версиями кода.
+**Expand-contract.** Пока действует окно возврата, `old_col` остаётся источником значения при записи. В этом примере обе версии пишут в неё, а триггер БД вычисляет `new_col` при каждой вставке и изменении `old_col` в той же транзакции. Так покрываются и старые экземпляры v1. Backfill читает текущую версию каждой строки под блокировкой и применяет то же преобразование. Если v1 меняет 7 на 9 до backfill, заполняется 9. Если запись пришла после backfill, триггер тоже приводит обе колонки к 9.
+
+Добавление колонки само по себе оставит прежнюю строку в состоянии `old_col=7, new_col=NULL`. Сверьте заполнение и эквивалентность до переключения чтения. Поддерживайте совместимую запись после переключения, пока могут оставаться старые читатели или понадобиться откат к v1. Для перехода без паузы записи в этом примере значения эквивалентны. Когда возврат к v1 больше не нужен, триггер временно принимает изменения из любой одной колонки и заполняет другую в той же транзакции. Это позволяет поочерёдно переключить писателей на `new_col` и соблюдать старые ограничения до их удаления. Когда все обращения к `old_col` исчезли, удалите её и триггер одной миграцией. [PostgreSQL 18: блокировки строк](https://www.postgresql.org/docs/18/explicit-locking.html#LOCKING-ROWS) · [PostgreSQL 18: поведение триггеров](https://www.postgresql.org/docs/18/trigger-definition.html).
 
 **Рекомендация:** миграции писать идемпотентными (`IF NOT EXISTS`) и отдельно тестировать откат схемы, а не только накат.
 
@@ -1302,7 +1301,9 @@ spec:
 
 В namespace уже есть Service `redis`. Образ также включает Actuator и публикует readiness на указанном пути. Pod B загружает действующую сессию из Redis по ID из cookie. При завершении kubelet доставляет `SIGTERM` процессу приложения, который должен получать сигналы напрямую или через корректный entrypoint. Spring Boot дослуживает активные запросы в пределах настроенной фазы, а общий бюджет пода остаётся отдельной границей. [Kubernetes Deployment API](https://kubernetes.io/docs/reference/kubernetes-api/apps/deployment-v1/) · [Spring Boot 3.5: Spring Session](https://docs.spring.io/spring-boot/3.5/reference/web/spring-session.html) · [Spring Boot 3.5: Graceful Shutdown](https://docs.spring.io/spring-boot/3.5/reference/web/graceful-shutdown.html).
 
-Отдельные случаи требуют аккуратного завершения. При **leader election** уходящий под должен явно передать лидерство, иначе кластер потеряет время на перевыборы. Для **`Kafka` consumer group** под обязан корректно отработать `SIGTERM`: выйти из группы, закоммитить офсеты и только потом завершиться — иначе после ребаланса часть сообщений обработается повторно.
+При **leader election** уходящий экземпляр перестаёт работать лидером и освобождает лидерство согласно протоколу приложения. Для **Kafka consumer group** при `SIGTERM` отключите выдачу новых записей обработчикам, например через `pause` назначенных партиций. С отключённым auto commit дождитесь обработки в пределах бюджета остановки и поддерживайте `poll` на потоке consumer, чтобы соблюдать интервал опроса. Если в это время назначились новые партиции, обработку для них тоже не начинайте. Пока партиция ещё принадлежит этому consumer, сохраните через `commitSync` позицию следующей записи после непрерывно обработанного префикса. Затем вызовите `close`.
+
+Например, если для партиции обработано всё по offset 41 включительно, а 42 ещё в работе, сохраните 42. При потере партиции или ошибке commit новый владелец начнёт с последней сохранённой позиции. Авария между внешним эффектом записи 41 и успешным commit может привести к повтору эффекта. Обработчику с внешней записью нужен идемпотентный эффект, например уникальный ID события в той же транзакции, что и изменение данных. [Kafka 3.9: KafkaConsumer и ручной commit](https://kafka.apache.org/39/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html) · [Kafka 3.9: CommitFailedException](https://kafka.apache.org/39/javadoc/org/apache/kafka/clients/consumer/CommitFailedException.html).
 
 ## Q28. Что такое backward/forward compatibility при деплое API?
 
@@ -1342,7 +1343,9 @@ sequenceDiagram
 
 ## Q29. Как деплой связан с feature toggles и экспериментированием?
 
-**Feature toggles** (они же feature flags) позволяют включать и выключать функциональность без нового деплоя. Главное следствие — **деплой и релиз перестают быть одним событием**: код едет в прод за выключенным флагом и никого не задевает, а собственно «релиз» — это отдельное действие, включение флага, которое можно сделать в удобный момент, для части пользователей и мгновенно отменить.
+**Feature toggles** позволяют управлять доступностью функции без нового деплоя. Код можно выкатить с выключенным флагом, а затем открыть новую ветку для части пользователей. Возврат к старой ветке вступает в силу после обновления конфигурации флага в SDK.
+
+В исходном контроллере найдите событие, которое пишется до вызова обработчика, и проследите, что произойдёт при исключении из `process`.
 
 ```java
 // Интеграция с Unleash (open-source feature toggle)
@@ -1378,7 +1381,27 @@ public ResponseEntity<?> checkout(@RequestBody CheckoutRequest request,
 }
 ```
 
-Эндпоинт доступен авторизованным пользователям допустимой аудитории. Аккаунт берётся из доверенного контекста аутентификации. Для фиксированного эксперимента SDK назначает вариант по стабильному идентификатору, а аналитика учитывает обе группы. К событию экспозиции привязывают итог checkout в заданном окне. При измерении конверсии по пользователям повторные экспозиции дедуплицируют по пользователю и эксперименту. При инциденте флаг можно выключить в UI, эффект наступит после получения обновления SDK. [Unleash, stickiness](https://docs.getunleash.io/concepts/stickiness) · [RFC 9110, семантика POST](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.3).
+Если `process` бросит исключение до выдачи, вызов `recordExposure` уже записан. В исправленном контроллере это событие называется назначением. Сервис оценки флага остаётся тем же.
+
+```java
+@PostMapping("/checkout")
+public ResponseEntity<?> checkout(@RequestBody CheckoutRequest request,
+                                  @AuthenticationPrincipal AccountPrincipal principal) {
+    String accountId = principal.accountId();
+    UnleashContext context = UnleashContext.builder().userId(accountId).build();
+    boolean variantB = featureToggleService.isEnabled("new-checkout", context);
+    experimentMetrics.recordAssignment("new-checkout", accountId, variantB ? "B" : "A");
+
+    if (variantB) {
+        return newCheckoutService.process(request);
+    }
+    return legacyCheckoutService.process(request);
+}
+```
+
+Эндпоинт доступен авторизованным аккаунтам допустимой аудитории. В фиксированном эксперименте вариант назначается по стабильному ID аккаунта из контекста аутентификации. Для метрики показа клиент отдельно отправляет `checkout_shown` после фактического отображения варианта. Событие связывают с назначением по ID эксперимента и аккаунта. Возврат `ResponseEntity` сам по себе подтверждает только работу контроллера, поскольку клиент ещё может не получить или не отобразить результат.
+
+Для конверсии **по назначению** знаменатель каждой ветки включает все уникальные назначенные аккаунты с полным окном наблюдения. Аккаунт с ранней ошибкой остаётся в этой группе. Числитель включает аккаунты из той же группы с подтверждённым успешным checkout в окне. Для метрики **по показу** знаменатель включает аккаунты с подтверждённым показом в этой ветке, а числитель учитывает их успешные checkout после показа в заданном окне. Повторы показов одного аккаунта дедуплицируют. Если у ветки нет наблюдений для выбранного знаменателя, конверсия не определена. При инциденте флаг можно выключить, когда SDK получит обновление. [Unleash: stickiness](https://docs.getunleash.io/concepts/stickiness).
 
 ## Q30. Как обеспечить идемпотентность и повторяемость деплоя?
 
@@ -1474,6 +1497,12 @@ spec:
                 value: myapp-canary
         - setWeight: 60
         - pause: { duration: 5m }
+        - analysis:
+            templates:
+              - templateName: canary-success-rate
+            args:
+              - name: service-name
+                value: myapp-canary
         - setWeight: 100              # полное переключение
 ---
 # AnalysisTemplate для метрик Prometheus
@@ -1515,13 +1544,15 @@ graph LR
     S2 -->|"2 мин"| A2{Анализ метрик}
     A2 -->|"OK"| S3["60% canary"]
     A2 -->|"FAIL"| RB
-    S3 -->|"5 мин"| S4["100% — promotion"]
+    S3 -->|"5 мин"| A3{Анализ метрик}
+    A3 -->|"OK"| S4["100% canary"]
+    A3 -->|"FAIL"| RB
     
     style RB fill:#e74c3c,color:#fff
     style S4 fill:#2ecc71,color:#fff
 ```
 
-В `production` уже есть оба Service и Istio `VirtualService` `myapp-vsvc` с маршрутом `primary` к этим сервисам. Argo Rollouts управляет весами маршрута `primary`. Если этот VirtualService синхронизирует Argo CD, настройте исключение именно для полей веса, как в Q24. Prometheus собирает указанный счётчик с меткой сервиса. Оба шага передают `service-name` и обращаются к шаблону в своём namespace. При отсутствии запросов знаменатель отфильтровывается. Пустой результат проваливает измерение, а `failureLimit: 0` приводит к провалу анализа и abort выкатки. Ошибка запроса к Prometheus также не разрешает продвижение. [Argo Rollouts: анализ и аргументы шаблона](https://argo-rollouts.readthedocs.io/en/stable/features/analysis/).
+В `production` уже есть оба Service и Istio `VirtualService` `myapp-vsvc` с маршрутом `primary` к этим сервисам. Argo Rollouts управляет весами маршрута `primary`. Если этот VirtualService синхронизирует Argo CD, настройте исключение именно для полей веса, как в Q24. Метрика делит скорость запросов без HTTP 5xx к myapp-canary за последние две минуты на скорость всех запросов к этому же сервису за то же окно. Ошибки 4xx здесь входят в числитель согласно выбранному правилу. Все три шага передают `service-name: myapp-canary` в один шаблон в своём namespace. Каждый inline AnalysisRun блокирует следующий шаг до успеха. При 60% пауза даёт накопить выборку, после неё анализ решает, допустимы ли 100%. При отсутствии запросов знаменатель отфильтровывается. Пустой результат проваливает измерение, а `failureLimit: 0` приводит к провалу анализа и abort выкатки. Ошибка запроса к Prometheus также не разрешает продвижение. [Argo Rollouts: анализ и аргументы шаблона](https://argo-rollouts.readthedocs.io/en/stable/features/analysis/).
 
 Управление в namespace `production`:
 
@@ -1623,7 +1654,7 @@ spec:
 
 ## Q33. (!) Как использовать Helm для управления деплоями?
 
-**Helm** — это менеджер пакетов для Kubernetes, решающий три задачи разом. **Шаблонизация:** вместо копирования почти одинаковых YAML под dev/staging/prod вы держите один набор шаблонов и подставляете значения через `values.yaml`. **Версионирование релизов:** Helm помнит историю установок чарта, поэтому видно, что и когда выкатывалось. **Откат:** `helm rollback` возвращает релиз к предыдущей версии одной командой. Единицей управления выступает релиз — установленный в кластер экземпляр чарта.
+**Helm** — это менеджер пакетов для Kubernetes, решающий три задачи разом. **Шаблонизация:** вместо копирования почти одинаковых YAML под dev/staging/prod вы держите один набор шаблонов и подставляете значения через `values.yaml`. **Версионирование релизов:** Helm помнит историю установок чарта, поэтому видно, что и когда выкатывалось. **Откат:** `helm rollback` повторно применяет содержимое выбранной ревизии. Релиз представляет собой установленный в кластер экземпляр чарта.
 
 **Структура Helm chart:**
 
@@ -1653,7 +1684,7 @@ appVersion: "1.2.3"
 ```
 
 ```yaml
-# values.yaml — значения по умолчанию
+# values.yaml, значения по умолчанию
 replicaCount: 2
 image:
   repository: registry.example.com/myapp
@@ -1728,24 +1759,35 @@ spec:
 **Команды деплоя и отката:**
 
 ```bash
-# Установка или обновление
+# Сначала проверьте image после рендера с теми же values и аргументами
+helm template myapp ./charts/myapp -f charts/myapp/values-prod.yaml \
+  --namespace production --set-string image.tag=1.2.3 |
+  yq e 'select(.kind == "Deployment") | .spec.template.spec.containers[].image' -
+
 helm upgrade --install myapp ./charts/myapp \
-  -f charts/myapp/values-prod.yaml \
-  --namespace production \
-  --set image.tag=1.2.3 \
-  --wait --timeout 5m
-
-# Откат к предыдущему релизу
-helm rollback myapp 0 --namespace production
-
-# История релизов
-helm history myapp --namespace production
+  -f charts/myapp/values-prod.yaml --namespace production \
+  --set-string image.tag=1.2.3 --wait --timeout 5m
 
 # Dry-run с теми же настройками окружения
 helm upgrade --install myapp ./charts/myapp \
   -f charts/myapp/values-prod.yaml --namespace production \
-  --set image.tag=1.2.3 --dry-run --debug
+  --set-string image.tag=1.2.3 --dry-run --debug
 ```
+
+При пустом `image.digest` итоговый `image` будет `registry.example.com/myapp:1.2.3`. Если production values задают непустой digest, шаблон выдаст `registry.example.com/myapp@sha256:…` даже при передаче `image.tag=1.2.3`. Перед обновлением сравните итог с ожидаемым кандидатом.
+
+```bash
+helm history myapp --namespace production
+
+# Для этого сценария по истории и результатам проверки выбрана ревизия 17
+helm get manifest myapp --revision 17 --namespace production |
+  yq e 'select(.kind == "Deployment") | .spec.template.spec.containers[].image' -
+
+# Выполняйте после проверки образа ревизии 17 и совместимости конфигурации и данных
+helm rollback myapp 17 --namespace production --wait --timeout 5m
+```
+
+В этом примере по журналу выкладки ревизия 17 прошла production smoke, а 18 и 19 его провалили. При текущей 19 команда `helm rollback myapp 0` выберет предыдущую 18. История и сохранённый манифест позволяют установить, какой образ вернётся. После отката заново проверьте отвечающую сборку на production-маршруте. [Helm 3: history](https://helm.sh/docs/v3/helm/helm_history/) · [Helm 3: get manifest](https://helm.sh/docs/v3/helm/helm_get_manifest/) · [Helm 3: rollback](https://helm.sh/docs/v3/helm/helm_rollback/).
 
 ## Q34. Как настроить деплой через GitHub Actions в Kubernetes?
 
@@ -2142,7 +2184,7 @@ flowchart LR
 Образ успешно опубликован. Сначала его нужно проверить в staging. Argo CD следит за main в config-репозитории, а runner CI не имеет доступа к Kubernetes. Как изменить желаемое состояние staging и затем продвинуть тот же образ в prod?
 ```
 
-В GitOps репозиторий с манифестами хранит желаемое состояние кластера. В примере CI репозитория приложения тестирует код, публикует образ и открывает PR в репозиторий конфигурации. После ревью и merge Argo CD применяет изменения staging overlay. Для production открывают отдельный PR с тем же опубликованным образом после успешных проверок staging.
+В GitOps репозиторий с манифестами хранит желаемое состояние кластера. В примере CI репозитория приложения тестирует код, публикует образ и открывает PR в репозиторий конфигурации. После ревью и merge Argo CD применяет изменения staging overlay. Для production открывают отдельный PR, когда проверка staging связала ревизию конфигурации и неизменяемый образ с фактически ответившей сборкой.
 
 **Архитектура GitOps-деплоя:**
 
@@ -2153,6 +2195,7 @@ sequenceDiagram
     participant Conf as Config Repo
     participant Argo as Argo CD
     participant K8s as Kubernetes
+    participant Stage as Staging ingress и приложение
 
     Dev->>App: git push feature
     App->>App: CI: build + test
@@ -2163,6 +2206,14 @@ sequenceDiagram
     Argo->>K8s: Apply изменений (sync)
     K8s->>Argo: Статус ресурсов
     Argo-->>Dev: Уведомление о статусе
+    App->>Argo: Проверить ожидаемую ревизию staging и Synced/Healthy
+    App->>Stage: Smoke по закреплённому HTTP-маршруту
+    Stage-->>App: Результат проверки и ID ответившей сборки
+    alt Ревизия, образ и сборка совпали
+        App->>Conf: PR: продвинуть тот же образ в prod overlay
+    else Проверка не пройдена
+        Note over App: Production PR для этого кандидата не создаётся
+    end
 ```
 
 **Структура config-репозитория:**
@@ -2216,9 +2267,9 @@ spec:
 **CI готовит PR в staging:**
 
 ```bash
-# CI после публикации образа с неизменяемым тегом
+# CI после публикации образа по digest
 set -eu
-NEW_TAG="${CI_COMMIT_SHORT_SHA:?Укажите тег опубликованного образа}"
+DIGEST="${IMAGE_DIGEST:?Укажите digest опубликованного образа}"
 BRANCH="ci/myapp-staging-${CI_PIPELINE_ID:?Укажите ID pipeline}"
 
 git clone https://github.com/org/gitops-config
@@ -2226,16 +2277,21 @@ cd gitops-config
 git switch -c "$BRANCH" origin/main
 (
   cd apps/myapp/overlays/staging
-  kustomize edit set image "myapp=registry.example.com/myapp:$NEW_TAG"
+  kustomize edit set image "myapp=registry.example.com/myapp@$DIGEST"
 )
 git add apps/myapp/overlays/staging/kustomization.yaml
-git commit -m "ci: stage myapp $NEW_TAG"
+git commit -m "ci: stage myapp $DIGEST"
 git push origin "$BRANCH"
 gh pr create --repo org/gitops-config --base main --head "$BRANCH" \
-  --title "Stage myapp $NEW_TAG" --body "Обновление образа в staging."
+  --title "Stage myapp $DIGEST" --body "Обновление образа в staging."
 ```
 
-CI должен иметь доступ на запись в ветку и создание PR. Базовый манифест ссылается на образ с именем `myapp`. После merge staging Application синхронизирует свой overlay. Для promotion создают второй PR, перенося тот же неизменяемый тег в prod overlay. [Kustomize: команда set image](https://github.com/kubernetes-sigs/kustomize/blob/master/kustomize/commands/edit/set/setimage.go) · [Argo CD: automated sync](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
+CI должен иметь доступ на запись в ветку и создание PR. Базовый манифест ссылается на образ с именем `myapp`. Для production pipeline закрепляет три значения: SHA merge staging PR, digest опубликованного образа и ID сборки, который связан с этим digest при публикации. Runner обращается к Argo CD через API с правом чтения и к приложению по HTTP через staging ingress. Прямой доступ к Kubernetes ему не требуется.
+
+1. Дождитесь `Synced/Healthy` именно для закреплённой ревизии staging. Например, при одном Argo CD source проверьте `.status.sync.revision`, `.status.sync.status` и `.status.health.status` из `argocd app get myapp-staging -o json`. Сверьте image в манифесте этой ревизии с ожидаемым `registry.example.com/myapp@<digest>`.
+2. Удерживайте общий staging-слот от применения кандидата A до завершения проверки и повторной сверки ревизии. Все пайплайны, способные менять этот overlay или маршрут, используют тот же механизм сериализации. Другой допустимый вариант для многозапросного smoke: выделенный staging Application и маршрут, закреплённые за A на всё время проверки.
+3. Выполните smoke по этому маршруту. Пусть каждый проверяемый ответ содержит ID из запущенной сборки, например `X-Build-Id`, а smoke проверяет также статус и результат операции. Любой пропущенный или чужой ID останавливает продвижение. Один HTTP 200 с ID B показывает только ответ B и не разрешает создать production PR для A.
+4. После всех проверок откройте отдельный PR, перенося в prod overlay тот же digest, и приложите результаты staging. [Kustomize: set image](https://github.com/kubernetes-sigs/kustomize/blob/master/kustomize/commands/edit/set/setimage.go) · [Argo CD: automated sync](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/) · [Argo CD: app get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/).
 
 **Преимущества GitOps:**
 - Полная история изменений состояния кластера в Git
