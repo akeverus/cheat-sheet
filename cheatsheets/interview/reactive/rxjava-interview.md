@@ -328,6 +328,8 @@ graph LR
 - `X` – ошибка (`onError`)
 - `-->` – поток продолжается
 
+Marble-диаграмма показывает сигналы на временных дорожках. UML-диаграмма последовательности показывает обмен сообщениями между участниками, например вызовы между компонентами.
+
 Marble-диаграммы – стандартный инструмент документации `ReactiveX`. Их можно использовать при объяснении любого оператора на собеседовании.
 
 ## Q7. Что такое `Pure` функция и почему она важна в `RxJava`?
@@ -703,7 +705,7 @@ graph LR
 ## Q16. (!) В чем разница между `flatMap()`, `concatMap()` и `switchMap()`?
 
 ```text
-Источник поисковых запросов: A в t=0 мс, B в t=50 мс. На каждый запрос холодный внутренний источник даёт один ответ и завершается.
+На вход сравниваемого оператора поступают поисковые запросы A в t=0 мс и B в t=50 мс. События ввода доходят до оператора сразу. На каждый запрос холодный внутренний источник даёт один ответ и завершается.
 От своей подписки A ждёт 200 мс, B ждёт 30 мс. Ошибок нет. Какой оператор оставить, если после ввода B выдача A уже не нужна?
 ```
 
@@ -737,23 +739,25 @@ Observable.just("user/1", "user/2", "user/3")
     .concatMap(url -> apiClient.get(url).subscribeOn(Schedulers.io()))
     .subscribe(System.out::println);
 
-// switchMap – только последний, предыдущие отменяются
-// Идеально для поиска: при новом вводе отменяем предыдущий запрос
+// Каждое событие ввода сразу поступает в switchMap.
+// searchApi.search возвращает асинхронный Observable с одним ответом.
 searchField.textChanges()
-    .debounce(300, TimeUnit.MILLISECONDS)
-    .switchMap(query -> searchApi.search(query))
-    .subscribe(results -> displayResults(results));
+    .switchMap(query -> Observable.timer(300, TimeUnit.MILLISECONDS)
+        .flatMap(ignored -> searchApi.search(query)))
+    .subscribe(this::acceptSearchResult, this::handleSearchError);
 ```
 
 ```mermaid
 graph TD
-    subgraph "switchMap – поисковый autocomplete"
-        I1["Ввод: 'Jav'"] -->|запрос| R1["search('Jav')"]
-        I2["Ввод: 'Java'"] -->|отмена R1| R2["search('Java')"]
-        I3["Ввод: 'Java RxJ'"] -->|отмена R2| R3["search('Java RxJ')"]
-        R3 --> RES["Результат"]
-    end
+    A["Ввод A в 0 мс"] --> SA["switchMap: подписка на ветвь A"]
+    SA -->|через 300 мс| RA["Старт запроса A"]
+    B["Ввод B в 350 мс"] --> SB["switchMap: отмена ветви A, подписка на ветвь B"]
+    SB -->|через 300 мс| RB["Старт запроса B"]
+    RA -.->|Ответ в 500 мс при продолжении внешней работы| DROP["Подписчик его не получает"]
+    RB -->|Ответ через 200 мс| RESULT["Подписчик получает B в 850 мс"]
 ```
+
+В примере автодополнения результат проверяется у подписчика сразу после `switchMap`. Если каждый запрос отвечает через 200 мс, A стартует в 300 мс. Ввод B в 350 мс отменяет ветвь A, и подписчик получает только B в 850 мс. При `debounce(300, ...)` перед `switchMap` переключение произойдёт лишь в 650 мс, поэтому A успеет дойти до подписчика в 500 мс. Если между оператором и UI есть очередь доставки, результат, уже переданный в неё, может потребовать отдельной проверки актуальности при отображении.
 
 В задаче с виртуальным временем `flatMap` выдаст B в 80 мс, затем A в 200 мс. `concatMap` выдаст A в 200 мс, затем B в 230 мс. `switchMap` отменит подписку на A при поступлении B и выдаст B в 80 мс.
 
@@ -984,7 +988,7 @@ graph LR
 | Scheduler | Пул потоков | Назначение |
 |-----------|-----------|-----------|
 | `Schedulers.io()` | Кешированный (растущий) | I/O: сетевые вызовы, БД, файлы |
-| `Schedulers.computation()` | Фиксированный (= CPU cores) | CPU-bound: вычисления, парсинг |
+| `Schedulers.computation()` | Фиксированный. По умолчанию по числу процессоров, доступных JVM | CPU-bound: вычисления, парсинг |
 | `Schedulers.newThread()` | Новый поток на каждый Worker | Редко используется |
 | `Schedulers.single()` | Один поток | Последовательное выполнение |
 | `Schedulers.trampoline()` | Текущий поток (FIFO-очередь) | Тестирование |
@@ -994,18 +998,18 @@ graph LR
 Главное – правильно выбрать между `io()` и `computation()`, иначе можно положить производительность:
 
 - **`io()`** для операций, которые **ждут** (сеть, диск, БД). Пул кешированный и почти неограниченно растёт, потому что ждущие потоки дёшевы и их может понадобиться много.
-- **`computation()`** для операций, которые **грузят CPU** (вычисления, парсинг). Пул фиксирован по числу ядер – больше потоков, чем ядер, не ускорят счёт, а только добавят накладные расходы на переключение контекста.
+- **`computation()`** для операций, которые **грузят CPU** (вычисления, парсинг). В RxJava 3.1.12 размер берётся из `Runtime.availableProcessors()`. Свойство `rx3.computation-threads` позволяет уменьшить его до положительного значения перед инициализацией планировщика.
 
 Типичная ошибка – гонять CPU-bound задачи на `io()`: безграничный пул наплодит сотни потоков, и они начнут конкурировать за ядра.
 
 ```mermaid
 graph TD
-    A["Observable.create()"] -->|subscribeOn| B["Schedulers.io()<br/>Кешированный пул потоков"]
-    B --> C["map() / filter()"]
-    C -->|observeOn| D["Schedulers.computation()<br/>CPU cores потоков"]
-    D --> E["тяжёлые вычисления"]
-    E -->|observeOn| F["Main Thread"]
-    F --> G["обновление UI"]
+    A["Подписка на цепочку"] -->|subscribeOn io| B["Запуск fromCallable на I/O"]
+    B --> C["Блокирующее чтение"]
+    C -->|observeOn computation| D["Доставка данных на computation"]
+    D --> E["map: разбор данных на CPU"]
+    E -->|observeOn mainThread| F["Доставка результата на Android main"]
+    F --> G["Обновление View"]
 ```
 
 ```java
@@ -1117,7 +1121,7 @@ Observable.just(1) синхронен. Цепочка: subscribeOn(io), observeO
 Стандартные планировщики RxJava 3, глобальные hooks не заданы. Где выполнятся calc и save?
 ```
 
-В отличие от `subscribeOn()`, **срабатывает каждый `observeOn()`** – он переключает поток для всех операторов, стоящих ниже него по цепочке, до следующего `observeOn`. Это не баг, а штатный механизм: так можно прогонять каждый этап обработки в подходящем для него потоке.
+Каждый `observeOn()` планирует доставку сигналов ниже своей позиции. В этом примере синхронный `map(calc)` получает значения на `computation`, а `save` получает результат на `single`. Каждый `subscribeOn()` планирует вход в свой участок upstream. Поэтому в Q25 разные границы влияют на `between` и `source`.
 
 ```java
 Observable.just(1, 2, 3)
@@ -1376,7 +1380,7 @@ Callback-источник выдаёт 1, 2, 3 до первого запрос�
 Как выбрать: терять данные нельзя и всплески короткие → `BUFFER` (но следите за памятью); потеря допустима → `DROP`; важно только самое свежее значение (UI, текущая позиция) → `LATEST`; хотите явно ловить ситуацию переполнения в тестах/протоколах → `ERROR`. Разница `DROP` и `LATEST` тонкая: `DROP` отбрасывает **новые** элементы при нулевом остатке спроса, а `LATEST` всегда держит **самый последний**, выкидывая промежуточные.
 
 ```java
-// BUFFER – опасно для бесконечных потоков
+// Ограниченная очередь с потерями. BackpressureStrategy.BUFFER хранит все элементы.
 Flowable.interval(1, TimeUnit.MILLISECONDS)
     .onBackpressureBuffer(1000, // максимум 1000 элементов в буфере
         () -> System.out.println("Буфер переполнен!"),
@@ -1391,12 +1395,31 @@ Flowable.interval(1, TimeUnit.MILLISECONDS)
     .observeOn(Schedulers.computation())
     .subscribe(this::process);
 
-// LATEST – для UI: всегда актуальное значение
-Flowable.interval(1, TimeUnit.MILLISECONDS)
-    .onBackpressureLatest()
-    .observeOn(Schedulers.computation())
-    .subscribe(this::updateUI);
+// Источник выдаёт три значения сразу при подписке и остаётся открытым.
+Flowable<Integer> latest = Flowable.create(emitter -> {
+    emitter.onNext(1);
+    emitter.onNext(2);
+    emitter.onNext(3);
+}, BackpressureStrategy.LATEST);
+
+var direct = latest.test(0L);
+direct.assertEmpty();
+direct.requestMore(1).assertValues(3).assertNotComplete().assertNoErrors();
+direct.cancel();
+
+var clock = new TestScheduler();
+var requests = new ArrayList<Long>();
+var queued = latest.doOnRequest(requests::add).observeOn(clock, false, 4).test(0L);
+clock.triggerActions();
+queued.assertEmpty();
+assertEquals(List.of(4L), requests);
+queued.requestMore(1);
+clock.triggerActions();
+queued.assertValues(1).assertNotComplete().assertNoErrors();
+queued.cancel();
 ```
+
+Слот `LATEST` относится к спросу ближайшего downstream. При прямой подписке с нулевым спросом в слоте остаётся 3. В составной цепочке `observeOn` заранее запрашивает 4 элемента и успевает принять 1, 2 и 3 в свою очередь. На первый запрос конечного подписчика очередь выдаёт 1. Слот адаптера не заменяет элементы, уже принятые следующей стадией.
 
 ## Q34. Как решить проблемы с `backpressure`?
 
@@ -1420,7 +1443,7 @@ subscriber.assertValues(1, 2, 3, 4).assertNotComplete();
 
 ```java
 source
-    .sample(100, TimeUnit.MILLISECONDS)   // sample раз в 100мс
+    .sample(100, TimeUnit.MILLISECONDS)   // потери допустимы, выборка раз в 100 мс
     .subscribe(this::process);
 
 source
@@ -1431,6 +1454,27 @@ source
     .window(1, TimeUnit.SECONDS)                 // окна по 1 секунде
     .flatMapSingle(Flowable::toList)
     .subscribe(batch -> processBatch(batch));
+```
+
+В примерах выше `subscribe(Consumer)` автоматически выдаёт неограниченный спрос. Чтобы держать одну пачку на обработке, подписчик запрашивает следующую только после успешного завершения текущей. Для асинхронной обработки следующий запрос делается из колбэка её успешного завершения. При отказе нужна явная политика обработки ошибки.
+
+```java
+var requested = new ArrayList<Long>();
+var batches = Flowable.range(1, 200)
+    .doOnRequest(requested::add)
+    .buffer(100)
+    .test(0L);
+
+batches.assertEmpty();
+assertEquals(List.of(), requested);
+batches.requestMore(1);
+batches.assertValueCount(1).assertNotComplete().assertNoErrors();
+assertEquals(List.of(100L), requested);
+
+// Имитируем завершение обработки первой пачки.
+batches.requestMore(1);
+batches.assertValueCount(2).assertComplete().assertNoErrors();
+assertEquals(List.of(100L, 100L), requested);
 ```
 
 **3. Ускорить потребителя через параллелизм.** Если узкое место – обработка, разнесём её на несколько «рельсов», чтобы потребитель в сумме успевал за производителем:
@@ -1447,6 +1491,7 @@ source.parallel(4)
 
 ```java
 source
+    // Только если потеря старейших элементов допустима.
     .onBackpressureBuffer(1024, () -> log.warn("buffer full"), BackpressureOverflowStrategy.DROP_OLDEST)
     .subscribe(this::process);
 ```
@@ -1549,7 +1594,7 @@ void shouldFilterEvenNumbers() {
 }
 ```
 
-**2. `TestScheduler` – виртуальное время.** Тесты операторов с задержками (`interval`, `debounce`, `timeout`) нельзя писать на `Thread.sleep` – это медленно и нестабильно. `TestScheduler` даёт «ручное» время: ничего не происходит, пока вы сами не продвинете часы через `advanceTimeBy`, поэтому тест проверяет тайминг детерминированно и мгновенно:
+**2. `TestScheduler` и виртуальное время.** Передайте этот планировщик оператору с задержкой и запускайте его очередь вручную. Сначала выполните задачи, уже готовые на текущей отметке. Затем проверяйте префикс значений непосредственно перед каждой отсечкой и на ней.
 
 ```java
 @Test
@@ -1560,14 +1605,34 @@ void shouldEmitFiveTicks() {
         .take(5)
         .test();
 
-    testObserver.assertNoValues();       // ещё ничего не испущено
+    testObserver.assertEmpty();
+    scheduler.triggerActions();
+    testObserver.assertEmpty();
 
-    scheduler.advanceTimeBy(3, TimeUnit.SECONDS);
-    testObserver.assertValues(0L, 1L, 2L);
+    var expected = new ArrayList<Long>();
+    for (long tick = 0; tick < 5; tick++) {
+        long dueMs = (tick + 1) * 1000;
+        scheduler.advanceTimeTo(dueMs - 1, TimeUnit.MILLISECONDS);
+        testObserver.assertValueSequence(expected).assertNoErrors().assertNotComplete();
 
-    scheduler.advanceTimeBy(2, TimeUnit.SECONDS);
+        scheduler.advanceTimeTo(dueMs, TimeUnit.MILLISECONDS);
+        expected.add(tick);
+        testObserver.assertValueSequence(expected).assertNoErrors();
+        if (tick < 4) testObserver.assertNotComplete();
+    }
     testObserver.assertResult(0L, 1L, 2L, 3L, 4L);
 }
+```
+
+В перегрузке `interval(period, unit, scheduler)` первый тик назначен через один период. В перегрузке с явной начальной задержкой 0 первая задача уже готова при t=0, но сразу после подписки ещё может стоять в очереди. Сравните два наблюдения при одной отметке часов.
+
+```java
+var clock = new TestScheduler();
+var immediate = Observable.interval(0, 1, TimeUnit.SECONDS, clock).take(1).test();
+immediate.assertEmpty();
+clock.triggerActions();
+immediate.assertResult(0L);
+assertEquals(0L, clock.now(TimeUnit.MILLISECONDS));
 ```
 
 **3. `RxJavaPlugins` – подмена `Schedulers` глобально.** Когда production-код жёстко зашивает `Schedulers.io()`/`computation()`, тест не может передать туда `TestScheduler`. Лучше передавать `Scheduler` в код. Если это невозможно, настройте конкретные глобальные hooks только на время изолированного теста. `trampoline()` подходит для части синхронных проверок. Для виртуального времени передайте `TestScheduler`. Сброс затрагивает общие hooks процесса, поэтому такие тесты не запускают параллельно.
@@ -1575,7 +1640,7 @@ void shouldEmitFiveTicks() {
 ```java
 @BeforeEach
 void setUp() {
-    // Все Schedulers → trampoline (синхронный)
+    // Подменяем только io и computation в этом тесте.
     RxJavaPlugins.setIoSchedulerHandler(s -> Schedulers.trampoline());
     RxJavaPlugins.setComputationSchedulerHandler(s -> Schedulers.trampoline());
 }
@@ -1597,7 +1662,7 @@ clock.advanceTimeTo(5, TimeUnit.SECONDS);
 // Снимок состояния №2.
 ```
 
-`TestScheduler` – виртуальный планировщик, который заменяет реальное время «ручным». Он не выполняет запланированные задачи сам по таймеру – вместо этого хранит их в очереди с виртуальными отметками времени, и продвигает выполнение только когда вы явно сдвигаете часы. Это делает тесты операторов с задержками (`delay`, `interval`, `debounce`, `timeout`) детерминированными и мгновенными: не нужно реально ждать секунды, и нет флаки-тестов из-за гонок.
+`TestScheduler` держит задачи в очереди с виртуальными сроками. `advanceTimeBy` и `advanceTimeTo` переводят часы и выполняют задачи до заданной отметки включительно. `triggerActions()` выполняет задачи, срок которых уже наступил, и оставляет часы на той же отметке. Для детерминированного теста все интересующие задержки должны управляться этим планировщиком.
 
 ```java
 TestScheduler clock = new TestScheduler();
@@ -1614,7 +1679,7 @@ observer.assertResult(0L);
 - `advanceTimeTo(time, unit)` – продвинуть часы до абсолютной отметки времени;
 - `triggerActions()` – выполнить уже «созревшие» задачи, не сдвигая часы.
 
-Типичный шаблон теста: запускаем цепочку с `TestScheduler`, проверяем `assertNoValues()` (время ещё не шло), затем `advanceTimeBy(...)` и проверяем, что появились ожидаемые элементы.
+Проверка сразу после подписки показывает текущее состояние наблюдателя. Чтобы проверить отсутствие сигналов к заданной отметке, сначала выполните задачи, срок которых к ней наступил. Сравнение двух перегрузок `interval` в Q37 показывает, почему это существенно уже при t=0.
 
 ## Q39. (!) Возникают ли утечки памяти при использовании `RxJava`?
 
@@ -1623,7 +1688,7 @@ observer.assertResult(0L);
 Экран закрыт, иных сильных ссылок на него нет, общий источник не завершён. Какую границу жизненного цикла надо обработать?
 ```
 
-Сама `RxJava` утечек не создаёт – их создаёт **забытая подписка**. Корень проблемы: пока подписка жива, `Observable` держит ссылку на подписчика (и всё, что тот захватил в лямбды). Если поток бесконечный или долгоживущий, а вы не вызвали `dispose()`, этот подписчик никогда не освободится – отсюда утечка.
+В условии живой сервис удерживает `PublishSubject`, тот удерживает подписчика, а его колбэк удерживает экран. После закрытия экрана активная подписка сохраняет этот путь сильных ссылок. Отмена удаляет подписчика из `PublishSubject`. Экран становится доступен для сборки, если других путей удержания нет.
 
 **Основные причины:**
 1. **Забытая отписка** – подписались на бесконечный `Observable` (`interval`, hot-источник) и не сохранили/не освободили `Disposable`.
@@ -1635,9 +1700,10 @@ observer.assertResult(0L);
 **Как избежать:**
 
 ```java
-// 1. Всегда сохраняйте Disposable и отписывайтесь
+// Для Android View нужна доставка на main из RxAndroid 3.x.
 Disposable disposable = Observable.interval(1, TimeUnit.SECONDS)
-    .subscribe(tick -> updateUI(tick));
+    .observeOn(AndroidSchedulers.mainThread())
+    .subscribe(this::updateUI, this::handleUiError);
 
 // При завершении:
 disposable.dispose();
@@ -1646,19 +1712,24 @@ disposable.dispose();
 CompositeDisposable compositeDisposable = new CompositeDisposable();
 
 compositeDisposable.add(
-    api.getUsers().subscribe(this::showUsers)
+    api.getUsers()
+        .observeOn(AndroidSchedulers.mainThread())
+        .subscribe(this::showUsers, this::handleUiError)
 );
 compositeDisposable.add(
-    api.getOrders().subscribe(this::showOrders)
+    api.getOrders()
+        .observeOn(AndroidSchedulers.mainThread())
+        .subscribe(this::showOrders, this::handleUiError)
 );
 
-// При завершении (onDestroy / onStop):
-compositeDisposable.clear(); // отписываемся от всех
+// В onStop, если владелец заново подпишется при следующем onStart.
+compositeDisposable.clear();
 
 // 3. takeUntil для автоматической отписки
 Observable.interval(1, TimeUnit.SECONDS)
-    .takeUntil(lifecycle.onDestroy()) // источник выдаёт событие при уничтожении
-    .subscribe(this::update);
+    .observeOn(AndroidSchedulers.mainThread())
+    .takeUntil(lifecycle.onDestroy()) // Сигнал уничтожения приходит на Android main.
+    .subscribe(this::updateUI, this::handleUiError);
 
 // 4. using связывает ресурс с временем жизни подписки
 Observable.using(
@@ -1686,7 +1757,7 @@ group.add(c);
 `CompositeDisposable` – контейнер, в который складывают несколько `Disposable`, чтобы освобождать их разом. Проблема, которую он решает: в реальном компоненте подписок много (загрузка пользователей, заказов, обновления), и хранить десяток отдельных полей `Disposable` и не забыть `dispose()` каждое – мучительно и хрупко. С `CompositeDisposable` все подписки складываются в один контейнер, а в точке уничтожения компонента достаточно одного вызова, чтобы отписаться от всех.
 
 ```java
-public class UserViewModel {
+public class UserViewModel extends androidx.lifecycle.ViewModel {
     private final CompositeDisposable disposables = new CompositeDisposable();
 
     public void loadData() {
@@ -1714,7 +1785,7 @@ public class UserViewModel {
     // Вызывается при уничтожении ViewModel
     @Override
     protected void onCleared() {
-        disposables.clear(); // отписывается от всех подписок
+        disposables.dispose();
     }
 }
 ```
@@ -1722,6 +1793,8 @@ public class UserViewModel {
 **Граничный случай** – разница между `clear()` и `dispose()`, и на ней часто ловят:
 - `clear()` – освобождает все текущие подписки, но контейнер остаётся рабочим: в него можно добавлять новые `Disposable` (нужно при перезагрузке данных в живом компоненте);
 - `dispose()` – освобождает все и переводит контейнер в «мёртвое» состояние: любая попытка `add()` после этого приведёт к немедленному `dispose()` добавляемой подписки. Используется при окончательном уничтожении.
+
+Отдельный сценарий `clear()` показан в Q39. Живой экран очищает группу при `onStop` и снова добавляет подписки при `onStart`. Если `subscribe()` синхронно запускает работу, эта работа может произойти ещё до `add()`. Запуски после окончательного закрытия нужно предотвращать на уровне владельца.
 
 ## Q41. Как осуществить вызов `API` типа «`Fire-And-Forget`»?
 
@@ -1826,7 +1899,7 @@ RxJava 3.1.12. Холодный Observable.fromCallable повторяет ид�
 TestScheduler управляет таймером; при исчерпании бюджета downstream должен получить последнюю ошибку.
 ```
 
-`retryWhen` повторно подписывается на upstream, когда управляющий поток испускает элемент. Если управляющий поток завершится, downstream может получить `onComplete` вместо исходной ошибки. Поэтому при исчерпании бюджета явно передайте последнюю ошибку через `Observable.error(error)`.
+`retryWhen` повторно подписывается на upstream, когда управляющий поток испускает элемент. Если управляющий поток завершится, downstream может получить `onComplete` вместо исходной ошибки. Поэтому при исчерпании бюджета явно передайте последнюю ошибку через `Observable.error(error)`. Пример с `record` рассчитан на Java 16 или новее.
 
 ```java
 static <T> Observable<T> retryWithBackoff(Observable<T> source, Scheduler clock) {
@@ -1845,6 +1918,33 @@ record RetryFailure(Throwable error, int number) {}
 ```
 
 `Observable.fromCallable(() -> client.fetchOrder(id))` заново вызывает функцию при каждой подписке. Три повтора с паузами 200, 400 и 800 мс дают максимум четыре вызова: в моменты 0, 200, 600 и 1400 мс при мгновенном отказе. Четвёртый отказ идёт в downstream без дополнительного ожидания. При `retry` после частичной выдачи уже доставленные значения могут повториться.
+
+Тест сохраняет время каждого вызова и проверяет, что downstream получил тот же объект ошибки, который выбросила последняя попытка.
+
+```java
+var clock = new TestScheduler();
+var starts = new ArrayList<Long>();
+var failures = new ArrayList<IOException>();
+Observable<String> read = Observable.fromCallable(() -> {
+    starts.add(clock.now(TimeUnit.MILLISECONDS));
+    var error = new IOException("attempt " + starts.size());
+    failures.add(error);
+    throw error;
+});
+
+var result = retryWithBackoff(read, clock).test();
+assertEquals(List.of(0L), starts);
+for (long dueMs : List.of(200L, 600L, 1400L)) {
+    int attemptsBefore = starts.size();
+    clock.advanceTimeTo(dueMs - 1, TimeUnit.MILLISECONDS);
+    assertEquals(attemptsBefore, starts.size());
+    result.assertEmpty();
+    clock.advanceTimeTo(dueMs, TimeUnit.MILLISECONDS);
+    assertEquals(attemptsBefore + 1, starts.size());
+}
+assertEquals(List.of(0L, 200L, 600L, 1400L), starts);
+result.assertFailure(IOException.class).assertError(error -> error == failures.get(3));
+```
 
 Выбирайте повторяемые операции или операции с идемпотентным контрактом. Учитывайте окончательный дедлайн и классификацию отказов. В рабочей системе jitter разносит повторы разных клиентов по времени. Для теста с точной шкалой используйте фиксированные паузы и `TestScheduler`. Если retry запускается на планировщике таймера, ставьте `subscribeOn` внутри повторяемой цепочки, чтобы блокирующая работа ушла на планировщик I/O.
 
@@ -1934,15 +2034,17 @@ primaryCache.get(key)
     })
     .subscribe(this::process, error -> log.error("Fallback failed", error));
 
-// 3. retryWithBackoff из Q44 и onErrorResumeNext: сначала повторы, затем резерв
-externalApi.call()
-    .compose(source -> retryWithBackoff(source, Schedulers.computation()))
-    .onErrorResumeNext(error ->
-        localCache.get()
-            .doOnNext(v -> log.warn("Using cached data after API failure"))
-    )
-    .subscribe(result -> {}, 
-               error -> log.error("Complete failure, no fallback", error));
+// 3. call и get здесь синхронные блокирующие методы, возвращающие значение.
+var remote = Observable.fromCallable(() -> externalApi.call())
+    .subscribeOn(Schedulers.io());
+
+retryWithBackoff(remote, Schedulers.computation())
+    .onErrorResumeNext(remoteError -> {
+        log.warn("API failed, reading cache", remoteError);
+        return Observable.fromCallable(() -> localCache.get())
+            .subscribeOn(Schedulers.io());
+    })
+    .subscribe(this::process, cacheError -> log.error("Cache read failed", cacheError));
 
 // 4. doOnError наблюдает ошибку, затем её получает onErrorReturn
 paymentService.charge(order)
@@ -1961,6 +2063,8 @@ Observable.fromCallable(() -> riskyOperation())
     .dematerialize(n -> n)
     .subscribe(this::handle, error -> log.error("Operation failed", error));
 ```
+
+В примере 3 таймер работает на `computation`. Планировщик `io` задан внутри повторяемого источника, поэтому на него уходит каждый блокирующий вызов, включая повторы. Чтение кэша имеет собственную границу подписки. Лог при переключении сохраняет причину отказа API, а подписчик отдельно получает ошибку кэша, если тот тоже отказал.
 
 **Глобальный обработчик необработанных ошибок.** Отдельная боль production – `UndeliverableException`: ошибка, которую уже нельзя отправить подписчику, например после `dispose()` или терминала. Доставить её некому, и по умолчанию `RxJava` пробрасывает такую ошибку наверх, что может уронить приложение. Поэтому в точке входа ставят глобальный перехватчик `RxJavaPlugins.setErrorHandler` – последнюю линию защиты, которая логирует «бесхозные» ошибки вместо краша:
 
