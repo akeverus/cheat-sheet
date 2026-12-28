@@ -408,7 +408,7 @@ flowchart TB
     Revise --> Final[Final answer]
 ```
 
-В Joint вопросы и ответы получают в одном запросе с черновиком. В 2-Step вопросы планируют по черновику, а отвечают на них общим запросом без черновика. Factored дополнительно разделяет контексты ответов. [CoVe v2, ` 3.3](https://arxiv.org/html/2309.11495v2#S3.SS3).
+В Joint вопросы и ответы получают в одном запросе с черновиком. В 2-Step вопросы планируют по черновику, а отвечают на них общим запросом без черновика. Factored дополнительно разделяет контексты ответов. [CoVe v2, § 3.3](https://arxiv.org/html/2309.11495v2#S3.SS3).
 
 **Почему может помочь:** раздельный ответ на проверочный вопрос меньше зависит от формулировки черновика. Затем модель явно сопоставляет два результата и исправляет найденное расхождение. Если проверочный ответ тоже ошибочен, схема не даёт гарантии точности.
 
@@ -463,12 +463,13 @@ def plan_and_execute(task, planner, executor, max_replans=2):
             continue
         completed.append((step, result))
 
-    if not goal_reached(task, completed):
+    report = synthesize(task, completed)
+    if not goal_reached(task, report, completed):
         return "incomplete", completed
-    return "success", synthesize(task, completed)
+    return "success", report
 ```
 
-При `max_replans=2` допустимы два перепланирования. Запрос на третье возвращает `incomplete`. Пустой список оставшихся шагов сам по себе не подтверждает цель, поэтому после цикла проверяют результат. Лимит перепланирований ограничивает только вызовы `replan`. Пример общего бюджета приведён в Q14.
+При `max_replans=2` допустимы два перепланирования. Запрос на третье возвращает `incomplete`. После выполнения шагов синтезатор собирает справку. Приёмка сверяет готовую справку с требованиями задачи и исходными данными из выполненных шагов. При успешной проверке возвращается тот же объект справки. Лимит перепланирований ограничивает только вызовы `replan`. Пример общего бюджета приведён в Q14.
 
 **Сценарии применения** — задачи с несколькими зависимыми этапами, для которых полезно заранее наметить порядок:
 - Multi-step research («собери информацию о компании X: финансы, продукт, команда»).
@@ -801,7 +802,7 @@ TypeScript: ai 7.1.4 (Vercel AI SDK).
 
 Готовый инструментальный цикл не означает, что библиотека автоматически выполняет именно Plan-and-Execute, Reflexion или Tree-of-Thoughts. Эти схемы требуют собственной логики планирования, памяти, оценки или ветвления. LangGraph полезен, когда приложению нужен явно заданный граф, но не является обязательным для каждого агента.
 
-[LangChain 1.5.3](https://raw.githubusercontent.com/langchain-ai/langchain/langchain==1.5.3/libs/langchain_v1/langchain/agents/factory.py), [LangGraph 1.3.2 StateGraph](https://raw.githubusercontent.com/langchain-ai/langgraph/refs/tags/1.3.2/libs/langgraph/langgraph/graph/state.py), [LlamaIndex 0.14.26 Agents](https://raw.githubusercontent.com/run-llama/llama_index/v0.14.26/llama-index-core/llama_index/core/agent/workflow/__init__.py), [AI SDK 7.1.4](https://raw.githubusercontent.com/vercel/ai/ai@7.1.4/packages/ai/src/agent/tool-loop-agent.ts), [многошаговый generateText](https://ai-sdk.dev/docs/ai-sdk-core/tools-and-tool-calling#multi-step-calls-using-stopwhen).
+[LangChain 1.5.3](https://raw.githubusercontent.com/langchain-ai/langchain/langchain==1.5.3/libs/langchain_v1/langchain/agents/factory.py), [LangGraph 1.3.2 StateGraph](https://raw.githubusercontent.com/langchain-ai/langgraph/refs/tags/1.3.2/libs/langgraph/langgraph/graph/state.py), [LlamaIndex 0.14.26 Agents](https://raw.githubusercontent.com/run-llama/llama_index/v0.14.26/llama-index-core/llama_index/core/agent/workflow/__init__.py), [AI SDK 7.1.4](https://unpkg.com/ai@7.1.4/src/agent/tool-loop-agent.ts), [многошаговый generateText](https://ai-sdk.dev/docs/ai-sdk-core/tools-and-tool-calling#multi-step-calls-using-stopwhen).
 
 ## Q25. (!) Простой агент с инструментами не хуже сложного стека, но стек дороже, зацикливается и раздувает историю. Как изменить систему?
 
@@ -841,7 +842,7 @@ TypeScript: ai 7.1.4 (Vercel AI SDK).
 - **Reflexion** сохраняет текстовый вывод из обратной связи и использует его в следующей попытке; полезен, когда результат попытки можно оценить.
 - **Tree-of-Thoughts (ToT)** исследует и оценивает несколько промежуточных ветвей решения; оправдан, когда задача допускает осмысленный поиск альтернатив.
 - **Self-Critique / Self-Refine** создаёт отзыв о черновике и перерабатывает его; подходит для итеративной доработки ответа, если критерии качества понятны.
-- **Chain-of-Verification (CoVe)** составляет вопросы по фактам черновика, получает ответы и учитывает их при пересмотре текста. В Factored на каждый вопрос отвечают в отдельном запросе без черновика и других проверок. Изоляция действует на этапе ответов: вопросы зависят от черновика, а при пересмотре модель получает черновик и результаты проверок. Проверки могут повторять ошибки одной модели. [CoVe v2, ` 3.3–3.4](https://arxiv.org/html/2309.11495v2#S3.SS3).
+- **Chain-of-Verification (CoVe)** составляет вопросы по фактам черновика, получает ответы и учитывает их при пересмотре текста. В Factored на каждый вопрос отвечают в отдельном запросе без черновика и других проверок. Изоляция действует на этапе ответов: вопросы зависят от черновика, а при пересмотре модель получает черновик и результаты проверок. Проверки могут повторять ошибки одной модели. [CoVe v2, § 3.3–3.4](https://arxiv.org/html/2309.11495v2#S3.SS3).
 
 Это назначение паттернов по их механике, а не универсальный рейтинг. Начать можно и с одного промпта, и с готового workflow — выбор зависит от задачи и измерений. Источники: [ReAct](https://arxiv.org/abs/2210.03629), [Reflexion](https://arxiv.org/abs/2303.11366), [Tree-of-Thoughts](https://arxiv.org/abs/2305.10601), [Self-Refine](https://arxiv.org/abs/2303.17651), [Chain-of-Verification](https://arxiv.org/abs/2309.11495).
 
