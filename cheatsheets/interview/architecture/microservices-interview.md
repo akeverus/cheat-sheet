@@ -915,10 +915,11 @@ sequenceDiagram
     Orch->>I: 2. Reserve Inventory
     I-->>Orch: Inventory Reserved
     Orch->>P: 3. Process Payment
-    P-->>Orch: Payment Failed ❌
+    P-->>Orch: Payment Declined, No Charge ❌
     Note over Orch: Запуск компенсаций
     Orch->>I: 4. Release Inventory (compensate)
-    Orch->>O: 5. Cancel Order (compensate)
+    I-->>Orch: InventoryReleased, Reservation r42 Released
+    Orch->>O: 5. Cancel Order (compensate, after InventoryReleased)
 ```
 
 **Saga vs 2PC:**
