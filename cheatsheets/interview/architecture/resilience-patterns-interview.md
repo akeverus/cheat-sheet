@@ -15,7 +15,7 @@ aliases:
 prerequisites:
   - "[[resilience-patterns]]"
 next: []
-updated: "2026-05-05"
+updated: "2026-12-26"
 ---
 # Вопросы на собеседовании: `Паттерны отказоустойчивости`
 
@@ -104,7 +104,7 @@ updated: "2026-05-05"
 
 **TimeLimiter, Bulkhead-детали и деградация**
 - [Q37. Как настроить TimeLimiter в Resilience4j и чем он отличается от таймаута WebClient?](#q37-как-настроить-timelimiter-в-resilience4j-и-чем-он-отличается-от-таймаута-webclient)
-- [Q38. ThreadPoolBulkhead vs SemaphoreBulkhead — когда что выбрать на практике?](#q38-threadpoolbulkhead-vs-semaphorebulkhead--когда-что-выбрать-на-практике)
+- [Q38. ThreadPoolBulkhead vs SemaphoreBulkhead, когда что выбрать на практике?](#q38-threadpoolbulkhead-vs-semaphorebulkhead--когда-что-выбрать-на-практике)
 - [Q39. Какие стратегии Fallback существуют и как выбрать подходящую?](#q39-какие-стратегии-fallback-существуют-и-как-выбрать-подходящую)
 - [Q40. Что такое Load Shedding и как реализовать приоритизацию запросов?](#q40-что-такое-load-shedding-и-как-реализовать-приоритизацию-запросов)
 - [Q41. Как интегрировать Circuit Breaker с Spring Boot Actuator Health?](#q41-как-интегрировать-circuit-breaker-с-spring-boot-actuator-health)
@@ -118,7 +118,7 @@ updated: "2026-05-05"
 **Условие**
 
 ```text
-У приложения 40 общих рабочих потоков. Внешний сервис не отвечает, и 40 запросов ждут его по 30 с. В тот же пул поступают запросы локального каталога, которому этот сервис не нужен.
+У приложения 40 общих рабочих потоков. Внешний сервис не отвечает, и 40 запросов ждут его по 30 с. В тот же пул поступают запросы локального каталога, которому этот сервис не нужен. Поток зависимых запросов продолжается и может занять все 40 потоков на каждой новой реплике. Как сохранить доступ к каталогу на каждом экземпляре независимо от распределения запросов?
 ```
 
 ```mermaid
@@ -147,7 +147,7 @@ graph LR
 2. **Восстановление при временных ошибках** -- `Retry` повторяет операцию при транзиентных сбоях, которые проходят сами (моргнула сеть, сервис на секунду перегрузился).
 3. **Защита ресурсов** -- `Bulkhead` и `Rate Limiter` не дают одному потребителю или одной медленной зависимости исчерпать все потоки и соединения приложения.
 
-**Разбор сценария.** При 40 блокирующих ожиданиях локальный каталог теряет свой рабочий пул, хотя входные данные и его собственная зависимость исправны. Реплики, использующие тот же шаблон вызова, могут повторить это поведение. Отдельный бюджет занятых ресурсов сохраняет возможность обслуживать каталог, а быстрый отказ ограничивает новые обращения после обнаружения сбоя.
+**Разбор сценария.** При 40 блокирующих ожиданиях локальный каталог теряет свой рабочий пул, хотя входные данные и его собственная зависимость исправны. Реплики, использующие тот же шаблон вызова, могут повторить это поведение. Отдельный бюджет занятых ресурсов сохраняет возможность обслуживать каталог, а быстрый отказ ограничивает новые обращения после обнаружения сбоя. Две реплики справились бы с разовой пачкой по 20 ожиданий на каждой. При непрерывном потоке удвоение числа реплик лишь отодвигает насыщение.
 
 ## Q2. Какие основные паттерны отказоустойчивости существуют?
 
@@ -159,7 +159,7 @@ graph LR
 
 | Паттерн | Назначение | Аналогия |
 |---------|-----------|----------|
-| `Circuit Breaker` | Прерывает вызовы к неработающему сервису | Автомат в электрощитке |
+| `Circuit Breaker` | В открытом состоянии отклоняет новые вызовы к зависимости | Автомат в электрощитке |
 | `Retry` | Повторяет неудавшуюся операцию | Перезвонить, если абонент не ответил |
 | `Bulkhead` | Изолирует ресурсы между потребителями | Водонепроницаемые отсеки корабля |
 | `Rate Limiter` | Ограничивает частоту запросов | Турникет в метро |
@@ -226,7 +226,7 @@ graph LR
 **Условие**
 
 ```text
-Resilience4j 2.3.0. Начальное состояние CLOSED. COUNT_BASED: размер 6, минимум 4. Порог ошибок 50%, все вызовы быстрые. Первые четыре результата: ошибка, успех, ошибка, успех.
+Resilience4j 2.3.0. Начальное состояние CLOSED. COUNT_BASED: размер 6, минимум 4. Порог ошибок 50%, все вызовы быстрые. Первые четыре результата: ошибка, успех, ошибка, успех. Доли считают среди всех учтённых завершений в текущем окне каждого breaker. Пустое окно не даёт оценки. Для HALF_OPEN отдельно учитываются завершения проб.
 Пауза OPEN 10 с, автоматический переход выключен. В HALF_OPEN допускаются 2 пробы, таймер HALF_OPEN выключен. После паузы приходят три запроса. Первые два остаются незавершёнными до поступления третьего, затем обе пробы успешно завершаются.
 ```
 
@@ -271,7 +271,7 @@ stateDiagram-v2
 **Условие**
 
 ```text
-Resilience4j 2.3.0, два независимых breaker в CLOSED. У A COUNT_BASED на 6 вызовов, у B TIME_BASED на 10 секунд. Минимум 4, порог ошибок 50%. В t=0,1,2,3 с прошли четыре успеха, в t=20,21 с два вызова завершились ошибкой. Медленных вызовов нет.
+Resilience4j 2.3.0, два независимых breaker в CLOSED. У A COUNT_BASED на 6 вызовов, у B TIME_BASED на 10 секунд. Минимум 4, порог ошибок 50%. В t=0,1,2,3 с прошли четыре успеха, в t=20,21 с два вызова завершились ошибкой. Медленных вызовов нет. Доли считают среди всех учтённых завершений в текущем окне каждого breaker. Пустое окно не даёт оценки.
 ```
 
 `Circuit Breaker` считает процент ошибок не по всей истории, а по **скользящему окну** последних вызовов. Разница между двумя типами окна -- в том, чем измеряется его размер: количеством вызовов или временем.
@@ -312,7 +312,7 @@ resilience4j:
 **Условие**
 
 ```text
-Resilience4j 2.3.0. COUNT_BASED: размер 10, минимум 5. failureRateThreshold=50%, slowCallRateThreshold=80%, slowCallDurationThreshold=2s. Первые пять учтённых ответов успешны и заняли 2, 3, 4, 4 и 5 с. Как трактовать метрику и переход?
+Resilience4j 2.3.0. COUNT_BASED: размер 10, минимум 5. failureRateThreshold=50%, slowCallRateThreshold=80%, slowCallDurationThreshold=2s. Первые пять учтённых ответов успешны и заняли 2, 3, 4, 4 и 5 с. Как трактовать метрику и переход? Доли считают среди всех учтённых завершений в текущем окне каждого breaker. Пустое окно не даёт оценки.
 ```
 
 Параметры делятся на три смысловые группы: **когда открывать** (`failureRateThreshold`, `slowCallRateThreshold`, `slowCallDurationThreshold`), **на чём считать** (`slidingWindow*`, `minimumNumberOfCalls`) и **как восстанавливаться** (`waitDurationInOpenState`, `permittedNumberOfCallsInHalfOpenState`). Отдельно стоят `recordExceptions`/`ignoreExceptions` -- они определяют, какие исключения вообще считаются "ошибкой".
@@ -356,7 +356,7 @@ CircuitBreaker circuitBreaker = CircuitBreaker.of("paymentService", config);
 **Условие**
 
 ```text
-Resilience4j 2.3.0. Для одного breaker оператор сравнивает DISABLED, FORCED_OPEN и METRICS_ONLY. В каждом режиме посылает одинаковую серию вызовов с ошибками выше порога и проверяет допуск, статистику и состояние.
+Resilience4j 2.3.0. Для одного breaker оператор сравнивает DISABLED, FORCED_OPEN и METRICS_ONLY. В каждом режиме посылает одинаковую серию вызовов с ошибками выше порога и проверяет допуск, статистику и состояние. Если вызов допущен, он завершится ошибкой. При оценке доли знаменателем служат учтённые завершения этого прогона. Без них доля не определена.
 ```
 
 Помимо трёх основных состояний (`CLOSED`/`OPEN`/`HALF_OPEN`), которыми автомат управляет сам, `Resilience4j` `CircuitBreaker` поддерживает три специальных -- их включают **вручную** для отладки, эксплуатации или поэтапного внедрения. В этих состояниях автоматические переходы по порогам не работают. При `DISABLED` и `FORCED_OPEN` обычные события вызовов и статистика исходов подавляются. Переходы состояния по-прежнему наблюдаемы.
@@ -376,14 +376,14 @@ circuitBreaker.transitionToForcedOpenState();
 circuitBreaker.transitionToMetricsOnlyState();
 ```
 
-**Разбор сценария.** В DISABLED функция вызывается без учёта исходов. В FORCED_OPEN вызов отклоняется, состояние сохраняется. В METRICS_ONLY сервис получает все обращения, окно и события отражают сбой, автомат остаётся в этом режиме.
+**Разбор сценария.** В DISABLED функция вызывается без учёта исходов. В FORCED_OPEN вызов отклоняется, состояние сохраняется. В METRICS_ONLY сервис получает все обращения, окно и события отражают сбой, автомат остаётся в этом режиме. В 2.3.0 FORCED_OPEN увеличивает внутренний счётчик отказов в допуске. Событие отказа может быть подавлено, поэтому связанный с событиями счётчик Micrometer может не вырасти.
 
 ## Q9. (!) Как реализовать Circuit Breaker с помощью Resilience4j?
 
 **Условие**
 
 ```text
-В Java 17 есть Supplier<String> для чтения каталога. Вне Spring нужно повторно использовать один breaker. В Spring Boot 3.5 метод того же назначения вызывает другой бин. Настройки должны управлять экземпляром с именем catalog. Resilience4j 2.3.0.
+В Java 17 есть Supplier<String> для чтения каталога. Вне Spring нужно повторно использовать один breaker. В Spring Boot 3.5 другой бин через Spring-прокси вызывает публичный аннотированный метод чтения каталога. Настройки должны управлять экземпляром с именем catalog. Resilience4j 2.3.0.
 ```
 
 Есть два пути. **Программный API** -- ручное создание `CircuitBreaker` и декорирование вызова; даёт полный контроль, нужен вне Spring или для нестандартной логики. **Аннотации Spring Boot** (`@CircuitBreaker`) -- декларативный путь: конфигурация выносится в `application.yml`, а fallback задаётся методом. При программном вызове переиспользуют один экземпляр на область защиты, например из `CircuitBreakerRegistry`. Создание нового breaker на каждый запрос обнулит окно.
@@ -399,18 +399,15 @@ CircuitBreakerConfig config = CircuitBreakerConfig.custom()
     .minimumNumberOfCalls(5)
     .build();
 
-CircuitBreaker circuitBreaker = CircuitBreaker.of("paymentService", config);
+CircuitBreaker circuitBreaker = CircuitBreaker.of("catalog", config);
+Supplier<String> read = catalogClient::read;
+Supplier<String> protectedRead = CircuitBreaker.decorateSupplier(circuitBreaker, read);
 
-// 2. Декорируем вызов
-Supplier<PaymentResponse> decoratedSupplier = CircuitBreaker
-    .decorateSupplier(circuitBreaker, () -> paymentClient.processPayment(request));
-
-// 3. Выполняем с fallback
-PaymentResponse result;
+// Этот фрагмент выполняется для каждого запроса.
 try {
-    result = decoratedSupplier.get();
+    return protectedRead.get();
 } catch (CallNotPermittedException ex) {
-    result = PaymentResponse.unavailable();
+    return "Каталог временно недоступен";
 }
 ```
 
@@ -418,16 +415,17 @@ try {
 
 ```java
 @Service
-public class PaymentService {
+@RequiredArgsConstructor
+public class CatalogService {
+    private final CatalogClient catalogClient;
 
-    @CircuitBreaker(name = "paymentService", fallbackMethod = "paymentFallback")
-    public PaymentResponse processPayment(PaymentRequest request) {
-        return paymentClient.call(request);
+    @CircuitBreaker(name = "catalog", fallbackMethod = "unavailable")
+    public String read() {
+        return catalogClient.read();
     }
 
-    private PaymentResponse paymentFallback(PaymentRequest request, Exception ex) {
-        log.warn("Circuit breaker fallback for payment: {}", ex.getMessage());
-        return PaymentResponse.unavailable();
+    private String unavailable(CallNotPermittedException ex) {
+        return "Каталог временно недоступен";
     }
 }
 ```
@@ -438,7 +436,7 @@ public class PaymentService {
 resilience4j:
   circuitbreaker:
     instances:
-      paymentService:
+      catalog:
         slidingWindowSize: 10
         minimumNumberOfCalls: 5
         failureRateThreshold: 50
@@ -454,7 +452,7 @@ resilience4j:
 **Условие**
 
 ```text
-У чтения остатков общий дедлайн 250 мс. Первый вызов вернул 503 через 80 мс. Пауза 50 мс, лимит следующей попытки 100 мс. В отдельном случае POST заказа завершился таймаутом после отправки, ключа операции нет. Есть также ответ 422 на неверный артикул.
+У чтения остатков общий дедлайн 250 мс. Первый вызов вернул 503 через 80 мс. Пауза 50 мс, лимит следующей попытки 100 мс. В отдельном случае POST заказа завершился таймаутом после отправки, ключа операции нет. Есть также ответ 422 на неверный артикул. По контракту 503 временный, Retry-After отсутствует. Заказ можно найти по номеру заявки.
 ```
 
 **Retry** -- паттерн, который автоматически повторяет неудавшуюся операцию заданное число раз. Ключевая идея: применять его только к **транзиентным ошибкам** -- кратковременным сбоям, которые проходят сами, поэтому повтор имеет шанс на успех.
@@ -482,7 +480,7 @@ public InventoryResponse checkInventory(String sku) {
 
 **Важно**: после неоднозначного сбоя повторяют только операцию с безопасным повтором по контракту. Для мутации это может быть серверная дедупликация с тем же ключом; при доказанном откате можно начать новую транзакцию (подробнее в [вопросах по распределённым системам](distributed-systems-interview.md)).
 
-**Разбор сценария.** Чтение можно повторить: 80 + 50 + 100 = 230 мс. Остаётся 20 мс на прочие расходы, поэтому бюджет измеряют по факту и ограничивают таймаут повторной попытки остатком. Для POST с неизвестным результатом требуется подтверждение исхода или безопасная серверная дедупликация. Неизменный запрос с 422 повторять бессмысленно. При 429/503 учитывайте допустимый Retry-After, если он есть и помещается в оставшийся бюджет. [AWS Builders Library](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/)
+**Разбор сценария.** Чтение можно повторить: 80 + 50 + 100 = 230 мс. Остаётся 20 мс на прочие расходы, поэтому бюджет измеряют по факту и ограничивают таймаут повторной попытки остатком. Для POST с неизвестным результатом требуется подтверждение исхода или безопасная серверная дедупликация. Неизменный запрос с 422 повторять бессмысленно. При 429/503 учитывайте допустимый Retry-After, если он есть и помещается в оставшийся бюджет. [AWS Builders Library](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/) Проверьте заказ по номеру заявки. Если надёжной сверки нет, исход остаётся неизвестным.
 
 ## Q11. (!) Какие стратегии backoff существуют для повторных попыток?
 
@@ -531,7 +529,7 @@ public InventoryResponse checkInventory(String sku) {
 RetryConfig config = RetryConfig.custom()
     .maxAttempts(4)
     .intervalFunction(IntervalFunction.ofExponentialBackoff(
-        Duration.ofMillis(500),  // initialInterval
+        Duration.ofMillis(100),  // initialInterval
         2.0,                      // multiplier
         Duration.ofSeconds(30)    // maxInterval
     ))
@@ -543,14 +541,14 @@ RetryConfig config = RetryConfig.custom()
 RetryConfig configWithJitter = RetryConfig.custom()
     .maxAttempts(4)
     .intervalFunction(IntervalFunction.ofExponentialRandomBackoff(
-        500,   // initialIntervalMillis
+        100,   // initialIntervalMillis
         2.0,   // multiplier
         0.5    // randomizationFactor
     ))
     .build();
 ```
 
-**Разбор сценария.** На четыре попытки уходит до 160 мс выполнения и три паузы. При постоянной паузе максимум 460 мс, при линейной 760 мс, при удвоении 860 мс. С jitter проверяют верхние границы пауз: например, множитель до 1,5 может увеличить экспоненциальный сценарий до 1210 мс. MaxAttempts не контролирует общий дедлайн.
+**Разбор сценария.** На четыре попытки уходит до 160 мс выполнения и три паузы. При постоянной паузе максимум 460 мс, при линейной 760 мс, при удвоении 860 мс. С jitter проверяют верхние границы пауз: например, множитель до 1,5 может увеличить экспоненциальный сценарий до 1210 мс. MaxAttempts не контролирует общий дедлайн. 1210 мс получаются без ограничения общим сроком. При паузах 150, 300 и 600 мс третья попытка завершается к 570 мс. Если она заняла все 40 мс, на последнюю паузу остаётся только 380 мс. Четвёртый вызов в такой трассе не запускают.
 
 ## Q12. Что такое jitter и зачем он нужен в стратегии retry?
 
@@ -603,7 +601,7 @@ resilience4j:
 **Условие**
 
 ```text
-Resilience4j 2.3.0. Для идемпотентного чтения maxAttempts=3, waitDuration=50ms. Сетевое IOException разрешено повторять; BusinessValidationException исключено. Каждая попытка занимает не более 40 мс, общий дедлайн 250 мс. Заглушка даёт IOException, IOException, затем успех.
+Resilience4j 2.3.0. Для идемпотентного чтения maxAttempts=3, waitDuration=50ms. Сетевое IOException разрешено повторять. BusinessValidationException исключено. Каждая попытка занимает не более 40 мс, общий дедлайн 250 мс. Заглушка даёт IOException, IOException, затем успех. Читаем статус платежа по ID. В расчёте учитываются только попытки и паузы, накладные расходы равны нулю.
 ```
 
 Ключевые настройки: `maxAttempts` (сколько всего попыток, включая первую), `waitDuration` и стратегия backoff, а также фильтры исключений (`retryExceptions`/`ignoreExceptions`) и условие по результату (`retryOnResult`). Как и `Circuit Breaker`, `Retry` конфигурируется программно или через аннотацию `@Retry` + `application.yml`.
@@ -613,18 +611,18 @@ Resilience4j 2.3.0. Для идемпотентного чтения maxAttempts
 ```java
 RetryConfig config = RetryConfig.<PaymentResponse>custom()
     .maxAttempts(3)
-    .waitDuration(Duration.ofMillis(500))
+    .waitDuration(Duration.ofMillis(50))
     .retryOnResult(response -> response.getStatus() == 503)
     .retryExceptions(IOException.class, TimeoutException.class)
     .ignoreExceptions(BusinessValidationException.class)
     .failAfterMaxAttempts(true)
     .build();
 
-Retry retry = Retry.of("paymentService", config);
+Retry retry = Retry.of("paymentStatus", config);
 
 // Декорирование вызова
 CheckedSupplier<PaymentResponse> decoratedSupplier = Retry.decorateCheckedSupplier(
-    retry, () -> paymentClient.processPayment(request)
+    retry, () -> paymentClient.getStatus(paymentId)
 );
 
 PaymentResponse result = decoratedSupplier.get(); // вызывающий код обрабатывает Throwable по контракту CheckedSupplier
@@ -634,16 +632,13 @@ PaymentResponse result = decoratedSupplier.get(); // вызывающий код
 
 ```java
 @Service
-public class PaymentService {
+@RequiredArgsConstructor
+public class PaymentStatusService {
+    private final PaymentClient paymentClient;
 
-    @Retry(name = "paymentService", fallbackMethod = "retryFallback")
-    public PaymentResponse processPayment(PaymentRequest request) {
-        return paymentClient.call(request);
-    }
-
-    private PaymentResponse retryFallback(PaymentRequest request, Exception ex) {
-        log.warn("Payment lookup failed: {}", ex.getClass().getSimpleName());
-        return PaymentResponse.error("Service temporarily unavailable");
+    @Retry(name = "paymentStatus")
+    public PaymentResponse read(String paymentId) throws IOException {
+        return paymentClient.getStatus(paymentId);
     }
 }
 ```
@@ -654,19 +649,17 @@ public class PaymentService {
 resilience4j:
   retry:
     instances:
-      paymentService:
+      paymentStatus:
         maxAttempts: 3
-        waitDuration: 500ms
-        enableExponentialBackoff: true
-        exponentialBackoffMultiplier: 2
+        waitDuration: 50ms
         retryExceptions:
           - java.io.IOException
           - java.util.concurrent.TimeoutException
         ignoreExceptions:
-          - com.example.BusinessException
+          - com.example.BusinessValidationException
 ```
 
-**Разбор сценария.** В примере будет ровно три фактические попытки и две паузы, максимум 220 мс. Ошибка валидации завершается после первого вызова. failAfterMaxAttempts относится к исчерпанию попыток по неудовлетворительному результату предиката, тогда библиотека выдаёт MaxRetriesExceededException. Если попытки исчерпаны исключениями, наружу уходит последнее исключение. В Spring YAML условие результата можно задать классом retryOnResultPredicate.
+**Разбор сценария.** В примере будет ровно три фактические попытки и две паузы, максимум 220 мс. Ошибка валидации завершается после первого вызова. failAfterMaxAttempts относится к исчерпанию попыток по неудовлетворительному результату предиката, тогда библиотека выдаёт MaxRetriesExceededException. Если попытки исчерпаны исключениями, наружу уходит последнее исключение. В конфигурации Spring условие по результату задают через retryOnResultPredicate. В Java дополнительно показан повтор при результате со статусом 503. Для этого клиент возвращает объект ответа. Оба примера читают статус и не инициируют списание. Повтор отправки денег потребовал бы того же ключа и атомарной дедупликации на стороне получателя.
 
 ## Q14. (!) Что такое паттерн Bulkhead и какую проблему он решает?
 
@@ -717,7 +710,9 @@ graph TB
 **Условие**
 
 ```text
-Resilience4j 2.3.0. Семафор допускает 2 вызова, ожидание 0 мс. У альтернативы отдельный пул core=2, max=3, очередь 1. Пять задач подаются последовательно, ни одна ещё не завершилась. Исходный вызов приходит с потока http-1.
+Resilience4j 2.3.0, Java 17. Два независимых прогона без посторонней нагрузки.
+Семафор свободен, 2 разрешения, ожидание 0 мс. Пять разных потоков http-1…http-5 по очереди пробуют войти синхронно. Потоки 1 и 2 входят первыми и ждут на барьере до окончания попыток 3–5.
+Новый пул без запущенных потоков, core=2, max=3, очередь 1, при переполнении отказ. Один поток отправляет задачи 1–5 по порядку без ожидания результатов. До пятой отправки включительно задачи завершиться не могут. Определите распределение сразу после подачи.
 ```
 
 `Resilience4j` предлагает две реализации `Bulkhead`, и различие у них принципиальное -- в том, **в каком потоке выполняется вызов**.
@@ -738,8 +733,8 @@ Resilience4j 2.3.0. Семафор допускает 2 вызова, ожида
 
 ```java
 BulkheadConfig config = BulkheadConfig.custom()
-    .maxConcurrentCalls(25)
-    .maxWaitDuration(Duration.ofMillis(500))
+    .maxConcurrentCalls(2)
+    .maxWaitDuration(Duration.ZERO)
     .build();
 
 Bulkhead bulkhead = Bulkhead.of("paymentService", config);
@@ -749,9 +744,9 @@ Bulkhead bulkhead = Bulkhead.of("paymentService", config);
 
 ```java
 ThreadPoolBulkheadConfig config = ThreadPoolBulkheadConfig.custom()
-    .maxThreadPoolSize(10)
-    .coreThreadPoolSize(5)
-    .queueCapacity(20)
+    .maxThreadPoolSize(3)
+    .coreThreadPoolSize(2)
+    .queueCapacity(1)
     .keepAliveDuration(Duration.ofMillis(100))
     .build();
 
@@ -775,14 +770,15 @@ Spring Boot 3.5, Resilience4j 2.3.0. Для синхронного catalog ну�
 ### Аннотация:
 
 ```java
-@Bulkhead(name = "paymentService", fallbackMethod = "bulkheadFallback",
-          type = Bulkhead.Type.SEMAPHORE)
-public PaymentResponse processPayment(PaymentRequest request) {
-    return paymentClient.call(request);
+@Bulkhead(name = "catalog", type = Bulkhead.Type.SEMAPHORE)
+public String read(String id) {
+    return catalogClient.read(id);
 }
 
-private PaymentResponse bulkheadFallback(PaymentRequest request, BulkheadFullException ex) {
-    return PaymentResponse.tooManyRequests();
+@Bulkhead(name = "legacy", type = Bulkhead.Type.THREADPOOL)
+public CompletionStage<String> lookup(String id) {
+    String value = legacyClient.read(id);
+    return CompletableFuture.completedFuture(value);
 }
 ```
 
@@ -792,12 +788,12 @@ private PaymentResponse bulkheadFallback(PaymentRequest request, BulkheadFullExc
 resilience4j:
   bulkhead:
     instances:
-      paymentService:
+      catalog:
         maxConcurrentCalls: 25
         maxWaitDuration: 0ms
   thread-pool-bulkhead:
     instances:
-      paymentService:
+      legacy:
         maxThreadPoolSize: 10
         coreThreadPoolSize: 5
         queueCapacity: 20
@@ -811,7 +807,9 @@ resilience4j:
 **Условие**
 
 ```text
-На входе лимит 100 запросов на календарную секунду. В 0,990 с поступает 100 запросов, в 1,010 с ещё 100. Сравните фиксированное и точное скользящее окно; для token bucket известны ёмкость 100 и пополнение 100 токенов/с.
+Два мгновенных всплеска по 100 запросов в t=0,990 с и t=1,010 с. Другого трафика нет. Сравните три независимых ограничителя без ожидания.
+Фиксированное окно допускает до 100 за каждую секунду с границами в целых секундах, точное скользящее допускает до 100 за последние 1000 мс.
+Token bucket вмещает 100 токенов и полон непосредственно перед первым всплеском. Пополнение непрерывное, 100 токенов/с. На допуск нужен один целый токен.
 ```
 
 **Rate Limiter** -- паттерн, ограничивающий количество запросов за единицу времени. Важно не путать его с `Bulkhead`: `Bulkhead` ограничивает число **одновременных** вызовов (сколько "в полёте" прямо сейчас), а `Rate Limiter` -- **частоту** вызовов (сколько штук за период), независимо от того, завершились ли предыдущие.
@@ -843,7 +841,7 @@ resilience4j:
 
 `Resilience4j` `RateLimiter` использует вариант **fixed window** для локального экземпляра. Разрешения обновляются по циклам; ожидание допуска ограничено `timeoutDuration`. Это не глобальная квота для нескольких реплик.
 
-**Разбор сценария.** Фиксированное окно допускает оба всплеска, точное скользящее окно оставляет предыдущие 100 запросов в своей истории, поэтому второй всплеск отклоняется. Полное ведро допускает первые 100, а за 20 мс при непрерывной модели пополнения восстановятся два токена. Реализации с дискретным пополнением могут отличаться на границе.
+**Разбор сценария.** Фиксированное окно допускает оба всплеска, точное скользящее окно оставляет предыдущие 100 запросов в своей истории, поэтому второй всплеск отклоняется. Полное ведро допускает первые 100, а за 20 мс при непрерывной модели пополнения восстановятся два токена. Реализации с дискретным пополнением могут отличаться на границе. Если бы 100 токенов начисляли одним пакетом в t=1,000 с, второй всплеск прошёл бы целиком. При первом начислении через секунду после расхода он не прошёл бы вовсе.
 
 ## Q18. Как настроить Rate Limiter в Resilience4j?
 
@@ -955,7 +953,7 @@ resilience4j:
 **Условие**
 
 ```text
-Чтение каталога временно завершилось таймаутом. В кеше цена товара на 3 минуты старше текущего времени; карточка допускает возраст до 5 минут с отметкой времени. В отдельном запросе таймаут оплаты произошёл после отправки команды, результат неизвестен.
+Чтение каталога временно завершилось таймаутом. В кеше цена товара на 3 минуты старше текущего времени; карточка допускает возраст до 5 минут с отметкой времени. В отдельном запросе таймаут оплаты произошёл после отправки команды, результат неизвестен. Для сверки платежа доступен operationId. Запасному сервису разрешено потратить до 60 мс из оставшихся 100 мс.
 ```
 
 **Fallback** -- запасной ответ, который возвращается при сбое основного вызова вместо проброса ошибки наверх. Это ключевой элемент graceful degradation: вместо "всё сломалось" пользователь получает упрощённый, но рабочий результат.
@@ -990,9 +988,11 @@ private ProductResponse cachedFallback(String id, Exception ex) {
 **3. Вызов альтернативного сервиса:**
 ```java
 private ProductResponse alternativeServiceFallback(String id, Exception ex) {
-    return backupProductService.getProduct(id);
+    return backupProductService.getProduct(id, Duration.ofMillis(60));
 }
 ```
+
+В этом примере клиент применяет переданный срок ко всему запасному чтению. При его исчерпании карточка сообщает, что цена недоступна.
 
 **4. Пустой ответ (для некритичных данных):**
 ```java
@@ -1003,26 +1003,26 @@ private List<Recommendation> recommendationsFallback(String userId, Exception ex
 
 ### Правила реализации fallback в Resilience4j:
 
-- Fallback-метод должен иметь **ту же сигнатуру** плюс `Exception` (или конкретный тип исключения) как последний параметр
+- В Resilience4j 2.3.0 возвращаемый тип должен быть совместим с исходным. Метод может принять исходные аргументы и последним параметром подтип `Throwable` либо только исключение.
 - Метод ищут в типе целевого бина с учётом иерархии; имя указывает на метод цели, а не на другой Spring-бин
 - Может быть несколько fallback-ов для разных типов исключений
 
 ```java
 @CircuitBreaker(name = "payment", fallbackMethod = "paymentFallback")
-public PaymentResponse pay(PaymentRequest req) { ... }
+public PaymentResponse pay(PaymentRequest req) throws TimeoutException { return client.pay(req); }
 
 // Специфичный fallback для таймаутов
 private PaymentResponse paymentFallback(PaymentRequest req, TimeoutException ex) {
-    return PaymentResponse.timeout();
+    return PaymentResponse.unknown(req.operationId());
 }
 
-// Общий fallback для остальных ошибок
+// Для других ошибок также сохраняем идентификатор сверки
 private PaymentResponse paymentFallback(PaymentRequest req, Exception ex) {
-    return PaymentResponse.unavailable();
+    return PaymentResponse.unknown(req.operationId());
 }
 ```
 
-**Разбор сценария.** Карточка может показать цену из снимка с меткой времени. Для оплаты нужна явная неопределённость результата и проверка статуса операции, пока не установлено, выполнена ли команда. Маппинг исключений в мягкий ответ должен сохранять эти различия.
+**Разбор сценария.** Карточка может показать цену из снимка с меткой времени. Для оплаты нужна явная неопределённость результата и проверка статуса операции, пока не установлено, выполнена ли команда. Маппинг исключений в мягкий ответ должен сохранять эти различия. Для TimeoutException библиотека выбирает более узкую перегрузку, даже если в классе раньше объявлена версия с Exception. В обоих случаях UNKNOWN содержит operationId для сверки. Сам fallback не отправляет платёж повторно.
 
 ## Q21. (!) Что такое Resilience4j и чем он лучше Netflix Hystrix?
 
@@ -1093,7 +1093,7 @@ dependencies {
 **Условие**
 
 ```text
-Spring Boot 3.5, Resilience4j 2.3.0. Метод вызывается как из другого бина через прокси, так и через this из того же класса. В YAML задан именованный breaker paymentService. Требуются аннотация и метрики в Actuator.
+Spring Boot 3.5, Resilience4j 2.3.0. Метод вызывается как из другого бина через прокси, так и через this из того же класса. В YAML задан именованный breaker paymentService. Требуются аннотация и метрики в Actuator. Оба чтения успешны, окно вначале пусто. Наблюдателю нужны только операции чтения.
 ```
 
 Интеграция в четыре шага: подключить стартер (и обязательно `spring-boot-starter-aop` -- без него аннотации не работают), описать инстансы в `application.yml`, навесить аннотации на методы и при желании смотреть состояние через Actuator-эндпоинты.
@@ -1154,6 +1154,7 @@ public class PaymentService {
 ```
 
 ### 4. Actuator endpoints:
+В примере разрешены только операции чтения для аутентифицированного мониторинга. Политика доступа и публикация по HTTP настраиваются отдельно. В 2.3.0 у `circuitbreakers` есть и `@WriteOperation`. Настройки для Spring Boot 3.5 приведены в Q29. Из возможных адресов публикуйте только нужные.
 
 ```
 GET /actuator/circuitbreakers      -- состояния всех CB
@@ -1164,14 +1165,14 @@ GET /actuator/bulkheads            -- состояния bulkhead
 GET /actuator/ratelimiters         -- состояния rate limiter
 ```
 
-**Разбор сценария.** Для применения аспектов нужен AOP и вызов через прокси. Вызов this обходит прокси, поэтому такой путь не использует правила аннотации. Для метрик понадобятся Actuator либо явно настроенный реестр и, для Prometheus, соответствующий экспортёр. [Resilience4j, Spring Boot](https://resilience4j.readme.io/docs/getting-started-3)
+**Разбор сценария.** Для применения аспектов нужен AOP и вызов через прокси. Вызов this обходит прокси, поэтому такой путь не использует правила аннотации. Для метрик понадобятся Actuator либо явно настроенный реестр и, для Prometheus, соответствующий экспортёр. [Resilience4j, Spring Boot](https://resilience4j.readme.io/docs/getting-started-3) Вызовите getPayment через внедрённый бин, затем через this из другого неаннотированного метода. В отсутствие других вызовов число учтённых завершений будет сначала 1 и останется 1.
 
 ## Q24. (!) В каком порядке применяются паттерны отказоустойчивости?
 
 **Условие**
 
 ```text
-Resilience4j 2.3.0, Spring Boot 3.5. Один проксируемый метод с Retry, CircuitBreaker, RateLimiter, TimeLimiter и Bulkhead возвращает CompletionStage. Порядок аспектов не переопределён, fallback отсутствует. Первая попытка дала временную ошибку, подходящую фильтру Retry; лимит попыток 2.
+Resilience4j 2.3.0, Spring Boot 3.5. Один проксируемый метод с Retry, CircuitBreaker, RateLimiter, TimeLimiter и Bulkhead возвращает CompletionStage. Порядок аспектов не переопределён, fallback отсутствует. Первая попытка дала временную ошибку, подходящую фильтру Retry; лимит попыток 2. Метод сразу возвращает незавершённый stage, результат появляется асинхронно.
 ```
 
 ```mermaid
@@ -1188,7 +1189,7 @@ Retry → CircuitBreaker → RateLimiter → TimeLimiter → Bulkhead → Functi
 
 Читать цепочку нужно "снаружи внутрь": `Retry` оборачивает всё остальное, а `Bulkhead` стоит ближе всех к самому вызову. Если смотреть от функции наружу, слои применяются так:
 1. **`Bulkhead`** -- ближе всех к вызову: проверяет, есть ли свободный слот; если лимит исчерпан, дальше внутрь не идём.
-2. **`TimeLimiter`** -- ограничивает ожидание результата вложенной цепочки на одну попытку.
+2. **`TimeLimiter`** запускает таймер после получения stage от вложенного вызова. Синхронная работа до возврата stage в этот интервал не входит.
 3. **`RateLimiter`** -- ограничивает частоту вызовов.
 4. **`CircuitBreaker`** -- проверяет, не открыт ли circuit, и записывает результат в окно.
 5. **`Retry`** -- самый внешний слой: оборачивает всю цепочку и при ошибке повторяет её целиком.
@@ -1223,7 +1224,7 @@ Supplier<Response> decorated = Decorators.ofSupplier(() -> service.call())
 **Условие**
 
 ```text
-Чтение идемпотентно. Retry допускает 3 попытки для IOException, пауза 50 мс, общий бюджет 300 мс. Breaker в CLOSED, COUNT_BASED 2, минимум 2, порог ошибок 50%, в окне один успех. Первый вызов даёт IOException; из OPEN нет выхода в пределах бюджета. Сравните оба порядка.
+Чтение идемпотентно. Retry допускает 3 попытки для IOException, пауза 50 мс, общий бюджет 300 мс. Breaker в CLOSED, COUNT_BASED 2, минимум 2, порог ошибок 50%, в окне один успех. Первый вызов даёт IOException; из OPEN нет выхода в пределах бюджета. Сравните оба порядка. Доли считают среди всех учтённых завершений в текущем окне каждого breaker. Пустое окно не даёт оценки. Breaker учитывает IOException. Других завершений нет, медленных вызовов нет. Первая попытка длится 60 мс, следующая в случае допуска успешна за 80 мс. Накладные расходы опущены.
 ```
 
 ```mermaid
@@ -1234,6 +1235,8 @@ flowchart LR
 ```
 
 Комбинация `Circuit Breaker` + `Retry` -- самая распространённая, и на собеседовании любят спрашивать про их взаимодействие. Связка работает так: `Retry` повторяет вызов, а `Circuit Breaker` следит, не пора ли вообще прекратить попытки. При внешнем Retry каждая попытка запрашивает разрешение у breaker. Учёт результата зависит от допуска и классификации исхода.
+
+**Другой случай.** На схеме ниже минимум равен трём при размере окна три. В начале в нём один успех. После первой ошибки результатов ещё недостаточно для открытия.
 
 ```mermaid
 sequenceDiagram
@@ -1263,7 +1266,7 @@ sequenceDiagram
 ```java
 RetryConfig retryConfig = RetryConfig.custom()
     .maxAttempts(3)
-    .waitDuration(Duration.ofMillis(500))
+    .waitDuration(Duration.ofMillis(50))
     .ignoreExceptions(CallNotPermittedException.class) // не повторять, если CB открыт
     .retryExceptions(IOException.class, TimeoutException.class)
     .build();
@@ -1271,14 +1274,14 @@ RetryConfig retryConfig = RetryConfig.custom()
 
 3. Суммарная нагрузка: если `maxAttempts=3` и таких клиентов много, то число обращений к зависимости может вырасти до трёх на исходный запрос. `CircuitBreaker` отсекает вызовы после открытия. До этого нагрузку ограничивает собственный бюджет повторов.
 
-**Разбор сценария.** При Retry(CircuitBreaker(call)) одна ошибка дополняет окно до 1/2 и открывает breaker. Следующая попытка получает отказ в разрешении без HTTP-вызова. При CircuitBreaker(Retry(call)) breaker даёт серии одно разрешение и учитывает её конечный результат. Например, успех второй попытки записывается как один успех, при этом downstream получил два вызова. Политика отказа в допуске и правила учёта исключений настраиваются отдельно.
+**Разбор сценария.** При Retry(CircuitBreaker(call)) одна ошибка дополняет окно до 1/2 и открывает breaker. Следующая попытка получает отказ в разрешении без HTTP-вызова. При CircuitBreaker(Retry(call)) breaker даёт серии одно разрешение и учитывает её конечный результат. Серия занимает 60 + 50 + 80 = 190 мс при бюджете 300 мс. Успех второй попытки записывается как один успех, при этом downstream получил два вызова. Политика отказа в допуске и правила учёта исключений настраиваются отдельно.
 
 ## Q26. Как комбинировать несколько паттернов с помощью аннотаций Resilience4j?
 
 **Условие**
 
 ```text
-Spring Boot 3.5, Resilience4j 2.3.0, аспекты в штатном порядке. Метод с @Retry, @CircuitBreaker, @RateLimiter и @Bulkhead вызывается через прокси. Первый вызов отклонён лимитером. RequestNotPermitted исключён из Retry. Сравните размещение fallback на Retry и RateLimiter.
+Spring Boot 3.5, Resilience4j 2.3.0, аспекты в штатном порядке. Метод с @Retry, @CircuitBreaker, @RateLimiter и @Bulkhead вызывается через прокси. Первый вызов отклонён лимитером. RequestNotPermitted исключён из Retry. Сравните размещение fallback на Retry и RateLimiter. В обеих конфигурациях breaker игнорирует RequestNotPermitted, возвращённое значение считается успехом и не повторяется. Перед каждым прогоном окно пустое, breaker закрыт.
 ```
 
 Несколько аннотаций просто навешиваются на один метод -- они применяются в порядке аспектов из Q24, который можно настроить. Тонкость в едином fallback: внешний fallback получает исключение, которое дошло до него после обработки внутренних слоёв, поэтому внутри полезно разветвлять ответ по типу исключения (`CallNotPermittedException` -- circuit открыт, `RequestNotPermitted` -- сработал rate limiter, `BulkheadFullException` -- кончились слоты).
@@ -1349,7 +1352,19 @@ resilience4j:
         maxWaitDuration: 0ms
 ```
 
-**Разбор сценария.** Внешний fallback у Retry видит RequestNotPermitted после быстрого выхода из повтора. Fallback у внутреннего RateLimiter, вернувший обычное значение, меняет то, что увидят внешний breaker и Retry. Если он нужен для всей цепочки, держите по одному месту преобразования ошибки и явно определяйте фильтры записи и повтора.
+Во втором прогоне замените аннотации метода, сохранив тело и обработчик orderFallback из первого примера.
+
+```java
+@Retry(name = "orderService")
+@CircuitBreaker(name = "orderService")
+@RateLimiter(name = "orderService", fallbackMethod = "orderFallback")
+@Bulkhead(name = "orderService", type = Bulkhead.Type.SEMAPHORE)
+public OrderResponse createOrder(OrderRequest request) {
+    return orderClient.create(request);
+}
+```
+
+**Разбор сценария.** Внешний fallback у Retry видит RequestNotPermitted после быстрого выхода из повтора. Fallback у внутреннего RateLimiter, вернувший обычное значение, меняет то, что увидят внешний breaker и Retry. Если он нужен для всей цепочки, держите по одному месту преобразования ошибки и явно определяйте фильтры записи и повтора. В первом прогоне в окно не попадает ни одного исхода. Во втором появляется один успех. В обоих случаях до HTTP дело не доходит. Отдельный фильтр записи исключений или предикат ошибки по результату изменит статистику.
 
 ## Q27. Что такое Spring Cloud Circuit Breaker?
 
@@ -1441,10 +1456,11 @@ Spring Cloud Netflix Hystrix был **удалён** из Spring Cloud начи�
 **Условие**
 
 ```text
-У одного локального breaker серия state=open равна 1, rate отклонённых вызовов 35/с, rate выполненных 2/с. В соседнем окне bulkhead занят полностью. Нужно отличить отказ в допуске от ошибок реальных исходящих попыток.
+Spring Boot 3.5, Resilience4j 2.3.0, стандартный экспорт Micrometer в Prometheus. Одна реплика, name=catalog. В конце минуты state{state="open"}=1. За эту минуту breaker отклонял в среднем 35 вызовов/с, исходящий HTTP-клиент зарегистрировал 2 фактические отправки/с. Статусов ответов нет. В соседней минуте bulkhead заполнен.
+SLO считает долю неуспешных обращений пользователя среди всех завершённых запросов карточки за минуту, включая таймауты. Как разделить эти сигналы? Мониторингу разрешено только чтение.
 ```
 
-Мониторинг строится на двух источниках: **метрики** (`Resilience4j` отдаёт их через Micrometer в Prometheus -- для дашбордов и алертов) и **Actuator-эндпоинты** (для просмотра текущего состояния и событий в реальном времени). Главное, за чем следить, -- состояние circuit breaker'ов, доля ошибок и заполненность bulkhead'ов.
+Мониторинг строится на двух источниках: **метрики** (`Resilience4j` отдаёт их через Micrometer в Prometheus -- для дашбордов и алертов) и **Actuator-эндпоинты** (для просмотра текущего состояния и событий в реальном времени). Главное, за чем следить -- состояние circuit breaker'ов, доля ошибок и заполненность bulkhead'ов.
 
 ### Метрики Resilience4j через Micrometer:
 
@@ -1459,11 +1475,11 @@ dependencies {
 
 | Метрика | Описание |
 |---------|----------|
-| `resilience4j_circuitbreaker_state` | Отдельная серия с тегом `state`; 1 — это состояние активно, 0 — нет |
-| `resilience4j_circuitbreaker_calls_seconds_count` | Количество вызовов |
+| `resilience4j_circuitbreaker_state` | У каждого состояния свой тег `state`. Значение 1 означает активное состояние, 0 означает неактивное |
+| `resilience4j_circuitbreaker_calls_seconds_count` | Завершения под breaker с разбивкой по kind. Вложенный ограничитель может завершить вызов до HTTP |
 | `resilience4j_circuitbreaker_calls_seconds_sum` | Суммарное время вызовов |
-| `resilience4j_circuitbreaker_failure_rate` | Текущий процент ошибок |
-| `resilience4j_circuitbreaker_calls_total{kind="not_permitted"}` | Отклонённые вызовы в примере экспорта Prometheus |
+| `resilience4j_circuitbreaker_failure_rate` | Процент ошибок среди учтённых завершений в окне breaker. До минимальной выборки значение -1 означает недостаток данных |
+| `resilience4j_circuitbreaker_not_permitted_calls_total{kind="not_permitted"}` | Отклонённые вызовы в примере экспорта Prometheus |
 
 ### Ключевые метрики Retry, Bulkhead, Rate Limiter:
 
@@ -1477,32 +1493,48 @@ dependencies {
 
 Настройте алерты на:
 - `resilience4j_circuitbreaker_state{state="open"} == 1` -- circuit breaker открыт
-- `resilience4j_circuitbreaker_failure_rate > 30` -- растёт процент ошибок
+- `resilience4j_circuitbreaker_failure_rate > 30` показывает превышение порога, для оценки роста сравните соседние окна
 - `resilience4j_bulkhead_available_concurrent_calls == 0` -- bulkhead заполнен
-- серия retry с тегом `kind="failed.with.retry"` растёт -- ретраи не помогают
+- проверьте долю серий Retry, завершившихся ошибкой после повторов, среди всех завершённых серий этого имени за период
+
+Для одной реплики сравните две скорости за минуту. Для устойчивого превышения, например более 30 отказов/с на протяжении двух минут, задайте у первого выражения условие `> 30` и `for: 2m`.
+
+```promql
+rate(resilience4j_circuitbreaker_not_permitted_calls_total{name="catalog",instance="lab:8080",kind="not_permitted"}[1m])
+```
+
+```promql
+rate(resilience4j_circuitbreaker_calls_seconds_count{name="catalog",instance="lab:8080",kind="failed"}[1m])
+```
+
+Вторая серия отражает классификацию breaker. Чтобы установить частоту ошибок HTTP, нужны данные клиента о статусах и транспортных ошибках. Отсутствующая серия не доказывает нулевую скорость.
 
 ### Spring Boot Actuator endpoints:
 
 ```yaml
 management:
+  endpoint:
+    circuitbreakers:
+      access: read-only
   endpoints:
+    access:
+      max-permitted: read-only
     web:
       exposure:
-        include: circuitbreakers, circuitbreakerevents, retries, retryevents,
-                 bulkheads, ratelimiters, health, prometheus
+        include: [health, prometheus, circuitbreakers]
   health:
     circuitbreakers:
       enabled: true
 ```
 
-**Разбор сценария.** Серия состояния показывает OPEN у конкретного имени и реплики. Отказы допуска считаются отдельно, поскольку эти попытки не получили ответ downstream. Для алерта нужны продолжительность, знаменатель, доля ошибок клиентского пути и SLO. Суффиксы и теги экспорта сверяйте по scrape конкретного реестра.
+**Разбор сценария.** Серия состояния показывает OPEN у конкретного имени и реплики. Отказы допуска считаются отдельно, поскольку эти попытки не получили ответ downstream. Для алерта нужны продолжительность, знаменатель, доля ошибок клиентского пути и SLO. Суффиксы и теги экспорта сверяйте по scrape конкретного реестра. За минуту получаем 2100 отказов и 120 фактических отправок. Мгновенный снимок OPEN не описывает всю минуту. По этим данным нельзя вычислить долю ошибок карточки. При нуле завершённых запросов наблюдений нет, а нулевая доля означает, что запросы были и все успешны. HTTP-доступ ограничьте ролью мониторинга и внутренней сетью. В этом профиле запись запрещена для всех endpoints, включая circuitbreakers.
 
 ## Q30. Как тестировать паттерны отказоустойчивости?
 
 **Условие**
 
 ```text
-На изолированной HTTP-заглушке GET возвращает 500, 500, 200. Retry ограничен тремя попытками, breaker в CLOSED с минимумом 5, fallback срабатывает после Retry. Сравните такой интеграционный тест с тестом декорированного Supplier без Spring.
+На изолированной HTTP-заглушке GET возвращает 500, 500, 200. Retry ограничен тремя попытками, breaker в CLOSED с минимумом 5, fallback срабатывает после Retry. Сравните такой интеграционный тест с тестом декорированного Supplier без Spring. Spring Boot 3.5, Resilience4j 2.3.0. Клиент обращается через прокси, HTTP 500 превращается в HttpServerErrorException, разрешённое для Retry. Окно и журнал пусты, встроенных повторов клиента нет. Все ответы быстрые, других обращений нет.
 ```
 
 Тестирование идёт на трёх уровнях. **Unit-тесты** проверяют логику самого паттерна на маленьких порогах (например, что circuit открывается после N ошибок). **Интеграционные тесты** с WireMock эмулируют поведение реальной зависимости -- ошибки, медленные ответы -- и проверяют, что retry и fallback срабатывают на полном Spring-стеке. Отдельно стоит проверка **порядка** срабатывания паттернов.
@@ -1544,12 +1576,29 @@ void shouldOpenCircuitAfterFailures() {
 
 ### Интеграционные тесты с WireMock
 
-URL клиента указывает на тестовый порт. HTTP 500 преобразуется в повторяемое исключение, `maxAttempts=3`. Для проверки двух сценариев журнал WireMock сбрасывается между тестами.
+В тестовом профиле Spring Cloud Contract WireMock клиент читает базовый URL из payment.base-url. Метод getPayment вызывает RestClient.retrieve() со стандартной обработкой 500 и без внутренних повторов. Его аннотации `@Retry(name = "paymentService", fallbackMethod = "fallback")` и `@CircuitBreaker(name = "paymentService")` применяются в штатном порядке. Метод fallback делегирует отдельному бину PaymentFallback, возвращающему UNAVAILABLE. В тестовом YAML задайте следующие параметры.
+
+```yaml
+resilience4j:
+  retry:
+    instances:
+      paymentService:
+        maxAttempts: 3
+        waitDuration: 1ms
+        retryExceptions: [org.springframework.web.client.HttpServerErrorException]
+  circuitbreaker:
+    instances:
+      paymentService:
+        slidingWindowSize: 10
+        minimumNumberOfCalls: 5
+```
 
 ```java
-@SpringBootTest
+@SpringBootTest(properties = "payment.base-url=http://127.0.0.1:${wiremock.server.port}")
 @AutoConfigureWireMock(port = 0)
 class PaymentServiceResilienceTest {
+    @Autowired WireMockServer server;
+    @MockitoSpyBean PaymentFallback fallback;
 
     @Autowired
     private PaymentService paymentService;
@@ -1558,26 +1607,30 @@ class PaymentServiceResilienceTest {
     private CircuitBreakerRegistry circuitBreakerRegistry;
 
     @BeforeEach
-    void resetBreaker() {
+    void resetFixture() {
+        server.resetAll();
+        server.resetRequests();
+        server.resetScenarios();
+        Mockito.clearInvocations(fallback);
         circuitBreakerRegistry.circuitBreaker("paymentService").reset();
     }
 
     @Test
     void shouldRetryOnServerError() {
         // Первые 2 вызова -- 500, третий -- 200
-        stubFor(get("/api/payment/123")
+        server.stubFor(get("/api/payment/123")
             .inScenario("retry")
             .whenScenarioStateIs(STARTED)
             .willReturn(serverError())
             .willSetStateTo("SECOND_CALL"));
 
-        stubFor(get("/api/payment/123")
+        server.stubFor(get("/api/payment/123")
             .inScenario("retry")
             .whenScenarioStateIs("SECOND_CALL")
             .willReturn(serverError())
             .willSetStateTo("THIRD_CALL"));
 
-        stubFor(get("/api/payment/123")
+        server.stubFor(get("/api/payment/123")
             .inScenario("retry")
             .whenScenarioStateIs("THIRD_CALL")
             .willReturn(okJson("{\"status\":\"OK\"}")));
@@ -1585,7 +1638,8 @@ class PaymentServiceResilienceTest {
         PaymentResponse response = paymentService.getPayment("123");
 
         assertThat(response.getStatus()).isEqualTo("OK");
-        verify(3, getRequestedFor(urlEqualTo("/api/payment/123")));
+        server.verify(3, getRequestedFor(urlEqualTo("/api/payment/123")));
+        Mockito.verifyNoInteractions(fallback);
     }
 
     @Test
@@ -1597,7 +1651,7 @@ class PaymentServiceResilienceTest {
         PaymentResponse response = paymentService.getPayment("123");
 
         assertThat(response.getStatus()).isEqualTo("UNAVAILABLE");
-        verify(0, getRequestedFor(urlEqualTo("/api/payment/123")));
+        server.verify(0, getRequestedFor(urlEqualTo("/api/payment/123")));
     }
 }
 ```
@@ -1606,7 +1660,7 @@ class PaymentServiceResilienceTest {
 
 Сопоставляйте события и реальное число обращений к заглушке. При необходимости используйте `@MockitoSpyBean` из Spring Framework 6.2 для наблюдения за отдельным бином. Для тестов, меняющих настройки или состояние, создавайте свежий registry либо сбрасывайте общий breaker и журнал запросов между тестами.
 
-**Разбор сценария.** Интеграционная проверка подтверждает три HTTP-вызова и отсутствие fallback после успешного третьего ответа. При FORCED_OPEN отдельный тест проверяет ноль обращений. Тест Supplier доказывает работу порогов и допуска библиотеки, но не проверяет AOP, декодирование HTTP 500 и WireMock-трассу.
+**Разбор сценария.** Интеграционная проверка подтверждает три HTTP-вызова и отсутствие fallback после успешного третьего ответа. При FORCED_OPEN отдельный тест проверяет ноль обращений. Тест Supplier доказывает работу порогов и допуска библиотеки, но не проверяет AOP, декодирование HTTP 500 и WireMock-трассу. Третий ответ успешен, поэтому даже лимит в четыре попытки дал бы три обращения. Чтобы проверить верхнюю границу, задайте постоянный 500 и проверьте три обращения и один вызов запасного обработчика.
 
 ## Q31. Что такое graceful degradation?
 
@@ -1651,7 +1705,7 @@ Graceful degradation -- это не только технический патт
 **Условие**
 
 ```text
-Изолированный стенд с синтетическим трафиком 20 запросов/с. Базовые p99 карточки 120 мс, ошибки 0,1%. Требование при задержке необязательной зависимости: p99 ≤ 300 мс и ошибки ≤ 1%. Изменять можно только одну заглушку на срок до 60 с.
+Изолированный стенд с синтетическим трафиком 20 запросов/с. Базовые p99 карточки 120 мс, ошибки 0,1%. Требование при задержке необязательной зависимости: p99 ≤ 300 мс и ошибки ≤ 1%. Изменять можно только одну заглушку на срок до 60 с. Для каждой серии за сравниваемый интервал берите все завершённые запросы карточки, включая таймауты. Ошибки и таймауты считайте один раз на запрос. Базу измерили на 1000 запросах. При пустой выборке результат неопределён.
 ```
 
 **Chaos engineering** -- дисциплина, в которой сбои вносят в систему **намеренно и контролируемо**, чтобы найти скрытые слабые места раньше, чем их найдёт реальная авария. Логика парадоксальна, но верна: чтобы быть уверенным в устойчивости, надо регулярно ломать систему самому. Термин популяризирован Netflix (инструмент `Chaos Monkey`).
@@ -1682,10 +1736,10 @@ Graceful degradation -- это не только технический патт
 **Условие**
 
 ```text
-В транзакции создания заказа зафиксированы ключ k7, хеш нормализованной команды и заказ 123. Ответ потерян. Поступают два повтора от того же клиента: с k7 и тем же телом, затем с k7 и другой суммой. Другие записи с k7 запрещены уникальным ограничением.
+В транзакции создания заказа зафиксированы ключ k7, хеш нормализованной команды и заказ 123. Ответ потерян. Поступают два повтора от того же клиента: с k7 и тем же телом, затем с k7 и другой суммой. Другие записи с k7 запрещены уникальным ограничением. В пределах срока хранения клиент должен восстановить итог исходной команды. Ключ привязан к клиенту и содержимому команды, смена суммы считается конфликтом. Срок хранения ещё не истёк.
 ```
 
-**Идемпотентность** -- свойство операции, при котором несколько одинаковых запросов имеют тот же ожидаемый эффект, что и один. Ответы могут отличаться. Возврат прежнего результата по ключу является дополнительной гарантией API. Без неё `Retry` опасен: он может превратить один успешный заказ в два.
+**Идемпотентность** -- свойство операции, при котором несколько одинаковых запросов имеют тот же ожидаемый эффект, что и один. Ответы могут отличаться. Возврат прежнего результата по ключу является дополнительной гарантией API. Дубликат возникает, если сервер повторно выполняет создание заказа. Можно исключить второй эффект и при этом не иметь возможности вернуть первый ответ.
 
 ### Проблема:
 
@@ -1717,7 +1771,7 @@ WHERE id = ? AND version = ?
 ```
 
 **4. Естественные идемпотентные операции:**
-- `SET status = 'PAID'` -- идемпотентно (повтор ничего не меняет)
+- `SET status = 'PAID'` повторно оставляет то же значение поля. Для списания денег и публикации события нужны собственные гарантии дедупликации.
 - `INCREMENT counter` -- НЕ идемпотентно (повтор увеличит дважды)
 
 В примере с версией повтор использует прежнюю ожидаемую версию. Если она уже сменилась, обновятся ноль строк. Это не показывает, была ли применена именно первая попытка. Для возврата её результата нужна запись операции.
@@ -1887,7 +1941,7 @@ Kafka-потребители и другие фоновые задачи тре�
 **Условие**
 
 ```text
-Безопасное чтение идёт на A в t=0. Порог hedge 60 мс, общий дедлайн 200 мс. Лимит: одна дополнительная попытка на независимую реплику B; токен доступен. A ответит в t=160 мс, B отвечает за 40 мс. При штатной нагрузке порога достигают 3% чтений, есть запас 5%.
+Безопасное чтение идёт на A в t=0. Порог hedge 60 мс, общий дедлайн 200 мс. Лимит: одна дополнительная попытка на независимую реплику B; токен доступен. A ответит в t=160 мс, B отвечает за 40 мс. Оба ответа подходят. В измеренной серии порога достигают 3% всех исходных чтений. Запас по числу дополнительных запусков равен 5% от числа исходных чтений за тот же период.
 ```
 
 ```mermaid
@@ -1923,15 +1977,15 @@ sequenceDiagram
 
 | Условие | Хедж нужен | Хедж не нужен |
 |---------|-----------|---------------|
-| p99 >> p50 (хвостовые задержки) | Да | — |
-| Запрос идемпотентный (GET, read-only) | Да | — |
-| Запрос создаёт побочные эффекты | — | Нет (риск дублирования) |
+| p99 >> p50 (хвостовые задержки) | Да | |
+| Запрос идемпотентный (GET, read-only) | Да | |
+| Запрос создаёт побочные эффекты | | Нет (риск дублирования) |
 | Нагрузка близка к пределу | | Обычно нет. Дополнительные попытки расходуют остаток ёмкости |
-| Нужна предсказуемая задержка | Да | — |
+| Нужна предсказуемая задержка | Да |  |
 
 Порог запуска второй попытки выбирают по распределению задержек и допустимой дополнительной нагрузке. Отмена проигравшего запроса не гарантирует, что сервер прекратил обработку.
 
-**Разбор сценария.** B стартует в 60 мс и возвращает подходящий ответ в 100 мс; клиент прекращает ожидание A. При одной дополнительной попытке у 3% чтений отправляется до трёх дополнительных запросов на 100 исходных; этот расчёт не гарантирует запас у каждого backend. Учитывают общие причины задержки, бюджет повторов и то, что отменённая клиентом попытка может всё ещё потреблять серверный ресурс. [Google Research, The Tail at Scale](https://research.google/pubs/the-tail-at-scale/)
+**Разбор сценария.** B стартует в 60 мс и возвращает подходящий ответ в 100 мс; клиент прекращает ожидание A. При одной дополнительной попытке у 3% чтений отправляется до трёх дополнительных запросов на 100 исходных; этот расчёт не гарантирует запас у каждого backend. Учитывают общие причины задержки, бюджет повторов и то, что отменённая клиентом попытка может всё ещё потреблять серверный ресурс. [Google Research, The Tail at Scale](https://research.google/pubs/the-tail-at-scale/) При отсутствии исходных чтений доля не определена. Запас по числу запусков ничего не говорит о свободном CPU или очереди конкретной реплики.
 
 ---
 
@@ -1940,26 +1994,28 @@ sequenceDiagram
 **Условие**
 
 ```text
-Resilience4j 2.3.0, Spring Boot 3.5, Reactor Netty 1.2. HTTP responseTimeout=80ms. Первый ответ и каждый следующий кусок приходят через 40 мс; тело и последующий расчёт вместе занимают 260 мс, если их не ограничить. TimeLimiter охватывает весь CompletableFuture, timeoutDuration=200ms.
+Resilience4j 2.3.0, Spring Boot 3.5, Reactor Netty 1.2.12. Неблокирующий supplier в t=0 сразу возвращает CompletableFuture для тела ответа и расчёта. С получения stage отсчитываются 200 мс TimeLimiter, планировщик срабатывает вовремя. Без ограничения результат готов в t=260 мс.
+HTTP responseTimeout=80 мс. От отправки до первого сетевого чтения проходит 40 мс, между соседними сетевыми чтениями ответа тоже 40 мс. Других таймеров и fallback в этом прогоне нет.
 ```
 
 **`TimeLimiter`** ограничивает ожидание `Future` или `CompletionStage` по `timeoutDuration`. Отмена выполняющейся задачи зависит от типа Future и настройки; удалённая операция не обязана остановиться.
 
-Кажется, что таймаут `WebClient` делает то же самое, но это разные уровни: `WebClient` ограничивает HTTP-транспорт, а `TimeLimiter` -- логическую операцию целиком, давая при этом метрики, события и fallback.
+Время между чтениями ответа, время до очередного элемента реактивной цепочки и полный срок запроса измеряют в разных точках.
 
 ### Отличие от таймаута WebClient:
 
-| Характеристика | TimeLimiter (Resilience4j) | WebClient timeout |
+| Механизм | Что ограничивает | Что остаётся за границей |
 |---|---|---|
-| **Область применения** | `Future` или `CompletionStage`, а с Reactor-интеграцией также `Mono` / `Flux` | HTTP-транспорт при настройке коннектора |
-| **Метрики** | События и метрики TimeLimiter при подключении интеграции | Клиент и транспорт могут иметь собственные метрики |
-| **Fallback** | Поддерживает через `@TimeLimiter(fallbackMethod)` | Нужен `onErrorResume` |
-| **События** | `onSuccess`, `onError`, `onTimeout` | Нет |
-| **Комбинирование** | Легко с CB / Retry | Отдельный pipe |
+| Reactor Netty `responseTimeout` | Промежуток до сетевого чтения ответа после отправки и между чтениями | Последующий расчёт, ожидание соединения из пула |
+| `Mono.timeout` | Время от подписки до сигнала данных или завершения выше оператора | Работа ниже оператора |
+| `TimeLimiter` для stage | Ожидание результата полученного этапа | Синхронная работа до возврата этапа |
+| Общий deadline | Весь путь от приёма запроса при передаче остатка всем этапам | Работа, которая продолжилась после отказа клиента от ожидания |
 
 У `WebClient` конкретный механизм зависит от коннектора. `HttpClient.responseTimeout` в Reactor Netty 1.2 ограничивает интервал между сетевыми чтениями ответа. TimeLimiter ограничивает ожидание результата операции. Для блокирующего клиента задавайте его собственные таймауты; дополнительный TimeLimiter применяйте только при подходящей асинхронной обёртке. Ни один клиентский таймаут сам по себе не гарантирует остановку серверной обработки.
 
 ### Конфигурация:
+
+Отдельный вариант с обработкой TimeoutException через fallback.
 
 ```java
 @TimeLimiter(name = "externalService", fallbackMethod = "timeoutFallback")
@@ -1987,18 +2043,20 @@ resilience4j:
 
 ---
 
-## Q38. ThreadPoolBulkhead vs SemaphoreBulkhead — когда что выбрать на практике?
+<a id="q38-threadpoolbulkhead-vs-semaphorebulkhead--когда-что-выбрать-на-практике"></a>
+
+## Q38. ThreadPoolBulkhead vs SemaphoreBulkhead, когда что выбрать на практике?
 
 **Условие**
 
 ```text
-Spring Boot 3.5, Resilience4j 2.3.0. WebFlux-каталог уже выполняет неблокирующий HTTP и должен иметь 25 одновременных подписок без ожидания. Legacy-клиент блокирует поток; разрешено ровно 4 worker и очередь 8. Общий event loop блокировать нельзя.
+Spring Boot 3.5, Resilience4j 2.3.0. WebFlux-каталог уже выполняет неблокирующий HTTP и должен иметь 25 одновременных подписок без ожидания. Legacy-клиент блокирует поток; разрешено ровно 4 worker и очередь 8. Общий event loop блокировать нельзя. Подключены AOP и resilience4j-reactor 2.3.0, вызовы проходят через прокси. Подписки учитывают до завершения или отмены.
 ```
 
 Если Q15 объяснял механику различий, то здесь -- практический критерий выбора. Выбор зависит от модели выполнения и требуемой изоляции. `SemaphoreBulkhead` ограничивает конкурентность без смены потока и подходит многим синхронным и реактивным вызовам. `ThreadPoolBulkhead` выделяет пул и очередь, что полезно для изоляции блокирующего вызова, но добавляет переключение потоков и требует настройки ёмкости.
 
 ### Используйте SemaphoreBulkhead когда:
-- Приложение реактивное (WebFlux, Reactor) — переключение потоков дорого
+- В реактивном приложении (WebFlux, Reactor) нежелательно переключать потоки
 - Вызовы **неблокирующие** (асинхронный HTTP, неблокирующий I/O)
 - Нужен минимальный overhead
 - Метод возвращает тот же тип (`String`, `Mono<T>`)
@@ -2011,7 +2069,7 @@ public Mono<Product> getProduct(Long id) {
 ```
 
 ### Используйте ThreadPoolBulkhead, если нужен отдельный пул:
-- Вызовы **блокирующие** — JDBC, legacy REST-клиенты (RestTemplate, Feign), файловый I/O
+- Блокирующие вызовы используют JDBC, RestTemplate или синхронный Feign
 - Нужно отделить рабочие потоки этой зависимости от других путей
 - Хотите ограничить ресурсы конкретного внешнего сервиса выделенным пулом
 
@@ -2025,6 +2083,11 @@ public CompletableFuture<PaymentResult> processPayment(PaymentRequest req) {
 
 ```yaml
 resilience4j:
+  bulkhead:
+    instances:
+      catalogService:
+        maxConcurrentCalls: 25
+        maxWaitDuration: 0ms
   thread-pool-bulkhead:
     instances:
       paymentService:
@@ -2035,7 +2098,7 @@ resilience4j:
         writableStackTraceEnabled: true
 ```
 
-Блокирующая строка выполняется в потоке Bulkhead. Вложенный `supplyAsync` без указанного executor перенаправил бы её в общий пул и убрал бы нужную изоляцию.
+Блокирующая строка выполняется в потоке Bulkhead. Вложенный `supplyAsync` без указанного executor перенаправил бы её в общий пул и убрал бы нужную изоляцию. Аспект THREADPOOL 2.3.0 ждёт возвращённый stage через get() внутри worker. При вложенном supplyAsync работник занят ожиданием, хотя само чтение выполняет другой пул. Для Mono нужен реактивный адаптер, иначе семафор может освободиться сразу после создания Mono.
 
 **Правило:** для реактивного пути обычно выбирают семафор без лишнего переключения потоков; для блокирующего пути оценивают, нужна ли отдельная очередь и пул. Сам по себе синхронный вызов не делает ThreadPoolBulkhead обязательным.
 
@@ -2048,7 +2111,7 @@ resilience4j:
 **Условие**
 
 ```text
-При отказе каталога есть запись возрастом 3 минуты при допустимых 5. Поиск может перейти на локальный индекс без фасетов. Для заказа после потерянного ответа результат записи неизвестен, а очереди с устойчивым приёмом команд нет.
+При отказе каталога есть запись возрастом 3 минуты при допустимых 5. Поиск может перейти на локальный индекс без фасетов. Для заказа после потерянного ответа результат записи неизвестен, а очереди с устойчивым приёмом команд нет. Клиент должен видеть, применены ли фасеты. На локальный поиск осталось 50 мс, лимит чтения 40 мс.
 ```
 
 **Fallback** -- реакция системы на недоступность зависимости. Универсальной стратегии нет: выбор диктуется тем, насколько критичны данные и допустима ли их подмена. Для некритичного контента может подойти пустой ответ, для редко меняющихся данных -- кэш. Для мутаций нельзя сообщать об успехе без подтверждения результата; отложенная обработка допустима только как отдельный явно объявленный контракт с устойчивой записью и идемпотентностью.
@@ -2070,7 +2133,7 @@ public List<Product> getRecommendations(Long userId) {
     return recommendationClient.get(userId);
 }
 private List<Product> staticFallback(Long userId, Exception e) {
-    return Collections.emptyList();  // Пустой список — корректно для UI
+    return Collections.emptyList();  // UI допускает пустой список
 }
 
 // 2. Кэшированный fallback
@@ -2086,18 +2149,20 @@ private Product cachedFallback(Long id, Exception e) {
     return snapshot.product(); // DTO хранит отметку времени снимка
 }
 
-// 3. Деградация — поиск без внешнего индекса
+// 3. Поиск без внешнего индекса
+record SearchResult(List<Product> items, boolean facetsApplied) {}
+
 @CircuitBreaker(name = "searchService", fallbackMethod = "degradedSearch")
-public List<Product> search(SearchQuery query) {
-    return elasticsearchClient.search(query);
+public SearchResult search(SearchQuery query) {
+    return new SearchResult(elasticsearchClient.search(query), true);
 }
-private List<Product> degradedSearch(SearchQuery query, Exception e) {
-    // Поиск только по локальной БД без полнотекстового индекса
-    return productRepository.findByNameContaining(query.getText());
+private SearchResult degradedSearch(SearchQuery query, Exception e) {
+    var items = localIndex.find(query.getText(), Duration.ofMillis(40));
+    return new SearchResult(items, false);
 }
 ```
 
-Для запасной зависимости задают отдельный малый бюджет времени и нагрузки. Проверьте её общие ресурсы с основным путём и поведение при промахе кэша или повторном отказе.
+Для запасной зависимости задают отдельный малый бюджет времени и нагрузки. Проверьте её общие ресурсы с основным путём и поведение при промахе кэша или повторном отказе. Здесь localIndex соблюдает переданный таймаут. При его превышении клиент получает ошибку поиска. Успешный сокращённый ответ содержит facetsApplied=false. В основном режиме полнотекстовый поиск применяет запрошенные фасеты.
 
 **Разбор сценария.** Для каталога подходит помеченный снимок, для поиска понятный режим без фасетов. Заказ остаётся с неизвестным исходом до проверки его статуса. Ответ о принятии к отложенной обработке мог бы быть честным только после устойчивой записи команды и при наличии такого контракта.
 
@@ -2152,7 +2217,7 @@ resilience4j:
 **Условие**
 
 ```text
-Spring Boot 3.5, Resilience4j 2.3.0. Actuator доступен. У общего сервиса рекомендаций отказ, breaker OPEN у всех реплик, а каталог и корзина работают. Нужно видеть breaker в health и сохранить доступность основных путей через Service.
+Spring Boot 3.5, Resilience4j 2.3.0. Actuator доступен. У общего сервиса рекомендаций отказ, breaker OPEN у всех реплик, а каталог и корзина работают. Нужно видеть breaker в health и сохранить доступность основных путей через Service. Для рекомендаций allowHealthIndicatorToFail=false. Добавлен отдельный бин circuitBreakerHealthAggregator, который сообщает DOWN при любом OPEN. Диагностическая группа включает оба индикатора. У readiness только readinessState=UP. Используется стандартное отображение DOWN в HTTP 503.
 ```
 
 При наличии Actuator, `resilience4j-spring-boot3`, `management.health.circuitbreakers.enabled=true` и `registerHealthIndicator=true` состояние Circuit Breaker можно вывести в `/actuator/health` через библиотечный индикатор. Это позволяет видеть здоровье предохранителей рядом со здоровьем самого приложения, но требует осторожности: открытый CB не всегда повод считать приложение нездоровым (см. практику ниже).
@@ -2163,7 +2228,7 @@ Spring Boot 3.5, Resilience4j 2.3.0. Actuator доступен. У общего 
 resilience4j:
   circuitbreaker:
     instances:
-      paymentService:
+      recommendations:
         registerHealthIndicator: true
         allowHealthIndicatorToFail: false
         slidingWindowSize: 10
@@ -2184,7 +2249,7 @@ management:
     "circuitBreakers": {
       "status": "UP",
       "details": {
-        "paymentService": {
+        "recommendations": {
           "status": "UP",
           "details": {
             "failureRate": "0.0%",
@@ -2236,7 +2301,7 @@ public class CircuitBreakerHealthAggregator implements HealthIndicator {
 }
 ```
 
-Кастомный компонент может влиять на корневой агрегат. Пробы направлены на явные группы. Диагностическую группу проверяют отдельно.
+Группа breakers ниже предполагает регистрацию показанного выше бина circuitBreakerHealthAggregator. Если его нет, исключите это имя из include. Пробы направлены на явные группы.
 
 **Практика:** отслеживать открытые CB отдельно от liveness. Добавлять их в readiness только тогда, когда экземпляр действительно не может обслуживать запросы; общий сбой downstream может сделать неготовыми все pod:
 
@@ -2252,9 +2317,27 @@ management:
         breakers:
           include: circuitBreakers,circuitBreakerHealthAggregator
           show-details: when-authorized
+          show-components: when-authorized
+          roles: MONITOR
 ```
 
-**Разбор сценария.** Состояние выводят через Actuator и метрики. Группы liveness и readiness оставляют на собственных индикаторах состояния приложения, поскольку общий отказ рекомендаций не лишил поды способности обслуживать основные запросы. В 2.3.0 OPEN даёт DOWN при allowHealthIndicatorToFail=true, иначе статус компонента CIRCUIT_OPEN. Проверьте агрегацию и HTTP-маппинг пользовательского статуса отдельно. [Resilience4j 2.3.0, Actuator Health](https://github.com/resilience4j/resilience4j/blob/v2.3.0/resilience4j-spring-boot3/src/main/java/io/github/resilience4j/springboot3/circuitbreaker/monitoring/health/CircuitBreakersHealthIndicator.java)
+Авторизованный читатель с ролью MONITOR увидит в `/actuator/health/breakers` HTTP 503. Сокращённый ответ при открытом предохранителе выглядит так.
+
+```json
+{
+  "status": "DOWN",
+  "components": {
+    "circuitBreakers": {
+      "details": {"recommendations": {"status": "CIRCUIT_OPEN", "details": {"state": "OPEN"}}}
+    },
+    "circuitBreakerHealthAggregator": {"status": "DOWN"}
+  }
+}
+```
+
+У группы `/actuator/health/readiness` в этот момент HTTP 200 и `{"status":"UP"}`. Статус DOWN в диагностике задаёт отдельный бин. По одному полю recommendations.status нельзя предсказать HTTP-код группы.
+
+**Разбор сценария.** Состояние выводят через Actuator и метрики. Группы liveness и readiness оставляют на собственных индикаторах состояния приложения, поскольку общий отказ рекомендаций не лишил поды способности обслуживать основные запросы. В 2.3.0 OPEN даёт DOWN при allowHealthIndicatorToFail=true, иначе статус записи конкретного экземпляра в деталях CIRCUIT_OPEN. Проверьте агрегацию и HTTP-маппинг пользовательского статуса отдельно. [Resilience4j 2.3.0, Actuator Health](https://github.com/resilience4j/resilience4j/blob/v2.3.0/resilience4j-spring-boot3/src/main/java/io/github/resilience4j/springboot3/circuitbreaker/monitoring/health/CircuitBreakersHealthIndicator.java)
 
 ---
 
@@ -2263,7 +2346,7 @@ management:
 **Условие**
 
 ```text
-На учебном стенде три независимых эксперимента: задержка одного Spring-бина, сетевой обрыв между приложением и тестовой зависимостью и потеря одного тестового Pod. Для каждого есть синтетический трафик, срок до 60 с и остановка при нарушении порога ошибок.
+На учебном стенде три независимых эксперимента: задержка одного Spring-бина, сетевой обрыв между приложением и тестовой зависимостью и потеря одного тестового Pod. Для каждого есть синтетический трафик, срок до 60 с и остановка при нарушении порога ошибок. На отдельном стенде Spring Boot 4.0.2 с Chaos Monkey 4.0.0 наблюдают @Service. Порог доли ошибок равен 1% от всех завершённых синтетических запросов этого сценария за последние 10 с, таймауты включены. При отсутствии завершений эксперимент останавливают из-за нехватки данных.
 ```
 
 Инструменты выбирают по **уровню**, на котором вносится сбой: внутри JVM (бины приложения), в Kubernetes (поды, сеть) или в инфраструктуре в целом. Для Spring Boot самый близкий и удобный вариант -- `Chaos Monkey for Spring Boot`, потому что он бьёт прямо по бинам без изменения окружения.
@@ -2309,7 +2392,7 @@ management:
         include: health, chaosmonkey
 ```
 
-В учебном профиле наблюдается только бин заглушки. При `deterministic: false` значение `level: 5` задаёт вероятность 1/5 для подходящего вызова. Для каждого пятого вызова включают `deterministic: true`. В примере управляющий endpoint доступен на loopback, а окно ограничено внешним тестовым контроллером. Число ошибок и восстановление после отключения проверяют на синтетическом клиенте.
+В учебном профиле наблюдается только бин заглушки. При `deterministic: false` значение `level: 5` задаёт вероятность 1/5 для подходящего вызова. Для каждого пятого вызова включают `deterministic: true`. В примере управляющий endpoint доступен на loopback, а окно ограничено внешним тестовым контроллером. Число ошибок и восстановление после отключения проверяют на синтетическом клиенте. Фильтр watched-custom-services сужает набор бинов, уже отобранных watcher. Профиль управления экспериментом изолирован от профиля мониторинга Q29 с запретом записи.
 
 **Управление через Actuator**
 
@@ -2332,13 +2415,15 @@ curl --fail -X POST http://127.0.0.1:9081/actuator/chaosmonkey/disable
 
 ### Паттерн проведения эксперимента:
 
-1. **Определить "steady state"** — метрики нормальной работы (p99 latency, error rate)
-2. **Сформулировать гипотезу** — "CB сработает раньше, чем error rate превысит 1%"
-3. **Внести сбой** — включить Chaos Monkey с задержками
-4. **Наблюдать** — сравнить с steady state
-5. **Исправить** — если гипотеза не подтвердилась
+1. **Измерить исходное состояние**. Запишите p99 и долю ошибок до начала эксперимента.
+2. **Сформулировать гипотезу**. Доля ошибок за контрольное окно останется в пределах 1%.
+3. **Включить задержку** только для учебной заглушки.
+4. **Сравнить измерения** с исходными значениями.
+5. **Снять воздействие** и проверить восстановление. Если гипотеза не подтвердилась, разберите причину.
 
-**Разбор сценария.** Для бина можно выбрать Chaos Monkey for Spring Boot, для тестового TCP-маршрута Toxiproxy, для тестового Pod инструмент уровня Kubernetes. Селектор ограничивают одним целевым объектом. Автоматическая остановка возвращает стенд в исходное состояние при превышении порога ошибок или истечении 60 с. [Chaos Monkey for Spring Boot 4.0.0](https://codecentric.github.io/chaos-monkey-spring-boot/latest/)
+**Разбор сценария.** Для бина можно выбрать Chaos Monkey for Spring Boot, для тестового TCP-маршрута Toxiproxy, для тестового Pod инструмент уровня Kubernetes. Селектор ограничивают одним целевым объектом. Автоматическая остановка прекращает воздействие при превышении порога ошибок или истечении 60 с. [Chaos Monkey for Spring Boot 4.0.0](https://codecentric.github.io/chaos-monkey-spring-boot/latest/)
+
+При потере тестового Pod прекратите вмешательство и проверьте, что контроллер создал замену и она прошла readiness.
 
 ---
 
@@ -2347,7 +2432,7 @@ curl --fail -X POST http://127.0.0.1:9081/actuator/chaosmonkey/disable
 **Условие**
 
 ```text
-Решение о флаге читается в обработчике каждого запроса. В 12:00 оператор выключает персонализацию без рестарта. Локальный список популярных товаров доступен. Часть реплик может до 5 с видеть прежнее значение; персонализация вызвана через отдельный Spring-бин.
+Решение о флаге читается в обработчике каждого запроса. В 12:00 оператор выключает персонализацию без рестарта. Локальный список популярных товаров доступен. Часть реплик может до 5 с видеть прежнее значение; персонализация вызвана через отдельный Spring-бин. Метод клиента защищён активным @CircuitBreaker через Spring-прокси. Для измерения доли возьмите запросы с обращением к персонализации среди всех запросов рекомендаций за первые 5 с после переключения.
 ```
 
 **Feature flags** дают деградацию, которой управляют **вручную и заранее**: ненадёжную или дорогую функциональность можно отключить на лету, без передеплоя, ещё до того как зависимость окончательно упала. Это дополняет `Circuit Breaker`, который реагирует уже постфактум -- только после серии ошибок.
@@ -2383,22 +2468,22 @@ public class RecommendationService {
 5. Явная ошибка с понятным сообщением пользователю
 ```
 
-`@ConditionalOnProperty` выбирает бины при создании контекста и сам по себе не переключает работающий сервис на лету. Для динамической деградации проверяйте состояние флага при вызове. Флаг можно выключить **превентивно** — до того как зависимость упала, например во время планового обслуживания или при повышенной нагрузке в пиковое время.
+`@ConditionalOnProperty` выбирает бины при создании контекста и сам по себе не переключает работающий сервис на лету. Для динамической деградации проверяйте состояние флага при вызове. Флаг можно выключить **превентивно**, до того как зависимость упала, например во время планового обслуживания или при повышенной нагрузке в пиковое время.
 
-**Разбор сценария.** Реплика, увидевшая новый флаг, отдаёт локальный список и не зовёт персонализацию. В первые 5 секунд часть реплик может ещё пойти по старому пути. Breaker защищает фактический вызов там, где он выполняется. Проверяйте долю запросов к персонализации и время распространения флага. [Spring Framework 6.2, AOP-прокси](https://docs.spring.io/spring-framework/reference/6.2/core/aop/proxying.html)
+**Разбор сценария.** Реплика, увидевшая новый флаг, отдаёт локальный список и не зовёт персонализацию. В первые 5 секунд часть реплик может ещё пойти по старому пути. Breaker защищает фактический вызов там, где он выполняется. Проверяйте долю запросов к персонализации и время распространения флага. [Spring Framework 6.2, AOP-прокси](https://docs.spring.io/spring-framework/reference/6.2/core/aop/proxying.html) Если запросов не было доля неизвестна. Без активного аспекта или декоратора проверка флага сохранится, но автоматической защиты вызова не будет.
 
 ---
 
 ## See also
 
-- [Микросервисы](microservices-interview.md) — паттерны отказоустойчивости как обязательная часть межсервисного взаимодействия
-- [Распределённые системы](distributed-systems-interview.md) — каскадные отказы, partial failures, CAP и устойчивость
-- [API Gateway](api-gateway-interview.md) — Circuit Breaker и Rate Limiter на уровне шлюза (Spring Cloud Gateway)
-- [Spring Cloud](../frameworks/spring/spring-cloud-interview.md) — Spring Cloud Circuit Breaker, Resilience4j интеграция
-- [Spring Boot](../frameworks/spring/spring-boot-interview.md) — `@CircuitBreaker`, `@Retry` аннотации Resilience4j в Spring Boot
-- [Балансировка нагрузки](load-balancing-interview.md) — взаимодействие балансировки и Circuit Breaker при недоступности инстанса
-- [Стратегии кэширования](caching-strategies-interview.md) — кэш как Fallback при недоступности upstream сервиса
-- [Kubernetes](../devops/kubernetes-interview.md) — liveness/readiness пробы как механизм отказоустойчивости на уровне оркестратора
+- [Микросервисы](microservices-interview.md). паттерны отказоустойчивости как обязательная часть межсервисного взаимодействия
+- [Распределённые системы](distributed-systems-interview.md). каскадные отказы, partial failures, CAP и устойчивость
+- [API Gateway](api-gateway-interview.md). Circuit Breaker и Rate Limiter на уровне шлюза (Spring Cloud Gateway)
+- [Spring Cloud](../frameworks/spring/spring-cloud-interview.md). Spring Cloud Circuit Breaker, Resilience4j интеграция
+- [Spring Boot](../frameworks/spring/spring-boot-interview.md). `@CircuitBreaker`, `@Retry` аннотации Resilience4j в Spring Boot
+- [Балансировка нагрузки](load-balancing-interview.md). взаимодействие балансировки и Circuit Breaker при недоступности инстанса
+- [Стратегии кэширования](caching-strategies-interview.md). кэш как Fallback при недоступности upstream сервиса
+- [Kubernetes](../devops/kubernetes-interview.md). liveness/readiness пробы как механизм отказоустойчивости на уровне оркестратора
 
 - [BFF Pattern](bff-pattern-interview.md)
 - [Стратегии кэширования](caching-strategies-interview.md)
