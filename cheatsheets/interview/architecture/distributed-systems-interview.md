@@ -721,9 +721,10 @@ public ProductPage getProductPage(String productId) {
     Product product = productService.getById(productId, deadline);
 
     // Необязательные данные: fallback при ошибке
-    List<Product> recommendations = safeCall(deadline,
-        nanos -> recommendationService.getFor(productId, Math.min(nanos, 120_000_000L)),
-        Collections.emptyList()  // fallback – пустой список
+    Recommendations recommendations = safeCall(deadline,
+        nanos -> new Recommendations(RecommendationStatus.AVAILABLE,
+            recommendationService.getFor(productId, Math.min(nanos, 120_000_000L))),
+        new Recommendations(RecommendationStatus.UNAVAILABLE, List.of())
     );
 
     ReviewSummary reviews = safeCall(deadline,
@@ -733,6 +734,12 @@ public ProductPage getProductPage(String productId) {
 
     return new ProductPage(product, recommendations, reviews);
 }
+
+enum RecommendationStatus { AVAILABLE, UNAVAILABLE }
+
+record Recommendations(RecommendationStatus status, List<Product> items) {}
+
+record ProductPage(Product product, Recommendations recommendations, ReviewSummary reviews) {}
 
 private <T> T safeCall(long deadline, LongFunction<T> call, T fallback) {
     long remaining = deadline - System.nanoTime() - 10_000_000L; // запас на ответ
@@ -748,7 +755,7 @@ private <T> T safeCall(long deadline, LongFunction<T> call, T fallback) {
 
 **Ключ:** заранее выявить **критичные** (без них ответ невозможен) и **некритичные** (можно опустить) зависимости. Противоположность – «всё или ничего»: одна ошибка роняет весь сервис.
 
-Можно отдать цену и наличие и пометить блок рекомендаций недоступным, пока укладываемся в бюджет карточки. Отсутствующую цену или наличие той же заменой скрыть нельзя.
+Цена и наличие остаются в `product` при обоих исходах. После таймаута клиент карточки получает `recommendations.status = UNAVAILABLE` и может показать сообщение о недоступности. Успешная пустая выборка даёт `status = AVAILABLE` и пустой `items`, то есть предложений сейчас нет. Отсутствующую цену или наличие той же заменой скрыть нельзя.
 
 ## Q16. Что такое health check и как его использовать?
 
