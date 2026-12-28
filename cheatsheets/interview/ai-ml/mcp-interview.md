@@ -520,7 +520,7 @@ Host читает роль из `messages[0].role` и выбирает обра�
 Доступны Node.js 20+ и TypeScript SDK v2. Локальный Host ждёт stdio-сервер: tool echo возвращает строку, resource demo://readme отдаёт статический текст. Что зарегистрировать и как открыть обмен?
 ```
 
-На **TypeScript SDK v2** сервер создают через `McpServer` из `@modelcontextprotocol/server`. Фабрика регистрирует операции и ресурсы. `serveStdio` соединяет её с потоками дочернего процесса и распознаёт семейство протокола по первому обмену. SDK v1 с пакетом `@modelcontextprotocol/sdk` поддерживает редакции по 2025-11-25, а пример ниже рассчитан на Node.js 20+, ES modules, SDK v2 и Zod 4. [Руководство SDK v2](https://ts.sdk.modelcontextprotocol.io/v2/get-started/first-server) · [граница SDK v1](https://ts.sdk.modelcontextprotocol.io/).
+На **TypeScript SDK v2** сервер создают через `McpServer` из `@modelcontextprotocol/server`. Фабрика регистрирует операции и ресурсы. `serveStdio` соединяет её с потоками дочернего процесса и распознаёт семейство протокола по первому обмену. SDK v1 с пакетом `@modelcontextprotocol/sdk` поддерживает редакции по 2025-11-25, а пример ниже проверен на Node.js 20+ в режиме ES modules с `@modelcontextprotocol/server@2.6.0` и `zod@4.6.7`. [Руководство SDK v2](https://ts.sdk.modelcontextprotocol.io/v2/get-started/first-server) · [граница SDK v1](https://ts.sdk.modelcontextprotocol.io/).
 
 ```typescript
 import { McpServer } from "@modelcontextprotocol/server";
