@@ -539,7 +539,7 @@ classDiagram
     class Payment
 ```
 
-Собранная картина классов и их связей. Обратите внимание на типы связей: `*--` (композиция) означает «целое владеет частью, и часть не живёт без целого» (этаж без парковки не существует), `<|--` – наследование, `-->` – слабую ассоциацию (попытка платежа связана с билетом по его ID и хранится отдельно).
+Ниже сводная объектная модель основного сценария. Она показывает владение и контракты операций. Атомарную реализацию выдачи и освобождения смотрите в Q21 и Q23. Обратите внимание на типы связей: `*--` (композиция) означает «целое владеет частью, и часть не живёт без целого» (этаж без парковки не существует), `<|--` – наследование, `-->` – слабую ассоциацию (попытка платежа связана с билетом по его ID и хранится отдельно).
 
 ```mermaid
 classDiagram
@@ -556,17 +556,18 @@ classDiagram
         -String floorId
         -List~ParkingSpot~ spots
         -DisplayBoard board
-        +assignVehicleToSpot(Vehicle) Optional~ParkingSpot~
-        +freeSpot(ParkingSpot)
+        +assignVehicleToSpot(Vehicle) Optional~Assignment~
+        +freeSpot(spotId, expectedAssignmentId) boolean
     }
 
     class ParkingSpot {
         <<abstract>>
         -String id
         -SpotSize size
-        -Vehicle parkedVehicle
+        -Assignment currentAssignment
         +canFitVehicle(Vehicle) boolean
-        +assignVehicle(Vehicle) boolean
+        +tryAssign(Assignment) boolean
+        +release(expectedAssignmentId) boolean
     }
 
     class MotorcycleSpot
@@ -574,31 +575,41 @@ classDiagram
     class LargeSpot
     class HandicappedSpot
 
+    class Assignment {
+        -UUID id
+        -String spotId
+        -Vehicle vehicle
+    }
+
     class Vehicle {
-        <<abstract>>
         -String licenseNumber
         -VehicleType type
     }
-    class Motorcycle
-    class Car
-    class Truck
 
     class Ticket {
         -String ticketId
         -String spotId
+        -UUID assignmentId
         -Instant entryTime
         -TicketStatus status
         +markPaid()
     }
 
     class Payment {
-        <<abstract>>
+        -String attemptId
+        -String ticketId
         -BigDecimal amount
+        -PaymentMethod method
         -PaymentStatus status
-        +initiateTransaction() boolean
+        -String externalRef
     }
-    class CashPayment
-    class CreditCardPayment
+
+    class PaymentStrategy {
+        <<interface>>
+        +charge(PaymentAttempt) PaymentResult
+    }
+    class CashPaymentStrategy
+    class CardPaymentStrategy
 
     class ParkingRate {
         -List~Tier~ tiers
@@ -610,7 +621,7 @@ classDiagram
     }
     class ExitPanel {
         +scanTicket(String) Ticket
-        +processPayment(Ticket, Payment)
+        +processPayment(Ticket, PaymentMethod)
     }
     class DisplayBoard {
         +showFreeSpots()
@@ -626,16 +637,17 @@ classDiagram
     ParkingSpot <|-- CompactSpot
     ParkingSpot <|-- LargeSpot
     ParkingSpot <|-- HandicappedSpot
-    Vehicle <|-- Motorcycle
-    Vehicle <|-- Car
-    Vehicle <|-- Truck
-    Payment <|-- CashPayment
-    Payment <|-- CreditCardPayment
+    PaymentStrategy <|.. CashPaymentStrategy
+    PaymentStrategy <|.. CardPaymentStrategy
+    PaymentStrategy ..> PaymentAttempt
     Payment "0..*" --> "1" Ticket : ticketId
-    ParkingSpot "1" --> "0..1" Vehicle : parks
+    ParkingSpot "1" --> "0..1" Assignment : текущее назначение
+    Assignment --> "1" Vehicle
 ```
 
-Диаграмма показывает модель владения объектов. Панели вызывают сервисы въезда и выезда через переданные им интерфейсы (Q11, Q12).
+При каждой выдаче создаётся новый ID назначения, который сохраняется в билете. Освобождение проверяет текущий ID под тем же замком либо условной записью. После новой выдачи C1 с A18 команда для A17 вернёт `false` и оставит A18, даже если вернулся тот же автомобиль.
+
+Для одинакового поведения категорий достаточно одного `Vehicle` с полем `VehicleType` (Q4). `Payment` хранит попытку для аудита. Сервис выезда выбирает `PaymentStrategy` и передаёт ей сохранённые параметры в виде `PaymentAttempt` (Q15). Панели вызывают сервисы въезда и выезда через переданные им интерфейсы (Q11, Q12).
 
 **Направленность связей** — главное, что стоит проговорить: `ParkingLot` знает про `ParkingFloor`, но не наоборот (зависимости идут сверху вниз). Однонаправленность убирает циклы и позволяет тестировать `ParkingFloor` изолированно, без поднятия всей парковки.
 
@@ -1152,29 +1164,44 @@ return Optional.empty();
 
 ```sql
 CREATE TABLE parking_spot (
-    id          VARCHAR PRIMARY KEY,
-    size        VARCHAR NOT NULL,
-    vehicle_id  VARCHAR NULL,
-    version     BIGINT NOT NULL DEFAULT 0
+    id             VARCHAR PRIMARY KEY,
+    size           VARCHAR NOT NULL,
+    vehicle_id     VARCHAR,
+    assignment_id  VARCHAR UNIQUE,
+    version        BIGINT NOT NULL DEFAULT 0,
+    CHECK ((vehicle_id IS NULL) = (assignment_id IS NULL))
 );
 ```
 
 ```java
-public boolean tryReserve(String spotId, String vehicleId, long expectedVersion) {
+public boolean tryReserve(String spotId, String vehicleId, String assignmentId,
+                          long expectedVersion) {
     int updated = jdbc.update("""
         UPDATE parking_spot
-           SET vehicle_id = ?, version = version + 1
+           SET vehicle_id = ?, assignment_id = ?, version = version + 1
          WHERE id = ?
-           AND vehicle_id IS NULL
+           AND assignment_id IS NULL
            AND version = ?
-        """, vehicleId, spotId, expectedVersion);
+        """, vehicleId, assignmentId, spotId, expectedVersion);
+    return updated == 1;
+}
+
+public boolean release(String spotId, String expectedAssignmentId) {
+    int updated = jdbc.update("""
+        UPDATE parking_spot
+           SET vehicle_id = NULL, assignment_id = NULL, version = version + 1
+         WHERE id = ?
+           AND assignment_id = ?
+        """, spotId, expectedAssignmentId);
     return updated == 1;
 }
 ```
 
-В PostgreSQL 18 при `READ COMMITTED` второй `UPDATE` дождётся первой транзакции и заново проверит предикат на обновлённой строке. После commit первого клиента версия равна 8 и место занято. Первый получил `updated == 1`, второй получит `0` и может выбрать другое место или перечитать состояние. При rollback первого второй сможет обновить подходящую строку. Одна проверка `vehicle_id IS NULL` достаточна для инварианта единственного назначения. Версия нужна, если важно, чтобы строка не прошла цикл «занято → свободно» с момента чтения. Билет сохраняется в той же транзакции, результат выдаётся после commit (Q11). [PostgreSQL 18, Read Committed](https://www.postgresql.org/docs/18/transaction-iso.html#XACT-READ-COMMITTED)
+В PostgreSQL 18 при `READ COMMITTED` второй `UPDATE` дождётся первой транзакции и заново проверит предикат на обновлённой строке. После commit первого клиента версия равна 8 и место занято. Первый получил `updated == 1`, второй получит `0` и может выбрать другое место или перечитать состояние. При rollback первого второй сможет обновить подходящую строку. Одна проверка `assignment_id IS NULL` достаточна для инварианта единственного назначения. Версия нужна, если важно, чтобы строка не прошла цикл «занято → свободно» с момента чтения. Билет сохраняется в той же транзакции, результат выдаётся после commit (Q11). [PostgreSQL 18, Read Committed](https://www.postgresql.org/docs/18/transaction-iso.html#XACT-READ-COMMITTED)
 
-Освобождение сравнивает ожидаемое назначение и также увеличивает версию в том же UPDATE. Например, строка C1 проходит (NULL, 7) → (A, 8) → (NULL, 9). Повтор старого UPDATE с условием version = 7 теперь изменит ноль строк, хотя место снова свободно.
+Каждая новая выдача получает свежий ID назначения, который сохраняется с билетом. Для автомобиля V строка C1 проходит состояния `(assignment_id, vehicle_id, version)`: `(NULL, NULL, 7)` → `(A17, V, 8)` → `(NULL, NULL, 9)`. Повтор старой попытки занятия с `version = 7` изменит 0 строк, хотя место снова свободно.
+
+Пусть тот же V снова въехал и получил A18. Теперь строка содержит `(A18, V, 10)`. Поздний `release("C1", "A17")` изменит 0 строк, вернёт `false` и оставит `(A18, V, 10)`. Проверка по одному `vehicle_id` пропустила бы этот вызов, потому что V совпадает у обоих визитов. Освобождение текущего A18 очистит оба ID и увеличит версию до 11.
 
 Альтернатива в Jakarta Persistence 3.2 использует поле версии:
 
@@ -1183,11 +1210,12 @@ public boolean tryReserve(String spotId, String vehicleId, long expectedVersion)
 public class ParkingSpotEntity {
     @Id private String id;
     private String vehicleId;
+    private String assignmentId;
     @Version private Long version;
 }
 ```
 
-При конфликте версии провайдер выбрасывает `OptimisticLockException`, в том числе во время flush или commit, и помечает транзакцию на rollback. Повтор выполняется в новой транзакции с перечитыванием. На более строгом уровне изоляции PostgreSQL также возможна ошибка сериализации с повтором всей транзакции. [Jakarta Persistence 3.2, Entity Versions](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2#entity-versions)
+При освобождении через сущность доменный метод сначала проверяет ожидаемый `assignmentId` и очищает оба поля при совпадении. При конфликте версии провайдер выбрасывает `OptimisticLockException`, в том числе во время flush или commit, и помечает транзакцию на rollback. Повтор выполняется в новой транзакции с перечитыванием. На более строгом уровне изоляции PostgreSQL также возможна ошибка сериализации с повтором всей транзакции. [Jakarta Persistence 3.2, Entity Versions](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2#entity-versions)
 
 ## Q24. Граничные случаи: потерянный билет, заполненная парковка, ранний выезд (!)
 
