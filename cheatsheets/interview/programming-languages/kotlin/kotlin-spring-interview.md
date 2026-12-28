@@ -358,8 +358,10 @@ interface JavaService {
 ```text
 Spring Boot 3.5.16, WebFlux, Framework 6.2.19. OrderLookup нужен при любом
 профиле, DevProbe только при dev. Бины регистрируются программно.
-GET /orders/{id} должен вызвать suspend-обработчик. Где подключить
-регистрацию и маршруты, чтобы контекст увидел бины и обработал запрос?
+Готовый обработчик GET /orders/{id} имеет тип
+suspend (ServerRequest) -> ServerResponse. По контракту регистрации
+нужно передать его в GET напрямую, с исходной сигнатурой, без обёртки
+в Mono на стороне приложения. Где подключить регистрацию бинов и маршрут?
 ```
 
 В Framework 6.2 `beans { }` создаёт `ApplicationContextInitializer<GenericApplicationContext>`. Boot принимает его через `addInitializers` до `refresh`. Регистрация позволяет использовать фабрики, `ref<T>()` и проверки профиля. `coRouter { }` строит `RouterFunction<ServerResponse>` WebFlux, которую можно зарегистрировать через `@Bean`.
@@ -370,6 +372,7 @@ import org.springframework.boot.runApplication
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.support.beans
+import org.springframework.web.reactive.function.server.ServerRequest
 import org.springframework.web.reactive.function.server.ServerResponse
 import org.springframework.web.reactive.function.server.bodyValueAndAwait
 import org.springframework.web.reactive.function.server.buildAndAwait
@@ -395,13 +398,17 @@ class Routes {
     @Bean
     fun orders(lookup: OrderLookup) = coRouter {
         "/orders".nest {
-            GET("/{id}") { request ->
-                val order = lookup.find(request.pathVariable("id"))
-                if (order == null) ServerResponse.notFound().buildAndAwait()
-                else ServerResponse.ok().bodyValueAndAwait(order)
-            }
+            GET("/{id}", OrderHandler(lookup)::handle)
         }
         // Общий filter можно объявить здесь для всех маршрутов этой группы.
+    }
+}
+
+class OrderHandler(private val lookup: OrderLookup) {
+    suspend fun handle(request: ServerRequest): ServerResponse {
+        val order = lookup.find(request.pathVariable("id"))
+        return if (order == null) ServerResponse.notFound().buildAndAwait()
+        else ServerResponse.ok().bodyValueAndAwait(order)
     }
 }
 
@@ -413,6 +420,23 @@ fun main(args: Array<String>) {
 ```
 
 `GET /orders/42` отвечает 200 с телом `order-42`, `GET /orders/99` отвечает 404. Профиль влияет только на `DevProbe`. В фабрике вроде `bean { OrderHandler(ref<OrderLookup>()) }` вызов `ref` разрешает ссылку на бин по типу. При нескольких кандидатах нужно уточнять выбор. Типы проверяются компилятором, а отсутствие бина или пересечение HTTP-маршрутов выявляются при запуске или запросах.
+
+Такой контракт нужен, когда код регистрации принимает уже готовые
+корутинные обработчики и оставляет адаптацию к Reactor инфраструктуре
+WebFlux. Если разрешить приложению явную адаптацию, можно оставить бины
+и обработчик прежними и заменить только фабрику маршрута. Такой вариант
+даёт те же 200 и 404. Обычный DSL принимает обработчик с результатом
+`Mono<ServerResponse>`, поэтому здесь между `GET` и `handle` есть `mono`.
+
+```kotlin
+import kotlinx.coroutines.reactor.mono
+import org.springframework.web.reactive.function.server.router
+
+fun adaptedOrders(lookup: OrderLookup) = router {
+    val handler = OrderHandler(lookup)
+    GET("/orders/{id}") { request -> mono { handler.handle(request) } }
+}
+```
 
 [Spring Framework 6.2, Bean Definition DSL](https://github.com/spring-projects/spring-framework/blob/v6.2.19/framework-docs/modules/ROOT/pages/languages/kotlin/bean-definition-dsl.adoc), [маршрутизация WebFlux на Kotlin](https://github.com/spring-projects/spring-framework/blob/v6.2.19/framework-docs/modules/ROOT/pages/languages/kotlin/web.adoc).
 
@@ -564,10 +588,13 @@ Spring Security 6.5.11, два отдельных приложения: MVC и W
 Контроллеру нужен Jwt principal. В WebFlux suspend-контроллер напрямую
 вызывает suspend-сервис в корутине этого запроса. Мост к Reactor
 подключён. Сервису нужна та же Authentication после приостановки.
-Какие DSL, типы цепочек и способы получения principal и контекста подходят?
+В обеих фабриках команды согласовали единый стиль конфигурации.
+Правила задаются через Kotlin extension-оператор `http { … }` для
+соответствующего стека. Укажите типы цепочек, как их получить при таком
+вызове и откуда взять principal и контекст в каждом приложении.
 ```
 
-В Spring Security 6.5.11 MVC DSL настраивает `HttpSecurity`. Вызов `http.build()` возвращает `SecurityFilterChain`. В WebFlux блок `http { ... }` сам строит и возвращает `SecurityWebFilterChain` из `ServerHttpSecurity`. Верните результат блока. Повторный вызов `build()` на том же объекте вызовет ошибку. Импорты оператора `invoke` различаются.
+В Spring Security 6.5.11 операторы `invoke` импортируются из разных пакетов. В MVC вызов `http { ... }` возвращает `Unit` и настраивает `HttpSecurity`. Затем `http.build()` строит `SecurityFilterChain`. В WebFlux вызов `http { ... }` настраивает `ServerHttpSecurity`, сам строит цепочку и возвращает `SecurityWebFilterChain`. Верните это значение из фабрики. Если после оператора вызвать `http.build()` на том же реактивном builder, создание бина завершится ошибкой `This has already been built`.
 
 ```kotlin
 // MVC, отдельное приложение
@@ -656,6 +683,23 @@ class ReactiveMeController(private val currentUser: CurrentUserService) {
 В обоих приложениях запрос без токена к `GET /api/me` получает 401. С действительным JWT, у которого `sub = "u-42"`, MVC возвращает `u-42`, а WebFlux возвращает `u-42:u-42`. Первое значение в ответе WebFlux получено из аргумента контроллера, второе из `Authentication` после `delay`. При стандартном JWT-конвертере principal имеет тип `Jwt`, а `authentication.name` берётся из `sub`. Для ролей из произвольного claim, например для `ROLE_ADMIN`, нужно настроить преобразование authorities.
 
 В синхронном MVC стандартный `SecurityContextHolder` хранит контекст в `ThreadLocal`. Доступ к его значению после смены потока требует отдельного переноса. В WebFlux `ReactiveSecurityContextHolder` читает Reactor Context подписки. Адаптер `kotlinx-coroutines-reactor` делает его доступным в корутине запроса и передаёт при подписке из `awaitSingle()`. Обычная приостановка сохраняет контекст корутины независимо от потока возобновления. Это относится к связанному с запросом вызову сервиса. На публичном маршруте контекст может отсутствовать или содержать анонимную аутентификацию. `awaitSingleOrNull()` позволяет обработать отсутствие контекста, а тип principal проверяется отдельно. Чтение bearer-токена, аутентификация и авторизация остаются обязанностью цепочки безопасности.
+
+При другом соглашении фабрику WebFlux можно написать через методы
+`ServerHttpSecurity`. Те же правила применяются к прежнему builder, после
+чего фабрика собирает его один раз. Если заменить только фабричный метод в
+`ReactiveSecurity`, проверки `/api/me` дадут те же результаты.
+
+```kotlin
+@Bean
+fun chain(http: ServerHttpSecurity): SecurityWebFilterChain {
+    http.authorizeExchange { exchanges ->
+        exchanges.pathMatchers("/api/public/**").permitAll()
+            .anyExchange().authenticated()
+    }
+    http.oauth2ResourceServer { resource -> resource.jwt { } }
+    return http.build()
+}
+```
 
 [Spring Security 6.5, Servlet Kotlin DSL](https://docs.spring.io/spring-security/reference/6.5/servlet/configuration/kotlin.html), [WebFlux Security](https://docs.spring.io/spring-security/reference/6.5/reactive/configuration/webflux.html), [JWT в WebFlux](https://docs.spring.io/spring-security/reference/6.5/reactive/oauth2/resource-server/jwt.html), [Spring Framework 6.2.19, корутины](https://github.com/spring-projects/spring-framework/blob/v6.2.19/framework-docs/modules/ROOT/pages/languages/kotlin/coroutines.adoc).
 
