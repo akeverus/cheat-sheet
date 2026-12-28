@@ -873,11 +873,13 @@ headers.put(TRACE_ID_KEY, UUID.randomUUID().toString());
 String traceId = headers.get(TRACE_ID_KEY);
 ```
 
+В этом фрагменте для grpc-java 1.83.1 запись и чтение выполняются на одном локальном контейнере. При реальном RPC клиентский интерсептор добавляет значение в `headers` в обёртке `ClientCall.start` перед вызовом `super.start(listener, headers)`. На сервере `ServerInterceptor.interceptCall` получает входные `headers` отдельным аргументом и читает значение по тому же ключу.
+
 **Типы metadata:**
 
 | Тип | Суффикс ключа | Маршаллер | Пример |
 |-----|---------------|-----------|--------|
-| Текстовый | любой | `ASCII_STRING_MARSHALLER` | `authorization`, `x-request-id` |
+| Текстовый | без `-bin` | `ASCII_STRING_MARSHALLER` | `authorization`, `x-request-id` |
 | Бинарный | `-bin` | `BINARY_BYTE_MARSHALLER` | `token-bin`, `payload-bin` |
 
 **Три точки передачи:**
