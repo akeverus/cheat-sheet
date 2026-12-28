@@ -400,7 +400,7 @@ System.out.println(s3 == s4);
 2. Как следствие: если `a.hashCode() != b.hashCode()`, то объекты заведомо не равны (`a.equals(b) == false`).
 3. Обратное **не гарантируется**: одинаковый `hashCode` ещё не значит, что объекты равны — это допустимая коллизия, дальше решает `equals()`.
 
-**Почему это важно.** `HashMap` сначала по `hashCode()` находит бакет, и только внутри него сравнивает ключи через `equals()`. Если хеши у равных объектов разойдутся, поиск пойдёт не в тот бакет — и объект «потеряется».
+**Почему это важно.** В OpenJDK 25.0.2 метод `HashMap.get` для ненулевого ключа вычисляет внутренний хеш `h ^ (h >>> 16)`, где `h` берётся из `hashCode()`. Затем он выбирает бакет по индексу `(n - 1) & hash`, где `n` равно длине таблицы. Совпадение индекса лишь направляет поиск в один бакет. Для совпадения с узлом нужен тот же полный внутренний хеш, который хранится в узле. При совпадении хеша поиск проверяет идентичность ссылок и при необходимости вызывает `equals()`. Так, строки `"Aa"` и `"BB"` имеют одинаковый `hashCode()` (2112), а `equals()` различает их. [OpenJDK 25.0.2, HashMap](https://github.com/openjdk/jdk25u/blob/jdk-25.0.2-ga/src/java.base/share/classes/java/util/HashMap.java).
 
 **Нарушение контракта** приводит к некорректной работе `HashMap`, `HashSet`, `Hashtable`:
 
@@ -452,12 +452,19 @@ final class BrokenEmployeeKey {
     }
 }
 
-Map<BrokenEmployeeKey, String> map = new HashMap<>();
-map.put(new BrokenEmployeeKey(1, 1), "отдел продаж");
-String department = map.get(new BrokenEmployeeKey(1, 2));
+var stored = new BrokenEmployeeKey(1, 1);
+var lookup = new BrokenEmployeeKey(1, 17);
+Map<BrokenEmployeeKey, String> map = new HashMap<>(16);
+map.put(stored, "отдел продаж");
+
+System.out.println(lookup.equals(stored));
+System.out.println(map.get(lookup));
+System.out.println(map.get(new BrokenEmployeeKey(1, 1)));
 ```
 
-Поиск в показанном `HashMap` возвращает `null`. Разные хеши равных ключей нарушают контракт. [Object.hashCode()](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Object.html#hashCode()).
+Вывод по строкам: `true`, `null`, `отдел продаж`. После первой вставки длина таблицы равна 16. Для хешей 1 и 17 сдвиг на 16 бит даёт ноль, поэтому внутренние хеши остаются 1 и 17. Маска 15 даёт одинаковый индекс: `15 & 1 == 1` и `15 & 17 == 1`. При поиске с хешем 17 узел с сохранённым хешем 1 отбрасывается до вызова `equals()`. Контрольный поиск по другому экземпляру с хешем 1 доходит до проверки равенства и находит значение.
+
+Формула индекса и порядок проверок описывают реализацию OpenJDK 25.0.2. Общий контракт Java требует, чтобы у равных ключей совпадали результаты `hashCode()`. Наблюдаемый промах в примере относится к ключу с нарушенным контрактом. [Object.hashCode()](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Object.html#hashCode()).
 
 ## Q14. Что такое метод `clone()` и как правильно клонировать объект?
 
