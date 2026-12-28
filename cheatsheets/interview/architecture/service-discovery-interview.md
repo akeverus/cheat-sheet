@@ -292,7 +292,7 @@ sequenceDiagram
 - Балансировка — на стороне клиента (round-robin, weighted, locality-aware), вся логика в клиентской библиотеке.
 - Между клиентом и сервером **нет лишнего hop-а** — прямой TCP, минимальная latency.
 - Клиент обязан **периодически обновлять cache** (типично раз в 30 сек) — иначе будет ходить по устаревшему списку.
-- При partition с registry клиент работает по устаревшему cache (fail open) — деградирует мягко, а не падает.
+- При разрыве связи с реестром разрешённые операции могут использовать последний подтверждённый список, пока его возраст с момента последнего подтверждения актуальности меньше заданного лимита. Когда лимит исчерпан, нужен проверенный резервный источник или контролируемый отказ.
 
 Источник: [Client-side Service Discovery](https://microservices.io/patterns/client-side-discovery.html).
 
@@ -545,7 +545,7 @@ eureka:
   client:
     serviceUrl:
       defaultZone: http://peer1:8761/eureka/,http://peer2:8761/eureka/
-    register-with-eureka: true   # сервер тоже регистрируется (для peer-discovery)
+    register-with-eureka: true   # сервер также регистрирует себя
     fetch-registry: true
   server:
     enable-self-preservation: true
@@ -560,6 +560,7 @@ eureka:
 **Self-preservation в Eureka 2.0.6** приостанавливает удаление по истечении аренды, когда число продлений за последнюю минуту слишком мало. При включённом режиме такой eviction разрешён только при положительном пороге и числе продлений строго выше него. Например, при 200 ожидаемых продлениях и доле `0.85` порог равен 170. При 169 или 170 удаление по аренде приостановлено, при 171 снова разрешено.
 
 ```yaml
+# Eureka 2.0.6
 eureka:
   server:
     enable-self-preservation: true
@@ -663,20 +664,45 @@ etcdctl lease keep-alive "$lease_id"
 **Обычный watch** срабатывает один раз. После уведомления клиент заново читает список детей и ставит следующий watch. Так он получает текущий список, даже если между уведомлением и повторным чтением было несколько изменений.
 
 ```python
-# ZooKeeper 3.9.4. Родитель /services/payments существует и изначально пуст.
+# ZooKeeper 3.9.4, Kazoo 2.11.0 с обработчиком потоков по умолчанию.
+# Родитель /services/payments существует и изначально пуст.
 # owner и observer используют разные сессии. Других изменений детей нет.
+from threading import Event
+from time import monotonic
+from kazoo.handlers.threading import KazooTimeoutError
+
 parent = "/services/payments"
 owner.create(f"{parent}/inst-1", b'{"host":"10.0.4.17"}', ephemeral=True)
-# Если чтение ещё не видит inst-1, повторяем чтение с установкой watch.
-children = observer.get_children(parent, watch=on_change)
-assert children == ["inst-1"]
-# Только после этого owner теряет связь дольше согласованного таймаута сессии.
+
+deadline = monotonic() + 5.0
+observed = False
+while (remaining := deadline - monotonic()) > 0:
+    changed = Event()
+    pending = observer.get_children_async(
+        parent, watch=lambda _event, signal=changed: signal.set()
+    )
+    try:
+        children = pending.get(timeout=remaining)
+    except KazooTimeoutError:
+        break
+    if monotonic() >= deadline:
+        break
+    if children == ["inst-1"]:
+        observed = True
+        break
+    changed.wait(timeout=max(0, min(0.1, deadline - monotonic())))
+
+if not observed:
+    raise TimeoutError("Подготовка: observer не увидел inst-1 за 5 с")
+
+# С этого момента учитываем только changed из последнего чтения.
+# Теперь owner теряет связь дольше согласованного таймаута сессии.
 # observer остаётся подключён к работающему ансамблю.
 ```
 
-Успешный `owner.create()` ещё не гарантирует, что другая сессия сразу увидит запись. Если `observer` прочитал `[]`, его watch может сначала сообщить о появлении `inst-1`. В опыте разрыв начинают только после чтения, которое вернуло `["inst-1"]` и установило watch.
+Успешный `owner.create()` ещё не гарантирует, что другая сессия сразу увидит запись. Если `observer` прочитал `[]`, его watch может сообщить о появлении `inst-1`. Это сигнал подготовки. У каждого чтения свой `Event`, поэтому даже запоздавший сигнал подготовки меняет только свой объект. Разрыв начинают после чтения, которое в пределах 5 секунд вернуло `["inst-1"]` и установило watch. Если срок истёк, опыт завершается до разрыва.
 
-После истечения сессии `owner` ZooKeeper удалит `inst-1`. Наблюдатель получит уведомление об изменении списка детей. Он снова вызовет `observer.get_children(parent, watch=on_change)`, получит `[]` и поставит следующий watch. [ZooKeeper 3.9.4, гарантии между клиентами](https://zookeeper.apache.org/doc/r3.9.4/zookeeperProgrammers.html#ch_zkGuarantees)
+После истечения сессии `owner` ZooKeeper удалит `inst-1`. Watch последнего чтения сообщит об изменении списка детей и установит связанный с ним `changed`. Наблюдатель перечитает список с новой подпиской и получит `[]`. [ZooKeeper 3.9.4, гарантии между клиентами](https://zookeeper.apache.org/doc/r3.9.4/zookeeperProgrammers.html#ch_zkGuarantees)
 
 [ZooKeeper 3.9.4, сессии и watches](https://zookeeper.apache.org/doc/r3.9.4/zookeeperProgrammers.html#ch_zkSessions) · [Проверка пути](https://github.com/apache/zookeeper/blob/release-3.9.4/zookeeper-server/src/main/java/org/apache/zookeeper/common/PathUtils.java#L38)
 
@@ -1089,10 +1115,10 @@ Discovery лежит на критическом пути каждого меж�
 
 1. **Cluster registry** (3-5 nodes, не один).
 2. **Локальный снимок на клиенте.** Eureka 2.0.6 держит его в памяти. Для холодного старта во время отказа нужен отдельно настроенный резервный источник, например снимок на диске с проверяемым сроком давности.
-3. **Stale OK** — клиент работает по cache даже если registry down.
+3. **Stale OK.** Разрешённые операции могут использовать последний подтверждённый список, пока его возраст с момента последнего подтверждения актуальности меньше заданного лимита. Когда лимит исчерпан, нужен проверенный резервный источник или контролируемый отказ.
 4. **Async heartbeat** — отдельный поток / event-loop, не блокирует основной workflow.
 5. **Lazy registration** — pod становится ready после первого успешного health-check, не обязательно после registration.
-6. **Multi-registry / fallback DNS** — если Eureka недоступна, fallback на DNS A-record.
+6. **Multi-registry / fallback DNS.** Если Eureka недоступна, резервом может быть DNS A-запись. Если у операции есть требование к свежести, резерв тоже должен позволять её подтвердить. Новый DNS TTL сам по себе свежесть списка не подтверждает.
 7. **Circuit breaker на запросах к registry**.
 
 **Авария Facebook 4 октября 2021 года.** Команда обслуживания отключила глобальную backbone-сеть. Авторитетные DNS-серверы потеряли связь с дата-центрами и отозвали анонсы BGP. Сами DNS-серверы продолжали работать, но стали недостижимы, а потеря DNS затронула внутренние инструменты диагностики и восстановления. Поэтому каналы восстановления проектируют с независимым доступом. [Отчёт Meta](https://engineering.fb.com/2021/10/05/networking-traffic/outage-details/)
