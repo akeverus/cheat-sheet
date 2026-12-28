@@ -251,7 +251,7 @@ flowchart TD
     C --> D["После следующего успешного обновления новые вызовы должны использовать оставшиеся адреса"]
 ```
 
-**Client-side discovery** — клиент сам опрашивает registry, держит у себя список инстансов и сам выбирает, в какой пойти. Балансировка живёт внутри клиента, между ним и сервером нет посредника.
+При **client-side discovery** список обновляет клиентская библиотека внутри `order-service`. Она же выбирает экземпляр `payments` и вызывает его напрямую. В модели с отдельным сетевым прокси `order-service` отправляет запрос прокси, а тот выбирает экземпляр и пересылает запрос.
 
 ```mermaid
 sequenceDiagram
@@ -285,7 +285,7 @@ sequenceDiagram
 
 - **Netflix Eureka + Ribbon / Spring Cloud LoadBalancer** — классика, client держит in-memory snapshot реестра.
 - **Consul + Consul Connect client SDK**.
-- **gRPC custom resolver** — клиент держит подключения ко всем инстансам.
+- **gRPC custom resolver.** Resolver возвращает список адресов, а политика балансировки управляет подключениями и выбирает цель для RPC. Например, resolver вернул адреса `10.0.0.1:8080` и `10.0.0.3:8080`. `pick_first` использует первую цель, к которой удалось подключиться. `round_robin` подключается к нескольким целям и отправляет новые RPC по очереди через готовые подключения. [Политики балансировки gRPC](https://grpc.io/docs/guides/custom-load-balancing/)
 
 **Ключевые свойства:**
 
@@ -1134,11 +1134,11 @@ public class PaymentsResolver {
 
 - `spring-cloud-starter-netflix-eureka-client`
 - `spring-cloud-starter-consul-discovery`
-- `spring-cloud-starter-kubernetes-client` (читает Endpoints через k8s API)
+- `spring-cloud-starter-kubernetes-client`. В Spring Cloud Kubernetes 5.1.0 `DiscoveryClient` по умолчанию использует `Endpoints`. Для чтения `EndpointSlice` включите `spring.cloud.kubernetes.discovery.use-endpoint-slices=true`. Кластер должен поддерживать этот API, а учётной записи приложения нужны права RBAC `get`, `list`, `watch` на `endpointslices` в группе `discovery.k8s.io` в нужных пространствах имён. [Spring Cloud Kubernetes 5.1.0, Endpoint Slices](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html#endpoint-slices)
 - `spring-cloud-starter-zookeeper-discovery`
 - `spring-cloud-starter-alibaba-nacos-discovery`
 
-**Интеграция с LoadBalancer.** Для этого примера в classpath должна быть реализация Spring Cloud LoadBalancer, например из `spring-cloud-starter-loadbalancer`. Приложение объявляет бин `RestTemplate` и использует именно его для вызова по имени сервиса.
+**Интеграция с LoadBalancer.** Для этого примера в classpath должна быть реализация Spring Cloud LoadBalancer, например из `spring-cloud-starter-loadbalancer`. В примере приложение объявляет бин `RestTemplate` и использует его для вызова по имени сервиса. В Spring Framework 7 `RestTemplate` помечен как устаревший. В новом коде используйте `RestClient`, созданный через бин `RestClient.Builder` с `@LoadBalanced`. [Spring Framework, REST Clients](https://docs.spring.io/spring-framework/reference/integration/rest-clients.html#rest-resttemplate) · [Spring Cloud Commons, балансировка RestClient](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/common-abstractions.html#rest-client-loadbalancer-client)
 
 ```java
 @Bean
