@@ -1160,34 +1160,59 @@ CDN кеширует публичные варианты изображения 
 Поток получения фото:
 
 ```
-Client request: GET /p/abc123_320.jpg
+Client request: GET /p/abc123.jpg?w=320&fmt=avif
     ↓
-CloudFront edge
+Viewer-request: /p/abc123_320.avif, query string пуст
+    ↓
+CloudFront edge: поиск варианта /p/abc123_320.avif
     ├─ HIT: ответ за ~20-50 мс
     └─ MISS:
         ↓ Origin Shield (regional cache)
-        ↓ S3
+        ↓ S3: объект p/abc123_320.avif
 ```
 
 **Оптимизация изображений на edge**:
 
 - Viewer-request функция переводит параметры запроса в нормализованный путь варианта. Вычисление байтов выполняет media worker или сервис преобразования.
-- В примере клиент запрашивает формат явно. Путь включает размер и формат, а cache policy исключает обработанные параметры из ключа.
+- В этом примере идентификатор в пути содержит только латинские буквы и цифры. Исходный путь `/p/<id>.jpg` принимает параметры `w` и `fmt`. При отсутствии или неподдерживаемом значении подставляются `320` и `jpg` соответственно.
+- Готовый путь `/p/<id>_<размер>.<формат>` уже задаёт вариант. На нём параметры запроса игнорируются. Для обоих путей функция очищает query string, а общая cache policy исключает параметры, cookie и заголовки выбора варианта из ключа. Оба пути обслуживает один cache behavior.
 
 ```javascript
 function handler(event) {
     var req = event.request;
+    var ready = /^\/p\/[A-Za-z0-9]+_(150|320|1080)\.(jpg|avif)$/.test(req.uri);
+    if (ready) {
+        req.querystring = {};
+        return req;
+    }
+
+    var source = /^\/p\/([A-Za-z0-9]+)\.jpg$/.exec(req.uri);
+    if (!source) {
+        return req;
+    }
+
     var widths = { "150": true, "320": true, "1080": true };
     var formats = { "jpg": true, "avif": true };
     var width = req.querystring.w && req.querystring.w.value;
     var format = req.querystring.fmt && req.querystring.fmt.value;
     width = Object.prototype.hasOwnProperty.call(widths, width) ? width : "320";
     format = Object.prototype.hasOwnProperty.call(formats, format) ? format : "jpg";
-    req.uri = req.uri.replace(/\.jpg$/, "_" + width + "." + format);
+    req.uri = "/p/" + source[1] + "_" + width + "." + format;
     req.querystring = {};
     return req;
 }
 ```
+
+Проверка на одном фото:
+
+| Запрос | Путь после viewer-request |
+| --- | --- |
+| `/p/abc123.jpg?w=320&fmt=avif` | `/p/abc123_320.avif` |
+| `/p/abc123_320.avif` | `/p/abc123_320.avif` |
+| `/p/abc123.jpg` | `/p/abc123_320.jpg` |
+| `/p/abc123_320.jpg` | `/p/abc123_320.jpg` |
+
+В пределах одной distribution и этой политики каждая пара использует общий ключ. JPEG и AVIF остаются разными объектами.
 
 **HTTP/3 (QUIC)**:
 
@@ -1233,7 +1258,7 @@ function handler(event) {
 
 Для уже выданного публичного URL сначала зафиксируйте tombstone и запретите повторное наполнение по нему на origin и преобразователях Q19. Затем запустите отзыв всех управляемых путей выдачи. В CloudFront перечислите варианты, исходные и переписанные URI, учитываемые query strings и все задействованные distributions. Учитывайте промежуточные кэши и параллельные наполнения. Проверьте завершение инвалидаций и действие запрета выдачи на origin. До выполнения этих условий возвращайте состояние операции, а строгий ACK выдайте после проверки. Гарантия покрывает новые запросы в управляемой сети. Уже выданные байты и ранее скачанные файлы остаются у получателя. [CloudFront, пути инвалидации](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/invalidation-specifying-objects.html)
 
-Например, после отзыва `/p/abc123.jpg?w=320&fmt=avif` проверьте и переписанный путь `/p/abc123_320.avif` из Q19. Пока хотя бы один обслуживающий distribution не завершил отзыв, строгий ACK преждевременен. Статус CloudFront `Completed` подтверждает завершение конкретного пакета путей. Для ACK нужны подтверждения по всем пакетам из плана отзыва и действующий запрет наполнения. [Статус инвалидации CloudFront](https://docs.aws.amazon.com/cloudfront/latest/APIReference/API_Invalidation.html)
+Например, для AVIF 320 px из Q19 учтите исходный путь `/p/abc123.jpg` и канонический `/p/abc123_320.avif`. В этом примере функция очищает query string до поиска в кэше. После отзыва проверьте оба входа: `/p/abc123.jpg?w=320&fmt=avif` и прямой `/p/abc123_320.avif`. Пока хотя бы один обслуживающий distribution не завершил отзыв, строгий ACK преждевременен. Статус CloudFront `Completed` подтверждает завершение конкретного пакета путей. Для ACK нужны подтверждения по всем пакетам из плана отзыва и действующий запрет наполнения. [Статус инвалидации CloudFront](https://docs.aws.amazon.com/cloudfront/latest/APIReference/API_Invalidation.html)
 
 Версионированные URL помогают при замене изображения, но старые пути живут по своей политике. Для удаления соберите оригинал, миниатюры и профили видео, реплики, версии объектов и поисковые записи. Срок очистки определяет продуктовая политика хранения. Например, фоновое удаление через 30 дней возможно в системе, где такое окно задано явно и доступ прекращается раньше.
 
