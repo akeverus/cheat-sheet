@@ -21,7 +21,7 @@ updated: "2026-11-09"
 
 ## Полезные ссылки
 
-- [Stanford CS110, исторические ориентиры Норвига и Дина](https://web.stanford.edu/class/archive/cs/cs110/cs110.1214/static/lectures/14-principles.pdf#page=25) (слайд 25).
+- [Stanford CS110, исторические ориентиры Норвига и Дина](https://slides.com/philip_levis/lecture-14-principles) (слайд 25).
 - [Colin Scott: latency numbers by year](https://colin-scott.github.io/personal_website/research/interactive_latency.html) (модель изменения исторических ориентиров по годам).
 - [NIST: binary prefixes](https://pml.nist.gov/cuu/Units/binary.html) — KiB/MiB/GiB против десятичных kB/MB/GB.
 - [Google SRE: Service Level Objectives](https://sre.google/sre-book/service-level-objectives/) и [пример SLO-документа](https://sre.google/workbook/slo-document/) — SLI, перцентили и отдельные бюджеты нарушений.
@@ -80,7 +80,7 @@ updated: "2026-11-09"
 
 В исторической таблице приведены задержки разных операций. Попадание в L1 оценивается в 0,5 ns, промах предсказателя ветвлений в 5 ns, попадание в L2 в 7 ns, обращение к памяти в 100 ns. Для последовательного чтения 1 MB из памяти приведено 250 μs, для чтения 1 MB с HDD 20 ms. RTT внутри ЦОД указан как 500 μs, обмен между Калифорнией и Нидерландами как 150 ms.
 
-В версии, воспроизведённой в курсе Stanford CS110, для случайного чтения блока 4K с SSD приведено примерно 150 μs, последовательное чтение 1 MB с SSD около 1 ms, а seek HDD около 10 ms. Для модели полезно разнести классы операций. Для сметы конкретного сервиса нужны размеры запросов, режим кеширования, нагрузка и измеренные задержки. [Stanford CS110, слайд 25](https://web.stanford.edu/class/archive/cs/cs110/cs110.1214/static/lectures/14-principles.pdf#page=25).
+В версии, воспроизведённой в курсе Stanford CS110, для случайного чтения блока 4K с SSD приведено примерно 150 μs, последовательное чтение 1 MB с SSD около 1 ms, а seek HDD около 10 ms. Для модели полезно разнести классы операций. Для сметы конкретного сервиса нужны размеры запросов, режим кеширования, нагрузка и измеренные задержки. [Stanford CS110, слайд 25](https://slides.com/philip_levis/lecture-14-principles).
 
 ## Q2. (!) От чего зависит RTT внутри датацентра и между континентами?
 
@@ -124,7 +124,7 @@ L1 (попадание) 0,5 ns | промах предсказателя 5 ns | 
 
 В исторической таблице попадание в L1 занимает около 0,5 ns, промах предсказателя ветвлений около 5 ns, попадание в L2 около 7 ns, обращение к памяти около 100 ns. На конкретном CPU результат зависит от программы, частоты и организации доступов.
 
-В историческом примере 25 ns относятся к короткой паре lock/unlock. При конкуренции добавляется ожидание владельца. Поток может крутиться или блокироваться в зависимости от реализации. В каждом прогоне стоит измерять длительность одной и той же операции и отдельно время ожидания. Для сравнения L1 и L2 нужны зависимые обращения с контролем попаданий, поскольку параллельные загрузки меняют пропускную способность. [Stanford CS110, слайд 25](https://web.stanford.edu/class/archive/cs/cs110/cs110.1214/static/lectures/14-principles.pdf#page=25).
+В историческом примере 25 ns относятся к короткой паре lock/unlock. При конкуренции добавляется ожидание владельца. Поток может крутиться или блокироваться в зависимости от реализации. В каждом прогоне стоит измерять длительность одной и той же операции и отдельно время ожидания. Для сравнения L1 и L2 нужны зависимые обращения с контролем попаданий, поскольку параллельные загрузки меняют пропускную способность. [Stanford CS110, слайд 25](https://slides.com/philip_levis/lecture-14-principles).
 
 Контролируйте версию компилятора и параметры сборки. Для рабочей нагрузки измеряйте как собственную стоимость операций, так и p95/p99 ожидания при конкуренции.
 
@@ -455,7 +455,7 @@ p99.9 чувствителен к размеру выборки. При 1000 н�
 - [Паттерны масштабируемости](scalability-patterns-interview.md) — capacity planning, autoscaling, sharding с применением back-of-the-envelope чисел
 - [Стратегии кеширования](caching-strategies-interview.md) — глубже про cache patterns, hit rate, invalidation, hot keys
 - [Распределённые системы](distributed-systems-interview.md) — fan-out, tail amplification, consistency trade-offs
-- [CAP-теорема](cap-theorem-interview.md) — почему 100% availability невозможна, error budget rationale
+- [CAP-теорема](cap-theorem-interview.md) – компромисс между согласованностью и доступностью при сетевом разделении
 - [Resilience patterns](resilience-patterns-interview.md) — circuit breakers, hedged requests, timeout propagation для борьбы с tail latency
 - [Performance: сеть](../performance/network-performance-interview.md) — RTT, packet sizes, latency на L4/L7
 - [Performance: БД](../performance/database-performance-interview.md) — IOPS, throughput, capacity per node для разных СУБД
