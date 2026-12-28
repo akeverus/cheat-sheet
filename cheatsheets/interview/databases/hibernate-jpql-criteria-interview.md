@@ -508,9 +508,9 @@ int deactivateOld(@Param("threshold") LocalDateTime threshold);
 
 4. **Пагинация с `JOIN FETCH` коллекции.** В примере Hibernate ORM 7.4 с PostgreSQL применяет лимит в SQL к родительским сущностям до загрузки их коллекций. PostgreSQL поддерживает лимит и смещение в подзапросе. Лимит на строки итогового соединения мог бы обрезать коллекцию. На странице окажутся десять пользователей. Их три заказа на каждого дадут 30 строк соединения. При материализации Hibernate вернёт десять корней.
 
-   В Hibernate 6.6 и версиях 7.x до 7.4 в таком запросе лимит применяется в JVM. В 7.4 пагинация в памяти используется, если диалект не поддерживает лимит в подзапросе или запрос задаёт `org.hibernate.limitInMemory=true`. Если включить `hibernate.query.fail_on_pagination_over_collection_fetch`, запрос, которому потребовалась бы пагинация в памяти, завершится исключением. По умолчанию настройка выключена. При таком ограничении диалекта можно выбрать страницу ID отдельным запросом и затем загрузить коллекции для выбранных ID.
+   В Hibernate 6.6 и версиях 7.x до 7.4 в таком запросе лимит применяется в JVM. В 7.4 пагинация в памяти используется, если диалект не поддерживает лимит в подзапросе или запрос задаёт `org.hibernate.limitInMemory=true`. В Hibernate 7.4.18.Final флаг `hibernate.query.fail_on_pagination_over_collection_fetch=true` вызывает исключение при автоматическом переходе к пагинации в памяти, например если без подсказки диалект не поддерживает смещение в подзапросе. По умолчанию флаг выключен. Явная подсказка `org.hibernate.limitInMemory=true` включает пагинацию в памяти при обоих значениях флага. На тех же данных запрос с подсказкой читает 36 строк соединения без SQL-лимита и возвращает те же десять пользователей с полными коллекциями. При таком ограничении диалекта можно выбрать страницу ID отдельным запросом и затем загрузить коллекции для выбранных ID.
 
-   [Hibernate ORM 7.4, Limits and Fetch Joins](https://docs.hibernate.org/orm/7.4/whats-new/#limits-and-fetch-joins), [Hibernate 7.4 QuerySettings](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/cfg/QuerySettings.html#FAIL_ON_PAGINATION_OVER_COLLECTION_FETCH), [Hibernate 6.6 QuerySettings](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/cfg/QuerySettings.html#FAIL_ON_PAGINATION_OVER_COLLECTION_FETCH).
+   [Hibernate ORM 7.4, Limits and Fetch Joins](https://docs.hibernate.org/orm/7.4/whats-new/#limits-and-fetch-joins), [Hibernate 7.4 QuerySettings](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/cfg/QuerySettings.html#FAIL_ON_PAGINATION_OVER_COLLECTION_FETCH), [Hibernate 6.6 QuerySettings](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/cfg/QuerySettings.html#FAIL_ON_PAGINATION_OVER_COLLECTION_FETCH), [Hibernate 7.4.18, ветви пагинации](https://github.com/hibernate/hibernate-orm/blob/7.4.18/hibernate-core/src/main/java/org/hibernate/query/sqm/internal/AbstractSqmSelectionQuery.java#L88).
 
 5. **Дубли при `JOIN FETCH` коллекции.** SQL-соединение даёт несколько строк для одного родителя. Начиная с версии 6 Hibernate после материализации сам убирает повторы корневых сущностей, вызванные fetch join. Для этого случая добавлять `DISTINCT` вручную не требуется. Для скалярных и DTO-проекций кратность следует проверять отдельно.
 
@@ -627,8 +627,10 @@ List<User> content = page.getContent();
 ```text
 Spring Data JPA 3.5.2 и Hibernate. Email уникален. Требуются поиск по email,
 выборка с меняющимися соединениями без сборки строк и отчёт с SQL PostgreSQL
-DISTINCT ON. Отдельно выполняется массовое обновление через @Query.
+DISTINCT ON. Отдельно выполняется массовое обновление через @Query:
+UPDATE User u SET u.active = false WHERE u.lastLogin < :threshold
 В транзакции уже загружен активный User 7 с lastLogin раньше порога.
+До повторного find никто больше не меняет User 7.
 ```
 
 Для поиска по уникальному email достаточно метода по соглашению об именах. Условные соединения удобнее собирать из спецификаций. Для заданного `DISTINCT ON` используйте native SQL. Вызов скалярной функции через `FUNCTION(...)` не изменит грамматику `SELECT`.
