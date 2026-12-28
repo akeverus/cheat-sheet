@@ -658,6 +658,7 @@ class ReactiveSecurity {
         http {
             authorizeExchange {
                 authorize("/api/public/**", permitAll)
+                authorize("/api/admin/**", hasRole("ADMIN"))
                 authorize(anyExchange, authenticated)
             }
             oauth2ResourceServer { jwt { } }
@@ -694,6 +695,7 @@ class ReactiveMeController(private val currentUser: CurrentUserService) {
 fun chain(http: ServerHttpSecurity): SecurityWebFilterChain {
     http.authorizeExchange { exchanges ->
         exchanges.pathMatchers("/api/public/**").permitAll()
+            .pathMatchers("/api/admin/**").hasRole("ADMIN")
             .anyExchange().authenticated()
     }
     http.oauth2ResourceServer { resource -> resource.jwt { } }
