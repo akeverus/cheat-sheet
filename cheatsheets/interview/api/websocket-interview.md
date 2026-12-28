@@ -608,15 +608,18 @@ public ErrorResponse handleInvalidMessage(IllegalArgumentException ex) {
 ```text
 STOMP 1.2 поверх WebSocket. После сетевого разрыва прежней подписки нет. Клиент применил события одного потока по номер 41 включительно.
 Брокер поддерживает RECEIPT для SUBSCRIBE и подтверждает регистрацию. История и живой поток используют общую непрерывную нумерацию.
-Сервер позволяет узнать последний записанный номер и запросить историю по диапазону. Живые события могут прийти во время чтения истории.
+События становятся доступны в истории по порядку номеров. Каждое событие доступно в истории до его публикации в живой поток. Сервер возвращает верхний номер непрерывного доступного префикса и позволяет читать историю по диапазону.
+После подтверждения регистрации новые публикации доставляются по исправному соединению. Живые события могут прийти во время чтения истории.
 Как восстановить подписку и данные без пропуска или повторного применения события?
 ```
 
 После неожиданного `close` клиент планирует одну попытку с ограниченным backoff и jitter. Событие `open` означает готовность WebSocket. Клиент посылает `CONNECT`, ждёт `CONNECTED` и заново отправляет `SUBSCRIBE` с заголовком `receipt`. Обработчик уже готов буферизовать живые сообщения.
 
-Дождавшись соответствующего `RECEIPT`, клиент запрашивает верхнюю границу истории. Пусть это 45. Клиент применяет 42–45, затем разбирает буфер по номерам. Повтор 45 отбрасывает, 46 применяет один раз. Если вместо 46 пришло 47, курсор остаётся на 45 до восстановления пропуска. При истекшей истории нужен снимок с версией и продолжение после неё.
+Дождавшись соответствующего `RECEIPT`, клиент запрашивает верхнюю границу истории. События, опубликованные до регистрации, уже доступны в истории и входят в непрерывный префикс. Публикации после подтверждения приходят через живую подписку. Событие, опубликованное между регистрацией и подтверждением, к моменту чтения границы также доступно в истории.
 
-Если зафиксировать границу 45 до регистрации подписки, событие 46 может выйти до её активации и не попасть ни в один канал. Без подтверждения готовности нужен другой механизм, например серверная подписка с курсором. [STOMP 1.2, RECEIPT](https://stomp.github.io/stomp-specification-1.2.html#RECEIPT)
+Пусть граница равна 45. Клиент применяет 42–45, затем разбирает буфер по номерам. Повтор 45 отбрасывает, 46 применяет один раз. Если вместо 46 пришло 47, курсор остаётся на 45 до восстановления пропуска. При истекшей истории нужен снимок с версией и продолжение после неё. Если живой поток может терять события при открытом соединении, нужна дополнительная сверка позиции с сервером: без следующего события клиент не обнаружит пропуск по номеру. Для восстановления после перезапуска эффект события и курсор сохраняют согласованно.
+
+Если зафиксировать границу 45 до регистрации подписки, событие 46 может выйти до её активации и не попасть ни в один канал. Без подтверждения готовности нужен другой механизм, например серверная подписка с курсором. `RECEIPT` подтверждает обработку команды брокером. Порядок записи в историю и публикации обеспечивает приложение. [STOMP 1.2, RECEIPT](https://stomp.github.io/stomp-specification-1.2.html#RECEIPT)
 
 Обработчики `onerror` и `onclose` могут сработать для одного сбоя, поэтому нельзя планировать два таймера. При намеренном закрытии приложения reconnect не запускают. Готовый STOMP-клиент с поддержкой reconnect и heartbeat часто проще собственного цикла; его конкретные настройки сверяют с версией библиотеки.
 
@@ -627,14 +630,18 @@ STOMP 1.2 поверх WebSocket. После сетевого разрыва п�
 ## Q26. Как работает heartbeat в STOMP и как его настроить в Spring?
 
 ```text
-STOMP 1.2. Клиент отправил CONNECT с heart-beat:10000,20000. Брокер вернул CONNECTED с heart-beat:5000,0. Прикладных сообщений нет. В каком направлении и с каким интервалом ожидается активность? Что нужно настроить для heartbeat у Spring simple broker?
+STOMP 1.2. Клиент отправил CONNECT с heart-beat:10000,20000. Брокер вернул CONNECTED с heart-beat:5000,0. Прикладных сообщений нет. В каком направлении согласован heartbeat и чему равен его интервал? Что нужно настроить для heartbeat у Spring simple broker?
 ```
 
 STOMP согласует heartbeat в `CONNECT` и `CONNECTED`: первая величина пары означает возможность отправлять, вторая означает желание получать. Для направления клиент→сервер ненулевой интервал равен `max(client_send, server_receive)`; если хотя бы одна величина равна нулю, heartbeat в этом направлении нет. Обратное направление рассчитывают отдельно.
 
-Для Spring simple broker heartbeat нужен `TaskScheduler`; наличие готового scheduler bean зависит от используемой конфигурации. У STOMP broker relay системное соединение и heartbeat настраиваются отдельно. В примере клиент не посылает heartbeat, поскольку брокер указал нулевое пожелание получать. Брокер посылает данные не реже одного раза за 20 секунд при исправном соединении. При отсутствии другого трафика он передаёт EOL. Получатель учитывает допуск на задержки. Таймер WebSocket Ping/Pong относится к другому уровню, а STOMP heartbeat проходит в данных WebSocket. [STOMP 1.2, Heart-beating](https://stomp.github.io/stomp-specification-1.2.html#Heart-beating)
+Для Spring simple broker heartbeat нужен `TaskScheduler`; наличие готового scheduler bean зависит от используемой конфигурации. У STOMP broker relay системное соединение и heartbeat настраиваются отдельно. В примере клиент не посылает heartbeat, поскольку брокер указал нулевое пожелание получать. Для направления брокер→клиент согласованный интервал равен `max(5000, 20000) = 20000` мс. По STOMP при отсутствии других данных отправитель передаёт EOL. Получатель учитывает допуск на задержки. Таймер WebSocket Ping/Pong относится к другому уровню, а STOMP heartbeat проходит в данных WebSocket. [STOMP 1.2, Heart-beating](https://stomp.github.io/stomp-specification-1.2.html#Heart-beating)
 
-В Spring Framework 6.2.19 simple broker принимает `setTaskScheduler` и `setHeartbeatValue(new long[]{5000, 0})`. Встроенный scheduler можно внедрить через `@Lazy`, чтобы избежать цикла инициализации. SockJS прекращает собственные heartbeat при согласованном STOMP heartbeat. [Spring Framework 6.2.19, Simple Broker](https://github.com/spring-projects/spring-framework/blob/v6.2.19/framework-docs/modules/ROOT/pages/web/websocket/stomp/handle-simple-broker.adoc), [Spring, SockJS Fallback](https://docs.spring.io/spring-framework/reference/web/websocket/fallback.html) `enableSimpleBroker` и `enableStompBrokerRelay` не включают вместе для одних и тех же destination.
+В Spring Framework 6.2.19 simple broker принимает `setTaskScheduler` и `setHeartbeatValue(new long[]{5000, 0})`. Встроенный scheduler можно внедрить через `@Lazy`, чтобы избежать цикла инициализации. `enableSimpleBroker` и `enableStompBrokerRelay` не включают вместе для одних и тех же destination. [Spring Framework 6.2.19, Simple Broker](https://github.com/spring-projects/spring-framework/blob/v6.2.19/framework-docs/modules/ROOT/pages/web/websocket/stomp/handle-simple-broker.adoc)
+
+С парой `5000,0` simple broker планирует проверки с задержкой 5 с между запусками. Для этой сессии проверка отправляет heartbeat, когда с последней записи прошло строго больше 20 с. Момент первой отправки зависит от фазы проверки. Сама задача heartbeat не обновляет `lastWriteTime`, поэтому после превышения порога heartbeat может уйти на нескольких последовательных проверках. Перед настройкой idle timeout измерьте интервалы между фактическими исходящими байтами на соединении с тем же транспортом и прокси. [Spring Framework 6.2.19, SimpleBrokerMessageHandler](https://github.com/spring-projects/spring-framework/blob/v6.2.19/spring-messaging/src/main/java/org/springframework/messaging/simp/broker/SimpleBrokerMessageHandler.java#L519)
+
+Для SockJS в этой версии обработчик отключает собственный heartbeat сессии при `CONNECTED`, если второе число `heart-beat` больше нуля. У `5000,0` эта ветка не срабатывает, хотя согласовано направление к клиенту. Частота SockJS heartbeat зависит от активности транспорта: отправка данных может сдвигать его таймер. [Spring Framework 6.2.19, StompSubProtocolHandler](https://github.com/spring-projects/spring-framework/blob/v6.2.19/spring-websocket/src/main/java/org/springframework/web/socket/messaging/StompSubProtocolHandler.java#L644-L662), [AbstractSockJsSession](https://github.com/spring-projects/spring-framework/blob/v6.2.19/spring-websocket/src/main/java/org/springframework/web/socket/sockjs/transport/session/AbstractSockJsSession.java#L225)
 
 ---
 
