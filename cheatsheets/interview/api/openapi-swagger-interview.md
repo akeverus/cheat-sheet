@@ -15,7 +15,7 @@ aliases:
 prerequisites:
   - "[[openapi-swagger]]"
 next: []
-updated: "2026-11-05"
+updated: "2026-12-26"
 ---
 # Вопросы на собеседовании: `OpenAPI` / `Swagger`
 
@@ -155,7 +155,7 @@ updated: "2026-11-05"
 историческое название и имя инструмента?
 ```
 
-Коротко: **OpenAPI** — это сам стандарт (спецификация), а **Swagger** — набор инструментов вокруг него и историческое название. Разница чисто терминологическая, но на собеседовании её любят уточнять.
+OpenAPI Specification (OAS) определяет формат описания HTTP API. Swagger UI читает это описание. Поле `openapi: 3.1.2` называет точную версию спецификации. Набор возможностей определяет пара `3.1`. Исправления в третьей позиции уточняют текст спецификации в пределах этой линии.
 
 Как так вышло. Исторически **Swagger** — это проект компании SmartBear, включавший три части:
 1. **Swagger Specification** — формат описания API (версии 1.x, 2.0)
@@ -336,10 +336,13 @@ components:
 ## Q7. Что такое Swagger UI и как он работает?
 
 ```text
-Swagger UI открыт на https://docs.example.com, а servers в загруженном OAS
-указывает https://api.example.com. Спецификация доступна, кнопка Try it out
-включена, прокси для запросов не настроен. Откуда и куда пойдёт запрос
-и какая настройка браузерного взаимодействия важна?
+Swagger UI открыт на https://docs.example.com. Документ OAS 3.1.2 загружен.
+Для GET /users выбран единственный сервер из корневого servers,
+https://api.example.com. У пути и операции своего servers нет.
+Прокси, перехватчиков и других подмен URL нет. Пользователь выполняет
+запрос через Try it out. Откуда и куда он пойдёт? При каком условии
+браузер разрешит странице прочитать ответ?
+
 ```
 
 **Swagger UI** — это веб-приложение (статичная страница на JS), которое превращает «сырой» OpenAPI-документ в интерактивную страницу с живыми кнопками. Спецификацию в JSON неудобно читать человеку — Swagger UI делает её наглядной и сразу пригодной для ручного тестирования.
@@ -353,6 +356,10 @@ Swagger UI открыт на https://docs.example.com, а servers в загру�
 1. Swagger UI **сам не знает** про ваше API — он подгружает спецификацию (JSON/YAML) по HTTP. В `springdoc-openapi` это `/v3/api-docs`.
 2. Парсит документ и динамически строит интерактивный UI из его содержимого.
 3. Запросы из UI идут **напрямую к вашему API** из браузера (не через прокси Swagger UI). Поэтому для cross-origin сценариев важны CORS-настройки.
+
+Для `GET /users` браузер обращается к `https://api.example.com/users`. Хост отличается от `docs.example.com`. Чтобы скрипт получил ответ, API должен допустить origin страницы через CORS. Для простого GET отсутствие разрешения может помешать чтению уже полученного ответа. Если требуется предварительный запрос OPTIONS, его отказ остановит основной запрос.
+
+Сначала проверьте `servers` операции, затем пути, затем корня. Например, собственный `servers` у GET с адресом `https://docs.example.com` сделал бы вызов одноисточниковым даже при прежнем корне. [OAS 3.1.2, Operation Object](https://spec.openapis.org/oas/v3.1.2.html#operation-object).
 
 Пути по умолчанию в `springdoc-openapi`:
 - Документация: `GET /v3/api-docs`
@@ -714,7 +721,7 @@ Spring Security. UI, assets и JSON должны открываться сотр
 
 Суть проблемы: когда в проекте включён Spring Security, `anyRequest().authenticated()` закрывает в том числе служебные пути Swagger, и вместо документации вы получаете 401/редирект на логин. Решение — явно открыть пути документации в цепочке фильтров.
 
-Открываем пути Swagger:
+В учебном профиле уже настроены HTTPS и проверка учётных данных пользователей. Цепочка сохраняет HTTP Basic для прикладных запросов. Правило `authenticated()` требует подтверждённую личность, а `httpBasic` подключает обработку заголовка Basic. Включите в разрешённые пути ресурсы UI и `/v3/api-docs/swagger-config`. В примере дополнительно разрешён YAML.
 
 ```java
 @Configuration
@@ -733,13 +740,13 @@ public class SecurityConfig {
                 "/swagger-ui.html"
             ).permitAll()
             .anyRequest().authenticated()
-        );
+        ).httpBasic(org.springframework.security.config.Customizer.withDefaults());
         return http.build();
     }
 }
 ```
 
-**Подводный камень:** открытая в production документация — это утечка карты атаки (полный список эндпоинтов, схем и параметров наружу). Поэтому в prod-профиле её обычно **отключают полностью**:
+Если документация предназначена только для внутренней среды, в рабочем профиле можно отключить и публикацию схемы, и UI.
 ```yaml
 # application-prod.yml
 springdoc:
@@ -838,9 +845,10 @@ springdoc:
 ## Q19. openapi-generator: что это и как использовать?
 
 ```text
-Дан согласованный openapi.yaml. Для него нужен Java SDK с RestTemplate;
-при изменениях API сборка должна воспроизводить генерацию. Что нужно
-передать OpenAPI Generator и какой результат он создаст?
+OpenAPI Generator 7.10.0. Дан согласованный openapi.yaml. Нужен Java SDK
+с RestTemplate. Сборка должна воспроизводить генерацию при изменениях API.
+Какие параметры передать генератору и какой результат он создаст?
+
 ```
 
 **openapi-generator** — инструмент, который по OpenAPI-спецификации генерирует код: клиентские SDK, серверные стабы, модели данных. Это рабочая лошадка contract-first подхода (см. Q16): спецификация на входе, готовый код на выходе. Поддерживает 50+ языков и фреймворков, что и делает контракт по-настоящему language-agnostic.
@@ -864,7 +872,7 @@ openapi-generator-cli generate \
 - Клиенты: `java`, `kotlin`, `typescript-axios`, `python`, `go`
 - Серверы: `spring`, `kotlin-spring`, `nodejs-express-server`
 
-На практике CLI используют редко — генерацию встраивают в сборку, чтобы код пересоздавался автоматически при каждом изменении спецификации. Maven-плагин:
+Для той же генерации через Maven положите этот же `openapi.yaml` в `src/main/resources`. Плагин запишет клиент в каталог сборки. Для серверных интерфейсов в Q20 используется другой генератор.
 ```xml
 <plugin>
     <groupId>org.openapitools</groupId>
@@ -875,8 +883,12 @@ openapi-generator-cli generate \
             <goals><goal>generate</goal></goals>
             <configuration>
                 <inputSpec>${project.basedir}/src/main/resources/openapi.yaml</inputSpec>
-                <generatorName>spring</generatorName>
-                <generateApiTests>false</generateApiTests>
+                <generatorName>java</generatorName>
+                <library>resttemplate</library>
+                <output>${project.build.directory}/client</output>
+                <apiPackage>com.example.client.api</apiPackage>
+                <modelPackage>com.example.client.model</modelPackage>
+
             </configuration>
         </execution>
     </executions>
@@ -934,9 +946,12 @@ public class UsersApiController implements UsersApi {
 
 ```text
 Spring Boot 3.4.x, приложение на WebFlux, springdoc 2.7.0.
-Есть аннотированный GET с Mono<UserDto>, поток SSE с text/event-stream
-и маршрут GET /users/{id} через RouterFunction. Какие артефакт и метаданные
-нужны для документации этих трёх случаев?
+Аннотированный GET /me возвращает Mono<UserDto> в JSON. GET /events передаёт
+SSE (text/event-stream), в data каждого события JSON одного UserDto.
+GET /users/{id} задан через RouterFunction. Обработчик читает id как long
+из ServerRequest и при успехе возвращает 200 с одним UserDto в JSON.
+Какой стартер нужен и как описать эти три ответа и вход маршрута?
+
 ```
 
 springdoc поддерживает реактивный стек, но через **отдельный стартер** (`-webflux-ui` вместо `-webmvc-ui`) — это первое, что нужно поменять при переходе на WebFlux. Дальше работа аннотированных контроллеров почти не отличается от MVC; реактивные обёртки springdoc «разворачивает» сам.
@@ -959,14 +974,19 @@ springdoc поддерживает реактивный стек, но чере�
 **Подводный камень:** автоматика работает для аннотированных `@RestController`. Для Router Functions можно добавить `@RouterOperation`/`@RouterOperations` или документировать маршруты через DSL springdoc. Для аннотации укажите данные, однозначно связывающие её с маршрутом, и `operationId`. [Springdoc v2, функциональные эндпоинты](https://springdoc.org/v2/).
 
 ```java
-// Документирование через RouterOperation
-@RouterOperations({
-    @RouterOperation(
-        path = "/users/{id}",
-        method = RequestMethod.GET,
-        operation = @Operation(operationId = "getUser", tags = "Users")
+@RouterOperation(
+    path = "/users/{id}",
+    method = RequestMethod.GET,
+    operation = @Operation(
+        operationId = "getUser", tags = "Users",
+        parameters = @Parameter(name = "id", in = ParameterIn.PATH,
+            required = true, schema = @Schema(type = "integer", format = "int64")),
+        responses = @ApiResponse(responseCode = "200", description = "Пользователь",
+            content = @Content(mediaType = "application/json",
+                schema = @Schema(implementation = UserDto.class)))
     )
-})
+)
+
 @Bean
 public RouterFunction<ServerResponse> routes(UserHandler handler) {
     return route()
@@ -974,6 +994,22 @@ public RouterFunction<ServerResponse> routes(UserHandler handler) {
         .build();
 }
 ```
+
+В `UserHandler.getUser` вызов `Long.parseLong(request.pathVariable("id"))` читает значение при обработке запроса. Аннотация выше даёт генератору метаданные для аргумента SDK. Проверьте в документе имя `id`, `in: path`, `required: true` и тип `integer/int64`.
+
+Для отдельного метода контроллера укажем формат потока и опишем содержимое поля `data`. Здесь `events.users()` возвращает `Flux<UserDto>`.
+
+```java
+@GetMapping(value = "/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+@ApiResponse(responseCode = "200", description = "SSE. В data каждого события один UserDto в JSON",
+    content = @Content(mediaType = "text/event-stream",
+        schema = @Schema(type = "string", example = "data: {\"id\":7}\n\n")))
+public Flux<ServerSentEvent<UserDto>> streamUsers() {
+    return events.users().map(user -> ServerSentEvent.builder(user).build());
+}
+```
+
+В этом примере у `UserDto` одно поле `id`. Схема строки показывает текст потока на проводе. Пустая строка завершает событие. Клиент SSE извлекает `data` и разбирает JSON отдельного пользователя. Проверьте границу двух событий в потоке и обычный JSON-объект у `/me`.
 
 ---
 
@@ -1041,6 +1077,8 @@ OpenAPI-документах с разными URL. UI должен уметь �
 
 `GroupedOpenApi` делит одно приложение на **несколько независимых OpenAPI-документов**, каждый со своим URL и своим набором путей. В отличие от `@Tag` (который лишь группирует операции внутри одного документа, см. Q13), здесь это физически разные спецификации — типичные кейсы: разделить public/admin API, версии v1/v2 (см. Q26), внутреннее и внешнее.
 
+В springdoc 2.7.0 вызов `GroupedOpenApi.builder().group("public").build()` без других настроек завершится `IllegalStateException` ещё при создании бина. Если добавить только допустимый кастомизатор, бин можно создать, но имя `public` по-прежнему не отбирает операции с таким тегом. В примере ниже набор путей задаёт `pathsToMatch`.
+
 Пример — публичный и админский разделы:
 
 ```java
@@ -1090,10 +1128,12 @@ springdoc:
 ## Q24. Валидация входящих запросов по схеме: @Valid и @Validated
 
 ```text
-Spring MVC, Boot 3.4.x, springdoc 2.7.0, подключён Jakarta Bean Validation.
-Для POST /users аннотация документации обещает имя длиной от двух символов.
-Клиент передал name="A", остальные поля валидны. Какая конфигурация проверяет это в рантайме
-и когда можно ожидать 400?
+Spring MVC, Boot 3.4.x, springdoc 2.7.0, Hibernate Validator 8,
+стандартная обработка ошибок, без BindingResult и собственных обработчиков.
+Для POST /users схема JSON Schema 2020-12 задаёт minLength: 2 для name.
+Клиент прислал корректный JSON с name="A", остальные поля валидны.
+Как включить проверку этого значения на сервере и когда ожидается 400?
+
 ```
 
 В Spring MVC проверка тела запускается через Bean Validation. Описание ограничения в OpenAPI полезно клиентам и инструментам. Условия фактической проверки задают отдельно.
@@ -1108,14 +1148,22 @@ public class CreateUserRequest {
     @Schema(description = "Имя пользователя", minLength = 2, maxLength = 100)
     private String name;
 
+    public String getName() { return name; }
+    public void setName(String name) { this.name = name; }
+
     @NotNull
     @Email
     @Schema(description = "Email", format = "email")
     private String email;
 
+    public String getEmail() { return email; }
+    public void setEmail(String email) { this.email = email; }
     @Min(18) @Max(120)
     @Schema(description = "Возраст", minimum = "18", maximum = "120")
     private Integer age;
+
+    public Integer getAge() { return age; }
+    public void setAge(Integer age) { this.age = age; }
 }
 
 @PostMapping("/users")
@@ -1133,6 +1181,16 @@ public ResponseEntity<UserDto> createUser(
 ```
 
 `@Size(min = 2)` и `@Valid @RequestBody` отклонят имя `"A"` при активной Bean Validation. По умолчанию ошибка валидации тела даёт HTTP 400. `@Schema(minLength = 2)` только описывает ограничение. `@Validated` позволяет выбрать группы Bean Validation. Поддерживаемые аннотации springdoc и Swagger Core отражают в схеме, но выбранные группы и прикладные проверки нужно сверять с опубликованным контрактом.
+
+**Граница проверки.** Для `"A"` обе меры длины дают 1. У символа U+1F600 за пределами BMP две кодовые единицы UTF-16. Hibernate Validator 8 использует `CharSequence.length()`, поэтому такой символ проходит `@Size(min = 2, max = 100)`. JSON Schema считает одну кодовую точку и отклоняет строку.
+
+```java
+String name = new String(Character.toChars(0x1F600));
+int units = name.length();
+int points = name.codePointCount(0, units);
+```
+
+Для точного соответствия схеме замените `@Size` ограничением Bean Validation с проверкой `2 <= points && points <= 100` для непустого значения. Обязательность и запрет пробельных имён проверяйте отдельно. В тесте сравните один такой символ, два и 100. Последний случай выявляет ошибку верхней границы, если оставить прежний `@Size`.
 
 ---
 
@@ -1314,12 +1372,16 @@ public abstract class Payment { ... }
 ## Q28. $ref: переиспользование компонентов спецификации
 
 ```text
-OAS 3.1.2. В schema ответа расположен $ref на строковую схему с minLength: 3,
-рядом с $ref задан maxLength: 5. В отдельном Reference Object для response
-рядом с $ref задано content для замены тела. Что произойдёт в каждом месте?
+OAS 3.1.2. Для всех схем действует диалект OAS 3.1 по умолчанию.
+Нет jsonSchemaDialect и переопределений через $schema. В schema ответа
+$ref указывает на строку с minLength: 3. Рядом с $ref стоит maxLength: 5.
+Других ограничений нет. Проверьте строку "abcdef". Отдельно в Reference
+Object ответа рядом с $ref задано content для замены тела. Каков результат
+в каждом из двух случаев?
+
 ```
 
-`$ref` — это «указатель» на другой кусок спецификации (на основе JSON Reference). Вместо того чтобы копировать одну и ту же схему или ответ в десяток мест, вы определяете объект один раз (обычно в `components`, см. Q6) и ссылаетесь на него. Это убирает дублирование и держит контракт согласованным: правка в одном месте применяется везде.
+`$ref` указывает на переиспользуемое описание по URI. Сначала определите место ссылки. Для ссылки внутри схемы важен диалект JSON Schema, для ссылки на Response Object действуют правила Reference Object из OAS.
 
 Пример — ссылки на параметр и схему:
 
@@ -1348,7 +1410,11 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
 ```
 
-В Schema Object OAS 3.1 соседнее `maxLength` действует вместе с ограничениями схемы по `$ref`. Строка длиной 3–5 проходит при отсутствии других ограничений. В Reference Object ответа соседнее `content` игнорируется. В OAS 3.1 для Reference Object предусмотрены `summary` и `description`, где эти поля применимы к цели. У Reference Object в 3.0.4 дополнительные поля игнорируются. Относительная ссылка разрешается относительно базового URI. В схемах OAS 3.1 `$id` может задать новую базу. [OAS 3.1.2, Reference Object](https://spec.openapis.org/oas/v3.1.2.html#reference-object) · [OAS 3.0.4, Reference Object](https://spec.openapis.org/oas/v3.0.4.html#reference-object).
+В диалекте OAS 3.1 по умолчанию соседнее `maxLength` действует вместе с ограничениями схемы по `$ref`. Строка длиной 3–5 проходит при отсутствии других ограничений. В Reference Object ответа соседнее `content` игнорируется. В OAS 3.1 для Reference Object предусмотрены `summary` и `description`, где эти поля применимы к цели. У Reference Object в 3.0.4 дополнительные поля игнорируются. Относительная ссылка разрешается относительно базового URI. В схемах OAS 3.1 `$id` может задать новую базу. [OAS 3.1.2, Reference Object](https://spec.openapis.org/oas/v3.1.2.html#reference-object) · [OAS 3.0.4, Reference Object](https://spec.openapis.org/oas/v3.0.4.html#reference-object).
+
+У `"abcdef"` шесть кодовых точек. Строка проходит минимум 3 и нарушает максимум 5. Для сравнения, при явном выборе поддерживаемого draft-07 соседнее ограничение у `$ref` игнорировалось бы и строка прошла бы проверку. Эта смена диалекта никак не меняет правила Reference Object ответа. [Диалекты OAS](https://spec.openapis.org/oas/v3.1.2.html#specifying-schema-dialects) и [draft-07, раздел 8.3](https://json-schema.org/draft-07/draft-handrews-json-schema-01#rfc.section.8.3).
+
+Для рекурсивной модели дерева `children.items` может ссылаться на ту же схему узла. Проверьте, что целевой генератор сохраняет ссылку на тип и завершает генерацию на примере узла с листом.
 
 Типы ссылок:
 - **Локальная** (`#/components/...`) — внутри документа
@@ -1529,10 +1595,12 @@ spring:
 ## Q32. OAuth2 и Bearer token в Swagger UI
 
 ```text
-Swagger UI с public OAuth2-клиентом авторизован для тестового API.
-В документе объявлены oauth2 (authorization code, scope read) и bearer (HTTP).
-GET /users требует только bearer. Достаточно ли войти через oauth2 в UI?
-Какие настройки нужны для применения OAuth2 к этой операции?
+Swagger UI использует публичный клиент. В OAS 3.1.2 объявлены oauth2
+(authorization code, scope read) и bearer (HTTP). В корне security: [{oauth2: [read]}].
+У GET /users локально задано security: [{bearer: []}]. Пользователь вошёл
+только через oauth2 со scope read. Перехватчиков нет. Передаст ли UI этот
+токен при GET /users? Как настроить операцию и клиент для такого вызова?
+
 ```
 
 Swagger UI связывает авторизацию с именем схемы из действующего `security` операции. В условии токен, полученный для `oauth2`, сам не заполнит отдельную схему `bearer`. Чтобы использовать OAuth2 для `GET /users`, объявите требование к `oauth2` со scope `read` на операции или через наследуемый глобальный `security`.
@@ -1566,6 +1634,21 @@ public OpenAPI openAPI() {
         .security(List.of(new SecurityRequirement().addList("oauth2", "read")));
 }
 ```
+
+Бин задаёт общее правило. Если оставить локальное `security: [{bearer: []}]`, оно заменит общее правило целиком. В источнике контракта замените требование у GET и проверьте итоговый документ.
+
+```yaml
+paths:
+  /users:
+    get:
+      security:
+        - oauth2: [read]
+      responses:
+        "200":
+          description: Список пользователей
+```
+
+При том же корне можно удалить поле `security` у GET и унаследовать требование. Значение `security: []` снимает глобальное требование для этой операции. Это важно различать при ревью описания. Серверную авторизацию по-прежнему проверяют отдельно.
 
 Конфигурация Swagger UI для OAuth2:
 ```yaml
@@ -1783,6 +1866,8 @@ OpenAPI Generator 7.10.0, spring. Требуется единый заголов
    openapi-generator-cli author template -g spring --library spring-boot -o ./templates
    ```
 2. Отредактировать нужный `.mustache` (например, `model.mustache`, `api.mustache`).
+
+   Например, внутри секции `{{#models}}{{#model}}` шаблона `model.mustache` добавьте строку `// Модель API: {{classname}}` перед объявлением типа. У модели `UserDto` проверьте комментарий `// Модель API: UserDto` после двух запусков генерации.
 3. Указать каталог при генерации:
    ```bash
    openapi-generator-cli generate -i openapi.yaml -g spring \
@@ -2040,6 +2125,8 @@ public ResponseEntity<Void> upload(
 ```
 
 `MultipartFile` описывает аргумент Spring MVC. Проверьте итоговую схему springdoc и поддержку выбора файла в используемой версии Swagger UI. Типы частей из OAS не заменяют проверку содержимого и ограничений загрузки на сервере.
+
+Для нескольких файлов с одинаковым именем части `file` задайте у свойства `file` массив. В OAS 3.0.4 используйте `{type: array, items: {type: string, format: binary}}`, в 3.1.2 для сырых байтов подходит `{type: array, items: {}}`. Сохраните `encoding.file.contentType` и проверьте на двух файлах, что клиент отправляет две части с именем `file`. Поддержка такого ввода в UI зависит от версии.
 
 ---
 
