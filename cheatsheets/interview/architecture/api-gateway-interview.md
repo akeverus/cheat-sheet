@@ -15,7 +15,7 @@ aliases:
 prerequisites:
   - "[[api-gateway]]"
 next: []
-updated: "2026-05-14"
+updated: "2026-12-26"
 ---
 # Вопросы на собеседовании: `API Gateway`
 
@@ -268,7 +268,7 @@ graph TD
 В Spring Cloud Gateway 4.3 приложение A использует spring-cloud-starter-gateway-server-webflux, приложение B использует spring-cloud-starter-gateway-server-webmvc. Как различаются серверные стеки и в каком случае блокирующий вызов в обработчике особенно опасен?
 ```
 
-`Spring Cloud Gateway` — проект Spring для маршрутизации запросов и сквозных задач на границе API. У **Server WebFlux** стек основан на Spring WebFlux и Project Reactor; при типовой конфигурации он использует Reactor Netty. Это неблокирующая обработка сетевого I/O, поэтому внутри такого Gateway нельзя бездумно выполнять блокирующие операции.
+`Spring Cloud Gateway` представляет собой проект Spring для маршрутизации запросов и сквозных задач на границе API. У **Server WebFlux** стек основан на Spring WebFlux и Project Reactor; при типовой конфигурации он использует Reactor Netty. Это неблокирующая обработка сетевого I/O, поэтому внутри такого Gateway нельзя бездумно выполнять блокирующие операции.
 
 У проекта есть и отдельный вариант **Server Web MVC** на Servlet-стеке. Утверждение «Spring Cloud Gateway несовместим с Spring MVC» неверно для семейства в целом: конфигурация, фильтры и зависимости зависят от выбранного варианта и версии. Старый `spring-cloud-starter-gateway` относится к WebFlux-варианту, а в новых выпусках используются отдельные starter-артефакты. Не смешивайте документацию WebFlux и MVC при копировании примеров.
 
@@ -462,10 +462,10 @@ Server WebFlux 4.3.5. Для любого выбранного маршрута 
 ## Q11. (!) Как написать кастомный GatewayFilter?
 
 ```text
-Server WebFlux 4.3.5. На маршрутах orders и catalog нужен один повторно используемый механизм измерения времени. Из YAML передают thresholdMs=500 и thresholdMs=1000. Общий endpoint /health в эту цепочку не входит. Как связать параметры с исполняемым фильтром?
+Server WebFlux 4.3.5. На маршрутах orders и catalog нужен один повторно используемый механизм измерения времени до успешного завершения вложенной цепочки. Обычный маршрутный фильтр с положительным order выполняется внутри NettyWriteResponseFilter с order = -1. Из YAML передают thresholdMs=500 и thresholdMs=1000. Общий endpoint /health в эту цепочку не входит. Как связать параметры с исполняемым фильтром?
 ```
 
-Кастомный `GatewayFilter` для конкретного маршрута создаётся как наследник `AbstractGatewayFilterFactory`. Класс-фабрика принимает типобезопасный объект `Config` (его поля задаются в YAML через `args`) и возвращает сам фильтр из метода `apply`. Пример ниже замеряет время обработки запроса и логирует медленные:
+Кастомный `GatewayFilter` для конкретного маршрута создаётся как наследник `AbstractGatewayFilterFactory`. Класс-фабрика принимает типобезопасный объект `Config` (его поля задаются в YAML через `args`) и возвращает сам фильтр из метода `apply`. Фильтр ниже измеряет длительность вложенной цепочки и пишет предупреждение при превышении порога.
 
 ```java
 @Component
@@ -515,7 +515,9 @@ filters:
       thresholdMs: 500
 ```
 
-В примере используется Lombok `@Data` для свойств конфигурации и `java.util.concurrent.TimeUnit` для перевода в миллисекунды. При успешной длительности 720 мс маршрут с порогом 500 мс выдаст предупреждение. При пороге 1000 мс останется обычная запись, если `logEnabled=true`.
+В примере используется Lombok `@Data` для свойств конфигурации и `java.util.concurrent.TimeUnit` для перевода в миллисекунды. Если вложенная цепочка успешно завершилась за 720 мс, маршрут с порогом 500 мс выдаст предупреждение. При пороге 1000 мс останется обычная запись, если `logEnabled=true`.
+
+Внешний [NettyWriteResponseFilter](https://github.com/spring-cloud/spring-cloud-gateway/blob/v4.3.5/spring-cloud-gateway-server/src/main/java/org/springframework/cloud/gateway/filter/NettyWriteResponseFilter.java) может ещё писать тело ответа после этого замера. Если заголовки пришли через 80 мс и вложенная цепочка на этом завершилась, а клиент получил последний байт через 720 мс, предупреждения при пороге 500 мс не будет. Для времени записи на шлюзе измеряют завершение внешней цепочки, охватывающей запись. Получение всего ответа измеряют на клиенте.
 
 Фильтр фиксирует `startTime` до вызова `chain.filter(exchange)`. Код внутри `then(...)` выполняется при успешном завершении вложенной цепочки. При ошибке или отмене `then(...)` этот замер пропустит. Для метрик по всем терминальным исходам используют соответствующий сигнал, например `doFinally`, и отдельно классифицируют его. Имя фабрики `RequestTimingGatewayFilterFactory` даёт короткое имя фильтра в YAML -- `RequestTiming` (суффикс `GatewayFilterFactory` отбрасывается).
 
@@ -646,7 +648,7 @@ spring:
 
 В этом маршруте запрос доходит как `/items/42?source=gateway` без `Cookie`. `RewritePath` можно применить вместо `StripPrefix`, если нужна произвольная подстановка по регулярному выражению. `RequestSize` сравнивает `Content-Length` с лимитом и отвечает `413` при превышении. Для потоков без этого заголовка нужен отдельный контроль фактически прочитанных байтов. [RequestSize в Gateway 4.3](https://docs.spring.io/spring-cloud-gateway/reference/4.3/spring-cloud-gateway-server-webflux/gatewayfilter-factories/requestsize-factory.html).
 
-Для тела ответа удобен `modifyResponseBody` в Java DSL для успешного JSON-ответа на маршруте, где backend отдаёт JSON. Декодирование и кодирование выполняет настроенный JSON codec.
+Для тела ответа удобен `modifyResponseBody` в Java DSL для успешного JSON-ответа на маршруте, где backend отдаёт JSON. Настроенный JSON-кодек собирает документ в один `JsonNode`. Даже у маленького GET-запроса ответ может быть больше лимита буферизации декодера. Фильтр `RequestSize` ограничивает входящий запрос. Для открытого потока событий такая обёртка не годится, поскольку для выдачи результата ей нужен законченный документ.
 
 **Трансформация ответов (программно)** с `JsonNode`, `ObjectNode` и `JsonNodeFactory` из Jackson 2.
 
@@ -683,7 +685,7 @@ public RouteLocator routes(RouteLocatorBuilder builder) {
 Spring Security 6.5 и Server WebFlux 4.3.5. API принимает Bearer JWT с issuer и audience системы заказов, браузерные сессии здесь отсутствуют. Маршрут /orders/42 доступен по scope orders.read, а конкретный заказ должен принадлежать пользователю. Где проверять оба условия?
 ```
 
-Для WebFlux Gateway обычный путь — Spring Security: `SecurityWebFilterChain` задаёт доступ к маршрутам, а OAuth2 Resource Server валидирует Bearer JWT по настроенному issuer/JWK. Если Gateway действует как OAuth2 client, `TokenRelay` может передать токен downstream. Права на конкретный заказ или другой доменный объект остаются обязанностью сервиса, который владеет этим объектом.
+Для WebFlux Gateway обычно применяют Spring Security. `SecurityWebFilterChain` задаёт доступ к маршрутам, а OAuth2 Resource Server валидирует Bearer JWT по настроенному issuer/JWK. Если Gateway действует как OAuth2 client, `TokenRelay` может передать токен downstream. Права на конкретный заказ или другой доменный объект остаются обязанностью сервиса, который владеет этим объектом.
 
 Проверять JWT вручную в `GlobalFilter` без необходимости опасно: легко ошибиться в проверке подписи, issuer, audience, сроков и ротации ключей. Передача личности через `X-User-*` допустима только при защищённой границе доверия: клиентские одноимённые заголовки удаляют, а сервисы не должны быть доступны в обход Gateway. Для cookie-сессий отдельно оценивают CSRF; отключение CSRF не является правилом для всех Gateway.
 
@@ -774,7 +776,7 @@ filters:
 ## Q17. Как реализовать OAuth 2.0 Token Relay через Gateway?
 
 ```text
-Server WebFlux 4.3.5 и Spring Security 6.5. Пользователь уже вошёл по authorization code. Браузер послал только cookie сессии. Для orders есть авторизованный OAuth2-клиент с access token, допустимым для этого Resource Server. Как передать удостоверение до orders?
+Server WebFlux 4.3.5 и Spring Security 6.5. Пользователь вошёл по authorization code через регистрацию keycloak. В текущей сессии OAuth2AuthenticationToken указывает на keycloak. У авторизованного клиента этой же регистрации есть действующий access token с аудиторией и правами, которые требует Orders. Браузер присылает только cookie сессии. Как шлюзу вызвать Orders от имени пользователя?
 ```
 
 ```mermaid
@@ -824,25 +826,25 @@ spring:
       server:
         webflux:
           routes:
-            - id: protected-service
-              uri: lb://protected-service
+            - id: orders
+              uri: lb://orders
               predicates:
-                - Path=/api/protected/**
+                - Path=/api/orders/**
               filters:
                 - TokenRelay=
 ```
 
-Добавляют OAuth2 Client и настраивают `oauth2Login` в `SecurityWebFilterChain`. `TokenRelay=` без ID регистрации берёт access token авторизованного клиента текущего OAuth2-входа. Указать ID можно для явного выбора регистрации. Фильтр подставляет `Authorization: Bearer ...` для вызова downstream, а Resource Server проверяет срок, аудиторию и права токена. `TokenRelay` не заменяет вход пользователя и сам не выдаёт токен. Для отказоустойчивой cookie-сессии отдельно проектируют хранилище сессий и authorized clients. Встроенный сервис authorized clients по умолчанию хранит данные в памяти. [TokenRelay в Gateway 4.3](https://docs.spring.io/spring-cloud-gateway/reference/4.3/spring-cloud-gateway-server-webflux/gatewayfilter-factories/tokenrelay-factory.html).
+Добавляют OAuth2 Client и настраивают `oauth2Login` в `SecurityWebFilterChain`. `TokenRelay=` без ID регистрации берёт access token авторизованного клиента текущего OAuth2-входа. Здесь ID регистрации равен `keycloak`. Cookie связывает браузер с сессией шлюза, а ID token подтверждает вход пользователя для клиента. Orders ожидает access token. Если вход выполнен через `portal-login`, а нужный токен доступен только у авторизованного клиента регистрации `orders-client`, задают `TokenRelay=orders-client`. Пустая настройка выбрала бы `portal-login`. Фильтр подставляет `Authorization: Bearer ...` для вызова downstream, а Resource Server проверяет срок, аудиторию и права токена. `TokenRelay` не заменяет вход пользователя и сам не выдаёт токен. Для отказоустойчивой cookie-сессии отдельно проектируют хранилище сессий и authorized clients. Встроенный сервис authorized clients по умолчанию хранит данные в памяти. [TokenRelay в Gateway 4.3](https://docs.spring.io/spring-cloud-gateway/reference/4.3/spring-cloud-gateway-server-webflux/gatewayfilter-factories/tokenrelay-factory.html).
 
 ---
 
 ## Q18. (!) Как реализовать Rate Limiting в API Gateway?
 
 ```text
-Server WebFlux 4.3.5, два экземпляра Gateway и один Redis. Один аутентифицированный клиент отправляет запросы через обе реплики. Redis доступен. Ключ лимита должен соответствовать проверенному Principal. Refill 10 токенов/с, ёмкость 20, запрос стоит 2, корзина полная. Что произойдёт с 11 запросами без пополнения?
+Server WebFlux 4.3.5, два экземпляра Gateway и один Redis. Один клиент последовательно отправляет 6 запросов через A и 5 через B. Обе реплики используют RedisRateLimiter с одним и тем же доступным Redis, routeId=rate-limited-service и одинаковыми настройками. На обеих KeyResolver возвращает имя user42 из проверенного Principal. Статус отказа RequestRateLimiter оставлен по умолчанию. Refill 10 токенов/с, ёмкость 20, запрос стоит 2, корзина полная. Сколько запросов пропустит ограничитель без пополнения и как он обработает последний?
 ```
 
-`RequestRateLimiter` делегирует решение реализации `RateLimiter`. С `RedisRateLimiter` и реактивным драйвером Redis он использует общий token bucket. Реплики с одинаковыми настройками, ID маршрута, ключом клиента и общим Redis расходуют одну корзину. Локальные счётчики на трёх репликах обычно дают три отдельных бюджета.
+`RequestRateLimiter` делегирует решение реализации `RateLimiter`. С `RedisRateLimiter` и реактивным драйвером Redis он использует общий token bucket. В версии 4.3.5 префикс ключей Redis включает `routeId` и результат `KeyResolver`. Поэтому после шести запросов через A для B остаётся `20 − 6 × 2 = 8` токенов. Если при развёртывании сменить ID на `orders-old` и `orders-new` и начать с двух полных корзин, все 6 и 5 запросов пройдут даже в одном Redis. Локальные счётчики на трёх репликах обычно дают три отдельных бюджета.
 
 ```yaml
 spring:
@@ -1087,7 +1089,8 @@ routes:
 
 - Gateway выполняет `HTTP Upgrade` -- обычный HTTP-запрос «повышается» до постоянного WebSocket-соединения.
 - Поддерживаются `ws://` и `wss://` (с TLS).
-- **Главный нюанс:** pre/post-фильтры срабатывают только на начальном `Upgrade`-запросе, а не на каждом WebSocket-фрейме. Поэтому аутентификацию и rate limiting на отдельные сообщения внутри установленного соединения через обычные фильтры не сделать -- их проверяют один раз при рукопожатии.
+- Gateway строит HTTP-цепочку один раз для запроса Upgrade. Допуск проверяют до переключения протокола, заголовки ответа меняют до фиксации `101`. Частоту сообщений контролирует WebSocket-обработчик, поскольку отдельный кадр не создаёт новый HTTP-запрос.
+- [WebsocketRoutingFilter 4.3.5](https://github.com/spring-cloud/spring-cloud-gateway/blob/v4.3.5/spring-cloud-gateway-server/src/main/java/org/springframework/cloud/gateway/filter/WebsocketRoutingFilter.java) возвращает publisher обработчика соединения. Внешний `then` может дождаться закрытия канала. Для замера рукопожатия на сервере отмечают момент фиксации ответа, иначе в замер попадёт время открытой сессии.
 - Длительность соединения, heartbeat и idle timeout проверяют на каждом звене пути. Свойство ниже задаёт максимальный размер кадра в WebSocket-клиенте Gateway, а таймауты и лимит прикладного сообщения настраивают отдельно. [WebSocket Routing Filter](https://docs.spring.io/spring-cloud-gateway/reference/4.3/spring-cloud-gateway-server-webflux/global-filters.html#the-websocket-routing-filter), [свойства Gateway 4.3.5](https://docs.spring.io/spring-cloud-gateway/reference/4.3/configprops.html).
 
 ```yaml
@@ -1245,9 +1248,9 @@ graph LR
 Server WebFlux 4.3.5 и Boot 3.5. Служба хочет увидеть p95 конкретного routeId, связать один медленный запрос с backend и найти соответствующее событие в логе. Путь содержит произвольный orderId, токены и тела логировать запрещено. Какие данные нужны?
 ```
 
-Для Spring Cloud Gateway Server WebFlux 4.3.5 подключают Actuator и Micrometer и явно включают `spring.cloud.gateway.server.webflux.metrics.enabled=true`. Метрика `spring.cloud.gateway.requests` включает длительность и теги route ID, статуса и метода. Для экспорта в Prometheus требуется соответствующий registry. Кардинальность тегов контролируют: полный URL с произвольными ID нельзя без проверки добавлять как метку. Доступность `/actuator/prometheus` и других endpoint настраивают отдельно.
+Для Spring Cloud Gateway Server WebFlux 4.3.5 подключают Actuator и Micrometer. При активной автоконфигурации Gateway и наличии `MeterRegistry` фильтр метрик регистрируется и без явного `spring.cloud.gateway.server.webflux.metrics.enabled=true`. Если таймера нет, проверьте наличие реестра, отсутствие явного `false` и прохождение запросов по маршруту. Метрика `spring.cloud.gateway.requests` включает длительность и теги route ID, статуса и метода. Для экспорта в Prometheus требуется соответствующий registry. Кардинальность тегов контролируют: полный URL с произвольными ID нельзя без проверки добавлять как метку. Доступность `/actuator/prometheus` и других endpoint настраивают отдельно.
 
-Трейсы на современных Spring Boot используют Micrometer Tracing с мостом к OpenTelemetry или Brave; Spring Cloud Sleuth не применяется в Boot 3+. Логи связывают с trace ID и не пишут секреты и тела запросов по умолчанию. Процент семплирования выбирают по нагрузке и цели диагностики, универсального значения для production нет.
+Трейсы на современных Spring Boot используют Micrometer Tracing с мостом к OpenTelemetry или Brave; Spring Cloud Sleuth не применяется в Boot 3+. Для сквозного трейса нужны `Tracer`, `Propagator` и инструментированный downstream, который извлекает тот же формат контекста. Если backend создаёт новый корневой span, в двух системах могут быть записи об одном вызове с разными trace ID. Логи связывают с trace ID и не пишут секреты и тела запросов по умолчанию. Процент семплирования выбирают по нагрузке и цели диагностики, универсального значения для production нет.
 
 Для p95 по `routeId` настраивают гистограмму и считают квантиль по её корзинам. Усреднение p95 отдельных реплик даёт другой результат. Тег маршрута сохраняет низкую кардинальность, если набор маршрутов ограничен.
 
@@ -1353,7 +1356,7 @@ RouteLocator chargeRoute(RouteLocatorBuilder builder) {
 ## Q29. Как настроить Kong API Gateway для rate limiting и аутентификации?
 
 ```text
-Kong Gateway 3.9.1 в DB-less, два узла и общий Redis. Маршрут /api/orders требует JWT с exp и квоту 100 запросов в минуту на Consumer. Клиенты одного Consumer могут попасть на оба узла. Какие сущности, плагины и настройки нужны?
+Kong Gateway 3.9.1 в DB-less, два узла и общий Redis. Маршрут /api/orders требует JWT с exp и квоту 100 запросов в минуту на Consumer. Оба узла используют один снимок конфигурации с одинаковыми ID маршрута и Consumer, а также одну базу Redis. Redis доступен. Квота должна действовать на обоих узлах при обработке каждого запроса, без ожидания фоновой синхронизации. Все запросы в примере предъявляют действительный JWT одного Consumer. В одной минуте с нулевым начальным счётчиком последовательно проходят 60 запросов через A и 40 через B. Следующая попытка приходится на ту же минуту. Часовой лимит не исчерпан. Какие сущности, плагины и настройки нужны?
 ```
 
 **Kong** -- высокопроизводительный API Gateway на базе `Nginx` + `OpenResty`. Главное отличие от Spring Cloud Gateway: вся функциональность собирается из **плагинов**, которые декларативно навешиваются на сервис или маршрут (`jwt`, `rate-limiting`, `http-log` и т.д.), -- свой код почти не нужен. Конфигурация задаётся декларативно (`kong.yml`) или динамически через Admin API. Это делает Kong удобным для polyglot-архитектур, где backend написаны на разных языках.
@@ -1402,7 +1405,17 @@ consumers:
         rsa_public_key: PUBLIC_KEY_PEM
 ```
 
-JWT-плагин связывает `iss` с ключом credential, проверяет подпись и настроенный `exp`. Конфигурация не вводит проверки audience, которые требуются отдельно при таком контракте. В согласованном сценарии оба узла используют одинаковый ID маршрута и Consumer, тот же Redis и одну минуту учёта. После 60 запросов через A и 40 через B следующий последовательный запрос получает `429`. Это пример последовательного счёта при доступном Redis. Параллельные чтения и обновления счётчика нужно проверять отдельно, если граница должна быть строгой. `fault_tolerant: false` обозначает отказ запроса при недоступности хранилища. Для `http-log` отдельно задают HTTP-приёмник и исключают из записи секреты. [Kong JWT](https://developer.konghq.com/plugins/jwt/), [схема Rate Limiting 3.9.1](https://github.com/Kong/kong/blob/3.9.1/kong/plugins/rate-limiting/schema.lua), [Kong 3.9 с Redis](https://redis.io/docs/latest/integrate/kong/).
+JWT-плагин связывает `iss` с ключом credential, проверяет подпись и настроенный `exp`. Конфигурация не вводит проверки audience, которые требуются отдельно при таком контракте. В этом примере плагин привязан к маршруту. Ключ счётчика включает область привязки плагина (ID маршрута и сервиса), ID аутентифицированного Consumer, период и начало окна. При одинаковой конфигурации и одной базе Redis оба узла обращаются к одному минутному ключу. [Ключ счётчика](https://github.com/Kong/kong/blob/3.9.1/kong/plugins/rate-limiting/policies/init.lua#L50-L73), [выбор идентификатора](https://github.com/Kong/kong/blob/3.9.1/kong/plugins/rate-limiting/handler.lua#L60-L85).
+
+При `policy: redis` и `sync_rate: -1` вызов `usage()` выполняет Lua-скрипт в Redis. Скрипт атомарно увеличивает счётчик, задаёт срок жизни при первом увеличении и возвращает значение до увеличения. Обработчик для каждого заданного периода вычисляет `limit - current_usage`. При остатке 0 или меньше Kong возвращает `429` с настройками по умолчанию. Последующий вызов `increment()` в синхронной Redis-политике ничего не прибавляет. При ошибке чтения или обновления в `usage()` настройка `fault_tolerant: false` останавливает запрос с ошибкой. [Redis-политика](https://github.com/Kong/kong/blob/3.9.1/kong/plugins/rate-limiting/policies/init.lua#L366-L438), [расчёт остатка](https://github.com/Kong/kong/blob/3.9.1/kong/plugins/rate-limiting/handler.lua#L89-L114), [ошибка хранилища](https://github.com/Kong/kong/blob/3.9.1/kong/plugins/rate-limiting/handler.lua#L143-L150), [отказ по лимиту](https://github.com/Kong/kong/blob/3.9.1/kong/plugins/rate-limiting/handler.lua#L193-L215).
+
+- **Последовательно.** После 60 запросов через A и 40 через B значение равно 100. Следующая попытка в той же минуте увеличивает счётчик до 101, получает прежнее значение 100 и завершается с `429`.
+- **Одновременно.** В отдельном опыте со значением 99 два запроса к тому же ключу получают прежние значения 99 и 100 в порядке исполнения скриптов Redis. Если часовой лимит позволяет оба запроса, один проходит ограничитель, второй получает `429`. Какой узел выполнит скрипт первым, заранее неизвестно.
+- **Несколько периодов.** Увеличение происходит до решения о допуске, поэтому счётчик включает и некоторые отклонённые попытки. У минуты и часа отдельные ключи и отдельные вызовы `usage()`. Операция над одним ключом не даёт общей транзакции по всем периодам. Например, отклонение по часу может увеличить минутный счётчик.
+
+При положительном `sync_rate` плагин может вычислять usage по локальному снимку Redis и локальной дельте. Изменения отправляются по таймеру. До обмена накопленными изменениями узлы могут учитывать разные значения и превысить общую квоту. При заполнении локального кэша Redis-политика тоже вызывает скрипт с `INCR`, а затем компенсирует это увеличение в локальной дельте. Атомарность отдельного обращения к Redis не устраняет задержку между обновлениями узлов в этом режиме. [Периодическая синхронизация](https://github.com/Kong/kong/blob/3.9.1/kong/plugins/rate-limiting/policies/init.lua#L177-L206), [таймер и локальная дельта](https://github.com/Kong/kong/blob/3.9.1/kong/plugins/rate-limiting/policies/init.lua#L231-L297), [обращение к кэшу и компенсация](https://github.com/Kong/kong/blob/3.9.1/kong/plugins/rate-limiting/policies/init.lua#L379-L438).
+
+Для `http-log` отдельно задают HTTP-приёмник и исключают из записи секреты. [Kong JWT](https://developer.konghq.com/plugins/jwt/), [схема Rate Limiting 3.9.1](https://github.com/Kong/kong/blob/3.9.1/kong/plugins/rate-limiting/schema.lua), [Kong 3.9 с Redis](https://redis.io/docs/latest/integrate/kong/).
 
 **Сравнение Kong vs Spring Cloud Gateway:**
 
@@ -1422,10 +1435,23 @@ JWT-плагин связывает `iss` с ключом credential, прове
 ## Q30. (!) Как организовать observability (метрики, трейсинг, логи) для API Gateway?
 
 ```text
-После релиза p95 на orders вырос со 120 до 450 мс, на catalog изменений нет. Один семплированный трейс содержит 390 мс в span downstream, логи содержат routeId и traceId. Что можно установить из каждого сигнала и чего не доказывает один трейс?
+В Prometheus экспортируется классическая гистограмма spring_cloud_gateway_requests_seconds_bucket с метками le, routeId и instance для одного шлюза. Границы корзин совпадают на всех репликах. Сравнивают интервалы по 5 минут. После релиза p95 на orders вырос со 120 до 450 мс, на catalog изменений нет. Один семплированный трейс содержит 390 мс в span downstream, логи содержат routeId и traceId. Что можно установить из каждого сигнала и чего не доказывает один трейс?
 ```
 
 Наблюдаемость Gateway соединяет три вида данных. Метрики показывают нагрузку, ошибки и распределение задержек по маршрутам. Трейсы связывают входящий запрос с вызовом backend и помогают локализовать задержку. Структурированные логи дают детали события по trace ID без записи токенов и персональных данных. Для Spring Cloud Gateway подходит Actuator/Micrometer, Micrometer Tracing и выбранные экспортеры метрик и трейсов.
+
+В этом экспорте [histogram_quantile](https://prometheus.io/docs/prometheus/latest/querying/functions/#histogram_quantile) оценивает p95 в секундах. Для сравнения с графиком в миллисекундах умножаем результат на 1000.
+
+```promql
+1000 * histogram_quantile(
+  0.95,
+  sum by (routeId, le) (
+    rate(spring_cloud_gateway_requests_seconds_bucket[5m])
+  )
+)
+```
+
+Сначала `rate` учитывает сбросы счётчиков каждой реплики. Затем `sum` объединяет реплики, сохраняя границы `le` и маршрут. Сверьте имена меток с экспортом конкретного реестра. Например, оценка 0,45 с соответствует 450 мс. Вычитать из неё 390 мс одного span для оценки накладных расходов шлюза нельзя.
 
 В сценарии метрика ограничивает область проблемы маршрутом `orders`. Трейс показывает вклад downstream в конкретный запрос, а журнал помогает найти событие по `traceId`. Чтобы увидеть, насколько такой вклад типичен, сравнивают распределения задержек и ошибки на обоих звеньях.
 
@@ -1436,14 +1462,19 @@ SLO задают под требования сервиса и измеряют 
 ## Q31. (!) Алгоритмы Rate Limiting: Token Bucket, Leaky Bucket, Fixed Window, Sliding Window
 
 ```text
-Лимит Fixed Window равен 100 запросов/мин. В 00:59 и в 01:00 приходят группы по 100 запросов, до этого запросов нет. Для сравнения берём точное скользящее окно 60 с, изначально полный token bucket ёмкостью 20 с пополнением 10 токенов/с и ценой 1 токен за запрос, а также пустую очередь на 200 запросов с обработкой 10 запросов/с. Считайте, что группы разделяет ровно одна секунда. Чем отличаются эффекты?
+Время в минутах и секундах. В 00:59 и 01:00 мгновенно поступает по 100 запросов одного клиента. До этого запросов нет. Сравните четыре независимые политики.
+Fixed Window допускает до 100 запросов в каждом окне [00:00, 01:00) и [01:00, 02:00).
+Sliding Log допускает до 100 запросов за последние 60 с с учётом текущего. Проверка и запись атомарны.
+Token Bucket вмещает 20 токенов, изначально полон и получает 10 токенов/с. Запрос стоит один токен.
+Leaky Bucket реализован пустой очередью на 200 запросов. За секунду между группами обработчик успевает снять 10 запросов.
+Сколько запросов каждой группы пройдёт или попадёт в очередь?
 ```
 
 Это классический вопрос на алгоритмы. Четыре подхода различаются по трём осям: разрешают ли всплеск (burst), насколько точны и сколько памяти едят. Главный водораздел -- как они ведут себя на границе временного окна: наивный Fixed Window пропускает двойной всплеск, остальные с этим борются по-разному.
 
 ### Token Bucket
 
-В стандартной Redis-реализации Spring Cloud Gateway используется Token Bucket. У клиента есть «ведро» на N токенов; каждый запрос забирает токен, токены пополняются с фиксированной скоростью. Пустое ведро -- запрос отклоняется. Накопленные токены и дают возможность всплеска: после паузы клиент может разом потратить полное ведро.
+В стандартной Redis-реализации Spring Cloud Gateway используется Token Bucket. У клиента есть «ведро» на N токенов; каждый принятый запрос списывает заданное число токенов, запас пополняется с фиксированной скоростью. Если токенов меньше стоимости запроса, ограничитель отказывает. Накопленные токены и дают возможность всплеска: после паузы клиент может разом потратить полное ведро.
 
 ```
 bucket capacity = 100 tokens
@@ -1467,11 +1498,11 @@ filters:
       key-resolver: "#{@userKeyResolver}"
 ```
 
-При Redis-реализации Gateway хранит состояние токенов и времени пополнения в Redis; точные ключи — внутренняя деталь версии.
+При Redis-реализации Gateway хранит состояние токенов и времени пополнения в Redis; формат ключей зависит от версии.
 
 ### Leaky Bucket
 
-Запросы поступают в «ведро» (очередь) и обрабатываются с постоянной скоростью («вытекают»). Если ведро переполнено — запросы отбрасываются.
+Запросы поступают в «ведро» (очередь) и обрабатываются с постоянной скоростью («вытекают»). Если ведро переполнено, запросы отбрасываются.
 
 ```
 incoming requests → [queue / bucket] → process at fixed rate → downstream
@@ -1491,13 +1522,14 @@ incoming requests → [queue / bucket] → process at fixed rate → downstream
 [01:00, 02:00): новый счётчик, первые 100 снова проходят
 ```
 
-**Главный минус -- «граничный всплеск»:** 100 запросов в 00:59 и ещё 100 в 01:00 -- это 200 запросов за две секунды, хотя формально лимит «100/мин» не нарушен ни в одном окне. Именно эту дыру закрывают sliding-алгоритмы.  
+**Граничный всплеск.** Между двумя группами проходит одна секунда. В 01:00 начинается новое окно, поэтому проходят все 200 запросов. При сдвиге сетки на 30 секунд обе группы попадут в одно окно `[00:30, 01:30)` и вторая получит отказ. Для Fixed Window важна заранее заданная сетка, её начало выбирает разработчик.
+
 **Плюсы:** проще некуда, O(1) памяти (один счётчик + TTL).  
 Окно кодируют в ключе. Установку TTL и увеличение счётчика выполняют атомарно, например в Lua-скрипте Redis, чтобы ошибка между операциями не оставила ключ без срока. [Шаблон rate limiter для Redis INCR](https://redis.io/docs/latest/commands/incr/#pattern-rate-limiter).
 
 ### Sliding Window (Log / Counter)
 
-**Sliding Window Log:** хранит timestamp каждого запроса в множестве. Проверяет принятые запросы в полуоткрытом окне `(now - window, now]`.
+**Sliding Window Log:** хранит отдельную запись для каждого принятого запроса. В Redis ZSET уникальный ID позволяет различить запросы с одной временной меткой. Проверяет принятые запросы в полуоткрытом окне `(now - window, now]`.
 
 ```
 # Атомарная операция, Redis ZSET: score = timestamp in ms
@@ -1578,9 +1610,9 @@ Service A → [Envoy sidecar] → [Envoy sidecar] → Service B
 
 ### Когда что выбирать
 
-**Только API Gateway** — если достаточно политик внешнего входа, а сетевые вызовы между сервисами не требуют отдельного mesh-слоя.
+**Только API Gateway** подходит, если достаточно политик внешнего входа, а сетевые вызовы между сервисами не требуют отдельного mesh-слоя.
 
-**Только Service Mesh** — если требуется управлять вызовами между сервисами и нет отдельного клиентского API на этой границе.
+**Только Service Mesh** подходит, если требуется управлять вызовами между сервисами и нет отдельного клиентского API на этой границе.
 
 **Оба вместе**, когда нужны обе группы политик:
 
@@ -1629,7 +1661,7 @@ http_filters:
       "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
 ```
 
-Kong поддерживает плагин `grpc-web`. Spring Cloud Gateway — через кастомный фильтр или использование Envoy перед Gateway.
+Kong поддерживает плагин `grpc-web`. Перед Spring Cloud Gateway можно поставить Envoy для преобразования протокола.
 
 ### Особенности
 
@@ -1671,7 +1703,7 @@ Client B ── Load Balancer ── Gateway 2 ── Chat Service 2
 
 Маршрут Spring Cloud Gateway Server WebFlux может проксировать WebSocket через `ws://` или `wss://` URI. Если backend выбирают через service discovery, используют схему `lb:ws://` и проверяют её поддержку в выбранной версии.
 
-При масштабировании новые соединения направляют на новые инстансы, а старые остаются там, где открыты, до закрытия. Для доставки сообщений между инстансами используют внешний broker или общее хранилище состояния по требованиям приложения. Проверяют idle timeout, heartbeat, лимит соединений и graceful shutdown; переподключение клиента должно быть предусмотрено. В сценарии развёртывание Chat 2 само по себе не переносит открытый канал. После обрыва новая сессия на Chat 2 может восстановить подписки из общего источника или получить их повторно от клиента. Affinity может помочь лишь пока прежний инстанс доступен. [RFC 6455](https://www.rfc-editor.org/rfc/rfc6455.html), [WebSocket Routing Filter](https://docs.spring.io/spring-cloud-gateway/reference/4.3/spring-cloud-gateway-server-webflux/global-filters.html#the-websocket-routing-filter).
+При масштабировании новые соединения направляют на новые инстансы, а старые остаются там, где открыты, до закрытия. Для доставки сообщений между инстансами используют внешний broker или общее хранилище состояния по требованиям приложения. Проверяют idle timeout, heartbeat, лимит соединений и graceful shutdown; переподключение клиента должно быть предусмотрено. В сценарии развёртывание Chat 2 само по себе не переносит открытый канал. После обрыва новая сессия на Chat 2 может восстановить подписки из общего источника или получить их повторно от клиента. При плановой остановке Chat 1 сначала исключают из выбора для новых соединений, затем закрывают оставшиеся каналы с сигналом перезапуска. Клиент переподключается и повторяет подписку. Брокер доставляет события узлам. Чтобы получить пропущенные события, клиенту нужен, например, курсор последнего принятого события и поддержка повторного чтения на сервере. Affinity может помочь лишь пока прежний инстанс доступен. [RFC 6455](https://www.rfc-editor.org/rfc/rfc6455.html), [WebSocket Routing Filter](https://docs.spring.io/spring-cloud-gateway/reference/4.3/spring-cloud-gateway-server-webflux/global-filters.html#the-websocket-routing-filter).
 
 ---
 
@@ -1681,9 +1713,9 @@ Client B ── Load Balancer ── Gateway 2 ── Chat Service 2
 AWS API Gateway. Партнёрам нужны usage plans с API keys и проверка тела. Для другого API достаточно JWT authorizer, а генерация отчёта Lambda занимает 70 с. Как выбрать типы HTTP-интерфейсов и спроектировать ожидание результата отчёта?
 ```
 
-AWS API Gateway предлагает REST, HTTP и WebSocket API с разными возможностями. HTTP API поддерживает JWT authorizer и route/stage throttling; REST API нужен, например, для API keys, usage plans и request validation. WebSocket API управляет соединениями и предоставляет connection ID, но хранение прикладного состояния или адресов подписок в DynamoDB — выбор приложения, не встроенное обязательное поведение Gateway.
+AWS API Gateway предлагает REST, HTTP и WebSocket API с разными возможностями. HTTP API поддерживает JWT authorizer и route/stage throttling; REST API нужен, например, для API keys, usage plans и request validation. WebSocket API управляет соединениями и предоставляет connection ID, но хранение прикладного состояния или адресов подписок в DynamoDB выбирает разработчик приложения.
 
-Lambda proxy integration передаёт событие в функцию и возвращает ответ по контракту выбранного типа API. REST Lambda authorizer и HTTP Lambda authorizer имеют разные форматы ответа, поэтому пример IAM policy нельзя без проверки переносить между ними. Usage plans относятся к REST API; HTTP API имеет другие механизмы throttling. Цена зависит от региона, объёма и типа API — фиксированный процент экономии не годится как правило.
+Lambda proxy integration передаёт событие в функцию и возвращает ответ по контракту выбранного типа API. REST Lambda authorizer и HTTP Lambda authorizer имеют разные форматы ответа, поэтому пример IAM policy нельзя без проверки переносить между ними. Usage plans относятся к REST API; HTTP API имеет другие механизмы throttling. Цена зависит от региона, объёма и типа API. Фиксированный процент экономии не годится как правило.
 
 Для буферизованной интеграции есть отдельный таймаут API Gateway: у HTTP API максимум 30 секунд, а для регионального и private REST API некоторые лимиты можно повысить. Таймаут Lambda в 15 минут не продлевает ожидание HTTP API через Gateway. В примере партнёрский интерфейс с usage plans подходит для REST API. Сам API key служит для учёта, а доступ проверяет authorizer или другой механизм аутентификации. Лимиты usage plans действуют по модели best effort. Для строгих ограничений они требуют дополнительного контроля. Для HTTP API с JWT можно вернуть `202` с ID задачи и отдельным URI результата, а затем создать отчёт фоновым исполнителем. Поддерживаемые прокси-интеграции REST API отдельно могут работать в режиме `STREAM` с другими лимитами и idle timeout. Источники: [сравнение типов AWS API](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-vs-rest.html), [квоты HTTP API](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-quotas.html), [квоты REST API](https://docs.aws.amazon.com/apigateway/latest/developerguide/api-gateway-execution-service-limits-table.html), [response streaming для REST API](https://docs.aws.amazon.com/apigateway/latest/developerguide/response-transfer-mode.html), [usage plans](https://docs.aws.amazon.com/apigateway/latest/developerguide/api-gateway-api-usage-plans.html).
 
@@ -1755,7 +1787,9 @@ query { order(id: 42) { user { name } } }
 { users { orders { items { product { reviews { rating } } } } } }
 ```
 
-**Query Complexity:** каждому полю назначается вес, запрос отклоняется при превышении лимита:
+**Стоимость операции.** На уровне [Apollo Router](https://www.apollographql.com/docs/graphos/routing/security/demand-control) можно оценить совокупную стоимость федеративного запроса и отклонить слишком дорогую операцию до обращения к подграфам. При оценке учитывают размеры списков. Например, при одинаковой глубине `users(first: 100)` с десятью заказами на пользователя может вернуть до 1000 заказов, а `users(first: 1)` до десяти. Для такой оценки модель стоимости должна учитывать аргументы пагинации и ограничения схемы.
+
+Код ниже подключает локальные проверки в Java-исполнителе GraphQL. Если это один подграф, его лимиты действуют только на полученную им часть запроса. Они не ограничивают суммарную работу остальных подграфов.
 
 ```java
 // graphql-java 22.4
@@ -1907,12 +1941,12 @@ filters:
 
 ## See also
 
-- [Микросервисы](microservices-interview.md) — паттерн API Gateway как точка входа в микросервисную систему
-- [Spring Cloud](../frameworks/spring/spring-cloud-interview.md) — экосистема Spring Cloud: Service Discovery, Config Server, Circuit Breaker
-- [Балансировка нагрузки](load-balancing-interview.md) — интеграция Gateway с Ribbon/Spring Cloud LoadBalancer для распределения трафика
-- [Паттерны отказоустойчивости](resilience-patterns-interview.md) — Circuit Breaker, Retry и Bulkhead на уровне Gateway
-- [Распределённые системы](distributed-systems-interview.md) — API Gateway как facade для распределённой системы
-- [Сетевые протоколы](networking-interview.md) — HTTP/2, TLS termination и WebSocket proxying на уровне Gateway
-- [HTTP & REST](../api/http-rest-interview.md) — версионирование API, CORS и трансформация запросов/ответов
-- [Стратегии кэширования](caching-strategies-interview.md) — кэширование ответов на уровне Gateway для снижения нагрузки
-- [Strangler Fig Pattern](strangler-fig-interview.md) — proxy, routing, Martin Fowler, incremental, rollback, feature flags, real…
+- [Микросервисы](microservices-interview.md) - паттерн API Gateway как точка входа в микросервисную систему
+- [Spring Cloud](../frameworks/spring/spring-cloud-interview.md) - экосистема Spring Cloud: Service Discovery, Config Server, Circuit Breaker
+- [Балансировка нагрузки](load-balancing-interview.md) - интеграция Gateway с Ribbon/Spring Cloud LoadBalancer для распределения трафика
+- [Паттерны отказоустойчивости](resilience-patterns-interview.md) - Circuit Breaker, Retry и Bulkhead на уровне Gateway
+- [Распределённые системы](distributed-systems-interview.md) - API Gateway как facade для распределённой системы
+- [Сетевые протоколы](networking-interview.md) - HTTP/2, TLS termination и WebSocket proxying на уровне Gateway
+- [HTTP & REST](../api/http-rest-interview.md) - версионирование API, CORS и трансформация запросов/ответов
+- [Стратегии кэширования](caching-strategies-interview.md) - кэширование ответов на уровне Gateway для снижения нагрузки
+- [Strangler Fig Pattern](strangler-fig-interview.md) - proxy, routing, Martin Fowler, incremental, rollback, feature flags, real…
