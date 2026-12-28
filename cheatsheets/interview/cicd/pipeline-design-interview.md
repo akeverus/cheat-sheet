@@ -263,7 +263,7 @@ jobs:
       - run: ./gradlew integrationTest
 ```
 
-**Эмпирическое правило:** параллелить всё, что не зависит друг от друга; оставлять последовательным только то, что требует артефакт предыдущего этапа. На практике в `GitHub Actions` это выражается полем `needs` – оно описывает граф зависимостей, а движок сам решает, что можно запустить одновременно.
+`needs` задаёт барьер по статусу. Здесь `integration` ждёт успеха обеих проверок. На новой VM задача `test` сама соберёт нужные классы. Если нужны байты из `assemble`, сохраните файл в первой job и скачайте его во второй, как в Q10.
 
 ## Q4. (!) Что такое `pipeline as code` и зачем он нужен?
 
@@ -361,10 +361,10 @@ graph LR
 
 ## Q6. Что такое `quality gates` и как их реализовать в pipeline?
 
-**Условие.** Gradle 8.14 и JaCoCo. Тесты прошли, измерено 78% покрытия при действующем пороге 80%. Команда хочет запретить публикацию релиза при нарушении порога. Отчёт о покрытии уже создаётся и доступен в CI.
+**Условие.** Gradle 8.14.3 и JaCoCo. Тесты прошли. Отчёт показывает 780 покрытых инструкций из 1000 инструкций выбранного набора классов. Порог для того же набора и счётчика INSTRUCTION равен 80%. Публикация зависит от успеха check. Как обеспечить соблюдение порога?
 
 ```text
-Gradle 8.14 и JaCoCo. Тесты прошли, измерено 78% покрытия при действующем пороге 80%. Команда хочет запретить публикацию релиза при нарушении порога. Отчёт о покрытии уже создаётся и доступен в CI.
+Gradle 8.14.3 и JaCoCo. Тесты прошли. Отчёт показывает 780 покрытых инструкций из 1000 инструкций выбранного набора классов. Порог для того же набора и счётчика INSTRUCTION равен 80%. Публикация зависит от успеха check. Как обеспечить соблюдение порога?
 ```
 
 **`Quality gate`** – автоматический порог качества: набор критериев, которые код обязан выполнить, чтобы двигаться дальше по pipeline. Не выполнен хотя бы один – pipeline падает, и код не продвигается. Это превращает «договорённости о качестве» в обязательное к исполнению правило, которое нельзя обойти забывчивостью или спешкой.
@@ -382,7 +382,10 @@ Gradle 8.14 и JaCoCo. Тесты прошли, измерено 78% покры�
 jacocoTestCoverageVerification {
     violationRules {
         rule {
+            element = 'BUNDLE'
             limit {
+                counter = 'INSTRUCTION'
+                value = 'COVEREDRATIO'
                 minimum = 0.80
             }
         }
@@ -405,7 +408,7 @@ check.dependsOn jacocoTestCoverageVerification
 
 **Подводный камень:** слишком строгие gates на старте проекта (например, 90% покрытия на legacy-кодовой базе) приводят к тому, что команда начинает их обходить (`@SuppressWarnings`, исключения в конфиге). Gate должен быть достижимым, иначе его перестают воспринимать всерьёз.
 
-В сценарии отчёт с 78% сам по себе не меняет статус. Когда публикация зависит от успешного `check`, задача проверки порога отклоняет запуск и блокирует продвижение. Для Jenkins с SonarQube Server 2026.1 LTA передайте task ID через `withSonarQubeEnv`, настройте webhook и ограничьте время ожидания gate. [JaCoCo в Gradle 8.14.3](https://docs.gradle.org/8.14.3/userguide/jacoco_plugin.html), [SonarQube Pipeline Pause](https://docs.sonarsource.com/sonarqube-server/2026.1/analyzing-source-code/ci-integration/jenkins-integration/pipeline-pause)
+780 / 1000 = 78%. Отчёт показывает нарушение, а `jacocoTestCoverageVerification` делает `check` неуспешным. Второе правило независимо проверяет строки отдельных классов. При пустой области измерения доля не определена. Проверяйте наличие данных отдельно до выпуска. Для Jenkins с SonarQube Server 2026.1 LTA передайте task ID через `withSonarQubeEnv`, настройте webhook и ограничьте время ожидания gate. [JaCoCo в Gradle 8.14.3](https://docs.gradle.org/8.14.3/userguide/jacoco_plugin.html), [SonarQube Pipeline Pause](https://docs.sonarsource.com/sonarqube-server/2026.1/analyzing-source-code/ci-integration/jenkins-integration/pipeline-pause)
 
 
 ---
@@ -632,7 +635,20 @@ jobs:
 - **`Step`** – атомарный шаг внутри job: либо shell-команда (`run`), либо вызов action (`uses`). Steps внутри job всегда последовательны и делят рабочую директорию.
 - **`Action`** – переиспользуемый компонент-«кубик» (аналог `Jenkins Shared Library`), который подключают через `uses`, не дублируя его реализацию.
 
-**Структура workflow для Java/Gradle. Агентам деплоя нужны настроенные кластерные credentials.**
+Добавьте следующие шаги после записи файла в `build` и перед чтением в `test`. [Передача файлов между jobs](https://docs.github.com/en/actions/tutorials/store-and-share-data)
+
+```yaml
+# В конце build.steps
+- uses: actions/upload-artifact@v4
+  with: { name: candidate, path: build.txt, if-no-files-found: error }
+# В начале test.steps
+- uses: actions/download-artifact@v4
+  with: { name: candidate }
+```
+
+**Пример для Java и Gradle**
+
+Проект выпускает один `build/libs/app.jar`. Dockerfile копирует `dist/app.jar` без пересборки. Тесты проверяют ревизию, а на staging проверяется сам образ. У каждого окружения свои ограниченные права kubectl и переменная `SMOKE_URL`. Команда исключила параллельные изменения Deployment. Проектный скрипт проверяет по этому адресу экземпляр с указанным digest и успешный ответ ключевого маршрута. При несовпадении или ошибке скрипт завершается с ненулевым кодом.
 
 ```yaml
 name: CI/CD Pipeline
@@ -659,7 +675,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: app-jar
-          path: build/libs/*.jar
+          path: build/libs/app.jar
+          if-no-files-found: error
 
   test:
     needs: build
@@ -702,6 +719,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: app-jar, path: dist }
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -710,6 +729,7 @@ jobs:
       - uses: docker/build-push-action@v6
         id: image
         with:
+          context: .
           push: true
           tags: ghcr.io/${{ github.repository }}:${{ github.sha }}
 
@@ -718,11 +738,19 @@ jobs:
     runs-on: ubuntu-latest
     environment: staging
     outputs:
-      digest: ${{ needs.docker.outputs.digest }}
+      verified_digest: ${{ steps.verify.outputs.verified_digest }}
     steps:
-      - run: |
-          kubectl set image deployment/myapp myapp=ghcr.io/${{ github.repository }}@${{ needs.docker.outputs.digest }}
-          kubectl rollout status deployment/myapp --timeout=5m
+      - uses: actions/checkout@v4
+      - id: verify
+        env:
+          DIGEST: ${{ needs.docker.outputs.digest }}
+          URL: ${{ vars.SMOKE_URL }}
+        run: |
+          set -eu
+          kubectl -n staging set image deployment/myapp myapp=ghcr.io/${{ github.repository }}@$DIGEST
+          kubectl -n staging rollout status deployment/myapp --timeout=5m
+          ./ci/verify-release.sh "$URL" "$DIGEST"
+          echo "verified_digest=$DIGEST" >> "$GITHUB_OUTPUT"
 
   deploy-prod:
     needs: deploy-staging
@@ -731,10 +759,19 @@ jobs:
       name: production
       url: https://myapp.example.com
     steps:
-      - run: kubectl set image deployment/myapp myapp=ghcr.io/${{ github.repository }}@${{ needs.deploy-staging.outputs.digest }}
+      - uses: actions/checkout@v4
+      - id: verify
+        env:
+          DIGEST: ${{ needs.deploy-staging.outputs.verified_digest }}
+          URL: ${{ vars.SMOKE_URL }}
+        run: |
+          set -eu
+          kubectl -n production set image deployment/myapp myapp=ghcr.io/${{ github.repository }}@$DIGEST
+          kubectl -n production rollout status deployment/myapp --timeout=5m
+          ./ci/verify-release.sh "$URL" "$DIGEST"
 ```
 
-В задаче для выбора `test` запускается после успешного `build` и не находит `build.txt`. В полном образце Docker job создаёт собственный образ. JAR загружен только для диагностики и повторного использования явным потребителем. Для продвижения прошедшего проверки бинарника задайте явный download, а deploy jobs укомплектуйте доступом к кластеру с ограниченными правами. [Синтаксис GitHub Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax)
+В задаче для выбора `test` запускается после успешного `build` и не находит `build.txt`. В полном примере локальный контекст `context: .` включает скачанный JAR. Только после rollout и проверки маршрута staging выдаёт `verified_digest`. Production проверяет тот же образ. [Синтаксис GitHub Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax)
 
 ## Q11. Что такое `matrix build` и когда его применять?
 
@@ -809,6 +846,7 @@ stages:
 
 variables:
   GRADLE_OPTS: "-Dorg.gradle.daemon=false"
+  GRADLE_USER_HOME: "$CI_PROJECT_DIR/.gradle"
 
 cache:
   key: ${CI_COMMIT_REF_SLUG}
@@ -842,6 +880,9 @@ integration-tests:
   variables:
     POSTGRES_DB: testdb
     POSTGRES_PASSWORD: test
+    SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/testdb
+    SPRING_DATASOURCE_USERNAME: postgres
+    SPRING_DATASOURCE_PASSWORD: test
   script:
     - ./gradlew integrationTest
 
@@ -854,20 +895,28 @@ sonar:
 
 docker-build:
   stage: docker
-  image: docker:24
+  image: docker:27
+  before_script: ["apk add --no-cache jq"]
   services:
-    - docker:24-dind
+    - docker:27-dind
   script:
     - printf "%s" "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
-    - docker build -t $CI_REGISTRY_IMAGE:$CI_COMMIT_SHA .
-    - docker push $CI_REGISTRY_IMAGE:$CI_COMMIT_SHA
+    - docker buildx build --push --metadata-file meta.json -t "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA" .
+    - jq -er '."containerimage.digest" | select(test("^sha256:[0-9a-f]{64}$"))' meta.json > digest.txt
+  artifacts:
+    paths: [digest.txt]
   rules:
     - if: $CI_COMMIT_BRANCH == "main"
 
 deploy-prod:
   stage: deploy
+  dependencies: [docker-build]
+  environment: production
   script:
-    - kubectl set image deployment/myapp myapp=$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA
+    - digest=$(cat digest.txt)
+    - kubectl set image deployment/myapp myapp="$CI_REGISTRY_IMAGE@$digest"
+    - kubectl rollout status deployment/myapp --timeout=5m
+    - ./ci/verify-release.sh "$SMOKE_URL" "$digest"
   rules:
     - if: $CI_COMMIT_BRANCH == "main"
       when: manual
@@ -880,7 +929,7 @@ deploy-prod:
 - Условия запуска описываются через `rules` (а не `if`, как в Actions); `when: manual` превращает job в кнопку для ручного запуска.
 - `artifacts:reports:junit` автоматически подтягивает результаты тестов прямо в интерфейс merge request – видно, какой тест упал, без копания в логах.
 
-В видимом GitLab 18.x job `when: manual` внутри `rules` по умолчанию блокирующий (`allow_failure: false`). На уровне job у manual по умолчанию `allow_failure: true`. Полный образец с DinD требует подготовленного runner для доверенных задач, а deploy требует kubeconfig с ограниченными правами. Тег SHA в этом примере служит поисковым указателем. Для production запишите и передайте digest. [Ручные задания GitLab](https://docs.gitlab.com/ci/jobs/job_control/), [Аутентификация registry](https://docs.gitlab.com/user/packages/container_registry/authenticate_with_container_registry/)
+В видимом GitLab 18.x job `when: manual` внутри `rules` по умолчанию блокирующий (`allow_failure: false`). На уровне job у manual по умолчанию `allow_failure: true`. Полный образец с DinD требует подготовленного runner для доверенных задач, а deploy требует kubeconfig с ограниченными правами. Тег SHA в этом примере служит поисковым указателем. Buildx записывает digest в [метаданные сборки](https://docs.docker.com/reference/cli/docker/buildx/build/#metadata-file). Срок хранения файла должен покрывать ожидание согласования. Задача integrationTest ждёт доступности postgres и использует переменные Spring. На выделенном deploy-runner скрипт из Q10 сверяет ревизию и проверяет ключевой запрос к ней. [Ручные задания GitLab](https://docs.gitlab.com/ci/jobs/job_control/), [Аутентификация registry](https://docs.gitlab.com/user/packages/container_registry/authenticate_with_container_registry/)
 
 
 ---
@@ -895,7 +944,7 @@ deploy-prod:
 Registry хранит образ, успешно прошедший staging. Он опубликован под тегом 1.2.3 и записан в журнале релиза с digest A. По тому же коммиту повторная сборка дала digest B. Политика registry разрешает менять теги. Требуется выкатить уже проверенную сборку.
 ```
 
-**Артефакт** – это результат сборки (`jar`, `war`, `Docker`-образ), который передаётся между этапами pipeline или публикуется в registry для деплоя. Главное свойство, ради которого артефакты версионируют, – трассируемость: по тегу должно быть однозначно понятно, из какого коммита он собран, чтобы при инциденте найти виновный код, а при откате – вернуть конкретную предыдущую версию.
+Артефакт CI может быть отчётом, логом или файлом сборки. Для выпуска свяжите ревизию кода и запуск сборки с конкретным содержимым JAR или образа. При повторной сборке того же коммита содержимое может измениться.
 
 **Стратегии версионирования:**
 
@@ -908,7 +957,7 @@ Registry хранит образ, успешно прошедший staging. О�
 
 **Правила (и почему они важны):**
 - **Один тег – один артефакт навсегда:** опубликованный тег не перезаписывают. Иначе `myapp:1.2.3` сегодня и завтра – разные образы, и теряется смысл версии.
-- **В prod никогда не `latest`:** `latest` указывает «на последний», а не на конкретное; два пода одного деплоя могут поднять разные образы, а воспроизвести инцидент станет невозможно. Только явная версия.
+- `latest` является обычным тегом и не гарантирует свежесть. При разрешённой перезаписи даже тег с SHA коммита или версией может сменить цель. Для выката используйте сохранённый digest A.
 - **Разделение по типу хранилища:** `jar`/`war` едут в `Nexus`/`Artifactory`, `Docker`-образ – в container registry.
 - **Откат – это деплой готового старого артефакта, а не пересборка.** Пересборка из старого коммита может дать другой результат (поменялись зависимости, базовый образ); готовый артефакт гарантированно тот же.
 
@@ -940,11 +989,13 @@ publishing {
 
 ## Q14. Как кэшировать зависимости в pipeline (`Gradle`, `Maven`, `npm`)?
 
-**Условие.** GitHub.com. Текущая ветка, runner OS и версия кэша совпадают. Точного ключа нет, доступен кэш по префиксу из YAML.
+**Условие.** Для текущей ветки, Linux и этой версии кэша доступна одна запись. Сравните её ключ с вычисленным ключом шага.
 
 ```yaml
-# GitHub.com, та же ветка, runner OS и версия кэша.
-# Точного ключа нет, кэш с указанным префиксом доступен.
+# GitHub.com, Linux, текущая ветка, одна версия кэша.
+# hashFiles для pom.xml дал H2 (хеши условно сокращены).
+# Единственная доступная запись имеет ключ Linux-m2-H1.
+# Репозиторий Maven доступен, в снимке есть не все зависимости.
 - uses: actions/cache@v4
   with:
     path: ~/.m2/repository
@@ -953,7 +1004,7 @@ publishing {
       ${{ runner.os }}-m2-
 ```
 
-Кэш зависимостей ускоряет загрузку файлов с репозитория. Сборка по-прежнему разрешает зависимости по своим правилам. В видимом случае Actions восстанавливает кэш по префиксу, а Maven догружает недостающее.
+Сначала Actions ищет точный `Linux-m2-H2`, затем ключ, начинающийся с `Linux-m2-H2`. Запись `Linux-m2-H1` не подходит ни в одном случае. Только следующий поиск по `restore-keys` находит её по `Linux-m2-`. При таком восстановлении `cache-hit` равен `false`. Maven разрешает зависимости по текущему POM и догружает недостающее. [Порядок поиска ключей](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#cache-key-matching)
 
 **`GitHub Actions` (встроенная поддержка `Gradle`):**
 
@@ -993,7 +1044,7 @@ cache:
 
 **Ключевые правила:**
 - **Ключ кэша** включает OS и файлы, влияющие на зависимости. Для npm это `package-lock.json`, для Gradle можно учитывать `gradle.lockfile` и wrapper, для Maven проверяют POM. Файл сборки и lock-файл решают разные задачи. Совпадение ключа кэша не фиксирует разрешённые версии.
-- **`restore-keys` – fallback на частичный кэш:** если точного совпадения по ключу нет, подтягивается ближайший подходящий, чтобы докачать только разницу, а не всё с нуля.
+- Если бы существовал ещё и `Linux-m2-H2-old`, поиск по префиксу основного ключа нашёл бы его раньше широкого `restore-keys`. При нескольких частичных совпадениях одного префикса выбирается самый недавно созданный подходящий снимок.
 - **`TTL`:** на GitHub.com срок хранения и вытеснение определяются политикой и лимитом кэша репозитория. Для GitLab учитывайте срок жизни в backend runner.
 - **Кэшировать только зависимости, а не `build/`.** Содержимое `build/` – это результат текущей сборки; закэшировав его, вы рискуете подсунуть устаревшие классы и получить «призрачные» баги. Для передачи готового файла используйте артефакт, для повторного использования результатов задач по их входам используйте Gradle Build Cache.
 
@@ -1040,7 +1091,7 @@ stage('Publish') {
 }
 ```
 
-**Снапшоты vs релизы:** Зависимость с координатами `1.4.0-SNAPSHOT` может со временем разрешиться в другую timestamped сборку. Неизменность релиза зависит от настроенной политики redeploy. Поэтому в конфиге выше URL выбирается по суффиксу `SNAPSHOT`.
+**Снапшоты vs релизы:** Зависимость с координатами `1.4.0-SNAPSHOT` может со временем разрешиться в другую timestamped сборку. Неизменность релиза зависит от настроенной политики redeploy. Поэтому в конфиге выше URL выбирается по суффиксу `SNAPSHOT`. URL выбирает выражение `if` в проекте. Если настроить оба репозитория отдельно, общая задача `publish` может отправить публикацию в оба. Выдавайте учётные данные только доверенной задаче публикации.
 
 **Promotion (продвижение):** хорошая практика – один и тот же артефакт продвигать между репозиториями, а не пересобирать под каждое окружение. `Artifactory` умеет перемещать артефакт из `dev` в `release` без пересборки нативно. В Nexus конкретный механизм зависит от редакции и конфигурации. При переносе или копировании проверяйте идентичность бинарника и сохранность метаданных. Смысл тот же: в prod уезжает ровно тот бинарник, который прошёл тесты на staging.
 
@@ -1148,15 +1199,15 @@ tasks.check {
 
 Почему именно эти флаги:
 - **`--no-daemon`** – daemon-процесс Gradle полезен локально, где он переживает между запусками и держит JVM прогретой. В CI runner эфемерный: после прогона он умирает, daemon переиспользовать некому, а память он съедает. Для одноразового запуска можно выбрать `--no-daemon`. Для нескольких вызовов на одном агенте переиспользование daemon может быть полезно. Gradle может запустить одноразовый daemon при несовпадающих JVM-аргументах.
-- **`--parallel`** – на multi-module проектах собирает независимые модули одновременно, используя все ядра агента.
-- **`--build-cache`** – переиспользует результаты задач (`compile`, `test`) между сборками, если входные данные не менялись (подробнее в Q18).
+- `--parallel` позволяет одновременно выполнять независимые задачи разных модулей. `--max-workers=4` ограничивает общий пул. При четырёх доступных процессорах `maxParallelForks` допускает две тестовые JVM для задачи. Параллельность методов внутри JVM настраивает тестовый движок.
+- **`--build-cache`** – переиспользует результаты задач (`compile`, `test`) между сборками, если входные данные не менялись (подробнее в Q18). Для проверки выполните сборку дважды на разных чистых агентах с общим кэшем из Q18. Сравните время и статус `:module:compileJava`. `FROM-CACHE` означает восстановление результата, `UP-TO-DATE` само по себе этого не доказывает.
 
 ## Q18. Как использовать `Gradle Build Cache` в `CI`?
 
-**Условие.** На двух чистых runner Gradle 8.14 уже имеет скачанные зависимости. Один runner собрал модуль, второй получает тот же набор объявленных входов и пустой build/. Запуски PR из форков не должны записывать результаты в общий кэш релизной ветки.
+**Условие.** На двух чистых runner Gradle 8.14 уже имеет скачанные зависимости. Один runner собрал модуль, второй получает тот же набор объявленных входов и пустой build/. Запуски PR из форков не должны записывать результаты в общий кэш релизной ветки. Gradle запускают с --build-cache. Доверенный runner записал результат кэшируемой задачи в общий HTTP-кэш. Второй runner имеет право чтения.
 
 ```text
-На двух чистых runner Gradle 8.14 уже имеет скачанные зависимости. Один runner собрал модуль, второй получает тот же набор объявленных входов и пустой build/. Запуски PR из форков не должны записывать результаты в общий кэш релизной ветки.
+На двух чистых runner Gradle 8.14 уже имеет скачанные зависимости. Один runner собрал модуль, второй получает тот же набор объявленных входов и пустой build/. Запуски PR из форков не должны записывать результаты в общий кэш релизной ветки. Gradle запускают с --build-cache. Доверенный runner записал результат кэшируемой задачи в общий HTTP-кэш. Второй runner имеет право чтения.
 ```
 
 `Gradle Build Cache` кэширует не зависимости, а результаты выполнения задач: для каждой задачи Gradle считает хэш её входов (исходники, classpath, флаги) и, если такой хэш уже встречался, берёт готовый результат вместо повторного выполнения. Важно не путать с кэшем зависимостей из Q14 – там кэшируются скачанные `jar`, здесь – результаты компиляции и тестов.
@@ -1192,7 +1243,7 @@ buildCache {
     # PR-ы только читают кэш; main – читает и пишет
 ```
 
-`cache-read-only` ограничивает запись кэша GitHub Actions через `setup-gradle`. Для HTTP backend Gradle это отдельная политика. Право записи и credential выдаются только доверенному job после проверки события и ветки. Одной переменной `CI` для разграничения доступа недостаточно.
+`cache-read-only` ограничивает запись кэша GitHub Actions через `setup-gradle`. Для HTTP backend Gradle это отдельная политика. Право записи и credential выдаются только доверенному job после проверки события и ветки. Одной переменной `CI` для разграничения доступа недостаточно. Сервер принимает запись только от доверенной роли. `TRUSTED_CACHE_PUSH` управляет клиентом. Разрешайте чтение из форков лишь для проверенных несекретных входов и результатов, без выдачи секретов в PR. Иначе отключите доступ к этому backend для форков.
 
 При небольшом изменении часть задач может восстановить результаты по неизменившимся входам. Проверяйте `FROM-CACHE` и попадания в кэш. Выигрыш зависит от доли кэшируемых задач, корректности их объявленных входов и стоимости передачи результатов. [Gradle Build Cache 8.14.3](https://docs.gradle.org/8.14.3/userguide/build_cache.html), [setup-gradle v3](https://github.com/gradle/actions/tree/v3/setup-gradle)
 
@@ -1329,13 +1380,13 @@ graph TD
 | Аспект | `Trunk-based` | `GitFlow` |
 |--------|--------------|----------|
 | Основная ветка | `main` | `develop` + `main` |
-| Feature-ветки | Короткоживущие (1-2 дня) | Долгоживущие |
+| Feature-ветки | Обычно короткие | Срок зависит от работы над функцией |
 | Pipeline на PR | Сборка + unit тесты | Сборка + unit тесты |
-| Pipeline на main | Полный + деплой | На develop – деплой в dev |
-| Релизы | По каждому merge в main | Через release-ветку |
+| Проверки | В main проверяют кандидата | В develop проверяют интеграцию, в release стабилизируют выпуск |
+| Релизы | Из main по политике команды | После слияния release в main |
 | Feature flags | Один из способов скрывать незавершённые изменения | Применимы при необходимости |
 
-Связь модели ветвления и pipeline прямая: стратегия веток определяет, что и когда запускать. Имя ветки в условиях (`if: github.ref == 'refs/heads/main'` в Actions или `rules: if: $CI_COMMIT_BRANCH == "main"` в GitLab) задаёт набор этапов – на feature-ветке только сборка и быстрые тесты, на main добавляется деплой.
+Перед выпуском сравните состав проверенного на staging кандидата с итогом merge в main, включая входы сборки. Если они совпадают, продвигайте проверенный digest. Если в main добавился ещё один фикс, соберите и проверьте нового кандидата. Имя ветки само по себе не устанавливает тождество сборок.
 
 **`Trunk-based`** – короткоживущие ветки и частые merge в `main` – упрощает CI (мало конфликтов, всегда свежий main) и делает частые деплои естественными. Цена за это – незавершённые изменения нужно держать безопасными для выпуска. В этом помогают `feature flags`, небольшие совместимые изменения и ветвление по абстракции (см. [стратегии деплоя](deployment-strategies-interview.md)). **`GitFlow`** с долгоживущими `develop`/`release`-ветками подходит проектам со строгим релизным циклом и длинными фазами стабилизации, но усложняет CI и замедляет поток изменений.
 
@@ -1381,10 +1432,10 @@ jobs:
 
 ## Q23. (!) Как организовать тесты в pipeline (`unit`, `integration`, `e2e`)?
 
-**Условие.** Unit-тесты работают без внешних сервисов, интеграционные используют PostgreSQL, а E2E открывают уже развёрнутое приложение. Для PR допускается 5 минут. На staging перед продвижением релиза требуется проверить критический пользовательский сценарий. Поднимать staging для каждого PR не планируется.
+**Условие.** На PR отведено 5 минут. Unit без внешних сервисов занимают 2 минуты, отдельная интеграция с PostgreSQL занимает 8 минут. Для PR стенд не выделяют. До выпуска обязательны два независимых подтверждения для одного кандидата: успешная интеграционная проверка совместимости с управляемым PostgreSQL и критический E2E на развёрнутом staging. После сбоя повторяют проверку и фиксируют её результат для той же сборки.
 
 ```text
-Unit-тесты работают без внешних сервисов, интеграционные используют PostgreSQL, а E2E открывают уже развёрнутое приложение. Для PR допускается 5 минут. На staging перед продвижением релиза требуется проверить критический пользовательский сценарий. Поднимать staging для каждого PR не планируется.
+На PR отведено 5 минут. Unit без внешних сервисов занимают 2 минуты, отдельная интеграция с PostgreSQL занимает 8 минут. Для PR стенд не выделяют. До выпуска обязательны два независимых подтверждения для одного кандидата: успешная интеграционная проверка совместимости с управляемым PostgreSQL и критический E2E на развёрнутом staging. После сбоя повторяют проверку и фиксируют её результат для той же сборки.
 ```
 
 ```mermaid
@@ -1408,7 +1459,7 @@ graph TD
 **Порядок в pipeline и почему именно такой:**
 
 1. **`Unit`** – секунды, без внешних зависимостей; стоят первыми, чтобы тривиальная ошибка в логике уронила сборку сразу (fail fast).
-2. **`Integration`** – поднимают реальную БД через `Testcontainers`, идут после unit: нет смысла тратить минуты на поднятие Postgres, если уже упал юнит-тест.
+2. **`Integration`** – для локального прогона реальную БД можно поднять через `Testcontainers`. Проверки часто ставят после unit, чтобы при раннем сбое сэкономить время. В этом сценарии допуск к выпуску требует отдельного прогона на тестовой управляемой БД PostgreSQL с конфигурацией, совместимость с которой требуется подтвердить.
 3. **`E2E`** – самые медленные, гоняются на уже развёрнутом окружении после деплоя в staging: им нужно запущенное приложение. Это может быть staging или отдельное тестовое окружение.
 
 **`Gradle` – разделение тестов по source sets:**
@@ -1443,7 +1494,9 @@ tasks.check {
 }
 ```
 
-**Граф готового workflow GitHub Actions (фрагмент, runner и setup-steps опущены):**
+**Фрагмент графа GitHub Actions для main**
+
+`build` выдаёт digest образа из проверяемой ревизии. Все jobs используют эту ревизию. Для `integration-tests` runner настраивают на тестовую управляемую БД PostgreSQL, а набор `integrationTest` использует это подключение. Настройка runner и checkout опущены. Команда резервирует staging до конца E2E. Скрипт выкладки ждёт rollout, а E2E сверяет digest на стенде и выполняет пользовательский сценарий.
 
 ```yaml
 jobs:
@@ -1455,20 +1508,28 @@ jobs:
     needs: build
     steps:
       - run: ./gradlew integrationTest
-  e2e:
-    needs: [deploy-staging]
+  deploy-staging:
+    needs: [build, unit-tests, integration-tests]
     steps:
-      - run: ./gradlew e2eTest
+      - run: ./ci/stage.sh "${{ needs.build.outputs.digest }}"
+  e2e:
+    needs: [build, deploy-staging]
+    steps:
+      - run: ./ci/e2e.sh "${{ needs.build.outputs.digest }}"
+  promote:
+    needs: [build, unit-tests, integration-tests, deploy-staging, e2e]
+    steps:
+      - run: ./ci/promote.sh "${{ needs.build.outputs.digest }}"
 ```
 
-**Распределение по триггерам:** на `PR` гоняют только `unit` + lint (быстрый фидбэк автору), а полный набор integration + e2e – на push в main. При такой политике интеграционные и E2E проверки защищают дальнейшее продвижение. Чтобы они блокировали merge, включите нужные проверки в обязательный pre-merge набор. `shouldRunAfter` упорядочивает выбранные задачи Gradle и не создаёт зависимость запуска.
+**Распределение по триггерам:** на `PR` гоняют только `unit` (быстрый фидбэк автору), а полный набор integration + e2e – на push в main. При такой политике интеграционные и E2E проверки защищают дальнейшее продвижение. Чтобы они блокировали merge, включите нужные проверки в обязательный pre-merge набор. `shouldRunAfter` упорядочивает выбранные задачи Gradle и не создаёт зависимость запуска. При потере ответа во время продвижения сначала сверьте фактический digest и состояние выкладки. Подтвердите релиз только после успешной проверки работающего кандидата. [Зависимости jobs](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idneeds)
 
 ## Q24. Что такое `smoke test` после деплоя и когда его запускать?
 
-**Условие.** После развёртывания новой версии v24 на staging readiness сначала отвечает 503, а через 20 с возвращает 200. Версионный endpoint пока сообщает v23. Окно проверки 60 с. Внешний маршрут может ещё вести на старую реплику.
+**Условие.** Staging выкатывает v24. Через общий маршрут readiness сначала даёт 503, на 20-й секунде 200, отдельный запрос версии возвращает v23. Балансировщик может выбрать разные реплики. У каждой сборки уникальная версия. Доступен прямой адрес, закреплённый за одним экземпляром кандидата на время проверки. На 35-й секунде по этому адресу получены readiness 200 и версия v24. На подтверждение готовности v24 отведено 60 секунд, в это время допускаются повторы.
 
 ```text
-После развёртывания новой версии v24 на staging readiness сначала отвечает 503, а через 20 с возвращает 200. Версионный endpoint пока сообщает v23. Окно проверки 60 с. Внешний маршрут может ещё вести на старую реплику.
+Staging выкатывает v24. Через общий маршрут readiness сначала даёт 503, на 20-й секунде 200, отдельный запрос версии возвращает v23. Балансировщик может выбрать разные реплики. У каждой сборки уникальная версия. Доступен прямой адрес, закреплённый за одним экземпляром кандидата на время проверки. На 35-й секунде по этому адресу получены readiness 200 и версия v24. На подтверждение готовности v24 отведено 60 секунд, в это время допускаются повторы.
 ```
 
 **`Smoke test`** – минимальный набор проверок сразу после деплоя, отвечающий на единственный вопрос: «приложение вообще поднялось и живо?». Это не проверка корректности всех фич, а быстрая проверка «дым идёт или нет» (отсюда название – из электроники, где первое включение прибора показывало, не задымился ли он). Цель – поймать очевидно сломанный деплой за секунды и откатиться, пока он не успел навредить пользователям.
@@ -1478,13 +1539,15 @@ jobs:
 - `GET /actuator/health/readiness` при включённых probes – готовность принимать трафик
 - Один-два критичных `API` (например, главная страница, авторизация)
 
-**Пример скрипта `smoke test`:**
+**Проверка одного экземпляра**
+
+Передайте прямой адрес экземпляра кандидата, закреплённый за одним Pod UID на всё время проверки. При замене Pod прервите проверку. Оба пути обслуживает один процесс без промежуточного кэша. Два запроса через общий балансировщик могли бы получить 200 от v23 и строку v24 от ещё неготовой реплики.
 
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
 
-BASE_URL="${1:?Usage: smoke-test.sh <base-url> <expected-version>}"
+BASE_URL="${1:?Usage: smoke-test.sh <single-instance-url> <expected-version>}"
 EXPECTED_VERSION="${2:?Expected version is required}"
 deadline=$((SECONDS + 60))
 
@@ -1498,7 +1561,7 @@ read_endpoint() {
 while (( SECONDS < deadline )); do
   if read_endpoint "$BASE_URL/actuator/health/readiness" >/dev/null &&
       actual_version=$(read_endpoint "$BASE_URL/api/v1/version") &&
-      [[ "$actual_version" == "$EXPECTED_VERSION" ]]; then
+      [[ "$actual_version" == "$EXPECTED_VERSION" ]] && (( SECONDS < deadline )); then
     echo "Smoke passed for $EXPECTED_VERSION"
     exit 0
   fi
@@ -1511,7 +1574,7 @@ exit 1
 
 Неудачный smoke блокирует дальнейшее продвижение. По политике выката он запускает уведомление, проверку причины или откат. Smoke подтверждает выбранные признаки работоспособности, E2E проверяет прохождение бизнес-сценария.
 
-Здесь версионный endpoint возвращает простую строку, а readiness probes включены в Spring Boot 3.5. В сценарии ответ v23 после readiness 200 пока не подтверждает выкат v24. Для нескольких реплик проверяйте нужную ревизию и критический маршрут, выбранный для smoke. [Spring Boot Actuator endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes)
+Здесь версионный endpoint возвращает простую строку, а readiness probes включены в Spring Boot 3.5. На 20-й секунде ответы через общий маршрут ещё не подтверждают готовность v24. На 35-й секунде readiness 200 и версия v24 с закреплённого адреса подтверждают готовность проверенного экземпляра в пределах 60 секунд. Успех одного экземпляра не подтверждает всю выкладку. Отдельно дождитесь rollout нужной ревизии и проверьте ключевую операцию через целевой маршрут с идентификацией сборки в том же ответе. [Spring Boot Actuator endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes)
 
 ## Q25. Как запускать интеграционные тесты с `Testcontainers` в `CI`?
 
@@ -1661,7 +1724,7 @@ graph LR
 
 ```kotlin
 plugins {
-    id("org.owasp.dependencycheck") version "9.0.9"
+    id("org.owasp.dependencycheck") version "12.1.0"
 }
 
 dependencyCheck {
@@ -1670,7 +1733,26 @@ dependencyCheck {
 }
 ```
 
-Обратите внимание на `exit-code: 1` и `failBuildOnCVSS` в примерах: именно они превращают сканер из «отчёта, который никто не читает» в настоящий quality gate. При критических уязвимостях pipeline падает, и уязвимый артефакт физически не доезжает до публикации и деплоя – security становится блокирующим условием, а не рекомендацией.
+В примере для Gradle 8.14.3 используется [Dependency-Check с поддержкой обновлённого NVD API](https://github.com/dependency-check/dependency-check-gradle#compatibility). Политику применяет задача `./gradlew dependencyCheckAnalyze`. Ошибка получения данных тоже блокирует выпуск. Пустой отчёт после сбоя не доказывает прохождение проверки.
+
+```yaml
+# Фрагмент графа. Остальные jobs определены в проекте.
+dependencies:
+  runs-on: ubuntu-24.04
+  steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-java@v4
+      with: { distribution: temurin, java-version: 21 }
+    - run: ./gradlew dependencyCheckAnalyze
+promote:
+  needs: [dependencies, sast, image, image-scan, dast]
+  runs-on: ubuntu-24.04
+  steps:
+    - uses: actions/checkout@v4
+    - run: ./ci/promote.sh "${{ needs.image.outputs.digest }}"
+```
+
+В этой политике `image` ждёт успеха `sast` и `dependencies` и публикует образ в закрытое хранилище кандидатов. После успешного Trivy с `exit-code: 1` для HIGH и CRITICAL разрешён изолированный staging. Задача `dast` проверяет именно эту ревизию на стенде. Отказ запрещает дальнейшее продвижение в production, хотя кандидат уже хранится в registry.
 
 Передайте `CANDIDATE_IMAGE` с digest кандидата. Для рабочего workflow закрепляйте внешний action по проверенному полному commit SHA и обеспечьте чтение из registry. Блокировка действует, только если promotion зависит от успешного обязательного gate. [Trivy Action](https://github.com/aquasecurity/trivy-action/tree/0.33.1)
 
@@ -1711,6 +1793,7 @@ ENTRYPOINT ["java", "-jar", "app.jar"]
     username: ${{ github.actor }}
     password: ${{ secrets.GITHUB_TOKEN }}
 - uses: docker/build-push-action@v6
+  id: image
   with:
     context: .
     push: true
@@ -1725,7 +1808,7 @@ ENTRYPOINT ["java", "-jar", "app.jar"]
 **Правила тегирования (тот же принцип трассируемости, что в Q13):**
 - Dev/staging: `myapp:main-abc1234` (ветка + SHA) – видно, из какой ветки и коммита собран.
 - Release: `myapp:1.2.3` (semver из git tag) – человекочитаемая версия для релизов.
-- Prod: **никогда** `latest` – только конкретная версия, иначе невозможно понять, что именно сейчас крутится в проде, и нечего откатывать.
+- Prod получает `repository@digest`. При разрешённой перезаписи любой тег, включая `latest`, SHA и semver, может сменить цель. Задайте на уровне job `outputs: { digest: "${{ steps.image.outputs.digest }}" }`. Если job называется `docker`, её прямой потребитель с `needs: docker` получит `${{ needs.docker.outputs.digest }}`.
 
 В примере образ упаковывает уже проверенный JAR. Для сборки внутри multi-stage перенесите сборку и нужные проверки в builder либо проверяйте сам получившийся образ. Опубликуйте образ один раз и передавайте digest из выхода `docker/build-push-action`. Для кэша `type=gha` нужны поддерживаемые Buildx/BuildKit и GitHub Cache API v2; версии окружения сверяйте с документацией. [Docker CI cache](https://docs.docker.com/build/ci/github-actions/cache/)
 
@@ -1734,7 +1817,8 @@ ENTRYPOINT ["java", "-jar", "app.jar"]
 **Условие.** Docker BuildKit. При повторной сборке изменился только `app.jar`. Сравните содержимое финального образа и возможность переиспользования слоёв.
 
 ```dockerfile
-# BuildKit. app.jar выпущен Gradle. Обе сборки используют один базовый образ.
+# BuildKit, app.jar из Gradle. Платформа неизменна.
+# Повтор использует прежний digest JDK и прежний digest JRE.
 # Между сборками меняется только содержимое app.jar.
 FROM eclipse-temurin:21-jdk AS builder
 WORKDIR /work
@@ -1750,7 +1834,7 @@ Dockerfile с несколькими FROM позволяет собрать ил
 **Что это даёт:**
 - **Размер:** финальный образ включает только выбранную базу и скопированные файлы. Измеряйте передаваемый объём слоёв и время pull отдельно от времени старта приложения.
 - **Безопасность:** меньше содержимого – меньше attack surface; в проде нет компилятора и build-инструментов, которыми мог бы воспользоваться атакующий.
-- **Кэширование слоёв:** зависимости меняются редко, поэтому слой их установки кэшируется и не пересобирается при правке только кода приложения.
+- **Кэширование слоёв.** В первом примере изменение JAR затрагивает обе операции COPY. Промежуточная JDK ничего не компилирует и сама по себе ускорения не даёт. В следующем примере отдельные COPY позволяют повторно использовать стабильные слои зависимостей.
 
 **Spring Boot 3.5 layered jar**. У CI уже есть проверенный `app.jar` с индексом слоёв, `jarmode=tools` и без встроенного launch script.
 
@@ -1783,7 +1867,8 @@ ENTRYPOINT ["java", "-jar", "application.jar"]
 **Условие.** Argo Rollouts. В видимом canary нет `trafficRouting` и `AnalysisRun`. Стабильная версия уже обслуживает запросы.
 
 ```yaml
-# Argo Rollouts. Показан фрагмент стратегии.
+# Argo Rollouts. Стабильная версия принимает трафик. Всего запланировано 20 реплик.
+# Долю запросов за шаг считают от всех запросов к сервису за этот шаг. Замеров пока нет.
 # trafficRouting и AnalysisRun не настроены.
 strategy:
   canary:
@@ -1836,7 +1921,7 @@ spec:
           version: canary
 ```
 
-Это фрагмент стратегии Rollout. Без `trafficRouting` контроллер приближает выставленный вес пропорцией реплик. Доля запросов может отличаться. С настроенным поддерживаемым маршрутизатором контроллер управляет весом маршрута. Пауза сама не оценивает метрики. Для автоматической остановки подключают `AnalysisTemplate` и условия отказа, а после отказа сверяют состояние трафика и желаемую ревизию. [Argo Rollouts Canary](https://argo-rollouts.readthedocs.io/en/stable/features/canary/), [Analysis](https://argo-rollouts.readthedocs.io/en/stable/features/analysis/)
+Это фрагмент стратегии Rollout. Без `trafficRouting` контроллер приближает выставленный вес пропорцией реплик. Доля запросов может отличаться. С настроенным поддерживаемым маршрутизатором контроллер управляет весом маршрута. Пауза сама не оценивает метрики. Для автоматической остановки подключают `AnalysisTemplate` и условия отказа, а после отказа сверяют состояние трафика и желаемую ревизию. [Argo Rollouts Canary](https://argo-rollouts.readthedocs.io/en/stable/features/canary/), [Analysis](https://argo-rollouts.readthedocs.io/en/stable/features/analysis/) При нуле запросов фактическая доля трафика не определена. Даже если наблюдений пока нет, контроллер может менять число реплик.
 
 ## Q31. (!) Как организовать откат (`rollback`) в pipeline?
 
@@ -1857,22 +1942,40 @@ spec:
 | Revert в config-репозитории | Желаемое состояние GitOps | Контроллер следит за этой ревизией и может выполнить sync |
 | Abort в Argo Rollouts | Трафик к stable при поддерживаемой стратегии | Проверены конфигурация маршрутизации и состояние stable |
 
-**Автоматический откат в pipeline:**
+**Откат при прямом управлении выкладкой**
+
+В отличие от GitOps выше, здесь один владелец удерживает блокировку до конца операции. Оба образа заданы по digest. Скрипт `verify-release.sh` проверяет через целевой маршрут ключевую операцию и идентификатор обслужившей её сборки. При ошибке записи сначала читаем шаблон Deployment. Если состояние неясно или обнаружена посторонняя версия, останавливаем автоматические записи и передаём проверку дежурному.
+
+```bash
+# ci/deploy-or-restore.sh
+set -eu
+observed() {
+  kubectl -n staging get deployment/myapp -o 'jsonpath={.spec.template.spec.containers[?(@.name=="myapp")].image}'
+}
+verify() {
+  kubectl -n staging rollout status deployment/myapp --timeout=5m &&
+    current=$(observed) && [ "$current" = "$1" ] &&
+    ./ci/verify-release.sh "$STAGING_URL" "${1##*@}"
+}
+if ! kubectl -n staging set image deployment/myapp myapp="$CANDIDATE_IMAGE"; then
+  current=$(observed) || exit 2
+  [ "$current" = "$CANDIDATE_IMAGE" ] || exit 2
+fi
+if verify "$CANDIDATE_IMAGE"; then exit 0; fi
+current=$(observed) || exit 2
+[ "$current" = "$CANDIDATE_IMAGE" ] || exit 2
+kubectl -n staging set image deployment/myapp myapp="$PREVIOUS_IMAGE" || exit 2
+verify "$PREVIOUS_IMAGE" || exit 2
+exit 1
+```
+
+Код 1 оставляет выпуск неуспешным после подтверждённого восстановления. Код 2 требует сверки состояния оператором, включая случай потери ответа при возврате старой версии. Обе системы CI запускают один и тот же скрипт из доверенной ревизии.
 
 ```groovy
 // Push-модель, один распорядитель deployment/myapp, namespace staging.
 stage('Deploy & Verify') {
     steps {
-        sh """
-            set -eu
-            kubectl -n staging set image deployment/myapp myapp=\$CANDIDATE_IMAGE
-            if kubectl -n staging rollout status deployment/myapp --timeout=5m; then
-                exit 0
-            fi
-            kubectl -n staging set image deployment/myapp myapp=\$PREVIOUS_IMAGE
-            kubectl -n staging rollout status deployment/myapp --timeout=5m
-            exit 1
-        """
+        sh 'bash ci/deploy-or-restore.sh'
     }
 }
 ```
@@ -1881,20 +1984,8 @@ stage('Deploy & Verify') {
 
 ```yaml
 # Фрагмент job push-модели. CANDIDATE_IMAGE и PREVIOUS_IMAGE заданы по digest.
-- name: Deploy
-  id: deploy
-  run: kubectl -n staging set image deployment/myapp myapp="$CANDIDATE_IMAGE"
-- name: Verify
-  id: verify
-  run: |
-    kubectl -n staging rollout status deployment/myapp --timeout=5m
-    ./scripts/smoke-test.sh "$STAGING_URL" "$CANDIDATE_VERSION"
-- name: Restore previous revision
-  if: ${{ failure() && steps.deploy.outcome == 'success' && steps.verify.outcome == 'failure' }}
-  run: |
-    kubectl -n staging set image deployment/myapp myapp="$PREVIOUS_IMAGE"
-    kubectl -n staging rollout status deployment/myapp --timeout=5m
-    ./scripts/smoke-test.sh "$STAGING_URL" "$PREVIOUS_VERSION"
+- name: Deploy and verify or restore
+  run: bash ci/deploy-or-restore.sh
 ```
 
 **Ключевой принцип:** откат – это одна команда или одно нажатие кнопки на уже существующий артефакт, а не «пересобрать предыдущую версию из старого коммита». Пересборка занимает минуты, может дать другой результат (изменились зависимости) и в самый острый момент инцидента способна сама упасть. Поэтому для надёжного отката нужен готовый предыдущий артефакт. При конкурентных выкладках и неопределённом результате команды сначала сверяют наблюдаемую ревизию, затем принимают решение.
@@ -1922,7 +2013,7 @@ Runner опубликовал версию 1.4.0, но ответ registry по�
 
 **Антипаттерны:**
 - Зависимость от глобального состояния между запусками
-- `docker tag latest` → перезаписывается при каждом push
+- Повторный push под изменяемым тегом `latest` без сверки digest
 - Повтор опасного DDL после частичного сбоя без сверки схемы и истории миграций
 
 Перезапуск упавшего `pipeline` не должен ломать окружение. Если этап не идемпотентен (например, отправка email) – защитить guard-условием или вынести в отдельный процесс.
@@ -1941,17 +2032,17 @@ Runner опубликовал версию 1.4.0, но ответ registry по�
 
 | Аспект | Монолит | Микросервисы |
 |--------|---------|-------------|
-| Репозиторий | Один | Один per service или monorepo |
-| Pipeline | Один | Один per service |
-| Сборка | Всего приложения | Только изменённого сервиса |
-| Тесты | Все тесты | Тесты сервиса + контрактные |
+| Репозиторий | Один или несколько модулей с общей упаковкой | Отдельные репозитории или monorepo |
+| Pipeline | Общий выпуск, проверки можно разделить | У каждого сервиса свой путь выпуска, возможен общий workflow |
+| Сборка | Общий бинарник | Затронутые сервисы |
+| Тесты | Проверки модулей и общего приложения | Проверки сервисов и контрактов |
 | Деплой | Весь артефакт | Только изменённый сервис |
 | Объём типового выпуска | Один общий артефакт | Артефакты затронутых сервисов |
 | Координация | Простая | Сложная (версии, зависимости) |
 
 Принципиальная разница в том, что у монолита одна единица выпуска (на rolling update старые и новые реплики могут сосуществовать), а для микросервисов он распределён (сервисы выкатываются и версионируются независимо). Из этого вырастают и плюсы, и главная сложность микросервисного CI – координация версий и совместимость между сервисами.
 
-- **Монолит:** один `Jenkinsfile`/workflow на всё приложение – сборка, тесты, образ, деплой. Просто, но любое изменение требует прогона всего pipeline целиком, даже если правка точечная.
+- **Монолит.** Проверки модулей можно разделить и запускать по графу зависимостей. Перед выпуском проверяют собранное приложение как единое целое.
 - **Микросервисы (repo per service):** у каждого сервиса свой независимый pipeline. Изменение общей библиотеки распространяется через downstream-триггер или `Dependabot`/`Renovate`, который создаёт PR в каждом потребителе – иначе сервисы разъедутся по версиям незаметно.
 - **Микросервисы (monorepo):** все сервисы в одном репозитории, а path filters определяют, какие из них пересобирать при изменении (см. Q34). Поскольку прямого compile-time контроля между сервисами нет, совместимость проверяют контрактными тестами (`Spring Cloud Contract`, `Pact`) прямо в pipeline.
 
@@ -2034,7 +2125,9 @@ graph LR
     F --> G[Verify]
 ```
 
-**В `GitHub Actions`:**
+**Пример GitHub Actions**
+
+Оба runner используют Linux x86_64, одинаковый абсолютный путь, Terraform 1.10.5, закреплённые модули и провайдеры, один lockfile, backend и workspace. Локальных файлов, созданных планированием и нужных при применении, нет. В ином случае переносите защищённый рабочий каталог с зависимостями по [инструкции HashiCorp](https://developer.hashicorp.com/terraform/tutorials/automation/automate-terraform).
 
 ```yaml
 # GitHub.com. Изолированные runner, настроенные OIDC и backend.
@@ -2065,9 +2158,10 @@ jobs:
           terraform init -lockfile=readonly
           ./ci/restore-approved-plan.sh plan.tfplan
           terraform apply plan.tfplan
+          ./ci/verify-infra.sh
 ```
 
-Здесь скрипты команды привязывают защищённый файл плана к run, коммиту, backend и workspace, а при восстановлении проверяют идентичность с согласованным планом. План может содержать секреты. Ограничьте чтение, срок хранения и выдачу файла. При изменившемся serial state Terraform отклоняет сохранённый план как устаревший. Сформируйте и согласуйте новый. Блокировка не удерживается всё время между plan и apply и не запрещает внешнее изменение инфраструктуры.
+`verify-infra.sh` читает фактические параметры ресурсов и проверяет доступность ожидаемого сервиса. При расхождении job завершается ошибкой. Здесь скрипты команды привязывают защищённый файл плана к run, коммиту, backend и workspace, а при восстановлении проверяют идентичность с согласованным планом. План может содержать секреты. Ограничьте чтение, срок хранения и выдачу файла. При изменившемся serial state Terraform отклоняет сохранённый план как устаревший. Сформируйте и согласуйте новый. Блокировка не удерживается всё время между plan и apply и не запрещает внешнее изменение инфраструктуры.
 
 **Безопасность IaC-pipeline:**
 - **State в удалённом хранилище** (`S3` с `use_lockfile = true` в Terraform 1.10+, DynamoDB locking объявлен устаревшим), а не локально – иначе состояние инфраструктуры живёт на чьём-то ноутбуке.
@@ -2083,10 +2177,10 @@ jobs:
 
 ## Q36. Как мониторить и оптимизировать время выполнения pipeline?
 
-**Условие.** У pipeline очередь 150 с, сборка 60 с. Следом одновременно идут unit 120 с и lint 30 с, затем общий деплой 50 с. Ускорение lint на 20 с не меняет время unit. Измерения сняты по одному и тому же запуску, свободные runner для обеих проверок есть.
+**Условие.** У pipeline очередь 150 с, сборка 60 с. Следом одновременно идут unit 120 с и lint 30 с, затем общий деплой 50 с. Ускорение lint на 20 с не меняет время unit. Измерения сняты по одному и тому же запуску, свободные runner для обеих проверок есть. За неделю для этого же PR workflow учитывают только завершённые запуски со статусом success или failure. Доли каждого исхода считают от их общего числа. Для доли повторов из-за нестабильности берут все повторные запуски тестов этой группы.
 
 ```text
-У pipeline очередь 150 с, сборка 60 с. Следом одновременно идут unit 120 с и lint 30 с, затем общий деплой 50 с. Ускорение lint на 20 с не меняет время unit. Измерения сняты по одному и тому же запуску, свободные runner для обеих проверок есть.
+У pipeline очередь 150 с, сборка 60 с. Следом одновременно идут unit 120 с и lint 30 с, затем общий деплой 50 с. Ускорение lint на 20 с не меняет время unit. Измерения сняты по одному и тому же запуску, свободные runner для обеих проверок есть. За неделю для этого же PR workflow учитывают только завершённые запуски со статусом success или failure. Доли каждого исхода считают от их общего числа. Для доли повторов из-за нестабильности берут все повторные запуски тестов этой группы.
 ```
 
 Оптимизация pipeline начинается не с угадывания, а с измерения: сначала выделяют ожидание runner и критический путь по графу jobs, потом бьют точно по нему. Оптимизировать «на глаз» бессмысленно – можно неделю ускорять сборку, когда всё время съедают тесты. Поэтому метрики – это в первую очередь инструмент поиска узкого места.
@@ -2094,7 +2188,7 @@ jobs:
 **Что измерять:**
 - Время pipeline и его перцентили. Change lead time дополнительно включает время от коммита до успешного production-деплоя.
 - Время каждого этапа отдельно – именно это вскрывает bottleneck.
-- Процент успешных/неуспешных запусков – стабильность.
+- Доли success и failure среди завершившихся с этими статусами запусков одного workflow. При пустой выборке обе доли не определены.
 - Queue time (ожидание свободного runner) – если он велик, проблема не в pipeline, а в нехватке агентов.
 - Частота flaky-тестов – нестабильные тесты заставляют делать ненужные retry и подрывают доверие к pipeline.
 
@@ -2106,7 +2200,7 @@ jobs:
 
 **Оптимизация по измерениям.** В видимом сценарии до конца деплоя проходит 150 + 60 + max(120, 30) + 50 = 380 с. Экономия на lint не двигает последующий барьер. Сначала изучите очередь и ветку unit. При других данных приоритет может измениться: для скачивания зависимостей помогает кэш, для вычислений нужны ресурсы runner или разбиение задач, для повторяющихся вычислений можно переиспользовать результаты по входам.
 
-Цели времени согласуйте по типу запуска. Например, для PR контролируйте время до первого значимого статуса и p95 общего прогона. Отдельно отслеживайте попадания в кэш, отмены из-за очереди и долю flaky retries.
+Для p95 используйте сопоставимые запуски одного типа. Отдельно считайте отмены. Среди повторных запусков тестов выделяйте подтверждённые повторы из-за нестабильности. Если повторов нет, доля по этой причине не определена.
 
 ---
 
@@ -2201,10 +2295,10 @@ gitops-config/
 
 ## Q38. Что такое DORA-метрики и как их улучшить через pipeline?
 
-**Условие.** За одну производственную неделю зарегистрировано 20 деплоев. Четыре потребовали немедленного вмешательства. Три из 20 классифицированы как незапланированные деплои для устранения инцидента. Для изменений доступны времена commit и production deployment, для сбоев времена от неудачной выкладки до восстановления.
+**Условие.** За неделю у одного сервиса 20 различных выкладок фактически изменили production. Из них четыре потребовали немедленного вмешательства, три были незапланированными исправлениями инцидентов. Для обеих долей берут все 20 выкладок. Известны времена коммитов, успешной доставки изменений, сбоев выкладки и подтверждённого восстановления.
 
 ```text
-За одну производственную неделю зарегистрировано 20 деплоев. Четыре потребовали немедленного вмешательства. Три из 20 классифицированы как незапланированные деплои для устранения инцидента. Для изменений доступны времена commit и production deployment, для сбоев времена от неудачной выкладки до восстановления.
+За неделю у одного сервиса 20 различных выкладок фактически изменили production. Из них четыре потребовали немедленного вмешательства, три были незапланированными исправлениями инцидентов. Для обеих долей берут все 20 выкладок. Известны времена коммитов, успешной доставки изменений, сбоев выкладки и подтверждённого восстановления.
 ```
 
 ```mermaid
@@ -2228,7 +2322,9 @@ flowchart LR
 
 В сценарии частота составляет 20 деплоев за неделю, доля неудачных деплоев 4 / 20 = 20%, доля незапланированных исправлений 3 / 20 = 15%. Это разные числители. Для lead time нужны пары commit и успешная выкладка, для recovery time нужны времена неудачной выкладки и подтверждённого восстановления. Время запуска CI само по себе эти метрики не определяет.
 
-Как собрать измерение. Сопоставьте запись о production deployment с digest и списком коммитов. Разметьте незапланированные выкладки и связь с инцидентом. Дедуплицируйте повторную обработку одного события. Например, `gh run list --workflow=deploy-prod.yml --json databaseId,headSha,createdAt,conclusion` даёт метаданные workflow, которые можно связать с подтверждёнными событиями deploy. Для счётчика проверяйте факт успешной выкладки. При ручном gate или пропущенном deploy job зелёный workflow может завершиться без релиза.
+Свяжите события по идентификатору выкладки и сохраните digest и коммиты. Например, запуск 41 остановился до применения и не попал в выборку. Выкладка 42 изменила production в 10:00 и сразу потребовала вмешательства. В 10:12 отдельная незапланированная выкладка 43 доставила исправление, в 10:15 проверка подтвердила восстановление после сбоя 42. Это две выкладки и 15 минут восстановления. Повтор сообщения о выкладке 43 не добавляет третью операцию. Метаданные `gh run list` помогают найти запуски, но их статусы не заменяют события применения.
+
+Если за неделю подтверждено отсутствие выкладок, частота равна нулю, обе доли не определены. Если были выкладки без сбоев, доля сбоев равна 0%, а для времени восстановления нет наблюдений. При неполном журнале сначала установите полноту данных.
 
 ---
 
