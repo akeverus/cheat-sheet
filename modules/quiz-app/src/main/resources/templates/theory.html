@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="ru" data-design="folio" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/head :: head(title='Теория', includeMermaid=true, includeChart=false, includeHighlight=true, page='result')}"></head>
+<body class="result-page">
+<main id="main-content" class="ed-page result-layout" tabindex="-1">
+    <button id="return-to-feedback" type="button" class="btn secondary-btn" hidden>Вернуться к разбору</button>
+    <p>Чтобы вернуться к разбору, закройте эту вкладку. Если исходная вкладка закрыта, разбор недоступен.</p>
+    <p th:if="${theory.notice != null}" th:text="${theory.notice}"></p>
+    <article th:if="${theory.question != null}" th:with="q=${theory.question}">
+        <h1 th:utext="${@markdownRenderService.toInlineHtml(q.questionText)}"></h1>
+        <div class="answer markdown-content" th:utext="${@markdownRenderService.toHtml(q.answerMarkdown)}"></div>
+    </article>
+    <nav th:unless="${theory.sections.isEmpty()}" aria-label="Обзор темы">
+        <h1 th:if="${theory.question == null}">Обзор темы</h1>
+        <h2 th:unless="${theory.question == null}">Обзор темы</h2>
+        <ul>
+            <li th:each="item : ${theory.sections}">
+                <a th:href="|/theory?questionId=${item.id}|" th:text="${item.title}"></a>
+            </li>
+        </ul>
+    </nav>
+</main>
+<script type="module" th:src="@{/js/quiz/theory.js}" th:attr="nonce=${cspNonce}"></script>
+<th:block th:replace="~{fragments/scripts :: app-script}"></th:block>
+</body>
+</html>

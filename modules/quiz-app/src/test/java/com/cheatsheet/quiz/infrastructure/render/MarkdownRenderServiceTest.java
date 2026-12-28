@@ -503,13 +503,22 @@ class MarkdownRenderServiceTest {
     }
 
     @Test
-    void rendersWikiLinkWithAnchorKeptInLabelNotUrl() {
-        // [[topic#Qn]] без явного label: якорь #Qn уходит в ВИДИМЫЙ label,
-        // но НЕ в URL (мы не маршрутизируем якоря вопросов).
-        String html = service.toHtml("см. [[java-generics-interview#Q5]]");
+    void routesWikiLinksWithAnchorsToTheoryWithoutChangingCodeOrBareLinks() {
+        var body = Jsoup.parseBodyFragment(service.toHtml("""
+                [[sample/demo&tag#Q7|Правило]] [[demo]]
+                `[[demo#Q7]]`
 
-        assertThat(html).contains("href=\"/?topic=java-generics-interview\"");
-        assertThat(html).contains(">java-generics-interview#Q5</a>");
+                ```java
+                [[demo#Q7]]
+                ```
+                """)).body();
+
+        assertThat(body.select("a").eachAttr("href")).containsExactly(
+                "/theory?topic=sample%2Fdemo%26tag&section=Q7", "/?topic=demo");
+        assertThat(body.select("a").first().text()).isEqualTo("Правило");
+        assertThat(body.select("a").first().attr("target")).isEqualTo("_blank");
+        assertThat(body.select("a").first().attr("rel")).isEqualTo("noopener noreferrer");
+        assertThat(body.select("code").eachText()).containsExactly("[[demo#Q7]]", "[[demo#Q7]]");
     }
 
     @Test

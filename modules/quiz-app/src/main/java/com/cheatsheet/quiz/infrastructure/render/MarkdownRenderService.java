@@ -1,7 +1,9 @@
 package com.cheatsheet.quiz.infrastructure.render;
 
 import com.cheatsheet.quiz.config.app.AppProperties;
+import com.vladsch.flexmark.ast.Code;
 import com.vladsch.flexmark.ast.FencedCodeBlock;
+import com.vladsch.flexmark.ast.IndentedCodeBlock;
 import com.vladsch.flexmark.ast.Paragraph;
 import com.vladsch.flexmark.ext.gfm.strikethrough.StrikethroughExtension;
 import com.vladsch.flexmark.ext.gfm.tasklist.TaskListExtension;
@@ -12,6 +14,7 @@ import com.vladsch.flexmark.util.ast.Node;
 import com.vladsch.flexmark.util.data.MutableDataSet;
 
 import java.net.URLDecoder;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
@@ -72,7 +75,7 @@ public class MarkdownRenderService {
 
     /**
      * Obsidian-style wiki-link: {@code [[topic#anchor|label]]}.
-     * group 1 — slug темы (без префикса), group 2 — отброшенный якорь #Qn (мы его не маршрутизируем),
+     * group 1 — slug темы (без префикса), group 2 — якорь раздела #Qn,
      * group 3 — необязательный label.
      */
     private static final java.util.regex.Pattern WIKI_LINK =
@@ -325,6 +328,9 @@ public class MarkdownRenderService {
         for (Element anchor : doc.select("a[href]")) {
             if (!isSafeHref(anchor.attr("href"))) {
                 anchor.removeAttr("href");
+            } else if (anchor.attr("href").startsWith("/theory?")) {
+                anchor.attr("target", "_blank").attr("rel", "noopener noreferrer")
+                        .attr("title", "Теория в новой вкладке");
             }
         }
         for (Element use : doc.select("use[href], use[xlink:href]")) {
@@ -448,19 +454,38 @@ public class MarkdownRenderService {
      * Конвертирует Obsidian-style wiki-links в обычный markdown-link на роут темы.
      * {@code [[topic]]} → {@code [topic](/?topic=topic)},
      * {@code [[topic|label]]} → {@code [label](/?topic=topic)},
-     * {@code [[topic#Qn]]} → {@code [topic#Qn](/?topic=topic)} (якорь оставляем в label, не в URL).
+     * {@code [[topic#Qn]]} открывает раздел теории в новой вкладке.
      */
     private String preprocessWikiLinks(String markdown) {
-        return WIKI_LINK.matcher(markdown).replaceAll(mr -> {
+        if (!markdown.contains("[[")) {
+            return markdown;
+        }
+        // Ссылки в прозе не должны менять исходный текст листингов.
+        StringBuilder result = new StringBuilder(markdown.length());
+        int offset = 0;
+        for (Node node : PARSER.parse(markdown).getDescendants()) {
+            if (node instanceof Code || node instanceof FencedCodeBlock || node instanceof IndentedCodeBlock) {
+                result.append(renderWikiLinks(markdown.substring(offset, node.getStartOffset())));
+                result.append(markdown, node.getStartOffset(), node.getEndOffset());
+                offset = node.getEndOffset();
+            }
+        }
+        return result.append(renderWikiLinks(markdown.substring(offset))).toString();
+    }
+
+    private String renderWikiLinks(String prose) {
+        return WIKI_LINK.matcher(prose).replaceAll(mr -> {
             String slug = mr.group(1).trim();
             String anchor = mr.group(2);
             String label = mr.group(3);
             if (label == null || label.isBlank()) {
                 label = anchor == null ? slug : slug + anchor;
             }
-            // \\ для java-replaceAll: $ и \\ в label экранируем, чтобы не сломать regex backrefs.
-            String safeLabel = java.util.regex.Matcher.quoteReplacement(label);
-            return "[" + safeLabel + "](/?topic=" + slug + ")";
+            String url = anchor == null
+                    ? "/?topic=" + slug
+                    : "/theory?topic=" + URLEncoder.encode(slug, StandardCharsets.UTF_8)
+                        + "&section=" + URLEncoder.encode(anchor.substring(1), StandardCharsets.UTF_8);
+            return java.util.regex.Matcher.quoteReplacement("[" + label + "](" + url + ")");
         });
     }
 

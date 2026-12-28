@@ -1,0 +1,136 @@
+package com.cheatsheet.quiz.ui;
+
+import com.cheatsheet.quiz.config.app.AppProperties;
+import com.cheatsheet.quiz.domain.Question;
+import com.cheatsheet.quiz.feature.interview.controller.TheoryController;
+import com.cheatsheet.quiz.feature.interview.service.page.TheoryPageService;
+import com.cheatsheet.quiz.infrastructure.render.MarkdownRenderService;
+import com.cheatsheet.quiz.persistence.QuestionRepository;
+import com.cheatsheet.quiz.persistence.QuestionRepository.TheorySection;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.Set;
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
+import org.junit.jupiter.api.Test;
+import org.springframework.context.support.GenericApplicationContext;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.thymeleaf.context.Context;
+import org.thymeleaf.spring6.SpringTemplateEngine;
+import org.thymeleaf.spring6.expression.ThymeleafEvaluationContext;
+import org.thymeleaf.templateresolver.ClassLoaderTemplateResolver;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.view;
+
+class TheoryPageTest {
+    private final QuestionRepository questions = mock(QuestionRepository.class);
+    private final TheoryController controller = new TheoryController(new TheoryPageService(questions));
+    private final List<TheorySection> sections = List.of(new TheorySection(21, "demo.md#Q1", "Первый"),
+            new TheorySection(37, "demo.md#Q7", "Седьмой"));
+    private final Question seventh = Question.builder().id(37).slug("demo.md#Q7").questionText("Седьмой")
+            .answerMarkdown("**Ответ Q7**").build();
+
+    @Test
+    void opensOnlyTheLinkedSection() throws Exception {
+        when(questions.findTheorySections("demo")).thenReturn(sections);
+        when(questions.findById(37)).thenReturn(Optional.of(seventh));
+        var page = render("/theory?topic=demo&section=Q7");
+        assertThat(page.select("article h1").text()).isEqualTo("Седьмой");
+        assertThat(page.select("article strong").text()).isEqualTo("Ответ Q7");
+        verify(questions).findTheorySections("demo");
+        verify(questions).findById(37);
+        verifyNoMoreInteractions(questions);
+    }
+
+    @Test
+    void missingSectionShowsOverviewWithoutPickingAnotherQuestion() throws Exception {
+        when(questions.findTheorySections("demo")).thenReturn(sections);
+        var missing = render("/theory?topic=demo&section=Q999");
+        assertThat(missing.text()).contains("Q999", "не найден");
+        assertThat(missing.select("article")).isEmpty();
+        var overview = render("/theory?topic=demo");
+        assertThat(overview.text()).doesNotContain("не найден");
+        assertThat(overview.select("nav a").eachAttr("href"))
+                .containsExactly("/theory?questionId=21", "/theory?questionId=37");
+        assertThat(missing.select("nav").html()).isEqualTo(overview.select("nav").html());
+    }
+
+    @Test
+    void directLinkWorksWithoutSessionAndDoesNotExposeAttemptDetails() throws Exception {
+        when(questions.findById(37)).thenReturn(Optional.of(seventh));
+        var page = render("/theory?questionId=37");
+        assertThat(page.select("article strong").text()).isEqualTo("Ответ Q7");
+        assertThat(page.select("form, input, [data-option-id]")).isEmpty();
+        assertThat(render("/theory?questionId=38").text()).contains("больше недоступен");
+    }
+
+    @Test
+    void shortNameMustIdentifyExactlyOneTopic() throws Exception {
+        when(questions.findTopics()).thenReturn(List.of("one/demo", "two/demo")).thenReturn(List.of("one/demo"));
+        when(questions.findTheorySections("one/demo")).thenReturn(sections);
+        assertThat(render("/theory?topic=demo").text()).contains("Нужен полный путь");
+        assertThat(render("/theory?topic=demo.md").select("nav a")).hasSize(2);
+    }
+
+    record Option(long id, String explanation) {}
+    record Result(Option correct, Option selected, List<Option> options) {}
+
+    @Test
+    void serverResultLinksOpenTheoryWithoutSubmittingTheAnswerAgain() {
+        var correct = new Option(21, """
+                Почему верно.
+
+                ```java
+                int result = 7;
+                ```
+
+                См. [[demo#Q7|Правило]].
+                """);
+        var selected = new Option(37, "См. [[demo#Q7|Причина ошибки]].");
+        var doc = renderFragment("result", Set.of("details.correct-reason", "details.distractor-panel"),
+                new Context(Locale.ROOT, java.util.Map.of(
+                        "result", new Result(correct, selected, List.of(correct, selected)),
+                        "hasDistractorAnalysis", true)));
+
+        assertThat(doc.select("details.correct-reason pre code").text()).isEqualTo("int result = 7;");
+        assertThat(doc.select(".distractor-row-mine").text()).contains("Причина ошибки");
+        var links = doc.select("details a");
+        assertThat(links.eachAttr("href")).containsExactly("/theory?topic=demo&section=Q7",
+                "/theory?topic=demo&section=Q7");
+        assertThat(links).allMatch(link -> link.attr("target").equals("_blank")
+                && link.attr("rel").equals("noopener noreferrer"));
+        assertThat(doc.select("form")).isEmpty();
+    }
+
+    private Document render(String url) throws Exception {
+        var mvc = MockMvcBuilders.standaloneSetup(controller).setSingleView(
+                (model, request, response) -> {}).build();
+        var result = mvc.perform(get(url)).andExpect(view().name("theory")).andReturn();
+        assertThat(result.getRequest().getSession(false)).isNull();
+        return renderFragment("theory", Set.of("main"),
+                new Context(Locale.ROOT, result.getModelAndView().getModel()));
+    }
+
+    private Document renderFragment(String template, Set<String> selectors, Context context) {
+        try (var beans = new GenericApplicationContext()) {
+            beans.getBeanFactory().registerSingleton("markdownRenderService", new MarkdownRenderService(new AppProperties()));
+            beans.refresh();
+            context.setVariable(ThymeleafEvaluationContext.THYMELEAF_EVALUATION_CONTEXT_CONTEXT_VARIABLE_NAME,
+                    new ThymeleafEvaluationContext(beans, null));
+            var resolver = new ClassLoaderTemplateResolver();
+            resolver.setPrefix("templates/");
+            resolver.setSuffix(".html");
+            resolver.setCharacterEncoding("UTF-8");
+            var engine = new SpringTemplateEngine();
+            engine.setTemplateResolver(resolver);
+            return Jsoup.parse(engine.process(template, selectors, context));
+        }
+    }
+}

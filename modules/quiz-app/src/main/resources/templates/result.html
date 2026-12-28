@@ -197,7 +197,7 @@
                          th:if="${opt.explanation != null and !opt.explanation.isBlank() and opt.id != result.correct.id}"
                          th:class="${result.selected != null and opt.id == result.selected.id ? 'distractor-row distractor-row-mine' : 'distractor-row'}">
                         <strong class="distractor-letter" th:text="${'ABCDEFGH'.substring(it.index, it.index + 1)} + ' — неверно.'">B — неверно.</strong>
-                        <span class="distractor-reason markdown-content" th:utext="${@markdownRenderService.toInlineHtml(opt.explanation)}">причина</span>
+                        <div class="distractor-reason markdown-content" th:utext="${@markdownRenderService.toOptionExplanationHtml(opt.explanation)}"></div>
                     </div>
                 </div>
             </details>

@@ -26,6 +26,10 @@ function sanitizeNode(node) {
       || (href.startsWith('/') && !href.startsWith('//'))
       || href.startsWith('#');
     if (ok) clean.setAttribute('href', href);
+    if (href.startsWith('/theory?')) {
+      clean.setAttribute('target', '_blank');
+      clean.setAttribute('title', 'Теория в новой вкладке');
+    }
     clean.setAttribute('rel', 'noopener noreferrer');
   }
   if (CLASS_PRESERVE_TAGS.has(tagName)) {

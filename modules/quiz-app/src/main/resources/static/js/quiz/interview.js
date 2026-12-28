@@ -300,7 +300,7 @@ export function initInterviewForm() {
       const mine = oe.id === data.selectedOptionId ? ' distractor-row-mine' : '';
       rows += `<div class="distractor-row${mine}">`
         + `<strong class="distractor-letter">${letter} — неверно.</strong> `
-        + `<span class="distractor-reason markdown-content">${sanitizeHtml(oe.explanationHtml)}</span>`
+        + `<div class="distractor-reason markdown-content">${sanitizeHtml(oe.explanationHtml)}</div>`
         + `</div>`;
     });
     if (!rows) return '';

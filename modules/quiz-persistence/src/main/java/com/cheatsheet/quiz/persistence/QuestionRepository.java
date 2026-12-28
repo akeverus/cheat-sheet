@@ -103,6 +103,17 @@ public class QuestionRepository {
         ).stream().findFirst();
     }
 
+    public record TheorySection(long id, String slug, String title) {}
+
+    public List<TheorySection> findTheorySections(String topic) {
+        return jdbcTemplate.query("""
+                SELECT id, slug, question_text FROM questions
+                WHERE topic = ? AND (source_slug IS NULL OR source_slug = slug)
+                ORDER BY length(slug), slug
+                """, (rs, row) -> new TheorySection(rs.getLong("id"), rs.getString("slug"),
+                        rs.getString("question_text")), topic);
+    }
+
     /**
      * Находит вопрос по ID.
      *
