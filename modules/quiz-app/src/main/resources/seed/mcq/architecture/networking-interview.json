@@ -2543,11 +2543,11 @@
             {
               "order": 1,
               "label": "B",
-              "text": "Istio использует ztunnel и waypoint Service без sidecar в каждом Pod, Linkerd использует прокси обеих сторон и L7 у входящего прокси billing. Сверить обе TCP-идентичности и решения по двум GET на соответствующем L7-узле с журналом billing.",
+              "text": "В Istio без sidecar TCP к billing-tcp идёт напрямую между ztunnel, HTTP решает waypoint billing. В Linkerd TCP идёт между прокси Pod, HTTP решает входящий прокси billing. Сверить оба TCP-удостоверения и каждое решение по GET с журналом billing.",
               "correct": true,
               "sections": {
-                "explanation": "У Istio ambient ztunnel обеспечивает workload mTLS, а waypoint даёт L7 при фактическом прохождении трафика через него. У Linkerd внедрённые прокси обеспечивают защищённый TCP, а входящий прокси применяет политику HTTPRoute и AuthorizationPolicy для нужной идентичности. У остальных маршрутов не должно быть разрешающей политики.",
-                "example": "В каждом опыте на TCP-порту сравните стороны защищённого обмена с ожидаемыми ServiceAccount orders и billing. Пошлите два GET с разными ID. Для /summary ожидаются разрешение, запись в billing и 200. Для /details ожидается отказ прокси и отсутствие записи у приложения. В Istio найдите решения на waypoint Service, в Linkerd на входящем прокси billing.",
+                "explanation": "У Istio ambient ztunnel выбирает waypoint по исходному назначению. У Service billing-tcp нет собственного или унаследованного waypoint, поэтому ztunnel устанавливают прямой mTLS с удостоверениями workload orders и billing. HTTP к Service billing проходит через его waypoint, который применяет L7-политику. У Linkerd внедрённые прокси обеспечивают защищённый TCP. Для HTTP привяжите HTTPRoute к Server порта billing и разрешите нужные метод и путь для удостоверения orders через AuthorizationPolicy. Решение принимает входящий прокси billing. Проверьте, что другой политикой /details не разрешён.",
+                "example": "Откройте TCP-соединение к billing-tcp. В Istio подтвердите прямой mTLS между ztunnel, в Linkerd подтвердите mTLS между прокси Pod. В каждом обмене сверьте оба удостоверения с ServiceAccount orders и billing. Затем пошлите к billing два GET с разными ID. На waypoint Service billing в Istio и на входящем прокси billing в Linkerd найдите разрешение для /summary и отказ для /details. По тем же ID проверьте, что /summary дал запись в журнале billing и ответ 200, а /details до приложения не дошёл.",
                 "when_to_apply": "Сравнивайте только реально перехваченные порты и проверяйте, где наблюдается разрешение пути. В тестах аутентификации и авторизации полезно держать раздельные критерии успеха.",
                 "edge_cases": "Изменим только маршрут Istio HTTP так, что он не проходит waypoint. Защищённый L4 путь может сохраниться, однако его успешность уже не подтверждает требуемое решение L7.",
                 "related": "[Istio Ambient L7](https://istio.io/latest/docs/ambient/usage/l7-features/), [Linkerd 2.19 Authorization Policy](https://linkerd.io/2.19/features/server-policy/). Требование mTLS защищает соединение, а HTTP-политика определяет допустимое действие."
@@ -2556,7 +2556,7 @@
             {
               "order": 2,
               "label": "C",
-              "text": "В Istio нужны Envoy sidecar в обоих Pod, Linkerd использует общий прокси Service без sidecar. HTTP решают Envoy billing и общий прокси; проверить обе TCP-идентичности и отказы двух маршрутов по их трассам.",
+              "text": "В Istio нужны Envoy sidecar в обоих Pod, в Linkerd используется общий прокси Service без sidecar. HTTP решают Envoy billing и общий прокси. Сверить оба TCP-удостоверения и каждое решение по GET у этих прокси с журналом billing.",
               "correct": false,
               "sections": {
                 "what_actually": "Istio ambient может обойтись без Envoy в каждом Pod, но для L7 добавляет waypoint. Linkerd 2.19 в этом опыте использует внедрённые прокси обоих Pod.",
