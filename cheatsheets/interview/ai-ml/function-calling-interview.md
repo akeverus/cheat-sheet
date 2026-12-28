@@ -209,7 +209,7 @@ else:
 ## Q5. (!) OpenAI Tools API — структура запроса и ответа?
 
 ```text
-OpenAI POST /v1/chat/completions, GPT-5.6 Terra без reasoning. Объявляется пользовательский get_weather. Ответ завершился с finish_reason=tool_calls, id вызова call_abc123. Как передать описание функции, прочитать аргументы и связать ответ справочника с этим вызовом?
+OpenAI POST /v1/chat/completions, GPT-5.6 Terra без reasoning. Пользовательский get_weather работает в strict: true с parallel_tool_calls=false. Обязательны city и units. Вызов для Москвы содержит city="Moscow" и units="metric". Ответ завершился с finish_reason=tool_calls, id вызова call_abc123. Как передать описание функции, прочитать аргументы и связать ответ справочника с этим вызовом?
 ```
 
 В OpenAI Chat Completions API tools передаются массивом объектов `{type: "function", function: {...}}`, а ответ модели с вызовом приходит в `message.tool_calls` при `finish_reason: "tool_calls"`. Главная особенность, на которой спотыкаются - **аргументы приходят строкой**, а не объектом.
@@ -267,7 +267,7 @@ resp = client.chat.completions.create(
 }
 ```
 
-**Reply от приложения** добавляется в `messages` как:
+Приложение разбирает `json.loads(call.function.arguments)` и получает `{"city":"Moscow","units":"metric"}`. Объект только с `city` не пройдёт проверку этой схемы. Допустимое `"units":null` тоже требует присутствия ключа. После проверки имени, прав и аргументов приложение читает справочник и добавляет в `messages` вслед за сообщением ассистента результат вызова.
 
 ```python
 {"role": "tool", "tool_call_id": "call_abc123", "content": "{\"temp\": -3}"}
@@ -275,7 +275,7 @@ resp = client.chat.completions.create(
 
 Два момента, которые надо запомнить: `arguments` всегда **строка JSON** (нужен `json.loads`), а при `strict: True` OpenAI применяет поддерживаемую строгую схему; перед исполнением всё равно проверяют имя tool, полномочия и аргументы.
 
-В **Responses API v1** определение функции плоское, а вперёд передаётся `function_call_output`. Например, элемент `{"type":"function_call","id":"fc_1","call_id":"call_1","name":"get_weather","arguments":"{\"city\":\"Moscow\"}"}` получает `{"type":"function_call_output","call_id":"call_1","output":"{\"temp\":-3}"}`. В полном ручном цикле сохраняют нужные элементы `response.output`, включая возвращённые reasoning items у reasoning-моделей. При использовании `previous_response_id` вход строят по контракту хранения состояния Responses. [OpenAI Function calling](https://developers.openai.com/api/docs/guides/function-calling)
+В **Responses API v1** определение функции плоское, а вперёд передаётся `function_call_output`. Например, элемент `{"type":"function_call","id":"fc_1","call_id":"call_1","name":"get_weather","arguments":"{\"city\":\"Moscow\",\"units\":\"metric\"}"}` получает `{"type":"function_call_output","call_id":"call_1","output":"{\"temp\":-3}"}`. В полном ручном цикле сохраняют нужные элементы `response.output`, включая возвращённые reasoning items у reasoning-моделей. При использовании `previous_response_id` вход строят по контракту хранения состояния Responses. [OpenAI Function calling](https://developers.openai.com/api/docs/guides/function-calling)
 
 ## Q6. (!) Anthropic Tool Use API — структура?
 
@@ -438,10 +438,12 @@ def answer_weather(post):
 ## Q9. (!) Как описывается tool через JSON Schema?
 
 ```text
-Для локальной проверки на JSON Schema Draft 2020-12 нужны order_id и reason. Для reason разрешены только damaged и wrong_item. Поле amount необязательное, лишние ключи запрещены. Вызов с дополнительным debug должен отклоняться. Какие ключевые слова схемы задают эти правила?
+Для локальной проверки на JSON Schema Draft 2020-12 нужны строковые order_id и reason. Для reason разрешены только damaged и wrong_item. Поле amount необязательное, если передано, это неотрицательное число. Других полей нет, лишние ключи запрещены. Вызов с дополнительным debug должен отклоняться. Какие ключевые слова схемы задают эти правила?
 ```
 
-Tool описывается JSON Schema объекта-аргументов: в примере объект описан через `type`, `properties` и `required`. По сути это контракт, который читает и модель (чтобы понять, что писать в поля), и ваш код (чтобы валидировать пришедшее).
+В задаче `properties` описывает только `order_id`, `reason` и `amount`. В `required` входят первые два поля. Объект `{"order_id":"a1","reason":"damaged"}` проходит проверку, а добавление `"debug":true` нарушает `additionalProperties: false`. Пропущенное `amount` допустимо, явный `null` не является числом.
+
+**Расширенный пример.** В следующей версии контракта добавили необязательный флаг `partial`. Объект с `"partial":false` и двумя обязательными полями допустим здесь. В исходной задаче этот ключ был бы лишним.
 
 ```json
 {
@@ -471,7 +473,7 @@ Tool описывается JSON Schema объекта-аргументов: в 
 }
 ```
 
-**Что использовать активно** (каждый элемент напрямую улучшает попадание модели в формат):
+**Как читать ограничения схемы**
 - `enum` — закрытый список значений вместо free-form string. Без строгого режима это ограничение следует проверять в приложении.
 - `description` поясняет смысл поля модели и разработчику. Валидатор не проверяет текст описания. `default` аннотирует схему и сам по себе не вставляет пропущенное значение.
 - `required` — отделяет обязательные поля от опциональных. У OpenAI с `strict: true` **все** properties должны быть в `required`, а опциональность выражается через nullable: `["string", "null"]`.
@@ -700,30 +702,54 @@ Forced tool call (`tool_choice: required` или конкретный tool) пр
 ## Q16. (!) LangChain `bind_tools()` — что под капотом?
 
 ```text
-LangChain Python 1.x и совместимый ChatOpenAI. Python-функция get_weather имеет типизированные параметры и docstring. После llm.bind_tools([...]).invoke(...) возвращён AIMessage с предложенным вызовом, счётчик внутри get_weather равен нулю. Как получена схема и где происходит исполнение?
+LangChain Python, langchain-core 1.0.0, совместимый ChatOpenAI без агента. В начале счётчик входов в тело функции равен 0. Объявление инструмента:
+@tool
+def get_weather(city: str, units: str = "metric") -> str:
+    """Read a local temperature in degrees Celsius."""
+После llm.bind_tools([get_weather]).invoke("Погода в Москве?") в AIMessage.tool_calls один вызов с name="get_weather", id="c16", args={"city":"Moscow","units":"metric"}. Приложение дважды читает args. Имя, право и аргументы проверены, разрешено одно исполнение. В справочнике Moscow: -3 °C, SPb: 0 °C, других записей нет.
+Откуда берутся описание и схема? Когда изменится счётчик и как вернуть результат именно этого вызова?
 ```
 
-`bind_tools([...])` привязывает определения инструментов к модели. На вход можно передать функцию, класс Pydantic, `BaseTool` или готовый словарь со схемой. Если передана функция с аннотациями или `@tool`, адаптер может вывести описание и схему из её сигнатуры и docstring; для готового словаря выводить их заново не требуется. Поддерживаемые формы и параметры зависят от интеграции модели.
+`bind_tools` передаёт модели сведения об инструментах. Адаптер ChatOpenAI принимает в том числе функцию, класс Pydantic, `BaseTool` или готовый словарь. Декоратор `@tool` создаёт объект инструмента. В этом примере описание берётся из docstring, а имена полей, типы и значение по умолчанию для `units` задаёт сигнатура функции. Для готовой схемы повторно выводить поля из функции не требуется.
+
+Локально ответ адаптера можно воспроизвести через `AIMessage`. В рабочем цикле вместо создания `resp` вручную используют ответ `llm.bind_tools([get_weather]).invoke(...)`. Ниже обработан один проверенный вызов из условия.
 
 ```python
-from langchain_openai import ChatOpenAI
+from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import tool
+
+temperatures = {"Moscow": -3, "SPb": 0}
+executions = 0
 
 @tool
 def get_weather(city: str, units: str = "metric") -> str:
-    """Returns current weather for a city."""
-    return f"{-3 if city == 'Moscow' else 0}°C"
+    """Read a local temperature in degrees Celsius."""
+    global executions
+    executions += 1
+    if units != "metric":
+        return "Единицы не поддерживаются"
+    if city not in temperatures:
+        return "Нет данных"
+    return f"{temperatures[city]} °C"
 
-llm = ChatOpenAI(model="gpt-5.6-terra", reasoning_effort="none").bind_tools([get_weather])
-resp = llm.invoke("Погода в Москве?")
-# ChatOpenAI возвращает вызовы в resp.tool_calls, если модель их запросила
+resp = AIMessage(content="", tool_calls=[{
+    "type": "tool_call", "name": "get_weather", "id": "c16",
+    "args": {"city": "Moscow", "units": "metric"},
+}])
+call = resp.tool_calls[0]
+args = call["args"]
+print(call["args"], executions)
+result = get_weather.invoke(args)
+reply = ToolMessage(content=result, tool_call_id=call["id"])
+history = [resp, reply]
+print(executions, reply.tool_call_id, reply.content)
 ```
 
-В примере `@tool` использует docstring как описание, а аннотации — для схемы аргументов. `ChatOpenAI` передаёт tool в формате OpenAI и показывает распознанные вызовы в `AIMessage.tool_calls` с полями `name`, `args` и `id`. Другие интеграции могут поддерживать иной набор возможностей; перед миграцией проверяйте их `bind_tools` и формат ответа.
+Привязка к модели, получение предложения и оба чтения `args` оставляют счётчик на нуле. При `get_weather.invoke(args)` тело выполняется один раз. Второй `print` выводит `1 c16 -3 °C`. В историю после исходного сообщения модели попадает `ToolMessage` с тем же ID. При передаче полного `ToolCall` с типом `tool_call` и ID в `invoke` инструмент может сам вернуть `ToolMessage`. Тогда повторная упаковка не нужна.
 
-Сам `bind_tools` функции не исполняет. Цикл и исполнение обеспечивают, например, `ToolNode`, `create_agent` или код приложения.
+Для самопроверки замените город в фикстуре сначала на `SPb`, затем на `Kazan`. При каждом отдельном запуске будет одно исполнение. В первом случае справочник вернёт `0 °C`, во втором сообщит «Нет данных». Если вместо запуска инструмента повторно запросить только модель без агента, счётчик останется нулевым. Автоматическое исполнение можно поручить `ToolNode` или агенту `create_agent`.
 
-Для локального исполнения после проверки прав и параметров берут зарегистрированный обработчик и возвращают `ToolMessage` с соответствующим `tool_call_id`. [LangChain Models](https://docs.langchain.com/oss/python/langchain/models)
+[LangChain Models](https://docs.langchain.com/oss/python/langchain/models) · [ToolMessage](https://reference.langchain.com/python/langchain-core/messages/tool/ToolMessage)
 
 ## Q17. Что такое `FunctionTool` в LlamaIndex?
 
@@ -763,7 +789,7 @@ agent = ReActAgent(tools=[tool], llm=configured_llm)
 ## Q18. Как работает `tool({inputSchema, execute})` в Vercel AI SDK?
 
 ```text
-Vercel AI SDK 6.0. Вызов generateText получает инструмент getWeather с локальным execute. Модель запросила его на первом шаге. Нужно передать результат обратно модели и ограничиться пятью шагами генерации. Как связать входную схему, handler и остановку цикла?
+Vercel AI SDK 6.0. Вызов generateText получает инструмент getWeather с локальным execute. Допустимы только Moscow и SPb. На первом шаге модель запросила Moscow. Общий таймаут 5 секунд, среда поддерживает AbortSignal.timeout. Нужно передать результат обратно модели и ограничиться пятью шагами генерации. Как связать входную схему, handler и остановку цикла?
 ```
 
 Vercel AI SDK — TypeScript-первый подход, где ключевое отличие в том, что **`execute` живёт внутри самого tool**, и SDK может продолжать цикл по условию `stopWhen`. То есть вы не пишете dispatch вручную — описали схему и функцию исполнения, дальше `generateText` сам вызывает и подставляет результаты.
@@ -788,7 +814,7 @@ const result = await generateText({
 });
 ```
 
-Zod позволяет вывести тип аргумента `city` для `execute`. При вызове импортированный адаптер OpenAI здесь использует Responses API. Совместимость с моделью и строгой схемой зависит от адаптера провайдера.
+Zod ограничивает `city` двумя значениями и позволяет вывести тип аргумента для `execute`. Если подать `Kazan`, проверка входа не пропустит его в `execute`. При замене `z.enum` на `z.string()` тот же обработчик ошибочно вернул бы температуру Петербурга для любого другого города. При вызове импортированный адаптер OpenAI здесь использует Responses API. Совместимость с моделью и строгой схемой зависит от адаптера провайдера.
 
 В AI SDK 6.0 `stepCountIs(5)` ограничивает шаги генерации. Один шаг может выполнить несколько вызовов, поэтому лимит действий, подтверждение и дедлайн задаются отдельно. Остановка на пределе не гарантирует финальный текст. В среде с поддержкой `AbortSignal.timeout` сигнал отмены сработает через пять секунд. Если вместо локального справочника `execute` читает данные через `fetch`, примите `{ abortSignal }` вторым аргументом `execute` и передайте `{ signal: abortSignal }` в `fetch`. Для операции без поддержки отмены задайте собственный таймаут. В примере локальный handler возвращает `{tempC: -3}` для Москвы. [AI SDK 6.0 Migration](https://ai-sdk.dev/docs/migration-guides/migration-guide-6-0) · [Tool Calling](https://ai-sdk.dev/docs/ai-sdk-core/tools-and-tool-calling)
 
@@ -1146,9 +1172,17 @@ Tool-runtime в проде — это, по сути, шлюз, через ко�
 ## Q30. Связывание tools с реальным кодом — dispatch в Python / Zod в TS?
 
 ```text
-Python с Pydantic 2 или TypeScript с Zod 4. В реестре только read_order. Диспетчер принимает ровно одно поле order_id. Оно должно быть строкой уже в исходном разобранном JSON. До поиска заказа обязательна проверка типа, приведение и нормализация запрещены.
-Из доверенной сессии берут тенант, пользователя и право на функцию. Читать можно только собственный заказ в своём тенанте. В tenant-a заказы "31" и "o-31" принадлежат u-1. У u-1 и u-2 есть право на функцию, если не указано иное.
-Сравните для u-1 неизвестное имя с ID "31" и read_order с ID 31 и "31". Затем проверьте read_order с "o-31" для u-1, u-2 и u-1 без права на функцию. В каких случаях начнётся поиск и кто получит статус?
+Python с Pydantic 2 или TypeScript с Zod 4. Один поиск означает одно обращение к справочнику заказов, даже если статус не выдан. Обращения к реестру функций не считаются.
+Диспетчер последовательно проверяет имя в реестре (только read_order), право на функцию из доверенной сессии и аргументы. При первой ошибке он останавливается. Требуется ровно одно поле order_id строкового типа в исходном разобранном JSON, без приведения и нормализации.
+Затем по тенанту из сессии и ID ищут запись и сверяют владельца с пользователем сессии. Статус доступен только владельцу. Все сессии относятся к tenant-a, оба заказа "31" и "o-31" принадлежат u-1.
+№  Пользователь  Право  Имя         order_id
+1  u-1           да     unknown     "31"
+2  u-1           да     read_order  31
+3  u-1           да     read_order  "31"
+4  u-1           да     read_order  "o-31"
+5  u-2           да     read_order  "o-31"
+6  u-1           нет    read_order  "o-31"
+Для каждой попытки определите, состоится ли поиск и будет ли выдан статус.
 ```
 
 Приложение сопоставляет имя с обработчиком из явного реестра, проверяет разрешение на функцию и валидирует аргументы. Для двух функций подходит `if/elif` с теми же проверками. Чтение записи ограничено тенантом и владельцем из доверенной сессии.
@@ -1224,7 +1258,18 @@ function dispatch(session: Session, name: string, raw: unknown) {
 }
 ```
 
-Для самопроверки посчитайте обращения к справочнику. Из шести попыток поиск начнётся трижды. Владелец прочитает оба строковых ID, а для `u-2` поиск завершится без выдачи статуса. Если принять число через `z.coerce.string()` или включить `coerce_numbers_to_str=True` в нестрогом режиме Pydantic 2, появится четвёртое чтение. Такое преобразование уместно только при другом входном контракте. [Pydantic ConfigDict](https://docs.pydantic.dev/latest/api/config/#pydantic.config.ConfigDict.coerce_numbers_to_str) · [Zod coercion](https://zod.dev/api#coercion)
+| Попытка | Поиск | Результат | Что определило результат |
+|---|---|---|---|
+| 1 | Нет | `tool_not_allowed` | Имя отсутствует в реестре |
+| 2 | Нет | `invalid_args` | Число вместо строки |
+| 3 | Да | `ready` | Строка `"31"`, владелец совпал |
+| 4 | Да | `ready` | Строка `"o-31"`, владелец совпал |
+| 5 | Да | `not_found` | Запись найдена, но принадлежит другому пользователю |
+| 6 | Нет | `tool_not_allowed` | Право на функцию отсутствует |
+
+Итого три поиска и две выдачи. Если отозвать у `u-2` только право на функцию, в пятой попытке отказ произойдёт до чтения. Поисков останется два, число выданных статусов не изменится. Если же в исходном сценарии перенести проверку права за чтение, шестая попытка добавит поиск, хотя статус по-прежнему не выдадут.
+
+Если принять число через `z.coerce.string()` или включить `coerce_numbers_to_str=True` в нестрогом режиме Pydantic 2, появится четвёртое чтение. Такое преобразование уместно только при другом входном контракте. [Pydantic ConfigDict](https://docs.pydantic.dev/latest/api/config/#pydantic.config.ConfigDict.coerce_numbers_to_str) · [Zod coercion](https://zod.dev/api#coercion)
 
 Адаптер провайдера связывает ответ с исходным ID вызова. При конкурентном запуске сохраняйте ID рядом с каждым результатом, в том числе с ожидаемой ошибкой. Полезные поля аудита включают имя функции, ID вызова, безопасный статус, длительность и решение по доступу. В учебных версиях один обработчик, нет сетевого доступа и используются вымышленные записи.
 
