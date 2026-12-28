@@ -21,7 +21,7 @@ updated: "2026-11-05"
 
 Практичные вопросы и ответы по `gRPC`: определение сервисов через `Protocol Buffers`, типы вызовов, streaming, интерсепторы, обработка ошибок, безопасность, интеграция со `Spring Boot` и сравнение с `REST`.
 
-**`gRPC`** (gRPC Remote Procedure Call) — высокопроизводительный фреймворк удалённых вызовов процедур, разработанный Google. Использует `HTTP/2` для транспорта и `Protocol Buffers` для сериализации, что обеспечивает компактность данных и низкую задержку. Широко применяется в микросервисных архитектурах для межсервисного взаимодействия.
+`gRPC` (gRPC Remote Procedure Call) представляет собой высокопроизводительный фреймворк удалённых вызовов процедур, разработанный Google. Использует `HTTP/2` для транспорта и `Protocol Buffers` для сериализации, чтобы типизированные клиенты и серверы обменивались сообщениями по общему контракту. Широко применяется в микросервисных архитектурах для межсервисного взаимодействия.
 
 ## Полезные ссылки
 
@@ -58,7 +58,7 @@ updated: "2026-11-05"
 **Архитектура и транспорт**
 - [Q10. Почему gRPC использует HTTP/2 и какие преимущества это даёт?](#q10)
 - [Q11. Как работает мультиплексирование в HTTP/2 и как gRPC его использует?](#q11)
-- [Q12. Какова архитектура gRPC приложения?](#q12)
+- [Q12. В каком порядке grpc-java 1.83.1 вызывает interceptCall, разбирает unary-сообщение и передаёт его в Listener.onMessage?](#q12)
 
 **Interceptors и Metadata**
 - [Q13. Что такое Interceptors в gRPC и зачем они нужны?](#q13)
@@ -66,7 +66,7 @@ updated: "2026-11-05"
 
 **Обработка ошибок**
 - [Q15. Как устроена обработка ошибок в gRPC?](#q15)
-- [Q16. Какие стандартные Status Codes существуют в gRPC?](#q16)
+- [Q16. Сколько стандартных кодов gRPC и какие статусы соответствуют отсутствию подтверждённой личности и отказу в доступе уже аутентифицированному клиенту?](#q16)
 
 **Deadlines, Timeouts и надёжность**
 - [Q17. Как работают Deadlines и Timeouts в gRPC?](#q17)
@@ -108,7 +108,7 @@ updated: "2026-11-05"
 - [Q37. Как настроить gRPC load balancing в Kubernetes?](#q37)
 - [Q38. Как реализовать retry policy в gRPC через ServiceConfig?](#q38)
 - [Q39. Как интегрировать gRPC с Spring Boot через grpc-spring-boot-starter?](#q39)
-- [Q40. Что такое transcoding gRPC ↔ REST через google.api.http аннотации?](#q40)
+- [Q40. Какие RPC и значения полей получит сервер при трёх HTTP-запросах к контракту с google.api.http?](#q40)
 
 ---
 
@@ -118,7 +118,7 @@ updated: "2026-11-05"
 
 `gRPC` (gRPC Remote Procedure Call) — высокопроизводительный open-source фреймворк удалённых вызовов процедур от Google, переданный в `CNCF`. Идея проста: вы описываете сервис в `.proto`-файле, а вызов удалённого метода выглядит для кода как обычный локальный вызов функции — сериализацию, транспорт и десериализацию gRPC берёт на себя.
 
-В основе три кита: транспорт `HTTP/2`, бинарная сериализация `Protocol Buffers` и контракт-first подход через `.proto`. Именно из этой комбинации вытекают все его свойства — компактность, низкая задержка и строгая типизация.
+В основе три кита: транспорт `HTTP/2`, бинарная сериализация `Protocol Buffers` и контракт-first подход через `.proto`. Схема задаёт типы, Protobuf кодирует сообщения без имён полей, а HTTP/2 позволяет вести несколько потоков в одном соединении.
 
 **Ключевые характеристики:**
 
@@ -133,11 +133,11 @@ updated: "2026-11-05"
 
 | Проблема | Решение в gRPC |
 |----------|----------------|
-| Большой overhead JSON/XML | Бинарная сериализация protobuf (до 10x компактнее) |
+| Накладные расходы представления | Бинарный Protobuf передаёт номера полей вместо имён. Размер зависит от данных и сжатия. |
 | Отсутствие строгого контракта в REST | `.proto` файл как единый источник правды |
-| Нет streaming в HTTP/1.1 | Четыре типа RPC включая bidirectional streaming |
+| Разные направления и кардинальности обмена | Четыре типа RPC, включая двунаправленный поток. HTTP/1.1 тоже допускает потоковую передачу тела, например с chunked coding. |
 | Ручное написание клиентов | Автогенерация стабов для любого языка |
-| Head-of-line blocking | Мультиплексирование `HTTP/2` |
+| Ожидание ответа на предыдущий запрос в HTTP/1.1 pipelining | Мультиплексирование HTTP/2 позволяет перемежать кадры разных ответов. Упорядоченная доставка TCP остаётся общей для соединения. |
 
 **На собеседовании важно подчеркнуть:** gRPC создан под межсервисное взаимодействие внутри микросервисной архитектуры — там, где важны производительность и строгий контракт между командами. А вот для публичных API чаще берут REST: он нативно работает в браузере, а gRPC требует прокси (gRPC-Web) и хуже поддаётся отладке «руками».
 
@@ -147,7 +147,7 @@ updated: "2026-11-05"
 
 `Protocol Buffers` (protobuf) — механизм сериализации структурированных данных от Google, не привязанный к языку или платформе. В gRPC он играет сразу две роли: служит языком описания контракта (IDL — Interface Definition Language) и форматом, в котором данные летят по сети.
 
-**Зачем они нужны.** protobuf решает две задачи разом. Во-первых, даёт единый строгий контракт: схема в `.proto` описывает структуру сообщений и из неё генерируется код для любого языка, поэтому клиент и сервер физически не могут разойтись в форматах. Во-вторых, сериализует данные в компактный бинарный вид — без имён полей, без кавычек и скобок, как в JSON. За счёт этого payload меньше, а парсинг быстрее.
+**Зачем они нужны.** Схема `.proto` задаёт структуру сообщений и служит входом для генераторов типов. Клиент и сервер могут использовать разные версии схемы, поэтому её эволюция требует правил совместимости. В бинарном представлении передаются теги с номерами полей и значения. Сравнение размера и времени кодирования с JSON зависит от данных, библиотек и настроек сжатия.
 
 **Пример `.proto` файла:**
 
@@ -185,11 +185,10 @@ message GetUserResponse {
 
 **Ключевые особенности proto3:**
 
-- Каждое поле имеет **уникальный номер** (field number), и именно он, а не имя поля, записывается в бинарный поток. Это ключевой факт: благодаря ему поле можно безболезненно переименовать, а имена не занимают места в payload.
-- Поля с номерами 1–15 кодируют tag одним байтом, 16+ — двумя. Поэтому самые частые поля держат в диапазоне 1–15.
-- Значения по умолчанию заданы неявно: `0` для чисел, пустая строка, `false`, пустой список. В proto3 такие поля просто не сериализуются (экономия места), а на приёме подставляется дефолт.
-- Поддержка `oneof` (взаимоисключающие поля), `map`, `Any` и well-known types вроде `Timestamp`.
-- Бинарный формат компактнее JSON на 60–80% и сериализуется/десериализуется в 3–10 раз быстрее.
+- Номер поля уникален в пределах сообщения и входит в бинарный тег вместе с wire type. Переименование с сохранением номера и типа совместимо с бинарным форматом. Влияние на ProtoJSON и сгенерированный API проверяют отдельно.
+- Теги полей 1–15 занимают один байт, 16–2047 два байта, а с 2048 начинаются трёхбайтовые теги. Например, `GetUserRequest{id: 7}` кодируется как `08 07`.
+- Скаляр с implicit presence и значением по умолчанию опускается при сериализации. Поле с explicit presence сериализуется, если его явно установили, даже в значение по умолчанию. В примере отсутствие `bio` не добавляет байтов, а установленное `bio = ""` добавляет `32 00`. В Java эти состояния различает `hasBio()`. Для пустых `repeated` и `map` записей нет.
+- Protobuf поддерживает `oneof`, `map`, `Any` и well-known types, например `Timestamp`. [Бинарное кодирование](https://protobuf.dev/programming-guides/encoding/) · [Field presence](https://protobuf.dev/programming-guides/field_presence/)
 
 **Типы данных protobuf:**
 
@@ -218,16 +217,12 @@ option java_multiple_files = true;
 option java_package = "com.example.grpc.user";
 
 service UserService {
-  // Unary RPC — один запрос, один ответ
   rpc GetUser (GetUserRequest) returns (GetUserResponse);
 
-  // Server Streaming — один запрос, поток ответов
   rpc ListUsers (ListUsersRequest) returns (stream UserResponse);
 
-  // Client Streaming — поток запросов, один ответ
   rpc UploadUsers (stream UploadUserRequest) returns (UploadUsersResponse);
 
-  // Bidirectional Streaming — поток в обе стороны
   rpc ChatUsers (stream ChatMessage) returns (stream ChatMessage);
 }
 ```
@@ -243,7 +238,8 @@ service UserService {
 - `UserServiceGrpc` — базовый класс с серверным стабом (`UserServiceImplBase`)
 - `UserServiceGrpc.UserServiceBlockingStub` — синхронный клиентский стаб
 - `UserServiceGrpc.UserServiceStub` — асинхронный клиентский стаб
-- `UserServiceGrpc.UserServiceFutureStub` — стаб на основе `ListenableFuture`
+- `UserServiceGrpc.UserServiceFutureStub` возвращает `ListenableFuture` для unary
+- В grpc-java 1.83.1 генератор также выпускает `UserServiceGrpc.UserServiceBlockingV2Stub` и фабрику `newBlockingV2Stub(channel)`. [Генератор grpc-java 1.83.1](https://github.com/grpc/grpc-java/blob/v1.83.1/compiler/src/java_plugin/cpp/java_generator.cpp)
 
 <a id="q4"></a>
 
@@ -344,13 +340,15 @@ GetUserResponse response = blockingStub.getUser(
 channel.shutdown().awaitTermination(5, TimeUnit.SECONDS);
 ```
 
-**Типы стабов:**
+**Типы стабов.** Строка `BlockingStub` относится к обычному синхронному стабу.
 
 | Тип стаба | Unary | Server Streaming | Client Streaming | Bidi |
 |-----------|-------|-----------------|-----------------|------|
 | `BlockingStub` | да | да (Iterator) | нет | нет |
 | `Stub` (async) | да | да | да | да |
 | `FutureStub` | да | нет | нет | нет |
+
+В grpc-java 1.83.1 отдельный `BlockingV2Stub` поддерживает также client streaming и bidirectional streaming через блокирующий потоковый API. [Генератор grpc-java 1.83.1](https://github.com/grpc/grpc-java/blob/v1.83.1/compiler/src/java_plugin/cpp/java_generator.cpp)
 
 **Важно:** `Channel` потокобезопасен и должен переиспользоваться. Создание нового канала на каждый запрос — антипаттерн.
 
@@ -440,40 +438,72 @@ message StockPrice {
 }
 ```
 
-**Серверная реализация:**
+**Серверная реализация.** Учебная подписка отправляет до пяти снимков цены. Если транспорт сейчас не готов, тик пропускается. Общий `ScheduledExecutorService scheduler` создаёт и закрывает приложение. `getLatestPrice` здесь читает локальный снимок цены без блокирующего I/O.
 
 ```java
-public class StockServiceImpl extends StockServiceGrpc.StockServiceImplBase {
+@Override
+public void watchStock(StockRequest request,
+                       StreamObserver<StockPrice> responseObserver) {
+    var output = (ServerCallStreamObserver<StockPrice>) responseObserver;
+    String symbol = request.getSymbol();
 
-    @Override
-    public void watchStock(StockRequest request,
-                           StreamObserver<StockPrice> responseObserver) {
-        String symbol = request.getSymbol();
+    class Subscription {
+        private ScheduledFuture<?> task;
+        private int sent;
+        private boolean stopped;
 
-        // Эмуляция потока обновлений цен
-        ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor();
-        executor.scheduleAtFixedRate(() -> {
+        synchronized void start() {
+            if (!stopped && !output.isCancelled()) {
+                task = scheduler.scheduleWithFixedDelay(
+                    this::tick, 0, 1, TimeUnit.SECONDS);
+            }
+        }
+
+        synchronized void stop() {
+            stopped = true;
+            if (task != null) {
+                task.cancel(false);
+            }
+        }
+
+        private synchronized void tick() {
+            if (stopped || output.isCancelled()) {
+                stop();
+                return;
+            }
+            if (!output.isReady()) {
+                return;
+            }
+
             StockPrice price = StockPrice.newBuilder()
                 .setSymbol(symbol)
                 .setPrice(getLatestPrice(symbol))
                 .setTimestamp(System.currentTimeMillis())
                 .build();
+            if (output.isCancelled()) {
+                stop();
+                return;
+            }
 
-            responseObserver.onNext(price);    // отправить сообщение
-        }, 0, 1, TimeUnit.SECONDS);
-
-        // При отмене клиентом — остановить executor
-        Context.current().addListener(context -> {
-            executor.shutdown();
-            responseObserver.onCompleted();    // завершить поток
-        }, MoreExecutors.directExecutor());
+            output.onNext(price);
+            if (++sent == 5) {
+                stop();
+                if (!output.isCancelled()) {
+                    output.onCompleted();
+                }
+            }
+        }
     }
+
+    Subscription subscription = new Subscription();
+    output.setOnCancelHandler(subscription::stop);
+    subscription.start();
 }
 ```
 
-**Нюанс:** пример учебный, и в продакшен его переносить as-is нельзя — у него два слабых места. Во-первых, `onNext()` зовётся по таймеру без проверки готовности потока: в grpc-java `onNext()` не блокируется, и если клиент читает медленнее, чем сервер пишет, сообщения копятся в очереди gRPC без ограничения. Во-вторых, `onCompleted()` здесь вызывается в листенере отмены, то есть уже **после** того, как клиент отменил вызов: завершать отменённый stream бессмысленно (ответ клиенту всё равно не уйдёт), а попытка `onNext()` по отменённому вызову бросит `StatusRuntimeException`. Правильная реакция на отмену — просто освободить ресурсы (остановить executor), а саму отмену удобнее ловить через `setOnCancelHandler()`.
+Все вызовы observer сериализованы тиком одной подписки. Отмена прекращает источник и освобождает задачу, а `onCompleted()` относится к нормальному окончанию. Транспорт может отменить вызов одновременно с уже начатым тиком. В grpc-java 1.83.1 `onNext()` для server streaming может бросить `CANCELLED`, когда observer уже отметил отмену и обработчик `setOnCancelHandler()` не был зарегистрирован. При зарегистрированном обработчике остановкой занимается приложение. [ServerCalls 1.83.1](https://github.com/grpc/grpc-java/blob/v1.83.1/stub/src/main/java/io/grpc/stub/ServerCalls.java) · [StreamObserver 1.83.1](https://github.com/grpc/grpc-java/blob/v1.83.1/stub/src/main/java/io/grpc/stub/StreamObserver.java)
 
-**Backpressure (application-level flow control).** `HTTP/2` даёт транспортный flow control, но он лишь притормаживает отправку байтов в сокет — сообщения, уже переданные в `onNext()`, буферизуются в памяти процесса, и при быстром продюсере и медленном потребителе это прямой путь к OOM. Рабочий паттерн в grpc-java: привести `responseObserver` к `ServerCallStreamObserver`, писать только пока `isReady()` возвращает `true`, а продолжение отправки вешать на колбэк `setOnReadyHandler()` — он сработает, когда транспорт снова готов принимать данные. Для входящих потоков (client/bidirectional streaming, см. Q8–Q9) есть зеркальный механизм: `disableAutoRequest()` отключает автоматический запрос следующих сообщений, и сервер сам вызывает `request(n)`, когда обработал текущие, — иначе входящие сообщения точно так же накапливаются быстрее, чем потребляются.
+**Flow control.** `isReady()` подсказывает, можно ли писать без чрезмерной буферизации. Для источника, который нужно возобновлять сразу, применяют `setOnReadyHandler()` с повторной проверкой `isReady()` и сериализацией вызовов observer. Для входящего потока (Q8–Q9) `disableAutoRequest()` отключает автоматическую выдачу разрешений на доставку. Сервер начинает с `request(1)` и запрашивает следующую порцию, когда готов её обработать. [gRPC Flow Control](https://grpc.io/docs/guides/flow-control/)
 
 **Клиент (blocking):**
 
@@ -502,21 +532,33 @@ service FileService {
 }
 ```
 
-**Серверная реализация:**
+**Серверная реализация.** В учебном примере файл полностью буферизуется и ограничен 1 МиБ на вызов. Для больших файлов пишут порциями во временное хранилище с квотой, подтверждают сохранение после half-close и удаляют неполную запись при отказе.
 
 ```java
 @Override
 public StreamObserver<FileChunk> uploadFile(
         StreamObserver<UploadStatus> responseObserver) {
 
+    final int maxBytes = 1024 * 1024;
     return new StreamObserver<FileChunk>() {
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-        int chunkCount = 0;
+        long chunkCount = 0;
+        boolean rejected;
 
         @Override
         public void onNext(FileChunk chunk) {
-            buffer.write(chunk.getData().toByteArray(), 0,
-                         chunk.getData().size());
+            if (rejected) {
+                return;
+            }
+            if (chunk.getData().size() > maxBytes - buffer.size()) {
+                rejected = true;
+                buffer.reset();
+                responseObserver.onError(Status.RESOURCE_EXHAUSTED
+                    .withDescription("Upload limit: 1 MiB")
+                    .asRuntimeException());
+                return;
+            }
+            buffer.writeBytes(chunk.getData().toByteArray());
             chunkCount++;
         }
 
@@ -527,7 +569,9 @@ public StreamObserver<FileChunk> uploadFile(
 
         @Override
         public void onCompleted() {
-            // Все чанки получены — сохраняем файл
+            if (rejected) {
+                return;
+            }
             saveFile(buffer.toByteArray());
             responseObserver.onNext(UploadStatus.newBuilder()
                 .setSuccess(true)
@@ -553,12 +597,18 @@ StreamObserver<UploadStatus> responseObserver = new StreamObserver<>() {
     public void onCompleted() { /* завершение */ }
 };
 
+int maxBytes = 1024 * 1024;
+byte[] fileData;
+try (InputStream input = Files.newInputStream(Path.of("example.bin"))) {
+    fileData = input.readNBytes(maxBytes + 1);
+}
+if (fileData.length > maxBytes) {
+    throw new IllegalArgumentException("Upload limit: 1 MiB");
+}
+
 StreamObserver<FileChunk> requestObserver =
     asyncStub.uploadFile(responseObserver);
-
-// Отправляем файл по частям
-byte[] fileData = Files.readAllBytes(Path.of("large-file.bin"));
-int chunkSize = 64 * 1024; // 64 KB
+int chunkSize = 64 * 1024;
 for (int i = 0; i < fileData.length; i += chunkSize) {
     int end = Math.min(i + chunkSize, fileData.length);
     requestObserver.onNext(FileChunk.newBuilder()
@@ -620,8 +670,8 @@ public StreamObserver<ChatMessage> chat(
 **1. Мультиплексирование:**
 Несколько RPC-вызовов идут параллельно по одному TCP-соединению, каждый в своём stream. В `HTTP/1.1` для параллелизма приходилось открывать отдельные соединения — это решало проблему head-of-line blocking ценой накладных расходов на каждое подключение.
 
-**2. Бинарный фрейминг:**
-`HTTP/2` передаёт данные в бинарных фреймах, а не текстовых. Это эффективнее для парсинга и уменьшает overhead.
+**2. Бинарный фрейминг.**
+У кадра HTTP/2 есть тип, длина и идентификатор потока. Упаковка Protobuf-сообщений относится к формату gRPC поверх этих кадров.
 
 **3. Сжатие заголовков (HPACK):**
 Заголовки сжимаются и дедуплицируются между запросами, экономя трафик.
@@ -642,45 +692,42 @@ graph LR
     subgraph "HTTP/2"
         C2[Клиент] -->|Одно соединение| MUX[Мультиплексор]
         MUX --> S1[Stream 1]
-        MUX --> S2[Stream 2]
-        MUX --> S3[Stream 3]
+        MUX --> S2[Stream 3]
+        MUX --> S3[Stream 5]
     end
 ```
 
-**Производительность gRPC vs REST:**
-- Payload: на 60-80% компактнее благодаря protobuf
-- Latency: до 7-10x ниже в high-throughput сценариях
-- Пропускная способность: значительно выше при множественных параллельных вызовах
+**Производительность.** Отдельно измеряйте кодирование сообщений, размер тела и заголовков, повторное использование соединений и задержку при заданном параллелизме. REST API тоже может использовать HTTP/2. [RFC 9113](https://www.rfc-editor.org/rfc/rfc9113.html)
 
 <a id="q11"></a>
 
 ## Q11. Как работает мультиплексирование в HTTP/2 и как gRPC его использует?
 
-Мультиплексирование — это разделение одного TCP-соединения на множество независимых логических потоков (**stream**). Каждый stream — это самостоятельный двунаправленный канал фреймов со своим идентификатором, и фреймы разных stream-ов свободно перемежаются в одном соединении. gRPC ложится на эту модель буквально один-в-один: один RPC = один stream.
+При мультиплексировании одно TCP-соединение несёт несколько логических потоков. Каждый поток двунаправленный и имеет собственный идентификатор. Фреймы разных потоков могут чередоваться. Одна попытка RPC использует один HTTP/2 stream. Повтор открывает новый stream.
 
 **Как gRPC использует мультиплексирование:**
 
 - Один `ManagedChannel` = одно (или несколько) TCP-соединение
 - Каждый RPC-вызов — отдельный `HTTP/2` stream
-- Stream-ы не блокируют друг друга (нет head-of-line blocking на уровне HTTP)
-- Клиент может делать тысячи параллельных RPC через один канал
+- Фреймы разных потоков могут чередоваться. Общий TCP и окно flow control соединения влияют сразу на несколько потоков.
+- Peer ограничивает число одновременно открытых потоков на соединении через `SETTINGS_MAX_CONCURRENT_STREAMS`. При исчерпании лимита новые вызовы могут ждать свободного потока. [RFC 9113 § 5.1.2](https://www.rfc-editor.org/rfc/rfc9113.html#section-5.1.2)
 
-**Конфигурация в Java:**
+**Конфигурация в Java.** В примере сервер и посредники разрешают клиенту keepalive PING каждые 60 секунд для активных вызовов. Согласуйте интервал с владельцем сервера. При слишком частых PING сервер может ответить `GOAWAY` с `too_many_pings`. [gRPC Keepalive](https://grpc.io/docs/guides/keepalive/)
 
 ```java
 ManagedChannel channel = ManagedChannelBuilder
     .forAddress("service.example.com", 443)
     .maxInboundMessageSize(16 * 1024 * 1024)  // 16 MB
-    .keepAliveTime(30, TimeUnit.SECONDS)
+    .keepAliveTime(60, TimeUnit.SECONDS)
     .keepAliveTimeout(5, TimeUnit.SECONDS)
     .build();
 ```
 
-**Важно:** хотя head-of-line blocking отсутствует на уровне HTTP/2, он остаётся на уровне TCP. При потере пакета все stream-ы в одном соединении ждут ретрансмиссии. Это одна из мотиваций для `HTTP/3` (QUIC).
+**Важно:** хотя head-of-line blocking отсутствует на уровне HTTP/2, он остаётся на уровне TCP. При потере TCP-сегмента доставка байтов после пробела ждёт его восстановления, даже если эти байты принадлежат другому потоку. Это одна из мотиваций для `HTTP/3` (QUIC).
 
 <a id="q12"></a>
 
-## Q12. Какова архитектура gRPC приложения?
+## Q12. В каком порядке grpc-java 1.83.1 вызывает interceptCall, разбирает unary-сообщение и передаёт его в Listener.onMessage?
 
 Рассмотрим unary-вызов в grpc-java 1.83.1. Клиент отправляет метаданные и сообщение Protobuf по HTTP/2. В серверном интерсепторе нужно проверить метаданные, а обработчику нужно разобранное сообщение. В каком порядке происходят запуск интерсептора, разбор сообщения и передача его слушателю?
 
@@ -846,7 +893,7 @@ Metadata активно используется для передачи trace-i
 
 В gRPC ошибка — это не исключение в привычном смысле, а объект `Status`: числовой **код** из фиксированного набора плюс опциональное текстовое **описание**. Сервер не «бросает» ошибку клиенту произвольно, а завершает вызов конкретным статусом через `responseObserver.onError(...)`. На клиенте этот статус прилетает как `StatusRuntimeException`.
 
-Отличие от HTTP важно понимать: gRPC использует **собственный** набор кодов (`NOT_FOUND`, `UNAVAILABLE`, …), а не HTTP-статусы. HTTP/2 на транспорте почти всегда отдаёт `200 OK` — реальный результат вызова лежит в gRPC-статусе, который передаётся в trailing metadata.
+Штатный ответ gRPC over HTTP/2 несёт `:status 200` и отдельный результат RPC в `grpc-status`. При обычном ответе статус приходит в завершающих заголовках. При `Trailers-Only` он находится в единственном завершающем блоке заголовков без DATA. Если посредник вернул HTTP-ошибку без `grpc-status`, клиент применяет таблицу соответствия. Например, HTTP 503 в этом случае становится `UNAVAILABLE`. [gRPC over HTTP/2](https://github.com/grpc/grpc/blob/master/doc/PROTOCOL-HTTP2.md) · [HTTP to gRPC Status Mapping](https://grpc.github.io/grpc/core/md_doc_http-grpc-status-mapping.html)
 
 **Отправка ошибки на сервере:**
 
@@ -916,7 +963,7 @@ try {
 
 <a id="q16"></a>
 
-## Q16. Какие стандартные Status Codes существуют в gRPC?
+## Q16. Сколько стандартных кодов gRPC и какие статусы соответствуют отсутствию подтверждённой личности и отказу в доступе уже аутентифицированному клиенту?
 
 gRPC определяет 17 стандартных кодов в `io.grpc.Status.Code` — единый словарь ошибок для всех языков. Знать их полезно не для зубрёжки, а чтобы корректно реагировать на клиенте: одни коды стоит ретраить, другие — нет (см. Q18). Ниже — полный список с HTTP-аналогами для интуиции:
 
@@ -1067,36 +1114,56 @@ graph LR
 
 `NameResolver` — компонент, превращающий логическое имя сервиса (`user-service`) в конкретный список адресов backend-ов. Это первый шаг любой client-side балансировки: сначала резолвер находит, куда вообще можно слать запрос, и только потом load balancer выбирает один адрес из списка. По сути это и есть встроенный в gRPC механизм service discovery, а схема в target (`dns:///`, `xds:///`) выбирает конкретный резолвер.
 
-**Встроенные резолверы:**
-- `dns:///` — стандартный DNS-резолвер (по умолчанию)
-- `static:///` — статический список адресов
-- `xds:///` — интеграция с xDS (Envoy, Istio)
+```text
+Target A: dns:///user-service.default.svc.cluster.local:9090
+Target B: consul:///user-service
+Какой компонент получает адреса по каждому target и кто выбирает адрес для RPC?
+```
+
+**Резолверы в grpc-java.** DNS входит в базовую реализацию. Схема `xds:///` доступна с модулем `grpc-xds`. Для Consul нужен свой провайдер. [Custom Name Resolution](https://grpc.io/docs/guides/custom-name-resolution/)
 
 ```java
-// DNS-based service discovery
 ManagedChannel channel = ManagedChannelBuilder
     .forTarget("dns:///user-service.default.svc.cluster.local:9090")
     .defaultLoadBalancingPolicy("round_robin")
     .build();
 ```
 
-**Кастомный resolver** — можно написать для интеграции с `Consul`, `Eureka`, `ZooKeeper`:
+Для `consul:///user-service` имя лежит в `URI.getPath()`, а `getAuthority()` возвращает `null`. Ниже провайдер принимает только цели вида `consul:///<имя>`. Принимаем, что `ConsulNameResolver(serviceName, args)` реализован отдельно и публикует адреса из Consul через listener.
 
 ```java
-public class ConsulNameResolverProvider extends NameResolverProvider {
+public final class ConsulNameResolverProvider extends NameResolverProvider {
     @Override
     public NameResolver newNameResolver(URI targetUri, NameResolver.Args args) {
-        return new ConsulNameResolver(targetUri.getAuthority());
+        if (!getDefaultScheme().equals(targetUri.getScheme())
+                || targetUri.getAuthority() != null) {
+            return null;
+        }
+        String path = targetUri.getPath();
+        if (path == null || !path.matches("/[A-Za-z0-9_-]+")) {
+            return null;
+        }
+        return new ConsulNameResolver(path.substring(1), args);
     }
 
     @Override
     public String getDefaultScheme() {
         return "consul";
     }
-}
 
-// Использование: consul:///user-service
+    @Override
+    protected boolean isAvailable() {
+        return true;
+    }
+
+    @Override
+    protected int priority() {
+        return 5;
+    }
+}
 ```
+
+Зарегистрируйте провайдер до создания канала с `forTarget("consul:///user-service")`, вызвав `NameResolverRegistry.getDefaultRegistry().register(new ConsulNameResolverProvider())`. Резолвер публикует адреса и при необходимости service config. Политика балансировки выбирает доступный backend. [NameResolverProvider 1.83.1](https://github.com/grpc/grpc-java/blob/v1.83.1/api/src/main/java/io/grpc/NameResolverProvider.java)
 
 В [вопросах по микросервисам](../architecture/microservices-interview.md) рассматривается service discovery более детально.
 
@@ -1117,7 +1184,13 @@ public class ConsulNameResolverProvider extends NameResolverProvider {
 
 Аутентификация в gRPC — это две симметричные половины. На клиенте `CallCredentials` подкладывает токен в metadata каждого вызова (механизм, заточенный именно под учётные данные и умеющий обновлять токен асинхронно). На сервере `ServerInterceptor` достаёт токен из metadata, проверяет его и либо пропускает вызов дальше, либо рубит его статусом `UNAUTHENTICATED`.
 
-**JWT-аутентификация:**
+```text
+Клиент вызывает GetUser по TLS и располагает JWT access token.
+Сервер получает два вызова: с действительным токеном и с истёкшим токеном.
+Где передать и проверить токен и как сервер завершит каждый вызов?
+```
+
+**JWT-аутентификация.** Клиентские credentials проверяют уровень безопасности до добавления токена. Для передачи здесь требуется конфиденциальность и целостность, которые обеспечивает настроенный TLS. [CallCredentials 1.83.1](https://github.com/grpc/grpc-java/blob/v1.83.1/api/src/main/java/io/grpc/CallCredentials.java)
 
 ```java
 // Клиентская часть — передача токена
@@ -1131,6 +1204,11 @@ public class JwtCallCredentials extends CallCredentials {
     @Override
     public void applyRequestMetadata(RequestInfo requestInfo,
             Executor executor, MetadataApplier applier) {
+        if (requestInfo.getSecurityLevel() != SecurityLevel.PRIVACY_AND_INTEGRITY) {
+            applier.fail(Status.UNAUTHENTICATED
+                .withDescription("Secure transport required"));
+            return;
+        }
         executor.execute(() -> {
             Metadata headers = new Metadata();
             headers.put(
@@ -1147,7 +1225,7 @@ UserServiceGrpc.UserServiceBlockingStub stub = blockingStub
     .withCallCredentials(new JwtCallCredentials(jwtToken));
 ```
 
-**Серверная валидация через Interceptor:**
+**Серверная валидация через Interceptor.** `validateAndExtractUserId` проверяет подпись, доверенного издателя, аудиторию, срок действия и субъект. Для ожидаемого отказа, включая истёкший токен, валидатор выбрасывает `InvalidTokenException`. Interceptor явно завершает вызов статусом `UNAUTHENTICATED`. После успешной проверки он передаёт следующему обработчику подтверждённого субъекта через `Context`.
 
 ```java
 public class JwtServerInterceptor implements ServerInterceptor {
@@ -1164,14 +1242,21 @@ public class JwtServerInterceptor implements ServerInterceptor {
             Metadata.Key.of("authorization",
                 Metadata.ASCII_STRING_MARSHALLER));
 
-        if (authHeader == null || !authHeader.startsWith("Bearer ")) {
+        if (authHeader == null || !authHeader.regionMatches(true, 0, "Bearer ", 0, 7)) {
             call.close(Status.UNAUTHENTICATED
                 .withDescription("Missing or invalid token"), new Metadata());
             return new ServerCall.Listener<>() {};
         }
 
         String token = authHeader.substring(7);
-        String userId = validateAndExtractUserId(token);
+        String userId;
+        try {
+            userId = validateAndExtractUserId(token);
+        } catch (InvalidTokenException rejected) {
+            call.close(Status.UNAUTHENTICATED
+                .withDescription("Invalid token"), new Metadata());
+            return new ServerCall.Listener<>() {};
+        }
 
         Context ctx = Context.current().withValue(USER_ID_KEY, userId);
         return Contexts.interceptCall(ctx, call, headers, next);
@@ -1293,7 +1378,18 @@ In-process транспорт не заменяет сетевой интегр�
 
 ## Q25. Что такое gRPC Health Checking Protocol?
 
-`Health Checking` — стандартный gRPC-сервис (`grpc.health.v1.Health`), через который инфраструктура спрашивает «жив ли ты и готов ли принимать трафик». Смысл стандартизации в том, что проверять здоровье можно тем же протоколом, что и бизнес-вызовы, — не нужен отдельный HTTP-эндпоинт. У него два метода: `Check` (разовый опрос) и `Watch` (server-streaming подписка на изменения статуса). Статус задаётся отдельно для каждого сервиса, а пустая строка означает «весь сервер целиком».
+```text
+grpc-java 1.83.1, Kubernetes 1.27.
+Общая запись Health со значением service="" имеет статус SERVING.
+Три момента для com.example.UserService: записи ещё нет, затем её регистрируют
+со статусом SERVING, позже переводят в NOT_SERVING. Общая запись не меняется.
+Что увидят разовый опрос и подписка по имени сервиса? Как настроить две пробы,
+если liveness проверяет общую запись, а readiness должна учитывать смену статуса сервиса?
+```
+
+`grpc.health.v1.Health` позволяет инфраструктуре проверять состояние по gRPC. В `health.proto` из grpc-java 1.83.1 два RPC: разовый `Check` и потоковый `Watch`. В upstream grpc-proto также объявлен `List`. Пустая строка адресует общую запись сервера. `HealthStatusManager` в grpc-java 1.83.1 инициализирует её как `SERVING` и ведёт её независимо от именованных записей. [HealthStatusManager 1.83.1](https://github.com/grpc/grpc-java/blob/v1.83.1/services/src/main/java/io/grpc/protobuf/services/HealthStatusManager.java) · [health.proto 1.83.1](https://github.com/grpc/grpc-java/blob/v1.83.1/services/src/main/proto/grpc/health/v1/health.proto) · [Upstream health.proto](https://github.com/grpc/grpc-proto/blob/master/grpc/health/v1/health.proto)
+
+Для неизвестного имени `Check` завершается с RPC-статусом `NOT_FOUND`. `Watch` возвращает `SERVICE_UNKNOWN` и остаётся открытым. В примере он получит сначала `SERVING` после регистрации, затем `NOT_SERVING`. Разовый опрос зарегистрированного имени возвращает состояние на момент вызова.
 
 **Protobuf-определение:**
 
@@ -1318,7 +1414,7 @@ message HealthCheckResponse {
 }
 ```
 
-**Реализация в Java:**
+**Реализация в Java.** Запустите сервер и используйте имя той же записи в readiness probe.
 
 ```java
 // Добавление health service
@@ -1327,7 +1423,8 @@ HealthStatusManager healthManager = new HealthStatusManager();
 Server server = ServerBuilder.forPort(9090)
     .addService(new UserServiceImpl())
     .addService(healthManager.getHealthService())
-    .build();
+    .build()
+    .start();
 
 // Обновление статуса
 healthManager.setStatus("com.example.UserService",
@@ -1338,10 +1435,9 @@ healthManager.setStatus("com.example.UserService",
     ServingStatus.NOT_SERVING);
 ```
 
-**Интеграция с Kubernetes:**
+**Интеграция с Kubernetes.** Встроенные gRPC-пробы появились в 1.24 как beta и стали стабильными в 1.27. Kubelet вызывает `Check`. Проба проходит при `SERVING`. В этом примере liveness опрашивает общую запись, а readiness опрашивает `com.example.UserService`. После смены именованного статуса на `NOT_SERVING` readiness не проходит, liveness продолжает проходить, пока общая запись остаётся `SERVING`. [Kubernetes 1.24](https://kubernetes.io/blog/2022/05/13/grpc-probes-now-in-beta/) · [Настройка проб Kubernetes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/#define-a-grpc-liveness-probe)
 
 ```yaml
-# Kubernetes gRPC health check (с K8s 1.24+)
 livenessProbe:
   grpc:
     port: 9090
@@ -1349,6 +1445,7 @@ livenessProbe:
 readinessProbe:
   grpc:
     port: 9090
+    service: com.example.UserService
   initialDelaySeconds: 5
 ```
 
@@ -1360,16 +1457,20 @@ readinessProbe:
 
 `Server Reflection` — это сервис, через который сам сервер отдаёт описание своих сервисов, методов и сообщений в рантайме. Зачем он нужен: обычно клиенту для вызова gRPC требуется сгенерированный из `.proto` код, но инструменты вроде `grpcurl` или API gateway этого кода не имеют. Reflection решает проблему — клиент спрашивает у сервера «что ты умеешь» и формирует запрос на лету. По роли это аналог Swagger/OpenAPI для REST: машиночитаемое самоописание API.
 
-**Включение reflection:**
+```text
+Тестовый gRPC-сервер отвечает на localhost:9090.
+У оператора есть grpcurl, но нет файлов .proto и набора дескрипторов.
+Как инструмент может узнать список сервисов и схему запроса?
+```
+
+**Включение reflection.** В grpc-java 1.83.1 для версии v1 используйте `ProtoReflectionServiceV1` из `grpc-services`. Старый `ProtoReflectionService` публикует v1alpha. Пример запускает локальный сервер без TLS для команд ниже. [ProtoReflectionServiceV1 1.83.1](https://github.com/grpc/grpc-java/blob/v1.83.1/services/src/main/java/io/grpc/protobuf/services/ProtoReflectionServiceV1.java)
 
 ```java
-// Зависимость
-// io.grpc:grpc-services
-
 Server server = ServerBuilder.forPort(9090)
     .addService(new UserServiceImpl())
-    .addService(ProtoReflectionService.newInstance())  // reflection
-    .build();
+    .addService(ProtoReflectionServiceV1.newInstance())
+    .build()
+    .start();
 ```
 
 **Использование с `grpcurl` (CLI-клиент для gRPC):**
@@ -1399,7 +1500,7 @@ grpcurl -plaintext -d '{"id": 1}' \
 
 gRPC-Web даёт браузерному коду доступ к gRPC сервису через адаптированный формат. Обычно браузер обращается к прокси, например Envoy, который переводит запрос в обычный gRPC; некоторые серверы могут понимать gRPC-Web напрямую.
 
-Классический gRPC-Web поддерживает unary и server streaming. Client streaming и bidirectional streaming через него недоступны. Контракт `.proto` остаётся общим, но клиентский код и транспорт отличаются от обычного gRPC Java.
+В официальном клиенте grpc-web 2.1.1 режим `grpcwebtext` поддерживает unary и server streaming, бинарный `grpcweb` поддерживает unary. Этот клиент не реализует client streaming и bidirectional streaming. [Режимы grpc-web 2.1.1](https://github.com/grpc/grpc-web/blob/2.1.1/README.md#wire-format-mode) Контракт `.proto` остаётся общим, но клиентский код и транспорт отличаются от обычного gRPC Java.
 
 ---
 
@@ -1467,6 +1568,7 @@ syntax = "proto3";
 
 // Опубликованная v1. После миграции удаляют legacy_coupon и legacy_eta.
 // В новой версии нужны string promo_code и google.protobuf.Timestamp eta.
+// Сборка схемы должна отклонять повторное назначение освобождённых номеров.
 message CreateOrderRequest {
   string customer_id = 1;
   repeated OrderLineItem items = 2;
@@ -1579,7 +1681,9 @@ gRPC поддерживает OpenTelemetry-метрики, включая `grpc
 
 Браузерный JavaScript не даёт полного управления HTTP/2 trailers, которые использует обычный gRPC. gRPC-Web применяет совместимый формат и обычно проходит через прокси к gRPC backend; совместимая реализация сервера может обработать его без отдельного Envoy.
 
-Классический gRPC-Web поддерживает unary и server streaming, но не client и bidi streaming. Перекодирование может добавлять накладные расходы. Существуют и другие браузерные RPC-протоколы, поэтому утверждать, что любой браузерный клиент обязан использовать gRPC-Web через отдельный прокси, нельзя.
+В ответе с сообщениями gRPC-Web передаёт завершающие метаданные, включая `grpc-status`, последним кадром тела. Старший бит флага кадра отличает trailers от данных. При `trailers-only` статус передаётся в заголовках HTTP-ответа, тело отсутствует. Например, после успешного unary-ответа с данными клиент прочитает `grpc-status: 0` в завершающем кадре. При раннем отказе аутентификации сервер может вернуть `grpc-status: 16` сразу в заголовках. [Протокол gRPC-Web](https://github.com/grpc/grpc/blob/master/doc/PROTOCOL-WEB.md#protocol-differences-vs-grpc-over-http2)
+
+Официальный клиент grpc-web 2.1.1 поддерживает unary в обоих режимах и server streaming в `grpcwebtext`. Client streaming и bidi streaming в этой версии клиента отсутствуют. Перекодирование может добавлять накладные расходы. [Режимы grpc-web 2.1.1](https://github.com/grpc/grpc-web/blob/2.1.1/README.md#wire-format-mode)
 
 ---
 
@@ -1588,7 +1692,14 @@ gRPC поддерживает OpenTelemetry-метрики, включая `grpc
 
 ## Q35. gRPC vs REST vs GraphQL: сравнение и выбор протокола?
 
-REST, GraphQL и gRPC сравнивают по потребителям и форме работы:
+```text
+1. Публичному каталогу нужны адресуемые ресурсы и переиспользование ответов общими HTTP-кэшами.
+2. Мобильная и настольная витрины выбирают разные поля и связи по общей схеме.
+3. Два внутренних сервиса хотят генерировать типизированных клиентов и обмениваться потоками в обе стороны.
+Какой подход лучше соответствует каждому случаю без разработки собственного протокола?
+```
+
+REST, GraphQL и gRPC сравнивают по потребителям и форме работы.
 
 - **REST-подход:** ресурсные HTTP API, браузерные и внешние интеграции, обычная семантика методов и кэша.
 - **GraphQL:** разные клиентские выборки связанных данных; схема задаёт доступные поля, а клиент выбирает нужные.
@@ -1650,7 +1761,7 @@ class UserGrpcService extends UserServiceGrpc.UserServiceImplBase {
 
 <a id="q40"></a>
 
-## Q40. Что такое transcoding gRPC ↔ REST через google.api.http аннотации?
+## Q40. Какие RPC и значения полей получит сервер при трёх HTTP-запросах к контракту с google.api.http?
 
 **gRPC Transcoding** позволяет отдать один и тот же сервис сразу в двух видах — как gRPC и как REST/JSON — не дублируя бизнес-логику. Вы размечаете методы в `.proto` аннотациями `google.api.http` (какой HTTP-метод и путь соответствует RPC), а прокси (Envoy, Cloud Endpoints, grpc-gateway) на лету переводит входящие HTTP/JSON-запросы в gRPC-вызовы и обратно. Внутренние сервисы при этом ходят по быстрому gRPC, а внешние клиенты и браузеры — по привычному REST.
 
