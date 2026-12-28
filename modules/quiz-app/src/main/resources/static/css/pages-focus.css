@@ -2375,32 +2375,6 @@ html[data-design] .focus-page .code-status {
    листинга. Замер на 2560 показал наложение сразу. Варианты остались во второй
    колонке, где и читаются сверху вниз: твой выбор → вердикт → разбор. */
 
-/* Ниже порога двух колонок вопрос удержать шириной нельзя — держим его ЗАКРЕПЛЁННОЙ СВОДКОЙ.
-   Довод и история: docs/css-decisions/pages-focus.md#pages-focus-e57 */
-@media (max-width: 1279px) {
-  html[data-design] .focus-page .focus-main:has(.result-feedback:not(.hidden)) .focus-question {
-    position: sticky;
-    top: 0;
-    z-index: 2;
-    margin-bottom: var(--space-4);
-    padding: var(--space-3) 0;
-    /* Непрозрачная подложка обязательна: под липкой строкой едет текст разбора. */
-    background: var(--color-bg-primary);
-    border-bottom: var(--rule-weight) solid var(--color-border-primary);
-    font-size: var(--font-size-lg);
-    line-height: var(--line-height-tight);
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    overflow: hidden;
-  }
-  /* Разделительная линия под вопросом принадлежала спокойному состоянию: в
-     сжатой сводке она удваивала бы кромку, которую уже рисует сама сводка. */
-  html[data-design] .focus-page .focus-main:has(.result-feedback:not(.hidden)) .focus-question::after {
-    content: none;
-  }
-}
-
 /* Липких полос на одной кромке может быть только одна. Замер на 2560 в
    ответившем состоянии: рельс сессии (`sticky`, top 32, во всю ширину полосы
    после переноса) ложился ПОВЕРХ колонки задания (`sticky`, top 24) — шапка
