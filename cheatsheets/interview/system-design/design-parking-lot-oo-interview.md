@@ -460,7 +460,7 @@ public class CashPayment extends Payment {
 }
 ```
 
-Листинг разделяет сущности в однопроцессной модели. В Q12 и Q25 сохранение результата и дедупликация выполняются в долговечном сервисе. Один билет связан с несколькими попытками, а переход `markPaid` вызывается после подтверждённого результата, включая подтверждённую оплату штрафа.
+Листинг показывает границы сущностей. Сокращённый адаптер карты не передаёт ключ, а адаптер наличных предполагает уже подтверждённый приём денег. Протокол выезда с сохранением попытки, дедупликацией и сверкой неизвестного исхода разобран в Q12, Q15 и Q25. Один билет связан с несколькими попытками, а переход `markPaid` вызывается после подтверждённого результата, включая подтверждённую оплату штрафа.
 
 **Подводный камень:** если запихнуть оплату внутрь `Ticket`, нарушим SRP — у билета появится вторая причина меняться: добавили новый способ оплаты (UPI, Apple Pay) — и трогаем класс билета, хотя сам билет не изменился. Разделение оставляет `Ticket` стабильным, а варьируется только иерархия `Payment`.
 
@@ -689,7 +689,7 @@ sequenceDiagram
 ## Q12. Sequence: выезд и оплата
 
 ```text
-Билет T17 активен. Шлюз мог списать 8.00, но ответ потерялся. Повтор обращения к шлюзу с тем же ключом и параметрами поддерживается в пределах его окна дедупликации. На выезде работает датчик проезда, и физически занятое место выдавать нельзя. Как продолжить выезд в ветках успеха, отказа и неизвестного исхода?
+Билет T17 активен. Шлюз мог списать 8.00, но ответ потерялся. Повтор с тем же ключом и параметрами поддерживается в пределах окна дедупликации шлюза. На соседних полосах могут одновременно действовать два разрешения. Датчик даёт импульс, а контроллер полосы ведёт циклы открытия. Место выдают снова только после подтверждения выезда. Как продолжить в ветках успеха, отказа и неизвестного исхода?
 ```
 
 ```mermaid
@@ -699,7 +699,7 @@ sequenceDiagram
     participant Sensor as Датчик
     Exit->>Gateway: списание 8.00 за T17
     Note over Exit,Gateway: Ответ потерян, списание могло пройти
-    Note over Sensor: Подтверждает физический выезд
+    Note over Sensor: Передаёт импульс контроллеру полосы
 ```
 
 Выезд состоит из денежного расчёта, разрешения на выезд и подтверждения физического освобождения. Сумму и ID попытки фиксируют до первого вызова шлюза. Под блокировкой записи билета сервис создаёт или находит одну незавершённую попытку для этого выезда. Иначе две панели могут сохранить разные ключи и списать дважды. Платёжная стратегия получает эту попытку, а барьером управляет сервис выезда.
@@ -711,7 +711,7 @@ sequenceDiagram
     participant Exit as ExitService
     participant Store as PostgreSQL
     participant GW as PaymentGateway
-    participant Sensor as Датчик проезда
+    participant Lane as Контроллер полосы и датчик
 
     Driver->>Panel: scan T17
     Panel->>Exit: начать или продолжить оплату
@@ -720,9 +720,10 @@ sequenceDiagram
     alt подтверждённый успех
         Exit->>Store: COMPLETED, билет PAID и разрешение выезда
         Store-->>Exit: commit
-        Exit-->>Panel: разрешение на открытие
-        Sensor->>Exit: подтверждён проезд T17
-        Exit->>Store: завершить посещение и освободить назначение
+        Exit-->>Panel: разрешение E17 для полосы L1
+        Panel->>Lane: открыть цикл E17
+        Lane->>Exit: контроллер подтвердил проезд для E17 на L1
+        Exit->>Store: сверить E17 с A17, закрыть посещение и освободить A17
     else подтверждённый отказ
         Exit->>Store: P17 FAILED
         Exit-->>Panel: можно выбрать другой способ
@@ -733,7 +734,9 @@ sequenceDiagram
 ```
 При неизвестном исходе попытка остаётся незавершённой, место остаётся занятым, новую попытку с другим ключом пока не открывают. Сверьте статус у провайдера или повторите прежний вызов с теми же параметрами и ключом в рамках контракта шлюза. Если окно дедупликации истекло и исход неизвестен, передайте попытку на сверку. После подтверждённого отказа можно начать новую попытку. Повтор подтверждения успеха для P17 возвращает уже сохранённое разрешение. [Stripe API, идемпотентные запросы](https://docs.stripe.com/api/idempotent_requests)
 
-Датчик повторно может сообщить о том же проезде. Освобождение проверяет ID назначения и применяет переход только один раз, чтобы старый сигнал не освободил место следующего водителя. В упрощённой модели без датчика шаг оплаты и освобождения можно совместить лишь при явно заданном допущении, что машина уже покинула место и другого физического сигнала не требуется.
+При открытии контроллер полосы связывает цикл с устойчивым ID разрешения E17. Сервис хранит соответствие E17 → (L1, T17, A17), где A17 обозначает конкретное назначение C1. При обработке сигнала контроллер передаёт ID того цикла, в котором зафиксировал проезд. Если оборудование отдаёт только запоздалый импульс и связь с циклом установить нельзя, назначение сохраняют до сверки. По одному номеру полосы определять цикл опасно.
+
+В одной транзакции сервис сверяет полосу и ожидаемое назначение, закрывает посещение, освобождает A17 и сохраняет результат E17. Повтор E17 возвращает этот результат. Даже если C1 уже назначено другому водителю, обработка E17 его не освободит. Во время проезда на соседней полосе контроллер передаст другой ID. В модели без датчика совместить оплату и освобождение можно лишь при отдельно подтверждённом факте, что автомобиль уже покинул место.
 
 ## Q13. State diagram билета
 
@@ -791,50 +794,48 @@ stateDiagram-v2
 На выезде водитель выбирает CASH или CARD для суммы 8.00. Меняются шлюз и порядок подтверждения наличных, а билет, статус платежа и правила выезда остаются общими. Как устроить вызов выбранного способа оплаты?
 ```
 
-Strategy подходит, когда есть **семейство взаимозаменяемых алгоритмов под общим интерфейсом**, и клиент выбирает один в рантайме. Ровно наш случай: способов оплаты много (кэш, карта, Apple Pay, корпоративный аккаунт), все отвечают на один вопрос «провести платёж X рублей», но делают это по-разному. Интерфейс один (`PaymentStrategy.charge`), реализации разные — `ExitController` хранит их в `Map<PaymentMethod, PaymentStrategy>` и выбирает нужную по типу, не зная деталей.
+Strategy подходит, когда клиент выбирает один из нескольких алгоритмов с общим контрактом. Сервис выезда выбирает реализацию по `PaymentMethod`. Стратегия получает уже сохранённую попытку с суммой, способом оплаты и параметрами. Билет и правила выезда остаются у сервиса.
 
 ```java
-public interface PaymentStrategy {
-    PaymentResult charge(BigDecimal amount, PaymentContext ctx);
+enum PaymentOutcome { CONFIRMED, DECLINED, UNKNOWN }
+
+record PaymentResult(PaymentOutcome outcome, String externalRef) {}
+
+record PaymentAttempt(String id, BigDecimal amount, String paymentToken,
+                      String gatewayKey) {}
+
+interface PaymentStrategy {
+    PaymentResult charge(PaymentAttempt attempt);
 }
 
-public record PaymentResult(boolean success, String externalRef, String message) {}
+interface PaymentGateway {
+    PaymentResult charge(String token, BigDecimal amount, String idempotencyKey);
+}
 
-public class CardPaymentStrategy implements PaymentStrategy {
-    private final PaymentGateway gateway;
-    public CardPaymentStrategy(PaymentGateway gw) { this.gateway = gw; }
+interface CashReceipts {
+    Optional<String> findConfirmed(String attemptId, BigDecimal amount);
+}
 
+record CardPaymentStrategy(PaymentGateway gateway) implements PaymentStrategy {
     @Override
-    public PaymentResult charge(BigDecimal amount, PaymentContext ctx) {
-        GatewayResult r = gateway.charge(ctx.paymentToken(), amount);
-        return new PaymentResult(r.success(), r.referenceId(), r.message());
+    public PaymentResult charge(PaymentAttempt attempt) {
+        return gateway.charge(attempt.paymentToken(), attempt.amount(), attempt.gatewayKey());
     }
 }
 
-public class CashPaymentStrategy implements PaymentStrategy {
-    @Override public PaymentResult charge(BigDecimal amount, PaymentContext ctx) {
-        return new PaymentResult(true, "CASH-" + UUID.randomUUID(), "ok");
-    }
-}
-
-public class ExitController {
-    private final Map<PaymentMethod, PaymentStrategy> strategies;
-
-    public ExitController(Map<PaymentMethod, PaymentStrategy> strategies) {
-        this.strategies = strategies;
-    }
-
-    public PaymentResult pay(PaymentMethod m, PaymentContext ctx, BigDecimal amount) {
-        PaymentStrategy strategy = strategies.get(m);
-        if (strategy == null) throw new IllegalArgumentException("Unsupported: " + m);
-        return strategy.charge(amount, ctx);
+record CashPaymentStrategy(CashReceipts receipts) implements PaymentStrategy {
+    @Override
+    public PaymentResult charge(PaymentAttempt attempt) {
+        return receipts.findConfirmed(attempt.id(), attempt.amount())
+            .map(ref -> new PaymentResult(PaymentOutcome.CONFIRMED, ref))
+            .orElseGet(() -> new PaymentResult(PaymentOutcome.UNKNOWN, null));
     }
 }
 ```
 
-Пример показывает выбор стратегии. В рабочем потоке сервис создаёт попытку и ключ до вызова. Стратегия карты передаёт ключ шлюзу, а касса сообщает об успехе после зарегистрированного приёма денег. Таймаут при вызове шлюза обрабатывается как неизвестный исход, как в Q12.
+При сборке сервису передают `Map.of(CARD, cardStrategy, CASH, cashStrategy)`. Кассовый порт ищет подтверждённый приём по ID попытки и сумме. Отсутствие записи пока оставляет исход неизвестным. Если касса явно отклонила операцию, адаптер может вернуть `DECLINED` по отдельному подтверждению. Карточный адаптер транслирует таймаут в `UNKNOWN` и сохраняет параметры и ключ при повторе в пределах договора шлюза. [Stripe API, идемпотентные запросы](https://docs.stripe.com/api/idempotent_requests)
 
-**Компромисс с наследованием:** вариант `Payment` ← `CardPayment` (как в Q8) тоже работает, но смешивает в одном классе данные платежа и алгоритм его проведения. Strategy разделяет эти оси: `Payment` хранит данные (сумма, статус, ссылка), `PaymentStrategy` инкапсулирует алгоритм. Плюс стратегии легко подменить в тесте и переиспользовать между разными типами платежей.
+Пусть для попытки P17 на 8.00 касса сохранила квитанцию R17. Стратегия вернёт `CONFIRMED` с R17, а сервис запишет результат P17 и разрешение выезда. При потере ответа шлюза карточная ветка вернёт `UNKNOWN`. Тогда P17 остаётся доступной для сверки (Q12). `Payment` хранит сумму, состояние и внешнюю ссылку. Strategy даёт отдельную точку для смены алгоритма и подмены адаптера в тесте.
 
 ## Q16. Factory для SpotAllocation
 
@@ -877,103 +878,122 @@ public class SmallestFittingAllocation implements SpotAllocationStrategy { /* ..
 ## Q17. Observer для DisplayBoard (!)
 
 ```text
-На F1 число свободных COMPACT меняется с 2 на 1. Табло и метрики должны узнать об этом, подписчики регистрируются до открытия въезда и меняются редко. Право выдавать место остаётся у системы назначения. Как связать этаж и получателей?
+На F1 число свободных мест COMPACT меняется с 2 на 1. Табло и метрики должны получить уведомление об этом подтверждённом переходе. Нового получателя нужно уметь зарегистрировать при сборке приложения без изменений ParkingFloor. Право выдавать место остаётся у системы назначения. Как связать этаж и получателей?
 ```
 
-`DisplayBoard` показывает количество свободных мест и должен обновляться при каждом занятии/освобождении места. Observer решает здесь задачу развязки зависимостей: «источник события» (`ParkingFloor`) рассылает уведомления подписчикам, но **не знает**, кто на него подписан. Если бы `ParkingSpot`/`ParkingFloor` напрямую дёргали `DisplayBoard`, домен зависел бы от UI-сущности — нарушение DIP, и добавить второго подписчика (например, метрики) было бы нельзя без правки домена.
+`ParkingFloor` сообщает об изменении через общий контракт подписчика. При сборке приложения можно добавить нового получателя, работая только с этим контрактом. Вызов отдельных методов табло и метрик прямо из этажа потребовал бы менять этаж при добавлении получателя.
+
+Для локального примера остановите и дождитесь завершения всех изменений F1, включая въезды и освобождения. Под той же границей прочитайте начальный снимок и зарегистрируйте полностью созданных подписчиков, затем возобновите операции. Если остановить лишь въезды, выезд между чтением и подпиской оставит табло со старым остатком. Без паузы используют версию снимка и догоняют изменения от неё.
+
+Переход этажа фиксирует событие со снимком всех остатков и монотонной версией этажа. Вызовы подписчиков выполняются после завершения перехода и вне замка этажа. В примере один диспетчер доставляет события этажа по порядку, а очередь повторов принимает задания с адресом конкретного получателя.
 
 ```java
-public interface SpotListener {
-    void onSpotTaken(ParkingSpot spot);
-    void onSpotFreed(ParkingSpot spot);
+record FloorUpdate(long version, Map<SpotSize, Integer> free) {
+    FloorUpdate {
+        free = Map.copyOf(free);
+    }
 }
 
-public class ParkingFloor implements SpotPublisher {
+interface SpotListener {
+    void onUpdate(FloorUpdate update);
+}
+
+record Delivery(SpotListener listener, FloorUpdate update) {}
+
+class FloorDispatcher {
     private final List<SpotListener> listeners = new CopyOnWriteArrayList<>();
+    private final Queue<Delivery> retries = new ConcurrentLinkedQueue<>();
 
-    public void subscribe(SpotListener l) { listeners.add(l); }
-
-    private void publishTaken(ParkingSpot s) {
-        for (SpotListener l : listeners) l.onSpotTaken(s);
+    void subscribe(SpotListener listener) {
+        listeners.add(listener);
     }
-    // ...
+
+    void publish(FloorUpdate update) {
+        for (SpotListener listener : listeners) {
+            deliver(new Delivery(listener, update));
+        }
+    }
+
+    private void deliver(Delivery delivery) {
+        try {
+            delivery.listener().onUpdate(delivery.update());
+        } catch (RuntimeException failure) {
+            retries.add(delivery);
+        }
+    }
+
+    void retryOne() {
+        Delivery delivery = retries.poll();
+        if (delivery != null) deliver(delivery);
+    }
 }
 
-public class DisplayBoard implements SpotListener {
-    private final Map<SpotSize, AtomicInteger> freeBySize = new EnumMap<>(SpotSize.class);
+class DisplayBoard implements SpotListener {
+    private volatile FloorUpdate current;
 
-    public DisplayBoard(ParkingFloor floor) {
-        // стартуем от фактической занятости этажа, а не от нуля:
-        // иначе первое же onSpotTaken уводит счётчик в минус
-        for (SpotSize s : SpotSize.values()) freeBySize.put(s, new AtomicInteger(floor.freeCount(s)));
+    DisplayBoard(FloorUpdate initial) {
+        current = initial;
     }
 
-    @Override public void onSpotTaken(ParkingSpot s) { freeBySize.get(s.getSize()).decrementAndGet(); }
-    @Override public void onSpotFreed(ParkingSpot s) { freeBySize.get(s.getSize()).incrementAndGet(); }
-
-    public Map<SpotSize, Integer> snapshot() {
-        return freeBySize.entrySet().stream()
-            .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().get()));
+    @Override public synchronized void onUpdate(FloorUpdate update) {
+        if (update.version() > current.version()) current = update;
     }
+
+    FloorUpdate snapshot() { return current; }
 }
 ```
 
-Подписку вызывают **снаружи**, после того как оба объекта достроены: `floor.subscribe(board)`. Если бы табло подписывало себя прямо в конструкторе (`floor.subscribe(this)`), в чужой список попала бы ссылка на ещё не достроенный объект — другой поток мог бы увидеть его в промежуточном состоянии.
+В примере снимок F1 v40 содержит два свободных COMPACT. Этаж подтверждает занятие и выпускает v41 с остатком один. Если табло при первом вызове бросит исключение, диспетчер поставит доставку табло в очередь повторов и вызовет метрики с v41. Отдельная задача вызывает `retryOne()` с задержкой. Если к моменту повтора табло уже приняло v42 с остатком два, повтор v41 оставит v42. Табло показывает текущее состояние. Получателю, который учитывает каждый переход, нужна обработка с дедупликацией по ID события и, если важен порядок, собственная последовательная доставка.
 
-Начальный снимок и регистрацию из примера выполняйте до приёма въездов, иначе изменение между чтением и подпиской пропадёт. При работе с несколькими процессами событие публикуется после commit (Q11), а потребитель применяет абсолютное состояние места только при более новой версии или пересчитывает снимок. Без дедупликации один повтор `onSpotTaken` дважды уменьшит счётчик. В локальной последовательности 2 → 1 → 2 происходит ровно одно занятие и одно освобождение.
-
-**Почему `CopyOnWriteArrayList`:** профиль нагрузки – подписчиков мало, список читается часто (на каждое событие), а меняется редко (подписка происходит при старте). Снимок подписчиков используется при обходе, изменение списка создаёт новую копию массива. [Java 21, CopyOnWriteArrayList](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CopyOnWriteArrayList.html) Альтернатива – Reactive Streams (`Flux<SpotEvent>`), но для LLD-интервью достаточно классического Observer, и его проще объяснить.
+`CopyOnWriteArrayList` даёт обход снимка списка подписчиков. Добавление получателя копирует массив, поэтому коллекция подходит, когда подписчиков мало и их состав меняется редко. Очередь примера хранится в памяти. Для восстановления после падения используйте outbox после commit (Q11, Q25) и храните прогресс доставки. [Java 21, CopyOnWriteArrayList](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CopyOnWriteArrayList.html)
 
 ## Q18. State для Ticket — зачем (!)
 
 ```text
-У ACTIVE, LOST и PAID разные реакции на запрос оплаты и сообщение об утере. У LOST сумма определяется штрафом. С ростом числа статусов одинаковые проверки стали повторяться в нескольких операциях. Как организовать поведение и что делать с тривиальными переходами?
+У ACTIVE, LOST и PAID разные реакции на новую команду оплаты и сообщение об утере. Для LOST действует штраф. Для PAID возможен повтор уже сохранённого подтверждения P17. С ростом числа статусов проверки повторяются в нескольких операциях. Как организовать поведение и когда достаточно простых проверок?
 ```
 
-State убирает разрастающийся `switch (status)`. В наивном дизайне каждый метод `Ticket` начинается с проверки текущего статуса, и при росте числа состояний эти `switch` расползаются по коду и расходятся между собой. Паттерн State выносит поведение каждого состояния в отдельный класс (`ActiveTicketState`, `PaidTicketState`, `LostTicketState`), а сам билет просто делегирует вызов текущему состоянию — переход реализуется как подмена объекта-состояния.
+State группирует правила по текущему состоянию билета. Билет делегирует проверку новой команды и применяет разрешённый переход. Сервис выезда сохраняет попытку, вызывает выбранную стратегию и фиксирует подтверждение с разрешением на выезд. Дубликат уже сохранённого подтверждения обрабатывает сервис по ID попытки до применения нового перехода.
 
 ```java
-public interface TicketState {
-    Payment processPayment(Ticket t, BigDecimal amount, PaymentStrategy s, PaymentContext ctx);
-    void markLost(Ticket t);
+interface TicketState {
+    BigDecimal quoteForNewPayment(BigDecimal normalFee, BigDecimal lostFee);
+    TicketState onLostReport();
+    TicketState onNewConfirmedPayment();
 }
 
-public class ActiveTicketState implements TicketState {
-    @Override
-    public Payment processPayment(Ticket t, BigDecimal amount, PaymentStrategy s, PaymentContext ctx) {
-        PaymentResult r = s.charge(amount, ctx);
-        if (r.success()) {
-            t.changeState(new PaidTicketState());
-            return new PaidPayment(amount, r.externalRef());
+enum ExitTicketState implements TicketState {
+    ACTIVE {
+        @Override public BigDecimal quoteForNewPayment(BigDecimal normalFee, BigDecimal lostFee) {
+            return normalFee;
         }
-        throw new PaymentFailedException(r.message());
-    }
-    @Override public void markLost(Ticket t) { t.changeState(new LostTicketState()); }
-}
 
-public class PaidTicketState implements TicketState {
-    @Override public Payment processPayment(Ticket t, BigDecimal a, PaymentStrategy s, PaymentContext c) {
-        throw new IllegalStateException("Already paid");
-    }
-    @Override public void markLost(Ticket t) {
-        throw new IllegalStateException("Paid ticket cannot be lost");
-    }
-}
+        @Override public TicketState onLostReport() { return LOST; }
+    },
+    LOST {
+        @Override public BigDecimal quoteForNewPayment(BigDecimal normalFee, BigDecimal lostFee) {
+            return lostFee;
+        }
+    },
+    PAID {
+        @Override public BigDecimal quoteForNewPayment(BigDecimal normalFee, BigDecimal lostFee) {
+            throw new IllegalStateException("Already paid");
+        }
 
-public class LostTicketState implements TicketState {
-    @Override
-    public Payment processPayment(Ticket t, BigDecimal penalty, PaymentStrategy s, PaymentContext c) {
-        PaymentResult r = s.charge(penalty, c);
-        if (r.success()) { t.changeState(new PaidTicketState()); return new PaidPayment(penalty, r.externalRef()); }
-        throw new PaymentFailedException(r.message());
-    }
-    @Override public void markLost(Ticket t) { /* idempotent */ }
+        @Override public TicketState onNewConfirmedPayment() {
+            throw new IllegalStateException("Already paid");
+        }
+    };
+
+    @Override public TicketState onLostReport() { return this; }
+
+    @Override public TicketState onNewConfirmedPayment() { return PAID; }
 }
 ```
 
-Листинг показывает делегирование в одном потоке. Переход из `ACTIVE` и вызов шлюза здесь не защищены от двух одновременных платежей. В рабочем выезде создание или повтор одной попытки координирует сервис, а объект состояния проверяет допустимость операции (Q12).
+В листинге каждый объект состояния задаёт своё поведение, а для общих правил есть реализации по умолчанию. Если правил мало, достаточно простого `enum` и проверяемых методов перехода. Если поведение растёт, реализации `TicketState` можно вынести в отдельные классы для `ACTIVE`, `LOST` и `PAID`. Для каждого нового состояния тогда задают входящие и исходящие переходы.
 
-**Когда применять – компромисс по числу состояний:** Если правила переходов помещаются в нескольких проверках, достаточно `enum` и методов. State полезен, когда поведение разных операций заметно зависит от состояния. Новое состояние потребует также определить входящие и исходящие переходы.
+Например, у T17 в `LOST` новая команда получает котировку со штрафом. Сервис создаёт или находит P17 до запроса на оплату. Подтверждение P17 переводит билет в `PAID` одной транзакцией с сохранением результата P17 и разрешения E17. Повтор подтверждения того же платежа возвращает E17. Самостоятельная новая команда для уже оплаченного билета получает отказ. Позднее сообщение об утере сохраняет `PAID`. Просроченные билеты до этого пути обрабатывает дежурный (Q13).
 
 ## Q19. SOLID на этом дизайне по пунктам (!)
 
@@ -990,7 +1010,7 @@ public class LostTicketState implements TicketState {
 
 **O — Open/Closed**:
 - добавить `UpiPayment`? новый класс с реализацией `PaymentStrategy` и регистрация в конфигурации выбора;
-- добавить `ElectricSpot`? новый подкласс `ParkingSpot` + правка `SpotFactory` (единственная точка).
+- добавить `ElectricSpot`? зарегистрировать создание в `SpotFactory` и проверить, что конфигурация подбора учитывает новый тип (Q16).
 
 **L — Liskov Substitution**:
 - `LargeSpot` подставляется вместо `ParkingSpot` без сюрпризов;
@@ -1001,18 +1021,20 @@ public class LostTicketState implements TicketState {
 
 ```java
 public interface Bookable { boolean book(Vehicle v); }
-public interface Releasable { void release(); }
+public interface Releasable { boolean release(UUID expectedAssignmentId); }
 public abstract class ParkingSpot implements Bookable, Releasable { /* ... */ }
 ```
 
-**D — Dependency Inversion**:
+Клиент передаёт ID конкретного назначения. В общей БД репозиторий проверяет его в условии записи, в локальной модели проверка выполняется внутри замка либо CAS по объекту назначения (Q21). При смене A17 на A18 поздний `release(A17)` вернёт `false` и сохранит A18. Подставной репозиторий в тесте позволяет проверить, что сервис передал ожидаемый ID и обработал отказ.
+
+**D. Dependency Inversion**
 - `ParkingLot` зависит от `TicketRepository` (интерфейс), а не от конкретной `JdbcTicketRepository`;
-- `Payment` зависит от `PaymentGateway` (интерфейс), а не от Stripe SDK напрямую.
+- Карточная стратегия зависит от интерфейса `PaymentGateway`. С конкретным SDK работает адаптер шлюза.
 
 ## Q20. Composition over Inheritance — где сработало
 
 ```text
-Базовый тариф вернул 10.00. По выходным применяют множитель 0.8, для льготника 0.5. Политика разрешает применить оба к одной поездке. Как собирать такие комбинации и какая сумма получается?
+Базовый тариф вернул 10.00. Для этой поездки действуют оба множителя: 0.8 за выходные, затем 0.5 за льготу. Каждый применяется к сумме предыдущего шага. Как собрать такую комбинацию и какую сумму получит водитель?
 ```
 
 Наследование плохо комбинируется — и это видно на тарифах. Соблазн: сделать `DiscountedRate extends ParkingRate`. Проблема — комбинаторный взрыв: каждое сочетание скидок требует отдельный класс (`DiscountedNightRate`, `SeniorDiscountedNightRate`, …), потому что классы нельзя «складывать». Композиция же складывается свободно: оборачиваем один объект в другой сколько угодно раз.
@@ -1049,7 +1071,7 @@ Rate seniorWeekend = new DiscountedRate(weekendRate, new BigDecimal("0.5"));
 ## Q21. Гонка за один spot — как защищаемся (!)
 
 ```text
-В Java 21 два потока делят один объект места C1. Оба до записи увидели, что C1 свободно, запасных мест нет. Как гарантировать ровно одно успешное назначение и что должен получить проигравший поток?
+В Java 21 два потока делят один объект C1. Место подходит обеим заявкам. Оба потока заранее увидели C1 свободным. Запасных мест нет, освобождений до завершения обеих попыток нет. Как гарантировать ровно одно успешное назначение и что должен получить проигравший поток?
 ```
 
 Это классическая гонка «check-then-act»: между «проверили, что место свободно» и «заняли его» вклинивается другой поток.
@@ -1102,12 +1124,12 @@ for (ParkingSpot spot : candidates) {
 return Optional.empty();
 ```
 
-Один CAS выигрывает гонку за C1, другой возвращает `false` и продолжает поиск или сообщает, что мест больше нет. Запоздалое освобождение старого назначения не затронет новое. Сериализация остаётся на уровне обновления одной ссылки. Гарантия не распространяется на составные правила этажа, табло, несколько JVM или транзакцию выдачи билета.
+Один CAS выигрывает гонку за C1. Пока второе назначение проверяет ссылку, там остаётся объект победителя. Второй CAS возвращает `false`, а поиск без запасных мест заканчивается отказом. Если бы между CAS место успели освободить, второй CAS мог бы законно выдать его снова. Для запрета такой выдачи проверяйте ожидаемую ревизию (Q23). Отдельный случай: после выезда A17 и повторной парковки с назначением A18 запоздалый `release(A17)` вернёт `false` и оставит A18 на месте, даже если объект автомобиля тот же. Сериализация остаётся на уровне обновления одной ссылки. Гарантия не распространяется на составные правила этажа, табло, несколько JVM или транзакцию выдачи билета.
 
 ## Q22. Гранулярность блокировки: lot / floor / spot (!)
 
 ```text
-Одна JVM, три этажа. Назначения независимы между этажами, внутри этажа выбирают место по порядку и меняют общий счётчик. Глобального правила выбора самого близкого места нет. Какие блокировки годятся для такого контракта?
+Одна JVM, три этажа. На каждом этаже выбор по порядку кандидатов, назначение и обновление точного счётчика составляют единый переход. Пока поток F1 приостановлен посреди этого перехода, поток F2 должен завершить свой переход и выдачу. То же требование действует, если на F1 после назначения зависла печать. Глобального порядка выбора места нет. Какая гранулярность блокировки выполняет оба требования?
 ```
 
 Гранулярность замка определяет, какие операции сериализуются. Для одного процесса возможны три уровня.
@@ -1118,7 +1140,7 @@ return Optional.empty();
 | `ParkingFloor` | общий порядок кандидатов и счётчик этажа | разные этажи работают параллельно |
 | `ParkingSpot` | уникальность одного назначения | составным операциям нужен отдельный протокол |
 
-В условиях карточки начните с замка этажа. Все изменения, влияющие на порядок и точный счётчик, проходят под этим замком. Сеть, печать и подписчиков держите за его пределами. Если нужно взять замки двух этажей, задайте единый порядок захвата. Если инвариант сводится к одному месту, CAS или замок места из Q21 достаточен. При нескольких экземплярах процесса общий инвариант защищается в хранилище (Q23), а выбор гранулярности проверяется измерениями под ожидаемой нагрузкой.
+В условиях карточки начните с замка этажа. Все изменения, влияющие на порядок и точный счётчик, проходят под этим замком. Пока F1 держит свой замок, F2 берёт собственный замок и завершает выдачу. Зависшая печать на F1 тоже не должна задерживать F2. Сеть, печать и вызовы подписчиков выполняются за пределами критической секции. Общий замок парковки сохраняет порядок и счётчик, если контракт допускает ждать другие этажи. Если нужно взять замки двух этажей, задайте единый порядок захвата. Если инвариант сводится к одному месту, CAS или замок места из Q21 достаточен. При нескольких экземплярах процесса общий инвариант защищается в хранилище (Q23), а выбор гранулярности проверяется измерениями под ожидаемой нагрузкой.
 
 ## Q23. Optimistic locking и CAS для бронирования
 
@@ -1152,6 +1174,8 @@ public boolean tryReserve(String spotId, String vehicleId, long expectedVersion)
 
 В PostgreSQL 18 при `READ COMMITTED` второй `UPDATE` дождётся первой транзакции и заново проверит предикат на обновлённой строке. После commit первого клиента версия равна 8 и место занято. Первый получил `updated == 1`, второй получит `0` и может выбрать другое место или перечитать состояние. При rollback первого второй сможет обновить подходящую строку. Одна проверка `vehicle_id IS NULL` достаточна для инварианта единственного назначения. Версия нужна, если важно, чтобы строка не прошла цикл «занято → свободно» с момента чтения. Билет сохраняется в той же транзакции, результат выдаётся после commit (Q11). [PostgreSQL 18, Read Committed](https://www.postgresql.org/docs/18/transaction-iso.html#XACT-READ-COMMITTED)
 
+Освобождение сравнивает ожидаемое назначение и также увеличивает версию в том же UPDATE. Например, строка C1 проходит (NULL, 7) → (A, 8) → (NULL, 9). Повтор старого UPDATE с условием version = 7 теперь изменит ноль строк, хотя место снова свободно.
+
 Альтернатива в Jakarta Persistence 3.2 использует поле версии:
 
 ```java
@@ -1168,7 +1192,7 @@ public class ParkingSpotEntity {
 ## Q24. Граничные случаи: потерянный билет, заполненная парковка, ранний выезд (!)
 
 ```text
-У водителя без билета дежурный проверяет номер, договор задаёт штраф 50.00. При полном въезде очередь отключена. Стоянка меньше 15 минут бесплатна, включая оформление выезда. Что должна сделать система в каждом из трёх случаев?
+Рассмотрите три независимых посещения. Дежурный проверяет номер водителя без билета, договор задаёт штраф 50.00. При полном въезде очередь отключена. Стоянка меньше 15 минут бесплатна, включая оформление выезда. Что должна сделать система в каждом случае?
 ```
 
 Граничные случаи — то, что отличает «нарисовал классы» от «продумал систему». Интервьюер почти всегда копает именно сюда, поэтому стоит держать готовый ответ на каждый:
@@ -1188,7 +1212,7 @@ public class ParkingSpotEntity {
 ## Q25. Persistent state и restart
 
 ```text
-Шлюз принял оплату T17, процесс упал до фиксации результата в БД. Там остались занятое место C1, активный билет и попытка P17 с ключом шлюза. Табло держало производные счётчики в памяти. Что восстановить при старте и как довести P17 до согласованного результата?
+Шлюз принял оплату T17, процесс упал до фиксации результата в БД. Там остались занятое место C1 с назначением A17, активный билет и попытка P17 с ключом шлюза. Табло держало счётчики в памяти. Контроллер полосы передаёт подтверждённый проезд с ID цикла открытия. Что восстановить при старте и как закончить оплату и выезд?
 ```
 
 После рестарта система обязана помнить, кто где стоит — иначе у занятых мест «сбросится» статус и их выдадут повторно. Значит, всё критичное состояние (занятость мест, активные билеты, платежи) пишем в БД синхронно, а при старте восстанавливаем. Производные данные (счётчики на табло) не храним — пересчитываем из источника.
@@ -1214,7 +1238,7 @@ public void bootstrap() {
 
 На старте читайте согласованный снимок и затем догоняйте изменения от его позиции либо обновляйте проекцию из БД. Локальный кеш ускоряет чтение. Решение о новой выдаче подтверждается в БД.
 
-При старте `P17` всё ещё незавершена, а `C1` занято. Reconciliation получает результат у шлюза по сохранённому идентификатору или повторяет запрос с прежним ключом, если договор это допускает. При подтверждённом успехе одна транзакция сохраняет `COMPLETED`, переводит билет в `PAID`, фиксирует разрешение выезда и пишет событие в outbox. При повторном проходе сохраняется тот же результат. После подтверждённого проезда отдельная транзакция освобождает назначение по ID и пишет событие для табло.
+При старте `P17` всё ещё незавершена, а `C1` занято. Reconciliation получает результат у шлюза по сохранённому идентификатору или повторяет запрос с прежним ключом, если договор это допускает. При подтверждённом успехе одна транзакция сохраняет `COMPLETED`, переводит билет в `PAID`, фиксирует разрешение выезда и пишет событие в outbox. При повторном проходе сохраняется тот же результат. После выдачи разрешения E17 контроллер L1 связывает его с циклом открытия. Подтверждение проезда приходит с E17. Отдельная транзакция сверяет E17 с L1 и A17, сохраняет результат E17, освобождает A17 и пишет событие для табло. Повтор E17 читает сохранённый результат. При сигнале без однозначной связи с циклом C1 остаётся занятым до сверки (Q12).
 
 Outbox устраняет разрыв между коммитом в БД и отправкой события. Разрыв между внешним списанием и записью в БД закрывают ключ попытки и сверка со шлюзом. Доставку outbox можно повторять, поэтому потребители подавляют дубли по ID события или используют состояние с версией. [AWS, Transactional Outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html)
 
@@ -1238,7 +1262,7 @@ public class ElectricSpot extends ParkingSpot {
 
 **Reservation**:
 - новая сущность `Reservation(spotId, from, to, vehicleId)`;
-- бронь и назначение используют одно атомарное правило в общей БД. В 12:14 обычный въезд не получает C1, владелец брони может перевести её в назначение;
+- бронь и назначение используют одно атомарное правило в общей БД. Можно проверить бронь и записать назначение одним условным переходом или несколькими операторами одной транзакции под общей блокировкой строки C1. Во втором варианте все изменения брони и назначения соблюдают тот же протокол. [PostgreSQL 18, блокировки строк](https://www.postgresql.org/docs/18/explicit-locking.html#LOCKING-ROWS) В 12:14 обычный въезд не получает C1, владелец брони может перевести её в назначение;
 - срок брони проверяется по одному времени внутри операции. Завершение просроченной брони сравнивает ID и состояние, чтобы запоздалый job не освободил уже занятое место. Повтор с тем же ключом возвращает результат прежней команды.
 
 **Dynamic pricing**:
@@ -1253,7 +1277,7 @@ public class ElectricSpot extends ParkingSpot {
 ## Q27. REST API наружу
 
 ```text
-POST /api/v1/park пришёл с корректным запросом, свободных совместимых мест нет. При успешной выдаче клиент может повторить запрос с тем же ключом после потери ответа. Где принять бизнес-решение и как отразить оба случая в HTTP?
+POST /api/v1/park пришёл с корректным запросом, свободных совместимых мест нет. При успешной выдаче клиент может повторить запрос с тем же ключом после потери ответа. Клиент должен различать отсутствие места, повтор с изменённым телом и технический сбой. Где принять решение и как отразить каждый результат в HTTP?
 ```
 
 REST-слой — тонкая оболочка над доменом: эндпоинты повторяют use cases из Q2 (въезд, выезд, оплата, статус, админка), а вся логика остаётся в `ParkingLot`/сервисах. Ключевой принцип — контроллер только маппит HTTP в доменные вызовы и обратно.
@@ -1268,9 +1292,17 @@ REST-слой — тонкая оболочка над доменом: эндп�
 | `/api/v1/admin/rates` | PUT | поменять тариф (admin role) |
 | `/api/v1/admin/floors/{id}/close` | POST | закрыть этаж на ремонт |
 
-**Контроллер остаётся тонким:** он принимает DTO, конвертирует в доменный объект, делегирует в `ParkingLot`/`ExitService` и мапит результат в HTTP-статус (обратите внимание: «нет мест» → `409 Conflict`, а не `500`). Контроллер можно тестировать отдельно от доменных правил. `409 Conflict` здесь договор API для конфликта с текущей вместимостью. Повтор успешной выдачи с тем же ключом и телом возвращает сохранённый билет. Ключ с другим телом отклоняется. [RFC 9110 §15.5.10](https://www.rfc-editor.org/rfc/rfc9110.html#name-409-conflict)
+Контроллер принимает DTO, делегирует в `ParkingFacility` и преобразует ответ сервиса в HTTP. В этом API `409 Conflict` означает конфликт с текущим состоянием. Код в теле различает нехватку места и повтор с изменённым телом. Технический сбой передаётся обработчику ошибок, который возвращает соответствующий `5xx`. После потери ответа на успешную выдачу повтор с тем же ключом и телом возвращает сохранённый T17, даже если свободных мест больше нет. [RFC 9110 §15.5.10](https://www.rfc-editor.org/rfc/rfc9110.html#name-409-conflict)
 
 ```java
+sealed interface ParkResult {
+    record Issued(Ticket ticket) implements ParkResult {}
+    record NoCapacity() implements ParkResult {}
+    record KeyMismatch() implements ParkResult {}
+}
+
+record ParkError(String code) {}
+
 @RestController
 @RequestMapping("/api/v1")
 public class ParkingController {
@@ -1279,15 +1311,20 @@ public class ParkingController {
     public ParkingController(ParkingFacility facility) { this.facility = facility; }
 
     @PostMapping("/park")
-    public ResponseEntity<TicketDto> park(@RequestHeader("Idempotency-Key") String key,
-                                          @RequestBody ParkRequest req) {
-        return facility.parkVehicle(key, req.toDomain())
-            .map(TicketDto::from)
-            .map(ResponseEntity::ok)
-            .orElse(ResponseEntity.status(HttpStatus.CONFLICT).build()); // 409 = full
+    public ResponseEntity<?> park(@RequestHeader("Idempotency-Key") String key,
+                                  @RequestBody ParkRequest req) {
+        return switch (facility.parkVehicle(key, req.toDomain())) {
+            case ParkResult.Issued issued -> ResponseEntity.ok(TicketDto.from(issued.ticket()));
+            case ParkResult.NoCapacity ignored -> ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(new ParkError("NO_CAPACITY"));
+            case ParkResult.KeyMismatch ignored -> ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(new ParkError("IDEMPOTENCY_KEY_MISMATCH"));
+        };
     }
 }
 ```
+
+Листинг использует `switch` с шаблонами типов из Java 21. Сервис возвращает `Issued` для новой успешной выдачи и для повтора с найденным результатом. Атомарная запись билета, назначения и результата ключа относится к сервису (Q11). [JLS 21, switch expressions](https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.28)
 
 ## Q28. Anti-patterns: чего избегать (!)
 
