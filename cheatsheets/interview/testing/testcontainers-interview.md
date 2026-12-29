@@ -330,7 +330,7 @@ spring:
     driver-class-name: org.testcontainers.jdbc.ContainerDatabaseDriver
 ```
 
-**Формат URL**: `jdbc:tc:<engine>:<tag>:///placeholder`. Драйвер подключается по JDBC URL, полученному от контейнера. Имя после тройного слеша в примере не задаёт имя создаваемой БД.
+**Формат URL**: `jdbc:tc:<engine>:<tag>:///<database>`. Для показанного PostgreSQL в Testcontainers 2.0.5 имя после тройного слеша передаётся в `withDatabaseName` и задаёт БД создаваемого контейнера. Драйвер подключается по JDBC URL, полученному от этого контейнера.
 
 - `jdbc:tc:postgresql:16-alpine:///mydb` – PostgreSQL 16
 - `jdbc:tc:mysql:8.0:///mydb` – MySQL 8
