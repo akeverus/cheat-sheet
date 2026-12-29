@@ -1875,7 +1875,7 @@
               "correct": true,
               "sections": {
                 "explanation": "Штатный Logback применит уровни и файловый вывод. Операция Actuator меняет настроенный уровень заданного логгера внутри процесса, сохраняя исходную конфигурацию запуска.",
-                "example": "Для com.example.orders без собственного уровня GET /actuator/loggers/com.example.orders покажет effectiveLevel DEBUG. Разрешённый POST с {\"configuredLevel\":\"TRACE\"} меняет его на TRACE. POST с {} очищает настройку, и следующий GET снова покажет DEBUG.",
+                "example": "Приложение уже получило логгер через LoggerFactory.getLogger(\"com.example.orders\") и оставило его без собственного уровня. Свойство logging.level.com.example=DEBUG задаёт уровень родителю и само по себе дочерний логгер не создаёт. Первый GET /actuator/loggers/com.example.orders покажет effectiveLevel DEBUG. После разрешённого POST с {\"configuredLevel\":\"TRACE\"} следующий GET покажет TRACE. POST с {} очищает собственный уровень, и следующий GET снова покажет DEBUG.",
                 "when_to_apply": "Используйте свойства Boot для базового уровня и имени файла. Откройте оператору защищённый management-маршрут, когда нужна кратковременная диагностика экземпляра.",
                 "edge_cases": "Экспозиция не даёт право записи и не заменяет CSRF. Для файловой ротации Logback задайте logging.logback.rollingpolicy.max-file-size=100MB и max-history=30 под тем же префиксом.",
                 "related": "[[spring-boot-interview#Q21]] разделяет операции диагностики JVM и изменение выбранного логгера."
