@@ -14,7 +14,7 @@ aliases:
   - "Istio собеседование"
 prerequisites: []
 next: []
-updated: "2026-04-25"
+updated: "2026-12-26"
 ---
 # Вопросы на собеседовании: `Istio Service Mesh`
 
@@ -87,8 +87,8 @@ Istio 1.32.1, sidecar. Заказы и каталог работают в Kubern
 ```mermaid
 flowchart LR
     A[orders] --- PA[Прокси в pod orders]
-    PA --- PB[Прокси в pod reviews]
-    PB --- B[reviews]
+    PA --- PB[Прокси в pod catalog]
+    PB --- B[catalog]
 ```
 
 **Service mesh** централизует сетевые функции для включённого в него трафика. Прокси применяют общие правила маршрутизации, балансировки, mTLS, авторизации и собирают сетевую телеметрию. Приложение по-прежнему отвечает за бизнес-авторизацию, идемпотентность и передачу trace context между своими вызовами.
@@ -262,7 +262,9 @@ spec:
 ```yaml
 # Istio 1.32.1. В demo уже работают ingress proxy и его Service
 # с портом 443, TLS Secret demo-api-tls доступен прокси.
-# VirtualService для api.example.test отсутствует.
+# У pod этого прокси метка istio=demo-ingressgateway.
+# В demo доступен Service reviews с единственным портом HTTP 8080.
+# Для api.example.test нет VirtualService или других маршрутов.
 # Какую часть обработки задаёт Gateway и что ещё нужно для /reviews?
 
 apiVersion: networking.istio.io/v1
@@ -285,7 +287,7 @@ spec:
         - api.example.test
 ```
 
-`Gateway` с API `networking.istio.io` конфигурирует listener на выбранном gateway workload. В данном примере он обрабатывает входящий HTTPS для `api.example.test` и терминирует TLS. Ресурс сам по себе не создаёт Deployment, Kubernetes Service или маршрут. Для передачи запроса в reviews нужен `VirtualService` с совместимыми `hosts` и `gateways: [my-gateway]` в этой фикстуре. Gateway в режиме TLS passthrough передаёт TLS дальше, и HTTP-путь в нём недоступен.
+`Gateway` с API `networking.istio.io` конфигурирует listener на выбранном gateway workload. В данном примере он обрабатывает входящий HTTPS для `api.example.test` и терминирует TLS. Ресурс сам по себе не создаёт Deployment, Kubernetes Service или маршрут. Для передачи запроса в reviews нужен `VirtualService` в `demo` с `hosts: [api.example.test]` и `gateways: [my-gateway]`. В правиле HTTP для префикса `/reviews` укажите `destination.host: reviews.demo.svc.cluster.local`. Gateway в режиме TLS passthrough передаёт TLS дальше, и HTTP-путь в нём недоступен.
 
 Это Istio CRD. Одноимённый объект `Gateway` из Kubernetes Gateway API работает в паре с объектами вроде `HTTPRoute` и использует свою модель listener и развёртывания.
 
@@ -295,7 +297,8 @@ spec:
 
 ```yaml
 # Istio 1.32.1, sidecar. Subsets v1 и v2 здоровы, оба развёрнуты.
-# Сначала нужно направить около 10% новых запросов на v2.
+# На каждом этапе считаем все новые HTTP-запросы этого маршрута
+# без повторов. Сначала на v2 должно идти около 10% из них.
 # Затем нужно целиком перевести новые запросы на v2 и оставить v1
 # готовой к возврату. Как изменятся правила и что показывает выборка?
 
@@ -312,7 +315,7 @@ http:
         weight: 0
 ```
 
-При canary веса задают относительную долю новых подходящих запросов. При 90/10 около 10% направляются на v2. Небольшая выборка или смещение из-за ошибок и повторов могут изменить долю ответов. Длительные уже открытые потоки могут продолжить работу по старому маршруту.
+При canary веса задают относительную долю новых подходящих запросов. При 90/10 около 10% направляются на v2. Если из 80 запросов на v2 ушло 6, наблюдаемая доля равна 7,5%. При отсутствии запросов долю определить нельзя. Небольшая выборка или смещение из-за ошибок и повторов могут изменить долю ответов. Длительные уже открытые потоки могут продолжить работу по старому маршруту.
 
 При blue-green обе версии готовы, а веса меняют с 100/0 на 0/100. Поддерживайте совместимость схемы и состояния на обеих версиях: возврат маршрута сам по себе не отменяет изменений данных. Можно также выделить тестовую группу надёжным заголовком, выставляемым доверенным компонентом, с безусловной веткой для остальных. Argo Rollouts и Flagger могут автоматизировать шаги и проверку метрик.
 
@@ -364,7 +367,8 @@ route:
 ```yaml
 # Istio 1.32.1, sidecar. В изолированном namespace один тестовый
 # клиент обращается по HTTP к заглушке. Для маршрута заданы fault:
-# задержка для 10% и HTTP 500 для 5%. Как читать эти доли,
+# задержка для 10% и HTTP 500 для 5% запросов этого маршрута.
+# Клиент дожидается завершения задержки. Как читать эти доли,
 # где возникнет сбой и чей deadline можно проверить?
 
 # Фрагмент spec VirtualService для reviews.demo.svc.cluster.local
@@ -382,7 +386,7 @@ http:
       - destination: { host: reviews }
 ```
 
-Envoy на стороне тестового клиента вставляет задержку либо синтетический HTTP-ответ согласно настройкам маршрута. Проценты относятся к своим действиям, их нельзя складывать как доли взаимоисключающих исходов. Запрос с abort не обязан доходить до заглушки. При включённом на клиенте fault Istio не включает для этого маршрута обычные route timeout и retries. Таким тестом проверяют deadline самого HTTP-клиента или обработку ошибки на другом участке с отдельной политикой.
+Envoy на стороне тестового клиента может задержать запрос и может вернуть синтетический HTTP-ответ согласно настройкам маршрута. Проценты относятся к своим действиям, их нельзя складывать как доли взаимоисключающих исходов. Один запрос может получить оба воздействия. При abort прокси сам отвечает клиенту. Без запросов нет выборки для оценки фактических долей. При включённом на клиенте fault Istio не включает для этого маршрута обычные route timeout и retries. Таким тестом проверяют deadline самого HTTP-клиента или обработку ошибки на другом участке с отдельной политикой.
 
 [VirtualService](https://istio.io/latest/docs/reference/config/networking/virtual-service/)
 
@@ -391,7 +395,8 @@ Envoy на стороне тестового клиента вставляет �
 ```yaml
 # Istio 1.32.1, sidecar. GET на reviews направляется в v1, ответ 200.
 # v2 с фиктивным хранилищем принимает зеркальные запросы, отвечает 503.
-# Доля зеркалирования 100%. Каким будет ответ клиенту и к какой
+# Зеркалируем 100% исходных GET этого маршрута. В Istiod задано
+# DISABLE_SHADOW_HOST_SUFFIX=false. Какой ответ получит клиент и к какой
 # версии отнесутся дополнительные вызовы и их метрики?
 
 # Фрагмент spec VirtualService для reviews.demo.svc.cluster.local
@@ -409,6 +414,8 @@ http:
 
 Клиент получает 200 от v1. Основной прокси не ждёт ответа v2, а зеркальная отправка работает по принципу best effort. Ошибки v2 наблюдаемы отдельно и не подменяют ответ основного маршрута. Не ожидайте строгой гарантии доставки каждой копии.
 
+В этой конфигурации Envoy добавляет `-shadow` к имени хоста в `Host` или `:authority`. Например, вместо `reviews` копия получает `reviews-shadow`. Если v2 проверяет имя хоста, сравните его в логах с ожидаемым, прежде чем связывать 503 с изменением кода. В Istio 1.32.1 при `DISABLE_SHADOW_HOST_SUFFIX=true` суффикс отключён. Когда исходных GET нет, доля доставленных копий не определена.
+
 Выделите тестовой версии отдельное состояние и проверьте допустимость передаваемых данных. Копия запроса способна повторить побочный эффект. В сравнении с canary результат зеркального вызова клиенту не возвращается.
 
 [VirtualService](https://istio.io/latest/docs/reference/config/networking/virtual-service/)
@@ -416,7 +423,8 @@ http:
 ## Q14. (!) Как работает mutual TLS (mTLS) в Istio?
 
 ```yaml
-# Istio 1.32.1, sidecar. orders и reviews подключены к mesh,
+# Istio 1.32.1, sidecar. В demo у reviews метка app=reviews.
+# orders и reviews подключены к mesh,
 # оба приложения обмениваются с локальными прокси по HTTP.
 # У orders нет явной настройки TLS для reviews, Auto mTLS включён.
 # Где установится mTLS и что будет с прямым plaintext без mesh?
@@ -445,10 +453,12 @@ spec:
 ## Q15. (!) Что такое Authorization Policies?
 
 ```yaml
-# Istio 1.32.1, sidecar. В demo workload app=api принимает HTTP.
-# Trust domain cluster.local, STRICT, других политик авторизации нет.
+# Istio 1.32.1, sidecar. У app=api в demo режим STRICT.
+# Оба клиента используют mesh mTLS в trust domain cluster.local.
+# Service accounts клиентов (namespace/имя) указаны как demo/web и demo/batch.
+# Входящий Envoy распознаёт HTTP. Других политик авторизации нет.
 # Сравните GET /api/items от SA web, POST туда же от SA web
-# и GET от SA batch. Какое решение примет входящий прокси?
+# и GET /api/items от SA batch. Какое решение примет входящий прокси?
 
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
@@ -470,7 +480,7 @@ spec:
             paths: ["/api/*"]
 ```
 
-`AuthorizationPolicy` принимает решение о доступе. При отсутствии совпадающих запретов и наличии правила ALLOW нужен хотя бы один совпадающий ALLOW для workload. В данной фикстуре разрешён первый запрос, два остальных отклоняются входящим прокси. Identity источника берётся из mTLS. HTTP-метод и путь имеют смысл на прокси, который видит HTTP.
+`AuthorizationPolicy` принимает решение о доступе. При отсутствии совпадающих запретов и наличии правила ALLOW нужен хотя бы один совпадающий ALLOW для workload. Для `GET /api/items` от `demo/web` совпадают и `cluster.local/ns/demo/sa/web`, и метод, и путь. Запрос проходит к приложению. Для POST от того же клиента не совпадает метод, а для GET от `demo/batch` не совпадает principal. Оба получают 403. Даже `web` из namespace `test` с действующим сертификатом получил бы 403, поскольку в principal входит namespace. Identity источника берётся из mTLS. HTTP-метод и путь имеют смысл на прокси, который видит HTTP.
 
 Политики оцениваются в порядке CUSTOM, DENY, ALLOW. При отсутствии ALLOW запрос разрешается, если другие проверки его не отклонили. Пустой `spec: {}` для ALLOW без правил сам ничего не разрешает и даёт default-deny при отсутствии других совпадающих ALLOW. В отличие от него, `rules: [{}]` совпадает с любым запросом. Для ambient L4-политику с селектором исполняет ztunnel, а HTTP-правило прикрепляют через `targetRefs` к Service с waypoint или к waypoint Gateway.
 
@@ -509,11 +519,13 @@ spec:
 ## Q17. Как Istio валидирует JWT-токены?
 
 ```yaml
-# Istio 1.32.1, sidecar. Для app=api заданы только политики ниже.
-# HTTP, ключи JWKS доступны, JWT извлекается из Authorization.
-# Сравните запрос без JWT, JWT с неверной подписью и валидный JWT
-# с одинаковыми issuer, audience и сроком действия,
-# но разными role: viewer и admin. Какой компонент решит их судьбу?
+# Istio 1.32.1, sidecar. В demo для app=api действуют только политики ниже.
+# Четыре обычных HTTP GET. Ключи JWKS доступны. Первый GET без JWT,
+# у остальных по одному Bearer JWT в Authorization. У второго неверная подпись.
+# У третьего и четвёртого JWT валидны, iss=https://auth.example.test,
+# aud=demo-api, одинаковый срок действия и строковый sub="user-42".
+# У третьего role="viewer", у четвёртого role="admin".
+# На каком этапе решается судьба каждого запроса?
 
 apiVersion: security.istio.io/v1
 kind: RequestAuthentication
@@ -549,9 +561,18 @@ spec:
           values: ["admin"]
 ```
 
-Фильтр аутентификации проверяет выданный указанным issuer токен, подпись по JWKS, срок действия и заданную audience. В примере `presence: OPTIONAL`, поэтому запрос без JWT проходит этот фильтр, но отклоняется политикой ALLOW, поскольку у него нет `requestPrincipal`. Неверная подпись отклоняется самим JWT-фильтром. Для валидного токена `viewer` нет совпадающего правила, а `admin` проходит обе проверки.
+JWT-фильтр проверяет издателя, подпись по JWKS, срок действия и аудиторию. При `presence: OPTIONAL` можно пройти эту проверку без токена. Дальше политика ALLOW требует одновременно подходящий request principal и роль `admin`.
 
-Для этого HTTP-примера при прочих равных неверная подпись даёт 401, а отсутствие совпадающего ALLOW даёт 403. При `presence: REQUIRED` отсутствие токена отклонял бы JWT-фильтр. JWT и peer identity отвечают за разные стороны доступа. Проверки объектов и бизнес-правила остаются на уровне приложения.
+| GET | JWT-фильтр | Проверка ALLOW | Итог |
+|---|---|---|---|
+| Без JWT | Пропускает | Нет principal | 403 |
+| Неверная подпись | Отклоняет | Не выполняется | 401 |
+| Валидный viewer | Пропускает | Не совпала роль | 403 |
+| Валидный admin | Пропускает | Оба условия выполнены | Запрос передан приложению |
+
+В Istio 1.32.1 для `requestPrincipals: ["*"]` нужны непустые строковые `iss` и `sub`. [RFC 7519](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1.2) допускает отсутствие `sub`. Валидный токен администратора без `sub` прошёл бы JWT-фильтр, но получил бы 403 на этапе авторизации.
+
+При `presence: REQUIRED` отсутствие токена отклонял бы JWT-фильтр. JWT и peer identity отвечают за разные стороны доступа. Проверки объектов и бизнес-правила остаются на уровне приложения.
 
 [RequestAuthentication](https://istio.io/latest/docs/reference/config/security/request_authentication/) · [AuthorizationPolicy](https://istio.io/latest/docs/reference/config/security/authorization-policy/)
 
@@ -560,13 +581,47 @@ spec:
 ```text
 Istio 1.32.1, sidecar. Prometheus собирает HTTP-метрики обоих
 прокси для orders → reviews. Оба наблюдают один успешный GET.
-Нужно посчитать RPS у получателя, долю 5xx и p95 задержки.
+За последние 5 минут нужны RPS, доля ответов 500–599 среди всех
+HTTP-запросов к workload reviews в namespace demo и p95 задержки
+тех же запросов на стороне получателя. Гистограмма классическая.
+Сбор исправен, для rate хватает отсчётов. Других кластеров нет.
 Какие серии и метки подходят? Что останется для непрозрачного TCP?
 ```
 
 Envoy публикует стандартные метрики для распознанного протокола. Prometheus должен собирать их с нужных прокси. Для HTTP используются счётчик `istio_requests_total`, гистограммы `istio_request_duration_milliseconds`, `istio_request_bytes` и `istio_response_bytes`. Для TCP доступны показатели открытых и закрытых соединений и счётчики байтов `istio_tcp_*`.
 
 Для обзора со стороны назначения фильтруют `reporter="destination"` и целевой workload, иначе одна операция может попасть в подсчёт с обеих сторон. Частоту берут через `rate`, долю 5xx считают по `response_code`, для p95 применяют `histogram_quantile` к скорости роста бакетов с сохранением метки `le`. Измерения описывают прокси, приложение добавляет свои бизнес-метрики. У ambient без waypoint наблюдаемость этого пути ограничена L4. На агрегатах Prometheus строят дашборды и алерты. При подходящем сигнале их можно использовать как вход для KEDA.
+
+Один GET увеличивает счётчик получателя один раз. Для RPS используйте знаменатель дроби ниже. Обе суммы охватывают один workload в одном namespace. В числителе оставляем только ответы 5xx.
+
+```promql
+(
+  sum(rate(istio_requests_total{
+    reporter="destination", destination_workload_namespace="demo",
+    destination_workload="reviews", response_code=~"5[0-9][0-9]"
+  }[5m])) or vector(0)
+)
+/
+(
+  sum(rate(istio_requests_total{
+    reporter="destination", destination_workload_namespace="demo",
+    destination_workload="reviews"
+  }[5m])) > 0
+)
+```
+
+После `sum` нет меток группировки. Поэтому `or vector(0)` подставляет ноль, если при исправном сборе за окно нет ряда 5xx. Сравнение `> 0` без `bool` сохраняет положительный RPS как делитель. При 2 ошибках в секунду из 80 запросов в секунду доля равна 0,025, или 2,5%. Если трафик есть, а ошибок нет, доля равна нулю. При нулевом или отсутствующем знаменателе результат пуст. Отличить простой от сбоя сбора поможет проверка доступности источников метрик.
+
+```promql
+histogram_quantile(0.95, sum by (le) (
+  rate(istio_request_duration_milliseconds_bucket{
+    reporter="destination", destination_workload_namespace="demo",
+    destination_workload="reviews"
+  }[5m])
+))
+```
+
+Результат оценивает p95 в миллисекундах. При нуле наблюдений квантиль не определён. Для нативной гистограммы используют саму метрику без суффикса `_bucket` и без группировки по `le`.
 
 [Стандартные метрики](https://istio.io/latest/docs/reference/config/metrics/)
 
@@ -576,7 +631,8 @@ Envoy публикует стандартные метрики для распо
 Istio 1.32.1, sidecar. Оба Envoy экспортируют span в OTel Collector,
 на входе запрос выбран для трассировки. A при обработке входящего
 HTTP создаёт новый HTTP-запрос к B без входного trace context.
-Станут ли наблюдения одним trace, если увеличить sampling до 100%?
+Станут ли наблюдения одним trace, если выбрать 100% запросов,
+для которых прокси принимает новое решение о трассировке?
 ```
 
 Envoy создаёт и экспортирует span в соответствии с настройкой tracing. Увеличение sampling влияет на вероятность записи, а для объединения соседних span нужен общий trace context. При построении нового исходящего запроса приложение переносит контекст (например W3C Trace Context при выбранном OTel-провайдере) через инструментацию или свой middleware. Иначе следующий прокси может начать независимый trace либо не записать его по правилам выборки.
@@ -629,10 +685,10 @@ spec:
     - providers:
         - name: envoy
       filter:
-        expression: "response.code >= 500"
+        expression: "has(response.code) && response.code >= 500 && response.code < 600"
 ```
 
-Формат записи настраивается у провайдера. Базовая настройка через MeshConfig использует `accessLogFile: /dev/stdout` и `accessLogFormat` с полями `%START_TIME%`, `%RESPONSE_CODE%` и `%BYTES_SENT%`.
+Формат записи настраивается у провайдера. Базовая настройка через MeshConfig использует `accessLogFile: /dev/stdout` и `accessLogFormat` с полями `%START_TIME%`, `%RESPONSE_CODE%` и `%BYTES_SENT%`. Добавьте `%RESPONSE_FLAGS%`, чтобы различить два случая с кодом 503. При `UO` (upstream overflow) проверьте лимиты пула и очередь, при `UF` (upstream connection failure) проверьте установку соединения с upstream.
 
 [Access logs](https://istio.io/latest/docs/tasks/observability/logs/access-log/)
 
@@ -674,16 +730,22 @@ Ztunnel обеспечивает L4-соединения с mTLS через HBON
 ## Q23. Что делают ztunnel и waypoint proxy?
 
 ```text
-Istio 1.32.1, ambient. Оба клиента подключены к mesh.
-У Service reviews задан istio.io/use-waypoint=reviews-waypoint.
-Waypoint готов и обрабатывает только Service-адреса.
-Первый клиент обращается к Service, второй к IP pod.
+Istio 1.32.1. В demo оба клиента и pod reviews работают в ambient
+без sidecar. Оба отправляют HTTP GET. Первый использует ClusterIP
+Service reviews, второй обращается к IP того же pod напрямую.
+У Service задана метка istio.io/use-waypoint=reviews-waypoint.
+Этот waypoint в demo готов, тип трафика service. Других waypoint нет.
+AuthorizationPolicy с targetRefs на Service reviews разрешает только GET.
+На pod reviews действует L4-политика, допускающая обоих клиентов
+и reviews-waypoint. Других ограничений нет.
 Где будут действовать L4-политика и правило GET для Service?
 ```
 
 Ztunnel написан на Rust, работает как DaemonSet и отвечает за транспорт, workload identity, L4-политику на стороне назначения и TCP-телеметрию. Waypoint разворачивается отдельно. В стандартном классе `istio-waypoint` это Envoy. Waypoint можно подключить к namespace, Service или workload с учётом настроенного типа трафика.
 
-При обращении к Service трафик указанной пары проходит через готовый waypoint, при обращении к IP pod Service-only waypoint не выбирается. L4-политика для workload действует на ztunnel, а L7-правило `AuthorizationPolicy` с `targetRefs` на Service применяется на waypoint только для проходящего через него трафика. Если путь через waypoint обязателен, добавляют L4-политику на назначении, разрешающую вход только от identity waypoint, с учётом разрешённых путей ingress и служебного трафика.
+При обращении к Service трафик указанной пары проходит через готовый waypoint, при обращении к IP pod Service-only waypoint не выбирается. L4-политика для workload действует на ztunnel, а L7-правило `AuthorizationPolicy` с `targetRefs` на Service применяется на waypoint только для проходящего через него трафика. На последнем участке ztunnel проверяет удостоверение непосредственного отправителя. Для первого GET это service account waypoint, для второго это service account второго клиента. Оба проходят L4-проверку по условиям примера. Если заменить первый GET на POST, waypoint вернёт 403 ещё до передачи запроса получателю.
+
+При миграции проверьте и режим источника. В Istio 1.32 клиент с sidecar может обращаться к ambient-назначению без waypoint, и тогда ztunnel видит identity клиента. Если путь через waypoint обязателен, добавляют L4-политику на назначении, разрешающую вход только от identity waypoint, с учётом разрешённых путей ingress и служебного трафика.
 
 Для маршрутов waypoint используют Gateway API с `parentRefs`. `VirtualService` в ambient имеет статус Alpha. Смешивать его с настройкой Gateway API для этого трафика документация не поддерживает.
 
@@ -737,19 +799,19 @@ Istio даёт выбор между Envoy-sidecar и ambient с ztunnel и оп
 
 ## See also
 
-- [Linkerd](linkerd-interview.md) — main alternative
-- [Consul Connect](consul-interview.md) — multi-platform alternative
-- [Kubernetes](kubernetes-interview.md) — required platform
-- [Микросервисы](../architecture/microservices-interview.md) — main use case
-- [Cloud-native Patterns](../cloud/cloud-native-patterns-interview.md) — context
-- [Zero Trust](../security/zero-trust-interview.md) — Istio enables
-- [mTLS](../security/mtls-interview.md) — automatic via Istio
-- [Application Security](../security/application-security-interview.md) — authz
-- [OpenTelemetry](../monitoring/opentelemetry-interview.md) — Istio integrates
-- [Observability](../monitoring/observability-interview.md) — context
-- [Deployment Strategies](../cicd/deployment-strategies-interview.md) — canary через Istio
-- [Resilience Patterns](../architecture/resilience-patterns-interview.md) — retries, circuit breaker
-- [Networking](../architecture/networking-interview.md) — L4/L7 concepts
+- [Linkerd](linkerd-interview.md) · main alternative
+- [Consul Connect](consul-interview.md) · multi-platform alternative
+- [Kubernetes](kubernetes-interview.md) · required platform
+- [Микросервисы](../architecture/microservices-interview.md) · main use case
+- [Cloud-native Patterns](../cloud/cloud-native-patterns-interview.md) · context
+- [Zero Trust](../security/zero-trust-interview.md) · Istio enables
+- [mTLS](../security/mtls-interview.md) · automatic via Istio
+- [Application Security](../security/application-security-interview.md) · authz
+- [OpenTelemetry](../monitoring/opentelemetry-interview.md) · Istio integrates
+- [Observability](../monitoring/observability-interview.md) · context
+- [Deployment Strategies](../cicd/deployment-strategies-interview.md) · canary через Istio
+- [Resilience Patterns](../architecture/resilience-patterns-interview.md) · retries, circuit breaker
+- [Networking](../architecture/networking-interview.md) · L4/L7 concepts
 
 - [Ansible](ansible-interview.md)
 - [ArgoCD и GitOps](argocd-interview.md)
