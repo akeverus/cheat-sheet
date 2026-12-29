@@ -279,7 +279,7 @@ public SecurityFilterChain webFilterChain(HttpSecurity http) throws Exception {
 После успешной аутентификации фильтр кладёт `Authentication` в контекст, и дальше до конца запроса любой сервис может его прочитать:
 
 ```java
-// Получить текущего пользователя
+// Пример: после успешной аутентификации в контексте есть Authentication
 Authentication auth = SecurityContextHolder.getContext().getAuthentication();
 String username = auth.getName();
 Collection<? extends GrantedAuthority> roles = auth.getAuthorities();
@@ -309,7 +309,7 @@ DAO-путь входа по логину и паролю через `DaoAuthent
 sequenceDiagram
     participant Filter as AuthenticationFilter
     participant AM as AuthenticationManager
-    participant AP as AuthenticationProvider
+    participant AP as DaoAuthenticationProvider
     participant UDS as UserDetailsService
     participant PE as PasswordEncoder
 
@@ -322,7 +322,9 @@ sequenceDiagram
     alt Пароль верный
         AP-->>AM: Authentication (authenticated=true)
         AM-->>Filter: Authentication
-        Filter->>Filter: SecurityContextHolder.setContext(auth)
+        Filter->>Filter: context = SecurityContextHolder.createEmptyContext()
+        Filter->>Filter: context.setAuthentication(auth)
+        Filter->>Filter: SecurityContextHolder.setContext(context)
     else Пароль неверный
         AP-->>AM: throw BadCredentialsException
     end
@@ -498,7 +500,7 @@ public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
 Учётные данные передаются в заголовке `Authorization: Basic <base64(user:pass)>`. Ключевой момент: `base64` — это **не шифрование**, а просто кодирование, поэтому без HTTPS пароль фактически летит в открытом виде. Отсюда правила применения:
 
 - **Когда подходит:** внутренние API, machine-to-machine, простые интеграции — только поверх HTTPS.
-- **Когда не стоит:** публичные API и браузерные клиенты — там предпочтительнее `JWT` или `OAuth2`, поскольку Basic шлёт пароль с каждым запросом и не поддерживает отзыв доступа.
+- **Когда не стоит:** Basic передаёт пароль на каждом запросе. Сервер может отключить учётную запись или сменить пароль. Если клиенту нужен отдельный ограниченный срок и область доступа, используйте подходящую схему выдачи токенов, например OAuth 2.0.
 
 Обычный запрос получает `401` с `WWW-Authenticate: Basic realm="My API"`. В Spring Security 6.5 стандартная настройка выделяет запросы с `X-Requested-With: XMLHttpRequest`: для них точка входа возвращает 401 без Basic challenge. Переданный в DSL собственный `AuthenticationEntryPoint` заменяет используемый обработчик, поэтому его заголовки зависят от реализации.
 
@@ -529,9 +531,17 @@ sequenceDiagram
     API-->>Client: 200 OK {data}
 ```
 
-В показанной цепочке CSRF отключён из-за выбранного способа предъявления токена. Политика `STATELESS` отдельно задаёт работу Spring Security без сессионного контекста. Собственный JWT-фильтр установлен перед `UsernamePasswordAuthenticationFilter`:
+В показанной цепочке CSRF отключён из-за выбранного способа предъявления токена. Политика `STATELESS` отдельно задаёт работу Spring Security без сессионного контекста. В Servlet Boot пользовательский фильтр уже объявлен бином. Отключаем его автоматическую регистрацию в контейнере через `org.springframework.boot.web.servlet.FilterRegistrationBean`. Вызов фильтра остаётся в цепочке Spring Security перед `UsernamePasswordAuthenticationFilter`.
 
 ```java
+@Bean
+FilterRegistrationBean<JwtAuthenticationFilter> jwtServletRegistration(
+        JwtAuthenticationFilter jwtFilter) {
+    var registration = new FilterRegistrationBean<>(jwtFilter);
+    registration.setEnabled(false);
+    return registration;
+}
+
 @Bean
 public SecurityFilterChain securityFilterChain(HttpSecurity http,
         JwtAuthenticationFilter jwtFilter) throws Exception {
@@ -550,6 +560,8 @@ public SecurityFilterChain securityFilterChain(HttpSecurity http,
         .build();
 }
 ```
+
+В листинге точка входа показывает только формирование статуса 401. Для Bearer challenge подключите обработчики из Q12 или Q26. Если refresh-токен браузер отправляет через cookie автоматически, для маршрута обновления нужна отдельная политика CSRF.
 
 ## Q12. (!) Как написать `JWT`-фильтр (`JwtAuthenticationFilter`)?
 
@@ -653,7 +665,7 @@ record AuthRequest(String username, String password) {}
 record AuthResponse(String accessToken, String refreshToken) {}
 ```
 
-Это пример внутреннего сервиса выдачи, с одним заранее известным клиентом. `AccessTokens` выпускает подписанный JWT с `iss` из конфигурации, `sub` пользователя, `aud=orders-api` и обязательным `exp`. API проверяет эти поля по своей политике. `RefreshGrants` возвращает случайный непрозрачный секрет, а на сервере сохраняет его хеш, пользователя, идентификатор клиента, срок и статус grant. Этот секрет не имеет формата JWT и принимается только endpoint обновления. Для нескольких клиентов grant привязывают к уже установленной личности клиента. OAuth2-выдачу лучше реализовать средствами Authorization Server. [RFC 8725 §3.12](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.12)
+В примере `AuthenticationManager` использует DAO-провайдер с `UserDetailsService`, а успешный `Authentication` содержит `UserDetails` в `principal`. При подключении внешнего провайдера из Q6 согласуйте тип principal с контрактом выдачи. Сервис обслуживает одного заранее известного клиента. `AccessTokens` выпускает подписанный JWT с `iss` из конфигурации, `sub` пользователя, `aud=orders-api` и обязательным `exp`. API проверяет эти поля по своей политике. `RefreshGrants` возвращает случайный непрозрачный секрет, а на сервере сохраняет его хеш, пользователя, идентификатор клиента, срок и статус grant. Этот секрет не имеет формата JWT и принимается только endpoint обновления. Для нескольких клиентов grant привязывают к уже установленной личности клиента. OAuth2-выдачу лучше реализовать средствами Authorization Server. [RFC 8725 §3.12](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.12)
 
 Чтобы инжектить `AuthenticationManager` в контроллер, в `Spring Security 6` его нужно явно достать из `AuthenticationConfiguration` и объявить бином:
 
@@ -1029,7 +1041,7 @@ public CorsConfigurationSource corsConfigurationSource() {
 
 **Тонкости настройки:**
 
-- `allowCredentials(true)` несовместим с `allowedOrigins("*")` — браузер отклонит ответ; для wildcard используйте `allowedOriginPatterns`.
+- Spring Framework отклоняет сочетание `allowCredentials(true)` и `allowedOrigins("*")` через `IllegalArgumentException`. Укажите доверенные origins явно. Если нужны шаблоны, используйте `allowedOriginPatterns` с ограниченным набором доверенных адресов.
 - `exposedHeaders` нужен, чтобы JS мог прочитать нестандартные заголовки ответа (например, `X-Total-Count`).
 - `maxAge` кэширует результат preflight, снижая число `OPTIONS`-запросов.
 
@@ -1203,7 +1215,17 @@ Boot 3.5 выбирает Redis-хранилище по доступному м�
 
 На защищённом HTTP API точка входа `AuthenticationEntryPoint` формирует запрос на аутентификацию. Если подтверждённая личность есть, но прав недостаточно, применяется `AccessDeniedHandler`. Для формы входа могут использоваться редиректы. Для HTTP 401 требуется challenge в `WWW-Authenticate`. [RFC 9110 §15.5.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.2)
 
-Пример для Bearer API. Публичный код имеет фиксированное значение. Клиент не получает сообщение исходного исключения:
+> [!quiz-input]
+> ```text
+> GET /api/reports/summary в Bearer API требует authority SCOPE_reports.read.
+> Контроллер при вызове возвращает 200. Проверки на уровне метода нет.
+> Три независимых запроса: без токена, с действительным токеном без нужного
+> scope и с действительным токеном, у которого scope содержит reports.read.
+> Настроен стандартный маппинг scope в authorities с префиксом SCOPE_.
+> Кроме Resource Server других способов входа в этой цепочке нет.
+> ```
+
+Пример для Bearer API. Публичный код имеет фиксированное значение. Клиент не получает сообщение исходного исключения.
 
 ```java
 @Bean
@@ -1223,7 +1245,10 @@ SecurityFilterChain api(HttpSecurity http, ObjectMapper json) throws Exception {
     };
 
     return http
-        .authorizeHttpRequests(auth -> auth.anyRequest().authenticated())
+        .authorizeHttpRequests(auth -> auth
+            .requestMatchers(HttpMethod.GET, "/api/reports/summary")
+            .hasAuthority("SCOPE_reports.read")
+            .anyRequest().authenticated())
         .exceptionHandling(errors -> errors
             .authenticationEntryPoint(entryPoint).accessDeniedHandler(denied))
         .oauth2ResourceServer(oauth -> oauth
@@ -1232,7 +1257,7 @@ SecurityFilterChain api(HttpSecurity http, ObjectMapper json) throws Exception {
 }
 ```
 
-`ExceptionTranslationFilter` обрабатывает отказ ниже по цепочке, например при обращении без токена. Штатный Bearer-фильтр может завершить запрос сам при ошибке credentials. Поэтому общий entry point в примере настроен и на цепочку, и на фильтр Resource Server. Политика примера намеренно выдаёт один код 401. Если API различает ошибки протокола Bearer, сопоставляйте их с публичным набором кодов и допускайте штатные статусы и поля challenge, например `invalid_token` для отклонённого токена. Приведённый JSON-обработчик 403 использует минимальный контракт приложения. Для стандартного Bearer-ответа с `insufficient_scope` применяют `BearerTokenAccessDeniedHandler`.
+`ExceptionTranslationFilter` обрабатывает отказ ниже по цепочке, например при обращении без токена. Штатный Bearer-фильтр может завершить запрос сам при ошибке credentials. Поэтому общий entry point в примере настроен и на цепочку, и на фильтр Resource Server. Для GET без токена ожидаются 401, `WWW-Authenticate: Bearer` и JSON с `UNAUTHENTICATED`. Действительный токен без `reports.read` даёт 403 с `ACCESS_DENIED`. Токен с `reports.read` допускает вызов контроллера и даёт 200. Первые два запроса до контроллера не доходят. Политика примера намеренно выдаёт один публичный код для отказов аутентификации. Если API различает ошибки протокола Bearer, сопоставляйте их с публичным набором кодов и допускайте штатные статусы и поля challenge, например `invalid_token` для отклонённого токена. Приведённый JSON-обработчик 403 использует минимальный контракт приложения. Для стандартного Bearer-ответа с `insufficient_scope` применяют `BearerTokenAccessDeniedHandler`.
 
 ## Q27. (!) Как защитить `REST API` с помощью `Spring Security`?
 
@@ -1243,6 +1268,14 @@ SecurityFilterChain api(HttpSecurity http, ObjectMapper json) throws Exception {
 @EnableWebSecurity
 @EnableMethodSecurity
 public class RestSecurityConfig {
+
+    @Bean
+    FilterRegistrationBean<JwtAuthenticationFilter> jwtServletRegistration(
+            JwtAuthenticationFilter jwtFilter) {
+        var registration = new FilterRegistrationBean<>(jwtFilter);
+        registration.setEnabled(false);
+        return registration;
+    }
 
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http,
@@ -1278,7 +1311,7 @@ public class RestSecurityConfig {
 6. Кастомные `401`/`403` отдаются в JSON, а не HTML
 7. Rate limiting — на уровне фильтра или API Gateway (см. Q28)
 
-Цепочка ограничена `/api/**`. Для web и management нужны свои правила или закрывающая цепочка. Методы `corsConfig`, `customEntryPoint` и `customAccessDeniedHandler` обозначают прикладные настройки из Q21 и Q26. Если применяется собственный фильтр Q12, его точка входа также должна использовать выбранный контракт отказов.
+Цепочка ограничена `/api/**`. В Servlet Boot отключаем контейнерную регистрацию бина фильтра, чтобы он вызывался только при выборе этой цепочки. Сам `securityMatcher` ограничивает вызовы через `FilterChainProxy`. Для web и management нужны свои правила или закрывающая цепочка. Методы `corsConfig`, `customEntryPoint` и `customAccessDeniedHandler` обозначают прикладные настройки из Q21 и Q26. Если применяется собственный фильтр Q12, его точка входа также должна использовать выбранный контракт отказов.
 
 Подробнее о конфигурации [Spring Boot](spring-boot-interview.md) и структуре контроллеров — в [Spring MVC](spring-mvc-interview.md).
 
@@ -1344,7 +1377,7 @@ http.addFilterBefore(new RateLimitFilter(), UsernamePasswordAuthenticationFilter
     // DELETE /api/articles/1 | роль ADMIN             | валидный CSRF-токен
     // DELETE /api/articles/1 | анонимный запрос       | валидный CSRF-токен
     // DELETE /api/articles/1 | роль USER              | валидный CSRF-токен
-    // GET    /api/profile    | JWT с ROLE_USER        | без CSRF-токена
+    // GET    /api/profile    | MockMvc jwt() с authority ROLE_USER | без CSRF-токена
 
     @TestConfiguration
     static class TestSecurity {
@@ -1436,7 +1469,15 @@ class ArticleControllerTest {
 }
 ```
 
-Это slice Spring Boot 3.5 с включёнными security filters и зависимостью `spring-security-test`. Два локальных маршрута не зависят от репозиториев и проверяют только HTTP-политику. `.with(jwt())` подставляет аутентификацию, поэтому проверка подписи и конфигурация Resource Server требуют отдельного теста.
+Это slice Spring Boot 3.5 с включёнными security filters и зависимостью `spring-security-test`. Два локальных маршрута проверяют HTTP-политику. `.with(jwt())` подставляет `JwtAuthenticationToken` в тестовый контекст. Для проверки декодера нужен отдельный тест с настроенным Resource Server.
+
+Сравнительный запрос к тому же маршруту и на той же цепочке передаёт только заголовок. Bearer-фильтра здесь нет, поэтому контекст остаётся анонимным и GET возвращает 401.
+
+```java
+mockMvc.perform(get("/api/profile")
+        .header(HttpHeaders.AUTHORIZATION, "Bearer fixture-token"))
+    .andExpect(status().isUnauthorized());
+```
 
 Ключевые аннотации и утилиты:
 
@@ -1564,6 +1605,17 @@ reportService.generateReport(ctx);
 ## Q32. (!) Как настроить `OAuth2 Resource Server` с `JWT` и кастомными клеймами?
 
 `OAuth2 Resource Server` — приложение, которое само не логинит пользователей, а принимает уже выданные `Bearer`-токены и проверяет их по ключам Authorization Server. `Spring Security` даёт готовую интеграцию: вы указываете, где брать ключи, и опционально — как маппить claim'ы токена в права. Этот вопрос углубляет тему кастомизацией: свой `JwtAuthenticationConverter` (откуда брать роли) и кастомный `JwtDecoder` (дополнительная валидация claim'ов вроде `audience`).
+
+> [!quiz-input]
+> ```text
+> Resource Server доверяет issuer https://auth-server.example.com.
+> API принимает audience my-api. GET /api/admin/reports требует ADMIN.
+> Структура claims в примере:
+> {"iss":"https://auth-server.example.com","aud":["my-api"],"sub":"u42",
+>  "preferred_username":"alice","roles":["ADMIN"],"scope":"read","exp":1893456000}
+> Клиент передаёт JWT с корректными подписью и сроком действия.
+> Прикладные роли хранятся в roles, а имя в preferred_username.
+> ```
 
 **Зависимость:**
 
@@ -1997,7 +2049,6 @@ public class SecurityConfig {
         return http
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/public/**").permitAll()
-                .requestMatchers("/admin/**").hasRole("ADMIN")
                 .anyRequest().authenticated()
             )
             .formLogin(Customizer.withDefaults())
@@ -2016,6 +2067,8 @@ public class SecurityConfig {
     }
 }
 ```
+
+Правило `/public/**` и требование аутентификации для остальных URL сохраняются. Добавление отдельной роли для `/admin/**` было бы самостоятельным изменением политики.
 
 ### Ключевые изменения Spring Security 6:
 
@@ -2236,7 +2289,7 @@ public class SessionConfig {
 | SameSite значение | Защита от CSRF | Ограничение |
 |---|---|---|
 | `Strict` | Ограничивает отправку между сайтами | Cookie не отправляется при входной cross-site навигации. Разные origin могут относиться к одному сайту |
-| `Lax` | Частичная | Cookie отправляется при GET-навигации, но не при POST |
+| `Lax` | Частичная | При cross-site запросах cookie разрешена для навигации верхнего уровня с безопасным методом, например GET |
 | `None` | Нет | Атрибут разрешает cross-site отправку при `Secure`, с учётом политики браузера |
 
 `SameSite` дополняет CSRF-токен. Даже `Strict` допускает same-site запросы с другого origin, например с соседнего поддомена, и влияет на переходы по внешним ссылкам и на возвраты из внешнего входа.
@@ -2529,7 +2582,15 @@ public class MethodSecurityConfig {}
 
 ## Q44. (!) Как настроить вход по passkeys (WebAuthn) в Spring Security?
 
-`Spring Security 6.4` добавил поддержку `WebAuthn`/passkeys через DSL `http.webAuthn()` и отдельный модуль `spring-security-webauthn`. Приватный ключ **не передаётся серверу**: тот хранит публичный ключ и проверяет подпись. Ключ может оставаться на одном устройстве либо синхронизироваться провайдером passkeys между устройствами; поэтому фраза «никогда не покидает устройство» неверна для синхронизируемых passkeys.
+> [!quiz-input]
+> ```text
+> Servlet-приложение использует Spring Security 7.0.7 с выровненными
+> версиями модулей. Вход доступен на https://example.com, RP ID example.com.
+> Требуется подключить passkeys и хранить зарегистрированные credentials
+> между перезапусками. Определите зависимости, настройку и роль хранения.
+> ```
+
+Поддержка passkeys через `http.webAuthn()` появилась в Spring Security 6.4. При регистрации сервер получает публичный ключ. При входе он проверяет подпись, созданную аутентификатором. Закрытый ключ остаётся на стороне аутентификатора и может синхронизироваться между устройствами через провайдера passkeys.
 
 Главное преимущество — **устойчивость к фишингу**: сервер проверяет origin, RP ID и подпись, поэтому фишинговый origin не сможет выдать себя за настоящий сайт. Протокольные проверки и восстановление доступа разобраны в [WebAuthn Q46](../../security/authentication-authorization-patterns-interview.md#q46-как-работают-регистрация-вход-и-восстановление-доступа-с-webauthn).
 
@@ -2540,10 +2601,14 @@ http.webAuthn(webAuthn -> webAuthn
     .allowedOrigins("https://example.com"));
 ```
 
-Зависимость `org.springframework.security:spring-security-webauthn` добавляют отдельно от основного модуля. Для хранения учётных данных нужны два репозитория:
+В целевой линии 7.0 на версии 7.0.7 добавьте `org.springframework.security:spring-security-webauthn`. Для 6.4.11 и 6.5.11 документация указывает `org.springframework.security:spring-security-web` и отдельную зависимость `com.webauthn4j:webauthn4j-core`. [6.4.11](https://github.com/spring-projects/spring-security/blob/6.4.11/docs/modules/ROOT/pages/servlet/authentication/passkeys.adoc#required-dependencies) · [6.5.11](https://github.com/spring-projects/spring-security/blob/6.5.11/docs/modules/ROOT/pages/servlet/authentication/passkeys.adoc#required-dependencies) · [7.0.7](https://github.com/spring-projects/spring-security/blob/7.0.7/docs/modules/ROOT/pages/servlet/authentication/passkeys.adoc#required-dependencies)
+
+Для хранения учётных данных нужны два репозитория:
 
 - `PublicKeyCredentialUserEntityRepository` — пользователи (WebAuthn user entity).
 - `UserCredentialRepository` – записи credentials с публичными ключами, привязанные к пользователю. Встроенное хранение в памяти подходит для примера; в рабочем приложении нужна постоянная реализация, например `JdbcPublicKeyCredentialUserEntityRepository` и `JdbcUserCredentialRepository` с соответствующей схемой БД.
+
+Учебная проверка после контролируемого перезапуска сравнивает два режима хранения. JDBC сохраняет привязку пользователя и запись credential с публичным ключом. Хранилище в памяти создаётся заново, поэтому зарегистрированный ранее credential серверу неизвестен. Другие входные условия оставьте одинаковыми.
 
 **Граница версий:** при `userVerification = REQUIRED` и распределённом HTTP-хранилище сессий Spring Security 6.4.0–6.4.18, 6.5.0–6.5.11, 7.0.0–7.0.6 и 7.1.0 подвержены [CVE-2026-47841](https://spring.io/security/cve-2026-47841/): после сериализации сессии проверка пользователя могла быть пропущена. Для этого сочетания условий нужны исправленные версии, например 7.0.7/7.1.1; для 6.4/6.5 в advisory указаны enterprise-патчи 6.4.19/6.5.12. Актуальную настройку модуля и репозиториев см. в [Spring Security Passkeys](https://docs.spring.io/spring-security/reference/servlet/authentication/passkeys.html).
 
