@@ -695,10 +695,10 @@
             {
               "order": 2,
               "label": "C",
-              "text": "Access token даёт исходное чтение, а refresh token позволяет клиенту добавить право записи при следующем обращении к AS.",
+              "text": "Access token даёт чтение календаря, а refresh token позволяет запросить и получить право записи, которое владелец изначально не предоставил.",
               "correct": false,
               "sections": {
-                "what_actually": "Обновление ограничено ранее предоставленной областью. Добавить запись к разрешённому чтению так нельзя.",
+                "what_actually": "При обновлении исходное разрешение владельца задаёт верхнюю границу scope. Текущий access token может содержать меньший набор прав. Если владелец разрешил запись, новый токен может дать её даже после токена только на чтение. В этом варианте владелец запись изначально не предоставлял.",
                 "source_of_confusion": "В запросе обновления действительно предусмотрен параметр scope.",
                 "if_it_were_true": "Получить запись удалось бы без нового разрешения владельца или иного основания.",
                 "how_it_should_be": "Для расширения запрашивают новую авторизацию. При обновлении сохраняют область или сужают её."
@@ -1011,7 +1011,7 @@
               "correct": true,
               "sections": {
                 "explanation": "Клиент прекращает обновление через AS. Без событий или запроса состояния API опирается на прежнюю подпись и срок. HTTP 200 допускается и для изначально недействительного токена.",
-                "example": "При настроенной аутентификации mTLS клиент по HTTPS выполняет запрос.\\n\\n```http\\nPOST /oauth2/revoke HTTP/1.1\\nHost: auth.example.org\\nContent-Type: application/x-www-form-urlencoded\\n\\ntoken=fixture-refresh-R1&token_type_hint=refresh_token\\n```\\n\\nПосле успешного отзыва R1 обновление невозможно. Через минуту локальная проверка прежнего access token ещё может пройти.",
+                "example": "Клиент аутентифицируется по mTLS согласно RFC 8705 § 2 и передаёт в форме свой client_id.\n\n```http\nPOST /oauth2/revoke HTTP/1.1\nHost: auth.example.org\nContent-Type: application/x-www-form-urlencoded\n\nclient_id=planner&token=fixture-refresh-R1&token_type_hint=refresh_token\n```\n\nПосле успешного отзыва R1 обновление невозможно. Через минуту локальная проверка прежнего access token ещё может пройти.",
                 "when_to_apply": "Используйте при выходе, когда нужно прекратить продление. Сессию приложения завершайте отдельно.",
                 "edge_cases": "RFC 7009 требует поддержку отзыва refresh token и рекомендует поддержку access token. Подсказка типа необязательна.",
                 "related": "Короткий срок ограничивает ожидание. При более строгом дедлайне учитывайте задержку статуса и кешей."
@@ -1311,7 +1311,7 @@
               "correct": true,
               "sections": {
                 "explanation": "Клиент читает /.well-known/openid-configuration доверенного провайдера и сверяет issuer. Из userinfo_endpoint получает адрес запроса, а после ответа сверяет sub с проверенным ID Token.",
-                "example": "По HTTPS клиент выполняет запрос из полученной конфигурации.\\n\\n```http\\nGET /userinfo HTTP/1.1\\nHost: auth.example.org\\nAuthorization: Bearer fixture-userinfo-access\\n```\\n\\nОтвет с sub=user-123 и именем Иван относится к ожидаемому субъекту, если в проверенном ID Token тоже user-123.",
+                "example": "По HTTPS клиент выполняет запрос из полученной конфигурации.\n\n```http\nGET /userinfo HTTP/1.1\nHost: auth.example.org\nAuthorization: Bearer fixture-userinfo-access\n```\n\nОтвет с sub=user-123 и именем Иван относится к ожидаемому субъекту, если в проверенном ID Token тоже user-123.",
                 "when_to_apply": "Применяйте Discovery для настройки интеграции по известному издателю, а UserInfo для получения доступных атрибутов после входа.",
                 "edge_cases": "При разных sub отбросьте все поля ответа, даже если почта совпала. При совпадении по-прежнему учитывайте разрешения на атрибуты.",
                 "related": "По jwks_uri получают ключи проверки издателя. В Spring обнаружение настроек можно начать с issuer-uri."
@@ -1407,7 +1407,7 @@
               "correct": true,
               "sections": {
                 "explanation": "Сейчас Method Security видит только ROLE_ADMIN. Делегирующий преобразователь собирает также SCOPE_admin:read из стандартного scope. Оба условия с and становятся истинными.",
-                "example": "Пусть roles читает массив roles с префиксом ROLE_.\\n\\n```java\\nvar converter = new JwtAuthenticationConverter();\\nconverter.setJwtGrantedAuthoritiesConverter(\\n    new DelegatingJwtGrantedAuthoritiesConverter(\\n        new JwtGrantedAuthoritiesConverter(), roles));\\n```\\n\\nПосле подключения converter через jwtAuthenticationConverter запрос с обоими полями проходит. С одной ролью получается 403.",
+                "example": "Пусть roles читает массив roles с префиксом ROLE_.\n\n```java\nvar converter = new JwtAuthenticationConverter();\nconverter.setJwtGrantedAuthoritiesConverter(\n    new DelegatingJwtGrantedAuthoritiesConverter(\n        new JwtGrantedAuthoritiesConverter(), roles));\n```\n\nПосле подключения converter через jwtAuthenticationConverter запрос с обоими полями проходит. С одной ролью получается 403.",
                 "when_to_apply": "Так объединяют независимые источники полномочий проверенного JWT при включённой Method Security.",
                 "edge_cases": "Если роли уже содержат ROLE_, исключите повторное добавление префикса. Если остался один scope, проверка роли не пройдёт.",
                 "related": "Настройки issuer-uri и audiences определяют приёмку JWT. Один jwk-set-uri задаёт лишь адрес ключей и сам по себе не проверяет iss."
@@ -1755,7 +1755,7 @@
               "correct": true,
               "sections": {
                 "explanation": "Первый тест задаёт аутентификацию напрямую. Второй проходит через фильтр, проверку подписи и claims, рабочий конвертер и Method Security. Тестовому декодеру нужны открытый ключ локальной пары и валидаторы.",
-                "example": "При двух полномочиях ROLE_ADMIN и SCOPE_admin:read ожидается 200. Вторая проверка использует два локально подписанных JWT с верными сроком и издателем.\\n\\n```java\\nmvc.perform(get(\"/admin\").header(\"Authorization\", \"Bearer \" + wrongAudienceJwt))\\n    .andExpect(status().isUnauthorized());\\nmvc.perform(get(\"/admin\").header(\"Authorization\", \"Bearer \" + missingScopeJwt))\\n    .andExpect(status().isForbidden());\\n```\\n\\nПервый с aud=billing отклонён до метода. Второй с aud=orders и одной ADMIN принят, но чтение запрещено.",
+                "example": "При двух полномочиях ROLE_ADMIN и SCOPE_admin:read ожидается 200. Вторая проверка использует два локально подписанных JWT с верными сроком и издателем.\n\n```java\nmvc.perform(get(\"/admin\").header(\"Authorization\", \"Bearer \" + wrongAudienceJwt))\n    .andExpect(status().isUnauthorized());\nmvc.perform(get(\"/admin\").header(\"Authorization\", \"Bearer \" + missingScopeJwt))\n    .andExpect(status().isForbidden());\n```\n\nПервый с aud=billing отклонён до метода. Второй с aud=orders и одной ADMIN принят, но чтение запрещено.",
                 "when_to_apply": "Так разделяют проверку правила и интеграцию фильтров без внешнего AS. Для изоляции правила проверьте также каждое полномочие по отдельности.",
                 "edge_cases": "Локальный ключ не проверяет загрузку JWKS и его обновление. Для этого нужен отдельный HTTP-стенд, а для полного входа тестовый провайдер.",
                 "related": "Конвертер из Q24 создаёт полномочия из roles и scope. Явная подстановка authorities не проверяет это преобразование."
@@ -1898,8 +1898,8 @@
               "text": "RFC 7519 не задаёт минимума. OIDC требует iss, sub, aud, exp, iat. RFC 9068 требует эту пятёрку плюс client_id и jti. Поле aud задаёт получателей, client_id называет клиента, jti обозначает экземпляр токена. Выдачу фиксирует iat, начало допуска nbf, окончание exp.",
               "correct": true,
               "sections": {
-                "explanation": "Минимумы по профилям различаются.\\n\\n* RFC 7519 определяет смысл полей без общего обязательного набора.\\n* ID Token требует издателя iss, субъекта sub, клиента в aud, выдачу iat и окончание exp.\\n* RFC 9068 требует те же имена с API в aud, а также клиента выдачи client_id и идентификатор токена jti.\\n\\nВремя задают в секундах от эпохи Unix. При наличии nbf документ нельзя принимать раньше этой границы.",
-                "example": "Два учебных payload без заголовков и подписей. Первый адресован planner, второй предназначен orders и выдан planner.\\n\\n```json\\n{\"iss\":\"https://auth.example.org\",\"sub\":\"u7\",\"aud\":\"planner\",\"iat\":1900000000,\"exp\":1900000600}\\n```\\n\\n```json\\n{\"iss\":\"https://auth.example.org\",\"sub\":\"u7\",\"aud\":\"orders\",\"client_id\":\"planner\",\"jti\":\"t7\",\"iat\":1900000000,\"exp\":1900000600}\\n```\\n\\nБез jti второй документ не проходит требования RFC 9068. Для первого это поле не требуется.",
+                "explanation": "Минимумы по профилям различаются.\n\n* RFC 7519 определяет смысл полей без общего обязательного набора.\n* ID Token требует издателя iss, субъекта sub, клиента в aud, выдачу iat и окончание exp.\n* RFC 9068 требует те же имена с API в aud, а также клиента выдачи client_id и идентификатор токена jti.\n\nВремя задают в секундах от эпохи Unix. При наличии nbf документ нельзя принимать раньше этой границы.",
+                "example": "Два учебных payload без заголовков и подписей. Первый адресован planner, второй предназначен orders и выдан planner.\n\n```json\n{\"iss\":\"https://auth.example.org\",\"sub\":\"u7\",\"aud\":\"planner\",\"iat\":1900000000,\"exp\":1900000600}\n```\n\n```json\n{\"iss\":\"https://auth.example.org\",\"sub\":\"u7\",\"aud\":\"orders\",\"client_id\":\"planner\",\"jti\":\"t7\",\"iat\":1900000000,\"exp\":1900000600}\n```\n\nБез jti второй документ не проходит требования RFC 9068. Для первого это поле не требуется.",
                 "when_to_apply": "До проверки JWT выберите профиль по назначению документа, задайте его обязательные поля и ожидаемые значения издателя и аудитории.",
                 "edge_cases": "При запросе nonce клиент требует его возврата. Для max_age дополнительно проверяет auth_time. Момент выдачи iat может отличаться от момента аутентификации.",
                 "related": "По jti и издателю можно найти запись отзыва. Для одноразовости нужно атомарно учитывать использование, само наличие идентификатора её не обеспечивает."
@@ -2175,7 +2175,7 @@
               "correct": true,
               "sections": {
                 "explanation": "Verifier уже сформирован из случайного массива. S256 работает над текстом, который затем получит AS при обмене. Результат хеширования кодируют напрямую.",
-                "example": "Для строки `dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk` из приложения B RFC 7636 ожидается `E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM`. В методе Java с обработкой NoSuchAlgorithmException расчёт выглядит так.\\n\\n```java\\nbyte[] digest = MessageDigest.getInstance(\"SHA-256\")\\n    .digest(verifier.getBytes(StandardCharsets.US_ASCII));\\nString challenge = Base64.getUrlEncoder().withoutPadding()\\n    .encodeToString(digest);\\n```",
+                "example": "Для строки `dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk` из приложения B RFC 7636 ожидается `E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM`. В методе Java с обработкой NoSuchAlgorithmException расчёт выглядит так.\n\n```java\nbyte[] digest = MessageDigest.getInstance(\"SHA-256\")\n    .digest(verifier.getBytes(StandardCharsets.US_ASCII));\nString challenge = Base64.getUrlEncoder().withoutPadding()\n    .encodeToString(digest);\n```",
                 "when_to_apply": "Используйте контрольный вектор для проверки совместимости. Для новой операции создавайте свежий verifier криптографическим генератором.",
                 "edge_cases": "Допустимая длина verifier от 43 до 128 символов из букв, цифр и -._~. В примере 32 случайных байта дают 43 символа без заполнения.",
                 "related": "При авторизации передают challenge и метод S256. При обмене предъявляют сохранённый verifier, чтобы AS повторил вычисление."
