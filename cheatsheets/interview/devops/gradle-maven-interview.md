@@ -259,14 +259,20 @@ mvn clean deploy
 ## Q4. Что такое фаза (phase) и цель (goal) в Maven?
 
 ```text
-Обе копии используют одинаковый POM, стандартные привязки jar и maven-compiler-plugin.
-src/main/java/demo/App.java и src/main/resources/application.properties существуют.
-Каталог target отсутствует. Дополнительных executions и форка lifecycle в цели нет.
+Maven 3.10.3 работает на JDK 21. Packaging jar, стандартные привязки фаз.
+В обоих POM явно задан maven-compiler-plugin:3.13.0 с <release>21</release>.
+Все нужные плагины и зависимости доступны. Дополнительных executions и профилей нет.
+Две независимые копии проекта, в каждой отсутствует target.
+src/main/java/demo/App.java: package demo; class App {}
+src/main/resources/application.properties: mode=demo
+
+В копии A выполняют mvn compile
+В копии B выполняют mvn compiler:compile
 ```
 
 ```mermaid
 flowchart LR
-    P["Maven 3.x. Проект jar; в src/main/resources есть application.properties"]
+    P["Maven 3.10.3, JDK 21, одинаковые проекты jar"]
     P --> A["Чистая копия A: mvn compile"]
     P --> B["Чистая копия B: mvn compiler:compile"]
 ```
@@ -300,14 +306,17 @@ mvn compile
 - `mvn compile` — вызов **фазы**: прогонит `validate` → `compile` со всеми привязанными к ним целями
 - `mvn compiler:compile` — вызов **цели** напрямую: выполнит только компиляцию, минуя предшествующие фазы
 
+В копии A появятся `target/classes/demo/App.class` и `target/classes/application.properties`. Maven проходит фазу `process-resources` и запускает привязанную к ней цель `resources:resources`, затем компилирует исходник. В копии B появится `target/classes/demo/App.class`. Вызов `compiler:compile` сам по себе не запускает `resources:resources`. Раздельные чистые каталоги исключают влияние ранее скопированного ресурса. [Привязки jar в Maven 3.10.3](https://maven.apache.org/ref/3.10.3/maven-core/default-bindings.html#plugin-bindings-for-jar-packaging) · [Compiler Plugin 3.13.0, параметр release](https://maven.apache.org/plugins-archives/maven-compiler-plugin-3.13.0/compile-mojo.html#release)
+
 Прямой вызов цели удобен, когда нужно прогнать одно действие быстро и точечно, не запуская весь хвост lifecycle.
 
 ## Q5. Какие стандартные фазы входят в default lifecycle?
 
 ```text
-Maven 3.x, packaging jar. В POM привязаны обе цели Failsafe.
+Maven 3.x, packaging jar. Цель failsafe:integration-test привязана к фазе integration-test,
+failsafe:verify привязана к verify. Тесты включены и проходят, остальные проверки успешны.
 Две команды выполняются по отдельности: mvn install и mvn deploy.
-Локальный репозиторий и удалённый distributionManagement настроены.
+Локальный репозиторий и удалённый distributionManagement настроены и доступны.
 ```
 
 В Maven 3.x цикл `default` содержит 23 фазы. Их порядок определяет, какие этапы пройдёт сборка при заданной команде.
@@ -1494,9 +1503,11 @@ Gradle 8.7, Java 21. :modules:persistence применяет java-library, а
 :modules:app зависит от persistence. Публичная сигнатура persistence возвращает
 тип из :modules:domain. Код app использует этот тип, прямой зависимости app
 от domain нет. domain нужен и при компиляции app, и во время выполнения.
+Собирать :modules:domain нужно из исходников этого checkout. Публиковать domain
+для сборки нельзя, правил подстановки модульных координат на проект нет.
 ```
 
-Состав модулей объявляется один раз в `settings.gradle.kts` через `include(...)`, а каждый модуль получает свой `build.gradle.kts`. Связи между модулями задают через `project(":path")`, а общую конфигурацию выносят в convention plugins (Q26). Ключевой выбор при связывании — `api` против `implementation` (Q21): `api` пробрасывает зависимость дальше по графу, `implementation` инкапсулирует её.
+Состав модулей объявляется один раз в `settings.gradle.kts` через `include(...)`, а каждый модуль получает свой `build.gradle.kts`. Связи между модулями задают через `project(":path")`, а общую конфигурацию выносят в convention plugins (Q26). Строка с GAV запрашивает опубликованный модуль. Maven Local может вернуть заранее опубликованный JAR, а для сборки исходников соседнего проекта используйте проектную зависимость. [Типы зависимостей Gradle](https://docs.gradle.org/current/userguide/declaring_dependencies_basics.html) Ключевой выбор при связывании — `api` против `implementation` (Q21): `api` пробрасывает зависимость дальше по графу, `implementation` инкапсулирует её.
 
 ```kotlin
 // settings.gradle.kts
@@ -1772,9 +1783,12 @@ tasks.register("myTask") {
 ## Q32. Dependency Locking в Gradle — зачем и как использовать?
 
 ```text
-Gradle 9.x, в app включён locking. app запрашивает example.training:library:1.+.
-В репозитории доступны версии 1.2.3 и 1.3.0. Состояние для runtimeClasspath
-содержит 1.2.3; граф совместим с этой версией. Сборку запускают без --update-locks.
+Gradle Wrapper запускает Gradle 9.9.4. В :app включён dependency locking.
+Запрос example.training:library:1.+. В репозитории доступны версии 1.2.3 и 1.3.0.
+В app/gradle.lockfile есть строка example.training:library:1.2.3=runtimeClasspath.
+Граф совместим с этой записью, других ограничений на версию нет.
+Из корня запускают ./gradlew :app:dependencies --configuration runtimeClasspath
+Это обычное разрешение с существующим lockfile без --write-locks и --update-locks.
 ```
 
 Dependency Locking сохраняет выбранные версии для разрешённых конфигураций, где он включён. Разработчики коммитят lock-файл, чтобы следующая сборка с тем же графом разрешала те же версии. Изменения разрешённых версий видны при обновлении файла.
@@ -1825,7 +1839,9 @@ org.springframework:spring-core:6.1.0=compileClasspath,runtimeClasspath
 ./gradlew build  # автоматически проверяет lock-файл
 ```
 
-Gradle применяет версии из lock state как строгие ограничения. Если граф несовместим с зафиксированным состоянием, разрешение завершается ошибкой. `--write-locks` записывает состояние только реально разрешённых конфигураций. В multi-project вызов `:app:dependencies --write-locks` ограничен проектом app.
+Gradle применяет версии из lock state как строгие ограничения. Если граф несовместим с зафиксированным состоянием, разрешение завершается ошибкой. В команде из условия `runtimeClasspath` выбирает 1.2.3, а файл блокировки остаётся прежним.
+
+`--update-locks group:module` снимает прежнюю блокировку с выбранных модулей и записывает обновлённое состояние. При переопределении графа могут измениться и связанные транзитивные зависимости. `--write-locks` разрешает граф без прежних ограничений lock state и перезаписывает состояние реально разрешённых конфигураций. Если в примере добавить только `--write-locks` и репозиторий при новом разрешении отдаёт свежие метаданные с обеими версиями, `runtimeClasspath` выберет 1.3.0 и запишет её. Команда вызывает отчёт только для `runtimeClasspath` проекта `:app`. [Gradle Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html) · [DefaultDependencyLockingProvider 9.9.4](https://github.com/gradle/gradle/blob/v9.9.4/platforms/software/dependency-management/src/main/java/org/gradle/internal/locking/DefaultDependencyLockingProvider.java#L1029-L1077)
 
 ### Когда использовать
 
