@@ -1294,10 +1294,14 @@ graph LR
 ## Q26. (!) Как настроить `Micrometer Tracing` (замена `Sleuth`)?
 
 ```text
-Приложение на Spring Boot 3.5 должно экспортировать spans в Zipkin.
-В тестовой среде включена инструментация. Нужно выбирать для экспорта
-все локально начатые трассы и добавлять их ID в журнал.
-Соседние клиенты передают контекст в W3C или B3.
+Spring Boot 3.5.16, Micrometer Tracing с Brave. В тестовой среде HTTP-вызовы
+инструментированы. Сейчас сервис явно настроен принимать и отправлять
+только W3C Trace Context. Общее свойство propagation.type не задано.
+После изменения сервис должен продолжать принимать W3C и принимать B3
+в одном заголовке b3. Исходящие вызовы по-прежнему должны использовать
+только W3C. Все локально начатые трассы нужно выбирать для экспорта
+в Zipkin, а ID текущей трассы и span выводить в журнал.
+Какие зависимости и настройки нужны?
 ```
 
 **Пример для разбора**
@@ -1309,7 +1313,7 @@ management:
     sampling:
       probability: 1.0       # все новые локальные трассы в этом примере
     propagation:
-      consume: [W3C, B3, B3_MULTI]
+      consume: [W3C, B3]
       produce: [W3C]
   zipkin:
     tracing:
@@ -1351,6 +1355,12 @@ public class OrderService {
     }
 }
 ```
+
+`consume` определяет форматы извлечения входящего контекста, а `produce` определяет форматы записи контекста в исходящий запрос. При явно заданных исходных списках добавьте `B3` к `consume` и оставьте `produce: [W3C]`. Изменение одного `produce` оставит входящий `b3` за пределами исходной настройки и добавит исходящий формат, если включить в список `B3`. Без явных настроек Boot 3.5.16 использует для `consume` список `[W3C, B3, B3_MULTI]`, для `produce` список `[W3C]`. Если задано общее `management.tracing.propagation.type`, оно имеет приоритет над обоими списками. [Настройки трассировки Boot 3.5.16](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/index.html#application-properties.actuator.management.tracing.propagation.consume) · [TracingProperties в v3.5.16](https://github.com/spring-projects/spring-boot/blob/v3.5.16/spring-boot-project/spring-boot-actuator-autoconfigure/src/main/java/org/springframework/boot/actuate/autoconfigure/tracing/TracingProperties.java).
+
+В примере `B3` в `consume` обеспечивает приём заголовка `b3`. С Brave 6.1.0 тот же экстрактор также распознаёт входящие `X-B3-*`. Формат `B3` в `produce`, напротив, задаёт именно один исходящий заголовок `b3`. [Сборка экстракторов и инъекторов в Boot 3.5.16](https://github.com/spring-projects/spring-boot/blob/v3.5.16/spring-boot-project/spring-boot-actuator-autoconfigure/src/main/java/org/springframework/boot/actuate/autoconfigure/tracing/CompositePropagationFactory.java).
+
+Проверьте направления на двух отдельных запросах с одинаковым trace ID. В первом передайте только `traceparent`, во втором только `b3`. Сверьте trace ID текущего span и проверьте, что исходящие запросы в обоих прогонах передают trace ID через `traceparent`. Затем верните исходный `consume: [W3C]`, поменяйте только `produce` на `[W3C, B3]` и повторите запрос с `b3`. Сервис начинает свою трассу и передаёт уже её контекст в обоих форматах. Доставку span в Zipkin проверяйте отдельно по ID.
 
 **Границы автоконфигурации.** Boot инструментирует входящие HTTP-запросы и исходящие вызовы через клиенты на основе автоконфигурированных `RestTemplateBuilder`, `RestClient.Builder` и `WebClient.Builder`. Feign требует `feign-micrometer` и активный `MicrometerObservationCapability`. Наблюдаемость сообщений включается в инструментированном клиенте или binder. Для JDBC нужна дополнительная инструментализация. Observation для `@Scheduled` регистрируется при наличии `ObservationRegistry` у планировщика задач. Boot 3.5 добавляет корреляцию в лог, если текущий span доступен в контексте. В примере `logging.pattern.correlation` явно задаёт имя сервиса, `traceId` и `spanId`. Вероятность `1.0` относится к локальному решению о выборе новой трассы. Для входящего контекста с решением родителя оно может быть унаследовано. Доставка в Zipkin зависит от работы экспортёра. [Трассировка Boot 3.5](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html)
 
@@ -2414,6 +2424,17 @@ public Function<Flux<OrderEvent>, Flux<ProcessedEvent>> reactiveProcessor() {
 
 ## Q42. (!) Что такое Spring Cloud OpenFeign и как он работает?
 
+```text
+Spring Boot 3.5, Spring Cloud OpenFeign 4.3. ProductClient зарегистрирован
+через @EnableFeignClients. Для клиента указан явный URL сервиса каталога.
+Circuit Breaker включён, fallback-бин зарегистрирован. Его getProduct(id)
+выбрасывает ProductUnavailableException. Каталог отвечает HTTP 503.
+Сервис заказов в createOrder сначала вызывает productClient.getProduct(id)
+для обязательной проверки товара, затем сохраняет заказ. Исключение
+проверки этот метод не перехватывает. Заказ сохраняется только в этом методе.
+Как прокси выполняет вызов и что произойдёт с созданием заказа?
+```
+
 Spring Cloud OpenFeign регистрирует декларативные блокирующие HTTP-клиенты через `@EnableFeignClients`. При вызове прокси преобразует аннотации интерфейса в запрос. Без явного URL настроенный LoadBalancer может выбрать экземпляр по имени сервиса. Circuit Breaker подключается отдельно.
 
 ```java
@@ -2461,12 +2482,17 @@ public class Application { }
 // Использование как обычного Spring Bean
 @Service
 public class OrderService {
-    @Autowired
-    private ProductClient productClient;
+    private final ProductClient productClient;
+    private final OrderRepository orders;
+
+    public OrderService(ProductClient productClient, OrderRepository orders) {
+        this.productClient = productClient;
+        this.orders = orders;
+    }
 
     public Order createOrder(Long productId) {
         ProductDto product = productClient.getProduct(productId);
-        return new Order(product);
+        return orders.save(new Order(product));
     }
 }
 ```
@@ -2500,7 +2526,7 @@ public class FeignConfig {
 }
 ```
 
-`ProductUnavailableException` здесь обозначает доменное исключение приложения. Его обработчик может вернуть HTTP 503. Если проверка обязательных данных продукта недоступна, выполнение `createOrder` прерывается до `new Order(product)`. Для необязательного чтения допустим отдельный тип результата, который явно отличает недоступность от найденного продукта.
+`ProductUnavailableException` здесь обозначает доменное исключение приложения. Его обработчик может вернуть HTTP 503. В этом сервисе заказов исключение выходит из вызова `getProduct` до создания объекта и вызова `orders.save`. Такой вывод относится к показанной последовательности. При успешной проверке сервис передаёт созданный заказ в `save`, который выполняет запись по правилам репозитория. Для необязательного чтения допустим отдельный тип результата, который явно отличает недоступность от найденного продукта.
 
 Для `Page<T>` в OpenFeign 4.3 нужны Spring Data Commons и Jackson Databind. Fallback применяется при включённом Circuit Breaker и зарегистрированном fallback-бине. Список зависимостей для балансировки и Circuit Breaker приведён в Q24. [OpenFeign 4.3](https://docs.spring.io/spring-cloud-openfeign/reference/4.3/spring-cloud-openfeign.html)
 
