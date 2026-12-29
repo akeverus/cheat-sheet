@@ -551,50 +551,50 @@
             {
               "order": 0,
               "label": "A",
-              "text": "Для вложенного DTO указать `AddressMapper` в `imports` и сопоставить `address → addressDto`. Для плоского DTO указать пути к полям адреса через точку.",
+              "text": "Сопоставить `address → addressDto` и указать `AddressMapper` в `imports`. Для плоского DTO прочитать `address.city` и `address.zip` по путям.",
               "correct": false,
               "sections": {
-                "what_actually": "Пути через точку пригодны для плоского DTO. Для автоматического выбора доступного `AddressMapper.toDto(Address)` необходимо включить его в `uses`. Один Java-import метода-кандидата не добавляет.",
-                "source_of_confusion": "`imports` позволяет ссылаться на класс в выражении. Это выглядит похоже на подключение конвертера, хотя целевой эффект относится к имени типа.",
-                "if_it_were_true": "В сгенерированный маппер добавилась бы зависимость `AddressMapper` после добавления одного импорта, даже без `uses` и выражений.",
-                "how_it_should_be": "Подключи существующий маппер через `uses` и задай разные имена свойства явно. Для извлечения отдельного значения используй путь исходного свойства."
+                "what_actually": "При `imports` MapStruct может сгенерировать собственный метод `Address → AddressDto`. Он соберёт вложенный DTO с индексом `\"420000\"`. Требуемый вызов помощника и формат `\"420 000\"` отсутствуют. Плоские пути подходят.",
+                "source_of_confusion": "`imports` позволяет ссылаться на класс в Java-выражении. Помощник фигурирует в аннотации, но его методы не становятся кандидатами для автоматического выбора.",
+                "if_it_were_true": "Если бы `imports` регистрировал метод `AddressMapper.toDto`, сгенерированный код вызвал бы его и во вложенном DTO появился бы индекс `\"420 000\"`. Локальный метод копирует `\"420000\"`.",
+                "how_it_should_be": "Подключи существующий помощник через `uses` и явно сопоставь `address → addressDto`. Для плоского DTO читай свойства исходного адреса напрямую."
               }
             },
             {
               "order": 1,
               "label": "B",
-              "text": "Для вложенного DTO сопоставить `address → addressDto` и добавить `AddressMapper` в `uses`. Для плоского DTO указать пути к читаемым свойствам внутри `address`.",
+              "text": "Сопоставить `address → addressDto` и указать `AddressMapper` в `uses`. Для плоского DTO задать `address.city → city` и `address.zip → postalCode`.",
               "correct": true,
               "sections": {
-                "explanation": "В первом методе MapStruct видит несовпадающие имена и выбирает типизированный `Address → AddressDto` из кандидатов. Во втором требуется только прочитать отдельные свойства и записать их в верхнеуровневые цели.",
-                "example": "```java\n@Mapper(uses = AddressMapper.class)\ninterface UserMapper {\n    @Mapping(source = \"address\", target = \"addressDto\")\n    UserDto toDto(User user);\n    @Mapping(source = \"address.city\", target = \"city\")\n    UserFlatDto toFlatDto(User user);\n}\n```\nВ этом самостоятельном примере `Address` предоставляет `getCity()`. Если вызов получает адрес Казани, `toFlatDto` читает Казань по этому пути. Для `postalCode` добавь аналогичный путь по фактическому имени свойства индекса.",
+                "explanation": "Для вложенного DTO MapStruct вызывает `AddressMapper.toDto(Address)`, который форматирует индекс как `\"420 000\"`. Для плоского DTO он независимо читает исходные свойства, поэтому в `postalCode` попадает `\"420000\"`.",
+                "example": "```java\n@Mapper(uses = AddressMapper.class)\npublic interface UserMapper {\n    @Mapping(source = \"address\", target = \"addressDto\")\n    UserDto toDto(User user);\n\n    @Mapping(source = \"address.city\", target = \"city\")\n    @Mapping(source = \"address.zip\", target = \"postalCode\")\n    UserFlatDto toFlatDto(User user);\n}\n```\nДля адреса Казани вложенный индекс равен `\"420 000\"`, плоский `postalCode` равен `\"420000\"`. При ненулевом `User` с отсутствующим адресом `addressDto` равен `null`, как и оба поля плоского DTO.",
                 "when_to_apply": "Делегируй объект целиком, если формат `AddressDto` переиспользуется несколькими клиентами. Используй flattening, когда внешний контракт хранит город и индекс отдельно.",
-                "edge_cases": "При `address == null` сгенерированное чтение пути проверяет промежуточный объект. Для собственного метода преобразования целого адреса поведение на `null` определяется его контрактом. Простое вложенное преобразование MapStruct иногда может сгенерировать сам.",
+                "edge_cases": "Для `address == null` нужный результат вложенного маппинга обеспечивается контрактом помощника. Сгенерированные пути плоского маппинга проверяют промежуточный адрес, поэтому оба поля получают `null`.",
                 "related": "Ручной делегат в абстрактном классе уместен, если выбор объекта и проверку входа удобнее выразить обычным Java-кодом. [Ссылки на вложенные свойства](https://mapstruct.org/documentation/1.6/reference/html/#controlling-nested-bean-mappings)"
               }
             },
             {
               "order": 2,
               "label": "C",
-              "text": "Для вложенного DTO добавить `AddressMapper` в `uses` и оставить имена без явного правила. Для плоского DTO указать пути с точкой к свойствам адреса.",
+              "text": "Указать `AddressMapper` в `uses` и оставить связь `address → addressDto` на автоматический выбор. Для плоского DTO прочитать `address.city` и `address.zip` по путям.",
               "correct": false,
               "sections": {
-                "what_actually": "Для вложенного DTO имена `address` и `addressDto` различаются. Наличие метода нужного типа само по себе не создаёт связь этих верхнеуровневых свойств.",
+                "what_actually": "`uses` делает преобразование доступным, но имена `address` и `addressDto` различаются. Без сопоставления этих свойств наличие помощника не заполняет вложенную цель. Плоские пути читаются независимо.",
                 "source_of_confusion": "Когда имена совпадают, например оба свойства называются `address`, достаточно доступного способа преобразования их типов.",
                 "if_it_were_true": "Процессор связывал бы произвольные свойства по наличию конвертера, даже если у DTO есть несколько свойств типа `AddressDto` с разным смыслом.",
-                "how_it_should_be": "Сначала явно свяжи исходное и целевое имена, затем предоставь подходящий способ преобразования типов."
+                "how_it_should_be": "Явно свяжи `address` с `addressDto` и подключи помощник через `uses`. Тогда выбор преобразования по типам произойдёт для уже заданной пары свойств."
               }
             },
             {
               "order": 3,
               "label": "D",
-              "text": "Для вложенного DTO сопоставить `address → addressDto` через `uses`. Для плоского DTO применить Java-выражения, поскольку путь с точкой не проверяет промежуточный `null`.",
+              "text": "Сопоставить `address → addressDto` через помощник из `uses`. Для плоского DTO вызвать геттеры города и индекса в двух Java-выражениях без проверки адреса.",
               "correct": false,
               "sections": {
-                "what_actually": "Сгенерированный код чтения вложенного пути содержит защиту от пустого промежуточного адреса. Ручное выражение `user.getAddress().getCity()` как раз потребует явной проверки.",
-                "source_of_confusion": "В рукописном Java цепочка геттеров без проверки приведёт к NPE. Декларативный `source` выглядит как такая же цепочка, но MapStruct разворачивает её сам.",
-                "if_it_were_true": "Ненулевой `User` с пустым адресом ломал бы плоский маппинг на первом чтении вложенного геттера.",
-                "how_it_should_be": "Пользуйся декларативным путём для обычного чтения. Выражение оставляй для отдельного вычисления и описывай поведение на пустом адресе вручную."
+                "what_actually": "Вложенный маппинг выполнит требование, но плоский маппинг сломается при `address == null`: Java-выражение `user.getAddress().getCity()` разыменует `null`. Для декларативного пути процессор генерирует проверку адреса.",
+                "source_of_confusion": "Декларативный `source = \"address.city\"` похож на цепочку геттеров. В первом случае процессор строит защищённое чтение, а Java-выражение вставляет в реализацию в указанном виде.",
+                "if_it_were_true": "Если бы MapStruct добавлял защиту вокруг Java-выражений, оба плоских поля получили бы `null`. В этом варианте первое обращение к геттеру отсутствующего адреса выбрасывает `NullPointerException`.",
+                "how_it_should_be": "Задай `address.city → city` и `address.zip → postalCode`. Если отдельное вычисление действительно требует Java-выражения, явно опиши его поведение при отсутствующем адресе."
               }
             }
           ]
@@ -1014,7 +1014,7 @@
                 "what_actually": "Интерфейсные `default`-методы имеют тело, а процессор может вызвать их из сгенерированного класса. В этом примере выполнится `validate(null)` даже при пустом входе.",
                 "source_of_confusion": "Во многих примерах хук требует зависимость или поле и потому объявляется в абстрактном классе. Это выбор формы для состояния, отдельный от доступности default-метода.",
                 "if_it_were_true": "Переезд хука между абстрактным классом и интерфейсом при сохранении совместимой сигнатуры убирал бы его из сгенерированного метода.",
-                "how_it_should_be": "Для простого хука с параметрами используй интерфейсный `default`. Абстрактный класс или компонент из `uses` нужен, если требуются зависимости или общее состояние реализации."
+                "how_it_should_be": "Для хука, которому достаточно переданных параметров, используй интерфейсный `default`. Если хук должен сам хранить зависимость в поле, объяви его в абстрактном маппере или компоненте из `uses`. Состояние, которым владеет вызывающий код, можно передать хуку через параметр `@Context` метода маппинга."
               }
             }
           ]
@@ -1551,7 +1551,7 @@
               "correct": true,
               "sections": {
                 "explanation": "A проверяет контракт сгенерированного метода независимо от DI. B проверяет одновременно регистрацию компонента, разрешение внедряемой зависимости и наблюдаемый результат её вызова.",
-                "example": "```java\nUserMapper mapper = Mappers.getMapper(UserMapper.class);\nUserDto dto = mapper.toDto(new User(\"Аня\", \"a@example.test\"));\nassertEquals(\"Аня\", dto.getName());\nassertEquals(\"a@example.test\", dto.getEmail());\nassertNull(mapper.toDto(null));\n```\nДля Spring-варианта зарегистрируй `UserMapperImpl` и тестовый бин помощника, получи `UserMapper` из контекста и проверь поле, которое помогает вычислить этот бин.",
+                "example": "Для standalone-маппера проверь оба входа.\n\n```java\nUserMapper mapper = Mappers.getMapper(UserMapper.class);\nUserDto dto = mapper.toDto(new User(\"Аня\", \"a@example.test\"));\nassertEquals(\"Аня\", dto.getName());\nassertEquals(\"a@example.test\", dto.getEmail());\nassertNull(mapper.toDto(null));\n```\n\nДля сценария B возьми отдельный `UserMapper` с `componentModel = \"spring\"`, `uses = AddressMapper.class` и парой `address → addressDto`. Здесь `AddressMapper` является интерфейсом с одним методом, а два DTO являются record.\n\n```java\n@ExtendWith(SpringExtension.class)\n@ContextConfiguration(classes = {UserMapperImpl.class, UserMapperSpringTest.Helpers.class})\nclass UserMapperSpringTest {\n    @Autowired UserMapper mapper;\n\n    @Test\n    void usesInjectedAddressMapper() {\n        UserDto dto = mapper.toDto(new User(new Address(\"Казань\", \"420000\")));\n\n        assertThat(dto.addressDto().zip()).isEqualTo(\"test-420000\");\n    }\n\n    @Configuration(proxyBeanMethods = false)\n    static class Helpers {\n        @Bean\n        AddressMapper addressMapper() {\n            return address -> new AddressDto(address.getCity(), \"test-\" + address.getZip());\n        }\n    }\n}\n```\n\nТестовый бин добавляет префикс `test-`. Если маппер скопирует исходный индекс `\"420000\"` напрямую, проверка поля выявит регрессию.",
                 "when_to_apply": "Выбирай обычный unit-тест для чистой трансформации. Добавляй тест контекста, если в проверяемый контракт входят свойства DI, декоратор или обращение к бину из `uses`.",
                 "edge_cases": "Хук, обращающийся ко времени или сети, влияет на воспроизводимость. В тесте подбери предсказуемый Clock или тестовый бин. Для update дополнительно проверяй состояние исходного target после вызова.",
                 "related": "Сборка проверяет разрешимость маппинга, а тест данных доказывает нужную для проекта семантику. Режимы получения маппера следуют из `componentModel`."

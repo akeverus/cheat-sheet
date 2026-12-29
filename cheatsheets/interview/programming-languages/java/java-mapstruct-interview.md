@@ -110,7 +110,7 @@ public interface UserMapper {
     User toEntity(UserDto dto);
 }
 
-// MapStruct сгенерирует что-то вроде:
+// Фрагмент сгенерированной реализации метода toDto. Метод toEntity здесь опущен.
 public class UserMapperImpl implements UserMapper {
     @Override
     public UserDto toDto(User user) {
@@ -327,7 +327,7 @@ PersonDto имеет сеттеры для name, email, internalId и createdAt.
 PersonDto toDto(Person person);
 ```
 
-**Сценарий применения:** в target есть служебные поля (`id`, `version`, `createdAt`), которые заполняются не из source, а где-то ещё (БД, аудит). Если включён `unmappedTargetPolicy = ERROR`, такие поля обязательно нужно либо замаппить, либо явно пометить `ignore = true` – иначе компиляция упадёт.
+**Сценарий применения:** в target есть служебные поля (`id`, `version`, `createdAt`), которые заполняются не из source, а где-то ещё (БД, аудит). `unmappedTargetPolicy = ERROR` диагностирует целевые свойства, для которых не найден маппинг. В этом примере без правила для `createdAt` компиляция завершится ошибкой. Если исключить только `createdAt`, процессор успешно скопирует `internalId = "legacy-7"` по совпадению имён. Чтобы оставить служебный идентификатор в исходном состоянии DTO, установите для него `ignore = true`.
 
 Когда игнорировать нужно почти всё, а маппить – пару полей, удобнее обратный подход: `@BeanMapping(ignoreByDefault = true)` отключает автомаппинг, и вы перечисляете только нужные поля.
 
@@ -403,46 +403,48 @@ public interface OrderMapper {
 
 ```text
 MapStruct 1.6.3. User.getAddress() возвращает Address("Казань", "420000").
-Есть AddressMapper с методом AddressDto toDto(Address).
-UserDto имеет свойство addressDto. UserFlatDto имеет свойства city и postalCode.
-Рассмотрите также User, у которого address == null.
+У Address есть getCity() и getZip(), у AddressDto есть свойства city и zip.
+Вложенный UserDto.addressDto должен получаться вызовом существующего
+AddressMapper.toDto(Address). Помощник сохраняет город и форматирует
+индекс "420000" как "420 000". Для null он возвращает null.
+В плоском UserFlatDto нужны city и postalCode. Индекс здесь берётся
+из Address.zip в исходном виде ("420000").
+При ненулевом User с address == null нужны addressDto == null и два null в плоском DTO.
 ```
 
-Есть три подхода в зависимости от того, нужна ли вложенность в результате или вы её, наоборот, разворачиваете в плоскую структуру.
-
-**Вариант 1 – автоматический (вложенность сохраняется)**: MapStruct выбирает доступный метод преобразования вложенного типа; подходящий метод можно объявить в маппере или подключить через `uses`. В простом случае MapStruct может сгенерировать вложенный метод сам:
+Для вложенного DTO явно свяжите `address` с `addressDto` и подключите существующий `AddressMapper` через `uses`. В плоском DTO укажите пути к свойствам исходного адреса через точку. Оба метода можно объявить в одном маппере.
 
 ```java
 @Mapper(uses = AddressMapper.class)
 public interface UserMapper {
     @Mapping(source = "address", target = "addressDto")
-    UserDto toDto(User user); // address → addressDto через AddressMapper
+    UserDto toDto(User user);
+
+    @Mapping(source = "address.city", target = "city")
+    @Mapping(source = "address.zip", target = "postalCode")
+    UserFlatDto toFlatDto(User user);
 }
 ```
 
-**Вариант 2 – разворачивание через dot-notation (flattening)**: когда вложенный объект нужно «расплющить» в поля верхнего уровня:
+Вложенный DTO получает город `"Казань"` и индекс `"420 000"` от помощника. Плоский DTO получает тот же город и исходный индекс `"420000"`. При `address == null` помощник возвращает `null`, а сгенерированный код для плоского DTO проверяет промежуточный адрес и оставляет оба поля равными `null`.
 
-```java
-@Mapping(source = "address.city", target = "city")
-@Mapping(source = "address.zip", target = "postalCode")
-UserFlatDto toFlatDto(User user);
-```
+Если указать помощника только в `imports`, его методы не становятся кандидатами для маппинга. В этой модели MapStruct может сгенерировать собственный метод для `Address → AddressDto` и скопировать индекс как `"420000"`. `imports` позволяет использовать короткое имя класса в Java-выражениях. [MapStruct 1.6.3, вложенный маппинг](https://mapstruct.org/documentation/1.6/reference/html/#object-references)
 
-**Вариант 3 – собственный метод-делегат в абстрактном классе**: когда логику вложенного маппинга нужно описать руками:
+Свой метод преобразования можно объявить в самом маппере, если задача допускает отдельное правило. Например, при прямом переносе города и индекса метод в абстрактном маппере может выглядеть так.
 
 ```java
 @Mapper
-public abstract class UserMapper {
+public abstract class DirectUserMapper {
     @Mapping(source = "address", target = "addressDto")
     public abstract UserDto toDto(User user);
 
     protected AddressDto toAddressDto(Address address) {
-        return address == null ? null : new AddressDto(address.getCity());
+        return address == null ? null : new AddressDto(address.getCity(), address.getZip());
     }
 }
 ```
 
-С заданным адресом плоский DTO получает `city = "Казань"` и `postalCode = "420000"`. При `address == null` сгенерированное чтение `address.city` и `address.zip` защищено проверками промежуточного объекта. Для ручного делегата поведение на `null` задаёт сам метод.
+Здесь поведение при `null` определяет метод `toAddressDto`, а индекс переносится без форматирования. В примере предполагается конструктор `AddressDto(String city, String zip)`.
 
 <a id="q11"></a>
 
@@ -534,17 +536,19 @@ enum OrderStatusDto { CREATED, REJECTED, UNKNOWN }
 // Явного правила для null нет.
 ```
 
-По умолчанию MapStruct связывает константы двух enum по совпадению имён (`CREATED` → `CREATED`), и для этого вообще не нужны аннотации – достаточно объявить метод:
+По умолчанию MapStruct связывает константы двух enum по совпадению имён. Пример без правил компилируется, когда в целевом enum есть одноимённая константа для каждой исходной.
 
 ```java
+enum SimpleStatus { CREATED, PAID }
+enum SimpleStatusDto { CREATED, PAID }
+
 @Mapper
-public interface StatusMapper {
-    OrderStatusDto toDto(OrderStatus status);
+interface SimpleStatusMapper {
+    SimpleStatusDto toDto(SimpleStatus status);
 }
-// CREATED → CREATED, PAID → PAID и т.д.
 ```
 
-Когда имена не совпадают, переопределяете отдельные значения через `@ValueMapping`:
+В паре из условия одного метода без правил недостаточно. Процессор сообщит, что `CANCELLED` и `ARCHIVED` не имеют соответствий. Для них можно задать отдельные правила или использовать catch-all вместе с явным маппингом `CANCELLED`.
 
 ```java
 @Mapper
@@ -583,17 +587,15 @@ Order: id = 7, name = "Заказ 7". Customer: name = "Аня". Address: city =
 public interface DeliveryMapper {
 
     @Mapping(source = "order.id", target = "orderId")
-    @Mapping(source = "order.status", target = "status")
     @Mapping(source = "address.city", target = "city")
-    @Mapping(source = "address.street", target = "street")
-    @Mapping(source = "customer.name", target = "customerName")
+    @Mapping(source = "customer.name", target = "name")
     DeliveryDto toDto(Order order, Address address, Customer customer);
 }
 ```
 
 **Подводный камень:** если в разных параметрах есть одноимённые поля (`order.name` и `customer.name`), MapStruct не знает, какое из них взять, и падает с ошибкой компиляции. Лечится явным указанием полного пути в `source` для каждого спорного target-поля.
 
-Для свойства `name` настройте путь `customer.name`. При полном входе получатся `orderId = 7`, `city = "Казань"`, `name = "Аня"`. При `address == null` маппинг по-прежнему создаёт DTO и заполняет данные заказа и покупателя. При `RETURN_NULL` результат равен `null`, если все исходные параметры равны `null`. [Несколько параметров в MapStruct 1.6.3](https://mapstruct.org/documentation/1.6/reference/html/#mapping-methods-with-several-source-parameters)
+Для свойства `name` настройте путь `customer.name`. При полном входе получатся `orderId = 7`, `city = "Казань"`, `name = "Аня"`. При `address == null` результат содержит `orderId = 7`, `name = "Аня"` и `city = null`. При `RETURN_NULL` результат равен `null`, если все исходные параметры равны `null`. [Несколько параметров в MapStruct 1.6.3](https://mapstruct.org/documentation/1.6/reference/html/#mapping-methods-with-several-source-parameters)
 
 <a id="q15"></a>
 
@@ -704,7 +706,7 @@ public abstract class UserMapper {
 
 Хуки можно реализовать в `default`-методах интерфейса, в абстрактном классе-маппере или в отдельном классе из `@Mapper(uses = ...)`. Время вызова `@BeforeMapping` зависит от параметров хука: метод без `@MappingTarget` может запускаться ещё до проверки source на `null`, а метод с `@MappingTarget` – после создания target.
 
-Параметр `@MappingTarget` в `@AfterMapping` даёт доступ к уже заполненному результату – именно так в него дописывают вычисляемые или аудит-поля.
+Параметр `@MappingTarget` в `@AfterMapping` даёт доступ к уже заполненному результату. Если состояние для хука предоставляет вызывающий код, добавьте параметр `@Context` к методу маппинга. MapStruct передаст его совместимому параметру хука и сможет вызвать подходящие хуки на самом объекте контекста. [Передача контекста в MapStruct 1.6.3](https://mapstruct.org/documentation/1.6/reference/html/#passing-context)
 
 Для `null` вызывается `validate(null)`, затем метод возвращает `null`. Для обычного User порядок такой: `validate` → создание DTO → `prepare` → перенос свойств → `mark` → возврат. В случае builder итоговую настройку строящегося объекта обычно делают с `@MappingTarget` типа builder перед вызовом `build()`. [Хуки MapStruct 1.6.3](https://mapstruct.org/documentation/1.6/reference/html/#mapping-customization-with-before-mapping-and-after-mapping-methods)
 
@@ -826,7 +828,7 @@ public interface PriceMapper {
 public @interface WithTax {}
 ```
 
-В примере `displayPrice` получает числовое значение `12.00` (масштаб результата `BigDecimal` равен 3). Для типизированного варианта пометьте метод `@WithTax` и укажите `qualifiedBy = WithTax.class`. Здесь `@Named` и `@Qualifier` берутся из `org.mapstruct`. Spring-квалификатор решает выбор бина во время DI. При сочетании `qualifiedByName` и `defaultValue` строковый дефолт тоже должен пройти подходящее квалифицированное преобразование. [Квалификаторы и дефолты](https://mapstruct.org/documentation/1.6/reference/html/#combining-qualifiers-with-defaults)
+В примере умножение `new BigDecimal("10.00")` на `new BigDecimal("1.2")` даёт `12.000` со `scale() == 3`. С `new BigDecimal("12.00")` метод `equals` вернёт `false`, а `compareTo` вернёт `0`. Если контракт проверяет только численное значение, используйте `compareTo`. [BigDecimal в Java 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/BigDecimal.html) Для типизированного варианта пометьте метод `@WithTax` и укажите `qualifiedBy = WithTax.class`. Здесь `@Named` и `@Qualifier` берутся из `org.mapstruct`. Spring-квалификатор решает выбор бина во время DI. При сочетании `qualifiedByName` и `defaultValue` строковый дефолт тоже должен пройти подходящее квалифицированное преобразование. [Квалификаторы и дефолты](https://mapstruct.org/documentation/1.6/reference/html/#combining-qualifiers-with-defaults)
 
 <a id="q21"></a>
 
@@ -1104,10 +1106,24 @@ class UserMapperTest {
 
 ```java
 @ExtendWith(SpringExtension.class)
-@ContextConfiguration(classes = {UserMapperImpl.class, AddressMapperImpl.class})
+@ContextConfiguration(classes = {UserMapperImpl.class, UserMapperSpringTest.Helpers.class})
 class UserMapperSpringTest {
     @Autowired UserMapper mapper;
-    // тесты...
+
+    @Test
+    void usesInjectedAddressMapper() {
+        UserDto dto = mapper.toDto(new User(new Address("Казань", "420000")));
+
+        assertThat(dto.addressDto().zip()).isEqualTo("test-420000");
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class Helpers {
+        @Bean
+        AddressMapper addressMapper() {
+            return address -> new AddressDto(address.getCity(), "test-" + address.getZip());
+        }
+    }
 }
 ```
 
@@ -1117,7 +1133,7 @@ class UserMapperSpringTest {
 - кастомные конверсии
 - partial update (PATCH-сценарии)
 
-Здесь Spring-маппер использует `AddressMapper`. В Spring-тесте зарегистрируйте его реализацию или подходящий тестовый бин, чтобы проверить инъекцию и само преобразование.
+В этом тесте `UserMapper` объявлен с `componentModel = "spring"` и `uses = AddressMapper.class`. Для вложенного свойства задана пара `address → addressDto` из Q10. `AddressMapper` здесь интерфейс с одним методом, а `UserDto` и `AddressDto` оформлены как record. Тестовый бин добавляет к индексу префикс `test-`. Проверка индекса выявит автоматическое копирование `"420000"` вместо вызова бина.
 
 <a id="q27"></a>
 
