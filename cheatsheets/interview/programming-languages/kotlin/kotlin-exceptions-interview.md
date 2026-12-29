@@ -1152,9 +1152,19 @@ fun permissionsFor(
 ## Q25. Что такое `Raise` DSL в Arrow?
 
 ```text
-Arrow 2.2.0. При регистрации в either { ... } сначала проверяется формат email,
-затем выполняется lookup(email): Either<UserError, User?>. Right(null) означает,
-что адрес свободен. Регистрировать можно только на свободный адрес.
+Arrow 2.2.0. Right(null) из lookup означает, что адрес свободен.
+
+fun register(
+    email: String,
+    lookup: (String) -> Either<UserError, User?>,
+    save: (User) -> User
+): Either<UserError, User> = either {
+    ensure('@' in email) { UserError.InvalidEmail }
+    val existing = lookup(email).bind()
+    ensure(existing == null) { UserError.AlreadyExists }
+    save(User(email))
+}
+
 Что произойдёт при невалидном email, Left из lookup и Right(null)?
 ```
 
