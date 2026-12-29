@@ -122,11 +122,21 @@ launch {
 
 ```text
 kotlinx.coroutines 1.10.2. Холодный источник при каждом старте открывает
-соединение и пишет start; при отмене закрывает его и пишет stop.
-A начинает сбор, затем B присоединяется. B отменяется, затем A отменяется.
-Сравните два независимых collect с двумя подписками на
+соединение и пишет start. Он работает до отмены, закрывает соединение
+в finally и пишет stop. Ошибок и других подписчиков нет.
+
+Сравните отдельные collect(A) и collect(B) с подписками A и B на
 source.shareIn(appScope, SharingStarted.WhileSubscribed(0), replay = 0).
-appScope всё время активен; подписки перекрываются, обработка отмены завершилась.
+appScope остаётся активным в течение всего опыта.
+
+Запустите A и дождитесь start от источника перед запуском B.
+При прямом сборе дождитесь start от сбора B. При shareIn подтвердите
+регистрацию B, например в onSubscription. Отмените B и дождитесь
+завершения её Job, пока A остаётся в сборе. Дайте задачам отмены
+и sharing-корутине обработать работу, доступную на этом шаге.
+Затем отмените A, дождитесь её Job и окончания очистки источника.
+
+Сопоставьте число start и stop и момент закрытия соединений.
 ```
 
 Главное отличие – **как разделяются состояние и эмиссии**. Cold flow запускает блок отдельно для каждого коллектора. Hot flow делит состояние или эмиссии между коллекторами. При `shareIn` и `stateIn` запуск upstream зависит от `SharingStarted`: `Eagerly` начинает сразу, `Lazily` ждёт первого подписчика и затем продолжает сбор, `WhileSubscribed` запускает источник при первой подписке и останавливает после ухода последней с заданной задержкой. У `WhileSubscribed(0)` задержка остановки равна нулю, а срок хранения replay по умолчанию не ограничен.
@@ -152,7 +162,11 @@ launch { hot.collect { println(it) } }  // получит 42, затем обн�
 
 Практическое следствие: cold flow подходит для **запросов** (каждая подписка = новый сетевой вызов или чтение), hot flow — для **общего состояния и событий**, которые существуют независимо от UI (текущий статус, поток уведомлений). У cold flow поздний подписчик запускает свой сбор с начала; у hot flow он получает текущие или будущие значения и историю в пределах `replay`.
 
-Для двух холодных сборов будет два `start` и по `stop` при отмене каждого. С `shareIn` один `start` при подключении A, затем B присоединяется к общему upstream. `stop` происходит после отмены A, когда подписчиков больше нет. `replay = 0` не отдаёт B уже прошедшие значения. Нормальное завершение upstream само по себе не завершает подписки на `SharedFlow`. [shareIn в 1.10.2](https://github.com/Kotlin/kotlinx.coroutines/blob/1.10.2/kotlinx-coroutines-core/common/src/flow/operators/Share.kt)
+При прямом сборе A и B открывают по соединению. После ухода B журнал содержит два `start` и один `stop` для B, а после ухода A появляются оба `stop`. При `shareIn` после ухода B в журнале один `start` и ни одного `stop`. A остаётся подписан на тот же источник. После ухода A стратегия с нулевой задержкой отдаёт команду остановки. Последний `stop` фиксируется, когда отменённый upstream дошёл до `finally` и закрыл соединение. `cancelAndJoin()` подписчика ждёт его собственный `Job`. Для общей корутины отдельно дождитесь сигнала очистки из источника.
+
+Число подписчиков определяет команды стратегии. Их обработка и фактические `start` и `stop` зависят от запуска sharing-корутины. Для самопроверки уберите ожидание `start` и выполните обе подписки и обе отмены до первого прохода очереди `appScope`. Что будет в журнале? Если сбор счётчика начнётся только после обеих отмен, он увидит 0 подписчиков, поэтому журнал может остаться пустым.
+
+`replay = 0` не отдаёт B прошедшие до его подписки значения. Нормальное завершение upstream само по себе не завершает подписки на `SharedFlow`. [shareIn в 1.10.2](https://github.com/Kotlin/kotlinx.coroutines/blob/1.10.2/kotlinx-coroutines-core/common/src/flow/operators/Share.kt) · [Команды SharingStarted в 1.10.2](https://github.com/Kotlin/kotlinx.coroutines/blob/1.10.2/kotlinx-coroutines-core/common/src/flow/SharingStarted.kt)
 
 ## Q3. Когда выполняются промежуточные и терминальные операторы Flow?
 
@@ -391,24 +405,40 @@ B. Внешний API регистрирует listener и вызывает ег
 - **`callbackFlow`** — мост между callback-API и Flow: подписываемся на listener, шлём события через `trySend`, а в `awaitClose` отписываемся при отмене коллектора. Для долгоживущей регистрации `awaitClose` нужен, чтобы удерживать блок и освободить listener. Если блок вернётся с открытым каналом, будет `IllegalStateException`; заранее закрытый канал — отдельный допустимый случай.
 
 ```kotlin
-// channelFlow — для конкурентной записи в поток из разных корутин
-val merged = channelFlow {
-    launch { flow1.collect { send(it) } }
-    launch { flow2.collect { send(it) } }
-}
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
 
-// callbackFlow — мост между callback API и Flow
-val droppedEvents = AtomicLong()
-fun observeConnectivity(): Flow<Boolean> = callbackFlow {
-    val listener = NetworkCallback { connected ->
-        if (trySend(connected).isFailure) droppedEvents.incrementAndGet()
-    }
-    connectivityManager.registerCallback(listener)
-
-    awaitClose { connectivityManager.unregisterCallback(listener) }
-    // awaitClose приостанавливает корутину до закрытия или отмены
+fun <T> mergeSources(first: Flow<T>, second: Flow<T>): Flow<T> = channelFlow {
+    launch { first.collect { send(it) } }
+    launch { second.collect { send(it) } }
 }
 ```
+
+Для `callbackFlow` используем учебный интерфейс источника. Его реализация допускает конкурентный вызов функции обратного вызова и `unregister`. Снятие регистрации получает тот же экземпляр функции, который был передан в `register`.
+
+```kotlin
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.*
+
+interface ConnectivitySource {
+    fun register(listener: (Boolean) -> Unit)
+    fun unregister(listener: (Boolean) -> Unit)
+}
+
+fun observeConnectivity(
+    source: ConnectivitySource,
+    rejectedSends: AtomicLong
+): Flow<Boolean> = callbackFlow {
+    val listener: (Boolean) -> Unit = { connected ->
+        if (trySend(connected).isFailure) rejectedSends.incrementAndGet()
+    }
+    source.register(listener)
+    awaitClose { source.unregister(listener) }
+}
+```
+
+Счётчик учитывает отказы `trySend`, в том числе при заполненном буфере или уже закрытом канале.
 
 `callbackFlow` — стандартный способ оборачивания listener-based API (Android LocationManager, Firebase, WebSocket) в Flow.
 
@@ -426,22 +456,26 @@ kotlinx-coroutines-test 1.10.2, Turbine 1.2.1, JVM.
 
 Для тестов suspend-кода удобно использовать `runTest`: `delay` на тестовом диспетчере идёт по виртуальному времени. Диспетчер вне `TestCoroutineScheduler` может ждать реальные задержки. Дальше выбирают подход по типу потока:
 
-- **Cold flow** проще всего собрать терминально: `flow.toList()` и проверить содержимое.
+- **Конечный Flow** можно собрать через `flow.toList()` и проверить содержимое. Холодный источник тоже может работать бесконечно.
 - **Hot flow** (`StateFlow`/`SharedFlow`) сам не завершится, поэтому неограниченный `toList()` будет ждать. Сбор ограничивают `take`, отменой `Job` или используют **Turbine** для проверки отдельных эмиссий. В конце блока Turbine непрочитанные события потребляют или явно игнорируют.
 - `runCurrent()` выполняет задачи текущего виртуального момента, `advanceUntilIdle()` продвигает виртуальное время обычных задач до исчерпания. Для долгоживущего коллектора подходит `backgroundScope` или явный `cancelAndJoin()`. Чтобы увидеть переход из `0` в `1`, дождитесь первого значения до записи `1`.
 
 ```kotlin
 import app.cash.turbine.test
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.test.runTest
 
+@OptIn(ExperimentalCoroutinesApi::class)
 fun main() = runTest {
+    val startedAt = testScheduler.currentTime
     val finite = flow {
         delay(1000)
         emit(2)
     }
     check(finite.toList() == listOf(2))
+    check(testScheduler.currentTime - startedAt == 1000L)
 
     val state = MutableStateFlow(0)
     state.test {
@@ -454,6 +488,12 @@ fun main() = runTest {
 ```
 
 ```kotlin
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+
 @OptIn(ExperimentalCoroutinesApi::class)
 fun checkStateWithoutTurbine() = runTest {
     val state = MutableStateFlow(0)
@@ -531,11 +571,25 @@ flow { emit(readFromDisk()) }
 ## Q12. Что такое flatMapLatest, flatMapMerge, flatMapConcat?
 
 ```text
-kotlinx.coroutines 1.10.2. Время виртуальное, I/O допускает отмену.
-Внешний поток выдаёт A в 0 мс, B через 10 мс после возврата первого emit.
-Каждый вложенный Flow выдаёт одно значение и завершается.
-Для A нужна задержка 100 мс, для B 20 мс от старта вложенного сбора.
-Сравните порядок результатов для flatMapLatest, flatMapConcat
+kotlinx.coroutines 1.10.2. Для каждого оператора отдельный сбор.
+Все корутины работают на одном виртуальном планировщике.
+Готовые задачи текущего момента выполняются до продвижения времени.
+Первый внешний emit вызывается в 0 мс. Коллектор принимает значения
+без задержки. Дополнительных операторов, I/O и задержки очистки нет.
+
+val outer = flow {
+    emit("A")
+    delay(10)
+    emit("B")
+}
+fun inner(id: String): Flow<String> = flow {
+    delay(if (id == "A") 100L else 20L)
+    emit(id)
+}
+
+У всех трёх операторов transform = { id -> inner(id) }.
+Вызов inner сразу возвращает холодный Flow, задержка начинается при сборе.
+Сравните порядок результатов flatMapLatest, flatMapConcat
 и flatMapMerge(concurrency = 2).
 ```
 
@@ -551,14 +605,14 @@ searchQuery.flatMapLatest { query ->
     searchApi.search(query)  // предыдущий запрос отменяется
 }
 
-// flatMapMerge с явно заданной конкурентностью
-flow.flatMapMerge(concurrency = 4) { id ->
-    fetchById(id)  // до 4 параллельных запросов
+// fetchById(id) здесь suspend-функция с одним результатом
+ids.flatMapMerge(concurrency = 4) { id ->
+    flow { emit(fetchById(id)) }  // до четырёх запросов в работе
 }
 
-// flatMapConcat — последовательный (ждёт завершения каждого)
-flow.flatMapConcat { id ->
-    fetchById(id)  // строго по очереди
+// Следующий запрос начнётся после завершения текущего вложенного сбора
+ids.flatMapConcat { id ->
+    flow { emit(fetchById(id)) }
 }
 ```
 
@@ -568,7 +622,11 @@ flow.flatMapConcat { id ->
 | `flatMapMerge` | Параллельно | Независимые запросы |
 | `flatMapConcat` | Последовательно | Зависимые операции |
 
-В карточке `flatMapLatest` отдаёт только B, `flatMapMerge(2)` отдаёт B, затем A, `flatMapConcat` отдаёт A, затем B и запускает B только после A и внешнего `delay(10)`. У `flatMapMerge` трансформация, возвращающая вложенный Flow, вызывается последовательно. Конкурентным становится сбор этих Flow. `flatMapLatest` по умолчанию буферизует выход и не отзывает уже выданные значения. В 1.10.2 для всех трёх операторов нужен opt-in `ExperimentalCoroutinesApi`. [Merge.kt в 1.10.2](https://github.com/Kotlin/kotlinx.coroutines/blob/1.10.2/kotlinx-coroutines-core/common/src/flow/operators/Merge.kt)
+В карточке `flatMapLatest` отменяет A при внешнем B в 10 мс и выдаёт B в 30 мс. У `flatMapMerge(2)` первый вложенный сбор стартует в 0 мс, второй в 10 мс. На выходе B в 30 мс и A в 100 мс. В `flatMapConcat` первый внешний `emit` возвращается после завершения сбора A в 100 мс. Только тогда начинается внешний `delay(10)`, поэтому B стартует в 110 мс и выходит в 130 мс.
+
+`flatMapMerge` вызывает `transform` последовательно и конкурентно собирает уже возвращённые Flow. Для самопроверки добавьте `delay(110)` в `transform` только при B, перед вызовом `inner(id)`. В этом случае у `flatMapMerge(2)` новый порядок. B начнёт вложенный сбор в 120 мс и выйдет в 140 мс, после A в 100 мс. По той же причине вызов `fetchById(id)` прямо в `transform` начнёт I/O до возврата Flow и сериализует такие запросы.
+
+`flatMapLatest` по умолчанию буферизует выход. Уже выданные значения остаются у коллектора. В 1.10.2 для всех трёх операторов нужен opt-in `ExperimentalCoroutinesApi`. [Merge.kt в 1.10.2](https://github.com/Kotlin/kotlinx.coroutines/blob/1.10.2/kotlinx-coroutines-core/common/src/flow/operators/Merge.kt)
 
 ## Q13. Как интегрировать Kotlin Flow со Spring WebFlux?
 
@@ -583,6 +641,8 @@ Spring WebFlux 6.2.19, Kotlin/JVM, kotlinx-coroutines-reactor 1.10.2.
 Spring WebFlux 6.2.19 адаптирует `Flow<T>` в реактивный `Publisher` при наличии `kotlinx-coroutines-reactor`. Контроллер объявляет `Flow<T>` напрямую. Обычная `suspend fun` с результатом `T` соответствует асинхронному одиночному значению, а с результатом `T?` допускает пустое завершение. [Spring Coroutines 6.2.19](https://github.com/spring-projects/spring-framework/blob/v6.2.19/framework-docs/modules/ROOT/pages/languages/kotlin/coroutines.adoc)
 
 Для SSE укажите `produces = [MediaType.TEXT_EVENT_STREAM_VALUE]`. В карточке `Flow<String>` даёт два SSE с данными `CREATED` и `PAID`. Для именованных событий или идентификаторов можно вернуть `Flow<ServerSentEvent<T>>`. Обычный ответ с `application/json` имеет другой контракт представления. Возвращаемый `Flow` не превращает блокирующий JDBC в неблокирующий источник.
+
+Для `Flow<OrderEvent>` из следующего примера WebFlux нужен настроенный SSE encoder, который умеет сериализовать DTO `OrderEvent`, например Jackson JSON encoder. Ветка для строк использует встроенную поддержку `String`. Для объекта при отсутствии подходящего encoder запись SSE завершается `CodecException`. [SSE writer в Spring Framework 6.2.19](https://github.com/spring-projects/spring-framework/blob/v6.2.19/spring-web/src/main/java/org/springframework/http/codec/ServerSentEventHttpMessageWriter.java)
 
 ```kotlin
 // Spring WebFlux поддерживает Flow напрямую
@@ -604,7 +664,7 @@ interface OrderRepository : CoroutineCrudRepository<Order, Long> {
 }
 ```
 
-В Spring Data Relational 3.5 `CoroutineCrudRepository` предоставляет `suspend fun findById(id): Order?` и `fun findAll(): Flow<Order>`. Для операций из примера нужна настроенный R2DBC-репозиторий и соответствующий драйвер. [Spring Data Relational 3.5](https://docs.spring.io/spring-data/relational/reference/3.5/kotlin/coroutines.html)
+В Spring Data Relational 3.5 `CoroutineCrudRepository` предоставляет `suspend fun findById(id): Order?` и `fun findAll(): Flow<Order>`. Для операций из примера нужен настроенный R2DBC-репозиторий и соответствующий драйвер. [Spring Data Relational 3.5](https://docs.spring.io/spring-data/relational/reference/3.5/kotlin/coroutines.html)
 
 ## Q14. Как избежать memory leak при использовании SharedFlow?
 
