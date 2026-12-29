@@ -14,7 +14,7 @@ aliases:
   - "Transaction Isolation Levels"
 prerequisites: []
 next: []
-updated: "2026-10-07"
+updated: "2026-12-26"
 ---
 # Вопросы на собеседовании: `Транзакции и уровни изоляции`
 
@@ -26,19 +26,19 @@ updated: "2026-10-07"
 
 ### Официальная документация
 
-- [PostgreSQL: Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html) — уровни изоляции в PostgreSQL
-- [PostgreSQL: Write-Ahead Logging (WAL)](https://www.postgresql.org/docs/current/wal-intro.html) — механизм WAL
-- [PostgreSQL: MVCC Introduction](https://www.postgresql.org/docs/current/mvcc-intro.html) — многоверсионное управление параллельным доступом
-- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — спецификация JPA
+- [PostgreSQL: Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html) – уровни изоляции в PostgreSQL
+- [PostgreSQL: Write-Ahead Logging (WAL)](https://www.postgresql.org/docs/current/wal-intro.html) – механизм WAL
+- [PostgreSQL: MVCC Introduction](https://www.postgresql.org/docs/current/mvcc-intro.html) – многоверсионное управление параллельным доступом
+- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) – спецификация JPA
 
 ### Статьи Baeldung
 
-- [Transaction Propagation and Isolation in Spring @Transactional](https://www.baeldung.com/spring-transactional-propagation-isolation) — Spring транзакции: propagation и isolation
-- [Programmatic Transaction Management in Spring](https://www.baeldung.com/spring-programmatic-transaction-management) — программное управление транзакциями
-- [Optimistic Locking in JPA](https://www.baeldung.com/jpa-optimistic-locking) — оптимистическая блокировка
-- [Pessimistic Locking in JPA](https://www.baeldung.com/jpa-pessimistic-locking) — пессимистическая блокировка
-- [Transactions Across Microservices](https://www.baeldung.com/transactions-across-microservices) — распределённые транзакции
-- [Saga Pattern in Microservices](https://www.baeldung.com/cs/saga-pattern-microservices) — паттерн Saga
+- [Transaction Propagation and Isolation in Spring @Transactional](https://www.baeldung.com/spring-transactional-propagation-isolation) – Spring транзакции: propagation и isolation
+- [Programmatic Transaction Management in Spring](https://www.baeldung.com/spring-programmatic-transaction-management) – программное управление транзакциями
+- [Optimistic Locking in JPA](https://www.baeldung.com/jpa-optimistic-locking) – оптимистическая блокировка
+- [Pessimistic Locking in JPA](https://www.baeldung.com/jpa-pessimistic-locking) – пессимистическая блокировка
+- [Transactions Across Microservices](https://www.baeldung.com/transactions-across-microservices) – распределённые транзакции
+- [Saga Pattern in Microservices](https://www.baeldung.com/cs/saga-pattern-microservices) – паттерн Saga
 
 ## Содержание
 
@@ -98,14 +98,14 @@ updated: "2026-10-07"
 - [Q34. Какие проблемы возникают при неправильном управлении соединениями в транзакциях?](#q34-какие-проблемы-возникают-при-неправильном-управлении-соединениями-в-транзакциях)
 
 **PostgreSQL и продвинутые темы**
-- [Q35. MVCC в PostgreSQL — vacuum, dead tuples, bloat](#q35-mvcc-в-postgresql--vacuum-dead-tuples-bloat)
-- [Q36. Savepoints в транзакциях — SAVEPOINT / ROLLBACK TO](#q36-savepoints-в-транзакциях--savepoint--rollback-to)
-- [Q37. Advisory Locks в PostgreSQL — pg_try_advisory_lock](#q37-advisory-locks-в-postgresql--pg_try_advisory_lock)
+- [Q35. MVCC в PostgreSQL – vacuum, dead tuples, bloat](#q35-mvcc-в-postgresql--vacuum-dead-tuples-bloat)
+- [Q36. Savepoints в транзакциях – SAVEPOINT / ROLLBACK TO](#q36-savepoints-в-транзакциях--savepoint--rollback-to)
+- [Q37. Advisory Locks в PostgreSQL – pg_try_advisory_lock](#q37-advisory-locks-в-postgresql--pg_try_advisory_lock)
 - [Q38. Distributed transactions: 2PC, XA в Java (Atomikos, Narayana)](#q38-distributed-transactions-2pc-xa-в-java-atomikos-narayana)
-- [Q39. Saga: Choreography vs Orchestration — детальное сравнение](#q39-saga-choreography-vs-orchestration--детальное-сравнение)
-- [Q40. Optimistic vs Pessimistic Locking в Hibernate — аннотации, примеры](#q40-optimistic-vs-pessimistic-locking-в-hibernate--аннотации-примеры)
-- [Q41. Read-your-writes consistency — механизмы обеспечения](#q41-read-your-writes-consistency--механизмы-обеспечения)
-- [Q42. Transaction Log (WAL) — для чего используется](#q42-transaction-log-wal--для-чего-используется)
+- [Q39. Saga: Choreography vs Orchestration – детальное сравнение](#q39-saga-choreography-vs-orchestration--детальное-сравнение)
+- [Q40. Optimistic vs Pessimistic Locking в Hibernate – аннотации, примеры](#q40-optimistic-vs-pessimistic-locking-в-hibernate--аннотации-примеры)
+- [Q41. Read-your-writes consistency – механизмы обеспечения](#q41-read-your-writes-consistency--механизмы-обеспечения)
+- [Q42. Transaction Log (WAL) – для чего используется](#q42-transaction-log-wal--для-чего-используется)
 - [Q43. Как возникает write skew и что повторять после SQLSTATE 40001?](#q43-как-возникает-write-skew-и-что-повторять-после-sqlstate-40001)
 
 ---
@@ -175,14 +175,14 @@ ROLLBACK;
 
 ## Q5. Как СУБД обеспечивает долговечность (Durability)?
 
-Долговечность (durability) означает, что подтверждённый коммит переживает сбои в пределах гарантий выбранной конфигурации. Например, в PostgreSQL 19 при `fsync = on` синхронный коммит ждёт локального сброса WAL. После подтверждения сервер может восстановить изменения из журнала, даже если их страницы ещё не записаны в файлы таблиц и индексов. [PostgreSQL 19 — Write-Ahead Logging](https://www.postgresql.org/docs/19/wal-intro.html)
+Долговечность (durability) означает, что подтверждённый коммит переживает сбои в пределах гарантий выбранной конфигурации. Например, в PostgreSQL 19 при `fsync = on` синхронный коммит ждёт локального сброса WAL. После подтверждения сервер может восстановить изменения из журнала, даже если их страницы ещё не записаны в файлы таблиц и индексов. [PostgreSQL 19 – Write-Ahead Logging](https://www.postgresql.org/docs/19/wal-intro.html)
 
 - **WAL.** Перед записью изменённой страницы в файл данных PostgreSQL сбрасывает описывающие изменения записи журнала в устойчивое хранилище. Для восстановления после сбоя сервер повторяет необходимые изменения из WAL.
-- **Синхронизация хранилища.** Конкретный способ сброса WAL задаёт `wal_sync_method`. Гарантия при потере питания зависит и от того, корректно ли ОС, контроллер и накопитель выполняют запрос на сброс. [PostgreSQL 19 — Reliability](https://www.postgresql.org/docs/19/wal-reliability.html)
-- **Контрольные точки.** Запись изменённых страниц ограничивает участок WAL, который придётся воспроизвести после сбоя. Коммит может быть подтверждён между контрольными точками. [PostgreSQL 19 — WAL Internals](https://www.postgresql.org/docs/19/wal-internals.html)
-- **Репликация.** При настроенных синхронных standby режим `synchronous_commit = on` ждёт также удалённого сброса WAL на требуемых репликах. При асинхронной репликации подтверждённый primary коммит может ещё не быть на узле, который повысят при отказе. См. Q41–Q42. [PostgreSQL 19 — Write Ahead Log Settings](https://www.postgresql.org/docs/19/runtime-config-wal.html#GUC-SYNCHRONOUS-COMMIT)
+- **Синхронизация хранилища.** Конкретный способ сброса WAL задаёт `wal_sync_method`. Гарантия при потере питания зависит и от того, корректно ли ОС, контроллер и накопитель выполняют запрос на сброс. [PostgreSQL 19 – Reliability](https://www.postgresql.org/docs/19/wal-reliability.html)
+- **Контрольные точки.** Запись изменённых страниц ограничивает участок WAL, который придётся воспроизвести после сбоя. Коммит может быть подтверждён между контрольными точками. [PostgreSQL 19 – WAL Internals](https://www.postgresql.org/docs/19/wal-internals.html)
+- **Репликация.** При настроенных синхронных standby режим `synchronous_commit = on` ждёт также удалённого сброса WAL на требуемых репликах. При асинхронной репликации подтверждённый primary коммит может ещё не быть на узле, который повысят при отказе. См. Q41–Q42. [PostgreSQL 19 – Write Ahead Log Settings](https://www.postgresql.org/docs/19/runtime-config-wal.html#GUC-SYNCHRONOUS-COMMIT)
 
-При `synchronous_commit = off` и сохранённом `fsync = on` клиент может получить успех до локального сброса WAL. Если сервер аварийно остановится в этом окне, часть недавно подтверждённых транзакций может потеряться. Восстановление оставит БД в согласованном состоянии. [PostgreSQL 19 — Asynchronous Commit](https://www.postgresql.org/docs/19/wal-async-commit.html)
+При `synchronous_commit = off` и сохранённом `fsync = on` клиент может получить успех до локального сброса WAL. Если сервер аварийно остановится в этом окне, часть недавно подтверждённых транзакций может потеряться. Восстановление оставит БД в согласованном состоянии. [PostgreSQL 19 – Asynchronous Commit](https://www.postgresql.org/docs/19/wal-async-commit.html)
 
 ## Q6. (!) Какие уровни изоляции определяет стандарт SQL?
 
@@ -268,22 +268,27 @@ B: UPDATE accounts SET balance = :balanceB - 200 WHERE id = 1; COMMIT;
 
 A записывает 1100, затем B записывает 800 на основе того же исходного баланса. Если бы B учла изменение A, баланс составил бы 900. Здесь запись A теряется.
 
-Пример воспроизводится в PostgreSQL 19, если обе транзакции работают в `READ COMMITTED`. В PostgreSQL запрос уровня `READ UNCOMMITTED` также выполняется с семантикой `READ COMMITTED`. В `REPEATABLE READ` транзакция B из примера получит `40001` при попытке изменить строку, которую A обновила после снимка B. Повторять нужно всю транзакцию с новым чтением. Для другой СУБД проверяйте правила её реализации изоляции. [PostgreSQL 19 — Transaction Isolation](https://www.postgresql.org/docs/19/transaction-iso.html)
+Пример воспроизводится в PostgreSQL 19, если обе транзакции работают в `READ COMMITTED`. В PostgreSQL запрос уровня `READ UNCOMMITTED` также выполняется с семантикой `READ COMMITTED`. В `REPEATABLE READ` транзакция B из примера получит `40001` при попытке изменить строку, которую A обновила после снимка B. Повторять нужно всю транзакцию с новым чтением. Для другой СУБД проверяйте правила её реализации изоляции. [PostgreSQL 19 – Transaction Isolation](https://www.postgresql.org/docs/19/transaction-iso.html)
 
 **Как защититься**
 
 - **Вычислить новое значение в SQL.** Если обе операции меняют баланс относительно его текущего значения, используйте `SET balance = balance + 100` для A и `SET balance = balance - 200` для B. В `READ COMMITTED` второй `UPDATE` применяет выражение к новой версии строки, если она по-прежнему подходит под `WHERE`. При исходном балансе 1000 обе операции дадут 900.
 - **Проверить версию при записи.** С `@Version` запись на основе устаревшей версии отклоняется. Если операцию можно повторить, перечитайте данные и пересчитайте значение в новой транзакции.
-- **Захватить блокировку при чтении.** В `READ COMMITTED` каждый участник, вычисляющий новое значение в приложении, сначала читает строку через `SELECT ... FOR UPDATE` в той же транзакции, где затем пишет. Второй такой читатель ждёт освобождения блокировки и получает обновлённое значение. Обычный `SELECT` может прочитать прежнюю видимую версию, поэтому оставленный в другом пути обычный read-modify-write способен снова затереть изменение. [PostgreSQL 19 — Row-Level Locks](https://www.postgresql.org/docs/19/explicit-locking.html#LOCKING-ROWS)
+- **Захватить блокировку при чтении.** В `READ COMMITTED` каждый участник, вычисляющий новое значение в приложении, сначала читает строку через `SELECT ... FOR UPDATE` в той же транзакции, где затем пишет. Второй такой читатель ждёт освобождения блокировки и получает обновлённое значение. Обычный `SELECT` может прочитать прежнюю видимую версию, поэтому оставленный в другом пути обычный read-modify-write способен снова затереть изменение. [PostgreSQL 19 – Row-Level Locks](https://www.postgresql.org/docs/19/explicit-locking.html#LOCKING-ROWS)
 
 ## Q9. (!) Какой уровень изоляции по умолчанию в PostgreSQL и MySQL?
 
-Коротко: у большинства СУБД дефолт -- `READ COMMITTED`, а MySQL (InnoDB) выделяется тем, что по умолчанию ставит `REPEATABLE READ`.
+```text
+PostgreSQL 19 и MySQL 8.4 с InnoDB. Новые сеансы, заводские настройки.
+Какой уровень получит BEGIN без указания уровня в каждой СУБД?
+```
+
+По умолчанию PostgreSQL 19 использует `READ COMMITTED`, а [InnoDB в MySQL 8.4](https://dev.mysql.com/doc/refman/8.4/en/innodb-transaction-isolation-levels.html) использует `REPEATABLE READ`. Проверьте настройки сессии, если приложение переопределяет уровень.
 
 | СУБД | Уровень по умолчанию | Особенности |
 |------|---------------------|-------------|
 | `PostgreSQL` | `READ COMMITTED` | `MVCC`-реализация; `READ UNCOMMITTED` фактически = `READ COMMITTED`; `REPEATABLE READ` защищает от phantom read |
-| `MySQL` (InnoDB) | `REPEATABLE READ` | Использует `MVCC` + `next-key locking`; phantom read частично предотвращён через gap locks |
+| `MySQL` (InnoDB) | `REPEATABLE READ` | Обычные consistent reads используют снимок первого такого чтения. Блокирующий поиск по диапазону защищает просканированный индексный диапазон с помощью gap или next-key locks. Точный поиск существующей строки по полному уникальному ключу блокирует саму запись. |
 | `Oracle` | `READ COMMITTED` | `MVCC` через undo segments; поддерживает только `READ COMMITTED` и `SERIALIZABLE` |
 | `SQL Server` | `READ COMMITTED` | По умолчанию использует блокировки, но можно включить `READ_COMMITTED_SNAPSHOT` для `MVCC` |
 
@@ -306,15 +311,25 @@ SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL SERIALIZABLE;
 
 ## Q10. Как выбрать уровень изоляции для конкретной задачи?
 
-| Сценарий | Рекомендация | Обоснование |
-|----------|-------------|-------------|
-| Аналитические отчёты | `REPEATABLE READ` | Консистентный снимок данных на время отчёта |
-| OLTP, высокая нагрузка | `READ COMMITTED` | Баланс между изоляцией и производительностью |
-| Финансовые операции | `SERIALIZABLE` или `REPEATABLE READ` + явные блокировки | Недопустимы аномалии |
-| Чтение справочников | `READ COMMITTED` | Данные редко меняются, строгая изоляция не нужна |
-| Массовый импорт | `READ COMMITTED` | Минимум блокировок, максимум throughput |
+```text
+PostgreSQL 19. Остаток товара 7 равен 1. Два клиента покупают по единице.
+Каждый в своей транзакции выполняет один оператор
+UPDATE product SET stock = stock - 1 WHERE id = 7 AND stock > 0 RETURNING id;
+Покупка успешна только при возврате строки и успешном COMMIT.
+Других записей нет. Требуется исключить двойную продажу.
+Достаточен ли READ COMMITTED для этого протокола?
+```
 
-**Эмпирическое правило:** начинайте с `READ COMMITTED` (default в `PostgreSQL`) и повышайте уровень точечно -- только там, где конкретная аномалия реально ломает бизнес-логику. Более строгий уровень не бесплатен: больше конфликтов сериализации, больше retry на стороне приложения, ниже throughput. Поэтому выбор уровня -- это всегда компромисс между корректностью при конкуренции и пропускной способностью.
+Второй `UPDATE` может ждать первый. Если первый зафиксировал списание, PostgreSQL в `READ COMMITTED` проверит `stock > 0` на обновлённой версии. При нулевом остатке второй оператор не вернёт строку. Если первая транзакция откатится, вторая сможет купить товар. Для этого инварианта достаточно одной условной записи. Раздельные чтение и запись заранее вычисленного значения меняют задачу (Q8).
+
+| Что требуется | Возможное решение в PostgreSQL | Что проверить |
+|---|---|---|
+| Один срез данных для нескольких запросов отчёта | `REPEATABLE READ` | Когда получен снимок и сколько его удерживают |
+| Изменение одной строки с проверкой остатка | `READ COMMITTED` и условный `UPDATE` | Число изменённых строк и исход коммита |
+| Правило для группы независимо изменяемых строк | `SERIALIZABLE` с повтором или общий протокол блокировок | Все пути записи соблюдают правило (Q43) |
+| Чтение справочника или массовый импорт | `READ COMMITTED`, если хватает снимка на оператор | Допустимы ли изменения между запросами |
+
+Сначала выпишите недопустимый исход и расписание, которое к нему приводит. Затем проверьте гарантии конкретного движка и измерьте задержки и повторы под нагрузкой. [Изоляция в PostgreSQL 19](https://www.postgresql.org/docs/19/transaction-iso.html)
 
 ## Q11. (!) Что такое MVCC и как он работает?
 
@@ -331,7 +346,7 @@ sequenceDiagram
     participant T1 as T1 читатель
     participant DB as PostgreSQL 19
     participant T2 as T2 писатель
-    Note over T1,DB: Начальное значение 10. Сравните READ COMMITTED и REPEATABLE READ
+    Note over T1,T2: Начальное значение 10<br/>Сравните READ COMMITTED и REPEATABLE READ
     T1->>DB: BEGIN
     T2->>DB: BEGIN
     T2->>DB: UPDATE со значением 42
@@ -362,6 +377,8 @@ PostgreSQL хранит версии строк (tuples) в самой табл�
 | `ctid` | Физическое местоположение версии в таблице. Может измениться при обновлении или переписывании таблицы. |
 
 При проверке видимости PostgreSQL учитывает снимок, статус транзакций и признаки в заголовке версии. Например, если другая транзакция удалила строку после получения снимка или откатила удаление, старая версия может оставаться видимой при ненулевом `xmax`. При блокировке строки без удаления `xmax` тоже может быть ненулевым.
+
+Например, A выполняет `SELECT ... FOR UPDATE` без изменения строки. Обычный `SELECT` в B может увидеть ту же строку с ненулевым `xmax`. Если несколько транзакций держат совместимые блокировки одной строки, например `FOR SHARE`, в поле может находиться идентификатор [MultiXact](https://www.postgresql.org/docs/19/routine-vacuuming.html#VACUUM-FOR-MULTIXACT-WRAPAROUND). Считать его номером транзакции, удалившей строку, было бы ошибкой.
 
 Свою вставку или новую версию после `UPDATE` транзакция видит в следующей команде до коммита. После собственного `DELETE` следующая команда уже не увидит удалённую строку. Для таких проверок PostgreSQL учитывает порядок команд внутри транзакции, а не только её `xid`. [Системные столбцы PostgreSQL 19](https://www.postgresql.org/docs/19/ddl-system-columns.html), [изоляция транзакций](https://www.postgresql.org/docs/19/transaction-iso.html), [реализация MVCC для heap](https://github.com/postgres/postgres/blob/REL_19_STABLE/src/backend/access/heap/heapam_visibility.c)
 
@@ -423,14 +440,19 @@ WHERE n_dead_tup > 1000;
 Оптимистическая блокировка в `JPA` реализуется через поле с аннотацией `@Version`:
 
 ```java
+// Spring 6.2, Spring Retry 2.x, включены @EnableRetry и @EnableTransactionManagement.
+// Внешний вызов без транзакции через retry-прокси. Каждая попытка вызывает
+// другой бин через транзакционный прокси с REQUIRED и свежим контекстом JPA.
+// Два клиента прочитали версию 7, первый уже зафиксировал изменение.
+// Что произойдёт при записи второго и что нужно повторить?
 @Entity
 public class Account {
     @Id
     private Long id;
-    
+
     @Version
     private Long version;
-    
+
     private BigDecimal balance;
 }
 ```
@@ -444,7 +466,7 @@ WHERE id = ? AND version = ?
 
 Если версии расходятся, провайдер сообщает о конфликте через `OptimisticLockException`. Проверка может произойти при `merge`, `flush` или коммите; форма SQL и момент исключения зависят от провайдера. Текущая транзакция после такого исключения помечается для отката. Повторять можно **всю операцию в новой транзакции**, заново читая данные и проверяя бизнес-условия; внешний побочный эффект нельзя бездумно выполнять повторно.
 
-Если конфликт ожидаемо редок, ограниченный повтор можно вынести за границу транзакции. В примере `TransferRetryService` вызывает транзакционный метод другого Spring-бина через прокси; каждая попытка получает новую транзакцию:
+Внешний клиент без активной транзакции вызывает `TransferRetryService` через прокси [Spring Retry](https://docs.spring.io/spring-retry/docs/current/apidocs/spring.retry/org/springframework/retry/annotation/EnableRetry.html). Включены `@EnableRetry` и `@EnableTransactionManagement`. Каждая попытка проходит через транзакционный прокси отдельного `AccountService`. При входящей транзакции `REQUIRED` присоединился бы к ней и повтор мог бы попасть в уже помеченную для отката область.
 
 ```java
 @Service
@@ -492,6 +514,9 @@ public class AccountService {
 Пессимистическая блокировка в `JPA` задаётся через `LockModeType` при загрузке сущности. В активной транзакции провайдер запрашивает блокировку в БД, чтобы конфликтующие изменения строки ждали завершения этой транзакции.
 
 ```java
+// Два альтернативных фрагмента. В каждом случае id существует,
+// контекст JPA присоединён к активной транзакции, объект ещё не загружен.
+// Другая транзакция пытается изменить ту же строку после загрузки.
 // Через EntityManager
 Account account = em.find(Account.class, id, LockModeType.PESSIMISTIC_WRITE);
 
@@ -522,8 +547,13 @@ SELECT * FROM account WHERE id = ? FOR UPDATE;
 ```java
 @QueryHints({@QueryHint(name = "jakarta.persistence.lock.timeout", value = "3000")})
 @Lock(LockModeType.PESSIMISTIC_WRITE)
-Optional<Account> findByIdForUpdate(Long id);
+@Query("SELECT a FROM Account a WHERE a.id = :id")
+Optional<Account> findByIdForUpdate(@Param("id") Long id);
 ```
+
+`@QueryHints` дополняет объявленный запрос. Без `@Query` и именованного запроса Spring Data попытается найти путь свойства `idForUpdate`. У `Account` есть только `id` для этого условия.
+
+Если отказ блокировки привёл к откату всей транзакции, JPA сообщает `PessimisticLockException`. При откате одного оператора провайдер выдаёт `LockTimeoutException` и сам по этой причине не помечает транзакцию для отката. Если версионированная сущность уже управляется, проверка версии при захвате блокировки может дать `OptimisticLockException`.
 
 ## Q17. (!) Что такое deadlock и как его предотвратить?
 
@@ -548,26 +578,26 @@ graph LR
 **Пример:**
 
 ```sql
--- Транзакция 1
+-- PostgreSQL 19. A и B соответствуют счетам 1 и 2. Оба существуют.
+-- 1. Сеанс T1
 BEGIN;
-UPDATE accounts SET balance = balance - 100 WHERE id = 1;  -- блокирует строку 1
-UPDATE accounts SET balance = balance + 100 WHERE id = 2;  -- ждёт строку 2
-
--- Транзакция 2
+UPDATE accounts SET balance = balance - 100 WHERE id = 1;
+-- 2. Сеанс T2
 BEGIN;
-UPDATE accounts SET balance = balance - 50 WHERE id = 2;   -- блокирует строку 2
-UPDATE accounts SET balance = balance + 50 WHERE id = 1;   -- ждёт строку 1 → DEADLOCK!
+UPDATE accounts SET balance = balance - 50 WHERE id = 2;
+-- 3. T1 отправляет запрос. Не дожидаясь ответа, переходите к шагу 4.
+UPDATE accounts SET balance = balance + 100 WHERE id = 2;
+-- 4. T2
+UPDATE accounts SET balance = balance + 50 WHERE id = 1;
 ```
 
-**Способы предотвращения** (самый действенный -- первый):
+На шаге 3 T1 ждёт B, на шаге 4 T2 ждёт A. PostgreSQL прерывает одну из транзакций с `40P01`. Выбор жертвы не гарантирован. Откатите прерванную транзакцию, завершите вторую и при допустимости повтора заново выполните всю прерванную операцию.
 
-1. **Единый порядок блокировки** -- всегда захватывать ресурсы в одном и том же порядке (например, по возрастанию `id`). Тогда цикл ожидания в принципе не сможет замкнуться -- это устраняет причину deadlock, а не симптом.
-2. **Короткие транзакции** -- чем меньше время удержания блокировок, тем уже окно для пересечения.
-3. **Таймауты** -- `lock_timeout` в PostgreSQL, `@QueryHint(lock.timeout)` в JPA: лучше быстро упасть с ошибкой, чем висеть.
-4. **Оптимистическая проверка версии** позволяет отложить захват блокировки до записи. Сам `UPDATE` всё равно берёт блокировки строк. Если две транзакции обновляют несколько строк в разном порядке, их ожидания могут образовать цикл даже с `@Version` (см. Q14). [Deadlocks в PostgreSQL 19](https://www.postgresql.org/docs/19/explicit-locking.html#LOCKING-DEADLOCKS)
-5. **`NOWAIT`** -- `SELECT ... FOR UPDATE NOWAIT` сразу возвращает ошибку, если строка занята, вместо ожидания.
+**Как исключить этот цикл.** Обе операции сначала блокируют счёт 1, затем счёт 2 в режиме `FOR UPDATE`. Тогда конкурент ждёт уже на первой строке, не удерживая вторую. Учитывайте также ресурсы, к которым обращаются триггеры и проверки внешних ключей. Берите сразу самый строгий нужный режим. Если обе транзакции сначала взяли `FOR SHARE` на одной строке и обе хотят усилить его до `FOR UPDATE`, возможен цикл даже при единственной строке.
 
-`PostgreSQL` сам обнаруживает deadlock: если транзакция ждёт блокировку дольше `deadlock_timeout` (по умолчанию 1 секунда), запускается поиск цикла, и одна из транзакций откатывается с ошибкой. То есть приложение обязано быть готово к ретраю такой транзакции.
+Короткие транзакции уменьшают время пересечения. При оптимистической проверке версии сам `UPDATE` всё равно блокирует строки. `lock_timeout` ограничивает ожидание, а `FOR UPDATE NOWAIT` сразу сообщает об отказе при конфликте на строке. Такая ошибка сама по себе не доказывает наличия цикла.
+
+`deadlock_timeout` задаёт задержку до обычной проверки взаимной блокировки, по умолчанию одну секунду. В PostgreSQL 19 некоторые циклы обнаруживаются уже при [постановке в очередь](https://github.com/postgres/postgres/blob/REL_19_STABLE/src/backend/storage/lmgr/lock.c#L1070). [Рекомендации PostgreSQL](https://www.postgresql.org/docs/19/explicit-locking.html#LOCKING-DEADLOCKS)
 
 ## Q18. Какие типы блокировок существуют в PostgreSQL?
 
@@ -606,7 +636,10 @@ WHERE NOT granted;
 В стандартном режиме Spring перехватывает вызов через AOP-прокси. Для императивного метода перехватчик запрашивает транзакцию у менеджера. Например, при `REQUIRED` менеджер присоединяет метод к существующей транзакции или открывает новую (см. Q20). После вызова перехватчик применяет правила завершения. Физический коммит общей транзакции происходит на внешней границе.
 
 ```java
-// Spring Framework 6.2. Клиент получил orderService из контейнера.
+// Spring Framework 6.2, @EnableTransactionManagement, режим PROXY.
+// Клиент без активной транзакции вызывает метод через рабочий транзакционный
+// прокси OrderService. Один PlatformTransactionManager, save использует REQUIRED.
+// Какие действия обрамляют тело performOperation?
 orderService.performOperation(order);
 
 // Метод бина OrderService
@@ -616,9 +649,9 @@ public void performOperation(Order order) {
 }
 ```
 
-Перехватчик получает транзакцию перед вызовом метода. После выполнения тела он обрабатывает результат или исключение, завершает транзакционную область по настроенным правилам и возвращает управление клиенту.
+Путь вызова выглядит так. Клиент обращается к прокси, перехватчик запрашивает транзакцию у менеджера и передаёт управление бизнес-методу. В этом запуске физическую транзакцию открывает граница `performOperation`. Возврат из `save` ещё не означает коммита. После выхода из тела перехватчик запрашивает завершение у менеджера. Если бы клиент уже открыл транзакцию, `REQUIRED` разделил бы её и решение о физическом коммите осталось бы за внешней границей.
 
-Даже при нормальном возврате внешнего метода менеджер может откатить общую транзакцию, уже помеченную `rollback-only`. Разбор такого случая — в Q22.
+Даже при нормальном возврате внешнего метода менеджер может откатить общую транзакцию, уже помеченную `rollback-only`. Разбор такого случая – в Q22.
 
 Ключевые атрибуты `@Transactional`:
 
@@ -640,7 +673,7 @@ public void performOperation() { ... }
 - По умолчанию откат происходит только при **unchecked exceptions** (`RuntimeException`, `Error`); checked-исключение по умолчанию само по себе не помечает транзакцию к откату (см. Q22).
 - Тип прокси зависит от конфигурации. JDK-прокси перехватывает публичный метод проксируемого интерфейса. Для прокси-подкласса с Spring Framework 6.0 по умолчанию доступны также переопределяемые `protected` и package-visible методы. В режиме AspectJ транзакционный аспект встраивается в байткод.
 
-См. [Spring Framework 6.2 — @Transactional](https://docs.spring.io/spring-framework/reference/6.2/data-access/transaction/declarative/annotations.html).
+См. [Spring Framework 6.2 – @Transactional](https://docs.spring.io/spring-framework/reference/6.2/data-access/transaction/declarative/annotations.html).
 
 ## Q20. (!) Какие типы propagation существуют и когда их использовать?
 
@@ -657,8 +690,14 @@ public void performOperation() { ... }
 | `NEVER` | Выбрасывает исключение, если транзакция существует | Операции, несовместимые с транзакциями |
 
 ```java
-// Spring Framework 6.2. Клиент вызывает createOrder через полученный из контейнера бин.
-// В этом запуске auditService.log() завершается нормально.
+// Spring 6.2, @EnableTransactionManagement, PROXY, стандартные правила отката.
+// Клиент без транзакции вызывает createOrder через транзакционный прокси.
+// log вызывается через транзакционный прокси другого бина в том же потоке.
+// Один менеджер поддерживает приостановку, пул располагает двумя соединениями.
+// Оба save используют REQUIRED. ID задан заранее, аудит не читает заказ,
+// внешнего ключа на него нет. Вызов log через прокси вернулся успешно.
+// Для показанных REQUIRED и REQUIRES_NEW какие записи останутся
+// после выхода IllegalStateException к клиенту?
 @Service
 public class OrderService {
 
@@ -680,16 +719,20 @@ public class AuditService {
 }
 ```
 
-В примере `log()` объявлен с `REQUIRES_NEW`, поэтому аудит-запись пишется в **отдельной** транзакции и фиксируется независимо. Если основной `createOrder` откатится, запись аудита всё равно останется -- это и есть типичный сценарий для `REQUIRES_NEW`. Обратите внимание: эффект достигается только потому, что `log()` вызывается у другого бина (`auditService`) через прокси; при self-invocation `REQUIRES_NEW` был бы проигнорирован.
+`REQUIRED` открывает транзакцию заказа. На время `log` менеджер приостанавливает её и начинает отдельную физическую транзакцию `REQUIRES_NEW`. К возврату из прокси аудита запись уже зафиксирована. Менеджер возобновляет транзакцию заказа, из `createOrder` выходит `IllegalStateException`, и заказ откатывается. В базе остаётся только аудит попытки. При `REQUIRED` у обоих методов или вызове `this.log` в том же бине обе записи в этом примере откатились бы вместе.
 
-Для `NESTED` с JDBC см. Q36. При `REQUIRES_NEW` внутренняя транзакция может занять второе соединение, пока внешняя удерживает первое (см. Q33). [Spring Framework 6.2 — Transaction Propagation](https://docs.spring.io/spring-framework/reference/6.2/data-access/transaction/declarative/tx-propagation.html)
+Для `NESTED` с JDBC см. Q36. При `REQUIRES_NEW` внутренняя транзакция может занять второе соединение, пока внешняя удерживает первое (см. Q33). [Spring Framework 6.2 – Transaction Propagation](https://docs.spring.io/spring-framework/reference/6.2/data-access/transaction/declarative/tx-propagation.html)
 
 ## Q21. Как задать уровень изоляции в @Transactional?
 
 ```java
+// Spring 6.2, PostgreSQL 19, DataSourceTransactionManager.
+// Внешний метод явно открыл READ_COMMITTED и через транзакционный прокси
+// вызывает этот метод с REQUIRED. validateExistingTransaction=false.
+// На каком уровне выполняется запрос? Что изменится при значении true?
 @Transactional(isolation = Isolation.REPEATABLE_READ)
 public BigDecimal calculateTotalBalance(Long userId) {
-    // Для новой транзакции запрашивается REPEATABLE READ
+    // Запрос использует то же соединение через JdbcTemplate.
     List<Account> accounts = accountRepository.findByUserId(userId);
     return accounts.stream()
         .map(Account::getBalance)
@@ -707,11 +750,11 @@ public BigDecimal calculateTotalBalance(Long userId) {
 | `Isolation.REPEATABLE_READ` | Повторяемое чтение |
 | `Isolation.SERIALIZABLE` | Полная сериализация |
 
-Уровень изоляции применяется при открытии новой транзакции, если менеджер и ресурс поддерживают его настройку. Например, внешний метод с `READ_COMMITTED` вызывает через прокси метод из примера с обычным `REQUIRED`. При стандартной конфигурации менеджера оба метода выполняются с `READ_COMMITTED`. При `validateExistingTransaction=true` Spring может отклонить присоединение из-за различия уровней. `REQUIRES_NEW` позволяет задать уровень для независимой транзакции. Поведение снимков PostgreSQL разобрано в Q11. [Spring Framework 6.2 — Transaction Propagation](https://docs.spring.io/spring-framework/reference/6.2/data-access/transaction/declarative/tx-propagation.html)
+Уровень изоляции применяется при открытии новой транзакции, если менеджер и ресурс поддерживают его настройку. Например, внешний метод с `READ_COMMITTED` вызывает через прокси метод из примера с обычным `REQUIRED`. При стандартной конфигурации менеджера оба метода выполняются с `READ_COMMITTED`. При `validateExistingTransaction=true` этот менеджер отклонит присоединение до выполнения тела с `IllegalTransactionStateException` из-за различия уровней. `REQUIRES_NEW` позволяет задать уровень для независимой транзакции. Поведение снимков PostgreSQL разобрано в Q11. [Spring Framework 6.2 – Transaction Propagation](https://docs.spring.io/spring-framework/reference/6.2/data-access/transaction/declarative/tx-propagation.html)
 
 ## Q22. (!) Как работает rollbackFor и noRollbackFor?
 
-В стандартной конфигурации `Spring @Transactional` откатывает транзакцию при `RuntimeException` и `Error`. Checked-исключения (наследники `Exception`, но не `RuntimeException`) сами по себе откат не вызывают: при выходе такого исключения Spring попытается закоммитить транзакцию. `rollbackFor` задаёт типы для отката, `noRollbackFor` — типы без отката. Если правила пересекаются, выигрывает наиболее конкретное совпадение, а не порядок атрибутов. Правило без отката не отменяет `rollback-only`, уже установленный другим участником или ресурсом.
+В стандартной конфигурации `Spring @Transactional` откатывает транзакцию при `RuntimeException` и `Error`. Checked-исключения (наследники `Exception`, но не `RuntimeException`) сами по себе откат не вызывают: при выходе такого исключения Spring попытается закоммитить транзакцию. `rollbackFor` задаёт типы для отката, `noRollbackFor` – типы без отката. Если правила пересекаются, выигрывает наиболее конкретное совпадение, а не порядок атрибутов. Правило без отката не отменяет `rollback-only`, уже установленный другим участником или ресурсом.
 
 ```java
 // Spring Framework 6.2, стандартные глобальные правила отката.
@@ -811,9 +854,9 @@ public class OrderService {
 }
 ```
 
-В показанном примере аннотация `saveOrder()` не создаёт транзакцию для всего метода. Если `orderRepository` — Spring Data JPA, унаследованный `save()` сам вызывается через прокси репозитория и при стандартной конфигурации может открыть свою транзакцию. Поэтому успешное сохранение заказа ещё не подтверждает, что сработала аннотация на `saveOrder()`.
+В показанном примере аннотация `saveOrder()` не создаёт транзакцию для всего метода. Если `orderRepository` – Spring Data JPA, унаследованный `save()` сам вызывается через прокси репозитория и при стандартной конфигурации может открыть свою транзакцию. Поэтому успешное сохранение заказа ещё не подтверждает, что сработала аннотация на `saveOrder()`.
 
-Если внешний `processOrder()` уже выполняется в транзакции, прямой вызов `saveOrder()` продолжает работу в ней. Даже если на `saveOrder()` указать `REQUIRES_NEW`, отдельной фиксации через `this` не будет. При откате внешней транзакции откатится и запись заказа, сделанная через стандартный `save()` в той же транзакции. См. [Spring Data JPA — Transactionality](https://docs.spring.io/spring-data/jpa/reference/jpa/transactions.html).
+Если внешний `processOrder()` уже выполняется в транзакции, прямой вызов `saveOrder()` продолжает работу в ней. Даже если на `saveOrder()` указать `REQUIRES_NEW`, отдельной фиксации через `this` не будет. При откате внешней транзакции откатится и запись заказа, сделанная через стандартный `save()` в той же транзакции. См. [Spring Data JPA – Transactionality](https://docs.spring.io/spring-data/jpa/reference/jpa/transactions.html).
 
 **Решения:**
 
@@ -847,13 +890,16 @@ public class OrderService {
 
 3. **Использовать `TransactionTemplate`** и задать границу транзакции вокруг нужных операций (см. Q26).
 
-При включённом транзакционном AspectJ weaving перехват происходит в байткоде и может охватывать самовызов. [Spring Framework 6.2 — Proxying Mechanisms](https://docs.spring.io/spring-framework/reference/6.2/core/aop/proxying.html)
+При включённом транзакционном AspectJ weaving перехват происходит в байткоде и может охватывать самовызов. [Spring Framework 6.2 – Proxying Mechanisms](https://docs.spring.io/spring-framework/reference/6.2/core/aop/proxying.html)
 
 ## Q25. (!) Как использовать @Transactional в read-only сценариях?
 
 `@Transactional(readOnly = true)` помечает транзакцию как предназначенную для чтения. Что произойдёт дальше, зависит от менеджера транзакций, ORM, драйвера и сервера.
 
 ```java
+// Spring 6.2, внешний вызов через транзакционный прокси без входящей
+// транзакции. Настройки ORM, драйвера и маршрутизации не указаны.
+// Какие свойства можно вывести из одной аннотации?
 @Transactional(readOnly = true)
 public List<Account> findAllActive() {
     return accountRepository.findByActiveTrue();
@@ -866,6 +912,8 @@ public List<Account> findAllActive() {
 | **JDBC и pgJDBC** | Менеджер транзакций может вызвать `Connection.setReadOnly(true)`. При `readOnlyMode=transaction` pgJDBC с выключенным autocommit начинает транзакцию командой `BEGIN READ ONLY`. При `ignore` флаг игнорируется, а `always` применяет read-only и на уровне сессии при включённом autocommit. |
 | **PostgreSQL** | Если транзакция действительно открыта как `READ ONLY`, сервер отклоняет изменения обычных таблиц. Для временных таблиц есть исключения. |
 | **HikariCP** | Параметр `readOnly` задаёт состояние по умолчанию для соединений пула. Выбор сервера определяется конфигурацией подключения или отдельной маршрутизацией. |
+
+Например, в [Spring 6.2.19](https://github.com/spring-projects/spring-framework/blob/v6.2.19/spring-orm/src/main/java/org/springframework/orm/jpa/vendor/HibernateJpaDialect.java#L163) с `JpaTransactionManager` и локальным для транзакции `EntityManager` диалект `HibernateJpaDialect` может одновременно выбрать `MANUAL` и вызвать `Session.setDefaultReadOnly(true)`. Первый параметр регулирует автоматический flush, второй задаёт режим вновь загружаемых сущностей. Чтобы проверить сервер отдельно, в той же транзакции выполните `SHOW transaction_read_only`. При `on` прямой `UPDATE` обычной учебной таблицы на primary с правом записи завершится ошибкой `25006`. После проверки откатите транзакцию.
 
 Чтобы направлять чтение на реплики, настройте отдельный `DataSource` с адресами реплик или правилами выбора хоста pgJDBC, например `targetServerType=secondary`, и явно выбирайте его до получения соединения. При использовании `preferSecondary` драйвер может подключиться к primary, если подходящих реплик нет. [pgJDBC](https://jdbc.postgresql.org/documentation/use/), [HikariCP](https://github.com/brettwooldridge/HikariCP), [Hibernate FlushMode](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/FlushMode.html), [PostgreSQL SET TRANSACTION](https://www.postgresql.org/docs/19/sql-set-transaction.html)
 
@@ -937,6 +985,14 @@ public class PaymentService {
 
 ## Q27. Когда программное управление предпочтительнее декларативного?
 
+```text
+Координатор вызывается без транзакции. Доступен TransactionTemplate с REQUIRED.
+До HTTP нужно надёжно сохранить PENDING и ID операции. Провайдер принимает
+этот ID как ключ идемпотентности и позволяет узнать результат по ID.
+Во время HTTP соединение БД должно быть свободно. После ответа нужно
+сохранить результат. Как разделить работу внутри одного метода?
+```
+
 Используйте `@Transactional`, когда граница транзакции совпадает с вызовом метода. `TransactionTemplate` подходит, когда граница должна быть явно видна внутри метода, например чтобы обратиться к внешнему сервису между двумя транзакционными блоками.
 
 | Сценарий | Подход | Причина |
@@ -949,6 +1005,10 @@ public class PaymentService {
 
 Программный откат внутри аннотированного метода связывает бизнес-код с транзакционным API Spring. Если исключение выражает причину отката, `rollbackFor` позволяет оставить правило в аннотации. Шаблон полезен прежде всего там, где границы операции не совпадают с границами метода. [Правила отката Spring](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/rolling-back.html), [программное управление транзакциями](https://docs.spring.io/spring-framework/reference/data-access/transaction/programmatic.html).
 
+Первый `execute` сохраняет `PENDING` и идентификатор, например `op-17`. После коммита координатор вызывает провайдера с этим ключом. Второй `execute` записывает итог, только если операция ещё ожидает результата.
+
+Если провайдер выполнил запрос, а процесс упал до второй транзакции, в БД останется `PENDING`. Обработчик восстановления запрашивает результат по `op-17` или повторяет вызов с тем же ключом в пределах срока гарантии провайдера. Новый ключ мог бы создать вторую операцию. При наличии внешней транзакции замена двух блоков на `REQUIRES_NEW` возобновит её между ними. Уже занятое внешнее соединение может остаться у координатора на весь HTTP-вызов.
+
 ## Q28. (!) Что такое WAL (Write-Ahead Log) и какую роль он играет?
 
 **WAL** (`Write-Ahead Log`) -- журнал предварительной записи. В PostgreSQL правило относится к **записи файлов на диск**: WAL-запись об изменении должна быть надёжно сохранена до сброса соответствующей страницы таблицы или индекса. Страницу при этом можно изменить в `shared buffers` раньше, чем WAL попадёт на диск. При `synchronous_commit = on` сервер ждёт локального сброса WAL до записи о коммите включительно. Если настроены синхронные standby, сервер также ждёт подтверждения сброса WAL от требуемых реплик. Запись изменённых страниц в файлы данных может завершиться до или после коммита. При `synchronous_commit = off` клиент может получить подтверждение до локального сброса WAL и потерять последние подтверждённые изменения при сбое.
@@ -960,7 +1020,7 @@ sequenceDiagram
     participant WAL as Хранилище WAL
     participant Data as Файлы данных
 
-    Note over PG,Data: Журналируемая таблица, synchronous_commit = on, без синхронных реплик
+    Note over PG,Data: Журналируемая таблица, fsync = on, synchronous_commit = on<br/>Синхронных реплик нет
     App->>PG: UPDATE
     App->>PG: COMMIT
 ```
@@ -978,7 +1038,8 @@ sequenceDiagram
 5. **Point-in-Time Recovery** -- базовая копия и непрерывная цепочка архивированных WAL позволяют восстановиться до доступной точки после окончания копирования
 
 ```sql
--- Позиции WAL на primary: вставка в буфер, запись, сброс
+-- PostgreSQL 19, журналируемая таблица, fsync = on, synchronous_commit = on.
+-- Синхронных реплик нет. Что должно быть сохранено к ответу на COMMIT?
 SELECT pg_current_wal_insert_lsn() AS insert_lsn,
        pg_current_wal_lsn() AS write_lsn,
        pg_current_wal_flush_lsn() AS flush_lsn;
@@ -990,7 +1051,7 @@ SELECT pg_current_wal_insert_lsn() AS insert_lsn,
 
 ## Q29. Что такое savepoint и как его использовать?
 
-**Savepoint** — именованная точка частичного отката внутри транзакции. В PostgreSQL после ошибки SQL-команды `ROLLBACK TO SAVEPOINT` позволяет продолжить транзакцию с этой точки. Выбранная точка остаётся доступной для повторного отката, а созданные после неё точки удаляются. `RELEASE SAVEPOINT` освобождает точку, сохраняя изменения во внешней транзакции до общего `COMMIT`. [ROLLBACK TO SAVEPOINT](https://www.postgresql.org/docs/19/sql-rollback-to.html) · [RELEASE SAVEPOINT](https://www.postgresql.org/docs/19/sql-release-savepoint.html)
+**Savepoint** – именованная точка частичного отката внутри транзакции. В PostgreSQL после ошибки SQL-команды `ROLLBACK TO SAVEPOINT` позволяет продолжить транзакцию с этой точки. Выбранная точка остаётся доступной для повторного отката, а созданные после неё точки удаляются. `RELEASE SAVEPOINT` освобождает точку, сохраняя изменения во внешней транзакции до общего `COMMIT`. [ROLLBACK TO SAVEPOINT](https://www.postgresql.org/docs/19/sql-rollback-to.html) · [RELEASE SAVEPOINT](https://www.postgresql.org/docs/19/sql-release-savepoint.html)
 
 Допустим, `order_items.product_id` ссылается на каталог через внешний ключ с немедленной проверкой. Товар 100 отсутствует, а товар 200 есть. Команды выполняются по очереди. После ошибки внешнего ключа приложение отдельно отправляет `ROLLBACK TO SAVEPOINT`.
 
@@ -1027,7 +1088,7 @@ public void processOrder(long orderId) {
 }
 ```
 
-В примере `DataAccessException` выходит из `applyBonus` и по стандартному правилу Spring вызывает откат к savepoint до выполнения внешнего `catch`. Для проверяемого исключения правило отката можно задать через `rollbackFor`. Сохранённый заказ до общего `COMMIT` ещё не зафиксирован: поздний откат внешней транзакции отменит и его. JDBC-драйвер должен поддерживать savepoint. `JpaTransactionManager` по умолчанию запрещает nested-транзакции; при явном разрешении savepoint касается JDBC-соединения, **не** состояния `EntityManager`. `JtaTransactionManager` делегирует попытку открыть вложенную транзакцию реализации JTA. Её поддержка зависит от провайдера. Подробнее о ручном savepoint — Q36. [Spring Framework 6.2: пропагация](https://docs.spring.io/spring-framework/reference/6.2/data-access/transaction/declarative/tx-propagation.html), [правила отката](https://docs.spring.io/spring-framework/reference/6.2/data-access/transaction/declarative/rolling-back.html), [JtaTransactionManager](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/transaction/jta/JtaTransactionManager.html#useSavepointForNestedTransaction()).
+В примере `DataAccessException` выходит из `applyBonus` и по стандартному правилу Spring вызывает откат к savepoint до выполнения внешнего `catch`. Для проверяемого исключения правило отката можно задать через `rollbackFor`. Сохранённый заказ до общего `COMMIT` ещё не зафиксирован: поздний откат внешней транзакции отменит и его. JDBC-драйвер должен поддерживать savepoint. `JpaTransactionManager` по умолчанию запрещает nested-транзакции; при явном разрешении savepoint касается JDBC-соединения, **не** состояния `EntityManager`. `JtaTransactionManager` делегирует попытку открыть вложенную транзакцию реализации JTA. Её поддержка зависит от провайдера. Подробнее о ручном savepoint – Q36. [Spring Framework 6.2: пропагация](https://docs.spring.io/spring-framework/reference/6.2/data-access/transaction/declarative/tx-propagation.html), [правила отката](https://docs.spring.io/spring-framework/reference/6.2/data-access/transaction/declarative/rolling-back.html), [JtaTransactionManager](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/transaction/jta/JtaTransactionManager.html#useSavepointForNestedTransaction()).
 
 ## Q30. (!) Что такое двухфазный коммит (2PC)?
 
@@ -1044,12 +1105,12 @@ flowchart LR
 
 **Фаза 1 (Prepare/Vote):**
 - Координатор запрашивает подготовку у каждого участника.
-- Участник либо сообщает об успешной подготовке, либо отказывает; подготовленная ветка ждёт общего решения и может удерживать блокировки. Детали журналирования определяет реализация ресурса. Например, PostgreSQL 19 сохраняет подготовленное состояние и показывает его в `pg_prepared_xacts`. [PostgreSQL 19 — PREPARE TRANSACTION](https://www.postgresql.org/docs/19/sql-prepare-transaction.html)
+- Участник либо сообщает об успешной подготовке, либо отказывает; подготовленная ветка ждёт общего решения и может удерживать блокировки. Детали журналирования определяет реализация ресурса. Например, PostgreSQL 19 сохраняет подготовленное состояние и показывает его в `pg_prepared_xacts`. [PostgreSQL 19 – PREPARE TRANSACTION](https://www.postgresql.org/docs/19/sql-prepare-transaction.html)
 - XA-ресурс может ответить `XA_RDONLY`, если его ветка только читала данные: она уже завершена и не ждёт второй фазы. При одном ресурсе TM может применить однофазную оптимизацию; это не многоучастниковый 2PC.
 
 **Фаза 2 (Commit/Abort):**
 - Если все нужные участники подготовились, координатор сохраняет решение и доводит `COMMIT` до подготовленных веток; при отказе до решения выбирает `ROLLBACK`. Неподготовленную или уже завершённую ветку повторно откатывать не требуется.
-- Подготовленная ветка остаётся в состоянии *in-doubt*, пока участник ждёт итогового решения. Если команда дошла, а ответ потерялся, ветка уже могла завершиться. По одному таймауту координатор не может различить эти ситуации. При восстановлении XA-координатор сопоставляет сохранённое решение со списком веток из `XAResource.recover()`, который возвращает подготовленные и эвристически завершённые ветки. [Java SE 25 — XAResource.recover](https://docs.oracle.com/en/java/javase/25/docs/api/java.transaction.xa/javax/transaction/xa/XAResource.html#recover(int))
+- Подготовленная ветка остаётся в состоянии *in-doubt*, пока участник ждёт итогового решения. Если команда дошла, а ответ потерялся, ветка уже могла завершиться. По одному таймауту координатор не может различить эти ситуации. При восстановлении XA-координатор сопоставляет сохранённое решение со списком веток из `XAResource.recover()`, который возвращает подготовленные и эвристически завершённые ветки. [Java SE 25 – XAResource.recover](https://docs.oracle.com/en/java/javase/25/docs/api/java.transaction.xa/javax/transaction/xa/XAResource.html#recover(int))
 
 Например, координатор сохранил решение `COMMIT`, отправил его первой БД и упал до отправки второй. Вторая БД по-прежнему держит подготовленную ветку и её блокировки. Восстановившийся координатор должен довести сохранённый `COMMIT` до второй БД. Если оператор откатит эту ветку вручную, первая БД уже может содержать зафиксированные изменения.
 
@@ -1063,7 +1124,7 @@ flowchart LR
 
 **XA** -- стандартный интерфейс взаимодействия `Transaction Manager` (TM) с `Resource Manager` (RM), определённый X/Open. 2PC -- схема согласования решения; XA задаёт операции для участия ресурса, в том числе `prepare`/`commit`/`rollback`. В Java отображение XA -- `javax.transaction.xa.XAResource`, а Jakarta Transactions/JTA задаёт границу транзакции, подключение ресурсов и координацию TM. Сам стандарт не поставляет готовый TM.
 
-TM и RM идентифицируют ветку через `Xid`. В примере обе ветки перевода относятся к одному глобальному идентификатору, но имеют разные идентификаторы веток (`branch qualifier`). При восстановлении координатор по `Xid` связывает подготовленную ветку с сохранённым решением о глобальной транзакции (см. Q30 и Q38). [Java SE 25 — Xid](https://docs.oracle.com/en/java/javase/25/docs/api/java.transaction.xa/javax/transaction/xa/Xid.html)
+TM и RM идентифицируют ветку через `Xid`. В примере обе ветки перевода относятся к одному глобальному идентификатору, но имеют разные идентификаторы веток (`branch qualifier`). При восстановлении координатор по `Xid` связывает подготовленную ветку с сохранённым решением о глобальной транзакции (см. Q30 и Q38). [Java SE 25 – Xid](https://docs.oracle.com/en/java/javase/25/docs/api/java.transaction.xa/javax/transaction/xa/Xid.html)
 
 Компоненты XA:
 
@@ -1091,17 +1152,17 @@ public void transferBetweenDatabases(Long fromId, Long toId, BigDecimal amount) 
 **Saga** -- способ координировать бизнес-операцию через последовательность **локальных транзакций** разных сервисов. Завершённый шаг фиксируется сразу; общего ACID-коммита и автоматического отката уже зафиксированных шагов нет. Если следующий шаг отклонён по бизнес-причине, процесс выполняет нужные **компенсации** ранее зафиксированных эффектов: например, освобождает резерв, а не «откатывает» чужую транзакцию. Компенсация нужна для шага, после которого возможен отказ и чей эффект в таком случае требуется отменить; последнему шагу или шагу, за которым следует только гарантированное завершение, она может не понадобиться. При техническом сбое доставки сперва возобновляют обработку и выясняют исход шага, а не автоматически компенсируют всё подряд.
 
 ```mermaid
-graph LR
+graph TD
     S1[Создать заказ PENDING] --> S2[Зарезервировать кредит]
     S2 --> S3[Зарезервировать товар]
     S3 -->|Успех| S4[Подтвердить заказ]
-    S3 -.->|Бизнес-отказ| C2[Освободить кредит]
-    C2 -.-> C1[Отклонить заказ]
+    S3 -.->|Бизнес-отказ| C2[Товара нет, кредит зарезервирован]
+    C2 -.-> C1[Какие действия нужны для отмены?]
 ```
 
-В этой ветке резерв кредита и создание ожидающего заказа уже зафиксированы, поэтому их последствия снимают отдельными локальными транзакциями в обратном порядке зависимости. Если резерв товара не состоялся, его компенсировать нечего. Компенсация сама может завершиться ошибкой: её повторяют безопасно и отслеживают состояние процесса.
+При отказе нужно освободить кредит и отклонить заказ. В этой ветке резерв кредита и создание ожидающего заказа уже зафиксированы, поэтому их последствия снимают отдельными локальными транзакциями в обратном порядке зависимости. Если резерв товара не состоялся, его компенсировать нечего. Компенсация сама может завершиться ошибкой: её повторяют безопасно и отслеживают состояние процесса.
 
-Допустим, сервис резервирует кредит и сообщает об этом сообщением. Если он упадёт после коммита резерва и до публикации, следующий шаг может так и не начаться. Запись резерва и запись события в transactional outbox фиксируют одной локальной транзакцией. Отдельный процесс отправляет зафиксированные события. Если он упадёт после отправки и до отметки об успехе, событие может прийти повторно, поэтому получатель должен идемпотентно обработать его по стабильному идентификатору. [AWS — Transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html)
+Допустим, сервис резервирует кредит и сообщает об этом сообщением. Если он упадёт после коммита резерва и до публикации, следующий шаг может так и не начаться. Запись резерва и запись события в transactional outbox фиксируют одной локальной транзакцией. Отдельный процесс отправляет зафиксированные события. Если он упадёт после отправки и до отметки об успехе, событие может прийти повторно, поэтому получатель должен идемпотентно обработать его по стабильному идентификатору. [AWS – Transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html)
 
 **Два подхода к реализации:**
 
@@ -1139,7 +1200,7 @@ spring:
       leak-detection-threshold: 60000
 ```
 
-`REQUIRES_NEW` приостанавливает внешнюю транзакцию, сохраняя её ресурсы, и начинает независимую физическую транзакцию с собственным соединением. Для одного потока одновременно могут понадобиться два соединения. Если десять потоков уже держат по внешнему соединению в пуле на десять слотов, все десять могут ждать внутреннее; размер пула выбирают с учётом такой вложенности. Последовательные внутренние вызовы **не** требуют третьего одновременного соединения: после завершения первого его слот можно использовать для второго. Третий нужен только при одновременной более глубокой вложенности или иной параллельной работе. В примере `step1` и `step2` — методы другого Spring-бина с `REQUIRES_NEW`.
+`REQUIRES_NEW` приостанавливает внешнюю транзакцию, сохраняя её ресурсы, и начинает независимую физическую транзакцию с собственным соединением. Для одного потока одновременно могут понадобиться два соединения. Если десять потоков уже держат по внешнему соединению в пуле на десять слотов, все десять могут ждать внутреннее; размер пула выбирают с учётом такой вложенности. Последовательные внутренние вызовы **не** требуют третьего одновременного соединения: после завершения первого его слот можно использовать для второго. Третий нужен только при одновременной более глубокой вложенности или иной параллельной работе. В примере `step1` и `step2` – методы другого Spring-бина с `REQUIRES_NEW`.
 
 ```java
 @Transactional
@@ -1158,30 +1219,78 @@ public void process(long orderId) {
 
 ## Q34. Какие проблемы возникают при неправильном управлении соединениями в транзакциях?
 
-Проблемы различаются по причине и способу проверки. **Утечка** — код взял соединение и не закрыл его при ошибке. **Долгое удержание** — соединение закрывается, но транзакция ждёт внешний сервис, выполняет медленный SQL или продолжительный потоковый экспорт. **Таймаут выдачи** также возможен, когда пул не смог создать новое физическое соединение из-за БД или сети; он сам по себе не доказывает утечку. Сравните active/idle/total/pending в HikariCP, время транзакций, ошибки создания соединений и лимит БД; подробный разбор — в [JDBC Pool Q6](jdbc-connection-pool-interview.md#q6-как-отличить-исчерпание-пула-hikaricp-от-потерянного-соединения).
+```java
+// Локальный JDBC, без Spring. Пул выдаёт логическое соединение.
+// В обоих методах apply выполняет SQL и может бросить SQLException.
+// Сравните пути при успехе и при ошибке apply. Что произойдёт с транзакцией
+// и со слотом пула? Как отличить это от долгого HTTP внутри транзакции?
+
+void runA(DataSource pool) throws SQLException {
+    Connection c = pool.getConnection();
+    c.setAutoCommit(false);
+    apply(c);
+    c.commit();
+    c.close();
+}
+
+void runB(DataSource pool) throws SQLException {
+    try (Connection c = pool.getConnection()) {
+        c.setAutoCommit(false);
+        try {
+            apply(c);
+            c.commit();
+        } catch (SQLException | RuntimeException | Error failure) {
+            try {
+                c.rollback();
+            } catch (SQLException rollbackFailure) {
+                failure.addSuppressed(rollbackFailure);
+            }
+            throw failure;
+        }
+    }
+}
+```
+
+Проблемы различаются по причине и способу проверки. **Утечка** – код взял соединение и не закрыл его при ошибке. **Долгое удержание** – соединение закрывается, но транзакция ждёт внешний сервис, выполняет медленный SQL или продолжительный потоковый экспорт. **Таймаут выдачи** также возможен, когда пул не смог создать новое физическое соединение из-за БД или сети; он сам по себе не доказывает утечку. Сравните active/idle/total/pending в HikariCP, время транзакций, ошибки создания соединений и лимит БД; подробный разбор – в [JDBC Pool Q6](jdbc-connection-pool-interview.md#q6-как-отличить-исчерпание-пула-hikaricp-от-потерянного-соединения).
+
+При успехе оба метода фиксируют изменения и возвращают соединение. Если `apply` выбрасывает `SQLException`, `runA` пропускает и завершение транзакции, и `close`. В `runB` обработчик пытается откатить работу, а `try-with-resources` вызывает `close` даже при ошибке отката. Первичная ошибка сохраняется. При потере связи во время `commit` исход может быть неизвестен. Перед повтором проверьте результат по идентификатору операции.
 
 В самостоятельном JDBC-коде закрывайте выданный пулом `Connection` через `try-with-resources`, а открытую транзакцию явно завершайте `commit()` или `rollback()` (см. [JDBC Pool Q2–Q3](jdbc-connection-pool-interview.md#q2-как-закрывать-connection-statement-и-resultset)). В Spring-managed транзакции используйте `JdbcTemplate`; если получили соединение через `DataSourceUtils.getConnection()`, освобождайте его через `DataSourceUtils.releaseConnection()`, не вызывая вручную `commit()` и `setAutoCommit()`.
 
 Особенно опасно менять `autoCommit` на выданном Spring соединении. По контракту JDBC переход от `false` к `true` **фиксирует текущую транзакцию**; Spring продолжит считать её своей, а результат дальнейшей работы и завершения зависит от драйвера и transaction manager. Если значение уже было `true`, повторный вызов ничего не меняет. Пул не может отменить уже зафиксированные изменения. В HikariCP 7.0.2 закрытие логического соединения откатывает **незафиксированное** состояние при выключенном auto-commit и сбрасывает изменённые настройки; это страховка на возврате, а не замена явного управления транзакцией.
 
-**Пример диагностики в PostgreSQL 18.** Сервис обновил строку, затем начал ждать HTTP-ответ внутри той же транзакции. В пуле соединение остаётся занятым, а в `pg_stat_activity` сессия видна как `idle in transaction`. Поле `xact_start` показывает возраст транзакции, а `state_change` — когда сессия перешла в текущее состояние. Если вместо этого сессия выполняет оператор и ждёт блокировку, состояние будет `active`, а тип ожидания — `Lock`. В первом случае ищите паузу между SQL-вызовами в приложении, во втором — блокирующую транзакцию.
+**Пример диагностики в PostgreSQL 18.** Сервис обновил строку, затем начал ждать HTTP-ответ внутри той же транзакции. В пуле соединение остаётся занятым, а в `pg_stat_activity` сессия видна как `idle in transaction`. Поле `xact_start` показывает возраст транзакции, а `state_change` – когда сессия перешла в текущее состояние. Если вместо этого сессия выполняет оператор и ждёт блокировку, состояние будет `active`, а тип ожидания – `Lock`. В первом случае ищите паузу между SQL-вызовами в приложении, во втором – блокирующую транзакцию.
 
-`statement_timeout` ограничивает выполнение SQL-оператора. Пока сервер ждёт следующую команду клиента внутри транзакции, действует отдельный `idle_in_transaction_session_timeout`: при превышении порога PostgreSQL завершает сессию, и приложение должно обработать потерю соединения. Основное исправление в этом примере — вынести ожидание HTTP за границы транзакции, сохранив нужные гарантии операции. [PostgreSQL 18 — pg_stat_activity](https://www.postgresql.org/docs/18/monitoring-stats.html#MONITORING-PG-STAT-ACTIVITY-VIEW), [таймауты сессии и операторов](https://www.postgresql.org/docs/18/runtime-config-client.html).
+`statement_timeout` ограничивает выполнение SQL-оператора. Пока сервер ждёт следующую команду клиента внутри транзакции, действует отдельный `idle_in_transaction_session_timeout`: при превышении порога PostgreSQL завершает сессию, и приложение должно обработать потерю соединения. Основное исправление в этом примере – вынести ожидание HTTP за границы транзакции, сохранив нужные гарантии операции. [PostgreSQL 18 – pg_stat_activity](https://www.postgresql.org/docs/18/monitoring-stats.html#MONITORING-PG-STAT-ACTIVITY-VIEW), [таймауты сессии и операторов](https://www.postgresql.org/docs/18/runtime-config-client.html).
 
 `leakDetectionThreshold` в HikariCP лишь пишет предупреждение о длительной выдаче соединения: оно не доказывает утечку и не закрывает соединение. Увеличивать пул до диагностики причины опасно для БД; сокращайте время удержания и проверяйте доступность новых соединений. Источники: [JDBC `Connection` в Java 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/Connection.html), [Spring `DataSourceUtils`](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/jdbc/datasource/DataSourceUtils.html), [HikariCP 7.0.2 `ProxyConnection`](https://github.com/brettwooldridge/HikariCP/blob/HikariCP-7.0.2/src/main/java/com/zaxxer/hikari/pool/ProxyConnection.java), [HikariCP configuration](https://github.com/brettwooldridge/HikariCP#configuration-knobs-baby).
 
 ---
 
-## Q35. MVCC в PostgreSQL — vacuum, dead tuples, bloat
+## Q35. MVCC в PostgreSQL – vacuum, dead tuples, bloat
+
+```text
+PostgreSQL 18. В orders есть строки со статусом NEW.
+A: BEGIN ISOLATION LEVEL REPEATABLE READ;
+A: SELECT count(*) FROM orders WHERE status = 'NEW';
+B: BEGIN;
+B: UPDATE orders SET status = 'DONE' WHERE status = 'NEW';
+B: COMMIT;
+C: VACUUM orders;  (вне транзакционного блока)
+A ещё не завершил транзакцию. Других записей нет. Что увидит A при
+повторе SELECT и какие версии может убрать C?
+Для orders доля мёртвых версий по байтам относится ко всему размеру
+таблицы в байтах. При размере 0 доля не определена.
+```
 
 В PostgreSQL 18 `UPDATE` создаёт новую версию изменяемой строки, а прежняя остаётся доступной снимкам, которым она ещё нужна. Когда версия больше не нужна ни одному снимку, она становится **мёртвым кортежем** (`dead tuple`) и её можно очистить. Накопление мёртвых версий может увеличить таблицу и индексы (**bloat**); обычный `VACUUM` освобождает место прежде всего **для повторного использования внутри таблицы**. `VACUUM FULL` переписывает таблицу, когда нужно вернуть значительный объём диска ОС, но надолго блокирует доступ.
 
-`xmin` обозначает создавшую версию транзакцию, `xmax` участвует в отметке замены, удаления или блокировки. Один `xmax` не определяет видимость: важны снимок и исход транзакций. На `READ COMMITTED` обычный `SELECT` берёт снимок для каждого оператора, а на `REPEATABLE READ` — при первом содержательном операторе транзакции. Поэтому старая версия после коммита обновления ещё может быть нужна читателю. Часть промежуточных `HOT`-версий очищается и при обычном доступе к странице; не всякий `UPDATE` добавляет записи во все индексы. Подробный механизм — в [PostgreSQL Q27–Q28](postgresql-interview.md#q27--как-работает-mvcc-в-postgresql).
+`xmin` обозначает создавшую версию транзакцию, `xmax` участвует в отметке замены, удаления или блокировки. Один `xmax` не определяет видимость: важны снимок и исход транзакций. На `READ COMMITTED` обычный `SELECT` берёт снимок для каждого оператора, а на `REPEATABLE READ` – при первом содержательном операторе транзакции. Поэтому старая версия после коммита обновления ещё может быть нужна читателю. Часть промежуточных `HOT`-версий очищается и при обычном доступе к странице; не всякий `UPDATE` добавляет записи во все индексы. Подробный механизм – в [PostgreSQL Q27–Q28](postgresql-interview.md#q27--как-работает-mvcc-в-postgresql).
 
-`n_dead_tup` в `pg_stat_user_tables` — оценка числа мёртвых строк, а не точное измерение bloat. Рост размера файла сам по себе тоже ничего не доказывает: могли вырасти живые данные или свободное место для будущих вставок. Для оценки физического состояния таблицы можно использовать расширение `pgstattuple`, учитывая стоимость полного сканирования и то, что результат меняется при конкурентных записях. Универсального порога `dead_tuple_percent > 20%` для `VACUUM FULL` нет.
+`n_dead_tup` в `pg_stat_user_tables` – оценка числа мёртвых строк, а не точное измерение bloat. Рост размера файла сам по себе тоже ничего не доказывает: могли вырасти живые данные или свободное место для будущих вставок. Для оценки физического состояния таблицы можно использовать расширение `pgstattuple`, учитывая стоимость полного сканирования и то, что результат меняется при конкурентных записях. Универсального порога `dead_tuple_percent > 20%` для `VACUUM FULL` нет.
 
 ```sql
--- Оценки и история обслуживания, а не точный процент bloat:
+-- Статистика orders и последние операции обслуживания
 SELECT relname, n_live_tup, n_dead_tup, last_autovacuum, last_autoanalyze
 FROM pg_stat_user_tables
 WHERE relname = 'orders';
@@ -1189,10 +1298,10 @@ WHERE relname = 'orders';
 -- Обычная очистка и обновление статистики планировщика:
 VACUUM ANALYZE orders;
 
--- Если действительно нужен возврат значительного места ОС и допустима блокировка:
+-- Альтернативный вариант обслуживания
 VACUUM FULL orders;
 
--- Ищем сеансы с удерживаемым XID или снимком; длительность сама по себе не причина:
+-- Сеансы для сопоставления со временем обновления
 SELECT pid, xact_start, backend_xid, backend_xmin, state
 FROM pg_stat_activity
 WHERE backend_xid IS NOT NULL OR backend_xmin IS NOT NULL;
@@ -1201,6 +1310,8 @@ WHERE backend_xid IS NOT NULL OR backend_xmin IS NOT NULL;
 Обычный `VACUUM` обычно идёт параллельно с чтением и записью, но при обрезке свободного хвоста файла может кратко взять `ACCESS EXCLUSIVE`. `VACUUM FULL` держит такую блокировку на время переписывания и требует дополнительного диска. Если мёртвые версии сохраняются после очистки, сначала проверьте удерживаемые снимки, replication slots и ход autovacuum (см. [PostgreSQL Q31–Q34](postgresql-interview.md#q31--зачем-нужен-vacuum-и-что-такое-dead-tuples)).
 
 **Сценарий диагностики.** После массового `UPDATE orders` autovacuum прошёл, но старые версии остались. Если сессия открыла `REPEATABLE READ` и успела прочитать таблицу до обновления, проверьте её `backend_xmin`. Пока сессия держит снимок, очистка должна сохранить версии, которые он ещё может видеть. Отдельно проверьте горизонты слотов:
+
+В расписании A снова получит исходное число строк `NEW`. C не может удалить их старые версии, пока они видимы A. Если перенести первый `SELECT` за коммит B и до этого выполнить только `BEGIN`, A получит ноль. Сам `BEGIN` ещё не задал снимок. В статистике `pgstattuple` ноль байтов мёртвых версий при ненулевом размере даёт нулевую долю. При нулевом размере нет базы для сравнения.
 
 ```sql
 SELECT slot_name, active, xmin, catalog_xmin, restart_lsn
@@ -1217,15 +1328,15 @@ ALTER TABLE orders SET (
 );
 ```
 
-Эти коэффициенты **не** означают запуск ровно после 1% мёртвых строк: к расчёту добавляются базовый порог, для `VACUUM` действует верхний предел, а демон проверяет таблицы периодически. Для вставок и защиты от XID wraparound есть отдельные условия. Меняйте параметры после проверки нагрузки, размера таблицы и частоты очистки, а не по одному числу `n_dead_tup`.
+Базой для масштабируемой части порога служит оценка числа строк `orders` (`pg_class.reltuples`). Эти коэффициенты **не** означают запуск ровно после 1% мёртвых строк: к расчёту добавляются базовый порог, для `VACUUM` действует верхний предел, а демон проверяет таблицы периодически. Для вставок и защиты от XID wraparound есть отдельные условия. Меняйте параметры после проверки нагрузки, размера таблицы и частоты очистки, а не по одному числу `n_dead_tup`.
 
 Источники: [PostgreSQL 18 Transaction Isolation](https://www.postgresql.org/docs/18/transaction-iso.html), [Routine Vacuuming](https://www.postgresql.org/docs/18/routine-vacuuming.html), [VACUUM](https://www.postgresql.org/docs/18/sql-vacuum.html), [Vacuuming Configuration](https://www.postgresql.org/docs/18/runtime-config-vacuum.html), [Monitoring Statistics](https://www.postgresql.org/docs/18/monitoring-stats.html), [pgstattuple](https://www.postgresql.org/docs/18/pgstattuple.html), [Heap-Only Tuples](https://www.postgresql.org/docs/18/storage-hot.html).
 
 ---
 
-## Q36. Savepoints в транзакциях — SAVEPOINT / ROLLBACK TO
+## Q36. Savepoints в транзакциях – SAVEPOINT / ROLLBACK TO
 
-**Savepoint** — промежуточная точка сохранения внутри транзакции. `ROLLBACK TO SAVEPOINT` откатывает только изменения, сделанные **после** этой точки, а всё, что было до неё, остаётся и продолжает работать в той же транзакции. Это даёт «частичный откат»: можно отменить неудавшийся шаг и попробовать другой, не теряя уже выполненную работу.
+**Savepoint** – промежуточная точка сохранения внутри транзакции. `ROLLBACK TO SAVEPOINT` откатывает только изменения, сделанные **после** этой точки, а всё, что было до неё, остаётся и продолжает работать в той же транзакции. Это даёт «частичный откат»: можно отменить неудавшийся шаг и попробовать другой, не теряя уже выполненную работу.
 
 ```sql
 -- PostgreSQL 19. order_discounts.code имеет немедленное ограничение UNIQUE.
@@ -1272,9 +1383,9 @@ public void applyOptionalDiscount(long orderId) {
 
 ---
 
-## Q37. Advisory Locks в PostgreSQL — pg_try_advisory_lock
+## Q37. Advisory Locks в PostgreSQL – pg_try_advisory_lock
 
-**Advisory locks** — блокировки PostgreSQL по числовому ключу, значение которого определяет приложение. Они не привязаны к строке или таблице, и БД сама не заставляет код соблюдать выбранное соглашение. Процессы, работающие с одной БД и одним ключом, могут согласовать доступ к критической секции; это работает, только если все её исполнители используют тот же ключ и тот же механизм.
+**Advisory locks** – блокировки PostgreSQL по числовому ключу, значение которого определяет приложение. Они не привязаны к строке или таблице, и БД сама не заставляет код соблюдать выбранное соглашение. Процессы, работающие с одной БД и одним ключом, могут согласовать доступ к критической секции; это работает, только если все её исполнители используют тот же ключ и тот же механизм.
 
 **Сценарии:** исключить одновременный запуск короткой задачи с БД на нескольких экземплярах приложения или согласовать обработку одного бизнес-объекта. Ключи выделяют по стабильному правилу с пространством имён и проверяют возможные коллизии; Java `String.hashCode()` даёт стабильный, но лишь 32-битный хеш и не доказывает уникальность разных задач.
 
@@ -1339,9 +1450,9 @@ public class CleanupScheduler {
 
 ## Q38. Distributed transactions: 2PC, XA в Java (Atomikos, Narayana)
 
-**XA** — интерфейс взаимодействия менеджера транзакций (TM) с менеджерами ресурсов (RM) по спецификации X/Open. В Java ресурс участвует через `javax.transaction.xa.XAResource` (это имя пакета сохраняется и при Jakarta Transactions). TM координирует глобальное решение `commit`/`rollback`, обычно по 2PC. Это позволяет согласовать две БД или БД и JMS-брокер **при условии**, что оба ресурса поддерживают XA, зарегистрированы у одного JTA TM и операция действительно выполняется через их XA-подключения.
+**XA** – интерфейс взаимодействия менеджера транзакций (TM) с менеджерами ресурсов (RM) по спецификации X/Open. В Java ресурс участвует через `javax.transaction.xa.XAResource` (это имя пакета сохраняется и при Jakarta Transactions). TM координирует глобальное решение `commit`/`rollback`, обычно по 2PC. Это позволяет согласовать две БД или БД и JMS-брокер **при условии**, что оба ресурса поддерживают XA, зарегистрированы у одного JTA TM и операция действительно выполняется через их XA-подключения.
 
-`@Transactional` задаёт границу метода, но сам по себе не превращает локальные транзакции или обычную отправку сообщения в XA. В Spring Boot 3.5 при обнаружении JTA используется `JtaTransactionManager`; сервер приложений может предоставить TM через JNDI. Для встроенного TM нужны отдельная интеграция, XA `DataSource`/`ConnectionFactory` и настройка восстановления после сбоя. У Atomikos для Spring Boot 3 есть собственный `transactions-spring-boot3-starter`, а для ветки Boot 3.4 — отдельный стартер; совместимость конкретных версий проверяют при сборке. Narayana — другой TM, его регистрацию ресурсов и recovery настраивают по его документации.
+`@Transactional` задаёт границу метода, но сам по себе не превращает локальные транзакции или обычную отправку сообщения в XA. В Spring Boot 3.5 при обнаружении JTA используется `JtaTransactionManager`; сервер приложений может предоставить TM через JNDI. Для встроенного TM нужны отдельная интеграция, XA `DataSource`/`ConnectionFactory` и настройка восстановления после сбоя. У Atomikos для Spring Boot 3 есть собственный `transactions-spring-boot3-starter`, а для ветки Boot 3.4 – отдельный стартер; совместимость конкретных версий проверяют при сборке. Narayana – другой TM, его регистрацию ресурсов и recovery настраивают по его документации.
 
 ```java
 // Схема применения после настройки JTA TM, XA DataSource и XA JMS ConnectionFactory.
@@ -1368,9 +1479,9 @@ public class OrderPlacementService {
 
 **Сценарий восстановления Java-приложения.** PostgreSQL и JMS-брокер уже подготовили ветви. TM записал решение commit, но процесс завершился до отправки команды брокеру. После рестарта recovery-компоненту нужны сохранённый журнал решения и доступ к тому же менеджеру ресурсов через `XAResource`. Он может найти незавершённую ветвь через `recover()` и довести записанное решение до брокера. Если журнал исчез вместе с контейнером, список подготовленных XID на стороне ресурса сам по себе не восстанавливает глобальное решение.
 
-При развёртывании проверяют доступность журнала после замены экземпляра и область ответственности recovery. В Narayana за неё отвечают, в частности, уникальный `CoreEnvironmentBean.nodeIdentifier` и список `JTAEnvironmentBean.xaRecoveryNodes`. В Atomikos для нескольких менеджеров, работающих с общей БД, задают разные `com.atomikos.icatch.tm_unique_name`. Конкретное место хранения журнала зависит от интеграции. [Narayana — XA recovery](https://www.narayana.io/docs/project/index.html), [Atomikos — журнал и восстановление](https://www.atomikos.com/Documentation/TransactionLogging), [Atomikos — настройки JTA](https://www.atomikos.com/Documentation/JtaProperties).
+При развёртывании проверяют доступность журнала после замены экземпляра и область ответственности recovery. В Narayana за неё отвечают, в частности, уникальный `CoreEnvironmentBean.nodeIdentifier` и список `JTAEnvironmentBean.xaRecoveryNodes`. В Atomikos для нескольких менеджеров, работающих с общей БД, задают разные `com.atomikos.icatch.tm_unique_name`. Конкретное место хранения журнала зависит от интеграции. [Narayana – XA recovery](https://www.narayana.io/docs/project/index.html), [Atomikos – журнал и восстановление](https://www.atomikos.com/Documentation/TransactionLogging), [Atomikos – настройки JTA](https://www.atomikos.com/Documentation/JtaProperties).
 
-**Цена и ограничения XA/2PC:** подготовленные участники могут удерживать блокировки до решения, в том числе при недоступности координатора; prepare и завершение добавляют работу и сетевые обмены. Задержка зависит от числа участников, их расположения, журналирования и восстановления — универсального множителя «два round-trip вместо одного» нет. Поддержка XA зависит от конкретных ресурсов и версий: PostgreSQL 18 поддерживает подготовленные транзакции с эксплуатационными ограничениями; MySQL 8.4 поддерживает XA для InnoDB и документирует ограничения реализации. Нельзя объявлять одну СУБД безусловно надёжной, а другую ненадёжной или делать общий вывод о горизонтальном масштабировании без сценария нагрузки.
+**Цена и ограничения XA/2PC:** подготовленные участники могут удерживать блокировки до решения, в том числе при недоступности координатора; prepare и завершение добавляют работу и сетевые обмены. Задержка зависит от числа участников, их расположения, журналирования и восстановления – универсального множителя «два round-trip вместо одного» нет. Поддержка XA зависит от конкретных ресурсов и версий: PostgreSQL 18 поддерживает подготовленные транзакции с эксплуатационными ограничениями; MySQL 8.4 поддерживает XA для InnoDB и документирует ограничения реализации. Нельзя объявлять одну СУБД безусловно надёжной, а другую ненадёжной или делать общий вывод о горизонтальном масштабировании без сценария нагрузки.
 
 **Другие варианты:** Saga координирует отдельные локальные транзакции с нужными компенсациями; transactional outbox атомарно записывает локальное состояние и сообщение для последующей отправки. Идемпотентная обработка помогает безопасно переживать повторы, но сама по себе не создаёт атомарности между ресурсами.
 
@@ -1378,9 +1489,9 @@ public class OrderPlacementService {
 
 ---
 
-## Q39. Saga: Choreography vs Orchestration — детальное сравнение
+## Q39. Saga: Choreography vs Orchestration – детальное сравнение
 
-**Saga** — цепочка локальных транзакций, которая координирует бизнес-операцию между сервисами без общего ACID-коммита. При бизнес-отказе уже зафиксированные эффекты, которые нужно отменить, компенсируют отдельными действиями; технический сбой доставки прежде всего требует возобновления обработки. Различие двух подходов — **кто выбирает следующий шаг**: сами участники по событиям или оркестратор по ответам на команды.
+**Saga** – цепочка локальных транзакций, которая координирует бизнес-операцию между сервисами без общего ACID-коммита. При бизнес-отказе уже зафиксированные эффекты, которые нужно отменить, компенсируют отдельными действиями; технический сбой доставки прежде всего требует возобновления обработки. Различие двух подходов – **кто выбирает следующий шаг**: сами участники по событиям или оркестратор по ответам на команды.
 
 **Choreography (хореография).** Участники реагируют на события и публикуют исход своих локальных операций; отдельного управляющего процесса нет. Сервису нужно знать свои входные события и правила перехода, но общий ход распределён между участниками.
 
@@ -1423,11 +1534,33 @@ OrderService: PENDING + OrderCreated
 
 ---
 
-## Q40. Optimistic vs Pessimistic Locking в Hibernate — аннотации, примеры
+## Q40. Optimistic vs Pessimistic Locking в Hibernate – аннотации, примеры
+
+```text
+Hibernate ORM 6.6, PostgreSQL 19, READ COMMITTED. Два независимых запуска.
+У Product есть @Version Long version. Изначально id=7, stock=10, version=7.
+У A и B отдельные транзакции и свежие EntityManager. Кэш второго уровня выключен.
+В каждом запуске A загружает товар, списывает 6 и выполняет flush без COMMIT.
+Затем B загружает товар тем же способом, проверяет наличие 5 единиц
+и при достаточном остатке списывает 5 и вызывает flush.
+I.  em.find(Product.class, 7L)
+II. em.find(Product.class, 7L, LockModeType.PESSIMISTIC_WRITE)
+A фиксирует изменения, как только B начинает ждать. Таймаутов нет.
+Где ждёт B и как поступить после конфликта?
+```
 
 Оба подхода помогают защитить обновление одной сущности от перезаписи конкурентным изменением. Они различаются тем, когда возникает ожидание или обнаруживается конфликт. Ни один из них сам по себе не защищает инвариант, охватывающий несколько строк.
 
-**Оптимистическая блокировка** через `@Version` не удерживает блокировку между чтением и изменением сущности. Hibernate сравнивает версию при `UPDATE`/`DELETE` во время `flush` — в том числе перед коммитом, но не обязательно только в момент коммита. Если строка уже изменилась, операция завершается ошибкой оптимистической блокировки. Сам SQL `UPDATE` при этом всё равно использует обычные блокировки БД.
+**Оптимистическая блокировка** через `@Version` не удерживает блокировку между чтением и изменением сущности. Hibernate сравнивает версию при `UPDATE`/`DELETE` во время `flush` – в том числе перед коммитом, но не обязательно только в момент коммита. Если строка уже изменилась, операция завершается ошибкой оптимистической блокировки. Сам SQL `UPDATE` при этом всё равно использует обычные блокировки БД.
+
+В запуске I обычная загрузка B видит 10 единиц. На `flush` оператор B ждёт освобождения строки. Пример SQL для числовой версии выглядит так.
+
+```sql
+UPDATE product SET stock = ?, version = version + 1
+WHERE id = ? AND version = ?;
+```
+
+После коммита A в строке осталось 4 единицы с версией 8. Условие B для версии 7 уже не подходит. Hibernate обнаруживает конфликт по нулю изменённых строк. После отката новая попытка перечитывает 4 и отказывает в списании 5. В запуске II B ждёт уже при загрузке с блокировкой. После коммита A он сразу получает 4 и не пытается списать 5.
 
 ```java
 @Entity
@@ -1448,17 +1581,17 @@ public void decreaseStock(Long productId, int qty) {
     Product product = productRepo.findById(productId).orElseThrow();
     if (product.getStock() < qty) throw new InsufficientStockException();
     product.setStock(product.getStock() - qty);
-    // При flush Hibernate сравнит прежнюю версию в WHERE и увеличит её.
 }
 
-// Метод в другом Spring bean StockRetryService; включён @EnableRetry.
+// Внешний вызов StockRetryService через retry-прокси без входящей транзакции.
+// Включены @EnableRetry и @EnableTransactionManagement, Spring Retry 2.x.
 @Retryable(retryFor = OptimisticLockingFailureException.class, maxAttempts = 3)
 public void decreaseStockWithRetry(Long productId, int qty) {
     stockTxService.decreaseStock(productId, qty);
 }
 ```
 
-`stockTxService` — другой Spring bean: при отсутствии внешней транзакции каждый повтор проходит через его транзакционный прокси, перечитывает актуальную сущность и начинает новую транзакцию. Если вызывающий код уже открыл транзакцию, обычный `REQUIRED` присоединится к ней: границу retry нужно вынести за пределы этой транзакции. В Spring Data JPA исключение JPA может быть переведено в `OptimisticLockingFailureException`; при прямой работе с `EntityManager` проверьте фактический тип исключения. Повтор должен охватывать всю операцию, включая возможную ошибку при коммите. Вызов `this.decreaseStock(...)` не проходит через прокси вложенного метода. После исчерпания попыток ошибку нужно обработать на границе операции, а не бесконечно повторять.
+`stockTxService` – другой Spring bean: при отсутствии внешней транзакции каждый повтор проходит через его транзакционный прокси, перечитывает актуальную сущность и начинает новую транзакцию. Если вызывающий код уже открыл транзакцию, обычный `REQUIRED` присоединится к ней: границу retry нужно вынести за пределы этой транзакции. В Spring Data JPA исключение JPA может быть переведено в `OptimisticLockingFailureException`; при прямой работе с `EntityManager` проверьте фактический тип исключения. Повтор должен охватывать всю операцию, включая возможную ошибку при коммите. Вызов `this.decreaseStock(...)` не проходит через прокси вложенного метода. После исчерпания попыток ошибку нужно обработать на границе операции, а не бесконечно повторять.
 
 **Если остаток меняет ещё и пакетное задание.** JPQL bulk update обходит автоматическую проверку `@Version` и может оставить уже загруженную сущность со старыми данными в контексте персистентности. Например, сервис прочитал остаток 10 с версией 7, а пакетное задание выставило остаток 4 и сохранило версию 7. Сервис сможет записать остаток 8 по прежней версии и затрёт результат задания.
 
@@ -1493,11 +1626,22 @@ entityManager.find(Product.class, id, LockModeType.PESSIMISTIC_WRITE, hints);
 
 ---
 
-## Q41. Read-your-writes consistency — механизмы обеспечения
+## Q41. Read-your-writes consistency – механизмы обеспечения
+
+```text
+PostgreSQL 18 и 19. Клиент получил подтверждение COMMIT на primary.
+Приложение сохранило ID операции вместе с изменением и после COMMIT
+получило на этом же узле позицию WAL. Чтение идёт отдельным запросом.
+Доступны primary и асинхронная standby. Возможна смена primary.
+Что проверить для каждого маршрута, чтобы клиент увидел свою запись
+или более новое состояние?
+```
 
 **Read-your-writes (RYW)** означает: после подтверждённой записи следующее чтение того же клиента должно увидеть эту запись или более новое состояние. В PostgreSQL 18 чтение с `primary` после коммита удовлетворяет этому требованию при новом снимке; асинхронная hot standby может ещё не применить WAL и вернуть прежнее значение. Задержка репликации зависит от нагрузки и состояния системы, фиксированного числа миллисекунд нет.
 
-**Маршрутизация на primary.** После успешного коммита сервис возвращает клиенту признак, что следующие чтения нужно направлять на `primary`, либо хранит такую привязку в общем для запросов хранилище. `ThreadLocal` внутри обработчика записи не переносится в следующий HTTP-запрос. Произвольные «5 секунд после записи» — эвристика: если реплика отстаёт дольше, гарантия пропадает. До подтверждённого догона выбранной реплики читайте с `primary`.
+Для обоих маршрутов нужна история, содержащая подтверждённый коммит. После переключения даже новый снимок на новом primary может показать старые данные, если этот узел не получил запись. Пока результат не установлен, сообщите клиенту о неопределённости.
+
+**Маршрутизация на primary.** После успешного коммита сервис возвращает клиенту признак, что следующие чтения нужно направлять на `primary`, либо хранит такую привязку в общем для запросов хранилище. `ThreadLocal` внутри обработчика записи не переносится в следующий HTTP-запрос. Произвольные «5 секунд после записи» – эвристика: если реплика отстаёт дольше, гарантия пропадает. До подтверждённого догона выбранной реплики читайте с `primary`.
 
 **Ожидание позиции WAL на выбранной standby.** После `COMMIT` отдельным запросом к тому же `primary` можно получить `pg_current_wal_insert_lsn()` и передать позицию как консервативный барьер чтения. Это **не точный LSN своего коммита**: между командами в WAL могут попасть чужие записи, поэтому ожидание иногда будет длиннее нужного. На выбранной standby проверяйте, что `pg_last_wal_replay_lsn()` достиг этой позиции, и только затем начинайте новое чтение. Проверка должна выполняться в новых коротких запросах; старый снимок `REPEATABLE READ` от догона WAL не обновится.
 
@@ -1517,17 +1661,17 @@ SELECT pg_last_wal_replay_lsn() >= '0/306EE20'::pg_lsn AS caught_up;
 
 **PostgreSQL 19.** На выбранной standby можно выполнить `WAIT FOR LSN '0/306EE20' WITH (TIMEOUT '100ms', NO_THROW)`, подставив барьер, полученный на primary после коммита. По умолчанию команда ждёт применения WAL (`standby_replay`). Выполняйте её отдельной командой до начала читающей транзакции. Только после статуса `success` начинайте чтение с новым снимком на той же standby. При `timeout` или `not in recovery` заново проверьте маршрутизацию и при необходимости направьте чтение на primary. В PostgreSQL 18 используйте проверку replay LSN из примера выше. См. также [PostgreSQL Q44](postgresql-interview.md#q44--что-такое-streaming-replication-в-postgresql).
 
-**После failover проверьте историю WAL.** И проверка через `pg_last_wal_replay_lsn()`, и `WAIT FOR LSN` сравнивают числовые позиции. Если новый primary был повышен до того, как получил нужный коммит, его ветка WAL может позже пройти тот же числовой LSN без этой записи. Используйте барьер только на сервере, чья история WAL включает защищаемый коммит. При смене primary сначала установите, что новая ветка содержит защищаемый коммит. Например, если история новой timeline включает старую ветку до сохранённого барьера, коммит входит в общую историю. Если ветки разошлись раньше барьера, результат неопределён: барьер мог включать и чужой WAL после коммита. Проверьте результат операции на новом primary по её идентификатору, если приложение сохраняет его атомарно с записью. Снимать новый LSN как барьер исходной операции можно только после подтверждения её результата. [PostgreSQL 19 — WAIT](https://www.postgresql.org/docs/19/sql-wait.html).
+**После failover проверьте историю WAL.** И проверка через `pg_last_wal_replay_lsn()`, и `WAIT FOR LSN` сравнивают числовые позиции. Если новый primary был повышен до того, как получил нужный коммит, его ветка WAL может позже пройти тот же числовой LSN без этой записи. Используйте барьер только на сервере, чья история WAL включает защищаемый коммит. При смене primary сначала установите, что новая ветка содержит защищаемый коммит. Например, если история новой timeline включает старую ветку до сохранённого барьера, коммит входит в общую историю. Если ветки разошлись раньше барьера, результат неопределён: барьер мог включать и чужой WAL после коммита. Проверьте результат операции на новом primary по её идентификатору, если приложение сохраняет его атомарно с записью. Снимать новый LSN как барьер исходной операции можно только после подтверждения её результата. [PostgreSQL 19 – WAIT](https://www.postgresql.org/docs/19/sql-wait.html).
 
 Источники: [PostgreSQL 18 WAL settings](https://www.postgresql.org/docs/18/runtime-config-wal.html), [Hot Standby](https://www.postgresql.org/docs/18/hot-standby.html), [WAL functions](https://www.postgresql.org/docs/18/functions-admin.html), [Synchronous Replication](https://www.postgresql.org/docs/18/warm-standby.html#SYNCHRONOUS-REPLICATION), [PostgreSQL 19 WAIT](https://www.postgresql.org/docs/19/sql-wait.html), [PostgreSQL 19 read-your-writes](https://www.postgresql.org/docs/19/warm-standby.html#READ-YOUR-WRITES-CONSISTENCY).
 
 ---
 
-## Q42. Transaction Log (WAL) — для чего используется
+## Q42. Transaction Log (WAL) – для чего используется
 
-**WAL** в PostgreSQL — журнал записей об изменениях страниц данных и транзакциях. Его правило описано в Q28: запись о странице должна попасть на надёжное хранение раньше самой страницы. WAL нужен для восстановления после сбоя, физической репликации и восстановления на заданную точку; логическое декодирование использует его для потока изменений.
+**WAL** в PostgreSQL – журнал записей об изменениях страниц данных и транзакциях. Его правило описано в Q28: запись о странице должна попасть на надёжное хранение раньше самой страницы. WAL нужен для восстановления после сбоя, физической репликации и восстановления на заданную точку; логическое декодирование использует его для потока изменений.
 
-1. **Коммит и crash recovery.** При обычном `synchronous_commit = on` PostgreSQL ждёт локального сброса WAL до подтверждения коммита. Если настроены синхронные standby, режим `on` дополнительно ждёт их сброса WAL. При `off` сервер может подтвердить коммит раньше локального сброса: сбой способен потерять последние подтверждённые транзакции, но не должен из-за этого нарушить целостность БД. После сбоя PostgreSQL находит запись контрольной точки по указателю в `pg_control`. В самой записи указана позиция WAL, с которой сервер начинает **REDO**. [PostgreSQL 19 — WAL Internals](https://www.postgresql.org/docs/19/wal-internals.html). Незавершённые транзакции не становятся зафиксированными; описывать восстановление как обязательный построчный `undo` неверно.
+1. **Коммит и crash recovery.** При обычном `synchronous_commit = on` PostgreSQL ждёт локального сброса WAL до подтверждения коммита. Если настроены синхронные standby, режим `on` дополнительно ждёт их сброса WAL. При `off` сервер может подтвердить коммит раньше локального сброса: сбой способен потерять последние подтверждённые транзакции, но не должен из-за этого нарушить целостность БД. После сбоя PostgreSQL находит запись контрольной точки по указателю в `pg_control`. В самой записи указана позиция WAL, с которой сервер начинает **REDO**. [PostgreSQL 19 – WAL Internals](https://www.postgresql.org/docs/19/wal-internals.html). Незавершённые транзакции не становятся зафиксированными; описывать восстановление как обязательный построчный `undo` неверно.
 2. **Физическая репликация.** Primary передаёт WAL standby, которая записывает, сбрасывает и воспроизводит его. Отставание может возникнуть на передаче, записи, сбросе или воспроизведении; одна цифра не описывает все стадии.
 3. **PITR.** Физическое восстановление поднимает весь кластер PostgreSQL из базовой копии и непрерывной цепочки WAL от начала копирования до выбранной точки. Нужные сегменты могут находиться в самой копии, архиве или сохранённом `pg_wal`. Например, после восстановления базовой копии параметр `recovery_target_time` задают в конфигурации сервера, а не запускают как команду оболочки:
 
@@ -1535,7 +1679,7 @@ SELECT pg_last_wal_replay_lsn() >= '0/306EE20'::pg_lsn AS caught_up;
 recovery_target_time = '2026-04-13 14:30:00+00'
 ```
 
-   Целевая точка должна быть достижима по сохранённому WAL и находиться после окончания базовой копии. Например, если таблицу удалили в 14:31, а копирование завершилось в 14:35, для восстановления на 14:30 нужна более ранняя копия. Чтобы вернуть только таблицу, поднимите кластер из копии отдельно и перенесите нужные данные логически. Настройка `restore_command` и запуск archive recovery здесь опущены. [PostgreSQL 19 — Continuous Archiving and PITR](https://www.postgresql.org/docs/19/continuous-archiving.html).
+   Целевая точка должна быть достижима по сохранённому WAL и находиться после окончания базовой копии. Например, если таблицу удалили в 14:31, а копирование завершилось в 14:35, для восстановления на 14:30 нужна более ранняя копия. Чтобы вернуть только таблицу, поднимите кластер из копии отдельно и перенесите нужные данные логически. Настройка `restore_command` и запуск archive recovery здесь опущены. [PostgreSQL 19 – Continuous Archiving and PITR](https://www.postgresql.org/docs/19/continuous-archiving.html).
 4. **Логическое декодирование и CDC.** При `wal_level = logical` PostgreSQL может преобразовать физические WAL-записи в поток изменений таблиц через logical replication slot и output plugin. Формат зависит от плагина; WAL сам по себе не является готовым аудит-логом и не гарантирует сохранение всей истории для аудита.
 
 Для подключённых физических standby `pg_stat_replication` показывает позиции последовательных стадий:
@@ -1546,13 +1690,13 @@ SELECT application_name, state, sent_lsn, write_lsn, flush_lsn, replay_lsn,
 FROM pg_stat_replication;
 ```
 
-`sent_not_replayed_bytes` — разница позиций в байтах, а не время применения. Она включает этапы после отправки и зависит от последнего сообщения standby; для диагностики сравнивают соседние LSN и состояние соединения. `wal_level` определяет объём данных в WAL (`minimal`, `replica`, `logical`), а `max_wal_size` — мягкий ориентир объёма перед checkpoint, не жёсткий предел размера каталога `pg_wal`.
+`sent_not_replayed_bytes` – разница позиций в байтах, а не время применения. Она включает этапы после отправки и зависит от последнего сообщения standby; для диагностики сравнивают соседние LSN и состояние соединения. `wal_level` определяет объём данных в WAL (`minimal`, `replica`, `logical`), а `max_wal_size` – мягкий ориентир объёма перед checkpoint, не жёсткий предел размера каталога `pg_wal`.
 
 ---
 
 ## Q43. Как возникает write skew и что повторять после SQLSTATE 40001?
 
-**Write skew** — две транзакции читают один и тот же инвариант, но меняют **разные строки** так, что после обоих коммитов инвариант нарушается. Например, в смене должны оставаться хотя бы один дежурный врач. Изначально `on_call = true` у Анны и Бориса. Каждая транзакция видит двоих дежурных и снимает с дежурства только **своего** врача. Если оба снимка получены до коммита любой из транзакций и показывают исходное состояние в PostgreSQL `REPEATABLE READ`, они могут успешно закоммитить изменения разных строк: дежурных не останется. Это не lost update одной строки; отсутствие phantom read на этом уровне тоже не спасает.
+**Write skew** – две транзакции читают один и тот же инвариант, но меняют **разные строки** так, что после обоих коммитов инвариант нарушается. Например, в смене должны оставаться хотя бы один дежурный врач. Изначально `on_call = true` у Анны и Бориса. Каждая транзакция видит двоих дежурных и снимает с дежурства только **своего** врача. Если оба снимка получены до коммита любой из транзакций и показывают исходное состояние в PostgreSQL `REPEATABLE READ`, они могут успешно закоммитить изменения разных строк: дежурных не останется. Это не lost update одной строки; отсутствие phantom read на этом уровне тоже не спасает.
 
 ```text
 PostgreSQL 19. Правило: хотя бы один врач дежурит.
@@ -1574,16 +1718,16 @@ PostgreSQL 19. Правило: хотя бы один врач дежурит.
 
 На практике ограничивают число повторов и время ожидания, а внешние побочные эффекты не выпускают до успешного коммита (например, фиксируют намерение в outbox). Если выбирают явные блокировки, все операции, влияющие на этот инвариант, должны соблюдать один протокол. Например, в `READ COMMITTED` сначала блокируют существующую строку смены через `SELECT ... FOR UPDATE`, а затем отдельным запросом пересчитывают дежурных. Если вторая транзакция ждала завершения первой, её запрос подсчёта получит новый снимок и увидит только одного дежурного. Оба оператора выполняются в одной транзакции, которая держит блокировку строки смены до коммита. Например, Анна и Борис одновременно начинают снятие с дежурства. Транзакция Анны первой блокирует строку смены, видит Бориса и фиксирует изменение. Транзакция Бориса получает блокировку следом и отдельным запросом видит, что он остался один. Она оставляет его дежурным. Если объединить захват блокировки и проверку в одном операторе, проверка будет работать со снимком на начало этого оператора, который мог быть получен до ожидания.
 
-В `REPEATABLE READ` ожидание блокировки само по себе не обновляет снимок. Блокировка только строки своего врача также оставляет гонку. [PostgreSQL 19 — Row-Level Locks](https://www.postgresql.org/docs/19/explicit-locking.html#LOCKING-ROWS). Детали PostgreSQL см. в [Transaction Isolation](https://www.postgresql.org/docs/19/transaction-iso.html) и [Serialization Failure Handling](https://www.postgresql.org/docs/19/mvcc-serialization-failure-handling.html).
+В `REPEATABLE READ` ожидание блокировки само по себе не обновляет снимок. Блокировка только строки своего врача также оставляет гонку. [PostgreSQL 19 – Row-Level Locks](https://www.postgresql.org/docs/19/explicit-locking.html#LOCKING-ROWS). Детали PostgreSQL см. в [Transaction Isolation](https://www.postgresql.org/docs/19/transaction-iso.html) и [Serialization Failure Handling](https://www.postgresql.org/docs/19/mvcc-serialization-failure-handling.html).
 
 ## See also
 
-- [SQL](sql-interview.md) — основы SQL, DDL/DML, оптимизация запросов
-- [Hibernate](hibernate-interview.md) — ORM, кэширование, маппинг сущностей, JPA-транзакции
-- [Spring Data JPA](../frameworks/spring/spring-data-jpa-interview.md) — репозитории, query methods, спецификации
-- [Database Architecture](database-architecture-interview.md) — архитектура БД, индексы, репликация, ACID на уровне движка
-- [Flyway и Liquibase](flyway-liquibase-interview.md) — миграции БД и их связь с транзакционным контекстом
-- [Распределённые системы](../architecture/distributed-systems-interview.md) — CAP, консистентность, распределённые алгоритмы
+- [SQL](sql-interview.md) – основы SQL, DDL/DML, оптимизация запросов
+- [Hibernate](hibernate-interview.md) – ORM, кэширование, маппинг сущностей, JPA-транзакции
+- [Spring Data JPA](../frameworks/spring/spring-data-jpa-interview.md) – репозитории, query methods, спецификации
+- [Database Architecture](database-architecture-interview.md) – архитектура БД, индексы, репликация, ACID на уровне движка
+- [Flyway и Liquibase](flyway-liquibase-interview.md) – миграции БД и их связь с транзакционным контекстом
+- [Распределённые системы](../architecture/distributed-systems-interview.md) – CAP, консистентность, распределённые алгоритмы
 
 - [Apache Cassandra](cassandra-interview.md)
 - [ClickHouse](clickhouse-interview.md)
