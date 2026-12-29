@@ -456,9 +456,9 @@ channel.queueDeclare("jobs", true, false, false, Map.of(
 
 ```mermaid
 graph LR
-    E[Exchange] -->|binding key = "order.created"| Q1[orders-queue]
-    E -->|binding key = "payment.*"| Q2[payments-queue]
-    E -->|binding key = "#"| Q3[audit-queue]
+    E[Exchange] -->|"binding key = order.created"| Q1[orders-queue]
+    E -->|"binding key = payment.*"| Q2[payments-queue]
+    E -->|"binding key = #"| Q3[audit-queue]
 ```
 
 Как трактуется `binding key`, зависит от типа exchange: в `direct` — это точная строка для посимвольного сравнения, в `topic` — паттерн с `*` и `#`, а в `fanout` он вообще игнорируется.
