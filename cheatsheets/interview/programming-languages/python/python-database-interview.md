@@ -41,7 +41,7 @@ updated: "2026-11-02"
 ## Q1. Как безопасно передавать значения в SQL через Python DB-API?
 
 ```text
-Сервис на PostgreSQL и Psycopg 3 возвращает ID заказов по полю status.
+Сервис на PostgreSQL со стандартным курсором Psycopg 3 возвращает ID заказов по полю status.
 В обычном запросе источник всегда orders, а значение status приходит от клиента.
 В другом варианте запроса клиент сам выбирает источник. API разрешает
 только orders и archived_orders, а роль сервиса может читать и другие таблицы.
@@ -61,12 +61,15 @@ DB-API 2.0 допускает несколько `paramstyle`; не перено
 from psycopg import sql
 
 allowed_tables = {"orders", "archived_orders"}
+# Обе таблицы находятся в схеме sales.
 if table_name not in allowed_tables:
     raise ValueError("Недопустимая таблица")
 
-query = sql.SQL("SELECT id FROM {} WHERE status = %s").format(sql.Identifier(table_name))
+query = sql.SQL("SELECT id FROM {} WHERE status = %s").format(sql.Identifier("sales", table_name))
 cursor.execute(query, (status,))
 ```
+
+Стандартный курсор Psycopg 3 передаёт SQL и параметры серверу раздельно. С `ClientCursor` форма вызова `execute(query, params)` та же, а связывание происходит на клиенте. Квалификация именем схемы задаёт, из какой схемы читать таблицу. Права роли ограничивайте отдельно. [Psycopg 3: типы курсоров](https://www.psycopg.org/psycopg3/docs/advanced/cursors.html#client-side-binding-cursors).
 
 Такой синтаксис относится к Psycopg 3; для другого драйвера проверьте его стиль параметров и способ композиции идентификаторов. [PEP 249: `paramstyle`](https://peps.python.org/pep-0249/#paramstyle), [Python `sqlite3`: placeholders](https://docs.python.org/3.15/library/sqlite3.html#how-to-use-placeholders-to-bind-values-in-sql-queries), [Psycopg: SQL composition](https://www.psycopg.org/psycopg3/docs/basic/params.html).
 
@@ -78,9 +81,10 @@ SQLAlchemy 2.0, PostgreSQL, транзакционный режим драйве
 добавляет заказ и вызывает flush(). Вызов завершился успешно, у заказа появился ID.
 Что происходит в этот момент и при выходе из каждого контекста?
 
-Во втором запуске первый flush() выдал ID новому заказу, а следующий
-flush() получил IntegrityError из-за дубликата external_id в той же транзакции.
-Приложение хочет использовать тот же экземпляр Session для следующей операции.
+Во втором запуске оба flush() происходят в корневой транзакции одной
+Session(engine), без SAVEPOINT. Первый flush() выдал ID новому заказу.
+Второй получил IntegrityError из-за дубликата external_id. Приложение
+перехватило исключение и хочет использовать ту же Session для новой операции.
 Что требуется после сбоя и что теперь можно заключить по ID первого заказа?
 ```
 
@@ -95,13 +99,80 @@ with Session(engine) as session:  # engine и mapped-класс Order настр
         session.flush()  # SQL отправлен, но COMMIT ещё не выполнен
 ```
 
-Внутренний `session.begin()` завершает транзакцию: `commit` при успехе, `rollback` при исключении, которое вышло из блока. Внешний `with Session(engine)` закрывает сессию и освобождает ресурсы; **одно закрытие не заменяет commit**. Если `flush()` упал, БД обычно уже откатила транзакцию, но `Session` остаётся неактивной: перед повторным использованием той же сессии нужен явный `rollback()`. В показанном примере можно дать исключению выйти из `begin()`: контекст выполнит откат, затем внешняя область закроет сессию. Если ошибка перехвачена внутри `begin()`, не продолжайте работу в том же блоке как после успешного `flush()`. Не храните одну изменяемую `Session` как общий объект для конкурентных запросов. [SQLAlchemy Session Basics: flush and rollback](https://docs.sqlalchemy.org/en/20/orm/session_basics.html#flushing), [Session FAQ: concurrency](https://docs.sqlalchemy.org/en/20/orm/session_basics.html#is-the-session-thread-safe-is-asyncsession-safe-to-share-in-concurrent-tasks).
+Внутренний `session.begin()` завершает транзакцию: `commit` при успехе, `rollback` при исключении, которое вышло из блока. Внешний `with Session(engine)` закрывает сессию и освобождает ресурсы; **одно закрытие не заменяет commit**. При ошибке `flush()` SQLAlchemy откатывает транзакцию БД и переводит транзакцию `Session` в неактивное состояние: перед повторным использованием той же сессии нужен явный `rollback()`. В показанном примере можно дать исключению выйти из `begin()`: контекст выполнит откат, затем внешняя область закроет сессию. Если ошибка перехвачена внутри `begin()`, не продолжайте работу в том же блоке как после успешного `flush()`. Не храните одну изменяемую `Session` как общий объект для конкурентных запросов. [SQLAlchemy Session Basics: flush and rollback](https://docs.sqlalchemy.org/en/20/orm/session_basics.html#flushing), [Session FAQ: concurrency](https://docs.sqlalchemy.org/en/20/orm/session_basics.html#is-the-session-thread-safe-is-asyncsession-safe-to-share-in-concurrent-tasks).
 
 **Когда успешного `flush()` недостаточно.** В PostgreSQL 18 внешний ключ `fk_order_customer` объявлен как `DEFERRABLE INITIALLY DEFERRED`. В транзакции импорта добавили заказ со ссылкой на ещё не загруженного клиента. `session.flush()` может завершиться успешно. Если к концу транзакции клиент так и не появится, `COMMIT` завершится ошибкой и заказ не сохранится. Считайте импорт успешным после выхода из внешнего `with session.begin()` и обрабатывайте `IntegrityError` вокруг всего блока, чтобы поймать и ошибку фиксации.
 
 Если проверка нужна в определённой точке импорта, после `flush()` выполните в той же транзакции `SET CONSTRAINTS fk_order_customer IMMEDIATE`. PostgreSQL сразу проверит накопленные изменения для этого ограничения. Если проверка пройдёт, последующие операции в этой транзакции будут проверяться в режиме `IMMEDIATE`, пока его явно не изменят. [PostgreSQL 18 — SET CONSTRAINTS](https://www.postgresql.org/docs/18/sql-set-constraints.html) · [SQLAlchemy 2.0 — границы транзакции Session](https://docs.sqlalchemy.org/en/20/orm/session_basics.html#framing-out-a-begin-commit-rollback-block).
 
-**Состояние объектов после полного отката.** Допустим, в одной транзакции изменили статус существующего заказа, удалили второй заказ и вставили третий через `flush()`. После `session.rollback()` удалённый заказ снова становится управляемым объектом, а оставшиеся в сессии объекты помечаются как истёкшие даже при `expire_on_commit=False`. Следующее чтение их атрибутов может выполнить SQL и получить состояние из БД. Вставленный в этой транзакции объект исключается из сессии. Его Python-атрибуты могут сохранить назначенный при `flush()` ID, хотя вставка откачена. В примере с двумя `flush()` первый заказ получает ID, а второй вызывает `IntegrityError` из-за дубликата `external_id`. После отката ID первого объекта может остаться в Python, но отдельная транзакция не найдёт вставленную этим запросом строку. [SQLAlchemy 2.0: Rolling Back](https://docs.sqlalchemy.org/en/20/orm/session_basics.html#rolling-back).
+**Состояние объектов после полного отката.** Допустим, в одной транзакции изменили статус существующего заказа, удалили второй заказ и вставили третий через `flush()`. После `session.rollback()` удалённый заказ снова становится управляемым объектом, а оставшиеся в сессии объекты помечаются как истёкшие даже при `expire_on_commit=False`. Следующее чтение их атрибутов может выполнить SQL и получить состояние из БД. Вставленный в этой транзакции объект исключается из сессии. Его Python-атрибуты могут сохранить назначенный при `flush()` ID, хотя вставка откачена. В опыте ниже ID первого заказа остаётся в Python после отката. Новый SELECT в той же сессии подтверждает, что она снова пригодна для работы. Проверка ищет строку по ID и внешнему ключу, а также убеждается, что ранее зафиксированный заказ сохранился. [SQLAlchemy 2.0: Rolling Back](https://docs.sqlalchemy.org/en/20/orm/session_basics.html#rolling-back).
+
+Запустите фикстуру с SQLAlchemy 2.0 и Psycopg 3 в новой пустой базе PostgreSQL. Задайте `TEST_DATABASE_URL` с диалектом `postgresql+psycopg`. Фикстура создаёт собственную таблицу и требует пустую базу для каждого запуска.
+
+```python
+import os
+
+from sqlalchemy import String, UniqueConstraint, create_engine, or_, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class RollbackOrder(Base):
+    __tablename__ = "rollback_orders"
+    __table_args__ = (UniqueConstraint("external_id", name="uq_rollback_external_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    external_id: Mapped[str] = mapped_column(String, nullable=False)
+
+
+engine = create_engine(os.environ["TEST_DATABASE_URL"])
+try:
+    Base.metadata.create_all(engine, checkfirst=False)
+    with Session(engine) as seed, seed.begin():
+        seed.add(RollbackOrder(external_id="taken"))
+
+    with Session(engine) as session:
+        assert session.scalar(
+            select(RollbackOrder.id).where(RollbackOrder.external_id == "fresh")
+        ) is None
+
+        fresh = RollbackOrder(external_id="fresh")
+        session.add(fresh)
+        session.flush()
+        assigned = fresh.id
+        assert assigned is not None
+
+        session.add(RollbackOrder(external_id="taken"))
+        try:
+            session.flush()
+        except IntegrityError as exc:
+            if (
+                exc.orig.sqlstate != "23505"
+                or exc.orig.diag.constraint_name != "uq_rollback_external_id"
+            ):
+                raise
+            assert not session.is_active
+            session.rollback()
+        else:
+            raise AssertionError("Второй flush должен нарушить уникальность")
+
+        assert fresh.id == assigned
+        assert fresh not in session
+        assert session.scalar(
+            select(RollbackOrder.id).where(
+                or_(RollbackOrder.id == assigned, RollbackOrder.external_id == "fresh")
+            )
+        ) is None
+        assert session.scalar(
+            select(RollbackOrder.id).where(RollbackOrder.external_id == "taken")
+        ) is not None
+finally:
+    engine.dispose()
+```
 
 **Частичный откат при импорте.** В SQLAlchemy 2.0 с PostgreSQL и Psycopg 3 можно пропустить уже импортированный заказ и продолжить внешнюю транзакцию. Для этого вставку каждой записи выполняют внутри `begin_nested()`, который создаёт точку сохранения. Пусть `uq_orders_external_id` — обычное, неотложенное ограничение уникальности идентификатора заказа из внешней системы.
 
@@ -197,7 +268,8 @@ SQLite выдаёт строки `RETURNING` в произвольном пор�
 
 ```text
 Один процесс FastAPI обращается к PostgreSQL через SQLAlchemy 2.0.
-QueuePool настроен с pool_size=4, max_overflow=0 и pool_timeout=2 с.
+У всех пяти обработчиков один Engine с общим QueuePool. Его настройки:
+pool_size=4, max_overflow=0 и pool_timeout=2 с.
 Четыре обработчика уже прочитали результаты своих SELECT, но их сессии
 и транзакции ещё открыты. Пятый обработчик начинает чтение.
 Что произойдёт с его запросом? Какие объекты должны переживать отдельный запрос и как освободить
@@ -218,9 +290,9 @@ def list_order_ids():
         return session.scalars(select(Order.id)).all()
 ```
 
-Пример возвращает готовые значения, а не ORM-объекты с возможной ленивой загрузкой после закрытия сессии; эта граница разобрана в Q6. Создание `Session` само по себе не означает, что соединение уже взято из пула. При первом обращении к БД сессия получает соединение и начинает транзакцию. После успешного `commit()`, явного `rollback()` или `Session.close()` транзакционные ресурсы освобождаются; закрытие сессии с незавершённой транзакцией откатывает её, а соединение возвращается в пул. Это касается и чтения: не держите сессию и открытую транзакцию во время долгого внешнего вызова или ожидания клиента.
+Пример возвращает готовые значения, а не ORM-объекты с возможной ленивой загрузкой после закрытия сессии; эта граница разобрана в Q6. Создание `Session` само по себе не означает, что соединение уже взято из пула. При первом обращении к БД сессия получает соединение и начинает транзакцию. После успешного `commit()`, явного `rollback()` или `Session.close()` транзакционные ресурсы освобождаются; закрытие сессии с незавершённой транзакцией откатывает её, а соединение возвращается в пул. Пул может оставить физическое подключение открытым для повторного использования. Отдельный `Engine` на каждый запрос создаёт отдельный пул и может увеличить число простаивающих подключений. Это касается и чтения: не держите сессию и открытую транзакцию во время долгого внешнего вызова или ожидания клиента.
 
-Если запросы ждут свободное соединение или получают timeout пула, сначала проверьте длительность транзакций, своевременное закрытие сессий и число конкурентных операций. В условиях задачи пятый обработчик ждёт возврата соединения. Если за `pool_timeout` соединение не вернётся, он получит таймаут пула. При `pool_size=4` и стандартном `max_overflow=10` пятое соединение могло бы быть выдано сверх основного размера пула. Для `QueuePool` затем сверяйте `pool_size`, `max_overflow` и `pool_timeout` с нагрузкой и лимитом соединений самой БД. Тип пула и доступные настройки зависят от диалекта и конфигурации; увеличение лимита не исправляет утечку или долгую транзакцию. [SQLAlchemy: Engine usage](https://docs.sqlalchemy.org/en/20/core/connections.html#basic-usage), [Session lifecycle](https://docs.sqlalchemy.org/en/20/orm/session_basics.html#when-do-i-construct-a-session-when-do-i-commit-it-and-when-do-i-close-it), [pool timeout](https://docs.sqlalchemy.org/en/20/errors.html#queuepool-limit-of-size-x-overflow-y-reached-connection-timed-out-timeout-z).
+Если запросы ждут свободное соединение или получают timeout пула, сначала проверьте длительность транзакций, своевременное закрытие сессий и число конкурентных операций. В условиях задачи пятый обработчик ждёт возврата соединения. Если слот освободится через секунду, пятый обработчик сможет продолжить. Если слот не освободится до двухсекундного таймаута, ожидающая выдача завершится `sqlalchemy.exc.TimeoutError`. При `pool_size=4` и стандартном `max_overflow=10` пятое соединение могло бы быть выдано сверх основного размера пула. Для `QueuePool` затем сверяйте `pool_size`, `max_overflow` и `pool_timeout` с нагрузкой и лимитом соединений самой БД. Тип пула и доступные настройки зависят от диалекта и конфигурации; увеличение лимита не исправляет утечку или долгую транзакцию. [SQLAlchemy: Engine usage](https://docs.sqlalchemy.org/en/20/core/connections.html#basic-usage), [Session lifecycle](https://docs.sqlalchemy.org/en/20/orm/session_basics.html#when-do-i-construct-a-session-when-do-i-commit-it-and-when-do-i-close-it), [pool timeout](https://docs.sqlalchemy.org/en/20/errors.html#queuepool-limit-of-size-x-overflow-y-reached-connection-timed-out-timeout-z).
 
 **Соединение вышло из строя.** Если БД перезапустилась, пока соединение простаивало в пуле, `create_engine(..., pool_pre_ping=True)` позволяет обнаружить разрыв при выдаче соединения и заменить его. Если связь оборвалась уже во время транзакции, приложение получит ошибку. Когда повтор допустим, начните новую транзакцию и повторите операцию целиком. Если клиент потерял связь во время `COMMIT`, ошибка не показывает, успела ли БД зафиксировать изменения. Для записи используйте ключ идемпотентности или проверьте результат перед повтором. [SQLAlchemy 2.0: проверка соединений при выдаче из пула](https://docs.sqlalchemy.org/en/20/core/pooling.html#disconnect-handling-pessimistic).
 
@@ -235,7 +307,7 @@ with SessionFactory() as session:
     order = session.get(Order, 42)
     session.commit()
 
-item_ids = [item.id for item in order.items]  # Здесь возникает ошибка.
+item_ids = [item.id for item in order.items]
 ```
 
 В SQLAlchemy 2.0 `Session.commit()` по умолчанию **истекает** загруженное состояние ORM-объектов (`expire_on_commit=True`). Следующий доступ к истёкшему атрибуту может потребовать SQL-запрос. `Session.close()` отсоединяет объекты от сессии; незагруженную связь или истёкший атрибут после этого уже нельзя дозагрузить через неё. Поэтому передача ORM-объекта в сериализатор после закрытия сессии может закончиться `DetachedInstanceError`.
@@ -261,11 +333,13 @@ def order_response(order_id: int):
 ## Q7. Почему AsyncSession может дать MissingGreenlet при доступе к ORM-связи?
 
 ```python
-# SQLAlchemy 2.0. Заказ 42 существует, Order.items ещё не загружена.
+# SQLAlchemy 2.0, новая AsyncSession с asyncio-совместимым драйвером.
+# Заказ 42 существует. Order.items настроена с lazy="select".
+# Запрос get() загружает заказ, коллекция остаётся незагруженной.
 async def item_ids():
     async with AsyncSessionFactory() as session:
         order = await session.get(Order, 42)
-        return [item.id for item in order.items]  # Здесь возникает ошибка.
+        return [item.id for item in order.items]
 ```
 
 `AsyncSession` не делает обычное чтение `order.items` асинхронной операцией. Если связь ещё не загружена, такое чтение пытается выполнить **неявный SQL I/O без `await`**. В SQLAlchemy 2.0 это может вызвать `MissingGreenlet` даже пока `AsyncSession` открыта. В отличие от Q6, здесь причина не в отсоединённом объекте, а в месте вызова I/O.
@@ -284,15 +358,17 @@ async def order_item_ids(order_id: int):
         return [item.id for item in order.items]
 ```
 
-Если отложенная загрузка действительно нужна, модель с `AsyncAttrs` (доступен с SQLAlchemy 2.0.13) позволяет явно написать `await order.awaitable_attrs.items`. В обычном доступе `order.items` оператора `await` нет. Начиная с 2.0.4 также можно явно загрузить связь через `await session.refresh(order, ["items"])`, пока объект связан с открытой сессией. `lazy="raise"` может выявить случайную дозагрузку до запуска SQL. `expire_on_commit=False` помогает с уже загруженными атрибутами после commit, но **не загружает отсутствующие связи**. Сверяйте версии и конфигурацию ORM; этот ответ относится к async ORM SQLAlchemy, а не ко всем async-драйверам. [SQLAlchemy asyncio: preventing implicit I/O](https://docs.sqlalchemy.org/en/20/orm/extensions/asyncio.html#preventing-implicit-io-when-using-asyncsession), [MissingGreenlet](https://docs.sqlalchemy.org/en/20/errors.html#missinggreenlet).
+Если отложенная загрузка действительно нужна, модель с `AsyncAttrs` (доступен с SQLAlchemy 2.0.13) позволяет явно написать `await order.awaitable_attrs.items`, если стратегия связи допускает дозагрузку, как `lazy="select"` в этом опыте. В выражении `await order.items` Python сначала вычисляет `order.items`. Попытка ленивого SQL происходит уже на этом шаге. Начиная с 2.0.4 также можно явно загрузить связь через `await session.refresh(order, ["items"])`, пока объект связан с открытой сессией. `lazy="raise"` может выявить случайную дозагрузку до запуска SQL. `expire_on_commit=False` помогает с уже загруженными атрибутами после commit, но **не загружает отсутствующие связи**. Сверяйте версии и конфигурацию ORM; этот ответ относится к async ORM SQLAlchemy, а не ко всем async-драйверам. [SQLAlchemy asyncio: preventing implicit I/O](https://docs.sqlalchemy.org/en/20/orm/extensions/asyncio.html#preventing-implicit-io-when-using-asyncsession), [MissingGreenlet](https://docs.sqlalchemy.org/en/20/errors.html#missinggreenlet).
 
 ## Q8. Как выбрать selectinload и joinedload для списка ORM-объектов с N+1?
 
 ```text
 SQLAlchemy 2.0. Есть заказы 10, 20 и 30 с 3, 1 и 2 позициями соответственно.
-Базовый запрос возвращает по одной строке на заказ, без JOIN к позициям.
-В новой сессии нужно вернуть заказы и все их позиции. Для страницы
-к запросу добавили ORDER BY Order.id (уникальный ключ) и LIMIT 2.
+Order.items является обычной коллекцией по внешнему ключу OrderItem.order_id,
+с lazy="select" по умолчанию. Заказы и позиции неизменны во время всего
+сравнения. Каждый прогон начинается с новой сессии. Базовый запрос возвращает
+по одной строке на заказ без JOIN к позициям. Нужны заказы и все их позиции.
+Для страницы к запросу добавили ORDER BY Order.id (уникальный ключ) и LIMIT 2.
 
 Сравните lazy loading, selectinload() и joinedload() по форме SQL,
 составу страницы и чтению ORM-результата.
@@ -318,9 +394,28 @@ with SessionFactory() as session:  # Order.items — коллекция
 
 Выбирайте по форме связи и реальному объёму данных: `selectinload()` обычно удобен для коллекций без размножения строк основного результата; `joinedload()` может сэкономить отдельный запрос, когда размер JOIN ограничен. При `LIMIT` или `OFFSET` SQLAlchemy оборачивает исходный запрос в подзапрос и применяет JOIN для `joinedload()` к нему: загрузка коллекции не должна менять набор родительских объектов на странице. При этом строки результата всё ещё размножаются и `unique()` остаётся обязательным. Это свойство loader option `joinedload()`, а не любого явного `join()` для фильтрации. Сравните число SQL-запросов, переданные строки и время на типичной странице. Ни один способ не быстрее всегда. Для составного первичного ключа проверьте поддержку tuple `IN` в СУБД: например, SQL Server не поддерживает нужную форму для `selectinload()`. [SQLAlchemy 2.0: relationship loading](https://docs.sqlalchemy.org/en/20/orm/queryguide/relationships.html).
 
-**Страница из условия.** Лимит применяют к заказам 10 и 20. Если прочитать обе ленивые коллекции, получится три SELECT. Для `selectinload()` второй SELECT запрашивает позиции заказов 10 и 20. Для `joinedload()` внешний JOIN даёт четыре SQL-строки на два заказа. ORM-результат с `unique()` содержит два заказа со всеми их позициями. [SQLAlchemy 2.0, стратегии загрузки](https://docs.sqlalchemy.org/en/20/orm/queryguide/relationships.html#joined-eager-loading).
+**Страница из условия.** Все три стратегии на неизменных данных дают `[(10, 3), (20, 1)]`, где пара содержит ID заказа и число его позиций. Ленивый вариант выполняет три SELECT при чтении обеих коллекций. `selectinload()` читает два заказа одним SELECT и четыре позиции вторым по ключам 10 и 20. `joinedload()` выполняет один SELECT. Сначала подзапрос выбирает заказы 10 и 20, затем JOIN возвращает четыре SQL-строки. При чтении списка ORM-объектов требуется `unique()`.
 
-**Один снимок для страницы.** В PostgreSQL 18 на `READ COMMITTED` другой клиент может добавить позицию заказа 10 и закоммитить её между SELECT заказов и SELECT позиций. `selectinload()` может включить новую позицию в эту же страницу. Если нужен один снимок для всех чтений, выполните их в одной транзакции `REPEATABLE READ` или выберите один SQL-запрос, например с `joinedload()`. [PostgreSQL 18, уровни изоляции](https://www.postgresql.org/docs/18/transaction-iso.html).
+```python
+from sqlalchemy import select
+from sqlalchemy.orm import joinedload, selectinload
+
+page = select(Order).order_by(Order.id).limit(2)
+
+with SessionFactory() as session:
+    joined = session.scalars(page.options(joinedload(Order.items))).unique().all()
+    joined_summary = [(order.id, len(order.items)) for order in joined]
+
+with SessionFactory() as session:
+    batched = session.scalars(page.options(selectinload(Order.items))).all()
+    batched_summary = [(order.id, len(order.items)) for order in batched]
+
+assert joined_summary == batched_summary == [(10, 3), (20, 1)]
+```
+
+[SQLAlchemy 2.0, стратегии загрузки](https://docs.sqlalchemy.org/en/20/orm/queryguide/relationships.html#joined-eager-loading).
+
+**Один снимок для страницы.** Теперь допустим конкурентную запись в PostgreSQL 18 на `READ COMMITTED`. Если другой клиент зафиксирует четвёртую позицию заказа 10 между SELECT заказов и SELECT позиций, `selectinload()` в этом прогоне может дать `[(10, 4), (20, 1)]`. Один SELECT с `joinedload()` видит снимок на начало своего выполнения. Если позиция уже зафиксирована к этому моменту, результат JOIN содержит пять строк. Чтобы оба SELECT одного прогона видели общий снимок, выполните их в одной транзакции `REPEATABLE READ`. Чтобы сравнить обе стратегии при продолжающейся записи, им также нужен общий снимок. Отдельные сессии сами по себе его не обеспечивают. [PostgreSQL 18, уровни изоляции](https://www.postgresql.org/docs/18/transaction-iso.html).
 
 **Сценарий для страницы заказов с фильтром.** Нужно вернуть до двух заказов, в которых есть товар с заданным SKU, и показать все позиции каждого заказа. Если первый заказ содержит две подходящие позиции, явный `join(Order.items)` с `LIMIT 2` может израсходовать лимит на две строки одного заказа. `unique()` уберёт повтор ORM-объекта. Если добавить `joinedload()`, его внешний JOIN загрузит позиции уже выбранного заказа. Второй заказ, отсеянный внутренним лимитом, так и не попадёт в результат. Отфильтруйте заказы через `Order.items.any(OrderItem.sku == sku)`: для коллекции SQLAlchemy строит коррелированный `EXISTS`. Затем примените лимит к заказам и загрузите их коллекции отдельно.
 
