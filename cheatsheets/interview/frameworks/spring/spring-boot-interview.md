@@ -231,6 +231,8 @@ plugins {
 }
 ```
 
+С Gradle можно также импортировать BOM как платформу, например `implementation(platform('org.springframework.boot:spring-boot-dependencies:3.3.0'))`. Версия плагина сборки сама по себе не добавляет ограничений версий библиотек. [Gradle plugin Spring Boot 3.3](https://docs.spring.io/spring-boot/3.3/gradle-plugin/managing-dependencies.html).
+
 ## Q5. Что такое `Spring Initializr`?
 
 [Spring Initializr](https://start.spring.io) — веб-инструмент, который генерирует готовый каркас проекта `Spring Boot`, чтобы не собирать `pom.xml`/`build.gradle` и структуру каталогов вручную. На сайте выбирают систему сборки (`Maven` / `Gradle`), язык (`Java` / `Kotlin` / `Groovy`), версию `Spring Boot` и нужные стартеры — на выходе скачивается `ZIP`-архив с настроенным проектом.
@@ -269,6 +271,12 @@ graph LR
 
 ## Q7. (!) Какие наиболее популярные `Starters`?
 
+```text
+Spring Boot 3.5. Сравните стандартные транзитивные зависимости
+spring-boot-starter-web и spring-boot-starter-data-jpa.
+В проекте нет исключений, замен зависимостей и дополнительных стартеров.
+```
+
 В таблице зависимости стартеров Spring Boot 3.5.
 
 | Starter | Что включает |
@@ -289,10 +297,14 @@ graph LR
 ## Q8. (!) Как создать свой `Starter`?
 
 ```text
-Командам нужно подключать my-library одной зависимостью в Spring Boot 3.5.
-При наличии MyService в classpath библиотека должна предоставить его бин
-с URL и таймаутом из свойств приложения. Если приложение уже объявило
-свой MyService, он должен остаться единственным бином этого типа.
+Spring Boot 3.5. Команды подключают my-library одной зависимостью.
+Класс MyService доступен. Библиотечному сервису нужны URL и timeout
+из настроек приложения. В одном запуске своих MyService нет.
+В другом приложение заранее объявляет один @Bean с возвращаемым типом
+MyService и обычными признаками кандидата: autowireCandidate=true,
+defaultCandidate=true. Других поставщиков MyService и родительского
+контекста нет. Как собрать стартер, чтобы в каждом запуске был один сервис,
+а при наличии пользовательского сохранялся именно он?
 ```
 
 Стартер и автоконфигурацию удобно держать в двух модулях, если конфигурацию нужно подключать независимо. Для небольшой библиотеки допустим один модуль.
@@ -312,6 +324,8 @@ public class MyAutoConfiguration {
     }
 }
 ```
+
+У метода без параметров аннотации `@ConditionalOnMissingBean` Boot берёт проверяемый тип из возвращаемого типа метода. Условие видит уже обработанные определения. Возвращаемый тип пользовательского `@Bean` должен позволять определить его как `MyService`. В Boot 3.5 проверка по типу пропускает определения, у которых `autowireCandidate=false` или `defaultCandidate=false`. Например, `@Bean(defaultCandidate=false) MyService privateClient()` может сосуществовать с библиотечным сервисом. Для уникальности среди всех определений нужно отдельно обеспечить такой контракт их регистрации. [ConditionalOnMissingBean 3.5.16](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/autoconfigure/condition/ConditionalOnMissingBean.html).
 
 ```java
 @ConfigurationProperties(prefix = "my.service")
@@ -343,6 +357,8 @@ Spring Boot 3.5. Три кандидата автоконфигурации из
 CacheAutoConfiguration требует CacheClient. Класс есть в classpath,
 но конфигурация указана в списке исключений.
 MailAutoConfiguration требует MailClient. Этого класса в classpath нет.
+В spring-autoconfigure-metadata.properties у MailAutoConfiguration
+есть запись ConditionalOnClass с полным именем MailClient.
 ClockAutoConfiguration объявляет бин Clock только при его отсутствии.
 Пользовательская конфигурация не регистрирует Clock.
 Как Boot обработает этих кандидатов?
@@ -351,6 +367,8 @@ ClockAutoConfiguration объявляет бин Clock только при ег�
 Spring Boot 3.5 загружает кандидатов автоконфигурации из `AutoConfiguration.imports`. Условия отбора могут зависеть от classpath, свойств, зарегистрированных определений и типа приложения.
 
 Вызов `SpringApplication.run()` создаёт контекст. При разборе конфигурации `@EnableAutoConfiguration` подключает `AutoConfigurationImportSelector`, который отбирает кандидатов для импорта. В этом примере `CacheAutoConfiguration` исключена, `MailAutoConfiguration` не проходит условие по классу, а `ClockAutoConfiguration` может зарегистрировать `Clock` при выполнении заданного условия.
+
+В примере метаданные позволяют `OnClassCondition` снять `MailAutoConfiguration` ещё в фильтре импорта. Без записи в `spring-autoconfigure-metadata.properties` кандидат может пройти ранний фильтр. Условие на классе будет проверено при разборе конфигурации. Бины Mail не появятся в обоих случаях. [OnClassCondition 3.5.16](https://raw.githubusercontent.com/spring-projects/spring-boot/v3.5.16/spring-boot-project/spring-boot-autoconfigure/src/main/java/org/springframework/boot/autoconfigure/condition/OnClassCondition.java#L184).
 
 Ключевые этапы:
 
@@ -363,10 +381,13 @@ Spring Boot 3.5 загружает кандидатов автоконфигур
 ## Q10. (!) Какие `@Conditional`-аннотации существуют?
 
 ```text
-Библиотека может предоставить бин DataSource при трёх условиях:
-класс DataSource доступен, свойство spring.datasource.url задано,
-приложение ещё не предоставило собственный DataSource.
-Какие условия нужно выразить на классе и на фабричном методе?
+Spring Boot 3.5. Библиотека может предоставить DataSource, если класс
+доступен, в настройках есть spring.datasource.url и нет заранее объявленного
+кандидата DataSource с подходящим типом. Конфигурация развёртывания
+либо пропускает URL, либо поставляет пригодный JDBC URL PostgreSQL.
+Драйвер PostgreSQL и HikariCP установлены. Из других фабрик доступна
+штатная автоконфигурация Boot, обрабатываемая после библиотечной.
+Какие условия нужны на классе конфигурации и на фабричном методе?
 ```
 
 | Аннотация | Условие |
@@ -400,7 +421,7 @@ public class CustomDataSourceAutoConfiguration {
 }
 ```
 
-В примере по-прежнему нужны JDBC-драйвер и подходящая реализация `DataSource`.
+При установленных драйвере PostgreSQL и HikariCP фабрика использует указанный URL и пул HikariCP. Обычное `@ConditionalOnProperty` без `havingValue` проверяет наличие свойства и отклоняет значение `false` без учёта регистра. Пустая строка проходит условие, а `DataSourceProperties` при наличии, например, H2 может подобрать встроенную БД. В примере допустимость URL обеспечивает конфигурация развёртывания. Если этот контракт отсутствует, валидируйте URL при связывании настроек для выбранной фабрики либо напишите отдельное условие с явным правилом допуска. [OnPropertyCondition 3.5.16](https://raw.githubusercontent.com/spring-projects/spring-boot/v3.5.16/spring-boot-project/spring-boot-autoconfigure/src/main/java/org/springframework/boot/autoconfigure/condition/OnPropertyCondition.java#L140).
 
 `@ConditionalOnMissingBean` учитывает определения, обработанные к моменту проверки. При зависимости от другой автоконфигурации важен порядок обработки. Общего порядка для всех видов условий нет (Q38). [Creating Your Own Auto-configuration](https://docs.spring.io/spring-boot/3.5/reference/features/developing-auto-configuration.html).
 
@@ -615,8 +636,9 @@ spring.profiles.active=${SPRING_PROFILES_ACTIVE:dev}
 ## Q17. (!) Как использовать профили (`profiles`)?
 
 ```text
-Один JAR запускается в окружениях dev и prod.
+Один JAR Spring Boot 3.5 запускается в окружениях dev и prod.
 При выборе dev нужны настройки разработки и devtools.
+Здесь devtools обозначает профиль прикладной диагностики.
 При выборе prod нужны настройки production, мониторинг и security.
 Оба окружения используют общую настройку db. Как описать эти наборы?
 ```
@@ -641,6 +663,8 @@ spring:
       dev: db,devtools
 ```
 
+Группы объявляют в общем документе. Профиль с именем `devtools` включает прикладные настройки и бины. У модуля Spring Boot DevTools отдельные правила подключения и запуска. Автоматический restart по умолчанию выключен в полностью упакованном приложении (Q28). [Профили](https://docs.spring.io/spring-boot/3.5/reference/features/profiles.html) · [DevTools](https://docs.spring.io/spring-boot/3.5/reference/using/devtools.html).
+
 **Условные бины:**
 
 ```java
@@ -663,9 +687,10 @@ public class ProdCacheConfig {
 ## Q18. (!) Как использовать `@ConfigurationProperties`?
 
 ```text
+Spring Boot 3.5, подключён spring-boot-starter-validation.
 Приложение читает настройки почты с префиксом app.mail.
 Нужны непустой host, числовой port, timeout типа Duration
-и вложенные настройки retry с числом попыток и задержкой.
+и вложенные retry.max-attempts (минимум 1) и retry.delay.
 Как связать эти свойства с классом и проверить их при запуске?
 ```
 
@@ -680,9 +705,11 @@ public class MailProperties {
     private int port = 587;
     @DurationUnit(ChronoUnit.SECONDS)
     private Duration timeout = Duration.ofSeconds(30);
+    @Valid
     private final Retry retry = new Retry();
 
     public static class Retry {
+        @Min(1)
         private int maxAttempts = 3;
         private Duration delay = Duration.ofMillis(500);
         // getters/setters
@@ -702,6 +729,8 @@ app:
       delay: 1s
 ```
 
+Для примера импортируйте `jakarta.validation.Valid` и ограничения из `jakarta.validation.constraints`. `@Valid` передаёт проверку во вложенный объект. Если в этом YAML заменить `max-attempts: 5` на `max-attempts: 0`, связывание бина завершится ошибкой валидации и контекст не стартует. [Валидация ConfigurationProperties](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html#features.external-config.typesafe-configuration-properties.validation).
+
 Регистрация:
 - `@EnableConfigurationProperties(MailProperties.class)` на конфигурации
 - Или `@ConfigurationPropertiesScan` — сканирует пакеты автоматически
@@ -711,22 +740,25 @@ app:
 ## Q19. Как изменить порт по умолчанию?
 
 ```text
-Встроенный сервер слушает 8080. В проекте нужен порт 9090.
+Встроенный сервер Spring Boot 3.5 слушает 8080. В проекте нужен порт 9090.
+Порт берётся из стандартных настроек Boot, обработка CLI включена,
+пользовательский код порт фабрики не меняет.
 Один раз то же приложение нужно запустить на 9191 без пересборки.
 Как задать постоянный порт и разово выбрать другой при запуске?
 ```
 
-По умолчанию встроенный сервер слушает порт `8080`. Сменить его можно тремя способами — выбор зависит от того, фиксированная это настройка или разовая:
+Для постоянного порта запишите `server.port: 9090` в `application.yml`. Для разового запуска передайте `java -jar app.jar --server.port=9191`. Аргумент перекрывает файл (Q15). Системное свойство передают до `-jar`, например `java -Dserver.port=9191 -jar app.jar`.
 
-1. **`application.yml`** (постоянная настройка проекта): `server.port: 9090`
-2. **Программно:**
+**Отдельный сценарий программной настройки.** Если приложение должно само назначать порт фабрики, можно использовать customizer:
+
 ```java
 @Bean
 public WebServerFactoryCustomizer<ConfigurableWebServerFactory> customizer() {
     return factory -> factory.setPort(9090);
 }
 ```
-3. **Аргумент приложения:** `java -jar app.jar --server.port=9090`. **Системное свойство JVM:** `java -Dserver.port=9090 -jar app.jar`.
+
+При обычном порядке штатный customizer Boot с порядком `0` применяет `server.port` раньше обычного пользовательского customizer без заданного порядка. В таком случае код с `setPort(9090)` переопределит даже порт `9191` из CLI. [ServletWebServerFactoryCustomizer 3.5.16](https://raw.githubusercontent.com/spring-projects/spring-boot/v3.5.16/spring-boot-project/spring-boot-autoconfigure/src/main/java/org/springframework/boot/autoconfigure/web/servlet/ServletWebServerFactoryCustomizer.java#L67).
 
 `server.port=0` — случайный свободный порт (полезно для тестов и микросервисов с service discovery).
 
@@ -741,6 +773,13 @@ flowchart LR
     C["Prometheus регулярно собирает метрики"]
     D["Grafana показывает временные ряды"]
     E["Оператор меняет уровень логирования"]
+```
+
+```text
+Spring Boot 3.5 с Actuator и Prometheus registry.
+Нужные HTTP-эндпоинты и группы здоровья экспонированы, используются
+стандартный базовый путь и отдельные права Kubernetes, оператора
+и сборщика. Сопоставьте задачи на схеме с маршрутами и потребителями.
 ```
 
 Actuator добавляет инфраструктуру диагностики и управления. Наличие эндпоинта зависит от необходимых компонентов и разрешённых операций (`management.endpoint.<id>.access`). Экспозиция определяет, доступен ли он по HTTP или JMX. Авторизация определяет, кто может его вызвать.
@@ -771,13 +810,15 @@ flowchart LR
 
 Информацию о приложении и окружении, дампы и настройки логгеров предоставляют отдельные эндпоинты (Q21). [Метрики Spring Boot 3.5](https://docs.spring.io/spring-boot/3.5/reference/actuator/metrics.html#actuator.metrics.export.prometheus).
 
-Spring Boot 3.5 по HTTP по умолчанию экспонирует только `health`. Для остальных эндпоинтов список задают в `management.endpoints.web.exposure.include`. Разграничение доступа настраивают отдельно. [Actuator Endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html).
+Spring Boot 3.5 по HTTP по умолчанию экспонирует только `health`. Для остальных эндпоинтов список задают в `management.endpoints.web.exposure.include`. Для одновременных проверок, диагностики `jvm.memory.used`, scrape и работы с логгерами экспонируйте `health,metrics,prometheus,loggers`. Включите используемые группы здоровья (Q24), выделите сборщику чтение метрик Prometheus, а оператору диагностику и разрешённые операции с логгерами (Q21, Q42). Разграничение доступа настраивают отдельно. [Actuator Endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html).
 
 ## Q21. (!) Какие эндпоинты Actuator дают дамп потоков, дамп кучи и управление уровнями логирования?
 
 ```text
 Spring Boot 3.5. Нужные Actuator-эндпоинты доступны по HTTP,
 и у инженера есть права на чтение и изменение уровней логирования.
+Доступ на запись разрешён настройками Actuator. Запрос изменения
+удовлетворяет HTTP-политике, включая CSRF, если она применяется.
 Нужно снять дамп потоков и дамп кучи, затем изменить уровень логирования
 одного логгера без перезапуска приложения.
 ```
@@ -812,8 +853,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,metrics,prometheus
-        exclude: env,beans
+        include: health,threaddump,heapdump,loggers
   endpoint:
     health:
       show-details: when-authorized
@@ -821,35 +861,39 @@ management:
       access: none
 ```
 
+Дампы получают через `GET /actuator/threaddump` и `GET /actuator/heapdump`. Уровень меняют через `POST /actuator/loggers/{logger.name}` (Q32). Выделите операторам права на эти маршруты отдельно. При включённой CSRF-защите запрос изменения уровня должен пройти и её проверку. [Actuator и CSRF](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.security.csrf).
+
 ## Q22. Как создать custom `Actuator` endpoint?
 
 ```text
-Операторам нужны две возможности: видеть состояние базы в общем
-ответе о здоровье приложения и читать или менять feature flags
-через отдельный management-ресурс. Как расширить Actuator для каждой задачи?
+Spring Boot 3.5, Actuator, доступен DataSource. Проверка схемы orders
+должна дополнять общий ответ о здоровье базы, доступность подключения
+уже проверяется штатно. Отдельный management-ресурс должен читать
+и менять флаги в памяти экземпляра. До изменения darkMode выключен.
+У оператора есть права, запрос записи удовлетворяет HTTP-политике.
+Как расширить Actuator для каждой задачи?
 ```
 
 Actuator расширяется двумя способами в зависимости от задачи: если нужно добавить свою проверку в `/health` — реализуют `HealthIndicator`; если нужен совершенно новый endpoint со своими данными и операциями — пишут класс с `@Endpoint`.
 
-**Custom Health Indicator** (добавляет компонент в `/actuator/health`):
+Если достаточно проверки подключения, используйте штатный индикатор `db`. Добавляйте свой `HealthIndicator`, когда нужно проверить конкретный контракт приложения, например доступ к схеме `orders`. Ниже пример для PostgreSQL, где учётная запись должна видеть эту схему. [DataSource Health](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.health.datasource).
 
 ```java
 @Component
-public class DatabaseHealthIndicator implements HealthIndicator {
+public class OrdersSchemaHealthIndicator implements HealthIndicator {
     private final DataSource dataSource;
 
-    public DatabaseHealthIndicator(DataSource dataSource) {
+    public OrdersSchemaHealthIndicator(DataSource dataSource) {
         this.dataSource = dataSource;
     }
 
     @Override
     public Health health() {
-        try (Connection conn = dataSource.getConnection()) {
-            return Health.up()
-                .withDetail("database", conn.getMetaData().getDatabaseProductName())
-                .build();
+        try (Connection conn = dataSource.getConnection();
+             ResultSet schemas = conn.getMetaData().getSchemas(null, "orders")) {
+            return schemas.next() ? Health.up().build() : Health.down().build();
         } catch (SQLException e) {
-            return Health.down(e).build();
+            return Health.down().build();
         }
     }
 }
@@ -862,30 +906,32 @@ public class DatabaseHealthIndicator implements HealthIndicator {
 @Endpoint(id = "features")
 public class FeaturesEndpoint {
 
+    private final Map<String, Boolean> flags = new ConcurrentHashMap<>(
+        Map.of("newUI", true, "darkMode", false));
+
     @ReadOperation
     public Map<String, Boolean> features() {
-        return Map.of(
-            "newUI", true,
-            "darkMode", false
-        );
+        return Map.copyOf(flags);
     }
 
     @WriteOperation
     public void toggleFeature(@Selector String name, boolean enabled) {
-        // переключить feature flag
+        flags.put(name, enabled);
     }
 }
 ```
 
-Для HTTP добавьте `features` к `management.endpoints.web.exposure.include`, например `health,features`. При разрешённых операциях и подходящей авторизации доступны `GET /actuator/features` и `POST /actuator/features/{name}`. [Actuator Endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html).
+Скомпилируйте класс с `-parameters`. Добавьте `features` к `management.endpoints.web.exposure.include`, например `health,features`. При разрешённом доступе на запись и выполненной HTTP-политике отправьте `POST /actuator/features/darkMode` с JSON `{"enabled":true}` и `Content-Type: application/json`. Ответ `204` означает успешный вызов операции. Следующий `GET /actuator/features` с разрешением на чтение покажет `"darkMode":true` вместо `false`, если между вызовами не было другой записи и ответ чтения не кэшируется. В примере карта допускает добавление новых имён. Данные живут в одном процессе до перезапуска. [Actuator Endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html).
 
 ## Q23. (!) Как настроить мониторинг и метрики (`Micrometer`)?
 
 ```text
-В приложении Spring Boot 3.5 уже подключён Actuator.
-Нужно периодически собирать JVM-метрики в Prometheus и добавить
-измерение длительности создания заказа. Сейчас Prometheus
-ещё не настроен для этого приложения.
+Spring Boot 3.5 с Actuator. Prometheus ещё не собирает метрики приложения.
+Нужен периодический сбор JVM-метрик и два измерения для вызовов
+создания заказа: их число и суммарная длительность. Знаменатель среднего
+за интервал: число измеренных вызовов создания заказа в этом интервале
+для той же группы тегов. При нуле вызовов среднего нет.
+Что настроить в приложении и у сборщика?
 ```
 
 `Micrometer` — фасад для метрик (аналог SLF4J для логирования). `Spring Boot Actuator` интегрирует `Micrometer` автоматически.
@@ -918,6 +964,8 @@ management:
 | `Timer` | Длительность + счётчик | Время обработки HTTP |
 | `DistributionSummary` | Распределение значений | Размер ответов |
 
+Одна накопленная длительность не позволяет различить один вызов на 300 мс и три по 100 мс. `Timer` регистрирует число и суммарное время измеренных вызовов отдельно. Среднее за интервал получают делением прироста суммарного времени на прирост числа вызовов того же сервиса и набора тегов. Если новых вызовов не было, среднее за интервал отсутствует. [Micrometer Timer](https://docs.micrometer.io/micrometer/reference/1.15/concepts/timers.html).
+
 **Кастомные метрики:**
 
 ```java
@@ -940,8 +988,10 @@ public class OrderService {
 ## Q24. Как настроить health check для `Kubernetes`?
 
 ```text
-Spring Boot 3.5, управление доступно на порту контейнера 8080.
-Запуск может занять до двух минут. Kubernetes должен различать
+Spring Boot 3.5 в Kubernetes Deployment, Service маршрутизирует
+обычный трафик только в готовые Pod. Группы Actuator доступны kubelet
+без учётных данных на основном порту 8080. При холодном запуске порт
+может не отвечать до двух минут. Kubernetes должен различать
 ожидание старта, временную неготовность принимать трафик и сбой,
 после которого нужно перезапустить контейнер. Какие проверки настроить?
 ```
@@ -993,7 +1043,7 @@ startupProbe:
 | **Liveness** | Живо ли приложение? | kubelet завершает контейнер, затем применяется политика перезапуска |
 | **Startup** | Завершился ли старт? | kubelet откладывает liveness и readiness до успеха startup-проверки |
 
-Пока `startupProbe` не прошла, kubelet откладывает liveness и readiness. После исчерпания порога ошибок startup-проверки kubelet завершает контейнер, после чего применяется политика перезапуска. [Kubernetes Probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/).
+Пока `startupProbe` не прошла, kubelet откладывает liveness и readiness. После исчерпания порога ошибок startup-проверки kubelet завершает контейнер, после чего применяется политика перезапуска. В Deployment действует `restartPolicy: Always`. При холодном старте HTTP-проверка на основном порту сначала не может соединиться. В данном примере проверка раз в 5 секунд с порогом 30 последовательных неудач даёт запас на двухминутный старт. После открытия порта и перехода liveness в `CORRECT` startup по liveness может пройти, пока readiness ещё возвращает 503 из-за работающего runner (Q35). [Kubernetes Probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/).
 
 ---
 
@@ -1034,7 +1084,7 @@ my-app.jar
 ## Q26. Как развернуть `Spring Boot` в виде `JAR` и `WAR`?
 
 ```text
-Один экземпляр Servlet-приложения должен запускаться самостоятельно
+Spring Boot 3.5. Один экземпляр Servlet-приложения запускается самостоятельно
 из архива. Второй нужно установить во внешний совместимый Tomcat.
 Как различаются упаковка, запускающий компонент и зависимости?
 ```
@@ -1073,6 +1123,8 @@ dependencies {
 }
 ```
 
+В исполняемом Boot WAR зависимости с `providedRuntime` находятся в `WEB-INF/lib-provided`. Внешний Servlet-контейнер пользуется собственным серверным стеком. При автономном `java -jar app.war` загрузчик Boot также подключает `WEB-INF/lib-provided`. [Traditional Deployment](https://docs.spring.io/spring-boot/3.5/how-to/deployment/traditional-deployment.html).
+
 > **На собеседовании:** JAR с встроенным сервером — стандарт для микросервисов и контейнеров. WAR нужен, когда корпоративная инфраструктура требует деплой на общий сервер приложений.
 
 ## Q27. Как упаковать `Spring Boot` в `Docker` образ?
@@ -1082,10 +1134,14 @@ Spring Boot 3.5, Java 21. На входе исходники и Gradle Wrapper.
 Нужно собрать executable JAR при сборке Docker-образа.
 В итоговом образе нужны Java runtime и приложение.
 В итоговом образе не должно быть Gradle, компилятора или исходников.
-Контейнер должен запускать приложение от непривилегированного пользователя.
+Финальная стадия начинается с JRE-образа, пользователь которого
+по умолчанию имеет UID 0. Оркестратор не переопределяет пользователя.
+Итоговый образ должен сам назначить непривилегированного пользователя.
 ```
 
-**Multi-stage Dockerfile.** Пример предполагает, что в `build/libs` попадает только один JAR. Если сборка также выпускает обычный JAR, укажите точное имя артефакта `bootJar` в `COPY`.
+**Multi-stage Dockerfile.** Для обоих вариантов имя `bootJar` задано как `app.jar` по рецепту Gradle из Q26. `COPY` берёт именно его, даже если задача `jar` дополнительно создала plain JAR.
+
+В итоговой стадии `USER` задаёт, от чьего имени запустится `ENTRYPOINT`. Без этой инструкции действуют настройки финального базового образа. В условии это UID 0. Если у другой финальной базы уже задан непривилегированный UID, приложение может унаследовать его без собственной инструкции `USER`. [Dockerfile USER](https://docs.docker.com/reference/dockerfile/#user).
 
 ```dockerfile
 FROM eclipse-temurin:21-jdk-alpine AS build
@@ -1099,7 +1155,7 @@ RUN ./gradlew bootJar --no-daemon
 FROM eclipse-temurin:21-jre-alpine
 WORKDIR /app
 RUN adduser -D appuser
-COPY --from=build /app/build/libs/*.jar app.jar
+COPY --from=build /app/build/libs/app.jar app.jar
 USER appuser
 EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "app.jar"]
@@ -1110,7 +1166,7 @@ ENTRYPOINT ["java", "-jar", "app.jar"]
 ```dockerfile
 FROM eclipse-temurin:21-jre-alpine AS extract
 WORKDIR /app
-COPY --from=build /app/build/libs/*.jar app.jar
+COPY --from=build /app/build/libs/app.jar app.jar
 RUN java -Djarmode=tools -jar app.jar extract --layers --destination extracted
 
 FROM eclipse-temurin:21-jre-alpine
@@ -1134,7 +1190,7 @@ ENTRYPOINT ["java", "-jar", "app.jar"]
 Лучшие практики:
 - Не запускать от root (`USER appuser`)
 - Использовать `-jre` вместо `-jdk` в production
-- JVM-флаги для контейнеров: `-XX:MaxRAMPercentage=75.0`
+- Для настройки heap можно использовать `-XX:MaxRAMPercentage`. Процент отсчитывается от доступной JVM памяти, определяемой с учётом лимита контейнера. Оставьте запас для памяти вне heap.
 - Передавать конфигурацию через env-переменные
 
 Подробнее — в [Docker](../../devops/docker-interview.md).
@@ -1169,15 +1225,19 @@ developmentOnly 'org.springframework.boot:spring-boot-devtools'
 spring.devtools.restart.enabled=false
 ```
 
-> `DevTools` автоматически отключается в production (при запуске через `java -jar` или из специального ClassLoader).
+> DevTools по умолчанию отключается в полностью упакованном приложении, например при запуске через `java -jar`. Активация одноимённого Spring-профиля (Q17) этого правила не меняет. [DevTools](https://docs.spring.io/spring-boot/3.5/reference/using/devtools.html).
 
 ---
 
 ## Q29. (!) Как отключить автоконфигурацию для тестов?
 
 ```java
-// Требуется сохранить полный контекст Spring Boot 3.5
-// и убрать только автоконфигурацию DataSource и Spring Security.
+// Spring Boot 3.5, Servlet-приложение. Сохраняем полный контекст теста.
+// Из автоимпорта надо исключить ровно два класса:
+// org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
+// org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration
+// Остальные бины могут запуститься без этих двух конфигураций.
+// Как точечно задать исключения для этого теста?
 @SpringBootTest
 class MyIntegrationTest {
     @Test
@@ -1209,7 +1269,7 @@ class MyIntegrationTest {
 class MyIntegrationTest { }
 ```
 
-Свойство исключает указанные классы автоконфигурации из контекста теста. Если приложение объявляет собственные бины `DataSource` или `SecurityFilterChain`, они по-прежнему обрабатываются как пользовательская конфигурация. Пример предполагает, что оставшиеся бины могут запуститься без исключённых настроек. [Исключение автоконфигурации](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/autoconfigure/EnableAutoConfiguration.html).
+Свойство исключает указанные классы автоконфигурации из контекста теста. Если приложение объявляет собственные бины `DataSource` или `SecurityFilterChain`, они по-прежнему обрабатываются как пользовательская конфигурация. Пример предполагает, что оставшиеся бины могут запуститься без исключённых настроек. `UserDetailsServiceAutoConfiguration` и `ManagementWebSecurityAutoConfiguration` (при наличии Actuator) остаются отдельными кандидатами и оценивают свои условия самостоятельно. [UserDetailsServiceAutoConfiguration](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/autoconfigure/security/servlet/UserDetailsServiceAutoConfiguration.html) · [ManagementWebSecurityAutoConfiguration](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/actuate/autoconfigure/security/servlet/ManagementWebSecurityAutoConfiguration.html). [Исключение автоконфигурации](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/autoconfigure/EnableAutoConfiguration.html).
 
 В Boot 3.5 для подмены бина используйте `@MockitoBean` из Spring Framework 6.2. Прежняя `@MockBean` устарела с Boot 3.4. `@TestPropertySource` меняет свойства тестового контекста.
 
@@ -1217,13 +1277,19 @@ class MyIntegrationTest { }
 
 ## Q30. Какие основные аннотации `Spring Boot` предлагает?
 
+```text
+Spring Boot 3.5. В одном модуле нужно связать группу свойств с типизированной
+моделью, в библиотеке описать конфигурацию для автоимпорта, а в тесте
+загрузить только слой Spring MVC. Какая аннотация отвечает за каждую задачу?
+```
+
 | Аннотация | Назначение |
 |-----------|-----------|
 | `@SpringBootApplication` | Точка входа = `@Configuration` + `@EnableAutoConfiguration` + `@ComponentScan` |
 | `@EnableAutoConfiguration` | Включить автоконфигурацию |
 | `@ConfigurationProperties` | Типобезопасная привязка свойств |
 | `@ConditionalOnClass` | Условная регистрация бина |
-| `@ConditionalOnMissingBean` | Бин только если не определён вручную |
+| `@ConditionalOnMissingBean` | Условие отсутствия подходящего определения бина на момент проверки |
 | `@ConditionalOnProperty` | Бин по значению свойства |
 | `@AutoConfiguration` | Класс автоконфигурации (Spring Boot 3.x) |
 | `@SpringBootTest` | Интеграционный тест с полным контекстом |
@@ -1237,36 +1303,51 @@ class MyIntegrationTest { }
 ## Q31. Как использовать `Spring Boot` как приложение командной строки?
 
 ```text
-Команда java -jar batch.jar --days=7 input.csv должна обработать
-файл и завершиться. Приложению нужны Spring-бины, имена и значения
-параметров командной строки и запуск без HTTP-сервера.
+Java 21, Spring Boot 3.5. Команда java -jar batch.jar --days=7 input.csv
+передаёт один целочисленный параметр days и один путь. Есть Spring-бин
+CsvProcessor с синхронным process(int days, Path input), который закрывает
+открытые им файлы. Другие ресурсы и пулы принадлежат контексту.
+При его закрытии они завершаются. В приложении есть Servlet-зависимости.
+Как передать параметры обработчику, запуститься без HTTP и завершить процесс?
 ```
 
-Для batch-задач и консольных утилит можно использовать Spring Boot без веб-сервера. Работу выполняет бин `CommandLineRunner` или `ApplicationRunner`. Boot вызывает его метод `run` после обновления контекста и до `ApplicationReadyEvent` (Q35).
+Для разовой CLI-задачи Boot вызывает runner после обновления контекста. `ApplicationRunner` получает `ApplicationArguments` с разобранными опциями и позиционными аргументами. `CommandLineRunner` получает исходный массив строк.
 
 ```java
 @SpringBootApplication
-public class BatchApp implements CommandLineRunner {
+public class BatchApp {
 
-    @Override
-    public void run(String... args) throws Exception {
-        System.out.println("Аргументы: " + Arrays.toString(args));
-        // бизнес-логика
+    @Bean
+    ApplicationRunner importCsv(CsvProcessor processor) {
+        return args -> {
+            List<String> days = args.getOptionValues("days");
+            List<String> paths = args.getNonOptionArgs();
+            if (days == null || days.size() != 1 || paths.size() != 1) {
+                throw new IllegalArgumentException("Expected --days=N input.csv");
+            }
+            processor.process(Integer.parseInt(days.get(0)),
+                Path.of(paths.get(0)));
+        };
     }
 
     public static void main(String[] args) {
-        SpringApplication.run(BatchApp.class, args);
+        SpringApplication app = new SpringApplication(BatchApp.class);
+        app.setWebApplicationType(WebApplicationType.NONE);
+        try (ConfigurableApplicationContext context = app.run(args)) {
+            // При успешном возврате из run задача уже завершилась.
+        }
     }
 }
 ```
 
-**`ApplicationRunner`** получает разобранные `ApplicationArguments`. Для команды из условия `getOptionValues("days")` возвращает список с `"7"`, а `getNonOptionArgs()` содержит `"input.csv"`. `CommandLineRunner` получает исходный массив строк.
+С командой из условия вызов будет `processor.process(7, Path.of("input.csv"))`. После завершения синхронной работы `app.run(args)` возвращает контекст, а `try` закрывает его и освобождает управляемые ресурсы. Без оставшихся non-daemon потоков JVM завершится штатно. Для собственного кода выхода можно вызвать `SpringApplication.exit(context)` для успешного запуска со своим `ExitCodeGenerator`, закрыть контекст и передать полученный код в `System.exit(code)`. [Runners и выход](https://docs.spring.io/spring-boot/3.5/reference/features/spring-application.html#features.spring-application.application-exit).
 
-Для отключения встроенного сервера: `spring.main.web-application-type=none` или `WebApplicationType.NONE` в `SpringApplication`.
+То же значение веб-режима можно задать свойством `spring.main.web-application-type=none`. Оно управляет типом контекста. Пул, созданный вне контекста, нужно завершать явно.
 
 ## Q32. Как настроить логирование?
 
 ```text
+Spring Boot 3.5 со штатным стартером логирования и Actuator.
 Нужно оставить общий уровень INFO, включить DEBUG для com.example,
 сохранить логи в logs/app.log и предусмотреть возможность временно
 изменить уровень одного логгера без перезапуска приложения.
@@ -1299,12 +1380,22 @@ implementation('org.springframework.boot:spring-boot-starter-web') {
 implementation 'org.springframework.boot:spring-boot-starter-log4j2'
 ```
 
-**Изменение уровня в рантайме** через `Actuator`:
+**Временное изменение уровня.** В примере у `com.example.orders` нет собственного уровня, поэтому он наследует `DEBUG` от `com.example`. `loggers` экспонирован для чтения и записи только на защищённом management-маршруте. Переменные ниже заданы авторизованным оператором для одной HTTPS-сессии, а заголовок `X-CSRF-TOKEN` соответствует настройке этой сессии.
+
 ```bash
-curl -X POST http://localhost:8080/actuator/loggers/com.example \
-  -H 'Content-Type: application/json' \
-  -d '{"configuredLevel": "DEBUG"}'
+loggers_url="$MANAGEMENT_URL/actuator/loggers/com.example.orders"
+curl -fsS -b "$SESSION_COOKIES" "$loggers_url"
+curl -fsS -b "$SESSION_COOKIES" -X POST "$loggers_url" \
+  -H "X-CSRF-TOKEN: $CSRF_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"configuredLevel":"TRACE"}'
+curl -fsS -b "$SESSION_COOKIES" "$loggers_url"
+curl -fsS -b "$SESSION_COOKIES" -X POST "$loggers_url" \
+  -H "X-CSRF-TOKEN: $CSRF_TOKEN" -H 'Content-Type: application/json' \
+  -d '{}'
+curl -fsS -b "$SESSION_COOKIES" "$loggers_url"
 ```
+
+Поле `effectiveLevel` последовательно покажет `DEBUG`, `TRACE` и снова `DEBUG`. Пустой объект очищает уровень логгера, после чего снова срабатывает наследование. [Loggers API](https://docs.spring.io/spring-boot/3.5/api/rest/actuator/loggers.html) · [Actuator и CSRF](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.security.csrf).
 
 В `Kubernetes` — логи в stdout, сбор через `DaemonSet` (`Fluentd`, `Filebeat`). Подробнее — в [Логирование](../../logging/logging-interview.md).
 
@@ -1314,7 +1405,7 @@ curl -X POST http://localhost:8080/actuator/loggers/com.example \
 
 1. **BOM/Parent** — подключить `spring-boot-dependencies` или `spring-boot-starter-parent`
 2. **Зависимости** — заменить ручные зависимости на `spring-boot-starter-*`
-3. **Конфигурация** — перенести XML/Java-config в `application.yml`
+3. **Конфигурация.** Вынести значения настроек в `application.yml`. Существующие определения бинов и маршрутизацию оставить в Java-конфигурации или подключить XML через `@ImportResource`. После запуска заменить подходящие части автоконфигурацией по одной, проверяя поведение.
 4. **Главный класс** — создать `@SpringBootApplication` с `SpringApplication.run()`
 5. **Встроенный сервер** — убрать зависимость от внешнего сервера, использовать embedded `Tomcat`
 6. **Тесты** — мигрировать на `@SpringBootTest`
@@ -1340,7 +1431,9 @@ Spring AOT анализирует конфигурацию и подготавл
 ```text
 Spring Boot 3.5. Servlet-приложение с встроенным Tomcat.
 ApplicationRunner выполняет инициализацию в течение 30 секунд.
-Readiness Actuator включена. Других задержек и ошибок нет.
+Группа readiness Actuator экспонирована на основном HTTP-порту,
+запрос kubelet разрешён, маппинг статусов штатный. Других задержек,
+проверок в группе и ошибок нет.
 Во время работы runner проверьте, слушает ли сервер порт, опубликовано ли
 ApplicationReadyEvent и какое состояние readiness видит проверка.
 ```
@@ -1349,7 +1442,7 @@ ApplicationReadyEvent и какое состояние readiness видит пр
 
 `SpringApplication.run()` подготавливает `Environment`, создаёт контекст и загружает определения бинов. При обновлении контекста создаются необходимые бины и запускается встроенный сервер. Затем Boot публикует `ApplicationStartedEvent` и вызывает `ApplicationRunner` и `CommandLineRunner`. После них следует `ApplicationReadyEvent`, а за ним состояние readiness меняется на `ACCEPTING_TRAFFIC`.
 
-В заданном сценарии сервер уже слушает порт, пока runner выполняется. Событие `ApplicationReadyEvent` ещё не опубликовано, а readiness остаётся в состоянии `REFUSING_TRAFFIC`. При `SIGTERM` срабатывает штатное закрытие контекста с остановкой его lifecycle-компонентов.
+В заданном сценарии сервер уже слушает порт, пока runner выполняется. Событие `ApplicationReadyEvent` ещё не опубликовано, а readiness остаётся в состоянии `REFUSING_TRAFFIC`. Группа `readiness` возвращает `OUT_OF_SERVICE` с HTTP 503. Если `startupProbe` проверяет liveness на этом же порту, она уже может пройти, пока readiness удерживает трафик (Q24). [Группы Actuator и жизненный цикл](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes). При `SIGTERM` срабатывает штатное закрытие контекста с остановкой его lifecycle-компонентов.
 
 **Ключевые события (listeners):**
 
@@ -1450,9 +1543,11 @@ class UserRepositoryTest {
 ## Q37. (!) Как работает `@SpringBootTest` и какие режимы запуска контекста существуют?
 
 ```text
-Нужны четыре теста: MVC без сетевого сервера, настоящий HTTP
-на случайном порту, настоящий HTTP на заданном порту и контекст
-без веб-окружения. Какие режимы SpringBootTest подходят?
+Spring Boot 3.5, тестируется обычное Servlet-приложение со встроенным
+сервером. Нужны четыре теста: MVC без сетевого сервера, настоящий
+HTTP на порту от ОС, настоящий HTTP на заданном server.port=9191
+и контекст без веб-окружения. Пользовательских customizer порта
+и конфликтующих настроек нет. Какие режимы SpringBootTest подходят?
 ```
 
 `@SpringBootTest` загружает контекст выбранной конфигурации с учётом профилей, условий и тестовых подмен. Параметр `webEnvironment` определяет веб-окружение:
@@ -1460,9 +1555,11 @@ class UserRepositoryTest {
 | Режим | Описание |
 |-------|----------|
 | `MOCK` (по умолчанию) | Без запуска сервера. В зависимости от classpath загружает MVC, реактивный или обычный невеб-контекст |
-| `RANDOM_PORT` | Запускает реальный встроенный сервер на случайном порту |
-| `DEFINED_PORT` | Запускает сервер на порту из итогового `server.port` или на порту по умолчанию |
+| `RANDOM_PORT` | Запускает реальный встроенный сервер. Режим задаёт `server.port=0`, чтобы порт выделила ОС |
+| `DEFINED_PORT` | Запускает сервер. Сам режим не задаёт `server.port`, поэтому порт берётся из конфигурации или значения по умолчанию |
 | `NONE` | Загружает `ApplicationContext` без веб-окружения |
+
+С `DEFINED_PORT` и `server.port=0` порт тоже выделит ОС. Разница в том, кто задаёт `server.port=0`. В настоящем HTTP-тесте клиент и сервер работают в разных потоках. Транзакция тестового метода не откатывает изменения из отдельной транзакции серверного запроса. [WebEnvironment 3.5.16](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/test/context/SpringBootTest.WebEnvironment.html) · [Spring Boot Testing](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html).
 
 **Пример интеграционного теста с реальным портом:**
 
@@ -1502,11 +1599,14 @@ abstract class BaseIntegrationTest {
 ## Q38. (!) Как устроены `@ConditionalOnProperty`, `@ConditionalOnMissingBean` и другие условные аннотации?
 
 ```text
-В Boot 3.5 оба класса Redis доступны, app.cache.enabled=true,
-RedisAutoConfiguration предоставляет единственную RedisConnectionFactory.
-Сравните запуск без пользовательского CacheManager и запуск,
-при котором приложение уже объявило собственный CacheManager.
-Когда библиотека должна предоставить свой бин?
+Spring Boot 3.5. RedisConnectionFactory и RedisCacheManager есть в classpath,
+app.cache.enabled=true. Штатная RedisAutoConfiguration уже объявила
+единственного кандидата RedisConnectionFactory. Сравните два запуска:
+пользовательского CacheManager нет, либо приложение до автоимпорта
+объявило @Bean с возвращаемым типом CacheManager, autowireCandidate=true
+и defaultCandidate=true. Других поставщиков CacheManager, включая
+штатную CacheAutoConfiguration, в этой конфигурации нет.
+Как выразить условия регистрации менеджера библиотеки?
 ```
 
 Условные аннотации — механизм тонкой настройки автоконфигурации. Каждая реализует `Condition` и вычисляется во время загрузки контекста.
@@ -1514,7 +1614,7 @@ RedisAutoConfiguration предоставляет единственную Redis
 | Аннотация | Условие регистрации бина |
 |-----------|------------------------|
 | `@ConditionalOnProperty` | Свойство задано и/или имеет нужное значение |
-| `@ConditionalOnMissingBean` | Бин данного типа ещё не зарегистрирован |
+| `@ConditionalOnMissingBean` | Среди уже обработанных определений нет подходящего кандидата |
 | `@ConditionalOnBean` | Бин данного типа уже зарегистрирован |
 | `@ConditionalOnClass` | Класс присутствует в classpath |
 | `@ConditionalOnMissingClass` | Класс отсутствует в classpath |
@@ -1546,7 +1646,7 @@ public class RedisCacheAutoConfiguration {
 }
 ```
 
-Условия применяются в разных точках обработки конфигурации. `@ConditionalOnMissingBean` проверяет определения, обработанные к этому моменту. Если конфигурация зависит от бина другой автоконфигурации, задайте порядок через `@AutoConfigureAfter` и проверьте наличие подходящего кандидата. [Creating Your Own Auto-configuration](https://docs.spring.io/spring-boot/3.5/reference/features/developing-auto-configuration.html).
+Условия применяются в разных точках обработки конфигурации. `@ConditionalOnMissingBean` проверяет определения, обработанные к этому моменту. Если конфигурация зависит от бина другой автоконфигурации, задайте порядок через `@AutoConfigureAfter` и проверьте наличие подходящего кандидата. В Boot 3.5 при проверке по типу определения с `autowireCandidate=false` или `defaultCandidate=false` пропускаются (Q8). При `@EnableCaching` штатная `CacheAutoConfiguration` тоже может поставить менеджер, если выполнены её условия. Если библиотечный Redis-менеджер должен иметь приоритет над этим дефолтом, поместите свою конфигурацию после `RedisAutoConfiguration` и перед `CacheAutoConfiguration`. [CacheAutoConfiguration 3.5.16](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/autoconfigure/cache/CacheAutoConfiguration.html). [Creating Your Own Auto-configuration](https://docs.spring.io/spring-boot/3.5/reference/features/developing-auto-configuration.html).
 
 ## Q39. (!) Что такое AOT-обработка в Spring Boot 3.x?
 
@@ -1559,13 +1659,46 @@ public class RedisCacheAutoConfiguration {
 
 Spring AOT анализирует определения бинов при сборке и генерирует код регистрации и создания бинов, ресурсы и runtime hints. Это сокращает часть работы при запуске. Сгенерированные артефакты можно использовать на JVM, а при нативной сборке их использует GraalVM Native Image (Q34).
 
-```bash
-# Сгенерировать артефакты Spring AOT
-./gradlew processAot
+**Запуск на JVM с AOT.** В существующем Gradle-проекте с Boot 3.5.16 и плагином `java` примените `org.springframework.boot.aot`. Настройте имя архива, чтобы команда запуска соответствовала результату сборки.
 
-# Собрать нативный образ при подключённой поддержке GraalVM
-./gradlew nativeCompile
+```groovy
+apply plugin: 'org.springframework.boot.aot'
+
+tasks.named('bootJar') {
+    archiveFileName = 'app.jar'
+}
 ```
+
+```bash
+./gradlew bootJar
+java -Dspring.aot.enabled=true -jar build/libs/app.jar
+```
+
+В этой конфигурации `bootJar` включает результат `processAot`. При обычном запуске без флага JVM приложение по умолчанию не использует сгенерированный инициализатор. [AOT на JVM](https://docs.spring.io/spring-boot/3.5/reference/packaging/aot.html).
+
+**Нативный бинарник.** Подключите `org.graalvm.buildtools.native` версии `0.10.6` и настройте GraalVM с `native-image`. В этой ветке Gradle-плагин Boot применяет AOT автоматически. `./gradlew nativeCompile` собирает нативный бинарник. [Gradle AOT](https://docs.spring.io/spring-boot/3.5/gradle-plugin/aot.html).
+
+Смысл сгенерированного instance supplier виден на упрощённом фрагменте. Для фабричного метода или конструктора с параметрами Spring генерирует дополнительный код.
+
+```java
+RootBeanDefinition definition = new RootBeanDefinition(ReportService.class);
+definition.setInstanceSupplier(ReportService::new);
+beanFactory.registerBeanDefinition("reportService", definition);
+```
+
+Если код вызывает геттеры `ReportRow` через рефлексию и Spring не может вывести это требование, добавьте подсказку. `ReportRow` здесь уже объявленный прикладной тип. Класс регистратора подключите аннотацией `@ImportRuntimeHints(ReportHints.class)` на конфигурации.
+
+```java
+public final class ReportHints implements RuntimeHintsRegistrar {
+    @Override
+    public void registerHints(RuntimeHints hints, ClassLoader classLoader) {
+        hints.reflection().registerType(
+            ReportRow.class, MemberCategory.INVOKE_PUBLIC_METHODS);
+    }
+}
+```
+
+На JVM такой динамический вызов работает и без подсказки. В Native Image при отсутствии нужных метаданных операция может завершиться ошибкой, даже если код AOT-инициализации бинов собрался. [Spring Framework Runtime Hints](https://docs.spring.io/spring-framework/reference/core/aot.html).
 
 Условия и профили, влияющие на состав бинов, учитываются во время AOT-анализа. Обычные настройки значения свойств могут оставаться внешними, если они не меняют подготовленный состав бинов. Hints описывают динамические операции, например рефлексию и загрузку ресурсов в Native Image. Они не позволяют произвольно менять набор бинов на запуске. [Spring AOT](https://docs.spring.io/spring-framework/reference/core/aot.html).
 
@@ -1578,6 +1711,7 @@ interface ExternalApiClient {
     boolean ping();
 }
 
+// Boot 3.5. Группа health экспонирована и разрешено видеть компоненты.
 // В /actuator/health нужен компонент externalApi,
 // отражающий доступность API по результату ping().
 ```
@@ -1599,41 +1733,28 @@ public class ExternalApiHealthIndicator implements HealthIndicator {
     @Override
     public Health health() {
         try {
-            boolean reachable = client.ping();
-            if (reachable) {
-                return Health.up()
-                    .withDetail("url", client.getBaseUrl())
-                    .withDetail("responseTime", client.getLastResponseTimeMs() + "ms")
-                    .build();
-            }
-            return Health.down()
-                .withDetail("reason", "API не отвечает")
-                .build();
-        } catch (Exception e) {
-            return Health.down(e)
-                .withDetail("error", e.getMessage())
-                .build();
+            return client.ping() ? Health.up().build() : Health.down().build();
+        } catch (RuntimeException ex) {
+            return Health.down().build();
         }
     }
 }
 ```
 
-**Пример ответа `/actuator/health`**, когда политика отображения разрешает компоненты и детали.
+В `ExternalApiClient` задайте таймаут запроса. Пример ответа `/actuator/health` при успешном `ping()`, если остальные компоненты в состоянии `UP` и политика разрешает показывать компоненты.
 
 ```json
 {
   "status": "UP",
   "components": {
     "externalApi": {
-      "status": "UP",
-      "details": {
-        "url": "https://api.example.com",
-        "responseTime": "42ms"
-      }
+      "status": "UP"
     }
   }
 }
 ```
+
+Подробности вроде внутреннего URL и текста исключения включайте только после проверки политики доступа к диагностике.
 
 **Асинхронный / реактивный вариант (WebFlux):**
 
@@ -1806,10 +1927,11 @@ public class ActuatorSecurityConfig {
 ## Q43. (!) Что такое SSL Bundles в Spring Boot и зачем они нужны?
 
 ```text
-Spring Boot 3.5. Есть готовые PEM-сертификат и закрытый ключ.
-Нужно задать именованный набор материалов и применить его
-к встроенному серверу. Что понадобится для обновления файлов
-без перезапуска приложения?
+Spring Boot 3.5, встроенный Tomcat. Есть согласованная пара
+PEM-сертификата и закрытого ключа во внешних файлах.
+Нужно применить именованный набор к серверу и обновлять пару
+без перезапуска. Как настроить это и на каком соединении
+проверить, что сервер применил новый сертификат?
 ```
 
 SSL Bundles (`Spring Boot 3.1+`) — способ сгруппировать связанные TLS-материалы (keystore, truststore, сертификат, ключ) в именованный «бандл» и переиспользовать его и на сервере, и в клиентах, не дублируя конфигурацию.
@@ -1833,6 +1955,17 @@ spring:
 За бандлом стоит абстракция `SslBundle`, которая сама строит `KeyStore`/`KeyManager`/`SSLContext` — руками их создавать не нужно.
 
 В Boot 3.5 ротация требует `reload-on-update: true`, отслеживаемых файлов сертификата и ключа и поддержки обновления со стороны потребителя. Например, документация описывает поддержку для Tomcat и Netty. Ресурсы, упакованные в JAR, не подходят для обновления через замену файлов. [Spring Boot SSL Bundles](https://docs.spring.io/spring-boot/3.5/reference/features/ssl.html).
+
+**Ротация на встроенном Tomcat.** Для того же имени бандла используйте внешние файлы и включите `spring.ssl.bundle.pem.myservice.reload-on-update`:
+
+```properties
+spring.ssl.bundle.pem.myservice.reload-on-update=true
+spring.ssl.bundle.pem.myservice.keystore.certificate=file:/etc/orders/tls/cert.pem
+spring.ssl.bundle.pem.myservice.keystore.private-key=file:/etc/orders/tls/key.pem
+server.ssl.bundle=myservice
+```
+
+Обновите согласованную пару файлов и дождитесь её применения сервером. Проверьте сертификат при новом полном TLS-рукопожатии без возобновления сессии. Уже открытое соединение новый handshake не выполняет. Клиентский SSL-контекст и доверенные сертификаты на стороне клиента обновляются по правилам самого клиента.
 
 Для JKS и PKCS12 используется `spring.ssl.bundle.jks.*`, для PEM — `spring.ssl.bundle.pem.*`. Проверяйте возможности выбранного потребителя при подключении и ротации.
 
