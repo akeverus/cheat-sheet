@@ -588,7 +588,8 @@ void upsertProduct(@Param("sku") String sku,
 Для проверки наличия связи используйте `IN` или `EXISTS`. При сравнении по равенству в `WHERE` оба оставляют строку с совпадением. Они сохраняют повторы из левого набора, но повторяющиеся совпадения справа не добавляют строк. `INNER JOIN` выдаёт строку для каждой совпавшей пары, даже если в `SELECT` указаны только столбцы слева.
 
 ```sql
--- orders.customer_id содержит 1 и 2, vip_customers.id содержит 1, 1 и NULL.
+-- В orders ровно два заказа: один с customer_id = 1, другой с customer_id = 2.
+-- В vip_customers ровно три строки: id равен 1, 1 и NULL.
 SELECT * FROM orders WHERE customer_id IN (1, 2, 3);
 SELECT * FROM orders WHERE customer_id IN (SELECT id FROM vip_customers);
 
@@ -1163,12 +1164,13 @@ FROM orders WHERE customer_id = 42 AND status = 'ACTIVE';
 -- PostgreSQL 19. users.name имеет тип text. Сначала есть только B-tree по name.
 -- Сравните план до и после CREATE INDEX при разных долях совпадений.
 -- Доля = число совпадений / число всех видимых строк users.
--- Для пустой таблицы доля не определена.
 SELECT * FROM users WHERE UPPER(name) = 'ИВАНОВ';
 
 -- Как изменятся доступные пути поиска для того же SELECT после создания индекса?
 CREATE INDEX idx_users_name_upper ON users (UPPER(name));
 ```
+
+В пустой таблице совпадений и видимых строк по нулю. Доля `0/0` не определена.
 
 В MySQL 8.4 для функциональной части ключа нужны двойные скобки: `CREATE INDEX idx_users_name_upper ON users ((UPPER(name)))`. Сверяйте выражение и collation с условием. Дополнительные индексы занимают место и увеличивают стоимость операций записи, когда затронуты их ключи; добавляйте их по измеренному профилю запросов. [PostgreSQL: использование индекса](https://www.postgresql.org/docs/18/indexes-examine.html), [индексы по выражениям](https://www.postgresql.org/docs/18/indexes-expressional.html), [типы индексов](https://www.postgresql.org/docs/18/indexes-types.html), [pg_trgm](https://www.postgresql.org/docs/18/pgtrgm.html); [MySQL: range optimization](https://dev.mysql.com/doc/refman/8.4/en/range-optimization.html), [functional key parts](https://dev.mysql.com/doc/refman/8.4/en/create-index.html).
 
@@ -1388,7 +1390,8 @@ SELECT * FROM orders WHERE id > 148327 ORDER BY id LIMIT 20;
 ```java
 // Hibernate ORM 7.4. Контекст открыт, кэш L2 выключен, batch fetching выключен.
 // findAll() загружает N заказов одним SELECT, без загрузки клиентов.
-// Каждый заказ ссылается через LAZY @ManyToOne на своего клиента.
+// Связь с клиентом объявлена как LAZY @ManyToOne.
+// Для всех N заказов customer_id заданы и попарно различны.
 // Клиенты ещё не загружены. Имя требует инициализации ссылки.
 List<Order> orders = orderRepository.findAll();
 for (Order order : orders) {
@@ -1514,7 +1517,7 @@ public class Employee {
 }
 ```
 
-> **Важно**: JPA-аннотации создают индексы только при `ddl-auto = create/update`. В продакшене индексы управляются через миграции (`Flyway` / `Liquibase`):
+> **Важно**: `@Index` описывает индекс для генерации схемы. Индекс создаётся, когда провайдер выполняет соответствующий DDL, например в режимах `create` и `create-drop` в Hibernate. В продакшене индексы управляются через миграции (`Flyway` / `Liquibase`):
 
 ```sql
 -- Flyway-миграция:
