@@ -392,8 +392,8 @@ flyway {
 ## Q8. (!) Что такое Flyway Callbacks и для чего они используются?
 
 ```text
-Flyway 10.15. Один вызов migrate применяет V1 и V2, следующий вызов на той же БД не находит новых миграций.
-Нужно логировать начало прогона и успешную обработку каждого файла.
+Flyway 10.15.0, JDBC. Первый migrate выполняет SQL файлов V1 и V2, второй не находит новых миграций.
+Оба вызова успешны. Нужны записи о начале каждой миграционной фазы и о завершении SQL каждого файла без ошибки.
 ```
 
 **Callbacks** — это хуки, которые `Flyway` вызывает на определённых этапах жизненного цикла миграции (до/после `migrate`, до/после каждого файла, при ошибке и т.д.). Они нужны для логики, которую неудобно или неправильно держать в самих миграциях, — сквозных задач вроде аудита или подготовки окружения.
@@ -403,10 +403,10 @@ Flyway 10.15. Один вызов migrate применяет V1 и V2, след�
 | Callback | Когда вызывается |
 |----------|-----------------|
 | `beforeMigrate` | Перед началом миграции |
-| `afterMigrate` | После успешной миграции |
+| `afterMigrate` | В конце успешной миграционной фазы, в том числе без новых файлов |
 | `afterMigrateError` | После ошибки миграции |
 | `beforeEachMigrate` | Перед каждым отдельным файлом |
-| `afterEachMigrate` | После каждого файла |
+| `afterEachMigrate` | После успешного выполнения SQL файла, до записи успеха в историю |
 | `beforeValidate` | Перед валидацией |
 | `beforeClean` / `afterClean` | До/после clean |
 
@@ -428,7 +428,7 @@ public class FlywayCallbackLogger implements Callback {
 
     @Override
     public boolean supports(Event event, Context context) {
-        return event == Event.AFTER_MIGRATE;
+        return event == Event.BEFORE_MIGRATE || event == Event.AFTER_EACH_MIGRATE;
     }
 
     @Override
@@ -438,8 +438,10 @@ public class FlywayCallbackLogger implements Callback {
 
     @Override
     public void handle(Event event, Context context) {
-        System.getLogger(getClass().getName()).log(
-            System.Logger.Level.INFO, "Команда migrate завершилась успешно");
+        String message = event == Event.BEFORE_MIGRATE
+            ? "Начало миграционной фазы"
+            : "SQL выполнен для " + context.getMigrationInfo().getScript();
+        System.getLogger(getClass().getName()).log(System.Logger.Level.INFO, message);
     }
 
     @Override
@@ -449,7 +451,9 @@ public class FlywayCallbackLogger implements Callback {
 }
 ```
 
-**Сценарии применения:** логирование и метрики прогона, проверка предусловий до старта (нужное расширение, права), загрузка справочных данных и выдача прав доступа после накатывания. Ключевое отличие от миграций: callbacks не учитываются как отдельные версионные миграции. `afterMigrate` относится к успеху команды и может сработать без pending-миграций. Для событий отдельного файла используйте `beforeEachMigrate` и `afterEachMigrate`, где контекст связан с конкретной миграцией.
+Логгер запишет начало, V1 и V2 в первом прогоне и только начало во втором. Событие `afterMigrate` возникает в обоих прогонах, но этот логгер на него не подписан.
+
+Callbacks удобны для аудита, проверки расширений и прав. Flyway не регистрирует их как отдельные версии. Сообщение о выполнении SQL может сохраниться и при последующем откате транзакции. Для учёта зафиксированных изменений сверяйте историю, а результат вызова `migrate()` регистрируйте на стороне вызывающего кода. Пример сбоя разобран в Q38.
 
 ## Q9. Что такое placeholders в Flyway?
 
@@ -940,7 +944,7 @@ Liquibase 4.33. В changelog есть общий changeset без меток, se
     </insert>
 </changeSet>
 
-<!-- Выполнится в dev и staging -->
+<!-- При заданном фильтре подходит для dev или staging. Без фильтра тоже допускается. -->
 <changeSet id="011" author="sergey" context="dev or staging">
     <sql>INSERT INTO config (key, value) VALUES ('debug', 'true');</sql>
 </changeSet>
@@ -977,6 +981,8 @@ spring:
 # Выбрать feature-123 вместе с общими changeset-ами без labels
 liquibase update --label-filter=feature-123 --changelog-file=changelog.xml
 ```
+
+В примере проходят общий changeset без меток и изменение с `feature-123`. Для seed не совпал контекст. Если добавить четвёртый changeset только с `labels="feature-456"`, фильтр `feature-123` его исключит. Пустой список меток и другая непустая метка дают разные результаты.
 
 | Аспект | Contexts | Labels |
 |--------|----------|--------|
@@ -1077,10 +1083,10 @@ liquibase diff-changelog \
 
 ```text
 Spring Boot 3.5, JDBC и JPA, один основной DataSource для PostgreSQL 16. В двух независимых прогонах подключён ровно один инструмент: Flyway с PostgreSQL-модулем либо liquibase-core.
-Пользовательских бинов и отдельного URL для миграций нет, автоматическая инициализация включена.
+Пользовательских бинов и отдельного URL для миграций нет, автоматическая инициализация включена. В обоих прогонах spring.jpa.defer-datasource-initialization=false.
 ```
 
-Spring Boot 3.5 запускает миграции при старте, если есть нужные зависимости, подходящий DataSource или отдельное подключение инструмента и автоконфигурация включена. В типовой конфигурации Boot связывает миграционный инициализатор с зависимыми бинами JPA.
+Spring Boot 3.5 запускает миграции при старте, если есть нужные зависимости, подходящий DataSource или отдельное подключение инструмента и автоконфигурация включена. При `spring.jpa.defer-datasource-initialization=false` Boot обнаруживает `EntityManagerFactory` как потребителя инициализации БД. При `true` этот механизм исключает его из списка зависимых бинов. Для такого запуска проверьте порядок отдельно.
 
 В зависимостях примера версии предоставляет BOM Spring Boot 3.5. Проверьте фактические версии инструментов в конкретной сборке.
 
@@ -1206,6 +1212,20 @@ public class MultiDatabaseFlywayConfig {
     }
 }
 ```
+
+Если пользовательский бин читает обе БД при создании, укажите зависимость от обоих инициализаторов. Например, метод в той же конфигурации создаёт сервис сверки. Имена в `@DependsOn` совпадают с именами методов `@Bean` выше.
+
+```java
+@Bean
+@DependsOn({"primaryFlywayInitializer", "secondaryFlywayInitializer"})
+ReconciliationService reconciliationService(
+        @Qualifier("primaryDataSource") DataSource primary,
+        @Qualifier("secondaryDataSource") DataSource secondary) {
+    return new ReconciliationService(primary, secondary);
+}
+```
+
+Если второй инициализатор завершится ошибкой, Spring не создаст сервис. Первая БД при этом уже может быть обновлена. В варианте с Liquibase используйте имена `primaryLiquibase` и `secondaryLiquibase`.
 
 Структура директорий:
 
@@ -1435,6 +1455,8 @@ public class TenantMigrationRunner {
 }
 ```
 
+Цикл показывает выбор схемы и останавливается при первом исключении. Если A обновлена, а `migrate()` для B выбросил исключение, до C цикл не дойдёт. Для независимого запуска фиксируйте результат каждой цели, обрабатывайте ошибку внутри итерации и продолжайте со следующей схемой. Открывайте трафик только после проверки требуемой версии в журнале конкретного тенанта. Различайте ошибку B и отсутствие попытки для C.
+
 ### Подход 2: Database-per-tenant
 
 ```java
@@ -1610,11 +1632,12 @@ flyway undo  # откатывает последнюю применённую в
 ## Q32. Как в Liquibase работает `tagDatabase` и rollback по тегу?
 
 ```text
-Liquibase 4.33. Стенд A: был выполнен changeset 010, затем CLI tag --tag=v2. Стенд B: после 010 применён отдельный changeset tagDatabase с тегом v2.
-После тега на обоих стендах применён обратимый 011. Что происходит при rollback --tag=v2?
+Liquibase Community 4.33.0. На каждом стенде тег v2 встречается один раз. Сначала применён changeset 010.
+На A вызвали CLI tag --tag=v2 без добавления новой строки. На B применили отдельный changeset tagDatabase с tag="v2" и keepTagOnRollback=false.
+Затем на обоих стендах применили обратимый 011. Какие строки останутся в DATABASECHANGELOG после успешного rollback --tag=v2?
 ```
 
-**Теги** — это именованные закладки в истории миграций. Вы помечаете тегом текущее состояние БД (обычно перед релизом), а потом одной командой откатываете базу ровно к этой точке. Это превращает rollback из «посчитай, сколько changeset-ов отменить» в «верни базу к состоянию before-v3.0.0».
+Тег задаёт границу в истории изменений. Чтобы предсказать результат отката, найдите строку с этим тегом и определите, как она появилась. Сам тег не хранит копию данных.
 
 ### Создание тега
 
@@ -1622,25 +1645,33 @@ Liquibase 4.33. Стенд A: был выполнен changeset 010, затем 
 
 ```xml
 <!-- Добавляется в конец changelog перед релизом -->
-<changeSet id="tag-v2.0.0" author="sergey" runAlways="false">
-    <tagDatabase tag="v2.0.0"/>
+<changeSet id="tag-v2" author="sergey" runAlways="false">
+    <tagDatabase tag="v2" keepTagOnRollback="false"/>
 </changeSet>
 ```
 
 **Через CLI** (внешняя пометка):
 
 ```bash
-liquibase tag --tag=v2.0.0
+liquibase tag --tag=v2
 # Помечает последний выполненный changeset в DATABASECHANGELOG.TAG
 ```
 
 ### Rollback по тегу
 
-В обоих сценариях исчезает строка 011 и отменяется её изменение. Если тег поставлен CLI, строка 010 с тегом остаётся. Если тег создан отдельным changeset с `tagDatabase`, строка этого changeset также удаляется, а строка 010 сохраняется. Это удобно проверять запросом к `DATABASECHANGELOG` до и после отката.
+На обоих стендах Liquibase отменит 011 и удалит его запись. На A метка стоит на строке 010. Эта строка останется вместе с `v2`. На B при `keepTagOnRollback=false` исчезнет отдельная строка `tag-v2`, останется 010 без тега.
+
+Если изначально задать на B `keepTagOnRollback=true`, после того же отката останутся и 010, и `tag-v2` с меткой. Проверяйте это на отдельном стенде с исходной настройкой. Для сравнения выполните запрос до и после отката.
+
+```sql
+SELECT ID, TAG FROM DATABASECHANGELOG
+WHERE ID IN ('010', 'tag-v2', '011')
+ORDER BY ORDEREXECUTED;
+```
 
 ```bash
-liquibase rollback-sql --tag=v2.0.0 --changelog-file=changelog.xml
-liquibase rollback --tag=v2.0.0 --changelog-file=changelog.xml
+liquibase rollback-sql --tag=v2 --changelog-file=changelog.xml
+liquibase rollback --tag=v2 --changelog-file=changelog.xml
 ```
 
 [Liquibase 4.33, rollback и происхождение тега](https://docs.liquibase.com/oss/reference-guide-4-33/init-update-and-rollback-commands/rollback)
@@ -1705,7 +1736,7 @@ src/main/resources/
         001-create-users.xml
         002-add-orders.xml
       seed/
-        test-data.xml             # только для test-контекста
+        test-data.xml             # changeset с context="@dev"
 ```
 
 Если repeatable лежат отдельно, добавьте `classpath:db/repeatable` в locations вместе с `classpath:db/migration`.
@@ -1715,15 +1746,15 @@ src/main/resources/
 1. **Одна цель** — каждая миграция делает одно логическое изменение
 2. **Маленький размер** — меньше риск при откате, легче ревью
 3. **Описательное имя** — `V5__add_index_on_users_email.sql`, не `V5__fix.sql`
-4. **Без данных приложения в schema-миграциях** — для seed-данных отдельный механизм (Liquibase context=dev или отдельный Flyway location)
+4. **Тестовые данные** вынесите в отдельный набор миграций. Для Liquibase задайте `context="@dev"` и передавайте `--context-filter=dev` только на dev. Обычный `context="dev"` допускает запуск без фильтра. Для Flyway исключите тестовый каталог из production locations.
 5. **Комментарии** — объясняйте «почему», не «что» (SQL и так покажет «что»)
 6. **Ревью миграций** — обязательный code review, особенно для production
 
 ## Q34. Как обеспечить идемпотентность и атомарность миграций?
 
 ```text
-PostgreSQL 16. В одном прогоне нужно повторно добавить колонку, которая могла остаться от предыдущей попытки. Известно только её имя.
-В другом прогоне две совместимые DDL-команды должны пройти в одной транзакции или обе отмениться.
+PostgreSQL 16. Ожидается public.users.phone типа varchar(20) с допустимым NULL. После прошлой попытки известно только имя существующей колонки.
+Отдельная задача для непустой orders без status. Добавление status и установка NOT NULL должны либо зафиксироваться вместе, либо обе отмениться.
 ```
 
 **Идемпотентность** — повторный запуск миграции не ломается и не меняет результат. Это страховка на случай, когда миграция могла частично примениться (сбой на non-transactional СУБД) или прогоняется повторно в CI. Достигается через `IF EXISTS`/`IF NOT EXISTS` в SQL или preconditions в `Liquibase`.
@@ -1741,7 +1772,7 @@ ALTER TABLE users ADD COLUMN ...;  -- упадёт если колонка уж�
 ```
 
 ```xml
-<!-- Liquibase: precondition делает changeset идемпотентным -->
+<!-- Это условие проверяет только наличие колонки. -->
 <changeSet id="add-phone" author="sergey">
     <preConditions onFail="MARK_RAN">
         <not><columnExists tableName="users" columnName="phone"/></not>
@@ -1752,9 +1783,26 @@ ALTER TABLE users ADD COLUMN ...;  -- упадёт если колонка уж�
 </changeSet>
 ```
 
-Проверка имени не подтверждает тип или свойства существующего объекта. Если `phone` существует с типом INTEGER, `IF NOT EXISTS` сохранит этот тип, а `MARK_RAN` запишет changeset без изменения схемы. Проверьте ожидаемое определение, прежде чем считать эти исходы успешными.
+Если `phone` имеет тип `integer`, то `IF NOT EXISTS` сохранит его, а `MARK_RAN` отметит changeset выполненным без исправления схемы. Проверьте каталог от имени владельца таблицы.
 
-**Атомарность** — либо вся миграция применяется целиком, либо не применяется ничего. На транзакционных СУБД это даёт сама транзакция; задача инженера — сгруппировать в одну миграцию только то, что действительно должно быть неделимым:
+```sql
+SELECT data_type, character_maximum_length, is_nullable
+FROM information_schema.columns
+WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'phone';
+```
+
+Ожидается одна строка `character varying, 20, YES`. При `integer` остановите прогон и согласуйте преобразование данных. Когда колонка действительно отсутствует, её можно создать. Если два процесса могут менять схему, сериализуйте проверку и DDL.
+
+**Атомарность** проверяют на сбое. В отдельной сессии PostgreSQL выполните команды по очереди на тестовой таблице `orders` хотя бы с одной строкой. После ошибки отправьте `ROLLBACK`.
+
+```sql
+BEGIN;
+ALTER TABLE orders ADD COLUMN status varchar(50);
+ALTER TABLE orders ALTER COLUMN status SET NOT NULL;
+ROLLBACK;
+```
+
+У существующих строк значение `NULL`, поэтому второй `ALTER` завершится ошибкой. После отката не будет и новой колонки. При отдельном коммите первого шага она бы осталась. Для успешного варианта на небольшой таблице заполните значения между двумя DDL в той же транзакции.
 
 ```sql
 -- Группируйте логически связанные DDL в одну транзакцию (PostgreSQL поддерживает)
@@ -1875,7 +1923,7 @@ spec:
             name: flyway-migrations
 ```
 
-Секрет `flyway-db-credentials` предоставляет `FLYWAY_USER` и `FLYWAY_PASSWORD`. Оба примера используют один набор скриптов из ConfigMap.
+Секрет `flyway-db-credentials` предоставляет `FLYWAY_USER` и `FLYWAY_PASSWORD`. В этом варианте init-контейнер получает SQL из ConfigMap `flyway-migrations`. Перед созданием Pod подготовьте оба ресурса и проверьте версию SQL.
 
 **Плюсы init container:** простота, миграции всегда запускаются перед приложением.
 **Минусы:** init-контейнер запускается для каждого Pod, включая пересозданные. Flyway JDBC для PostgreSQL сериализует конкурирующее применение к общему журналу через блокировку. Ожидание этой блокировки задерживает готовность Pod.
@@ -1894,21 +1942,18 @@ spec:
       restartPolicy: OnFailure
       containers:
         - name: flyway
-          image: flyway/flyway:10-alpine
+          image: registry.example.org/demo/migrations:1.2.0
           args: ["-url=jdbc:postgresql://postgres:5432/mydb", "-schemas=public", "migrate"]
           envFrom:
             - secretRef:
                 name: flyway-db-credentials
-          volumeMounts:
-            - name: migrations
-              mountPath: /flyway/sql
-      volumes:
-        - name: migrations
-          configMap:
-            name: flyway-migrations
 ```
 
+В учебном примере CI заранее собирает образ с Flyway 10.15.0, драйвером PostgreSQL и SQL релиза 1.2.0 в `/flyway/sql`. Тег в реестре неизменяемый. В образе сохранена точка входа Flyway. Инфраструктурная команда до установки chart готовит БД, сетевой доступ, имя `postgres` и Secret в namespace Job.
+
 Job допускает повторные запуски процесса, включая повтор после сбоя Pod. Сохраняйте одинаковые настройки истории и безопасный повтор. Порядок выкладки задаёт оркестратор, например Argo CD Sync Waves или Helm hooks `pre-upgrade`. Сам объект Job не устанавливает зависимость для Deployment. [Kubernetes Jobs](https://kubernetes.io/docs/concepts/workloads/controllers/job/)
+
+Для Helm добавьте аннотации к `metadata` этой Job. При `pre-install` Helm ждёт окончания Job до создания обычных ресурсов chart. Если Secret объявлен только среди этих ресурсов, контейнер не стартует. При `pre-upgrade` ConfigMap от предыдущего релиза ещё может содержать старые скрипты. Образ с SQL текущего релиза устраняет эту зависимость. [Helm, Chart Hooks](https://helm.sh/docs/topics/charts_hooks/)
 
 **Helm hook для миграций:**
 ```yaml
@@ -1953,8 +1998,9 @@ stages:
 ## Q38. Как работают Flyway Callbacks — beforeMigrate, afterMigrate и другие хуки?
 
 ```text
-Flyway 10.15, JDBC. Вызов A применил два файла, B успешно завершился без pending, C остановился на ошибке V3.
-Нужно выбрать события для метрики успешных вызовов, успешных применений отдельных миграций и ошибок.
+Flyway 10.15.0, JDBC, PostgreSQL 16, group=false. Все файлы транзакционные. Валидация проходит, callbacks не выбрасывают исключений.
+A успешно выполняет V1 и V2, B успешно завершается без новых файлов, C получает ошибку SQL в единственном новом файле V3.
+Какие события считать для успешного завершения миграционной фазы, выполнения SQL файла без ошибки и ошибки фазы?
 ```
 
 **Flyway Callbacks** выполняют SQL или Java-код на определённых этапах прогона миграций. Удобно понимать их как набор именованных точек: SQL-callback — это просто файл, чьё имя совпадает с событием (`beforeMigrate.sql`, `afterMigrate.sql`), а Java-callback реализует `supports()` для выбора нужного события. Применяют их для сквозных задач: аудита, управления соединением и сессией, подготовки seed-данных.
@@ -1962,25 +2008,26 @@ Flyway 10.15, JDBC. Вызов A применил два файла, B успе�
 ### Именование callback-файлов
 
 ```
-beforeMigrate.sql          — перед запуском migrate
-afterMigrate.sql           — после успешного migrate
-afterMigrateError.sql      — если migrate завершился с ошибкой
-beforeEachMigrate.sql      — перед каждым отдельным скриптом
-afterEachMigrate.sql       — после каждого отдельного скрипта
-afterEachMigrateError.sql  — если отдельный скрипт упал
-beforeValidate.sql         — перед validate
-afterValidate.sql          — после validate
-beforeClean.sql            — перед clean (опасная команда!)
-afterRepair.sql            — после repair
+beforeMigrate.sql          начало миграционной фазы
+afterMigrate.sql           успешное завершение фазы, включая пустой прогон
+afterMigrateError.sql      ошибка в ходе миграционной фазы
+beforeEachMigrate.sql      перед выполнением файла
+afterEachMigrate.sql       SQL файла выполнен без ошибки
+afterEachMigrateError.sql  ошибка выполнения файла
+beforeValidate.sql         перед validate
+afterValidate.sql          после validate
+beforeClean.sql            перед clean
+afterRepair.sql           после repair
+
 ```
 
 ### Пример SQL-callback
 
-Отдельный SQL callback после успешной команды пишет строку в заранее созданную таблицу аудита. Он подходит и для успешного пустого прогона. Первая установка схемы должна учитывать зависимость от этой таблицы.
+SQL callback при достижении `afterMigrate` пишет строку в заранее созданную таблицу аудита. Он подходит и для успешного пустого прогона. Первая установка схемы должна учитывать зависимость от этой таблицы.
 
 ```sql
 -- afterMigrate.sql
-INSERT INTO migration_audit(run_at, status) VALUES (CURRENT_TIMESTAMP, 'SUCCESS');
+INSERT INTO migration_audit(run_at, status) VALUES (CURRENT_TIMESTAMP, 'AFTER_MIGRATE');
 ```
 
 ### Java Callback
@@ -2000,7 +2047,7 @@ public class AuditCallback implements Callback {
     @Override
     public void handle(Event event, Context context) {
         System.getLogger(getClass().getName()).log(
-            System.Logger.Level.INFO, "Команда migrate завершилась успешно");
+            System.Logger.Level.INFO, "Получено событие afterMigrate");
     }
 
     @Override
@@ -2016,7 +2063,13 @@ public FlywayConfigurationCustomizer flywayCustomizer() {
 }
 ```
 
-**Важно:** callbacks не версионируются (не попадают в `flyway_schema_history`) и выполняются при соответствующем событии. `afterMigrateApplied` требует, чтобы успешный вызов применил хотя бы одну миграцию. У `afterMigrate` такого условия нет. `afterEachMigrate` относится к успеху отдельной миграции, даже если более поздний шаг того же прогона завершится ошибкой. [Redgate, события callback](https://documentation.red-gate.com/flyway/reference/callback-events)
+В A обработчик получит два `afterEachMigrate`, один `afterMigrateApplied` и один `afterMigrate`. В B из этих трёх событий будет только `afterMigrate`. В C ошибка SQL вызовет `afterEachMigrateError` для V3 и `afterMigrateError` для фазы. Если считать только ошибки файлов, можно пропустить сбой вне исполнения SQL.
+
+**Что именно измерено.** В Flyway 10.15.0 событие `afterEachMigrate` следует за выполнением SQL, но предшествует записи успеха в историю и коммиту. Например, если изменить условия и после `INSERT` в обработчике увеличить внешний счётчик и выбросить исключение, значение счётчика вырастет. В PostgreSQL транзакция откатится даже при `group=false`. В таблице не будет вставленной строки. Назовите такую метрику `migration_sql_completed_total`.
+
+Для результата API оберните вызов `migrate()` во внешний обработчик. После нормального возврата учитывайте успешный вызов и `MigrateResult.migrationsExecuted`. При исключении регистрируйте ошибку вызова, включая ошибку валидации до начала миграционной фазы. Если V1 успела зафиксироваться отдельно до сбоя V2, сверяйте историю до и после прогона. Сами callbacks отдельных версий в журнале не создают.
+
+[Flyway 10.15.0, порядок событий и записи истории](https://github.com/flyway/flyway/blob/flyway-10.15.0/flyway-core/src/main/java/org/flywaydb/core/internal/command/DbMigrate.java) · [Redgate, события callback](https://documentation.red-gate.com/flyway/reference/callback-events)
 
 ---
 
@@ -2053,8 +2106,9 @@ ALTER TABLE users DROP COLUMN user_name;
 ## Q40. Стратегии rollback в Flyway и Liquibase — undo-скрипты и команда rollback
 
 ```text
-Flyway Teams: V2 и V3 успешно применены, U3 есть, U2 отсутствует. Liquibase 4.33 Community: после тега применены декларативный addColumn и formatted SQL без --rollback.
-Команда хочет оценить, до какой точки можно откатиться и что нужно проверить до запуска.
+Две независимые БД PostgreSQL 16. Flyway Teams 10.15.0 применил V2, затем V3. Других миграций нет. U3 проверен, U2 отсутствует. Вызывают undo без target и cherryPick.
+В Liquibase Community 4.33.0 после уникального тега release-1.1 применили сначала addColumn, затем formatted SQL с UPDATE без --rollback. Планируют rollback до тега.
+Какие изменения можно отменить этими командами и что проверить заранее?
 ```
 
 Главное различие здесь принципиальное: у `Liquibase` rollback встроен в OSS, а у `Flyway` бесплатной версии его нет вовсе — откат реализуется обходными путями.
@@ -2075,6 +2129,8 @@ CREATE INDEX CONCURRENTLY idx_users_email ON users(email);
 -- U3__add_index.sql
 DROP INDEX IF EXISTS idx_users_email;
 ```
+
+В примере V3 выполняется вне транзакции с настройкой блокировки из Q42. Для обычного `DROP INDEX` в U3 выделено окно, допускающее `ACCESS EXCLUSIVE` на таблице. Если останавливать записи нельзя, для обычного индекса без ограничений на непартиционированной таблице рассмотрите отдельный `DROP INDEX CONCURRENTLY` вне транзакции. [PostgreSQL 16, DROP INDEX](https://www.postgresql.org/docs/16/sql-dropindex.html)
 
 **В OSS Flyway** стратегии rollback:
 1. **Forward-only** — создать новую миграцию, которая отменяет изменения
@@ -2109,15 +2165,19 @@ liquibase rollback-count-sql --count=3 --changelog-file=changelog.xml
 </changeSet>
 ```
 
-В показанном сценарии Flyway может отменить V3, но без U2 не отменит V2. Liquibase встретит SQL changeset без обратной команды при проходе к тегу. Сначала проверьте полный план через `rollback-sql`. Обратный DDL не восстанавливает произвольные данные, удалённые после применения.
+**Порядок определяет границу отката.** Последней применена V3. Обычный `undo` выполнит U3 и оставит V2. Для следующей отмены нет U2. Если независимая V2 попала в историю после V3 с `outOfOrder=true`, первым кандидатом стала бы V2. Без U2 обычный `undo` не перейдёт к U3. Сверяйте `installed_rank`. [Redgate, Undo](https://documentation.red-gate.com/flyway/reference/commands/undo)
+
+Liquibase пойдёт от последнего changeset к тегу. В заданном порядке он сразу встретит `UPDATE` без обратной команды. Колонка останется. Если поменять независимые шаги местами, Liquibase может успеть удалить колонку и зафиксировать этот откат до ошибки на `UPDATE`. После остановки проверьте схему и `DATABASECHANGELOG`.
+
+Сначала запустите `liquibase rollback-sql --tag=release-1.1 --changelog-file=changelog.xml`. Просмотр позволяет обнаружить отсутствие обратной команды без применения отката. Даже успешно сформированный SQL не гарантирует доступность блокировок и восстановление прежних значений. Проверьте результат на копии данных.
 
 ---
 
 ## Q41. Как использовать Testcontainers для интеграционного тестирования миграций?
 
 ```text
-Spring Boot 3.5 и PostgreSQL 16 в тестах. Flyway запускается при старте контекста. Требуется подтвердить точный набор версий, итоговую схему и отсутствие новых выполнений при повторном migrate с теми же файлами.
-Никаких callbacks и изменяемых repeatable в фикстуре нет.
+Spring Boot 3.5, Flyway при старте контекста, чистая PostgreSQL 16. V1 создаёт таблицу public.users, V2 добавляет nullable-колонку phone типа varchar(20).
+Других миграций и callbacks нет. Нужно подтвердить точный набор версий, свойства таблицы и колонки и отсутствие новых выполнений при повторном migrate с теми же файлами.
 ```
 
 **Testcontainers** поднимает реальную СУБД в Docker прямо во время тестов. Это снимает главный риск тестирования миграций на встроенной H2: H2 прощает то, что отвергнет PostgreSQL (другой синтаксис, типы, поведение), и зелёные тесты на H2 ничего не гарантируют для прода. Контейнер проверяет конкретную версию СУБД, SQL и фикстуру. Боевые объёмы, настройки и одновременный трафик проверяют отдельно.
@@ -2172,13 +2232,26 @@ class FlywayMigrationTest {
 
     @Test
     void schemaContainsExpectedTables() throws Exception {
-        try (var conn = dataSource.getConnection();
-             var rs = conn.getMetaData().getTables(null, "public", "users", null)) {
-            assertThat(rs.next()).isTrue();
+        try (var conn = dataSource.getConnection()) {
+            var meta = conn.getMetaData();
+            try (var tables = meta.getTables(null, "public", "users", new String[]{"TABLE"})) {
+                assertThat(tables.next()).isTrue();
+                assertThat(tables.getString("TABLE_TYPE")).isEqualTo("TABLE");
+                assertThat(tables.next()).isFalse();
+            }
+            try (var col = meta.getColumns(null, "public", "users", "phone")) {
+                assertThat(col.next()).isTrue();
+                assertThat(col.getInt("DATA_TYPE")).isEqualTo(java.sql.Types.VARCHAR);
+                assertThat(col.getInt("COLUMN_SIZE")).isEqualTo(20);
+                assertThat(col.getInt("NULLABLE")).isEqualTo(java.sql.DatabaseMetaData.columnNullable);
+                assertThat(col.next()).isFalse();
+            }
         }
     }
 }
 ```
+
+Для отрицательной проверки на новой пустой БД замените в тестовой V2 тип на `integer`. История по-прежнему покажет две успешные версии, а проверка `DATA_TYPE` обнаружит расхождение. Если V2 вообще не создаёт `phone`, первый `col.next()` вернёт `false`. [JDBC, DatabaseMetaData](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/DatabaseMetaData.html)
 
 ### Тест "чистой миграции" с проверкой idempotency
 
