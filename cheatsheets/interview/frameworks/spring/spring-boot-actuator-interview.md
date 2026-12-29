@@ -136,12 +136,24 @@ updated: "2026-10-05"
 ## Q2. Как подключить Actuator к проекту?
 
 ```text
-Проект на Spring Boot 3.5 уже использует starter-web.
-Actuator в зависимостях отсутствует. Настройки Actuator остаются стандартными. Нужен стандартный эндпоинт проверки
-состояния приложения. В проектах используются Gradle или Maven.
+Сервис на Spring Boot 3.5.16 со starter-web и starter-actuator уже работает
+по HTTP на localhost:8080. Контекстный путь пустой, отдельного management-порта
+нет. Настройки Actuator стандартные, переопределений маршрутов нет.
+Встроенный HTTP endpoint проверки состояния уже экспонирован, клиент допущен.
+Какой полный URL нужно вызвать? Используйте текущую конфигурацию
+без добавления компонентов.
 ```
 
-Достаточно добавить одну зависимость:
+Запрос к уже работающему сервису выглядит так.
+
+```bash
+curl http://localhost:8080/actuator/health
+```
+
+При стандартной настройке Boot присоединяет ID `health` к базовому пути
+`/actuator` на порту приложения. [Spring Boot 3.5 Monitoring and Management Over HTTP](https://docs.spring.io/spring-boot/3.5/reference/actuator/monitoring.html)
+
+Если в другом проекте Actuator ещё отсутствует, подключите стартер в сборке.
 
 **Gradle:**
 ```groovy
@@ -159,6 +171,8 @@ dependencies {
 ```
 
 Стартер подключает Micrometer и автоконфигурацию Actuator. Конкретные эндпоинты зависят от настроек и нужных бинов или зависимостей. В Spring Boot 3.5 по умолчанию экспонируется только `health`: по HTTP и по JMX, если JMX включён. [Spring Boot 3.5 Endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html).
+
+Бин `HealthEndpoint` обслуживает операцию, а `HealthIndicator` добавляет отдельную проверку в агрегат. Собственный индикатор может изменить содержимое health без изменения URL. Для обычного запуска штатный endpoint создаёт автоконфигурация. [HealthEndpointConfiguration в Boot 3.5.16](https://github.com/spring-projects/spring-boot/blob/v3.5.16/spring-boot-project/spring-boot-actuator-autoconfigure/src/main/java/org/springframework/boot/actuate/autoconfigure/health/HealthEndpointConfiguration.java)
 
 ---
 
@@ -612,6 +626,14 @@ management:
 ```
 
 При одной и той же фабрике соединений `enabled: true` позволяет штатной Redis-автоконфигурации зарегистрировать проверку, а `false` исключает её из `/health` без отключения клиента. [Redis health в Boot 3.5](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/actuate/autoconfigure/data/redis/RedisHealthContributorAutoConfiguration.html) · [Проверка диска](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/actuate/autoconfigure/system/DiskSpaceHealthContributorAutoConfiguration.html)
+
+Для сравнения JSON в изолированной среде задайте в обоих запусках
+`management.endpoint.health.show-components=when-authorized` и
+`management.endpoint.health.roles=ACTUATOR_ADMIN`. Сделайте GET к общему
+`/actuator/health` от клиента с этой ролью и доступом к маршруту. В поле
+`components` запись `redis` исчезнет при отключении индикатора, запись `db`
+останется. При скрытом списке компоненты могут участвовать в расчёте статуса.
+[Видимость компонентов health](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.health)
 
 Spring Boot 3.5 не поставляет встроенный `KafkaHealthIndicator`. Для Kafka нужна отдельная проверка, если она требуется приложению.
 
@@ -1855,7 +1877,8 @@ Spring Boot 3.5.16, Spring MVC. Java компилируется с -parameters.
 Actuator использует базовый путь /actuator. Эндпоинт features экспонирован
 по HTTP, чтение и запись разрешены, клиент авторизован.
 
-Map<String, Boolean> features = {"newUI": false, "betaSearch": true}
+ConcurrentHashMap<String, Boolean> features =
+    new ConcurrentHashMap<>(Map.of("newUI", false, "betaSearch", true));
 Map<String, Boolean> getAllFeatures()
 Boolean getFeature(String featureName)
 toggleFeature(String featureName, boolean enabled)
@@ -2557,7 +2580,7 @@ spec:
               app: prometheus
 ```
 
-Для остальных URL нужна отдельная цепочка. CSRF остаётся включённым. Для POST к `loggers` учитывайте CSRF-токен или настройте узкое исключение после выбора модели аутентификации. Правила действуют при поддержке NetworkPolicy сетевым плагином. Создайте политику в namespace приложения, где целевые Pod имеют метку `app: my-app`. Для 8081 в одном элементе `from` пересекаются namespace `monitoring` и метка Pod `app: prometheus`. Правило разрешает вход на 8080 без ограничения источника. Политики складываются: другое правило для тех же Pod может дополнительно разрешить 8081. Стандарт отдельно допускает вход с узла, на котором работает Pod, что важно для kubelet. Проверьте маршрутизацию и ограничения с реальными клиентами в кластере. [Kubernetes NetworkPolicy](https://kubernetes.io/docs/concepts/services-networking/network-policies/)
+Для остальных URL нужна отдельная цепочка. CSRF остаётся включённым. Для POST к `loggers` учитывайте CSRF-токен или настройте узкое исключение после выбора модели аутентификации. Правила действуют при поддержке NetworkPolicy сетевым плагином. Создайте политику в namespace приложения, где целевые Pod имеют метку `app: my-app`. Для 8081 в одном элементе `from` пересекаются namespace `monitoring` и метка Pod `app: prometheus`. Правило разрешает вход на 8080 без ограничения источника. Политики складываются: другое правило для тех же Pod может дополнительно разрешить 8081. Стандарт отдельно допускает вход с узла, на котором работает Pod, что важно для kubelet. Этот YAML показывает сетевой допуск сборщика. Если другие правила не открывают 8081, запрос оператора из другого Pod не дойдёт до HTTP-обработчика даже с ролью и CSRF-токеном. Для штатного пути оператора добавьте допуск на 8081 от его шлюза по паре селекторов namespace и Pod. Проверьте отдельно соединение оператора, POST с нужной ролью и CSRF-токеном и контрольный GET к тому же экземпляру. [Kubernetes NetworkPolicy](https://kubernetes.io/docs/concepts/services-networking/network-policies/)
 
 ---
 
@@ -2705,14 +2728,44 @@ spring:
 
 ```
 Spring Boot App
-  → Micrometer Tracing (spans)
-  → OTel SDK Bridge
-  → OTLP Exporter
-  → OpenTelemetry Collector
-      → Jaeger (трейсы)
-      → Prometheus (метрики)
-      → Loki (логи)
+  Micrometer Tracing → OTel SDK → OTLP/HTTP /v1/traces
+  Micrometer OTLP registry → OTLP/HTTP /v1/metrics
+OpenTelemetry Collector
+  traces pipeline → хранилище трейсов
+  metrics pipeline → хранилище метрик
 ```
+
+### Проверка обоих сигналов в изолированной среде
+
+Для опыта запустите Collector с `debug` exporter в локальной тестовой сети.
+Он выводит принятые сигналы в журнал. В рабочей среде у каждого pipeline свой
+exporter в нужную систему хранения.
+
+```yaml
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+exporters:
+  debug:
+    verbosity: detailed
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      exporters: [debug]
+    metrics:
+      receivers: [otlp]
+      exporters: [debug]
+```
+
+Сделайте вызов с новым корневым span и запишите измерение известной метрики.
+Проверьте имя span в выводе `traces` и имя метрики с точкой измерения в выводе
+`metrics`. Держите приложение запущенным до двух последовательных публикаций
+метрик. Сравните время их приёма с интервалом 30 секунд. Результат зависит и
+от доставки, поэтому отсутствие span и отсутствие точки метрики проверяйте
+отдельно. [Конфигурация OpenTelemetry Collector](https://opentelemetry.io/docs/collector/configuration/)
 
 ### Корреляция логов с трейсами:
 
@@ -2731,11 +2784,18 @@ Spring Boot App
 ## Q44. Как найти медленный этап запуска через ApplicationStartup и /actuator/startup?
 
 ```text
-Spring Boot 3.5.16 запускает сервис 40 секунд. Нужна разбивка по шагам запуска.
-Отдельный сценарий: буфер уже содержит шаги. GET и POST к /actuator/startup разрешены.
-management.endpoint.startup.cache.time-to-live=0s
-Запросы выполняются последовательно: GET, POST, GET. Новых шагов и других
-обращений к эндпоинту между запросами нет. Что вернёт каждый запрос?
+Spring Boot 3.5.16. После запуска, который занял 40 секунд, в буфере startup
+ровно два завершённых события A и B. HTTP endpoint /actuator/startup доступен.
+Для клиента разрешены GET и POST, включая необходимые проверки безопасности.
+Все запросы идут к одному экземпляру без промежуточного HTTP-кеша.
+
+В двух независимых опытах запросы идут последовательно к /actuator/startup:
+GET в 0 с, POST без тела в 2 с, GET в 5 с. Перед каждым опытом в буфере A и B,
+кеш ответов Actuator пуст. Других обращений и новых событий нет.
+Опыт 1: management.endpoint.startup.cache.time-to-live=0s.
+Опыт 2: management.endpoint.startup.cache.time-to-live=10s.
+Какими будут HTTP-статус и содержимое timeline.events у каждого ответа
+в указанном опыте?
 ```
 
 `ApplicationStartup` записывает **шаги запуска** (`StartupStep`) с временем и тегами. По умолчанию реализация Spring Framework не сохраняет эти шаги, поэтому одного Actuator недостаточно. Для JSON-диагностики настройте `BufferingApplicationStartup` **до** вызова `run()` и откройте эндпоинт `startup`:
@@ -2752,9 +2812,9 @@ management.endpoint.startup.access=unrestricted
 management.endpoint.startup.cache.time-to-live=0s
 ```
 
-`GET /actuator/startup` возвращает снимок накопленных шагов, `POST /actuator/startup` возвращает их и **очищает буфер**. Первый GET и следующий POST в условии возвращают один набор шагов, а последний GET возвращает пустой список событий. В примере `unrestricted` разрешает операции чтения и записи, если глобальный `max-permitted` их не ограничивает. При `read-only` доступен GET, а POST отсутствует среди операций. Экспозиция открывает маршрут. Авторизация и, если применяется, CSRF проверяются отдельно. [Уровни доступа Actuator](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.access).
+`GET /actuator/startup` возвращает снимок накопленных шагов, `POST /actuator/startup` возвращает их и **очищает буфер**. В опыте 1 все три запроса дают HTTP 200. Первый GET возвращает события A и B и оставляет их в буфере. POST возвращает A и B и опустошает буфер. Последний GET возвращает `timeline.events: []`. [HTTP API Actuator 3.5.16](https://docs.spring.io/spring-boot/3.5/api/rest/actuator/startup.html) В примере `unrestricted` разрешает операции чтения и записи, если глобальный `max-permitted` их не ограничивает. При `read-only` доступен GET, а POST отсутствует среди операций. Экспозиция открывает маршрут. Авторизация и, если применяется, CSRF проверяются отдельно. [Уровни доступа Actuator](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.access).
 
-**Отдельный сценарий с положительным TTL.** При `time-to-live=10s` первый GET кеширует снимок. POST возвращает и удаляет шаги из буфера, запись кеша GET сохраняется. Второй GET в пределах TTL вернёт первый снимок, хотя буфер уже пуст. После истечения TTL GET покажет пустой список, если новых шагов не было. [StartupEndpoint 3.5.16](https://raw.githubusercontent.com/spring-projects/spring-boot/v3.5.16/spring-boot-project/spring-boot-actuator/src/main/java/org/springframework/boot/actuate/startup/StartupEndpoint.java#L52) · [Кеширование READ в 3.5.16](https://raw.githubusercontent.com/spring-projects/spring-boot/v3.5.16/spring-boot-project/spring-boot-actuator/src/main/java/org/springframework/boot/actuate/endpoint/invoker/cache/CachingOperationInvokerAdvisor.java#L37)
+**Опыт 2 с положительным TTL.** Первый GET на 0-й секунде кеширует снимок с A и B. POST на 2-й секунде возвращает оба события и очищает буфер. Кеш GET сохраняется, поэтому GET на 5-й секунде снова возвращает A и B. Статус всех трёх ответов остаётся HTTP 200. После истечения TTL GET покажет пустой список, если новых шагов не было. [StartupEndpoint 3.5.16](https://raw.githubusercontent.com/spring-projects/spring-boot/v3.5.16/spring-boot-project/spring-boot-actuator/src/main/java/org/springframework/boot/actuate/startup/StartupEndpoint.java#L52) · [Кеширование READ в 3.5.16](https://raw.githubusercontent.com/spring-projects/spring-boot/v3.5.16/spring-boot-project/spring-boot-actuator/src/main/java/org/springframework/boot/actuate/endpoint/invoker/cache/CachingOperationInvokerAdvisor.java#L37)
 
 В ответе есть длительность шага, его имя, `id`/`parentId` и теги: так можно найти, например, дорогую инициализацию бина или сканирование пакетов. Буфер ограничен ёмкостью: когда она исчерпана, новые шаги не записываются. Эндпоинт по умолчанию не открыт по HTTP (обычно открыт только `health`); доступ к деталям запуска надо защищать как к диагностическим данным. [Spring Boot: Application Startup tracking](https://docs.spring.io/spring-boot/reference/features/spring-application.html), [Actuator startup API](https://docs.spring.io/spring-boot/api/rest/actuator/startup.html).
 
