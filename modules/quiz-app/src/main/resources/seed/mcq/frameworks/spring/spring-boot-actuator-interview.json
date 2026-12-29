@@ -1791,7 +1791,7 @@
               "correct": true,
               "sections": {
                 "explanation": "С JSON Content-Type браузер проверяет CORS до основного POST. Сервер должен согласовать origin, метод и заголовок, после чего POST всё равно проверяется по правилам endpoint.",
-                "example": "Для OPTIONS с Origin https://admin.example.com и Access-Control-Request-Method: POST ожидайте ответ с этим origin и допуском Content-Type. Затем отдельно проверьте авторизованный POST и его CSRF при cookie-аутентификации.",
+                "example": "Отправьте OPTIONS с заголовками Origin: https://admin.example.com, Access-Control-Request-Method: POST и Access-Control-Request-Headers: content-type. В ответе ожидайте Access-Control-Allow-Origin: https://admin.example.com и Access-Control-Allow-Headers: content-type. Spring Framework 6.2.19 берёт список заголовков для проверки preflight из Access-Control-Request-Headers. Затем отдельно проверьте авторизованный POST и его CSRF при cookie-аутентификации.",
                 "when_to_apply": "Применяйте CORS только если браузерная панель действительно на другом origin. Список origins привязывайте к адресу панели.",
                 "edge_cases": "Если клиент отправляет отдельный CSRF-заголовок, его может потребоваться добавить в accepted headers. CORS не выдаёт роли.",
                 "related": "Серверный curl не реализует браузерную модель CORS. Он полезен для проверки заголовков, но сценарий открытия из панели проверяется браузером."
