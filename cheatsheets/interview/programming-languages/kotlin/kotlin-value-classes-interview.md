@@ -19,7 +19,7 @@ updated: "2026-12-13"
 ---
 # Вопросы на собеседовании: Value-классы Kotlin
 
-Примеры относятся к однопольным `@JvmInline value class` в Kotlin/JVM 2.4.10. В Kotlin 2.5.0 появился отдельный [экспериментальный режим full value classes](https://kotlinlang.org/docs/whatsnew25.html#full-value-classes) с `-Xfull-value-classes`. Выводы о JVM-представлении ниже относятся к показанным сигнатурам и настройкам компилятора.
+Примеры относятся к однопольным `@JvmInline value class`. Если в примере не задана другая версия, используется Kotlin/JVM 2.4.10. В Kotlin 2.5.0 появился отдельный [экспериментальный режим full value classes](https://kotlinlang.org/docs/whatsnew25.html#full-value-classes) с `-Xfull-value-classes`. Выводы о JVM-представлении ниже относятся к показанным сигнатурам и настройкам компилятора.
 
 Дата последнего обновления: 2026-12-13
 
@@ -102,7 +102,22 @@ fun <T> pass(x: T) = x
 
 `maybeNick(null)` возвращает `null`, а `maybeNick(Nickname(null))` возвращает `"(скрыт)"`. Ненулевой `Nickname` сам может передаваться как `String` с допустимым `null`. У `Key<Int>` прямой вызов может обойтись без `Key`, хотя `Int` в `Object` передаётся как `Integer`. Если верхняя граница `T` задана, используется её JVM-представление. При вызове `pass(Key(42))` нужно представить уже сам `Key` как аргумент `T`. Аналогично `List<UserId>` хранит ссылки на `UserId`.
 
-Для Java можно дать отдельный метод с понятным именем и JVM-типами. `@JvmName` меняет имя, оставляя выбранное компилятором представление. `@JvmExposeBoxed` с Kotlin 2.2 позволяет явно открыть boxed API и требует opt-in в приведённой ветке. См. [правила отображения типов в KEEP](https://github.com/Kotlin/KEEP/blob/main/proposals/KEEP-0104-inline-classes.md) и [документацию Java interop](https://kotlinlang.org/docs/java-to-kotlin-interop.html#inline-value-classes).
+Для Java можно дать отдельный метод с понятным именем и JVM-типами. `@JvmName` меняет имя, оставляя выбранное компилятором представление. `@JvmExposeBoxed` с Kotlin 2.2 позволяет явно открыть boxed API и требует opt-in через `ExperimentalStdlibApi`. См. [правила отображения типов в KEEP](https://github.com/Kotlin/KEEP/blob/main/proposals/KEEP-0104-inline-classes.md) и [документацию Java interop](https://kotlinlang.org/docs/java-to-kotlin-interop.html#inline-value-classes).
+
+Следующий пример показывает два способа вызова из Java на Kotlin/JVM 2.4.10.
+
+```kotlin
+@JvmInline value class Port(val value: Int) {
+    init { require(value in 1..65535) }
+}
+
+@JvmName("readPort")
+fun readPort(port: Port): Int = port.value
+
+fun readPortFromJava(raw: Int): Int = readPort(Port(raw))
+```
+
+Если файл называется `Ports.kt`, в Java виден метод `PortsKt.readPort(int)`. Вызов `PortsKt.readPort(0)` вернёт `0`, поскольку эта JVM-сигнатура принимает `int` и сама функция не конструирует `Port`. Вариант `PortsKt.readPortFromJava(0)` вызовет конструктор `Port` и отклонит ввод. Когда Java-клиенту нужна гарантия инварианта, публикуйте проверяющий адаптер или boxed API с проверенным путём создания значения.
 
 ## Q4. Какие ограничения у однопольного @JvmInline value class?
 
@@ -172,15 +187,21 @@ B
 ## Q7. Что проверить при использовании @JvmInline value class с JPA и Jackson?
 
 ```text
-Kotlin/JVM 2.4.10, Jakarta Persistence 3.2, FIELD access.
-@JvmInline value class CustomerId(val value: Long)
-Обычное persistent-свойство customerId: CustomerId имеет JVM-поле long.
-Предложен AttributeConverter<CustomerId, Long>. У Order отдельный @Id: Long.
-Провайдеру доступны только JVM-поля, без расширений для Kotlin.
+Два независимых сценария с одинаковым исходным объявлением
+@JvmInline value class CustomerId(val value: Long).
 
-Отдельный DTO OrderDto(val customerId: CustomerId) проходит через Jackson
-2.19.0 с зарегистрированным KotlinModule. Контракт JSON: {"customerId":17}.
-Какие проверки нужны для маппинга БД и для JSON round-trip?
+ORM: Kotlin/JVM 2.4.10, Jakarta Persistence 3.2, FIELD access.
+У Order отдельный @Id: Long. Для обычного persistent-свойства
+customerId: CustomerId JVM-поле имеет тип long, колонка числовая.
+Предложен AttributeConverter<CustomerId, Long>. Провайдер видит
+JVM-поля и работает без расширений для Kotlin.
+
+JSON: отдельный модуль на Kotlin/JVM 2.1.21 с kotlin-stdlib и
+kotlin-reflect 2.1.21. DTO имеет форму OrderDto(val customerId: CustomerId).
+Jackson 2.19.0 с зарегистрированным KotlinModule 2.19.0.
+На запись передаётся OrderDto(CustomerId(17)), на чтение подаётся
+{"customerId":17}. Контракт поля в JSON требует целое число.
+Как проверить маппинг БД, запись JSON и восстановление DTO?
 ```
 
 Проверяйте тип, который действительно видит ORM. При `FIELD` доступе `long` уже представляет число. Конвертер `AttributeConverter<CustomerId, Long>` ожидает на входе `CustomerId`, поэтому он не подходит к такому полю. Для переносимого маппинга удобно хранить `Long` в сущности и создавать доменный тип при чтении.
@@ -212,11 +233,13 @@ open class Order protected constructor() {
 }
 ```
 
-Если фактический persistent-атрибут имеет подходящий ссылочный тип, `AttributeConverter<X, Y>` может переводить его в базовый тип колонки и обратно. Jakarta Persistence 3.2 не даёт переносимой гарантии для конвертации `@Id`, `@Version` и связей. Проверьте также выбранный тип доступа, конструктор сущности и контракт null. [Jakarta Persistence 3.2, `3.9](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2#a2019)
+Если фактический persistent-атрибут имеет подходящий ссылочный тип, `AttributeConverter<X, Y>` может переводить его в базовый тип колонки и обратно. Jakarta Persistence 3.2 не даёт переносимой гарантии для конвертации `@Id`, `@Version` и связей. Проверьте также выбранный тип доступа, конструктор сущности и контракт null. [Jakarta Persistence 3.2, преобразование типов](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2#a2019)
 
-Поддержка десериализации inline value classes добавлена в Jackson Kotlin module 2.17. Для указанного DTO и Jackson 2.19.0 можно проверить конкретный контракт в обе стороны.
+Поддержка десериализации inline value classes появилась в Jackson Kotlin module 2.17. Для DTO используйте Kotlin/JVM 2.1.21 с `kotlin-stdlib` и `kotlin-reflect` той же версии. Ветка Kotlin 2.1 входит в матрицу Jackson Kotlin module 2.19.0. При записи `customerId` становится JSON-числом `17`. При чтении фиксированного JSON восстанавливается `OrderDto(CustomerId(17))`. Проверьте оба направления независимо. [Матрица Jackson Kotlin module 2.19.0](https://github.com/FasterXML/jackson-module-kotlin/blob/jackson-module-kotlin-2.19.0/README.md#kotlin), [работа с value classes](https://github.com/FasterXML/jackson-module-kotlin/blob/jackson-module-kotlin-2.19.0/docs/value-class-support.md#basic-handling-of-value-class)
 
 ```kotlin
+// Kotlin/JVM, kotlin-stdlib и kotlin-reflect 2.1.21.
+// Jackson core, annotations, databind и jackson-module-kotlin 2.19.0.
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
 
@@ -226,9 +249,9 @@ data class OrderDto(val customerId: CustomerId)
 fun main() {
     val mapper = jacksonObjectMapper()
     val dto = OrderDto(CustomerId(17))
-    val json = mapper.writeValueAsString(dto)
-    check(json == """{"customerId":17}""")
-    check(mapper.readValue<OrderDto>(json) == dto)
+    val expectedJson = """{"customerId":17}"""
+    check(mapper.writeValueAsString(dto) == expectedJson)
+    check(mapper.readValue<OrderDto>(expectedJson) == dto)
 }
 ```
 
@@ -238,9 +261,14 @@ fun main() {
 
 ```text
 В Kotlin/JVM 2.4.10 у сервиса два идентификатора на базе String.
-Расчёт тарифа получает расстояние и время в Double.
+Исходные расстояние и время заданы как Double. Обычный позиционный
+вызов расчёта тарифа с переставленными расстоянием и временем должен
+отклоняться при компиляции.
 Платёж в одной валюте хранится в минимальных единицах Long.
-Скидка принимает целые проценты от 0 до 100 включительно.
+Размер скидки задан целым процентом от цены позиции до скидки,
+допустимы значения от 0 до 100 включительно. Проверка диапазона нужна
+при создании скидки из любого входа, включая будущие пути создания.
+Вызывающий код не дублирует проверку.
 Каким значениям нужен отдельный тип и какую ошибку он должен ловить?
 ```
 
@@ -271,7 +299,7 @@ fun main() {
 }
 ```
 
-Вывод по строкам `5.0`, `20` и `150`. Целые единицы позволяют точно складывать суммы одной валюты, а `Math.addExact` явно обнаруживает переполнение. Для смешанных валют нужна отдельная модель, которая хранит валюту вместе с суммой и проверяет допустимость операции.
+Вывод по строкам `5.0`, `20` и `150`. Позиционный вызов `speed(Seconds(20.0), Meters(100.0))` компилятор отклоняет по обоим аргументам. При обычном создании `Percentage(0)` и `Percentage(100)` допустимы, а `Percentage(-1)` и `Percentage(101)` выбрасывают `IllegalArgumentException`. На внешних границах передавайте исходное значение в проверяемый путь создания, как в примере с JSON в Q15. Целые единицы позволяют точно складывать суммы одной валюты, а `Math.addExact` явно обнаруживает переполнение. Для смешанных валют нужна отдельная модель, которая хранит валюту вместе с суммой и проверяет допустимость операции.
 
 ## Q9. Чем однопольный @JvmInline value class Kotlin отличается от record Java 16+?
 
@@ -398,7 +426,7 @@ C. OrderId и UserId различаются при вызове API. Библи�
 
 Для B достаточно `typealias TaskHandler = (Task) -> Unit`. Псевдоним сокращает запись типа. Обёртка добавила бы ограничение на взаимозаменяемость, которого здесь нет.
 
-В C отдельный `OrderId` полезен при вызове API. Интерфейс и `List<OrderId>` требуют boxed-представления, при этом различие типов для компилятора сохраняется. Решение о производительности опирается на измерения. У внешних интеграций тоже есть ограничения: например, для JPA `@Id` портируемее опираться на стандартный поддерживаемый тип. При отладке JVM учитывайте суффиксы методов и то, что значение в стеке может выглядеть как underlying-тип.
+В C функция `describe(id: Identifier)` принимает оба типа, если `OrderId` и `UserId` реализуют `Identifier`. На этой границе компилятор проверяет принадлежность общему интерфейсу. Вызов `loadOrder(id: OrderId)` и добавление элемента в `MutableList<OrderId>` отклоняют `UserId`. Интерфейсный параметр и элементы `List<OrderId>` используют boxed-представление. Решение о производительности опирается на измерения. На границе с JPA для переносимого маппинга `@Id` используйте поддерживаемый стандартом тип. При отладке JVM учитывайте суффиксы методов и то, что значение в стеке может выглядеть как underlying-тип.
 
 ## Q15. Какие best practices при работе с value class?
 
@@ -440,6 +468,35 @@ Kotlin/JVM 2.4.10. Доменный API получает порт и email-то�
 `Email.of(" Alice@EXAMPLE.ORG ")` даёт `Alice@example.org`, а `Email.of("Alice")` возвращает `null`. `Port(65536)` отклоняется. `Money(Long.MAX_VALUE) + Money(1)` выбрасывает `ArithmeticException`.
 
 На входе HTTP явно вызовите фабрику и переведите отказ в ошибку запроса. Для JSON закрепите форму и проверьте round-trip. С kotlinx.serialization используйте `@Serializable` вместе с плагином компилятора и проверьте запись и чтение выбранной версией библиотеки. Если инвариант задан только фабрикой, проверьте, что фактический путь десериализации проходит через эту проверку. При необходимости переводите DTO в доменный тип явно. [Поддержка value classes в kotlinx.serialization](https://github.com/Kotlin/kotlinx.serialization/blob/v1.9.0/docs/value-classes.md)
+
+Ниже отдельная проверка JSON-границы. Для неё добавьте `@Serializable` к объявленному выше `Port` и включите плагин kotlinx.serialization для Kotlin 2.4.10. Пример использует `kotlinx-serialization-json` 1.9.0. `Email` остаётся доменным типом, а адаптер читает JSON-строку и передаёт её той же фабрике, которая проверяет обычный ввод.
+
+```kotlin
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+// В этом примере замените предыдущее объявление Port на это.
+@Serializable
+@JvmInline value class Port(val value: Int) {
+    init { require(value in 1..65535) }
+}
+
+fun readPortJson(raw: String): Port =
+    Json.decodeFromString(Port.serializer(), raw)
+
+fun readEmailJson(raw: String): Email =
+    requireNotNull(Email.of(Json.decodeFromString<String>(raw)))
+
+fun main() {
+    check(Json.encodeToString(Port.serializer(), Port(443)) == "443")
+    check(readPortJson("443") == Port(443))
+    check(runCatching { readPortJson("0") }.exceptionOrNull() is IllegalArgumentException)
+    check(runCatching { readPortJson("65536") }.exceptionOrNull() is IllegalArgumentException)
+
+    check(readEmailJson("""" Alice@EXAMPLE.ORG """").value == "Alice@example.org")
+    check(runCatching { readEmailJson(""""Alice"""") }.exceptionOrNull() is IllegalArgumentException)
+}
+```
 
 ## See also
 
