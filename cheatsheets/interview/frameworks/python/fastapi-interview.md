@@ -17,7 +17,7 @@ updated: "2026-11-05"
 ---
 # Вопросы на собеседовании: FastAPI
 
-Вопросы сверены с официальным руководством FastAPI 2026-11-05. Версионные границы для `yield`-dependencies указаны в Q3. Общую механику `asyncio` и SQL не дублируем; здесь важны решения самого фреймворка.
+Версионные границы кеширования зависимостей указаны в Q2, а завершения зависимостей с `yield` в Q3.
 
 ## Полезные ссылки
 
@@ -38,6 +38,16 @@ updated: "2026-11-05"
 
 ## Q1. Как FastAPI исполняет def и async def handlers?
 
+```text
+Один worker Uvicorn. Сравните три независимых запуска одного маршрута.
+Во всех трёх случаях helper() выполняет блокирующий вызов time.sleep(2).
+1. FastAPI сам вызывает def handler, который вызывает helper().
+2. async def handler напрямую вызывает helper().
+3. async def handler вызывает await anyio.to_thread.run_sync(helper).
+Для 1 и 3 в лимитере потоков есть свободный токен.
+Может ли event loop обслуживать другие запросы во время вызова в каждом случае?
+```
+
 FastAPI — ASGI-приложение на Starlette. `async def` path operation исполняется в event loop; его ожидающие операции должны использовать async API. Обычный `def` handler (и обычная `def` dependency) вызывается фреймворком во внешнем thread pool, чтобы не блокировать loop. Но **синхронную вспомогательную функцию, которую вы сами вызываете из `async def`, FastAPI автоматически в thread pool не переносит**.
 
 Выбирайте `async def` для async HTTP/DB клиента, `def` для синхронного драйвера. Не называйте CPU-bound задачу «асинхронной» лишь из-за синтаксиса. Пул потоков и количество workers всё равно ограничивают пропускную способность. [FastAPI async](https://fastapi.tiangolo.com/async/#very-technical-details).
@@ -54,27 +64,38 @@ FastAPI — ASGI-приложение на Starlette. `async def` path operation
 `Depends` объявляет входной ресурс/проверку в сигнатуре path operation. FastAPI разрешает зависимости рекурсивно, включая sub-dependencies, и может использовать их для авторизации, сессии БД, настроек и общих параметров. Типизацию удобно выражать через `Annotated`:
 
 ```python
+# FastAPI 0.121.0. Обычный Depends, один запрос к свежему приложению.
+from itertools import count
 from typing import Annotated
+
 from fastapi import Depends, FastAPI
 
 app = FastAPI()
+calls = count(1)  # Первый вызов зависимости получит 1.
 
-def current_tenant() -> str:
-    return "example"
+def load_account() -> int:
+    return next(calls)
 
 @app.get("/orders")
-def orders(tenant: Annotated[str, Depends(current_tenant)]):
-    return {"tenant": tenant}
+def orders(
+    first: Annotated[int, Depends(load_account)],
+    fresh: Annotated[int, Depends(load_account, use_cache=False)],
+    last: Annotated[int, Depends(load_account)],
+):
+    return [first, fresh, last]
+
+# FastAPI разрешает потребителей в порядке first, fresh, last.
+# Какое тело вернёт GET /orders и сколько раз вызовется load_account?
 ```
 
-Результат dependency по умолчанию кешируется в рамках одного запроса, поэтому несколько потребителей одного узла не обязаны создавать ресурс заново. `use_cache=False` меняет это поведение для конкретной зависимости. Не путайте request-scoped dependency с глобальным singleton приложения. [Dependencies](https://fastapi.tiangolo.com/tutorial/dependencies/), [cache](https://fastapi.tiangolo.com/tutorial/dependencies/sub-dependencies/#using-the-same-dependency-multiple-times).
+В обычном графе зависимостей запроса FastAPI по умолчанию переиспользует результат с тем же ключом кеша в пределах запроса. `use_cache=False` обходит чтение из кеша в месте объявления. Начиная с FastAPI 0.166.0, отдельный режим `Depends(..., scope="lifespan")` создаёт значение при запуске и передаёт его запросам в пределах этого жизненного цикла приложения. Для него обязательно `use_cache=True`. Такой режим подходит для общего пула соединений. Сессию отдельного запроса по-прежнему создавайте в зависимости запроса. [Dependencies](https://fastapi.tiangolo.com/tutorial/dependencies/), [cache](https://fastapi.tiangolo.com/tutorial/dependencies/sub-dependencies/#using-the-same-dependency-multiple-times), [FastAPI 0.166.0](https://fastapi.tiangolo.com/release-notes/#01660-2026-12-09), [справочник Depends](https://fastapi.tiangolo.com/reference/dependencies/#fastapi.Depends).
 
 
 **Общая зависимость для двух проверок.** Допустим, обе проверки доступа объявляют `Depends(load_account)` с одинаковыми параметрами зависимости. В одном запросе FastAPI может передать им один результат загрузки аккаунта. Если второй проверке нужен новый вызов `load_account`, укажите `Depends(load_account, use_cache=False)` именно у неё. Этот вызов обойдёт чтение из кеша. Если у `load_account` есть своя зависимость, например `Depends(get_session)`, её кеширование по-прежнему определяется её собственным объявлением. Повторный вызов функции также не гарантирует чтения более свежих данных: видимость изменений зависит, например, от снимка транзакции. [FastAPI Depends](https://fastapi.tiangolo.com/reference/dependencies/#fastapi.Depends).
 
 **Повторный вызов и обновление кеша.** Если первая проверка уже получила аккаунт из `load_account`, вторая проверка с `use_cache=False` вызовет функцию заново. В реализации FastAPI 0.121.0 запись для этого ключа уже существует, поэтому повторный вызов её не заменит. Третья проверка с обычным `Depends(load_account)` и тем же ключом получит результат первого вызова. Если же флаг установлен у первой проверки и запись ещё отсутствует, её результат заполнит кеш. Это поведение конкретной реализации. Если всем дальнейшим проверкам нужны обновлённые данные, передайте им новый результат явно. [FastAPI 0.121.0 — разрешение зависимостей](https://github.com/fastapi/fastapi/blob/0.121.0/fastapi/dependencies/utils.py#L599-L619).
 
-В этом примере счётчик заменяет загрузку аккаунта, чтобы было видно, сколько раз вызвана зависимость:
+Запустите пример на FastAPI 0.121.0. Счётчик заменяет загрузку аккаунта и показывает, сколько раз вызвана зависимость.
 
 ```python
 from itertools import count
@@ -116,6 +137,12 @@ with TestClient(cache_app) as client:
 Для ресурса запроса (например, временного каталога или сессии) зависимость может `yield` объект, а после него выполнить cleanup. FastAPI оформляет это как контекстный менеджер и закрывает ресурс после использования dependency; для ошибок внутри path operation можно обработать исключение вокруг `yield`, но не скрывать его случайно.
 
 ```python
+# FastAPI 0.121.0. Сравните scope="function" и scope="request"
+# для одной и той же зависимости с yield.
+# Обработчик сохраняет файл в path и возвращает StreamingResponse.
+# Файл открывает и читает итератор тела после возврата обработчика.
+# До возврата обработчик не загружает содержимое файла в память.
+# Когда завершится зависимость и сможет ли итератор прочитать файл?
 from collections.abc import Iterator
 from tempfile import TemporaryDirectory
 from typing import Annotated
@@ -128,7 +155,7 @@ def get_workdir() -> Iterator[str]:
 WorkdirDep = Annotated[str, Depends(get_workdir)]
 ```
 
-С FastAPI **0.121.0** `Depends(scope="function")` завершает `yield`-dependency после handler, но **до** отправки ответа. Scope `"request"` по умолчанию завершает её **после** отправки ответа. Для `StreamingResponse`, который читает ресурс во время передачи тела, нужен ресурс, живущий до конца передачи; ранний `function` cleanup закроет его слишком рано. В FastAPI **0.106.0–0.117.x** обычный cleanup выполнялся перед отправкой ответа, поэтому поведение старого приложения проверяйте по установленной версии. Если зависимость перехватывает исключение из handler, его обычно нужно повторно поднять. Транзакцию завершайте явно по бизнес-исходу; закрытие сессии не означает commit. [Dependencies with yield](https://fastapi.tiangolo.com/tutorial/dependencies/dependencies-with-yield/), [история `yield` и scope](https://fastapi.tiangolo.com/advanced/advanced-dependencies/#dependencies-with-yield-and-scope).
+Начиная с FastAPI **0.121.0**, `Depends(scope="function")` завершает `yield`-dependency после handler, но **до** отправки ответа. Scope `"request"` по умолчанию завершает её **после** отправки ответа. Для `StreamingResponse`, который читает ресурс во время передачи тела, нужен ресурс, живущий до конца передачи; ранний `function` cleanup закроет его слишком рано. В FastAPI **0.106.0–0.117.x** обычный cleanup выполнялся перед отправкой ответа, поэтому поведение старого приложения проверяйте по установленной версии. Если зависимость перехватывает исключение из handler, его обычно нужно повторно поднять. Транзакцию завершайте явно по бизнес-исходу; закрытие сессии не означает commit. [Dependencies with yield](https://fastapi.tiangolo.com/tutorial/dependencies/dependencies-with-yield/), [история `yield` и scope](https://fastapi.tiangolo.com/advanced/advanced-dependencies/#dependencies-with-yield-and-scope).
 
 **Клиент оборвал поток.** Например, клиент закрыл скачивание, пока сервер ждал следующую порцию строк из БД. В Starlette 1.10.0 при HTTP ASGI spec 2.4+ `StreamingResponse` обнаруживает закрытое соединение по ошибке очередного `send`. Для более ранней версии ASGI spec Starlette параллельно слушает `http.disconnect` и отменяет задачу передачи. В первом случае разрыв сам по себе не прерывает ожидание следующей порции. Ограничьте время чтения из БД. В зависимости держите ресурс в контекстном менеджере или освобождайте его в `finally`: при ошибке передачи обычный код после `yield` может быть пропущен. Для интеграционной проверки оборвите реальное соединение посреди ответа и проверьте, что сессия вернулась в пул. [HTTP ASGI: закрытое соединение](https://asgi.readthedocs.io/en/latest/specs/www.html#disconnected-client-send-exception) · [Starlette 1.10.0: StreamingResponse](https://github.com/Kludex/starlette/blob/1.10.0/starlette/responses.py#L228-L265).
 
@@ -144,6 +171,7 @@ WorkdirDep = Annotated[str, Depends(get_workdir)]
 FastAPI использует аннотации и Pydantic-модели для разбора и валидации входа, генерации OpenAPI и сериализации выхода. `response_model` задаёт публичную форму ответа и фильтрует поля, не включённые в неё; это полезно, чтобы не вернуть внутренний секрет вместе с ORM-объектом.
 
 ```python
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 class UserOut(BaseModel):
@@ -152,7 +180,11 @@ class UserOut(BaseModel):
 
 @app.get("/users/{user_id}", response_model=UserOut)
 def user(user_id: int):
-    return {"id": user_id, "name": "Ada", "password_hash": "internal"}
+    record = {"id": user_id, "name": "Ada", "password_hash": "internal"}
+    return record
+
+# Сравните возврат record и возврат JSONResponse(content=record)
+# при том же декораторе. Какие поля увидит клиент в каждом случае?
 ```
 
 Входную и выходную модели разделяйте по контракту. Если результат не соответствует `response_model`, FastAPI считает это ошибкой приложения и возвращает серверную ошибку. При прямом возврате `Response` фреймворк передаёт его без Pydantic-преобразования и фильтрации тела по `response_model`; ответственность за публичные поля остаётся у кода handler. Проверяйте фактический HTTP-ответ тестом. [Request body](https://fastapi.tiangolo.com/tutorial/body/), [response model](https://fastapi.tiangolo.com/tutorial/response-model/), [direct `Response`](https://fastapi.tiangolo.com/advanced/response-directly/).
@@ -177,14 +209,41 @@ assert ProfilePatch.model_validate(
 
 ## Q5. Как разделить HTTPException и ошибку валидации?
 
+```python
+# FastAPI 0.121.0 со штатными обработчиками ошибок.
+# Других маршрутов для этих запросов нет.
+from fastapi import FastAPI
+
+app = FastAPI()
+orders = {7: {"id": 7}}
+
+@app.get("/orders/{order_id}")
+def get_order(order_id: int):
+    record = orders.get(order_id)
+    ...  # Здесь обработчик должен отдельно обработать отсутствие заказа.
+
+# Заказа 42 нет. По контракту сервиса отсутствующий заказ
+# должен давать прикладной HTTP 404.
+# Сравните GET /orders/abc и GET /orders/42.
+# Какой статус требуется для каждого запроса и на каком этапе он возникает?
+```
+
 Неверные данные запроса FastAPI оформляет как `RequestValidationError`; стандартный обработчик возвращает HTTP **422** и описание ошибок по полям. Этот обработчик можно заменить, поэтому статус 422 — поведение по умолчанию, а не неизменяемый контракт. `HTTPException` используют для ожидаемого прикладного исхода (например, 404 при отсутствии ресурса) и задают статус/детали явно. Не превращайте любую ошибку БД в `HTTPException(400)`: внутренний сбой нужно зарегистрировать, а если ответ ещё не начат, клиенту можно вернуть безопасный 5xx.
+
+В показанной регистрации `/orders/abc` совпадает с шаблоном пути, но FastAPI не может преобразовать `abc` в `int`. Запрос получает 422 до входа в обработчик. Для `/orders/42` проверка типа проходит. Поиск возвращает `None`, и обработчик сам сообщает, что заказ отсутствует.
 
 ```python
 from fastapi import HTTPException
 
-if record is None:
-    raise HTTPException(status_code=404, detail="Order not found")
+@app.get("/orders/{order_id}")
+def get_order(order_id: int):
+    record = orders.get(order_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+    return record
 ```
+
+Этот листинг заменяет регистрацию из задания. Если вместо неё объявить `/orders/{order_id:int}`, Starlette применит числовой конвертер на этапе сопоставления пути. Для `/orders/abc` совпадения не будет, и при отсутствии другого подходящего маршрута запрос получит 404 от маршрутизатора. [Параметры пути FastAPI](https://fastapi.tiangolo.com/tutorial/path-params/#data-validation), [конвертеры Starlette](https://www.starlette.dev/routing/#path-parameters).
 
 Для собственной формы ошибок регистрируют exception handler. Не отправляйте клиенту строковое представление `RequestValidationError` или внутреннего исключения без контроля: в нём могут быть детали реализации. Ошибка валидации **ответа** из Q4 означает сбой кода сервиса, её не следует выдавать за ошибочный запрос клиента. [Handling errors](https://fastapi.tiangolo.com/tutorial/handling-errors/), [response model](https://fastapi.tiangolo.com/tutorial/response-model/).
 
@@ -200,13 +259,17 @@ if record is None:
 `FastAPI(lifespan=...)` принимает async context manager: код до `yield` исполняется перед обслуживанием запросов, после `yield` — при остановке. Это место для создания и закрытия разделяемых клиентских пулов и других ресурсов приложения, а не для сессии БД каждого запроса.
 
 ```python
+# Две реплики приложения, по четыре Uvicorn worker в каждой.
+# Lifespan включён. Сколько клиентов создастся после запуска
+# и сколько соединений суммарно допускают их пулы?
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 import httpx
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    async with httpx.AsyncClient() as client:
+    limits = httpx.Limits(max_connections=20)
+    async with httpx.AsyncClient(limits=limits) as client:
         app.state.client = client
         yield
 
@@ -222,6 +285,7 @@ app = FastAPI(lifespan=lifespan)
 ## Q7. Как тестировать FastAPI с подменой зависимости?
 
 ```python
+# FastAPI 0.121.0, Starlette 0.49.3, HTTPX 0.28.1.
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Request
@@ -247,11 +311,12 @@ def orders(request: Request, tenant: str = Depends(current_tenant)):
 
 
 # В синхронном тесте GET /orders должен использовать tenant "test".
-# Как подменить зависимость только на время теста, запустить lifespan
-# и проверить по ответу, что сработали и подмена, и startup?
+# Проверьте статус и полное JSON-тело, а после закрытия клиента
+# проверьте завершение lifespan. Исходные overrides должны восстановиться
+# даже при упавшей проверке. Как построить такой тест?
 ```
 
-`TestClient` позволяет тестировать HTTP-контракт без отдельного сетевого сервера. `app.dependency_overrides` — словарь, который заменяет конкретную dependency в графе, например сервис или DB session. После теста восстановите исходные overrides, иначе следующий тест унаследует подмену или потеряет свою настройку. Пример ниже использует `app` и `current_tenant` из Q2.
+`TestClient` позволяет тестировать HTTP-контракт без отдельного сетевого сервера. `app.dependency_overrides` — словарь, который заменяет конкретную dependency в графе, например сервис или DB session. После теста восстановите исходные overrides, иначе следующий тест унаследует подмену или потеряет свою настройку. Тест ниже использует `app` и `current_tenant` из вводной Q7. Поле `tenant` подтверждает подмену, а `ready` показывает, что startup дошёл до `yield`. После выхода из контекста тест проверяет shutdown.
 
 ```python
 from fastapi.testclient import TestClient
@@ -262,15 +327,14 @@ try:
     with TestClient(app) as client:
         response = client.get("/orders")
         assert response.status_code == 200
-        assert response.json() == {"tenant": "test"}
+        assert response.json() == {"tenant": "test", "ready": True}
+    assert app.state.ready is False
 finally:
     app.dependency_overrides.clear()
     app.dependency_overrides.update(saved_overrides)
 ```
 
-Для первого листинга установите override для его функции `current_tenant` и выполните запрос внутри `with TestClient(app) as client`. Проверьте статус 200 и тело `{"tenant": "test", "ready": True}`. Поле `tenant` проверяет подмену, а `ready` показывает, что lifespan дошёл до `yield`. После выхода из контекста можно отдельно проверить `app.state.ready is False`. Восстановите overrides в `finally`, как в примере выше.
-
-В примере из Q2 маршрут отвечает 200 и с исходной зависимостью, и с подменой. Проверка тела отличает эти два случая: исходная зависимость возвращает tenant `"example"`, а подмена — `"test"`. Ключом словаря служит исходная функция, переданная в `Depends`.
+В маршруте из вводной Q7 ответ имеет статус 200 и с исходной зависимостью, и с подменой. Проверка тела отличает эти два случая: исходная зависимость возвращает tenant `"example"`, а подмена — `"test"`. Ключом словаря служит исходная функция, переданная в `Depends`.
 
 **Зависимость синхронного теста.** `fastapi.testclient.TestClient` использует реализацию Starlette. Для примеров с FastAPI 0.121.0 нужен `httpx`: эта версия FastAPI допускает Starlette от 0.40.0 до версии ниже 0.50.0. Поддержка `httpx2` появилась в Starlette 1.2.0. Для проекта на новой ветке выбирайте зависимость по документации установленной Starlette. Клиент `httpx.AsyncClient` в Q6 — отдельный ресурс приложения. [Зависимости FastAPI 0.121.0](https://github.com/fastapi/fastapi/blob/0.121.0/pyproject.toml#L45-L63), [Starlette 1.2.0](https://starlette.dev/release-notes/#120-may-28-2026).
 
