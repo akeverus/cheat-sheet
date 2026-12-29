@@ -121,16 +121,17 @@ updated: "2026-11-06"
 
 ## Q1. Что такое `kotlinx.serialization` и зачем она нужна?
 
-```kotlin
-// Kotlin/JVM и Kotlin/JS, Kotlin 2.4.10, kotlinx.serialization 1.11.0.
-// Один DTO находится в commonMain. Плагин сериализации включён.
-@Serializable
-data class Reading(val value: Int)
-
-val input = Reading(17)
-// Приложения используют Json и Cbor. Кто описывает поля DTO,
-// а кто выбирает их представление в строке или байтах?
-```
+> [!quiz-input]
+> ```kotlin
+> // Kotlin/JVM и Kotlin/JS, Kotlin 2.4.10, kotlinx.serialization 1.11.0.
+> // Один DTO находится в commonMain. Плагин сериализации включён.
+> @Serializable
+> data class Reading(val value: Int)
+>
+> val input = Reading(17)
+> // Приложения используют Json и Cbor. Кто описывает поля DTO,
+> // а кто выбирает их представление в строке или байтах?
+> ```
 
 kotlinx.serialization использует встроенные, сгенерированные и явно подключённые сериализаторы. Для обычного класса с @Serializable и подключённым плагином компиляции генерируется реализация KSerializer. Конкретный формат задаётся в точке кодирования.
 
@@ -160,11 +161,18 @@ graph LR
 
 ## Q2. Как подключить `kotlinx.serialization` к проекту?
 
+```kotlin
+// Изолированный модуль Kotlin/JVM, Kotlin 2.4.10.
+// Для работы с JSON выбрана версия kotlinx.serialization 1.11.0.
+// В build.gradle.kts применён только kotlin("jvm") version "2.4.10".
+// Зависимостей и плагинов сериализации из других модулей нет.
+// В модели нужно использовать @Serializable, вызывать Reading.serializer()
+// и записывать Reading через Json. Как дополнить сборку?
+```
+
 Подключение всегда состоит из двух частей, и это любимая ловушка: **плагин компилятора** (генерирует сериализаторы) плюс **runtime-зависимость** нужного формата (содержит сам `Json`/`ProtoBuf` и т.д.). Без плагина аннотация `@Serializable` ничего не сгенерирует; без runtime-артефакта нечем кодировать.
 
 ```kotlin
-// Kotlin/JVM 2.4.10. Runtime JSON 1.11.0. Для generated serializer нужны обе части сборки.
-
 // build.gradle.kts
 plugins {
     kotlin("jvm") version "2.4.10"
@@ -235,7 +243,9 @@ data class User(val id: Int, val name: String, val email: String? = null)
 | Пары | `Pair<A, B>`, `Triple<A, B, C>` |
 | Специальные | `Unit`, `Duration` (с Kotlin 1.7.20+) |
 
-**Чего нет из коробки** (и почему): JVM-специфичные типы `java.time.*` (`LocalDate`, `Instant`), `java.util.UUID`, `java.util.Date`, `BigDecimal`, `BigInteger`, а также `Any` и `Nothing`. Причина та же мультиплатформенность: библиотека не может опираться на классы, которых нет на Native/JS. Для них пишут `KSerializer` или подключают контекстную сериализацию (см. [Q12](#q12), [Q15](#q15)). Для дат есть и третий путь — мультиплатформенная библиотека `kotlinx-datetime`: её `Instant`, `LocalDate`, `LocalDateTime` поставляются с готовыми сериализаторами и работают в `@Serializable`-моделях без ручного кода.
+**Типы JVM.** В этой конфигурации для `java.time.*` (`LocalDate`, `Instant`), `java.util.UUID`, `java.util.Date`, `BigDecimal` и `BigInteger` понадобится собственная стратегия. Наличие встроенной поддержки проверяйте по API библиотеки для выбранного типа и платформы. Для JVM-типов можно подключить `KSerializer` или контекстную сериализацию (см. [Q12](#q12), [Q15](#q15)). Мультиплатформенная библиотека `kotlinx-datetime` поставляет готовые сериализаторы для своих типов дат и времени.
+
+Для произвольного значения с объявленным типом `Any` нужно явно задать способ сериализации. У `Nothing` в 1.11.0 есть встроенная стратегия, которая полезна, например, в generic sealed-иерархии. У типа нет значений, поэтому прямое кодирование или декодирование `Nothing` завершится ошибкой. Поле `val value: Nothing? = null` может использовать nullable-стратегию для `null`.
 
 <a id="q5"></a>
 
@@ -1033,7 +1043,7 @@ data class FlexibleConfig(
 
 ## Q25. Какие форматы поддерживает `kotlinx.serialization` кроме `JSON`?
 
-Кроме JSON библиотека умеет в бинарные и key-value форматы, и ключевой плюс — один и тот же `@Serializable`-класс кодируется в любой из них без переписывания. Меняется только объект формата (`Json` → `ProtoBuf` → `Cbor`):
+Библиотека поддерживает JSON, бинарные форматы и конфигурации с парами ключ–значение. Один `@Serializable`-класс можно использовать в нескольких форматах, если каждый из них поддерживает представление полей и все задействованные стратегии. Например, `JsonTransformingSerializer` из [Q36](#q36) зависит от JSON, поэтому одной замены `Json` на `Cbor` для такого DTO недостаточно.
 
 | Формат | Артефакт | Статус | Применение |
 |--------|----------|--------|------------|
@@ -1337,7 +1347,9 @@ val unknown = """{"owner":"Ada","extra":1}"""
 // Сравните decodeFromString<Task> для двух входов при стандартных настройках.
 ```
 
-missing даёт MissingFieldException. unknown даёт ошибку JSON-декодирования, которую можно обрабатывать через SerializationException, без привязки к внутреннему имени класса исключения.
+Для `missing` выбрасывается `MissingFieldException`, для `unknown` в 1.11.0 выбрасывается `JsonDecodingException`. Общий обработчик может ловить `SerializationException`. Если нужны подробности JSON-ошибки, в этой версии доступны экспериментальные `JsonException`, `JsonDecodingException` и `JsonEncodingException` с opt-in.
+
+При обработке внешних данных задайте `Json { exceptionsWithDebugInfo = false }`, если сообщения об ошибках могут попасть в логи. В 1.11.0 этот флаг отключает добавление входного JSON для диагностики. В коде ниже достаточно записать категорию ошибки без исходного тела.
 
 Штатные ошибки формата и сериализатора относятся к `SerializationException`; ошибки произвольного пользовательского кода могут иметь и другой тип. Для внешнего JSON-ввода удобно ловить `SerializationException`, а конкретные подклассы сверять с версией библиотеки:
 
@@ -1434,6 +1446,15 @@ fun `should ignore unknown fields from API`() {
     val json = """{"id":1,"name":"Alice","newField":"value"}"""
     assertDoesNotThrow { JsonConfig.default.decodeFromString<UserDto>(json) }
 }
+
+@Test
+fun `should reject missing required id`() {
+    val json = """{"name":"Alice"}"""
+    val error = assertThrows<MissingFieldException> {
+        JsonConfig.default.decodeFromString<UserDto>(json)
+    }
+    assertEquals(listOf("id"), error.missingFields)
+}
 ```
 
 **7. В Kotlin Multiplatform** — все `@Serializable` модели в `commonMain`, платформенные сериализаторы через `@Contextual` + `expect`/`actual` `SerializersModule`.
@@ -1465,32 +1486,31 @@ val output = Json.encodeToString(Envelope, user)
 JsonTransformingSerializer меняет дерево JSON до вызова делегата при чтении и после вызова делегата при записи. Пример с конвертом позволяет увидеть обе границы трансформации.
 
 ```kotlin
-import kotlinx.serialization.json.*
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.*
 
-// Пример 1: API возвращает строку или число — нормализуем к Int
-object StringToIntSerializer : JsonTransformingSerializer<Int>(Int.serializer()) {
+// Старый API оборачивает количество в массив из одного элемента.
+object SingleItemQuantitySerializer : JsonTransformingSerializer<Int>(Int.serializer()) {
     override fun transformDeserialize(element: JsonElement): JsonElement {
-        return when (element) {
-            is JsonPrimitive -> if (element.isString) {
-                JsonPrimitive(element.content.toIntOrNull()
-                    ?: throw SerializationException("Expected integer string"))
-            } else element
-            else -> element
-        }
+        if (element !is JsonArray) return element
+        return element.singleOrNull()
+            ?: throw SerializationException("Expected one quantity")
     }
 }
 
 @Serializable
 data class Product(
     val name: String,
-    @Serializable(with = StringToIntSerializer::class)
-    val quantity: Int  // принимает и "5", и 5
+    @Serializable(with = SingleItemQuantitySerializer::class)
+    val quantity: Int
 )
 
-val json1 = Json.decodeFromString<Product>("""{"name":"Item","quantity":5}""")
-val json2 = Json.decodeFromString<Product>("""{"name":"Item","quantity":"5"}""")
-// оба корректно десериализуются
+val number = Json.decodeFromString<Product>("""{"name":"Item","quantity":5}""")
+val array = Json.decodeFromString<Product>("""{"name":"Item","quantity":[5]}""")
+check(number == array)
+check(Json.encodeToString(array) == """{"name":"Item","quantity":5}""")
 ```
 
 ```kotlin
@@ -1515,8 +1535,10 @@ val user = Json.decodeFromString(UnwrapDataSerializer, """{"data":{"id":1,"name"
 
 Если поставить @Serializable(with = Envelope::class) на User, User.serializer() будет возвращать тот же кастомный сериализатор. Такой делегат циклический и может сломать уже инициализацию объекта. В примере оставьте generated serializer у User и передавайте Envelope в точке вызова. Для поля можно задать отдельный with, как в примере Product.
 
+В 1.11.0 обычный сериализатор `Int` в `Json.Default` уже читает число `5` и строку `"5"`. Здесь трансформер решает другую задачу. Он разворачивает JSON-массив из одного элемента и отклоняет пустой массив или массив с несколькими элементами. При записи остаётся скаляр.
+
 **Когда использовать:**
-- Нормализация форматов входящих данных (строка/число/массив-с-одним-элементом)
+- Нормализация формы входных данных, например скаляра и массива из одного элемента
 - Оборачивание/разворачивание в JSON-конверты (`{"data": ...}`, `{"result": ...}`)
 - Переименование ключей без изменения Kotlin-модели
 - Упрощённый кастомный маппинг без написания полного `KSerializer`
@@ -1533,14 +1555,37 @@ val user = Json.decodeFromString(UnwrapDataSerializer, """{"data":{"id":1,"name"
 
 ## Q37. Как использовать `kotlinx.serialization` со `Spring Boot`?
 
-Подключите плагин Kotlin Serialization и runtime JSON, пометьте DTO @Serializable. В Spring Boot 4.0 автонастройка Kotlin Serialization приходит из модуля spring-boot-kotlin-serialization. В следующем примере выбран Spring MVC на Framework 6.2.19 и явная регистрация.
+```kotlin
+// Spring Boot 3.5.15, Spring Framework 6.2.19, Servlet MVC.
+// Ручной MVC через @EnableWebMvc. MVC-автонастройка Boot не действует.
+// JsonConfig здесь единственный WebMvcConfigurer.
+// Плагин Kotlin Serialization и kotlinx-serialization-json 1.11.0 подключены.
+@Serializable
+data class Note(val id: Long)
 
-Для Spring MVC можно добавить Kotlin-конвертер к **существующему** списку, сохранив стандартные конвертеры:
+@Configuration(proxyBeanMethods = false)
+@EnableWebMvc
+class JsonConfig : WebMvcConfigurer {
+    // Подключите конвертер с Json { ignoreUnknownKeys = true }.
+}
+
+// @RequestBody Note, Content-Type: application/json, тело {"id":1,"extra":true}.
+// Этот настроенный конвертер должен прочитать тело. Существующие стандартные
+// конвертеры должны остаться доступны для остальных поддерживаемых тел.
+```
+
+В ручной конфигурации Framework 6.2.19 `configureMessageConverters` получает пустой список. Если туда добавить только один конвертер, Framework пропустит заполнение стандартным набором. Callback `extendMessageConverters` получает список после этого этапа. Вставка в начало даёт настроенному конвертеру первый шанс прочитать `Note` с `application/json`, сохраняя стандартные конвертеры.
 
 ```kotlin
-// Spring MVC, Framework 6.2.19. Kotlin serialization plugin и runtime JSON подключены. Нужно добавить JSON-конвертер с заданным Json и сохранить стандартный список.
+import kotlinx.serialization.json.Json
+import org.springframework.context.annotation.Configuration
+import org.springframework.http.converter.HttpMessageConverter
+import org.springframework.http.converter.json.KotlinSerializationJsonHttpMessageConverter
+import org.springframework.web.servlet.config.annotation.EnableWebMvc
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer
 
-@Configuration
+@Configuration(proxyBeanMethods = false)
+@EnableWebMvc
 class JsonConfig : WebMvcConfigurer {
     override fun extendMessageConverters(converters: MutableList<HttpMessageConverter<*>>) {
         val json = Json { ignoreUnknownKeys = true }
@@ -1549,9 +1594,31 @@ class JsonConfig : WebMvcConfigurer {
 }
 ```
 
-extendMessageConverters модифицирует уже собранный список. Для application/json выбранный конвертер применяет ignoreUnknownKeys при чтении. Учитывайте поддерживаемые типы и media type, особенно если в списке остаётся Jackson.
+При активной MVC-автонастройке Boot 3.5.15 участвует дополнительный configurer Boot. Он добавляет свой набор `HttpMessageConverters` со стандартными конвертерами. В таком приложении ранний пользовательский configurer может вставить Kotlin-конвертер через `configureMessageConverters`, а Boot затем добавит стандартные. Наличие `@EnableWebMvc` в задаче исключает эту ветку. В Boot 4.0 автонастройка Kotlin Serialization поставляется в отдельном модуле `spring-boot-kotlinx-serialization-json`.
 
-`@JsonProperty` и `@JsonIgnore` относятся к Jackson и не настраивают kotlinx-сериализатор. Для него используют `@SerialName` и `@Transient`. `@ModelAttribute` обрабатывается механизмом привязки параметров Spring MVC, а не JSON-конвертером. Для WebFlux используют соответствующие Kotlin Serialization JSON-кодеки; способ их регистрации зависит от версии Spring.
+Аннотации `@JsonProperty` и `@JsonIgnore` относятся к Jackson. Для kotlinx используют `@SerialName` и `@Transient`. `@ModelAttribute` обслуживает привязка параметров MVC.
+
+В отдельном приложении WebFlux на Framework 6.2.19 для JSON настраивают пару кодеков. При ручной настройке WebFlux эту конфигурацию можно зарегистрировать так.
+
+```kotlin
+import kotlinx.serialization.json.Json
+import org.springframework.context.annotation.Configuration
+import org.springframework.http.codec.ServerCodecConfigurer
+import org.springframework.http.codec.json.KotlinSerializationJsonDecoder
+import org.springframework.http.codec.json.KotlinSerializationJsonEncoder
+import org.springframework.web.reactive.config.EnableWebFlux
+import org.springframework.web.reactive.config.WebFluxConfigurer
+
+@Configuration(proxyBeanMethods = false)
+@EnableWebFlux
+class KotlinJsonWebFluxConfig : WebFluxConfigurer {
+    override fun configureHttpMessageCodecs(configurer: ServerCodecConfigurer) {
+        val json = Json { ignoreUnknownKeys = true }
+        configurer.defaultCodecs().kotlinSerializationJsonDecoder(KotlinSerializationJsonDecoder(json))
+        configurer.defaultCodecs().kotlinSerializationJsonEncoder(KotlinSerializationJsonEncoder(json))
+    }
+}
+```
 
 <a id="q38"></a>
 
@@ -1649,15 +1716,17 @@ data class OrderDto(
 object FlexibleAmountSerializer : JsonTransformingSerializer<OrderDto>(OrderDto.serializer()) {
     override fun transformDeserialize(element: JsonElement): JsonElement {
         val obj = element.jsonObject.toMutableMap()
-        // Старый контракт передавал сумму в копейках
-        if ("amount" !in obj && "total_price_cents" in obj) {
-            val cents = obj.remove("total_price_cents")!!.jsonPrimitive.long
-            obj["amount"] = JsonPrimitive(cents / 100.0)
+        val cents = obj.remove("total_price_cents")
+        if (cents != null) {
+            if ("amount" in obj) throw SerializationException("Conflicting amount fields")
+            obj["amount"] = JsonPrimitive(cents.jsonPrimitive.long / 100.0)
         }
         return JsonObject(obj)
     }
 }
 ```
+
+В примере новое `amount` читается напрямую. Старое целое `total_price_cents` преобразуется из копеек. Если переданы оба ключа, трансформер явно отклоняет конфликт даже при `ignoreUnknownKeys = true`. Если суммы нет, обязательное поле проверит делегат.
 
 **@SerialName на уровне класса для sealed class:**
 
@@ -1997,7 +2066,7 @@ data class SmartConfig(
     @EncodeDefault(EncodeDefault.Mode.NEVER)    // не включать значение, равное default
     val internalId: String = "default",
 
-    val name: String  // наследует поведение от encodeDefaults конфига
+    val name: String = "standard"  // наследует политику encodeDefaults
 )
 ```
 
@@ -2008,13 +2077,15 @@ data class SmartConfig(
 ```kotlin
 // kotlinx.serialization 1.11.0, Kotlin 2.4.10, opt-in включён.
 // A: получатель проходит по типам и ключам бинарной карты без .proto.
-// B: получатель читает сообщение по существующей Protobuf-схеме:
-// int32 id = 1 и string name = 2.
-// Новая версия DTO переставляет свойства, но обязана читать старые сообщения.
-// Какой формат и какое ограничение на модель нужны в каждом случае?
+// B: старая схема proto3 использует implicit presence для int32 id = 1
+// и string name = 2. В старых сообщениях любой из этих тегов может отсутствовать.
+// Примеры входов B в hex для проверки: 08 07 12 03 41 64 61, 12 03 41 64 61
+// и сообщение из 0 байтов. Новый DTO объявляет name перед id.
+// Он должен читать старые сообщения и при наличии обоих тегов, и при пропуске поля.
+// Какой формат и какие свойства модели нужны в каждом случае?
 ```
 
-A подходит CBOR при согласованной структуре карты. Для B выбирают ProtoBuf, закрепляют номера 1 и 2 и сохраняют совместимые типы полей. Размер сравнивают на конкретных сообщениях.
+Для A подходит CBOR при согласованной структуре карты. Для B нужен ProtoBuf со стабильными номерами, типами и значениями, которые соответствуют отсутствующим полям старой схемы. В proto3 с implicit presence это `0` для `int32` и пустая строка для `string`. Размер сравнивают на конкретных сообщениях.
 
 Бинарные форматы подключаются отдельными артефактами. Один `@Serializable`-класс можно использовать для CBOR и ProtoBuf, если представление его полей поддерживается каждым форматом. CBOR самоописываем; ProtoBuf присваивает номера автоматически, но опубликованный контракт требует их стабильности.
 
@@ -2052,29 +2123,32 @@ val cbor = Cbor {
 **Protobuf:**
 
 ```kotlin
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.decodeFromByteArray
+import kotlinx.serialization.encodeToByteArray
 import kotlinx.serialization.protobuf.ProtoBuf
 import kotlinx.serialization.protobuf.ProtoNumber
 
 @Serializable
 data class UserProto(
-    @ProtoNumber(1) val id: Long,       // номера полей критичны для совместимости
-    @ProtoNumber(2) val username: String,
-    @ProtoNumber(3) val email: String,
-    @ProtoNumber(4) val active: Boolean = true
+    @ProtoNumber(2) val name: String = "",
+    @ProtoNumber(1) val id: Int = 0
 )
 
-val user = UserProto(1L, "alice", "alice@example.com")
+val full = byteArrayOf(0x08, 0x07, 0x12, 0x03, 0x41, 0x64, 0x61)
+val nameOnly = byteArrayOf(0x12, 0x03, 0x41, 0x64, 0x61)
+val empty = byteArrayOf()
 
-// Сериализация
-val bytes: ByteArray = ProtoBuf.encodeToByteArray(user)
+check(ProtoBuf.decodeFromByteArray<UserProto>(full) == UserProto("Ada", 7))
+check(ProtoBuf.decodeFromByteArray<UserProto>(nameOnly) == UserProto("Ada", 0))
+check(ProtoBuf.decodeFromByteArray<UserProto>(empty) == UserProto("", 0))
 
-// Десериализация
-val decoded: UserProto = ProtoBuf.decodeFromByteArray(bytes)
-
-// Экспериментальный API (требует @OptIn):
-@OptIn(ExperimentalSerializationApi::class)
 val protoBuf = ProtoBuf { encodeDefaults = false }
+val bytes = protoBuf.encodeToByteArray(UserProto(name = "Ada"))
+check(bytes.contentEquals(nameOnly))
 ```
+
+`@ProtoNumber` сопоставляет встреченный тег со свойством. Kotlin-default заполняет свойство, если тег отсутствует. Без default сокращённое сообщение в этом примере приводит к `MissingFieldException`. Параметр `encodeDefaults` определяет, будут ли значения по умолчанию записаны новым отправителем. Он не меняет чтение старых сообщений. Если приложению нужно различать явно переданный ноль и отсутствие поля, схеме нужен отдельный контракт присутствия.
 
 **Сравнение форматов:**
 
