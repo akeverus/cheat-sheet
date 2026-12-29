@@ -761,8 +761,9 @@ Child.class.getDeclaredAnnotation(Label.class);
 
 ```java
 // Spring Framework 6.2.19. Пакет com.example.jobs доступен через loader.
-// DirectJob имеет прямую @Job с RUNTIME. ComposedJob имеет @ScheduledJob,
-// которая помечена @Job. Оба класса конкретные и независимые.
+// У @Job и @ScheduledJob задана @Retention(RetentionPolicy.RUNTIME).
+// DirectJob имеет прямую @Job, ComposedJob имеет @ScheduledJob.
+// @ScheduledJob помечена @Job. Оба класса конкретные и независимые.
 // Интерфейс JobContract тоже помечен @Job. У @Job нет @Inherited.
 var scanner = new ClassPathScanningCandidateComponentProvider(false);
 scanner.setResourceLoader(new PathMatchingResourcePatternResolver(loader));
@@ -776,6 +777,8 @@ for (BeanDefinition bd : scanner.findCandidateComponents("com.example.jobs")) {
 ```
 
 В первом прогоне фильтр учитывает мета-аннотации. Он находит `DirectJob` и `ComposedJob`. Одиночный Java lookup даёт метку только на `DirectJob`. Для чтения составной метки подходит `AnnotatedElementUtils.findMergedAnnotation(type, Job.class)`. Если бизнес-правило требует только прямую метку, передайте `false` во второй аргумент фильтра и читайте `getDeclaredAnnotation(Job.class)`. Провайдер отбирает компоненты. В этом примере интерфейс не попадает в результат. Параметр `false` в `Class.forName` убирает инициализацию при этой загрузке, а общий загрузчик связывает отбор с чтением. [Spring 6.2.19, AnnotationTypeFilter](https://docs.spring.io/spring-framework/docs/6.2.19/javadoc-api/org/springframework/core/type/filter/AnnotationTypeFilter.html), [кандидаты компонентов](https://docs.spring.io/spring-framework/docs/6.2.19/javadoc-api/org/springframework/context/annotation/ClassPathScanningCandidateComponentProvider.html)
+
+**Проверка с одной сменой условия.** Замените retention только у `@ScheduledJob` на `CLASS` и пересоберите классы. Перед запуском предскажите набор кандидатов при обоих значениях второго аргумента фильтра. В обоих прогонах останется только `DirectJob`, и Java lookup по-прежнему вернёт его прямую метку `@Job`. Составная метка остаётся в class-файле, но Spring 6.2.19 при таком сканировании пропускает аннотации, которые не видны в runtime. [Spring 6.2.19, MergedAnnotationReadingVisitor](https://github.com/spring-projects/spring-framework/blob/v6.2.19/spring-core/src/main/java/org/springframework/core/type/classreading/MergedAnnotationReadingVisitor.java)
 
 **`Reflections` (библиотека):**
 
@@ -1323,7 +1326,9 @@ public class ContactForm {
 > ~~~text
 > Jackson 2.20.0. ObjectMapper зарегистрировал JavaTimeModule.
 > UserDto принимает user_id и name через @JsonCreator. Закрытое
-> middleName явно объявлено свойством middle_name с NON_NULL.
+> поле объявлено как private String middleName; и привязано
+> к middle_name через @JsonProperty. Для него задано NON_NULL.
+> У поля нет инициализатора. Конструктор присваивает только id и name.
 > birthDate имеет формат yyyy-MM-dd, internalCode помечено @JsonIgnore.
 > Сравните сериализацию после чтения двух входов с одинаковыми полями
 > { "user_id": 7, "name": "Ada", "birth_date": "1990-02-03" }.
@@ -1377,6 +1382,8 @@ public class UserDto {
 | `@JsonSerialize` / `@JsonDeserialize` | Кастомные сериализаторы |
 
 В Jackson 2.20.0 подключите `new ObjectMapper().registerModule(new JavaTimeModule())`. В первом случае дерево сериализации имеет свойства `user_id=7`, `name="Ada"` и `birth_date="1990-02-03"`. Во втором появляется `middle_name="M"`. Порядок свойств здесь не проверяется. `@JsonInclude` задаёт включение свойства, которое доступно мапперу. Явный `@JsonProperty` на закрытом поле позволяет обнаружить его для чтения и записи. [Jackson 2.20.0, JavaTimeModule](https://github.com/FasterXML/jackson-modules-java8/tree/jackson-modules-java8-2.20.0/datetime)
+
+**Проверка с одной сменой условия.** Замените объявление поля на `private String middleName = "fallback";`, сохранив аннотации, конструктор и оба входа. Без `middle_name` во входе Jackson оставит значение инициализатора, поэтому на выходе появится `"middle_name":"fallback"`. Во втором прогоне Jackson присвоит полю `middleName` значение `"M"`, и на выходе будет `"middle_name":"M"`. Сравните деревья JSON. Условие `NON_NULL` применяется при записи к текущему значению свойства объекта. [Jackson Annotations 2.20, JsonInclude](https://github.com/FasterXML/jackson-annotations/blob/jackson-annotations-2.20/src/main/java/com/fasterxml/jackson/annotation/JsonInclude.java)
 
 ## Q33. Как аннотации используются в `JPA`/`Hibernate`?
 
