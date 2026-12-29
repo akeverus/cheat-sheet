@@ -294,8 +294,17 @@ stateDiagram-v2
 
 ## Q7. (!) Какие основные инструкции `Dockerfile` вы знаете?
 
-```text
-Во фрагменте Dockerfile из Q4 есть FROM alpine:3.22, COPY app.sh /app.sh, RUN chmod +x /app.sh и CMD ["sh", "/app.sh"]. app.sh существует и изначально без бита исполнения. Что делает каждый шаг и какие записи относятся к файловой системе?
+```dockerfile
+# Docker Engine 29.8.2, BuildKit. В базовом образе нет /demo.
+# В корне контекста есть app.txt. Аргументы сборки не переопределены.
+# Где окажется файл, какие переменные увидит процесс при запуске
+# без -e и будет ли опубликован порт при запуске без -p и -P?
+FROM alpine:3.22
+ARG BUILD_MODE=release
+ENV APP_MODE=${BUILD_MODE}
+WORKDIR /demo
+COPY app.txt payload.txt
+EXPOSE 8080
 ```
 
 `Dockerfile` описывает сборку образа. `FROM` начинает стадию с базового образа или с пустой файловой системы при `FROM scratch`. `RUN`, `COPY` и `ADD` могут менять файловую систему. `WORKDIR` задаёт рабочий каталог и создаёт его при необходимости.
@@ -317,7 +326,7 @@ stateDiagram-v2
 | `LABEL` | Метаданные образа | `LABEL maintainer="team@company.com"` |
 | `VOLUME` | Декларация точки монтирования | `VOLUME /data` |
 
-`CMD`, `ENTRYPOINT`, `ENV`, `EXPOSE` и `LABEL` изменяют конфигурацию. Инструкция в истории сборки и слой файловой системы – разные вещи. При сборке порядок важен и для конфигурации: например, `WORKDIR` задаёт базу для относительного пути в следующем `COPY`.
+`CMD`, `ENTRYPOINT`, `ENV`, `EXPOSE` и `LABEL` обновляют конфигурацию образа. В примере `WORKDIR` создаёт `/demo`, а `COPY` берёт `app.txt` из корня контекста и пишет в `/demo/payload.txt`. При запуске контейнера рабочим каталогом остаётся `/demo`. В окружении процесса будет `APP_MODE=release`. Сам `BUILD_MODE` доступен при сборке и отдельно в окружение контейнера не попадает. `EXPOSE 8080` записывает сведения о порте. Публикация требует `-p` или `-P`. [Dockerfile reference](https://docs.docker.com/reference/dockerfile/#workdir)
 
 ## Q8. (!) В чём разница между `CMD` и `ENTRYPOINT`?
 
@@ -440,7 +449,7 @@ build/
 ## Q13. (!) Как контейнеризировать `Spring Boot` приложение?
 
 ```text
-Команда упаковывает приложение Spring Boot 3.5 с Java 17. Один CI-агент может работать с Docker daemon, другой имеет только JDK и авторизованный доступ к registry. Какие способы подходят для ручного контроля образа, автоматической упаковки и публикации со второго агента?
+Команда упаковывает приложение Spring Boot 3.5 на Java 17 для трёх проектов. Первому нужен собственный набор системных пакетов и явный контроль стадий сборки. Второй должен использовать утверждённый Paketo builder, и его агент подключён к Docker daemon. Третий использует обычную Java-сборку. Его агент имеет JDK и авторизованный доступ к registry, Docker daemon недоступен. Какой подход выбрать в каждом случае?
 ```
 
 Есть три основных подхода, и выбор между ними — это компромисс между контролем и удобством. `Dockerfile` даёт полный контроль, но его надо писать и поддерживать; `Buildpacks` и `Jib` собирают образ без `Dockerfile`, но навязывают свои соглашения.
@@ -519,7 +528,7 @@ ENTRYPOINT ["java", "-jar", "app.jar"]
 ## Q15. Что такое `Cloud Native Buildpacks` и `Jib`?
 
 ```text
-Java-проект собирается Gradle. Для первого варианта доступен Docker daemon и стандартный Paketo builder. На втором CI-агенте есть JDK и доступ к registry, Docker daemon недоступен. Сравните bootBuildImage и задачу jib по входам, результату и требованиям.
+В одном репозитории Java-приложение собирают двумя способами: Spring Boot 3.5 с Paketo builder и Gradle с Jib 3.4.0 в режиме exploded. Зависимости и ресурсы сохранились, изменился один класс. Jib запустили по очереди с задачами jib, jibDockerBuild и jibBuildTar. Доступ к registry и Docker daemon настроен. Кто формирует слои в каждом способе и где искать результат каждой задачи Jib?
 ```
 
 Оба подхода позволяют собрать образ без `Dockerfile`. Cloud Native Buildpacks (CNB) делегирует упаковку выбранным buildpack’ам. Jib формирует слои Java-приложения из результатов Maven- или Gradle-сборки и добавляет их к базовому образу.
@@ -528,9 +537,9 @@ Java-проект собирается Gradle. Для первого вариа�
 
 **Jib.** В типичном режиме `exploded` зависимости, ресурсы и классы упаковываются раздельно. При изменении классов неизменные слои зависимостей можно переиспользовать. Задача Gradle `jib` собирает и отправляет образ напрямую в registry без Docker daemon, `jibBuildTar` сохраняет архив, а `jibDockerBuild` загружает образ в Docker daemon через Docker CLI.
 
-Например, CI-агент без доступа к Docker daemon может опубликовать Java-образ через `./gradlew jib`, если у него есть доступ к registry. Если команда уже использует Spring Boot и стандартный Paketo builder, `bootBuildImage` позволяет упаковать готовый архив с согласованным набором buildpack’ов. Время сборки в обоих случаях зависит от кэша, состава слоёв и сети.
+В этом сценарии слои готовят выбранные buildpack’и, а lifecycle CNB экспортирует образ. Gradle-плагин Jib сам раскладывает зависимости, ресурсы и классы. При замене класса меняется слой классов. При неизменных входах и доступном кэше слой зависимостей можно переиспользовать. Результат `jib` ищут в настроенном registry, `jibDockerBuild` загружает его в daemon, выбранный Docker CLI, а `jibBuildTar` по умолчанию пишет `build/jib-image.tar`. Время сборки зависит от кэша, состава слоёв и сети.
 
-Источники: [Cloud Native Buildpacks](https://buildpacks.io/docs/for-app-developers/concepts/), [Spring Boot 3.5 Gradle](https://docs.spring.io/spring-boot/3.5/gradle-plugin/packaging-oci-image.html), [Spring Boot 3.5 Maven](https://docs.spring.io/spring-boot/3.5/maven-plugin/build-image.html), [Jib Gradle](https://raw.githubusercontent.com/GoogleContainerTools/jib/master/jib-gradle-plugin/README.md).
+Источники: [Cloud Native Buildpacks](https://buildpacks.io/docs/for-app-developers/concepts/), [Spring Boot 3.5 Gradle](https://docs.spring.io/spring-boot/3.5/gradle-plugin/packaging-oci-image.html), [Spring Boot 3.5 Maven](https://docs.spring.io/spring-boot/3.5/maven-plugin/build-image.html), [Jib Gradle](https://raw.githubusercontent.com/GoogleContainerTools/jib/v3.4.0-gradle/jib-gradle-plugin/README.md).
 
 ## Q16. Как передать `Spring Profile` при запуске контейнера?
 
@@ -566,7 +575,7 @@ Spring Boot читает `SPRING_PROFILES_ACTIVE` как `spring.profiles.active
 ## Q17. Какие основные команды `Docker CLI` вы используете?
 
 ```text
-Контейнер demo уже работает. В его образе есть sh. Нужно посмотреть последние записи stdout/stderr, запустить диагностическую команду в этом экземпляре и затем штатно остановить его. Какие команды решают каждую задачу?
+Контейнер demo уже работает. Он использует драйвер json-file и в журнале есть как минимум 50 записей stdout/stderr. В образе есть sh. Нужно посмотреть последние 50 записей, запустить команду sh -c 'pwd' в этом экземпляре и затем штатно остановить его. Какие команды решают каждую задачу?
 ```
 
 ```bash
@@ -592,6 +601,8 @@ docker system prune -a               # очистка Docker-хоста, тол�
 docker system df                     # использование диска
 ```
 
+В условии `docker logs --tail 50 demo` показывает последние доступные строки журнала `json-file`. Команда `docker exec demo sh -c 'pwd'` запускает проверку внутри работающего `demo`, после неё `docker stop demo` инициирует штатную остановку. При удалённом драйвере без поддержки чтения и выключенном dual logging команда `docker logs` может вернуть ошибку. Тогда записи ищут в настроенном хранилище. См. Q37. [Docker Engine, dual logging](https://docs.docker.com/engine/logging/dual-logging/)
+
 Флаги `docker ps`: `-a` — все (включая остановленные), `-q` — только ID, `--filter "status=exited"` — фильтр, `--format` — кастомный вывод.
 
 `docker system prune -a` также удаляет остановленные контейнеры, неиспользуемые сети и кэш сборки. Без `--volumes` тома в эту очистку не входят. [Docker – system prune](https://docs.docker.com/reference/cli/docker/system/prune/)
@@ -599,7 +610,7 @@ docker system df                     # использование диска
 ## Q18. Что такое `Docker Registry` и `Docker Hub`?
 
 ```text
-На сервере уже есть образ demo:1.0. Авторизованный registry команды находится на registry.example.com. Нужно опубликовать образ в team/demo:1.0 и затем развернуть на другом сервере те же байты, даже если тег позже перезапишут. Какие операции и какую ссылку выбрать?
+На сервере есть образ demo:1.0 для linux/amd64. Нужно опубликовать его под тегом registry.example.com/team/demo:1.0. Доступ к registry настроен. Нужно позднее развернуть тот же платформенный образ на другом сервере linux/amd64. Registry позволяет перезаписать тег. После публикации digest манифеста linux/amd64 известен, а сам манифест и указанные в нём blobs остаются доступны. Какие операции и какую ссылку использовать?
 ```
 
 **Docker Registry** – это сервер для хранения и раздачи образов; команды `docker push` и `docker pull` работают именно с ним. **Docker Hub** – это конкретный публичный registry от `Docker` (используется в обычной конфигурации, если в имени образа не указан хост). Внутри registry образы сгруппированы в репозитории, а версии различаются тегами.
@@ -614,15 +625,15 @@ docker system df                     # использование диска
 # Вход в registry
 docker login registry.example.com
 
-# Тегирование и публикация
-docker tag myapp:1.0 registry.example.com/team/myapp:1.0
-docker push registry.example.com/team/myapp:1.0
+# Тегирование и публикация на первом сервере
+docker tag demo:1.0 registry.example.com/team/demo:1.0
+docker push registry.example.com/team/demo:1.0
 
-# Загрузка
-docker pull registry.example.com/team/myapp:1.0
+# На втором сервере PLATFORM_DIGEST содержит sha256:... манифеста linux/amd64.
+docker pull --platform linux/amd64 "registry.example.com/team/demo@${PLATFORM_DIGEST:?set platform manifest digest}"
 ```
 
-Тег, в том числе `1.0`, может начать указывать на другой образ, если registry разрешает перезапись. Для развёртывания проверенного артефакта указывайте digest в ссылке вида `registry.example.com/team/myapp@sha256:…`. [Docker – pull по digest](https://docs.docker.com/reference/cli/docker/image/pull/)
+Тег может перейти на новый образ. Digest платформенного манифеста закрепляет манифест и его ссылки на конфигурацию и слои. При развёртывании используйте ту же закреплённую ссылку. Она продолжит работать, пока registry отдаёт манифест и его blobs, а хост поддерживает эту платформу. Если публикация возвращает digest индекса, например для нескольких платформ, получите из индекса digest нужного платформенного манифеста. Один и тот же индекс может дать разные слои на amd64 и arm64. [Docker, pull по digest](https://docs.docker.com/reference/cli/docker/image/pull/#pull-an-image-by-digest-immutable-identifier) · [Различия платформенных и многоплатформенных образов](https://docs.docker.com/build/building/multi-platform/#difference-between-single-platform-and-multi-platform-images)
 
 ## Q19. Как экспортировать и импортировать `Docker`-образы?
 
@@ -661,7 +672,9 @@ docker stop container_id      # остановить (EXITED)
 docker rm container_id         # удалить
 ```
 
-Альтернатива – принудительное удаление: `docker rm -f container_id` – контейнер будет убит (`SIGKILL`) и удалён. Для массовой очистки остановленных контейнеров есть `docker container prune`. [Docker – pause](https://docs.docker.com/reference/cli/docker/container/pause/) · [Moby – удаление контейнера](https://github.com/moby/moby/blob/docker-v29.8.2/daemon/delete.go)
+Альтернатива – принудительное удаление: `docker rm -f container_id` – контейнер будет убит (`SIGKILL`) и удалён. Именованный том сохраняется при удалении контейнера, даже если он был его единственным потребителем. Удаление самого тома выполняется отдельно. Например, `docker compose down -v` удаляет именованные тома проекта, кроме внешних. [Docker, удаление контейнера и томов](https://docs.docker.com/reference/cli/docker/container/rm/#remove-a-container-and-its-volumes--v) · [Docker, compose down](https://docs.docker.com/reference/cli/docker/compose/down/)
+
+Для массовой очистки остановленных контейнеров есть `docker container prune`. [Docker – pause](https://docs.docker.com/reference/cli/docker/container/pause/) · [Moby – удаление контейнера](https://github.com/moby/moby/blob/docker-v29.8.2/daemon/delete.go)
 
 ## Q21. (!) Какие типы хранения данных поддерживает `Docker`?
 
@@ -723,7 +736,7 @@ Docker Engine на Linux с каталогом данных /var/lib/docker. Т�
 /var/lib/docker/volumes/<volume_name>/_data/
 ```
 
-Проверьте `Driver` и `Mountpoint` через `docker volume inspect`. Путь относится к среде Docker daemon. Для Linux-контейнеров в Docker Desktop это виртуальная машина, а драйвер или опции тома могут использовать внешнее хранилище. Пример файлового архива для локального Docker, когда запись в том остановлена. Для работающей БД нужен согласованный бэкап.
+Проверьте `Driver` и `Mountpoint` через `docker volume inspect`. Путь относится к среде Docker daemon. Для Linux-контейнеров в Docker Desktop это виртуальная машина, а драйвер или опции тома могут использовать внешнее хранилище. В примере вспомогательный контейнер читает локальный том, в который на время копирования остановили запись. Том подключён только для чтения, а архив создаётся в текущем каталоге хоста. Для работающей БД нужен согласованный бэкап средствами СУБД или поддерживаемый ею способ создания снимка.
 
 ```bash
 docker run --rm \
@@ -815,7 +828,7 @@ Docker Engine 29.8.2 на Linux, пользовательская bridge-сет�
 
 В пользовательской bridge-сети контейнеры находят друг друга через встроенный DNS. Подключение идёт к порту, на котором процесс слушает на сетевом интерфейсе контейнера. Например, приложение Spring Boot подключается к PostgreSQL по адресу `jdbc:postgresql://db:5432/mydb`, если оба сервиса входят в общую сеть.
 
-**Контейнер → хост.** В Docker Desktop используйте `host.docker.internal`. В Docker Engine на Linux можно использовать адрес шлюза соответствующей bridge-сети, если служба хоста слушает на доступном адресе. Адрес шлюза смотрите в `docker network inspect`.
+**Контейнер → хост.** В Docker Desktop используйте `host.docker.internal`. В Docker Engine на Linux можно использовать адрес шлюза соответствующей bridge-сети, если служба хоста слушает на доступном адресе. Адрес шлюза сети смотрите в `docker network inspect`. В Docker Engine можно задать имя для обращения к хосту через `--add-host=host.docker.internal:host-gateway`. По умолчанию `host-gateway` указывает на адрес шлюза стандартной bridge-сети. Daemon может задать другой адрес. Служба должна слушать на доступном по этому адресу интерфейсе. [Docker Engine, настройка host-gateway](https://docs.docker.com/reference/cli/dockerd/#configure-host-gateway-ip)
 
 **Хост → контейнер.** На Linux с обычной bridge-сетью Docker Engine хост может обратиться напрямую к IP контейнера и его порту. В Docker Desktop на macOS и Windows bridge находится внутри виртуальной машины. Для доступа с настольного хоста к Linux-контейнеру обычно публикуют порт, например `-p 127.0.0.1:8080:8080`.
 
@@ -862,7 +875,7 @@ services:
 ## Q27. (!) Что такое `Docker Compose` и как он работает?
 
 ```text
-Один локальный проект Compose. Приложение должно подключаться к db:5432. Базу нельзя публиковать на хосте, API должен быть доступен локально на 127.0.0.1:8080, данные БД должны пережить пересоздание контейнера. Какие ресурсы описывают в compose.yaml и что создаёт up?
+Один локальный проект Compose. Приложение должно подключаться к db:5432 с учётной записью app и общим локальным паролем, подставленным в конфигурацию обоих сервисов. API нужно опубликовать на 127.0.0.1:8080, для БД публикации быть не должно. Данные БД должны пережить пересоздание контейнера. Какие ресурсы описать в compose.yaml и что создаст up?
 ```
 
 **Docker Compose** описывает многоконтейнерное приложение как проект. В `compose.yaml` задают сервисы, сети, тома и зависимости. Конфигурацию можно собрать из нескольких файлов. `docker compose up` создаёт и запускает ресурсы для выбранных сервисов проекта.
@@ -916,7 +929,9 @@ docker compose logs -f app # логи сервиса
 docker compose exec app sh # вход в контейнер
 ```
 
-Здесь сервисы подключены к явно заданной сети `backend`. Приложение обращается к `db:5432`, а разработчик открывает API на `127.0.0.1:8080`. Если сети не указаны, Compose подключает сервисы к сети проекта по умолчанию. Для примера нужен локальный пароль в `POSTGRES_PASSWORD`. Файл `.env` служит источником подстановки переменных. Для передачи секретов в виде файлов Compose поддерживает `secrets`, если приложение умеет читать их из файла.
+Здесь сервисы подключены к явно заданной сети `backend`. Приложение обращается к `db:5432`. Из портов на хосте опубликован только API на `127.0.0.1:8080`. На обычном Linux Engine сам хост может иметь прямой доступ к IP контейнера БД в bridge-сети, как в Q25. [Docker, публикация портов](https://docs.docker.com/engine/network/port-publishing/)
+
+Если сети не указаны, Compose подключает сервисы к сети проекта по умолчанию. Для примера нужен локальный пароль в `POSTGRES_PASSWORD`. Файл `.env` служит источником подстановки переменных. Для передачи секретов в виде файлов Compose поддерживает `secrets`, если приложение умеет читать их из файла.
 
 [Docker Compose](https://docs.docker.com/compose/intro/compose-application-model/) · [Секреты в Compose](https://docs.docker.com/compose/how-tos/use-secrets/)
 
@@ -993,7 +1008,7 @@ spring:
 ## Q31. (!) Какие практики безопасности `Docker` вы знаете?
 
 ```text
-Java API слушает порт 8080. Ему нужен доступ на запись только в /tmp и чтение секрета во время работы. Команда собирает и сканирует образ в CI, затем разворачивает проверенный артефакт. Какие меры ограничивают права и сохраняют связь между проверенным и развёрнутым образом?
+Java API на Linux слушает порт 8080. Политика требует корневую ФС только для чтения, отдельный каталог /tmp для записи, непривилегированный UID и удаление лишних Linux capabilities. Секрет приложение читает из файла только во время работы. Приложению capabilities не нужны. CI сканирует платформенный образ linux/amd64, среда развёртывания тоже linux/amd64. Registry допускает перенос тега :1.0, а проверенный платформенный манифест остаётся доступен. Как ограничить права и гарантировать запуск того артефакта, который проверил CI?
 ```
 
 Все практики бьют по двум целям: **уменьшить поверхность атаки** (меньше пакетов, меньше прав, меньше доступного снаружи) и **не дать секретам утечь в образ**. С этой рамкой их легко запомнить:
@@ -1022,7 +1037,7 @@ ENTRYPOINT ["java", "-jar", "app.jar"]
 
 Пример предполагает готовый `target/app.jar`, доступный в образе `wget` и включённый HTTP-эндпоинт Actuator. Проверка обновляет статус здоровья. Реакция на `unhealthy` зависит от среды запуска (см. Q34).
 
-Для условий карточки задайте непривилегированного пользователя, корневую файловую систему только для чтения с отдельным `tmpfs` на `/tmp` и отдельное монтирование секрета. Порту 8080 в этом примере не требуется capability для привилегированного порта. Сканируйте собранный образ и разворачивайте его по проверенному digest.
+Для условий карточки задайте непривилегированного пользователя, корневую файловую систему только для чтения с отдельным `tmpfs` на `/tmp` и отдельное монтирование секрета только для чтения. Настройте права файла секрета для UID приложения. Поскольку приложению capabilities не нужны, используйте `--cap-drop=ALL`. Сканируйте манифест `linux/amd64` и разворачивайте этот же образ по digest платформенного манифеста. Тогда перемещение тега `:1.0` не меняет артефакт развёртывания. [Docker, runtime privileges](https://docs.docker.com/reference/cli/docker/container/run/#runtime-privilege-and-linux-capabilities) · [Docker, pull по digest](https://docs.docker.com/reference/cli/docker/image/pull/#pull-an-image-by-digest-immutable-identifier)
 
 Подробнее о безопасности приложений — в [вопросах по Application Security](../security/application-security-interview.md).
 
@@ -1275,7 +1290,7 @@ docker inspect --format='{{json .State.Health}}' container_id
 
 [Коды выхода контейнеров](https://docs.docker.com/reference/cli/docker/container/ls/#filter-by-exit-signal) · [Остановка контейнера](https://docs.docker.com/reference/cli/docker/container/stop/)
 
-В условии Docker не отметил `OOMKilled`. Код `137` совместим с `SIGKILL` по соглашению `128 + 9`, но сам по себе не доказывает ни сигнал, ни причину. Сопоставьте время остановки с событиями Docker, логами приложения и данными хоста о завершении процесса.
+В условии Docker не отметил `OOMKilled`. Код `137` совместим с `SIGKILL` по соглашению `128 + 9`, но сам по себе не доказывает ни сигнал, ни причину. Сопоставьте время остановки с событиями Docker, логами приложения и данными хоста о завершении процесса. `docker events` возвращает из истории максимум 256 последних событий. Фильтр по контейнеру и широкий диапазон `--since` не возвращают уже вытесненные события. Для давнего инцидента ищите данные в заранее сохранённом журнале событий, логах хоста и метриках. [Docker, история событий](https://docs.docker.com/reference/cli/docker/system/events/#limiting-filtering-and-formatting-the-output)
 
 ## Q39. (!) Что такое `Docker BuildKit` и чем он лучше классического builder?
 
@@ -1405,7 +1420,7 @@ sequenceDiagram
 ## Q41. Как сканировать `Docker`-образ на уязвимости?
 
 ```text
-CI смотрит уже опубликованный образ по digest. Политика требует блокировать выпуск при HIGH или CRITICAL и при ошибке сканирования. Dockerfile проверяется отдельно. Trivy 0.67.2 имеет актуальную базу для этого примера. Какие входы, команды и коды выхода нужны?
+CI выпускает образ только для linux/amd64. Ему доступен опубликованный digest манифеста linux/amd64, и выпуск на этой платформе использует тот же манифест. Политика блокирует выпуск при HIGH или CRITICAL и при ошибке сканирования. Dockerfile проверяется отдельно. У Trivy 0.67.2 актуальная база и настроен доступ к registry. Какие входы, команды и коды выхода нужны?
 ```
 
 Суть сканирования: образ содержит десятки готовых пакетов (база, библиотеки, JRE), и в любом из них может обнаружиться известная уязвимость (CVE). Сканер сопоставляет обнаруженные версии пакетов с базами известных уязвимостей и бюллетенями поставщиков. Охват зависит от форматов пакетов и актуальности баз. Пустой отчёт означает, что при заданной конфигурации сканер не нашёл совпадений.
@@ -1439,7 +1454,7 @@ docker scout recommendations myapp:1.0
 snyk container test myapp:1.0 --severity-threshold=high
 ```
 
-В примере GitLab CI образ уже опубликован предыдущей стадией. Runner имеет доступ к registry, а `IMAGE_DIGEST` содержит digest этого образа вместе с префиксом `sha256:`. Код 1 выставляется при находках выбранной критичности. Сам сбой сканера тоже следует считать ошибкой задания.
+В примере GitLab CI образ уже опубликован предыдущей стадией. Runner имеет доступ к registry, а `IMAGE_DIGEST` содержит digest манифеста `linux/amd64` с префиксом `sha256:`. Развёртывание использует ту же ссылку. Код 0 разрешает выпуск по этому критерию. Находки выбранной критичности дают код 1, любой сбой сканера с ненулевым кодом также блокирует задание. Следующая стадия выпуска зависит от успешного завершения проверки.
 
 ```yaml
 trivy-scan:
@@ -1449,12 +1464,28 @@ trivy-scan:
   stage: test
   script:
     - trivy image
+        --image-src remote
+        --scanners vuln
+        --platform linux/amd64
         --exit-code 1
         --severity HIGH,CRITICAL
         --no-progress
-        "${CI_REGISTRY_IMAGE}@${IMAGE_DIGEST}"
+        "${CI_REGISTRY_IMAGE}@${IMAGE_DIGEST:?set platform manifest digest}"
   allow_failure: false
 ```
+
+При выпуске индекса для `linux/amd64` и `linux/arm64` стадия сборки передаёт CI два digest платформенных манифестов из этого индекса. Выполните проверку отдельно для каждой пары платформы и digest. Эти команды можно разместить в двух обязательных заданиях. Выпуск индекса разрешён после успеха обоих заданий.
+
+```bash
+trivy image --image-src remote --scanners vuln --platform linux/amd64 \
+  --severity HIGH,CRITICAL --exit-code 1 \
+  "${CI_REGISTRY_IMAGE}@${AMD64_DIGEST:?set amd64 manifest digest}" || exit $?
+trivy image --image-src remote --scanners vuln --platform linux/arm64 \
+  --severity HIGH,CRITICAL --exit-code 1 \
+  "${CI_REGISTRY_IMAGE}@${ARM64_DIGEST:?set arm64 manifest digest}" || exit $?
+```
+
+[Trivy 0.67, платформы и источники образов](https://trivy.dev/docs/v0.67/guide/target/container_image/) · [Trivy 0.67, коды выхода](https://trivy.dev/docs/v0.67/guide/configuration/others/#exit-code)
 
 **Стратегия снижения уязвимостей:**
 1. Использовать минимальный базовый образ: `alpine`, `distroless`, `slim`
