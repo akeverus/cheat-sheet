@@ -81,7 +81,7 @@ updated: "2026-12-15"
 - [Q24. Как тестировать onBackpressureDrop через StepVerifier?](#q24-как-тестировать-onbackpressuredrop-через-stepverifier)
 
 **Распространённые ошибки**
-- [Q25. Почему нельзя вызывать block() в тестах Spring WebFlux?](#q25-почему-нельзя-вызывать-block-в-тестах-spring-webflux)
+- [Q25. Чем отличаются вызовы block() в JUnit и внутри map на Schedulers.parallel()?](#q25-почему-нельзя-вызывать-block-в-тестах-spring-webflux)
 - [Q26. Что произойдёт, если не вызвать verify() / verifyComplete()?](#q26-что-произойдёт-если-не-вызвать-verify--verifycomplete)
 - [Q27. Как тестировать реактивные методы с @Transactional?](#q27-как-тестировать-реактивные-методы-с-transactional)
 - [Q28. Как правильно замокать реактивные зависимости через Mockito?](#q28-как-правильно-замокать-реактивные-зависимости-через-mockito)
@@ -98,7 +98,7 @@ Mono<String> greeting = Mono.just("Привет");
 
 `StepVerifier.create(greeting)` создаёт сценарий. Шаг `expectNext("Привет")` описывает первый элемент. Вызов `verifyComplete()` запускает проверку и ждёт завершения. Несовпадение приводит к `AssertionError`.
 
-В примерах используется Reactor 3.9.0. Добавляйте `reactor-test` в тестовые зависимости той же версии, что и `reactor-core`. В примерах с `verify(limit)` переменная `limit` равна `Duration.ofSeconds(2)`. Это реальная граница ожидания теста.
+В примерах используется Reactor 3.9.0. Добавляйте `reactor-test` в тестовые зависимости той же версии, что и `reactor-core`. В примерах с `verify(limit)` переменная `limit` равна `Duration.ofSeconds(2)`. Это предел ожидания по реальным часам после запуска подписки. Если сама подписка, фабрика источника или задача из `then` блокируется синхронно, `verify(limit)` её не прервёт.
 
 ## Q2. Как проверить элементы Flux через StepVerifier?
 
@@ -158,9 +158,6 @@ StepVerifier.create(fallback).expectNext("запасной").verifyComplete();
 
 ```java
 Flux<Integer> sizes = Flux.just(12, 18);
-```
-
-```java
 StepVerifier.create(sizes)
     .expectNextMatches(n -> n > 0)
     .expectNextMatches(n -> n % 2 == 0)
@@ -254,9 +251,6 @@ StepVerifier.create(bus.asFlux())
 
 ```java
 Duration delay = Duration.ofSeconds(5);
-```
-
-```java
 StepVerifier.withVirtualTime(() -> Mono.delay(delay))
     .expectSubscription()
     .expectNoEvent(Duration.ofSeconds(4))
@@ -308,7 +302,7 @@ StepVerifier.withVirtualTime(() -> Flux.interval(tick).take(2))
     .expectComplete().verify(limit);
 ```
 
-Если тест обязан заметить преждевременную выдачу, добавьте `expectSubscription` и `expectNoEvent` на интервал до первого срока. Для неограниченного `interval` задайте отмену либо ограничьте число тиков.
+Оба сценария допускают сигналы во время `thenAwait`. Два отдельных шага продвижения времени сами по себе не доказывают отсутствие раннего сигнала. Чтобы поймать преждевременный первый тик, начните с `expectSubscription()`, проверьте тишину через `expectNoEvent(tick.minusMillis(1))`, затем продвиньте часы на оставшуюся миллисекунду и проверьте первый элемент. Такое окно проверяет отсутствие сигнала до последней миллисекунды. Для точной проверки момента выдачи запишите время в `doOnNext` по тем же виртуальным часам. Для неограниченного `interval` задайте отмену либо ограничьте число тиков.
 
 ## Q14. Как тестировать timeout с виртуальным временем?
 
@@ -316,25 +310,27 @@ StepVerifier.withVirtualTime(() -> Flux.interval(tick).take(2))
 
 ```java
 Duration deadline = Duration.ofSeconds(10);
-// Один источник молчит, другой возвращает "ok" через три секунды.
+// Две независимые подписки с чистыми виртуальными часами.
+Supplier<Mono<String>> silent = () -> Mono.<String>never().timeout(deadline);
+Supplier<Mono<String>> fast = () -> Mono.just("ok")
+    .delayElement(Duration.ofSeconds(3)).timeout(deadline);
 ```
 
 ```java
-StepVerifier.withVirtualTime(() -> Mono.never().timeout(deadline))
+StepVerifier.withVirtualTime(silent)
     .expectSubscription()
     .expectNoEvent(Duration.ofSeconds(9))
     .thenAwait(Duration.ofSeconds(1))
     .expectError(TimeoutException.class)
     .verify(limit);
 
-StepVerifier.withVirtualTime(() -> Mono.just("ok")
-        .delayElement(Duration.ofSeconds(3)).timeout(deadline))
+StepVerifier.withVirtualTime(fast)
     .thenAwait(Duration.ofSeconds(3))
     .expectNext("ok")
     .expectComplete().verify(limit);
 ```
 
-Здесь `TimeoutException` из `java.util.concurrent`. При `timeout(deadline, Mono.just("cached"))` в первом сценарии ожидайте запасное значение. В обоих случаях реальный предел `verify(limit)` защищает тест от зависания.
+Здесь `TimeoutException` из `java.util.concurrent`. При `timeout(deadline, Mono.just("cached"))` в первом сценарии ожидайте запасное значение. В обоих случаях `verify(limit)` ограничивает ожидание сигнала по реальным часам. Если синхронный код блокируется до входа в этот цикл ожидания, предел из `verify(limit)` его не прервёт.
 
 ## Q15. Что такое TestPublisher и когда его использовать?
 
@@ -380,7 +376,9 @@ StepVerifier.create(input.flux())
 
 ```java
 TestPublisher<Integer> input = TestPublisher.create();
-// Один слушатель. Сначала разрешено одно значение, после него ещё два.
+// Один слушатель подписан напрямую на input.flux(), без промежуточных операторов.
+// Он запрашивает один элемент. После выдачи 1 ждёт, затем запрашивает ещё два.
+// Как измерить спрос у input до выдачи, после выдачи и после второго запроса?
 ```
 
 ```java
@@ -401,6 +399,14 @@ input.assertCancelled();
 
 ## Q18. Как создать TestPublisher без соблюдения спецификации Reactive Streams?
 
+```text
+Reactor Test 3.9.0. Цепочка input.flux().map(x -> x + 1) без prefetch.
+Единственный слушатель запрашивает одно значение. Источник передаёт 10,
+затем тест пытается передать 20 без нового запроса. Нужно проверить
+остаток спроса у input и реакцию цепочки на второй сигнал.
+Как смоделировать нарушение со стороны источника?
+```
+
 Для проверки защиты от некорректного источника выберите конкретные нарушения через `TestPublisher.createNoncompliant`.
 
 - `ALLOW_NULL` допускает значение `null`.
@@ -408,7 +414,7 @@ input.assertCancelled();
 - `DEFER_CANCELLATION` моделирует запоздалую реакцию на отмену.
 - `CLEANUP_ON_TERMINATE` допускает повторные терминальные сигналы.
 
-Например, `TestPublisher.<Integer>createNoncompliant(TestPublisher.Violation.REQUEST_OVERFLOW)` позволяет отправить вторую запись после запроса одной. Проверьте реакцию оператора и наличие переполнения через `assertRequestOverflow`.
+Например, `TestPublisher.<Integer>createNoncompliant(TestPublisher.Violation.REQUEST_OVERFLOW)` позволяет отправить вторую запись после запроса одной. В показанном сценарии после передачи 10 у источника остаток 0. Простой `map` передаст слушателю 11 и 21. Для наблюдения обоих сигналов подойдёт прямой подписчик с одним `request(1)` и журналом вызовов `onNext`. Проверьте факт переполнения у источника через `assertRequestOverflow`. В проверке защитного оператора замените `map` на этот оператор и отдельно зафиксируйте исход на его выходе. Если оператор делает prefetch, измерьте спрос у самого источника перед пробной выдачей.
 
 У обычного горячего `TestPublisher.create()` попытка передать значение активному слушателю без спроса приводит к сигналу ошибки этому слушателю. Не рассчитывайте поймать все нарушения через `try/catch` вокруг `next`.
 
@@ -427,7 +433,7 @@ input.assertCancelled();
 Для среза Spring Boot 4 с аннотированным контроллером используйте `@WebFluxTest`. Срез подключает веб-инфраструктуру и выбранные веб-компоненты. Зависимости сервиса можно заменить через `@MockitoBean` из Spring Framework. Аннотацию Boot `@MockBean` объявили устаревшей в 3.4 и убрали в 4.0.
 
 ```java
-// Контракт контроллера и зависимость для теста без сетевого сервера
+// Spring Boot 4, тест WebFlux-контроллера без сетевого сервера.
 record UserDto(long id, String name) {}
 interface UserService { Mono<UserDto> findById(long id); }
 
@@ -457,20 +463,21 @@ class UserControllerTest {
 }
 ```
 
-Тест предполагает доступный маршрут. Если включена защита, настройте тестового пользователя под правила приложения. Для функционального маршрута можно собрать `WebTestClient.bindToRouterFunction(routes).build()` с готовым объектом маршрутов.
+В Spring Boot 4 импортируйте `org.springframework.boot.webflux.test.autoconfigure.WebFluxTest` из `spring-boot-webflux-test`. Аннотация `@MockitoBean` находится в `org.springframework.test.context.bean.override.mockito`. Тест предполагает доступный маршрут. Если включена защита, настройте тестового пользователя под правила приложения. Для функционального маршрута можно собрать `WebTestClient.bindToRouterFunction(routes).build()` с готовым объектом маршрутов.
 
 ## Q21. Как проверить тело ответа через WebTestClient?
 
-После `exchange()` проверьте статус и выберите способ сравнения тела. Для типизированного ответа подойдёт `expectBody(UserDto.class).isEqualTo(expectedUser)`. Для списка доступны `expectBodyList(UserDto.class).hasSize(3).contains(expectedUser)`. Эти проверки зависят от декодирования и равенства объектов.
+После `exchange()` проверьте статус и выберите способ сравнения тела. Для типизированного ответа подойдёт `expectBody(UserDto.class).isEqualTo(expectedUser)`. Для проверки отдельного поля DTO можно использовать `expectBody(UserDto.class).value(user -> assertThat(user.id()).isEqualTo(1L))`. Для списка доступны `expectBodyList(UserDto.class).hasSize(3).contains(expectedUser)`. Эти проверки зависят от декодирования и равенства объектов.
 
-```json
-{
-  "id": 1,
-  "name": "Alice"
-}
+```text
+Spring Framework 6.2+, GET /users/1, статус 200.
+Тело по контракту: {"id":1,"name":"Alice"}
+Тело после изменения: {"id":1,"name":"Alice","role":"admin"}
+Проверка должна принять первое тело, отклонить второе
+и сохранить результат при перестановке полей объекта.
 ```
 
-Если контракт требует ровно такой JSON, сравните весь документ в строгом режиме Spring Framework 6.2+.
+Для проверки всего документа используйте строгий режим сравнения Spring Framework 6.2+.
 
 ```java
 String expected = """
@@ -519,18 +526,40 @@ StepVerifier.create(events)
 
 ```java
 Flux<Integer> source = Flux.range(1, 5);
-// Проверяем выдачу двумя порциями, сначала три числа, потом два.
+// На выходе подписки источник сначала получает request(3).
+// После первых трёх значений проверяем паузу с нулевым остатком спроса.
+// Только после паузы подписчик посылает request(2).
 ```
 
 ```java
-StepVerifier.create(source, 3)
+Duration pause = Duration.ofSeconds(1);
+StepVerifier.withVirtualTime(() -> source, 3)
+    .expectSubscription()
     .expectNext(1, 2, 3)
+    .expectNoEvent(pause)
     .thenRequest(2)
     .expectNext(4, 5)
     .expectComplete().verify(limit);
 ```
 
-По умолчанию `create(source)` запрашивает `Long.MAX_VALUE`. Для паузы можно начать с нулевого спроса и вызвать `thenRequest` позже. У асинхронного источника добавьте проверку отсутствия преждевременных сигналов на известном интервале. Один сценарий не заменяет проверку совместимости собственного источника через TCK.
+Если поставить `thenRequest(2)` сразу после третьего значения, StepVerifier может отправить новый запрос из обработки третьего `onNext`. Источник, который выдаёт все пять значений из первого `request(3)` и игнорирует второй запрос, тогда способен пройти тест. Отдельная проверка тишины оставляет видимую границу с нулевым спросом.
+
+Для асинхронного сценария задайте расписание на виртуальных часах. Здесь пауза после третьего элемента длится две секунды. Если источник продолжит выдавать данные с секундным интервалом при нулевом спросе, проверка обнаружит четвёртый элемент в этом окне.
+
+```java
+StepVerifier.withVirtualTime(
+        () -> Flux.range(1, 5).delayElements(Duration.ofSeconds(1)), 3)
+    .expectSubscription()
+    .thenAwait(Duration.ofSeconds(3))
+    .expectNext(1, 2, 3)
+    .expectNoEvent(Duration.ofSeconds(2))
+    .thenRequest(2)
+    .thenAwait(Duration.ofSeconds(2))
+    .expectNext(4, 5)
+    .expectComplete().verify(limit);
+```
+
+Оба теста наблюдают выход цепочки. Спрос между её операторами может отличаться из-за предварительной выборки. По умолчанию `create(source)` запрашивает `Long.MAX_VALUE`. Для проверки поведения до первого запроса начните с нулевого спроса. Для проверки совместимости собственного источника используйте Reactive Streams TCK.
 
 ## Q24. Как тестировать onBackpressureDrop через StepVerifier?
 
@@ -552,16 +581,23 @@ assertThat(dropped).containsExactlyElementsOf(
 
 При `thenCancel()` сразу после пятёрки диапазон может вообще не произвести оставшиеся 95 значений. Пустой список в таком тесте не доказывает ошибку оператора.
 
-## Q25. Почему нельзя вызывать block() в тестах Spring WebFlux?
+## Q25. Чем отличаются вызовы block() в JUnit и внутри map на Schedulers.parallel()?
 
-Вопрос сформулирован слишком категорично. На обычном потоке JUnit вызов `Mono.block(Duration)` допустим. Он подписывается, возвращает значение либо `null` при пустом завершении и пробрасывает ошибку. Каждый вызов может запустить работу повторно.
+<a id="q25-почему-нельзя-вызывать-block-в-тестах-spring-webflux"></a>
 
 ```java
+// Reactor 3.9.0, обычный поток JUnit, стандартный Schedulers.parallel().
 Mono<Long> result = Mono.delay(Duration.ofMillis(10));
-// Сравниваем вызов result.block() в JUnit и внутри map на Schedulers.parallel().
+Supplier<Long> direct = result::block;
+Mono<Long> throughMap = Mono.just(1)
+    .publishOn(Schedulers.parallel())
+    .map(ignored -> result.block());
+// Вызываем direct.get() и отдельно подписываемся на throughMap.
 ```
 
-Блокирующее ожидание на потоке с признаком `NonBlocking`, например в цикле событий Reactor Netty, может привести к `IllegalStateException`. Ожидание мешало бы обрабатывать другие задачи. Оптимизированные источники с уже готовым значением могут обойтись без ожидания, поэтому пример с `Mono.just` не доказывает безопасность блокировки.
+На обычном потоке JUnit `result.block()` подписывается и дожидается значения `0L`. Для пустого Mono метод вернул бы `null`, при ошибке пробросил бы исключение. Каждый вызов может запустить работу повторно.
+
+Внутри показанного `map` блокирующее ожидание `Mono.delay` на стандартном `parallel` выбросит `IllegalStateException` при проверке признака `NonBlocking` до ожидания результата. Проверка защищает поток, который обслуживает другие задачи. У некоторых оптимизированных источников, например `Mono.just`, `block()` возвращает готовое значение и обходит этот путь. Для блокирующего ожидания из обычного тестового потока можно задать предел через `block(Duration)`.
 
 Для композиции асинхронных операций используйте `flatMap`. Для неизбежного синхронного вызова подходит `Mono.fromCallable(() -> blockingCall()).subscribeOn(Schedulers.boundedElastic())`. Проверяйте сигналы через `StepVerifier` из тестового потока. Сам `verify` тоже ждёт результат.
 
@@ -591,7 +627,7 @@ interface Orders {
 }
 ```
 
-Вызовите `StepVerifier.create(orders.savePair(key)).expectError(DuplicateKeyException.class).verify(limit)` на отдельном тестовом наборе с гарантированным конфликтом второй записи. Проверьте, что до вызова первой записи не было. После ошибки из независимой подписки убедитесь через `StepVerifier.create(repository.findByKey(key)).expectComplete().verify(limit)`, что первая запись отсутствует. Нужен сценарий, где первая операция действительно выполняется. Внешний принудительный откат замаскировал бы отсутствие транзакции сервиса.
+Вызовите `StepVerifier.create(orders.savePair(key)).expectError(DuplicateKeyException.class).verify(limit)` на отдельном тестовом наборе с гарантированным конфликтом второй записи. Проверьте, что до вызова первой записи не было. После ошибки из независимой подписки убедитесь через `StepVerifier.create(repository.findByKey(key)).expectComplete().verify(limit)`, что первая запись отсутствует. Подтвердите, что БД приняла первую вставку до конфликта второй. Например, зафиксируйте в тестовой диагностике успешный результат первой операции внутри цепочки перед запуском второй. Исключение того же типа до первой вставки иначе даст ложноположительный тест. Внешний принудительный откат замаскировал бы отсутствие транзакции сервиса.
 
 Для отдельной задачи, изоляции успешной проверки репозитория, можно явно пометить охватывающую транзакцию на откат.
 
