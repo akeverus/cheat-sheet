@@ -50,8 +50,10 @@ updated: "2026-11-05"
 a = [1]
 b = a
 c = [1]
-assert a is b and a == c and a is not c
+# Каковы результаты a is b, a == c и a is c?
 ```
+
+Здесь `a is b` и `a == c` дают `True`, а `a is c` даёт `False`.
 
 Изменяемый объект (`list`, `dict`, `set`) можно изменить через любой alias. Операции над неизменяемым объектом (`int`, `str`, `tuple`) сохраняют его состояние. Выражение может вернуть другой объект, а присваивание свяжет имя с результатом. `tuple` может содержать изменяемый объект: неизменность контейнера не замораживает вложенный `list`. Не полагайтесь на `is` для чисел/строк: переиспользование таких объектов — деталь реализации. [Data model](https://docs.python.org/3/reference/datamodel.html#objects-values-and-types).
 
@@ -128,7 +130,7 @@ assert for_export.timeout_seconds == 15
 assert for_export.regions is default.regions
 ```
 
-В этом примере прежний кортеж безопасно использовать совместно. Если бы поле содержало список, изменение списка было бы видно в обеих конфигурациях. Для dataclass на Python 3.11–3.12 тот же сценарий поддерживает `dataclasses.replace()`. [`copy.replace`](https://docs.python.org/3.14/library/copy.html#copy.replace), [`dataclasses.replace`](https://docs.python.org/3.14/library/dataclasses.html#dataclasses.replace).
+В этом примере прежний кортеж безопасно использовать совместно. При замене dataclass конструктор вызывается заново. Поле с `init=False` может быть пересчитано в `__post_init__`, поэтому совместное использование прежнего объекта относится к полю `regions` из этого примера. Если бы поле содержало список, изменение списка было бы видно в обеих конфигурациях. Для dataclass на Python 3.11–3.12 тот же сценарий поддерживает `dataclasses.replace()`. [`copy.replace`](https://docs.python.org/3.14/library/copy.html#copy.replace), [`dataclasses.replace`](https://docs.python.org/3.14/library/dataclasses.html#dataclasses.replace).
 
 ## Q3. Как выбрать list, tuple, set, dict и frozendict?
 
@@ -139,16 +141,26 @@ assert for_export.regions is default.regions
 В Python 3.15 появился встроенный `frozendict` для отображения, чьи пары ключ–значение нельзя менять после создания. Он сохраняет порядок вставки, но не является подклассом `dict`. Если функция только читает отображение, контракт `collections.abc.Mapping` позволит принять и `dict`, и `frozendict`; код с `isinstance(value, dict)` второй тип не примет. Для Python 3.11–3.14 встроенного `frozendict` нет. [Python 3.15 What's New](https://docs.python.org/3.15/whatsnew/3.15.html#pep-814-add-frozendict-built-in-type), [PEP 814](https://peps.python.org/pep-0814/).
 
 ```python
-key = frozendict(region="ru", tier="basic")  # Python 3.15+
-cache = {key: "ready"}
+# Python 3.15. Рассмотрите каждый вопрос отдельно.
+from collections.abc import Mapping
 
 source = {"limits": [10]}
 frozen = frozendict(source)
 source["limits"].append(20)
-assert frozen["limits"] == [10, 20]
+
+# Что видно через frozen["limits"] после append?
+# Что будет видно, если затем сделать source["limits"] = [30]?
+# Каков результат hash(frozen)?
+# Что вернут isinstance(frozen, Mapping) и isinstance(frozen, dict)?
 ```
 
-`frozendict` хешируем, только если хешируемы **и ключи, и значения**. Создание из `dict` копирует внешний уровень: изменить пару в `frozen` нельзя, но вложенный список остался общим и изменяемым; `hash(frozen)` здесь вызовет `TypeError`. Поэтому для ключа кэша используйте хешируемые значения и не считайте `frozendict` рекурсивной заморозкой. Общий контракт хеша для ключей разобран в [Q4](#q4-почему-важны-hash-и-равенство-ключа-dict). [Python 3.15 `frozendict`](https://docs.python.org/3.15/builtins/stdtypes.html#mapping-types-dict-frozendict), [PEP 814](https://peps.python.org/pep-0814/).
+`frozendict` хешируем, только если хешируемы **и ключи, и значения**. Создание из `dict` фиксирует внешние пары. После `append` через снимок виден общий список `[10, 20]`. После присваивания `source["limits"] = [30]` снимок всё ещё ссылается на прежний список. В обоих случаях `hash(frozen)` вызывает `TypeError`. Проверка через `Mapping` даёт `True`, а через `dict` даёт `False`. В ключе кэша ниже у всех пар хешируемые ключи и значения. Общий контракт хеша для ключей разобран в [Q4](#q4-почему-важны-hash-и-равенство-ключа-dict). [Python 3.15 `frozendict`](https://docs.python.org/3.15/builtins/stdtypes.html#mapping-types-dict-frozendict), [PEP 814](https://peps.python.org/pep-0814/).
+
+```python
+key = frozendict(region="ru", tier="basic")
+cache = {key: "ready"}
+assert cache[frozendict(tier="basic", region="ru")] == "ready"
+```
 
 Если потребитель должен видеть обновления конфигурации, но ему нужен интерфейс только для чтения, подойдёт `MappingProxyType`. Изменения исходного словаря сразу видны через представление. Для фиксации набора пар на момент передачи подходит `frozendict`: последующие замены значений в исходном словаре не меняют его пары. В обоих случаях вложенные изменяемые значения требуют отдельного решения. [MappingProxyType](https://docs.python.org/3/library/types.html#types.MappingProxyType).
 
@@ -199,9 +211,19 @@ def add_with_shared_default(value, items=[]):
     items.append(value)
     return items
 
-assert add_with_shared_default("first") == ["first"]
-assert add_with_shared_default("second") == ["first", "second"]
+first = add_with_shared_default("first")
+second = add_with_shared_default("second")
+# Когда создаётся список и что наблюдает каждый вызов при возврате?
+
+# Отдельный сценарий обновления note в Python 3.15.
+# Каждый вызов начинается с прежнего значения note = "черновик".
+# change_note(note): сохранить прежнее значение.
+# change_note(note, None): очистить поле.
+# change_note(note, ""): записать пустую строку.
+# Как задать default и различить все три входа?
 ```
+
+При первом возврате список содержит `["first"]`. При втором в том же списке уже `["first", "second"]`. Если прочитать `first` после второго вызова, он тоже покажет оба элемента.
 
 Если каждому вызову без списка нужен собственный список, создавайте его внутри функции:
 
@@ -221,15 +243,15 @@ assert add("second") == ["second"]
 ```python
 MISSING = sentinel("MISSING")  # Python 3.15+, один объект на уровне модуля
 
-def change_note(value: str | None | MISSING = MISSING) -> str:
+def change_note(note: str | None, value: str | None | MISSING = MISSING) -> str | None:
     if value is MISSING:
-        return "оставить заметку"
+        return note
     if value is None:
-        return "удалить заметку"
-    return "заменить заметку"
+        return None
+    return value
 ```
 
-`change_note()` и `change_note(None)` теперь различаются. Сравнивайте с тем же объектом через `is`: каждый новый вызов `sentinel("MISSING")` создаёт другой sentinel, несмотря на одинаковое имя. Sentinel истинен в логическом контексте, поэтому `if not value` не заменяет проверку идентичности. В Python 3.11–3.14 встроенного `sentinel()` нет; для простого случая подойдёт объект `MISSING = object()` на уровне модуля. Если `None` не является допустимым значением, исходный `items=None` остаётся проще. Позиционные/keyword-only параметры (`/`, `*`) позволяют отдельно задать контракт вызова. [Python tutorial](https://docs.python.org/3/tutorial/controlflow.html#default-argument-values), [Python 3.15 `sentinel()`](https://docs.python.org/3.15/builtins/functions.html#sentinel), [PEP 661](https://peps.python.org/pep-0661/).
+`change_note(note)` сохраняет прежнее значение. `change_note(note, None)` возвращает `None` для очистки поля, а `change_note(note, "")` возвращает пустую строку для записи. Сравнивайте с тем же объектом через `is`: каждый новый вызов `sentinel("MISSING")` создаёт другой sentinel, несмотря на одинаковое имя. Sentinel истинен в логическом контексте, поэтому `if not value` не заменяет проверку идентичности. В Python 3.11–3.14 встроенного `sentinel()` нет; для простого случая подойдёт объект `MISSING = object()` на уровне модуля. Если `None` не является допустимым значением, исходный `items=None` остаётся проще. Позиционные/keyword-only параметры (`/`, `*`) позволяют отдельно задать контракт вызова. [Python tutorial](https://docs.python.org/3/tutorial/controlflow.html#default-argument-values), [Python 3.15 `sentinel()`](https://docs.python.org/3.15/builtins/functions.html#sentinel), [PEP 661](https://peps.python.org/pep-0661/).
 
 **Граница копирования.** Если на входе обновления профиля поле отсутствовало, а код положил `MISSING` в словарь и затем сделал `deepcopy`, проверка `copied["note"] is MISSING` с обычным `object()` перестанет распознавать пропуск. У встроенного `sentinel()` в Python 3.15 и поверхностная, и глубокая копия возвращают исходный объект. Для `pickle` идентичность восстанавливается, когда sentinel доступен в модуле под своим именем, как `MISSING = sentinel("MISSING")`. В JSON-протоколе сохраняйте саму семантику обновления. Отсутствующее поле означает «оставить как есть», а явное `null` — «очистить». [PEP 661](https://peps.python.org/pep-0661/#specification).
 
@@ -239,13 +261,22 @@ def change_note(value: str | None | MISSING = MISSING) -> str:
 
 ```python
 late = [lambda: n for n in range(3)]
-assert [f() for f in late] == [2, 2, 2]
-
 callbacks = [lambda n=n: n for n in range(3)]
-assert [f() for f in callbacks] == [0, 1, 2]
+
+print([f() for f in late])
+print([f() for f in callbacks])
+
+timeout = 30
+
+def request_timeout(is_batch):
+    if is_batch:
+        timeout = 120
+    return timeout
+
+print(request_timeout(False))
 ```
 
-Default `n=n` фиксирует текущее значение при создании функции. `nonlocal` позволяет перепривязать имя в ближайшей окружающей функции, в которой оно уже связано. Для состояния сервиса часто яснее явный объект.
+Первый список результатов равен `[2, 2, 2]`, второй равен `[0, 1, 2]`. Default `n=n` фиксирует текущее значение при создании функции. `nonlocal` позволяет перепривязать имя в ближайшей окружающей функции, в которой оно уже связано. Для состояния сервиса часто яснее явный объект.
 
 **Чтение до локального присваивания.** Область имени определяется по всему телу функции. Даже условное присваивание делает имя локальным. Если условие ложно и локальное имя осталось без значения, чтение возбуждает `UnboundLocalError`, даже если в модуле есть одноимённая настройка.
 
@@ -273,11 +304,12 @@ def ids(rows):
         yield row["id"]
 
 stream = ids([{"id": 1}, {"id": 2}])
-assert next(stream) == 1
-assert list(stream) == [2]
+first = next(stream)
+rest = list(stream)
+# Что окажется в first и rest? Что даст следующий next(stream)?
 ```
 
-После исчерпания итератор продолжает возбуждать `StopIteration`. Для повторного прохода нужен новый итератор, если источник его поддерживает. [Iterator types](https://docs.python.org/3/library/stdtypes.html#iterator-types).
+Первый вызов `next` возвращает `1`. Список `rest` содержит оставшееся значение `2`. После исчерпания итератор продолжает возбуждать `StopIteration`. Для повторного прохода нужен новый итератор, если источник его поддерживает. [Iterator types](https://docs.python.org/3/library/stdtypes.html#iterator-types).
 
 **Досрочный выход.** Если генератор управляет файлом через `with` внутри своего тела, он остаётся открытым, пока генератор приостановлен на `yield`. Сам `break` выходит из цикла без вызова `close()`. Если вызывающий код владеет этим генератором, `contextlib.closing` закроет его при выходе из блока, даже при исключении.
 
@@ -299,7 +331,7 @@ with closing(lines(source)) as stream:
 assert source.closed
 ```
 
-Здесь `close()` завершает приостановленный генератор через `GeneratorExit` и управление выходит из внутреннего `with`. Если вызывающий код сам открыл файл или курсор и передал его как заимствованный ресурс, обычно именно вызывающий код задаёт внешний `with`. Метод `close()` входит в API генераторов, а произвольный итератор может его не иметь. [Python Language Reference — generator.close](https://docs.python.org/3.14/reference/expressions.html#generator.close), [Python contextlib.closing](https://docs.python.org/3.14/library/contextlib.html#contextlib.closing).
+Здесь `close()` завершает приостановленный генератор через `GeneratorExit` и управление выходит из внутреннего `with`. Этот путь начинается с первого `next(stream)`. При выходе из `closing` до первого продвижения тело `lines(source)` вообще не выполнится, и заранее созданный `source` останется открытым. Вызывающий код может закрывать такой файл или курсор в собственном `with`, а генератор будет только читать из него. Если генератор сам владеет файлом, он может принимать путь и вызывать `open` внутри своего тела. Метод `close()` входит в API генераторов, а произвольный итератор может его не иметь. [Python Language Reference — generator.close](https://docs.python.org/3.14/reference/expressions.html#generator.close), [Python contextlib.closing](https://docs.python.org/3.14/library/contextlib.html#contextlib.closing).
 
 ## Q8. Как обеспечивать освобождение ресурса при исключении?
 
@@ -352,6 +384,17 @@ assert cache[BatchKey("shop", (1, 2))] == "ready"
 
 ## Q10. Как смена кодировки по умолчанию в Python 3.15 влияет на чтение текстовых файлов?
 
+```python
+# Python 3.15. Режим UTF-8 включён, кодировка локали cp1251.
+# legacy.txt содержит ровно один байт 0xDF.
+# Проверьте чтения независимо: что прочитает каждый вызов read()?
+with open("legacy.txt") as file:
+    print(file.read())
+
+with open("legacy.txt", encoding="locale") as file:
+    print(file.read())
+```
+
 В Python 3.15 режим UTF-8 включён по умолчанию. При включённом режиме текстовый `open(path)` без `encoding` использует UTF-8 независимо от системной локали. Если режим отключён при запуске, выбор кодировки снова зависит от локали. На системе с локалью UTF-8 разницы при этом может не быть. В Python 3.11–3.14 кодировка без явного аргумента могла зависеть от локали, если режим UTF-8 не был включён. Кодировка исходного `.py` файла уже была UTF-8 раньше; изменение касается прежде всего текстового ввода-вывода. [What's New in Python 3.15](https://docs.python.org/3.15/whatsnew/3.15.html#other-language-changes), [PEP 686](https://peps.python.org/pep-0686/).
 
 Для файлов с известным форматом задавайте кодировку явно: `encoding="utf-8"` для UTF-8, конкретную legacy-кодировку для старого обменного файла. Если формат файла следует текущей локали, укажите `encoding="locale"`. Этот аргумент появился в Python 3.10. Начиная с 3.11 он выбирает кодировку локали даже при включённом режиме UTF-8. В 3.10 при включённом режиме UTF-8 он мог выбрать UTF-8 вместо кодировки локали. Явное имя кодировки фиксирует формат файла, а `encoding="locale"` сохраняет зависимость от окружения. UTF-8 по умолчанию **не** распознаёт кодировку файла автоматически: старый файл может вызвать `UnicodeDecodeError`, а ошибка декодирования не становится допустимой только потому, что версия новая. [Python 3.15 What's New](https://docs.python.org/3.15/whatsnew/3.15.html#other-language-changes), [io: Text Encoding](https://docs.python.org/3.15/library/io.html#text-encoding).
@@ -360,33 +403,66 @@ assert cache[BatchKey("shop", (1, 2))] == "ready"
 
 При обновлении сервиса найдите чтение и запись текста без `encoding`, включив `-X warn_default_encoding` или `PYTHONWARNDEFAULTENCODING=1`, и проверьте реальные входные файлы в окружении запуска. `PYTHONUTF8=0` или `-X utf8=0` временно возвращает прежнее поведение для диагностики; устойчивое исправление — явный контракт кодировки на границе данных. Закрытие файлов через `with` разобрано в [Q8](#q8-как-обеспечивать-освобождение-ресурса-при-исключении). [What's New in Python 3.15](https://docs.python.org/3.15/whatsnew/3.15.html#other-language-changes), [io: EncodingWarning](https://docs.python.org/3.15/library/io.html#opt-in-encodingwarning).
 
-**Вывод дочернего процесса.** То же изменение затрагивает текстовые каналы `subprocess`. Если внешняя утилита пишет Windows-1252, то `subprocess.run(cmd, capture_output=True, text=True)` при активном режиме UTF-8 может завершиться ошибкой декодирования. При известном контракте задайте `encoding="cp1252"`. Если выбор кодировки зависит от формата ответа, получите байты без текстового режима и декодируйте их после определения формата. Кодировка канала у родителя сама по себе не меняет байты, которые пишет утилита. [PEP 686 — совместимость](https://peps.python.org/pep-0686/#backward-compatibility), [Python 3.15 — subprocess](https://docs.python.org/3.15/library/subprocess.html#frequently-used-arguments).
+В примере первый вызов `read()` завершится `UnicodeDecodeError`: в UTF-8 одиночный байт `0xDF` начинает двухбайтовую последовательность. Второй вызов прочитает `"Я"` в указанной локали. При явном `encoding="cp1251"` он даст тот же результат независимо от локали.
+
+**Вывод дочернего процесса.** То же изменение затрагивает текстовые каналы `subprocess`. Если внешняя утилита пишет Windows-1252, то `subprocess.run(cmd, capture_output=True, text=True)` при активном режиме UTF-8 может завершиться ошибкой декодирования. При известном контракте задайте `encoding="cp1252"`. Например, одиночный байт `0xDF` декодируется как `ß` в Windows-1252 и вызывает `UnicodeDecodeError` при строгом декодировании UTF-8. Если выбор кодировки зависит от формата ответа, получите байты без текстового режима и декодируйте их после определения формата. Кодировка канала у родителя сама по себе не меняет байты, которые пишет утилита. [PEP 686 — совместимость](https://peps.python.org/pep-0686/#backward-compatibility), [Python 3.15 — subprocess](https://docs.python.org/3.15/library/subprocess.html#frequently-used-arguments).
 
 ## Q11. Как lazy import в Python 3.15 влияет на старт сервиса и первый запрос?
 
 В Python 3.15 `lazy import module` откладывает разрешение имени до **первого использования**, если отложенный режим разрешён. Если тяжёлая зависимость нужна лишь редкому маршруту, процесс может стартовать быстрее. Первый запрос заплатит за загрузку, если к этому моменту модуль ещё не импортирован. Измеряйте и время старта, и задержку первого обращения, а не только одну метрику. [Python 3.15 What's New](https://docs.python.org/3.15/whatsnew/3.15.html#pep-810-explicit-lazy-imports), [PEP 810](https://peps.python.org/pep-0810/).
 
 ```python
-lazy import report_renderer  # Python 3.15+, только на уровне модуля
+# CPython 3.15.3, режим normal, фильтр не установлен.
+# Это модуль верхнего уровня. report_renderer отсутствует в sys.modules
+# до выполнения фрагмента. Другие компоненты его не импортируют.
+lazy import report_renderer
 
 def render_report(data):
-    return report_renderer.render(data)  # здесь модуль загрузится впервые
+    return report_renderer.render(data)
+
+# После запуска сервиса первый запрос к отчётам вызывает render_report.
+# Когда выполнится тело report_renderer и где проявится ошибка его импорта?
 ```
 
 Если модуль ещё не загружен, первое использование может вызвать ошибку импорта или запустить код верхнего уровня. Если другой участок программы уже импортировал `report_renderer` в том же интерпретаторе, первое обращение разрешит отложенное имя через существующий модуль из `sys.modules`. Обычный импорт в другом месте сам по себе не разрешает эту привязку. [PEP 810 — разрешение имён](https://peps.python.org/pep-0810/#reification), [Python 3.15 — кэш модулей](https://docs.python.org/3.15/reference/import.html#the-module-cache).
 
-Это важно для регистрации обработчиков или плагинов, которая должна завершиться до приёма запросов: такой модуль импортируйте обычным способом либо явно вызывайте его инициализацию на старте. Отложенная загрузка не гарантирована при любом запуске: глобальный режим и фильтр импортов могут сделать такой импорт немедленным. `lazy` допускается на уровне модуля, но не внутри функции, класса или блока `try`; `lazy import` также не работает с `*` и `__future__`. Python 3.11–3.14 не разбирает синтаксис `lazy import`. Если один исходник рассчитан на обе ветки, в начале модуля задайте `__lazy_modules__ = ["report_renderer"]` и оставьте обычный `import report_renderer` на уровне модуля. Python 3.15 учитывает этот список для подходящих импортов, а 3.11–3.14 выполняют импорт сразу. Для относительного импорта в списке нужно полное имя модуля. [Python 3.15 Language Reference](https://docs.python.org/3.15/reference/simple_stmts.html#compatibility-via-lazy-modules). [Python 3.15 What's New](https://docs.python.org/3.15/whatsnew/3.15.html#pep-810-explicit-lazy-imports), [PEP 810](https://peps.python.org/pep-0810/).
+Если регистрация обработчиков или плагинов должна завершиться до приёма запросов, разрешите нужное имя и выполните инициализацию до readiness.
+
+**Управление в CPython 3.15.3.** Режим `normal` по умолчанию учитывает явный `lazy import` и `__lazy_modules__`. Режим `all` распространяет откладывание и на другие подходящие импорты. В обоих режимах явный `lazy import` может остаться отложенным. Передача `"none"` в `sys.set_lazy_imports()` вызывает `ValueError`. Чтобы выполнить конкретный потенциально отложенный импорт сразу, до этой строки установите `sys.set_lazy_imports_filter()` с фильтром, возвращающим `False` для нужного импорта. Чтобы разрешить уже связанный прокси, обратитесь к импортированному имени. [Python 3.15 Runtime controls](https://docs.python.org/3.15/reference/simple_stmts.html#runtime-controls), [исходник CPython 3.15.3](https://github.com/python/cpython/blob/v3.15.3/Python/sysmodule.c).
+
+Например, в отдельном запуске с ещё не загруженным `report_renderer` можно установить фильтр перед строкой импорта. Тело модуля тогда выполнится на этой строке.
+
+```python
+import sys
+
+def allow_lazy(importing_module, imported_module, fromlist):
+    return imported_module != "report_renderer"
+
+sys.set_lazy_imports_filter(allow_lazy)
+lazy import report_renderer
+sys.set_lazy_imports_filter(None)
+```
+
+Фильтр здесь установлен только на время демонстрации в отдельном процессе. Явный `lazy import` внутри функции, класса или блока `try` недопустим. Ограничение также действует для `*` и `__future__`. Python 3.11–3.14 не разбирает синтаксис `lazy import`. Если один исходник рассчитан на обе ветки, в начале модуля задайте `__lazy_modules__ = ["report_renderer"]` и оставьте обычный `import report_renderer` на уровне модуля. Python 3.15 учитывает этот список для подходящих импортов, а 3.11–3.14 выполняют импорт сразу. Для относительного импорта в списке нужно полное имя модуля. [Python 3.15 Language Reference](https://docs.python.org/3.15/reference/simple_stmts.html#compatibility-via-lazy-modules). [Python 3.15 What's New](https://docs.python.org/3.15/whatsnew/3.15.html#pep-810-explicit-lazy-imports), [PEP 810](https://peps.python.org/pep-0810/).
 
 **Граница первого использования.** При `lazy from renderers import PdfRenderer, HtmlRenderer` обращение к `PdfRenderer` загружает модуль целиком и разрешает только имя `PdfRenderer`. Привязка `HtmlRenderer` может остаться отложенной, хотя модуль уже загружен. Проверка имён через `globals()` или `vars(module)` тоже может увидеть прокси вместо класса. Поэтому проверка словаря на старте не доказывает, что оба класса готовы к использованию. Если они нужны сразу, обратитесь к ним по имени или через атрибут модуля до того, как сервис объявит себя готовым. [PEP 810, Reification](https://peps.python.org/pep-0810/#reification).
 
 
 ## Q12. Как профилировать работающий Python-сервис в 3.15?
 
-В Python 3.15 модуль `profiling.sampling` может подключиться к уже работающему процессу по PID без изменения кода и перезапуска. Он периодически снимает стеки: результат помогает найти горячие пути, но доли времени являются статистической оценкой, а короткий вызов может не попасть в выборку. Начните с окна, в котором воспроизводится задержка, и сопоставьте профиль с метриками запроса. [Python `profiling.sampling`](https://docs.python.org/3.15/library/profiling.sampling.html), [Python 3.15 What's New](https://docs.python.org/3.15/whatsnew/3.15.html#pep-799-a-dedicated-profiling-package).
+В Python 3.15 модуль `profiling.sampling` может подключиться к уже работающему процессу по PID без изменения кода и перезапуска. Он периодически снимает стеки: результат помогает найти горячие пути, но короткий вызов может не попасть в выборку. Для доли семплов с данным кадром знаменатель составляет число записанных семплов выбранного потока за окно замера в том же режиме. Ноль совпадений при ненулевой выборке означает, что кадр не наблюдался. Если семплов нет, оценить долю невозможно. Начните с окна, в котором воспроизводится задержка, и сопоставьте профиль с метриками запроса. [Python `profiling.sampling`](https://docs.python.org/3.15/library/profiling.sampling.html), [Python 3.15 What's New](https://docs.python.org/3.15/whatsnew/3.15.html#pep-799-a-dedicated-profiling-package).
 
 ```bash
-# PID нужного Python worker; профилирование в течение 30 секунд
+# Linux. Worker с PID 12345 уже работает и воспроизводит задержку.
+# Worker и профайлер используют совместимые обычные сборки CPython 3.15.
+# Права на профилирование есть. Для первого замера перезапуск исключён.
 python3.15 -m profiling.sampling attach --flamegraph -d 30 -o profile.html 12345
+# Что измерит команда и можно ли по отчёту посчитать все вызовы?
+
+# Отдельная диагностика на Linux: в отчёте внешнего perf нужны имена
+# Python-функций и цепочка нативных вызовов через C-расширение.
+# Можно повторить нагрузку с другим запуском или сборкой.
+# Какие условия важны для каждой части и нужны ли они для attach?
 ```
 
 Режим `wall` по умолчанию включает ожидание I/O и блокировок; `--mode=cpu` оставляет время исполнения на CPU. По умолчанию снимается основной поток; для сервиса с рабочими потоками добавьте `--all-threads`. Для короткого процесса или точного числа вызовов используйте `profiling.tracing` (совместимый интерфейс `cProfile`) при запуске программы: статистическая выборка может оказаться слишком малой. `run` запускает новый процесс, `attach` подключается к существующему, а `dump` даёт один снимок стека, не профиль за интервал. Для `attach` нужны права доступа к памяти целевого процесса; в многопроцессном сервисе выберите нужный worker или профилируйте несколько PID. Профайлер и целевой процесс должны использовать одну minor-версию Python и одинаковый тип сборки — обычный или free-threaded. Для alpha/beta/RC должна совпадать точная версия. Поэтому команда выше рассчитана на совместимый процесс Python 3.15, а не на произвольный Python PID. [Совместимость версий профайлера](https://docs.python.org/3.15/library/profiling.sampling.html#version-compatibility). [Python `profiling.sampling`: commands and modes](https://docs.python.org/3.15/library/profiling.sampling.html), [Python `profiling.tracing`](https://docs.python.org/3.15/library/profiling.tracing.html).
@@ -403,7 +479,7 @@ python3.15 -m profiling.sampling attach --async-aware --async-mode=all -d 30 123
 
 **Если в профиле встречается противоречивый стек.** По умолчанию профайлер считывает память без остановки процесса. Если coroutine сменила состояние во время чтения, один сэмпл может объединить кадры из разных состояний. На воспроизводимой нагрузке можно повторить короткий замер с `attach --blocking`: процесс приостанавливается на время каждого сэмпла, поэтому стек считывается согласованно. Сравните задержку запросов с обычным замером, поскольку эти паузы сами влияют на поведение сервиса. [Режим блокирующего сэмплирования](https://docs.python.org/3.15/library/profiling.sampling.html#blocking-mode).
 
-Если подозреваете работу внутри C-расширения или нативной библиотеки, `profiling.sampling --native` покажет синтетические кадры `<native>` в выборке. Для **полного стека C-вызовов** нужен системный профайлер. CPython 3.15 на поддерживаемых платформах собирается с frame pointers по умолчанию: это помогает `perf`, eBPF-инструментам и отладчикам разворачивать стек. Для имён Python-функций в выводе `perf` одного наличия frame pointers недостаточно — отдельно включите поддержку perf map (`-X perf` или `PYTHONPERFSUPPORT=1` при старте процесса). Проверяйте фактическую сборку интерпретатора и расширений: сборка с `--without-frame-pointers` или нативный модуль без соответствующих флагов могут разорвать цепочку развёртки. На Windows x64 развёртка опирается на unwind metadata, а не на эту цепочку. Встроенный `profiling.sampling attach` решает другую задачу и не требует включения perf map. [Python `profiling.sampling`](https://docs.python.org/3.15/library/profiling.sampling.html), [Python 3.15 What's New](https://docs.python.org/3.15/whatsnew/3.15.html#pep-831-frame-pointers-enabled-by-default), [perf profiling HOWTO](https://docs.python.org/3/howto/perf_profiling.html), [PEP 831](https://peps.python.org/pep-0831/).
+Если подозреваете работу внутри C-расширения или нативной библиотеки, `profiling.sampling --native` покажет синтетические кадры `<native>` в выборке. Для **полного стека C-вызовов** нужен системный профайлер. CPython 3.15 на поддерживаемых платформах собирается с frame pointers по умолчанию: это помогает `perf`, eBPF-инструментам и отладчикам разворачивать стек. Для имён Python-функций в выводе `perf` одного наличия frame pointers недостаточно — на поддерживаемой сборке отдельно включите perf map (`-X perf` или `PYTHONPERFSUPPORT=1` при старте процесса, либо `sys.activate_stack_trampoline("perf")` из кода целевого процесса). Проверяйте фактическую сборку интерпретатора и расширений: сборка с `--without-frame-pointers` или нативный модуль без соответствующих флагов могут разорвать цепочку развёртки. На Windows x64 развёртка опирается на unwind metadata, а не на эту цепочку. Встроенный `profiling.sampling attach` решает другую задачу и не требует включения perf map. [Python `profiling.sampling`](https://docs.python.org/3.15/library/profiling.sampling.html), [Python 3.15 What's New](https://docs.python.org/3.15/whatsnew/3.15.html#pep-831-frame-pointers-enabled-by-default), [perf profiling HOWTO](https://docs.python.org/3/howto/perf_profiling.html), [PEP 831](https://peps.python.org/pep-0831/).
 
 ---
 
