@@ -222,6 +222,8 @@ Kotlin/JVM 2.4.10. Репозиторий вернул User("Ada") или оши
 
 Операции реализованы как extension-функции. `inline` позволяет встроить их тела и лямбды в место вызова. Выделения зависят и от тела операции, например `map` над успехом создаёт новый `Success`. Исключения из преобразования выходят наружу, если API отдельно их не перехватывает. Имя `Result` может перекрывать автоматически импортируемый `kotlin.Result`, который представляет отказ через `Throwable`.
 
+Адаптер `fetchUser` переводит ожидаемое исключение источника в доменную ошибку `NotFound(id)`. Другие исключения продолжают распространяться. У клиента `map` работает с результатом уже после этой границы.
+
 ```kotlin
 sealed class Result<out T, out E> {
     data class Success<out T>(val value: T) : Result<T, Nothing>()
@@ -253,10 +255,17 @@ inline fun <T, E> Result<T, E>.onFailure(action: (E) -> Unit): Result<T, E> = ap
 ```kotlin
 data class User(val name: String)
 data class NotFound(val id: String)
+class NotFoundException : RuntimeException()
 
-fun fetchUser(id: String): Result<User, NotFound> =
-    if (id == "u1") Result.Failure(NotFound(id))
-    else Result.Success(User("Ada"))
+fun loadUser(id: String): User =
+    if (id == "u1") throw NotFoundException()
+    else User("Ada")
+
+fun fetchUser(id: String): Result<User, NotFound> = try {
+    Result.Success(loadUser(id))
+} catch (_: NotFoundException) {
+    Result.Failure(NotFound(id))
+}
 
 fun main() {
     for (id in listOf("u0", "u1")) {
@@ -278,7 +287,7 @@ fun main() {
 
 ```text
 Kotlin/JVM 2.4.10. Обозначим дерево JSON одним типом JsonValue.
-Каждый узел имеет одну форму: null, число, строка, массив или объект.
+Каждый узел имеет одну форму: null, boolean, число, строка, массив или объект.
 Члены объекта представлены записями: у каждой есть имя и значение.
 Значения членов и элементы массива могут сами быть объектами или массивами.
 Где в этой модели нужны выбор варианта, сочетание полей и рекурсия?
@@ -316,7 +325,7 @@ fun main() {
 
 **Контекст.** ADT — фундамент функционального программирования: на них держится моделирование данных в Haskell, Scala, Rust. Kotlin sealed classes — прямой аналог sum types из Scala и Haskell, поэтому те же приёмы (моделировать домен типами, а не флагами) переносятся в Kotlin почти один в один.
 
-Пример печатает `4`: объект, массив и два значения массива.
+Пример печатает `4`. Объект, массив, boolean и null дают по одному узлу. Запись `Member` связывает имя поля с узлом значения и в этот подсчёт не входит. [Формы JSON в RFC 8259, §3](https://www.rfc-editor.org/rfc/rfc8259.html#section-3)
 
 ## Q7. Когда использовать sealed class vs interface?
 
@@ -427,7 +436,9 @@ class Direct : Base()
 ## Q9. Как использовать sealed class в Kotlin DSL?
 
 ```kotlin
-// Kotlin/JVM 2.4.10. Нарушенные правила должны накапливаться.
+// Kotlin/JVM 2.4.10. Весь вызов validate возвращает единый результат.
+// Нарушения правил корневого объекта и всех вложенных объектов
+// накапливаются в этом результате.
 // Сообщения создаются только для неуспешных проверок.
 data class Address(val city: String)
 data class User(val age: Int, val email: String, val address: Address)
@@ -445,7 +456,7 @@ val result = validate(user) {
 
 Билдер возвращает типизированный результат `Validation`. Вариант `Valid` хранит значение, `Invalid` хранит список ошибок.
 
-В примере связка из трёх частей: sealed-тип `Validation` как результат, класс-билдер `ValidationBuilder` с методами `require` (условие плюс ленивое сообщение `() -> String`) и `validate` (вложенный блок с receiver'ом-билдером) и входная функция `validate(target) { ... }`, которая запускает блок и вызывает `build()`. Вложенный `validate` показывает, как DSL рекурсивно проверяет под-объекты, собирая их ошибки в общий список.
+В примере связка из трёх частей: sealed-тип `Validation` как результат, класс-билдер `ValidationBuilder` с методами `require` (условие плюс ленивое сообщение `() -> String`) и `validate` (вложенный блок с receiver'ом-билдером) и входная функция `validate(target) { ... }`, которая запускает блок и вызывает `build()`. Каждый вложенный вызов создаёт билдер для своего объекта. Когда вложенный блок завершается, внешний билдер добавляет `nested.errors` в свой список. При нескольких уровнях ошибки так поднимаются до корневого результата.
 
 ```kotlin
 sealed class Validation<out T> {
@@ -556,14 +567,18 @@ val concrete = Json.decodeFromString<Event.UserCreated>(concreteJson)
 ```text
 Kotlin/JVM 2.4.10, Android ViewModel и Compose. Происходит одна загрузка.
 Пока она идёт, экран показывает индикатор без старого списка.
-Успех может вернуть пустой список или заказы; при сбое нужен текст ошибки.
-Отмена загрузки при закрытии экрана не должна становиться ошибкой UI.
-Что хранить в StateFlow и какие варианты должен различать экран?
+Пустой и непустой успешные ответы должны быть отдельными состояниями в модели экрана.
+При пустом ответе экран показывает заглушку, при непустом показывает список.
+При сбое нужен текст ошибки. Отмена загрузки при закрытии экрана не должна
+становиться ошибкой UI.
+Что хранить в StateFlow и как отображать эти состояния?
 ```
 
 Экран в каждый момент находится ровно в одном состоянии: грузится, показывает данные, пуст или в ошибке. Sealed-тип `UiState` делает эти состояния **взаимоисключающими по типу**. В примере один экран показывает один из четырёх вариантов. Если интерфейс должен одновременно показывать прежние данные и индикатор обновления, это отдельное допустимое состояние модели. Параллельные загрузки требуют своей политики отмены или проверки поколения запроса.
 
-Связка стандартная для Android/Compose: ViewModel хранит текущее состояние в `StateFlow<UiState<...>>`, а экран реагирует через exhaustive `when` — на каждое состояние своя ветка, и компилятор не даст забыть ни одну. Обратите внимание: `Loading`/`Empty` — варианты без данных, поэтому они синглтоны, а `Success`/`Error` — `data class`, потому что несут полезную нагрузку. С Kotlin 1.9 такие синглтоны идиоматично объявлять `data object`: тот же единственный экземпляр, но с человекочитаемым `toString()` («Loading» вместо имени класса с хэшем) — это и есть главное отличие от обычного `object`. Сгенерированные `equals`/`hashCode` добавляют предсказуемость в пограничных сценариях, где единственность экземпляра нарушается (десериализация, рефлексия), и дают симметрию с соседними data class-вариантами. Ещё одна деталь для листинга ниже: внутри `viewModelScope.launch` отмену не стоит превращать в `UiState.Error` — `CancellationException` пробрасывают дальше, иначе уход с экрана или повторный запрос покажет ошибку вместо тихого сворачивания работы.
+ViewModel публикует состояние через `StateFlow<UiState<List<Order>>>`. Compose собирает поток с учётом жизненного цикла и выбирает компонент по текущему состоянию в исчерпывающем `when`. У `Loading` и `Empty` нет полезной нагрузки, поэтому подходят синглтоны `data object`. `Success` содержит заказы, а `Error` содержит сообщение. Экран предлагает повтор при любой показанной ошибке в этом сценарии.
+
+Если контракт требует только различать отображение, можно хранить оба исхода в одном `Success` и проверять пустоту списка при отрисовке. В задании требуется различать их и в модели состояния. При очистке ViewModel отменяется её `viewModelScope`. Если репозиторий сообщает об отмене через `CancellationException`, ViewModel пробрасывает его дальше и не публикует `Error`. [Корутины и жизненный цикл AndroidX](https://developer.android.com/topic/libraries/architecture/coroutines)
 
 ```kotlin
 import androidx.compose.runtime.Composable
@@ -585,7 +600,7 @@ interface OrderRepository {
 sealed class UiState<out T> {
     data object Loading : UiState<Nothing>()
     data class Success<T>(val data: T) : UiState<T>()
-    data class Error(val message: String, val retryable: Boolean = true) : UiState<Nothing>()
+    data class Error(val message: String) : UiState<Nothing>()
     data object Empty : UiState<Nothing>()
 }
 
@@ -602,7 +617,7 @@ class OrdersViewModel(private val repo: OrderRepository) : ViewModel() {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            UiState.Error(e.message ?: "Unknown", retryable = true)
+            UiState.Error(e.message ?: "Unknown")
         }
     }
 }
@@ -618,7 +633,7 @@ fun OrdersScreen(viewModel: OrdersViewModel) {
 }
 ```
 
-`LoadingSpinner`, `EmptyPlaceholder`, `OrdersList` и `ErrorScreen` обозначают компоненты приложения. В Android UI `collectAsStateWithLifecycle` доступна из `androidx.lifecycle:lifecycle-runtime-compose`. Для примера подходит AndroidX Lifecycle 2.8.7. `data object` стабилен с Kotlin 1.9 и генерирует `toString`, `equals` и `hashCode`. Сравнение для такого объекта выражает равенство значений через `==`. [AndroidX Lifecycle](https://developer.android.com/develop/ui/compose/state#other-supported-types), [data object в Kotlin 1.9](https://kotlinlang.org/docs/whatsnew19.html#stable-data-objects-for-symmetry-with-data-classes)
+`LoadingSpinner`, `EmptyPlaceholder`, `OrdersList` и `ErrorScreen` обозначают компоненты приложения. В Android UI `collectAsStateWithLifecycle` доступна из `androidx.lifecycle:lifecycle-runtime-compose`. Для примера подходит AndroidX Lifecycle 2.8.7. `data object` стабилен с Kotlin 1.9. Компилятор генерирует `toString` с именем объекта, а также `equals` и `hashCode`. Даже если рефлексия создаст второй экземпляр того же типа, `==` считает их равными. [AndroidX Lifecycle](https://developer.android.com/develop/ui/compose/state#other-supported-types), [data object в Kotlin 1.9](https://kotlinlang.org/docs/whatsnew19.html#stable-data-objects-for-symmetry-with-data-classes)
 
 ## Q12. Как sealed class помогает избежать null и "Stringly typed" код?
 
