@@ -141,18 +141,31 @@ flowchart LR
 - На CI они выполняются как тесты; при падении проверьте поведение, ожидание, реализацию проверки, тестовые данные и среду. Красный статус сам не доказывает ошибку требований.
 - Отчёты (`html`, `json`) показывают результаты обнаруженных и запущенных сценариев; из них нельзя вывести полноту покрытия всех требований.
 
-Фрагмент настройки отчётов для Suite из Q13. В Cucumber JVM 8.1.0 для форматов `html` и `json` понадобится отдельная библиотека JSON на тестовом classpath. Например, подходит `tools.jackson.core:jackson-databind:3.3.0`. При выборе Jackson 2 понадобятся `jackson-databind` и `jackson-datatype-jdk8`. [Загрузка JSON-библиотеки в Cucumber 8.1.0](https://github.com/cucumber/cucumber-jvm/blob/v8.1.0/cucumber-core/src/main/java/io/cucumber/core/plugin/JsonInstance.java).
+Пример отчётности для отдельной Maven-сборки на Java 17 с Cucumber JVM 8.1.0, JUnit Platform 6.1.3 и Surefire 3.5.4. Для этой сборки задайте версию 8.1.0 для `cucumber-java` и `cucumber-junit-platform-engine`, импортируйте `org.junit:junit-bom:6.1.3` и подключите `junit-platform-suite`. В Q13 используется своя пара версий: Cucumber JVM 7.34.9 и JUnit Platform 1.14.2.
+
+В классе Suite для 8.1.0 укажите selector и glue. Аннотация с `PLUGIN_PROPERTY_NAME` заменяет прежнюю настройку этого ключа в классе. Для форматов `html` и `json` понадобится отдельная библиотека JSON на тестовом classpath. Например, подходит `tools.jackson.core:jackson-databind:3.3.0`. При выборе Jackson 2 понадобятся `jackson-databind` и `jackson-datatype-jdk8`. [Загрузка JSON-библиотеки в Cucumber 8.1.0](https://github.com/cucumber/cucumber-jvm/blob/v8.1.0/cucumber-core/src/main/java/io/cucumber/core/plugin/JsonInstance.java).
 
 ```java
+import org.junit.platform.suite.api.ConfigurationParameter;
+import org.junit.platform.suite.api.IncludeEngines;
+import org.junit.platform.suite.api.SelectPackages;
+import org.junit.platform.suite.api.Suite;
+
+import static io.cucumber.junit.platform.engine.Constants.GLUE_PROPERTY_NAME;
+import static io.cucumber.junit.platform.engine.Constants.PLUGIN_PROPERTY_NAME;
+
 @Suite
 @IncludeEngines("cucumber")
-@SelectClasspathResource("features")
+@SelectPackages("features")
+@ConfigurationParameter(key = GLUE_PROPERTY_NAME, value = "com.example.steps")
 @ConfigurationParameter(
     key = PLUGIN_PROPERTY_NAME,
     value = "html:target/cucumber-report.html,json:target/cucumber.json")
 public class RunCucumberTest {
 }
 ```
+
+Для этого selector положите `.feature` в `src/test/resources/features`, а Java glue в пакет `com.example.steps`. Имена отчётов заданы относительно каталога запуска Maven.
 
 **Подвох:** документация остаётся живой только при дисциплине. Если сценарии часто падают по техническим причинам, команда может начать их игнорировать или отключать — и доверие к ним пропадёт.
 
@@ -384,7 +397,8 @@ public void accountBecomes(Status status) {
 
 ```gherkin
 Feature: Переводы
-  # Фильтров нет. Сколько запусков будет и какой текст получит шаг для суммы 1500?
+  # Фильтров нет. Сколько экземпляров сценария создаётся из шаблона?
+  # Каким будет текст шага действия после подстановки суммы 1500?
 
   Scenario Outline: Валидация суммы перевода
     Given на счёте "A" лежит 1000 рублей
@@ -402,8 +416,8 @@ Feature: Переводы
 Как работает:
 
 - Плейсхолдеры `<amount>`, `<result>` в шагах подставляются из колонок таблицы.
-- Cucumber запускает сценарий по одному разу на каждую строку `Examples` (кроме заголовка).
-- Здесь получится четыре отдельных запуска. Например, при `amount=1500` Cucumber подставит 1500 в текст действия до поиска обработчика, а шаг проверки ожидает ошибку. Формат отображения результата зависит от отчёта.
+- По каждой строке данных `Examples` Cucumber создаёт отдельный экземпляр сценария. Заголовок задаёт имена колонок.
+- Здесь создаются четыре экземпляра. Для `amount=1500` текст действия после подстановки содержит «я перевожу 1500 рублей», а шаг проверки ожидает ошибку. Число экземпляров задаёт таблица. Вызов обработчика зависит от исполнения, например упавший `@Before` может не дать дойти до шага. Формат отображения результата зависит от отчёта.
 
 **Подвох:** `Scenario Outline` без `Examples` не создаст прогонов по строкам: шаблону нужны данные. Не путайте `Examples` (параметризация всего сценария, строки → запуски) с `DataTable` (таблица данных внутри одного шага, см. следующий вопрос) — это разные конструкции.
 
@@ -417,7 +431,12 @@ Feature: Переводы
 
 ```gherkin
 Feature: Каталог
-  # Сколько раз выполнится шаг импорта и как прочитать цену книги по названию колонки?
+  # Cucumber JVM 8.1.0. Сценарий выбран для обычного запуска без dry-run и повторов.
+  # Каталог изначально пуст. Подготовка и применимые @Before и @BeforeStep
+  # до импорта проходят успешно. Для шага импорта найдено ровно одно
+  # определение с единственным параметром DataTable.
+  # Сколько раз вызовется обработчик импорта и как прочитать цену книги
+  # по названию колонки?
 
   Scenario: Импорт нескольких товаров
     When я загружаю товары:
@@ -446,7 +465,9 @@ public void importProducts(DataTable table) {
 }
 ```
 
-В показанном фрагменте метода предполагаются доменные `Product` и `catalog`, imports `io.cucumber.datatable.DataTable`, `java.util.List`, `java.util.Map` и Java step-аннотация. `asMaps()` использует первую строку как заголовки. Для первой записи `row.get("цена")` вернёт строку `"500"`, а `Integer.parseInt` преобразует её в число.
+При заданных условиях Cucumber вызывает обработчик импорта один раз и передаёт ему всю таблицу. Если подготовка упадёт до импорта, наличие шага в файле само по себе вызова не гарантирует.
+
+В Java-фрагменте нужны доменные `Product` и `catalog`, а также imports `io.cucumber.datatable.DataTable`, `java.util.List`, `java.util.Map` и `io.cucumber.java.en.When`. Внутри вызова `asMaps()` использует первую строку как заголовки. Для первой записи `row.get("цена")` вернёт строку `"500"`, а `Integer.parseInt` преобразует её в число. При успешном добавлении обеих записей в изначально пустом каталоге окажутся два товара. [Выполнение сценария в Cucumber 8.1.0](https://github.com/cucumber/cucumber-jvm/blob/v8.1.0/cucumber-core/src/main/java/io/cucumber/core/runner/TestCase.java).
 
 Обработчик может принимать `List<Product>`, если зарегистрировано преобразование строк таблицы в `Product`. Поддерживаются и другие формы таблиц/коллекций, например map для таблицы из двух колонок. Согласуйте форму данных с преобразованием. [DataTable 8.1.0](https://github.com/cucumber/cucumber-jvm/blob/v8.1.0/datatable/src/main/java/io/cucumber/datatable/DataTable.java), [DataTableType signatures](https://github.com/cucumber/cucumber-jvm/blob/v8.1.0/cucumber-java/src/main/java/io/cucumber/java/DataTableType.java).
 

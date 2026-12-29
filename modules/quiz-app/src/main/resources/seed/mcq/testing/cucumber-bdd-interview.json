@@ -174,7 +174,7 @@
                 "example": "После перевода 300 ₽ тест ждёт 700 ₽, но видит 1000 ₽. Разбор журнала может подтвердить, что команда списания не дошла до сервиса, даже если вчера тот же сценарий был зелёным.",
                 "when_to_apply": "Используйте сценарий как живую документацию, когда читатели согласуют по нему поведение, а CI даёт воспроизводимый сигнал и на падения реагируют.",
                 "edge_cases": "Непокрытое правило и ошибочный assertion могут остаться зелёными. Регулярные технические сбои снижают доверие, поэтому отдельно исправляйте фикстуры, среду и нестабильные проверки.",
-                "related": "Отчёты HTML и JSON показывают результаты, а форматтеры Cucumber JVM 8.1.0 требуют JSON-библиотеку на test classpath, например Jackson Databind 3.3.0. Настройка отчёта не меняет assertions. [Загрузка JSON-библиотеки](https://github.com/cucumber/cucumber-jvm/blob/v8.1.0/cucumber-core/src/main/java/io/cucumber/core/plugin/JsonInstance.java)"
+                "related": "Для HTML и JSON в Q3 используется отдельный Maven Suite с Cucumber JVM 8.1.0 и JUnit Platform 6.1.3. В этом Suite замените прежнее значение `PLUGIN_PROPERTY_NAME` списком `html:target/cucumber.html,json:target/cucumber.json`. Оба форматтера требуют JSON-библиотеку в тестовом classpath. Подходит Jackson Databind 3.3.0, а для Jackson 2 нужны `jackson-databind` и `jackson-datatype-jdk8`. Suite из Q13 закреплён на Cucumber JVM 7.34.9 и Platform 1.14.2. Настройка отчёта не меняет assertions. [Загрузка JSON-библиотеки](https://github.com/cucumber/cucumber-jvm/blob/v8.1.0/cucumber-core/src/main/java/io/cucumber/core/plugin/JsonInstance.java)"
               }
             }
           ]
@@ -515,10 +515,10 @@
             {
               "order": 2,
               "label": "C",
-              "text": "Будет четыре запуска. Для строки `1500` движок до выбора обработчика подставит текст `я перевожу 1500 рублей`.",
+              "text": "Будет четыре экземпляра сценария. Для строки `1500` движок подставит текст `я перевожу 1500 рублей`.",
               "correct": true,
               "sections": {
-                "explanation": "Каждая строка данных создаёт экземпляр одного шаблона. Имена между угловыми скобками разрешаются по именам колонок до сопоставления с glue, поэтому обработчик может принять число `1500`.",
+                "explanation": "Четыре строки данных `Examples` создают четыре экземпляра сценария. Заголовок задаёт имена колонок. Для третьей строки Cucumber подставляет `1500` вместо `<amount>` до сопоставления шага с glue. Число экземпляров определяется строками таблицы, а фактический вызов обработчика зависит от исполнения. Например, ошибка в `@Before` может помешать вызову в уже созданном экземпляре.",
                 "example": "При `amount=1500` исходный счёт содержит 1000 ₽, действие пытается перевести 1500 ₽, а `Then` проверяет `\"ошибка\"`. Строка `500` запускает те же шаги со своим состоянием и ожидает `\"успех\"`.",
                 "when_to_apply": "Используйте Outline, когда структура проверки сохраняется, а входы и ожидаемые результаты меняются. Для другого бизнес-процесса обычно нужен отдельный сценарий.",
                 "edge_cases": "Без строк Examples экземпляры по шаблону не создаются. При разных тегах на блоках Examples фильтр может исключить часть строк, а формат отчёта может группировать результаты под общим названием.",
@@ -566,7 +566,7 @@
               "text": "Шаг вызовется один раз с обеими записями. `asMaps()` даст карту каждой строки, цена книги читается по заголовку `цена`.",
               "correct": true,
               "sections": {
-                "explanation": "Таблица прикреплена к одному шагу. `asMaps()` использует шапку для имён ключей и возвращает карту на каждую строку данных. Тип значения по умолчанию в этом вызове строковый.",
+                "explanation": "При обычном запуске без повторов подготовка и применимые хуки перед импортом проходят успешно. Cucumber один раз вызывает найденный обработчик и передаёт ему всю таблицу как `DataTable`. Внутри `asMaps()` берёт имена ключей из шапки и возвращает по карте на каждую из двух строк данных. В карте книги ключ `цена` даёт строку `\"500\"`, которую можно преобразовать в целое число.",
                 "example": "В одном вызове `importProducts` читаются две цены.\n\n```java\n@When(\"я загружаю товары:\")\npublic void importProducts(DataTable table) {\n    for (Map<String, String> row : table.asMaps()) {\n        catalog.add(new Product(row.get(\"название\"),\n                Integer.parseInt(row.get(\"цена\")), row.get(\"категория\")));\n    }\n}\n```\nДля книги значение `row.get(\"цена\")` равно `\"500\"`, после разбора получается `500`. Для ручки получается `50`. При пустом исходном каталоге и успешном добавлении итог содержит два товара.",
                 "when_to_apply": "Карты полезны, когда первая строка задаёт смысл колонок. Для переиспользуемого доменного преобразования зарегистрируйте `@DataTableType Product product(Map<String, String> row)`, а в шаге принимайте `List<Product>`. Метод transformer создаёт один товар из одной записи.",
                 "edge_cases": "При цене `пятьсот` совпадение шага сохранится, а `Integer.parseInt` завершится ошибкой. Для таблицы без шапки выбирайте форму сырых строк, а не чтение первой строки как заголовков.",
@@ -750,7 +750,7 @@
                 "example": "На Java 17 добавьте `cucumber-junit-platform-engine:7.34.9` и `junit-platform-suite:1.14.2` в test dependencies. Версии JUnit согласует BOM `5.14.2`. Настройте Surefire 3.5.4 в `build/plugins`, оставьте стандартное обнаружение `*Test` и положите этот класс в test sources.\n\n```java\nimport org.junit.platform.suite.api.*;\nimport static io.cucumber.junit.platform.engine.Constants.*;\n\n@Suite\n@IncludeEngines(\"cucumber\")\n@SelectClasspathResource(\"features\")\n@ConfigurationParameter(key = GLUE_PROPERTY_NAME, value = \"com.example.steps\")\n@ConfigurationParameter(key = PLUGIN_PROPERTY_NAME, value = \"pretty\")\npublic class RunCucumberTest {}\n```\nПри `mvn test` Suite выбирает `.feature` из `src/test/resources/features`. С одним подходящим сценарием и найденным glue этот сценарий появится в выводе `pretty`.",
                 "when_to_apply": "Выбирайте Suite, если Maven уже запускает Platform-тесты и требуется класс, который Surefire найдёт обычным способом. При смене версии проверяйте согласованность engine, suite и launcher.",
                 "edge_cases": "Suite не обязательна для нативного движка. Например, Console Launcher может передать поддерживаемый classpath-селектор напрямую. `junit-platform.properties` передаёт параметры, но сам по себе не решает обнаружение ресурсов. [README движка 7.34.9](https://github.com/cucumber/cucumber-jvm/blob/v7.34.9/cucumber-junit-platform-engine/README.md#maven-surefire-gradle-and-sbt)",
-                "related": "JUnit Vintage исполняет старые JUnit 4 runner через другой движок. При миграции Cucumber JVM 8.1.0 согласуйте модули с JUnit Platform 6.1.3. Форматы HTML и JSON настраиваются отдельно от самого запуска. [POM движка 8.1.0](https://github.com/cucumber/cucumber-jvm/blob/v8.1.0/cucumber-junit-platform-engine/pom.xml)"
+                "related": "JUnit Vintage исполняет старые JUnit 4 runner через отдельный движок. Для Suite в этой задаче согласованы Cucumber JVM 7.34.9 и JUnit Platform 1.14.2. Q3 показывает отдельный пример отчётности на Cucumber JVM 8.1.0 и Platform 6.1.3. Для перехода согласуйте версии engine, suite и launcher по BOM. Выбор форматов отчёта задаётся через `PLUGIN_PROPERTY_NAME`, а форматтерам HTML и JSON из Q3 нужна совместимая JSON-библиотека в тестовом classpath. [POM движка 8.1.0](https://github.com/cucumber/cucumber-jvm/blob/v8.1.0/cucumber-junit-platform-engine/pom.xml)"
               }
             },
             {
