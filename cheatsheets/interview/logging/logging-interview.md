@@ -150,27 +150,19 @@ public class OrderService {
 В Log4j Core логгер принимает вызов. Уровни и фильтры определяют, пройдёт ли событие дальше. Конкретный вывод зависит от appender. Схема показывает один путь, где appender использует layout для формирования представления.
 
 ```mermaid
-graph LR
-    CODE["Код приложения"] --> LOGGER["Logger"]
-    LOGGER --> FILTER["Filter"]
-    FILTER --> APPENDER["Appender"]
-    APPENDER --> LAYOUT["Layout / Encoder"]
-    LAYOUT --> OUT1["Console"]
-    LAYOUT --> OUT2["File"]
-    LAYOUT --> OUT3["Network"]
-    
-    style LOGGER fill:#FF9800,color:#fff
-    style APPENDER fill:#2196F3,color:#fff
-    style LAYOUT fill:#4CAF50,color:#fff
+flowchart LR
+    LOGGER["Logger"] --> CONSOLE["Console appender"]
+    LOGGER --> FILE["File appender с фильтром"]
+    CONSOLE --> CONSOLE_LAYOUT["Свой PatternLayout"]
+    FILE --> FILE_LAYOUT["Свой JsonLayout"]
+    CONSOLE_LAYOUT --> STDOUT["stdout"]
+    FILE_LAYOUT --> DISK["Файл"]
 ```
 
-1. **`Logger`** — создаёт лог-записи. Привязан к имени (обычно FQCN класса) и уровню. Образует иерархию: `com.example.service` наследует настройки от `com.example`, затем от `ROOT` — поэтому уровень можно задать для целого пакета сразу.
-
-2. **`Appender`** — доставляет записи в назначение: консоль, файл, сеть, БД. К одному логгеру привязывают несколько аппендеров (например, и консоль, и файл одновременно).
-
-3. **`Layout` / `Encoder`** — форматирует запись перед выводом: `PatternLayout` (текст), `JsonLayout`/`LogstashEncoder` (структурированный JSON).
-
-4. **`Filter`** — отбраковывает записи по уровню, маркеру или содержимому ещё до записи. Опционален, но удобен для тонкой маршрутизации (например, аудит в отдельный файл — см. Q21).
+1. **`Logger`** принимает вызов и связывает его с именованной категорией, обычно FQCN класса. Настройки образуют иерархию. Например, уровень можно задать для пакета `com.example`.
+2. **`Appender`** доставляет событие в своё назначение, например в консоль, файл, сеть или БД. Один логгер может направлять события в несколько appenders.
+3. **`Layout`** в Log4j Core сериализует событие для конкретного appender. Например, консоль может использовать `PatternLayout`, а файл `JsonLayout`. В Logback сопоставимую роль при записи байтов выполняет `Encoder`, например `LogstashEncoder` для JSON.
+4. **`Filter`** участвует в принятии решения по уровню, маркеру или другим атрибутам. Фильтр конкретного файлового appender может отсеять запись только из файлового маршрута. Отдельный аудит рассмотрен в Q21.
 
 Layout нужен при выводе в выбранном представлении. Например, Log4j Core AsyncAppender передаёт события вложенным appenders и сам layout не использует. Фильтры в Log4j Core можно ставить на нескольких этапах. [AsyncAppender](https://logging.apache.org/log4j/2.x/manual/appenders/delegating.html#AsyncAppender).
 
@@ -817,15 +809,29 @@ filebeat.inputs:
 
 setup.ilm.enabled: false
 setup.template.name: "app-logs"
-setup.template.pattern: "app-logs-*"
+setup.template.pattern: "app-logs"
 output.elasticsearch:
   hosts: ["https://elasticsearch:9200"]
   api_key: "${ES_API_KEY}"
   ssl.certificate_authorities: ["/etc/filebeat/certs/ca.crt"]
-  index: "app-logs-%{+yyyy.MM.dd}"
+  index: "app-logs"
 ```
 
-На узле агенту нужны каталог ссылок `/var/log/containers` и целевые CRI-файлы в `/var/log/pods`. Parser `container` снимает оболочку, `ndjson` декодирует сообщение в `app`. Для строки заказа из Q10 запрос использует `app.traceId` и `app.level`. Ключ и CA подаются при развёртывании. Шаблон устанавливают заранее или дают отдельному setup-процессу соответствующее разрешение. С выключенным ILM срок хранения индексов задайте отдельной политикой. При включённом ILM Filebeat игнорирует этот пользовательский `index`. Если нужна обработка Logstash, замените выход на Logstash и определите индекс на его стороне. Избегайте повторного JSON-декодирования одних и тех же полей. [Миграция filestream](https://www.elastic.co/docs/reference/beats/filebeat/migrate-to-filestream), [Elasticsearch output](https://www.elastic.co/docs/reference/beats/filebeat/elasticsearch-output#index-option-es).
+На узле агенту нужны ссылки из `/var/log/containers` и их целевые CRI-файлы в `/var/log/pods`. Parser `container` снимает оболочку, затем `ndjson` декодирует сообщение в `app`. Ключ Elasticsearch и CA подаются при развёртывании.
+
+На чистом учебном кластере выполните настройку учётной записью с разрешениями на установку шаблона и создание потока. Агенту для публикации событий можно выдать отдельные учётные данные с соответствующими правами.
+
+```sh
+filebeat setup --index-management -c filebeat.yml
+```
+
+В Filebeat 9.2.3 встроенный шаблон включает `data_stream`. При первой установке загрузчик создаёт поток по имени шаблона. Здесь имя шаблона, его pattern и имя выхода совпадают. В Elasticsearch запрос `GET /_resolve/index/app-logs` должен показать `app-logs` в `data_streams`, а `GET /_data_stream/app-logs` позволяет проверить поток и его backing indices. Создание потока требует подходящего composable template с `data_stream`. При уже установленном шаблоне проверьте его содержимое и наличие потока отдельно.
+
+```text
+2026-04-11T14:30:00.123Z stdout F {"traceId":"t7","level":"INFO"}
+```
+
+В тестовом CRI-файле оставьте одну строку с `t7` и добавьте строки с другими ID до общего размера хотя бы 1024 байта. При стандартной длине fingerprint Filebeat 9.2.3 начинает читать файл после достижения этого размера. Запустите агент с этим конфигом и дождитесь индексации. Поиск `GET /app-logs/_search?q=app.traceId:t7` должен вернуть документ с `app.traceId="t7"` и `app.level="INFO"`. В Kibana для этого примера используйте data view `app-logs` и поле времени `@timestamp`. Срок хранения потока задайте отдельно, например через Data Stream Lifecycle. Отключение ILM в Filebeat оставляет тип цели зависимым от шаблона. Для обычных индексов нужен подходящий шаблон без `data_stream` и отключённая автоматическая установка встроенного шаблона. Если выбран путь через Logstash, настройте цель в его Elasticsearch output и сохраните единственную стадию декодирования прикладного JSON. [Загрузчик шаблона Filebeat 9.2.3](https://github.com/elastic/beats/blob/v9.2.3/libbeat/template/load.go#L95), [создание data stream](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-create-data-stream), [Data Stream Lifecycle](https://www.elastic.co/docs/manage-data/lifecycle/data-stream).
 
 **Альтернативы ELK:**
 - Grafana Loki с Grafana Alloy. Loki индексирует метки. Promtail достиг EOL. [Статус Promtail](https://grafana.com/docs/loki/latest/send-data/promtail/).
@@ -838,7 +844,7 @@ output.elasticsearch:
 
 > [!quiz-input]
 > ```text
-> Logback Classic. Аудиторское событие вызывают как log.info(AUDIT, "Order approved"). У логгера эффективный WARN. На файловом appender настроен фильтр, пропускающий AUDIT.
+> Logback Classic. Аудиторское событие вызывают как log.info(AUDIT, "Order approved"). У логгера эффективный WARN. TurboFilter не настроены. На файловом appender настроен фильтр, пропускающий AUDIT.
 > ```
 
 `Marker` — именованная метка, навешиваемая на конкретную запись лога (первым аргументом). Это ортогональное уровню измерение: уровень говорит «насколько важно», маркер — «к какой категории относится» (AUDIT, SECURITY, PERFORMANCE). Главный сценарий — маршрутизация: по маркеру `AUDIT` отправить запись в отдельный файл с долгим сроком хранения, не трогая уровень.
@@ -1068,7 +1074,7 @@ log.debug("Response: size={}, status={}", response.length(), response.getStatus(
 
 > [!quiz-input]
 > ```text
-> Micrometer считает допущенные Logger события ERROR, включая повторы. Prometheus запрашивает все экземпляры order-service за пять минут. Отдельно требуется доля окончательно неуспешных платежей среди всех завершённых платежей сервиса за то же окно.
+> Logback Classic, Micrometer LogbackMetrics 1.14.13, эффективный уровень INFO. Кроме фильтра binder, других TurboFilter нет. Ряд ERROR измеряется до фильтров appender и включает повторные вызовы ERROR. За пять минут нужны общая частота измеренных ERROR со всех экземпляров order-service и отдельно доля окончательно неуспешных платежей среди всех завершённых платежей сервиса за то же окно. Завершение каждого платежа учитывается один раз.
 > ```
 
 В Spring Boot с Actuator метрики событий Logback регистрирует интеграция с Micrometer. Чтобы Prometheus мог их читать, включите в зависимости `micrometer-registry-prometheus`, откройте endpoint для сборщика и настройте сбор с `/actuator/prometheus`. [Руководство Spring Boot Actuator](https://docs.spring.io/spring-boot/reference/actuator/metrics.html#actuator.metrics.supported.logger)
@@ -1078,7 +1084,7 @@ management.endpoints.web.exposure.include=health,prometheus
 management.metrics.tags.application=order-service
 ```
 
-Если на endpoint опубликован счётчик `logback_events_total`, запрос покажет среднюю частоту событий ERROR в секунду за пять минут по всем экземплярам приложения:
+Если на endpoint опубликован счётчик `logback_events_total`, запрос покажет среднюю частоту учтённых binder вызовов ERROR в секунду за пять минут по всем экземплярам приложения:
 
 ```promql
 sum(rate(logback_events_total{application="order-service",level="error"}[5m]))
@@ -1086,7 +1092,20 @@ sum(rate(logback_events_total{application="order-service",level="error"}[5m]))
 
 Один сбой может породить несколько записей ERROR, например при повторных попытках. Для доли неуспешных платежей учитывайте исход каждой операции в точке её завершения. В метке оставьте ограниченный набор исходов, а идентификатор конкретного платежа сохраняйте в логе.
 
-У `LogbackMetrics` 1.14.13 счётчик относится к допущенным событиям логгера. Если отдельно запретить ERROR фильтром файлового appender, счётчик вырастет, а файл не получит запись. Для бизнес-доли за те же пять минут разделите число окончательно неуспешных платежей на число всех завершённых платежей этого сервиса в окне. Повторы попыток внутри платежа не входят в знаменатель по отдельности. При нулевом знаменателе доля отсутствует. Ноль при ненулевом знаменателе означает, что все наблюдавшиеся платежи завершились успешно. [LogbackMetrics 1.14.13](https://github.com/micrometer-metrics/micrometer/blob/v1.14.13/micrometer-core/src/main/java/io/micrometer/core/instrument/binder/logging/LogbackMetrics.java).
+В `LogbackMetrics` 1.14.13 binder сам добавляет `TurboFilter`. Цепочка Logback останавливается на первом `ACCEPT` или `DENY`. Когда управление доходит до binder, тот проверяет наличие строки формата и сравнивает уровень вызова с эффективным уровнем логгера. Ответ binder равен `NEUTRAL`, поэтому последующие фильтры всё ещё могут изменить допуск.
+
+В каждом из этих независимых прогонов сделайте один вызов `log.error(MARKER, "Payment attempt failed")` и измерьте дельту ряда и число событий у одного подключённого appender.
+
+| Условия прогона | Дельта ряда ERROR | События у appender |
+| --- | ---: | ---: |
+| Уровень INFO, других фильтров нет | 1 | 1 |
+| Уровень INFO, DENY в фильтре appender | 1 | 0 |
+| Уровень INFO, DENY по маркеру сразу после binder | 1 | 0 |
+| Уровень OFF, ACCEPT по маркеру сразу после binder | 0 | 1 |
+
+При решающем фильтре перед binder вызов до него вообще не доходит. Счётчик измеряет попытки, прошедшие собственную проверку binder. Конечный допуск события и приём appender проверяются отдельно. [LogbackMetrics 1.14.13](https://github.com/micrometer-metrics/micrometer/blob/v1.14.13/micrometer-core/src/main/java/io/micrometer/core/instrument/binder/logging/LogbackMetrics.java), [порядок фильтров Logback](https://logback.qos.ch/manual/filters.html).
+
+Для бизнес-доли за те же пять минут разделите число окончательно неуспешных платежей на число всех завершённых платежей сервиса в этом окне. Сначала суммируйте числитель и знаменатель по экземплярам, затем делите. Например, 8 неуспешных платежей из 200 завершённых дают 4%, даже если binder насчитал 29 вызовов ERROR. Повторы внутри платежа не добавляют завершений. Нулевой знаменатель означает отсутствие наблюдений для доли. Нулевой числитель при положительном знаменателе даёт 0%.
 
 ## Q28. Что такое `log aggregation` и зачем он нужен?
 
@@ -1580,7 +1599,11 @@ class PaymentServiceLoggingTest {
     void shouldLogPaymentSuccessAtInfoLevel() {
         paymentService.processPayment(validRequest());
 
-        assertThat(memoryAppender.contains("Payment processed", Level.INFO)).isTrue();
+        assertThat(memoryAppender.list.stream()
+            .filter(event -> event.getFormattedMessage().contains("Payment processed"))
+            .toList())
+            .singleElement()
+            .satisfies(event -> assertThat(event.getLevel()).isEqualTo(Level.INFO));
     }
 
     @Test
@@ -1761,7 +1784,13 @@ graph LR
 
 Предположим, producer отправил запись и сразу потерял соединение. При `acks=0` он не ждёт ответа брокера. С `acks=1` достаточно подтверждения лидера, который может выйти из строя до репликации. С `acks=all` лидер ждёт подтверждения от текущих синхронных реплик. Например, при факторе репликации 3 и `min.insync.replicas=2` запись с `acks=all` получит ошибку, если в ISR останется только одна реплика. В Log4j 2 Kafka Appender `syncSend=true` ждёт результата отправки в пределах настроек. При исчерпании времени ожидания appender получает ошибку, а её видимость для вызывающего кода зависит от `ignoreExceptions` и окружающих appenders. При `syncSend=false` финальный сбой видит callback транспорта и фиксирует через Status Logger. Успешный возврат из вызова логирования не подтверждает публикацию. Настройте отдельное наблюдение за ошибками транспорта и исключите записи Kafka-клиента из маршрута в тот же Kafka appender. [Kafka producer configs](https://kafka.apache.org/41/configuration/producer-configs/#producerconfigs_acks)
 
-Файловый appender, подключённый к корневому логгеру вместе с Kafka appender, пишет каждое принятое событие. Чтобы восстановить пропущенные записи из файла, нужен процесс, который дочитывает сохранённые данные и учитывает повторы.
+В Log4j Core 2.25.3 `LoggerConfig` вызывает appenders последовательно. Рассмотрим принятый логгером вызов и синхронный `KafkaAppender`, который первым получает событие и завершает ожидание с ошибкой тайм-аута. Файловый appender подключён к тому же `LoggerConfig`, его фильтры пропускают событие и запись файла исправна.
+
+- При `ignoreExceptions=true` у Kafka appender ошибка обрабатывается внутри маршрута логирования. Цикл доходит до файла, и тот записывает событие.
+- При `ignoreExceptions=false` проброшенное исключение прерывает этот цикл. Файл, следующий за Kafka, не вызывается.
+- Если файл в этом прогоне успешно отработал первым, последующий сбой Kafka не отменяет файловый вывод. При асинхронной отправке поздний сбой Kafka обрабатывается callback уже после передачи отправки producer и сам по себе не прерывает обход appenders.
+
+Проверьте фактический порядок вызовов и настройки на своей конфигурации. Для восстановления из файла нужен процесс, который дочитывает сохранённые события и учитывает повторы. Ошибка ожидания подтверждения может оставить неопределённость о записи в Kafka, поэтому при восстановлении та же запись может встретиться в обоих источниках. [KafkaManager 2.25.3](https://github.com/apache/logging-log4j2/blob/rel/2.25.3/log4j-core/src/main/java/org/apache/logging/log4j/core/appender/mom/kafka/KafkaManager.java), [LoggerConfig 2.25.3](https://github.com/apache/logging-log4j2/blob/rel/2.25.3/log4j-core/src/main/java/org/apache/logging/log4j/core/config/LoggerConfig.java), [AppenderControl 2.25.3](https://github.com/apache/logging-log4j2/blob/rel/2.25.3/log4j-core/src/main/java/org/apache/logging/log4j/core/config/AppenderControl.java).
 
 Если успешный платёж обязательно должен оставить аудиторскую запись, между фиксацией платежа в БД и вызовом логгера процесс может завершиться. Один способ закрыть этот разрыв состоит в записи платежа и события outbox в одной транзакции БД. Отдельный отправитель повторяет публикацию неподтверждённых событий, а потребитель учитывает повтор по идентификатору события.
 
