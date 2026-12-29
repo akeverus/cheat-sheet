@@ -48,72 +48,72 @@ updated: "2026-04-25"
 - [Полезные ссылки](#полезные-ссылки)
 - [See also](#see-also)
 
-**Основы DSL**
+**Receiver-ы, маркеры и методы**
 - [Q1. (!) Внешний и вложенный receiver DSL пометили разными `@DslMarker`-аннотациями. Почему свойство внешнего receiver-а по-прежнему доступно внутри?](#q1)
 - [Q2. (!) После настройки `@DslMarker` внутри вложенного блока написали `this@server.host = ...`. Почему это обращение к внешнему receiver-у разрешено?](#q2)
 - [Q3. Почему внутри DSL-блока вызывается метод builder-класса, а не одноимённая extension-функция с той же сигнатурой?](#q3)
 
-**Type-Safe Builders**
+**Сборка объекта и состояние builder-а**
 - [Q4. (!) Почему функция сборки вернула `Boolean` от последнего выражения DSL-блока вместо собранного объекта?](#q4)
 - [Q5. Почему при повторном использовании одного builder-объекта настройка первого результата оказалась во втором?](#q5)
 - [Q6. (!) Почему изменение builder-а после `build()` изменило уже возвращённый объект?](#q6)
 - [Q7. Обязательное поле builder-а объявлено через `lateinit`, но его не заполнили. Почему ошибка возникла при чтении результата, а не при сборке?](#q7)
 
-**Операторы и инфиксы в DSL**
+**Нелокальный возврат и выбор receiver-а**
 - [Q8. Почему `return` внутри lambda, переданной `inline`-функции, завершил вызывающую функцию?](#q8)
 - [Q9. Почему extension-функция для базового типа вызывается вместо extension-функции для фактического подтипа?](#q9)
 - [Q10. У вложенной lambda с receiver нет свойства `host`, а общий `@DslMarker` не скрывает внешний receiver. Почему обращение к `host` меняет внешний объект?](#q10)
 
-**Scope-функции и DSL**
+**Inline и reified**
 - [Q11. (!) Почему компилятор запрещает сохранить обычный inline lambda-параметр в поле?](#q11)
 - [Q12. Почему компилятор запретил вызвать lambda-параметр `inline`-функции из анонимного объекта?](#q12)
-
-**Gradle Kotlin DSL**
 - [Q13. (!) В builder-е оставили `noinline` lambda-параметр. Почему после добавления `inline` число созданных объектов lambda не уменьшилось?](#q13)
 - [Q14. Обобщённая функция-обёртка пытается вызвать `inline reified`-проверку со своим типом `T`, но компилятор отклоняет вызов. Почему?](#q14)
-- [Q15. Почему выражение `a shl 1 + 2` даёт не тот результат, который ожидают при чтении слева направо?](#q15)
 
-**Exposed DSL**
+**Инфиксные вызовы и операторы**
+- [Q15. Почему выражение `a shl 1 + 2` даёт не тот результат, который ожидают при чтении слева направо?](#q15)
 - [Q16. (!) У объекта есть `invoke(() -> Unit)` и `invoke(Builder.() -> Unit)`. Почему вызов `obj { println("ok") }` неоднозначен?](#q16)
 - [Q17. Во вложенном DSL-блоке нет своего `unaryPlus`, а внешний receiver доступен. Почему оператор добавил элемент во внешнюю коллекцию?](#q17)
 
-**Ktor Routing DSL**
+**Копирование, порядок действий и замыкания**
 - [Q18. (!) У элемента списка вызвали `items[i].copy(...)`, но результат не записали обратно. Почему значение в списке не изменилось?](#q18)
 - [Q19. Почему перестановка двух вызовов в type-safe builder компилируется, но нарушает поведение при выполнении?](#q19)
-
-**HTML DSL (kotlinx.html)**
 - [Q20. Почему отложенная lambda увидела новое значение изменённой переменной вместо значения при создании?](#q20)
 
-**Context Receivers**
+**Gradle Kotlin DSL**
 - [Q21. (!) Проверка в теле `build.gradle.kts` сработала при запуске посторонней задачи. Почему она выполнилась, хотя эта задача её не вызывает?](#q21)
-
-**Продвинутые приёмы**
 - [Q22. Почему после применения Gradle-плагина через `apply(plugin = ...)` в `build.gradle.kts` недоступны type-safe accessors?](#q22)
 - [Q23. (!) Почему после `plugins { id(...) apply false }` в том же build-скрипте нет type-safe accessors плагина?](#q23)
+
+**Маршруты и плагины Ktor**
 - [Q24. Почему Ktor выбрал маршрут с литеральным сегментом, хотя маршрут с `{param}` объявлен раньше?](#q24)
 - [Q25. Почему маршрут с дополнительным сегментом, вложенный в `{param...}`, не получает запросы с этим сегментом?](#q25)
-
-**Сравнение и паттерны**
 - [Q26. Почему плагин Ktor, установленный внутри одного маршрута, не обрабатывает соседние маршруты?](#q26)
+
+**Exposed, транзакции и параметры SQL**
 - [Q27. `Query` из Exposed создали внутри `transaction {}`, а итерировать начали после выхода из блока. Почему чтение завершилось ошибкой?](#q27)
-- [Q28. Почему после выборки N DAO-сущностей Exposed с разными владельцами обращение к не загруженным заранее ссылкам даёт N дополнительных запросов?](#q28)
+- [Q28. Сколько SELECT выполнит Exposed DAO при выборке трёх задач и обходе их владельцев?](#q28)
 - [Q29. (!) Почему подстановка параметра в SQL через конкатенацию строки изменила результат запроса?](#q29)
+
+**Корутины, повторный вызов и проверка полей**
 - [Q30. DSL принимает обычную `Builder.() -> Unit` lambda. Почему после `launch` блок продолжил работу, не дождавшись suspend-вызова?](#q30)
 - [Q31. Почему повторное применение DSL-блока дважды добавило записи в общий список?](#q31)
 - [Q32. Почему builder с незаданным обязательным параметром собрал объект без ошибки, а сбой случился при использовании?](#q32)
 
-**Gradle Kotlin DSL и Test Data Builders**
+**Аргументы по умолчанию, вывод типов и строковые ключи**
 - [Q33. Почему при вызове функции с trailing lambda пропущенный параметр получил значение по умолчанию?](#q33)
 - [Q34. В `buildList { add(Cat()); add(Dog()) }` компилятор принимает оба подкласса `Animal`. Почему тип списка не фиксируется по первому элементу?](#q34)
 - [Q35. Почему опечатка в строковом ключе `operator set` не была обнаружена при компиляции DSL?](#q35)
 
-**Operator Overloading и реальные DSL**
+**DSL-маркеры и контекстные параметры**
 - [Q36. Почему `@DslMarker` на функции builder-а не скрыл внешний receiver во вложенном блоке?](#q36)
-- [Q37. В Kotlin 2.4 старое объявление `context(Logger)` не компилируется без специального флага. Как записать зависимость от `Logger` на актуальном синтаксисе?](#q37)
+- [Q37. В Kotlin/JVM 2.4.10 старый режим context receivers недоступен. Как записать зависимость от `Logger` на актуальном синтаксисе?](#q37)
 
-**Паттерны и сравнения**
+**Свойства JVM, Java builder и валидация**
 - [Q38. Почему `val Config.token get() = UUID.randomUUID()` возвращает новое значение при каждом чтении?](#q38)
 - [Q39. Валидационный DSL создаёт новые scope для вложенных блоков и вызывается часто. Откуда берутся дополнительные объекты, если builder-функции не `inline`?](#q39)
+
+**Границы внутреннего DSL**
 - [Q40. Почему внутренний Kotlin DSL не может добавить синтаксис, которого нет в Kotlin?](#q40)
 
 ---
@@ -422,7 +422,7 @@ fun updateBuilder() { builder.tag("canary") }
 
 После `updateBuilder()` список `config.tags` равен `["api", "canary"]`. Тип List ограничивает операции через ссылку `config.tags`, но backing list у `Config` и `Builder` один. `build()` может передать `tags.toList()`, чтобы отделить состав списка. Если в списке лежат изменяемые элементы, такой снимок по-прежнему разделяет ссылки на элементы. См. также [коллекции в Kotlin](kotlin-collections-interview.md).
 
-`@DslMarker` – мета-аннотация из `kotlin.annotation`: ею помечают свою аннотацию, а той уже – классы-контексты DSL. Она решает проблему **утечки scope**. По умолчанию во вложенной lambda с receiver могут быть доступны методы внешних receiver-ов, и DSL начинает принимать бессмысленные конструкции.
+Мета-аннотация `kotlin.DslMarker` входит в стандартные импорты Kotlin. Ею помечают свою аннотацию, которую затем применяют к классам-контекстам DSL. [Kotlin API, DslMarker](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-dsl-marker/) Она решает проблему **утечки scope**. По умолчанию во вложенной lambda с receiver могут быть доступны методы внешних receiver-ов, и DSL начинает принимать бессмысленные конструкции.
 
 ```kotlin
 // БЕЗ @DslMarker — компилируется, но бессмысленно
@@ -863,7 +863,12 @@ application {
 | Нет рекурсивных вызовов | `inline`-функции не могут быть рекурсивными | Вынести рекурсию в не-inline функцию |
 | Проверка параметризованного типа | На JVM аргументы типа объекта в общем случае стёрты | Описать нужный тип через `typeOf<List<String>>()` и проверять элементы отдельно |
 
+В Kotlin/JVM обе фабрики ниже требуют `kotlin-reflect`. `createInstance()` ищет ровно один конструктор без параметров или с одними необязательными параметрами. Найденный конструктор должен быть доступен для вызова. Ограничение `T : Any` этого не гарантирует. [Kotlin API, createInstance](https://kotlinlang.org/api/core/kotlin-reflect/kotlin.reflect.full/create-instance.html)
+
 ```kotlin
+import kotlin.reflect.KClass
+import kotlin.reflect.full.createInstance
+
 // Явный токен типа: вызывающий код передаёт KClass<T>.
 fun <T : Any> build(klass: KClass<T>, init: T.() -> Unit): T {
     val instance = klass.createInstance()  // Reflection
@@ -874,6 +879,22 @@ fun <T : Any> build(klass: KClass<T>, init: T.() -> Unit): T {
 // Альтернатива через reified, с той же рефлексивной фабрикой.
 inline fun <reified T : Any> build(init: T.() -> Unit): T =
     T::class.createInstance().apply(init)
+```
+
+Например, для `class Endpoint(val url: String)` вызов `build<Endpoint> { }` компилируется, но выбрасывает `IllegalArgumentException` при создании экземпляра. Если конструктору нужны аргументы, передайте фабрику.
+
+```kotlin
+class Endpoint(val url: String) {
+    var timeoutSeconds = 5
+}
+
+fun <T> build(factory: () -> T, init: T.() -> Unit): T =
+    factory().apply(init)
+
+val endpoint = build({ Endpoint("https://example.com") }) {
+    timeoutSeconds = 15
+}
+// endpoint.url == "https://example.com", endpoint.timeoutSeconds == 15
 ```
 
 `typeOf<T>()` – позволяет получить полный `KType` включая generic-параметры:
@@ -1491,7 +1512,7 @@ class StringSpec : FunSpec({
 ```
 
 ```kotlin
-// BDD-стиль: вложенные блоки
+// Kotest 6.0.0, BehaviorSpec с вложенными блоками
 class UserServiceSpec : BehaviorSpec({
     given("a registered user") {
         val user = createUser("alice@test.com")
@@ -1516,7 +1537,9 @@ class UserServiceSpec : BehaviorSpec({
 })
 ```
 
-**Как это устроено:** `shouldBe` — infix extension-функция на `Any?`; `given`/`when`/`then` — функции с lambda с receiver `BehaviorSpecRootScope`, которые формируют дерево спецификации; `shouldThrow<T>` — inline reified-функция, ловящая исключение нужного типа. То есть весь читаемый синтаксис — это те же базовые приёмы Kotlin DSL, перенесённые на тестовый домен.
+В Kotest 6.0.0 `BehaviorSpec` предоставляет корневые операции через `BehaviorSpecRootScope`. У блока `given` receiver типа `BehaviorSpecGivenContainerScope`, у блока `when` тип `BehaviorSpecWhenContainerScope`, а у тела конечного теста `then` тип `TestScope`. Поэтому у вложенных блоков разные операции. [Kotest 6.0.0, given](https://github.com/kotest/kotest/blob/v6.0.0/kotest-framework/kotest-framework-engine/src/commonMain/kotlin/io/kotest/core/spec/style/scopes/BehaviorSpecRootScope.kt#L17-L42), [when](https://github.com/kotest/kotest/blob/v6.0.0/kotest-framework/kotest-framework-engine/src/commonMain/kotlin/io/kotest/core/spec/style/scopes/BehaviorSpecGivenContainerScope.kt#L58-L77) и [then](https://github.com/kotest/kotest/blob/v6.0.0/kotest-framework/kotest-framework-engine/src/commonMain/kotlin/io/kotest/core/spec/style/scopes/BehaviorSpecWhenContainerScope.kt#L78-L92)
+
+`shouldBe` в примере вызывается как infix extension-функция. `shouldThrow<T>` принимает ожидаемый тип исключения через `reified`.
 
 Подробнее о тестировании в `Kotlin` – в [основах Kotlin](kotlin-interview.md).
 
@@ -1530,19 +1553,37 @@ val names: List<String> = transaction {
 
 <a id="q28"></a>
 
-## Q28. Почему после выборки N DAO-сущностей Exposed с разными владельцами обращение к не загруженным заранее ссылкам даёт N дополнительных запросов?
+## Q28. Сколько SELECT выполнит Exposed DAO при выборке трёх задач и обходе их владельцев?
 
 ```kotlin
-// Exposed DAO 1.0.0, JDBC. Task.owner объявлено через referencedOn.
-// В таблице три задачи с тремя разными владельцами.
-// Кэш сущностей пуст в начале транзакции, связи еще не загружены.
-transaction {
+// Exposed 1.0.0, JDBC. Обычные DAO без переопределения запросов.
+// В Tasks ровно три строки. Они ссылаются на разных владельцев с PK 11, 12, 13.
+object Owners : IntIdTable("owners") {
+    val name = varchar("name", 100)
+}
+object Tasks : IntIdTable("tasks") {
+    val ownerId = reference("owner_id", Owners)
+}
+class Owner(id: EntityID<Int>) : IntEntity(id) {
+    companion object : IntEntityClass<Owner>(Owners)
+    val name by Owners.name
+}
+class Task(id: EntityID<Int>) : IntEntity(id) {
+    companion object : IntEntityClass<Task>(Tasks)
+    val owner by Owner referencedOn Tasks.ownerId
+}
+
+fun printOwnerNames() = transaction {
     val tasks = Task.all().toList()
+    // После toList() в кэше этой транзакции нет ни одного Owner.
+    // Предзагрузки связей нет. name читается из строки Owner.
     tasks.forEach { println(it.owner.name) }
 }
 ```
 
-В показанной транзакции один SELECT загружает задачи и три SELECT загружают разных владельцев, по одному при первом чтении ссылки. Если владелец уже в кэше или задачи ссылаются на одного и того же владельца, число запросов может быть меньше. `Task.all().with(Task::owner)` группирует загрузку, а явный JOIN с проекцией подходит, когда нужны только отдельные поля. [Exposed, eager loading](https://www.jetbrains.com/help/exposed/dao-relationships.html#eager-loading)
+В этой транзакции выполняются четыре SELECT. Первый загружает задачи и значения внешних ключей. При первом обращении к `owner` для каждого из трёх разных PK делегат `referencedOn` ищет владельца через `Owner.findById`. После промаха в кэше он выполняет SELECT по PK. `name` уже находится в выбранной строке владельца. [Exposed 1.0.0, делегат Reference](https://github.com/JetBrains/Exposed/blob/1.0.0/exposed-dao/src/main/kotlin/org/jetbrains/exposed/v1/dao/Entity.kt#L136-L180) и [EntityClass.findById](https://github.com/JetBrains/Exposed/blob/1.0.0/exposed-dao/src/main/kotlin/org/jetbrains/exposed/v1/dao/EntityClass.kt#L95)
+
+Число запросов зависит от состояния кэша на момент обхода. Если несколько задач ссылаются на одного владельца, следующий доступ по тому же PK может взять его из кэша. При самоссылке на PK той же DAO-сущности все цели могут уже оказаться в кэше после `all().toList()`. Например, для цикла `1 → 2 → 3 → 1` среди трёх загруженных задач обход тогда укладывается в один начальный SELECT. [Exposed 1.0.0, EntityClass.wrap](https://github.com/JetBrains/Exposed/blob/1.0.0/exposed-dao/src/main/kotlin/org/jetbrains/exposed/v1/dao/EntityClass.kt#L346-L352)
 
 | DSL | Область | Ключевой механизм |
 |-----|---------|-------------------|
@@ -1588,7 +1629,7 @@ http {
 }
 ```
 
-В том же сценарии `with` даёт два SELECT: задачи и владельцы. Чтение имён в той же транзакции использует загруженные связи.
+В отдельной транзакции на тех же данных `with` даёт два SELECT: сначала за задачами, затем за всеми тремя владельцами. Чтение имён в этой же транзакции использует загруженные связи. Для одной уже выбранной задачи есть `task.load(Task::owner)`. Если из обеих таблиц нужны только отдельные поля, подойдёт явный JOIN с проекцией. [Exposed 1.0.0, with и load](https://github.com/JetBrains/Exposed/blob/1.0.0/exposed-dao/src/main/kotlin/org/jetbrains/exposed/v1/dao/References.kt#L395-L416)
 
 ```kotlin
 val ownerNames = transaction {
@@ -2116,10 +2157,11 @@ fun tls(block: @ServerDsl Tls.() -> Unit) = Tls().apply(block)
 
 <a id="q37"></a>
 
-## Q37. В Kotlin 2.4 старое объявление `context(Logger)` не компилируется без специального флага. Как записать зависимость от `Logger` на актуальном синтаксисе?
+## Q37. В Kotlin/JVM 2.4.10 старый режим context receivers недоступен. Как записать зависимость от `Logger` на актуальном синтаксисе?
 
 ```kotlin
-// Самостоятельная компиляция Kotlin/JVM 2.4.10, без -X-флагов.
+// Kotlin/JVM 2.4.10 распознаёт -Xcontext-receivers, но отклоняет включение старого режима.
+// Новый код должен компилироваться без экспериментальных флагов.
 class Logger { fun log(message: String) = println(message) }
 
 context(Logger)
@@ -2130,7 +2172,7 @@ fun announce() {
 // Нужно сохранить доступность Logger из окружающего контекста.
 ```
 
-В Kotlin 2.4 используйте `context(logger: Logger)` перед `fun announce()` и вызов `logger.log("ready")` в теле. Контекстный параметр резолвится по типу из окружения в месте вызова, но не добавляет неявный this в тело. Базовые именованные context parameters стабильны с 2.4.0. При внедрении в 2.2 для новых параметров использовался флаг `-Xcontext-parameters`. Kotlin/JVM 2.4.10 отклоняет старый флаг `-Xcontext-receivers`. Явные аргументы контекста в вызове относятся к отдельной экспериментальной возможности 2.4. [Kotlin 2.4.0](https://kotlinlang.org/docs/whatsnew24.html#language) и [context parameters](https://kotlinlang.org/docs/context-parameters.html).
+В Kotlin 2.4 используйте `context(logger: Logger)` перед `fun announce()` и вызов `logger.log("ready")` в теле. Контекстный параметр резолвится по типу из окружения в месте вызова, но не добавляет неявный this в тело. Базовые именованные context parameters стабильны с 2.4.0. При внедрении в 2.2 для новых параметров использовался флаг `-Xcontext-parameters`. Kotlin/JVM 2.4.10 распознаёт аргумент `-Xcontext-receivers` и выдаёт ошибку при проверке настроек языка, если этот аргумент включает старый режим. Для явной передачи аргументов контекста в вызове в 2.4 нужен отдельный экспериментальный флаг `-Xexplicit-context-arguments`. [Kotlin 2.4.0](https://kotlinlang.org/docs/whatsnew24.html#language) и [context parameters](https://kotlinlang.org/docs/context-parameters.html).
 
 Для передачи контекста подходит уже знакомая scope-функция `with`. Блок ниже дополняет определение `Logger` из условия.
 
@@ -2175,7 +2217,7 @@ fun read(config: Config) {
 
 | Критерий | DSL (lambda с receiver) | Builder паттерн (Java-стиль) |
 |----------|-------------------------|------------------------------|
-| Синтаксис | `config { host = "..." }` | `Config.builder().host("...").build()` |
+| Синтаксис | `config { host = "..." }` | `builder.setHost("...")`, затем `builder.build()` |
 | Вложенность | Отлично — нативные блоки | Плохо — цепочки flatMap/nested builders |
 | Java-интероп | Плохо — неудобно из Java | Отлично — стандартный Java-паттерн |
 | Валидация | В `build()` или `init`-блоке | В `build()` |
@@ -2202,16 +2244,9 @@ val pipeline = pipeline {
         environment { set("JAVA_HOME", "/usr/lib/jvm/java-17") }
     }
 }
-
-// Builder — выигрывает при Java-интеропе
-val config = ServerConfig.builder()
-    .host("localhost")
-    .port(8080)
-    .build()
-// Легко вызвать из Java: ServerConfig.builder().host("localhost").build()
 ```
 
-**Гибридный подход** — Builder с поддержкой DSL:
+**Гибридный подход.** Один builder можно использовать из обоих языков. Kotlin-вызов с блоком превращается в настройку того же объекта перед `build()`.
 ```kotlin
 class ServerConfig private constructor(val host: String, val port: Int) {
     class Builder {
@@ -2226,10 +2261,20 @@ class ServerConfig private constructor(val host: String, val port: Int) {
     }
 }
 
-// Java-стиль:
-val c1 = ServerConfig.builder().apply { host = "prod" }.build()
-// DSL-стиль:
-val c2 = ServerConfig { host = "prod"; port = 443 }
+// Kotlin DSL
+val config = ServerConfig {
+    host = "prod"
+    port = 443
+}
+```
+
+Из Java `builder()` доступен через `Companion`. Свойства `var` дают обычные setter-ы с результатом `void`, поэтому вызовы записаны отдельно. Оба примера строят конфигурацию с `host = "prod"` и `port = 443`. [Kotlin, вызовы из Java](https://kotlinlang.org/docs/java-to-kotlin-interop.html#static-methods)
+
+```java
+ServerConfig.Builder builder = ServerConfig.Companion.builder();
+builder.setHost("prod");
+builder.setPort(443);
+ServerConfig config = builder.build();
 ```
 
 <a id="q39"></a>
@@ -2310,11 +2355,28 @@ class FieldScope<F>(val name: String, val value: F) {
     fun notNull(message: String = "$name must not be null") {
         if (value == null) errors += message
     }
-    fun matches(regex: Regex, message: String = "$name has invalid format") {
-        if (value is String && !value.matches(regex)) errors += message
-    }
 }
+
+fun FieldScope<out String?>.matches(
+    regex: Regex,
+    message: String = "$name has invalid format"
+) {
+    val text = value
+    if (text != null && !text.matches(regex)) errors += message
+}
+
+data class Profile(val zip: String?, val age: Int)
+
+fun validateProfile(profile: Profile): List<String> =
+    ObjectValidationScope(profile).apply {
+        field("zip", Profile::zip) {
+            notNull()
+            matches(Regex("[0-9]{5}"))
+        }
+    }.build()
 ```
+
+`matches` доступен для строковых полей, включая nullable, и пропускает `null`. Вызов для `Profile::age` отклонит компилятор. В этом примере за обязательность отвечает `notNull()`: для `Profile(null, 20)` получится `["zip must not be null"]`, для `Profile("12", 20)` получится `["zip has invalid format"]`, для `Profile("12345", 20)` список будет пуст.
 
 В Spring результат можно адаптировать к `org.springframework.validation.Validator`. Его контракт использует `supports(Class<*>)` и `validate(target, errors)`. Пример выше остаётся функцией, которая возвращает собственный `ValidationResult`.
 
