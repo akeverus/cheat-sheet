@@ -161,7 +161,7 @@
                 "explanation": "Публичная выборка учитывает наследование, поэтому в неё попадает `run`, но не защищённый `reset`. Выборка объявлений ограничена `Child`, зато включает приватное поле `state`.",
                 "example": "`Child.class.getMethod(\"run\").getDeclaringClass()` даёт `Parent.class`. У `Child.class.getDeclaredField(\"state\")` владелец `Child.class`. В `getFields()` этого имени нет. `Child.class.getInterfaces()` содержит `AutoCloseable.class`.",
                 "when_to_apply": "Для описания публичного API используйте `getMethods()` и `getFields()`. При анализе внутреннего устройства класса выбирайте объявленные члены и проверяйте их модификаторы.",
-                "edge_cases": "Если сделать `Parent.reset` публичным, он добавится к `Child.class.getMethods()`, оставаясь за пределами локальных объявлений. Порядок массива не гарантирован, возможны синтетические методы.",
+                "edge_cases": "Если сделать `Parent.reset` публичным, он добавится к `Child.class.getMethods()`, оставаясь за пределами локальных объявлений. Порядок массива не гарантирован, возможны синтетические методы. Если убрать `public` у `Parent` при публичном `Child`, `javac 25` добавит синтетический bridge-метод `run()` в `Child`. Он попадёт в `getDeclaredMethods()`, а `getMethod(\"run\").getDeclaringClass()` вернёт `Child.class`.",
                 "related": "`Class` также сообщает имя, пакет, модуль и аннотации. Конструкторы не наследуются, поэтому обе выборки конструкторов ограничены самим классом."
               }
             },

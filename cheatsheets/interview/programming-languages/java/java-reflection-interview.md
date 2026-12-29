@@ -161,7 +161,9 @@ Class<?> c8 = Integer.class;  // java.lang.Integer (обёртка)
 ## Q3. Что можно узнать через объект `Class<?>`?
 
 ```text
-Java 25. Исследуем Child.class. Parent реализует Runnable и объявляет
+Parent и Child объявлены как публичные классы верхнего уровня
+в отдельных файлах Parent.java и Child.java. Оба файла скомпилированы javac 25.
+Исследуем Child.class. Parent реализует Runnable и объявляет
 public void run() и protected void reset(). Child extends Parent
 implements AutoCloseable, объявляет public void close() и private int state.
 Какие сведения доступны о типе и какие из указанных членов видны через
@@ -207,6 +209,8 @@ cls.getDeclaredAnnotations();
 ```
 
 У `Child` среди указанных методов `getMethods()` находит `run` и `close`, а `getDeclaredMethods()` возвращает `close`. Метод `reset` объявлен у `Parent` и доступен в его собственном наборе объявленных методов. Поле `state` видно через `getDeclaredFields()` у `Child`. Порядок возвращённых массивов API не гарантирует. Среди объявленных методов могут быть синтетические и bridge-методы, добавленные компилятором. [Class, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html).
+
+Если убрать `public` у `Parent`, сохранив публичный `Child`, `javac 25` добавит в `Child` синтетический bridge-метод `run()`. Он делегирует вызов публичному `Parent.run()`. Тогда `Child.class.getDeclaredMethods()` покажет и `close()`, и `run()`, а `Child.class.getMethod("run").getDeclaringClass()` вернёт `Child.class`. [OpenJDK 25u, TransTypes.java](https://github.com/openjdk/jdk25u/blob/master/src/jdk.compiler/share/classes/com/sun/tools/javac/comp/TransTypes.java#L325-L332).
 
 <a id="q4"></a>
 
