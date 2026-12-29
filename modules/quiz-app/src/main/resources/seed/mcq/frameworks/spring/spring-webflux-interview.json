@@ -149,7 +149,7 @@
                 "explanation": "При подписке `onSubscribe` выдаёт потребителю `Subscription`. Вызов `request(2)` разрешает до двух следующих `onNext`. Завершение и ошибка идут соответственно через `onComplete` и `onError`. Операторы Reactor формируют цепочку взаимодействий по этому договору.",
                 "example": "На `Flux.range(1, 3).map(i -> 10 * i)` подписчик с исходным спросом два получает 10 и 20. После `request(1)` получает 30 и `onComplete`. Три позиции создаёт range, умножение относится к map.",
                 "when_to_apply": "Когда нужно понять, почему данные перестали поступать, проверьте сначала `onSubscribe` и запросы каждого звена. Оператор с буфером может запрашивать значения у источника заранее.",
-                "edge_cases": "При смене источника на `Flux.range(1, 2)` тот же спрос два даёт 1, 2 и завершение. Терминальный сигнал не расходует кредит на `onNext`.",
+                "edge_cases": "Если заменить только диапазон на `Flux.range(1, 2)` и оставить `map(i -> 10 * i)`, спроса в два элемента хватит на 10 и 20. Сразу после них придёт `onComplete`: терминальный сигнал не расходует спрос.",
                 "related": "`Processor` совмещает Subscriber и Publisher в Reactive Streams. В современном коде Reactor для императивной подачи сигналов доступны `Sinks`. Для JDK Flow существует `JdkFlowAdapter`."
               }
             },
@@ -593,7 +593,7 @@
               "sections": {
                 "what_actually": "`flatMap` допускает перемешивание результатов. `concat` начинает каждый следующий источник после завершения предыдущего.",
                 "source_of_confusion": "В опыте с синхронными источниками flatMap мог сохранить видимый порядок, а concat быстро перейти между источниками.",
-                "if_it_were_true": "Если бы flatMap гарантировал порядок стартов, ответ уже завершившегося поиска 2 был бы удержан до результата поиска 1.",
+                "if_it_were_true": "Если бы `flatMap` сохранял входной порядок выдачи при двух уже начатых подписках, он удержал бы ответ поиска 2, готовый на 10-й мс, до выдачи ответа поиска 1 на 80-й мс. Подписчик увидел бы сначала 1, затем 2. Порядок старта сам по себе такой гарантии не даёт.",
                 "how_it_should_be": "При требовании порядка различайте последовательный запуск через concatMap и конкурентный запуск с упорядоченной выдачей через flatMapSequential."
               }
             }
@@ -807,7 +807,7 @@
               "correct": true,
               "sections": {
                 "explanation": "Ограниченный буфер запрашивает upstream без ограничения. При нулевом downstream-спросе он принимает два значения. Третье вызывает переполнение и отмену upstream. Ошибка передаётся после выдачи накопленного префикса.",
-                "example": "`StepVerifier.create(Flux.range(1, 4).onBackpressureBuffer(2), 0).thenRequest(2).expectNext(1, 2).expectErrorMatches(Exceptions::isOverflow).verify(Duration.ofSeconds(1));`. Для проверки upstream поставьте `doOnNext` перед буфером. Он запишет 1, 2, 3.",
+                "example": "В Reactor 3.7.0 оставьте начальный спрос нулевым в `hookOnSubscribe` и запросите два элемента только после возврата синхронного `subscribe`.\n\n```java\nList<Integer> upstream= new ArrayList<>();\nList<Integer> received = new ArrayList<>();\nList<Throwable> errors = new ArrayList<>();\n\nBaseSubscriber<Integer> subscriber = new BaseSubscriber<>() {\n    @Override\n    protected void hookOnSubscribe(Subscription subscription) {\n        // Начальный спрос равен нулю.\n    }\n\n    @Override\n    protected void hookOnNext(Integer value) {\n        received.add(value);\n    }\n\n    @Override\n    protected void hookOnError(Throwable error) {\n        errors.add(error);\n    }\n};\nFlux.range(1, 4).doOnNext(upstream::add).onBackpressureBuffer(2).subscribe(subscriber);\nassertEquals(List.of(1, 2, 3), upstream);\nassertTrue(received.isEmpty());\nassertTrue(errors.isEmpty());\n\nsubscriber.request(2);\nassertEquals(List.of(1, 2), received);\nassertEquals(1, errors.size());\nassertTrue(Exceptions.isOverflow(errors.get(0)));\n```\n\nПри попытке добавить третье значение буфер переполняется и отменяет upstream. Четвёртой эмиссии нет. До ручного запроса подписчик не получает ни значений, ни ошибки. После `request(2)` буфер выдаёт 1 и 2, затем передаёт overflow.",
                 "when_to_apply": "Буфер выбирают для ограниченного всплеска. Явно определяйте максимальную ёмкость, поведение при переполнении и throughput потребителя.",
                 "edge_cases": "При ёмкости четыре тот же источник заполняет очередь полностью. Первый запрос даёт 1 и 2, следующий такой же запрос даёт 3, 4 и завершение.",
                 "related": "Drop позволяет терять элементы, latest удерживает последнее значение. Для ограничения одновременной записи в БД полезен `flatMap(save, limit)`, который регулирует число активных операций."
