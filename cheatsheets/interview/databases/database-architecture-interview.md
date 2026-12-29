@@ -389,10 +389,7 @@ ANALYZE orders;
 Для B-tree можно посмотреть плотность листьев и показатели фрагментации через установленное расширение `pgstattuple`:
 
 ```sql
--- PostgreSQL 19. Для одного B-tree сравните занятые байты листьев
--- со всей доступной ёмкостью листьев, а число переходов к следующему
--- листу с меньшим номером блока со всем числом листьев.
--- При нулевом знаменателе соответствующий процент не определён.
+-- PostgreSQL 19. Статистика B-tree индекса.
 SELECT index_size, leaf_pages, deleted_pages, avg_leaf_density, leaf_fragmentation
 FROM pgstatindex('public.idx_orders_customer'::regclass);
 ```
