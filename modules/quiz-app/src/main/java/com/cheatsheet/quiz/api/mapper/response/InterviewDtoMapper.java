@@ -1,6 +1,7 @@
 package com.cheatsheet.quiz.api.mapper.response;
 
 import com.cheatsheet.quiz.domain.InterviewQuestion;
+import com.cheatsheet.quiz.feature.interview.mapper.ContentBlockMapper;
 import com.cheatsheet.quiz.domain.InterviewSession;
 import com.cheatsheet.quiz.domain.ReviewState;
 import com.cheatsheet.quiz.feature.interview.dto.response.NextQuestionOptionDto;
@@ -24,16 +25,17 @@ public class InterviewDtoMapper {
      * @return API DTO вопроса
      */
     public QuestionResponseDTO toQuestionResponse(InterviewQuestion interviewQuestion) {
+        var visible = ContentBlockMapper.forDisplay(interviewQuestion.question());
         List<NextQuestionOptionDto> options = interviewQuestion.options().stream()
                 .map(opt -> new NextQuestionOptionDto(opt.id(), opt.optionText()))
                 .toList();
         return new QuestionResponseDTO(
-                interviewQuestion.question().id(),
-                interviewQuestion.question().questionText(),
-                interviewQuestion.question().topic(),
-                interviewQuestion.question().questionType() == null ? "TEXT" : interviewQuestion.question().questionType().name(),
-                interviewQuestion.question().codeSnippet(),
-                interviewQuestion.question().diagramMermaid(),
+                visible.id(),
+                visible.questionText(),
+                visible.topic(),
+                visible.questionType() == null ? "TEXT" : visible.questionType().name(),
+                visible.codeSnippet(),
+                visible.diagramMermaid(),
                 options
         );
     }

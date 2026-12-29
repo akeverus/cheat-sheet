@@ -1,9 +1,13 @@
 package com.cheatsheet.quiz.service.imports;
 
+import org.jsoup.Jsoup;
+import com.cheatsheet.quiz.infrastructure.render.MarkdownRenderService;
 import com.cheatsheet.quiz.config.app.AppProperties;
 import com.cheatsheet.quiz.domain.QuestionType;
 import com.cheatsheet.quiz.service.diagram.DiagramPaletteNormalizer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
@@ -29,6 +33,77 @@ class MarkdownQuestionParserTest {
     /** Парсер с дефолтными настройками импорта — для проверок разбора заголовков. */
     private MarkdownQuestionParser defaultParser() {
         return new MarkdownQuestionParser(new AppProperties(), new DiagramPaletteNormalizer());
+    }
+
+    private static final String THEORY = """
+
+            ```python
+            print("SOLUTION: a long listing from the theory must remain hidden")
+            ```
+            ```mermaid
+            graph LR; A-->SOLUTION
+            ```
+            """;
+
+    @Test
+    void unmarkedQuestionKeepsDefaultThresholdAndFirstDiagram() throws IOException {
+        Path file = tempDir.resolve("legacy.md");
+        Files.writeString(file, "## Q1. Пример\n```python\nprint(2 + 2)\n```\n" + THEORY);
+        var parsed = defaultParser().parse(file).get(0);
+        assertThat(parsed.codeSnippet()).startsWith("print(\"SOLUTION:");
+        assertThat(parsed.diagramMermaid()).contains("A-->SOLUTION");
+        assertThat(new MarkdownRenderService(new AppProperties()).quizInputTable(parsed.answerMarkdown())).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"> [!quiz-input]", "> [!quiz-input", "> [!quiz-input] extra",
+            "> [!quiz-input]\n> ```python\n> print(1)", "> [!quiz-input]\n> | incomplete |",
+            "> [!quiz-input]\n> ```\n> ok\n> ```\n> unexpected"})
+    void brokenInputNeverFallsBackToTheory(String input) throws IOException {
+        Path file = tempDir.resolve("broken.md");
+        Files.writeString(file, "## Q1. Что получится?\n" + input + THEORY);
+        var parsed = defaultParser().parse(file).get(0);
+        assertThat(parsed.codeSnippet()).isNull();
+        assertThat(parsed.diagramMermaid()).isNull();
+        assertThat(parsed.questionType()).isEqualTo(QuestionType.TEXT);
+        var renderer = new MarkdownRenderService(new AppProperties());
+        assertThat(renderer.quizInputTable(parsed.answerMarkdown())).isEmpty();
+        assertThat(renderer.toHtml(parsed.answerMarkdown())).contains("SOLUTION").doesNotContain("quiz-input");
+    }
+
+    @Test
+    void tableAloneDoesNotPullInCodeOrMermaidAndIsSanitized() throws IOException {
+        Path file = tempDir.resolve("table.md");
+        Files.writeString(file, """
+                ## Q1. Какое значение?
+                > [!quiz-input]
+                > | Заголовок | Число |
+                > | --- | --- |
+                > | <script>alert(1)</script>А | 12 |
+                """ + THEORY);
+        var parsed = defaultParser().parse(file).get(0);
+        assertThat(parsed.codeSnippet()).isNull();
+        assertThat(parsed.diagramMermaid()).isNull();
+        var renderer = new MarkdownRenderService(new AppProperties());
+        String table = renderer.quizInputTable(parsed.answerMarkdown());
+        assertThat(table).doesNotContain("SOLUTION", "script", "alert", "quiz-input");
+        assertThat(Jsoup.parse(table).select("td").eachText()).containsExactly("А", "12");
+        assertThat(renderer.toPlainText(parsed.answerMarkdown())).doesNotContain("quiz-input");
+    }
+
+    @Test
+    void shortInputKeepsIndentationAndDoesNotAbsorbUnquotedLines() throws IOException {
+        Path file = tempDir.resolve("code.md");
+        String code = "    emit(1 < 2, 'A & B', [[0]])";
+        Files.writeString(file, "## Q1. Что выведет код?\n> [!quiz-input]\n> ~~~python\n> " + code
+                + "\n> ~~~\nТеория" + THEORY);
+        var parsed = defaultParser().parse(file).get(0);
+        assertThat(parsed.codeSnippet()).isEqualTo(code);
+        assertThat(parsed.diagramMermaid()).isNull();
+        var renderer = new MarkdownRenderService(new AppProperties());
+        var html = Jsoup.parse(renderer.toHtml(parsed.answerMarkdown()));
+        assertThat(html.expectFirst("pre code").wholeText()).isEqualTo(code + "\n");
+        assertThat(html.text()).contains("Теория", "SOLUTION").doesNotContain("quiz-input");
     }
 
     @Test

@@ -1,8 +1,10 @@
 package com.cheatsheet.quiz.feature.interview.mapper;
 
+import com.cheatsheet.quiz.common.util.QuizInput;
 import com.cheatsheet.quiz.domain.BlockType;
 import com.cheatsheet.quiz.domain.ContentBlock;
 import com.cheatsheet.quiz.domain.Question;
+import com.cheatsheet.quiz.domain.QuestionType;
 import com.cheatsheet.quiz.service.diagram.AsciiDiagramDetector;
 import org.springframework.stereotype.Component;
 
@@ -35,6 +37,15 @@ public class ContentBlockMapper {
     /** ID блока схемы. */
     public static final String DIAGRAM_BLOCK_ID = "diagram";
 
+    /** У сохранённого до появления маркера вопроса в производных полях могло остаться решение. */
+    public static Question forDisplay(Question question) {
+        return QuizInput.parse(question.answerMarkdown())
+                .map(input -> question.toBuilder()
+                        .questionType(input.code() == null ? QuestionType.TEXT : QuestionType.CODE)
+                        .codeSnippet(input.code()).diagramMermaid(null).build())
+                .orElse(question);
+    }
+
     /**
      * Блоки контента, показываемые рядом с вопросом (вкладки Код/Схема). Порядок:
      * код, затем схема. Пустой список, если ни кода, ни схемы нет.
@@ -44,6 +55,7 @@ public class ContentBlockMapper {
         if (question == null) {
             return blocks;
         }
+        question = forDisplay(question);
         boolean hasMermaid = hasText(question.diagramMermaid());
         String snippet = question.codeSnippet();
         boolean snippetIsDrawing = hasText(snippet) && AsciiDiagramDetector.isDrawing(snippet);

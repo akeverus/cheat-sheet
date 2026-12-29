@@ -19,19 +19,20 @@ public class NextQuestionResponseMapper {
     private static final String DEFAULT_QUESTION_TYPE = "TEXT";
 
     public NextQuestionResponse toResponse(InterviewQuestion question) {
+        var visible = ContentBlockMapper.forDisplay(question.question());
         List<NextQuestionOptionDto> options = question.options().stream()
                 .map(option -> new NextQuestionOptionDto(option.id(), option.optionText()))
                 .toList();
-        String resolvedQuestionType = question.question().questionType() == null
+        String resolvedQuestionType = visible.questionType() == null
                 ? DEFAULT_QUESTION_TYPE
-                : question.question().questionType().name();
+                : visible.questionType().name();
         return new NextQuestionResponse(
-                question.question().id(),
-                question.question().questionText(),
-                question.question().topic(),
+                visible.id(),
+                visible.questionText(),
+                visible.topic(),
                 resolvedQuestionType,
-                question.question().codeSnippet(),
-                question.question().diagramMermaid(),
+                visible.codeSnippet(),
+                visible.diagramMermaid(),
                 options,
                 question.reviewState().repetitions(),
                 question.reviewState().correctCount(),

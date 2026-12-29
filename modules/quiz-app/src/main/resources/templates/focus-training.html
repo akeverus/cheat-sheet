@@ -322,6 +322,12 @@
              решение, доведённое до конца, а не спрятанное по ширине. */-->
         <h1 class="focus-question" th:utext="${@markdownRenderService.toInlineHtml(current.question.questionText)}">Вопрос</h1>
 
+        <th:block th:unless="${studyLearnPhase}"
+                  th:with="inputTable=${@markdownRenderService.quizInputTable(current.question.answerMarkdown)}">
+            <div th:if="${!#strings.isEmpty(inputTable)}" class="markdown-content quiz-input"
+                 th:utext="${inputTable}"></div>
+        </th:block>
+
         <!--/* Этап 3 редизайна: материалы к вопросу (код + схема). Когда есть ОБА,
              макет хендоффа-3 показывает их вкладками «Пример кода / Схема» вместо
              двух стопкой. PE: полосу вкладок и лишние панели гасит CSS по отсутствию

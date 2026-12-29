@@ -10,6 +10,7 @@ import com.cheatsheet.quiz.domain.ReviewResult;
 import com.cheatsheet.quiz.feature.interview.dto.response.session.QuestionResponseDTO;
 import com.cheatsheet.quiz.feature.interview.dto.response.session.ReviewDTO;
 import com.cheatsheet.quiz.feature.interview.dto.response.session.TrainingSessionDTO;
+import com.cheatsheet.quiz.feature.interview.mapper.NextQuestionResponseMapper;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
@@ -54,6 +55,22 @@ class InterviewDtoMapperTest {
         assertThat(dto.codeSnippet()).isEqualTo("int x = 0;");
         assertThat(dto.diagramMermaid()).contains("graph TD");
         assertThat(dto.options()).isEmpty();
+    }
+
+    @Test
+    void bothQuestionEndpointsIgnoreStaleMaterialsWhenInputIsBroken() {
+        var question = Question.builder().id(42).slug("demo#Q1").questionText("Что выведет код?")
+                .questionType(QuestionType.CODE).codeSnippet("SOLUTION").diagramMermaid("SOLUTION")
+                .answerMarkdown("> [!quiz-input]\n> ```python\n> print(1)\n\nSOLUTION").build();
+        var current = new InterviewQuestion(question, List.of(), stubReview(42L));
+        var first = mapper.toQuestionResponse(current);
+        var next = new NextQuestionResponseMapper().toResponse(current);
+        assertThat(first.questionType()).isEqualTo("TEXT");
+        assertThat(first.codeSnippet()).isNull();
+        assertThat(first.diagramMermaid()).isNull();
+        assertThat(next.questionType()).isEqualTo("TEXT");
+        assertThat(next.codeSnippet()).isNull();
+        assertThat(next.diagramMermaid()).isNull();
     }
 
     @Test

@@ -135,8 +135,9 @@ public class FocusTrainingPageService {
         if (current.isPresent()) {
             InterviewQuestion question = current.get();
             contentBlocks = contentBlockMapper.toContentBlocks(question.question());
-            if (question.question().diagramMermaid() != null && !question.question().diagramMermaid().isBlank()) {
-                diagram = question.question().diagramMermaid();
+            var visibleQuestion = ContentBlockMapper.forDisplay(question.question());
+            if (visibleQuestion.diagramMermaid() != null && !visibleQuestion.diagramMermaid().isBlank()) {
+                diagram = visibleQuestion.diagramMermaid();
             }
             // studyAnswerHtml нужен также для client-side reveal флешкарты вне
             // FLASHCARD-сессии (browse по /?topic=X или вопрос без вариантов):

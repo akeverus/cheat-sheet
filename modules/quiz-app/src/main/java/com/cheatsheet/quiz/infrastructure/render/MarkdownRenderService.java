@@ -1,5 +1,7 @@
 package com.cheatsheet.quiz.infrastructure.render;
 
+import com.cheatsheet.quiz.common.util.QuizInput;
+
 import com.cheatsheet.quiz.config.app.AppProperties;
 import com.vladsch.flexmark.ast.Code;
 import com.vladsch.flexmark.ast.FencedCodeBlock;
@@ -175,7 +177,7 @@ public class MarkdownRenderService {
         if (markdown == null || markdown.isBlank()) {
             return "";
         }
-        String processed = preprocessMermaid(markdown);
+        String processed = preprocessMermaid(QuizInput.parse(markdown).map(QuizInput::answer).orElse(markdown));
         processed = preprocessWikiLinks(processed);
         Node document = PARSER.parse(processed);
         String html = HTML_RENDERER.render(document);
@@ -489,6 +491,10 @@ public class MarkdownRenderService {
         });
     }
 
+    public String quizInputTable(String markdown) {
+        return QuizInput.parse(markdown).map(QuizInput::tableMarkdown).map(this::toHtml).orElse("");
+    }
+
     /**
      * Извлекает plain text из markdown (без разметки).
      *
@@ -499,7 +505,7 @@ public class MarkdownRenderService {
         if (markdown == null || markdown.isBlank()) {
             return "";
         }
-        Node document = PARSER.parse(markdown);
+        Node document = PARSER.parse(QuizInput.parse(markdown).map(QuizInput::answer).orElse(markdown));
         String html = HTML_RENDERER.render(document);
         return Jsoup.parse(html).text().replaceAll(REGEX_WHITESPACE, StringUtils.SPACE).trim();
     }

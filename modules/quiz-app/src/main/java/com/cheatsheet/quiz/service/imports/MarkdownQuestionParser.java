@@ -1,5 +1,7 @@
 package com.cheatsheet.quiz.service.imports;
 
+import com.cheatsheet.quiz.common.util.QuizInput;
+
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -203,6 +205,11 @@ public class MarkdownQuestionParser {
      * тема из design-токенов и она переключалась вместе со светлой/тёмной.</p>
      */
     private CodeExtractionResult extractCodeAndType(String answerMarkdown) {
+        var input = QuizInput.parse(answerMarkdown);
+        if (input.isPresent()) {
+            String code = input.get().code();
+            return new CodeExtractionResult(code == null ? QuestionType.TEXT : QuestionType.CODE, code, null);
+        }
         if (answerMarkdown == null || answerMarkdown.isBlank()) {
             return new CodeExtractionResult(QuestionType.TEXT, null, null);
         }
