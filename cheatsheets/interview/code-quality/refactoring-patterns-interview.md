@@ -863,7 +863,7 @@ public class ReportService {
 ```java
 // В Order
 public BigDecimal payableTotal() {
-    return total.subtract(discount);
+    return getTotal().subtract(getDiscount());
 }
 
 // В ReportService
