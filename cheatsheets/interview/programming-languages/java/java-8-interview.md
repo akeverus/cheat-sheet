@@ -269,7 +269,7 @@ Java 8. Подберите целевые типы из java.util.function.
 - принимает аргумент, ничего не возвращает → `Consumer` (побочный эффект);
 - ничего не принимает, возвращает значение → `Supplier` (поставщик).
 
-Остальные — вариации: `Bi*` принимают два аргумента, `UnaryOperator`/`BinaryOperator` — частный случай `Function`, где входной и выходной типы совпадают.
+Интерфейсы `Bi*` принимают два аргумента. `UnaryOperator<T>` расширяет `Function<T,T>`, а `BinaryOperator<T>` расширяет `BiFunction<T,T,T>`. В обоих операторах тип результата совпадает с типом каждого аргумента.
 
 | Интерфейс | Метод | Описание |
 |-----------|-------|----------|
@@ -452,7 +452,7 @@ Supplier<ArrayList<String>> create = ArrayList::new;
 | Тип | Синтаксис | Эквивалент лямбды |
 |-----|-----------|-------------------|
 | Статический метод | `ClassName::staticMethod` | `(args) -> ClassName.staticMethod(args)` |
-| Метод экземпляра (конкретного) | `object::instanceMethod` | `(args) -> object.instanceMethod(args)` |
+| Метод экземпляра (конкретного) | `object::instanceMethod` | `(args) -> object.instanceMethod(args)` при стабильном ненулевом получателе |
 | Метод экземпляра (произвольного) | `ClassName::instanceMethod` | `(obj, args) -> obj.instanceMethod(args)` |
 | Конструктор | `ClassName::new` | `(args) -> new ClassName(args)` |
 
@@ -604,7 +604,8 @@ Optional<String> city = findUser(userId)
 |-------|----------|
 | `of(value)` | Создаёт `Optional`; бросает `NPE` если `null` |
 | `ofNullable(value)` | Создаёт `Optional`; пустой если `null` |
-| `isPresent()` (`isEmpty()` с Java 11) | Проверка наличия значения |
+| `isPresent()` | `true`, если значение есть |
+| `isEmpty()` (с Java 11) | `true`, если значения нет |
 | `ifPresent(Consumer)` | Выполнить действие если есть значение |
 | `map(Function)` | Преобразование значения |
 | `flatMap(Function)` | Преобразование в другой `Optional` |
@@ -889,7 +890,7 @@ graph LR
 ## Q19. (!) В чём разница между промежуточными и терминальными операциями?
 
 ```java
-// Java 8. Список обходится последовательно, строка журнала
+// OpenJDK 8, последовательный обход. Строка журнала
 // пишется при вызове предиката. Сравните моменты A и B.
 Stream<String> pipeline = Arrays.asList("Ada", "Grace").stream()
     .filter(s -> { System.out.println(s); return s.length() > 3; });
@@ -922,7 +923,7 @@ long count = lazy.count(); // Теперь выполнится
 
 **Ключевой момент**: без терминальной операции промежуточные не выполняются вообще. Это и есть **ленивость** стримов.
 
-В момент A предикат ещё не вызывался. К моменту B он напечатает `Ada` и `Grace`, а `matches` будет равен `1`. На границе Java 9 появились более широкие оптимизации обхода. Здесь результат действительно зависит от предиката.
+На последовательном OpenJDK 8 в момент A журнал пуст, к моменту B в нём строки `Ada` и `Grace` в этом порядке. Проверяемый результат API равен `1`. Здесь подсчёт зависит от фильтра. Начиная с Java 9 документация `count()` явно разрешает пропустить обход, если размер результата уже известен. Сравните подсчёт с поиском в [Q42](#q42-когда-выполняются-операции-stream-и-как-работает-досрочная-остановка).
 
 ## Q20. Что такое `Stream Pipeline`?
 
@@ -1074,7 +1075,7 @@ Optional<String> b = names.parallelStream().filter(n -> n.startsWith("A")).findA
 // findAny подходит, когда достаточно любого совпадения
 Optional<String> any = names.parallelStream()
     .filter(n -> n.startsWith("A"))
-    .findAny(); // не ждёт обработки всех элементов
+    .findAny(); // может завершиться до обработки всех элементов
 
 // findFirst — когда нужен именно первый
 Optional<String> first = names.stream()
@@ -1082,7 +1083,7 @@ Optional<String> first = names.stream()
     .findFirst();
 ```
 
-Во вводной `a` содержит `Ada`, а `b` может содержать `Ada` или `Ann`. Если фильтр исключит все элементы, оба результата пусты. Для обоих методов выбранный элемент `null` приводит к `NullPointerException`.
+Во вводной `a` содержит `Ada`, а `b` может содержать `Ada` или `Ann`. Для проверки `b` достаточно принадлежности этому множеству. Например, один прогон может дать `Ada` в обоих случаях. Досрочная остановка позволяет сократить обход. Число вызовов предиката контрактом не задано. Если фильтр исключит все элементы, оба результата пусты. Для обоих методов выбранный элемент `null` приводит к `NullPointerException`.
 
 ## Q24. (!) Какие основные `Collectors` вы знаете?
 
@@ -1197,6 +1198,8 @@ Map<Boolean, List<Transaction>> expensive = transactions.stream()
     .collect(Collectors.partitioningBy(t -> t.getAmount() > 1000));
 ```
 
+Если downstream суммирует `String.length()`, он считает кодовые единицы UTF-16. Например, `"😀".length()` равно 2 при одной кодовой точке.
+
 Для вводной используйте classifier `s -> s.charAt(0)` и downstream `Collectors.counting()`. Получатся `A=2` и `B=1` без требования к порядку ключей. Если важен конкретный тип карты, у перегрузки `groupingBy` есть отдельный аргумент mapFactory. `partitioningBy` содержит обе булевы группы даже при отсутствии элементов в одной из них.
 
 ## Q27. Что такое примитивные стримы `IntStream`, `LongStream`, `DoubleStream`?
@@ -1224,6 +1227,7 @@ IntStream intStream = Stream.of(1, 2, 3).mapToInt(Integer::intValue);
 // Специальные методы
 int sum = IntStream.rangeClosed(1, 100).sum();                    // 5050
 OptionalDouble avg = IntStream.of(1, 2, 3).average();             // 2.0
+OptionalInt max = IntStream.of(1, 2, 3).max();                    // 3
 IntSummaryStatistics stats = IntStream.of(1, 2, 3).summaryStatistics();
 
 // Обратно к объектному стриму
@@ -1235,7 +1239,7 @@ IntStream random = new Random().ints(10, 1, 100); // 10 чисел от 1 до 9
 
 **Когда использовать**: при работе с числовыми данными для повышения производительности и доступа к агрегатным методам (`sum`, `average`, `min`, `max`).
 
-Во вводной `a = 6`, `b = 10`, `c` пуст. У `IntStream.sum()` результат имеет тип `int` и может переполниться. Для суммы с более широким диапазоном используют `asLongStream().sum()`, если `long` покрывает ожидаемые значения.
+Во вводной `a = 6`, `b = 10`, `c` пуст. У `max()` и `min()` результат имеет тип `OptionalInt` и пуст на пустом потоке. У `IntStream.sum()` результат имеет тип `int` и может переполниться. Для суммы с более широким диапазоном используют `asLongStream().sum()`, если `long` покрывает ожидаемые значения.
 
 ## Q28. (!) Что такое parallel `stream` и когда его применять?
 
@@ -1344,7 +1348,7 @@ Stream<String> s5 = Stream.empty();
 
 // Генерация
 Stream<Double> s6 = Stream.generate(Math::random).limit(10);
-Stream<Integer> s7 = Stream.iterate(0, n -> n + 2).limit(5); // 0, 2, 4, 6, 8
+Stream<Integer> s7 = Stream.iterate(0, n -> n + 2).limit(3); // 0, 2, 4
 
 
 // Из локального UTF-8 файла, в методе с throws IOException
@@ -1361,6 +1365,13 @@ IntStream points = "hello".codePoints();
 Stream<Map.Entry<String, Integer>> entries = map.entrySet().stream();
 
 // Optional.stream() добавили только в Java 9.
+```
+
+В Java 9 появилась перегрузка с условием продолжения. Она проверяет и начальное значение. Если условие ложно для seed, поток пуст.
+
+```java
+// Java 9+
+Stream<Integer> finite = Stream.iterate(0, n -> n < 6, n -> n + 2); // 0, 2, 4
 ```
 
 ## Q31. (!) Какие ключевые классы входят в новый `Date/Time API`?
@@ -1505,7 +1516,7 @@ source.complete(21);
 
 Что он добавляет к `Future`:
 - **Неблокирующие цепочки** — `thenApply`, `thenCompose`, `thenAccept` навешивают следующий шаг на готовность предыдущего;
-- **Комбинирование нескольких задач** — `allOf`, `anyOf`, `thenCombine` объединяют результаты параллельных `Future`;
+- **Комбинирование нескольких стадий.** Статические `allOf` и `anyOf` принимают `CompletableFuture`. `thenCombine` принимает второй вход типа `CompletionStage`. Обычный `FutureTask` сам по себе этим контрактам не соответствует. `allOf` даёт барьер с типом `Void`. Сбор значений показан в [Q35](#q35-как-комбинировать-несколько-completablefuture).
 - **Обработку ошибок прямо в цепочке** — `exceptionally`, `handle` вместо `try/catch` вокруг `get()`;
 - **Ручное завершение** — `complete`, `completeExceptionally` позволяют закрыть future извне (полезно для адаптации callback-API).
 
@@ -1553,17 +1564,19 @@ all.thenRun(() -> System.out.println("Все задачи завершились
 Java 8. findUser(id) возвращает CompletableFuture<User>.
 Только после успешного поиска можно получить user.id и запустить
 findOrders(user.id), возвращающий CompletableFuture<List<Order>>.
-Цена и скидка, напротив, уже запущены независимо. Для зеркал важно
-первое завершение, даже если оно ошибочное. Как скомпоновать стадии?
+Цепочка заказов должна вернуть CompletableFuture<List<Order>>.
+Цена и скидка уже запущены независимо, для расчёта нужны оба значения.
+Оба зеркала ещё не завершены при регистрации гонки. Одно завершится
+после регистрации, пока второе ещё ждёт. Нужен первый наблюдённый
+исход, включая ошибку. Как скомпоновать стадии?
 ```
 
-Выбор метода зависит от того, как связаны задачи. Если вторая задача **зависит** от результата первой (нужно сначала найти пользователя, потом его заказы) – это последовательная цепочка через `thenCompose`. Если задачи **независимы** и нужно дождаться обеих и объединить результаты – это `thenCombine` (для двух) или `allOf` (для многих). Если важен исход первой завершившейся стадии, используют `anyOf`. Ошибка тоже считается завершением.
+Выбор метода зависит от того, как связаны задачи. Если вторая задача **зависит** от результата первой (нужно сначала найти пользователя, потом его заказы) – это последовательная цепочка через `thenCompose`. Если задачи **независимы** и нужно дождаться обеих и объединить результаты – это `thenCombine` (для двух) или `allOf` (для многих). В гонке на ещё незавершённых входах `anyOf` переносит исход первого завершения, которое получил агрегат. Ошибка тоже считается завершением.
 
 ```java
-// thenCompose — последовательная цепочка (flatMap для Future)
-CompletableFuture<Order> orderFuture = findUser(userId)
-    .thenCompose(user -> findOrdersForUser(user.getId()))
-    .thenCompose(orders -> enrichWithDetails(orders.get(0)));
+// Запрос заказов начинается после успешного поиска пользователя
+CompletableFuture<List<Order>> ordersFuture = findUser(userId)
+    .thenCompose(user -> findOrders(user.getId()));
 
 // thenCombine объединяет результаты двух уже запущенных задач
 CompletableFuture<Double> priceFuture = getPrice(productId);
@@ -1582,10 +1595,23 @@ CompletableFuture<List<String>> allResults = CompletableFuture
         .map(CompletableFuture::join)
         .collect(Collectors.toList()));
 
-// anyOf переносит исход первого завершения, включая ошибку
-CompletableFuture<Object> fastest = CompletableFuture.anyOf(
-    fetchFromMirror1(), fetchFromMirror2(), fetchFromMirror3()
-);
+// Регистрация на двух незавершённых зеркалах
+CompletableFuture<String> late = new CompletableFuture<>();
+CompletableFuture<String> early = new CompletableFuture<>();
+CompletableFuture<Object> first = CompletableFuture.anyOf(late, early);
+
+early.completeExceptionally(new IllegalStateException("early"));
+assert first.isCompletedExceptionally();
+assert !late.isDone();
+
+late.complete("late");
+try {
+    first.join();
+    throw new AssertionError("Expected mirror failure");
+} catch (CompletionException e) {
+    assert e.getCause() instanceof IllegalStateException;
+    assert "early".equals(e.getCause().getMessage());
+}
 ```
 
 **Разница `thenApply` vs `thenCompose`:**
@@ -1593,6 +1619,8 @@ CompletableFuture<Object> fastest = CompletableFuture.anyOf(
 - `thenCompose(Function<T, CompletionStage<U>>)` – аналог `flatMap`: T → CF<U>
 
 `thenCompose` запускает функцию для успешного результата и связывает итог с возвращённой стадией. `thenCombine` ждёт успеха обоих входов и сам не запускает их. `allOf` завершается после всех входов с типом `Void`, а при ошибке хотя бы одного входа завершается ошибочно. Значения берут из исходных стадий после успешного барьера. `anyOf` переносит первый наблюдённый исход с типом `Object`, без автоматической отмены остальных и без гарантии первого успеха.
+
+В примере ошибка завершает агрегат ещё до успеха второго зеркала. Включите `-ea`, чтобы проверить причину и состояние обеих стадий. При одновременном завершении наблюдаемый исход определяет гонка доставки. Для контрпримера перенесите только регистрацию `anyOf(late, early)` за оба вызова завершения и уберите проверки раннего состояния. На OpenJDK 8u для двух уже готовых входов в этом порядке `join()` вернёт `"late"`, хотя ошибка произошла раньше. Исторический порядок требует отдельно фиксировать исходы при завершении стадий.
 
 ## Q36. Как обрабатывать исключения в `CompletableFuture`?
 
@@ -1888,11 +1916,13 @@ Function<Integer, ArrayList<String>> sized = ArrayList::new;
 | Тип | Синтаксис | Эквивалентная лямбда | Пример |
 |---|---|---|---|
 | Статический метод | `Class::method` | `(args) -> Class.method(args)` | `Integer::parseInt` |
-| Метод объекта (bound) | `obj::method` | `(args) -> obj.method(args)` | `System.out::println` |
+| Метод объекта (bound) | `obj::method` | `(args) -> obj.method(args)` при стабильном ненулевом получателе | `System.out::println` |
 | Метод объекта (unbound) | `Class::method` | `(obj, args) -> obj.method(args)` | `String::toLowerCase` |
 | Конструктор | `Class::new` | `(args) -> new Class(args)` | `ArrayList::new` |
 
-**Когда использовать vs лямбду:**
+У `System.out::println` получатель фиксируется при создании ссылки. Лямбда `s -> System.out.println(s)` читает поле при каждом вызове. Если между созданием и вызовом заменить `System.out` через `System.setOut`, строки попадут в разные потоки вывода. При `prefix == null` ссылка `prefix::concat` бросает `NullPointerException` при создании, а лямбда `s -> prefix.concat(s)` бросает его при вызове.
+
+**Выбор между ссылкой на метод и лямбдой**
 ```java
 // ✅ Method reference — лаконичнее, когда параметры просто пробрасываются
 Stream.of(" a ", " ").map(String::trim).filter(String::isEmpty);
@@ -1941,13 +1971,14 @@ Optional<Address> address = userRepo.findById(userId)
 **Антипаттерны:**
 
 ```java
-class User { Optional<String> email; } // значение Optional в поле сериализуемого объекта не поддерживается
+// Допустимая ветка, когда вместе с отправкой выполняются другие действия
 if (email.isPresent()) {
-    sendEmail(email.get()); // заменить на ifPresent
+    sendEmail(email.get());
 }
+// Для одного действия короче email.ifPresent(this::sendEmail).
 
-// ❌ Optional как поле класса
-class User { Optional<String> email; } // непустая ссылка в сериализуемом поле не поддерживается ObjectOutputStream
+// ObjectOutputStream завершится ошибкой при достижении ненулевого Optional
+class User implements Serializable { Optional<String> email; }
 
 // Учитывайте контракт метода, если параметр имеет тип Optional
 void sendEmail(Optional<String> email) {} // лучше два метода или nullable
@@ -1969,7 +2000,7 @@ Optional<Optional<User>> nested = ...; // используй flatMap
 ## Q42. Когда выполняются операции Stream и как работает досрочная остановка?
 
 ```java
-// Java 8, последовательный обход упорядоченного конечного списка.
+// OpenJDK 8, последовательный обход упорядоченного конечного списка.
 // Сравните журнал до и после findFirst() и мысленно добавьте sorted()
 // между filter и findFirst(). Входной список ещё не отсортирован.
 Stream<String> pipeline = Arrays.asList("Bob", "Zoe", "Ada", "Al").stream()
@@ -1993,7 +2024,7 @@ System.out.println("Pipeline создан — ещё ничего не выпо�
 String first = pipeline.findFirst().orElse(""); // ТЕПЕРЬ запускается
 // Вывод:
 // filter: Alice → map: Alice → findFirst вернёт ALICE
-// Bob не обрабатывается! (short-circuit)
+// В этой последовательной трассе OpenJDK Bob не проверяется
 ```
 
 **Классификация операций:**
@@ -2023,7 +2054,9 @@ names.stream().filter(s -> s.length() > 3)
     .map(s -> s.toUpperCase(Locale.ROOT)).collect(Collectors.toList());
 ```
 
-Во вводной без сортировки журнал содержит только `Bob`, и результат равен `Optional.of("Bob")` при последовательном обходе OpenJDK. При естественной сортировке между `filter` и `findFirst` видны все четыре проверки, результат содержит `Ada`. В parallel short-circuit сохраняет требуемый результат, но другие задачи уже могли начать обработку. Досрочность сама по себе не гарантирует завершение бесконечного потока, если до нужного числа совпадений добраться невозможно.
+В последовательной трассе OpenJDK 8 без сортировки журнал содержит только `Bob`. Если на свежем потоке поставить `sorted()` между `filter` и `findFirst`, журнал содержит `Bob`, `Zoe`, `Ada`, `Al`. Для проверки API сопоставьте результаты с порядком элементов на выходе фильтра и сортировки. Без сортировки первое подходящее имя равно `Bob`, с сортировкой равно `Ada`.
+
+Encounter order определяет выбор `findFirst()`. Число вызовов предиката не входит в этот контракт. В параллельном потоке другие задачи могут начать обработку до досрочного завершения. У бесконечного источника нужно отдельно проверить, достижимо ли требуемое число совпадений.
 
 ---
 
