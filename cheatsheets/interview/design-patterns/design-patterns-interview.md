@@ -659,6 +659,10 @@ final class GameUnit implements Cloneable {
 
 ```java
 // Java 21. Сторонний парсер и клиентский контракт уже выпущены.
+// Парсер и адаптер можно разместить в одном пакете на classpath.
+// Оба класса определяет один загрузчик.
+package example.xml;
+
 final class LegacyXmlParser {
     String parseXml(String xml) { return "parsed: " + xml; }
 }
@@ -694,19 +698,9 @@ classDiagram
 ```
 
 ```java
-// Старый интерфейс (нельзя менять)
-class LegacyXmlParser {
-    public String parseXml(String xml) {
-        return "parsed: " + xml;
-    }
-}
+package example.xml;
 
-// Новый интерфейс, который ожидает клиент
-interface DataParser {
-    String parse(String data);
-}
-
-// Adapter
+// Адаптер использует LegacyXmlParser и DataParser из первого листинга.
 class XmlParserAdapter implements DataParser {
     private final LegacyXmlParser legacyParser;
 
