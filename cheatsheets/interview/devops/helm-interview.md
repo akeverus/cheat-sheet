@@ -307,7 +307,7 @@ templates/deployment.yaml: image: "registry.example/demo:{{ .Values.image.tag }}
 helm list показывает APP VERSION 2.0.0.
 ```
 
-Тег в рендере берётся из `.Values.image.tag`, он остался прежним. `appVersion` меняет метаданные chart и влияет на вывод только там, где шаблон явно читает `.Chart.AppVersion`.
+Тег в манифесте берётся из `.Values.image.tag` и остаётся прежним. Чтобы `appVersion` повлиял на поле `image`, шаблон должен явно использовать `.Chart.AppVersion` при построении этого поля. `helm list` показывает новое значение `APP VERSION` из метаданных chart независимо от шаблона. [Поле appVersion](https://helm.sh/docs/topics/charts/#the-appversion-field)
 
 `Chart.yaml` — обязательный «паспорт» chart: его метаданные, версия и список зависимостей. Без него директория не считается chart-ом.
 
@@ -1114,21 +1114,21 @@ helm dependency list ./my-chart
 <a id="q24-что-делает-команда-helm-dependency-update"></a>
 
 ```text
-Локальный Helm 4.3.3. Объявлена одна зависимость worker с точной версией 1.0.0. Две копии на диске имеют
-те же метаданные, alias и условий нет.
+Helm 4.3.3. В demo/Chart.yaml объявлена одна зависимость worker 1.0.0 с repository: file://../worker.
+Рядом с demo находится исходный распакованный chart ../worker версии 1.0.0. Alias и условий нет.
 
-До update: charts/worker/ (распакован вручную).
-После helm dependency update: charts/worker/ и charts/worker-1.0.0.tgz.
+До update: в demo/charts/worker/ лежит отдельная ручная копия worker 1.0.0.
+После helm dependency update ./demo: в demo/charts/ остались worker/ и worker-1.0.0.tgz.
 helm template demo ./demo выводит один комплект ресурсов worker.
 ```
 
-`helm dependency update` разрешает версии из `Chart.yaml`, загружает архивы и обновляет `Chart.lock`. Это не очистка всех файлов каталога. Распакованная директория осталась, а в рендере для одной объявленной зависимости выбран один подходящий chart. Наличие двух файлов само по себе не доказывает, что применятся два комплекта ресурсов. Для воспроизводимого рендера держите одну копию каждой зависимости и собирайте chart в чистом каталоге. [Обновление зависимостей](https://helm.sh/docs/helm/helm_dependency_update/) и [выбор зависимого chart](https://github.com/helm/helm/blob/v4.3.3/pkg/chart/v2/util/dependencies.go).
+`helm dependency update` разрешает версии из `Chart.yaml`, загружает архивы и обновляет `Chart.lock`. Это не очистка всех файлов каталога. Для `file://../worker` Helm упаковывает исходную директорию в архив и оставляет ручную копию. При пустом `repository` Helm проверяет имеющийся `charts/worker/`, и второй архив из этой директории не создаётся. В показанном рендере выбран один подходящий chart. По одному комплекту ресурсов нельзя определить, из какой копии взяли содержимое. [Обработка локальных зависимостей в Helm 4.3.3](https://github.com/helm/helm/blob/v4.3.3/pkg/downloader/manager.go) Наличие двух файлов само по себе не доказывает, что применятся два комплекта ресурсов. Для воспроизводимого рендера держите одну копию каждой зависимости и собирайте chart в чистом каталоге. [Обновление зависимостей](https://helm.sh/docs/helm/helm_dependency_update/) и [выбор зависимого chart](https://github.com/helm/helm/blob/v4.3.3/pkg/chart/v2/util/dependencies.go).
 
 `helm dependency update` (синоним `helm dep update`) выполняет:
 
 1. Читает `dependencies` из `Chart.yaml`
-2. Скачивает каждый зависимый chart из указанного репозитория
-3. Сохраняет `.tgz` архивы в директорию `charts/`
+2. Загружает chart из удалённого репозитория, упаковывает источник `file://` или проверяет распакованную зависимость с пустым `repository`
+3. Сохраняет полученные `.tgz` архивы в `charts/`
 4. Создаёт/обновляет `Chart.lock` с точными версиями (аналог `package-lock.json`)
 
 `Chart.lock` следует коммитить в git для воспроизводимых сборок. При CI/CD используют `helm dependency build` (использует версии из `Chart.lock`, а без него ведёт себя как update).
@@ -1140,20 +1140,34 @@ helm template demo ./demo выводит один комплект ресурс�
 <a id="q25-как-передать-values-дочернему-chart"></a>
 
 ```yaml
-# В распакованной папке charts/worker/ chart имеет name: worker. В его values.yaml указано replicaCount:
-# 1.
-
-# Chart.yaml родителя
+# Helm 4.3.3. Команда: helm template demo ./demo. Дополнительных values нет.
+# В demo/charts/ лежит ровно один валидный распакованный chart.
+# demo/charts/worker/Chart.yaml
+apiVersion: v2
+name: worker
+version: "1.0.0"
+---
+# demo/charts/worker/values.yaml
+replicaCount: 1
+---
+# demo/Chart.yaml
+apiVersion: v2
+name: demo
+version: "1.0.0"
 dependencies:
   - name: worker
     alias: background
     version: "1.0.0"
-# values.yaml родителя
+---
+# demo/values.yaml
 worker:
   replicaCount: 3
+# Шаблон дочернего Deployment: replicas: {{ .Values.replicaCount }}
 ```
 
-Эффективное имя зависимости задаёт `alias: background`. Override нужно разместить как `background.replicaCount: 3`. Пока используется `worker.replicaCount`, дочерний шаблон получает `1`.
+Helm 4.3.3 подбирает загруженный chart по `name` и ограничению `version`. Здесь `worker` версии `1.0.0` подходит, поэтому область дочерних values получает эффективное имя `background`. При `worker.replicaCount: 3` шаблон по-прежнему получает `1`. Чтобы он получил `3`, задайте `background.replicaCount: 3`.
+
+Если в этой же фикстуре заменить версию единственного вложенного chart на `2.0.0` и снова запустить `helm template`, предварительная проверка наличия по имени пройдёт. Подходящего кандидата для `background` уже не будет. Helm оставит вложенный `worker` дополнительным chart под его исходным именем, и тот получит `worker.replicaCount: 3`. Для восстановления объявленной зависимости сначала верните совместимую версию в `charts/`. [Подбор кандидата в Helm 4.3.3](https://github.com/helm/helm/blob/v4.3.3/pkg/chart/v2/util/dependencies.go#L100-L178)
 
 Дочерний chart не видит родительские values напрямую — родитель кладёт настройки для него в **секцию с именем зависимости**, и всё, что лежит под этим ключом, становится для subchart его собственным `.Values`. То есть `postgresql:` в родителе превращается в `.Values` внутри subchart `postgresql`:
 
@@ -1174,7 +1188,7 @@ redis:
     enabled: true
 ```
 
-Главное правило: **имя секции обязано совпадать с `name` зависимости** из `Chart.yaml` (или с её `alias`, если он задан) — иначе values просто не дойдут до subchart. Для настроек, общих сразу для всех subcharts, вместо одноимённых секций используют `global` (см. Q22).
+Главное правило: **ключ секции задаётся эффективным именем загруженного дочернего chart**. Для настроек, общих сразу для всех subcharts, вместо одноимённых секций используют `global` (см. Q22).
 
 ---
 
@@ -1415,9 +1429,9 @@ Library chart предоставляет named templates другим chart. Hel
 | Тип | `type:` в Chart.yaml | Содержит манифесты | Можно устанавливать |
 |---|---|---|---|
 | **Application** | `application` (default) | Может содержать | Да |
-| **Library** | `library` | Нет | Нет (только как dependency) |
+| **Library** | `library` | Собственный вывод ресурсов отсутствует | Нет (только как dependency) |
 
-Разница по сути одна — **есть ли у chart собственные манифесты**. Application chart — это то, что вы реально разворачиваете (приложение со своими Deployment, Service и т.д.). Library chart манифестов не содержит вовсе: это набор named templates, который сам по себе бесполезен, но подключается к другим chart-ам как зависимость и даёт им готовые хелперы. Аналогия: application chart — это исполняемая программа, library chart — библиотека-зависимость, которую нельзя «запустить».
+Режим определяется полем `type` в `Chart.yaml`. Для library chart Helm 4.3.3 разбирает в `templates/` только файлы, чьи имена начинаются с `_`. В `templates/_helpers.tpl` можно объявить named templates и вызвать их из application chart. Сам library chart не выдаёт ресурсы. Application chart может дать пустой результат, например если его шаблоны отключены через values. Его тип и возможность прямой установки от этого не меняются. [Library charts](https://helm.sh/docs/topics/library_charts/) · [Фильтр шаблонов Helm 4.3.3](https://github.com/helm/helm/blob/v4.3.3/pkg/engine/engine.go#L599-L623)
 
 ```yaml
 # library chart: Chart.yaml
@@ -1450,7 +1464,7 @@ Library chart позволяет переиспользовать общие lab
 
 ```text
 Kubernetes 1.35. На namespace demo действует политика admission: обязательна непустая метка team. Chart
-рендерит синтаксически корректный ConfigMap.
+рендерит синтаксически корректный ConfigMap без metadata.namespace. Запрос отправлен в namespace demo.
 
 Рендер: kind = ConfigMap, metadata.name = demo, metadata.labels = {}.
 helm lint ./demo --strict → exit 0
@@ -1466,9 +1480,10 @@ Lint проверяет локальную форму chart и его ренде
 helm lint ./my-chart --values test-values.yaml --strict
 ```
 
-**2. `helm template` + `kubectl --dry-run`** — рендерим манифесты и прогоняем их через валидацию API-сервера. Ловит то, что lint не видит: некорректные поля, ошибки схемы Kubernetes:
+**2. `helm template` + `kubectl apply --dry-run=server`** проверяет итоговые манифесты через API. В примере `helm-fixture` указывает на тестовый кластер, где в namespace `demo` действует правило метки `team`. Команда отправляет туда ConfigMap даже при другом namespace в текущем контексте. API выполняет валидацию и admission без сохранения объекта. [Серверный dry-run Kubernetes](https://kubernetes.io/docs/reference/using-api/api-concepts/#dry-run)
 ```bash
-helm template my-app ./my-chart --values test-values.yaml | kubectl apply --dry-run=server -f -
+helm template demo ./demo --namespace demo | \
+  kubectl --context helm-fixture --namespace demo apply --dry-run=server -f -
 ```
 
 **3. `helm test`** — функциональная проверка **уже установленного** релиза. Это test-хуки (Pod с аннотацией `helm.sh/hook: test`), которые реально дёргают развёрнутое приложение — например, стучатся в его health-эндпоинт:
@@ -1890,9 +1905,9 @@ spec:
     spec:
       project: default
       source:
-        repoURL: https://charts.example.com
-        chart: my-app
-        targetRevision: 1.2.3
+        repoURL: https://git.example/charts/deployments.git
+        targetRevision: main
+        path: charts/my-app
         helm:
           valueFiles:
             - "{{valuesFile}}"
@@ -1903,11 +1918,18 @@ spec:
 
 ### Values override из pipeline (CI/CD → ArgoCD):
 
+В примере с ApplicationSet pipeline записывает новый тег в `charts/my-app/values-prod.yaml` в Git-репозитории из `repoURL`. После принятия изменения в `main` Argo CD читает это значение при синхронизации. Ручная правка сгенерированного `my-app-prod` может быть перезаписана при сверке с шаблоном ApplicationSet. [Управление сгенерированными Application](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/)
+
+```yaml
+# charts/my-app/values-prod.yaml. Шаблон Deployment читает .Values.image.tag.
+image:
+  tag: "abc123"
+```
+
+Если `my-app` из первого примера управляется вручную и у него нет контроллера или декларативного источника, который восстанавливает его spec, тег можно обновить через CLI.
+
 ```bash
-# Обновить image tag через ArgoCD CLI
-argocd app set my-app-prod \
-  --helm-set image.tag=$COMMIT_SHA \
-  --sync-policy automated
+argocd app set my-app --helm-set "image.tag=$COMMIT_SHA"
 ```
 
 **Паттерн "image updater":** `argocd-image-updater` следит за новыми тегами образов в registry и обновляет параметры приложения или пишет изменения в Git, в зависимости от настроенного метода. Для ApplicationSet учтите, кто владеет конечным полем. [Argo CD ApplicationSet](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/)
@@ -2171,14 +2193,17 @@ helm unittest ./my-chart --output-type JUnit --output-file test-results.xml
 
 ```bash
 # Helm 4.3.3. Архив не меняли после подписи. Публичный ключ в переданном keyring соответствует издателю.
-# В registry опубликован архив без provenance-слоя.
+# Из OCI registry успешно получен chart, но provenance-слой для этой публикации отсутствует.
+# В локальном кэше Helm нет provenance для digest архива. Запрос provenance к реестру его тоже не находит.
 
 helm push demo-1.2.3.tgz oci://registry.example/charts
 # При push рядом с архивом не было demo-1.2.3.tgz.prov.
 helm install demo oci://registry.example/charts/demo --version 1.2.3 --verify --keyring ./publisher.gpg
 ```
 
-Для встроенного `--verify` нужны и доверенный ключ, и сам материал provenance. Здесь `.prov` не попал в OCI как слой, поэтому Helm нечего проверить. Публикуйте `.tgz.prov` рядом с `.tgz` в момент `helm push`. Для локальной проверки указывайте соседний файл provenance и доверенный публичный keyring.
+Для `--verify` Helm нужен provenance, который привязывает имя и контрольную сумму пакета к подписи издателя. В этом запуске Helm 4.3.3 не нашёл provenance в кэше по digest архива и не смог получить его из реестра. Операция останавливается при получении provenance. Чтобы публикация содержала этот слой, положите `.tgz.prov` рядом с `.tgz` перед `helm push`. Для локального архива укажите доверенный публичный keyring и положите `.prov` рядом с пакетом. [OCI и provenance](https://helm.sh/docs/topics/registries/)
+
+В отдельном сценарии клиент уже может иметь в кэше действительный provenance для тех же байтов и имени пакета. Helm 4.3.3 использует эту запись до обращения за слоем и всё равно сверяет имя, хеш и подпись с переданным keyring. Тогда проверка пакета может пройти при отсутствии слоя у текущей OCI-публикации. Наличие слоя проверяется отдельно по манифесту OCI. [Загрузка и проверка из кэша в Helm 4.3.3](https://github.com/helm/helm/blob/v4.3.3/pkg/downloader/chart_downloader.go#L289-L343)
 
 **Helm Provenance** отвечает на два вопроса supply-chain-безопасности: **не подменили ли chart** (целостность) и **тот ли это издатель** (подлинность). Механизм — криптографическая подпись пакета на `GPG`: при упаковке рядом с `.tgz` кладётся файл `.prov` с контрольной суммой архива и PGP-подписью, а при установке Helm пересчитывает хеш и сверяет подпись с публичным ключом издателя. Если архив подменили или подписал не тот ключ — установка с `--verify` падает.
 
