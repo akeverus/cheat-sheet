@@ -284,7 +284,11 @@ class Main {
 
 В JDK 22 внутри `synchronized` сон может застать виртуальный поток закреплённым на carrier. В JDK 24 ожидание из примера допускает отмонтирование при удержании монитора. Монитор остаётся у виртуального потока: конкурент, которому нужен тот же `lock`, ждёт его освобождения. JEP 491 также меняет ожидание захвата монитора и `Object.wait()` с повторным захватом монитора.
 
-Причины pinning сохранились, например нативный или FFM-вызов с колбэком в Java, который блокируется. Для диагностики в JDK 24 используется JFR-событие `jdk.VirtualThreadPinned`. Выбор между `synchronized` и `ReentrantLock` теперь определяют требования к блокировке, например прерываемое ожидание и таймаут.
+Причины pinning сохранились, например нативный или FFM-вызов с колбэком в Java, который блокируется. Для оставшихся причин закрепления в JDK 24 используют JFR-событие `jdk.VirtualThreadPinned`. Начиная с JDK 24 системное свойство `jdk.tracePinnedThreads` игнорируется.
+
+В листинге один виртуальный поток, поэтому по его завершению нельзя судить о доступности carrier. Для отдельного опыта ограничьте scheduler одним carrier через `-Djdk.virtualThreadScheduler.parallelism=1` и `-Djdk.virtualThreadScheduler.maxPoolSize=1`. Пусть первый поток захватит монитор, подаст сигнал и будет ждать разрешения от управляющего платформенного потока, удерживая монитор. После сигнала запустите второй виртуальный поток. Когда ему не нужен `lock`, в JDK 24 он может выполниться до разрешения первому. В отдельном прогоне второй поток берёт тот же `lock` и проходит внутрь только после освобождения монитора. Управляющий поток должен уметь снять ожидание и при отсутствии прогресса, иначе проверка зависнет на реализации с pinning.
+
+Выбор между `synchronized` и `ReentrantLock` теперь определяют требования к блокировке, например прерываемое ожидание и таймаут.
 
 [JEP 491](https://openjdk.org/jeps/491)
 
@@ -309,7 +313,7 @@ class Main {
 - `fold(init, fn)` выводит итог свёртки, `scan(init, fn)` выводит промежуточный итог после каждого элемента.
 - `mapConcurrent(limit, fn)` выполняет mapper на виртуальных потоках с указанной верхней границей конкурентности и сохраняет encounter order выходов.
 
-Свой `Gatherer` задаёт `integrator` для обработки очередного элемента и передачи результатов downstream. `initializer` создаёт состояние. `finisher` может отправить остаток, а `combiner` нужен, когда состояния раздельно обработанных частей можно объединять.
+Свой `Gatherer` задаёт `integrator` для обработки очередного элемента. На один вход можно вызвать `downstream.push(...)` ноль, один или несколько раз. Например, фильтр ничего не отправляет для пропущенного значения, а разворачивание пары отправляет два значения, если downstream принимает оба. Возврат `false` из `integrator` прекращает дальнейшую подачу входных элементов. Если сам `push` вернул `false`, downstream больше не принимает значения. `initializer` создаёт состояние. `finisher` может отправить остаток, а `combiner` объединяет состояния раздельно обработанных частей при параллельной интеграции.
 
 [JEP 485](https://openjdk.org/jeps/485) · [Javadoc Gatherers](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherers.html)
 
@@ -367,6 +371,18 @@ class Main {
 
 Вывод `2:4:-1`. В `catch` и enhanced `for` подчёркивание объявляет переменную без имени. В record pattern `Point(int x, _)` оно сопоставляет компонент произвольного значения без привязки имени. Доступ к `x` сохраняется. Читать `_` как переменную нельзя, и его можно повторить там, где допустимы безымянные переменные или паттерны.
 
+В try-with-resources можно объявить ресурс без имени, сохранив автоматический вызов `close()`. Например, этот метод печатает `body`, затем `closed`.
+
+```java
+static void resourceExample() throws Exception {
+    try (AutoCloseable _ = () -> System.out.println("closed")) {
+        System.out.println("body");
+    }
+}
+```
+
+В одной метке `case` можно объединить альтернативные паттерны без вводимых имён, например `case Point(_, _), Line(_, _) -> ...`, если в `switch` доступны оба подходящих record-типа.
+
 С JDK 9 одиночный `_` перестал быть обычным идентификатором. Для JDK 21 нужен `javac --enable-preview --release 21 Main.java` и `java --enable-preview Main`. В JDK 22 возможность стандартная.
 
 [JEP 443](https://openjdk.org/jeps/443) · [JEP 456](https://openjdk.org/jeps/456)
@@ -412,21 +428,22 @@ java -XX:ObjectAlignmentInBytes=8 -XX:+UseCompactObjectHeaders -version
 
 В JDK 24 compact headers экспериментальны. Сначала указывают `-XX:+UnlockExperimentalVMOptions`, затем `-XX:+UseCompactObjectHeaders`. В JDK 25 вторую опцию можно применять самостоятельно. По умолчанию в 25 сохраняется обычная раскладка.
 
-На поддерживаемом 64-битном HotSpot compact headers сокращают типичный заголовок с 96–128 бит до 64 бит, упаковывая указатель на класс в mark word. Размер всего объекта зависит от полей, специальных данных объекта, например длины массива, и выравнивания. Если обе раскладки округляются до одного размера, heap на таких объектах не уменьшится. Эффект по памяти и throughput измеряют на типичном профиле объектов.
+На поддерживаемом 64-битном HotSpot компактный заголовок занимает 64 бита. Обычный заголовок в этом сравнении занимает 96–128 бит. Компактная раскладка упаковывает указатель на класс в mark word. Размер всего объекта зависит от полей, специальных данных объекта, например длины массива, и выравнивания. Если обе раскладки округляются до одного размера, heap на таких объектах не уменьшится. Эффект по памяти и throughput измеряют на типичном профиле объектов.
 
 [JEP 450](https://openjdk.org/jeps/450) · [JEP 519](https://openjdk.org/jeps/519)
 
 ## Q15. Что такое Generational Shenandoah (JEP 521)?
 
 ```bash
-# OpenJDK HotSpot 25 на платформе, где в сборке есть Shenandoah.
+# OpenJDK HotSpot 25. Сборка и платформа поддерживают Shenandoah
+# и флаг ShenandoahGCMode=generational. Настройки GC только из команд ниже.
 # У сервиса много короткоживущих объектов и большой долгоживущий кэш.
 # Сравните два запуска при одинаковой нагрузке и размере heap.
 java -XX:+UseShenandoahGC -jar app.jar
 java -XX:+UseShenandoahGC -XX:ShenandoahGCMode=generational -jar app.jar
 ```
 
-В первой команде Shenandoah работает в однопоколенческом режиме. Во второй включается generational mode. Он позволяет чаще собирать молодое поколение и при этом реже выполнять работу по старому. Если основная масса объектов живёт недолго, это может снизить объём работы GC. Контракт по CPU, throughput или длительности пауз из выбора режима не следует: измеряйте их на одинаковой нагрузке.
+В первой команде Shenandoah работает в однопоколенческом режиме. Во второй включается generational mode. Он позволяет чаще собирать молодое поколение и при этом реже выполнять работу по старому. Если основная масса объектов живёт недолго, это может снизить объём работы GC. Режим сам по себе не определяет расход CPU, throughput или длительность пауз. Для сравнения используйте одну поддерживаемую сборку, одинаковые JAR, heap, прогрев и профиль нагрузки. В обоих запусках проверьте выбранный режим по журналу `-Xlog:gc+init`. Затем сравните паузы, throughput и CPU по повторным прогонам.
 
 Этот режим был экспериментальным в JDK 24. Для него перед флагом выбора режима требовался `-XX:+UnlockExperimentalVMOptions`. В JDK 25 он стал product feature, при этом значение по умолчанию не сменилось. Поддержка самого сборщика зависит от сборки HotSpot.
 
@@ -461,6 +478,8 @@ java -XX:AOTCache=app.aot -jar app.jar
 
 JEP 483 добавил в JDK 24 AOT class loading and linking. Первый запуск наблюдает за загрузкой и связыванием классов и записывает конфигурацию `app.aotconf`. Второй создаёт AOT cache `app.aot` на её основе. Третий стартует на HotSpot, где кэшированные классы доступны в загруженном и связанном виде. JVM и JIT продолжают работать. Кэш привязан к совместимой конфигурации запуска, артефактам и сборке JDK. Эффект зависит от того, какую часть пути старта покрыл тренировочный запуск.
 
+Третий запуск в карточке использует режим `auto`. Если указанный файл отсутствует или несовместим, HotSpot может продолжить запуск без него. Диагностика зависит от сборки и настроек логирования. Для контрольной проверки на JDK 24 запустите `java -XX:AOTMode=on -XX:AOTCache=app.aot -jar app.jar`, затем поменяйте только путь на отсутствующий файл. С совместимым кэшем JVM запускает приложение. При недоступном для использования кэше в режиме `on` инициализация завершается ошибкой. Этот опыт проверяет использование кэша. Прирост скорости измеряют отдельно.
+
 JDK 25 добавил сокращённую команду для первых двух шагов `java -XX:AOTCacheOutput=app.aot -jar app.jar`. Это управление кэшем HotSpot, у GraalVM Native Image другой артефакт и модель развертывания.
 
 [JEP 483](https://openjdk.org/jeps/483) · [JEP 514](https://openjdk.org/jeps/514)
@@ -468,19 +487,33 @@ JDK 25 добавил сокращённую команду для первых 
 ## Q18. Что такое Key Derivation Function API (JEP 510)?
 
 ```java
-// JDK 25, поставщик с HKDF-SHA256. Фрагмент внутри метода.
-// secret, salt и info заданы как byte[]; secret получен от протокола.
-KDF hkdf = KDF.getInstance("HKDF-SHA256");
-AlgorithmParameterSpec params = HKDFParameterSpec.ofExtract()
-    .addIKM(secret).addSalt(salt).thenExpand(info, 32);
-SecretKey derived = hkdf.deriveKey("AES", params);
+// OpenJDK 25 со штатным SunJCE. Main.java целиком.
+// Массивы ниже синтетические, для локального прогона.
+import java.security.GeneralSecurityException;
+import java.security.spec.AlgorithmParameterSpec;
+import javax.crypto.KDF;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.HKDFParameterSpec;
+
+class Main {
+    public static void main(String[] args) throws GeneralSecurityException {
+        byte[] secret = {1, 2, 3, 4};
+        byte[] salt = {5, 6};
+        byte[] info = {7, 8};
+        KDF hkdf = KDF.getInstance("HKDF-SHA256", "SunJCE");
+        AlgorithmParameterSpec params = HKDFParameterSpec.ofExtract()
+            .addIKM(secret).addSalt(salt).thenExpand(info, 32);
+        SecretKey derived = hkdf.deriveKey("AES", params);
+        System.out.println(derived.getAlgorithm() + " " + derived.getEncoded().length);
+    }
+}
 ```
 
-Входом служит исходный ключевой материал `secret`, соль и контекст `info`. В примере стандартный провайдер выводит 32 байта материала и возвращает `SecretKey` с алгоритмом AES. Для сборки фрагмента нужны импорты `javax.crypto.KDF`, `javax.crypto.SecretKey`, `javax.crypto.spec.HKDFParameterSpec` и `java.security.spec.AlgorithmParameterSpec`. Для генерации асимметричной пары нужен `KeyPairGenerator`. Параметры и алгоритм KDF в приложении определяет протокол. HKDF рассчитан на исходный ключевой материал и не заменяет специализированную функцию хеширования паролей.
+Входом служит исходный ключевой материал `secret`, соль и контекст `info`. На JDK 25 запуск `java Main.java` без preview печатает `AES 32`. SunJCE принимает заданные параметры, использует `info` на этапе expand и возвращает `SecretKey` с алгоритмом AES. При другом провайдере отдельно проверяют поддержку имени KDF, допустимые параметры деривации и совместимость выходного ключа с потребителем. В методе объявлено `throws GeneralSecurityException` для checked exceptions. Для генерации асимметричной пары нужен `KeyPairGenerator`. Параметры и алгоритм KDF в приложении определяет протокол. HKDF рассчитан на исходный ключевой материал и не заменяет специализированную функцию хеширования паролей.
 
 KDF был preview в JDK 24 ([JEP 478](https://openjdk.org/jeps/478)) и стал стандартным в JDK 25 ([JEP 510](https://openjdk.org/jeps/510)). API расширяем через провайдеры. Для JDK 25 с подходящим провайдером preview-флаги не нужны.
 
-[Javadoc KDF](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/KDF.html)
+[Javadoc KDF](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/KDF.html) · [Провайдеры JDK 25](https://docs.oracle.com/en/java/javase/25/security/oracle-providers.html)
 
 ## Q19. Какие post-quantum алгоритмы добавили в Java 24 (ML-KEM, ML-DSA)?
 
@@ -493,6 +526,27 @@ KDF был preview в JDK 24 ([JEP 478](https://openjdk.org/jeps/478)) и ста
 
 - **ML-KEM**, FIPS 203, это механизм инкапсуляции ключей. Пара ключей создаётся через `KeyPairGenerator`, инкапсуляция и декапсуляция доступны через `javax.crypto.KEM`. Получившаяся сторонам общая секретная величина используется согласно протоколу.
 - **ML-DSA**, FIPS 204, это алгоритм цифровой подписи. Подпись и проверка доступны через `java.security.Signature`. Пара ключей создаётся через `KeyPairGenerator`.
+
+В локальном опыте на JDK 24 отправитель получает общий секрет и инкапсуляцию. Получатель передаёт инкапсуляцию декапсулятору со своим закрытым ключом. Проверяем только совпадение полученных ключей в процессе.
+
+```java
+import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
+import javax.crypto.KEM;
+
+class Main {
+    public static void main(String[] args) throws Exception {
+        var recipient = KeyPairGenerator.getInstance("ML-KEM").generateKeyPair();
+        var kem = KEM.getInstance("ML-KEM");
+        var sent = kem.newEncapsulator(recipient.getPublic()).encapsulate();
+        var received = kem.newDecapsulator(recipient.getPrivate())
+            .decapsulate(sent.encapsulation());
+        System.out.println(MessageDigest.isEqual(sent.key().getEncoded(), received.getEncoded()));
+    }
+}
+```
+
+`java Main.java` печатает `true`. В протоколе между сторонами передаётся инкапсуляция. Ключ, возвращаемый каждому участнику локально, обрабатывается по правилам протокола.
 
 Обе реализации доставлены в JDK 24 без preview. Наличие примитивов в JDK само по себе не включает постквантовый режим в TLS или любом другом протоколе. Его использование и совместимость со второй стороной зависят от реализации и конфигурации протокола. Подключение устойчивого к квантовым атакам механизма установления общего секрета помогает снизить риск будущего раскрытия записанного трафика.
 
@@ -521,17 +575,50 @@ class Main {
 ## Q21. Что означает deprecation memory-access методов sun.misc.Unsafe (JEP 471)?
 
 ```text
-Библиотека поддерживает JDK 23–25. В одном месте ей нужен атомарный CAS
-для элемента обычного int[], в другом нужен локальный off-heap буфер
-с явным завершением времени жизни. Старые операции используют
-memory-access методы sun.misc.Unsafe. Какой публичный API подходит в каждом месте?
+Библиотека поддерживает JDK 23–25 и заменяет memory-access методы sun.misc.Unsafe.
+Для элемента int[] вызывающий код должен применять атомарный режим доступа
+напрямую, передавая массив и индекс как координаты. Вызов этого режима
+через адаптер условием исключён.
+В другой части нужен локальный off-heap буфер с явным завершением времени жизни.
+Какой публичный API подходит для каждой операции?
 ```
 
 При компиляции на JDK 23 методы доступа к памяти `sun.misc.Unsafe` помечены deprecated for removal. Начиная с JDK 24 по умолчанию первый их вызов вызывает предупреждение в рантайме. В JDK 25 этот режим сохраняется. `--sun-misc-unsafe-memory-access=debug` помогает найти место обращения с трассировкой. В пределах JDK 23–25 сами методы сохраняются.
 
-Для CAS на `int[]` можно получить `MethodHandles.arrayElementVarHandle(int[].class)` и применять `compareAndSet(array, index, expected, update)`. Для off-heap буфера подходит FFM: `Arena.ofConfined()` с try-with-resources, `arena.allocate(...)`, доступ к `MemorySegment` с выбранным `ValueLayout`. Для переноса важно сверить ширину и выравнивание доступа, границы памяти и гарантии упорядочивания.
+Для прямого CAS на `int[]` создайте `VarHandle` через `MethodHandles.arrayElementVarHandle(int[].class)`. У `compareAndSet(array, index, expected, update)` массив и индекс задают координаты, остальные аргументы задают ожидаемое и новое значения.
 
-[JEP 471](https://openjdk.org/jeps/471) · [JEP 498](https://openjdk.org/jeps/498)
+Если интерфейс вызова допускает `MethodHandle`, готовый режим `COMPARE_AND_SET` можно адаптировать через `toMethodHandle`. Адаптер вызывает ту же атомарную операцию. Отдельные вызовы getter и setter образуют две операции, между которыми другой поток может изменить элемент. Сравните прямой и адаптированный вызовы на отдельных массивах с одинаковым начальным значением.
+
+```java
+static void comparePaths(int expected) throws Throwable {
+    var handle = java.lang.invoke.MethodHandles.arrayElementVarHandle(int[].class);
+    int[] direct = {7};
+    int[] adapted = {7};
+    var cas = handle.toMethodHandle(java.lang.invoke.VarHandle.AccessMode.COMPARE_AND_SET);
+    boolean first = handle.compareAndSet(direct, 0, expected, 9);
+    boolean second = (boolean) cas.invokeExact(adapted, 0, expected, 9);
+    System.out.println(first + ":" + direct[0] + " " + second + ":" + adapted[0]);
+}
+```
+
+При `expected = 7` получатся `true:9 true:9`, при `expected = 8` получатся `false:7 false:7`. В обоих случаях выбор интерфейса вызова сохраняет семантику CAS.
+
+Для локального off-heap буфера подходит FFM. Буфер из `Arena.ofConfined()` привязан к потоку-владельцу и к сроку жизни arena. Try-with-resources даёт явную точку освобождения. Для переноса важно сверить ширину и выравнивание доступа, границы памяти и гарантии упорядочивания.
+
+```java
+static void bufferLifetime() {
+    var layout = java.lang.foreign.ValueLayout.JAVA_INT;
+    java.lang.foreign.MemorySegment buffer;
+    try (var arena = java.lang.foreign.Arena.ofConfined()) {
+        buffer = arena.allocate(layout);
+        buffer.set(layout, 0, 42);
+        System.out.println(buffer.get(layout, 0));
+    }
+    buffer.get(layout, 0); // IllegalStateException
+}
+```
+
+[JEP 471](https://openjdk.org/jeps/471) · [JEP 498](https://openjdk.org/jeps/498) · [Javadoc VarHandle](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/VarHandle.html)
 
 ## Q22. (!) Как мигрировать с Java 21 на Java 25: на что смотреть?
 
