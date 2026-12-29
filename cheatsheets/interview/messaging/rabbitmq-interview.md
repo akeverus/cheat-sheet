@@ -138,12 +138,14 @@ updated: "2026-11-05"
 
 ```mermaid
 graph LR
-    P[Producer] -->|publish| E[Exchange]
-    E -->|binding + routing key| Q1[Queue 1]
-    E -->|binding + routing key| Q2[Queue 2]
-    Q1 -->|consume| C1[Consumer 1]
-    Q2 -->|consume| C2[Consumer 2]
+    P[Сервис заказов] -->|"order.created"| E[orders.exchange]
+    E --- Q1[billing.queue]
+    E --- Q2[audit.queue]
+    Q1 --- C1[Сервис расчётов]
+    Q2 --- C2[Аудит]
 ```
+
+Какую роль играет каждый компонент между публикацией `order.created` и обработкой события?
 
 Ключевая идея модели: producer **никогда не пишет в очередь напрямую**. Он публикует сообщение в `exchange`, а тот по правилам `binding` раскладывает его по очередям. Это и есть источник гибкости `AMQP` — связь «кто отправил» и «кто получит» развязана.
 
@@ -319,7 +321,8 @@ channel.basicPublish("docs.exchange", "", props, body);
 **`Default Exchange`** (`""`) — безымянный системный `direct exchange`, который существует всегда. Его особенность: **каждая** очередь автоматически привязана к нему с `binding key`, равным имени самой очереди. Поэтому, публикуя в `""` с `routing key = "task-queue"`, вы фактически отправляете сообщение прямо в очередь `task-queue` без явного объявления `exchange` и `binding`.
 
 ```java
-// Прямая отправка в очередь "task-queue" без явного объявления exchange
+// Очередь task-queue уже объявлена. Приложение не вызывало queueBind.
+// Что означает пустая строка и по какому правилу выбирается очередь?
 channel.basicPublish("", "task-queue", null, body);
 ```
 
@@ -427,14 +430,19 @@ args.put("x-expires", 300000); // удалить очередь через 5 м�
 `max-length` ограничивает размер очереди — по числу сообщений или по объёму в байтах. Это защита от неограниченного роста очереди, когда producer-ы пишут быстрее, чем consumer-ы успевают читать. Ключевой выбор — что делать при переполнении, его задаёт `x-overflow`:
 
 ```java
-args.put("x-max-length", 1000);           // максимум 1000 ready-сообщений
-args.put("x-max-length-bytes", 1048576);  // максимум 1 МБ
-args.put("x-overflow", "drop-head");      // при переполнении: удалить самое старое (default)
-// или
-args.put("x-overflow", "reject-publish"); // отклонить новое сообщение
+// RabbitMQ 4.3. В каждой classic queue сейчас 1000 ready и 20 unacked.
+// Что произойдёт с очередным сообщением при каждой настройке?
+channel.queueDeclare("telemetry", true, false, false, Map.of(
+    "x-queue-type", "classic", "x-max-length", 1000, "x-overflow", "drop-head"));
+channel.queueDeclare("jobs", true, false, false, Map.of(
+    "x-queue-type", "classic", "x-max-length", 1000, "x-overflow", "reject-publish"));
 ```
 
-Разница принципиальна: `drop-head` жертвует **старыми** данными ради приёма свежих (подходит для метрик, где важна актуальность), а `reject-publish` отказывает **новым** и сохраняет уже принятые (подходит для задач, которые нельзя терять). Лимит учитывает сообщения в состоянии `ready`; доставленные `unacked` в него не входят. При `drop-head` брокер пытается отправить вытесненное сообщение через настроенный DLX. Для попадания в DLQ нужен существующий exchange и подходящий маршрут. Обычный dead-lettering не гарантирует доставку в цель. При `reject-publish` издатель с включёнными confirms получает `basic.nack`, даже если другая очередь по тому же маршруту уже приняла сообщение. [Queue Length Limit](https://www.rabbitmq.com/docs/4.3/maxlength), [DLX](https://www.rabbitmq.com/docs/4.3/dlx).
+Отдельный параметр `x-max-length-bytes=1048576` задаёт предел в 1 МиБ по суммарному размеру тел готовых сообщений. Если заданы оба лимита, применяется тот, который достигнут первым.
+
+Разница принципиальна: `drop-head` жертвует **старыми** данными ради приёма свежих (подходит для метрик, где важна актуальность), а `reject-publish` отказывает **новым** и сохраняет уже принятые (подходит для задач, которые нельзя терять). Лимит учитывает сообщения в состоянии `ready`; доставленные `unacked` в него не входят. При `drop-head` брокер пытается отправить вытесненное сообщение через настроенный DLX. Для попадания в DLQ нужен существующий exchange и подходящий маршрут. Обычный dead-lettering не гарантирует доставку в цель. Например, одна публикация направлена в свободную очередь `audit` и переполненную `jobs` с `reject-publish`. `audit` принимает сообщение, а издатель с включёнными confirms получает `basic.nack` из-за отказа `jobs`. Повтор публикации может создать дубль в `audit`. [Queue Length Limit](https://www.rabbitmq.com/docs/4.3/maxlength), [DLX](https://www.rabbitmq.com/docs/4.3/dlx).
+
+У quorum queue с `reject-publish` предел может быть временно превышен. Пока уведомление о заполнении доходит до публикующих каналов, брокер может принять часть публикаций, уже находящихся в полёте. Сообщения, которые исходная quorum queue удерживает до подтверждения передачи через at-least-once DLX, тоже учитываются в её лимитах. [Quorum Queues 4.3: Length Limit и Dead Lettering](https://www.rabbitmq.com/docs/4.3/quorum-queues#length-limit).
 
 ---
 
@@ -504,8 +512,10 @@ channel.basicConsume("my-queue", false, (consumerTag, delivery) -> {
 
 ```text
 RabbitMQ 4.3 · AMQP 0-9-1 · quorum queue
-A: basic.nack(deliveryTag, multiple=false, requeue=true)
-B: basic.reject(deliveryTag, requeue=true)
+Одна неподтверждённая доставка, два независимых опыта:
+basic.nack(deliveryTag, multiple=false, requeue=true)
+basic.reject(deliveryTag, requeue=true)
+Сравните охват вызовов и изменение delivery-count в каждом опыте.
 ```
 
 Оба метода сообщают брокеру о **неуспешной** обработке. Разница между ними — в одном параметре: `nack` умеет отклонять пачку сообщений, `reject` — только одно.
@@ -542,28 +552,48 @@ B: basic.reject(deliveryTag, requeue=true)
 
 ## Q21. Что такое Publisher Confirms?
 
-**`Publisher Confirms`** — подтверждение в обратную сторону: брокер сообщает **producer-у**, результат обработки публикации. Для маршрутизированного сообщения критерий подтверждения зависит от очередей назначения и режима сохранности. Это зеркало consumer-ского `ack`: тот закрывает «последнюю милю» (брокер → consumer), а Publisher Confirms — «первую» (producer → брокер). Без них producer не знает, дошло ли сообщение вообще.
-
-```java
-channel.confirmSelect(); // включить режим подтверждений
-
-// Синхронный вариант
-channel.basicPublish("exchange", "key", null, body);
-if (!channel.waitForConfirms(5000)) {
-    throw new RuntimeException("Message not confirmed");
-}
-
-// Асинхронный вариант (лучше для производительности)
-channel.addConfirmListener(
-    (deliveryTag, multiple) -> log.info("Confirmed: {}", deliveryTag),
-    (deliveryTag, multiple) -> log.warn("Nacked: {}", deliveryTag)
-);
-channel.basicPublish("exchange", "key", null, body);
+```text
+RabbitMQ 4.3, AMQP 0-9-1. Exchange orders существует.
+Для routing key missing нет подходящих bindings и alternate exchange.
+Издатель включил confirms. Сравните одну публикацию без mandatory
+и одну с mandatory=true. Какие сигналы получит издатель в каждом случае?
 ```
 
-**Нюанс:** синхронный `waitForConfirms` прост, но блокирует поток на каждом сообщении — на потоке это убивает throughput. Асинхронный `ConfirmListener` подтверждает пачками и не блокирует publish, поэтому в нагруженных сценариях предпочтительнее. `Publisher Confirms` и транзакции `AMQP` нельзя включить на одном `channel` одновременно.
+**Publisher Confirms** сообщают издателю результат обработки публикации брокером. Для сообщения, направленного хотя бы в одну очередь, положительный confirm приходит после приёма всеми очередями назначения. Для persistent-сообщения в durable classic queue это включает сохранение на диск. Для quorum queue нужен приём большинством реплик. Обработку у получателя подтверждает отдельный consumer ack.
 
-**Confirm и возврат отвечают на разные вопросы.** Для немаршрутизируемой публикации с `mandatory=true` брокер отправляет `basic.return`, а затем может подтвердить её через `basic.ack`. Без `mandatory` такая публикация может получить confirm даже при отсутствии очереди назначения. Для контроля маршрутизации обрабатывайте returns и confirms отдельно; confirm ничего не говорит об обработке consumer-ом. [Publisher Confirms](https://www.rabbitmq.com/docs/4.3/confirms).
+В обеих постановках брокер может ответить положительным confirm. При `mandatory=true` брокер сначала отправит `basic.return` с `NO_ROUTE`. Без `mandatory` издатель увидит положительный confirm и не узнает, что маршрут оказался пуст. [RabbitMQ: Publisher Confirms](https://www.rabbitmq.com/docs/confirms#when-will-published-messages-be-confirmed-by-the-broker).
+
+Синхронный пример на Java использует отдельный свежий канал и одну публикацию. Обработчик возврата регистрируется до отправки. Для долговечных задач выбран persistent delivery mode.
+
+```java
+try (Channel channel = connection.createChannel()) {
+    channel.confirmSelect();
+    AtomicReference<Return> returned = new AtomicReference<>();
+    channel.addReturnListener(returned::set);
+
+    channel.basicPublish("orders", "missing", true,
+        MessageProperties.PERSISTENT_BASIC, body);
+    try {
+        boolean ack = channel.waitForConfirms(5000);
+        Return result = returned.get();
+        if (result != null) {
+            log.warn("Unroutable: {}", result.getReplyText());
+        } else if (ack) {
+            log.info("Accepted by routed queues");
+        } else {
+            log.warn("Nack: some routed queues may already have accepted the message");
+        }
+    } catch (TimeoutException e) {
+        log.warn("Publish outcome unknown");
+    }
+}
+```
+
+В асинхронном режиме один издатель владеет каналом и до `basicPublish` запоминает `getNextPublishSeqNo()`, уникальный `messageId` этой публикации и срок ожидания. `addReturnListener` отмечает возврат по `messageId`. Оба обработчика `addConfirmListener` завершают ожидание по sequence number: при `multiple=false` берут один номер, при `multiple=true` все ещё ожидающие номера до указанного включительно. Возврат помечает отсутствие маршрута даже при последующем положительном confirm. Доступ к таблице ожидающих публикаций синхронизируют между издателем и callback-ами.
+
+Окно в полёте, например 256 публикаций, ограничивает размер таблицы. Ожидание прекращается при ack, nack, истечении срока или закрытии канала. При таймауте или обрыве после отправки результат может остаться неизвестным. Повтор на рабочем канале выполняют вне callback-а, с исходным бизнес-идентификатором для идемпотентной обработки. Дубль возможен, если брокер принял первое сообщение, а подтверждение потерялось.
+
+Асинхронный режим убирает ожидание confirm из последовательного пути издателя. Вызов `basicPublish` сам может блокироваться при ресурсной тревоге. Пять секунд в примере ограничивают ожидание после вызова `basicPublish`. Confirms и AMQP-транзакции взаимоисключающие на одном канале. [Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide), [Resource Alarms 4.3](https://www.rabbitmq.com/docs/4.3/alarms).
 
 ---
 
@@ -618,11 +648,11 @@ channel.queueDeclare("main-queue", true, false, false, args);
 
 ## Q24. При каких условиях сообщение попадает в DLQ?
 
-Брокер объявляет сообщение «мёртвым» и отправляет в `DLX` в четырёх случаях:
+Для рассматриваемых ниже настроек есть четыре типичных причины dead-lettering:
 
 1. **Rejected** — consumer вызвал `basicReject` или `basicNack` с `requeue=false`, то есть явно отказался обрабатывать (см. Q19).
 2. **TTL истёк** — у сообщения закончилось время жизни, заданное для очереди или индивидуально при публикации (см. Q14).
-3. **Queue overflow** — очередь упёрлась в `x-max-length` с политикой `drop-head`, и сообщение вытеснено как самое старое (см. Q15).
+3. **Queue overflow.** При `drop-head` вытесняется старое сообщение (Q15). У classic queue есть также `reject-publish-dlx`: в DLX может попасть новая отклонённая публикация.
 4. **Delivery limit** — в quorum queue превышен предел неудачных доставок. С RabbitMQ 4.0 стандартный предел — 20; без настроенного DLX сообщение будет отброшено, а не попадёт в DLQ (см. Q30).
 
 **Полезный нюанс:** при каждом dead-lettering брокер обновляет `x-death` с причиной, исходной очередью и счётчиком событий для пары «очередь + причина». Это не общий счётчик всех попыток обработки: повторные доставки без dead-lettering в нём не отражаются. Для quorum queue `x-delivery-count` описывает другой механизм — неудачные доставки. [RabbitMQ Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx).
@@ -640,16 +670,21 @@ channel.queueDeclare("main-queue", true, false, false, args);
 Куда попадёт сообщение после отклонения и после истечения TTL при таких привязках?
 
 ```java
+// RabbitMQ 4.3. Обе очереди classic, объявляются заново.
+// У main есть активный consumer с manual ack. Retry-очередь без подписчиков.
+// Сообщение доставлено из main, deliveryTag принадлежит каналу consumer-а.
 channel.exchangeDeclare("main-exchange", "direct", true);
 channel.exchangeDeclare("dlx", "direct", true);
 
 Map<String, Object> mainArgs = new HashMap<>();
+mainArgs.put("x-queue-type", "classic");
 mainArgs.put("x-dead-letter-exchange", "dlx");
 mainArgs.put("x-dead-letter-routing-key", "retry");
 channel.queueDeclare("main", true, false, false, mainArgs);
 channel.queueBind("main", "main-exchange", "main-key");
 
 Map<String, Object> retryArgs = new HashMap<>();
+retryArgs.put("x-queue-type", "classic");
 retryArgs.put("x-message-ttl", 5000);
 retryArgs.put("x-dead-letter-exchange", "main-exchange");
 retryArgs.put("x-dead-letter-routing-key", "main-key");
@@ -662,7 +697,15 @@ channel.basicNack(deliveryTag, false, false);
 
 При заданных привязках путь проходит через `main → dlx → retry-queue → main-exchange → main`. TTL в 5000 мс задаёт срок хранения сообщения в retry-очереди. Фактическое время повторной доставки может быть больше.
 
-**Подводный камень:** без ограничения попыток такой цикл крутится бесконечно. Consumer может считать события `x-death` для нужной очереди и причины, а при достижении своего порога направлять сообщение в финальную DLQ. Не путайте этот счётчик dead-letter-переходов со встроенным `x-delivery-count` quorum queue: возврат через DLX/TTL и повторная доставка внутри одной очереди — разные механизмы. Для quorum queues RabbitMQ 4.3 также описывает встроенный delayed retry; выбирайте один понятный маршрут и проверяйте число попыток. [RabbitMQ Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues#poison-message-handling).
+При обычном dead-lettering потеря возможна на обоих переходах. `basicNack(..., false, false)` завершает обработку исходной доставки на канале потребителя. Он не подтверждает постановку в retry-очередь. Истечение TTL на второй очереди тоже не подтверждает возвращение сообщения в `main`.
+
+Если оба перехода требуют подтверждения, объявите **обе очереди quorum**. Для каждой настройте `dead-letter-strategy=at-least-once`, `overflow=reject-publish` и свой `dead-letter-exchange` с указанным выше routing key. На `retry-queue` сохраните `message-ttl=5000`. Проверьте feature flag `stream_queue`, доступность целевых очередей и наличие маршрутов. При временном сбое каждый источник удерживает сообщение до подтверждения своего перехода. Если защитить только `main`, переход обратно остаётся в обычном режиме. Повтор передачи после сбоя допускает дубли. [RabbitMQ 4.3: At-least-once Dead Lettering](https://www.rabbitmq.com/docs/4.3/quorum-queues#at-least-once-dead-lettering).
+
+Ограничьте число повторов. Например, после отказа в `main` и истечения TTL в `retry-queue` у вернувшегося сообщения будут две записи `x-death` с `count=1`: `queue=main, reason=rejected` и `queue=retry-queue, reason=expired`. Для бюджета из двух повторов считайте только первую пару. Когда `count=2` и обработка опять не удалась, отправьте сообщение в отдельную очередь карантина, из которой нет маршрута обратно в `main`.
+
+При явной отправке в карантин используйте `mandatory`, обработку возврата и publisher confirms. Подтвердите исходную доставку после положительного confirm без возврата при корректной топологии карантина. При возврате, nack или неизвестном исходе исходную доставку оставляют для контролируемого восстановления, например возвращают в очередь и приостанавливают потребление с backoff. При сбое между приёмом в карантин и подтверждением исходной доставки возможна повторная отправка. Карантин различает дубли по стабильному бизнес-идентификатору. [DLX и x-death](https://www.rabbitmq.com/docs/dlx), [Publisher Confirms](https://www.rabbitmq.com/docs/confirms).
+
+`x-delivery-count` quorum queue считает неудачные доставки внутри очереди. Для цикла DLX/TTL используйте историю переходов `x-death`. В RabbitMQ 4.3 у quorum queues также есть встроенный [delayed retry](https://www.rabbitmq.com/docs/4.3/quorum-queues#delayed-retry).
 
 ---
 
@@ -671,9 +714,10 @@ channel.basicNack(deliveryTag, false, false);
 **`Prefetch count`** (`basicQos`) — потолок числа `unacked`-сообщений, которые брокер «раздаст в кредит» consumer-у, не дожидаясь подтверждений. По сути это управление **обратным давлением (backpressure)**: брокер не заваливает медленного consumer-а работой, которую тот не успевает разгребать.
 
 ```java
-// Одна подписка с ручным подтверждением. У неё 10 unacked.
-// В очереди есть готовые сообщения. Что изменится после ack одной доставки?
+// До запуска единственной подписки с autoAck=false вызвали:
 channel.basicQos(10);
+// Этот QoS действует. Сейчас 10 unacked, в очереди есть ready-сообщения.
+// Что изменится после того, как брокер обработает ack одной доставки?
 ```
 
 Почему это важно при нескольких consumer-ах. По умолчанию брокер раздаёт сообщения round-robin, не глядя на занятость. Если один consumer быстрый, а другой медленный, без prefetch медленному «налипнет» полная пачка, и быстрый будет простаивать.
@@ -744,7 +788,7 @@ graph TD
 
 **`Quorum Queues`** — современный, рекомендуемый тип реплицированных очередей. Их главное преимущество над Mirrored — в основе лежит проверенный алгоритм консенсуса **Raft** (тот же, что в `etcd` и `Consul`), а не самописная схема репликации.
 
-Что это даёт на практике: запись считается зафиксированной, только когда её подтвердило **большинство** узлов (quorum). Поэтому при split-brain меньшая часть кластера просто перестаёт принимать записи и данные не расходятся — это и есть устойчивость, которой не хватало Mirrored Queues.
+Запись фиксирует **большинство членов Raft-группы конкретной очереди**. В кластере из пяти узлов изолированная пара может содержать двух из трёх членов очереди. При доступном лидере этой пары достаточно для фиксации записи, хотя для изменения топологии Khepri ей не хватает большинства узлов кластера. [RabbitMQ 4.3: Network Partitions](https://www.rabbitmq.com/docs/4.3/partitions).
 
 | Характеристика | Mirrored Queues | Quorum Queues |
 |----------------|-----------------|---------------|
@@ -756,7 +800,10 @@ graph TD
 | Poison messages | Нет встроенного delivery limit | `delivery-limit`, по умолчанию 20 с 4.0 |
 
 ```java
-// Spring AMQP, брокер RabbitMQ 4.3. Дополнительные политики не заданы.
+// Брокер RabbitMQ 4.3. Дополнительных политик для очереди нет.
+// В кластере из пяти узлов у очереди три члена: n1, n2, n3.
+// Сеть разделилась на {n1, n2} и {n3, n4, n5}, клиенты могут достичь обеих сторон.
+// Где возможна фиксация после выборов? Какие TTL, приоритеты и лимит доставок действуют?
 @Bean
 public Queue quorumQueue() {
     return QueueBuilder.durable("my-quorum-queue")
@@ -765,7 +812,7 @@ public Queue quorumQueue() {
 }
 ```
 
-**Компромисс:** quorum queue пишет реплицированный Raft log и требует ресурсы большинства реплик. Она поддерживает **message TTL** (общий для сообщений очереди и индивидуальный) и с RabbitMQ **4.3** — **строгие приоритеты**; не следует повторять старое правило об их полном отсутствии. Отличия от classic queues остаются: например, quorum queue не бывает exclusive или недолговечной и не допускает exclusive consumer. Для ядовитых сообщений настройте DLX: при превышении `delivery-limit` иначе возможна потеря сообщения. С RabbitMQ 4.3 явный `nack` не увеличивает `delivery-count`, поэтому защита зависит от способа возврата и версии. [Официальное сравнение](https://www.rabbitmq.com/docs/quorum-queues#feature-matrix) и [poison message handling](https://www.rabbitmq.com/docs/quorum-queues#poison-message-handling).
+**Компромисс:** quorum queue пишет реплицированный Raft log и требует ресурсы большинства реплик. Она поддерживает **message TTL** (общий для сообщений очереди и индивидуальный) и с RabbitMQ **4.3** — **строгие приоритеты 0–31**. При обычной выдаче более высокий приоритет обслуживается раньше с учётом prefetch. Возвращённые доставки обслуживаются отдельно в порядке возврата. Отличия от classic queues остаются: например, quorum queue не бывает exclusive или недолговечной и не допускает exclusive consumer. Для ядовитых сообщений настройте DLX: при превышении `delivery-limit` иначе возможна потеря сообщения. С RabbitMQ 4.3 явный `nack` не увеличивает `delivery-count`, поэтому защита зависит от способа возврата и версии. [Официальное сравнение](https://www.rabbitmq.com/docs/quorum-queues#feature-matrix) и [poison message handling](https://www.rabbitmq.com/docs/quorum-queues#poison-message-handling).
 
 ---
 
@@ -811,9 +858,12 @@ MyResponse response = (MyResponse) rabbitTemplate.convertSendAndReceive(
 
 ## Q33. Как объявить очередь и exchange через Spring AMQP?
 
-Топологию (`exchange`, `queue`, `binding`) в Spring AMQP объявляют **декларативно — как `@Bean`-ы**. При старте контекста `RabbitAdmin` находит эти бины и автоматически создаёт соответствующие объекты в брокере (если их ещё нет). Удобные билдеры `ExchangeBuilder`, `QueueBuilder`, `BindingBuilder` делают объявление читаемым; обратите внимание на `MessageConverter` и `RabbitTemplate` — пример ниже рассчитан на Spring AMQP 4.x. Для JSON согласуйте конвертер на стороне издателя и listener-контейнера (Q32).
+Топологию (`exchange`, `queue`, `binding`) в Spring AMQP можно описать бинами. Настроенный `RabbitAdmin` объявляет их в брокере лениво, при открытии соединения через `CachingConnectionFactory` в режиме `CHANNEL`. В режиме `CONNECTION` этот механизм автообъявления не поддерживается. Пример рассчитан на Spring AMQP 4.x. Для JSON согласуйте конвертер на стороне издателя и listener-контейнера (Q32). [Spring AMQP 4.1: Configuring the Broker](https://docs.spring.io/spring-amqp/reference/4.1/amqp/broker-configuration.html).
 
 ```java
+// Spring AMQP 4.x. RabbitAdmin настроен на эту фабрику, autoStartup=true.
+// CachingConnectionFactory работает в режиме CHANNEL, необходимые права выданы.
+// Какие из этих объектов появятся после открытия соединения?
 @Configuration
 public class RabbitMQConfig {
 
@@ -854,7 +904,7 @@ public class RabbitMQConfig {
 }
 ```
 
-Для dead-lettering дополнительно объявите `orders.dlx` и привяжите к нему целевую DLQ подходящим routing key. Ссылка в аргументах очереди сама эти объекты не создаёт. [DLX](https://www.rabbitmq.com/docs/4.3/dlx).
+Для dead-lettering дополнительно объявите `orders.dlx` и привяжите к нему целевую DLQ подходящим routing key. Ссылка в аргументах очереди сама эти объекты не создаёт. При объявлении исходной очереди с DLX нужны `configure` и `read` на очередь и `write` на DLX. Для `queue.bind` нужны `write` на целевую очередь и `read` на exchange. [DLX](https://www.rabbitmq.com/docs/4.3/dlx), [Access Control](https://www.rabbitmq.com/docs/access-control#authorisation-how-permissions-work).
 
 ---
 
@@ -863,6 +913,7 @@ public class RabbitMQConfig {
 `@RabbitListener` — декларативный способ объявить consumer-а: помечаете метод аннотацией с именем очереди, а Spring сам поднимает listener-контейнер, вычитывает сообщения, конвертирует тело в аргумент метода и вызывает его на каждое сообщение. Ниже три типовых варианта — от простейшего до случая с ручным `ack` и динамическим объявлением топологии прямо на listener-е:
 
 ```java
+// orders.queue и orders.manual.queue предварительно созданы.
 @Component
 public class OrderListener {
 
@@ -873,7 +924,7 @@ public class OrderListener {
     }
 
     // С доступом к заголовкам и метаданным
-    @RabbitListener(queues = "orders.queue", ackMode = "MANUAL")
+    @RabbitListener(queues = "orders.manual.queue", ackMode = "MANUAL")
     public void handleWithHeaders(
         @Payload Order order,
         @Header(AmqpHeaders.DELIVERY_TAG) long deliveryTag,
@@ -902,9 +953,9 @@ public class OrderListener {
 
 **Какой контейнер под капотом — `SimpleMessageListenerContainer` или `DirectMessageListenerContainer`:**
 - `Simple` (по умолчанию) — держит собственный пул потоков, каждый consumer работает в отдельном thread. Гибче в настройке (динамическое изменение числа consumer-ов), но с дополнительным overhead на передачу сообщений между потоками.
-- `Direct` — обрабатывает сообщения прямо в потоке amqp-клиента, без промежуточного пула. Меньше overhead и латентность, но число consumer-ов фиксированное.
+- `Direct` — обрабатывает сообщения прямо в потоке amqp-клиента, без промежуточного пула. Число consumer-ов на очередь задаёт `consumersPerQueue`. Его можно менять во время работы контейнера.
 
-Три метода показаны как альтернативы; два listener-а на `orders.queue` будут конкурировать за сообщения. Для ручного подтверждения нужен режим `MANUAL`. `basicNack(..., false, false)` отклоняет сообщение без requeue. До DLQ оно дойдёт при настроенном DLX и подходящем binding. [Spring AMQP: listener containers](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html), [DLX](https://www.rabbitmq.com/docs/4.3/dlx).
+Три метода демонстрируют разные настройки на разных очередях. Два listener-а, подписанные на одну обычную очередь, будут конкурировать за доставки. Для ручного подтверждения нужен режим `MANUAL`. `basicNack(..., false, false)` отклоняет сообщение без requeue. До DLQ оно дойдёт при настроенном DLX и подходящем binding. [Spring AMQP: listener containers](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html), [DLX](https://www.rabbitmq.com/docs/4.3/dlx).
 
 ---
 
@@ -913,17 +964,19 @@ public class OrderListener {
 В Spring AMQP есть два режима retry, и важно понимать разницу. **Stateless retry** — самый частый: повторы крутятся **в памяти** consumer-а, между ними сообщение не возвращается в брокер. Настраивается одним блоком в `application.yml`:
 
 ```yaml
-# Spring Boot 3.5
+# Spring Boot 3.5, автоматически настроенный simple-контейнер.
+# Обработчик каждый раз падает, пока не исчерпан бюджет вызовов.
+# Сколько вызовов будет на одной доставке? Когда её судьбу решает recoverer?
 spring:
   rabbitmq:
     listener:
       simple:
         retry:
           enabled: true
-          initial-interval: 1000
+          initial-interval: 1s
           max-attempts: 3
           multiplier: 2.0
-          max-interval: 10000
+          max-interval: 10s
         acknowledge-mode: auto
 ```
 
@@ -950,7 +1003,24 @@ public SimpleRabbitListenerContainerFactory rabbitListenerContainerFactory(
 }
 ```
 
-Spring `AcknowledgeMode.AUTO` означает подтверждение контейнером после успешного вызова listener-а. Это отличается от брокерного `autoAck=true`. `RepublishMessageRecoverer` реализует другой маршрут: приложение публикует сообщение в настроенный exchange, а контейнер подтверждает исходную доставку при успешном завершении recoverer-а. [Spring AMQP: Resilience](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html).
+В stateless-примере listener вызывается трижды на одной доставке: сразу, примерно через 1 секунду и ещё через 2 секунды, если исключение возникает сразу. Затем вызывается recoverer. В примере с `AcknowledgeMode.AUTO` и без транзакции контейнер подтверждает доставку после успешного завершения listener-а либо recoverer-а. При брокерном `autoAck=true` брокер засчитывает доставку уже при отправке в сеть.
+
+`RejectAndDontRequeueRecoverer` передаёт решение о дальнейшей маршрутизации брокеру через отказ без requeue. Гарантию передачи определяет настройка DLX исходной очереди (Q24). При `RepublishMessageRecoverer` приложение отправляет отдельную публикацию. Успешный возврат обычного recoverer-а позволяет контейнеру подтвердить исходную доставку, даже если публикация не попала ни в одну очередь.
+
+Для подтверждаемой публикации в Spring AMQP 3.2 используйте следующий recoverer вместо `RejectAndDontRequeueRecoverer`. Фабрика соединений должна иметь включённые `CORRELATED` confirms и publisher returns. Внедрите `ordersRecoverer` в фабрику listener-контейнера и передайте его в `builder.recoverer(...)`. В примере для этого создаётся отдельный `RabbitTemplate`. Настройте маршрут из `errors.exchange` с ключом `orders.failed` в карантин.
+
+```java
+@Bean
+MessageRecoverer ordersRecoverer(ConnectionFactory connectionFactory) {
+    RabbitTemplate template = new RabbitTemplate(connectionFactory);
+    template.setMandatory(true);
+    return new RepublishMessageRecovererWithConfirms(
+        template, "errors.exchange", "orders.failed",
+        CachingConnectionFactory.ConfirmType.CORRELATED);
+}
+```
+
+Recoverer ждёт confirm и сообщает исключением о возврате, nack или отсутствии подтверждения. Настройте поведение контейнера при его исключении явно. Например, для отдельного контейнера с `defaultRequeueRejected=true` при сбое пути в карантин сохраняйте доставку за счёт requeue и приостанавливайте потребление до восстановления маршрута. Не перехватывайте исключение с обычным возвратом из recoverer-а. При таймауте целевая очередь могла уже принять публикацию. Повторная доставка и сбой между подтверждением публикации и ack исходной доставки могут создать дубль в карантине. Для его обработки сохраните стабильный ID исходного сообщения. [Spring AMQP 3.2: Resilience](https://docs.spring.io/spring-amqp/reference/3.2/amqp/resilience-recovering-from-errors-and-broker-failures.html), [Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/3.2/amqp/template.html).
 
 ---
 
@@ -1114,10 +1184,13 @@ rabbitmqadmin export config.json
 Сервис выбирает между обычной очередью и Stream. Что изменится для независимых читателей и что произойдёт при перезапуске описанного ниже потребителя?
 
 ```text
-RabbitMQ 4.3, чтение Stream по AMQP 0-9-1.
-После перезапуска клиент задаёт x-stream-offset из своего checkpoint.
-В checkpoint сохранён offset следующей записи: 1200.
-После retention первая доступная позиция: 1350.
+RabbitMQ 4.3. Две независимые подписки читают одну последовательность.
+Сравните обычную очередь и Stream после ack у одного читателя.
+
+Для Stream используется AMQP 0-9-1 с ручным ack и prefetch=100.
+После перезапуска клиент задаёт x-stream-offset=1200 из своего checkpoint.
+К первой доставке после retention первая доступная запись имеет offset 1350.
+Что сможет прочитать этот клиент?
 ```
 
 `RabbitMQ Stream` — **постоянный реплицированный append-only лог**. Consumer читает по позиции; подтверждение обработки не удаляет запись для остальных. `Classic` и `quorum` очереди устроены иначе: после ack сообщение считается обработанным и исчезает из очереди. Streams подходят, когда нужны replay, несколько независимых читателей, большой fan-out или длительный backlog. Stream объявляют с `x-queue-type=stream`; для полного набора возможностей и высокой пропускной способности документация рекомендует отдельный Stream protocol client. [RabbitMQ Streams](https://www.rabbitmq.com/docs/4.3/streams), [Stream plugin](https://www.rabbitmq.com/docs/4.3/stream).
@@ -1127,13 +1200,13 @@ RabbitMQ 4.3, чтение Stream по AMQP 0-9-1.
 | Откуда читать после перезапуска? | Явно восстановить позицию: в AMQP 0-9-1 задать `x-stream-offset`, в Stream protocol можно использовать broker-side offset tracking. |
 | Когда данные исчезают? | Retention по возрасту и/или размеру, а не после ack; запрос старого offset за пределами истории привязывается к первой доступной записи. |
 | Как масштабировать один поток? | `Super stream` делит его на партиции; порядок сохраняется внутри партиции, а не глобально. |
-| Что при отказе узла? | У stream есть leader и реплики; для работы нужен quorum доступных реплик. |
+| Что при отказе узла? | Для записи нужен доступный лидер, а confirm требует репликации большинством реплик Stream. Читатель может продолжать читать уже реплицированные записи на достижимой реплике в период без лидера. |
 
-При работе через AMQP 0-9-1 `ack` у stream участвует в продвижении потребления/кредитов, но **не удаляет запись из лога**. Для обычной очереди задач с точечным ack/requeue и DLQ выбирайте classic/quorum queue; для истории событий и replay — Stream, если подходят его ограничения и клиентская модель. Streams не означают бесконечного хранения: при проектировании задайте retention и сценарий, когда consumer отстал за его пределы. [RabbitMQ Streams: consumption, retention, super streams](https://www.rabbitmq.com/docs/4.3/streams), [quorum queues](https://www.rabbitmq.com/docs/4.3/quorum-queues).
+Для подписки по AMQP 0-9-1 включите ручное подтверждение и задайте ненулевой prefetch на consumer-а до `basic.consume`, например `basicQos(100)`. При работе через AMQP 0-9-1 `ack` у stream участвует в продвижении потребления/кредитов, но **не удаляет запись из лога**. Для обычной очереди задач с точечным ack/requeue и DLQ выбирайте classic/quorum queue; для истории событий и replay — Stream, если подходят его ограничения и клиентская модель. Streams не означают бесконечного хранения: при проектировании задайте retention и сценарий, когда consumer отстал за его пределы. [RabbitMQ Streams: consumption, retention, super streams](https://www.rabbitmq.com/docs/4.3/streams), [quorum queues](https://www.rabbitmq.com/docs/4.3/quorum-queues).
 
-В показанном сценарии чтение начнётся с позиции 1350, а записи с позиций от 1200 до 1349 недоступны в этом Stream.
+В показанном сценарии чтение начнётся с позиции 1350. История с 1200 по 1349 уже недоступна. При отказе лидера RabbitMQ 4.3 читатель может продолжить работу на достижимой реплике в пределах уже реплицированной истории. Для начала или возобновления чтения ему по-прежнему нужны рабочее подключение и доступ к реплике. Подтверждённые новые публикации требуют лидера и кворума реплик. [RabbitMQ 4.3: Network Partitions](https://www.rabbitmq.com/docs/4.3/partitions#partition-effects-on-replicated-features), [Streams: Data Safety](https://www.rabbitmq.com/docs/streams#data-safety).
 
-**После перезапуска** позицию чтения нужно задавать осознанно. У AMQP 0-9-1 consumer-а без `x-stream-offset` чтение начнётся со следующей записи после подписки, поэтому история, пришедшая до старта, не будет обработана. Stream protocol поддерживает сохранение offset у брокера через Stream plugin; это отдельный механизм, не результат обычного AMQP `ack`. Если сохранённый offset уже удалён retention, RabbitMQ привяжет запрос к началу доступного лога. Сравните ожидаемую позицию с первой доступной: Java Stream Client 1.12 предоставляет `Environment.queryStreamStats(stream).firstOffset()`. У пустого stream `firstOffset()` может выбросить `NoOffsetException`; этот исход нужно обработать отдельно. Если есть разрыв, восстановите состояние из снимка или пропущенные события из внешнего архива; одно лишь повторное подключение не вернёт удалённые записи. [RabbitMQ Streams: consuming и offset tracking](https://www.rabbitmq.com/docs/4.3/streams), [Java Stream Client API](https://github.com/rabbitmq/rabbitmq-stream-java-client/blob/v1.12.0/src/main/java/com/rabbitmq/stream/StreamStats.java).
+**После перезапуска** позицию чтения нужно задавать осознанно. У AMQP 0-9-1 consumer-а без `x-stream-offset` чтение начнётся со следующей записи после подписки, поэтому история, пришедшая до старта, не будет обработана. Stream protocol поддерживает сохранение offset у брокера через Stream plugin; это отдельный механизм, не результат обычного AMQP `ack`. Если сохранённый offset уже удалён retention, RabbitMQ привяжет запрос к началу доступного лога. Сравните ожидаемую позицию с первой реально доставленной записью. В AMQP 0-9-1 её offset доступен в заголовке `x-stream-offset`. Границу истории до подписки можно оценить отдельно: Java Stream Client 1.12 предоставляет `Environment.queryStreamStats(stream).firstOffset()`. У пустого Stream `firstOffset()` может выбросить `NoOffsetException`. Обработайте этот исход отдельно. Retention может сдвинуть границу между запросом статистики и первой доставкой. Если есть разрыв, восстановите состояние из снимка или пропущенные события из внешнего архива; одно лишь повторное подключение не вернёт удалённые записи. [RabbitMQ Streams: consuming и offset tracking](https://www.rabbitmq.com/docs/4.3/streams), [Java Stream Client API](https://github.com/rabbitmq/rabbitmq-stream-java-client/blob/v1.12.0/src/main/java/com/rabbitmq/stream/StreamStats.java).
 
 ---
 
