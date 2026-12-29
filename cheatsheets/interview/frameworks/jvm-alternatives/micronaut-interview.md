@@ -299,7 +299,7 @@ interface UserApiClient {
 Интерфейс с `@Client` описывает адрес, методы и типы сообщений HTTP-клиента. Интерфейс можно передать в конструктор сервиса как обычный бин.
 
 ```java
-@Client("https://api.example.com")
+@Client(id = "users")
 public interface UserApiClient {
     @Get("/users/{id}")
     User findById(@PathVariable Long id);
@@ -322,7 +322,24 @@ class UserService {
 
 При сборке Micronaut генерирует прокси интерфейса с помощью introduction advice. При вызове HTTP-клиент подставляет параметры, отправляет запрос и декодирует ответ. Проверьте контракт на тестовом HTTP-сервере: сборка интерфейса не обнаружит, что поставщик изменил имя поля или теперь возвращает 404.
 
-При вызове `findById(7L)` тестовый сервер увидит `GET /users/7` вместо `GET /v2/users/7`. Настройте его на новый маршрут и проверьте записанный путь. Успешное внедрение клиента не проверяет этот контракт.
+В учебном примере `users` связывает тот же интерфейс с адресом поставщика через конфигурацию. В тесте поднимите HTTP-фикстуру на `127.0.0.1` со свободным портом. Пусть она записывает метод и путь каждого запроса, возвращает `200` с `Content-Type: application/json` и телом `{"name":"Ada"}` только для `GET /v2/users/7`, а для остальных путей возвращает `404`. Если используется Micronaut Serialization, объявите учебный DTO как `@Serdeable record User(String name) {}`.
+
+Передайте адрес уже запущенной фикстуры до запуска контекста и получите реальный бин `UserApiClient`. Здесь `fixturePort` содержит фактический порт фикстуры.
+
+```java
+var properties = Map.<String, Object>of(
+    "micronaut.http.services.users.urls[0]", "http://127.0.0.1:" + fixturePort
+);
+try (var context = ApplicationContext.run(properties)) {
+    var client = context.getBean(UserApiClient.class);
+    // Вызов проверяется по правилам соответствующего прогона.
+}
+```
+
+- **Первый прогон.** Оставьте `@Get("/users/{id}")`. Проверьте, что фикстура получила `GET /users/7` и отправила `404`. Для блокирующей сигнатуры с результатом `User` декларативный клиент Micronaut 5.2 преобразует этот ответ в `null`. Проверьте и результат вызова `client.findById(7L)`, и запись на стороне фикстуры. [Обработка HTTP-ошибок Micronaut](https://github.com/micronaut-projects/micronaut-core/blob/v5.2.30/http-client-core/src/main/java/io/micronaut/http/client/interceptor/HttpClientIntroductionAdvice.java#L632-L640)
+- **Второй прогон.** Измените только маршрут `findById` на `@Get("/v2/users/{id}")`. Пересоберите клиент, снова запустите контекст с той же настройкой и очистите журнал перед вызовом. Теперь фикстура должна записать `GET /v2/users/7`, а клиент вернуть декодированный `User` с именем `Ada`.
+
+Сопоставьте записанный запрос с исходом клиента. Так тест отличит ответ `404` от сбоя соединения и проверит новый маршрут вместе с декодированием тела. [Конфигурация HTTP-сервисов Micronaut](https://docs.micronaut.io/5.2.x/http/)
 
 ## Q11. Чем отличаются реактивные и блокирующие клиенты?
 
