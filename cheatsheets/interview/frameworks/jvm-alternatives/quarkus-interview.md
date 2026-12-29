@@ -249,7 +249,9 @@ final class PartnerReflectionConfig {}
 ## Q13. (!) Чем отличаются RESTEasy Reactive и RESTEasy Classic?
 
 ```java
-// Quarkus REST 3.35, стандартная диспетчеризация без переопределений.
+// Quarkus REST 3.35.0, стандартная диспетчеризация без переопределений.
+// Обычный JDBC и Narayana JTA, без реактивного транзакционного интерсептора.
+// @Transactional использует тип REQUIRED по умолчанию.
 // Как сохранить JDBC и сигнатуру метода, убрав ожидание с I/O-потока?
 @GET
 @Path("/{id}")
@@ -262,7 +264,9 @@ public Uni<Order> get(@PathParam("id") long id) {
 
 Quarkus REST, ранее RESTEasy Reactive, реализует Jakarta REST поверх Vert.x и поддерживает синхронные и реактивные методы. RESTEasy Classic использует другой набор расширений и провайдеров. При миграции ресурса проверьте его фильтры, обработчики ошибок и сериализацию. Одного совпадения аннотаций Jakarta REST недостаточно для проверки совместимости.
 
-В стандартной конфигурации Quarkus REST синхронный обработчик с результатом `Order` выполняется на worker thread. Метод с результатом `Uni<Order>` обычно начинает работу на I/O thread. Если такой метод сперва синхронно читает заказ через JDBC, поток уже заблокирован к моменту возврата `Uni`. Для этого пути подходят синхронная сигнатура или явная аннотация `@Blocking`. Для сквозного неблокирующего пути нужен асинхронный драйвер.
+В стандартной конфигурации Quarkus REST синхронный обработчик с результатом `Order` выполняется на worker thread. Метод с результатом `Uni<Order>` обычно начинает работу на I/O thread. В этом примере на I/O-потоке интерсептор Narayana JTA для `REQUIRED` вызывает `checkBlockingAllowed()` и выбрасывает `BlockingOperationNotAllowedException` до открытия JTA-транзакции и до входа в тело метода. Вызов `jdbc.find` в этом случае не выполняется. [TransactionalInterceptorRequired 3.35.0](https://github.com/quarkusio/quarkus/blob/3.35.0/extensions/narayana-jta/runtime/src/main/java/io/quarkus/narayana/jta/runtime/interceptor/TransactionalInterceptorRequired.java#L23-L37) [TransactionalInterceptorBase 3.35.0](https://github.com/quarkusio/quarkus/blob/3.35.0/extensions/narayana-jta/runtime/src/main/java/io/quarkus/narayana/jta/runtime/interceptor/TransactionalInterceptorBase.java)
+
+Если в другом сценарии тело метода дошло до синхронного вызова JDBC на I/O-потоке, этот вызов удерживает поток до создания `Uni`. Для обычного JDBC подходят синхронная сигнатура или явная аннотация `@Blocking`. Для сквозного неблокирующего пути нужен асинхронный драйвер.
 
 Начиная с Quarkus 3.35 аннотация `@Transactional` сама по себе больше не переводит метод с реактивным результатом на worker thread. При сохранении `Uni<Order>` добавьте `@io.smallrye.common.annotation.Blocking` на метод. На 3.34 транзакционная аннотация уже могла обеспечить это переключение. [Миграция на 3.35](https://github.com/quarkusio/quarkus/wiki/Migration-Guide-3.35) [Выбор потока в Quarkus REST](https://quarkus.io/guides/rest/)
 
