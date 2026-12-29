@@ -1161,7 +1161,12 @@ Spring Batch 6.0 добавил **local chunking**: чтение остаётс�
 В Batch 6.0 `taskExecutor(...)` распараллеливает вызовы `ItemProcessor`, а чтение и запись остаются последовательными в основном потоке. Поэтому потокобезопасность критична прежде всего для processor. Его вызов в worker не участвует автоматически в привязанной к основному потоку chunk-транзакции. Например, вызов сервиса с `@Transactional(REQUIRED)` через Spring-прокси при отсутствии транзакции в worker откроет отдельную транзакцию. Если сервис уже зафиксировал изменения, последующий сбой writer и откат чанка их не отменят. Если нужно распараллелить **целый чанк**, используйте local chunking или партиционирование (Q23/Q25).
 
 ```java
-// Spring Batch 6.0.0. Одна порция в работе, TaskExecutor выделен этому шагу.
+// Spring Batch 6.0.0. Текущая порция полная: ровно 30 валидных входных записей.
+// При начале отправки в выделенном executor нет выполняемых и ожидающих задач.
+// Действует стандартная политика отклонения. Обработка записей проходит без ошибок.
+// Сколько задач примет executor?
+// Сколько worker максимум могут одновременно получить JDBC-соединение?
+// В каком потоке и на каком этапе сработает writer?
 // Общий выделенный JDBC-пул вмещает 5 соединений. Других клиентов у него нет.
 // Основной поток шага берёт одно соединение на всю транзакцию чанка.
 // Reader читает файл, writer и JDBC JobRepository используют соединение этой транзакции.
@@ -1195,7 +1200,7 @@ public ThreadPoolTaskExecutor taskExecutor() {
 }
 ```
 
-В примере пул сначала использует до четырёх основных потоков, затем ставит задачи в очередь ёмкостью 25. Дополнительные потоки, вплоть до восьми суммарно, создаются, когда очередь заполнена. Batch 6.0.0 отправляет задачи текущей порции до сбора результатов из `Future`. Одна порция из 30 элементов помещается в выделенный пул с общей ёмкостью 33 задачи. Если увеличить порцию до 100 и ни один обработчик не успеет закончить, стандартная политика отклонит отправку 34-й задачи. Writer для этой порции ещё не вызван, транзакция шага откатывается. Уже принятые задачи могут продолжиться, а отдельно зафиксированные эффекты processor сохранятся. Для следующего запуска после ошибки проверьте, что предыдущие задачи завершены и пул освободился. [ChunkOrientedStep 6.0.0](https://github.com/spring-projects/spring-batch/blob/v6.0.0/spring-batch-core/src/main/java/org/springframework/batch/core/step/item/ChunkOrientedStep.java#L358-L397) Из пяти JDBC-соединений одно занято до завершения транзакции чанка. Одновременно получить соединение могут до четырёх worker-ов. При исчерпании JDBC-пула следующий worker ждёт возврата соединения, занимая поток исполнителя. После завершения одной транзакции сервиса освободившееся соединение может взять другой worker. Этот расчёт ограничивает одновременные обращения к БД. Ёмкость исполнителя в 33 задачи учитывает работающие потоки, в том числе ожидающие JDBC, и очередь. [DataSourceTransactionManager 7.0.0](https://docs.spring.io/spring-framework/docs/7.0.0/javadoc-api/org/springframework/jdbc/datasource/DataSourceTransactionManager.html)
+В примере пул сначала использует до четырёх основных потоков, затем ставит задачи в очередь ёмкостью 25. Дополнительные потоки, вплоть до восьми суммарно, создаются, когда очередь заполнена. Batch 6.0.0 отправляет задачи текущей порции до сбора результатов из `Future`. Вся порция из 30 элементов будет принята. При отправке без завершений первые 4 задачи запускаются на основных потоках, следующие 25 попадают в очередь, а 30-я получает дополнительный поток. Если задачи успевают завершаться во время отправки, фактическое число одновременно занятых потоков и элементов в очереди может быть меньше. Поток шага дожидается результатов обработки и сам вызывает writer. Предел в 33 одновременно принятые незавершённые задачи складывается из восьми занятых потоков и 25 мест в очереди. Если увеличить порцию до 100 и ни один обработчик не успеет закончить, стандартная политика отклонит отправку 34-й задачи. Writer для этой порции ещё не вызван, транзакция шага откатывается. Уже принятые задачи могут продолжиться, а отдельно зафиксированные эффекты processor сохранятся. Для следующего запуска после ошибки проверьте, что предыдущие задачи завершены и пул освободился. [ChunkOrientedStep 6.0.0](https://github.com/spring-projects/spring-batch/blob/v6.0.0/spring-batch-core/src/main/java/org/springframework/batch/core/step/item/ChunkOrientedStep.java#L358-L397) Из пяти JDBC-соединений одно занято до завершения транзакции чанка. Одновременно получить соединение могут до четырёх worker-ов. При исчерпании JDBC-пула следующий worker ждёт возврата соединения, занимая поток исполнителя. После завершения одной транзакции сервиса освободившееся соединение может взять другой worker. Этот расчёт ограничивает одновременные обращения к БД. Ёмкость исполнителя в 33 задачи учитывает работающие потоки, в том числе ожидающие JDBC, и очередь. [DataSourceTransactionManager 7.0.0](https://docs.spring.io/spring-framework/docs/7.0.0/javadoc-api/org/springframework/jdbc/datasource/DataSourceTransactionManager.html)
 
 При подборе параметров следите за размером очереди, временем обработки и отклонениями задач. [ThreadPoolTaskExecutor](https://docs.spring.io/spring-framework/docs/7.0.x/javadoc-api/org/springframework/scheduling/concurrent/ThreadPoolTaskExecutor.html) · [ThreadPoolExecutor](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html)
 
@@ -2335,7 +2340,7 @@ public PartitionHandler partitionHandler(Step workerStep, TaskExecutor taskExecu
 
 ## Q40. (!) Что такое Remote Chunking и как реализовать Master-Worker через Kafka?
 
-**Remote Chunking** — распределённая обработка для случая, когда узкое место — это **обработка/запись**, а чтение дешёвое. Master читает данные сам, а тяжёлую работу раздаёт worker-ам через брокер сообщений:
+**Remote Chunking** — распределённая обработка для случая, когда узкое место — это **обработка/запись**, а чтение дешёвое. В показанной конфигурации manager читает данные сам и распределяет тяжёлую работу между worker-ами через брокер сообщений.
 - **Master** читает данные (`ItemReader`) и рассылает chunks worker-ам через брокер (например, `Kafka`)
 - **Workers** обрабатывают (`ItemProcessor`) и записывают (`ItemWriter`) полученные chunks
 - Manager получает ответы worker-ов и учитывает завершение отправленных chunk-ов
@@ -2343,9 +2348,12 @@ public PartitionHandler partitionHandler(Step workerStep, TaskExecutor taskExecu
 В отличие от партиционирования (где reader живёт на каждом worker), здесь reader **только на master** — поэтому по сети гоняются сами данные, и брокер становится критичной точкой пропускной способности.
 
 ```text
-Manager и несколько worker-процессов. Kafka topics: requests и replies.
-На входе CSV, для каждой записи нужны преобразование и запись в БД.
-Где выполняется чтение исходного CSV и что пересылается в запросе worker?
+Spring Batch 5.2.6. Один manager и несколько worker-процессов.
+Обмен идёт через Kafka topics requests и replies по схеме Remote Chunking.
+Исходный CSV доступен только процессу manager. Его роль ограничена чтением
+и координацией обработки. Добавление worker должно распределять нагрузку
+и по преобразованию записей, и по записи в БД.
+Где выполняется чтение, что пересылается в requests и кто пишет в БД?
 ```
 
 **Схема конфигурации через `spring-batch-integration` (Spring Batch 5.2):**
@@ -2395,6 +2403,8 @@ public IntegrationFlow workerFlow(MessageChannel incomingRequests,
 ```
 
 Каналы в примере — граница Batch и транспорта. Для Kafka отдельно подключают исходящий адаптер к requests topic и входящий адаптер от replies topic на manager; на worker направление меняется. Настройка [Kafka-адаптеров](https://docs.spring.io/spring-integration/reference/kafka.html), сериализации `ChunkRequest`/`ChunkResponse`, сохранения заголовков, таймаутов, доставки каждого запроса одному worker-у и идемпотентной записи зависит от транспорта и требует интеграционного теста. Один лишь builder не превращает локальный канал в Kafka. См. [Spring Batch Integration](https://docs.spring.io/spring-batch/reference/spring-batch-integration/externalizing-execution.html), [API manager builder](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/integration/chunk/RemoteChunkingManagerStepBuilder.html) и [API worker builder](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/integration/chunk/RemoteChunkingWorkerBuilder.html).
+
+В этой конфигурации manager отправляет прочитанные элементы в `ChunkRequest`, а worker преобразует их и записывает результат. Если требуется другая топология, в Spring Batch 5.2.6 можно настроить `processor` на manager. Тогда в запрос попадают уже преобразованные элементы. Worker по-прежнему записывает их в БД и при отсутствии своего processor использует `PassThroughItemProcessor`. Такой вариант переносит нагрузку преобразования на manager. [Создание writer для выходного типа в manager builder](https://github.com/spring-projects/spring-batch/blob/v5.2.6/spring-batch-integration/src/main/java/org/springframework/batch/integration/chunk/RemoteChunkingManagerStepBuilder.java#L208-L216) · [Выбор processor в worker builder](https://github.com/spring-projects/spring-batch/blob/v5.2.6/spring-batch-integration/src/main/java/org/springframework/batch/integration/chunk/RemoteChunkingWorkerBuilder.java#L107-L120).
 
 **Маршрутизация ответов.** Если два manager одновременно запускают разные `JobInstance` и читают общий replies topic в одной consumer group, Kafka может доставить ответ экземпляру, который его не ждёт. В Spring Batch 5.2.6 `ChunkMessageChannelItemWriter` проверяет ID экземпляра задания и выбрасывает исключение при несовпадении. Настройте отдельный поток ответов для каждого активного manager или маршрутизируйте ответы в его `PollableChannel` до передачи в Batch. Дедупликация записи в БД защищает бизнес-данные. Повторные ответы нужно учитывать отдельно: writer увеличивает счётчик принятых ответов даже при установленном признаке повторной доставки. [Исходник ChunkMessageChannelItemWriter в Spring Batch 5.2.6](https://github.com/spring-projects/spring-batch/blob/v5.2.6/spring-batch-integration/src/main/java/org/springframework/batch/integration/chunk/ChunkMessageChannelItemWriter.java).
 
