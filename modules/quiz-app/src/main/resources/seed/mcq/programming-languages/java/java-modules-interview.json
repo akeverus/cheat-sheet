@@ -2007,7 +2007,7 @@
               "correct": true,
               "sections": {
                 "explanation": "Jlink разрешает из app зависимости, включая java.sql. Output задаёт каталог целиком, а launcher добавляет в него команду bin/myapp.",
-                "example": "```bash\njlink --module-path \"$JAVA_HOME/jmods:mods\" \\\\\n  --add-modules com.example.app \\\\\n  --output dist/myapp-runtime \\\\\n  --launcher myapp=com.example.app/com.example.Main\n./dist/myapp-runtime/bin/myapp\n```\nВ контейнерной поставке перенесите весь runtime вместе с bin/myapp на совместимую целевую платформу и стартуйте этим launcher.",
+                "example": "```bash\njlink --module-path \"$JAVA_HOME/jmods:mods\" \\\n  --add-modules com.example.app \\\n  --output dist/myapp-runtime \\\n  --launcher myapp=com.example.app/com.example.Main\n./dist/myapp-runtime/bin/myapp\n```\nВ контейнерной поставке перенесите весь runtime вместе с bin/myapp на совместимую целевую платформу и стартуйте этим launcher.",
                 "when_to_apply": "Используйте модуль приложения как корень, когда собраны его явный дескриптор и все нужные зависимости могут входить в связанный образ.",
                 "edge_cases": "Каталог для output должен отсутствовать. Если требуется провайдер, отсутствующий в обычном графе, состав образа проверяют отдельно и добавляют модуль по необходимости.",
                 "related": "Для внешнего приложения на classpath можно связать runtime из модулей JDK и запускать JAR через bin/java -cp. Это другой состав поставки."
