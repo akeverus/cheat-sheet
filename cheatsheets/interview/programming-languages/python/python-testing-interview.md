@@ -114,14 +114,28 @@ pytest.param(
 
 ## Q4. Где patch должен заменить зависимость?
 
+> [!quiz-input]
+> ```python
+> # service.py
+> from gateway import send
+>
+> def process_order(order):
+>     return send(order)
+> ```
+
 `unittest.mock.patch` временно подменяет **имя в namespace, где код под тестом его ищет**, а не обязательно там, где объект первоначально определён. Если `service.py` сделал `from gateway import send`, патчите `service.send`: `gateway.send` уже не та ссылка, которую вызывает `service`.
 
 ```python
 from unittest.mock import patch
 
-with patch("service.send", autospec=True) as send:
-    process_order(order)
-    send.assert_called_once()
+from service import process_order
+
+
+def test_process_order():
+    order = {"id": "order-42"}
+    with patch("service.send", autospec=True) as mocked_send:
+        process_order(order)
+        mocked_send.assert_called_once_with(order)
 ```
 
 Если `service.py` использует `import gateway` и затем `gateway.send`, патчите атрибут `gateway.send` импортированного модуля: место поиска теперь иное. `autospec=True` ограничивает интерфейс mock, но не исправляет неверный target `patch`. Патч неправильного места может оставить реальный внешний вызов. Предпочитайте явное внедрение зависимостей там, где это делает контракт яснее, и проверяйте наблюдаемое поведение, а не каждый внутренний вызов. [Where to patch](https://docs.python.org/3/library/unittest.mock.html#where-to-patch).
@@ -141,6 +155,28 @@ def test_region(monkeypatch):
 Не патчите глобальные функции стандартной библиотеки без необходимости: это может затронуть сам pytest. Если такая подмена нужна лишь для части теста, ограничьте её `monkeypatch.context()`. Для важных внешних контрактов mock не заменяет интеграционный тест. [monkeypatch](https://docs.pytest.org/en/stable/how-to/monkeypatch.html), [autospeccing](https://docs.python.org/3/library/unittest.mock.html#autospeccing).
 
 ## Q6. Как тестировать async-код и отмену?
+
+> [!quiz-input]
+> ```python
+> # В обоих заданиях опирайтесь на один сценарий.
+> # На обычном пути тест должен подтвердить, что код дождался
+> # прямого AsyncMock с аргументом "order-42". Возврат coroutine
+> # сам по себе контракт не выполняет.
+> # Для пути отмены требуется подтвердить освобождение уже
+> # взятого lock. Тест запрашивает отмену после сигнала entered.
+> import asyncio
+> from unittest.mock import AsyncMock
+>
+> send = AsyncMock(return_value="accepted")
+>
+> async def worker(lock, entered):
+>     await lock.acquire()
+>     try:
+>         entered.set()
+>         await asyncio.Event().wait()
+>     finally:
+>         lock.release()
+> ```
 
 В стандартной библиотеке `unittest.IsolatedAsyncioTestCase` запускает каждый async test method в отдельном event loop и поддерживает `asyncSetUp`/`asyncTearDown`. Обычный pytest без async-плагина не исполняет `async def` test. С `pytest-asyncio` в режиме `strict` тест помечают `@pytest.mark.asyncio`; в режиме `auto` плагин добавляет marker сам. По умолчанию у каждого теста свой loop, но `loop_scope` может расширить его область. Проверяйте режим и версию плагина в проекте.
 
@@ -166,7 +202,7 @@ class SendTest(IsolatedAsyncioTestCase):
         send.assert_awaited_once_with("order-42")
 ```
 
-При проверке отмены дождитесь, пока задача вошла в защищённый `try/finally`: отмена до начала выполнения coroutine не проверит этот путь очистки. В примере `started` задаёт порядок, а `cleaned` — наблюдаемый результат очистки; произвольная задержка не нужна.
+При проверке отмены дождитесь, пока задача вошла в защищённый `try/finally`: отмена до начала выполнения coroutine не проверит этот путь очистки. Событие `entered` задаёт порядок без задержки. Тест наблюдает состояние того же замка до отмены и после завершения задачи.
 
 ```python
 import asyncio
@@ -174,24 +210,18 @@ from unittest import IsolatedAsyncioTestCase
 
 class CancellationTest(IsolatedAsyncioTestCase):
     async def test_cancel_runs_cleanup(self):
-        started, cleaned = asyncio.Event(), asyncio.Event()
-
-        async def worker():
-            try:
-                started.set()
-                await asyncio.Event().wait()
-            finally:
-                cleaned.set()  # Здесь приложение закрывало бы свой ресурс.
-
-        task = asyncio.create_task(worker())
-        await asyncio.wait_for(started.wait(), timeout=1)
+        lock = asyncio.Lock()
+        entered = asyncio.Event()
+        task = asyncio.create_task(worker(lock, entered))
+        await asyncio.wait_for(entered.wait(), timeout=1)
+        self.assertTrue(lock.locked())
         task.cancel()
         with self.assertRaises(asyncio.CancelledError):
             await task
-        self.assertTrue(cleaned.is_set())
+        self.assertFalse(lock.locked())
 ```
 
-В реальном тесте проверяйте нужное действие очистки, например ожидание `client.aclose()`, а не только выставленный флаг. `assert_awaited_once_with()` у такого mock проверит ожидание закрытия; отдельный интеграционный тест проверяет сам ресурс. Примеры используют стандартную библиотеку и запускаются командой `python -m unittest` после сохранения в `test_async.py`.
+Для асинхронного ресурса наблюдайте нужное действие, например ожидание `client.aclose()`. Проверка `assert_awaited_once_with()` подтверждает одно ожидание. Если код повторно вызвал прямой `AsyncMock` и оставил вторую coroutine без ожидания, эта проверка пройдёт. При контракте ровно одного вызова и одного ожидания нужны обе проверки. Отдельный интеграционный тест подтверждает освобождение реального ресурса. Примеры используют стандартную библиотеку. Чтобы запустить их командой `python -m unittest test_async`, сохраните тестовые классы и определение `worker` из условия в `test_async.py`.
 
 Отдельно проверьте дедлайн операции. В Python 3.11+ `asyncio.timeout()` отменяет текущую задачу при истечении срока и преобразует вызванный этим `CancelledError` в `TimeoutError` на выходе из блока. В тесте срок `0` назначает отмену на следующую итерацию цикла. Ожидание незаданного события даёт циклу возможность её доставить, а проверка после выхода из блока подтверждает, что отправитель успел выполнить очистку.
 
@@ -218,13 +248,36 @@ class DeadlineTest(IsolatedAsyncioTestCase):
 
 ## Q7. Как изолировать БД и внешние сервисы?
 
+> [!quiz-input]
+> ```text
+> Сервис оформляет заказ: пишет строку orders в PostgreSQL через
+> SQLAlchemy 2.0 и отправляет POST /reservations с ID заказа
+> по HTTP. Тест должен проверить выполнение SQL с ограничениями
+> БД и наблюдать запрос и ответ на тестовом HTTP-сервере.
+>
+> Тот же прогон должен подтвердить, что заказа изначально нет
+> и после успешной фиксации он виден независимому читателю.
+> Читатель работает на другом физическом соединении, каждый
+> SELECT получает свежий снимок (READ COMMITTED). Тесты могут
+> выполняться в любом порядке и не оставляют общих данных.
+>
+> В подходе с внешней тестовой транзакцией она открыта на
+> соединении писателя, Session к ней присоединена в режиме
+> join_transaction_mode="create_savepoint". Внешнюю транзакцию
+> во время проверки не фиксируют, а при очистке откатывают.
+> ```
+
 Unit test отделяет SQL-код/HTTP-клиент через явный интерфейс и проверяет ветвления. Integration test запускает реальную БД или совместимое тестовое окружение, проверяя SQL, ограничения, транзакции и драйвер; mock здесь не докажет совместимость. Создавайте схему/данные перед тестом, удаляйте их после, делайте тесты независимыми от порядка запуска.
 
 Rollback после каждого теста удобен, но если приложение работает внутри внешней тестовой транзакции, вызов ORM `commit()` может не дать настоящего `COMMIT` в БД. Такая схема не доказывает видимость изменений другим соединениям, конкуренцию и эффекты после фиксации. Для этих случаев нужен отдельный сценарий с настоящим commit и гарантированным cleanup.
 
 Например, в SQLAlchemy 2.0 тест открывает транзакцию на `Connection` и передаёт это соединение приложению через `Session(bind=connection, join_transaction_mode="create_savepoint")`. При поддержке SAVEPOINT драйвером и СУБД запись с `session.commit()` освобождает точку сохранения, оставляя внешнюю транзакцию открытой. В PostgreSQL тест может прочитать добавленный заказ через то же соединение. Воркер на другом соединении не увидит его до фиксации внешней транзакции, а teardown, который закрывает сессию и откатывает внешнюю транзакцию, удалит тестовую запись. Если приложение само откроет другое соединение и выполнит на нём COMMIT, этот rollback его изменений не затронет. Для сценария «воркер видит заказ после commit» разрешите настоящую фиксацию в изолированной БД. Сначала проверьте отсутствие заказа обычным `SELECT` на другом соединении, дождитесь успешного `COMMIT` писателя и повторите чтение. В PostgreSQL при `READ COMMITTED` второй `SELECT` получит свежий снимок даже в той же транзакции читателя. При `REPEATABLE READ` первый `SELECT` уже установил снимок, поэтому второй запрос в той же транзакции по-прежнему не увидит заказ. Для проверки видимости на этом уровне завершите транзакцию читателя и выполните запрос в новой. После теста удалите уже зафиксированные данные отдельной операцией очистки. [PostgreSQL 19: уровни изоляции](https://www.postgresql.org/docs/19/transaction-iso.html).
 
-Внешний HTTP заменяйте управляемым тестовым сервером, когда важны формат запроса, timeout и статус; патч подходит для локальной логики без сети. [pytest fixtures](https://docs.pytest.org/en/stable/how-to/fixtures.html), [SQLAlchemy 2.0: тестовая внешняя транзакция](https://docs.sqlalchemy.org/en/20/orm/session_transaction.html#joining-a-session-into-an-external-transaction-such-as-for-test-suites), [PostgreSQL `COMMIT`](https://www.postgresql.org/docs/current/sql-commit.html).
+Режим присоединения важен. При `join_transaction_mode="control_fully"` сессия управляет переданной внешней транзакцией и распространяет на неё `Session.commit()`. Откат в teardown уже не удалит зафиксированную строку. [SQLAlchemy 2.0: режимы присоединения](https://docs.sqlalchemy.org/en/20/orm/session_api.html#sqlalchemy.orm.Session.params.join_transaction_mode).
+
+В интеграционном прогоне подготовьте схему с ограничениями и отдельный ID заказа. Проверьте отсутствие строки по ID с независимого соединения. Пусть управляемый HTTP-сервер запишет `POST /reservations` и вернёт `201`, а тест сверит путь, ID в теле и статус, полученный клиентом. Обычный путь сервиса должен завершить запись с настоящим `COMMIT`. После этого повторите `SELECT` по тому же ID со свежим снимком читателя. В `finally` удалите заказ по этому ID в отдельной транзакции с фиксацией, даже если проверка упала. Для параллельных прогонов выделите уникальные ID или отдельную схему либо БД на прогон, а HTTP-сервер поднимайте с отдельным журналом запросов на прогон.
+
+Управляемый HTTP-сервер позволяет проверять формат запроса, timeout и статус. Патч подходит для локальной логики без сети. [pytest fixtures](https://docs.pytest.org/en/stable/how-to/fixtures.html), [SQLAlchemy 2.0: тестовая внешняя транзакция](https://docs.sqlalchemy.org/en/20/orm/session_transaction.html#joining-a-session-into-an-external-transaction-such-as-for-test-suites), [PostgreSQL `COMMIT`](https://www.postgresql.org/docs/current/sql-commit.html).
 
 ---
 
