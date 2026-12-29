@@ -20,27 +20,27 @@ updated: "2026-10-07"
 
 Полное покрытие `Hibernate ORM`: маппинги, `Session`, lazy loading, N+1, кэширование, состояния entity, `Criteria API`, `JPQL`, транзакции, блокировки, наследование, batch processing.
 
-Краткое введение: **Hibernate** — самая популярная реализация спецификации `JPA` для работы с реляционными БД в `Java`. На собеседовании проверяют глубокое понимание маппингов, жизненного цикла сущностей, механизмов кэширования, стратегий загрузки, N+1 проблемы, управления транзакциями и блокировок. Знание `Hibernate` тесно связано с [Spring Data JPA](../frameworks/spring/spring-data-jpa-interview.md) и [SQL](sql-interview.md).
+Краткое введение: **Hibernate** – самая популярная реализация спецификации `JPA` для работы с реляционными БД в `Java`. На собеседовании проверяют глубокое понимание маппингов, жизненного цикла сущностей, механизмов кэширования, стратегий загрузки, N+1 проблемы, управления транзакциями и блокировок. Знание `Hibernate` тесно связано с [Spring Data JPA](../frameworks/spring/spring-data-jpa-interview.md) и [SQL](sql-interview.md).
 
 ## Полезные ссылки
 
 ### Официальная документация
 
-- [Hibernate ORM Documentation](https://hibernate.org/orm/documentation/) — основная документация
-- [Hibernate User Guide 6.x](https://docs.jboss.org/hibernate/orm/6.4/userguide/html_single/Hibernate_User_Guide.html) — руководство пользователя
-- [JPA Specification](https://jakarta.ee/specifications/persistence/) — спецификация Jakarta Persistence
+- [Hibernate ORM Documentation](https://hibernate.org/orm/documentation/) – основная документация
+- [Hibernate User Guide 6.x](https://docs.jboss.org/hibernate/orm/6.4/userguide/html_single/Hibernate_User_Guide.html) – руководство пользователя
+- [JPA Specification](https://jakarta.ee/specifications/persistence/) – спецификация Jakarta Persistence
 
 ### Статьи Baeldung
 
-- [N+1 Problem in Hibernate and Spring Data JPA](https://www.baeldung.com/spring-hibernate-n1-problem) — проблема N+1 и решения
-- [Hibernate Second-Level Cache](https://www.baeldung.com/hibernate-second-level-cache) — кэш второго уровня
-- [Hibernate Entity Lifecycle](https://www.baeldung.com/hibernate-entity-lifecycle) — жизненный цикл сущностей
-- [Hibernate Inheritance Mapping](https://www.baeldung.com/hibernate-inheritance) — стратегии наследования
-- [Optimistic Locking in JPA](https://www.baeldung.com/jpa-optimistic-locking) — оптимистичная блокировка
-- [Pessimistic Locking in JPA](https://www.baeldung.com/jpa-pessimistic-locking) — пессимистичная блокировка
-- [Batch Insert/Update with Hibernate/JPA](https://www.baeldung.com/jpa-hibernate-batch-insert-update) — batch-операции
-- [JPA and Hibernate – Criteria vs. JPQL vs. HQL Query](https://www.baeldung.com/jpql-hql-criteria-query) — сравнение подходов к запросам
-- [FetchMode in Hibernate](https://www.baeldung.com/hibernate-fetchmode) — стратегии загрузки связанных сущностей
+- [N+1 Problem in Hibernate and Spring Data JPA](https://www.baeldung.com/spring-hibernate-n1-problem) – проблема N+1 и решения
+- [Hibernate Second-Level Cache](https://www.baeldung.com/hibernate-second-level-cache) – кэш второго уровня
+- [Hibernate Entity Lifecycle](https://www.baeldung.com/hibernate-entity-lifecycle) – жизненный цикл сущностей
+- [Hibernate Inheritance Mapping](https://www.baeldung.com/hibernate-inheritance) – стратегии наследования
+- [Optimistic Locking in JPA](https://www.baeldung.com/jpa-optimistic-locking) – оптимистичная блокировка
+- [Pessimistic Locking in JPA](https://www.baeldung.com/jpa-pessimistic-locking) – пессимистичная блокировка
+- [Batch Insert/Update with Hibernate/JPA](https://www.baeldung.com/jpa-hibernate-batch-insert-update) – batch-операции
+- [JPA and Hibernate – Criteria vs. JPQL vs. HQL Query](https://www.baeldung.com/jpql-hql-criteria-query) – сравнение подходов к запросам
+- [FetchMode in Hibernate](https://www.baeldung.com/hibernate-fetchmode) – стратегии загрузки связанных сущностей
 
 ## Содержание
 
@@ -121,7 +121,7 @@ updated: "2026-10-07"
 
 ## Q1. (!) Что такое `Hibernate ORM` и чем он отличается от `JPA`?
 
-**JPA** (`Jakarta Persistence API`, ранее `Java Persistence API`) — это **спецификация**, определяющая стандартный API для ORM в Java. **Hibernate** — это **реализация** этой спецификации (наряду с `EclipseLink`, `OpenJPA` и др.).
+**JPA** (`Jakarta Persistence API`, ранее `Java Persistence API`) – это **спецификация**, определяющая стандартный API для ORM в Java. **Hibernate** – это **реализация** этой спецификации (наряду с `EclipseLink`, `OpenJPA` и др.).
 
 Ключевые различия:
 
@@ -134,7 +134,7 @@ updated: "2026-10-07"
 | Расширения | Нет | `@Formula`, `@SQLRestriction`, `@BatchSize`, `@NaturalId` и др. |
 
 ```java
-// JPA-стандартный код — переносимый между реализациями
+// JPA-стандартный код – переносимый между реализациями
 @Entity
 @Table(name = "users")
 public class User {
@@ -154,20 +154,21 @@ public class User {
 
 ## Q2. (!) Каковы преимущества `Hibernate` перед `JDBC`?
 
-Главное преимущество: `Hibernate` убирает рутину `JDBC` и даёт работать с объектами, а не со строками результата. Вы описываете маппинг один раз аннотациями — а `Hibernate` сам генерирует SQL, заполняет объекты из `ResultSet`, отслеживает изменения и синхронизирует их с БД.
+В примере оба пути читают существующего пользователя по первичному ключу. При работе напрямую с JDBC приложение задаёт SQL и превращает строку `ResultSet` в `User`. Hibernate получает эти правила из маппинга. Для такого поиска ему достаточно класса и идентификатора. Общий кэш для этого не требуется.
 
 | Аспект | `JDBC` | `Hibernate` |
 |--------|--------|-------------|
-| Код | Много boilerplate (`ResultSet`, `PreparedStatement`) | Чистый код, работа с объектами |
-| SQL | Ручное написание, зависимость от диалекта | `HQL`/`JPQL` — независимость от БД |
-| Транзакции | Ручное управление (`commit`/`rollback`) | Декларативное через `@Transactional` |
+| Чтение | Приложение создаёт запрос и читает столбцы | Приложение запрашивает сущность по типу и ID |
+| SQL | Текст задаёт разработчик | Hibernate учитывает диалект при генерации SQL из маппинга или HQL |
+| Транзакции | Локально через `Connection` или декларативно через Spring | Локально через `Transaction` или декларативно через Spring |
 | Исключения | Checked `SQLException` | Unchecked `HibernateException` |
-| Кэширование | Нет встроенного | L1 + L2 кэш |
+| Кэширование | JDBC не ведёт контекст сущностей | L1 в `Session`, L2 при соответствующей настройке |
 | Маппинг | Ручной маппинг `ResultSet` → объект | Автоматический через аннотации |
 | Ассоциации | `JOIN`-ы вручную | `@OneToMany`, `@ManyToMany` и др. |
 
 ```java
-// JDBC — много boilerplate
+// JDBC. В таблице users есть строка с id = 42 и именем Анна.
+long userId = 42L;
 try (Connection conn = dataSource.getConnection();
      PreparedStatement ps = conn.prepareStatement("SELECT * FROM users WHERE id = ?")) {
     ps.setLong(1, userId);
@@ -179,11 +180,13 @@ try (Connection conn = dataSource.getConnection();
     }
 }
 
-// Hibernate — чистый код
-User user = session.get(User.class, userId);
+// Hibernate ORM 7.4. Новая Session, L2 отключён, User отображён на users.
+User user = session.find(User.class, userId);
 ```
 
-**Обратная сторона:** за удобство платят потерей контроля над генерируемым SQL и более сложной отладкой производительности (N+1, lazy loading, кэширование). Поэтому на собеседовании важно показать не только плюсы, но и понимание этих ловушек — им посвящена бо́льшая часть остальных вопросов.
+Границу транзакции выбирают отдельно. Например, сервис с `@Transactional` может обращаться к той же базе через `JdbcTemplate` с `DataSourceTransactionManager` или через JPA с `JpaTransactionManager`. В обоих случаях нужен вызов через настроенный транзакционный прокси. Для прямого JDBC в локальной транзакции Spring берите соединение через `DataSourceUtils` или используйте `JdbcTemplate`. В самостоятельном примере выше соединение открывает и закрывает сам код. [Менеджеры транзакций Spring](https://docs.spring.io/spring-framework/reference/data-access/transaction/strategies.html).
+
+Цена автоматического маппинга видна при обходе связей. Поиск одного пользователя может потребовать отдельного запроса к его заказам. Для списка пользователей проверьте SQL и план загрузки, как в Q20 и Q21.
 
 ## Q3. (!) Назовите ключевые интерфейсы `Hibernate`
 
@@ -241,17 +244,17 @@ graph TB
 
 1. **`Configuration`** представляет настройки и маппинги для нативного bootstrap. Это класс Hibernate. Вызов `configure()` читает `hibernate.cfg.xml`, а `buildSessionFactory()` собирает фабрику. [Hibernate ORM 7.4, Configuration](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/cfg/Configuration.html#configure()).
 2. **`SessionFactory`**, потокобезопасная фабрика сессий, обычно одна на набор маппингов и настроек подключения. Фабрику переиспользуют, поскольку её создание дорого. Она хранит метаданные и предоставляет доступ к настроенному L2.
-3. **`Session`** — единица работы (`unit of work`): короткоживущая, не потокобезопасная, содержит кэш L1 (persistence context).
-4. **`Transaction`** — управляет границами транзакции (`begin`, `commit`, `rollback`), обёртка над JDBC/JTA-транзакцией.
+3. **`Session`** – единица работы (`unit of work`): короткоживущая, не потокобезопасная, содержит кэш L1 (persistence context).
+4. **`Transaction`** – управляет границами транзакции (`begin`, `commit`, `rollback`), обёртка над JDBC/JTA-транзакцией.
 5. **`Query`** представляет запрос и его параметры. Для нативного SQL используется `NativeQuery`. `CriteriaBuilder` строит дерево Criteria-запроса, которое можно передать в `createQuery()`.
 
 При JPA bootstrap приложение передаёт имя persistence unit в `Persistence.createEntityManagerFactory(...)`. Провайдер читает описание этой единицы из `META-INF/persistence.xml`. В Jakarta EE фабрику также может создать контейнер. [Jakarta Persistence 3.2, bootstrap](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2#obtaining-an-entity-manager-factory-in-a-java-se-environment).
 
 ## Q4. Что такое `Session` и `SessionFactory`?
 
-**`SessionFactory`** — дорогая в создании потокобезопасная фабрика сессий. Она хранит метаданные маппинга и обращается к настроенным сервисам, включая опциональный L2 cache и поставщика JDBC-соединений. Фабрику обычно создают при старте и переиспользуют. Если сервис работает с отдельными базами заказов и аудита через две единицы персистентности, у каждой может быть своя фабрика с собственным маппингом и настройками. [Hibernate ORM 7.4 — архитектура](https://docs.hibernate.org/stable/core/userguide/html_single/#architecture).
+**`SessionFactory`** – дорогая в создании потокобезопасная фабрика сессий. Она хранит метаданные маппинга и обращается к настроенным сервисам, включая опциональный L2 cache и поставщика JDBC-соединений. Фабрику обычно создают при старте и переиспользуют. Если сервис работает с отдельными базами заказов и аудита через две единицы персистентности, у каждой может быть своя фабрика с собственным маппингом и настройками. [Hibernate ORM 7.4 – архитектура](https://docs.hibernate.org/stable/core/userguide/html_single/#architecture).
 
-**`Session`** — лёгкий объект, представляющий единицу работы с БД. Содержит **кэш первого уровня** (Persistence Context): управляемая сущность представлена одним экземпляром для данной идентичности. Повторный поиск той же сущности по ID может использовать уже управляемый экземпляр, а JPQL-запрос по-прежнему может выполнить SQL. Типичный жизненный цикл: открыть → выполнить операции → закрыть.
+**`Session`** – лёгкий объект, представляющий единицу работы с БД. Содержит **кэш первого уровня** (Persistence Context): управляемая сущность представлена одним экземпляром для данной идентичности. Повторный поиск той же сущности по ID может использовать уже управляемый экземпляр, а JPQL-запрос по-прежнему может выполнить SQL. Типичный жизненный цикл: открыть → выполнить операции → закрыть.
 
 ```java
 // Нативный bootstrap. Строка User с ID 1 существует.
@@ -266,15 +269,15 @@ try (Session session = sf.openSession()) {
 }
 ```
 
-В `Spring` управление `Session` берёт на себя фреймворк через `@Transactional` — подробнее в [Spring Data JPA](../frameworks/spring/spring-data-jpa-interview.md).
+В `Spring` управление `Session` берёт на себя фреймворк через `@Transactional` – подробнее в [Spring Data JPA](../frameworks/spring/spring-data-jpa-interview.md).
 
 ## Q5. Является ли `Session` потокобезопасной?
 
 Нет. **`Session`** не потокобезопасна. Одновременный доступ из нескольких потоков к одной `Session` приводит к гонкам, повреждению кэша L1 и непредсказуемому поведению.
 
-**Правило**: одна `Session` на один поток (обычно — на один HTTP-запрос). В `Spring` при использовании `@Transactional` каждый поток получает свою сессию через `ThreadLocal`-привязку. Не храните `Session` в статическом поле и не передавайте между потоками.
+Выделяйте отдельную `Session` на каждую параллельную единицу работы. Например, если два задания читают разных пользователей, оба вызова `find` всё равно меняют один контекст при общей сессии. Разные ID не изолируют эти изменения. В обычном Spring JPA с транзакциями, привязанными к потоку, фоновому заданию нужна своя транзакционная граница.
 
-**`SessionFactory`**, напротив, **потокобезопасна** и должна быть синглтоном.
+Потокобезопасную `SessionFactory` обычно создают один раз на конфигурацию и используют из разных потоков. Каждая открытая через неё `Session` ведёт собственный контекст. [Контракт Session в Hibernate 7.4](https://github.com/hibernate/hibernate-orm/blob/7.4/hibernate-core/src/main/java/org/hibernate/Session.java).
 
 ## Q6. Объясните архитектуру `Hibernate`
 
@@ -329,14 +332,14 @@ graph TB
        └────────────┘
 ```
 
-`Hibernate` — это прослойка между объектной моделью приложения и реляционной БД. Сверху вниз архитектура делится на слои:
+`Hibernate` – это прослойка между объектной моделью приложения и реляционной БД. Сверху вниз архитектура делится на слои:
 
-1. **Java Application** — доменные сущности и бизнес-логика, которые не знают про SQL.
-2. **Hibernate Framework** — `SessionFactory`, `Session`, `Transaction`, `Query`: здесь объекты превращаются в SQL и обратно.
-3. **Internal APIs** — `JDBC`, `JTA` (Java Transaction API), `JNDI`: через них `Hibernate` реально общается с БД и менеджером транзакций.
-4. **Database** — `PostgreSQL`, `MySQL`, `Oracle` и др.
+1. **Java Application** – доменные сущности и бизнес-логика, которые не знают про SQL.
+2. **Hibernate Framework** – `SessionFactory`, `Session`, `Transaction`, `Query`: здесь объекты превращаются в SQL и обратно.
+3. **Internal APIs** – `JDBC`, `JTA` (Java Transaction API), `JNDI`: через них `Hibernate` реально общается с БД и менеджером транзакций.
+4. **Database** – `PostgreSQL`, `MySQL`, `Oracle` и др.
 
-Как это работает вместе. Приложение переиспользует `SessionFactory` выбранной конфигурации и получает из неё `Session` для единицы работы. `Session` держит persistence context (L1 cache), отслеживает изменения сущностей (dirty checking) и сбрасывает их в БД при flush. `Transaction` задаёт границы транзакции, внутри которых СУБД или менеджер транзакций обеспечивает атомарность участвующих операций. Всё это в конечном счёте транслируется в обычные `JDBC`-вызовы — `Hibernate` не заменяет драйвер, а надстраивается над ним.
+Как это работает вместе. Приложение переиспользует `SessionFactory` выбранной конфигурации и получает из неё `Session` для единицы работы. `Session` держит persistence context (L1 cache), отслеживает изменения сущностей (dirty checking) и сбрасывает их в БД при flush. `Transaction` задаёт границы транзакции, внутри которых СУБД или менеджер транзакций обеспечивает атомарность участвующих операций. Всё это в конечном счёте транслируется в обычные `JDBC`-вызовы – `Hibernate` не заменяет драйвер, а надстраивается над ним.
 
 ## Q7. (!) Какие состояния может иметь `Entity`?
 
@@ -346,7 +349,7 @@ graph TB
 Какие состояния проходят оба объекта и какие изменения попадут в БД при flush?
 ```
 
-Сущность `Hibernate` живёт в одном из четырёх состояний — **Transient, Persistent, Detached, Removed** — и состояние определяет, отслеживаются ли изменения объекта и попадут ли они в БД. Это центральная концепция: непонимание состояний — источник большинства багов вроде «почему мои изменения не сохранились» или «почему сохранились без вызова `save()`».
+Сущность `Hibernate` живёт в одном из четырёх состояний – **Transient, Persistent, Detached, Removed** – и состояние определяет, отслеживаются ли изменения объекта и попадут ли они в БД. Это центральная концепция: непонимание состояний – источник большинства багов вроде «почему мои изменения не сохранились» или «почему сохранились без вызова `save()`».
 
 ```mermaid
 flowchart LR
@@ -395,32 +398,36 @@ assert !session.contains(user);
 merged.setName("Robert"); // это изменение будет синхронизировано при flush
 ```
 
-В Hibernate 7.0 методы `Session.save()` и `Session.delete()` удалены. Для этих переходов используют `persist()` и `remove()`. [Jakarta Persistence 3.2 — жизненный цикл сущностей](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html#entity-instance-life-cycle). [Hibernate 7.0 Migration Guide](https://docs.hibernate.org/orm/7.0/migration-guide/).
+В Hibernate 7.0 методы `Session.save()` и `Session.delete()` удалены. Для этих переходов используют `persist()` и `remove()`. [Jakarta Persistence 3.2 – жизненный цикл сущностей](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html#entity-instance-life-cycle). [Hibernate 7.0 Migration Guide](https://docs.hibernate.org/orm/7.0/migration-guide/).
 
 ## Q8. (!) Что такое `Dirty Checking` и как работает `flush`?
 
-**Dirty Checking** — механизм `Hibernate`, который автоматически обнаруживает изменённые (dirty) сущности в persistence context и генерирует `UPDATE` SQL при `flush`. Не требует явного вызова `update()`.
+**Dirty Checking** – механизм `Hibernate`, который автоматически обнаруживает изменённые (dirty) сущности в persistence context и генерирует `UPDATE` SQL при `flush`. Не требует явного вызова `update()`.
 
 **Как это работает**: в обычном diff-based механизме Hibernate хранит последнее известное состояние сущности и при `flush` сравнивает с текущим. При включённом bytecode enhancement возможен in-line dirty tracking: изменённые атрибуты отмечает сама сущность, а Hibernate запрашивает их при flush. В обоих случаях изменение managed-сущности может привести к `UPDATE` без вызова `update()`. [Hibernate ORM 7.4, in-line dirty tracking](https://docs.hibernate.org/orm/7.4/userguide/html_single/).
 
-**`flush()`** — синхронизация persistence context с БД без подтверждения транзакции. При стандартном `AUTO` Hibernate выполняет её перед commit и перед JPQL/HQL-запросом, **если он пересекается с ожидающими изменениями**. Явно вызвать его можно через `session.flush()`.
+**`flush()`** – синхронизация persistence context с БД без подтверждения транзакции. При стандартном `AUTO` Hibernate выполняет её перед commit и перед JPQL/HQL-запросом, **если он пересекается с ожидающими изменениями**. Явно вызвать его можно через `session.flush()`.
 
 Для **нативного SQL** в Hibernate 7.4 имеет значение режим совместимости. В активной транзакции при `AUTO`, если Hibernate не знает таблиц запроса, в JPA-совместимом режиме он выполняет flush перед запросом. В нативном режиме без JPA-совместимости такой запрос сам по себе flush не запускает. Если задать затронутые таблицы, Hibernate проверяет их пересечение с ожидающими изменениями. Например, после добавления пользователя запрос `SELECT count(*) FROM users` в нативном режиме может вернуть прежний счётчик. Вызов `addSynchronizedEntityClass(User.class)` на `NativeQuery` сообщает Hibernate таблицы маппинга `User` и позволяет ему выполнить необходимый flush. Явный `flush()` перед запросом тоже синхронизирует изменения в текущей транзакции. [Hibernate 7.4, NativeQuery](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/query/NativeQuery.html).
 
 ```java
+// Hibernate ORM 7.4. Вызов через прокси Spring без внешней транзакции.
+// В БД User 42 с именем Анна. Сущность и поле name изменяемы.
 @Transactional
-public void updateUserName(Long id, String newName) {
-    User user = entityManager.find(User.class, id);
-    user.setName(newName);
-    // НЕ нужно вызывать save() или update()!
-    // Dirty checking сам обнаружит изменение и сгенерирует UPDATE при commit
+public void updateUserName() {
+    User user = entityManager.find(User.class, 42L);
+    user.setName("Вера");
+    entityManager.flush();
+    throw new IllegalStateException("Отмена операции");
 }
 ```
 
+При `flush()` Hibernate обнаружит новое имя управляемого пользователя и отправит `UPDATE`. Если исключение выходит через прокси при стандартных правилах Spring, транзакция откатится. Следующее чтение из базы в новой транзакции покажет Анну, если других записей не было. Проверять результат по полю прежнего Java-объекта нельзя. [Правила отката Spring](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/rolling-back.html).
+
 **`FlushMode`** управляет моментом flush:
-- `AUTO` (по умолчанию) — при необходимости для согласованности запроса и перед commit, а не перед каждым SELECT;
-- `COMMIT` — старается отложить flush до commit, но может выполнить его раньше; JPA не определяет видимость ожидающих изменений в промежуточном запросе;
-- `MANUAL` — специфичный для Hibernate режим: только явный `flush()`.
+- `AUTO` (по умолчанию) – при необходимости для согласованности запроса и перед commit, а не перед каждым SELECT;
+- `COMMIT` – старается отложить flush до commit, но может выполнить его раньше; JPA не определяет видимость ожидающих изменений в промежуточном запросе;
+- `MANUAL` – специфичный для Hibernate режим: только явный `flush()`.
 
 JPA стандартизирует `AUTO` и `COMMIT`, а Hibernate также предлагает `MANUAL` и `ALWAYS`. [Hibernate ORM 7.4, Flushing](https://docs.hibernate.org/orm/7.4/userguide/html_single/); [Jakarta Persistence 3.2, FlushModeType](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/flushmodetype).
 
@@ -433,7 +440,7 @@ JPA стандартизирует `AUTO` и `COMMIT`, а Hibernate также �
 
 <a id="q9-в-чём-разница-между-persist-save-merge-и-update"></a>
 
-`persist()` и `merge()` — методы JPA, доступные и через Hibernate `Session`. `Session.save()`/`update()` — старый API: в Hibernate 6.6 они были deprecated, а в Hibernate **7.0 удалены**. Не путайте их с `CrudRepository.save()` в Spring Data JPA — у него другая сигнатура и выбор между `persist`/`merge` (см. [Spring Data JPA Q19](../frameworks/spring/spring-data-jpa-interview.md#q19--какие-состояния-имеет-сущность-в-jpa)).
+`persist()` и `merge()` – методы JPA, доступные и через Hibernate `Session`. `Session.save()`/`update()` – старый API: в Hibernate 6.6 они были deprecated, а в Hibernate **7.0 удалены**. Не путайте их с `CrudRepository.save()` в Spring Data JPA – у него другая сигнатура и выбор между `persist`/`merge` (см. [Spring Data JPA Q19](../frameworks/spring/spring-data-jpa-interview.md#q19--какие-состояния-имеет-сущность-в-jpa)).
 
 | Метод | Версия/контракт | Поведение |
 |-------|-----------------|-----------|
@@ -443,14 +450,14 @@ JPA стандартизирует `AUTO` и `COMMIT`, а Hibernate также �
 | `Session.update()` | Hibernate 6.6: deprecated с 6.0; Hibernate 7: удалён | Исторически переподключал detached-аргумент, а при другой managed-сущности с тем же ID бросал исключение. Заменяйте на `merge()` и используйте его результат. |
 
 ```java
-// persist() — JPA стандарт, рекомендуется
+// persist() – JPA стандарт, рекомендуется
 User user = new User("Alice");
 entityManager.persist(user); // user теперь managed
 
-// merge() — для detached объектов
+// merge() – для detached объектов
 User detached = ... ; // получен из другой сессии, десериализации и т.д.
 User managed = entityManager.merge(detached);
-// managed — возвращённый управляемый экземпляр, detached — по-прежнему detached
+// managed – возвращённый управляемый экземпляр, detached – по-прежнему detached
 managed.setName("Bob"); // будет синхронизировано с БД
 ```
 
@@ -500,7 +507,7 @@ entityManager.persist(order);
 
 Jakarta Persistence требует у класса сущности конструктор без аргументов с доступом `public` или `protected`. Провайдер использует его при создании экземпляра. Для бизнес-кода можно добавить конструкторы с аргументами. Если объявить такой конструктор без явного no-arg, Java больше не сгенерирует конструктор по умолчанию.
 
-Hibernate 7.4 допускает менее широкую видимость. Для прокси-подкласса конструктор должен быть доступен подклассу. `protected` подходит и для проксирования, и для переносимого JPA-маппинга. [Hibernate ORM 7.4 — требования к конструктору](https://docs.hibernate.org/orm/7.4/userguide/html_single/#entity-pojo-constructor).
+Hibernate 7.4 допускает менее широкую видимость. Для прокси-подкласса конструктор должен быть доступен подклассу. `protected` подходит и для проксирования, и для переносимого JPA-маппинга. [Hibernate ORM 7.4 – требования к конструктору](https://docs.hibernate.org/orm/7.4/userguide/html_single/#entity-pojo-constructor).
 
 ```java
 @Entity
@@ -532,7 +539,7 @@ public class User {
 public class Country { ... }
 ```
 
-`@Immutable` управляет обработкой изменений в Hibernate. Java-объект при этом может оставаться изменяемым, а защита строк от записи другими клиентами требует отдельного контроля. [Hibernate ORM 7.4 — immutability](https://docs.hibernate.org/orm/7.4/userguide/html_single/#immutability).
+`@Immutable` управляет обработкой изменений в Hibernate. Java-объект при этом может оставаться изменяемым, а защита строк от записи другими клиентами требует отдельного контроля. [Hibernate ORM 7.4 – immutability](https://docs.hibernate.org/orm/7.4/userguide/html_single/#immutability).
 
 ## Q13. Какие основные аннотации `JPA` используются для маппинга?
 
@@ -541,7 +548,7 @@ Order использует доступ к полям. На поле status ст
 Управляемый заказ имеет статус NEW. В активной транзакции приложение меняет status на PAID, устанавливает calculatedTotal и выполняет flush и commit. Что сохранится и что покажет чтение в новом контексте?
 ```
 
-Базовый набор — это `@Entity` + `@Table` (что и куда маппится), `@Id` + `@GeneratedValue` (первичный ключ), `@Column` (тонкая настройка колонок), аннотации связей (`@ManyToOne`, `@OneToMany` и др.) и служебные (`@Transient`, `@Version`, `@Enumerated`). Ниже — типичная сущность со всеми ключевыми аннотациями в контексте:
+Базовый набор – это `@Entity` + `@Table` (что и куда маппится), `@Id` + `@GeneratedValue` (первичный ключ), `@Column` (тонкая настройка колонок), аннотации связей (`@ManyToOne`, `@OneToMany` и др.) и служебные (`@Transient`, `@Version`, `@Enumerated`). Ниже – типичная сущность со всеми ключевыми аннотациями в контексте:
 
 ```java
 @Entity                          // Помечает класс как сущность
@@ -571,7 +578,7 @@ public class Order {
     @Version                      // Оптимистичная блокировка
     private Integer version;
 
-    @CreationTimestamp             // Hibernate — автоматическая дата создания
+    @CreationTimestamp             // Hibernate – автоматическая дата создания
     private LocalDateTime createdAt;
 }
 ```
@@ -580,11 +587,11 @@ public class Order {
 
 Jakarta Persistence 3.2 определяет пять стратегий `@GeneratedValue`.
 
-- **`IDENTITY`** — идентификатор выдаёт столбец identity при вставке. В Hibernate 7.4 для таких сущностей отключён JDBC insert batching в обычной `Session` (Q36).
-- **`SEQUENCE`** — идентификаторы берутся из последовательности БД. Hibernate может получить их до вставки, поэтому эта стратегия совместима с JDBC batching при подходящей конфигурации.
-- **`TABLE`** — значения выделяются через отдельную таблицу. Стоимость зависит от частоты обращений к генератору и конкуренции за его строки.
-- **`UUID`** — провайдер генерирует UUID для поля типа `UUID` или `String`. Стандартная стратегия доступна с Jakarta Persistence 3.1.
-- **`AUTO`** — для `UUID` и `String` в Jakarta Persistence 3.2 эквивалентна `UUID`. Для `Long` и `Integer` провайдер выбирает между `TABLE`, `SEQUENCE` и `IDENTITY` с учётом БД.
+- **`IDENTITY`** – идентификатор выдаёт столбец identity при вставке. В Hibernate 7.4 для таких сущностей отключён JDBC insert batching в обычной `Session` (Q36).
+- **`SEQUENCE`** – идентификаторы берутся из последовательности БД. Hibernate может получить их до вставки, поэтому эта стратегия совместима с JDBC batching при подходящей конфигурации.
+- **`TABLE`** – значения выделяются через отдельную таблицу. Стоимость зависит от частоты обращений к генератору и конкуренции за его строки.
+- **`UUID`** – провайдер генерирует UUID для поля типа `UUID` или `String`. Стандартная стратегия доступна с Jakarta Persistence 3.1.
+- **`AUTO`** – для `UUID` и `String` в Jakarta Persistence 3.2 эквивалентна `UUID`. Для `Long` и `Integer` провайдер выбирает между `TABLE`, `SEQUENCE` и `IDENTITY` с учётом БД.
 
 [Jakarta Persistence 3.2, GeneratedValue](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html), [Hibernate 7.4, JDBC batching](https://docs.hibernate.org/orm/7.4/userguide/html_single/#batch).
 
@@ -596,17 +603,17 @@ Inheritance Mapping укладывает иерархию `@Entity` в табл�
 ```mermaid
 graph TD
     subgraph "SINGLE_TABLE"
-        ST[vehicles<br/>id | type | make | payload | seats]
+        ST["vehicles<br/>id | type | make | payload | seats"]
     end
 
     subgraph "JOINED"
-        JV[vehicles<br/>id | make] --> JT[trucks<br/>id | payload]
-        JV --> JC[cars<br/>id | seats]
+        JV["vehicles<br/>id | make"] --> JT["trucks<br/>id | payload"]
+        JV --> JC["cars<br/>id | seats"]
     end
 
     subgraph "TABLE_PER_CLASS"
-        TT[trucks<br/>id | make | payload]
-        TC[cars<br/>id | make | seats]
+        TT["trucks<br/>id | make | payload"]
+        TC["cars<br/>id | make | seats"]
     end
 ```
 
@@ -664,11 +671,11 @@ public class Car extends Vehicle {
 }
 ```
 
-**На собеседовании:** `SINGLE_TABLE` — умолчание; `JOINED` позволяет разделить ограничения подтипов; `TABLE_PER_CLASS` стоит выбирать только после проверки поддержки провайдера и плана полиморфных запросов. SQL может отличаться в запросах к конкретному подтипу и ко всей иерархии. [Jakarta Persistence 3.2, inheritance mapping](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2); [Hibernate ORM 7.4, inheritance](https://docs.hibernate.org/orm/7.4/userguide/html_single/).
+**На собеседовании:** `SINGLE_TABLE` – умолчание; `JOINED` позволяет разделить ограничения подтипов; `TABLE_PER_CLASS` стоит выбирать только после проверки поддержки провайдера и плана полиморфных запросов. SQL может отличаться в запросах к конкретному подтипу и ко всей иерархии. [Jakarta Persistence 3.2, inheritance mapping](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2); [Hibernate ORM 7.4, inheritance](https://docs.hibernate.org/orm/7.4/userguide/html_single/).
 
 ## Q15. Как маппить связь `One-To-Many` / `Many-To-One`?
 
-Связь `@OneToMany` / `@ManyToOne` — самая распространённая в JPA. Владелец связи (owning side) — сторона `@ManyToOne` в двусторонней связи. `@JoinColumn` задаёт колонку внешнего ключа в этом примере. Если её имя подходит по умолчанию, аннотацию можно опустить.
+Связь `@OneToMany` / `@ManyToOne` – самая распространённая в JPA. Владелец связи (owning side) – сторона `@ManyToOne` в двусторонней связи. `@JoinColumn` задаёт колонку внешнего ключа в этом примере. Если её имя подходит по умолчанию, аннотацию можно опустить.
 
 ```java
 @Entity
@@ -696,7 +703,7 @@ public class Employee {
     private Long id;
     private String name;
 
-    @ManyToOne(fetch = FetchType.LAZY) // LAZY — best practice для @ManyToOne
+    @ManyToOne(fetch = FetchType.LAZY) // LAZY – best practice для @ManyToOne
     @JoinColumn(name = "department_id")
     private Department department;
 
@@ -721,7 +728,7 @@ public class Employee {
 
 ## Q16. Как маппить связь `Many-To-Many`?
 
-`@ManyToMany` маппится через **промежуточную (join) таблицу** с двумя внешними ключами — отдельной сущности для связи нет. В двунаправленной связи владельцем может быть любая сторона. В примере это `Student.courses`: он задаёт маппинг таблицы через `@JoinTable`. Если аннотацию опустить, применятся стандартные имена. `Course.students` указывает на поле владельца через `mappedBy`. В однонаправленной связи есть только владелец.
+`@ManyToMany` маппится через **промежуточную (join) таблицу** с двумя внешними ключами – отдельной сущности для связи нет. В двунаправленной связи владельцем может быть любая сторона. В примере это `Student.courses`: он задаёт маппинг таблицы через `@JoinTable`. Если аннотацию опустить, применятся стандартные имена. `Course.students` указывает на поле владельца через `mappedBy`. В однонаправленной связи есть только владелец.
 
 ```java
 @Entity
@@ -751,9 +758,9 @@ public class Course {
 Чтобы записать зачисление, добавьте курс в `Student.courses`. Если приложение читает связь в обе стороны в том же контексте, обновите также `Course.students`. Изменение одной обратной коллекции не гарантирует запись связи.
 
 **Практические детали**
-- Выбирайте `Set` для уникальных значений, `List` — если важен порядок/повторы и настроена соответствующая семантика. Не выводите стоимость обновления join-таблицы только из Java-типа. Если каждую пару студент–курс можно записать лишь один раз, закрепите это составным первичным ключом или ограничением `UNIQUE (student_id, course_id)` в миграции. Тогда инвариант действует и при параллельных транзакциях.
+- Выбирайте `Set` для уникальных значений, `List` – если важен порядок/повторы и настроена соответствующая семантика. Не выводите стоимость обновления join-таблицы только из Java-типа. Если каждую пару студент–курс можно записать лишь один раз, закрепите это составным первичным ключом или ограничением `UNIQUE (student_id, course_id)` в миграции. Тогда инвариант действует и при параллельных транзакциях.
 - Не задавайте `CascadeType.ALL` / `REMOVE` для разделяемых сущностей в `@ManyToMany`: каскад при `remove` владельца затронет сами связанные сущности, а удаление элемента коллекции меняет таблицу связи; `cascade=REMOVE` вне `@OneToOne`/`@OneToMany` непереносим по Jakarta Persistence.
-- Для join-таблиц с дополнительными полями (дата записи, оценка и т.д.) — создавайте отдельную `@Entity`
+- Для join-таблиц с дополнительными полями (дата записи, оценка и т.д.) – создавайте отдельную `@Entity`
 
 [Hibernate ORM 7.4, `@ManyToMany`](https://docs.hibernate.org/orm/7.4/userguide/html_single/); [Jakarta Persistence 3.2, каскад удаления](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2).
 
@@ -761,7 +768,7 @@ public class Course {
 
 **`@JoinColumn`** задаёт колонку соединения, обычно внешний ключ. Таблица, в которой находится колонка, определяется видом маппинга. Например, в двусторонней связи `ManyToOne` / `OneToMany` владельцем является сторона `ManyToOne`. Она может использовать имя колонки по умолчанию, если `@JoinColumn` опущена.
 
-**`mappedBy`** — маркер **inverse side** (обратная сторона). Указывает имя поля или свойства на стороне владельца в зависимости от выбранного способа доступа.
+**`mappedBy`** – маркер **inverse side** (обратная сторона). Указывает имя поля или свойства на стороне владельца в зависимости от выбранного способа доступа.
 
 ```java
 // Фрагмент Employee
@@ -816,20 +823,20 @@ public class Customer {
 }
 ```
 
-Результат — **одна таблица** `customer` с колонками: `id`, `city`, `street`, `zip_code`, `work_city`, `work_street`, `work_zip`.
+Результат – **одна таблица** `customer` с колонками: `id`, `city`, `street`, `zip_code`, `work_city`, `work_street`, `work_zip`.
 
 Если у клиента несколько дополнительных адресов, `@ElementCollection` хранит их в таблице коллекции. Каждая строка содержит внешний ключ на клиента и колонки адреса. Элементы по-прежнему остаются значениями без собственного идентификатора сущности. [Jakarta Persistence 3.2, разделы 2.7, 2.8 и 2.10](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html).
 
 ## Q19. (!) Что такое `Lazy Loading` и `Eager Loading`?
 
-Это политики загрузки связи, а не готовые SQL-планы. В Jakarta Persistence `EAGER` требует загрузить связь до выдачи результата; `LAZY` лишь подсказывает отложить её и может быть переопределён провайдером или fetch-планом запроса. Поэтому `EAGER` не гарантирует JOIN, а `LAZY` — отдельный SELECT при каждом обращении.
+Это политики загрузки связи, а не готовые SQL-планы. В Jakarta Persistence `EAGER` требует загрузить связь до выдачи результата; `LAZY` лишь подсказывает отложить её и может быть переопределён провайдером или fetch-планом запроса. Поэтому `EAGER` не гарантирует JOIN, а `LAZY` – отдельный SELECT при каждом обращении.
 
 | Стратегия | Описание | По умолчанию для |
 |-----------|----------|-----------------|
 | **`LAZY`** | Загрузка может быть отложена до обращения | `@OneToMany`, `@ManyToMany` |
 | **`EAGER`** | Связь должна быть загружена до выдачи результата | `@ManyToOne`, `@OneToOne` |
 
-В Hibernate to-one `LAZY` часто реализован через proxy, коллекции — через persistent wrapper; уже загруженная связь не требует нового SELECT. При выборке списка JPQL/HQL без `JOIN FETCH` даже `EAGER` to-one может загружаться вторичными SELECT и дать N+1.
+В Hibernate to-one `LAZY` часто реализован через proxy, коллекции – через persistent wrapper; уже загруженная связь не требует нового SELECT. При выборке списка JPQL/HQL без `JOIN FETCH` даже `EAGER` to-one может загружаться вторичными SELECT и дать N+1.
 
 Обычно полезно задавать `LAZY` и явно выбирать нужные связи для конкретного сценария через `JOIN FETCH`, `@EntityGraph` или пакетную загрузку. Для некоторых отображений to-one реализация LAZY требует учёта proxy/bytecode enhancement; фактическое число запросов проверяйте по SQL. [Jakarta Persistence 3.2 `FetchType`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/fetchtype); [Hibernate ORM 7.4, fetching](https://docs.hibernate.org/orm/7.4/userguide/html_single/).
 
@@ -847,7 +854,7 @@ public class Order {
 
 ## Q20. (!) Что такое проблема N+1?
 
-Проблема **N+1** — ситуация, когда `Hibernate` выполняет **1 запрос** для получения списка из N сущностей, а затем отдельные запросы для загрузки связей каждой сущности. В простом случае получается ещё N SELECT; фактическое число зависит от кэша, общих связанных объектов и fetch-плана. Это возможно при обращении к `LAZY`-связи в цикле **и при `EAGER` to-one в JPQL/HQL без `JOIN FETCH`**: Hibernate может загрузить такую связь вторичными SELECT до возврата списка.
+Проблема **N+1** – ситуация, когда `Hibernate` выполняет **1 запрос** для получения списка из N сущностей, а затем отдельные запросы для загрузки связей каждой сущности. В простом случае получается ещё N SELECT; фактическое число зависит от кэша, общих связанных объектов и fetch-плана. Это возможно при обращении к `LAZY`-связи в цикле **и при `EAGER` to-one в JPQL/HQL без `JOIN FETCH`**: Hibernate может загрузить такую связь вторичными SELECT до возврата списка.
 
 ```java
 // Session открыта. Запрос выбирает N авторов.
@@ -875,7 +882,7 @@ SELECT * FROM books WHERE author_id = 2;
 -- ... и так N раз
 ```
 
-Проверяйте количество SQL на выборке списка, а не выводите его из одной аннотации `FetchType`. [Hibernate ORM 7.4, fetching](https://docs.hibernate.org/orm/7.4/userguide/html_single/). Подробнее о запросах — в [вопросах по SQL](sql-interview.md).
+Проверяйте количество SQL на выборке списка, а не выводите его из одной аннотации `FetchType`. [Hibernate ORM 7.4, fetching](https://docs.hibernate.org/orm/7.4/userguide/html_single/). Подробнее о запросах – в [вопросах по SQL](sql-interview.md).
 
 ## Q21. (!) Как решить проблему N+1?
 
@@ -934,7 +941,7 @@ private List<Book> books;
 // При обращении к коллекции Hibernate может загрузить коллекции владельцев одним subselect
 ```
 
-**Не считайте `EAGER` лечением N+1:** он требует ранней загрузки, но не JOIN; JPQL/HQL без fetch join способен дать вторичные SELECT по каждой to-one связи. Несколько параллельных fetch joins коллекций могут дать декартово произведение, а несколько bag — `MultipleBagFetchException`. Проверяйте SQL и количество строк; для нескольких коллекций часто удобнее отдельные/пакетные запросы. [Hibernate ORM 7.4, fetch joins/batch/subselect](https://docs.hibernate.org/orm/7.4/userguide/html_single/); [Hibernate `MultipleBagFetchException`](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/loader/MultipleBagFetchException.html).
+**Не считайте `EAGER` лечением N+1:** он требует ранней загрузки, но не JOIN; JPQL/HQL без fetch join способен дать вторичные SELECT по каждой to-one связи. Несколько параллельных fetch joins коллекций могут дать декартово произведение, а несколько bag – `MultipleBagFetchException`. Проверяйте SQL и количество строк; для нескольких коллекций часто удобнее отдельные/пакетные запросы. [Hibernate ORM 7.4, fetch joins/batch/subselect](https://docs.hibernate.org/orm/7.4/userguide/html_single/); [Hibernate `MultipleBagFetchException`](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/loader/MultipleBagFetchException.html).
 
 ## Q22. Что такое `LazyInitializationException` и как его избежать?
 
@@ -960,7 +967,7 @@ user.getOrders().size();
 
 ## Q23. Что такое `Entity Graph`?
 
-**Entity Graph** — механизм `JPA` 2.1+ для декларативного определения, какие атрибуты загрузить вместе с сущностью. Узлы графа могут описывать как связи, так и базовые атрибуты.
+**Entity Graph** – механизм `JPA` 2.1+ для декларативного определения, какие атрибуты загрузить вместе с сущностью. Узлы графа могут описывать как связи, так и базовые атрибуты.
 
 ```java
 // Через аннотацию
@@ -981,8 +988,8 @@ Order order = entityManager.find(Order.class, orderId, hints);
 ```
 
 Два типа hint:
-- **`fetchgraph`** — указанные атрибуты считаются `EAGER`, остальные — `LAZY`-подсказкой;
-- **`loadgraph`** — указанные атрибуты считаются `EAGER`, остальные сохраняют настройки маппинга.
+- **`fetchgraph`** – указанные атрибуты считаются `EAGER`, остальные – `LAZY`-подсказкой;
+- **`loadgraph`** – указанные атрибуты считаются `EAGER`, остальные сохраняют настройки маппинга.
 
 Эти правила применяются рекурсивно. Первичный ключ и версию провайдер загружает независимо от перечисленных узлов. Если в граф включена связь с сущностью без подграфа, провайдер загружает целевые сущности по их графу загрузки по умолчанию. Он включает атрибуты, помеченные `EAGER` явно или по умолчанию.
 
@@ -1005,7 +1012,7 @@ Hibernate ORM 7.4. Две новые stateful Session одной фабрики 
 hibernate.cache.use_reference_entries=false. Какие загрузки могут использовать кэш и где совпадут Java-ссылки?
 ```
 
-Ключевое различие — **область видимости и время жизни**. L1 привязан к контексту персистентности обычной `Session`/`EntityManager`. Вручную открытая сессия может пережить одну транзакцию. `detach(entity)` исключает конкретную сущность из контекста, `clear()` отсоединяет все сущности, а закрытие сессии завершает работу контекста. L2 привязан к `SessionFactory` и переживает отдельные сессии. Без cache-провайдера L2 выключен; если настроен `RegionFactory`, `hibernate.cache.use_second_level_cache` по умолчанию `true`. L1 не требует отдельной настройки. У `StatelessSession` нет контекста персистентности. Начиная с Hibernate 7.0 такая сессия по умолчанию может использовать настроенный L2 (см. Q46). [Hibernate ORM 7.4, StatelessSession](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/StatelessSession.html).
+Ключевое различие – **область видимости и время жизни**. L1 привязан к контексту персистентности обычной `Session`/`EntityManager`. Вручную открытая сессия может пережить одну транзакцию. `detach(entity)` исключает конкретную сущность из контекста, `clear()` отсоединяет все сущности, а закрытие сессии завершает работу контекста. L2 привязан к `SessionFactory` и переживает отдельные сессии. Без cache-провайдера L2 выключен; если настроен `RegionFactory`, `hibernate.cache.use_second_level_cache` по умолчанию `true`. L1 не требует отдельной настройки. У `StatelessSession` нет контекста персистентности. Начиная с Hibernate 7.0 такая сессия по умолчанию может использовать настроенный L2 (см. Q46). [Hibernate ORM 7.4, StatelessSession](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/StatelessSession.html).
 
 При обычной загрузке по идентификатору Hibernate сначала проверяет контекст текущей сессии. При промахе он может проверить L2, если тип кэшируется и режим чтения разрешает использовать кэш. Если состояние получить из кэша не удалось, Hibernate загружает его из БД.
 
@@ -1172,7 +1179,7 @@ List<Country> countries = entityManager
 
 Регион результатов и регион меток изменений настраиваются отдельно. Например, результат запроса стран можно хранить с TTL пять минут. Если провайдер раньше удалит из `default-update-timestamps-region` метку обновления таблицы стран, Hibernate может принять ещё живой результат за актуальный. Поэтому для региона меток Hibernate рекомендует отключить TTL и вытеснение по размеру, включая LRU. Политику очистки задавайте для региона результатов.
 
-[Hibernate ORM 7.4 — Query Cache](https://docs.hibernate.org/orm/7.4/userguide/html_single/#caching-query), [CacheLayout API](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/annotations/CacheLayout.html).
+[Hibernate ORM 7.4 – Query Cache](https://docs.hibernate.org/orm/7.4/userguide/html_single/#caching-query), [CacheLayout API](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/annotations/CacheLayout.html).
 
 ## Q27. (!) Какие `Concurrency Strategy` доступны для кэша?
 
@@ -1205,16 +1212,16 @@ public class Product {
 
 При обновлении `Product` soft-lock действует на запись L2-кэша. Он не блокирует строку в БД. Что увидит читатель, который обратился к БД, определяется её изоляцией транзакций. Hibernate указывает, что `READ_WRITE` и `NONSTRICT_READ_WRITE` несовместимы с гарантиями `SERIALIZABLE`. Уровень изоляции СУБД распространяется на операции в БД. При попадании в общий L2-кэш чтение состояния сущности проходит мимо механизмов изоляции СУБД, поэтому одного уровня изоляции JDBC для такого чтения недостаточно.
 
-`TRANSACTIONAL` не следует понимать как автоматическое включение XA или кластерного кэша одним значением enum. Поддержку и границы транзакций проверяют у конкретного провайдера. [Hibernate ORM 7.4 — CacheConcurrencyStrategy](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/annotations/CacheConcurrencyStrategy.html).
+`TRANSACTIONAL` не следует понимать как автоматическое включение XA или кластерного кэша одним значением enum. Поддержку и границы транзакций проверяют у конкретного провайдера. [Hibernate ORM 7.4 – CacheConcurrencyStrategy](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/annotations/CacheConcurrencyStrategy.html).
 
 ## Q28. Что такое `HQL` и `JPQL`?
 
-**`JPQL`** (`Jakarta Persistence Query Language`) — стандартный язык запросов `JPA`, объектно-ориентированный (работает с сущностями и полями, не с таблицами и колонками).
+**`JPQL`** (`Jakarta Persistence Query Language`) – стандартный язык запросов `JPA`, объектно-ориентированный (работает с сущностями и полями, не с таблицами и колонками).
 
-**`HQL`** (`Hibernate Query Language`) — надмножество `JPQL` с дополнительными возможностями (`Hibernate`-специфичными).
+**`HQL`** (`Hibernate Query Language`) – надмножество `JPQL` с дополнительными возможностями (`Hibernate`-специфичными).
 
 ```java
-// JPQL — стандарт JPA
+// JPQL – стандарт JPA
 TypedQuery<User> query = entityManager.createQuery(
     "SELECT u FROM User u WHERE u.name LIKE :name AND u.active = true",
     User.class
@@ -1222,35 +1229,35 @@ TypedQuery<User> query = entityManager.createQuery(
 query.setParameter("name", "%Alice%");
 List<User> users = query.getResultList();
 
-// JPQL — агрегация
+// JPQL – агрегация
 List<Object[]> stats = entityManager.createQuery(
     "SELECT u.department, COUNT(u), AVG(u.salary) " +
     "FROM User u GROUP BY u.department HAVING COUNT(u) > 5",
     Object[].class
 ).getResultList();
 
-// JPQL — JOIN FETCH
+// JPQL – JOIN FETCH
 List<Author> authors = entityManager.createQuery(
     "SELECT DISTINCT a FROM Author a JOIN FETCH a.books WHERE a.active = true",
     Author.class
 ).getResultList();
 
-// JPQL — bulk UPDATE внутри активной транзакции
+// JPQL – bulk UPDATE внутри активной транзакции
 int updated = entityManager.createQuery(
     "UPDATE User u SET u.active = false WHERE u.lastLogin < :date"
 ).setParameter("date", cutoffDate)
  .executeUpdate();
 ```
 
-В Hibernate 7.4 можно заменить `u.name LIKE :name` на `u.name ILIKE :name`, чтобы искать по шаблону без учёта регистра. `ILIKE` здесь — расширение HQL. Для JPQL используйте `LOWER(u.name) LIKE LOWER(:name)` с учётом правил преобразования регистра в СУБД. [Hibernate ORM 7.4 — String pattern matching](https://docs.hibernate.org/orm/7.4/querylanguage/html_single/#string-pattern-matching).
+В Hibernate 7.4 можно заменить `u.name LIKE :name` на `u.name ILIKE :name`, чтобы искать по шаблону без учёта регистра. `ILIKE` здесь – расширение HQL. Для JPQL используйте `LOWER(u.name) LIKE LOWER(:name)` с учётом правил преобразования регистра в СУБД. [Hibernate ORM 7.4 – String pattern matching](https://docs.hibernate.org/orm/7.4/querylanguage/html_single/#string-pattern-matching).
 
-В примере `JOIN FETCH` исключает авторов без книг. Чтобы вернуть и их, используйте `LEFT JOIN FETCH`. `DISTINCT` в примере явно задаёт уникальность результата JPQL. Начиная с Hibernate 6, провайдер сам убирает повторные ссылки на корневую сущность, возникшие из-за `JOIN FETCH`. Для этой цели `DISTINCT` при работе с Hibernate больше не нужен. [Hibernate ORM 7.4 — Duplicate removal](https://docs.hibernate.org/orm/7.4/querylanguage/html_single/#hql-distinct).
+В примере `JOIN FETCH` исключает авторов без книг. Чтобы вернуть и их, используйте `LEFT JOIN FETCH`. `DISTINCT` в примере явно задаёт уникальность результата JPQL. Начиная с Hibernate 6, провайдер сам убирает повторные ссылки на корневую сущность, возникшие из-за `JOIN FETCH`. Для этой цели `DISTINCT` при работе с Hibernate больше не нужен. [Hibernate ORM 7.4 – Duplicate removal](https://docs.hibernate.org/orm/7.4/querylanguage/html_single/#hql-distinct).
 
-Массовый `UPDATE` выполняется напрямую в БД, минуя обычные проверки оптимистической блокировки. Уже загруженный `User` может сохранить прежнее значение `active` в контексте. Выполняйте такую операцию до загрузки затронутых сущностей либо явно обновите нужный экземпляр через `refresh()`. [Jakarta Persistence 3.2 — Bulk Update and Delete Operations](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html).
+Массовый `UPDATE` выполняется напрямую в БД, минуя обычные проверки оптимистической блокировки. Уже загруженный `User` может сохранить прежнее значение `active` в контексте. Выполняйте такую операцию до загрузки затронутых сущностей либо явно обновите нужный экземпляр через `refresh()`. [Jakarta Persistence 3.2 – Bulk Update and Delete Operations](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html).
 
 ## Q29. Что такое `Criteria API`?
 
-**Criteria API** — программный способ построения запросов с типизированным результатом. Статическая метамодель позволяет проверять имена и типы атрибутов при компиляции. При обращении по строке, например `root.get("name")`, имя проверяется во время выполнения. Особенно полезен для **динамических запросов** (фильтры, сортировки, которые зависят от пользовательского ввода).
+**Criteria API** – программный способ построения запросов с типизированным результатом. Статическая метамодель позволяет проверять имена и типы атрибутов при компиляции. При обращении по строке, например `root.get("name")`, имя проверяется во время выполнения. Особенно полезен для **динамических запросов** (фильтры, сортировки, которые зависят от пользовательского ввода).
 
 Собственный `org.hibernate.Criteria` объявили устаревшим в Hibernate 5.x и удалили в 6.0. Для переносимых запросов используйте Jakarta Persistence Criteria API. [Hibernate ORM 6.0 Migration Guide](https://docs.hibernate.org/orm/6.0/migration-guide/migration-guide/).
 
@@ -1282,7 +1289,7 @@ cq.orderBy(cb.asc(root.get("name")));
 List<User> users = entityManager.createQuery(cq).getResultList();
 ```
 
-Фильтр по имени ищет буквальную подстроку. Для ввода `A_B` шаблон `%A!_B%` с escape-символом `!` ищет само подчёркивание. Сначала экранируется сам `!`, затем специальные символы `LIKE` — `%` и `_`. [Jakarta Persistence 3.2 — CriteriaBuilder](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/criteria/CriteriaBuilder.html).
+Фильтр по имени ищет буквальную подстроку. Для ввода `A_B` шаблон `%A!_B%` с escape-символом `!` ищет само подчёркивание. Сначала экранируется сам `!`, затем специальные символы `LIKE` – `%` и `_`. [Jakarta Persistence 3.2 – CriteriaBuilder](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/criteria/CriteriaBuilder.html).
 
 **С Metamodel** (compile-time проверка полей):
 
@@ -1295,7 +1302,7 @@ predicates.add(cb.like(root.get(User_.name), namePattern, '!'));
 
 ## Q30. Что такое `NamedQuery`?
 
-**`@NamedQuery`** объявляет JPQL-запрос под именем. Имя доступно в пределах persistence unit, даже если аннотация стоит на конкретной сущности. Для именованного SQL-запроса есть `@NamedNativeQuery`. [Jakarta Persistence 3.2 — Named Queries](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html).
+**`@NamedQuery`** объявляет JPQL-запрос под именем. Имя доступно в пределах persistence unit, даже если аннотация стоит на конкретной сущности. Для именованного SQL-запроса есть `@NamedNativeQuery`. [Jakarta Persistence 3.2 – Named Queries](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html).
 
 ```java
 @Entity
@@ -1319,9 +1326,9 @@ User user = query.getSingleResultOrNull();
 
 В примере email уникален по ограничению БД, но пользователь с таким адресом может отсутствовать. При стандартных зависимостях Spring Boot 3.5 используется Jakarta Persistence 3.1 и Hibernate ORM 6.6. Для этого стека можно взять первый элемент `getResultList()` или вернуть `null` при пустом списке, сохранив ограничение уникальности. [Spring Boot 3.5, управляемые зависимости](https://docs.spring.io/spring-boot/3.5/appendix/dependency-versions/coordinates.html). В Jakarta Persistence 3.2 `getSingleResultOrNull()` возвращает `null`, если результат пуст. При нескольких результатах он выбрасывает `NonUniqueResultException`. Для запроса, который должен вернуть ровно одну запись, `getSingleResult()` дополнительно сигнализирует об отсутствии результата через `NoResultException`. [Jakarta Persistence 3.2, TypedQuery](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/TypedQuery.html).
 
-В Hibernate ORM 7.4 проверка именованных запросов при запуске фабрики включена по умолчанию. Её можно отключить через `hibernate.query.startup_check`. Именованный запрос удобно переиспользовать и проверять в одном месте. План исполнения в СУБД зависит от её настроек и условий выполнения. [Hibernate ORM 7.4 — QuerySettings](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/cfg/QuerySettings.html#QUERY_STARTUP_CHECKING).
+В Hibernate ORM 7.4 проверка именованных запросов при запуске фабрики включена по умолчанию. Её можно отключить через `hibernate.query.startup_check`. Именованный запрос удобно переиспользовать и проверять в одном месте. План исполнения в СУБД зависит от её настроек и условий выполнения. [Hibernate ORM 7.4 – QuerySettings](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/cfg/QuerySettings.html#QUERY_STARTUP_CHECKING).
 
-При стартовой проверке Hibernate разбирает именованный JPQL/HQL и сверяет его с моделью. Например, опечатка `u.emali` при наличии только атрибута `email` приведёт к ошибке при создании фабрики. Проверка проходит без выполнения запроса в СУБД. Ошибка в имени столбца в `@NamedNativeQuery` может обнаружиться при обращении к БД, поэтому такой запрос проверяют интеграционным тестом с целевой схемой. [Hibernate ORM 7.4 — проверка именованных запросов](https://github.com/hibernate/hibernate-orm/blob/7.4/hibernate-core/src/main/java/org/hibernate/query/internal/NamedObjectRepositoryImpl.java#L268).
+При стартовой проверке Hibernate разбирает именованный JPQL/HQL и сверяет его с моделью. Например, опечатка `u.emali` при наличии только атрибута `email` приведёт к ошибке при создании фабрики. Проверка проходит без выполнения запроса в СУБД. Ошибка в имени столбца в `@NamedNativeQuery` может обнаружиться при обращении к БД, поэтому такой запрос проверяют интеграционным тестом с целевой схемой. [Hibernate ORM 7.4 – проверка именованных запросов](https://github.com/hibernate/hibernate-orm/blob/7.4/hibernate-core/src/main/java/org/hibernate/query/internal/NamedObjectRepositoryImpl.java#L268).
 
 ## Q31. Поддерживает ли `Hibernate` нативные `SQL`-запросы?
 
@@ -1373,15 +1380,15 @@ List<?> rows = entityManager.createNativeQuery("""
 // DTO объявляется отдельно: public record UserOrderCount(String name, Long count) {}
 ```
 
-Порядок и типы колонок в `@ConstructorResult` соответствуют параметрам конструктора DTO. Для переносимого нативного SQL используйте плейсхолдер `?` и привязку через `setParameter(1, value)`. [Jakarta Persistence 3.2 — SQL Queries](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html).
+Порядок и типы колонок в `@ConstructorResult` соответствуют параметрам конструктора DTO. Для переносимого нативного SQL используйте плейсхолдер `?` и привязку через `setParameter(1, value)`. [Jakarta Persistence 3.2 – SQL Queries](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html).
 
 ### Когда нативный запрос видит изменения текущей транзакции
 
 Предположим, транзакция меняет статус управляемого заказа, а затем считает оплаченные заказы через нативный `SELECT COUNT(*)`. Пока изменение остаётся в контексте, SQL читает старый статус. Чтобы получить актуальный счётчик, в присоединённой к транзакции сессии можно вызвать `entityManager.flush()` перед запросом. После этого SQL видит запись текущей транзакции. Её по-прежнему можно откатить.
 
-В Hibernate 7.4 при `AUTO` способ синхронизации зависит от режима совместимости с JPA и известных Hibernate таблиц запроса. Если контекст присоединён к активной транзакции и таблицы запроса неизвестны, Hibernate 7.4 при `AUTO` делает flush, когда фабрика создана через JPA bootstrap. При нативном bootstrap в этом случае запрос выполняется без автоматического flush. Это различие определяется способом создания фабрики, поэтому один лишь вызов через `EntityManager` или `Session` не определяет поведение. Без активной транзакции или при неприсоединённом контексте провайдер не сбрасывает изменения в БД. [Hibernate ORM 7.4 — NativeQueryImpl](https://github.com/hibernate/hibernate-orm/blob/7.4/hibernate-core/src/main/java/org/hibernate/query/sql/internal/NativeQueryImpl.java#L672-L705), [Jakarta Persistence 3.2 — Queries and Flush Mode](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html#a4370). Для примера со счётчиком вызов `NativeQuery.addSynchronizedEntityClass(Order.class)` указывает Hibernate таблицы заказа. При `AUTO` Hibernate учитывает их, решая, нужен ли flush. Для запроса, который зависит и от других таблиц, нужно объявить и эти зависимости. [Hibernate ORM 7.4: NativeQuery](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/query/NativeQuery.html).
+В Hibernate 7.4 при `AUTO` способ синхронизации зависит от режима совместимости с JPA и известных Hibernate таблиц запроса. Если контекст присоединён к активной транзакции и таблицы запроса неизвестны, Hibernate 7.4 при `AUTO` делает flush, когда фабрика создана через JPA bootstrap. При нативном bootstrap в этом случае запрос выполняется без автоматического flush. Это различие определяется способом создания фабрики, поэтому один лишь вызов через `EntityManager` или `Session` не определяет поведение. Без активной транзакции или при неприсоединённом контексте провайдер не сбрасывает изменения в БД. [Hibernate ORM 7.4 – NativeQueryImpl](https://github.com/hibernate/hibernate-orm/blob/7.4/hibernate-core/src/main/java/org/hibernate/query/sql/internal/NativeQueryImpl.java#L672-L705), [Jakarta Persistence 3.2 – Queries and Flush Mode](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html#a4370). Для примера со счётчиком вызов `NativeQuery.addSynchronizedEntityClass(Order.class)` указывает Hibernate таблицы заказа. При `AUTO` Hibernate учитывает их, решая, нужен ли flush. Для запроса, который зависит и от других таблиц, нужно объявить и эти зависимости. [Hibernate ORM 7.4: NativeQuery](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/query/NativeQuery.html).
 
-Подробнее о SQL-оптимизации — в [вопросах по SQL](sql-interview.md).
+Подробнее о SQL-оптимизации – в [вопросах по SQL](sql-interview.md).
 
 ## Q32. Подвержен ли `Hibernate` `SQL Injection`?
 
@@ -1414,7 +1421,7 @@ entityManager.createNativeQuery("SELECT * FROM users WHERE name = ?")
              .setParameter(1, userInput);
 ```
 
-**Правило**: всегда используйте параметризованные запросы (`setParameter()`), никогда не конкатенируйте пользовательский ввод в HQL/SQL строку. Параметр передаёт значение. Для управляемой пользователем сортировки сопоставляйте внешний ключ сортировки с заранее определённым полем и направлением. [Jakarta Persistence 3.2 — Query Parameters](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html).
+**Правило**: всегда используйте параметризованные запросы (`setParameter()`), никогда не конкатенируйте пользовательский ввод в HQL/SQL строку. Параметр передаёт значение. Для управляемой пользователем сортировки сопоставляйте внешний ключ сортировки с заранее определённым полем и направлением. [Jakarta Persistence 3.2 – Query Parameters](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html).
 
 ## Q33. (!) Что такое `@Version` и оптимистичная блокировка?
 
@@ -1460,7 +1467,7 @@ public void changePrice(Long id, BigDecimal newPrice) {
 
 ## Q34. В чём разница между оптимистичной и пессимистичной блокировкой?
 
-Разница — в том, **когда согласуется конкурентное изменение**. При оптимистичной блокировке `@Version` чтение сущности не удерживает заранее блокировку строки; Hibernate проверяет версию при записи, например во время `flush`, в том числе перед коммитом. Для detached-сущности проверка может произойти и при `merge`. При пессимистичной `PESSIMISTIC_WRITE` провайдер запрашивает блокировку БД при чтении для изменения. В PostgreSQL это обычно `SELECT ... FOR UPDATE`: конкурентные записи и несовместимые блокировки ждут, но обычный MVCC `SELECT` не обязан ждать.
+Разница – в том, **когда согласуется конкурентное изменение**. При оптимистичной блокировке `@Version` чтение сущности не удерживает заранее блокировку строки; Hibernate проверяет версию при записи, например во время `flush`, в том числе перед коммитом. Для detached-сущности проверка может произойти и при `merge`. При пессимистичной `PESSIMISTIC_WRITE` провайдер запрашивает блокировку БД при чтении для изменения. В PostgreSQL это обычно `SELECT ... FOR UPDATE`: конкурентные записи и несовместимые блокировки ждут, но обычный MVCC `SELECT` не обязан ждать.
 
 У версионированной сущности можно явно запросить проверку при чтении. Например, внутри активной транзакции `find(Product.class, id, LockModeType.OPTIMISTIC)` требует проверки версии даже тогда, когда код только читает товар и меняет другую сущность. Провайдер может отложить проверку до коммита. Если нужно ещё и принудительно изменить версию товара без изменения его полей, используйте `OPTIMISTIC_FORCE_INCREMENT`. Это пометит прежнюю версию товара устаревшей для других транзакций. [Jakarta Persistence 3.2, режимы блокировок](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html#a2068).
 
@@ -1472,19 +1479,19 @@ public void changePrice(Long id, BigDecimal newPrice) {
 | Цена | Проверка версии и повтор всей операции при конфликте | Ожидание и более долгое удержание блокировки |
 
 ```java
-// Оптимистичная — @Version на сущности
+// Оптимистичная – @Version на сущности
 @Version
 private Integer version;
 
-// Пессимистичная — через JPA внутри активной транзакции
+// Пессимистичная – через JPA внутри активной транзакции
 Product product = entityManager.find(Product.class, id,
     LockModeType.PESSIMISTIC_WRITE); // для PostgreSQL обычно SELECT ... FOR UPDATE
 if (product != null && product.getStock() > 0) {
     product.setStock(product.getStock() - 1);
 }
-// Конкурентная запись может ждать; обычное MVCC-чтение — продолжиться.
+// Конкурентная запись может ждать; обычное MVCC-чтение – продолжиться.
 
-// Пессимистичная — через JPQL
+// Пессимистичная – через JPQL
 entityManager.createQuery("SELECT p FROM Product p WHERE p.id = :id")
     .setParameter("id", id)
     .setLockMode(LockModeType.PESSIMISTIC_WRITE)
@@ -1497,14 +1504,14 @@ entityManager.createQuery("SELECT p FROM Product p WHERE p.id = :id")
 
 Jakarta Persistence 3.2 различает последствия сбоя при захвате блокировки. При откате только SQL-оператора провайдер выбрасывает `LockTimeoutException` и не помечает транзакцию для отката. При сбое с откатом всей транзакции он выбрасывает `PessimisticLockException` и помечает транзакцию для отката. Настройка `jakarta.persistence.lock.timeout` задаёт подсказку, которую конкретные провайдер и БД могут не выполнить. [Jakarta Persistence 3.2, режимы блокировок](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html#a2068).
 
-Оптимистичный `UPDATE` тоже может ждать и участвовать в deadlock, если транзакции изменяют несколько строк в разном порядке. Пессимистичная блокировка не гарантирует успешного коммита: возможны timeout, deadlock и другие ошибки. Для обеих стратегий нужны короткие транзакции и обработка сбоя; при повторе заново читайте данные и проверяйте бизнес-условия. Универсального победителя по throughput или правила «финансы — значит пессимистичная» нет: измеряйте конкуренцию и цену повтора для конкретной операции. Оба подхода защищают отдельную сущность от перезаписи, но не заменяют проверку инварианта между несколькими строками (см. [Database Transactions Q14/Q40](database-transactions-interview.md)).
+Оптимистичный `UPDATE` тоже может ждать и участвовать в deadlock, если транзакции изменяют несколько строк в разном порядке. Пессимистичная блокировка не гарантирует успешного коммита: возможны timeout, deadlock и другие ошибки. Для обеих стратегий нужны короткие транзакции и обработка сбоя; при повторе заново читайте данные и проверяйте бизнес-условия. Универсального победителя по throughput или правила «финансы – значит пессимистичная» нет: измеряйте конкуренцию и цену повтора для конкретной операции. Оба подхода защищают отдельную сущность от перезаписи, но не заменяют проверку инварианта между несколькими строками (см. [Database Transactions Q14/Q40](database-transactions-interview.md)).
 
 ## Q35. Как работают транзакции в `Hibernate`?
 
-`Hibernate` поддерживает локальные транзакции через JDBC и транзакции под управлением JTA. JTA может координировать несколько ресурсов, но его применение не означает, что транзакция обязательно распределённая. Для Jakarta Persistence по умолчанию в Java SE выбирается `RESOURCE_LOCAL`, а в Jakarta EE — `JTA`. В Spring границу транзакции обычно задают через `@Transactional`. Для одной `EntityManagerFactory` подходит `JpaTransactionManager`. Он также позволяет включить JDBC-операции с тем же `DataSource`, если JDBC-код получает соединение через Spring и настроен подходящий `JpaDialect`. Для общей транзакции с несколькими независимыми ресурсами в модели JTA нужно настроить менеджер и участие каждого ресурса. [Spring, JpaTransactionManager](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/orm/jpa/JpaTransactionManager.html).
+`Hibernate` поддерживает локальные транзакции через JDBC и транзакции под управлением JTA. JTA может координировать несколько ресурсов, но его применение не означает, что транзакция обязательно распределённая. Для Jakarta Persistence по умолчанию в Java SE выбирается `RESOURCE_LOCAL`, а в Jakarta EE – `JTA`. В Spring границу транзакции обычно задают через `@Transactional`. Для одной `EntityManagerFactory` подходит `JpaTransactionManager`. Он также позволяет включить JDBC-операции с тем же `DataSource`, если JDBC-код получает соединение через Spring и настроен подходящий `JpaDialect`. Для общей транзакции с несколькими независимыми ресурсами в модели JTA нужно настроить менеджер и участие каждого ресурса. [Spring, JpaTransactionManager](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/orm/jpa/JpaTransactionManager.html).
 
 ```java
-// Локальная JDBC-транзакция — ручное управление
+// Локальная JDBC-транзакция – ручное управление
 try (Session session = sf.openSession()) {
     Transaction tx = session.beginTransaction();
     try {
@@ -1517,7 +1524,7 @@ try (Session session = sf.openSession()) {
     }
 }
 
-// С Spring — декларативное управление
+// С Spring – декларативное управление
 @Service
 @RequiredArgsConstructor
 public class UserService {
@@ -1530,9 +1537,9 @@ public class UserService {
 }
 ```
 
-По умолчанию Spring использует `REQUIRED`: метод присоединяется к существующей транзакции выбранного менеджера или открывает новую. Транзакцию фиксирует её владелец при успешном завершении; `RuntimeException` и `Error` по умолчанию вызывают откат, а checked-исключения — нет, если не переопределены правила отката. Например, можно задать `rollbackFor` для конкретного исключения или с Spring Framework 6.2 изменить общий режим на `ALL_EXCEPTIONS`. При стандартном proxy-режиме внутренний вызов метода того же объекта обходит `@Transactional` на вызываемом методе. `flush` отправляет изменения в БД, но сам по себе не фиксирует транзакцию. При обычном режиме `AUTO` Hibernate выполняет необходимый `flush` перед коммитом; отдельный `flush()` ради фиксации не нужен.
+По умолчанию Spring использует `REQUIRED`: метод присоединяется к существующей транзакции выбранного менеджера или открывает новую. Транзакцию фиксирует её владелец при успешном завершении; `RuntimeException` и `Error` по умолчанию вызывают откат, а checked-исключения – нет, если не переопределены правила отката. Например, можно задать `rollbackFor` для конкретного исключения или с Spring Framework 6.2 изменить общий режим на `ALL_EXCEPTIONS`. При стандартном proxy-режиме внутренний вызов метода того же объекта обходит `@Transactional` на вызываемом методе. `flush` отправляет изменения в БД, но сам по себе не фиксирует транзакцию. При обычном режиме `AUTO` Hibernate выполняет необходимый `flush` перед коммитом; отдельный `flush()` ради фиксации не нужен.
 
-**Уровень изоляции** в `@Transactional(isolation = Isolation.READ_COMMITTED)` применяется при открытии новой транзакции, если менеджер и БД поддерживают этот уровень. Если внешний сервис уже открыл `REPEATABLE_READ` и вызвал `createUsers` с `REQUIRED`, операции сохранят изоляцию внешней транзакции, даже если внутренний метод объявляет `READ_COMMITTED`. При включённом `validateExistingTransaction` менеджер Spring может отклонить такое несовпадение. [Spring, распространение транзакций](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html) · [Spring 6.2, @Transactional](https://docs.spring.io/spring-framework/reference/6.2/data-access/transaction/declarative/annotations.html). Подробнее — в [вопросах по архитектуре БД](database-architecture-interview.md).
+**Уровень изоляции** в `@Transactional(isolation = Isolation.READ_COMMITTED)` применяется при открытии новой транзакции, если менеджер и БД поддерживают этот уровень. Если внешний сервис уже открыл `REPEATABLE_READ` и вызвал `createUsers` с `REQUIRED`, операции сохранят изоляцию внешней транзакции, даже если внутренний метод объявляет `READ_COMMITTED`. При включённом `validateExistingTransaction` менеджер Spring может отклонить такое несовпадение. [Spring, распространение транзакций](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html) · [Spring 6.2, @Transactional](https://docs.spring.io/spring-framework/reference/6.2/data-access/transaction/declarative/annotations.html). Подробнее – в [вопросах по архитектуре БД](database-architecture-interview.md).
 
 ## Q36. (!) Что такое `Batch Processing` в `Hibernate`?
 
@@ -1587,7 +1594,7 @@ public void batchInsert(List<UserDto> dtos) {
 При `join fetch` коллекции одна корневая сущность может занять несколько строк SQL. Например, при выборке страницы заказов вместе с позициями лимит в десять строк соединения мог бы вернуть меньше десяти заказов и обрезать позиции последнего. В Hibernate 6 и 7.0–7.3 такой запрос с пагинацией ограничивается в JVM после чтения результата. Hibernate 7.4 может применить пагинацию в БД, если диалект поддерживает лимит и смещение в подзапросах. Настройка `hibernate.query.fail_on_pagination_over_collection_fetch=true` заставляет Hibernate выбросить исключение, если лимит пришлось бы применить в памяти. [Hibernate ORM 7.4: Limits and Fetch Joins](https://docs.hibernate.org/orm/7.4/whats-new/#limits-and-fetch-joins) · [Hibernate ORM 7.4: QuerySettings](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/cfg/QuerySettings.html#FAIL_ON_PAGINATION_OVER_COLLECTION_FETCH).
 
 ```java
-// setMaxResults — получить первые 10 записей
+// setMaxResults – получить первые 10 записей
 List<User> top10 = entityManager.createQuery("SELECT u FROM User u ORDER BY u.rating DESC, u.id", User.class)
     .setMaxResults(10)
     .getResultList();
@@ -1629,7 +1636,7 @@ public class Country {
 
 Область аннотации меняет поведение. Для обычного атрибута изменяемой сущности `@Immutable` исключает этот атрибут из dirty checking. Для коллекции, на которой явно стоит `@Immutable`, добавление или удаление элемента приводит к `HibernateException` при синхронизации. Например, изменение имени загруженного `Country` останется в памяти, а добавление элемента в отдельно помеченную неизменяемую коллекцию приведёт к ошибке при `flush()`. [Hibernate ORM 7.4, @Immutable](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/annotations/Immutable.html).
 
-**Применение**: справочники и исторические данные, которые действительно не обновляются после создания. Пропуск dirty checking уменьшает работу при `flush` и объём хранимого состояния. Если для такой сущности настроен провайдер L2 cache, `READ_ONLY` — подходящая стратегия; одна аннотация `@Cache` не подключает провайдера и не делает данные неизменяемыми вне Hibernate.
+**Применение**: справочники и исторические данные, которые действительно не обновляются после создания. Пропуск dirty checking уменьшает работу при `flush` и объём хранимого состояния. Если для такой сущности настроен провайдер L2 cache, `READ_ONLY` – подходящая стратегия; одна аннотация `@Cache` не подключает провайдера и не делает данные неизменяемыми вне Hibernate.
 
 `merge(detached)` не является проигнорированным вызовом: он возвращает managed-экземпляр по общему контракту `merge` (см. Q9). Но изменение уже существующей `@Immutable` сущности через него не сохраняется обычным dirty checking. Новую сущность можно вставить. `Session.update()` удалён в Hibernate 7.0, поэтому совет вызывать его здесь устарел.
 
@@ -1640,7 +1647,10 @@ public class Country {
 `Hibernate Statistics` собирает счётчики по всем сессиям одной `SessionFactory`: выполнение запросов, загрузки сущностей, операции с L2 cache и время запросов. Сбор по умолчанию выключен; его включают для диагностики или наблюдения за выбранными метриками.
 
 ```yaml
-# Включение статистики
+# Hibernate ORM 6.6, Spring Boot 3.5. Одна изолированная SessionFactory.
+# За интервал без сбросов L2 сущностей и коллекций дал 8 попаданий
+# и 2 промаха. Долю считаем среди всех этих обращений за интервал.
+# Во втором интервале оба прироста равны нулю.
 spring:
   jpa:
     properties:
@@ -1665,7 +1675,9 @@ if (hits + misses > 0) {
 
 `getQueryExecutionCount()` считает исполнения запросов, учтённые Hibernate; это **не число всех SQL statement**. Для расследования N+1 сопоставляйте счётчики запросов, загрузок сущностей (`getEntityFetchCount()`) и подготовленных statement (`getPrepareStatementCount()`) с конкретной операцией и SQL-логом. Один подготовленный JDBC statement можно использовать для нескольких операций, например при batching. Чтобы измерить одну операцию, сравните значения счётчиков до и после неё на изолированной фабрике и сверьте разницу с SQL. На общей фабрике в этот интервал могут попасть действия других сессий. Для ленивых коллекций дополнительно смотрите `getCollectionFetchCount()`. Например, в изолированном тесте с холодным кэшем загрузка 20 заказов и обход каждой коллекции позиций могут дать один SELECT заказов и 20 однотипных SELECT позиций. Сравните SQL до и после изменения плана загрузки при одинаковых данных.
 
-Показанный hit ratio охватывает L2 cache сущностей и коллекций. Для кэша результатов запросов есть отдельные `getQueryCacheHitCount()` и `getQueryCacheMissCount()`, а для кэша соответствий натуральных ключей — `getNaturalIdCacheHitCount()` и `getNaturalIdCacheMissCount()`. Для выбранного кэша долю попаданий считайте как `hits / (hits + misses)` при ненулевом знаменателе. [Hibernate ORM 7.4, реализация счётчиков](https://github.com/hibernate/hibernate-orm/blob/7.4/hibernate-core/src/main/java/org/hibernate/stat/internal/StatisticsImpl.java). `stats.clear()` сбрасывает общую статистику `SessionFactory`, поэтому его не вызывают посреди постоянного мониторинга.
+Пример кода считает долю с начала сбора или последнего сброса. Для отдельных интервалов возьмите разности показаний на концах каждого интервала. В первом доля равна `8 / (8 + 2) = 80%`. Во втором нет наблюдений, поэтому доля не определена. Нулевую долю дали бы, например, два промаха без попаданий.
+
+Показанный hit ratio охватывает L2 cache сущностей и коллекций. Для кэша результатов запросов есть отдельные `getQueryCacheHitCount()` и `getQueryCacheMissCount()`, а для кэша соответствий натуральных ключей – `getNaturalIdCacheHitCount()` и `getNaturalIdCacheMissCount()`. Для выбранного кэша долю попаданий считайте как `hits / (hits + misses)` при ненулевом знаменателе. [Hibernate ORM 7.4, реализация счётчиков](https://github.com/hibernate/hibernate-orm/blob/7.4/hibernate-core/src/main/java/org/hibernate/stat/internal/StatisticsImpl.java). `stats.clear()` сбрасывает общую статистику `SessionFactory`, поэтому его не вызывают посреди постоянного мониторинга.
 
 Сбор статистики добавляет работу приложению: в production включайте его осознанно и измеряйте накладные расходы. В Spring Boot 3.5 при наличии `org.hibernate.orm:hibernate-micrometer` автоконфигурация Micrometer регистрирует метрики каждой доступной Hibernate `EntityManagerFactory` с включённой статистикой. Метрики различаются тегом с именем фабрики, производным от имени бина. Для отправки в систему мониторинга настройте соответствующий реестр или endpoint сбора. [Hibernate 7.4 Statistics](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/stat/Statistics.html), [Spring Boot 3.5 Hibernate Metrics](https://docs.spring.io/spring-boot/3.5/reference/actuator/metrics.html#actuator.metrics.supported.hibernate).
 
@@ -1699,11 +1711,11 @@ spring:
 ```
 
 **`ddl-auto` значения**:
-- `none` — Hibernate не создаёт, не меняет и не проверяет схему; миграции выполняют отдельно.
-- `validate` — Hibernate проверяет соответствие маппинга существующей схеме и не меняет её.
-- `update` — Hibernate пытается изменить схему; для контролируемых миграций production его обычно не используют.
-- `create` — создаёт схему заново; существующие данные могут быть потеряны.
-- `create-drop` — создаёт схему при старте и удаляет при закрытии фабрики; подходит для изолированных тестов.
+- `none` – Hibernate не создаёт, не меняет и не проверяет схему; миграции выполняют отдельно.
+- `validate` – Hibernate проверяет соответствие маппинга существующей схеме и не меняет её.
+- `update` – Hibernate пытается изменить схему; для контролируемых миграций production его обычно не используют.
+- `create` – создаёт схему заново; существующие данные могут быть потеряны.
+- `create-drop` – создаёт схему при старте и удаляет при закрытии фабрики; подходит для изолированных тестов.
 
 При стандартной автоконфигурации Spring Boot 3.5 выбирает `create-drop` для встроенной БД, если её схемой не управляет Flyway или Liquibase. В остальных случаях по умолчанию действует `none`. В примере миграции создают схему, а `validate` проверяет маппинг при создании фабрики. Если Flyway оставил таблицу без колонки, которую ожидает Hibernate, `validate` останавливает создание фабрики. С `none` проверка при запуске пропускается, и расхождение может проявиться при выполнении SQL.
 
@@ -1711,11 +1723,11 @@ spring:
 
 `hibernate.default_batch_fetch_size` задаёт глобальный размер пакетной загрузки ещё не загруженных сущностей и коллекций по ID, аналогично применению `@BatchSize` на отдельных маппингах. Он не включает JDBC batching `INSERT`/`UPDATE`: за него отвечает `hibernate.jdbc.batch_size` (см. Q36). Эффект обоих параметров нужно проверить на запросах конкретного приложения. [Spring Boot: инициализация БД](https://docs.spring.io/spring-boot/3.5/how-to/data-initialization.html), [Свойства JPA в Boot 3.5](https://docs.spring.io/spring-boot/3.5/how-to/data-access.html#howto.data-access.jpa-properties), [Условия автонастройки Open EntityManager in View](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/autoconfigure/orm/jpa/JpaBaseConfiguration.JpaWebConfiguration.html), [Hibernate 7.4 `Session` API](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/Session.html).
 
-Подробнее о конфигурации — в [вопросах по Spring Boot](../frameworks/spring/spring-boot-interview.md).
+Подробнее о конфигурации – в [вопросах по Spring Boot](../frameworks/spring/spring-boot-interview.md).
 
 ## Q41. В чём разница между `getCurrentSession()` и `openSession()`?
 
-`getCurrentSession()` возвращает `Session` из настроенного **текущего контекста**. Что значит «текущая» и кто закрывает сессию, задаёт реализация `CurrentSessionContext`: Hibernate поддерживает контекст JTA-транзакции, потока и внешний managed-контекст. `openSession()` создаёт новую `Session` с отдельным persistence context; её жизненным циклом управляет вызывающий код. Открытие сессии само по себе не начинает отдельную транзакцию. Момент получения JDBC-соединения зависит от режима его использования. В Hibernate 7.4 при стандартном режиме для `RESOURCE_LOCAL` вызов `beginTransaction()` обычно уже берёт соединение из пула, чтобы отключить auto-commit. Если поставщик гарантирует `autoCommit=false` для каждого выданного соединения, настройка `hibernate.connection.provider_disables_autocommit=true` позволяет отложить получение соединения до первого обращения к JDBC. Этот флаг сообщает Hibernate о гарантии поставщика, а состояние соединения задаёт сам поставщик. [Hibernate 7.4 — управление JDBC-соединениями](https://docs.hibernate.org/orm/7.4/userguide/html_single/#transactions-connection-handling).
+`getCurrentSession()` возвращает `Session` из настроенного **текущего контекста**. Что значит «текущая» и кто закрывает сессию, задаёт реализация `CurrentSessionContext`: Hibernate поддерживает контекст JTA-транзакции, потока и внешний managed-контекст. `openSession()` создаёт новую `Session` с отдельным persistence context; её жизненным циклом управляет вызывающий код. Открытие сессии само по себе не начинает отдельную транзакцию. Момент получения JDBC-соединения зависит от режима его использования. В Hibernate 7.4 при стандартном режиме для `RESOURCE_LOCAL` вызов `beginTransaction()` обычно уже берёт соединение из пула, чтобы отключить auto-commit. Если поставщик гарантирует `autoCommit=false` для каждого выданного соединения, настройка `hibernate.connection.provider_disables_autocommit=true` позволяет отложить получение соединения до первого обращения к JDBC. Этот флаг сообщает Hibernate о гарантии поставщика, а состояние соединения задаёт сам поставщик. [Hibernate 7.4 – управление JDBC-соединениями](https://docs.hibernate.org/orm/7.4/userguide/html_single/#transactions-connection-handling).
 
 В нативной конфигурации эту область задаёт свойство `hibernate.current_session_context_class`. Например, `hibernate.current_session_context_class=thread` выбирает `ThreadLocalSessionContext`. Допустимы также `jta`, `managed` и имя собственного класса. Если Hibernate не настроил ни один контекст, вызов `getCurrentSession()` выбросит `HibernateException`. В той же конфигурации `openSession()` по-прежнему позволяет явно открыть сессию. [Настройка контекста в Hibernate 7.4](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/cfg/AvailableSettings.html#CURRENT_SESSION_CONTEXT_CLASS), [реализация SessionFactory](https://github.com/hibernate/hibernate-orm/blob/7.4/hibernate-core/src/main/java/org/hibernate/internal/SessionFactoryImpl.java).
 
@@ -1728,10 +1740,14 @@ spring:
 | Применение | Когда приложение настроило контекст текущей сессии | Когда код явно управляет новой сессией |
 
 ```java
-// Внутри активной JTA-транзакции при использовании JTASessionContext.
-// Контекст повторно возвращает ту же сессию для этой транзакции.
+// Hibernate ORM 7.4, штатный JTASessionContext, одна активная
+// JTA-транзакция и одна фабрика. После вызовов транзакция завершается.
 Session current = sf.getCurrentSession();
+Session second = sf.getCurrentSession();
+Session other = sf.openSession();
 ```
+
+Здесь `current == second`, поскольку обе ссылки получены в одной JTA-транзакции. При её завершении штатный контекст закрывает эту сессию. Вызов `openSession()` создаёт отдельный контекст. За закрытие `other` отвечает вызывающий код, даже если сессия участвует в той же транзакции. Для наглядности ниже показан отдельный случай с локальной транзакцией и `try` с ресурсами. [JTASessionContext в Hibernate 7.4](https://github.com/hibernate/hibernate-orm/blob/7.4/hibernate-core/src/main/java/org/hibernate/context/internal/JTASessionContext.java).
 
 ```java
 
@@ -1756,7 +1772,7 @@ try (Session session = sf.openSession()) {
 
 ## Q42. Что такое `Hibernate Dialect`?
 
-**Dialect** — класс, который сообщает `Hibernate` особенности конкретной СУБД: синтаксис SQL, поддерживаемые типы данных, функции, пагинацию и т.д.
+**Dialect** – класс, который сообщает `Hibernate` особенности конкретной СУБД: синтаксис SQL, поддерживаемые типы данных, функции, пагинацию и т.д.
 
 | СУБД | Dialect |
 |------|---------|
@@ -1790,9 +1806,9 @@ jakarta.persistence.schema-generation.create-source=metadata
 jakarta.persistence.schema-generation.scripts.create-target=file:/tmp/hibernate-schema.sql
 ```
 
-При запуске Hibernate запишет команды создания в файл, если каталог доступен для записи. `database.action=none` отключает действия со схемой на сервере. Такой экспорт позволяет проверить сгенерированный DDL. Чтобы проверить соответствие уже развёрнутой схемы маппингам, нужна отдельная проверка `validate` с подключением к этой базе. [Hibernate ORM 7.4 — настройки генерации схемы](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/cfg/SchemaToolingSettings.html).
+При запуске Hibernate запишет команды создания в файл, если каталог доступен для записи. `database.action=none` отключает действия со схемой на сервере. Такой экспорт позволяет проверить сгенерированный DDL. Чтобы проверить соответствие уже развёрнутой схемы маппингам, нужна отдельная проверка `validate` с подключением к этой базе. [Hibernate ORM 7.4 – настройки генерации схемы](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/cfg/SchemaToolingSettings.html).
 
-[Hibernate ORM 7.4 — Dialects](https://docs.hibernate.org/orm/7.4/dialect/), [JdbcSettings](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/cfg/JdbcSettings.html#DIALECT), [запуск без JDBC-метаданных](https://docs.hibernate.org/orm/7.4/introduction/html_single/).
+[Hibernate ORM 7.4 – Dialects](https://docs.hibernate.org/orm/7.4/dialect/), [JdbcSettings](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/cfg/JdbcSettings.html#DIALECT), [запуск без JDBC-метаданных](https://docs.hibernate.org/orm/7.4/introduction/html_single/).
 
 
 ## Q43. (!) Что такое `Open-in-View` антипаттерн и как его избежать?
@@ -1821,7 +1837,7 @@ Spring Boot 3.5, PostgreSQL. OSIV включён.
 ```
 
 
-**Open-in-View** (`OSIV` — Open Session In View) оставляет `Hibernate Session` или JPA `EntityManager` открытым на время обработки web-запроса, включая слой представления. Это позволяет лениво загрузить связь после завершения сервисной транзакции. В Spring Boot 3.5 автоконфигурация JPA регистрирует `OpenEntityManagerInViewInterceptor` по умолчанию для Servlet-приложения со Spring MVC, если свойство `spring.jpa.open-in-view` не отключено и приложение не зарегистрировало собственный фильтр или интерцептор OSIV. В API запросы к БД тогда могут выполняться во время сериализации или маппинга ответа.
+**Open-in-View** (`OSIV` – Open Session In View) оставляет `Hibernate Session` или JPA `EntityManager` открытым на время обработки web-запроса, включая слой представления. Это позволяет лениво загрузить связь после завершения сервисной транзакции. В Spring Boot 3.5 автоконфигурация JPA регистрирует `OpenEntityManagerInViewInterceptor` по умолчанию для Servlet-приложения со Spring MVC, если свойство `spring.jpa.open-in-view` не отключено и приложение не зарегистрировало собственный фильтр или интерцептор OSIV. В API запросы к БД тогда могут выполняться во время сериализации или маппинга ответа.
 
 **Проблемы OSIV:**
 
@@ -1833,13 +1849,13 @@ graph LR
     Repository -->|"query"| DB[(Database)]
     Service --> Controller
     Controller --> View[View / Serializer]
-    View -->|"lazy load — доп. запросы!"| DB
+    View -->|"lazy load – доп. запросы!"| DB
     View --> Response[HTTP Response]
 
     style DB fill:#f99
 ```
 
-Тот же поток как схема (нижняя стрелка к БД из View — и есть проблема OSIV):
+Тот же поток как схема (нижняя стрелка к БД из View – и есть проблема OSIV):
 
 ```
   HTTP Request ──▶ Controller ──▶ Service ──▶ Repository
@@ -1850,15 +1866,15 @@ graph LR
               View / Serializer            ┌──────────────┐
                   │     ▲                  │   Database   │
                   │     └─────────────────▶│              │
-                  │   lazy load — доп.     └──────────────┘
+                  │   lazy load – доп.     └──────────────┘
                   │   запросы! (проблема OSIV)
                   ▼
              HTTP Response
 ```
 
-1. **Скрытые запросы к БД в web-слое** — lazy-загрузка может произойти после завершения сервисной транзакции.
-2. **Долгоживущий persistence context** — `EntityManager` остаётся открытым до завершения обработки запроса; JDBC-соединение при этом не обязательно удерживается всё время. Его получение и освобождение зависят от транзакций и режима управления соединением.
-3. **Непредсказуемое число запросов** — оно зависит от того, какие связи читает mapper, view или сериализатор.
+1. **Скрытые запросы к БД в web-слое** – lazy-загрузка может произойти после завершения сервисной транзакции.
+2. **Долгоживущий persistence context** – `EntityManager` остаётся открытым до завершения обработки запроса; JDBC-соединение при этом не обязательно удерживается всё время. Его получение и освобождение зависят от транзакций и режима управления соединением.
+3. **Непредсказуемое число запросов** – оно зависит от того, какие связи читает mapper, view или сериализатор.
 
 **Разбор.** Если имя сериализуется из уже загруженного поля без обновления сущности, в ответе может оказаться старое имя вместе с новым заказом. Коллекция в этом сценарии читается отдельным `SELECT` после commit запроса B. Открытый `EntityManager` сохраняет контекст объектов, но сам по себе не задаёт единый снимок БД для HTTP-ответа.
 
@@ -1883,7 +1899,7 @@ spring:
 
 После отключения `LazyInitializationException` возможен, если код обращается к **ещё не загруженной** связи у сущности, уже отсоединённой от закрытой `Session`. Само завершение транзакции не является условием этого исключения: важна доступность открытой сессии и состояние связи. Подготовьте нужные данные внутри сервисной границы через fetch join, entity graph или DTO-проекцию. Выбор `open-in-view=false` зависит от архитектуры приложения, а не только от окружения production.
 
-**Для API — загружать нужные данные в сервисе:**
+**Для API – загружать нужные данные в сервисе:**
 
 ```java
 // ❌ OSIV-зависимый код
@@ -1908,7 +1924,7 @@ public class UserService {
 Optional<User> findByIdWithOrders(@Param("id") Long id);
 ```
 
-**Альтернатива — DTO Projection на уровне запроса:**
+**Альтернатива – DTO Projection на уровне запроса:**
 
 ```java
 @Transactional(readOnly = true)
@@ -1926,7 +1942,7 @@ Optional<UserSummaryDto> findUserSummaryById(@Param("id") Long id);
 
 ## Q44. Что такое `Hibernate Envers` и как организовать аудит изменений?
 
-**Hibernate Envers** — модуль истории для сущностей, помеченных `@Audited`. При обычных операциях Hibernate над такой сущностью Envers записывает ревизии добавления, изменения и удаления в отдельную audit-таблицу. При обычной работе одна транзакция с аудируемыми изменениями получает общую ревизию для всех затронутых сущностей. Например, если в транзакции изменили цены двух товаров, их audit-строки ссылаются на один номер ревизии. Если транзакцию откатили, её audit-записи тоже откатываются. Несколько изменений поля до фиксации могут отразиться в одной версии. [Hibernate ORM 7.4: Envers](https://docs.hibernate.org/orm/7.4/userguide/html_single/#envers).
+**Hibernate Envers** – модуль истории для сущностей, помеченных `@Audited`. При обычных операциях Hibernate над такой сущностью Envers записывает ревизии добавления, изменения и удаления в отдельную audit-таблицу. При обычной работе одна транзакция с аудируемыми изменениями получает общую ревизию для всех затронутых сущностей. Например, если в транзакции изменили цены двух товаров, их audit-строки ссылаются на один номер ревизии. Если транзакцию откатили, её audit-записи тоже откатываются. Несколько изменений поля до фиксации могут отразиться в одной версии. [Hibernate ORM 7.4: Envers](https://docs.hibernate.org/orm/7.4/userguide/html_single/#envers).
 
 **Граница аудита.** Envers опирается на события изменения отдельных сущностей. Массовые `UPDATE` и `DELETE` в JPQL/HQL или Criteria, а также прямой SQL обходят эти события. Например, массовое снижение цены через `UPDATE Product p SET p.price = p.price * 0.9` изменит строки в БД, но само по себе не создаст ревизии цен в `products_AUD`. Если история Envers должна включать эту операцию, обновляйте управляемые `Product` и сохраняйте изменения через обычный flush. [Hibernate ORM 7.4: границы аудита Envers](https://docs.hibernate.org/orm/7.4/userguide/html_single/#envers-basics), [Jakarta Persistence 3.2: массовое обновление и удаление](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html#a5636).
 
@@ -1991,7 +2007,7 @@ public class AuditRevisionListener implements RevisionListener {
 }
 ```
 
-В Hibernate 7.4 `DefaultRevisionEntity` — `final`; для пользовательской revision-сущности наследуют `RevisionMapping`, который уже содержит номер и timestamp. `RevisionListener` должен иметь конструктор без аргументов. Пример берёт пользователя из контекста того потока, в котором Envers создаёт ревизию. В фоновой задаче инициатора операции передают отдельно, если его нужно сохранить для аудита. Значение `system` здесь означает отсутствие установленного пользователя. Timestamp фиксирует создание ревизии и сам по себе не задаёт порядок фиксации параллельных транзакций. [RevisionListener](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/envers/RevisionListener.html), [RevisionTimestamp](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/envers/RevisionTimestamp.html).
+В Hibernate 7.4 `DefaultRevisionEntity` – `final`; для пользовательской revision-сущности наследуют `RevisionMapping`, который уже содержит номер и timestamp. `RevisionListener` должен иметь конструктор без аргументов. Пример берёт пользователя из контекста того потока, в котором Envers создаёт ревизию. В фоновой задаче инициатора операции передают отдельно, если его нужно сохранить для аудита. Значение `system` здесь означает отсутствие установленного пользователя. Timestamp фиксирует создание ревизии и сам по себе не задаёт порядок фиксации параллельных транзакций. [RevisionListener](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/envers/RevisionListener.html), [RevisionTimestamp](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/envers/RevisionTimestamp.html).
 
 **Чтение истории через AuditReader:**
 
@@ -2050,13 +2066,13 @@ public interface UserRepository extends JpaRepository<User, Long> {
 
 Spring Data знает поля закрытой проекции и может ограничить выборку полями корневой сущности. `@Value` со SpEL превращает её в открытую: выражение может обратиться к любому полю `target`, поэтому такой оптимизации нет. Вложенные свойства могут привести к загрузке всего связанного объекта через join. Виды проекций подробнее разобраны в [Spring Data JPA Q13](../frameworks/spring/spring-data-jpa-interview.md#q13--что-такое-projections-и-какие-виды-бывают).
 
-Для списка сотрудников отдела при прямом маппинге `departmentId` на `department_id` ожидаемая форма запроса — `SELECT id, first_name, last_name FROM users WHERE department_id = ?`. `getFullName()` вычисляется в Java из уже выбранных полей. Если добавить вложенную проекцию отдела с путём `getDepartment().getName()`, SQL может выбрать всю связанную сущность. Когда нужны ровно имя сотрудника и имя отдела, задайте оба скалярных поля явно в DTO-запросе с `JOIN`.
+Для списка сотрудников отдела при прямом маппинге `departmentId` на `department_id` ожидаемая форма запроса – `SELECT id, first_name, last_name FROM users WHERE department_id = ?`. `getFullName()` вычисляется в Java из уже выбранных полей. Если добавить вложенную проекцию отдела с путём `getDepartment().getName()`, SQL может выбрать всю связанную сущность. Когда нужны ровно имя сотрудника и имя отдела, задайте оба скалярных поля явно в DTO-запросе с `JOIN`.
 
-Если у `User` есть и скалярное свойство `departmentId`, и связь `department` с идентификатором `id`, Spring Data сначала находит прямое совпадение `departmentId`. Поэтому `findByDepartmentId(42L)` фильтрует по скалярному свойству. Чтобы явно пройти по связи и фильтровать по `department.id`, объявите `List<UserSummary> findByDepartment_Id(Long departmentId)`. В обоих случаях `UserSummary` задаёт форму результата, а имя метода задаёт условие поиска. [Spring Data JPA — разбор пути свойства](https://docs.spring.io/spring-data/jpa/reference/repositories/query-methods-details.html#repositories.query-methods.query-property-expressions).
+Если у `User` есть и скалярное свойство `departmentId`, и связь `department` с идентификатором `id`, Spring Data сначала находит прямое совпадение `departmentId`. Поэтому `findByDepartmentId(42L)` фильтрует по скалярному свойству. Чтобы явно пройти по связи и фильтровать по `department.id`, объявите `List<UserSummary> findByDepartment_Id(Long departmentId)`. В обоих случаях `UserSummary` задаёт форму результата, а имя метода задаёт условие поиска. [Spring Data JPA – разбор пути свойства](https://docs.spring.io/spring-data/jpa/reference/repositories/query-methods-details.html#repositories.query-methods.query-property-expressions).
 
 Если идентификатор сущности называется `id`, объявите отдельный метод `Optional<UserSummary> findProjectedById(Long id)`. Унаследованный `findById(Long)` выполняет базовый CRUD-поиск по идентификатору и возвращает `Optional<User>`.
 
-Предположим, у `User` ключ помечен `@Id` и называется `pk`, а отдельное поле `id` содержит внешний номер. Тогда `findById(42L)` ищет по `pk`, а производный `findProjectedById(42L)` — по внешнему номеру `id`. Для проекции по первичному ключу объявите `findProjectedByPk(Long pk)`. В этом варианте интерфейс проекции должен объявить `getPk()`, если результату нужен первичный ключ. [Spring Data JPA — зарезервированные имена методов](https://docs.spring.io/spring-data/jpa/reference/repositories/query-methods-details.html#repositories.query-methods.reserved), [проекции](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html).
+Предположим, у `User` ключ помечен `@Id` и называется `pk`, а отдельное поле `id` содержит внешний номер. Тогда `findById(42L)` ищет по `pk`, а производный `findProjectedById(42L)` – по внешнему номеру `id`. Для проекции по первичному ключу объявите `findProjectedByPk(Long pk)`. В этом варианте интерфейс проекции должен объявить `getPk()`, если результату нужен первичный ключ. [Spring Data JPA – зарезервированные имена методов](https://docs.spring.io/spring-data/jpa/reference/repositories/query-methods-details.html#repositories.query-methods.reserved), [проекции](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html).
 
 **2. JPQL-конструктор для DTO с агрегатами:**
 
@@ -2074,7 +2090,7 @@ public record OrderStats(String categoryName, Long count, BigDecimal totalRevenu
 List<OrderStats> findOrderStats(@Param("from") LocalDateTime from);
 ```
 
-`SELECT new` создаёт DTO через подходящий конструктор; типы аргументов должны совпадать с его параметрами. Здесь `categoryName` — строковое поле, а `amount` — `BigDecimal`. `COUNT(o)` возвращает `Long` и считает все заказы в группе. `SUM(o.amount)` возвращает `BigDecimal` и пропускает `null`. Если в категории три заказа с суммами 100, 200 и `null`, DTO получит `count = 3` и `totalRevenue = 300`. Если у всех заказов в группе сумма `null`, итоговая сумма тоже будет `null`. Категория без заказов, прошедших фильтр, в этом запросе не образует группу. DTO не становится управляемой Entity. [Jakarta Persistence 3.2, §4.9.5](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html#aggregate-functions-in-the-select-clause).
+`SELECT new` создаёт DTO через подходящий конструктор; типы аргументов должны совпадать с его параметрами. Здесь `categoryName` – строковое поле, а `amount` – `BigDecimal`. `COUNT(o)` возвращает `Long` и считает все заказы в группе. `SUM(o.amount)` возвращает `BigDecimal` и пропускает `null`. Если в категории три заказа с суммами 100, 200 и `null`, DTO получит `count = 3` и `totalRevenue = 300`. Если у всех заказов в группе сумма `null`, итоговая сумма тоже будет `null`. Категория без заказов, прошедших фильтр, в этом запросе не образует группу. DTO не становится управляемой Entity. [Jakarta Persistence 3.2, §4.9.5](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html#aggregate-functions-in-the-select-clause).
 
 
 **Граница оптимизации.** Конструктор DTO можно вызвать и с сущностью в аргументе. Например, `SELECT new com.example.dto.UserCard(u, d.name) FROM User u JOIN u.department d` передаёт в DTO управляемый `User` в текущем persistence context. Сам DTO остаётся обычным объектом. Если экрану нужны только ID и имя сотрудника, передайте `u.id` и `u.firstName`: эти аргументы не требуют возвращать управляемый `User`. Для `Tuple` также важно, выбраны ли отдельные поля или целая сущность. [Jakarta Persistence 3.2: выражения конструктора](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html#constructor-expressions-in-the-select-clause).
@@ -2099,9 +2115,9 @@ results.forEach(t -> {
 });
 ```
 
-В Jakarta Persistence 3.2 `multiselect` помечен deprecated; `select(cb.tuple(...))` явно задаёт состав результата. Для native SQL с несовпадающими типами или порядком колонок используйте `@SqlResultSetMapping`/`@ConstructorResult`, а не полагайтесь на случайное совпадение конструктора. Выбирайте Entity, когда нужна управляемая сущность и её изменение; проекцию — когда достаточно результата чтения. Сравнивайте фактический SQL и время на своей нагрузке.
+В Jakarta Persistence 3.2 `multiselect` помечен deprecated; `select(cb.tuple(...))` явно задаёт состав результата. Для native SQL с несовпадающими типами или порядком колонок используйте `@SqlResultSetMapping`/`@ConstructorResult`, а не полагайтесь на случайное совпадение конструктора. Выбирайте Entity, когда нужна управляемая сущность и её изменение; проекцию – когда достаточно результата чтения. Сравнивайте фактический SQL и время на своей нагрузке.
 
-Источники: [Spring Data JPA — Projections](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html), [Jakarta Persistence 3.2 — CriteriaQuery](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/criteria/criteriaquery), [Hibernate ORM — User Guide](https://docs.hibernate.org/stable/core/userguide/html_single/).
+Источники: [Spring Data JPA – Projections](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html), [Jakarta Persistence 3.2 – CriteriaQuery](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/criteria/criteriaquery), [Hibernate ORM – User Guide](https://docs.hibernate.org/stable/core/userguide/html_single/).
 
 ## Q46. Что такое `StatelessSession` и когда его использовать?
 
@@ -2147,7 +2163,7 @@ try (StatelessSession session = sessionFactory.openStatelessSession()) {
 
 Обычная `Session` с периодическими `flush()`/`clear()` тоже остаётся вариантом. Выбор делайте по требованиям к каскадам, связям, кэшу и замерам на своей нагрузке. Отсутствие L1 не защищает от переполнения памяти, если весь вход уже собран в `List`.
 
-Источники: [Hibernate ORM 7.4 — StatelessSession](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/StatelessSession.html), [Hibernate ORM 7.0 — What's New](https://docs.hibernate.org/orm/7.0/whats-new/).
+Источники: [Hibernate ORM 7.4 – StatelessSession](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/StatelessSession.html), [Hibernate ORM 7.0 – What's New](https://docs.hibernate.org/orm/7.0/whats-new/).
 
 ## Q47. (!) Какие типичные ошибки производительности в `Hibernate`?
 
@@ -2172,9 +2188,9 @@ userRepository.findWithTwoCollections(42L);
 
 Сначала измерьте число SQL-запросов, объём результата, план выполнения и время обработки. Частые причины различаются: лишние обращения к БД, слишком широкий результат, неудачная загрузка связей и отсутствие пакетной записи.
 
-**1. N+1 при обходе связей.** Загрузка списка, а затем обращение к ленивой связи для каждого элемента может дать дополнительный запрос на элемент. Когда связь нужна всему списку, рассмотрите один `join fetch` для подходящей связи, entity graph или batch/subselect fetching. Сверьте SQL: выбор зависит от числа корневых строк и мощности коллекций. Подробнее — [Q20](#q20--что-такое-проблема-n1) и [Q21](#q21--как-решить-проблему-n1).
+**1. N+1 при обходе связей.** Загрузка списка, а затем обращение к ленивой связи для каждого элемента может дать дополнительный запрос на элемент. Когда связь нужна всему списку, рассмотрите один `join fetch` для подходящей связи, entity graph или batch/subselect fetching. Сверьте SQL: выбор зависит от числа корневых строк и мощности коллекций. Подробнее – [Q20](#q20--что-такое-проблема-n1) и [Q21](#q21--как-решить-проблему-n1).
 
-**2. Загрузка Entity ради нескольких полей.** Если нужен только результат чтения, выбирайте нужные скалярные поля или DTO. Это уменьшает выборку, когда SQL действительно ограничивает колонки; детали — в [Q45](#q45--как-использовать-projections-для-оптимизации-запросов).
+**2. Загрузка Entity ради нескольких полей.** Если нужен только результат чтения, выбирайте нужные скалярные поля или DTO. Это уменьшает выборку, когда SQL действительно ограничивает колонки; детали – в [Q45](#q45--как-использовать-projections-для-оптимизации-запросов).
 
 ```java
 @Query("SELECT u.name FROM User u")
@@ -2183,9 +2199,9 @@ List<String> findAllUserNames();
 
 **3. Безусловный `EAGER` там, где связь нужна не всегда.** `@OneToMany` по умолчанию `LAZY`; явный `EAGER` расширяет загрузку. Для конкретного чтения задайте план выборки и проверьте SQL. Просто переключить всё на `LAZY` недостаточно: это может вернуть N+1.
 
-**4. Параллельная загрузка двух коллекций через `join fetch`.** Два независимых `LEFT JOIN FETCH` дают по строке на каждую комбинацию элементов. Например, для пользователя с 40 заказами и 10 ролями это 400 строк SQL. Если ролей нет, левое соединение всё равно вернёт 40 строк. Если запрос выполняется, Hibernate 6+ удаляет дубли корневой сущности в Java-результате после чтения строк. В условии это одна сущность `User` в списке после чтения 400 строк SQL. Поэтому размер списка пользователей не показывает, сколько строк вернула БД. Два bag-маппинга могут дополнительно вызвать `MultipleBagFetchException`. `@EntityGraph` с теми же двумя коллекциями сам по себе не устраняет эту проблему. В этом примере можно выполнить два запроса с отдельными fetch join в одном persistence context. При тех же данных первый запрос вернёт 40 строк, второй — 10. Обе коллекции будут загружены у одной управляемой сущности. Если данные меняются конкурентно и обе выборки должны описывать один снимок БД, учитывайте уровень изоляции. Сравнивайте выигрыш по числу строк с затратами на дополнительное обращение. Для списка пользователей также рассмотрите batch/subselect fetching одной из связей. [Hibernate ORM 7.4 — Association fetching](https://docs.hibernate.org/orm/7.4/querylanguage/html_single/#association-fetching).
+**4. Параллельная загрузка двух коллекций через `join fetch`.** Два независимых `LEFT JOIN FETCH` дают по строке на каждую комбинацию элементов. Например, для пользователя с 40 заказами и 10 ролями это 400 строк SQL. Если ролей нет, левое соединение всё равно вернёт 40 строк. Если запрос выполняется, Hibernate 6+ удаляет дубли корневой сущности в Java-результате после чтения строк. В условии это одна сущность `User` в списке после чтения 400 строк SQL. Поэтому размер списка пользователей не показывает, сколько строк вернула БД. Два bag-маппинга могут дополнительно вызвать `MultipleBagFetchException`. `@EntityGraph` с теми же двумя коллекциями сам по себе не устраняет эту проблему. В этом примере можно выполнить два запроса с отдельными fetch join в одном persistence context. При тех же данных первый запрос вернёт 40 строк, второй – 10. Обе коллекции будут загружены у одной управляемой сущности. Если данные меняются конкурентно и обе выборки должны описывать один снимок БД, учитывайте уровень изоляции. Сравнивайте выигрыш по числу строк с затратами на дополнительное обращение. Для списка пользователей также рассмотрите batch/subselect fetching одной из связей. [Hibernate ORM 7.4 – Association fetching](https://docs.hibernate.org/orm/7.4/querylanguage/html_single/#association-fetching).
 
-**5. `flush()` после каждой записи.** Это может разрушить эффект JDBC batching. В обычной `Session` делайте `flush()`/`clear()` порциями и задайте разумный размер пачки; порцию определяйте по памяти и драйверу, а не по магическому числу. Для `StatelessSession` правила другие — см. [Q46](#q46-что-такое-statelesssession-и-когда-его-использовать).
+**5. `flush()` после каждой записи.** Это может разрушить эффект JDBC batching. В обычной `Session` делайте `flush()`/`clear()` порциями и задайте разумный размер пачки; порцию определяйте по памяти и драйверу, а не по магическому числу. Для `StatelessSession` правила другие – см. [Q46](#q46-что-такое-statelesssession-и-когда-его-использовать).
 
 **6. Неверные ожидания от `@Transactional(readOnly = true)`.** В Spring Framework 6.2 `HibernateJpaDialect` устанавливает для read-only транзакции режим `MANUAL`, который подавляет автоматический flush. Для `EntityManager`, созданного на время этой транзакции, диалект дополнительно вызывает `setDefaultReadOnly(true)`. Тогда обычные сущности, загруженные с этим умолчанием, Hibernate не проверяет на изменения. Явный flush и прямые операции записи имеют собственные правила, а возможность записи зависит также от JDBC-соединения и СУБД. Если метод присоединяется к уже открытой транзакции через `REQUIRED`, учитывайте настройки внешней транзакции. [Spring Framework 6.2.19, HibernateJpaDialect](https://raw.githubusercontent.com/spring-projects/spring-framework/v6.2.19/spring-orm/src/main/java/org/springframework/orm/jpa/vendor/HibernateJpaDialect.java), [Hibernate 7.4, FlushMode](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/FlushMode.html).
 
@@ -2213,13 +2229,13 @@ spring:
 private Long id;
 ```
 
-В схеме PostgreSQL под управлением миграций создайте `product_seq` с `START WITH 1 INCREMENT BY 50`: начальное значение соответствует умолчанию `initialValue = 1`, шаг — `allocationSize = 50`. Для уже существующей последовательности проверьте её параметры до смены маппинга. Hibernate получает идентификаторы блоками, поэтому частота вызовов последовательности и размер JDBC-пакета INSERT настраиваются независимо. [Hibernate 7.4 — Generated identifiers](https://docs.hibernate.org/orm/7.4/introduction/html_single/#generated-identifiers).
+В схеме PostgreSQL под управлением миграций создайте `product_seq` с `START WITH 1 INCREMENT BY 50`: начальное значение соответствует умолчанию `initialValue = 1`, шаг – `allocationSize = 50`. Для уже существующей последовательности проверьте её параметры до смены маппинга. Hibernate получает идентификаторы блоками, поэтому частота вызовов последовательности и размер JDBC-пакета INSERT настраиваются независимо. [Hibernate 7.4 – Generated identifiers](https://docs.hibernate.org/orm/7.4/introduction/html_single/#generated-identifiers).
 
 **Как проверить причину на одном запросе приложения.** Если эндпоинт возвращает 100 пользователей, повторите его на одинаковых данных и с одинаковым состоянием кеша. Соберите SQL именно этого запроса приложения. Если видите 101 SELECT (один список и 100 однотипных чтений связей с разными идентификаторами), сначала проверьте N+1. Если после замены плана загрузки остаётся один SELECT, но он возвращает 40 000 строк для тех же 100 пользователей, проверьте размножение строк в соединениях. Одного счётчика SQL для сравнения этих вариантов мало.
 
 В PostgreSQL выполните `EXPLAIN (ANALYZE, BUFFERS)` для соответствующего SELECT с репрезентативными параметрами на тестовых данных. Сравните фактическую кратность узлов соединения и буферные обращения. При нескольких запусках узла `actual rows` усреднён по `loops`. План показывает работу СУБД, а время передачи результата и сборки объектов Hibernate измеряйте в приложении. Счётчики Hibernate `Statistics` суммируют работу сессий всей `SessionFactory`. Их разность подходит для изолированного прогона, а при параллельной нагрузке используйте трассу конкретного запроса.
 
-Источники: [Hibernate ORM 7.4 — User Guide](https://docs.hibernate.org/orm/7.4/userguide/html_single/), [Hibernate ORM 7.4 — HQL fetch joins](https://docs.hibernate.org/orm/7.4/querylanguage/html_single/), [Spring Data JPA — Transactionality](https://docs.spring.io/spring-data/jpa/reference/jpa/transactions.html), [Hibernate ORM 7.4 — Statistics](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/stat/Statistics.html), [PostgreSQL 18 — Using EXPLAIN](https://www.postgresql.org/docs/18/using-explain.html).
+Источники: [Hibernate ORM 7.4 – User Guide](https://docs.hibernate.org/orm/7.4/userguide/html_single/), [Hibernate ORM 7.4 – HQL fetch joins](https://docs.hibernate.org/orm/7.4/querylanguage/html_single/), [Spring Data JPA – Transactionality](https://docs.spring.io/spring-data/jpa/reference/jpa/transactions.html), [Hibernate ORM 7.4 – Statistics](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/stat/Statistics.html), [PostgreSQL 18 – Using EXPLAIN](https://www.postgresql.org/docs/18/using-explain.html).
 
 ## Q48. Как тестировать `Hibernate`-код?
 
@@ -2312,7 +2328,7 @@ class UserRepositoryTest {
 
 В `@DataJpaTest` два вызова репозитория по умолчанию выполняются в одной тестовой транзакции. Даже два вызова `TransactionTemplate` с распространением `REQUIRED` присоединятся к ней. Для отдельного теста L2 поставьте на тестовый метод `@Transactional(propagation = Propagation.NOT_SUPPORTED)`. Подготовьте зафиксированную строку в изолированной БД и очистите регион после подготовки. Затем выполните два последовательных вызова `TransactionTemplate` с `JpaTransactionManager` и обычным транзакционным `EntityManager`. Каждый вызов открывает и завершает свою транзакцию со своим persistence context. Снимите `stats.getDomainDataRegionStatistics(regionName).getHitCount()` сразу после первого чтения и после второго. Первое чтение заполняет пустой регион при включённой записи в кеш, прирост после второго подтверждает попадание в L2. Фиксацию тестовых данных нужно учитывать при очистке БД. [Spring Framework 6.2, транзакции в тестах](https://docs.spring.io/spring-framework/reference/6.2/testing/testcontext-framework/tx.html), [Hibernate 7.4, статистика региона](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/stat/Statistics.html#getDomainDataRegionStatistics(java.lang.String)).
 
-Источники: [Spring Boot 3.5 — Data JPA Tests](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html), [Spring Boot 3.5 — политика NON_TEST](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/test/autoconfigure/jdbc/AutoConfigureTestDatabase.Replace.html), [Spring TestContext — управление транзакциями](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html), [PostgreSQL 16 — SET CONSTRAINTS](https://www.postgresql.org/docs/16/sql-set-constraints.html), [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html), [Hibernate ORM 7.4 — Statistics](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/stat/Statistics.html), [Jakarta Persistence 3.2 — сравнение сущностей](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2#equality-and-comparison-semantics).
+Источники: [Spring Boot 3.5 – Data JPA Tests](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html), [Spring Boot 3.5 – политика NON_TEST](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/test/autoconfigure/jdbc/AutoConfigureTestDatabase.Replace.html), [Spring TestContext – управление транзакциями](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html), [PostgreSQL 16 – SET CONSTRAINTS](https://www.postgresql.org/docs/16/sql-set-constraints.html), [Spring Boot – Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html), [Hibernate ORM 7.4 – Statistics](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/stat/Statistics.html), [Jakarta Persistence 3.2 – сравнение сущностей](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2#equality-and-comparison-semantics).
 
 ## Q49. (!) Как маппить JSON-колонки в Hibernate 6 через `@JdbcTypeCode`?
 
@@ -2330,7 +2346,7 @@ public class Product {
 }
 ```
 
-`@Column(columnDefinition = "jsonb")` здесь привязывает DDL к PostgreSQL. Для агрегатного JSON-маппинга `@Embeddable`, доступного с Hibernate 6.2 при поддержке диалекта, аннотацию `@JdbcTypeCode` размещают на **поле сущности**, а не на классе embeddable. Другие Java-типы зависят от выбранного mapper и формы данных; коллекция внутри JSON-документа и отдельное поле `@ElementCollection` — разные маппинги. Проверяйте сериализацию и чтение на целевой версии Hibernate и БД.
+`@Column(columnDefinition = "jsonb")` здесь привязывает DDL к PostgreSQL. Для агрегатного JSON-маппинга `@Embeddable`, доступного с Hibernate 6.2 при поддержке диалекта, аннотацию `@JdbcTypeCode` размещают на **поле сущности**, а не на классе embeddable. Другие Java-типы зависят от выбранного mapper и формы данных; коллекция внутри JSON-документа и отдельное поле `@ElementCollection` – разные маппинги. Проверяйте сериализацию и чтение на целевой версии Hibernate и БД.
 
 В PostgreSQL `jsonb` обычно удобнее для поиска и поддерживает индексы, но теряет порядок ключей, пробелы и повторяющиеся ключи исходного JSON. Если ключ повторяется, `jsonb` сохраняет последнее значение. Тип `json` сохраняет текст, который получила БД, включая все повторы. При извлечении поля из `json` PostgreSQL также использует последнее значение. Например, для `{"color":"red","color":"blue"}` оператор `->> 'color'` вернёт `blue` с обоими типами. Если приложение сначала разобрало запрос в `Map` и Hibernate сериализовал карту заново, замена `jsonb` на `json` не восстановит пробелы и повторяющиеся ключи исходного запроса. Для сохранения исходного текста передавайте его в БД без преобразования в карту. Выбор формата колонки и нужного индекса проверяйте по запросам.
 
@@ -2342,7 +2358,7 @@ CREATE INDEX product_attributes_gin ON product USING gin (attributes);
 SELECT id FROM product WHERE attributes @> '{"color": "blue"}'::jsonb;
 ```
 
-Запрос вернёт товары с парой `"color": "blue"`, в том числе если документ содержит другие ключи. GIN с классом операторов по умолчанию поддерживает `@>`; какой план выберет PostgreSQL, зависит от данных и оценки стоимости. Если запросы используют только `attributes ->> 'color' = 'blue'`, для этого выражения можно рассмотреть отдельный B-tree индекс. [PostgreSQL 18 — индексация jsonb](https://www.postgresql.org/docs/18/datatype-json.html#JSON-INDEXING).
+Запрос вернёт товары с парой `"color": "blue"`, в том числе если документ содержит другие ключи. GIN с классом операторов по умолчанию поддерживает `@>`; какой план выберет PostgreSQL, зависит от данных и оценки стоимости. Если запросы используют только `attributes ->> 'color' = 'blue'`, для этого выражения можно рассмотреть отдельный B-tree индекс. [PostgreSQL 18 – индексация jsonb](https://www.postgresql.org/docs/18/datatype-json.html#JSON-INDEXING).
 
 Например, фильтр по текстовому значению цвета может использовать индекс на результате извлечения ключа.
 
@@ -2352,7 +2368,7 @@ CREATE INDEX product_color_idx ON product ((attributes ->> 'color'));
 SELECT id FROM product WHERE attributes ->> 'color' = 'blue';
 ```
 
-При выборе индекса учитывайте семантику фильтра. `->>` возвращает текст, поэтому в документах с неоднородными типами JSON-число `123` и JSON-строка `"123"` дадут одинаковый текст. Условие `@> '{"color": "123"}'::jsonb` найдёт строковое значение, а числовое пропустит. На практике сначала определите допустимые типы данных и нужное сравнение, затем проверьте план запроса. [PostgreSQL 18 — операторы JSON](https://www.postgresql.org/docs/18/functions-json.html), [индексы по выражениям](https://www.postgresql.org/docs/18/indexes-expressional.html).
+При выборе индекса учитывайте семантику фильтра. `->>` возвращает текст, поэтому в документах с неоднородными типами JSON-число `123` и JSON-строка `"123"` дадут одинаковый текст. Условие `@> '{"color": "123"}'::jsonb` найдёт строковое значение, а числовое пропустит. На практике сначала определите допустимые типы данных и нужное сравнение, затем проверьте план запроса. [PostgreSQL 18 – операторы JSON](https://www.postgresql.org/docs/18/functions-json.html), [индексы по выражениям](https://www.postgresql.org/docs/18/indexes-expressional.html).
 
 **Отсутствующий ключ и явный JSON `null`.** Например, в каталоге ключ `color` может отсутствовать, потому что цвет ещё не заполнен, или иметь значение `null`, потому что цвет неприменим. При извлечении через `attributes ->> 'color'` оба случая дают SQL `NULL`. Для колонки с JSON-объектами различайте их отдельными условиями.
 
@@ -2368,9 +2384,9 @@ SELECT id FROM product WHERE attributes @> '{"color": null}'::jsonb;
 SELECT id FROM product WHERE attributes IS NULL;
 ```
 
-Такое различие важно учесть и в Java. Если mapper сохранил запись с `null`, вызов `map.get("color")` вернёт `null` и при её наличии, и при отсутствии ключа. Для различения используйте `containsKey` и проверьте, что настройки сериализации сохраняют явные `null`. [PostgreSQL 18 — типы JSON](https://www.postgresql.org/docs/18/datatype-json.html), [операторы JSON](https://www.postgresql.org/docs/18/functions-json.html).
+Такое различие важно учесть и в Java. Если mapper сохранил запись с `null`, вызов `map.get("color")` вернёт `null` и при её наличии, и при отсутствии ключа. Для различения используйте `containsKey` и проверьте, что настройки сериализации сохраняют явные `null`. [PostgreSQL 18 – типы JSON](https://www.postgresql.org/docs/18/datatype-json.html), [операторы JSON](https://www.postgresql.org/docs/18/functions-json.html).
 
-Источники: [Hibernate ORM 7.4 — JSON mapping](https://docs.hibernate.org/orm/7.4/userguide/html_single/), [PostgreSQL 18 — JSON types](https://www.postgresql.org/docs/18/datatype-json.html).
+Источники: [Hibernate ORM 7.4 – JSON mapping](https://docs.hibernate.org/orm/7.4/userguide/html_single/), [PostgreSQL 18 – JSON types](https://www.postgresql.org/docs/18/datatype-json.html).
 
 ## Q50. Как сохранить DDL при замене record с `@Struct` в Hibernate ORM 7.4?
 
@@ -2399,7 +2415,7 @@ public class Customer {
 }
 ```
 
-Для PostgreSQL схеме нужен совместимый тип, например `CREATE TYPE address_type AS (street varchar(255), city varchar(255), zip varchar(255))`, и колонка `address` этого типа. Порядок и SQL-типы атрибутов должны совпадать с ожидаемыми Hibernate. По умолчанию для `record` Hibernate использует порядок компонентов канонического конструктора, а для обычного класса — алфавитный порядок имён Java-атрибутов. Если заменить `Address` из примера обычным классом, Hibernate по умолчанию ожидает `city, street, zip`. Чтобы оставить приведённый DDL, задайте `@Struct(name = "address_type", attributes = {"street", "city", "zip"})`. В `attributes` указываются имена persistent-атрибутов Java в физическом порядке полей SQL-типа. Если `@Column` переименовывает поле в схеме, в массиве всё равно используют имя Java-атрибута. [Hibernate ORM 7.4 — Struct.attributes](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/annotations/Struct.html#attributes()).
+Для PostgreSQL схеме нужен совместимый тип, например `CREATE TYPE address_type AS (street varchar(255), city varchar(255), zip varchar(255))`, и колонка `address` этого типа. Порядок и SQL-типы атрибутов должны совпадать с ожидаемыми Hibernate. По умолчанию для `record` Hibernate использует порядок компонентов канонического конструктора, а для обычного класса – алфавитный порядок имён Java-атрибутов. Если заменить `Address` из примера обычным классом, Hibernate по умолчанию ожидает `city, street, zip`. Чтобы оставить приведённый DDL, задайте `@Struct(name = "address_type", attributes = {"street", "city", "zip"})`. В `attributes` указываются имена persistent-атрибутов Java в физическом порядке полей SQL-типа. Если `@Column` переименовывает поле в схеме, в массиве всё равно используют имя Java-атрибута. [Hibernate ORM 7.4 – Struct.attributes](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/annotations/Struct.html#attributes()).
 
 При миграции проверьте обе стороны маппинга с разными значениями полей. Если поменять местами `street` и `city`, оба значения по-прежнему подходят по SQL-типу, поэтому ошибка порядка может остаться незаметной. Запишите через Hibernate клиента с ID 42 и адресом `new Address("Tverskaya", "Moscow", "125009")` и проверьте значения напрямую в PostgreSQL.
 
@@ -2409,9 +2425,9 @@ FROM customer
 WHERE id = 42;
 ```
 
-Для проверки чтения вставьте строку с другим идентификатором напрямую через SQL, используя `ROW('Tverskaya', 'Moscow', '125009')::address_type`, и прочитайте её в новом persistence context. Чтение через тот же маппинг сразу после записи может скрыть одинаковую перестановку в обе стороны. [PostgreSQL 18 — составные типы](https://www.postgresql.org/docs/18/rowtypes.html).
+Для проверки чтения вставьте строку с другим идентификатором напрямую через SQL, используя `ROW('Tverskaya', 'Moscow', '125009')::address_type`, и прочитайте её в новом persistence context. Чтение через тот же маппинг сразу после записи может скрыть одинаковую перестановку в обе стороны. [PostgreSQL 18 – составные типы](https://www.postgresql.org/docs/18/rowtypes.html).
 
-**Ограничения составного значения.** PostgreSQL `CREATE TYPE … AS` задаёт имена и типы полей. Он не принимает `NOT NULL` или `CHECK` для отдельных полей. Если в таблице каждый клиент должен иметь адрес и индекс, первое условие задайте на колонке, а второе — через проверку её поля.
+**Ограничения составного значения.** PostgreSQL `CREATE TYPE … AS` задаёт имена и типы полей. Он не принимает `NOT NULL` или `CHECK` для отдельных полей. Если в таблице каждый клиент должен иметь адрес и индекс, первое условие задайте на колонке, а второе – через проверку её поля.
 
 ```sql
 ALTER TABLE customer
@@ -2420,20 +2436,20 @@ ALTER TABLE customer
         CHECK ((address).zip IS NOT NULL);
 ```
 
-Одного `address NOT NULL` недостаточно. Например, `ROW('Tverskaya', 'Moscow', NULL)::address_type` создаёт составное значение с отсутствующим индексом. Проверка поля отклонит такую запись. Проверка `CHECK (address IS NOT NULL)` имела бы другую семантику: для составного значения она требует, чтобы все поля были ненулевыми. Если `address` и `zip` обязательны, а `city` может отсутствовать, оставьте `NOT NULL` на колонке и отдельную проверку `zip`. [PostgreSQL 18 — сравнение составных значений с NULL](https://www.postgresql.org/docs/18/functions-comparison.html). Если ограничение должно переиспользоваться в нескольких таблицах, PostgreSQL позволяет определить домен над составным типом. Совместимость домена с маппингом Hibernate проверяйте отдельно на целевой связке диалекта и драйвера. [PostgreSQL 18 — определение составных типов](https://www.postgresql.org/docs/18/rowtypes.html#ROWTYPES-DECLARING).
+Одного `address NOT NULL` недостаточно. Например, `ROW('Tverskaya', 'Moscow', NULL)::address_type` создаёт составное значение с отсутствующим индексом. Проверка поля отклонит такую запись. Проверка `CHECK (address IS NOT NULL)` имела бы другую семантику: для составного значения она требует, чтобы все поля были ненулевыми. Если `address` и `zip` обязательны, а `city` может отсутствовать, оставьте `NOT NULL` на колонке и отдельную проверку `zip`. [PostgreSQL 18 – сравнение составных значений с NULL](https://www.postgresql.org/docs/18/functions-comparison.html). Если ограничение должно переиспользоваться в нескольких таблицах, PostgreSQL позволяет определить домен над составным типом. Совместимость домена с маппингом Hibernate проверяйте отдельно на целевой связке диалекта и драйвера. [PostgreSQL 18 – определение составных типов](https://www.postgresql.org/docs/18/rowtypes.html#ROWTYPES-DECLARING).
 
-Если структурного типа в схеме нет, обычный `@Embeddable` с колонками таблицы проще и переносимее. [Hibernate ORM 7.4 — Aggregate embeddable mapping](https://docs.hibernate.org/orm/7.4/userguide/html_single/#embeddable-aggregate-mapping).
+Если структурного типа в схеме нет, обычный `@Embeddable` с колонками таблицы проще и переносимее. [Hibernate ORM 7.4 – Aggregate embeddable mapping](https://docs.hibernate.org/orm/7.4/userguide/html_single/#embeddable-aggregate-mapping).
 
 ---
 
 ## See also
 
-- [Spring Data JPA](../frameworks/spring/spring-data-jpa-interview.md) — репозитории, query methods, спецификации
-- [SQL](sql-interview.md) — SQL-запросы, оптимизация, индексы
-- [Архитектура баз данных](database-architecture-interview.md) — архитектура СУБД, MVCC, WAL
-- [Транзакции и уровни изоляции](database-transactions-interview.md) — ACID, MVCC, блокировки
-- [Spring Framework](../frameworks/spring/spring-framework-interview.md) — IoC/DI, AOP, управление транзакциями
-- [JVM](../jvm/jvm-interview.md) — управление памятью, GC, производительность
+- [Spring Data JPA](../frameworks/spring/spring-data-jpa-interview.md) – репозитории, query methods, спецификации
+- [SQL](sql-interview.md) – SQL-запросы, оптимизация, индексы
+- [Архитектура баз данных](database-architecture-interview.md) – архитектура СУБД, MVCC, WAL
+- [Транзакции и уровни изоляции](database-transactions-interview.md) – ACID, MVCC, блокировки
+- [Spring Framework](../frameworks/spring/spring-framework-interview.md) – IoC/DI, AOP, управление транзакциями
+- [JVM](../jvm/jvm-interview.md) – управление памятью, GC, производительность
 
 - [Apache Cassandra](cassandra-interview.md)
 - [ClickHouse](clickhouse-interview.md)
@@ -2441,5 +2457,5 @@ ALTER TABLE customer
 - [Database Architecture](database-architecture-interview.md)
 - [Транзакции и уровни изоляции](database-transactions-interview.md)
 - [DynamoDB](dynamodb-interview.md)
-- [Hibernate JPQL & Criteria API](hibernate-jpql-criteria-interview.md) — синтаксис, subqueries, Criteria Query, JPA Metamodel, Spring Data…
-- [jOOQ](jooq-interview.md) — SQL-centric альтернатива ORM с генерацией кода из схемы
+- [Hibernate JPQL & Criteria API](hibernate-jpql-criteria-interview.md) – синтаксис, subqueries, Criteria Query, JPA Metamodel, Spring Data…
+- [jOOQ](jooq-interview.md) – SQL-centric альтернатива ORM с генерацией кода из схемы
