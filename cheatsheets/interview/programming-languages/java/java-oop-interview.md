@@ -105,11 +105,33 @@ updated: "2026-05-05"
 
 ## Q1. (!) Что такое ООП и каковы его основные принципы?
 
-```text
-Сервис обрабатывает заказы. Отмена разрешена только из отдельных состояний.
-Карточный возврат и возврат на баланс вызываются через одну операцию refund.
-ExpressOrder является частным случаем Order. Код оформления знает только
-методы Payment, без сведений о протоколе платёжного провайдера.
+```java
+// Java 21. Сервис использует заказы и два способа возврата.
+class Order {
+    enum Status { NEW, SHIPPED, CANCELLED }
+    private Status status;
+    Order(Status status) { this.status = status; }
+
+    public final boolean cancel() {
+        if (status != Status.NEW) return false;
+        status = Status.CANCELLED;
+        return true;
+    }
+}
+class ExpressOrder extends Order {
+    ExpressOrder(Status status) { super(status); }
+}
+
+interface Payment { String refund(); }
+class CardPayment implements Payment {
+    public String refund() { return "на карту"; }
+}
+class BalancePayment implements Payment {
+    public String refund() { return "на баланс"; }
+}
+class Checkout {
+    String refund(Payment payment) { return payment.refund(); }
+}
 ```
 
 **Объектно-ориентированное программирование (ООП)** — парадигма программирования, основанная на концепции объектов, которые объединяют данные (поля) и поведение (методы).
@@ -120,18 +142,26 @@ ExpressOrder является частным случаем Order. Код офо
 |---------|------|-----------------|
 | **Инкапсуляция** | Скрытие внутренних деталей, доступ через публичный API | Скрытое состояние и осмысленный публичный API |
 | **Наследование** | Создание новых классов на основе существующих | `extends` для класса, `implements` для интерфейса |
-| **Полиморфизм** | Один интерфейс — разные реализации | Переопределение, перегрузка |
+| **Полиморфизм** | Один контракт, разные реализации | Переопределение и выбор метода по получателю при вызове |
 | **Абстракция** | Выделение существенного, сокрытие деталей | `abstract class`, `interface` |
 
 ```mermaid
-graph LR
-    ExpressOrder --> Order
-    Order --> Payment["refund"]
-    Payment --> Card["Возврат на карту"]
-    Payment --> Balance["Возврат на баланс"]
+classDiagram
+    Order <|-- ExpressOrder
+    Order : -Status status
+    Order : +cancel() boolean
+    Checkout ..> Payment : refund
+    class Payment {
+        <<interface>>
+        +refund() String
+    }
+    Payment <|.. CardPayment
+    Payment <|.. BalancePayment
 ```
 
-На собеседовании важно не просто перечислить принципы, а показать, как они взаимосвязаны: инкапсуляция защищает данные, абстракция определяет контракт, наследование переиспользует реализацию, а полиморфизм позволяет работать с разными типами через единый интерфейс.
+`Order.cancel()` проверяет допустимость перехода и сам меняет закрытое поле. Это пример инкапсуляции. `ExpressOrder` получает поведение `Order` через наследование. `Checkout` вызывает `refund()` через абстракцию `Payment`. Тело вызова выбирается по фактическому объекту. Здесь реализации возвращают названия направлений, чтобы показать выбор метода без подключения платёжной системы.
+
+Один механизм может служить нескольким принципам. Операция `cancel()` даёт клиенту предметную абстракцию отмены, а её реализация защищает состояние. Адаптер тоже может инкапсулировать детали провайдера. Различайте, какую роль выполняет конкретная граница API или операция.
 
 ## Q2. (!) Что такое инкапсуляция?
 
@@ -139,12 +169,13 @@ graph LR
 Счёт открывается с балансом 100. Баланс не может стать отрицательным.
 Пополнение и списание принимают только положительные суммы. Внешний код
 пытается выполнить withdraw(120), затем отдельно проверяет withdraw(-10).
-Нужно сохранить инвариант для любого штатного вызова публичного API.
+Все обращения к счёту выполняются последовательно. Нужно сохранить
+инвариант для любого штатного вызова публичного API при таком доступе.
 ```
 
 При каждом независимом вызове баланс остаётся 100. Списание 120 отклоняется из-за нехватки средств, а списание −10 из-за недопустимой суммы.
 
-**Инкапсуляция** – принцип ООП, который объединяет данные и методы в единый объект и прячет внутреннюю реализацию от внешнего кода. Внешний код меняет данные через операции публичного API, которые проверяют инварианты. Для примера ниже предполагается последовательный доступ к счёту.
+**Инкапсуляция** – принцип ООП, который объединяет данные и методы в единый объект и прячет внутреннюю реализацию от внешнего кода. Внешний код меняет данные через операции публичного API, которые проверяют инварианты. При совместном доступе из нескольких потоков проверка остатка и списание должны выполняться атомарно относительно других изменений счёта.
 
 ### Модификаторы доступа
 
@@ -226,9 +257,9 @@ class Dog extends Animal {
 classDiagram
     Animal <|-- Dog
     Animal : -String name
-    Animal : +getName() String
-    Animal : +sound() String
-    Dog : +sound() String
+    Animal : ~getName() String
+    Animal : ~sound() String*
+    Dog : ~sound() String
 ```
 
 ```java
@@ -372,10 +403,14 @@ public class ShapePrinter {
 
 ```mermaid
 classDiagram
+    class Shape {
+        <<interface>>
+        +describe() String
+    }
     Shape <|.. Circle
     Shape <|.. Rectangle
-        Shape : +area() double
-    Shape : +describe() String
+    Circle : +describe() String
+    Rectangle : +describe() String
 ```
 
 **Частые вопросы на собеседовании:**
@@ -680,6 +715,7 @@ class Duck implements Flyable, Swimmable {
 
 ```mermaid
 graph TD
+    subgraph Diamond["Аналогия: ромб классов, отдельный пример"]
     A["class A<br>void doSomething()"]
     B["class B extends A<br>doSomething() { ... }"]
     C["class C extends A<br>doSomething() { ... }"]
@@ -689,6 +725,7 @@ graph TD
     B --> D
     C --> D
     style D fill:#f96
+    end
 ```
 
 Как Java закрывает потребность в множественном наследовании:
@@ -994,11 +1031,11 @@ class Dog extends Animal {
 // В методе варианты присваивания проверяются отдельно:
 Animal a = new Dog();
 Dog d = new Dog();
-// A: Dog first = a.create();
-// B: Dog second = d.create();
+// 1. Dog first = a.create();
+// 2. Dog second = d.create();
 ```
 
-Из двух присваиваний компилируется B. В A компиляционный тип вызова `a.create()` равен `Animal`, хотя в рантайме реализация `Dog.create()` создаёт `Dog`.
+Компилируется строка 2. В строке 1 компиляционный тип вызова `a.create()` равен `Animal`, хотя в рантайме реализация `Dog.create()` создаёт `Dog`.
 
 С `Java 5` переопределённый метод может возвращать **более специфичный тип** (подтип возвращаемого типа родителя):
 
@@ -1094,9 +1131,34 @@ public class VipDiscount implements DiscountStrategy {
     public double apply(double amount) { return amount * 0.85; }
 }
 
-// Добавление нового типа — просто новый класс, без изменений
+// Новый тариф.
 public class PremiumDiscount implements DiscountStrategy {
     public double apply(double amount) { return amount * 0.80; }
+}
+```
+
+В обоих выпусках заказ получает собранный реестр и выполняет один и тот же поиск по `customerType`. Меняется сборка реестра. В примере неизвестному типу положена исходная сумма.
+
+```java
+// Java 21. DiscountStrategy и классы тарифов объявлены выше.
+import java.util.HashMap;
+import java.util.Map;
+
+record Checkout(Map<String, DiscountStrategy> discounts) {
+    double total(String customerType, double amount) {
+        return discounts.getOrDefault(customerType, value -> value).apply(amount);
+    }
+}
+
+// В точке сборки, внутри метода.
+Map<String, DiscountStrategy> tariffs = new HashMap<>(Map.of(
+    "regular", new RegularDiscount(),
+    "vip", new VipDiscount()
+));
+tariffs.put("premium", new PremiumDiscount());
+var checkout = new Checkout(Map.copyOf(tariffs));
+if (checkout.total("premium", 1000) != 800.0) {
+    throw new AssertionError("Premium должен дать итог 800");
 }
 ```
 
@@ -1180,7 +1242,7 @@ UnsupportedOperationException на вызове eat().
 
 Планировщику достаточно `Workable`, а модуль ухода может принимать `Feedable` и `Sleepable`. `Robot` больше не нужен фиктивный контракт обслуживания.
 
-**Interface Segregation Principle**: клиенты не должны зависеть от методов, которые они не используют. Лучше много маленьких интерфейсов, чем один большой.
+**Interface Segregation Principle**: клиенты не должны зависеть от методов, которые они не используют. Группируйте операции по потребностям клиентов. Например, `eat()` и `sleep()` могут составить один контракт, если модуль ухода всегда использует обе. Это правило применимо к любому клиентскому API, включая API абстрактного класса.
 
 ```java
 // Нарушение ISP: "толстый" интерфейс
@@ -1390,7 +1452,7 @@ class Control {
 |------------|-----------|-------|
 | `static` | Поля, методы, классы | Принадлежит классу, а не экземпляру |
 | `final` | Переменные, методы, классы | Переменной нельзя присвоить новое значение после инициализации. Метод нельзя переопределить или скрыть, класс нельзя расширить |
-| `abstract` | Классы, методы | Нет реализации, обязателен для реализации в подклассе |
+| `abstract` | Классы, методы | Класс нельзя создать напрямую, при этом все его методы могут иметь тела. У абстрактного метода тела нет, а у конкретного подтипа должна быть совместимая реализация, своя или унаследованная |
 | `synchronized` | Методы, блоки | Монопольный доступ потока (подробнее — [Java Concurrency](java-concurrency-interview.md)) |
 | `volatile` | Поля | Запись предшествует последующим чтениям того же поля в порядке синхронизации. Составная операция вроде `count++` не становится атомарной |
 | `transient` | Поля | Исключение из сериализации |
@@ -1592,6 +1654,16 @@ public enum OrderStatus implements Displayable {
 }
 ```
 
+`OrderStatus.values()` возвращает массив всех констант в порядке объявления. `OrderStatus.valueOf("NEW")` ищет одну константу по точному имени. Для неизвестного имени он выбросит `IllegalArgumentException`.
+
+```java
+// Для полного OrderStatus из предыдущего примера.
+String queue = switch (status) {
+    case NEW, PROCESSING -> "fulfillment";
+    case SHIPPED, DELIVERED, CANCELLED -> "archive";
+};
+```
+
 Особенности, о которых стоит знать:
 - от `enum` нельзя наследоваться в пользовательском коде; при наличии тел у констант он может иметь внутренние подклассы. Тип неявно `extends Enum<E>` — поэтому добавить ему ещё один суперкласс невозможно, но интерфейсы реализовывать можно.
 - У каждого загруженного типа перечисления своя идентичность констант, которые создаются при инициализации класса. Ссылки на одну константу можно сравнить через `==`. Изменяемые поля константы требуют такой же координации между потоками, как поля обычного объекта.
@@ -1704,13 +1776,18 @@ System.out.println(profile.tags());
 3. Не предоставлять операций, меняющих наблюдаемое состояние
 4. Изменяемые данные защищать копированием при приёме и возврате
 
+В двух реализациях `Money` принимается обычный `BigDecimal`. Класс допускает наследование, поэтому конструкторы явно отклоняют подтипы. Подтип может добавить изменяемое состояние и переопределить, например, `toString()`. Сохранение ссылки на такой объект сделало бы наблюдаемое представление денег изменяемым.
+
 ```java
 public final class Money {
     private final BigDecimal amount;
     private final Currency currency;
 
     public Money(BigDecimal amount, Currency currency) {
-        this.amount = Objects.requireNonNull(amount);
+        if (Objects.requireNonNull(amount).getClass() != BigDecimal.class) {
+            throw new IllegalArgumentException("Ожидается экземпляр BigDecimal");
+        }
+        this.amount = amount;
         this.currency = Objects.requireNonNull(currency);
     }
 
@@ -1728,7 +1805,9 @@ public final class Money {
 // С Java 16+ — record с неизменяемыми компонентами
 public record Money(BigDecimal amount, Currency currency) {
     public Money {
-        Objects.requireNonNull(amount);
+        if (Objects.requireNonNull(amount).getClass() != BigDecimal.class) {
+            throw new IllegalArgumentException("Ожидается экземпляр BigDecimal");
+        }
         Objects.requireNonNull(currency);
     }
 
@@ -1845,6 +1924,36 @@ employees.sort(byNameThenSalary);
 
 Спецификация `Comparable` настоятельно рекомендует согласованность с `equals`: нулевому результату сравнения должно соответствовать равенство в обе стороны. `TreeSet` и `TreeMap` определяют совпадение элемента или ключа через сравнение. В примере размер множества равен 1, хотя два record различаются по `equals`. Если оба сотрудника нужны в этом множестве, можно добавить сравнение по имени после зарплаты. Для обычной сортировки списка равный результат сравнения сам по себе не удаляет элементы.
 
+Если сравнение использует изменяемое поле, извлеките объект из дерева, пока действует старое значение. После изменения проверьте результат обратной вставки. `add` возвращает `false`, если другой элемент уже занимает ту же позицию по компаратору.
+
+```java
+// RankEntry.rank() читает ранг, setRank(int) меняет его.
+// TreeSet<RankEntry> ranks упорядочен только по рангу.
+// Доступ последовательный, дерево ещё упорядочено, entry не лежит в других индексах.
+static boolean changeRank(TreeSet<RankEntry> ranks, RankEntry entry, int newRank) {
+    int oldRank = entry.rank();
+    if (ranks.ceiling(entry) != entry || !ranks.remove(entry)) {
+        return false;
+    }
+
+    entry.setRank(newRank);
+    if (ranks.add(entry)) {
+        return true;
+    }
+
+    // Новый ранг занят. Восстанавливаем прежний элемент.
+    entry.setRank(oldRank);
+    if (!ranks.add(entry)) {
+        throw new IllegalStateException("Не удалось восстановить исходный ранг");
+    }
+    return false;
+}
+```
+
+Проверка ссылки нужна, поскольку поиск и удаление по компаратору могут найти другой объект с тем же рангом. При рангах 10, 20 и 30 замена 10 на 40 даёт обход 20, 30, 40. Если попытаться заменить 40 на занятый 20, исходный ранг восстанавливается. Операция предполагает обычный сеттер без побочных эффектов. Проще хранить неизменяемые ключи и заменять запись целиком.
+
+Если поле уже изменили внутри дерева, поиск по новому рангу может пропустить элемент. Восстановите записи из корректного источника, явно разрешите совпадения рангов и соберите новое дерево вставкой по одному элементу. Копирование как готового отсортированного множества может принять повреждённый порядок за корректный.
+
 ## Q39. (!) Что такое `Records` и как они меняют подход к написанию DTO?
 
 ```java
@@ -1911,6 +2020,7 @@ String desc = switch (obj) {
 - Нельзя наследоваться от другого класса (неявно наследует `Record`)
 - Дополнительные поля экземпляра запрещены, в том числе `final`. Статические поля разрешены.
 - Можно реализовывать интерфейсы
+- Аксессор компонента называется `x()`. Для инструмента, который ищет только JavaBean-методы вроде `getX()`, проверьте поддержку record или явно настройте отображение свойства
 
 ## Q40. (!) Что такое `sealed`-классы и зачем они нужны?
 
@@ -2041,7 +2151,9 @@ if (obj instanceof Point(var x, var y) && x > 0) {
 
 ```text
 Java 21. Тип уже наследует BaseTask и должен получить метод с реализацией
-по умолчанию. Метод использует только другие операции общего контракта.
+по умолчанию. Нужна операция boolean invalid(String), которая использует
+только другие операции общего контракта. В BaseTask и его предках нет
+объявлений invalid с параметром String. Сам тип этот метод тоже не объявляет.
 В другом семействе требуется хранить состояние экземпляра, переданное
 в конструктор, и дать подклассам protected-хук внутри общего алгоритма.
 ```
@@ -2074,15 +2186,17 @@ abstract class AbstractTemplate {
 interface Validator<T> {
     boolean isValid(T value);  // абстрактный
 
-    default boolean isInvalid(T value) { // default — переопределяемый
+    default boolean invalid(T value) { // Переопределяемый метод
         return !isValid(value);
     }
 
-    static <T> Validator<T> of(Predicate<T> predicate) { // static-фабрика
+    static <T> Validator<T> of(java.util.function.Predicate<T> predicate) { // static-фабрика
         return predicate::test;
     }
 }
 ```
+
+При свободной сигнатуре `class Task extends BaseTask implements Validator<String>` может реализовать `isValid(String)` и получить `invalid(String)` по умолчанию. Если `BaseTask` уже предоставляет совместимый публичный экземплярный `boolean invalid(String)`, вызов пойдёт в метод класса согласно правилам Q13. Если у `BaseTask` публичный `int invalid(String)`, такой подкласс с `Validator<String>` не скомпилируется из-за несовместимого возвращаемого типа. Нужно изменить контракт или использовать адаптер.
 
 **Сравнительная таблица (современная Java):**
 
@@ -2113,12 +2227,12 @@ interface Validator {
 class BasicValidator implements Validator {
     public boolean valid(String s) { return s != null; }
 }
-// A: Validator.nonEmpty()
-// B: BasicValidator.nonEmpty()
-// C: new BasicValidator().invalid("")
+// 1. Validator.nonEmpty()
+// 2. BasicValidator.nonEmpty()
+// 3. new BasicValidator().invalid("")
 ```
 
-A возвращает валидатор. B не компилируется, поскольку статический метод интерфейса не наследуется. C возвращает `false`: `invalid` вызывает `valid` на экземпляре `BasicValidator`, а пустая строка здесь ненулевая.
+Вызов 1 возвращает валидатор. Вызов 2 не компилируется, поскольку статический метод интерфейса не наследуется. Вызов 3 возвращает `false`: `invalid` вызывает `valid` на экземпляре `BasicValidator`, а пустая строка здесь ненулевая.
 
 `static`-методы в интерфейсах (Java 8) — вспомогательные методы, привязанные к интерфейсу, не наследуемые реализациями.
 
@@ -2190,9 +2304,4 @@ class MyValidator implements StringValidator {
 - [Spring Boot](../../frameworks/spring/spring-boot-interview.md) — IoC, DI, как реализация принципа DIP
 - [Java Serialization](java-serialization-interview.md) — `Serializable`, `marker interface` в ООП-контексте
 
-- [Java 17-21](java-17-21-interview.md)
-- [Java 8](java-8-interview.md)
-- [Java Annotations](java-annotations-interview.md)
-- [Java Collections](java-collections-interview.md)
-- [Java Concurrency](java-concurrency-interview.md)
 - [Java Conditional Statements](java-conditional-statements-interview.md)
