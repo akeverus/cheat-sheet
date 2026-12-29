@@ -1151,13 +1151,13 @@
             {
               "order": 0,
               "label": "A",
-              "text": "Для этого origin согласовать `OPTIONS` в списке методов и `Authorization` в заголовках. Разрешения на `OPTIONS` хватит браузеру для GET.",
+              "text": "В единственном действующем правиле Spring MVC для этого origin разрешить только метод `OPTIONS` и заголовок `Authorization`. Spring примет показанный preflight для `GET`.",
               "correct": false,
               "sections": {
-                "what_actually": "В preflight браузер спрашивает о методе `GET`. Разрешение одного `OPTIONS` не включает запрошенный метод.",
+                "what_actually": "Spring MVC проверяет `GET` из `Access-Control-Request-Method` по настроенному списку методов. В списке есть только `OPTIONS`, поэтому Spring отклонит preflight.",
                 "source_of_confusion": "Сам предварительный запрос отправляется методом `OPTIONS`, что видно в первой строке.",
-                "if_it_were_true": "Тогда добавление `GET` в список разрешённых методов не меняло бы результата показанного согласования.",
-                "how_it_should_be": "Разрешайте метод из `Access-Control-Request-Method`. Обработку самого preflight обеспечьте до проверки учётных данных."
+                "if_it_were_true": "Тогда серверная проверка Spring считала бы `GET` разрешённым при списке из одного `OPTIONS`.",
+                "how_it_should_be": "Разрешите `GET` и заголовок `Authorization` в правиле Spring MVC. Обработайте preflight до проверки учётных данных. Браузер отдельно проверяет статус и CORS-заголовки полученного ответа."
               }
             },
             {
