@@ -66,7 +66,9 @@ updated: "2026-04-25"
 ```java
 // Java 8+. Репозиторий ищет пользователя по email.
 // У "missing@example.org" нет записи. Сейчас метод возвращает null.
-// Что даст изменение возвращаемого типа, а что останется задачей клиента?
+// В новой версии метод возвращает Optional<User>. Реализация соблюдает
+// API-контракт: каждый нормальный возврат даёт экземпляр Optional.
+// Что получит клиент при промахе и какие проверки остаются на его стороне?
 interface UserDirectory {
     User findByEmail(String email);
 }
@@ -259,7 +261,7 @@ User user = userRepository.findById(id)
 
 // Кастомное исключение:
 User user = userRepository.findById(id)
-    .orElseThrow(() -> new UserNotFoundException("User not found: " + id));
+    .orElseThrow(() -> new UserNotFoundException(id));
 ```
 
 **Две формы:**
@@ -268,13 +270,26 @@ User user = userRepository.findById(id)
 
 Хорошо ложится в слой сервиса, превращая «не нашли» в доменную ошибку, которую дальше поймает обработчик (например, отдаст HTTP 404):
 ```java
-public User getUser(Long id) {
+final class UserNotFoundException extends RuntimeException {
+    private final long userId;
+
+    UserNotFoundException(long userId) {
+        super("User not found: " + userId);
+        this.userId = userId;
+    }
+
+    public long userId() {
+        return userId;
+    }
+}
+
+public User getUser(long id) {
     return userRepository.findById(id)
-        .orElseThrow(() -> new EntityNotFoundException("User " + id));
+        .orElseThrow(() -> new UserNotFoundException(id));
 }
 ```
 
-При ID 42 поставщик создаёт `UserNotFoundException` с нужным ID, и обработчик возвращает HTTP 404. При ID 43 сервис получает `User` без вызова поставщика. Перегрузка без аргументов при ID 42 выбросит `NoSuchElementException`, для которого в условии такой маппинг не задан. [Optional.orElseThrow(), Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Optional.html#orElseThrow())
+`UserNotFoundException` наследует `RuntimeException`, поэтому методу сервиса не требуется объявлять его в `throws`. При ID 42 поставщик создаёт исключение с нужным ID, и обработчик возвращает HTTP 404. При ID 43 сервис получает `User` без вызова поставщика. Перегрузка без аргументов при ID 42 выбросит `NoSuchElementException`, для которого в условии такой маппинг не задан. [Optional.orElseThrow(), Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Optional.html#orElseThrow())
 
 ---
 
@@ -517,11 +532,16 @@ List<String> values = optionals.stream()
 
 ```text
 Java 11. На ревью сравнивают пять фрагментов из разных методов.
-1. findUser(id) возвращает Optional<User>. ID может отсутствовать.
+1. findUser(id) возвращает Optional<User>. Запись по ID может отсутствовать.
+   Публичный тип результата должен различать попадание и штатный промах.
+   Клиенты продолжают цепочку Optional на результате без адаптации.
+   Сбои поиска передаются исключениями.
 2. listUsers() возвращает Optional<List<User>>. Клиенту важно только,
    сколько пользователей найдено. Ошибки запроса передаются исключениями.
 3. cache.get(id).orElse(db.read(id)). cache.get возвращает Optional<User>.
-   db.read читает базу. При попадании в кэш обращаться к базе нельзя.
+   User db.read(long id) читает базу и при успехе возвращает пользователя.
+   Проверяемых исключений у метода нет. При сбое непроверяемое
+   исключение должно дойти до клиента. При попадании в кэш читать БД нельзя.
 4. if (name.isPresent()) return name.get(); else return "guest";
    name имеет тип Optional<String>.
 5. setName(Optional<String> name). Большинство клиентов имеют String
@@ -568,11 +588,32 @@ class User {
 
 **4. orElse с дорогим вычислением:**
 ```java
-// Плохо — db.find() вызывается всегда
-Optional.ofNullable(cache.get(k)).orElse(db.find(k));
-// Хорошо — ленивое вычисление
-Optional.ofNullable(cache.get(k)).orElseGet(() -> db.find(k));
+// db.read(id) вычисляется до входа в orElse.
+User eager = cache.get(id).orElse(db.read(id));
+
+// Тело поставщика выполняется только при промахе кэша.
+User lazy = cache.get(id).orElseGet(() -> db.read(id));
 ```
+
+В сценарии с `orElseGet` непроверяемый сбой базы при промахе дойдёт до клиента.
+Если другая версия `db.read` объявляет `throws SQLException`, сама лямбда
+не скомпилируется: `Supplier.get()` не объявляет проверяемых исключений,
+и внешнее `throws SQLException` этого не меняет. Для явной передачи исключения
+используйте ветвление, как в этом независимом примере.
+
+```java
+User loadUser(long id) throws SQLException {
+    Optional<User> cached = cache.get(id);
+    if (cached.isPresent()) {
+        return cached.get();
+    }
+    return db.read(id);
+}
+```
+
+Другой вариант возможен по контракту сервиса: перехватить исключение внутри
+лямбды и преобразовать его в предусмотренную непроверяемую ошибку.
+[Supplier.get(), Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/function/Supplier.html#get()) · [JLS §11.2.3, Java SE 11](https://docs.oracle.com/javase/specs/jls/se11/html/jls-11.html#jls-11.2.3)
 
 **5. Оборачивание коллекций без различия двух пустых состояний:**
 ```java
@@ -584,7 +625,7 @@ public List<User> getUsers() { return Collections.emptyList(); }  // пусто�
 
 У коллекции уже есть естественное «пустое» состояние — пустой список. Если отсутствие результата и пустая найденная коллекция означают одно и то же, возвращайте пустую коллекцию. `Optional<List<...>>` имеет смысл, когда API действительно различает эти два состояния.
 
-В примере поиск сообщает об отсутствии отдельной записи, поэтому `Optional<User>` полезен. Списку пользователей достаточно собственного пустого состояния. Запрос к БД стоит отложить до промаха кэша, а условие с `get()` можно выразить через `orElse("guest")`. Для `setName` перегрузка удобна, если у API два простых сценария. Поля сущностей требуют отдельной проверки механизмов хранения и чтения (Q14).
+В примере клиенты продолжают цепочку прямо на результате поиска. `Optional<User>` позволяет обработать штатный промах в этой цепочке. В API с другим соглашением `@Nullable User` тоже может обозначать промах, но для той же цепочки понадобится адаптация. Списку пользователей достаточно собственного пустого состояния. Запрос к БД стоит отложить до промаха кэша, а условие с `get()` можно выразить через `orElse("guest")`. Для `setName` перегрузка удобна, если у API два простых сценария. Поля сущностей требуют отдельной проверки механизмов хранения и чтения (Q14).
 
 ---
 
@@ -609,17 +650,17 @@ static void run(int choice) {
 Java позволяет объявить параметр `Optional<String>` и передать в него `null`. При вызове метода на такой ссылке возникнет `NullPointerException`. Контракт параметра может запрещать `null`. Тогда передача `null` считается ошибкой вызывающего, а `Optional.empty()` обозначает штатное отсутствие адреса.
 
 ```java
-public void notify(Optional<String> email) {
-    email.ifPresent(this::sendEmail);  // NPE если email == null
+public void notifyUser(Optional<String> email) {
+    email.ifPresent(this::sendEmail);  // NPE, если email == null
 }
 
-notify(null);  // Компилятор не запрещает — NPE в рантайме
+notifyUser(null);  // Вызов компилируется и падает при выполнении.
 ```
 
 К тому же Optional-параметр навязывает обёртку каждому вызывающему: чтобы передать обычную строку, её придётся каждый раз заворачивать в `Optional.of(...)`.
 
 **Возможные альтернативы, если они подходят API:**
-- **Перегрузка методов** — `notify()` для случая «без email» и `notify(String email)` для случая с ним, когда вариантов немного.
+- **Перегрузка методов.** В альтернативном API можно объявить `notifyUser()` для вызова без адреса и `notifyUser(String email)` для вызова с адресом. Имя `notify()` без параметров занято унаследованным методом `final Object.notify()` для работы с монитором. [Object.notify(), Java SE 8](https://docs.oracle.com/javase/8/docs/api/java/lang/Object.html#notify--)
 - **`@Nullable`-аннотация** на параметре плюс null-check внутри — статический анализатор подсветит забытую проверку.
 - Явный `null`-параметр с проверкой внутри метода.
 
