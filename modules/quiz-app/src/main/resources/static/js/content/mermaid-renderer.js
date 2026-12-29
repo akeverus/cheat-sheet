@@ -147,7 +147,22 @@ export function failDiagram(el) {
   } else if (qd) {
     qd.remove();
   } else {
-    el.remove();
+    const fallback = document.createElement('details');
+    fallback.className = 'diagram-source-details';
+    fallback.open = true;
+
+    const summary = document.createElement('summary');
+    summary.className = 'diagram-source-summary';
+    summary.textContent = 'Исходник схемы (не удалось отобразить)';
+
+    const pre = document.createElement('pre');
+    pre.className = 'diagram-source';
+    pre.tabIndex = 0;
+    const code = document.createElement('code');
+    code.textContent = el.getAttribute('data-mermaid-source') ?? el.textContent;
+    pre.append(code);
+    fallback.append(summary, pre);
+    el.replaceWith(fallback);
   }
 }
 
