@@ -272,13 +272,16 @@ public final class String {           // 1. final класс — нельзя н
 ## Q7. Можно ли изменить содержимое `String` через Reflection?
 
 ```java
-// OpenJDK 21. Вызов из classpath, java.lang не открыт этому коду.
+// OpenJDK 21 без Security Manager. Вызов из classpath.
+// Пакет java.lang не открыт модулю вызывающего кода.
 // Рассмотрите только проверку доступности, без чтения и записи поля.
 var field = String.class.getDeclaredField("value");
 System.out.println(field.trySetAccessible());
 ```
 
-В OpenJDK 21 из classpath без явно открытого пакета `java.lang` вызов `trySetAccessible()` возвращает `false`. В тех же условиях `setAccessible(true)` завершится с `InaccessibleObjectException`.
+В заданном запуске OpenJDK 21 без Security Manager метод `getDeclaredField("value")` находит описание поля. Затем JPMS запрещает подавить проверку доступа к приватному полю закрытого пакета `java.lang`. Метод `trySetAccessible()` возвращает `false`, а `setAccessible(true)` в тех же условиях бросает `InaccessibleObjectException`.
+
+При включённом Security Manager в JDK 21 возможен отдельный отказ. Если поиск поля разрешён, но политика запрещает `ReflectPermission("suppressAccessChecks")`, `trySetAccessible()` бросает `SecurityException` до проверки JPMS. [Javadoc Java 21, AccessibleObject](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/reflect/AccessibleObject.html#trySetAccessible())
 
 ```java
 var field = String.class.getDeclaredField("value");
@@ -325,7 +328,7 @@ StringBuffer sb = new StringBuffer(); // отдельные методы син�
 
 ```java
 // HotSpot 6, 7 и 21. Где находились объекты, которые возвращает intern()?
-// Как отличить размещение объектов от устройства поиска по содержимому?
+// Как отличить размещение объектов от способа их поиска?
 String first = "tag";
 String second = new String("tag").intern();
 ```
@@ -335,7 +338,7 @@ String second = new String("tag").intern();
 ```mermaid
 flowchart LR
     A["HotSpot 6 / 7 / 21"] --> B["Объекты String, возвращённые intern()"]
-    A --> C["Таблица поиска по содержимому"]
+    A --> C["Способ поиска"]
 ```
 
 **Где он лежит -- и почему это менялось.** Для HotSpot расположение объектов интернированных строк менялось между версиями:
@@ -558,8 +561,12 @@ String s2 = "hello";
 // Способ 1: equalsIgnoreCase()
 s1.equalsIgnoreCase(s2); // true
 
-// Способ 2: привести к одному регистру (менее предпочтительно)
+// Отдельный контракт: сравнить ключи, приведённые к нижнему регистру.
 s1.toLowerCase(Locale.ROOT).equals(s2.toLowerCase(Locale.ROOT));
+
+// U+0130 (İ) и ASCII i показывают разницу двух контрактов.
+"İ".equalsIgnoreCase("i"); // true
+"İ".toLowerCase(Locale.ROOT).equals("i".toLowerCase(Locale.ROOT)); // false
 
 // ВАЖНО: указывайте Locale для корректности!
 // Турецкая "I" → "ı" (без точки), а не "i"
@@ -567,7 +574,7 @@ s1.toLowerCase(Locale.ROOT).equals(s2.toLowerCase(Locale.ROOT));
 "TITLE".toLowerCase(Locale.ENGLISH);               // "title"
 ```
 
-Почему `Locale` обязателен при втором способе: смена регистра зависит от языка. В турецкой локали `toLowerCase` превращает `I` в `ı` (без точки), и две «одинаковые» технические строки внезапно перестают совпадать. Эта «турецкая проблема» -- классический баг в коде, который сравнивает идентификаторы через приведение регистра без указания локали.
+Строковое преобразование регистра зависит от локали. С `Locale.ROOT` заглавная `İ` превращается в `i\u0307`, последовательность из двух кодовых точек. В турецкой локали `toLowerCase` превращает `I` в `ı` (без точки), и две «одинаковые» технические строки внезапно перестают совпадать. Эта «турецкая проблема» -- классический баг в коде, который сравнивает идентификаторы через приведение регистра без указания локали.
 
 **Рекомендация**: для строк, не зависящих от языка (идентификаторы, enum-ы, имена заголовков, технические значения), используйте `Locale.ROOT`, если контракт требует локале-независимой смены регистра. Результат не зависит от локали по умолчанию.
 
@@ -634,7 +641,9 @@ emoji.codePoints().count(); // 1
 ```text
 // Java 21. Рассмотрите три задачи: неизменяемый ключ, локальная
 // сборка текста и одиночный append в общий буфер из разных потоков.
-// Для последней задачи порядок частей может различаться. Какие типы подходят?
+// В последней задаче общий буфер изначально пуст. Два потока добавляют
+// по одному неизменяемому String: "A" и "B". Итог читают после обоих вызовов.
+// Порядок между потоками не задан. Какие типы подходят?
 ```
 
 Все три представляют последовательность символов, но различаются по двум осям -- изменяемость и потокобезопасность; из них вытекает и производительность, и сценарий применения.
@@ -662,6 +671,8 @@ String result = sb.toString();
 StringBuffer sbuf = new StringBuffer();
 // synchronized методы: append(), insert(), delete()...
 ```
+
+В примере оба одиночных вызова `append(String)` на общем `StringBuffer` сохраняют свои части. После завершения обоих потоков результат равен `"AB"` или `"BA"`. Синхронизация метода защищает буфер-приёмник. Если перегрузке `append` или `insert` передают изменяемую последовательность, которую параллельно правит другой поток, вызывающий код обеспечивает стабильный снимок источника на всё время операции. Для этого подходит неизменяемая копия, полученная под блокировкой, которую используют и писатели источника. [Javadoc Java 21, StringBuffer](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/StringBuffer.html)
 
 **На практике** `StringBuffer` почти не используется. Для многопоточных сценариев лучше собрать строку в каждом потоке отдельно и объединить результаты. Подробнее -- в [Java Concurrency](java-concurrency-interview.md).
 
@@ -814,7 +825,7 @@ String[] parts = "john,peter,mary".split(",");
 
 **Подводный камень** -- хвостовые пустые строки: по умолчанию `split` отбрасывает пустые элементы в конце, а параметр `-1` их сохраняет (см. примеры с `"a,b,c,"` выше). Об этом легко забыть, парся CSV.
 
-Для частого разбиения по одному и тому же шаблону используйте предкомпилированный `Pattern.compile(regex).split(input)` -- это избавляет от повторной компиляции regex на каждом вызове.
+При многократном разбиении по сложному regex можно один раз создать `Pattern` и переиспользовать его. В OpenJDK 21 прямой вызов `String.split(",")` идёт по быстрой ветке для запятой без компиляции regex. [Исходник OpenJDK 21, String.split](https://github.com/openjdk/jdk/blob/jdk-21%2B35/src/java.base/share/classes/java/lang/String.java)
 
 Длины `implicit`, `keep`, `bounded` и `noMatch` равны 3, 4, 2 и 1. В последнем массиве единственное значение `""`. Для буквального разделителя подходит `Pattern.quote(delimiter)`. Полный CSV с кавычками требует отдельного разбора.
 
@@ -1031,20 +1042,21 @@ s.indexOf("sub");
 
 ## Q30. Как проверить, являются ли две строки анаграммами?
 
-```java
-// Java 21. Обе строки имеют только строчные ASCII-буквы a-z.
-// Регистр и нормализацию менять не нужно. Требуется линейное время
-// и память, не растущая с длиной. Считайте повторяющиеся буквы.
-String first = "aabbc";
-String second = "babac";
-String third = "baaac";
+```text
+Java 21. Строки не null и состоят из строчных ASCII-букв a-z.
+Регистр и нормализацию не меняем. Повторы учитываем.
+Требуются линейное время и O(1) дополнительной памяти по длине входа.
+
+Пары строк: "aabbc" и "babac", "aabbc" и "baaac".
+Какой результат ожидается для каждой пары и какой способ проверки
+укладывается в оба ограничения?
 ```
 
-Анаграммы -- это строки из одинакового мультимножества символов, порядок которых может различаться, поэтому задача сводится к проверке, что мультимножества символов совпадают. Два подхода: отсортировать обе строки и сравнить (`O(n log n)`, короткий код) или подсчитать частоты символов (`O(n)`, но требует знания алфавита). Выбор зависит от алфавита и правил нормализации.
+У анаграмм совпадают мультимножества символов. Это можно проверить сортировкой копий или подсчётом частот. Сортировка сравнениями обычно требует `O(n log n)` времени, а конкретная стоимость зависит от алгоритма. Счётчики для фиксированного алфавита дают линейный проход. Для обоих способов важно заранее задать единицу сравнения и правила нормализации.
 
 ```java
 public static boolean areAnagrams(String s1, String s2) {
-    // Способ 1: сортировка UTF-16 code units без изменения регистра
+    // Сортировка UTF-16 code units без изменения регистра
     if (s1.length() != s2.length()) return false;
     char[] a = s1.toCharArray();
     char[] b = s2.toCharArray();
@@ -1052,28 +1064,43 @@ public static boolean areAnagrams(String s1, String s2) {
     Arrays.sort(b);
     return Arrays.equals(a, b);
 }
-
-// Способ 2: подсчёт символов (O(n), без сортировки)
-public static boolean areAnagramsFast(String s1, String s2) {
-    // Контракт метода: вход содержит только строчные латинские буквы a-z.
-    if (s1.length() != s2.length()) return false;
-    int[] counts = new int[26];
-    for (char c : s1.toCharArray()) {
-        if (c < 'a' || c > 'z') return false;
-        counts[c - 'a']++;
-    }
-    for (char c : s2.toCharArray()) {
-        if (c < 'a' || c > 'z') return false;
-        counts[c - 'a']--;
-    }
-    for (int count : counts) if (count != 0) return false;
-    return true;
-}
 ```
 
 Подробнее об алгоритмических задачах -- в [Алгоритмы](../../algorithms/algorithms-interview.md).
 
-Для заданного алфавита 26 счётчиков дают `true` и `false` при сравнении первой строки со второй и третьей. Сортировка `char[]` сравнивает мультимножества code units. Для Unicode code points используют `codePoints()`, а правила нормализации и графем задают отдельно.
+```java
+// Java 21. Входы не null, алфавит фиксирован: строчные ASCII-буквы a-z.
+// Регистр и нормализацию не меняем. Учитываем повторы. Требуются
+// линейное время и O(1) дополнительной памяти по длине входа.
+class AnagramDemo {
+    public static void main(String[] args) {
+        String first = "aabbc";
+        String second = "babac";
+        String third = "baaac";
+        System.out.println(areAnagramsFast(first, second));
+        System.out.println(areAnagramsFast(first, third));
+    }
+
+    static boolean areAnagramsFast(String first, String second) {
+        if (first.length() != second.length()) return false;
+
+        int[] counts = new int[26];
+        for (int i = 0; i < first.length(); i++) {
+            char left = first.charAt(i);
+            char right = second.charAt(i);
+            if (left < 'a' || left > 'z' || right < 'a' || right > 'z') return false;
+            counts[left - 'a']++;
+            counts[right - 'a']--;
+        }
+        for (int count : counts) {
+            if (count != 0) return false;
+        }
+        return true;
+    }
+}
+```
+
+Пример с `areAnagramsFast` выводит `true` и `false`. При равной длине метод за каждый шаг читает по одной букве через `charAt` и обновляет разность частот. Затем он проверяет все 26 счётчиков. Для первой пары разность везде нулевая. Для второй расходятся количества `a` и `b`. Ранняя проверка длины и проверка диапазона исключают неподходящие входы. Время работы `O(n)`, дополнительные данные ограничены 26 счётчиками и скалярными переменными, поэтому память `O(1)`. Пример с сортировкой создаёт копии длины `n`. Сортировка `char[]` сравнивает мультимножества code units. Для Unicode code points используют `codePoints()`, а правила нормализации и графем задают отдельно.
 
 ## Q31. Как перевернуть `String`?
 
@@ -1257,7 +1284,7 @@ System.out.println(em.trim().length() + ":" + em.strip().length());
 System.out.println(nbsp.strip().length());
 ```
 
-Это методы Java 11 с более широким определением пробельных символов, чем у `trim()`. `isBlank()` отвечает на вопрос «строка пустая или состоит только из пробелов», а `strip()` обрезает пробелы по краям -- но использует `Character.isWhitespace()`: он охватывает не все Unicode-пробелы, в частности неразрывный пробел `U+00A0` остаётся.
+Методы Java 11 `isBlank()` и `strip()` используют критерий `Character.isWhitespace()`. Первый проверяет, пуста ли строка или состоит ли она только из таких пробельных кодовых точек. Второй удаляет их с краёв. Метод `trim()` удаляет на краях значения до `U+0020` включительно. Неразрывный пробел `U+00A0` остаётся при `strip()`.
 
 ```java
 // isBlank() — пустая или только пробельные символы
@@ -1361,7 +1388,7 @@ String name = "World";
 String message = STR."Hello, \{name}";
 ```
 
-String Templates был preview в JDK 21 ([JEP 430](https://openjdk.org/jeps/430)) и JDK 22 ([JEP 459](https://openjdk.org/jeps/459)). Для этих выпусков компиляция требует `javac --enable-preview --release N`, исполнение требует `java --enable-preview` на том же выпуске. Встроенное выражение `\{...}` вычислялось отдельно от текстовых фрагментов и передавалось template processor. В JDK 23 возможность изъяли; код с `STR."..."` не компилируется в JDK 23+ даже с `--enable-preview`.
+String Templates был preview в JDK 21 ([JEP 430](https://openjdk.org/jeps/430)) и JDK 22 ([JEP 459](https://openjdk.org/jeps/459)). Для этих выпусков компиляция требует `javac --enable-preview --release N`, исполнение требует `java --enable-preview` на том же выпуске. Встроенное выражение `\{...}` вычислялось отдельно от текстовых фрагментов и передавалось template processor. В JDK 23 этот preview убрали. В рассматриваемых JDK 23 и 25 код с `STR."..."` не компилируется и с `--enable-preview`. [Список preview JDK 23](https://docs.oracle.com/en/java/javase/23/docs/api/preview-list.html), [список preview JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/preview-list.html)
 
 ```java
 // Исторический пример только для JDK 21–22 с --enable-preview.
