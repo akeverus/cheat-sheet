@@ -656,21 +656,23 @@ traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 ~~~mermaid
 gantt
     title Distributed Trace: POST /api/orders
-    dateFormat X
+    dateFormat x
     axisFormat %L ms
+    tickInterval 50millisecond
+    todayMarker off
 
     section API Gateway
     gateway.request           :0, 350
 
     section Order Service
-    order.createOrder         :20, 300
-    order.validateRequest     :30, 50
+    order.createOrder         :20, 320
+    order.validateRequest     :30, 80
 
     section Payment Service
-    payment.charge            :90, 150
+    payment.charge            :90, 240
 
     section Database
-    db.insertOrder            :250, 70
+    db.insertOrder            :250, 320
 ~~~
 
 Формат контекста `W3C Trace Context` (стандарт):

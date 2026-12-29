@@ -918,7 +918,7 @@
                 "example": "У бакета с границей le=0.5 есть exemplar со значением 0.487 c и trace_id. Перейдя по нему в Grafana, получите сохранённый trace запроса с этим измерением 487 мс. Этот запрос не обязан лежать на границе p99.",
                 "when_to_apply": "Используйте, когда histogram и tracing уже есть, формат экспорта поддерживает exemplars, Prometheus их сохраняет, а datasource знает поле ссылки.",
                 "edge_cases": "Если trace удалён при retention, точка exemplar ещё может быть видна, а ссылка в Tempo не разрешится. При неизменном распределении p99 останется прежним.",
-                "related": "Sampling трасс и отбор exemplars независимы. Уникальный trace ID в exemplar не образует временную серию на каждый запрос. [Exemplar storage](https://prometheus.io/docs/prometheus/latest/feature_flags/#exemplars-storage)"
+                "related": "Prometheus Java Client 1.3.10 допускает текущий span к автоматическому отбору exemplar при установленном sampled-флаге и доступных trace ID и span ID. Без sampled наблюдение всё равно попадает в гистограмму. Если exemplar уже сохранён, последующий tail sampling может отбросить trace, и ссылка перестанет вести к доступной трассе. Уникальный trace ID в exemplar не образует временную серию на каждый запрос. [ExemplarSampler 1.3.10](https://github.com/prometheus/client_java/blob/v1.3.10/prometheus-metrics-core/src/main/java/io/prometheus/metrics/core/exemplars/ExemplarSampler.java#L309-L334) · [Exemplar storage](https://prometheus.io/docs/prometheus/latest/feature_flags/#exemplars-storage)"
               }
             },
             {
