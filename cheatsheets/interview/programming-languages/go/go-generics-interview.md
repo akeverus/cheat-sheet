@@ -184,6 +184,7 @@ func Print[T any](v T) { fmt.Println(v) }
 **`comparable`** — встроенный constraint, позволяющий применять `==` и `!=` к параметру типа. Он нужен, например, для ключей map и generic-множества.
 
 ```go
+// Версия языка Go 1.20 или новее.
 func Contains[T comparable](slice []T, target T) bool {
     for _, v := range slice {
         if v == target { return true }
