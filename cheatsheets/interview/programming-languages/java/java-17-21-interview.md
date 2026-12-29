@@ -346,9 +346,9 @@ graph TD
 ## Q6. Какие модификаторы должны использовать подклассы sealed-класса?
 
 ```text
-Java 17. У sealed-интерфейса Payment три прямых подтипа. CreditCard должен быть листом,
-BankTransfer разрешает только DomesticTransfer и InternationalTransfer, а Crypto разрешает
-сторонние реализации. Как оформить эти ветки?
+Java 17. Три прямых подтипа sealed-интерфейса Payment объявляют как обычные классы.
+CreditCard должен быть листом, BankTransfer разрешает только DomesticTransfer и
+InternationalTransfer, а Crypto допускает новых наследников. Как оформить эти ветки?
 ```
 
 Для прямого подтипа sealed-типа компилятор проверяет, как продолжится наследование. Обычный класс выбирает `final`, `sealed` или `non-sealed`. Для интерфейса доступны `sealed` и `non-sealed`. У record и enum нужное ограничение задаёт язык.
@@ -357,7 +357,7 @@ BankTransfer разрешает только DomesticTransfer и InternationalTr
 |-------------|----------|
 | `final` | Запрещает дальнейшее наследование — лист иерархии |
 | `sealed` | Продолжает закрытую цепочку: сам задаёт `permits` для своих потомков |
-| `non-sealed` | Сознательно открывает ветку — дальше наследовать может кто угодно |
+| `non-sealed` | Снимает ограничение `sealed` с этой ветви. Доступ к типу и конструктору проверяется по обычным правилам |
 
 ```java
 sealed interface Payment permits CreditCard, BankTransfer, Crypto {}
@@ -373,9 +373,11 @@ final class InternationalTransfer extends BankTransfer { /* ... */ }
 
 // non-sealed — открывает иерархию
 non-sealed class Crypto implements Payment { /* ... */ }
-// Теперь любой класс может наследовать Crypto
+// Bitcoin находится в том же пакете
 class Bitcoin extends Crypto { /* ... */ }
 ```
+
+В этом примере `Crypto` доступен внутри пакета. Для наследования из другого пакета объявите класс `public` в `Crypto.java` и предусмотрите доступный конструктор, например `protected Crypto() {}`. Если клиент находится в другом именованном модуле, ему также нужны читаемость модуля и экспорт пакета. [JLS 17 §6.6.1](https://docs.oracle.com/javase/specs/jls/se17/html/jls-6.html#jls-6.6.1).
 
 > **Важно для собеседования:** record неявно `final`. Enum без констант с собственным телом тоже неявно `final`, а enum с такими константами неявно `sealed`. [JLS 17, enum](https://docs.oracle.com/javase/specs/jls/se17/html/jls-8.html#jls-8.9).
 
@@ -384,9 +386,10 @@ class Bitcoin extends Crypto { /* ... */ }
 ## Q7. Как sealed-классы работают с pattern matching?
 
 ```text
-Java 21 без preview. Sealed-интерфейс Shape разрешает Circle, Rectangle и Triangle.
-Выражение switch по Shape имеет по одному case на каждый тип и не содержит default. Что
-изменится при добавлении Polygon в permits и повторной компиляции?
+Java 21 без preview. Sealed-интерфейс Shape разрешает три record-типа: Circle, Rectangle
+и Triangle. Выражение switch по Shape содержит только case Circle c, case Rectangle r
+и case Triangle t без when и default. В permits добавляют Polygon, отдельный record,
+который напрямую реализует Shape. Скомпилируется ли прежний switch после пересборки?
 ```
 
 Связка работает так: `permits` сообщает компилятору полный набор подтипов, и тот может проверить **полноту (exhaustiveness)** `switch`. Если покрыты возможные типы селектора, Java 21 допускает switch без `default`. Например, `case Crypto c` покрывает и подтипы `Crypto`, даже если эта ветвь `non-sealed`.
@@ -407,14 +410,12 @@ public double area(Shape shape) {
             yield Math.sqrt(s * (s - t.a()) * (s - t.b()) * (s - t.c()));
         }
     };
-    // Если добавить новый подтип в Shape — код не скомпилируется,
-    // пока не добавим обработку нового case
 }
 ```
 
-Главная практическая выгода — **отказ от `default`**. С `default` забытый новый подтип молча провалится в ветку «по умолчанию» и проявится багом в рантайме. Без `default`, благодаря exhaustiveness, тот же забытый подтип ломает компиляцию — ошибку видно сразу. Это и делает sealed-классы инструментом надёжных **алгебраических типов данных (ADT)**, аналогичных `enum` в Rust или `sealed trait` в Scala.
+Изначально три метки покрывают все разрешённые типы. После добавления `record Polygon(int sides) implements Shape {}` ни одна из них не принимает `Polygon`. Повторная компиляция прежнего выражения завершится ошибкой полноты. Явная ветвь для `Polygon` восстанавливает полноту. С `default` выражение продолжило бы компилироваться, а новый тип попал бы в общую ветвь. Такая проверка помогает при развитии **алгебраических типов данных (ADT)**.
 
-При раздельной компиляции уже собранный switch может столкнуться с новым подтипом и бросить `MatchException`. Селектор `null` без `case null` даёт `NullPointerException`. [JEP 441](https://openjdk.org/jeps/441).
+При раздельной компиляции старый бинарник сохраняет прежние ветви. Если его switch получает экземпляр нового непокрытого типа, он бросает `MatchException`. Селектор `null` без `case null` даёт `NullPointerException`. [JLS 21 §14.11.1.1](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11.1.1), [JEP 441](https://openjdk.org/jeps/441).
 
 ---
 
@@ -683,7 +684,10 @@ String sql = """
 - **`\s`** — явный пробел, который не срезается при удалении хвостовых пробелов; нужен, когда значимый пробел стоит в конце строки.
 - Работают как обычные строки: можно вызвать `String.formatted()` или передать в `String.format`.
 
+В примере имя задано константой внутри приложения. Для внешних данных используйте шаблонизатор с экранированием для текстового контекста HTML. `formatted()` подставляет значение как строку. [OWASP, кодирование вывода](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html#output-encoding).
+
 ```java
+String userName = "Alice";
 String html = """
         <html>
             <body>
@@ -736,11 +740,10 @@ String expressionResult = switch (day) {
 | Аспект | Switch statement | Switch expression |
 |--------|-----------------|-------------------|
 | Возвращает значение | Нет | Да |
-| `break` | Нужен для выхода из группы меток с двоеточием | Не нужен в стрелочной ветке |
-| Fall-through | Возможен между группами с двоеточием | Исключён для стрелок; с двоеточиями возможен |
-| Несколько меток | Отдельные `case` | `case A, B, C ->` |
-| Многострочный блок | `break;` | `yield value;` |
-| Exhaustiveness | Классическая форма обычно не требует полноты; pattern switch требует | Проверяется компилятором |
+| Fall-through | Возможен между группами с двоеточием. `break` завершает switch | Возможен между группами с двоеточием. `yield` завершает выражение со значением |
+| Несколько констант | `case A, B, C:` или `case A, B, C ->` | `case A, B, C:` или `case A, B, C ->` |
+| Многострочная стрелочная ветвь | Блок в фигурных скобках. Переход к следующей ветви исключён | Блок в фигурных скобках. При нормальном исходе значение задаёт `yield` |
+| Exhaustiveness | Классическая форма в Java 17 обычно не требует полноты. Pattern switch в Java 21 требует полноты | Проверяется компилятором |
 
 В switch с двоеточиями исполнение может перейти к следующей группе меток. Стрелочная форма исключает такой переход. Для switch expression компилятор требует покрыть все возможные случаи. При нормальном завершении выбранной ветки выражение даёт значение. Ветка также может завершиться исключением.
 
@@ -758,7 +761,7 @@ int numLetters = switch (day) {
 };
 ```
 
-Видимый сценарий с многострочной веткой выражения использует `yield`. Стрелки работают и в statement. [JEP 361](https://openjdk.org/jeps/361).
+Видимый сценарий с многострочной веткой выражения использует `yield`. Стрелки работают и в statement. [JLS 17 §14.11.1](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.11.1), [JEP 361](https://openjdk.org/jeps/361).
 
 ---
 
@@ -1036,14 +1039,16 @@ spring:
 ## Q21. (!) Что такое structured concurrency?
 
 ```text
-На JDK 21 с preview один запрос запускает fetchUser и fetchOrder. Оба результата
-обязательны. fetchOrder быстро падает, а fetchUser долго ждёт. Что требуется от времени
-жизни подзадач и когда родитель сможет выйти?
+JDK 21: компиляция с --enable-preview --release 21, запуск с --enable-preview.
+В try-with-resources владелец StructuredTaskScope.ShutdownOnFailure запускает fetchUser
+и fetchOrder, затем вызывает join(). Обе подзадачи успели начаться. Оба результата нужны.
+fetchOrder падает, пока fetchUser ждёт. Что произойдёт с fetchUser и когда вернутся
+join() и close()?
 ```
 
 ```mermaid
 graph LR
-    R["Родительский запрос"] --> U["fetchUser: продолжает ждать"]
+    R["Родительский запрос"] --> U["fetchUser: ожидает к моменту ошибки"]
     R --> O["fetchOrder: ошибка"]
 ```
 
@@ -1081,26 +1086,28 @@ try (var scope = new StructuredTaskScope.ShutdownOnFailure()) {
 
 ```mermaid
 graph TD
-    A[Родительская задача] --> B[scope.fork: fetchUser]
-    A --> C[scope.fork: fetchOrder]
-    B --> D{Успех?}
-    C --> E{Успех?}
-    D -->|Да| F[scope.join — оба завершены]
-    E -->|Да| F
-    D -->|Нет| G[scope запрашивает прерывание fetchOrder]
-    E -->|Нет| H[scope запрашивает прерывание fetchUser]
+    A["Родитель запускает обе подзадачи"] --> B{"Как завершилось ожидание?"}
+    B -->|Обе успешно завершились| C["join возвращается, результаты доступны"]
+    B -->|Ошибка подзадачи| D["Политика вызывает shutdown"]
+    D --> E["Прерывание незавершённой задачи и возврат из join"]
+    E --> F["throwIfFailed сообщает ошибку"]
+    C --> G["close дожидается выхода запущенных потоков"]
+    F --> G
 ```
 
-В сценарии с ошибкой `fetchOrder` политика посылает прерывание `fetchUser`, а `join()` может вернуться до выхода `fetchUser`. При закрытии scope родитель дождётся его фактического завершения. [JEP 453](https://openjdk.org/jeps/453), [StructuredTaskScope, JDK 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html).
+В сценарии с ошибкой `fetchOrder` политика запрашивает `shutdown()`, который прерывает незавершённую `fetchUser` и будит ожидающий `join()`. Владелец может получить ошибку через `throwIfFailed()` до выхода `fetchUser`. При выходе из блока `close()` дождётся фактического завершения её потока, даже если задача реагирует на прерывание с задержкой.
+
+У базового `new StructuredTaskScope<>()` другая семантика. Ошибка одной подзадачи сама по себе не вызывает `shutdown()`. Если scope никто отдельно не останавливает и ожидание владельца не прервано, `join()` дождётся обеих задач. [JEP 453](https://openjdk.org/jeps/453), [StructuredTaskScope, JDK 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html).
 
 ---
 
 ## Q22. Как использовать StructuredTaskScope?
 
 ```text
-JDK 21 с preview. Для страницы параллельно запрашивают товар, отзывы и цену. В первом
-запуске все ответы успешны, во втором запрос цены падает. В какой последовательности
-работать с scope, ошибкой и результатами?
+JDK 21 с preview при сборке и запуске. В try-with-resources используется
+StructuredTaskScope.ShutdownOnFailure. Для страницы нужны товар, отзывы и цена.
+В первом запуске все ответы успешны, во втором запрос цены падает. В какой
+последовательности работать с scope, ошибкой и результатами?
 ```
 
 `StructuredTaskScope` в JDK 21 доступен в preview. Типичный сценарий: собрать страницу из нескольких независимых вызовов (товар, отзывы, цена), запустив их параллельно, дождавшись всех и аккуратно обработав ошибку любого:
@@ -1130,12 +1137,13 @@ public ProductPage loadProductPage(String productId) throws Exception {
 }
 ```
 
-**Порядок вызовов фиксирован** — нарушите его, и получите ошибку или исключение:
-1. `fork()` использует фабрику scope. По умолчанию это виртуальные потоки. После `shutdown()` новый поток уже не запускается.
-2. `join()` ожидает завершения подзадач либо возвращается после `shutdown()` выбранной политикой; `close()` дожидается их фактического выхода.
-3. `throwIfFailed()` (у `ShutdownOnFailure`) бросает `ExecutionException` с причиной первой зарегистрированной ошибки. При успехе метод возвращает управление.
-4. Scope реализует `AutoCloseable`; `try`-with-resources обеспечивает закрытие на каждом пути. `close()` дожидается завершения, а `shutdown()` запрашивает прерывание.
-5. Владелец scope читает результат после `join()` и проверки ошибки. `subtask.get()` не ждёт. Если состояние подзадачи отличается от `SUCCESS`, он бросает `IllegalStateException`.
+**Порядок вызовов для этого сценария**
+
+1. Владелец вызывает `fork()` для трёх запросов. По умолчанию фабрика создаёт виртуальные потоки. После `shutdown()` новый поток уже не запускается.
+2. `join()` ожидает завершения задач либо возвращается после `shutdown()` выбранной политикой.
+3. `throwIfFailed()` бросает `ExecutionException` с причиной первой зарегистрированной ошибки. В этом случае шаг чтения результатов пропускается.
+4. На успешном пути владелец читает три результата внутри блока. `subtask.get()` возвращает уже доступный результат. Вызов для состояния, отличного от `SUCCESS`, бросает `IllegalStateException`.
+5. При выходе из блока `close()` закрывает scope на обоих путях и ждёт завершения запущенных потоков. При необходимости закрытие само запрашивает `shutdown()`.
 
 [JDK 21, ShutdownOnFailure](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/StructuredTaskScope.ShutdownOnFailure.html), [JDK 21, Subtask](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Subtask.html).
 
@@ -1169,16 +1177,27 @@ try (var scope = new StructuredTaskScope.ShutdownOnFailure()) {
 
 ### ShutdownOnSuccess — «достаточно любого одного»
 
-Запускает несколько источников «наперегонки» и при первом успешном результате отменяет остальные. Подходит, когда нужен любой ответ, а не все: реплики БД, зеркала, обращение к кэшу и источнику одновременно:
+При первом нормальном возврате подзадачи политика запрашивает прерывание остальных. Проверку пригодности нужно выполнить внутри подзадачи. В примере ответ годится, пока его срок действия позже момента проверки. Просроченный ответ кэша считается ошибкой подзадачи.
 
 ```java
-try (var scope = new StructuredTaskScope.ShutdownOnSuccess<String>()) {
-    scope.fork(() -> fetchFromPrimaryDC());
-    scope.fork(() -> fetchFromSecondaryDC());
-    scope.fork(() -> fetchFromCache());
+record Reply(String body, Instant expiresAt) {}
 
-    scope.join();
-    return scope.result(); // Результат первой успешной задачи
+static String requireFresh(Reply reply) throws IOException {
+    if (!reply.expiresAt().isAfter(Instant.now())) {
+        throw new IOException("Ответ просрочен");
+    }
+    return reply.body();
+}
+
+String fetchFirstUsable() throws InterruptedException, ExecutionException {
+    try (var scope = new StructuredTaskScope.ShutdownOnSuccess<String>()) {
+        scope.fork(() -> requireFresh(fetchFromPrimaryDC()));
+        scope.fork(() -> requireFresh(fetchFromSecondaryDC()));
+        scope.fork(() -> requireFresh(fetchFromCache()));
+
+        scope.join();
+        return scope.result();
+    }
 }
 ```
 
@@ -1245,9 +1264,10 @@ boolean bound = CURRENT_USER.isBound(); // Проверка наличия
 ## Q25. (!) Что такое Sequenced Collections?
 
 ```text
-На Java 21 приложение получает коллекцию с порядком обхода, но конкретный тип заранее
-неизвестен. Другой метод работает с отображением с порядком обхода. Нужен доступ с обоих
-концов и обход в обратном порядке. Какие контракты подходят?
+На Java 21 один метод должен принимать List и LinkedHashSet, другой принимает
+SortedMap и LinkedHashMap. Обоим нужен доступ с концов и обратный обход.
+Какой наиболее общий интерфейс подойдёт каждому методу без требований
+индексации или сортировки?
 ```
 
 ```mermaid
@@ -1273,6 +1293,8 @@ graph TD
     style SM fill:#f9f,stroke:#333
     style SS fill:#f9f,stroke:#333
 ```
+
+В сценарии с двумя методами `SequencedCollection` принимает и `List`, и `LinkedHashSet`, а `SequencedMap` принимает и `SortedMap`, и `LinkedHashMap`. Эти контракты дают доступ к краям и обратное представление по порядку обхода конкретной реализации.
 
 **Проблема до Java 21.** Для разных типов с порядком обхода использовались разные методы. У `LinkedHashSet` своего метода доступа к последнему элементу не было, поэтому в примере последний элемент находят обходом:
 
@@ -1597,10 +1619,11 @@ graph LR
 ```mermaid
 graph LR
     A[Java 8/11] --> B[Обновить зависимости]
-    B --> C[Компиляция Java 17]
-    C --> D[Тесты и --add-opens]
-    D --> E[Рефакторинг: records,<br/>sealed, pattern matching]
-    E --> F[Java 21 + Virtual Threads]
+    B -->|Если нужен промежуточный этап| C[Проверка на Java 17]
+    B --> D[Проверка на Java 21 с прежней моделью потоков]
+    C --> D
+    D --> E[Отдельные эксперименты с новыми возможностями]
+    E --> F[Проверка виртуальных потоков под нагрузкой]
 ```
 
 ### Ключевые шаги
@@ -1622,13 +1645,13 @@ graph LR
 
 | Проблема | Решение |
 |----------|---------|
-| `javax.*` not found | Добавить Jakarta EE зависимости |
+| При переходе на Spring Boot 3 отсутствует `javax.servlet` | Обновить зависимость Servlet API и импорты до `jakarta.servlet`. `javax.sql` остаётся в модуле `java.sql` |
 | `InaccessibleObjectException` | `--add-opens` или обновить библиотеку |
 | Удалённые компоненты | Найти замену для используемого компонента, например Nashorn или RMI Activation. Основной API RMI остаётся |
 | Security Manager | В Java 17 помечен к удалению, в Java 21 ещё доступен с ограничениями. Постоянно отключён с Java 24 |
 | `finalize()` deprecated for removal | Использовать `Cleaner` API |
 
-Пройти через JDK 17 можно как через промежуточную контрольную точку. Для сценария с целевой JDK 21 обязательна проверка на 21, а промежуточное обновление зависит от проекта. [JDK 21 Migration Guide](https://docs.oracle.com/en/java/javase/21/migrate/), [JEP 411](https://openjdk.org/jeps/411), [JEP 486](https://openjdk.org/jeps/486).
+Пройти через JDK 17 можно как через промежуточную контрольную точку. Для сценария с целевой JDK 21 обязательна проверка на 21, а промежуточное обновление зависит от проекта. [Spring Boot 3.0 Migration Guide](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-3.0-Migration-Guide), [Java SE 21, javax.sql](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/javax/sql/package-summary.html), [JDK 21 Migration Guide](https://docs.oracle.com/en/java/javase/21/migrate/), [JEP 411](https://openjdk.org/jeps/411), [JEP 486](https://openjdk.org/jeps/486).
 
 ---
 
@@ -1678,9 +1701,10 @@ RandomGeneratorFactory.all()
 ## Q33. Какие улучшения получил NullPointerException?
 
 ```text
-На OpenJDK 17 объект user существует, а user.getAddress() возвращает null. Сравните
-исключение при user.getAddress().getCity() и при явном throw new NullPointerException(). Что
-можно узнать из сообщения?
+OpenJDK 17 с включённым ShowCodeDetailsInExceptionMessages (настройка по умолчанию).
+Объект user существует, а user.getAddress() возвращает null. Сравните исключение при
+user.getAddress().getCity() и при явном throw new NullPointerException(). Что можно узнать
+из сообщения?
 ```
 
 **Helpful NullPointerExceptions** из JEP 358 появились в Java 14 и включены по умолчанию с JDK 15. Сообщение JVM уточняет, какое значение оказалось `null`. В цепочке вызовов вроде `a.getB().getC()` старый NPE не подсказывал, какое из звеньев пустое; новый указывает конкретную переменную или выражение:
@@ -2053,9 +2077,11 @@ Map.Entry<String, Product> oldest = lruCache.firstEntry();
 ## Q39. Pattern Matching for switch: guards и exhaustiveness (Java 21)
 
 ```text
-Java 21 без preview. В switch по Object сравнивают case Number n, case Integer i when i > 0
-и case null. В другом switch по sealed-типу покрыты все прямые ветви. Что проверяет
-компилятор и что произойдёт на null?
+Java 21 без preview. Выражение switch по Object содержит в указанном порядке
+case Number n, case Integer i when i > 0, case null и default.
+Допустим ли этот порядок? Что произойдёт с null после перестановки первых двух меток,
+с case null и без него? Нужен ли default в другом выражении switch по sealed-типу,
+где метки уже покрывают все прямые ветви?
 ```
 
 **Pattern Matching for switch** стал финальным в Java 21 (JEP 441). Помимо самих type patterns в `case`, он добавляет три механизма, которые делают `switch` по-настоящему мощным: **guards** (условие `when` на паттерне), **exhaustiveness** (компилятор требует покрыть все случаи) и **обработку `null`** прямо в switch.
@@ -2097,15 +2123,16 @@ double area = switch (shape) {
 // ОШИБКА КОМПИЛЯЦИИ: более общий паттерн раньше специфичного
 String invalid = switch (obj) {
     case Number n -> "Number";
-    case Integer i -> "Integer"; // Метка доминируется Number n.
+    case Integer i when i > 0 -> "положительное целое";
+    case null -> "null";
     default -> "не число";
 };
 
 // ПРАВИЛЬНО: специфичный раньше
 String valid = switch (obj) {
-    case Integer i when i > 100 -> "большое Int";
-    case Integer i -> "Int";
-    case Number n -> "другое Number";
+    case Integer i when i > 0 -> "положительное целое";
+    case Number n -> "другое число";
+    case null -> "null";
     default -> "не число";
 };
 ```
@@ -2228,15 +2255,7 @@ for (Object obj : shapes) {
 
 **String Templates** (JEP 430, preview в Java 21; второй preview в Java 22; отсутствуют с Java 23) передавали фрагменты и вычисленные значения процессору. `STR` только интерполировал их в строку и сам не защищал от SQL injection или XSS. Пользовательский процессор мог реализовать контекстную защиту, например привязку параметров SQL.
 
-**Чем плохи `String.format` и конкатенация через `+`:**
-```java
-// Небезопасно: SQL injection, XSS
-String query = "SELECT * FROM users WHERE name = '" + userName + "'";
-String html = "<p>" + userInput + "</p>"; // XSS!
-
-// Многословно:
-String formatted = String.format("Hello, %s! You have %d messages.", name, count);
-```
+Интерполяция подходит для обычного текстового сообщения. Для SQL значения передают через параметры запроса, а для HTML применяют экранирование для конкретного контекста вывода.
 
 **String Templates — синтаксис:**
 ```java
@@ -2264,27 +2283,28 @@ String s = FMT."Pi ≈ %.4f\{pi}";
 
 **Кастомный процессор с параметрами SQL:**
 
-Фрагменты SQL должны быть доверенными. В этом примере выражения шаблона стоят в позициях значений, допустимых для параметров JDBC. Имена таблиц и столбцов требуют отдельной проверки. Вызывающий код закрывает полученный `PreparedStatement`.
+В примере фрагменты SQL заданы в исходном коде. Выражение шаблона стоит в позиции значения, допустимой для параметра JDBC. Имена таблиц и столбцов требуют отдельной проверки. Процессор читает данные и освобождает оператор и результат запроса внутри `try` с ресурсами. Сбой в `setObject()` уже находится внутри этой границы.
+
 ```java
-// Пользовательский processor связывает значения как параметры SQL
-StringTemplate.Processor<PreparedStatement, SQLException> SQL =
+StringTemplate.Processor<Optional<String>, SQLException> FIND_NAME =
     template -> {
-        // Собираем SQL с ? placeholder-ами
         String sql = String.join("?", template.fragments());
-        PreparedStatement ps = connection.prepareStatement(sql);
-        // Безопасно подставляем значения через setObject
-        List<Object> values = template.values();
-        for (int i = 0; i < values.size(); i++) {
-            ps.setObject(i + 1, values.get(i));
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            List<Object> values = template.values();
+            for (int i = 0; i < values.size(); i++) {
+                statement.setObject(i + 1, values.get(i));
+            }
+            try (ResultSet rows = statement.executeQuery()) {
+                return rows.next() ? Optional.of(rows.getString(1)) : Optional.empty();
+            }
         }
-        return ps;
     };
 
-// В этом примере SQL-параметр привязывается отдельно от текста запроса:
-String userName = "O'Connor";
-PreparedStatement stmt = SQL."SELECT * FROM users WHERE name = \{userName}";
-// Этот пользовательский processor делает userName bind parameter, не частью SQL
+long userId = 42L;
+Optional<String> name = FIND_NAME."SELECT name FROM users WHERE id = \{userId}";
 ```
+
+Здесь `connection` открыт вызывающим кодом, `users.id` является первичным ключом, а `name` объявлен как `NOT NULL`. При наличии строки с `id = 42` процессор возвращает её имя. При отсутствии строки возвращает пустой `Optional`. Если привязка выбросит `SQLException`, оператор закроется, а возможная ошибка закрытия добавится к исходной как suppressed. [JLS 21 §14.20.3](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.20.3).
 
 **Статус.** String Templates были preview в Java 21 и 22. В Java 23 синтаксис не вошёл. `STR` подходит для простой интерполяции. Для SQL пользовательское значение привязывают отдельно от текста запроса. [JEP 430](https://openjdk.org/jeps/430), [JEP 459](https://openjdk.org/jeps/459), [JEP 465](https://openjdk.org/jeps/465).
 
