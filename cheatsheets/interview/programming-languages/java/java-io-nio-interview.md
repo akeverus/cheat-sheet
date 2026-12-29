@@ -172,23 +172,31 @@ try (FileChannel channel = FileChannel.open(Path.of("data.txt"), StandardOpenOpt
 
 ## Q3. Что такое блокирующий и неблокирующий ввод-вывод?
 
+> [!quiz-input]
+> ```text
+> Два независимых TCP-соединения уже установлены. В первом SocketChannel
+> работает в блокирующем режиме, во втором вызван configureBlocking(false).
+> В обоих случаях вызывают read(dst) с местом для 256 байтов.
+> Сравните чтение при отсутствии данных, при поступлении трёх байтов
+> и после закрытия выходной половины соединения отправителем.
+> ```
+
 Разница в том, **ждёт ли поток данные или сразу возвращает управление**.
 
-**Блокирующий I/O** (`Java IO`): вызов `read()`/`write()` приостанавливает поток до завершения операции. Если данных ещё нет — поток просто стоит и ждёт. Отсюда модель «поток на соединение»: пока поток висит на одном медленном клиенте, он ничего больше не делает, и при тысячах соединений нужны тысячи потоков — это плохо масштабируется.
+**Блокирующий I/O** приостанавливает вызывающий поток до завершения операции. При модели «поток на соединение» медленный клиент держит поток в ожидании. Цена такого ожидания зависит от того, обслуживает соединение платформенный или виртуальный поток. Выбираемые каналы тоже поддерживают блокирующий режим.
 
 **Неблокирующий I/O** у выбираемых каналов NIO: `read()`/`write()` могут завершиться без передачи данных, если операция сейчас не готова. Результат — индикатор состояния, а не блокировка:
 
 ```java
-// Неблокирующий канал
-SocketChannel channel = SocketChannel.open();
-channel.configureBlocking(false); // после connect нужно дождаться завершения соединения
-
-ByteBuffer buffer = ByteBuffer.allocate(256);
-int bytesRead = channel.read(buffer); // возвращает сразу, даже если данных нет
-// bytesRead == 0 — данных пока нет
-// bytesRead == -1 — конец потока
-// bytesRead > 0 — есть данные
+// peer: адрес уже слушающего TCP-сервера.
+try (SocketChannel channel = SocketChannel.open(peer)) {
+    channel.configureBlocking(false);
+    ByteBuffer dst = ByteBuffer.allocate(256);
+    int bytesRead = channel.read(dst);
+}
 ```
+
+В одной трассе отправитель пока ничего не передал: блокирующий вызов может ждать, неблокирующий возвращает 0. После отправки трёх байтов успешные чтения доставят три байта суммарно, за один или несколько вызовов. Если потом отправитель вызовет `shutdownOutput()`, на принимающей стороне `read` вернёт `-1` после чтения всех этих байтов. Ноль при заполненном буфере сам по себе ничего не говорит о готовности сокета.
 
 Поскольку вызов больше не блокирует, один поток может опросить много каналов и заняться тем, который готов. Это и есть основа масштабируемости `NIO`: один поток через `Selector` обслуживает тысячи соединений (см. Q16).
 
@@ -214,6 +222,13 @@ int bytesRead = channel.read(buffer); // возвращает сразу, даж
 - **На практике** — часто используют фреймворки поверх NIO: `Netty`, `Spring WebFlux`, которые скрывают сложность API
 
 ## Q5. Какие основные классы и интерфейсы используются в `Java IO`?
+
+> [!quiz-input]
+> ```text
+> Компоненту нужно читать примитивы из двоичного файла, а журнал вести
+> в UTF-8 с построчным вводом. Разнесите базовые классы и типизированные
+> обёртки Java IO по этим двум задачам.
+> ```
 
 Вся иерархия `Java IO` вырастает из четырёх абстрактных базовых классов, по два на каждый вид данных: `InputStream`/`OutputStream` — для байтов, `Reader`/`Writer` — для символов. Всё остальное (`Buffered*`, `Data*`, `File*`, `Object*`) — их конкретные подклассы и декораторы.
 
@@ -290,7 +305,7 @@ try (BufferedReader reader = new BufferedReader(
 
 ## Q7. Как работает паттерн `Decorator` в иерархии `Java IO`?
 
-Иерархия `Java IO` — хрестоматийный пример паттерна [Decorator](../../design-patterns/design-patterns-interview.md). Идея: базовый поток (например, чтение из файла) оборачивается слоями-обёртками, и каждый слой добавляет одну возможность, не меняя предыдущие. Так буферизацию, чтение примитивов и сжатие комбинируют в любом порядке вместо того, чтобы плодить классы вроде `BufferedDataGZIPFileInputStream`.
+Иерархия `Java IO` – хрестоматийный пример паттерна [Decorator](../../design-patterns/design-patterns-interview.md). Идея: базовый поток (например, чтение из файла) оборачивается слоями-обёртками, и каждый слой добавляет одну возможность, не меняя предыдущие. Так комбинируют буферизацию, чтение примитивов и сжатие. Порядок слоёв определяется форматом. Для GZIP-файла с бинарным `int` цепочка `DataInputStream(GZIPInputStream(BufferedInputStream(file)))` сначала распаковывает байты, затем читает число. Если дать `DataInputStream` ещё сжатый поток, `readInt()` прочитает первые четыре байта заголовка GZIP.
 
 ```java
 // Каждый слой добавляет своё поведение
@@ -317,6 +332,13 @@ graph LR
 - каждый декоратор отвечает за одну задачу (`Single Responsibility`).
 
 ## Q8. Какие классы используются для чтения и записи текстовых файлов?
+
+> [!quiz-input]
+> ```text
+> Все файлы в UTF-8. Маленький справочник нужен целиком как список строк.
+> Большой журнал проверяют только до первого совпадения. В третьем
+> случае файл преобразуют построчно с записью нового файла.
+> ```
 
 В современном коде для текстовых файлов берут `Files` из `NIO.2` — короче и безопаснее. `BufferedReader`/`BufferedWriter` оставляют для построчной обработки, а `Scanner` — для парсинга по токенам. Ниже подходы в порядке предпочтения (от современного к классическому):
 
@@ -391,6 +413,14 @@ try (ServerSocket serverSocket = new ServerSocket(8080)) {
 
 ## Q10. (!) Что такое `Channel` и `Buffer` в `Java NIO` и как они связаны?
 
+> [!quiz-input]
+> ```text
+> В канале есть данные. У ByteBuffer capacity=8, position=2, limit=6.
+> Сравните направление передачи и изменение позиции при read(buffer)
+> на исходном канале и write(buffer) на отдельном выходном канале.
+> Каждую операцию рассматривайте из заданного начального состояния.
+> ```
+
 Канал описывает источник или приёмник данных, а буфер хранит байты для операций `read` и `write`. У отдельных каналов есть и другие операции, например `transferTo`, `lock` и `map`.
 
 **`Channel`** бывает читаемым, записываемым или двунаправленным. Например, у `Pipe` разные каналы для чтения и записи, а `FileChannel` поддерживает направления согласно опциям открытия. Но сам он данные не хранит — обмен идёт через `Buffer`.
@@ -423,7 +453,7 @@ try (FileChannel channel = FileChannel.open(Path.of("data.txt"), StandardOpenOpt
 
 ## Q11. Какие реализации `Channel` существуют и для чего каждая?
 
-Каналы делятся по источнику данных (файл / TCP / UDP / межпоточный pipe) и по модели работы (блокирующий, неблокирующий, асинхронный). Главное, что спрашивают: `FileChannel` всегда блокирующий, а сетевые каналы умеют и неблокирующий режим.
+Каналы делятся по источнику данных (файл / TCP / UDP / межпоточный pipe) и по модели работы (блокирующий, неблокирующий, асинхронный). Главное, что спрашивают: `FileChannel` всегда блокирующий, а перечисленные `SocketChannel`, `ServerSocketChannel` и `DatagramChannel` поддерживают `Selector`. В TCP/UDP-примерах используются интернет-сокеты (`INET` или `INET6`). С JDK 16 первые два класса также поддерживают Unix domain sockets на подходящих платформах. `AsynchronousSocketChannel` сообщает о завершении операции через `Future` или обработчик и не является `SelectableChannel`.
 
 | Канал | Назначение | Блокирующий | Неблокирующий |
 |---|---|---|---|
@@ -436,11 +466,13 @@ try (FileChannel channel = FileChannel.open(Path.of("data.txt"), StandardOpenOpt
 | `Pipe.SourceChannel` / `Pipe.SinkChannel` | Межпоточная передача данных | Да | Да |
 
 ```java
-// Открытие различных каналов
-FileChannel fileChannel = FileChannel.open(Path.of("file.txt"), StandardOpenOption.READ);
-SocketChannel socketChannel = SocketChannel.open(new InetSocketAddress("example.com", 80));
-ServerSocketChannel serverChannel = ServerSocketChannel.open();
-DatagramChannel datagramChannel = DatagramChannel.open();
+// existingFile существует; loopbackServer уже слушает TCP.
+try (FileChannel file = FileChannel.open(existingFile, StandardOpenOption.READ);
+     SocketChannel socket = SocketChannel.open(loopbackServer);
+     ServerSocketChannel listener = ServerSocketChannel.open();
+     DatagramChannel datagram = DatagramChannel.open(StandardProtocolFamily.INET)) {
+    // Четыре независимых ресурса для файлового I/O, TCP и UDP.
+}
 ```
 
 ## Q12. (!) Как устроен `ByteBuffer`: `capacity`, `position`, `limit`, `mark`?
@@ -498,6 +530,14 @@ buffer.clear();           // position=0, limit=10 — готов к записи
 
 ## Q13. Что делают методы `flip()`, `clear()`, `compact()`, `rewind()` в `ByteBuffer`?
 
+> [!quiz-input]
+> ```text
+> ByteBuffer на 10 байтов содержит Hello в UTF-8. После записи буфер
+> переключили на чтение и забрали три байта: position=3, limit=5.
+> Нужно дописать !, сохранив непрочитанные данные, а затем прочитать
+> результат. Какие переходы выполняют эту задачу?
+> ```
+
 `flip()`, `clear()` и `rewind()` меняют состояние буфера без стирания данных. `compact()` переносит непрочитанный остаток в начало, поэтому копирует эти байты. Запомнить проще через сценарии: записал → `flip()` → прочитал → `clear()` (начать заново) или `compact()` (дописать к остатку).
 
 **Самый частый баг:** забыть `flip()` после записи перед чтением — тогда `get()` может читать не ту область буфера или сразу упереться в `limit`.
@@ -513,7 +553,7 @@ buffer.clear();           // position=0, limit=10 — готов к записи
 ByteBuffer buffer = ByteBuffer.allocate(10);
 
 // Запись в буфер
-buffer.put("Hello".getBytes()); // position=5, limit=10
+buffer.put("Hello".getBytes(StandardCharsets.UTF_8)); // position=5, limit=10
 
 // Переключение в режим чтения
 buffer.flip();                  // position=0, limit=5
@@ -532,7 +572,17 @@ buffer.flip();                 // position=0, limit=3
 buffer.rewind();               // position=0, limit остаётся 3
 ```
 
+Полученные после `compact()`, добавления `!` и `flip()` байты образуют `lo!`.
+
 ## Q14. (!) В чём разница между `direct buffer` и `heap buffer`?
+
+> [!quiz-input]
+> ```text
+> Две реализации выделяют ByteBuffer по 1024 байта. Одна использует
+> allocate, другая allocateDirect. Буферы участвуют в файловом I/O,
+> а один из потребителей принимает только массив byte[]. Сравните
+> место хранения, цену выделения, доступ к массиву и возможные копии.
+> ```
 
 Heap buffer хранит данные в Java heap, direct buffer — вне неё. Direct buffer может сократить копирование при I/O, но создание и доступ к нему могут стоить дороже. Выбор проверяют на конкретной нагрузке.
 
@@ -540,7 +590,7 @@ Heap buffer хранит данные в Java heap, direct buffer — вне н�
 |---|---|---|
 | Создание | `ByteBuffer.allocate(size)` | `ByteBuffer.allocateDirect(size)` |
 | Расположение | В куче JVM | Во вне-кучевой памяти |
-| GC | Управляется GC | Освобождается при GC обёртки |
+| Время жизни | Связано с доступностью объекта и массива | У `allocateDirect` нет API явного освобождения; момент освобождения нативной памяти не гарантирован |
 | Скорость I/O | Может требовать промежуточного копирования | Может сократить число копирований; zero-copy не гарантирован |
 | Скорость создания | Быстрое | Медленное |
 | `isDirect()` | `false` | `true` |
@@ -566,6 +616,8 @@ System.out.println(directBuffer.isDirect()); // true
 - Когда нужен доступ к внутреннему массиву (`array()`)
 - Небольшие объёмы данных
 
+Буфер от `allocateDirect` не предоставляет backing array. Для произвольного буфера сначала проверяют `hasArray()`: например, read-only heap view тоже может не давать доступ к массиву.
+
 При частом I/O direct buffer может быть выгоден, но само наличие direct buffer не гарантирует отсутствие копирования или ускорение.
 
 ## Q15. Что такое `scatter/gather` операции в `NIO`?
@@ -577,29 +629,41 @@ System.out.println(directBuffer.isDirect()); // true
 **Gather write** — обратная операция: запись в один канал из **нескольких** буферов по порядку.
 
 ```java
-// Scatter read — чтение заголовка и тела протокола в разные буферы
-ByteBuffer header = ByteBuffer.allocate(128);  // фиксированный заголовок
-ByteBuffer body = ByteBuffer.allocate(4096);   // тело сообщения
-
+// message.bin содержит одну бинарную запись известного размера:
+// 128 байтов заголовка и 4096 байтов тела. out.bin отдельный файл.
+ByteBuffer header = ByteBuffer.allocate(128);
+ByteBuffer body = ByteBuffer.allocate(4096);
 ByteBuffer[] buffers = {header, body};
 
-try (FileChannel channel = FileChannel.open(Path.of("message.bin"), StandardOpenOption.READ)) {
-    // Scatter: сначала заполнит header, затем body
-    channel.read(buffers);
+try (FileChannel in = FileChannel.open(Path.of("message.bin"), StandardOpenOption.READ)) {
+    while (header.hasRemaining() || body.hasRemaining()) {
+        long count = in.read(buffers);
+        if (count < 0) throw new EOFException("Неполная запись");
+        if (count == 0) throw new IOException("Чтение без прогресса");
+    }
 }
 
-// Gather write — запись из нескольких буферов в один канал
 header.flip();
 body.flip();
-try (FileChannel outChannel = FileChannel.open(Path.of("out.bin"),
-        StandardOpenOption.WRITE, StandardOpenOption.CREATE)) {
-    outChannel.write(buffers); // сначала header, затем body
+try (FileChannel out = FileChannel.open(Path.of("out.bin"), StandardOpenOption.WRITE,
+        StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)) {
+    while (header.hasRemaining() || body.hasRemaining()) {
+        if (out.write(buffers) == 0) throw new IOException("Запись без прогресса");
+    }
 }
 ```
 
-**Сценарий применения:** протоколы с фиксированным заголовком (HTTP, бинарные протоколы). Заголовок сразу попадает в свой буфер, тело — в свой, и парсер работает с ними отдельно, без ручной нарезки одного большого буфера.
+**Сценарий применения:** бинарный формат с фиксированным заголовком и размером записи, известным из контракта. Заголовок сразу попадает в свой буфер, тело – в свой, и парсер работает с ними отдельно, без ручной нарезки одного большого буфера.
 
 ## Q16. (!) Как работает механизм `Selector` в `Java NIO`?
+
+> [!quiz-input]
+> ```text
+> Один цикл обслуживает TCP-слушатель и два неблокирующих соединения.
+> У слушателя интерес к приёму, у обоих клиентов интерес к чтению.
+> За один проход готовы приём нового клиента и чтение второго.
+> Как цикл обнаружит и обработает обе готовности?
+> ```
 
 `Selector` — это мультиплексор: он позволяет потоку следить за множеством каналов и получать сведения об их готовности к чтению, записи или приёму соединения. Вместо «поток на соединение» получается «ограниченное число потоков на множество соединений» — это и есть паттерн **Reactor** (подробнее в [Design Patterns](../../design-patterns/design-patterns-interview.md)).
 
@@ -662,8 +726,8 @@ while (true) {
 |---|---|---|
 | Accept | `SelectionKey.OP_ACCEPT` | `ServerSocketChannel` |
 | Connect | `SelectionKey.OP_CONNECT` | `SocketChannel` |
-| Read | `SelectionKey.OP_READ` | `SocketChannel`, `DatagramChannel` |
-| Write | `SelectionKey.OP_WRITE` | `SocketChannel`, `DatagramChannel` |
+| Read | `SelectionKey.OP_READ` | `SocketChannel`, `DatagramChannel`, `Pipe.SourceChannel` |
+| Write | `SelectionKey.OP_WRITE` | `SocketChannel`, `DatagramChannel`, `Pipe.SinkChannel` |
 
 ```java
 // Регистрация с несколькими операциями (побитовое ИЛИ)
@@ -683,57 +747,137 @@ ByteBuffer attached = (ByteBuffer) key.attachment();
 key.interestOps(SelectionKey.OP_READ); // теперь только чтение
 ```
 
+Для неблокирующего подключения `OP_CONNECT` означает, что пора вызвать `finishConnect()` для незавершённого `connect()`. При успехе можно сменить интерес на `OP_READ`. Вызов также может вернуть `false`, пока подключение не завершено, или бросить `IOException` при ошибке подключения.
+
 ## Q18. (!) Как реализовать неблокирующий сервер на `NIO`?
+
+> [!quiz-input]
+> ```text
+> Сервер обслуживает один запрос на TCP-соединение. Кадр имеет длину
+> 4 байта. В первом чтении получены 2 байта, во втором ещё 2.
+> Клиент закрывает только свою выходную половину и продолжает читать.
+> Ответ длиной 4 байта уже сформирован. В первом проходе после этого
+> готово и чтение, и запись. Чтение возвращает -1, запись принимает
+> 1 байт. Следующие две записи принимают 0 и 3 байта.
+> Как обработать эти события, остаток ответа и остановку сервера?
+> ```
 
 Базовая схема: перевести `ServerSocketChannel` в неблокирующий режим, зарегистрировать `OP_ACCEPT`, принимать готовые соединения и регистрировать клиентов на `OP_READ`. При чтении `-1` означает конец входящего потока. Для ответа нужно сохранять непрочитанные и недописанные байты между событиями, а `OP_WRITE` включать только при наличии ожидающих данных. Иначе частичная запись в неблокирующий сокет потеряет ответ.
 
 ```java
-try (Selector selector = Selector.open();
-     ServerSocketChannel server = ServerSocketChannel.open()) {
-    server.bind(new InetSocketAddress(8080));
-    server.configureBlocking(false);
-    server.register(selector, SelectionKey.OP_ACCEPT);
+// Члены класса. bound сообщает тестовому клиенту фактический адрес сервера.
+private static final int FRAME_SIZE = 4;
 
-    while (!Thread.currentThread().isInterrupted()) {
-        selector.select();
-        Iterator<SelectionKey> keys = selector.selectedKeys().iterator();
-        while (keys.hasNext()) {
-            SelectionKey key = keys.next();
-            keys.remove(); // selectedKeys не очищается автоматически
-            try {
-                if (key.isAcceptable()) {
-                    SocketChannel client = server.accept();
-                    if (client != null) {
-                        client.configureBlocking(false);
-                        client.register(selector, SelectionKey.OP_READ, ByteBuffer.allocate(4096));
-                    }
-                } else if (key.isReadable()) {
-                    SocketChannel client = (SocketChannel) key.channel();
-                    ByteBuffer input = (ByteBuffer) key.attachment();
-                    int count = client.read(input);
-                    if (count < 0) {
-                        key.cancel();
-                        client.close();
-                    } else if (count > 0) {
-                        input.flip();
-                        processAvailableBytes(input); // обрабатывает полные сообщения
-                        input.compact(); // сохраняет неполный хвост
+private static final class Connection {
+    final ByteBuffer input = ByteBuffer.allocate(FRAME_SIZE);
+    ByteBuffer output;
+    boolean requestRead;
+    boolean inputEnded;
+}
+
+static void serve(Consumer<SocketAddress> bound) throws IOException {
+    try (Selector selector = Selector.open();
+         ServerSocketChannel server = ServerSocketChannel.open()) {
+        server.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));
+        server.configureBlocking(false);
+        server.register(selector, SelectionKey.OP_ACCEPT);
+        bound.accept(server.getLocalAddress());
+
+        Set<SocketChannel> clients = new HashSet<>();
+        try {
+            while (!Thread.currentThread().isInterrupted()) {
+                selector.select();
+                var keys = selector.selectedKeys().iterator();
+                while (keys.hasNext()) {
+                    SelectionKey key = keys.next();
+                    keys.remove();
+                    if (!key.isValid()) continue;
+
+                    if (key.isAcceptable()) {
+                        SocketChannel client = server.accept();
+                        if (client != null) {
+                            clients.add(client);
+                            try {
+                                client.configureBlocking(false);
+                                client.register(selector, SelectionKey.OP_READ, new Connection());
+                            } catch (IOException failure) {
+                                closeClient(clients, client);
+                                System.err.println(failure);
+                            }
+                        }
+                    } else {
+                        SocketChannel client = (SocketChannel) key.channel();
+                        try {
+                            advance(client, key, (Connection) key.attachment());
+                        } catch (IOException failure) {
+                            closeClient(clients, client);
+                            System.err.println(failure);
+                            continue;
+                        }
+                        if (key.interestOps() == 0) closeClient(clients, client);
                     }
                 }
-            } catch (IOException failure) {
-                key.cancel();
-                key.channel().close();
             }
+        } finally {
+            for (SocketChannel client : List.copyOf(clients)) closeClient(clients, client);
         }
+    }
+}
+
+static void advance(ByteChannel client, SelectionKey key, Connection state) throws IOException {
+    if (key.isReadable() && !state.inputEnded) {
+        int count = client.read(state.input);
+        if (count > 0 && state.requestRead) throw new IOException("Лишние байты");
+        if (count < 0) {
+            if (!state.requestRead) throw new EOFException("Неполный кадр");
+            state.inputEnded = true;
+        } else if (!state.requestRead && !state.input.hasRemaining()) {
+            state.input.flip();
+            int value = state.input.getInt();
+            state.input.clear(); // свободное место для проверки EOF или лишних байтов
+            state.output = ByteBuffer.allocate(FRAME_SIZE).putInt(value);
+            state.output.flip();
+            state.requestRead = true;
+        }
+    }
+
+    if (key.isWritable() && state.output != null) {
+        client.write(state.output); // position сохраняется даже при частичной записи
+        if (!state.output.hasRemaining()) state.output = null;
+    }
+
+    int interest = state.inputEnded ? 0 : SelectionKey.OP_READ;
+    if (state.output != null) interest |= SelectionKey.OP_WRITE;
+    key.interestOps(interest);
+}
+
+static void closeClient(Set<SocketChannel> clients, SocketChannel client) {
+    clients.remove(client);
+    try {
+        client.close();
+    } catch (IOException failure) {
+        System.err.println(failure);
     }
 }
 ```
 
-`processAvailableBytes` здесь обозначает обработчик протокола: он читает только полные сообщения, оставляя неполный хвост в буфере. Для отправки ответа добавляют очередь выходных буферов и обработку `OP_WRITE` до полного опустошения каждого буфера.
+Учебный протокол принимает один кадр из четырёх байтов на соединение и возвращает его как эхо. Входной буфер сохраняет позицию между чтениями. После полного кадра он снова доступен для определения EOF или лишних байтов. Для переменной длины сначала проверяют длину против настроенного максимума, затем накапливают кадр. Когда буфер может содержать начало следующего кадра, `compact()` сохраняет этот остаток.
+
+В первом проходе с обеими готовностями чтение даёт EOF, а запись принимает один байт. Сервер снимает `OP_READ` и оставляет `OP_WRITE` для оставшихся трёх байтов. Готовность к чтению и к записи проверяется двумя отдельными условиями. Нулевая запись сохраняет позицию и интерес к записи. После EOF и полного ответа маска становится нулевой, тогда цикл закрывает клиента. EOF внутри неполного кадра завершает соединение с ошибкой протокола. При остановке цикл явно закрывает принятые сокеты: `Selector.close()` только отменяет регистрации. Сигнал остановки в примере подаётся прерыванием потока; для собственного флага понадобится разбудить `select()` через `wakeup()`.
+
+Для постоянного соединения с несколькими запросами нужен ограниченный буфер или очередь ответов и политика backpressure. Например, при достижении лимита ожидающих байтов сервер временно снимает `OP_READ` и возвращает его после освобождения места.
 
 В сложных серверах готовые библиотеки вроде Netty помогают управлять состоянием соединений, частичными операциями и закрытием ресурсов. Подробнее в [Java Concurrency](java-concurrency-interview.md).
 
 ## Q19. (!) Что такое `NIO.2` и чем он отличается от классического `NIO`?
+
+> [!quiz-input]
+> ```text
+> Приложение использует ByteBuffer и Selector. После перехода с Java 6
+> на Java 7 ему нужны наблюдение за каталогом, обход дерева с обработкой
+> ошибок и файловое чтение с уведомлением о завершении. Какие API
+> добавились при переходе, а какие остаются у исходного сетевого кода?
+> ```
 
 `NIO.2` появился в Java 7 и добавил файловый API `java.nio.file` и асинхронные каналы из `java.nio.channels`. Он дополняет классический `NIO`. Если оригинальный `NIO` дал низкоуровневые каналы, буферы и селекторы, то `NIO.2` решает другую задачу — удобную работу с файлами и каталогами, предлагая `Path` и `Files` для операций, которые прежде выполняли через `java.io.File`.
 
@@ -761,9 +905,9 @@ boolean exists2 = Files.exists(path);
 
 ## Q20. Как работать с `Path` и `Paths`?
 
-`Path` — интерфейс, представляющий путь в файловой системе. Он часто удобнее `java.io.File` для новых файловых операций. Важно: сам `Path` — лишь описание пути, он не обращается к диску; реальные операции (чтение, проверка существования) делает класс `Files`. `Paths.get(...)` доступен с Java 7, а `Path.of(...)` — с Java 11; оба создают `Path`.
+`Path` – интерфейс, представляющий путь в файловой системе. Он часто удобнее `java.io.File` для новых файловых операций. Важно: `Path` описывает путь. Для чтения и проверки свойств файла обычно используют `Files`. `Paths.get(...)` доступен с Java 7, а `Path.of(...)` – с Java 11; оба создают `Path`.
 
-Большинство методов `Path` — чисто строковые манипуляции с путём:
+Методы вроде `resolve()` и `normalize()` работают с компонентами пути. Вызов `toRealPath()` обращается к файловой системе:
 
 ```java
 // Создание Path
@@ -792,14 +936,23 @@ Path messy = Path.of("/a/b/../c/./d");
 Path clean = messy.normalize(); // /a/c/d
 
 // Реальный путь (разрешение символических ссылок)
-Path real = path.toRealPath();
+Path real = p1.toRealPath(); // требует, чтобы p1 существовал
 ```
 
 ## Q21. Какие основные операции предоставляет класс `Files`?
 
-`Files` — утилитный класс, который выполняет все реальные операции с файлами: проверки, чтение, запись, создание, чтение атрибутов. В отличие от `Path` (чисто описание пути) именно `Files` обращается к диску. Ключевые группы методов:
+> [!quiz-input]
+> ```text
+> Есть исходный UTF-8 файл source.txt. Для обработки журнала нужны строки
+> по мере чтения, а для результата нужно создать отсутствующие каталоги
+> a/b/c. Затем требуется узнать размер итогового файла. Какие операции
+> применить и где закончится владение ресурсом чтения?
+> ```
+
+`Files` – утилитный класс, который выполняет все реальные операции с файлами: проверки, чтение, запись, создание, чтение атрибутов. В отличие от `Path` (чисто описание пути) именно `Files` обращается к диску. Большинство операций делегируется связанному провайдеру файловой системы. Ключевые группы методов:
 
 ```java
+// example.txt существует; created.txt и newDir ещё не созданы.
 Path path = Path.of("example.txt");
 
 // Проверки
@@ -823,7 +976,7 @@ Files.write(path, lines, StandardCharsets.UTF_8,
     StandardOpenOption.CREATE, StandardOpenOption.APPEND);
 
 // Создание
-Files.createFile(path);
+Files.createFile(Path.of("created.txt"));
 Files.createDirectory(Path.of("newDir"));
 Files.createDirectories(Path.of("a/b/c")); // рекурсивно
 Path temp = Files.createTempFile("prefix", ".tmp");
@@ -844,10 +997,10 @@ Path dst = Path.of("target.txt");
 // Копирование
 Files.copy(src, dst);
 Files.copy(src, dst, StandardCopyOption.REPLACE_EXISTING);
-Files.copy(src, dst, StandardCopyOption.COPY_ATTRIBUTES);
+Files.copy(src, Path.of("target-with-attributes.txt"), StandardCopyOption.COPY_ATTRIBUTES);
 
 // Копирование из/в поток
-try (InputStream in = new URL("https://example.com/data").openStream()) {
+try (InputStream in = Files.newInputStream(src)) {
     Files.copy(in, dst, StandardCopyOption.REPLACE_EXISTING);
 }
 try (OutputStream out = Files.newOutputStream(dst)) {
@@ -855,14 +1008,15 @@ try (OutputStream out = Files.newOutputStream(dst)) {
 }
 
 // Запрос атомарного перемещения: поддержку определяет FileSystem-провайдер
-Files.move(src, dst, StandardCopyOption.ATOMIC_MOVE); // может бросить AtomicMoveNotSupportedException
+// config.next и config.yml на одном провайдере; config.yml ещё нет.
+Files.move(Path.of("config.next"), Path.of("config.yml"), StandardCopyOption.ATOMIC_MOVE);
 
 // Удаление
-Files.delete(path);              // бросает NoSuchFileException если нет файла
-Files.deleteIfExists(path);      // не бросает, если файла нет
+Files.delete(dst);              // файл существует после copy
+Files.deleteIfExists(dst);      // возвращает false, если файла уже нет
 
 // Рекурсивное удаление каталога
-Files.walkFileTree(dir, new SimpleFileVisitor<>() {
+Files.walkFileTree(Path.of("obsolete"), new SimpleFileVisitor<>() {
     @Override
     public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
         Files.delete(file);
@@ -870,6 +1024,7 @@ Files.walkFileTree(dir, new SimpleFileVisitor<>() {
     }
     @Override
     public FileVisitResult postVisitDirectory(Path dir, IOException exc) throws IOException {
+        if (exc != null) throw exc;
         Files.delete(dir);
         return FileVisitResult.CONTINUE;
     }
@@ -877,6 +1032,8 @@ Files.walkFileTree(dir, new SimpleFileVisitor<>() {
 ```
 
 **Подводный камень:** `Files.delete()` удаляет только пустой каталог (иначе `DirectoryNotEmptyException`). Поэтому для рекурсивного удаления каталог обходят через `walkFileTree`, удаляя сначала все файлы (`visitFile`), а сам каталог — после выхода из него (`postVisitDirectory`), когда он уже пуст.
+
+Для примера нужны существующие `source.txt`, `config.next` и каталог `obsolete`. При успешном `ATOMIC_MOVE` готовый файл появляется под новым именем атомарно. При отсутствии поддержки возможен `AtomicMoveNotSupportedException`. Если целевое имя уже существует, поведение при `ATOMIC_MOVE` зависит от реализации: она может заменить файл или отклонить операцию. Пример показывает переключение имени, а гарантии пережить сбой питания требуют отдельного протокола записи.
 
 ## Q23. Что такое `FileVisitor` и как обходить дерево каталогов?
 
@@ -898,7 +1055,7 @@ Files.walkFileTree(Path.of("src"), new SimpleFileVisitor<>() {
     }
 });
 
-// Альтернатива через Files.walk() (Java 8+) — возвращает Stream<Path>
+// Files.walk доступен с Java 8. Весь пример использует JDK 16+ (Stream.toList).
 try (Stream<Path> paths = Files.walk(Path.of("src"))) {
     List<Path> result = paths
         .filter(p -> p.toString().endsWith(".java"))
@@ -923,32 +1080,31 @@ try (Stream<Path> paths = Files.find(Path.of("src"), 10,
 `WatchService` (NIO.2, Java 7) — встроенный механизм слежения за изменениями в каталоге: создание, удаление, изменение файлов. Конкретный способ получения событий зависит от провайдера и платформы; не стоит предполагать фиксированную задержку или отсутствие polling. Схема использования: зарегистрировать каталог на нужные виды событий, в цикле забирать `WatchKey` через `take()` и после обработки обязательно вызывать `key.reset()`.
 
 ```java
-try (WatchService watchService = FileSystems.getDefault().newWatchService()) {
-Path dir = Path.of("/tmp/watched");
-dir.register(watchService,
-    StandardWatchEventKinds.ENTRY_CREATE,
-    StandardWatchEventKinds.ENTRY_DELETE,
-    StandardWatchEventKinds.ENTRY_MODIFY);
-
-System.out.println("Наблюдаем за каталогом: " + dir);
-
-while (true) {
-    WatchKey key = watchService.take(); // блокируется до события
-
-    for (WatchEvent<?> event : key.pollEvents()) {
-        WatchEvent.Kind<?> kind = event.kind();
-        if (kind == StandardWatchEventKinds.OVERFLOW) continue;
-        Path fileName = (Path) event.context();
-
-        Path changed = dir.resolve(fileName);
-        System.out.printf("Событие: %s, файл: %s%n", kind.name(), changed);
+// Настроенные каталоги существуют, принадлежат одному провайдеру.
+try (WatchService watch = directories.getFirst().getFileSystem().newWatchService()) {
+    for (Path dir : directories) {
+        dir.register(watch, StandardWatchEventKinds.ENTRY_CREATE,
+                StandardWatchEventKinds.ENTRY_DELETE, StandardWatchEventKinds.ENTRY_MODIFY);
+        reconcileDirectory(dir);
     }
 
-    boolean valid = key.reset(); // сбрасываем ключ для следующих событий
-    if (!valid) break;           // регистрация больше не действует
-}
+    int activeRegistrations = directories.size(); // без повторяющихся каталогов
+    while (activeRegistrations > 0) {
+        WatchKey key = watch.take();
+        Path dir = (Path) key.watchable();
+        for (WatchEvent<?> event : key.pollEvents()) {
+            if (event.kind() == StandardWatchEventKinds.OVERFLOW) {
+                reconcileDirectory(dir);
+            } else {
+                reconcileFile(dir.resolve((Path) event.context()));
+            }
+        }
+        if (!key.reset()) activeRegistrations--;
+    }
 }
 ```
+
+Листинг использует JDK 21 для `List.getFirst()`. `reconcileDirectory` сравнивает список опубликованных файлов с загруженным состоянием и учитывает удаления; `reconcileFile` перечитывает текущее состояние одного имени. Событие служит сигналом к сверке. Для hot reload договоритесь о публикации: писатель закрывает временный файл, затем атомарно переносит его на финальное имя при поддержке провайдера. Обработчик игнорирует временные имена и активирует только успешно прочитанную и проверенную конфигурацию. При `OVERFLOW` он сверяет весь каталог: список потерянных событий неизвестен.
 
 **Сценарии применения:**
 - горячая перезагрузка конфигурации (property reload);
@@ -993,10 +1149,12 @@ try (FileChannel channel = FileChannel.open(Path.of("data.bin"),
 
     // Блокировка файла (для координации между процессами)
     try (FileLock lock = channel.lock()) {
-        // эксклюзивный доступ к файлу
+        // Операция под блокировкой всей области по общему протоколу процессов.
     }
 }
 ```
+
+`FileLock` относится к диапазону байтов. Вызов `lock()` без аргументов запрашивает эксклюзивную блокировку всей области файла. При advisory locks другой процесс всё ещё может писать в эту область, если игнорирует протокол. Блокировки удерживаются от имени JVM. Для координации потоков одной JVM нужна отдельная синхронизация.
 
 ## Q26. (!) Как использовать `Memory-mapped` files (`MappedByteBuffer`)?
 
@@ -1037,6 +1195,18 @@ try (FileChannel channel = FileChannel.open(Path.of("large-file.dat"),
 - Большие файлы с частым произвольным доступом (индексы, базы данных)
 - Межпроцессное взаимодействие через общий файл
 - Для маленьких файлов маппинг обычно не окупается; проверяйте измерением
+
+Классическая перегрузка возвращает `MappedByteBuffer`. Размер одного такого отображения ограничен `Integer.MAX_VALUE`, а закрытие `FileChannel` не завершает время жизни отображения. При строгом бюджете активных окон в JDK 22+ можно использовать перегрузку с `Arena` и `MemorySegment`. Для произвольной реализации `FileChannel` операция необязательна и может бросить `UnsupportedOperationException`.
+
+```java
+// file существует и содержит хотя бы один байт.
+try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ);
+     Arena arena = Arena.ofConfined()) {
+    long length = Math.min(channel.size(), 1024L * 1024);
+    MemorySegment window = channel.map(FileChannel.MapMode.READ_ONLY, 0, length, arena);
+    byte first = window.get(ValueLayout.JAVA_BYTE, 0);
+} // закрытие arena завершает время жизни window
+```
 
 ## Q27. Что такое `transferTo()` / `transferFrom()` в `FileChannel`?
 
@@ -1082,7 +1252,7 @@ graph LR
 
 ## Q28. Как обрабатывать большие файлы, не загружая их целиком в память?
 
-Главный принцип — **не читать файл целиком** (`readAllLines`/`readAllBytes` на гигабайтном файле дадут `OutOfMemoryError`), а обрабатывать его порциями без накопления всего содержимого. Память всё равно зависит от размера текущей строки или окна и последующих операций. Выбор инструмента зависит от характера данных:
+`Files.readAllBytes()` требует один массив для всего файла. Успех зависит от допустимого размера массива и доступной памяти, а для файла, который не помещается в один массив, операция может завершиться `OutOfMemoryError`. Построчное чтение и отображение по окнам ограничивают объём данных одного шага. Память зависит от размера строки или окна и от накопления результатов. Выбор зависит от типа данных:
 
 - **текст построчно** → `Files.lines()` (ленивый стрим) или `BufferedReader`;
 - **бинарные данные порциями** → `FileChannel` + переиспользуемый `ByteBuffer`;
@@ -1135,51 +1305,44 @@ try (FileChannel channel = FileChannel.open(largePath, StandardOpenOption.READ))
 `AsynchronousFileChannel` (NIO.2, Java 7) — асинхронный канал для файлов: вызов `read()`/`write()` сразу возвращает управление, а выполнение и уведомление о результате организует провайдер канала. Конкретный механизм зависит от реализации. Результат вы получаете одним из двух способов: либо через `Future` (запросить позже методом `get()`), либо через `CompletionHandler` (коллбэк вызовется по завершении). Это отличается от неблокирующего `SocketChannel`: там нужен `Selector` и event loop, а здесь API сообщает о завершении через `Future` или обработчик.
 
 ```java
-// Вариант 1: через Future
-AsynchronousFileChannel channel = AsynchronousFileChannel.open(
-    Path.of("data.txt"), StandardOpenOption.READ);
-
-ByteBuffer buffer = ByteBuffer.allocate(1024);
-Future<Integer> result = channel.read(buffer, 0); // position = 0
-
-// Поток свободен для другой работы...
-
-int bytesRead = result.get(); // блокируется до завершения
-buffer.flip();
-
-// Вариант 2: через CompletionHandler; отдельный буфер для нового чтения
-ByteBuffer callbackBuffer = ByteBuffer.allocate(1024);
-channel.read(callbackBuffer, 0, callbackBuffer, new CompletionHandler<Integer, ByteBuffer>() {
-    @Override
-    public void completed(Integer bytesRead, ByteBuffer attachment) {
-        attachment.flip();
-        // обработка прочитанных данных
-        System.out.println("Прочитано: " + bytesRead + " байт");
-        try { channel.close(); } catch (IOException closeError) { /* обработать */ }
-    }
-
-    @Override
-    public void failed(Throwable exc, ByteBuffer attachment) {
-        System.err.println("Ошибка чтения: " + exc.getMessage());
-        try { channel.close(); } catch (IOException closeError) { /* обработать */ }
-    }
-});
+// Future: этот блок владеет каналом и буфером, data.txt существует.
+try (AsynchronousFileChannel channel =
+        AsynchronousFileChannel.open(Path.of("data.txt"), StandardOpenOption.READ)) {
+    ByteBuffer buffer = ByteBuffer.allocate(1024);
+    Future<Integer> read = channel.read(buffer, 0);
+    Path output = Path.of("output.txt"); // подготовка пути не трогает buffer
+    int count = read.get();
+    buffer.flip();
+    System.out.printf("Результат чтения: %d, путь записи: %s%n", count, output);
+}
 ```
 
-Асинхронная запись:
+Чтение через обработчик с отдельным буфером показано в Q31. Значение `-1` означает EOF. Результат положительного чтения может покрывать только часть запрошенного диапазона.
+
+Асинхронная запись с последовательным ожиданием результата каждой порции. Листинг явно усекает целевой файл перед записью. Для сохранения старой версии при сбое сначала полностью записывают временный файл и затем публикуют его по правилам целевой файловой системы.
 
 ```java
-AsynchronousFileChannel writeChannel = AsynchronousFileChannel.open(
-    Path.of("output.txt"),
-    StandardOpenOption.WRITE, StandardOpenOption.CREATE);
-
 ByteBuffer data = ByteBuffer.wrap("Асинхронная запись".getBytes(StandardCharsets.UTF_8));
-Future<Integer> writeResult = writeChannel.write(data, 0);
-writeResult.get(); // ожидаем завершения
-writeChannel.close();
+try (AsynchronousFileChannel channel = AsynchronousFileChannel.open(Path.of("output.txt"),
+        StandardOpenOption.WRITE, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)) {
+    long offset = 0;
+    while (data.hasRemaining()) {
+        int written = channel.write(data, offset).get();
+        if (written <= 0) throw new IOException("Запись без прогресса");
+        offset += written;
+    }
+}
 ```
 
 ## Q30. Что такое `AsynchronousSocketChannel` и `AsynchronousServerSocketChannel`?
+
+> [!quiz-input]
+> ```text
+> На серверном канале уже запущен асинхронный accept. Этот запрос приёма
+> успешно завершился: приложение получило один клиентский канал.
+> Обработка этого клиента может занять несколько сетевых операций.
+> Как продолжать принимать новые соединения и независимо обслуживать клиента?
+> ```
 
 Это асинхронные аналоги `SocketChannel` и `ServerSocketChannel` из NIO.2. Они позволяют писать сетевые серверы **без ручного `Selector` и event loop**: вместо опроса готовности каналов вы передаёте `CompletionHandler`, и JDK сам вызовет `completed()`, когда соединение принято или данные прочитаны. Обработчики исполняются потоками группы асинхронных каналов; детали I/O зависят от реализации. `AsynchronousServerSocketChannel.accept()` и операции клиентского `AsynchronousSocketChannel` доступны через `Future` или `CompletionHandler`. Типичный приём — в обработчике результата вызвать `server.accept(null, this)`, чтобы продолжить принимать следующие соединения:
 
@@ -1219,29 +1382,45 @@ server.accept(null, new CompletionHandler<AsynchronousSocketChannel, Void>() {
 | Композиция | Нет встроенной | Через вложенные коллбэки |
 
 ```java
-AsynchronousFileChannel ch = AsynchronousFileChannel.open(path, StandardOpenOption.READ);
-ByteBuffer buf = ByteBuffer.allocate(4096);
+// Методы класса. readLater создаёт канал и передаёт владение обработчику.
+static CompletableFuture<Integer> readLater(Path path) throws IOException {
+    ByteBuffer buffer = ByteBuffer.allocate(4096);
+    CompletableFuture<Integer> result = new CompletableFuture<>();
+    AsynchronousFileChannel channel = AsynchronousFileChannel.open(path, StandardOpenOption.READ);
+    try {
+        channel.read(buffer, 0, buffer, new CompletionHandler<Integer, ByteBuffer>() {
+            @Override
+            public void completed(Integer count, ByteBuffer bytes) {
+                bytes.flip();
+                finishRead(channel, result, count, null);
+            }
 
-// Future — блокирующее ожидание
-Future<Integer> future = ch.read(buf, 0);
-while (!future.isDone()) {
-    // можно делать что-то другое
+            @Override
+            public void failed(Throwable failure, ByteBuffer bytes) {
+                finishRead(channel, result, null, failure);
+            }
+        });
+    } catch (RuntimeException | Error failure) {
+        finishRead(channel, result, null, failure);
+        throw failure;
+    }
+    return result;
 }
-int bytesRead = future.get(); // может бросить ExecutionException
 
-// CompletionHandler — уведомление без вызова Future.get()
-ByteBuffer callbackBuf = ByteBuffer.allocate(4096);
-ch.read(callbackBuf, 0, "context", new CompletionHandler<Integer, String>() {
-    @Override
-    public void completed(Integer result, String attachment) {
-        System.out.println(attachment + ": прочитано " + result + " байт");
+static void finishRead(AsynchronousFileChannel channel, CompletableFuture<Integer> result,
+        Integer count, Throwable failure) {
+    try {
+        channel.close();
+    } catch (IOException closeFailure) {
+        if (failure == null) failure = closeFailure;
+        else if (failure != closeFailure) failure.addSuppressed(closeFailure);
     }
-    @Override
-    public void failed(Throwable exc, String attachment) {
-        System.err.println(attachment + ": ошибка — " + exc.getMessage());
-    }
-});
+    if (failure == null) result.complete(count);
+    else result.completeExceptionally(failure);
+}
 ```
+
+Пример с одним `Future.get()` после независимой работы есть в Q29. В примере с обработчиком канал закрывается до передачи результата вызывающему коду, в том числе если чтение завершилось ошибкой или постановка операции бросила исключение. Когда обработчик передаёт сами данные, их следует читать после завершения операции и в пределах области после `flip()`. Отмена возвращённого `CompletableFuture` в этом адаптере не отменяет операцию канала.
 
 Выбор зависит от продолжения работы: обработчик удобен, когда результат должен запустить следующий шаг без `get()`, а `Future` — когда вызывающий код может позже проверить результат или подождать. Канал и буферы закрывают или переиспользуют только после завершения операции.
 
@@ -1280,6 +1459,15 @@ try (BufferedReader reader = new BufferedReader(
 Важно: **всегда** указывайте кодировку явно. В JDK 18+ стандартная кодировка по умолчанию — UTF-8, но настройки совместимости и старые версии Java могут дать другой результат; формат внешних данных лучше задавать явно. Подробнее о `String` см. [Java String](java-string-interview.md).
 
 ## Q33. Какие классы используются для сериализации и десериализации объектов?
+
+> [!quiz-input]
+> ```text
+> Доверенный объект Java содержит name и transient-поле password.
+> Класс реализует Serializable и объявляет serialVersionUID.
+> Нужно записать объект в файл и позже прочитать его той же версией
+> класса с обычной сериализацией Java. Какие классы участвуют
+> и какая информация вернётся после чтения?
+> ```
 
 Ядро штатной сериализации — пара `ObjectOutputStream` (объект → байты) и `ObjectInputStream` (байты → объект). Сериализуемый класс обязан реализовать маркерный интерфейс `Serializable`. На практике эти потоки оборачивают в `Buffered*` поверх файлового потока. Подробнее см. [Java Serialization](java-serialization-interview.md).
 
@@ -1344,7 +1532,7 @@ try (GZIPOutputStream gos = new GZIPOutputStream(
     Files.copy(Path.of("data.txt"), gos);
 }
 
-// NIO.2: работа с ZIP как файловой системой (!)
+// JDK 13+: перегрузка newFileSystem(Path). Требуется установленный ZIP-провайдер.
 try (FileSystem zipFs = FileSystems.newFileSystem(Path.of("archive.zip"))) {
     Path pathInZip = zipFs.getPath("/document.txt");
     String content = Files.readString(pathInZip);
@@ -1352,15 +1540,23 @@ try (FileSystem zipFs = FileSystems.newFileSystem(Path.of("archive.zip"))) {
 }
 ```
 
-Интересный факт: `NIO.2` позволяет работать с ZIP-архивом **как с файловой системой** через `FileSystem` — можно использовать все методы `Files` для операций внутри архива.
+С установленным ZIP-провайдером архив можно открыть через `FileSystem`. Доступность каждой операции `Files` зависит от провайдера. `ZipOutputStream.putNextEntry()` сам закрывает предыдущую открытую запись. Явный `closeEntry()` позволяет закончить её в выбранной точке.
 
 ## Q35. (!) Как правильно закрывать ресурсы (`try-with-resources`)?
+
+> [!quiz-input]
+> ```text
+> В try-with-resources успешно созданы r1 и r2 в таком порядке.
+> Тело бросает IOException body. Затем close() у r2 и r1 бросают
+> IOException close2 и close1 соответственно. Это три разных объекта,
+> у body включено подавление. Что увидит внешний catch?
+> ```
 
 Правильный ответ один: `try-with-resources` (Java 7+). Потоки, каналы и сокеты могут держать системные ресурсы, поэтому их нужно своевременно закрывать. `AutoCloseable` также применяется к ресурсам без файлового дескриптора. `try-with-resources` закрывает ресурсы автоматически, в обратном порядке открытия, и корректно работает даже при исключении. Ручной `finally` для этого ненадёжен. Подробнее об обработке ошибок см. [Java Exceptions](java-exceptions-interview.md).
 
 Что важно знать про этот синтаксис:
 - ресурсы закрываются в порядке, **обратном** объявлению;
-- если исключение бросают и тело, и `close()`, то исключение из `close()` **подавляется** (suppressed) и доступно через `getSuppressed()` — основным остаётся исключение из тела;
+- если тело и `close()` бросают разные исключения и у основной ошибки включено подавление, основной остаётся ошибка тела. Ошибки закрытия доступны через `getSuppressed()` в порядке закрытия;
 - с Java 9 в `try (...)` можно указывать уже созданные effectively final переменные, не объявляя их внутри скобок.
 
 ```java
@@ -1396,6 +1592,8 @@ try {
     }
 }
 ```
+
+В заданной трассе внешний `catch` получает `body`, а `getSuppressed()` возвращает `[close2, close1]`. Если инициализация `r2` падает, закрывается уже созданный `r1`, и его ошибка может быть подавлена ошибкой инициализации. Если тело успешно, первая ошибка закрытия становится основной. При выключенном подавлении список пуст. Передача того же объекта `Throwable` в его собственный `addSuppressed()` бросает `IllegalArgumentException`.
 
 ## Q36. Какие исключения типичны для `Java IO/NIO` и как их обрабатывать?
 
@@ -1452,6 +1650,14 @@ InputStream modern = Files.newInputStream(Path.of("/path/to/file"), StandardOpen
 
 ## Q38. (!) Когда предпочесть `InputStream`/`OutputStream`, а когда `Channel`/`ByteBuffer`?
 
+> [!quiz-input]
+> ```text
+> В одном сервисе последовательно читают короткий UTF-8 конфиг.
+> В другом требуется обслуживать много TCP-соединений одним циклом
+> готовности. Третьему нужен произвольный доступ к диапазонам файла.
+> Выберите подход к I/O для каждого случая.
+> ```
+
 Эмпирическое правило: **по умолчанию берите `Files` + потоки/`Reader`** — они проще для многих задач. Переходите на `Channel`/`ByteBuffer`, только когда нужна конкретная их возможность: неблокирующий сетевой I/O (`Selector`), zero-copy, memory-mapping или произвольный доступ к большому файлу. Не усложняйте код NIO там, где хватает `Files.readString()`.
 
 ```mermaid
@@ -1459,7 +1665,7 @@ graph TD
     A{Что нужно?} -->|Простой файловый I/O| B[Files + InputStream/OutputStream]
     A -->|Работа с текстом| C[BufferedReader/Writer]
     A -->|Неблокирующий сетевой I/O| D[SocketChannel + Selector]
-    A -->|Высокая производительность файлов| E[FileChannel + ByteBuffer]
+    A -->|Файловый I/O порциями| E[FileChannel + ByteBuffer]
     A -->|Произвольный доступ к большому файлу| F[MappedByteBuffer]
     A -->|Асинхронные операции| G[AsynchronousChannel]
     A -->|HTTP запросы| H[HttpClient Java 11+]
@@ -1477,40 +1683,57 @@ graph TD
 
 ## Q39. Что такое `Pipe` в `NIO` и для чего он используется?
 
+> [!quiz-input]
+> ```text
+> Один писатель и один читатель работают с парой из Pipe.open()
+> в блокирующем режиме. Они передают одно UTF-8 сообщение AЯ
+> (41 D0 AF), читатель не знает его длину заранее. Запись и чтение
+> могут принять только часть запрошенных байтов. Первое чтение дало
+> 41 D0. После сообщения писатель прекращает передачу и закрывает
+> свой конец. Что могут обещать каналы и как восстановить сообщение?
+> ```
+
 `Pipe` — однонаправленный канал для передачи данных **между потоками внутри одного процесса** (не путать с межпроцессным OS pipe). Он состоит из двух концов: в `SinkChannel` пишет производитель, из `SourceChannel` читает потребитель. По сути это связь «писатель → читатель» в терминах каналов NIO.
 
 ```java
-Pipe pipe = Pipe.open();
+// Методы класса. Между потоками передаётся одно сообщение до 256 байтов.
+static String transmit() throws Exception {
+    Pipe pipe = Pipe.open();
+    try (Pipe.SourceChannel source = pipe.source();
+         Pipe.SinkChannel sink = pipe.sink();
+         ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+        Future<Void> producer = executor.submit(() -> {
+            try (sink) {
+                ByteBuffer bytes = StandardCharsets.UTF_8.encode("AЯ");
+                while (bytes.hasRemaining()) sink.write(bytes);
+            }
+            return null;
+        });
 
-// Поток-производитель
-Thread producer = new Thread(() -> {
-    try {
-        Pipe.SinkChannel sink = pipe.sink();
-        ByteBuffer buffer = ByteBuffer.wrap("Hello from producer".getBytes(StandardCharsets.UTF_8));
-        sink.write(buffer);
-        sink.close();
-    } catch (IOException e) {
-        e.printStackTrace();
+        String message;
+        // При ошибке чтения source закрывается до ожидания executor.close().
+        try (source) {
+            message = readMessage(source);
+        }
+        producer.get(); // пробрасывает ошибку записи, даже если читатель уже увидел EOF
+        return message;
     }
-});
+}
 
-// Поток-потребитель
-Thread consumer = new Thread(() -> {
-    try {
-        Pipe.SourceChannel source = pipe.source();
-        ByteBuffer buffer = ByteBuffer.allocate(256);
-        source.read(buffer);
-        buffer.flip();
-        System.out.println(StandardCharsets.UTF_8.decode(buffer));
-        source.close();
-    } catch (IOException e) {
-        e.printStackTrace();
+static String readMessage(ReadableByteChannel source) throws IOException {
+    ByteArrayOutputStream message = new ByteArrayOutputStream();
+    ByteBuffer chunk = ByteBuffer.allocate(2);
+    for (int count; (count = source.read(chunk)) != -1; chunk.clear()) {
+        if (message.size() + count > 256) throw new IOException("Сообщение слишком длинное");
+        message.write(chunk.array(), 0, count);
     }
-});
-
-producer.start();
-consumer.start();
+    return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(message.toByteArray())).toString();
+}
 ```
+
+В листинге JDK 21+ оба конца работают в блокирующем режиме. Ёмкость промежуточного буфера трубы не задана, поэтому запись и чтение идут параллельно. Чтение двух байтов `41 D0` даёт только часть символа `Я`. Следующее чтение добавляет `AF`. После EOF декодер видит все три байта и восстанавливает `AЯ`. Если поток оборвётся на `D0`, строгий декодер сообщит об ошибке. Предел в 256 байтов относится к собранному сообщению, а буфер чтения вмещает только два байта за вызов.
+
+`Pipe.SourceChannel` выбираем для `OP_READ`, `Pipe.SinkChannel` для `OP_WRITE`. Для обратного направления нужна вторая пара: у `SourceChannel` нет метода `write()`. Сам `Pipe` сохраняет порядок байтов. Границы сообщения задаёт протокол: здесь это закрытие `sink`, для нескольких сообщений понадобятся длина кадра или другой способ выделения границ. Даже если отдельные операции писателей сериализуются каналом, кадр из нескольких `write()` требует координации писателей.
 
 **Сценарий применения:** связь «производитель–потребитель» без временных файлов, когда читателю удобно работать именно с каналом NIO. **На практике встречается редко:** для обмена объектами между потоками проще и привычнее `BlockingQueue` из [Java Concurrency](java-concurrency-interview.md) — `Pipe` оправдан в основном там, где данные уже в форме `ByteBuffer`.
 
@@ -1529,6 +1752,7 @@ HttpClient client = HttpClient.newBuilder()
 // Синхронный GET-запрос
 HttpRequest request = HttpRequest.newBuilder()
     .uri(URI.create("https://api.example.com/users"))
+    .timeout(Duration.ofSeconds(15))
     .header("Accept", "application/json")
     .GET()
     .build();
@@ -1540,6 +1764,7 @@ System.out.println("Body: " + response.body());
 // Асинхронный POST-запрос
 HttpRequest postRequest = HttpRequest.newBuilder()
     .uri(URI.create("https://api.example.com/users"))
+    .timeout(Duration.ofSeconds(15))
     .header("Content-Type", "application/json")
     .POST(HttpRequest.BodyPublishers.ofString("{\"name\":\"Alice\"}"))
     .build();
@@ -1547,19 +1772,42 @@ HttpRequest postRequest = HttpRequest.newBuilder()
 CompletableFuture<HttpResponse<String>> future =
     client.sendAsync(postRequest, HttpResponse.BodyHandlers.ofString());
 
-future.thenAccept(resp -> System.out.println("Async response: " + resp.statusCode()));
+future.whenComplete((resp, failure) -> {
+    if (failure != null) System.err.println("Ошибка запроса: " + failure);
+    else if (resp.statusCode() / 100 != 2) System.err.println("HTTP " + resp.statusCode());
+    else System.out.println("Async response: " + resp.statusCode());
+});
 
-// Скачивание файла
-HttpResponse<Path> fileResponse = client.send(
-    HttpRequest.newBuilder(URI.create("https://example.com/file.zip")).build(),
-    HttpResponse.BodyHandlers.ofFile(Path.of("downloaded.zip")));
+// Скачивание: каталог назначения существует и доступен на запись.
+Path target = Path.of("downloaded.zip").toAbsolutePath();
+Path temp = Files.createTempFile(target.getParent(), "download-", ".part");
+try {
+    HttpRequest download = HttpRequest.newBuilder(URI.create("https://example.com/file.zip"))
+        .timeout(Duration.ofSeconds(30))
+        .build();
+    HttpResponse<Path> downloaded = client.send(download, HttpResponse.BodyHandlers.ofFile(temp));
+    if (downloaded.statusCode() != 200) throw new IOException("HTTP " + downloaded.statusCode());
+    Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+} finally {
+    Files.deleteIfExists(temp);
+}
 ```
+
+`connectTimeout` относится к установлению нового соединения. У уже открытого соединения этой фазы нет. `HttpRequest.Builder.timeout()` задаёт таймаут запроса; продолжительность потребления потокового тела после передачи его вызывающему коду зависит от обработчика. `BodyHandlers.ofFile` записывает и тело ошибки, поэтому целевой ZIP меняется только после статуса 200 и завершения загрузки. Листинг проверяет статус и завершение передачи, а проверка формата или контрольной суммы архива относится к контракту загрузчика.
 
 **Возможности:** с Java 11 — HTTP/1.1 и HTTP/2, синхронные и асинхронные вызовы, `WebSocket`, настраиваемые таймауты и редиректы, `BodyHandlers` под разные типы ответов (`String`, `byte[]`, `Path`, `InputStream`). С JDK 26 клиент также поддерживает HTTP/3; его включение и ограничения разобраны в Q41.
 
 **Когда применять:** как современную альтернативу `HttpURLConnection` и лёгкую альтернативу сторонним клиентам, когда хватает базовой функциональности. **В Spring-приложениях** обычно предпочитают `WebClient` или `RestClient` — они лучше интегрированы с экосистемой.
 
 ## Q41. Как включить HTTP/3 в `HttpClient` JDK 26 и проверить фактически выбранный протокол?
+
+> [!quiz-input]
+> ```text
+> Встроенный HttpClient в JDK 26 обращается к HTTPS URI. Для той же
+> настройки клиента сначала есть прямой маршрут к серверу с HTTP/3,
+> потом ProxySelector выбирает прокси с маршрутом к HTTP/2 серверу.
+> Fallback разрешён. Что настроить и что проверить для каждого ответа?
+> ```
 
 Начиная с **JDK 26**, стандартный `HttpClient` поддерживает HTTP/3 (JEP 517), но **не выбирает его по умолчанию**. Укажите `HttpClient.Version.HTTP_3` как предпочитаемую версию клиента или отдельного запроса. Это предпочтение, а не гарантия: после вызова проверьте `HttpResponse.version()`.
 
@@ -1576,7 +1824,7 @@ HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.o
 System.out.println(response.version()); // фактически использованная версия
 ```
 
-Предпочтение можно задать и у одного `HttpRequest` через `version(HTTP_3)` — оно имеет приоритет над настройкой клиента. Встроенная реализация при отсутствии специальной подсказки использует `H3_DISCOVERY=ANY`: она может пробовать QUIC и TLS/TCP, а также использовать известный `Alt-Svc`. Другие режимы задаются через `HttpRequest.Builder.setOption(HttpOption.H3_DISCOVERY, mode)`:
+Предпочтение можно задать и у одного `HttpRequest` через `version(HTTP_3)` – оно имеет приоритет над настройкой клиента. Встроенная реализация при отсутствии специальной подсказки использует `H3_DISCOVERY=ANY`: она может пробовать QUIC и TLS/TCP, а также использовать известный `Alt-Svc`. Без предпочтения `HTTP_3` режим `H3_DISCOVERY` игнорируется. Другие режимы задаются через `HttpRequest.Builder.setOption(HttpOption.H3_DISCOVERY, mode)`:
 
 | Режим | Поведение |
 |---|---|
