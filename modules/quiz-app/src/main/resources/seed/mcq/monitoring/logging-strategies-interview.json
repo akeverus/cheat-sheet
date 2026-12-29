@@ -891,10 +891,10 @@
               "correct": true,
               "sections": {
                 "explanation": "Контекст связан с подпиской и доступен на сигнале после publishOn. Пара SLF4J 2 принадлежит событию и поддерживается выбранным backend.",
-                "example": "В обработчике onNext внутри doOnEach вызовите log.atInfo().addKeyValue(\"correlationId\", signal.getContextView().get(\"correlationId\")).log(\"Order found\"). Если подписки передали id-1 и id-2, их записи содержат соответственно id-1 и id-2 даже на одном worker.",
+                "example": "В ветке onNext внутри doOnEach прочитайте `String cid = signal.getContextView().get(\"correlationId\");` и вызовите `log.atInfo().addKeyValue(\"correlationId\", cid).log(\"Order found\");`. Если две подписки передали id-1 и id-2, обе продолжат обработку, а в каждой записи будет ID своей подписки даже на одном worker.",
                 "when_to_apply": "Применяйте пары события, если энкодер их выводит и ключ нужен только этому логу. Чтение помещайте выше соответствующего contextWrite в цепочке.",
                 "edge_cases": "Если энкодер читает только MDC, на время одного синхронного вызова установите значение и в finally восстановите предыдущий контекст.",
-                "related": "Micrometer Context Propagation может связывать Reactor Context с ThreadLocal при отдельной настройке. В условии автоматический перенос отключён."
+                "related": "У `ContextView.get` тип результата выводится из контекста. При прямой передаче его результата в `addKeyValue` Java выбирает перегрузку с `Supplier<Object>`. Для строкового ID это приводит к ClassCastException. После присваивания в `String cid` выбирается перегрузка `addKeyValue(String, Object)`. Micrometer Context Propagation может связывать Reactor Context с ThreadLocal при отдельной настройке. В условии автоматический перенос отключён."
               }
             }
           ]
@@ -2151,7 +2151,7 @@
               "correct": true,
               "sections": {
                 "explanation": "Монотонный интервал не зависит от перевода часов. finally учитывает успешный возврат и исключение. Prometheus складывает совместимые бакеты по репликам перед вычислением общего квантиля.",
-                "example": "Возьмите System.nanoTime перед операцией и вычислите разницу в finally. Для запусков 120 мс, 500 мс и отказа после 720 мс timer получает все три наблюдения. Лог получает только событие отказа после 720 мс. Для общего p99 сложите rate бакетов по le и примените histogram_quantile(0.99, ...).",
+                "example": "Возьмите `System.nanoTime()` перед операцией и вычислите разницу в `finally`. Для запусков 120 мс, 500 мс и отказа после 720 мс таймер получает все три наблюдения, а подробный лог содержит только отказ после 720 мс. Зарегистрируйте `Timer.builder(\"payment.process\").tag(\"service\", \"billing\").publishPercentileHistogram().register(registry)`. Через PrometheusMeterRegistry после трёх завершений на одной реплике получим `payment_process_seconds_bucket{service=\"billing\",le=\"+Inf\"} 3`. Общий p99 по репликам billing за пять минут оцените запросом `histogram_quantile(0.99, sum by (le) (rate(payment_process_seconds_bucket{service=\"billing\"}[5m])))`. Складываются скорости одних и тех же границ бакетов после расчёта rate для каждой реплики.",
                 "when_to_apply": "Используйте для распределения задержек всего сервиса с выборочной диагностикой медленных операций. Границы бакетов должны совпадать на репликах.",
                 "edge_cases": "Для асинхронного API измеряйте до фактического завершения результата, а не до возврата future. При отсутствии завершений нет наблюдаемого p99.",
                 "related": "Клиентские перцентили отдельных реплик нельзя усреднить в глобальный p99. Сводное логирование по интервалу может дополнять гистограмму. [Micrometer histogram quantiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html)"
