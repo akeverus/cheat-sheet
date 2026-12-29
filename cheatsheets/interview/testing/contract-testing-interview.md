@@ -472,10 +472,7 @@ class OrderServiceConsumerPactTest {
             .willRespondWith()
                 .status(200)
                 .headers(Map.of("Content-Type", "application/json"))
-                .body(new PactDslJsonBody()
-                    .integerType("id", 42)
-                    .stringType("name", "John Doe")
-                    .stringMatcher("email", "^.+@.+$", "john@example.com"))
+                .body(new PactDslJsonBody().numberValue("id", 42))
             .toPact();
     }
 
@@ -486,10 +483,11 @@ class OrderServiceConsumerPactTest {
         User user = client.getUser(42L);
 
         assertThat(user.getId()).isEqualTo(42L);
-        assertThat(user.getName()).isNotBlank();
     }
 }
 ```
+
+Значение `id=42` связывает ответ с запросом конкретного пользователя. `numberValue("id", 42)` задаёт ожидаемое числовое значение. `integerType("id", 42)` использовал бы 42 как пример для мока и пропустил бы в verifier другой целочисленный идентификатор. Этот тест задаёт контракт только на поле, которое сценарий проверяет. [PactDslJsonBody в Pact JVM 4.6.11](https://github.com/pact-foundation/pact-jvm/blob/4_6_11/consumer/src/main/kotlin/au/com/dius/pact/consumer/dsl/PactDslJsonBody.kt).
 
 ### Что здесь происходит
 
@@ -857,10 +855,12 @@ class UserServicePactTest { ... }
 
 ```java
 @PactBrokerConsumerVersionSelectors
-static SelectorBuilder consumerVersions() {
+public static SelectorBuilder consumerVersions() {
     return new SelectorBuilder().mainBranch().deployedOrReleased();
 }
 ```
+
+Поместите метод внутрь класса provider-теста с `@PactBroker`. Pact JVM 4.6.11 проверяет видимость и отсутствие параметров перед вызовом селектора. [PactBrokerLoader 4.6.11](https://github.com/pact-foundation/pact-jvm/blob/4_6_11/provider/src/main/kotlin/au/com/dius/pact/provider/junitsupport/loader/PactBrokerLoader.kt#L403).
 
 ### Публикация результата верификации
 
@@ -974,7 +974,7 @@ Pact JVM 4.6.11. Два interactions используют состояние use
 
 ### Каркас provider-теста
 
-В примере Spring создаёт репозитории приложения и запускает HTTP-сервер на случайном порту.
+В примере Spring создаёт репозитории приложения и запускает HTTP-сервер на случайном порту. Записи с тестовыми ID принадлежат этому прогону. Для одновременных прогонов выделяйте отдельные схемы или диапазоны ID.
 
 ```java
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
@@ -1005,6 +1005,7 @@ class UserServicePactTest {
         userRepository.deleteById(42L);
     }
 
+    // Только для изолированной БД этого прогона.
     // Несколько states в одном методе
     @State({ "cart is empty", "user has no orders" })
     void emptyCart() {
@@ -1016,7 +1017,13 @@ class UserServicePactTest {
     @State("user exists")
     void userExists(Map<String, Object> params) {
         long id = ((Number) params.get("userId")).longValue();
-        userRepository.save(new User(id, (String) params.get("name"), "..."));
+        userRepository.save(new User(id, "Pact user", "pact@example.test"));
+    }
+
+    @State(value = "user exists", action = StateChangeAction.TEARDOWN)
+    void userExistsTearDown(Map<String, Object> params) {
+        long id = ((Number) params.get("userId")).longValue();
+        userRepository.deleteById(id);
     }
 
     @TestTemplate
@@ -1026,6 +1033,8 @@ class UserServicePactTest {
     }
 }
 ```
+
+Для обоих обработчиков `user exists` Pact передаёт параметры текущего interaction. Так при `userId=73` очищается запись 73, а при `userId=42` очищается запись 42. На общей БД ограничьте операции данными конкретной фикстуры. [Вызов state-методов в Pact JVM 4.6.11](https://github.com/pact-foundation/pact-jvm/blob/4_6_11/provider/junit5/src/main/kotlin/au/com/dius/pact/provider/junit5/PactVerificationStateChangeExtension.kt#L82).
 
 ### Порядок выполнения
 
@@ -1104,16 +1113,20 @@ services:
 ## Q22. Как работает Pact Matrix?
 
 ```text
-Известны три результата: C1 с P1 успешно, C2 с P1 не проверено,
-C2 с P2 несовместимо. В production сейчас P1. Что отвечает матрица
-про C2 и чем отсутствие результата отличается от провала?
+C1 и C2 являются версиями одного consumer. Они опубликовали разные
+по содержимому Pact для одного provider. В Pact Matrix есть успешный
+результат для C1/P1 и провал для C2/P2. Для содержимого Pact от C2
+и версии P1 в Broker нет опубликованного результата. В production
+сейчас работает P1. Как читать строку C2 перед выкатом этой версии?
 ```
 
 **Pact Matrix** — двумерная таблица:
 - По строкам: версии consumer'а и его pact'ы.
 - По столбцам: версии provider'а и результаты верификации.
 
-Ячейка показывает результат проверки содержимого pact версии X провайдером версии Y. При повторной публикации того же содержимого Broker может использовать прежнюю верификацию. Прочерк означает отсутствие результата.
+Ячейка показывает результат проверки содержимого Pact версии consumer конкретной версией provider. Для C2 и работающего P1 результат неизвестен. Для C2 и P2 опубликован провал проверки. Обе ячейки мешают пройти гейт, если соответствующая версия provider активна в целевой среде и проверка этой пары обязательна.
+
+Допустим, C2 опубликовал бы то же содержимое, что и C1, для той же пары приложений. Тогда успех P1 для этого содержимого был бы доступен и в строке C2, даже без отдельного прогона C2/P1. Провал P2 относится к P2. Он не перезаписывает результат P1. [Версионирование в Pact Broker](https://docs.pact.io/getting_started/versioning_in_the_pact_broker).
 
 ```
              Provider v1.0  Provider v1.1  Provider v2.0
@@ -1248,7 +1261,7 @@ Selectors — способ провайдеру сказать «верифиц�
 
 ```java
 @PactBrokerConsumerVersionSelectors
-static SelectorBuilder consumerVersions() {
+public static SelectorBuilder consumerVersions() {
     return new SelectorBuilder().mainBranch().deployedOrReleased();
 }
 ```
@@ -1882,7 +1895,7 @@ deploy:
 test:
   stage: test
   script:
-    # JUnit 5 verifier запускается в test. Переменные видны тестовому JVM.
+    # JUnit 5 verifier запускается в test. Настройка systemProperty приведена в Q39.
     - PACT_PROVIDER_VERSION="$CI_COMMIT_SHA"
       PACT_PROVIDER_BRANCH="$CI_COMMIT_BRANCH"
       PACT_VERIFIER_PUBLISHRESULTS=true
@@ -2140,18 +2153,38 @@ Pact-файлы — **генерированный артефакт**. Комм�
 
 ### 3. Отсутствие провайдер-версий
 
-```bash
-# ❌ Без версии результат не публикуется
-pactVerify -Dpact.verifier.publishResults=true
+В проекте с Gradle и JUnit 5 передайте параметры CI как системные свойства тестового JVM. Добавьте в существующий `build.gradle` тестового модуля.
 
-# ✅
-pactVerify -Dpact.verifier.publishResults=true \
-           -Dpact.provider.version=$GIT_SHA
+```groovy
+tasks.named('test', Test) {
+    def pactProperties = [
+        'pact.verifier.publishResults': 'PACT_VERIFIER_PUBLISHRESULTS',
+        'pact.provider.version': 'PACT_PROVIDER_VERSION',
+        'pact.provider.branch': 'PACT_PROVIDER_BRANCH'
+    ]
+    pactProperties.each { property, variable ->
+        def value = providers.environmentVariable(variable).orNull
+        if (value != null) {
+            systemProperty property, value
+        }
+    }
+}
 ```
+
+В задании CI запустите настроенную задачу.
+
+```bash
+PACT_VERIFIER_PUBLISHRESULTS=true \
+PACT_PROVIDER_VERSION="$CI_COMMIT_SHA" \
+PACT_PROVIDER_BRANCH="$CI_COMMIT_BRANCH" \
+./gradlew test
+```
+
+Для публикации задайте версию проверенной сборки провайдера. Имена переменных в верхнем регистре в этом примере принадлежат настройке CI. Gradle явно переводит их в имена свойств Pact JVM. Задача `pactVerify` принадлежит Pact Gradle Plugin и использует его конфигурацию провайдеров. [JUnit 5 verifier](https://docs.pact.io/implementation_guides/jvm/provider/junit5#important-note-jvm-system-properties-needs-to-be-set-on-the-test-jvm-if-your-build-is-running-with-gradle-or-maven) · [Gradle plugin](https://docs.pact.io/implementation_guides/jvm/provider/gradle).
 
 ### 4. Игнор `can-i-deploy`
 
-Без `can-i-deploy` перед деплоем — весь смысл брокера теряется. Это не опциональный шаг.
+Публикация контракта и результата верификации даёт обратную связь уже на пилоте. Когда матрица заполнена для активных версий в целевой среде и проверены сценарии гейта, сделайте `can-i-deploy` блокирующим шагом перед выкатом.
 
 ### 5. Неатомарные provider states
 
@@ -2236,9 +2269,9 @@ Verifier должен вызвать реальный обработчик и у
 Практики группируются вокруг трёх осей: **устойчивый контракт** (matchers по типу, только используемые поля), **рабочий CI-процесс** (брокер, `can-i-deploy`, публикация результатов, версии по git SHA) и **владение** (каждая команда отвечает за свой pact). Ниже — конкретный чек-лист.
 
 1. **Pact описывает контракт, а не тест**. Не используйте pact-тесты как полноценную функциональную проверку — это дешёвая проверка формата. Бизнес-логику тестируйте обычными тестами.
-2. **Matchers по типу, не по значению**. Никогда не фиксируйте случайные значения (ID, timestamp, UUID) exactly.
+2. Проверяйте точное значение, когда от него зависит поведение клиента. В этой задаче это `ACTIVE`. Для `traceId` задайте UUID matcher. Фиксированный UUID в моке остаётся образцом, а verifier принимает другие UUID того же формата.
 3. **Используйте Pact Broker, не Git**. Pact-файлы — генерируемый артефакт.
-4. **`can-i-deploy` — обязательный шаг** деплой-пайплайна. Без него CDCT не работает.
+4. Начните с публикации и верификации договоров. Включите блокирующий `can-i-deploy` после учёта активных версий целевой среды и проверки результатов на пилоте, как в Q40.
 5. **Публикуйте результаты верификации**. Без этого матрица пустая.
 6. **Provider states — атомарные**. Один state = одна детерминированная подготовка.
 7. Проверяйте реальный обработчик и его сериализацию. Используйте реальную БД там, где её поведение влияет на контракт.
