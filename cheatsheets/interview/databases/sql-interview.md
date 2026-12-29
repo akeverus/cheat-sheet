@@ -457,7 +457,7 @@ SELECT d.name, SUM(e.salary)
 FROM employees e JOIN departments d ON e.department_id = d.id
 GROUP BY d.name;
 
--- После отключения сессии таблица исчезнет
+-- Что останется после COMMIT, а что увидит новая сессия после закрытия этой?
 ```
 
 В `PostgreSQL` используется `CREATE TEMP TABLE`, в `MySQL` — `CREATE TEMPORARY TABLE`, в `SQL Server` — префикс `#` (локальная) или `##` (глобальная).
@@ -470,7 +470,7 @@ GROUP BY d.name;
 CREATE SEQUENCE order_seq START 1000 INCREMENT 1;
 
 -- Получение следующего значения:
-SELECT nextval('order_seq');  -- 1000, 1001, 1002...
+SELECT nextval('order_seq');
 
 -- Использование в INSERT:
 INSERT INTO orders (id, customer_id) VALUES (nextval('order_seq'), 42);
@@ -512,25 +512,32 @@ LIMIT 10;
 | Откат (`ROLLBACK`) | Да | Зависит от СУБД | Зависит от СУБД |
 | Триггеры | ON DELETE | ON TRUNCATE в PostgreSQL | Отдельные DDL-механизмы |
 | Сброс `IDENTITY` | Нет | С RESTART IDENTITY в PostgreSQL | — |
-| Скорость | Медленнее (построчно) | Быстрее | Быстрее |
+| Что влияет на время | Число строк и триггеры | Ожидание блокировки | Зависимости и блокировки |
 | Подмножество | `DML` | `DDL` | `DDL` |
 
 ```sql
-DELETE FROM orders WHERE status = 'CANCELLED';  -- удаляет часть строк
-TRUNCATE TABLE temp_data;                        -- быстрая очистка
-DROP TABLE IF EXISTS old_archive;                -- удаляет таблицу
+-- PostgreSQL 19. Независимые команды, внешних ссылок нет.
+-- На orders включён AFTER DELETE FOR EACH ROW для аудита без WHEN.
+DELETE FROM orders WHERE status = 'CANCELLED';
+TRUNCATE TABLE temp_data;
+DROP TABLE IF EXISTS old_archive;
 ```
 
 > В `PostgreSQL` `TRUNCATE` можно откатить внутри транзакции, в `MySQL` (InnoDB) — нельзя.
 
 В PostgreSQL по умолчанию действует CONTINUE IDENTITY. RESTART IDENTITY сбрасывает принадлежащие таблице последовательности. TRUNCATE берёт ACCESS EXCLUSIVE и запускает ON TRUNCATE, а не ON DELETE. [Документация](https://www.postgresql.org/docs/19/sql-truncate).
 
+В PostgreSQL при удалении трёх строк триггер `AFTER DELETE FOR EACH ROW` без условия сработает трижды, при пустой выборке ни разу. Триггер `AFTER DELETE FOR EACH STATEMENT` сработает один раз в обоих случаях. Даже если убрать `WHERE`, замена `DELETE` на `TRUNCATE` изменит поведение аудита. [Уровни срабатывания триггеров](https://www.postgresql.org/docs/19/sql-createtrigger.html).
+
 ## Q16. (!) Что такое `MERGE` (`UPSERT`)?
 
 UPSERT — сценарий «вставить строку или обновить существующую». В PostgreSQL для него используют `INSERT ... ON CONFLICT DO UPDATE` с уникальным ключом. В `READ COMMITTED` без дополнительного фильтра и при отсутствии других ошибок строка будет вставлена или обновлена. `MERGE` (PostgreSQL 15+) выбирает действия по результату сопоставления источника с целевой таблицей. При конкурентной вставке он может получить ошибку уникальности, поэтому гарантии этих операторов различаются. [Изоляция транзакций PostgreSQL 19](https://www.postgresql.org/docs/19/transaction-iso.html).
 
 ```sql
--- PostgreSQL 15+: MERGE
+-- PostgreSQL 19, READ COMMITTED. В обеих таблицах id PRIMARY KEY.
+-- В products действует UNIQUE (sku), sku NOT NULL. Входной ключ один.
+-- Другой сеанс может одновременно вставить тот же ключ.
+-- MERGE доступен с PostgreSQL 15.
 MERGE INTO target_table t
 USING source_table s ON (t.id = s.id)
 WHEN MATCHED THEN
@@ -581,18 +588,20 @@ void upsertProduct(@Param("sku") String sku,
 Для проверки наличия связи используйте `IN` или `EXISTS`. При сравнении по равенству в `WHERE` оба оставляют строку с совпадением. Они сохраняют повторы из левого набора, но повторяющиеся совпадения справа не добавляют строк. `INNER JOIN` выдаёт строку для каждой совпавшей пары, даже если в `SELECT` указаны только столбцы слева.
 
 ```sql
--- IN: простой список или подзапрос
+-- orders.customer_id содержит 1 и 2, vip_customers.id содержит 1, 1 и NULL.
 SELECT * FROM orders WHERE customer_id IN (1, 2, 3);
 SELECT * FROM orders WHERE customer_id IN (SELECT id FROM vip_customers);
 
--- EXISTS: проверка существования
+-- Сравните число строк для трёх запросов к vip_customers.
 SELECT * FROM orders o
 WHERE EXISTS (SELECT 1 FROM vip_customers v WHERE v.id = o.customer_id);
 
--- JOIN: объединение
+-- Что изменится при замене IN с подзапросом на NOT IN?
 SELECT o.* FROM orders o
 JOIN vip_customers v ON v.id = o.customer_id;
 ```
+
+На этих данных положительные проверки `IN` с подзапросом и `EXISTS` возвращают один заказ, а `JOIN` возвращает его дважды. С `NOT IN` не останется ни одного заказа.
 
 **Что меняется при отрицании.** Если совпадения нет, но подзапрос вернул `NULL`, выражение `NOT IN` даёт `UNKNOWN`, и `WHERE` отбрасывает строку. Если же подзапрос лишь *может* вернуть `NULL`, результат зависит от фактических значений. У `NOT EXISTS` с условием равенства другая семантика: строка справа с `NULL` не считается совпадением. Поэтому внешний `customer_id IS NULL` пройдёт через такой `NOT EXISTS`, если отдельно его не исключить.
 
@@ -742,12 +751,13 @@ WHERE d.active = true;
 Сначала проверьте, совпадает ли результат. Скалярный подзапрос возвращает одно значение. При отсутствии строк результатом будет `NULL`, а при двух и более строках PostgreSQL выдаст ошибку. `LEFT JOIN` вместо ошибки вернёт по строке на каждое совпадение. Поэтому в примере ниже замена сохраняет результат, если `departments.id` уникален. Для проверки наличия совпадения используйте семантику `EXISTS` из Q17.
 
 ```sql
--- Коррелированный подзапрос (потенциально медленный):
+-- PostgreSQL 19. У сотрудника может не быть отдела.
+-- Сравните два случая: departments.id PRIMARY KEY и два отдела с одним id, на который ссылается сотрудник.
 SELECT e.name,
     (SELECT d.name FROM departments d WHERE d.id = e.department_id) AS dept
 FROM employees e;
 
--- Эквивалентный вариант, если departments.id уникален:
+-- Сравните число строк и возможность ошибки. Что нужно для оценки времени?
 SELECT e.name, d.name AS dept
 FROM employees e
 LEFT JOIN departments d ON d.id = e.department_id;
@@ -783,7 +793,7 @@ SELECT name, email FROM contractors;
 `CROSS JOIN` соединяет таблицы без условия: каждая строка A комбинируется с каждой строкой B, давая декартово произведение (|A| × |B| строк). При нескольких совпадениях INNER и OUTER JOIN тоже возвращают несколько пар. CROSS JOIN явно строит все пары.
 
 ```sql
--- Генерация всех комбинаций (матрица размеров × цветов):
+-- В sizes есть M строк, в colors есть N строк. Сколько строк в результате?
 SELECT s.size_name, c.color_name
 FROM sizes s CROSS JOIN colors c;
 
@@ -844,13 +854,15 @@ PostgreSQL позволяет выбрать неагрегированный с
 | Производительность | Зависит от реализации | Зависит от плана |
 
 ```sql
--- Эквивалентные запросы:
+-- PostgreSQL 19. Значения department в employees: 'IT', 'HR', 'IT', NULL, NULL.
 SELECT DISTINCT department FROM employees;
 SELECT department FROM employees GROUP BY department;
 
--- Но GROUP BY может больше:
+-- Сравните состав строк и гарантии порядка во всех трёх запросах.
 SELECT department, COUNT(*) FROM employees GROUP BY department;
 ```
+
+Первые два запроса вернут `IT`, `HR` и один `NULL`. Третий даст группы `(IT, 2)`, `(HR, 1)` и `(NULL, 2)`. Ни один из запросов не задаёт порядок вывода.
 
 DISTINCT может применяться к результату, который уже содержит агрегаты. Сам DISTINCT группы не образует. [Документация](https://www.postgresql.org/docs/19/sql-select).
 
@@ -882,6 +894,18 @@ FROM orders;
 
 Оконная функция считает агрегат или ранг по «окну» соседних строк, но при этом **не схлопывает** строки, как `GROUP BY` — каждая исходная строка остаётся в результате и получает дополнительное вычисленное значение. Это решает задачи, недоступные обычной агрегации: показать строку рядом со средним по её группе, нарастающий итог, ранг, сравнение с соседом. Окно задаётся в `OVER(...)` тремя частями: `PARTITION BY` (на какие группы делить), `ORDER BY` (порядок внутри окна) и рамка `ROWS`/`RANGE` (сколько соседних строк брать).
 
+```sql
+SELECT
+    name,
+    department,
+    salary,
+    ROW_NUMBER() OVER (PARTITION BY department ORDER BY salary DESC) AS rank_in_dept,
+    AVG(salary) OVER (PARTITION BY department) AS dept_avg,
+    SUM(salary) OVER (ORDER BY hire_date) AS running_total,
+    AVG(salary) OVER (ORDER BY hire_date ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING) AS moving_avg
+FROM employees;
+```
+
 Три составляющие `OVER()`:
 
 ```
@@ -899,28 +923,15 @@ FROM orders;
 └──────────┘ └──────────┘          └────────────┘
 ```
 
-```sql
-SELECT
-    name,
-    department,
-    salary,
-    -- Ранжирование внутри отдела:
-    ROW_NUMBER() OVER (PARTITION BY department ORDER BY salary DESC) AS rank_in_dept,
-    -- Средняя зарплата по отделу (без GROUP BY!):
-    AVG(salary) OVER (PARTITION BY department) AS dept_avg,
-    -- Нарастающий итог:
-    SUM(salary) OVER (ORDER BY hire_date) AS running_total,
-    -- Скользящее среднее (3 строки):
-    AVG(salary) OVER (ORDER BY hire_date ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING) AS moving_avg
-FROM employees;
+```mermaid
+flowchart TD
+    A["employees<br/>name, department, salary, hire_date"]
+    A --> B["Анна · IT · 100 · 1 мая"]
+    A --> C["Иван · HR · 80 · 2 мая"]
+    A --> D["Вера · IT · 140 · 3 мая"]
 ```
 
-```mermaid
-graph LR
-    A["OVER()"] --> B["PARTITION BY<br/>Деление на группы"]
-    A --> C["ORDER BY<br/>Порядок внутри окна"]
-    A --> D["ROWS/RANGE<br/>Рамка окна"]
-```
+Для Веры ранг в IT равен 1, средняя зарплата в IT равна 120. В сумме по дате участвуют все три сотрудника, итог равен 320. В рамке скользящего среднего на последней строке есть только Иван и Вера, поэтому среднее равно 110.
 
 Оконные функции не уменьшают количество строк — каждая строка сохраняется в результате, но получает вычисленное значение по «окну».
 
@@ -975,25 +986,33 @@ WHERE id IN (
 В примере сравниваются соседние строки по дате. Чтобы сравнение было именно с предыдущим календарным днём, в наборе должна быть строка на каждый день.
 
 ```sql
--- daily_sales содержит одну строку на дату
+-- PostgreSQL 19. В daily_sales(order_date date PRIMARY KEY, revenue numeric)
+-- только две строки (2026-05-01, 100) и (2026-05-03, 130). За 2 мая данных нет.
+-- Один ряд продаж по всему магазину. Сравните значения на 3 мая.
 SELECT
     order_date,
     revenue,
-    LAG(revenue, 1) OVER (ORDER BY order_date)  AS prev_row_revenue,  -- предыдущая строка
-    LEAD(revenue, 1) OVER (ORDER BY order_date) AS next_row_revenue,  -- следующая строка
-    FIRST_VALUE(revenue) OVER (ORDER BY order_date) AS first_revenue, -- первое значение
+    LAG(revenue, 1) OVER (ORDER BY order_date) AS a,
+    LEAD(revenue, 1) OVER (ORDER BY order_date) AS b,
+    FIRST_VALUE(revenue) OVER (ORDER BY order_date) AS c,
+    LAST_VALUE(revenue) OVER (ORDER BY order_date) AS d,
     NTH_VALUE(revenue, 3) OVER (
         ORDER BY order_date
         ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
-    ) AS third_revenue -- третья строка раздела, NULL если её нет
+    ) AS e
 FROM daily_sales;
 
--- Процент изменения относительно предыдущей строки:
+-- Изменение в процентах по магазину. Знаменатель = LAG(revenue) OVER (ORDER BY order_date).
+-- Что получится, если заменить выручку 1 мая на 0?
 SELECT order_date, revenue,
     ROUND((revenue - LAG(revenue) OVER (ORDER BY order_date)) * 100.0
         / NULLIF(LAG(revenue) OVER (ORDER BY order_date), 0), 2) AS pct_change
 FROM daily_sales;
 ```
+
+На 3 мая получим `(100, NULL, 100, 130, NULL)` для столбцов `a`–`e`. Даты 2 мая нет, поэтому `LAG` берёт 1 мая. Для `LEAD` нет следующей строки, для `NTH_VALUE` нет третьей. На 1 мая `LAST_VALUE` вернёт 100 при стандартной рамке и 130 при рамке до `UNBOUNDED FOLLOWING`.
+
+Изменение на 3 мая равно `(130 − 100) / 100 × 100 = 30%`. На первой строке нет наблюдения для сравнения. Если 1 мая продажи составили 0, наблюдение есть, но процент не определён и `NULLIF` защищает от деления на ноль. В обоих случаях запрос возвращает `NULL`. Нулевое изменение получится при двух одинаковых ненулевых суммах.
 
 ## Q33. Почему оконные функции нельзя использовать в `WHERE`?
 
@@ -1107,22 +1126,27 @@ INSERT INTO employees (id, department_id, name) VALUES (42, 10, 'Анна');
 **Covering Index** (покрывающий) содержит все столбцы, нужные конкретному запросу: для условий и результата. Это делает чтение только из индекса **возможным**, но не гарантирует его для каждого плана и каждой строки. В PostgreSQL 18 узел `Index Only Scan` всё равно может читать heap для проверки MVCC-видимости, если у страницы нет бита all-visible; это видно по `Heap Fetches` в `EXPLAIN (ANALYZE)`. В MySQL 8.4 `Extra: Using index` означает покрывающий план, но InnoDB иногда обращается к кластерному индексу для проверки видимости записи вторичного индекса. [PostgreSQL index-only scans](https://www.postgresql.org/docs/18/indexes-index-only-scans.html), [EXPLAIN](https://www.postgresql.org/docs/18/using-explain.html), [MySQL EXPLAIN output](https://dev.mysql.com/doc/refman/8.4/en/explain-output.html), [InnoDB MVCC](https://dev.mysql.com/doc/refman/8.4/en/innodb-multi-versioning.html).
 
 ```sql
--- Покрывающий индекс:
+-- PostgreSQL 19. У клиента 42 есть заказы разных статусов и дат.
 CREATE INDEX idx_orders_covering
     ON orders (customer_id, status)
     INCLUDE (total, created_at);  -- PostgreSQL INCLUDE
 
--- Все нужные столбцы есть в индексе; чтение heap всё ещё зависит от видимости:
+-- Какие данные доступны из индекса? Что потребуется для ORDER BY created_at?
 SELECT status, total, created_at FROM orders WHERE customer_id = 42;
+
+CREATE INDEX idx_active_by_customer ON orders (customer_id) WHERE status = 'ACTIVE';
+-- Сравните запрос выше и тот же запрос с дополнительным AND status = 'ACTIVE'.
 ```
+
+Для одного клиента ключи первого индекса упорядочены по `status`. Поля `INCLUDE` хранятся как данные. Для запроса `WHERE customer_id = 42 ORDER BY created_at` сравните два B-tree. Индекс `(customer_id) INCLUDE (created_at)` не задаёт порядок дат. Индекс `(customer_id, created_at)` позволяет прочитать даты по порядку при фиксированном клиенте. [Ключи и порядок](https://www.postgresql.org/docs/19/indexes-ordering.html).
+
+Частичный индекс `idx_active_by_customer` не содержит заказы остальных статусов. Дополнительное условие `status = 'ACTIVE'` позволяет рассмотреть его для поиска, но для получения `total` придётся обратиться к таблице.
 
 **Partial Index** (частичный) в PostgreSQL индексирует только строки, подходящие под `WHERE`-условие индекса. Если запросы часто касаются небольшого подмножества строк, такой индекс может быть компактнее полного. Оптимизатор использует его, когда условие запроса позволяет вывести предикат индекса; эффект проверяют по плану и нагрузке:
 
 ```sql
--- Индексировать только активные заказы:
-CREATE INDEX idx_active_orders ON orders (customer_id)
-    WHERE status = 'ACTIVE';
--- Условие запроса должно позволять использовать этот индекс.
+EXPLAIN SELECT status, total, created_at
+FROM orders WHERE customer_id = 42 AND status = 'ACTIVE';
 ```
 
 ## Q37. Когда индекс НЕ помогает?
@@ -1132,14 +1156,17 @@ CREATE INDEX idx_active_orders ON orders (customer_id)
 1. **Частое значение** — поиск по `status = 'DONE'`, если таких строк большинство, может обойтись дешевле полным сканом. Но у того же столбца редкое значение может использовать индекс: число различных статусов само по себе ничего не решает.
 2. **Выражение вместо столбца** — обычный индекс на `name` не даёт поиска по результату `UPPER(name)`. Для такого условия может помочь индекс по соответствующему выражению.
 3. **`LIKE '%text'`** — ведущий `%` не позволяет построить диапазон поиска по обычному B-tree для этого условия. Индекс всё ещё может участвовать в плане ради другого условия, сортировки или покрытия; для поиска подстроки в PostgreSQL подходит `pg_trgm` с GIN/GiST.
-4. **Малая таблица или большая доля строк** — последовательное чтение нередко дешевле отдельных обращений к строкам. Покрывающий индекс и `ORDER BY ... LIMIT` меняют расчёт, поэтому правило «свыше 10–15% всегда скан» неверно.
+4. **Малая таблица или большая доля строк** — последовательное чтение нередко дешевле отдельных обращений к строкам. Покрывающий индекс и `ORDER BY ... LIMIT` меняют расчёт, поэтому правило «при совпадении более 15% всех видимых строк всегда будет полный скан» неверно.
 5. **Неточные оценки** — в PostgreSQL сравните предполагаемые и фактические строки через `EXPLAIN (ANALYZE, BUFFERS)`, в MySQL 8.4 — через `EXPLAIN ANALYZE`. При проблеме со статистикой обновите её: `ANALYZE users` в PostgreSQL или `ANALYZE TABLE users` в MySQL. Расхождение может иметь и другие причины.
 
 ```sql
--- PostgreSQL: обычный индекс на name не задаёт порядок значений UPPER(name):
+-- PostgreSQL 19. users.name имеет тип text. Сначала есть только B-tree по name.
+-- Сравните план до и после CREATE INDEX при разных долях совпадений.
+-- Доля = число совпадений / число всех видимых строк users.
+-- Для пустой таблицы доля не определена.
 SELECT * FROM users WHERE UPPER(name) = 'ИВАНОВ';
 
--- Индекс по выражению делает такой план возможным, но не обязательным:
+-- Как изменятся доступные пути поиска для того же SELECT после создания индекса?
 CREATE INDEX idx_users_name_upper ON users (UPPER(name));
 ```
 
@@ -1191,14 +1218,16 @@ COMMIT;
 - **Phantom Read** — повторный запрос **по тому же условию** возвращает новые строки (кто-то их вставил)
 
 ```sql
--- Установка уровня изоляции для текущей транзакции:
+-- PostgreSQL 19. Изначально зафиксирован один счёт id = 1 с balance = 1000.
 BEGIN;
     SET TRANSACTION ISOLATION LEVEL REPEATABLE READ;
-    SELECT balance FROM accounts WHERE id = 1;  -- 1000
-    -- Другая транзакция: UPDATE accounts SET balance = 500 WHERE id = 1; COMMIT;
-    SELECT balance FROM accounts WHERE id = 1;  -- всё ещё 1000 (REPEATABLE READ)
+    SELECT balance FROM accounts WHERE id = 1;
+    -- Сеанс B: BEGIN; UPDATE accounts SET balance = 500 WHERE id = 1; COMMIT;
+    SELECT balance FROM accounts WHERE id = 1;  -- Что увидит сеанс A?
 COMMIT;
 ```
+
+В сеансе A оба чтения вернут 1000. Первое чтение зафиксировало снимок для `REPEATABLE READ`. При `READ COMMITTED` второе чтение получило бы новый снимок и вернуло 500.
 
 В PostgreSQL тот же уровень можно указать сразу через `BEGIN ISOLATION LEVEL REPEATABLE READ`. `SET TRANSACTION` выполняют после `BEGIN` и до первого запроса или изменения данных. [SET TRANSACTION в PostgreSQL 19](https://www.postgresql.org/docs/19/sql-set-transaction.html).
 
@@ -1223,19 +1252,21 @@ public void processPayment(Long accountId, BigDecimal amount) {
 
 ```mermaid
 graph LR
-    T1["Транзакция 1<br/>Захватила A<br/>Ждёт B"] -->|ждёт| T2["Транзакция 2<br/>Захватила B<br/>Ждёт A"]
-    T2 -->|ждёт| T1
+    T1["Сеанс A<br/>UPDATE id = 1"] --> X["Затем UPDATE id = 2"]
+    T2["Сеанс B<br/>UPDATE id = 2"] --> Y["Затем UPDATE id = 1"]
 ```
 
 ```sql
--- Транзакция 1:
-BEGIN; UPDATE accounts SET balance = 100 WHERE id = 1;  -- блокирует строку 1
-       UPDATE accounts SET balance = 200 WHERE id = 2;  -- ждёт строку 2
-
--- Транзакция 2 (параллельно):
-BEGIN; UPDATE accounts SET balance = 300 WHERE id = 2;  -- блокирует строку 2
-       UPDATE accounts SET balance = 400 WHERE id = 1;  -- ждёт строку 1 → DEADLOCK!
+-- PostgreSQL 19. Обе строки существуют. A и B обозначают сеансы.
+-- A: BEGIN;
+-- B: BEGIN;
+-- A: UPDATE accounts SET balance = 100 WHERE id = 1;
+-- B: UPDATE accounts SET balance = 300 WHERE id = 2;
+-- A: UPDATE accounts SET balance = 200 WHERE id = 2;
+-- B: UPDATE accounts SET balance = 400 WHERE id = 1;
 ```
+
+После первых двух обновлений A удерживает строку 1, B удерживает строку 2. Затем A ждёт B, а B ждёт A. PostgreSQL прерывает одну из транзакций. Если оба сеанса начинают со строки 1, второй будет ждать освобождения строки 1, ещё не удерживая строку 2, и этот цикл не возникнет.
 
 **Стратегии предотвращения**:
 1. **Единый порядок блокировки** — всегда блокировать ресурсы в одном порядке (по ID)
@@ -1336,14 +1367,19 @@ WHERE e.salary > 100000;
 10. **Connection pooling** — `HikariCP`, `PgBouncer` для переиспользования соединений
 
 ```sql
--- PostgreSQL. Данные между запросами не меняются. id уникален и индексирован B-tree.
--- У последней строки предыдущей страницы id = 148327, передано 100000 строк.
+-- PostgreSQL 19. В orders столбец id bigint PRIMARY KEY с B-tree.
+-- Вся выгрузка идёт по одному неизменному снимку в порядке id ASC.
+-- Передано ровно 100000 строк с начала выдачи. У последней id = 148327.
 -- Совпадёт ли следующая страница и где каждый план может начать чтение?
 SELECT * FROM orders ORDER BY id LIMIT 20 OFFSET 100000;
 SELECT * FROM orders WHERE id > 148327 ORDER BY id LIMIT 20;
 ```
 
-В показанных условиях обе команды вернут одну страницу. `OFFSET 100000` пропускает 100000 строк результата, а граница курсора берётся из фактического ключа последней полученной строки. После удалений ключ `148327` может стоять на позиции 100000. Условие `id > 100000` тогда откроет другой участок. Упорядоченный индекс позволяет начать поиск с границы `id > 148327`. Фактический объём чтения зависит от плана и фильтров. Для неуникального ключа сортировки в курсор добавляют уникальный второй ключ и сравнивают оба значения в порядке сортировки. [PostgreSQL 19, LIMIT и OFFSET](https://www.postgresql.org/docs/19/queries-limit.html), [индексы и ORDER BY](https://www.postgresql.org/docs/19/indexes-ordering.html).
+В показанных условиях обе команды вернут одну страницу. `OFFSET 100000` пропускает 100000 строк результата, а граница курсора берётся из фактического ключа последней полученной строки. После удалений ключ `148327` может стоять на позиции 100000. Условие `id > 100000` тогда откроет другой участок. Упорядоченный индекс позволяет начать поиск с границы `id > 148327`. Фактический объём чтения зависит от плана и фильтров.
+
+Здесь `PRIMARY KEY` обеспечивает уникальность и отсутствие `NULL`. Проверьте, зачем нужны оба свойства. Замените ключ на `bigint UNIQUE` и возьмите 100000 значений от 48328 до 148327 включительно плюс один `NULL`. В PostgreSQL при `ORDER BY id ASC` пропуск окажется последним. После `OFFSET 100000` останется одна строка, но `NULL > 148327` даёт `UNKNOWN`, и запрос с курсором её потеряет. Если вместо `NULL` записать 148328, оба запроса вернут эту строку. [Ограничения ключей](https://www.postgresql.org/docs/19/ddl-constraints.html).
+
+**Другой порядок выгрузки.** Для `ORDER BY created_at ASC, id ASC` задайте `created_at timestamptz NOT NULL` и сохраните `id bigint PRIMARY KEY`. Передавайте оба значения последней строки и используйте `WHERE (created_at, id) > (:last_time, :last_id)`. При одинаковой дате сравнение продолжится по `id`. Один фильтр `created_at > :last_time` потерял бы остаток той же даты. Если дата допускает `NULL`, потребуется отдельное правило перехода к таким строкам и продолжения внутри них. [Сравнение строк](https://www.postgresql.org/docs/19/functions-comparisons.html#ROW-WISE-COMPARISON) · [PostgreSQL 19, LIMIT и OFFSET](https://www.postgresql.org/docs/19/queries-limit.html), [индексы и ORDER BY](https://www.postgresql.org/docs/19/indexes-ordering.html).
 
 ## Q44. Что такое `N+1` проблема?
 
@@ -1404,14 +1440,17 @@ EAGER тоже может дать N+1, если Hibernate загружает с
 | Миграции | Вручную | `ddl-auto` + Flyway/Liquibase |
 
 ```java
-// JDBC: низкоуровневый доступ
+// Java 21. Фрагмент метода с DataSource dataSource и int departmentId.
+// В employees столбец id имеет тип bigint PRIMARY KEY.
+record EmployeeRow(long id, String name, BigDecimal salary) {}
+List<EmployeeRow> employees = new ArrayList<>();
 try (Connection conn = dataSource.getConnection();
      PreparedStatement ps = conn.prepareStatement(
          "SELECT id, name, salary FROM employees WHERE department_id = ?")) {
     ps.setInt(1, departmentId);
     try (ResultSet rs = ps.executeQuery()) {
         while (rs.next()) {
-            Employee emp = new Employee(
+            EmployeeRow emp = new EmployeeRow(
                 rs.getLong("id"),
                 rs.getString("name"),
                 rs.getBigDecimal("salary")
@@ -1421,7 +1460,7 @@ try (Connection conn = dataSource.getConnection();
     }
 }
 
-// JPA: высокоуровневый доступ
+// Отдельный файл Employee.java
 @Entity
 @Table(name = "employees")
 public class Employee {
@@ -1435,7 +1474,7 @@ public class Employee {
     private Department department;
 }
 
-// Spring Data JPA: ещё проще
+// Отдельный файл EmployeeRepository.java. Department.id имеет тип Long.
 public interface EmployeeRepository extends JpaRepository<Employee, Long> {
     List<Employee> findByDepartmentId(Long departmentId);
 
@@ -1444,7 +1483,9 @@ public interface EmployeeRepository extends JpaRepository<Employee, Long> {
 }
 ```
 
-> `Spring Data JDBC` — альтернатива JPA без lazy loading, кэшей и proxy-объектов. Проще и предсказуемее для простых сценариев.
+`EmployeeRow` содержит только три прочитанных значения. Изменение списка таких записей само по себе не вызывает SQL. Для сравнения, изменения управляемой сущности `Employee` провайдер может синхронизировать с БД при `flush` в транзакции.
+
+> В Spring Data JDBC модель агрегатов проще. В ней нет контекста управляемых сущностей JPA и автоматической ленивой загрузки связей.
 
 JPA поддерживает native SQL. Кэш второго уровня необязателен. Выигрыш JDBC зависит от нагрузки, запросов и маппинга. [Jakarta Persistence 3.2](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2).
 
@@ -1541,22 +1582,20 @@ public void complexOperation() {
 
 ## Q48. (!) Что такое рекурсивные `CTE` и когда их применять?
 
-Рекурсивный `CTE` (`WITH RECURSIVE`) — единственный штатный способ обойти структуру неизвестной заранее глубины (дерево, граф) одним SQL-запросом. Он работает как цикл: считает начальный набор строк (якорь), затем повторно применяет рекурсивную часть к результату предыдущего шага, пока та не перестанет возвращать новые строки. `UNION ALL` накапливает все шаги, `UNION` дополнительно отсекает дубликаты.
+Рекурсивный `CTE` (`WITH RECURSIVE`) позволяет обойти дерево или граф за один запрос, даже если глубина заранее неизвестна. Сначала запрос получает начальный набор строк. Затем рекурсивная часть на каждом шаге читает результат предыдущего шага. Когда очередной набор пуст, вычисление заканчивается. `UNION ALL` сохраняет повторы, а `UNION` исключает полные дубликаты строк.
 
 **Структура рекурсивного CTE:**
 
 ```sql
-WITH RECURSIVE cte_name AS (
-    -- Базовый случай (якорь) — начальные строки
-    SELECT ... FROM table WHERE condition
-
-    UNION ALL  -- или UNION (с дедупликацией)
-
-    -- Рекурсивная часть — ссылается на cte_name
-    SELECT ... FROM table JOIN cte_name ON ...
+WITH RECURSIVE n(x) AS (
+    SELECT 1
+    UNION ALL
+    SELECT x + 1 FROM n WHERE x < 3
 )
-SELECT * FROM cte_name;
+SELECT x FROM n ORDER BY x;
 ```
+
+Сначала запрос получает 1. Затем из 1 получается 2, из 2 получается 3. Для 3 условие ложно, следующая порция пуста и рекурсия завершается.
 
 **Пример 1: Иерархия сотрудников (дерево менеджеров)**
 
@@ -1765,9 +1804,11 @@ CREATE TABLE orders_2025 PARTITION OF orders
 CREATE TABLE orders_2026 PARTITION OF orders
     FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
 
--- Default partition — для значений вне всех диапазонов
+-- В какую секцию попадут заказы за 2026-01-01 и 2027-01-01?
 CREATE TABLE orders_default PARTITION OF orders DEFAULT;
 ```
+
+Начало диапазона включено, конец исключён. Поэтому 1 января 2026 года попадает в `orders_2026`, а 1 января 2027 года при показанном наборе секций попадает в `orders_default`.
 
 ```sql
 -- 2. LIST — по дискретному набору значений
@@ -1842,16 +1883,21 @@ CREATE TABLE users_3 PARTITION OF users FOR VALUES WITH (modulus 4, remainder 3)
 Примеры показывают связь оператора с методом. Для `jsonb` и массивов `GIN` может ускорить проверку вхождения; для полнотекстового поиска обычно выбирают GIN-индекс по тому же выражению, что и в запросе:
 
 ```sql
-CREATE INDEX idx_products_attrs ON products USING GIN (attributes);
+-- PostgreSQL 19. attributes jsonb, tags text[], body text. Какой индекс выбрать?
 SELECT * FROM products WHERE attributes @> '{"color": "red"}'::jsonb;
 
-CREATE INDEX idx_tags ON posts USING GIN (tags);
 SELECT * FROM posts WHERE tags @> ARRAY['postgres', 'sql'];
 
-CREATE INDEX idx_articles_fts ON articles
-    USING GIN (to_tsvector('russian', body));
 SELECT * FROM articles
 WHERE to_tsvector('russian', body) @@ plainto_tsquery('russian', 'поиск');
+```
+
+Для каждого запроса подходит GIN с соответствующим классом операторов.
+
+```sql
+CREATE INDEX idx_products_attrs ON products USING GIN (attributes);
+CREATE INDEX idx_tags ON posts USING GIN (tags);
+CREATE INDEX idx_articles_fts ON articles USING GIN (to_tsvector('russian', body));
 ```
 
 Для `GiST` примером служит поиск ближайших точек встроенного типа `point` через `ORDER BY <-> LIMIT`. Индекс на столбце типа `daterange` может помогать запросу на пересечение `&&`:
