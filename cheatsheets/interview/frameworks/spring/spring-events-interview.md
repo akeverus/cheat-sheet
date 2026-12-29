@@ -216,6 +216,8 @@ final class OrderRegisteredEvent extends EntityCreatedEvent<Order> {
 Spring Boot 3.5, веб-приложение
 cacheService.warmUp() выполняет обязательный синхронный прогрев.
 Маршрутизация трафика учитывает readiness приложения.
+Где завершить прогрев до ACCEPTING_TRAFFIC?
+Расположите эту точку относительно ApplicationStartedEvent и ApplicationReadyEvent.
 ```
 
 
@@ -250,6 +252,8 @@ ApplicationRunner warmUpCache(CacheService cacheService) {
 В приложении используется стандартный синхронный multicaster. Как направить только этот слушатель в заданный пул и чего будет ждать публикатор?
 
 ```java
+// Стандартный синхронный SimpleApplicationEventMulticaster.
+// Остальные слушатели синхронны. В рассматриваемом вызове пул принимает задачу.
 // Как направить только этот слушатель в eventsExecutor?
 // Чего будет ждать вызов publishEvent() после изменения?
 @Configuration
@@ -279,7 +283,7 @@ public class NotificationListener {
 
 **Разбор.** Добавьте `@Async("eventsExecutor")` к методу `onOrderCreated`. Показанная конфигурация уже включает `@EnableAsync`. При успешной постановке задачи публикатор не ждёт завершения этого обработчика. Остальные обычные слушатели по-прежнему выполняются синхронно, и публикатор ждёт их выполнения. При стандартной политике отказа переполненный пул выбрасывает `TaskRejectedException` при отправке задачи. Это исключение может выйти из `publishEvent()`, если обработчик ошибок multicaster его не перехватит. [Spring Framework: выполнение задач](https://docs.spring.io/spring-framework/reference/6.2/integration/scheduling.html#scheduling-annotation-support-async)
 
-**Пул под нагрузкой.** В показанной конфигурации, если очередь из 100 задач заполнена и все 20 потоков заняты, следующая отправка попадает под политику отказа. Если для работающего пула явно выбрана `CallerRunsPolicy`, вызывающий поток сам выполняет слушатель. В этом случае `publishEvent()` ждёт его завершения, несмотря на `@Async`. [Spring Framework 6.2: очередь и политика отказа](https://docs.spring.io/spring-framework/reference/6.2/integration/scheduling.html#scheduling-task-namespace-executor)
+**Пул под нагрузкой.** В показанной конфигурации, если очередь из 100 задач заполнена и все 20 потоков заняты, следующая отправка попадает под политику отказа. Если для работающего пула явно выбрана `CallerRunsPolicy`, вызывающий поток сам выполняет слушатель. В этом случае `publishEvent()` ждёт завершения метода. В вызывающем потоке ему может быть доступна транзакция публикатора. Если пул уже остановлен, `CallerRunsPolicy` отбрасывает задачу. [Java 21: CallerRunsPolicy](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.CallerRunsPolicy.html) [Spring Framework 6.2: очередь и политика отказа](https://docs.spring.io/spring-framework/reference/6.2/integration/scheduling.html#scheduling-task-namespace-executor)
 
 **Подводные камни async-слушателей** (когда задача выполняется в потоке пула):
 - **Исключение не доходит до публикатора** — оно остаётся в фоновом потоке. Обрабатывайте ошибки внутри слушателя или через `AsyncUncaughtExceptionHandler`, по умолчанию Spring записывает такое исключение в лог.
@@ -291,6 +295,8 @@ public class NotificationListener {
 Метод сервиса вызван через Spring-прокси и выполняется в обычной транзакции, привязанной к потоку. Когда вызовется слушатель при commit и при rollback?
 
 ```java
+// Spring Framework 6.2.19. Другой бин вызывает createOrder() через Spring-прокси.
+// В момент publishEvent() активны императивная транзакция и её синхронизация.
 // Когда вызовется слушатель при commit и при rollback?
 @Service
 @Transactional
@@ -307,7 +313,7 @@ public class OrderNotificationListener {
 
     @TransactionalEventListener
     public void onOrderCreated(OrderCreatedEvent event) {
-        emailService.sendConfirmation(event.getOrderId());
+        emailService.sendConfirmation(event.orderId());
     }
 }
 ```
@@ -316,7 +322,7 @@ public class OrderNotificationListener {
 
 **Проблема обычного `@EventListener`:** он синхронный и срабатывает прямо в момент `publishEvent()`, то есть **внутри ещё не закоммиченной транзакции**. Если дальше транзакция откатится, слушатель уже успел отработать — отправил клиенту письмо о «созданном» заказе, которого по факту в БД нет. Side effect случился, а данных нет.
 
-`@TransactionalEventListener` устраняет это: обработчик откладывается до завершения транзакции и при rollback (для дефолтной фазы `AFTER_COMMIT`) просто не выполняется.
+В примере Spring регистрирует синхронизацию при публикации. С фазой по умолчанию `AFTER_COMMIT` слушатель вызывает почтовый адаптер после успешной фиксации заказа. При rollback вызова адаптера нет. Если адаптер после commit завершится ошибкой, заказ останется зафиксированным. Фактическая доставка зависит от почтовой системы.
 
 [Spring Framework: события, привязанные к транзакции](https://docs.spring.io/spring-framework/reference/6.2/data-access/transaction/event.html).
 
@@ -345,7 +351,9 @@ return transactionalOperator.transactional(
 В Spring Framework 6.2 событие опубликовано внутри активной транзакции. Менеджер дошёл до завершения, но передал синхронизациям статус `STATUS_UNKNOWN`. Какой из слушателей, привязанных к фазам завершения, вызовется?
 
 ```java
-// Spring Framework 6.2, статус в afterCompletion: STATUS_UNKNOWN
+// Spring Framework 6.2. Событие опубликовано в активной императивной транзакции.
+// Все три слушателя уже зарегистрировали свои синхронизации при публикации.
+// Статус, переданный им в afterCompletion: STATUS_UNKNOWN.
 @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
 public void onCommit(OrderCreatedEvent event) { }
 
@@ -395,7 +403,10 @@ public void handle(MyEvent event) { }
 Все три слушателя обрабатывают одно событие синхронно. В каком порядке Spring вызовет их? Что произойдёт, если `validateOrder` выбросит `IllegalStateException`, а синхронный `SimpleApplicationEventMulticaster` работает без `ErrorHandler`?
 
 ```java
-// В каком порядке Spring вызовет эти синхронные слушатели?
+// Все три метода синхронны. SimpleApplicationEventMulticaster без executor и ErrorHandler.
+// Первый запуск: validateOrder завершается штатно.
+// Второй запуск: validateOrder выбрасывает IllegalStateException.
+// Проследите вызовы и исход publishEvent() в обоих случаях.
 @Component
 public class OrderLifecycleListeners {
 
@@ -455,6 +466,8 @@ Spring вычисляет SpEL-условие перед вызовом мето
 - `#root.event` обращается к объекту события Spring. Для опубликованного POJO это обёртка `PayloadApplicationEvent`. К её содержимому можно обратиться через `#root.event.payload`.
 - `#event` обращается к аргументу по имени параметра. Для этого имя должно быть доступно Spring, например через метаданные компиляции Java с `-parameters`. Индексный вариант `#a0` от имени параметра не зависит.
 
+Если нужен ещё и идентификатор клиента, условие можно записать как `#a0.total > 10000 and #a0.customerId != null and !#a0.customerId.isBlank()`. Проверки идут слева направо. При `null` вызов `isBlank()` пропускается.
+
 [Spring Framework: контракт EventListener](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/context/event/EventListener.html#condition()).
 
 ## Q10. Может ли `@EventListener` возвращать значение?
@@ -462,6 +475,7 @@ Spring вычисляет SpEL-условие перед вызовом мето
 Публикуется `OrderPaidEvent`, оба слушателя синхронные. Что Spring сделает с объектом, который вернёт `onOrderPaid()`?
 
 ```java
+// Стандартный синхронный multicaster. Оба слушателя синхронны.
 // Что Spring сделает с объектом, который вернёт onOrderPaid()?
 @Component
 public class OrderEventChain {
@@ -503,7 +517,11 @@ public List<NotificationEvent> onOrderCreated(OrderCreatedEvent event) {
 Рассмотрите два независимых вызова репозитория. Перед каждым вызовом заказ существует в БД, а объект `order` содержит одно накопленное событие, доступное через метод с `@DomainEvents`. В каком случае Spring Data опубликует это событие?
 
 ```java
-// Два независимых варианта. В каждом order уже содержит накопленное событие.
+// Spring Data JPA 3.5. Два независимых вызова через прокси репозитория.
+// Каждый вызов проходит штатно в своей активной внешней транзакции.
+// В каждом опыте заказ существует в БД, а переданный в delete объект order
+// уже содержит событие, которое возвращает его метод с @DomainEvents.
+// Сравните публикацию этого события при двух операциях.
 orderRepository.delete(order);
 orderRepository.deleteById(order.getId());
 ```
@@ -535,10 +553,12 @@ public interface OrderRepository extends JpaRepository<Order, Long> { }
 
 При вызове `orderRepository.save(order)` Spring Data сам делает три шага:
 1. Выполняет операцию сохранения. В открытой внешней транзакции запись может быть сброшена в БД позже, а публикация может состояться до commit. О привязке обработки к commit см. Q6–Q7.
-2. Достаёт накопленные события (метод, помеченный `@DomainEvents`) и публикует каждое через `ApplicationEventPublisher`.
+2. Берёт накопленные события у агрегата из аргумента операции. Метод с `@DomainEvents` возвращает их для публикации через `ApplicationEventPublisher`.
 3. Вызывает метод с `@AfterDomainEventPublication`. В реализации `AbstractAggregateRoot` он очищает список, чтобы события не публиковались повторно при следующем `save()`.
 
-**Без `AbstractAggregateRoot`** те же `@DomainEvents` и `@AfterDomainEventPublication` можно реализовать вручную на любом классе:
+Чтобы обработать событие в фазе `AFTER_COMMIT`, вызовите репозиторий из метода сервиса с активной внешней транзакцией. Она должна охватывать и операцию репозитория, и публикацию. Например, внешний вызов проксированного `@Transactional`-метода сервиса открывает транзакцию до `orderRepository.save(order)`. Тот же принцип применим к `delete(order)`.
+
+**Без `AbstractAggregateRoot`** те же `@DomainEvents` и `@AfterDomainEventPublication` можно реализовать вручную на классе агрегата:
 
 ```java
 public class Order {
@@ -546,7 +566,7 @@ public class Order {
     private final List<Object> domainEvents = new ArrayList<>();
 
     @DomainEvents
-    public List<Object> domainEvents() { return domainEvents; }
+    public List<Object> domainEvents() { return new ArrayList<>(domainEvents); }
 
     @AfterDomainEventPublication
     public void clearEvents() { domainEvents.clear(); }
@@ -560,15 +580,18 @@ public class Order {
 ```text
 Spring Data Commons 3.5.13
 orderRepository.save(order)
-События агрегата: E1, E2
+Метод с @DomainEvents возвращает E1 и E2 из буфера агрегата.
+Метод с @AfterDomainEventPublication очищает буфер.
 publishEvent(E1) завершился
 publishEvent(E2) выбросил исключение
-Повторный save получает тот же объект
+Слушатели не меняют буфер агрегата. Исключение доходит до вызывающего save кода.
+Повторный save получает тот же объект и снова доходит до этапа публикации.
+Какое содержимое буфера увидит повторный вызов?
 ```
 
-Spring Data Commons 3.5.13 вызывает метод с `@AfterDomainEventPublication` после того, как все вызовы `publishEvent()` для агрегата завершились штатно и прошла проверка списка событий. В примере исключение прерывает этот цикл до вызова очистки. Если буфер сохранился и повторный `save(order)` доходит до этапа публикации, `E1` может быть опубликовано повторно. Успешный возврат из `publishEvent()` означает завершение передачи события механизму публикации. Асинхронный слушатель может ещё работать, а внешняя транзакция может ещё оставаться открытой. [Исходник Spring Data Commons 3.5.13](https://github.com/spring-projects/spring-data-commons/blob/3.5.13/src/main/java/org/springframework/data/repository/core/support/EventPublishingRepositoryProxyPostProcessor.java#L180-L208)
+Spring Data Commons 3.5.13 вызывает метод с `@AfterDomainEventPublication` после того, как все вызовы `publishEvent()` для агрегата завершились штатно и прошла проверка списка событий. В примере исключение прерывает этот цикл до вызова очистки. В этой трассе слушатели сохранили буфер в исходном виде, поэтому в нём остаются `E1` и `E2`. При повторном `save(order)` публикация снова начинается с `E1`. До `E2` цикл дойдёт, если новый вызов `publishEvent(E1)` завершится штатно. Повтор внешнего эффекта зависит от идемпотентности получателя. Успешный возврат из `publishEvent()` означает завершение передачи события механизму публикации. Асинхронный слушатель может ещё работать, а внешняя транзакция может ещё оставаться открытой. [Исходник Spring Data Commons 3.5.13](https://github.com/spring-projects/spring-data-commons/blob/3.5.13/src/main/java/org/springframework/data/repository/core/support/EventPublishingRepositoryProxyPostProcessor.java#L195-L225)
 
-Для очистки буфера можно использовать такой callback.
+Метод с `@DomainEvents` возвращает отдельную изменяемую копию. Spring Data Commons 3.5.13 запрашивает список повторно после завершения всех публикаций и сравнивает размеры. Если синхронный слушатель добавит `E3` к тому же агрегату, Spring Data попробует удалить из второй копии исходные события для диагностики и выбросит `IllegalStateException`. В 3.5.13 вспомогательный метод `asCollection()` сам копирует возвращённую коллекцию в `ArrayList`. Поэтому при возврате `List.copyOf(events)` этот сценарий также даёт `IllegalStateException`. [Spring Data Commons 3.5.13: преобразование коллекции](https://github.com/spring-projects/spring-data-commons/blob/3.5.13/src/main/java/org/springframework/data/repository/core/support/EventPublishingRepositoryProxyPostProcessor.java#L297-L307) Слушатели не должны менять буфер во время рассылки. Изменение с сохранением размера эта проверка может пропустить.
 
 ```java
 public class Order {
@@ -576,7 +599,7 @@ public class Order {
     private final List<Object> events = new ArrayList<>();
 
     @DomainEvents
-    Collection<Object> domainEvents() { return List.copyOf(events); }
+    Collection<Object> domainEvents() { return new ArrayList<>(events); }
 
     @AfterDomainEventPublication
     void clearDomainEvents() { events.clear(); }
@@ -589,9 +612,12 @@ public class Order {
 
 **Spring Modulith** — библиотека для построения модульных монолитов: приложение делится на логические модули. Для взаимодействия между ними можно публиковать события, когда не нужен синхронный ответ от другого модуля. Так модули остаются развязанными (модуль `Inventory` не зависит от `OrderService`), но при этом всё ещё внутри одного процесса — без сложности микросервисов.
 
-В примере со Spring Boot 3.5 и Spring Modulith 1.4 используется `org.springframework.modulith.events.ApplicationModuleListener`. Она объединяет `@TransactionalEventListener` с фазой `AFTER_COMMIT` по умолчанию, `@Async` и `@Transactional(REQUIRES_NEW)`. После успешного commit Spring передаёт вызов настроенному исполнителю, если в контексте включена обработка `@Async`, например через `@EnableAsync`. Транзакционная инфраструктура открывает для работы слушателя новую транзакцию. Повторы настраиваются отдельно. [Spring Modulith 1.4](https://docs.spring.io/spring-modulith/reference/1.4/events.html#application-module-listener) · [Spring Framework 6.2](https://docs.spring.io/spring-framework/reference/6.2/integration/scheduling.html).
+В примере со Spring Boot 3.5 и Spring Modulith 1.4 используется `org.springframework.modulith.events.ApplicationModuleListener`. Она объединяет `@TransactionalEventListener` с фазой `AFTER_COMMIT` по умолчанию, `@Async` и `@Transactional(REQUIRES_NEW)`. После успешного commit Spring передаёт вызов настроенному исполнителю, если в контексте включена обработка `@Async`, например через `@EnableAsync`. Транзакционная инфраструктура открывает для работы слушателя новую транзакцию. Повторы настраиваются отдельно. Если исполнитель отклонит задачу на фазе завершения, обработчик Inventory может вообще не запуститься. При стандартном завершении Spring Framework 6.2.19 запишет исключение из `afterCompletion` в лог. Заказ к этому моменту уже зафиксирован. Возможность восстановления зависит от реестра и настройки повтора. [Обработка ошибок afterCompletion](https://github.com/spring-projects/spring-framework/blob/v6.2.19/spring-tx/src/main/java/org/springframework/transaction/support/TransactionSynchronizationUtils.java#L181-L193) · [Spring Modulith 1.4](https://docs.spring.io/spring-modulith/reference/1.4/events.html#application-module-listener) · [Spring Framework 6.2](https://docs.spring.io/spring-framework/reference/6.2/integration/scheduling.html).
 
 ```java
+// Spring Boot 3.5 и Spring Modulith 1.4. Поддержка @Async включена.
+// Вызов complete() приходит из другого бина через Spring-прокси.
+// В момент публикации активны транзакция и синхронизация. Пул принимает задачу.
 // Модуль Order публикует событие
 @Service
 @Transactional
@@ -633,7 +659,8 @@ public record OrderCompleted(Long orderId) { }
 ```text
 Spring Framework 6.2
 Тест использует @Transactional и @RecordApplicationEvents.
-orderService.createOrder(...) публикует OrderCreatedEvent внутри транзакции теста.
+orderService.createOrder(...) вызывается в потоке теста, присоединяется к его
+транзакции и публикует OrderCreatedEvent. По умолчанию тест откатывает транзакцию.
 Обработчик использует @TransactionalEventListener(phase = AFTER_COMMIT).
 Тест проверяет события сразу после возврата createOrder(...).
 ```
@@ -664,20 +691,28 @@ class OrderServiceTest {
 }
 ```
 
-**Способ 2 — `@MockitoSpyBean` на слушателе (Spring Framework 6.2+).** Для проверки фазы используем бин `NotificationListener`, у которого метод `onOrderCreated` помечен `@TransactionalEventListener(phase = AFTER_COMMIT)` и выполняется синхронно. Тест публикует событие напрямую, чтобы проверить доставку отдельно от создания заказа.
+**Способ 2. `@MockitoSpyBean` на слушателе (Spring Framework 6.2+).** Для проверки фазы используем бин `NotificationListener`, у которого метод `onOrderCreated` помечен `@TransactionalEventListener(phase = AFTER_COMMIT)` и выполняется синхронно. В этом тесте один и тот же объект события связывает проверку публикации сервисом и проверку вызова слушателя. Метод `createOrder` возвращает созданный заказ.
 
 ```java
 @SpringBootTest
 @Transactional
+@RecordApplicationEvents
 class EventHandlingTest {
 
     @MockitoSpyBean NotificationListener notificationListener;
-    @Autowired ApplicationEventPublisher publisher;
+    @Autowired OrderService orderService;
 
     @Test
-    void shouldCallNotificationListenerAfterCommit() {
-        var event = new OrderCreatedEvent(1L, "CUST-1", Instant.now());
-        publisher.publishEvent(event);
+    void shouldCallNotificationListenerAfterCommit(ApplicationEvents events) {
+        var order = orderService.createOrder(new OrderRequest("CUST-1"));
+        var matching = events.stream(OrderCreatedEvent.class)
+            .filter(event -> Objects.equals(event.orderId(), order.getId()))
+            .toList();
+
+        assertThat(matching).singleElement()
+            .satisfies(event -> assertThat(event.customerId()).isEqualTo("CUST-1"));
+        var event = matching.get(0);
+
         verify(notificationListener, never()).onOrderCreated(event);
 
         TestTransaction.flagForCommit();
@@ -688,7 +723,7 @@ class EventHandlingTest {
 }
 ```
 
-Spy подтверждает вызов метода. Для проверки фактической отправки письма проверьте вызов тестового почтового адаптера или другой наблюдаемый эффект. Если тест фиксирует изменения в БД, используйте изолированные тестовые данные и очищайте их после проверки.
+Если нужно проверить только фазу слушателя, опубликуйте событие напрямую в тестовой транзакции и проверьте тот же объект до и после commit. Spy подтверждает вызов метода. Для проверки фактической отправки письма проверьте вызов тестового почтового адаптера или другой наблюдаемый эффект. Если тест фиксирует изменения в БД, используйте изолированные тестовые данные и очищайте их после проверки.
 
 **Способ 3 — тестовый слушатель, собирающий события.** Добавьте сборщик в тестовый контекст через `@Import(TestOrderCreatedListener.class)`. Для чтения из другого потока в примере используется потокобезопасная коллекция. Сборщик подтверждает получение события самим сборщиком. Чтобы проверить работу прикладного асинхронного слушателя, дождитесь его собственного эффекта.
 
@@ -712,19 +747,30 @@ public class TestOrderCreatedListener {
 
 ```text
 Spring Framework 6.2
-calculateTotal(order) возвращает итоговую цену.
-Заказ сохраняется с итоговой ценой.
-Почтовый сервис принимает команду отправки вне транзакции БД.
-После сохранения заказа транзакция ещё может откатиться.
+Во всех вариантах оформление идёт в одном методе с активной императивной
+транзакцией и синхронизацией. calculateTotal(order) возвращает цену, нужную до save().
+Варианты с публикацией OrderPlaced после save() размещают publishEvent()
+сразу после репозиторного save(), внутри той же открытой транзакции.
+Рассылка стандартная синхронная, поддержка @Async включена.
+Почтовый адаптер работает вне транзакции БД. Вызывать его можно только
+после успешного commit заказа.
 ```
 
 Для расчёта цены подходит прямой вызов. Результат нужен вызывающему коду, чтобы продолжить оформление, а ошибка расчёта должна прервать операцию. Вызов сервиса делает эту зависимость явной.
 
-Уведомление можно привязать к событию `OrderPlaced` с помощью `@TransactionalEventListener(phase = AFTER_COMMIT)`. Сервис публикует событие внутри транзакции, а слушатель отправляет письмо после успешной фиксации. При rollback этот слушатель не отправит письмо. Обычный синхронный `@EventListener` выполнился бы внутри вызова `publishEvent()`, пока транзакция ещё может откатиться. Откат записи заказа не отменяет уже отправленное письмо. [Доставка событий Spring](https://docs.spring.io/spring-framework/reference/6.2/core/beans/context-introduction.html#context-functionality-events) · [События, привязанные к транзакции](https://docs.spring.io/spring-framework/reference/6.2/data-access/transaction/event.html)
+Уведомление можно привязать к событию `OrderPlaced` с помощью `@TransactionalEventListener(phase = AFTER_COMMIT)`. Сервис публикует событие внутри транзакции, а слушатель вызывает почтовый адаптер после успешной фиксации. При rollback вызова адаптера нет. Обычный синхронный `@EventListener` выполнился бы внутри вызова `publishEvent()`, пока транзакция ещё может откатиться. Задача отдельного `@Async @EventListener` также может начать отправку до commit. Откат записи заказа не отменяет уже запрошенную отправку. [Доставка событий Spring](https://docs.spring.io/spring-framework/reference/6.2/core/beans/context-introduction.html#context-functionality-events) · [События, привязанные к транзакции](https://docs.spring.io/spring-framework/reference/6.2/data-access/transaction/event.html)
 
 События подходят, когда о факте должны узнать один или несколько независимых обработчиков, а результат их работы не нужен публикатору для принятия решения. Порядок вызовов при этом задаётся настройкой слушателей. Синхронная доставка может увеличить время вызова публикатора. Для выполнения в пуле нужна отдельная настройка, а для восстановления отправки после падения процесса — сохранённая публикация, как в Q16.
 
 ## Q16. В чём разница между Spring Events и Kafka/RabbitMQ-сообщениями?
+
+```text
+Заказ зафиксирован. У события стабильный eventId=order-42-placed.
+Процесс может упасть до отправки
+сообщения или после его приёма брокером, но до локальной отметки об отправке.
+После рестарта отправка должна быть возобновляема. Обработчик не должен
+начислять бонусы за один eventId дважды. Что гарантирует каждый механизм?
+```
 
 Коротко: Spring Events без дополнительных интеграций — **внутрипроцессный** механизм (всё в памяти одной JVM, без встроенного долговременного хранения и восстановления), а Kafka/RabbitMQ — **межпроцессный** транспорт, у которого хранение и доставка зависят от конфигурации. Это не конкуренты, а инструменты для разных масштабов.
 
@@ -742,7 +788,9 @@ calculateTotal(order) возвращает итоговую цену.
 
 **Что произойдёт при падении процесса после commit заказа?** При обычном `@TransactionalEventListener` с фазой `AFTER_COMMIT` заказ уже сохранён. Если процесс упадёт до отправки, Spring Framework сам не восстановит событие из БД. С Event Publication Registry запись для слушателя сохраняется в транзакции заказа. Если заказ и запись реестра участвуют в одной транзакции, они фиксируются или откатываются вместе. После сбоя незавершённую публикацию можно повторить по настроенной политике. [Spring Modulith: Event Publication Registry](https://docs.spring.io/spring-modulith/reference/events.html#event-publication-registry).
 
-Если брокер уже принял сообщение, а процесс упал до записи о завершении публикации, повторная отправка может создать дубликат. Подтверждение брокера и отметка реестра происходят в разных системах. Для операции вроде начисления бонусов передайте стабильный идентификатор события. Потребитель может сохранить этот идентификатор с уникальным ограничением в той же транзакции, что и начисление. При повторной доставке уже обработанный идентификатор позволит пропустить начисление.
+Если брокер уже принял сообщение, а процесс упал до записи о завершении публикации, повторная отправка может создать дубликат. Подтверждение брокера и отметка реестра происходят в разных системах. Например, в RabbitMQ publisher confirm относится к приёму публикации брокером, а consumer acknowledgement сообщает брокеру, что потребитель принял ответственность за доставленное сообщение. [RabbitMQ: подтверждения](https://www.rabbitmq.com/docs/confirms#are-publisher-confirms-related-to-consumer-delivery-acknowledgements)
+
+Для операции вроде начисления бонусов передайте стабильный идентификатор события. Потребитель может сохранить этот идентификатор с уникальным ограничением в той же транзакции, что и начисление. При повторной доставке уже обработанный идентификатор позволит пропустить начисление.
 
 ---
 
