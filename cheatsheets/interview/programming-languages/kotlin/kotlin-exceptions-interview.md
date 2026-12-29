@@ -267,16 +267,22 @@ flowchart LR
 Главная идея: ошибка превращается в **значение**, которое можно передавать дальше и обрабатывать функционально (`map`, `getOrElse`, `fold`), не разрывая поток выполнения через `try-catch`.
 
 ```kotlin
-val result: Result<User> = runCatching {
-    userRepository.findById(id)
-}
+data class User(val displayName: String)
+class UserNotFoundException(val id: Long) : RuntimeException("User $id not found")
 
-// Обработка результата
-val user = result.getOrElse { e ->
-    logger.warn("User not found", e)
-    defaultUser
+fun loadUser(
+    id: Long,
+    findById: (Long) -> User?,
+    defaultUser: User
+): User {
+    val result = runCatching { findById(id) ?: throw UserNotFoundException(id) }
+    return result.getOrElse { cause ->
+        if (cause is UserNotFoundException) defaultUser else throw cause
+    }
 }
 ```
+
+Если поиск вернул `null`, функция отдаст запасного пользователя. Сетевой сбой или отмена выйдут наружу с исходной причиной.
 
 Есть также **extension-вариант**: `obj.runCatching { method() }` — вызывает метод на объекте и оборачивает результат.
 
@@ -301,9 +307,12 @@ graph LR
 ## Q6. На какие группы делятся операции над `Result`?
 
 ```text
-Исходы: Result.success(6) и Result.failure<Int>(IOException("disk")).
-Нужно получить число, изменить только успешное значение и отдельно записать причину
-сбоя, сохранив исходный Result. Какие операции применимы на каждом шаге?
+Для Result.success(6) и Result.failure<Int>(IOException("disk")) выберите операции
+для трёх независимых действий: получить число с запасным значением при сбое,
+изменить только успешное значение и записать причину ошибки.
+Дальнейшая цепочка получает результат самого действия записи. На входе с ошибкой
+этот результат должен остаться failure с тем же объектом IOException.
+Запись причины завершается штатно.
 ```
 
 `Result<T>` даёт набор операторов трёх групп: **извлечь значение** (`getOrNull`, `getOrElse`, `getOrThrow`), **преобразовать** (`map`, `recover` и их `*Catching`-варианты) и **отреагировать на исход** (`onSuccess`, `onFailure`, `fold`). Это позволяет строить цепочки без явных `try-catch`.
@@ -323,19 +332,48 @@ graph LR
 | `fold(onSuccess, onFailure)` | Свёртка обоих случаев |
 
 ```kotlin
-val displayName = runCatching { fetchUser(id) }
-    .map { it.displayName }
-    .recover { "Anonymous" }
-    .getOrThrow()
+import java.io.IOException
 
-// Цепочка с обработкой ошибок
-runCatching { parseConfig(path) }
-    .mapCatching { validate(it) }
-    .onFailure { logger.error("Config error", it) }
-    .getOrElse { Config.default() }
+fun main() {
+    val cause = IOException("disk")
+    val original = Result.failure<Int>(cause)
+    val logged = original.onFailure { println(it.message) }
+    val recovered = original.recover {
+        println(it.message)
+        if (it is IOException) 0 else throw it
+    }
+
+    check(logged.exceptionOrNull() === cause)
+    check(recovered.exceptionOrNull() == null)
+    check(recovered.getOrThrow() == 0)
+    check(original.exceptionOrNull() === cause)
+}
 ```
 
-`map` вызовет преобразование только для `6`. На исходной ошибке оно сохранит `IOException`. `onFailure` выполнит действие для ошибки и вернёт исходный `Result`. Если преобразование само бросит исключение, `map` пробросит его, а `mapCatching` вернёт новый failure. Аналогичное различие есть у `recover` и `recoverCatching`. `fold` возвращает значение выбранного обработчика. См. [API Result](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-result/).
+Каждый вызов печатает `disk`. `onFailure` отдаёт в следующую операцию исходный сбой. `recover` в этом примере возвращает `Success(0)`, хотя отдельно сохранённый `original` по-прежнему содержит ту же ошибку. Если само действие записи бросит исключение, `onFailure` его пробросит.
+
+`map` вызовет преобразование только для `6`. На исходной ошибке оно сохранит `IOException`. `onFailure` выполнит действие для ошибки и вернёт исходный `Result`. Если преобразование само бросит исключение, `map` пробросит его, а `mapCatching` вернёт новый failure. Аналогичное различие есть у `recover` и `recoverCatching`. `fold` возвращает значение выбранного обработчика. [Контракт onFailure](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/on-failure.html) · [Контракт recover](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/recover.html).
+
+Для необязательного файла конфигурации можно подставить настройки по умолчанию только при `NoSuchFileException` на этапе чтения. Ошибка разбора или проверки конфигурации должна остаться видимой вызывающему коду.
+
+```kotlin
+import java.nio.file.Files
+import java.nio.file.NoSuchFileException
+import java.nio.file.Path
+
+fun loadConfig(path: Path): Config {
+    val raw = try {
+        Files.readString(path)
+    } catch (e: NoSuchFileException) {
+        return Config.default()
+    }
+
+    return runCatching { parseConfig(raw) }
+        .mapCatching { validate(it) } // возвращает проверенный Config
+        .onFailure { logger.error("Config error", it) }
+        .getOrThrow()
+}
+```
 
 <a id="q7"></a>
 
@@ -368,9 +406,11 @@ sealed class UserResult {
 ## Q8. Чем `Result` отличается от `try-catch` при передаче ошибки вызывающему коду?
 
 ```text
-Первый API возвращает Result<Int>, второй возвращает Int и может бросить IOException.
-В обоих случаях нижележащая операция чтения выбрасывает IOException.
-Как вызывающий код получает и передаёт ошибку дальше при каждом контракте?
+Kotlin/JVM. Два suspend API вызывают один и тот же readRaw().
+Контракт readResult(): Result<Int> предписывает вернуть Failure для IOException
+от чтения. Контракт readInt(): Int оставляет этот IOException исключением.
+Отмена корутины должна распространяться в обоих API.
+Как вызывающий код получит и передаст сбой чтения в каждом случае?
 ```
 
 Ключевое различие: `Result` трактует ошибку как **значение** (данные, которые можно вернуть и скомпоновать), а исключение передаётся по стеку до `catch`. Внутри `catch` его также можно преобразовать в значение. Отсюда вытекают и остальные отличия.
@@ -393,7 +433,21 @@ sealed class UserResult {
 - перехват на границе приложения (контроллер, `main`)
 - нужно обработать конкретный известный тип сбоя и сохранить прочие причины
 
-Можно комбинировать: внутри функции `try-catch`, наружу — `Result`.
+Узкий перехват связывает контракт с реализацией:
+
+```kotlin
+import java.io.IOException
+
+suspend fun readResult(readRaw: suspend () -> Int): Result<Int> = try {
+    Result.success(readRaw())
+} catch (e: IOException) {
+    Result.failure(e)
+}
+
+suspend fun readInt(readRaw: suspend () -> Int): Int = readRaw()
+```
+
+Если чтение бросило `IOException("disk")`, `readResult` возвращает контейнер с исходной причиной. Вызывающий код может вернуть его дальше или прочитать причину через `exceptionOrNull()`. Из `readInt` исключение выходит к ближайшему подходящему `catch`. При `CancellationException` оба вызова пробрасывают отмену. Запись `Result.success(readRaw())` сама по себе вычисляет аргумент до вызова фабрики, поэтому без перехвата она тоже пробросила бы `IOException`. [Фабрики Result](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-result/) · [Отмена корутин](https://kotlinlang.org/docs/cancellation-and-timeouts.html).
 
 ## Q9. (!) Для чего нужны `require`, `check` и `error`?
 
@@ -414,14 +468,15 @@ sealed class UserResult {
 | `error(message)` | Безусловное прерывание | `IllegalStateException` |
 
 ```kotlin
-fun transfer(amount: BigDecimal, from: Account, to: Account) {
+fun transfer(amount: BigDecimal, from: Account, to: Account): TransferResult {
     require(amount > BigDecimal.ZERO) { "Amount must be positive: $amount" }
     check(from.isActive) { "Source account ${from.id} is inactive" }
+    if (from.balance < amount) return TransferResult.InsufficientFunds
 
-    if (from.balance < amount) {
-        error("Insufficient funds: need $amount, have ${from.balance}")
+    return when (val phase = from.transferPhase) {
+        "READY" -> postTransfer(amount, from, to)
+        else -> error("Unexpected phase after account validation: $phase")
     }
-    // ...
 }
 ```
 
@@ -432,7 +487,7 @@ val user = requireNotNull(findUser(id)) { "User $id not found" }
 // user имеет тип User (не User?)
 ```
 
-`error` возвращает `Nothing`. `require` и `check` при успехе возвращают `Unit`, а варианты `*NotNull` возвращают ненулевое значение. Контракты stdlib помогают анализу потока, например после `require(value != null)` компилятор может сузить тип стабильной локальной переменной. Нехватку средств, если это обычный отказ продукта, лучше вернуть как доменный исход, как в Q22.
+`error` возвращает `Nothing`. `require` и `check` при успехе возвращают `Unit`, а варианты `*NotNull` возвращают ненулевое значение. Контракты stdlib помогают анализу потока, например после `require(value != null)` компилятор может сузить тип стабильной локальной переменной. В примере к переводу допускается только внутренняя фаза `READY`. Любая другая фаза после валидации нарушает инвариант сервиса. Нехватка средств возвращается как штатный доменный исход, как в Q22. [Контракт error](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/error.html).
 
 <a id="q10"></a>
 
@@ -533,13 +588,13 @@ flowchart LR
     D["Вызов 2"] --> E["Блок вычисляет 42"] --> F["close бросает close"]
 ```
 
-Функция `use()` решает ту же задачу управления ресурсом, что Java `try-with-resources`. Это extension-функция на `Closeable` (для `AutoCloseable` есть соответствующая перегрузка; common API появилась в Kotlin 2.0), которая гарантирует закрытие ресурса после выполнения блока, даже при исключении:
+Функция `use()` решает ту же задачу управления ресурсом, что Java `try-with-resources`. Это extension-функция на `Closeable` (для `AutoCloseable` есть соответствующая перегрузка; common API появилась в Kotlin 2.0), которая после выполнения блока вызывает `close()` для ненулевого ресурса, даже если блок завершился исключением. Успешность закрытия зависит от самого `close()`:
 
 ```kotlin
 File("data.txt").bufferedReader().use { reader ->
     reader.lineSequence().forEach { println(it) }
 }
-// reader автоматически закрыт
+// close() был вызван при выходе из блока
 
 // use() возвращает результат блока
 val content = File("data.txt").inputStream().use { it.readBytes() }
@@ -581,7 +636,7 @@ Kotlin/JVM и Java 17. Нужно открыть ресурсы reader, зате
 успешно. Как записываются два ресурса и результат в каждом языке? Каков порядок закрытия?
 ```
 
-Семантика одинаковая (гарантированное закрытие + `suppressed`-исключения), но реализация разная: в `Java` это **языковая конструкция**, а в `Kotlin` — обычная extension-функция. Отсюда два практических различия: `use()` возвращает значение (его можно присвоить), но несколько ресурсов приходится вкладывать друг в друга, а не перечислять через `;`.
+Обе формы вызывают `close()` для успешно открытых ненулевых ресурсов и учитывают вторичные исключения при закрытии. В Java это языковая конструкция, в Kotlin это extension-функция. Отсюда два практических различия: `use()` возвращает значение (его можно присвоить), но несколько ресурсов приходится вкладывать друг в друга, а не перечислять через `;`.
 
 | Критерий | `Kotlin use()` | Java `try-with-resources` |
 |---|---|---|
@@ -602,7 +657,7 @@ val lines = File("data.txt").bufferedReader().use { it.readLines() }
 // }
 ```
 
-Недостаток `use()`: для нескольких ресурсов приходится вкладывать вызовы, что менее элегантно, чем Java-вариант с перечислением ресурсов через `;`. Оба варианта принимают самописные `Closeable` на JVM. Вложение `reader.use { writer.use { ... } }` открывает ресурсы по очереди и закрывает их в обратном порядке, как Java `try (Reader reader = ...; Writer writer = ...)`, если writer создаётся внутри блока reader. Если открытие writer не удастся, уже открытый reader будет закрыт. В Kotlin присвойте значение всего выражения, в Java присвойте результат счётчику внутри блока. См. [JLS §14.20.3](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.20.3).
+Недостаток `use()`: для нескольких ресурсов приходится вкладывать вызовы, что менее элегантно, чем Java-вариант с перечислением ресурсов через `;`. Оба варианта принимают самописные `Closeable` на JVM. Вложение `reader.use { writer.use { ... } }` открывает ресурсы по очереди и закрывает их в обратном порядке, как Java `try (Reader reader = ...; Writer writer = ...)`, если writer создаётся внутри блока reader. Если открытие writer завершится ошибкой, будет вызван `reader.close()`. При сбое закрытия ошибка открытия останется основной, а сбой закрытия добавится как `suppressed`. В Kotlin присвойте значение всего выражения, в Java присвойте результат счётчику внутри блока. См. [JLS §14.20.3](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.20.3).
 
 <a id="q15"></a>
 
@@ -642,17 +697,36 @@ graph TD
 3. **`SupervisorJob`** — изоляция: падение одного ребёнка не отменяет остальных
 
 ```kotlin
-val scope = CoroutineScope(Job())
+import java.io.IOException
+import kotlinx.coroutines.*
 
-scope.launch {
-    launch {
-        throw RuntimeException("fail") // отменит ВЕСЬ scope
+fun main(): Unit = runBlocking {
+    val parent = Job()
+    val handler = CoroutineExceptionHandler { _, cause ->
+        println("reported: ${cause.message}")
     }
-    launch {
-        delay(1000) // будет отменена
+    val scope = CoroutineScope(coroutineContext + parent + handler)
+    val ready = CompletableDeferred<Unit>()
+
+    scope.launch {
+        ready.await()
+        throw IOException("disk")
     }
+    scope.launch {
+        try {
+            ready.complete(Unit)
+            awaitCancellation()
+        } finally {
+            println("cleanup")
+        }
+    }
+
+    parent.join()
+    println("parent cancelled: ${parent.isCancelled}")
 }
 ```
+
+`ready` разрешает сбой A только после входа B в `try`. После сбоя будет выполнен `cleanup`, а после `parent.join()` программа напечатает `parent cancelled: true`. Отдельный обработчик зарегистрирует `disk`. [Распространение исключений корутин](https://kotlinlang.org/docs/exception-handling.html).
 
 > Подробнее — [Корутины в Kotlin](kotlin-coroutines-interview.md).
 
@@ -816,7 +890,9 @@ supervisorScope {
 
 `CancellationException` не превращайте в обычный запасной результат: отмену нужно передать дальше. Если нужен `SupervisorJob` вместо локального `supervisorScope`, его задают в контексте родительского scope, а не рассчитывают, что перехват вокруг `await()` изменит уже случившуюся отмену.
 
-В обычном `coroutineScope` даже локальный перехват того же `IOException` у `await()` не возвращает отменённый scope в активное состояние. Сам вызов `coroutineScope` выбросит исходный сбой снаружи. В `supervisorScope` перехват ожидаемого `IOException` внутри блока позволяет соседу завершиться штатно. При внешней отмене вызывающей корутины `await()` может завершиться её `CancellationException`. См. [контракт Deferred.await](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/-deferred/await.html).
+В обычном `coroutineScope` даже локальный перехват того же `IOException` у `await()` не возвращает отменённый scope в активное состояние. Сам вызов `coroutineScope` выбросит исходный сбой снаружи. В `supervisorScope` перехват ожидаемого `IOException` внутри блока позволяет соседу завершиться штатно.
+
+В `kotlinx.coroutines` 1.10.2, если код дошёл до вызова `await()` у уже завершившегося с ошибкой `Deferred`, быстрый путь `awaitInternal` выбрасывает сохранённый `IOException` без приостановки. Это возможно даже при уже начавшейся отмене обычной области. Предшествующая отменяемая операция может прервать код до вызова `await()`. Если `Deferred` ещё не завершился и вызов приостановился, отмена ожидающей корутины тоже может завершить ожидание. [Контракт Deferred.await](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/-deferred/await.html) · [JobSupport.awaitInternal в 1.10.2](https://github.com/Kotlin/kotlinx.coroutines/blob/1.10.2/kotlinx-coroutines-core/common/src/JobSupport.kt#L1320).
 
 <a id="q20"></a>
 
@@ -1021,8 +1097,9 @@ typealias DomainResult<T> = Result<T, DomainError>
 ```text
 Arrow 2.2.0. Поиск пользователя должен вернуть User либо передать вызывающему ровно
 один из двух типов отказа: NotFound(id) и AccessDenied(id).
-Ошибку чтения из БД рассматривают отдельно. Как выразить контракт и соединить
-поиск со следующим шагом, который требует найденного пользователя?
+Ошибку чтения из БД рассматривают отдельно. Следующий шаг loadPermissions
+принимает User и возвращает Either<UserError, Permissions>.
+Как выразить контракт поиска и соединить его со следующим шагом?
 ```
 
 **`Either<E, A>`** из библиотеки **Arrow** — тип с двумя вариантами:
@@ -1033,6 +1110,7 @@ Arrow 2.2.0. Поиск пользователя должен вернуть Use
 
 ```kotlin
 import arrow.core.Either
+import arrow.core.flatMap
 import arrow.core.left
 import arrow.core.right
 
@@ -1048,20 +1126,20 @@ fun findUser(id: Long): Either<UserError, User> {
     return user.right()
 }
 
-// Использование
-when (val result = findUser(42)) {
-    is Either.Left -> handleError(result.value)
-    is Either.Right -> showUser(result.value)
+fun showLookup(id: Long) {
+    when (val result = findUser(id)) {
+        is Either.Left -> handleError(result.value)
+        is Either.Right -> showUser(result.value)
+    }
 }
 
-// Функциональные цепочки
-findUser(42)
-    .map { it.email }
-    .flatMap { validateEmail(it) }
-    .fold(
-        ifLeft = { error -> respondError(error) },
-        ifRight = { email -> respondOk(email) }
-    )
+// map извлекает поле, не вводя новую ветку ошибки.
+val email: Either<UserError, String> = findUser(42).map { it.email }
+
+fun permissionsFor(
+    id: Long,
+    loadPermissions: (User) -> Either<UserError, Permissions>
+): Either<UserError, Permissions> = findUser(id).flatMap(loadPermissions)
 ```
 
 **Преимущества `Either` перед `Result`:**
@@ -1069,14 +1147,15 @@ findUser(42)
 - композиция через `flatMap` / `bind`
 - интеграция с `Raise` DSL для последовательной записи шагов
 
-В сценарии подойдёт `Either<UserError, User>` с двумя вариантами `UserError`. `flatMap` выполнит следующий зависимый шаг только на `Right(User)`. Брошенная в шаге ошибка БД не упакуется в `Left` сама. См. [типизированные ошибки Arrow](https://arrow-kt.io/learn/typed-errors/working-with-typed-errors/).
+В сценарии подойдёт `Either<UserError, User>` с двумя вариантами `UserError`. `flatMap` выполнит следующий зависимый шаг только на `Right(User)`. Брошенная в шаге ошибка БД не упакуется в `Left` сама. [Типизированные ошибки Arrow](https://arrow-kt.io/learn/typed-errors/working-with-typed-errors/) · [flatMap в Arrow 2.2.0](https://github.com/arrow-kt/arrow/blob/2.2.0/arrow-libs/core/arrow-core/src/commonMain/kotlin/arrow/core/Either.kt#L1322).
 
 ## Q25. Что такое `Raise` DSL в Arrow?
 
 ```text
-Arrow 2.2.0. В either { ... } сперва проверяется формат email, потом выполняется
-lookup(email): Either<UserError, User?>, затем запись. Сравните невалидный email,
-Left из lookup и Right(null). Как прекратить работу с нужной доменной ошибкой?
+Arrow 2.2.0. При регистрации в either { ... } сначала проверяется формат email,
+затем выполняется lookup(email): Either<UserError, User?>. Right(null) означает,
+что адрес свободен. Регистрировать можно только на свободный адрес.
+Что произойдёт при невалидном email, Left из lookup и Right(null)?
 ```
 
 **`Raise<E>`** — DSL из Arrow, который позволяет писать код с `Either`-семантикой в **императивном стиле**, без цепочек `flatMap`:
@@ -1246,7 +1325,7 @@ graph TD
 ## Q29. Как правильно логировать и пробрасывать исключения?
 
 ```text
-Репозиторий бросает IOException("disk"). Сервис переводит её в DomainException,
+Репозиторий бросает IOException("disk"). Сервис переводит её в конкретный подтип DomainException,
 HTTP-граница отвечает 500; только она отвечает за диагностическую запись.
 Как сделать причину доступной из ошибки и получить одну запись с requestId?
 ```
@@ -1269,26 +1348,37 @@ fun controller() {
         throw ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR)
     }
 }
-
-// ✅ ПРАВИЛЬНО — логирование на границе
-fun serviceA() {
-    repository.save(entity) // пробрасываем без логирования
-}
-fun controller() {
-    try { serviceA() }
-    catch (e: Exception) {
-        logger.error("Failed to process request [id=$requestId]", e)
-        throw ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Request failed", e)
-    }
-}
 ```
 
-**При переводе исключения передавайте исходный объект как `cause`.**
+При переводе ошибки сервис передаёт исходное исключение в `cause` конкретного подкласса из иерархии Q27. HTTP-граница делает одну запись и формирует ответ.
 
 ```kotlin
-throw DomainException("Operation failed", cause = originalException)
-// Без cause новая ошибка сохранит свой стек, но исходный стек будет недоступен через неё.
+import java.io.IOException
+
+class SaveFailedException(cause: IOException) : DomainException(
+    message = "Save failed",
+    code = "SAVE_FAILED",
+    cause = cause
+)
+
+fun save() {
+    try {
+        repository.save(entity)
+    } catch (e: IOException) {
+        throw SaveFailedException(e)
+    }
+}
+
+fun handleSave(requestId: String): Int = try {
+    save()
+    204
+} catch (e: SaveFailedException) {
+    logger.error("Save failed [requestId=$requestId]", e)
+    500
+}
 ```
+
+При сбое `e.cause` указывает на тот же объект `IOException("disk")`. Если сохранение прошло успешно, граница отвечает 204 и ошибка в журнале не появляется.
 
 Добавляйте **контекст** (например, `requestId`), исключая чувствительные данные.
 
@@ -1307,7 +1397,7 @@ throw DomainException("Operation failed", cause = originalException)
 
 | Анти-паттерн | Проблема | Решение |
 |---|---|---|
-| Пустой `catch` | Ошибка молча проглатывается | Логировать или преобразовать |
+| Пустой `catch` | Ошибка теряется, код может сообщить об успехе после отказа | Пробросить исключение или вернуть явный отказ. Статус успеха выдавать только после подтверждённой записи |
 | `catch (e: Exception)` без разбора | Включает `CancellationException` и много несвязанных с операцией ошибок | Ловить конкретные типы |
 | Перехват `CancellationException` | Ломает кооперативную отмену | `throw e` для `CancellationException` |
 | Исключения как control flow | Скрывает штатный исход в контракте и может увеличить стоимость частого промаха | `sealed class` / `Result` / `Either` |
@@ -1336,14 +1426,36 @@ fun findUser(id: Long): Either<UserError, User> = ...
 ## Q31. Где перехватить обычное исключение из блока `withContext`?
 
 ```text
-suspend fun load() = withContext(Dispatchers.IO) {
+Kotlin/JVM 2.4.10, kotlinx.coroutines 1.10.2.
+suspend fun load(): Unit = withContext(Dispatchers.IO) {
     throw java.io.IOException("disk")
 }
 Используется обычный Job, вызывающая корутина активна и внешней отмены нет.
 Где вызывающий код может обработать IOException, если в самом блоке нет catch?
 ```
 
-При использовании `withContext` исключение из вложенного блока автоматически **пробрасывается** в вызывающую корутину. Важно понимать, где и как их перехватывать.
+`withContext` доставляет сбой блока на границу вызова. В заданном сценарии вызывающий код может перехватить `IOException` вокруг `load()`.
+
+```kotlin
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+
+suspend fun load(): Unit = withContext(Dispatchers.IO) {
+    throw IOException("disk")
+}
+
+fun main(): Unit = runBlocking {
+    try {
+        load()
+    } catch (e: IOException) {
+        println(e.message)
+    }
+}
+```
+
+Пример печатает `disk`. Явный `Unit` задаёт тип публичной сигнатуры. В исходной записи без аннотации компилятор 2.4.10 выводил `Nothing` для выражения с `withContext` и требовал указать возвращаемый тип явно. [Спецификация объявления функций](https://kotlinlang.org/spec/declarations.html#function-declaration) · [withContext в 1.10.2](https://github.com/Kotlin/kotlinx.coroutines/blob/1.10.2/kotlinx-coroutines-core/common/src/Builders.common.kt#L140).
 
 ```kotlin
 // withContext пробрасывает исключение — try/catch снаружи
@@ -1567,12 +1679,11 @@ fun process() = runCatching {
 **Рекомендации:**
 
 ```kotlin
-// ХОРОШО: переброс CancellationException в suspend-функциях
-suspend fun safeOp(): Result<Data> = runCatching {
-    fetchData()
-}.onFailure { ex ->
-    if (ex is CancellationException) throw ex  // не глотаем отмену
-}
+// Запасное значение только для ожидаемого сбоя чтения
+suspend fun loadCount(fetch: suspend () -> Int): Int =
+    runCatching { fetch() }.getOrElse { cause ->
+        if (cause is java.io.IOException) 0 else throw cause
+    }
 
 // ХОРОШО: фильтрация типов ошибок
 val result = runCatching { parse(input) }
@@ -1602,7 +1713,7 @@ suspend fun getUser(id: Long): Result<User> = try {
 - В корутинах, где важно не потерять `CancellationException`
 - Когда нужен `finally` для освобождения ресурсов
 
-В видимом примере `publish(0)` может выполниться уже после запроса отмены, пока в блоке нет новой отменяемой операции. Состояние `Job` остаётся отменённым. Перехват `IOException` в явном `try-catch` позволяет передать отмену и прочие неожиданные сбои выше.
+В видимом примере `publish(0)` может выполниться уже после запроса отмены, пока в блоке нет новой отменяемой операции. Состояние `Job` остаётся отменённым. В исправленном примере `0` относится только к ожидаемой ошибке чтения. При отмене или `Error` функция пробрасывает исходное исключение, поэтому последующий синхронный `publish` не вызывается. Ту же границу можно выразить узким `catch (e: IOException)`. [Контракт runCatching](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/run-catching.html).
 
 ## Q35. Как `Nothing` используется в функциях, всегда бросающих исключение?
 
