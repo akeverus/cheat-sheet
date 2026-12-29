@@ -115,10 +115,12 @@ JUnit-подобный раннер получает уже загруженны
 ## Q2. Как получить объект `Class<?>`?
 
 ```text
-Java 25. В каждой проверке загрузчику Demo.class доступен demo.Plugin.
-По умолчанию Plugin ещё не инициализирован. Его static-блок печатает "init".
-Сравните Plugin.class, поиск по строке "demo.Plugin" с запросом и без запроса
-инициализации и отдельный случай instance.getClass() для уже созданного Plugin.
+Java 25. Загрузчику класса Demo доступен demo.Plugin. Его static-блок
+печатает "init". Первые три проверки независимы, в начале каждой Plugin
+ещё не инициализирован. Вызовы Class.forName выполняются из класса Demo.
+Сравните Plugin.class, Class.forName("demo.Plugin") и
+Class.forName("demo.Plugin", false, Demo.class.getClassLoader()).
+Отдельно рассмотрите instance.getClass() для уже созданного Plugin.
 ```
 
 ```java
@@ -305,11 +307,13 @@ cls.getDeclaredField("parentPrivate"); // NoSuchFieldException — не в Child
 Java 25, class path. public class Calculator в том же пакете объявляет
 public int add(int a, int b) и public long add(long a, long b).
 Первая перегрузка при a < 0 выбрасывает IllegalStateException("negative").
-Есть объект calc. Как выбрать первую перегрузку и вызвать её для (5, 3)?
-Чем вызов для (-1, 3) отличается от передачи аргументов (5L, 3L) в тот же Method?
+Вызывающий код находится в том же пакете и создаёт Calculator calc = new Calculator().
+Как через Reflection API выбрать первую перегрузку и вызвать её для (5, 3)?
+Вызовы для (5, 3), (-1, 3) и (5L, 3L) независимы и используют один найденный Method.
+Чем отличаются их результаты?
 ```
 
-`Class.getMethod` ищет публичный метод по имени и точному набору типов параметров. В примере `int.class` и `long.class` выбирают разные перегрузки. При вызове экземплярного метода сохраняется динамическая диспетчеризация, поэтому переопределение на типе получателя может изменить исполняемое тело.
+`Class.getMethod` ищет публичный метод по имени и точному набору типов параметров. В примере `int.class` и `long.class` выбирают разные перегрузки. В условии фактический класс получателя совпадает с `Calculator`. Если заменить получатель экземпляром подкласса, который переопределяет `add(int, int)`, тот же `Method` вызовет переопределение. Динамическая диспетчеризация выбирает реализацию уже найденной сигнатуры.
 
 ```java
 public class Calculator {
@@ -382,13 +386,14 @@ int result = (int) method.invoke(null, 5);  // null вместо instance → с
 
 ```text
 Java 25. В модуле demo.app публичный класс demo.internal.SecretService
-объявляет private String generateToken(String userId). Внешний по отношению
-к классу вызывающий код находится в том же demo.app и имеет объект service.
-Как вызвать метод для "user-123"? Что меняется, если вызывающий код переехал
-в demo.tool, а пакет demo.internal ему экспортирован, но не открыт?
+объявляет private String generateToken(String userId). Вызывающий код
+находится в другом верхнеуровневом классе модуля demo.app и имеет экземпляр
+SecretService service. Как вызвать метод для "user-123"?
+Что меняется, если вызывающий класс перенести в demo.tool, который читает
+demo.app, а пакет demo.internal ему экспортирован и не открыт?
 ```
 
-Метод ищут через `getDeclaredMethod`, который видит private-члены. Поиск возвращает описание метода. Для вызова из отдельного класса в этом примере нужно подавить проверку доступа. В показанном `demo.app` вызывающий код может подавить проверку, поскольку модуль тот же.
+Метод ищут через `getDeclaredMethod`, который видит private-члены. Поиск возвращает описание метода. В этом примере вызывающий код находится в другом верхнеуровневом классе, поэтому для вызова нужно подавить проверку доступа. Код внутри того же верхнеуровневого класса, в том числе во вложенном классе, уже имеет доступ к его private-членам. [JLS 25 §6.6.1](https://docs.oracle.com/javase/specs/jls/se25/html/jls-6.html#jls-6.6.1). В показанном `demo.app` вызывающий код может подавить проверку, поскольку модуль тот же.
 
 ```java
 public class SecretService {
@@ -633,15 +638,20 @@ String id = proxy.createOrder("ref-001");
 ```text
 Java 25, module path. module demo.domain { exports demo.model; }
 module demo.tool { requires demo.domain; }
-Публичный User из demo.model объявляет private String name и public int age.
-Код demo.tool уже получил Field для каждого поля. Дополнительных флагов JVM нет.
-Что произойдёт при setAccessible(true), trySetAccessible() и записи?
-Как изменится результат для name после opens demo.model to demo.tool?
+Публичный User из demo.model объявляет поля экземпляра private String name
+и public int age. Получатель для каждой проверки: User user = new User().
+Код demo.tool сам получает свежий Field для каждой попытки. Подавление
+проверок доступа у каждого Field исходно выключено. Дополнительных флагов JVM нет.
+Для каждого поля независимо проверьте прямую запись, setAccessible(true)
+с последующей записью при успехе и trySetAccessible() с записью при true.
+Значения для записи: "Alice" в name и 31 в age.
+Как изменятся эти попытки для name в отдельном запуске, если в demo.domain
+добавить opens demo.model to demo.tool?
 ```
 
 `setAccessible(true)` включает подавление Java-проверок доступа для конкретного отражённого объекта, если модульные правила это позволяют. В сценарии на Java 25 публичный `User.age` доступен из `demo.tool` через экспорт пакета, поэтому `Field.setInt(user, 31)` работает без подавления проверки. Для этого публичного поля `setAccessible(true)` также допустим, а `trySetAccessible()` вернёт `true`.
 
-Для `User.name` при одном `exports` последовательность другая.
+Для `User.name` при одном `exports` результаты независимых попыток различаются.
 
 - Поиск через `getDeclaredField("name")` возвращает метаданные.
 - Чтение или запись без подавления проверки даёт `IllegalAccessException`.
@@ -655,9 +665,11 @@ if (name.trySetAccessible()) {
 }
 ```
 
+Проверка в листинге начинает с заново полученного `Field`. После добавления `opens` вызов `trySetAccessible()` возвращает `true`, и запись выполняется. Отдельная прямая запись через свежий `Field` по-прежнему даёт `IllegalAccessException`. Открытый пакет позволяет подавить проверку доступа, и это состояние относится к конкретному объекту `Field`.
+
 Модульные правила действуют с Java 9. Для JDK 17 JEP 403 убрал возможность открыть внутренние пакеты JDK массово через `--illegal-access`. Точечное открытие пакета по-прежнему возможно. При выборе `opens` учитывайте, какой модуль реально выполняет вызов и какие внутренние детали вы открываете.
 
-В Java 25 флаг подавления проверки не даёт разрешения записывать `static final`, `final`-поля record и скрытых классов. Изменяемость обычных экземплярных `final` имеет отдельные ограничения и не предназначена для обновления уже опубликованного состояния. В JDK 26 JEP 500 вводит дополнительные ограничения для записи таких полей через deep reflection. В стандартном режиме JDK 26 при нарушении выдаётся предупреждение. Одного `--add-opens` для разрешённой записи теперь недостаточно.
+В Java 25 флаг подавления проверки не даёт разрешения записывать `static final`, `final`-поля record и скрытых классов. Изменяемость обычных экземплярных `final` имеет отдельные ограничения и не предназначена для обновления уже опубликованного состояния. В JDK 26 JEP 500 вводит дополнительные ограничения для записи таких полей через deep reflection. В режиме JDK 26 по умолчанию (`warn`) запись в подходящее экземплярное `final`-поле может выполниться с предупреждением, если прочие проверки пройдены. Для разрешённой мутации вызывающему модулю нужна отдельная возможность записи в `final`-поля. [Mutation methods, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/doc-files/MutationMethods.html).
 
 [AccessibleObject.setAccessible, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AccessibleObject.html#setAccessible(boolean)), [Field.set](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Field.html#set(java.lang.Object,java.lang.Object)), [JEP 403](https://openjdk.org/jeps/403), [JEP 500](https://openjdk.org/jeps/500).
 
@@ -676,7 +688,7 @@ Spring, Hibernate и другие фреймворки находят аннот
 
 `Lombok` изменяет результат компиляции и не служит примером рефлективного вызова в работающем приложении. `MapStruct` тоже генерирует код при сборке.
 
-В Spring Framework 6.2.19 `AutowiredAnnotationBeanPostProcessor` хранит `InjectionMetadata`, в обычном сценарии по имени бина. При создании экземпляра Spring может повторно использовать найденное поле. Получение зависимости и присваивание её полю выполняются для каждого экземпляра. У `prototype` это может происходить по запросу после старта. Генерация геттера Lombok относится к сборке. [AutowiredAnnotationBeanPostProcessor, исходник 6.2.19](https://github.com/spring-projects/spring-framework/blob/v6.2.19/spring-beans/src/main/java/org/springframework/beans/factory/annotation/AutowiredAnnotationBeanPostProcessor.java), [Lombok, Getter/Setter](https://projectlombok.org/features/GetterSetter).
+В Spring Framework 6.2.19 `AutowiredAnnotationBeanPostProcessor` хранит `InjectionMetadata`, в обычном сценарии по имени бина. При создании экземпляра Spring может повторно использовать найденное поле и сохранённые данные для разрешения зависимости. На обычном пути обработки бина `AutowiredFieldElement.inject` при ненулевом `value` вызывает `ReflectionUtils.makeAccessible(field)`, затем `field.set(bean, value)`. Для двух экземпляров `prototype` это две записи с разными получателями `bean`, даже если значение является ссылкой на один singleton. У `prototype` внедрение может происходить по запросу после старта. Генерация геттера Lombok относится к сборке. [AutowiredAnnotationBeanPostProcessor, исходник 6.2.19](https://github.com/spring-projects/spring-framework/blob/v6.2.19/spring-beans/src/main/java/org/springframework/beans/factory/annotation/AutowiredAnnotationBeanPostProcessor.java), [Lombok, Getter/Setter](https://projectlombok.org/features/GetterSetter).
 
 <a id="q16"></a>
 
