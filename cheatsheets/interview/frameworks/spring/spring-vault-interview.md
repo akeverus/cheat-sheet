@@ -47,16 +47,22 @@ updated: "2026-05-15"
 
 **Как Vault это решает**:
 - Приложение аутентифицируется и получает токен → по токену запрашивает секрет → Vault отдаёт статичный секрет или **генерирует динамический** под конкретный запрос.
-- Секреты ротируются централизованно: меняешь в одном месте, сервисы подхватывают новые значения.
-- Каждое обращение пишется в аудит-лог — видно кто, когда и какой секрет получил.
+- Секреты можно ротировать централизованно. Потребители подхватывают значения через настроенное обновление или при следующем запросе, в зависимости от способа чтения.
+- После включения audit device Vault записывает запросы и ответы для аудируемых операций. По журналу можно связать запрос с клиентом, временем и путём. По умолчанию большинство строковых значений журналируются в виде HMAC.
 
 **Spring Vault** — это Spring-интеграция, скрывающая работу с HTTP API Vault за привычными абстракциями (`VaultTemplate`, `@Value`, property source), чтобы приложению не приходилось руками дёргать REST.
 
 ## Q2. Как настроить Spring Vault?
 
+```text
+Spring Boot 3.5.0, Spring Cloud Vault 4.3.0. Legacy bootstrap выключен.
+В одном сервисе настройки из Vault нужны в Environment до создания бинов.
+Во втором клиенту Vault нужен свой способ входа, а импорт свойств не нужен.
+```
+
 Настройка сводится к трём шагам: подключить зависимость, указать адрес Vault и способ аутентификации. Есть два пути — декларативный через `spring-cloud-starter-vault-config` (секреты сами подтягиваются в `Environment` ещё на старте) и программный через `AbstractVaultConfiguration` (полный контроль над эндпоинтом и аутентификацией в коде).
 
-**Зависимость** — `spring-vault-core` даёт только `VaultTemplate` для ручной работы, а cloud-стартер добавляет авто-конфигурацию и интеграцию с property source:
+`spring-vault-core` предоставляет клиентские API, в том числе `VaultTemplate`. Cloud-стартер добавляет автоконфигурацию и интеграцию с источниками свойств.
 
 ```xml
 <dependency>
@@ -71,8 +77,10 @@ updated: "2026-05-15"
 ```
 
 ```yaml
-# bootstrap.yml (Spring Cloud Vault)
+# application.yml
 spring:
+  config:
+    import: vault://
   cloud:
     vault:
       host: vault.example.com
@@ -88,14 +96,12 @@ spring:
         application-name: myapp
 ```
 
-Конфигурация кладётся в `bootstrap.yml`, потому что Vault должен инициализироваться **до** `application.yml` — иначе секреты не успеют попасть в `Environment` к моменту создания бинов.
-
-**Важно про версии**: bootstrap-фаза deprecated и выключена по умолчанию начиная со Spring Cloud 2020.x — `bootstrap.yml` работает только при подключении легаси-стартера `spring-cloud-starter-bootstrap`. Современный стандарт — строка `spring.config.import: vault://` прямо в `application.yml`: механизм config data импортирует секреты на старте без отдельной bootstrap-фазы, а остальные `spring.cloud.vault.*` свойства задаются там же.
+Config Data загружает свойства до создания бинов. Legacy bootstrap выключен по умолчанию. Если проект ещё использует `bootstrap.yml`, bootstrap можно явно включить стартером `spring-cloud-starter-bootstrap` или ранним свойством `spring.cloud.bootstrap.enabled=true`, например через переменную окружения.
 
 Программный вариант нужен, когда декларативной настройки не хватает (нестандартный эндпоинт, кастомная аутентификация). Наследуемся от `AbstractVaultConfiguration` и переопределяем две точки — адрес Vault и способ входа:
 
 ```java
-// Программная конфигурация
+// Эскиз: roleId и secretId получены из защищённой конфигурации запуска.
 @Configuration
 public class VaultConfig extends AbstractVaultConfiguration {
 
@@ -117,6 +123,12 @@ public class VaultConfig extends AbstractVaultConfiguration {
 
 ## Q3. Как читать секреты из Vault?
 
+```text
+В Vault на kv-one включён KV v1. Запись myapp/db содержит поле password.
+Сравните явное чтение записи во время выполнения с получением db.password
+из Environment. Источник свойства уже настроен на чтение этой записи с префиксом db.
+```
+
 Есть три способа, и выбор зависит от того, нужен ли контроль над процессом чтения:
 
 - **`VaultTemplate`** — прямое чтение по пути в рантайме. Подходит, когда секрет нужен динамически (например, dynamic credentials), и ты хочешь видеть lease, TTL, метаданные ответа.
@@ -124,26 +136,34 @@ public class VaultConfig extends AbstractVaultConfiguration {
 - **`@VaultPropertySource`** — добавляет конкретный путь Vault как источник свойств на уровне `@Configuration`, без полноценного Spring Cloud.
 
 ```java
-// 1. Через VaultTemplate (прямое чтение)
 @Service
-@RequiredArgsConstructor
 public class SecretService {
     private final VaultTemplate vaultTemplate;
 
+    public SecretService(VaultTemplate vaultTemplate) {
+        this.vaultTemplate = vaultTemplate;
+    }
+
     public String getDatabasePassword() {
-        VaultResponseSupport<Map<String, Object>> response =
-            vaultTemplate.read("secret/myapp/db");
-        return (String) response.getData().get("password");
+        VaultResponse response = vaultTemplate.read("kv-one/myapp/db");
+        if (response != null && response.getData() != null
+                && response.getData().get("password") instanceof String password
+                && !password.isBlank()) {
+            return password;
+        }
+        throw new IllegalStateException("Database password is missing");
     }
 }
 ```
+
+Для KV v2 сырой путь и форма ответа меняются (см. Q13). Типизированные KV-операции позволяют передать mount и логический путь отдельно. Сетевые ошибки и отказ в доступе обрабатываются отдельно от отсутствия данных.
 
 ```java
 // 2. Через @Value при использовании Spring Cloud Vault
 @Component
 public class DatabaseConfig {
 
-    @Value("${db.password}")  // читается из Vault secret/myapp/db.password
+    @Value("${db.password}")  // читается из Vault kv-one/myapp/db.password
     private String dbPassword;
 
     @Value("${db.username}")
@@ -154,7 +174,7 @@ public class DatabaseConfig {
 ```java
 // 3. Через @VaultPropertySource
 @Configuration
-@VaultPropertySource("secret/myapp/config")
+@VaultPropertySource("kv-one/myapp/config")
 public class AppConfig {
 
     @Value("${api.key}")
@@ -167,11 +187,12 @@ public class AppConfig {
 В Vault настроена роль PostgreSQL `my-role` с TTL аренды по умолчанию один час. Что выдаёт этот вызов и что происходит после истечения аренды?
 
 ```java
-VaultResponseSupport<Map<String, Object>> response =
-    vaultTemplate.read("database/creds/my-role");
+// В Vault настроена динамическая роль PostgreSQL my-role с default TTL 1 час.
+VaultResponse first = vaultTemplate.read("database/creds/my-role");
+VaultResponse second = vaultTemplate.read("database/creds/my-role");
 ```
 
-**Разбор.** **Dynamic Secrets** — учётные данные, которые Vault создаёт по запросу и выдаёт на ограниченный срок. Для этого сценария каждый запрос создаёт отдельную пару для временного пользователя PostgreSQL.
+**Разбор.** При работе с **Dynamic Secrets** Vault создаёт учётные данные по запросу и выдаёт их на ограниченный срок. В этом сценарии два успешных чтения создают две отдельные пары для временных пользователей PostgreSQL и две аренды с разными идентификаторами.
 
 **Как это работает на примере PostgreSQL**: Vault выполняет SQL создания роли и возвращает пару `username` / `password`, идентификатор аренды и её длительность. При истечении аренды Vault запускает отзыв. Будет ли пользователь удалён, зависит от настроенных команд отзыва и результата их выполнения в PostgreSQL.
 
@@ -214,7 +235,9 @@ public class DynamicDbService {
 ```text
 Путь: database/creds/my-role
 TTL аренды при выдаче: 1 час
-Получатель пары: пул соединений с PostgreSQL
+Получатель пары: пул соединений с PostgreSQL.
+SecretLeaseContainer уже запущен. Запрос ещё не зарегистрирован.
+Пул должен получить первую пару и каждую следующую пару при ротации.
 ```
 
 **Разбор.** `SecretLeaseContainer` — компонент Spring Vault, который отслеживает аренду секрета и продлевает её, когда это поддерживается. Он также может запросить новую пару после истечения аренды.
@@ -239,8 +262,11 @@ public class VaultLeaseConfig {
 public class DatabaseCredentialService {
     private final SecretLeaseContainer leaseContainer;
 
-    @PostConstruct
+    @EventListener(ApplicationReadyEvent.class)
     public void requestCredentials() {
+        if (!leaseContainer.isRunning()) {
+            throw new IllegalStateException("SecretLeaseContainer must be running");
+        }
         leaseContainer.addLeaseListener(event -> {
             if (event instanceof SecretLeaseCreatedEvent created) {
                 // вызывается при получении или ротации
@@ -256,20 +282,25 @@ public class DatabaseCredentialService {
 }
 ```
 
-**Суть**: слушатель из `addLeaseListener` получает `SecretLeaseCreatedEvent` и при первом получении секрета, и при каждой ротации. Обработчик применяет новую пару к пулу. Ошибки выдачи или продления и переход уже открытых соединений требуют отдельной обработки.
+Spring запускает контейнер как `SmartLifecycle` до `ApplicationReadyEvent`. Пример предполагает, что инициализация самого приложения может завершиться до первой выдачи. Операции с БД открываются после установки начальной пары. Контейнер не воспроизводит прошедшие события для нового слушателя.
+
+**Суть**. слушатель из `addLeaseListener` получает `SecretLeaseCreatedEvent` и при первом получении секрета, и при каждой ротации. Обработчик применяет новую пару к пулу. Ошибки выдачи или продления и переход уже открытых соединений требуют отдельной обработки.
 
 ## Q6. Как работает Transit Secrets Engine (шифрование как сервис)?
 
 Ключ `my-key` уже существует. Как повлияет ротация на попытку расшифровать ранее полученный шифротекст?
 
 ```java
+// Все вызовы разрешены. Ключ my-key уже существует.
+// Настройки и ограничения версий во время трассы не меняются.
 VaultTransitOperations transit = vaultTemplate.opsForTransit();
 Ciphertext saved = transit.encrypt("my-key", Plaintext.of("example"));
 transit.rotate("my-key");
+Ciphertext fresh = transit.encrypt("my-key", Plaintext.of("next"));
 Plaintext restored = transit.decrypt("my-key", saved);
 ```
 
-**Разбор.** Transit Engine — это «шифрование как сервис»: приложение отправляет данные в Vault, получает шифротекст, а для обычных операций шифрования и расшифровки приложение не получает ключ. Доступ к операции расшифровки регулируется политикой Vault. Vault при этом ничего не хранит из переданных данных, только выполняет криптооперацию.
+**Разбор.** Transit Engine предоставляет шифрование как сервис. Приложение отправляет данные в Vault и получает шифротекст. Для обычных операций шифрования и расшифровки ключ остаётся в Vault. Доступ к операции расшифровки регулируется политикой Vault. Движок Transit выполняет операцию и возвращает результат. Хранение прикладного шифротекста остаётся у клиента.
 
 ```java
 @Service
@@ -301,17 +332,26 @@ public class EncryptionService {
 
 ## Q7. Какие методы аутентификации поддерживает Spring Vault?
 
+```text
+В Vault настроены методы Kubernetes и AppRole. У первого приложения есть JWT
+его Kubernetes Service Account. Второе приложение работает вне Kubernetes
+и при запуске получает Role ID и Secret ID. Для его роли bind_secret_id=true.
+```
+
 Главный вопрос аутентификации в Vault — «курица и яйцо»: чтобы получить секреты, нужен токен, но токен — тоже секрет. Каждый метод решает эту начальную проблему доверия по-своему: где-то опираемся на платформу (Kubernetes Service Account, IAM-роль AWS), где-то на разделение секрета между сборкой и рантаймом (AppRole), где-то на TLS-сертификат.
+
+Имена параметров приведены для Spring Cloud Vault 4.3.0.
 
 | Метод | Применение | Описание |
 |-------|-----------|----------|
 | `TOKEN` | Development | Прямой статичный токен |
 | `APPROLE` | Production (CI/CD, microservices) | Role ID + Secret ID |
 | `KUBERNETES` | Kubernetes pods | Service Account JWT |
-| `AWS` | EC2/Lambda | IAM роль или EC2 instance identity |
-| `GCP` | GCP | Service Account или GCE metadata |
-| `TLS` | On-premise | Клиентский TLS-сертификат |
-| `LDAP/AD` | Enterprise | Корпоративная директория |
+| `AWS_IAM`, `AWS_EC2` | AWS | IAM identity или EC2 instance identity |
+| `GCP_IAM`, `GCP_GCE` | GCP | Service Account или GCE metadata |
+| `CERT` | Среды с клиентскими сертификатами | TLS-сертификат клиента |
+
+LDAP, в том числе с Active Directory, доступен на стороне Vault при настройке LDAP auth. В Spring Cloud Vault 4.3.0 соответствующего значения `spring.cloud.vault.authentication` нет. Для такого входа можно подключить собственную реализацию `ClientAuthentication`.
 
 ```yaml
 # Kubernetes аутентификация
@@ -325,13 +365,15 @@ spring:
         service-account-token-file: /var/run/secrets/kubernetes.io/serviceaccount/token
 ```
 
-**Почему AppRole для production microservices**: секрет делится на две части. Role ID (публичная, как логин) зашивается в образ, а Secret ID (приватная, как пароль) выдаётся в рантайме через CI/CD или оркестратор и живёт коротко. Даже если кто-то достанет образ, одного Role ID для входа недостаточно.
+**Когда выбирать AppRole.** Role ID идентифицирует роль. Как его хранить и доставлять, зависит от требований к среде и условий входа. При `bind_secret_id=true` к нему нужен Secret ID. Его TTL и число использований задаются настройками роли. Для нагрузки в Kubernetes JWT Service Account служит для входа, а доступ к секретам даёт токен, выданный Vault по привязанной роли.
 
 ## Q8. Как использовать Vault PKI для динамических TLS-сертификатов?
 
 Vault PKI превращает Vault в собственный центр сертификации (CA): по запросу он выпускает короткоживущий TLS-сертификат с приватным ключом, не привлекая людей и внешний CA. Приложение указывает common name, SAN-имена и TTL — и сразу получает готовую пару cert + private key:
 
 ```java
+// Vault PKI настроен с издателем. Роль myapp-role ограничивает имена и TTL.
+// В запросе передаются имена и TTL, CSR приложение не передаёт.
 @Service
 @RequiredArgsConstructor
 public class CertificateService {
@@ -354,201 +396,192 @@ public class CertificateService {
 **Где это применяют**:
 - **mTLS между сервисами** — каждый сервис получает свой сертификат от общего CA, и они аутентифицируют друг друга по нему.
 - **Автоматическое обновление** — приложение перевыпускает сертификат само, без тикета в DevOps и ручной замены.
-- **Короткий TTL вместо годовых сертификатов** — сертификат на часы/дни. Это снижает риск (украденный cert быстро протухает) и убирает боль с отзывом: не успел истечь срок — выпустишь новый, а старый умрёт сам.
+- **Короткий TTL.** Сертификат на часы или дни сокращает оставшийся срок его использования. Для оперативного отзыва нужны отзыв через PKI и проверка статуса клиентом, например через CRL или OCSP.
+
+`issueCertificate` использует операцию `issue` с генерацией приватного ключа в Vault. Если ключ должен оставаться у приложения, оно создаёт пару и отправляет CSR в операцию `sign`. Обе операции подчиняются ограничениям роли.
 
 ## Q9. Как Spring Cloud Vault интегрируется с Spring Boot PropertySource?
 
-Spring Cloud Vault подключает Vault как ещё один `PropertySource`: секреты загружаются на старте и становятся обычными property, доступными через `@Value` и `Environment`. Приложение работает с ними так же, как с любым свойством из `application.yml` — разницы в коде нет.
-
-Пример ниже использует `bootstrap.yml`, но помни: с Spring Cloud 2020.x bootstrap-фаза deprecated (включается только легаси-стартером `spring-cloud-starter-bootstrap`). В современных проектах тот же результат даёт `spring.config.import: vault://` в обычном `application.yml` — Vault подключается как источник config data, а порядок приоритетов путей ниже остаётся тем же.
-
 ```yaml
-# bootstrap.yml — загружается ДО application.yml
+# application.yml. Spring Boot 3.5.0 и Spring Cloud Vault 4.3.0.
+# В secret/application задано ui.banner=common.
+# В secret/myapp/production задано ui.banner=prod.
+# Других значений ui.banner в источниках конфигурации нет.
 spring:
+  application:
+    name: myapp
+  profiles:
+    active: production
+  config:
+    import: vault://
   cloud:
     vault:
       kv:
-        enabled: true
         backend: secret
-        profile-separator: '/'
+        profile-separator: /
         default-context: application
-        application-name: myapp
 ```
+
+Адрес Vault и способ входа заданы как в Q2, а токен может читать нужные контексты. Config Data добавляет данные в `Environment`. При данной конфигурации порядок приоритета от высшего к низшему такой.
 
 ```text
-Порядок загрузки секретов из Vault:
-1. secret/myapp/production  (profile-specific)
-2. secret/myapp             (application-specific)
-3. secret/application/production
-4. secret/application       (default context)
+secret/myapp/production
+secret/myapp
+secret/application/production
+secret/application
 ```
 
-**Логика приоритетов**: чем специфичнее путь, тем выше приоритет. Сначала Vault ищет секрет в самом узком контексте (`secret/myapp/production` — конкретное приложение в конкретном профиле), затем расширяет до приложения вообще и, наконец, до общего `application`. Это даёт удобную каскадную конфигурацию: общие значения кладёшь в `secret/application`, а переопределения для конкретного сервиса или профиля — в более узкие пути.
-
-Чтобы обновить секреты без рестарта, помечаем бин `@RefreshScope` — после `POST /actuator/refresh` он пересоздаётся с перечитанными из Vault значениями:
+Поэтому `ui.banner` в примере равен `prod`. Обычный `@Value` читает свойство при создании бина. Для статического значения KV в показанном режиме Config Data вызов `ContextRefresher.refresh()` обновляет источники `Environment` и сбрасывает кэш `RefreshScope`. Если разрешён и настроен Actuator endpoint `refresh`, тот же сценарий можно инициировать через `POST /actuator/refresh`.
 
 ```java
-// Обновление секретов без рестарта (Spring Cloud Config)
 @RefreshScope
 @Component
-public class ApiConfig {
-    @Value("${external.api.key}")
-    private String apiKey;
-}
-// POST /actuator/refresh → перечитывает секреты из Vault
-```
+public class UiConfig {
+    @Value("${ui.banner}")
+    private String banner;
 
-## Q10. Как тестировать приложение с Spring Vault?
-
-Два уровня тестов под две задачи:
-
-- **Integration-тест на Testcontainers** — поднимает настоящий Vault в Docker и проверяет всю цепочку: аутентификацию, чтение секретов, интеграцию с `Environment`. `@DynamicPropertySource` подставляет host/port контейнера в конфиг до старта контекста.
-- **Unit-тест с мокнутым `VaultTemplate`** — для проверки логики сервиса без сети и контейнеров. Быстрый, изолированный: мокаешь ответ Vault и проверяешь, что сервис правильно достаёт из него поле.
-
-```java
-// 1. VaultDevModeContainer (встроенный dev сервер через Testcontainers)
-@SpringBootTest
-@Testcontainers
-class VaultIntegrationTest {
-
-    @Container
-    static VaultContainer<?> vault = new VaultContainer<>("hashicorp/vault:latest")
-        .withVaultToken("test-token")
-        .withSecretInVault("secret/myapp/db",
-            "password=test-password",
-            "username=test-user");
-
-    @DynamicPropertySource
-    static void vaultProperties(DynamicPropertyRegistry registry) {
-        registry.add("spring.cloud.vault.host", vault::getHost);
-        registry.add("spring.cloud.vault.port", vault::getFirstMappedPort);
-        registry.add("spring.cloud.vault.token", () -> "test-token");
+    public String banner() {
+        return banner;
     }
 }
 ```
 
+Если изменить значение в контексте `secret/myapp/production` на `prod-new` и успешно выполнить refresh, следующее обращение через прокси создаст новый экземпляр бина со значением `prod-new`. Существующий обычный singleton с полем `@Value` не получает такую замену автоматически.
+
+## Q10. Как тестировать приложение с Spring Vault?
+
+```text
+SecretService читает password из записи myapp/db в KV v1 на mount kv-one.
+Нужны две проверки. Первая использует Docker, dev Vault и случайный порт.
+Вторая проверяет успешный ответ и отсутствие записи без сети.
+```
+
+Контейнерный тест создаёт временный mount KV v1 и записывает фикстуру. Он передаёт адрес и тестовый токен прямо в `VaultTemplate` и проверяет чтение через `SecretService` из Q3.
+
 ```java
-// 2. MockVaultTemplate для unit тестов
-@ExtendWith(MockitoExtension.class)
-class SecretServiceTest {
-
-    @Mock
-    private VaultTemplate vaultTemplate;
-
-    @InjectMocks
-    private SecretService secretService;
+@Testcontainers
+class VaultIntegrationTest {
+    @Container
+    static VaultContainer<?> vault = new VaultContainer<>("hashicorp/vault:1.19.5")
+        .withVaultToken("test-token")
+        .withInitCommand(
+            "secrets enable -path=kv-one -version=1 kv",
+            "kv put kv-one/myapp/db password=test-password"
+        );
 
     @Test
-    void shouldReadDatabasePassword() {
-        VaultResponseSupport<Map<String, Object>> mockResponse =
-            mock(VaultResponseSupport.class);
-        when(mockResponse.getData()).thenReturn(Map.of("password", "secret123"));
-        when(vaultTemplate.read("secret/myapp/db")).thenReturn(mockResponse);
+    void readsSeededPassword() {
+        URI uri = URI.create(vault.getHttpHostAddress());
+        VaultTemplate client = new VaultTemplate(
+            VaultEndpoint.from(uri), new TokenAuthentication("test-token"));
 
-        String password = secretService.getDatabasePassword();
-        assertThat(password).isEqualTo("secret123");
+        assertEquals("test-password", new SecretService(client).getDatabasePassword());
+    }
+}
+```
+
+Здесь `org.testcontainers:vault:1.21.4` и `org.testcontainers:junit-jupiter:1.21.4`. Mount создаётся только в новом одноразовом dev-контейнере. Root token проверяет соединение и чтение. Права ограниченной роли проверяют отдельным токеном с нужной политикой. Если цель теста именно Config Data, адрес, токен и `spring.config.import` нужно передать до запуска `SpringApplication` и проверить значение в `Environment`. В Boot 3.5.0 `@DynamicPropertySource` удобен для свойств бинов, но вызывается слишком поздно для раннего импорта.
+
+```java
+@ExtendWith(MockitoExtension.class)
+class SecretServiceTest {
+    @Mock
+    VaultTemplate vaultTemplate;
+
+    @Test
+    void readsPasswordFromResponse() {
+        VaultResponse response = new VaultResponse();
+        response.setData(Map.of("password", "test-password"));
+        when(vaultTemplate.read("kv-one/myapp/db")).thenReturn(response);
+
+        assertEquals("test-password", new SecretService(vaultTemplate).getDatabasePassword());
+    }
+
+    @Test
+    void rejectsMissingSecret() {
+        when(vaultTemplate.read("kv-one/myapp/db")).thenReturn(null);
+
+        assertThrows(IllegalStateException.class,
+            () -> new SecretService(vaultTemplate).getDatabasePassword());
     }
 }
 ```
 
 ## Q11. Как реализовать автоматическую ротацию секретов?
 
-HikariCP подключается через JDBC `DataSource`. В пуле есть свободные и занятые соединения. Vault выдал новую пару. Новые соединения должны использовать её, а занятые должны завершить текущую работу. Как обновить пул?
-
 ```text
-Источник новой пары: database/creds/my-role
-Состояние пула: есть свободные и занятые соединения
-Требование: дать занятым соединениям завершить работу
+HikariCP 6.3.0 работает поверх JDBC DataSource и передаёт ему пару при открытии соединения.
+Есть свободные и занятые соединения. Старая аренда действует ещё 20 минут,
+занятые соединения вернутся в течение 5 минут. Новый логин уже проверен в БД.
+На время изменения пула новых выдач и начатых, но ещё не законченных открытий нет.
+Новые подключения должны использовать новую пару. Текущие операции должны завершиться.
 ```
 
-**Разбор.** Ротация по расписанию — альтернатива `SecretLeaseContainer` из Q5, когда нужен полный контроль над моментом и логикой обновления. По расписанию (`@Scheduled`) сервис запрашивает у Vault новую пару credentials и обновляет ими пул соединений.
-
-**Ключевой момент** — `softEvictConnections()`: новые credentials прописываются в `HikariDataSource`, но активные соединения не рвутся резко. Hikari помечает старые соединения на «мягкое» закрытие — они дорабатывают текущие операции и заменяются новыми с обновлёнными учётными данными. Мягкое вытеснение управляет соединениями внутри пула. Срок старой пары и момент её отзыва определяет Vault, поэтому завершение работы нужно согласовать с действием старой аренды и настройками БД. В примере используется версия HikariCP с `HikariConfigMXBean.setCredentials`, которая обновляет пару вместе. Изменение применяется при создании новых соединений через JDBC `DataSource`.
+Сначала обновите пару целиком через `setCredentials`, затем вызовите `softEvictConnections()`. Свободные соединения подлежат закрытию. Занятые помечаются на закрытие при возврате. Этот переход опирается на указанные в задаче условия остановки выдачи и открытий.
 
 ```java
-@Component
-@RequiredArgsConstructor
-public class SecretRotationManager {
-    private final VaultTemplate vault;
-    private final HikariDataSource dataSource;
-
-    // Ротация каждые 30 минут через Spring Scheduling
-    @Scheduled(fixedDelay = 30 * 60 * 1000)
-    public void rotateDatabaseCredentials() {
-        try {
-            VaultResponseSupport<Map<String, Object>> response =
-                vault.read("database/creds/my-role");
-
-            String newUsername = (String) response.getData().get("username");
-            String newPassword = (String) response.getData().get("password");
-
-            // Обновление connection pool без рестарта
-            dataSource.getHikariConfigMXBean()
-                .setCredentials(Credentials.of(newUsername, newPassword));
-            dataSource.getHikariPoolMXBean().softEvictConnections();
-
-            log.info("DB credentials rotated successfully");
-        } catch (Exception e) {
-            log.error("Failed to rotate credentials", e);
-        }
+// Фрагмент для оговорённого режима. jdbcDataSource является источником физических соединений.
+try (Connection probe = jdbcDataSource.getConnection(newUsername, newPassword)) {
+    if (!probe.isValid(2)) {
+        throw new SQLException("Connection with new credentials is not valid");
     }
 }
+
+pool.getHikariConfigMXBean().setCredentials(Credentials.of(newUsername, newPassword));
+pool.getHikariPoolMXBean().softEvictConnections();
 ```
+
+Проверка отдельного подключения подтверждает, что БД принимает новую пару. После изменения настроек проверьте выдачу из пула запросом `SELECT current_user` и сопоставьте имя с новым пользователем в памяти. Переход заканчивается после прекращения новых выдач старого поколения и возврата всех ранее выданных старых соединений. У одного проверочного запроса и у завершения дренирования разные критерии успеха.
+
+При работающем пуле фоновое открытие может прочитать старую пару до замены и опубликовать соединение уже после прохода вытеснения. Для строгой границы подготовьте новый пул, проверьте запрос через него и атомарно переключите маршрутизацию новых выдач. Учитывайте уже начатые выдачи в момент переключения. Старый пул обслуживает только взятые ранее соединения до возврата или отдельно определённого предельного срока.
+
+При ротации по расписанию менеджер берёт новую пару из `database/creds/my-role`. Например, если предыдущий вызов закончился при выдаче пары в 12:00, аренда действует до 13:00, а `fixedDelay = 30 * 60 * 1000`, следующий вызов может начаться в 12:30. Если переход заканчивается в 12:35, запас составляет 25 минут. `fixedDelay` отсчитывается после предыдущего вызова. Перед каждым переходом измерьте фактический остаток старой аренды и сравните его с бюджетом проверки, переключения и дренирования. В постановке остаток 20 минут и возврат в пределах 5 минут дают 15 минут запаса после переключения. При ошибке проверки сохраните работоспособный прежний маршрут, пока аренда действительна, и подайте сигнал об ошибке. Момент отзыва старой пары согласуйте с состоянием старого пула.
 
 ## Q12. Что такое Vault Agent и зачем он нужен?
 
-**Vault Agent** — sidecar-процесс, который берёт на себя всю работу с Vault, чтобы приложению не пришлось знать про Vault вообще. Он:
-1. Аутентифицируется в Vault (auto-auth) — приложение освобождено от логики получения токена.
-2. Получает секреты и рендерит их в файлы по шаблону.
-3. Сам обновляет файлы при ротации секретов.
+Vault Agent в Kubernetes может работать как sidecar. Он входит в Vault через auto-auth и рендерит секреты в файлы для приложения. Ниже фрагмент аннотаций Pod с уже настроенными Kubernetes auth, Vault-ролью `myapp` и mount `secret` типа KV v2. Политика роли разрешает `read` на `secret/data/myapp/db`.
 
 ```yaml
-# Vault Agent Sidecar в Kubernetes (аннотации)
+# В Pod включён Injector. Настроены Kubernetes auth, роль myapp
+# и mount secret типа KV v2. Роль разрешает read на secret/data/myapp/db.
+# Spring Boot при запуске импортирует file:/vault/secrets/db.properties.
 annotations:
   vault.hashicorp.com/agent-inject: "true"
   vault.hashicorp.com/role: "myapp"
-  vault.hashicorp.com/agent-inject-secret-config: "secret/myapp/db"
-  vault.hashicorp.com/agent-inject-template-config: |
-    {{- with secret "secret/myapp/db" -}}
+  vault.hashicorp.com/agent-inject-secret-db.properties: "secret/data/myapp/db"
+  vault.hashicorp.com/agent-inject-template-db.properties: |
+    {{ with secret "secret/data/myapp/db" -}}
     spring.datasource.username={{ .Data.data.username }}
     spring.datasource.password={{ .Data.data.password }}
-    {{- end -}}
+    {{ end -}}
 ```
 
-Vault Agent монтирует отрендеренный файл `/vault/secrets/config` в pod, а Spring Boot подхватывает его через `spring.config.location` как обычный property-файл.
+Шаблон рассчитан на учебные однострочные значения из букв, цифр, точки, дефиса и подчёркивания. Для произвольных строк используйте экранирование по правилам Java Properties или другой согласованный формат. Приложение читает файл при старте через `spring.config.import=file:/vault/secrets/db.properties`. Контейнеру приложения нужен доступ на чтение файла. Права на файл и том ограничивают его потребителем.
 
-**Когда выбирать этот подход**: приложению не нужны ни клиент Vault, ни логика аутентификации — оно просто читает файл конфигурации. Вся сложность вынесена в sidecar, поэтому подход хорош для legacy-приложений и языков без удобной библиотеки Vault.
+Для статических записей KV v2 агент перечитывает исходное значение с заданным интервалом рендера. После изменения тестовой записи сначала наблюдайте изменение файла. Затем отдельно проверьте, что потребитель начал использовать новую пару после предусмотренного переобновления, например после контролируемого перезапуска приложения. Spring Boot сам по себе не превращает изменение импортированного файла в обновление уже созданных соединений.
 
 ## Q13. Какова разница между KV v1 и KV v2?
 
-Коротко: **KV v2 добавляет версионирование и метаданные**, KV v1 — это простой key-value без истории. v2 хранит несколько последних версий каждого секрета, поддерживает мягкое удаление (с возможностью восстановить) и пишет метаданные (время создания, номер версии). Платой за это идёт другой формат пути — данные лежат под `data/`.
-
-| Критерий | KV v1 | KV v2 |
-|----------|-------|-------|
-| Версионирование | Нет | Да (последние N версий) |
-| Путь | `secret/myapp` | `secret/data/myapp` |
-| Мягкое удаление | Нет | Да (recover возможен) |
-| Metadata | Нет | Да (creation time, version) |
-| Spring Cloud Vault | — | **дефолт**: `backend-version: 2` (deprecated — версия определяется автоматически) |
-
-```yaml
-spring:
-  cloud:
-    vault:
-      kv:
-        backend: secret
-        backend-version: 2  # это и так дефолт; свойство deprecated — версия определяется при чтении
+```http
+# kv-one смонтирован как KV v1, kv-two как KV v2. В обоих есть запись myapp.
+GET /v1/kv-one/myapp
+GET /v1/kv-two/data/myapp
 ```
 
-**Подводный камень с путём**: в KV v2 физический путь содержит `data/` (`secret/data/myapp/config`), хотя логически ты работаешь с `secret/myapp/config`. Spring Cloud Vault сам подставляет префикс `data/` при указании `version: 2`, поэтому в конфиге пишешь логический путь. А вот при ручных запросах через `VaultTemplate` к KV v2 префикс нужно учитывать самому — частый источник «секрет не читается, хотя он там есть».
+KV v1 хранит текущее значение. При сыром чтении поля секрета лежат в `data` ответа. KV v2 хранит несколько версий согласно настройкам хранения. Сырой путь чтения для KV v2 содержит сегмент `data/`, поля записи находятся в `data.data`, а у прочитанной версии есть `data.metadata`. Путь `metadata/` нужен для работы с метаданными ключа и истории.
+
+Мягко удалённую версию можно восстановить, пока её данные сохранены. После `destroy` восстановить её из истории KV v2 нельзя. История значений показывает версии секрета, а аудит Vault отдельно отвечает на вопрос, какой клиент и с каким запросом обращался к Vault.
+
+Spring Cloud Vault 4.3.0 использует логические контексты и определяет вид mount при чтении. Он подставляет `data/` для KV v2. Устаревшее свойство `backend-version` не переключает серверный mount. Сырой `VaultTemplate.read` использует переданный путь без такой подстановки. Для работы с логическим путём через Spring Vault можно использовать `opsForKeyValue(mount, KeyValueBackend.KV_2)`.
 
 ## Q14. Как обрабатывать ошибки при недоступности Vault?
 
 Сервис читает секрет из Vault. Сейчас обращение завершилось временным сетевым сбоем. Как обработать каждый случай?
 
 ```text
-A: в памяти есть последнее значение, срок его использования ещё не истёк.
-B: пригодного значения в памяти нет.
+Чтение Vault завершилось временным сетевым сбоем. Политика разрешает
+читать кэш до установленного времени. Срок использования значения до 12:15.
+В 12:14 у одного экземпляра есть значение, у второго пригодного значения нет.
 ```
 
 **Разбор.** При временном сбое можно использовать последнее успешно прочитанное значение, если оно ещё пригодно и политика приложения допускает такое использование. Без пригодного секрета зависимая операция завершается явной ошибкой. Для обязательного при старте секрета сервис может оставаться неготовым. Пустая строка скрывает причину и передаёт потребителю некорректные учётные данные.
@@ -574,23 +607,26 @@ public String getSecret(String path) {
 }
 ```
 
+В 12:14 первый экземпляр может вернуть значение. В 12:15 при том же временном сбое проверка `isAfter` возвращает `false`, и операция завершается ошибкой даже при наличии записи в памяти.
+
 Отслеживайте временные сбои и переходы Circuit Breaker по метрикам и оповещениям. Значения секретов в записи об ошибках не включайте.
 
 ## Q15. Какие best practices при работе с Spring Vault?
 
-1. **Никогда не логировать секреты** — даже на уровне DEBUG. Один забытый `log.debug(password)` сводит на нет всю защиту: пароль попадёт в централизованные логи, к которым доступ шире, чем к Vault.
+```text
+У staging и production разные Vault-токены для одного сервиса.
+Требование: сервис каждой среды должен читать только свою ветку секретов.
+В сравниваемой конфигурации с общей статической ACL-политикой оба токена
+имеют одинаковый эффективный read сразу на ветки staging и production.
+```
 
-2. **В production — AppRole, а не статичный TOKEN** — токен сложно ротировать без рестарта, а скомпрометированный долгоживущий токен даёт доступ ко всему. AppRole делит секрет на части и работает по короткоживущему Secret ID (см. Q7).
-
-3. **Минимальный TTL для динамических credentials** — чем короче живёт секрет, тем меньше окно для атаки при утечке. Истёкший секрет бесполезен.
-
-4. **Включить аудит-логирование Vault** — `vault audit enable file file_path=/var/log/vault_audit.log`. Без аудита нельзя расследовать инцидент: кто и когда читал секрет.
-
-5. **Отдельные роли и политики на каждую среду** — `prod-myapp-role`, `staging-myapp-role`. Так компрометация staging не открывает доступ к prod-секретам (изоляция blast radius).
-
-6. **Graceful rotation** — при смене credentials обновлять пул соединений мягко (`softEvictConnections`), а не рвать активные соединения. Иначе ротация даёт всплеск ошибок (см. Q11).
-
-7. **Health check Vault** — Spring Vault добавляет индикатор доступности Vault в `/actuator/health`. Это позволяет оркестратору и мониторингу заметить недоступность Vault раньше, чем она ударит по бизнес-запросам.
+1. **Держите секреты вне логов на любом уровне.** Для поиска ошибок используйте технические метаданные, например время и исход операции.
+2. **Выбирайте аутентификацию по платформе.** Kubernetes Auth использует удостоверение Service Account, AppRole подходит при отдельной защищённой доставке начальных данных. Права и срок выданного токена задаются политикой и настройками входа.
+3. **Подбирайте TTL по времени работы и бюджету ротации.** Короткая аренда ограничивает период использования пары. Истечение аренды запускает отзыв. Способ прекращения новых входов и судьба открытых сессий зависят от БД и настроек отзыва.
+4. **Включайте аудит на стороне Vault.** Audit device позволяет сопоставлять запросы и ответы с удостоверением клиента. Например, для подготовленного каталога с защищёнными правами можно применить `vault audit enable file file_path=/var/log/vault_audit.log`.
+5. **Проверяйте эффективные права для каждой среды.** Отдельные роли и политики позволяют выдать разный доступ. Общая шаблонная ACL-политика тоже допустима, если выводит путь из доверенных метаданных удостоверенной нагрузки, разрешает только свою ветку и никакая другая политика не добавляет перекрёстный доступ. Проверяйте матрицу прав двумя токенами: чтение своей ветки разрешено, соседней запрещено.
+6. **Проверяйте ротацию и дренирование отдельно.** Убедитесь, что новый логин работает, а старые соединения вернулись в пределах запаса аренды (см. Q11).
+7. **Настройте мониторинг доступности.** В Spring Cloud Vault 4.3.0 при наличии Actuator и включённой health auto-configuration индикатор Vault может быть опубликован в `/actuator/health`. Он проверяет состояние зависимости. Для критичных секретов отдельно учитывайте, способен ли сервис выполнять операции с текущими данными.
 
 ## See also
 
