@@ -290,10 +290,11 @@ java --module-path mods -m com.example.app/com.example.Main
 ## Q5. (!) В чём разница между `exports` и `opens`?
 
 ```text
-JDK 25. checkout читает orders и импортирует orders.api.Invoice.
-mapper получает готовый объект модели через публичный API и вызывает
-setAccessible(true) для его private-поля. Пакет orders.model должен остаться
-недоступным для прямого импорта. Как описать оба доступа в module orders?
+JDK 25. Именованный модуль checkout читает orders и импортирует orders.api.Invoice.
+Оба модуля получают один и тот же объект через публичный API orders и пробуют
+вызвать setAccessible(true) для приватного поля. Среди внешних модулей читать это поле
+через глубокую рефлексию должен только mapper. Пакет orders.model должен
+остаться недоступным для прямого импорта. Как описать доступы в module orders?
 ```
 
 `exports` делает публичные типы пакета доступными для обычного обращения из читающего модуля **при компиляции и выполнении**. `opens` разрешает глубокую рефлексию из других модулей, включая доступ к непубличным типам и членам; `opens ... to` ограничивает это право указанными модулями. Открытие также даёт доступ к публичным типам во время выполнения, но **не делает пакет доступным для прямого обращения при компиляции**.
@@ -304,13 +305,15 @@ setAccessible(true) для его private-поля. Пакет orders.model до
 | `opens p` | Доступ во время выполнения, но не при компиляции | Доступ к непубличным членам |
 
 ```java
-module com.example.service {
-    exports com.example.service.api;
-    opens com.example.service.model to com.example.mapper;
+module orders {
+    exports orders.api;
+    opens orders.model to mapper;
 }
 ```
 
-Здесь другой модуль может компилироваться против публичного API. Модуль `com.example.mapper` может рефлексивно читать закрытые члены моделей, если остальные условия доступа выполнены. Это учебные имена модулей; в реальном приложении адресат `opens ... to` должен совпадать с фактическим модулем библиотеки. При отсутствии нужного открытия `setAccessible(true)` может выбросить `InaccessibleObjectException`; `trySetAccessible()` вернёт `false`.
+Здесь другой модуль может компилироваться против публичного API. Модуль `mapper` может рефлексивно читать закрытые члены моделей, если остальные условия доступа выполнены. В реальном приложении адресат `opens ... to` должен совпадать с фактическим модулем библиотеки. При отсутствии нужного открытия `setAccessible(true)` может выбросить `InaccessibleObjectException`; `trySetAccessible()` вернёт `false`.
+
+Директива `opens orders.model;` тоже позволяет `mapper` читать поле и оставляет пакет недоступным для прямого импорта. При этом любой модуль, получивший объект, сможет так же прочитать его поле. Адресное открытие ограничивает это право модулем `mapper`.
 
 Для фреймворка открывают **только пакеты, которым действительно нужна глубокая рефлексия**. Существуют и фреймворки или способы работы, которым достаточно публичного API. Параметры запуска для чужого модуля и разницу между фазами компиляции и запуска см. в Q33.
 
@@ -501,7 +504,8 @@ PaymentProvider provider = loader.findFirst()
 
 ```text
 JDK 25. billing-provider.jar содержит явный дескриптор с регистрацией
-публичного провайдера pay.Card для pay.spi.Payment. Сервисного файла
+публичного класса pay.Card. Класс реализует pay.spi.Payment и имеет публичный
+конструктор без аргументов. Фабричного метода provider() и сервисного файла
 в JAR нет. Потребитель и SPI настроены для каждого из двух запусков.
 Что нужно для обнаружения провайдера на module path и на classpath?
 ```
@@ -513,6 +517,8 @@ JDK 25. billing-provider.jar содержит явный дескриптор с
 | **Когда возможна ошибка** | При чтении файла, загрузке или создании провайдера | При разрешении графа — часть ошибок дескриптора; при загрузке/создании провайдера — другие ошибки |
 
 Смешанный запуск поддерживается: `ServiceLoader.load(service)` использует контекстный загрузчик текущего потока и ищет доступных провайдеров в именованных, затем в unnamed modules. Набор зависит от загрузчика и его слоёв; смена context class loader может изменить результат поиска. Automatic module на `module path` может получить объявления провайдеров из `META-INF/services`. Для **явного** модуля регистрация задаётся `provides`; если модульный JAR переместить на `classpath`, для поиска через unnamed module снова нужен сервисный файл (Q36). Это различие касается места регистрации, а не запрета совместного использования обоих путей.
+
+Для `pay.Card` на `classpath` достаточно добавить в JAR файл `META-INF/services/pay.spi.Payment` со строкой `pay.Card`. Этот класс уже подходит для создания через публичный конструктор без аргументов. Если явный модуль регистрировал класс с публичным статическим `provider()` и закрытым конструктором, одного файла при переносе на `classpath` не хватит. В файл нужно указать класс, реализующий SPI и доступный для создания через публичный конструктор без аргументов.
 
 `ServiceLoader.load(layer, service)` ищет провайдеров в данном слое и его предках, но не в unnamed modules. Порядок модулей одного слоя не определён, поэтому не полагайтесь на «первый» провайдер как на способ выбора конкретной реализации. При ошибке проверьте `uses`, регистрацию, включение провайдера в конфигурацию и выбранный загрузчик; успешный старт ещё не доказывает, что провайдер можно создать.
 
@@ -529,6 +535,8 @@ Invoice.class.getDeclaredField("id").setAccessible(true).
 ```
 
 Граница модуля различает **обычный доступ к публичному API** и **глубокую рефлексию**. Из другого модуля `setAccessible(true)` может открыть непубличный член, если его пакет открыт вызывающему модулю. Самого `exports` для приватного поля недостаточно. Внутри того же модуля условия иные; пакеты безымянного и `open module` открыты для рефлексии.
+
+Например, для `Invoice` с `id = 42` вызов `getId()` из `mapper` уже возвращает `42`, а `setAccessible(true)` выбрасывает `InaccessibleObjectException`. Добавьте только `opens model.dto to mapper` в дескриптор `model` и повторите запуск. Вызов геттера по-прежнему возвращает `42`, а после успешного `setAccessible(true)` вызов `field.getLong(invoice)` читает `42` из того же поля.
 
 Фрагмент сообщения об ошибке при попытке прочитать закрытое поле `java.lang.String` из кода на `classpath`:
 
@@ -782,27 +790,30 @@ jlink --module-path "$JAVA_HOME/jmods:mods" \
 
 ```text
 JDK 25. Собственные JAR app, service и util пока без дескрипторов.
-Их имена на module path известны, конфликтов пакетов нет.
-Команда может выпускать библиотеки независимо, но сначала хочет
-проверить запуск app на module path. С какого дескриптора начать?
+Их имена на module path известны, конфликтов пакетов нет. Стрелка идёт
+от JAR, использующего код, к его зависимости. Команда может выпускать
+библиотеки независимо. На первом прогоне app должен запускаться через java -m
+как явный модуль. Зависимости явных модулей задаются через requires.
+Дополнительных рёбер чтения, в том числе через --add-reads, нет ни при
+компиляции, ни при запуске. С какого дескриптора начать для раннего прогона?
 Как поменяется порядок, если сначала надо закрепить API библиотек?
 ```
 
 ```mermaid
 flowchart LR
-    A["app.jar"] --> S["service.jar"]
-    S --> U["util.jar"]
+    A["app.jar"] -->|"зависит от"| S["service.jar"]
+    S -->|"зависит от"| U["util.jar"]
 ```
 
 Миграцию можно вести от библиотек к приложению или от приложения к зависимостям. Это два полезных порядка работы, а не обязательные режимы JPMS. Выбор зависит от того, какими JAR вы управляете, какие из них уже имеют дескрипторы и где нужен модульный запуск. До этого приложение может продолжать работать на `classpath`.
 
 ### От библиотек к приложению (Bottom-Up)
 
-Начните с библиотек, которые контролируете и от которых зависит остальной код. Это позволяет стабилизировать их API и имена модулей до перевода приложения. Сторонняя библиотека при этом может оставаться automatic module; сам порядок работы не делает весь граф явно модульным.
+Начните с библиотек, которые контролируете и от которых зависит остальной код. Это позволяет стабилизировать их API и имена модулей до перевода приложения. Сторонняя библиотека при этом может оставаться automatic module. Стрелки в этой схеме показывают, какой модуль готовят раньше, чтобы следующий мог от него зависеть.
 
 ```mermaid
 graph BT
-    A[utils.jar<br/>1. Добавить module-info] --> B[service.jar<br/>2. Добавить module-info]
+    A[util.jar<br/>1. Добавить module-info] --> B[service.jar<br/>2. Добавить module-info]
     B --> C[app.jar<br/>3. Добавить module-info]
     D[external-lib.jar<br/>automatic module] --> B
 ```
@@ -811,13 +822,12 @@ graph BT
 
 ### Top-Down (сверху вниз)
 
-Начните с дескриптора приложения, а подходящие JAR зависимостей временно разместите на `module path` как automatic modules. Это быстрее выявит проблемы доступа и рефлексии на границе приложения. JAR, оставшийся только на `classpath`, нельзя указать в обычном `requires` именованного приложения (Q31).
+Начните с дескриптора приложения, а подходящие JAR зависимостей временно разместите на `module path` как automatic modules. Это быстрее выявит проблемы доступа и рефлексии на границе приложения. JAR, оставшийся только на `classpath`, нельзя указать в обычном `requires` именованного приложения. Смешанный запуск с `--add-reads app=ALL-UNNAMED` возможен при условиях Q31, но для первого прогона в этой задаче дополнительные рёбра чтения исключены.
 
 ```mermaid
 graph TB
-    A[app.jar<br/>1. Добавить module-info<br/>requires automatic modules] --> B[service.jar<br/>automatic module]
-    A --> C[utils.jar<br/>automatic module]
-    B --> D[external-lib.jar<br/>automatic module]
+    A[app.jar<br/>1. Добавить module-info] -->|requires| B[service.jar<br/>automatic module]
+    B -->|"зависит от"| C[util.jar<br/>automatic module]
 ```
 
 **Когда подходит**: нужен ранний модульный прогон приложения, а обновление зависимостей возможно постепенно. Цена — временная зависимость от automatic module и проверка его имени, пакетов и совместимости при каждом обновлении.
@@ -910,8 +920,8 @@ ModuleFinder finder = ModuleFinder.of(Path.of("plugins/"));
 ModuleLayer parent = ModuleLayer.boot();
 
 Configuration cfg = parent.configuration().resolve(
-    finder,
-    ModuleFinder.of(),           // fallback finder
+    ModuleFinder.of(),           // сначала ищем в конфигурации родителя
+    finder,                      // затем ищем в plugins/
     Set.of("com.example.plugin") // корневые модули
 );
 
@@ -924,7 +934,7 @@ Class<?> pluginClass = layer.findLoader("com.example.plugin")
     .loadClass("com.example.plugin.MyPlugin");
 ```
 
-В примере `com.example.plugin` обнаруживается в `plugins/`, а его зависимости разрешаются в дочерней или родительской конфигурации. `loadClass` показывает, какой загрузчик определяет класс. Для поиска реализаций используйте `ServiceLoader.load(layer, Plugin.class)` с `uses` у потребителя и `provides` у плагина (Q36). Прямой вызов публичного API плагина требует читаемости и экспорта. Для обнаружения провайдера через `ServiceLoader` пакет реализации может оставаться закрытым.
+В примере `com.example.plugin` обнаруживается в `plugins/`, а одноимённый модуль `plugin.api` из `plugins/` не вытеснит уже разрешённый родительский SPI. Поиск идёт в первом finder, затем в родительской конфигурации и только потом во втором finder. Если передать `finder` первым, копия SPI может попасть в дочерний слой. Одинакового имени интерфейса тогда недостаточно: `Plugin.class.isAssignableFrom(pluginClass)` может вернуть `false`. Загрузчик определившего модуля можно проверить через `pluginClass.getClassLoader()`. Для поиска реализаций используйте `ServiceLoader.load(layer, Plugin.class)` с `uses` у потребителя и `provides` у плагина (Q36). Прямой вызов публичного API плагина требует читаемости и экспорта. Для обнаружения провайдера через `ServiceLoader` пакет реализации может оставаться закрытым.
 
 ```mermaid
 graph TB
@@ -1035,9 +1045,9 @@ module com.example.app {
 
 ```text
 JDK 25, Hibernate ORM 7.1, Jakarta Persistence 3.2.
-В именованном модуле app класс Order имеет protected конструктор
-без аргументов, а @Id стоит на private-поле в app.entity.
-Иерархии сущностей и других аннотаций маппинга нет.
+В именованном модуле app класс app.entity.Order уже зарегистрирован как сущность.
+У него protected конструктор без аргументов и @Id на private-поле.
+Иерархии сущностей и других аннотаций выбора доступа к состоянию нет.
 Вызов setAccessible(true) делает org.hibernate.orm.core.
 Как режим доступа влияет на настройки пакета app.entity?
 ```
@@ -1061,11 +1071,15 @@ module com.example.persistence {
 ## Q28. Какие практики проектирования модулей считаются хорошими?
 
 ```text
-JDK 25. processing публикует API, возвращающий contract.Processor.
-Клиенты должны объявлять только requires processing. Реализацию
-processing.internal.DefaultProcessor находит ServiceLoader.
-Потребителям нужен Processor, а внутренний пакет должен остаться закрыт.
-Какие зависимости, экспорты и регистрацию должен описать автор?
+JDK 25. Явные модули contract, processing и client лежат на module path.
+Тип contract.Processor объявлен в модуле contract. Метод
+processing.api.Processors.create() возвращает Processor и сам вызывает
+ServiceLoader.load(Processor.class) из модуля processing.
+В том же модуле находится публичный processing.internal.DefaultProcessor.
+Он реализует Processor и имеет публичный конструктор без аргументов.
+Клиент вызывает фабрику и пользуется Processor, объявляя из этих зависимостей
+только requires processing. Пакет processing.internal должен остаться закрыт.
+Какие директивы нужны в дескрипторах трёх модулей?
 ```
 
 Хорошая граница модуля соответствует **проверяемому контракту**: клиенту понятно, какие пакеты доступны и какие зависимости для них нужны. Деление по домену часто помогает, но технический слой тоже может быть самостоятельным модулем, если у него устойчивый API и однонаправленные зависимости. Не дробите проект лишь ради числа модулей; циклы `requires` при разрешении не допускаются (Q24).
@@ -1076,24 +1090,47 @@ processing.internal.DefaultProcessor находит ServiceLoader.
 4. **Проверяйте пакеты в разрешаемом графе.** Конфликт возникает, в частности, когда модуль читает два модуля, экспортирующих ему один пакет. Требование «один пакет в одном модуле» полезно для проектирования, но диагноз ставят по конкретному графу (Q17/Q32).
 5. **Отделяйте контракт сервиса от провайдера, если нужна замена реализации.** `ServiceLoader` позволяет потребителю не требовать модуль реализации, однако провайдер должен попасть в доступную конфигурацию (Q10/Q36).
 
-**Учебный пример двух модулей:**
+**Учебный пример с фабрикой и клиентом**
 
 ```java
-// com.example.contract/module-info.java
-module com.example.contract {
-    exports com.example.contract;
+// contract/module-info.java
+module contract {
+    exports contract;
 }
 
-// com.example.processing/module-info.java
-module com.example.processing {
-    requires transitive com.example.contract;
-    exports com.example.processing.api;
-    provides com.example.contract.Processor
-        with com.example.processing.internal.DefaultProcessor;
+// processing/module-info.java
+module processing {
+    requires transitive contract;
+    exports processing.api;
+    uses contract.Processor;
+    provides contract.Processor with processing.internal.DefaultProcessor;
+}
+
+// client/module-info.java
+module client {
+    requires processing;
 }
 ```
 
-Здесь `com.example.processing.api` использует тип `Processor` в публичных сигнатурах, поэтому транзитивная читаемость контракта оправдана. `DefaultProcessor` находится в том же модуле, что и `provides`, и его пакет не экспортируется. Сам класс провайдера должен быть `public`; для прямого создания через `ServiceLoader` ему нужен `public` конструктор без аргументов, а для фабричного варианта — подходящий `public static provider()` (Q36). Если публичный API не упоминает `com.example.contract`, замените `requires transitive` на обычный `requires`. Не создавайте отдельный модуль `impl` только ради скрытия класса: неэкспортируемый пакет уже решает эту задачу.
+```java
+// processing/processing/api/Processors.java
+package processing.api;
+
+import contract.Processor;
+import java.util.ServiceLoader;
+
+public final class Processors {
+    private Processors() {}
+
+    public static Processor create() {
+        return ServiceLoader.load(Processor.class).findFirst().orElseThrow();
+    }
+}
+```
+
+Публичная сигнатура `Processors.create()` содержит `Processor`. Транзитивная читаемость позволяет `client` работать с экспортированным типом при единственном `requires processing`. Вызов `load` выполняется внутри `processing`. Этот модуль объявляет и `uses` для вызова, и `provides` для регистрации собственной реализации. Если убрать `uses`, фабрика соберётся, но при вызове `load` возникнет `ServiceConfigurationError`. Сам `client` вызывает фабрику, поэтому сервисного объявления ему не требуется.
+
+Пакет `processing.internal` остаётся закрытым, а `ServiceLoader` может создать зарегистрированный публичный класс через его публичный конструктор без аргументов. Явный модуль допускает и фабричный метод `public static provider()` на классе, указанном в `provides` (Q36). Это отдельный механизм создания провайдера. Фабрика `Processors.create()` здесь потребляет сервис. Если тип контракта понадобится только внутри `processing`, обычного `requires contract` будет достаточно. Для сокрытия класса реализации достаточно оставить его в неэкспортируемом пакете.
 
 [JLS §7.7.1–7.7.4, Java SE 25](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.7) · [Configuration.resolve](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/Configuration.html) · [ServiceLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ServiceLoader.html)
 
