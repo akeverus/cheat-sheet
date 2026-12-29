@@ -474,10 +474,14 @@ public class LoginPage extends BasePage {
         super(driver);
     }
 
-    public DashboardPage loginAs(String email, String password) {
+    public void submit(String email, String password) {
         type(EMAIL, email);
         type(PASSWORD, password);
         click(SUBMIT);
+    }
+
+    public DashboardPage loginAs(String email, String password) {
+        submit(email, password);
         return new DashboardPage(driver);
     }
 
@@ -492,6 +496,13 @@ void shouldLoginSuccessfully() {
     LoginPage loginPage = new LoginPage(driver);
     DashboardPage dashboard = loginPage.loginAs("user@example.com", "secret");
     assertTrue(dashboard.isWelcomeDisplayed());
+}
+
+@Test
+void shouldRejectWrongPassword() {
+    LoginPage login = new LoginPage(driver);
+    login.submit("user@example.com", "wrong");
+    assertEquals("Неверный пароль", login.getError());
 }
 ```
 
@@ -2065,7 +2076,7 @@ class InMemoryUserRepository implements UserRepository {
 ## Q45. Best practices для автоматизации тестирования?
 
 ```text
-Один UI-тест создаёт общий заказ, второй зависит от его id, третий проверяет утверждения о разных операциях. На CI сбои скрывает безусловный retry. Команда хочет запускать сценарии отдельно и в любом порядке, сохраняя проверку критичного поведения. Что изменить в тестах и в отчёте?
+Первый UI-тест создаёт открытый заказ и передаёт его id двум другим тестам. Оба должны начинаться с открытого заказа. Один отменяет его, второй проверяет, что заказ можно изменить, и заодно проверяет другую независимую операцию. После отмены изменение недоступно, между тестами статус не восстанавливают. На CI безусловный retry скрывает сбои. Команде нужны запуск каждого сценария отдельно и в любом порядке, обязательные критичные проверки и видимые в отчёте сбои даже после успешного повтора. Что изменить в тестах и в отчёте?
 ```
 
 Эти правила объединяет одна цель -- сделать тесты быстрыми, надёжными и дешёвыми в поддержке. Тест, которому не доверяют (flaky) или который долго гоняется, рано или поздно перестают запускать, и его ценность падает до нуля.
@@ -2374,72 +2385,81 @@ TestNG 7.9.0, один блок <test>, parallel="classes" и thread-count="2". 
 - **`RetryAnalyzer`** -- механизм автоперезапуска упавших тестов (та же временная мера для flaky, что и `@RetryingTest` в JUnit).
 
 ```xml
-<!-- testng.xml – конфигурация параллельного запуска -->
 <!DOCTYPE suite SYSTEM "https://testng.org/testng-1.0.dtd">
-<suite name="OrderTests" parallel="classes" thread-count="4" verbose="2">
-
-    <listeners>
-        <listener class-name="com.example.TestReportListener"/>
-    </listeners>
-
-    <groups>
-        <define name="smoke">
-            <include name="smoke"/>
-        </define>
-        <define name="regression">
-            <include name="smoke"/>
-            <include name="functional"/>
-        </define>
-    </groups>
-
-    <test name="API Tests" parallel="methods" thread-count="8">
-        <groups>
-            <run><include name="smoke"/></run>
-        </groups>
+<suite name="OrderTests" parallel="classes" thread-count="2">
+    <test name="API Tests">
         <classes>
-            <class name="com.example.tests.OrderApiTest"/>
-            <class name="com.example.tests.PaymentApiTest"/>
-        </classes>
-    </test>
-
-    <test name="UI Tests" parallel="classes" thread-count="2">
-        <classes>
-            <class name="com.example.tests.LoginPageTest"/>
-            <class name="com.example.tests.CheckoutPageTest"/>
+            <class name="com.example.tests.OrdersTest"/>
+            <class name="com.example.tests.UsersTest"/>
         </classes>
     </test>
 </suite>
 ```
 
+В этом `testng.xml` нет фильтра групп. Чтобы увидеть распределение работы без внешнего API, запишите в журнал имя метода, метку строки и поток. Сохраните каждый класс в отдельном файле.
+
 ```java
-// Тест с TestNG группами и DataProvider
-public class OrderApiTest extends BaseApiTest {
+// OrdersTest.java
+package com.example.tests;
 
-    @DataProvider(name = "orderStatuses", parallel = true)
-    public Object[][] orderStatuses() {
-        return new Object[][] {
-            {"PENDING", 200},
-            {"PROCESSING", 200},
-            {"CANCELLED", 200},
-            {"UNKNOWN", 404}
-        };
+import org.testng.annotations.DataProvider;
+import org.testng.annotations.Test;
+
+public class OrdersTest {
+    @Test(groups = "smoke")
+    public void cancel() {
+        log("OrdersTest.cancel");
     }
 
-    @Test(groups = {"smoke"}, priority = 1, retryAnalyzer = RetryAnalyzer.class)
-    public void shouldCreateOrderSuccessfully() {
-        // ...
+    @Test(groups = "functional")
+    public void read() {
+        log("OrdersTest.read");
     }
 
-    @Test(groups = {"functional"}, dataProvider = "orderStatuses")
-    public void shouldReturnOrderByStatus(String status, int expectedCode) {
-        given()
-            .queryParam("status", status)
-        .when()
-            .get("/api/v1/orders")
-        .then()
-            .statusCode(expectedCode);
+    @DataProvider(name = "orders", parallel = true)
+    public Object[][] orders() {
+        return new Object[][] {{"A"}, {"B"}, {"C"}};
+    }
+
+    @Test(groups = "functional", dataProvider = "orders")
+    public void create(String row) {
+        log("OrdersTest.create row=" + row);
+    }
+
+    static void log(String operation) {
+        System.out.printf("%s thread=%s%n", operation, Thread.currentThread().getName());
     }
 }
+```
+
+```java
+// UsersTest.java
+package com.example.tests;
+
+import org.testng.annotations.Test;
+
+public class UsersTest {
+    @Test(groups = "smoke")
+    public void rename() {
+        OrdersTest.log("UsersTest.rename");
+    }
+
+    @Test(groups = "functional")
+    public void read() {
+        OrdersTest.log("UsersTest.read");
+    }
+}
+```
+
+Проверьте в журнале семь вызовов. У каждого класса два обычных метода выполняются на одном потоке. Для `create` должны появиться все три метки `A`, `B`, `C` в произвольном порядке. Если в `<test>` перед `<classes>` добавить `<groups><run><include name="smoke"/></run></groups>`, останутся только `cancel` и `rename`. Метод `create` входит в `functional`, поэтому при таком отборе строки провайдера в журнал не попадут.
+
+Отдельно можно подключить повтор к одному обычному методу через `@Test(groups = "smoke", retryAnalyzer = RetryAnalyzer.class)`.
+
+```java
+package com.example.tests;
+
+import org.testng.IRetryAnalyzer;
+import org.testng.ITestResult;
 
 // RetryAnalyzer для временного повтора одного непараметризованного теста
 public class RetryAnalyzer implements IRetryAnalyzer {
