@@ -157,10 +157,10 @@ flowchart LR
 |----------|-------------|------------------|
 | Доставка | одному консьюмеру | каждой подходящей подписке |
 | Несколько консьюмеров | делят нагрузку | независимые подписки получают копии |
-| Временно нет потребителя | ждёт в очереди в пределах срока жизни | копия ждёт в уже зарегистрированной durable subscription |
+| Временно нет потребителя | ждёт в очереди в пределах срока жизни | подходящая копия `PERSISTENT` ждёт в зарегистрированной durable subscription до истечения TTL (см. Q8) |
 | Типовой кейс | задачи, команды, work queue | события, нотификации, broadcast |
 
-Подвох: на пустом topic без активных подписчиков сообщения **просто теряются**. Чтобы топик «накапливал» сообщения для отключённого подписчика, нужна durable subscription (см. Q8).
+Если к моменту публикации нет подходящей зарегистрированной подписки, в обычной модели JMS у будущего подписчика нет копии этой публикации. Durable subscription позволяет сохранить подходящие публикации во время отключения потребителя при условиях Q8.
 
 При одной публикации две реплики биллинга делят одну shared subscription, а аудит получает отдельную копию по своей подписке. Поддержка конкретного API shared subscription зависит от провайдера. Для примера выбран Artemis 2.42.0 с Jakarta-клиентом.
 
@@ -306,29 +306,50 @@ try (Session session = connection.createSession(Session.SESSION_TRANSACTED);
 > ```text
 > Аудит должен дочитать публикации topic после отключения на 15 минут.
 > Подписку можно зарегистрировать до отключения и следующих публикаций.
-> Брокер продолжает работать. В момент запуска TTL этих публикаций ещё не истёк.
-> Возвращается один экземпляр аудитора с прежней идентичностью.
+> Пока аудитор отключён, отправитель успешно публикует сообщения в режиме DeliveryMode.PERSISTENT.
+> Сообщения соответствуют правилам отбора аудитора. Брокер продолжает работать, потерь из-за лимитов или удаления нет.
+> К моменту дочитывания TTL ещё действует.
+> При возврате один экземпляр аудитора может использовать прежние client ID, имя подписки, topic и параметры отбора.
 > ```
 
-Долговечная подписка хранит подходящие публикации после регистрации, в том числе пока у неё нет активного потребителя. При возвращении приложение открывает ту же подписку. События до её создания и сообщения с истёкшим TTL в накопленный поток не входят.
+После закрытия consumer брокер сохраняет запись durable subscription. Для уже зарегистрированной подходящей подписки успешно отправленные `PERSISTENT`-сообщения доступны и после периода без потребителя. При восстановлении той же подписки их можно дочитать до истечения TTL. Из этого накопления нельзя получить события до регистрации, сообщения, исключённые правилами подписки, или удалённые копии. Лимиты ресурсов и административное удаление тоже ограничивают гарантию. [Jakarta Messaging 3.1, §9.1](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html#reliability).
 
-Для обычной unshared durable subscription задай стабильные client ID и имя подписки. Пример предполагает новое соединение, которому фабрика ещё не назначила client ID.
+Для unshared durable subscription идентичность задают client ID и имя. При повторном открытии используй те же topic, selector и `noLocal`. Если у подписки нет активного потребителя, смена любого из этих трёх параметров при прежней идентичности эквивалентна удалению старой подписки и созданию новой. При `noLocal=true` публикации с собственного соединения или с другого соединения с тем же client ID исключаются. [Jakarta Messaging 3.1, §8.3.3](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html#unshared-durable-subscriptions).
+
+Пример использует новый topic `prices` и заранее свободную пару `audit-client` / `price-audit`. Фабрика подключена к одному брокеру и не назначает client ID автоматически. Метод выполняется сначала для регистрации, затем для дочитывания. Между вызовами consumer закрыт, а отправитель использует отдельное соединение.
 
 ```java
-connection.setClientID("billing");
-try (Session session = connection.createSession(Session.AUTO_ACKNOWLEDGE);
-     MessageConsumer prices = session.createDurableConsumer(topic, "prices")) {
-    connection.start();
-    Message update = prices.receive(5000);
-    // Обработать update, если оно получено.
+static Message auditPrices(ConnectionFactory factory, boolean read) throws JMSException {
+    try (Connection connection = factory.createConnection()) {
+        connection.setClientID("audit-client");
+        try (Session session = connection.createSession(Session.AUTO_ACKNOWLEDGE);
+             MessageConsumer consumer = session.createDurableConsumer(
+                     session.createTopic("prices"), "price-audit", "region = 'EU'", true)) {
+            if (!read) {
+                return null;
+            }
+            connection.start();
+            return consumer.receive(5_000);
+        }
+    }
 }
+
+auditPrices(factory, false);
+try (Connection publisher = factory.createConnection();
+     Session session = publisher.createSession(Session.AUTO_ACKNOWLEDGE);
+     MessageProducer producer = session.createProducer(session.createTopic("prices"))) {
+    TextMessage update = session.createTextMessage("x");
+    update.setStringProperty("region", "EU");
+    producer.send(update, DeliveryMode.PERSISTENT, 4, 1_200_000L);
+}
+Message update = auditPrices(factory, true);
 ```
 
-Закрытие потребителя оставляет подписку. Когда приложению больше не нужны сообщения, закрой всех её потребителей, заверши незакрытые транзакции и подтверждения, затем вызови `unsubscribe("prices")` из сессии с той же идентичностью подписчика. Это удалит накопленные сообщения этой подписки.
+При достаточном TTL и исправном брокере в исходной трассе consumer получает `x`. Для контрпримера повтори опыт с чистой подпиской и замени только режим отправки на `NON_PERSISTENT`. Брокер вправе не сохранить `x` для неактивной подписки, даже если продолжает работать. Получение `x` при таком прогоне показывает поведение конкретного провайдера, а пустой результат тоже совместим со спецификацией.
 
-Unshared разрешает одного активного потребителя. В shared durable subscription несколько экземпляров делят поток одной подписки, и client ID может отсутствовать. Двум сервисам, которым нужна своя копия каждой публикации, создай две подписки. [Подписки Jakarta Messaging](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html).
+Закрытие потребителя оставляет подписку. Когда накопление больше не нужно, закрой её потребителей, заверши незакрытые транзакции и подтверждения, затем вызови `unsubscribe("price-audit")` из сессии с тем же client ID. Это удалит подписку и её накопленные сообщения.
 
-Shared durable subscription появилась в JMS 2.0. При выборе конкретной версии клиента проверьте реализацию этого API. Пример unshared использует один активный consumer и устойчивую идентичность. Для отключения аудита на 15 минут регистрируйте подписку до первой нужной публикации и открывайте её с той же идентичностью.
+Unshared разрешает одного активного потребителя. В shared durable subscription несколько экземпляров делят поток одной подписки, и client ID может отсутствовать. Двум сервисам, которым нужна своя копия каждой публикации, создай две подписки. Shared durable subscription появилась в JMS 2.0. Для конкретной версии клиента проверь поддержку этого API. [Jakarta Messaging 3.1, §8.3.4](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html#shared-durable-subscriptions).
 
 ## Q9. Что такое message selectors и какой у них синтаксис?
 
