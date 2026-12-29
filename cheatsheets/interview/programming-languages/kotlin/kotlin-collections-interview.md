@@ -350,9 +350,11 @@ println(readOnly) // [a, b, c]
 
 ```text
 Kotlin/JVM, kotlinx.collections.immutable 0.4.0.
-UI хранит 100 версий списка: в каждом переходе меняется одна позиция.
-Ранее опубликованные версии остаются доступными для отмены.
-Как обновлять список и сохранять старые версии без полной копии на каждый шаг?
+val initial = List(100_000) { it }.toPersistentList()
+UI хранит 100 версий, включая initial. На каждом шаге значение по одному
+индексу заменяют другим Int. Длина и порядок позиций не меняются.
+Предыдущие версии доступны для отмены.
+Как сохранить их без копирования всех позиций списка на каждом шаге?
 ```
 
 Берите её, когда нужно хранить неизменяемые версии коллекции с эффективными обновлениями. Библиотека даёт **persistent-коллекции** (`PersistentList`, `PersistentMap`, `PersistentSet`) с функциональной моделью обновлений: операция возвращает коллекцию с изменением, сохраняя исходную версию. При локальном обновлении **structural sharing** позволяет переиспользовать неизменённые части хранения.
@@ -376,7 +378,27 @@ val updated2 = map.put("b", 2)
 **Когда НЕ нужно:**
 - При единственном владельце локального списка обычный `MutableList` обычно проще. Сравнение по времени и памяти зависит от размеров, операций и числа удерживаемых версий.
 
-В Kotlin/JVM пример использует `org.jetbrains.kotlinx:kotlinx-collections-immutable:0.4.0`. Для смены значения по индексу подходит `next = current.set(index, value)`. Старую версию хранят отдельно, а глубина неизменяемости зависит и от элементов. [Библиотека 0.4.0](https://github.com/Kotlin/kotlinx.collections.immutable/tree/v0.4.0).
+В Kotlin/JVM примеры используют `org.jetbrains.kotlinx:kotlinx-collections-immutable:0.4.0`. Для списка из условия сохраняем исходную версию и каждый результат `set`.
+
+```kotlin
+import kotlinx.collections.immutable.toPersistentList
+
+val initial = List(100_000) { it }.toPersistentList()
+val history = buildList {
+    var current = initial
+    add(current)
+    repeat(99) { step ->
+        current = current.set(1, -(step + 1))
+        add(current)
+    }
+}
+check(history.size == 100)
+check(history.first()[1] == 1 && history.last()[1] == -99)
+```
+
+В 0.4.0 при замене в дереве большого вектора копируются массивы вдоль одного пути до блока с изменённой позицией. Остальные поддеревья и хвост переиспользуются. При замене в хвосте копируется его массив, а корень дерева остаётся общим. Эта экономия относится к массивам ссылок контейнера. Глубина неизменяемости снимка зависит от самих элементов. [PersistentVector.set, 0.4.0](https://github.com/Kotlin/kotlinx.collections.immutable/blob/v0.4.0/core/commonMain/src/implementations/immutableList/PersistentVector.kt#L267).
+
+Попробуйте `persistentListOf(1, 2, 3).set(1, 9)`. Для непустого малого вектора с размером до 32 включительно `set` по допустимому индексу копирует весь буфер ссылок, даже если заменить значение на равное. Исходный список по-прежнему содержит `[1, 2, 3]`, новый содержит `[1, 9, 3]`. Даже 100 хранимых версий малого списка сохранят историю с отдельным буфером на каждом шаге. [SmallPersistentVector.set, 0.4.0](https://github.com/Kotlin/kotlinx.collections.immutable/blob/v0.4.0/core/commonMain/src/implementations/immutableList/SmallPersistentVector.kt#L131).
 
 ## Q8. (!) Чем цепочка операций на Sequence отличается от цепочки на List?
 
@@ -714,7 +736,7 @@ graph LR
 ```kotlin
 val numbers = (1..8).toList()
 
-// chunked — разбить на части фиксированного размера
+// chunked: разбить на блоки размером до 3
 numbers.chunked(3)
 // [[1, 2, 3], [4, 5, 6], [7, 8]]
 
@@ -744,6 +766,8 @@ numbers.zipWithNext { a, b -> a < b }.all { it } // true
 - `zipWithNext` — проверка переходов, вычисление разностей
 
 На входе `[1, 2, 3, 4, 5]` пары равны `[(1, 2), (2, 3), (3, 4), (4, 5)]`, блоки равны `[[1, 2], [3, 4], [5]]`. Последний элемент оказывается в последней паре и отдельно в неполном блоке.
+
+`chunked(n) { it.sum() }` использует блок внутри `transform`. Если блоки нужно отправить позже, используйте `chunked(n)` или `chunked(n) { it.toList() }`. Список, переданный в `transform`, действителен только внутри этого вызова. [Контракт chunked](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/chunked.html).
 
 ## Q16. Чем sorted/sortedBy отличаются от sort/sortBy?
 
@@ -1115,7 +1139,9 @@ fun observeChanges(): Flow<Change> = callbackFlow {
 }
 ```
 
-В эскизе `callbackFlow` функции `register` и `unregister` управляют подпиской для каждого коллектора. `recordUndelivered` фиксирует событие, которое не удалось отправить из callback в канал. Для потока без допустимых потерь договоритесь с источником о регулировании скорости или долговечной очереди. `Flow` сам по себе допускает и горячие, и холодные источники. [Kotlin API, Flow](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines.flow/-flow/), [callbackFlow](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines.flow/callback-flow.html), [Kotlin Coroutines](kotlin-coroutines-interview.md).
+В эскизе `callbackFlow` функции `register` и `unregister` управляют отдельной подпиской каждого коллектора. Источник должен поддерживать безопасную регистрацию и снятие подписки при конкурентной отмене и вызовах callback из других потоков. Эскиз предполагает, что при исключении `register` слушатель не остаётся зарегистрированным. Если источник допускает частичную регистрацию, обеспечьте её откат по контракту API прямо при обработке ошибки. До вызова `awaitClose` его обработчик очистки ещё не установлен.
+
+`recordUndelivered` фиксирует событие, которое не удалось отправить из callback в канал. Для потока без допустимых потерь договоритесь с источником о регулировании скорости или долговечной очереди. `Flow` сам по себе допускает и горячие, и холодные источники. [Kotlin API, Flow](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines.flow/-flow/), [callbackFlow](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines.flow/callback-flow.html), [Kotlin Coroutines](kotlin-coroutines-interview.md).
 
 ## Q26. Чем scan/runningFold отличаются от runningReduce?
 
@@ -1314,15 +1340,26 @@ byLength.toList()  // [fig, apple, banana]
 ## Q30. (!) Когда накладные расходы Sequence могут превысить выгоду?
 
 ```text
-Kotlin/JVM. Сравните xs.filter(::keep) и xs.asSequence().filter(::keep).toList().
-xs содержит 20 элементов, предикат дешёвый, нужен весь результат.
-Что изменяется в работе цепочек и можно ли заранее назвать победителя по времени?
+Kotlin/JVM 2.4.10.
+val xs: List<Int> = (1..20).toList()
+fun keep(value: Int): Boolean = value % 2 == 0
+
+Сравните два независимых запуска:
+xs.filter(::keep)
+xs.asSequence().filter(::keep).toList()
+
+В каждом запуске нужен весь результат. Какой тип получается, когда вызывается
+keep и можно ли заранее назвать победителя по времени?
 ```
 
-`Sequence` может сэкономить на промежуточных списках. В видимом примере обе цепочки проверяют 20 элементов и создают список результата. Ленивый вариант добавляет объекты цепочки и обход через итераторы без экономии промежуточного списка. Для короткой цепочки эти накладные расходы могут оказаться заметными. Время и реальные аллокации зависят от JVM и нагрузки.
+Статический тип `xs` равен `List<Int>`, поэтому левый вызов выбирает `Iterable.filter`. Он выполняет все 20 проверок сразу и возвращает готовый `List<Int>`. Справа `asSequence()` даёт получателя типа `Sequence<Int>`. Его `filter` сохраняет предикат, а 20 проверок выполняются при обходе в `toList()`. В каждой ветке один результирующий список с чётными числами.
+
+`Sequence` может сэкономить промежуточные списки в цепочке из нескольких преобразований. Здесь обе ветки материализуют результат один раз. Ленивый вариант добавляет объект цепочки и итератор фильтра. Время и реальные аллокации зависят от JVM и нагрузки, поэтому преимущество по времени проверяют измерением. [Kotlin, Sequences](https://kotlinlang.org/docs/sequences.html).
+
+Если объявить `val xs: Sequence<Int> = (1..20).asSequence()`, слева сработает `Sequence.filter`: результатом выражения станет последовательность, и построение цепочки ещё не вызовет `keep`. Справа `xs.asSequence()` вернёт сам `xs`, а `toList()` по-прежнему запустит обход. [Sequence.asSequence](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.sequences/as-sequence.html).
 
 **Оверхед `Sequence`:**
-- Создание объекта-итератора на каждую промежуточную операцию
+- Объекты промежуточных операций и их итераторы. Точное число зависит от операторов и оптимизаций JVM.
 - Работа с обобщёнными типами может приводить к boxing. `List<Int>` тоже хранит упакованные значения, поэтому сравнение с `IntArray` имеет отдельные условия.
 - При `Sequence.filter` предикат хранится в цепочке и вызывается при обходе. У `Iterable.filter` функция inline. JVM может дополнительно оптимизировать оба случая.
 
@@ -1560,10 +1597,12 @@ value.coerceIn(0, 10)   // 10  — обрезано сверху
 (-5).coerceIn(0, 100)   // 0   — обрезано снизу
 5.coerceIn(0, 10)       // 5   — не изменилось
 
-// Применение: нормализация пагинации
-val page = userInput.coerceIn(1, maxPages)
+// maxPages: количество страниц, 0 при пустой выдаче
+val page = if (maxPages == 0) null else userInput.coerceIn(1, maxPages)
 val pageSize = requestedSize.coerceIn(10, 100)
 ```
+
+При пустой выдаче `page == null` означает, что выбирать страницу не из чего. При `maxPages >= 1` диапазон допустим и номер страницы ограничивается его границами. [Kotlin API, coerceIn](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.ranges/coerce-in.html).
 
 > **Важно**: `min()`/`max()` бросают `NoSuchElementException` на пустой коллекции; `minOrNull()`/`maxOrNull()` возвращают `null`. Используйте `*OrNull`, если пустой вход предусмотрен контрактом. Если пустой вход нарушает инвариант, проверьте его явно или используйте требовательный вариант.
 
@@ -1661,11 +1700,16 @@ val result = persistentListOf<Int>().builder().apply {
 **Structural sharing (структурное разделение):**
 В 0.4.0 длинный `PersistentList` хранится как широкое векторное дерево с отдельным хвостом. `set(index, value)` может заменить хвост или скопировать путь к изменённому блоку. Остальные узлы остаются общими. Для замены в дереве число затронутых уровней растёт логарифмически. Вставка в середину и массовое изменение имеют другую стоимость. Хеш-варианты persistent `Map` и `Set` используют хеш-префиксные деревья. Версии разделяют также ссылки на элементы. [Описание реализации](https://github.com/Kotlin/kotlinx.collections.immutable/blob/v0.4.0/proposal.md).
 
+Упрощённая схема для списка из 100 000 позиций при замене внутри дерева.
+
+```text
+                        Старая версия        Новая версия
+Корень и путь к блоку   Исходные массивы     Новые массивы
+Неизменённое поддерево  Объект S              Тот же объект S
+Хвост                   Массив T              Тот же массив T
 ```
-list  = [1, 2, 3, 4, 5]
-list2 = [1, 2, 3, 4, 5, 6]
-         ↑— shared nodes —↑
-```
+
+При замене в хвосте версии разделяют всё дерево и хранят разные массивы хвоста. В маленьком примере с `list.add(4)` выше оба размера укладываются в предел малого вектора. При переходе с пяти элементов на шесть `add` также выделяет отдельный буфер и переносит в него ссылки на пять прежних элементов. [SmallPersistentVector.add, 0.4.0](https://github.com/Kotlin/kotlinx.collections.immutable/blob/v0.4.0/core/commonMain/src/implementations/immutableList/SmallPersistentVector.kt#L19).
 
 **Когда использовать:**
 - Параллельное чтение безопасно опубликованного снимка с неизменяемыми элементами
