@@ -291,7 +291,7 @@ Spring запускает контейнер как `SmartLifecycle` до `Appli
 Ключ `my-key` уже существует. Как повлияет ротация на попытку расшифровать ранее полученный шифротекст?
 
 ```java
-// Все вызовы разрешены. my-key уже существует: aes256-gcm96, версия 1, derived=false.
+// Все вызовы разрешены. my-key создан Vault: aes256-gcm96, версия 1, derived=false.
 // Настройки и ограничения версий во время трассы не меняются.
 VaultTransitOperations transit = vaultTemplate.opsForTransit();
 Ciphertext saved = transit.encrypt("my-key", Plaintext.of("example"));
