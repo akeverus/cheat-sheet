@@ -184,11 +184,11 @@ Quadtree рекурсивно делит двумерную область на 
 - 64-битное целое.
 - Уровень и путь по иерархии кодируются в ID. Переход к родителю и диапазону потомков не требует запроса к хранилищу.
 
-**Примеры API:**
+**Пример для Python с `s2geometry 0.14.0`:**
 ```python
 import s2geometry as s2
 ll = s2.S2LatLng.FromDegrees(55.7558, 37.6173)  # Москва
-cell = s2.S2CellId.FromLatLng(ll).parent(15)  # level 15 cell
+cell = s2.S2CellId(ll).parent(15)  # level 15 cell
 neighbors = cell.GetEdgeNeighbors()  # 4 edge-neighbors
 ```
 
