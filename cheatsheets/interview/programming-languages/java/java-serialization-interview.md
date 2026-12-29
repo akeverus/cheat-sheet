@@ -211,12 +211,9 @@ private static final long serialVersionUID = 1L;
 ## Q4. Какие поля не сериализуются (`transient`, `static`)?
 
 ```text
-JDK 21. Все три поля объявлены в одном обычном классе Settings,
-который реализует Serializable: int value = 7, transient int cache = 9
-и static int count = 4. После записи и перед чтением в той же JVM
-Settings.count меняют на 12. Используется тот же класс со стандартным
-набором полей, без serialPersistentFields и собственных хуков.
-Какие значения увидит читатель?
+JDK 21. У Serializable-объекта поля int value = 7 и transient int cache = 9.
+При записи static int count = 4, перед чтением его меняют на 12.
+В каждом случае используется стандартная форма, собственных хуков нет.
 ```
 
 При сериализации обычного класса по умолчанию из формы исключаются два вида полей.
@@ -246,7 +243,7 @@ public class CachedResult implements Serializable {
 }
 ```
 
-В сценарии `value` восстанавливается как `7`. Поле `cache` у прочитанного объекта равно `0`: оно отсутствует в потоке, а инициализатор поля сериализуемого `Settings` при чтении пропускается. Поле класса `count` остаётся равным `12`. Если бы `cache` был объявлен в первом несериализуемом предке, его мог бы инициализировать конструктор этого предка (Q7). Явная запись в пользовательском хуке меняет состав потока. `transient` в Java Serialization сам по себе не задаёт универсальное правило для JSON-библиотек. [Java SE 21, стандартная форма полей](https://docs.oracle.com/en/java/javase/21/docs/specs/serialization/serial-arch.html#defining-serializable-fields-for-a-class) · [Java SE 21, чтение объектов](https://docs.oracle.com/en/java/javase/21/docs/specs/serialization/input.html#the-objectinputstream-class)
+В сценарии сохраняется `value = 7`. Без собственного хука `cache` становится `0`, а `count` остаётся `12`, поскольку принадлежит загруженному классу. Явная запись в пользовательском хуке меняет состав потока. `transient` в Java Serialization сам по себе не задаёт универсальное правило для JSON-библиотек.
 
 ## Q5. Что происходит с совместимостью при изменении класса между версиями?
 
@@ -340,12 +337,10 @@ public class CompactDto implements Externalizable {
 
 ```text
 JDK 21. User extends Base implements Serializable. Base не реализует
-Serializable. У него есть поле int baseCode и доступный конструктор
-protected Base(), который задаёт baseCode = 1.
-User объявляет нестатическое поле int userCode без transient.
-Перед записью baseCode = 9, userCode = 7. Писатель и читатель используют
-те же версии классов и стандартный набор полей, без serialPersistentFields
-и собственных хуков. Какие значения увидит читатель?
+Serializable и объявляет protected Base(), который задаёт baseCode = 1.
+Поля baseCode и userCode имеют тип int. Перед записью их значения 9 и 7.
+Форма полей стандартная,
+хуков нет, версия классов при чтении та же. Какие значения увидит читатель?
 ```
 
 ```mermaid
@@ -363,7 +358,7 @@ graph TB
     style C fill:#c8e6c9
 ```
 
-В цепочке обычных `Serializable`-классов стандартная форма охватывает сохраняемые поля каждого сериализуемого уровня. Конструкторы этих уровней пропускаются. Вызывается доступный конструктор без аргументов первого несериализуемого предка, который выполняет обычную цепочку вызовов своих предков. В сценарии получится `baseCode = 1` и `userCode = 7`. Если бы `User` объявлял `transient int userCode` при тех же остальных условиях, поле получило бы `0`.
+В цепочке обычных `Serializable`-классов стандартная форма охватывает сохраняемые поля каждого сериализуемого уровня. Конструкторы этих уровней пропускаются. Вызывается доступный конструктор без аргументов первого несериализуемого предка, который выполняет обычную цепочку вызовов своих предков. В сценарии получится `baseCode = 1` и `userCode = 7`.
 
 ```java
 class Animal {
@@ -512,7 +507,7 @@ final class VersionedDto implements Serializable {
 }
 ```
 
-В этом формате обязательные поля записываются первыми, перед дополнительным значением. Если новый формат должен начинаться с числа, отдельно задайте запись и чтение всего контракта, например через `Externalizable`. Если вместо неё объявлен собственный контракт полей, можно использовать `putFields`/`readFields` (Q35). Ввод дополнительных данных в уже существующий формат требует отдельного правила чтения старых записей. `@Serial` доступна с Java 14 и помогает инструментам проверить объявление. [Java SE 21, хуки потока](https://docs.oracle.com/en/java/javase/21/docs/specs/serialization/output.html#the-writeobject-method)
+В этом формате стандартная часть идёт первой. Если вместо неё объявлен собственный контракт полей, можно использовать `putFields`/`readFields` (Q35). Ввод дополнительных данных в уже существующий формат требует отдельного правила чтения старых записей. `@Serial` доступна с Java 14 и помогает инструментам проверить объявление. [Java SE 21, хуки потока](https://docs.oracle.com/en/java/javase/21/docs/specs/serialization/output.html#the-writeobject-method)
 
 ## Q11. Как правильно валидировать данные в `readObject`?
 
@@ -1019,95 +1014,59 @@ final class Rectangle extends Shape {
 ## Q24. Как настроить кастомный сериализатор/десериализатор в `Jackson`?
 
 ```text
-Jackson 2.19.0. Сторонний Money изменить нельзя. Интеграция использует
-свой ObjectMapper, отдельный от общего ObjectMapper приложения.
-Выделенный экземпляр должен читать и писать {"amount":12.50,"currency":"EUR"}.
-Штатное связывание Money использует поля value и currencyCode и не читает
-вход с amount и currency. Общий mapper и остальные экземпляры должны
-сохранить штатное поведение. Как настроить чтение и запись?
+Jackson 2.19. Сторонний Money изменить нельзя. В выбранном mapper
+его нужно читать и писать в виде {"amount":12.50,"currency":"EUR"}.
+В других mapper стандартная настройка должна сохраниться.
 ```
 
-Для своего класса можно привязать обработчики через `@JsonSerialize` и `@JsonDeserialize`. Для стороннего `Money` зарегистрируйте `JsonSerializer<Money>` и `JsonDeserializer<Money>` через `SimpleModule` только на выделенном mapper до его первого использования. Mix-in позволяет назначить обработчики через аннотации без изменения самого типа. Если на типе или свойстве уже указан обработчик аннотацией, он имеет приоритет над обработчиком из модуля. [Jackson Databind 2.19.0, SimpleModule](https://javadoc.io/static/com.fasterxml.jackson.core/jackson-databind/2.19.0/com/fasterxml/jackson/databind/module/SimpleModule.html)
-
-Локальный пример моделирует сторонний DTO с обычными свойствами record. Один и тот же объект проходит через два независимых экземпляра.
+Когда аннотаций мало (нестандартный формат, объект из чужой библиотеки, особая логика чтения), пишут свой `JsonSerializer`/`JsonDeserializer` – они дают полный контроль над тем, как тип превращается в JSON и обратно. На своём классе их можно привязать аннотациями `@JsonSerialize` и `@JsonDeserialize`. Для стороннего класса подойдут `SimpleModule` или mix-in. В сценарии модуль регистрируют только в mapper этой интеграции.
 
 ```java
-import com.fasterxml.jackson.core.JsonGenerator;
-import com.fasterxml.jackson.core.JsonParser;
-import com.fasterxml.jackson.databind.*;
-import com.fasterxml.jackson.databind.module.SimpleModule;
-
-import java.io.IOException;
-import java.math.BigDecimal;
-import java.util.Currency;
-import java.util.Objects;
-
-public class MoneyExample {
-    public record Money(BigDecimal value, String currencyCode) {
-        public Money {
-            Objects.requireNonNull(value);
-            Currency.getInstance(currencyCode);
-        }
-    }
-
-    static final class MoneySerializer extends JsonSerializer<Money> {
-        @Override
-        public void serialize(Money value, JsonGenerator out,
-                              SerializerProvider provider) throws IOException {
-            out.writeStartObject();
-            out.writeNumberField("amount", value.value());
-            out.writeStringField("currency", value.currencyCode());
-            out.writeEndObject();
-        }
-    }
-
-    static final class MoneyDeserializer extends JsonDeserializer<Money> {
-        @Override
-        public Money deserialize(JsonParser in, DeserializationContext context)
-                throws IOException {
-            JsonNode data = in.getCodec().readTree(in);
-            JsonNode amount = data.path("amount");
-            JsonNode currency = data.path("currency");
-            if (!amount.isNumber() || !currency.isTextual()) {
-                return context.reportInputMismatch(Money.class,
-                        "Expected numeric amount and currency code");
-            }
-            try {
-                return new Money(amount.decimalValue(), currency.textValue());
-            } catch (IllegalArgumentException ex) {
-                return context.reportInputMismatch(Money.class,
-                        "Invalid currency code: %s", currency.textValue());
-            }
-        }
-    }
-
-    public static void main(String[] args) throws IOException {
-        ObjectMapper common = new ObjectMapper();
-        SimpleModule module = new SimpleModule();
-        module.addSerializer(Money.class, new MoneySerializer());
-        module.addDeserializer(Money.class, new MoneyDeserializer());
-        ObjectMapper integration = new ObjectMapper()
-                .registerModule(module)
-                .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
-
-        Money original = new Money(new BigDecimal("12.50"), "EUR");
-        String standard = common.writeValueAsString(original);
-        String partner = integration.writeValueAsString(original);
-        System.out.println(standard); // {"value":12.50,"currencyCode":"EUR"}
-        System.out.println(partner);  // {"amount":12.50,"currency":"EUR"}
-
-        Money defaultCopy = common.readValue(standard, Money.class);
-        Money partnerCopy = integration.readValue(partner, Money.class);
-        assert original.equals(defaultCopy);
-        assert original.value().compareTo(partnerCopy.value()) == 0;
-        assert original.currencyCode().equals(partnerCopy.currencyCode());
+// Кастомный сериализатор
+public class MoneySerializer extends JsonSerializer<Money> {
+    @Override
+    public void serialize(Money value, JsonGenerator gen,
+                          SerializerProvider provider) throws IOException {
+        gen.writeStartObject();
+        gen.writeNumberField("amount", value.getAmount());
+        gen.writeStringField("currency", value.getCurrency().getCurrencyCode());
+        gen.writeEndObject();
     }
 }
+
+// Кастомный десериализатор
+public class MoneyDeserializer extends JsonDeserializer<Money> {
+    @Override
+    public Money deserialize(JsonParser p, DeserializationContext ctx)
+            throws IOException {
+        JsonNode node = p.getCodec().readTree(p);
+        JsonNode amount = node.get("amount");
+        JsonNode currency = node.get("currency");
+        if (amount == null || !amount.isNumber() || currency == null || !currency.isTextual()) {
+            return ctx.reportInputMismatch(Money.class, "Expected numeric amount and currency code");
+        }
+        try {
+            return Money.of(amount.decimalValue(), currency.textValue());
+        } catch (IllegalArgumentException ex) {
+            return ctx.reportInputMismatch(Money.class, "Invalid money: %s", ex.getMessage());
+        }
+    }
+}
+
+// Регистрация
+@JsonSerialize(using = MoneySerializer.class)
+@JsonDeserialize(using = MoneyDeserializer.class)
+class Money { /* ... */ }
+
+// Или через модуль
+SimpleModule module = new SimpleModule();
+module.addSerializer(Money.class, new MoneySerializer());
+module.addDeserializer(Money.class, new MoneyDeserializer());
+mapper.registerModule(module);
+mapper.enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
 ```
 
-Запустите пример с `-ea`, чтобы проверить оба цикла записи и чтения. Попытка прочитать `partner` общим mapper завершается ошибкой связывания. Модуль на общем экземпляре изменил бы и стандартный формат записи.
-
-`USE_BIG_DECIMAL_FOR_FLOATS` здесь сохраняет десятичное значение при чтении дерева выделенным mapper. Масштаб может отличаться, поэтому пример сравнивает денежные значения через `compareTo`. Если контракт требует фиксированного масштаба, задайте и проверьте его отдельно.
+Настройка `USE_BIG_DECIMAL_FOR_FLOATS` в этом примере относится к дереву выделенного mapper и сохраняет десятичную точность числа. Масштаб денежной суммы и допустимые валюты определяет `Money.of`. Тестируйте обе стороны преобразования и отказ на неверной форме.
 
 ## Q25. Какие проблемы безопасности есть у JSON-десериализации?
 
@@ -1259,22 +1218,7 @@ try (Input in = new Input(new FileInputStream("data.kryo"))) {
 
 **Сценарий применения:** внутренний обмен между JVM-процессами, кэширование, распределённые вычисления — там, где обе стороны под вашим контролем и важна скорость.
 
-В Kryo 5 регистрация классов по умолчанию обязательна для типов вне предустановленного набора. В этом примере читающий код знает корневой тип `User`. Пара `writeObject` и `readObject(..., User.class)` не записывает ID корневого класса. Числовой ID корня можно проверить отдельно, если тип выбирается из потока.
-
-```java
-// writer, reader и user те же. Оба Kryo регистрируют User с ID 100.
-byte[] bytes;
-try (Output out = new Output(64, -1)) {
-    writer.writeClassAndObject(out, user);
-    bytes = out.toBytes();
-}
-try (Input in = new Input(bytes)) {
-    Object restored = reader.readClassAndObject(in);
-    System.out.println(restored.getClass() == User.class); // true
-}
-```
-
-Второй формат записывает ID корневого класса. Например, если у отдельного читателя `User` зарегистрирован только с ID 101 и ID 100 свободен, чтение этих байтов завершится ошибкой регистрации. Сверяйте настройки сериализаторов наряду с регистрацией и версией. Для каждого потока нужен свой экземпляр либо эксклюзивно взятый экземпляр из пула. [Kryo, переход на v5](https://github.com/EsotericSoftware/kryo/wiki/Migration-to-v5) · [Kryo, совместимость и регистрация](https://github.com/EsotericSoftware/kryo#registration)
+В Kryo 5 регистрация классов по умолчанию обязательна для типов вне предустановленного набора. Пример фиксирует один ID и одинаковый способ чтения и записи на обеих сторонах. Сверяйте настройки сериализаторов наряду с регистрацией и версией. Для каждого потока нужен свой экземпляр либо эксклюзивно взятый экземпляр из пула. [Kryo, переход на v5](https://github.com/EsotericSoftware/kryo/wiki/Migration-to-v5) · [Kryo, совместимость и регистрация](https://github.com/EsotericSoftware/kryo#registration)
 
 ## Q29. (!) Как выбрать формат сериализации для проекта?
 
@@ -1551,11 +1495,9 @@ public class FlexibleClass implements Serializable {
 JDK 21. Concrete наследует абстрактный класс Ledger, а Ledger наследует Root.
 В объявлениях Concrete и Ledger есть implements Serializable.
 Root не сериализуем, у него есть доступный конструктор без аргументов.
-У каждого уровня своё обычное поле int. Перед записью значения полей
-Root, Ledger и Concrete равны 9, 7 и 5 соответственно. Root() задаёт 1.
-Писатель и читатель используют одинаковые версии всех классов иерархии.
-Форма полей стандартная, без serialPersistentFields и собственных хуков.
-Что восстановится из потока и какие конструкторы выполнятся?
+У всех трёх классов обычные поля. Иерархия при записи и чтении одинаковая,
+форма полей стандартная, собственных хуков нет.
+Какие поля восстановятся из потока и какие конструкторы выполнятся?
 ```
 
 Поведение зависит от того, где в иерархии стоит `Serializable`. Главное правило простое: поля сериализуются ровно до того уровня иерархии, который сериализуем, а всё, что выше несериализуемого предка, восстанавливается через его no-arg конструктор. Разберём три типичных случая.
@@ -1618,9 +1560,7 @@ class UserEntity extends AbstractEntity {
 | Abstract class `Serializable` | Потомки наследуют Serializable, сохраняются поля обоих уровней | Для каждого обычного класса с долговечной формой отдельно задайте `serialVersionUID` |
 | Интерфейс `Serializable` | Все реализации должны поддерживать сериализацию | Документировать контракт |
 
-В условии `Concrete` уже наследует `Serializable` у `Ledger`. Чтение вызывает `Root()`, а состояние двух сериализуемых уровней восстанавливает из потока без вызова их конструкторов и инициализаторов. Значения полей `Root`, `Ledger` и `Concrete` после чтения равны `(1, 7, 5)`. [Java SE 21, чтение объектов](https://docs.oracle.com/en/java/javase/21/docs/specs/serialization/input.html#the-objectinputstream-class)
-
-При чтении другой версией классов проверяется дескриптор каждого сериализуемого уровня. Например, смена `Ledger.serialVersionUID` с `1L` на `2L` приводит к `InvalidClassException`, даже если UID и поля `Concrete` совпадают. Этот случай требует отдельной проверки совместимости. [Java SE 21, версионирование сериализуемых объектов](https://docs.oracle.com/en/java/javase/21/docs/specs/serialization/version.html#compatible-java-type-evolution)
+В условии `Concrete` уже наследует `Serializable` у `Ledger`. Состояние обоих уровней читается из потока, `Root` инициализируется через свой конструктор. Повторное объявление интерфейса в `Concrete` ничего не меняет. [Java SE 21, чтение объектов](https://docs.oracle.com/en/java/javase/21/docs/specs/serialization/input.html#the-objectinputstream-class)
 
 ## Q37. (!) Как Spring обрабатывает сериализацию через `HttpMessageConverter`?
 
@@ -1757,39 +1697,25 @@ Gson gson = new Gson();
 **Производительность потоковой обработки:**
 
 ```java
-// mapper и UserDto из предыдущего примера. Здесь два независимых Reader.
-String payload = """
-    [{"name":"Alice","age":30},{"name":"Bob","age":41}]
-    """;
-Consumer<UserDto> consume = System.out::println;
-
-ObjectReader jacksonReader = mapper.readerFor(UserDto.class);
-try (Reader input = new StringReader(payload);
-     JsonParser parser = mapper.getFactory().createParser(input)) {
-    if (parser.nextToken() != JsonToken.START_ARRAY) {
-        throw new IOException("Expected array");
+// Jackson Streaming API — минимальный overhead
+try (JsonParser parser = mapper.getFactory().createParser(json)) {
+    if (parser.nextToken() != JsonToken.START_OBJECT) {
+        throw new IOException("Expected object");
     }
-    for (JsonToken token = parser.nextToken(); token != JsonToken.END_ARRAY;
-         token = parser.nextToken()) {
-        if (token != JsonToken.START_OBJECT) {
-            throw new IOException("Expected UserDto object");
+    while (parser.nextToken() == JsonToken.FIELD_NAME) {
+        String name = parser.currentName();
+        if (parser.nextToken() == null) {
+            throw new EOFException("Missing value for " + name);
         }
-        consume.accept(jacksonReader.readValue(parser));
+        parser.skipChildren();
+    }
+    if (!parser.hasToken(JsonToken.END_OBJECT)) {
+        throw new IOException("Expected object end");
     }
 }
 
-TypeAdapter<UserDto> gsonReader = new Gson().getAdapter(UserDto.class);
-try (Reader input = new StringReader(payload);
-     JsonReader parser = new JsonReader(input)) {
-    parser.beginArray();
-    while (parser.hasNext()) {
-        consume.accept(gsonReader.read(parser));
-    }
-    parser.endArray();
-}
+// Gson тоже предоставляет потоковые JsonReader/JsonWriter; API и возможности отличаются
 ```
-
-Каждый цикл отдельно передаёт потребителю сначала `UserDto[name=Alice, age=30]`, затем `UserDto[name=Bob, age=41]`. `StringReader` задаёт одинаковый локальный вход. При чтении большого ответа передайте открытый `Reader` тела напрямую, чтобы не собирать весь JSON в строку.
 
 **Обработка null и defaults:**
 
