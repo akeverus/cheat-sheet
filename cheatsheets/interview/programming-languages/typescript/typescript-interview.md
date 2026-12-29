@@ -197,9 +197,9 @@ printPoint(vec); // OK: форма совместима (лишнее поле z
 
 ```ts
 // tsc 6.0.3, strict: true; меняется только strictNullChecks.
-let name: string = "Ann";
+let displayName: string = "Ann";
 let optional: string | null = "Ann";
-name = null;
+displayName = null;
 optional = null;
 ```
 
@@ -211,7 +211,7 @@ optional = null;
 
 ```ts
 let id: number = 1;
-let name: string = "Ann";
+let displayName: string = "Ann";
 let tags: string[] = ["a", "b"];
 let pair: [string, number] = ["age", 30]; // кортеж
 let flag: boolean = true;
@@ -219,7 +219,7 @@ let flag: boolean = true;
 
 Важная деталь: при `strictNullChecks` (см. [[typescript-interview#Q30]]) `null` и `undefined` **не** входят в другие типы автоматически – `string` не может быть `null`, пока вы явно не напишете `string | null`. Это главный механизм защиты от ошибок «обращение к свойству у null».
 
-С включённым `strictNullChecks` присваивание `name = null` даёт диагностику, а `optional = null` проходит. При выключенном флаге оба присваивания проходят. [strictNullChecks](https://www.typescriptlang.org/tsconfig/strictNullChecks.html)
+С включённым `strictNullChecks` присваивание `displayName = null` даёт диагностику, а `optional = null` проходит. При выключенном флаге оба присваивания проходят. [strictNullChecks](https://www.typescriptlang.org/tsconfig/strictNullChecks.html)
 
 ## Q6. (!) any, unknown и never — в чём разница?
 
@@ -346,6 +346,7 @@ enum Direction { Up, Down }
 enum Status { Active = "ACTIVE" }
 const enum Mode { On = 1 }
 console.log(Direction[0], Status.Active, Mode.On);
+// Проверяйте это объявление отдельно от запуска JS.
 const invalid: Direction = 42;
 function fromNumber(n: number): Direction { return n; }
 ```
@@ -365,7 +366,7 @@ enum Status { Active = "ACTIVE", Closed = "CLOSED" } // строковый
 
 Поэтому многие предпочитают **union литеральных типов** (`type Status = "ACTIVE" | "CLOSED"`) или объект с `as const`: union стирается, а объект остаётся обычным объектом без автоматического обратного отображения. `enum` оправдан, когда нужна именно рантайм-сущность с обратным отображением.
 
-Первый вызов выведет `Up ACTIVE 1`. В обратном отображении участвует числовой `Direction`; у строкового `Status` есть только отображение имени в значение. При указанных флагах `Mode.On` подставляется как `1`, объект `Mode` отсутствует. `Direction = 42` отвергается, а параметр широкого типа `number` проходит проверку совместимости. [Enums](https://www.typescriptlang.org/docs/handbook/enums.html), [TypeScript 5.0](https://www.typescriptlang.org/docs/handbook/release-notes/typescript-5-0.html#all-enums-are-union-enums), [preserveConstEnums](https://www.typescriptlang.org/tsconfig/preserveConstEnums.html)
+Для запуска первого вызова исключите строку с `invalid` из файла. Эта строка вызывает диагностику, и при `noEmitOnError: true` компилятор не выпускает JS. Без этой строки вызов выведет `Up ACTIVE 1`. В обратном отображении участвует числовой `Direction`; у строкового `Status` есть только отображение имени в значение. При указанных флагах `Mode.On` подставляется как `1`, объект `Mode` отсутствует. `Direction = 42` отвергается, а параметр широкого типа `number` проходит проверку совместимости. [Enums](https://www.typescriptlang.org/docs/handbook/enums.html), [TypeScript 5.0](https://www.typescriptlang.org/docs/handbook/release-notes/typescript-5-0.html#all-enums-are-union-enums), [preserveConstEnums](https://www.typescriptlang.org/tsconfig/preserveConstEnums.html)
 
 ## Q11. (!) Как работает вывод типов?
 
@@ -544,7 +545,7 @@ const value = cfg["region"];
 ```
 
 - **Опциональные** (`?`) – свойство может отсутствовать. При `strictNullChecks` чтение даёт `T | undefined`, а допустимость явной записи `undefined` зависит от `exactOptionalPropertyTypes`.
-- **`readonly`** – свойство нельзя переприсвоить после создания (защита на уровне типов, в рантайме его нет).
+- **`readonly`** запрещает запись при обращении через тип, в котором свойство объявлено только для чтения. Эта проверка действует при компиляции.
 - **Index signature** – описывает объект с заранее неизвестными ключами.
 
 ```ts
@@ -557,7 +558,20 @@ interface Config {
 
 Тонкости: `readonly` – «поверхностный» (вложенные объекты всё ещё мутабельны). Index signature ослабляет проверку (любой ключ становится допустимым), поэтому злоупотреблять им не стоит – часто лучше `Record<K, V>` или `Map`.
 
-Записи в `cfg.id` и `cfg.name` отвергаются по разным причинам. Чтобы разрешить явное `undefined` в этом объекте, нужно учесть и свойство, и индекс. С `exactOptionalPropertyTypes: true` добавьте `undefined` к обоим типам. При `exactOptionalPropertyTypes: false` достаточно добавить `undefined` к index signature, иначе объявление `name?` конфликтует с ней. У чтения `cfg["region"]` здесь тип `string | number | undefined`. Сигнатура индекса описывает тип значений и сама по себе не создаёт ключей. [exactOptionalPropertyTypes](https://www.typescriptlang.org/tsconfig/exactOptionalPropertyTypes.html), [noUncheckedIndexedAccess](https://www.typescriptlang.org/tsconfig/noUncheckedIndexedAccess.html)
+Записи в `cfg.id` и `cfg.name` отвергаются по разным причинам. Чтобы разрешить явное `undefined` в этом объекте, нужно учесть и свойство, и индекс. С `exactOptionalPropertyTypes: true` добавьте `undefined` к обоим типам. При `exactOptionalPropertyTypes: false` достаточно добавить `undefined` к index signature, иначе объявление `name?` конфликтует с ней. У чтения `cfg["region"]` здесь тип `string | number | undefined`. Сигнатура индекса описывает тип значений и сама по себе не создаёт ключей.
+
+При обращении по известному ключу `cfg["id"]` запись также запрещена. Если ключ имеет широкий тип `string`, компилятор проверяет запись по изменяемой индексной сигнатуре. Следующий фрагмент можно добавить после объявления `cfg`, исключив две отклонённые строки из вводной.
+
+```ts
+function set(k: string) {
+  cfg[k] = "eu";
+}
+
+set("id");
+console.log(cfg.id, typeof cfg.id);
+```
+
+Код компилируется с обоими флагами из вводной и печатает `eu string`. Статический тип `cfg.id` остаётся `number`. Чтобы динамическая запись сохраняла числовой `id`, держите его отдельно, а дополнительные поля записывайте в отдельный словарь `extras`. Если плоская форма обязательна, ограничьте запись через индекс. [Индексные сигнатуры](https://www.typescriptlang.org/docs/handbook/2/objects.html#index-signatures), [exactOptionalPropertyTypes](https://www.typescriptlang.org/tsconfig/exactOptionalPropertyTypes.html), [noUncheckedIndexedAccess](https://www.typescriptlang.org/tsconfig/noUncheckedIndexedAccess.html)
 
 ## Q17. (!) Union и intersection типы?
 
@@ -584,7 +598,24 @@ const p: Person = { name: "Ann", age: 30 };
 
 Интуиция, которая многих путает: union *расширяет* множество значений, но *сужает* доступный набор операций (только общее); intersection *сужает* множество значений, но *расширяет* набор свойств. Union – основа моделирования «одно из» (см. discriminated unions, [[typescript-interview#Q19]]).
 
-`readUnion` требует предварительной проверки, например `"age" in item`. `readIntersection` проходит: оба свойства обязательны. При пересечении несовместимых типов одноимённого поля, например `string & number`, его тип становится `never`. [Intersection types](https://www.typescriptlang.org/docs/handbook/2/objects.html#intersection-types)
+Для чтения в `readUnion` нужно сначала сузить тип. Оператор `"age" in item` проверяет наличие поля. У структурного типа `Named` допустимы дополнительные поля. Например, переменная `const legacy = { name: "Ann", age: "old" }` подходит как `Named`. Аксессор, проверяющий только наличие `age`, вернёт для неё строку, хотя TypeScript выведет результат `number | undefined`. Для общего аксессора проверьте и тип значения. Следующий пример использует `Named` и `Aged` из вводной. [Структурная совместимость](https://www.typescriptlang.org/docs/handbook/type-compatibility.html), [сужение через in](https://www.typescriptlang.org/docs/handbook/2/narrowing.html#the-in-operator-narrowing).
+
+```ts
+function maybeAge(item: Named | Aged): number | undefined {
+  if ("age" in item) {
+    const age = item.age;
+    if (typeof age === "number") return age;
+  }
+  return undefined;
+}
+
+const legacy = { name: "Ann", age: "old" };
+console.log(maybeAge(legacy), maybeAge({ age: 30 }));
+```
+
+Вывод `undefined 30`. Для внешних данных сначала проверьте форму объекта на границе. Внутренние варианты с разным смыслом удобно различать по дискриминанту (см. [[typescript-interview#Q19]]).
+
+`readIntersection` проходит: оба свойства обязательны. При пересечении несовместимых типов одноимённого поля, например `string & number`, его тип становится `never`. [Intersection types](https://www.typescriptlang.org/docs/handbook/2/objects.html#intersection-types)
 
 ## Q18. (!) Что такое narrowing и встроенные type guards?
 
@@ -970,7 +1001,7 @@ console.log(u.name, Object.hasOwn(u, "id"), Object.hasOwn(u, "#quota"));
 Классы в `TS` поддерживают модификаторы:
 
 - **`public`** (по умолчанию) – доступно везде.
-- **`private`** – только внутри класса (проверка на этапе компиляции; в рантайме поле остаётся доступным).
+- **`private`** ограничивает доступ через точку за пределами класса при проверке типов. TypeScript допускает доступ к такому члену через строковый литерал в скобках, например `u["name"]`. В JavaScript это обычное свойство. [Мягкая приватность](https://www.typescriptlang.org/docs/handbook/2/classes.html#private).
 - **`protected`** – внутри класса и наследников.
 - **`readonly`** – на уровне типов ограничивает запись объявлением поля и конструктором.
 
@@ -1030,7 +1061,8 @@ const first = labels[0];
 
 ```ts
 // tsc 6.0.3, strict: true, module: NodeNext, target: ES2022.
-// Node.js 20, без package.json, файлы лежат рядом.
+// verbatimModuleSyntax: false, noEmit: false. Node.js 20.
+// Файлы лежат рядом. В каталоге и его родителях нет package.json.
 // math.d.ts:
 export declare function add(a: number, b: number): number;
 // main.ts, отдельный файл:
@@ -1054,7 +1086,9 @@ export declare function add(a: number, b: number): number;
 
 Если для пакета нет типов и нет `@types/...`, можно написать локальный `.d.ts` с минимальными объявлениями или временно объявить модуль через `declare module`.
 
-Вводная проходит проверку типов, но загрузчик Node.js не найдёт `math.js`. Файл деклараций сообщает компилятору типы экспортов. Реализацию должен поставлять сам пакет или проект. `declare module "name";` без описания экспортов даёт временную заглушку с `any`. [Declaration files](https://www.typescriptlang.org/docs/handbook/declaration-files/introduction.html)
+TypeScript подставляет расширение при разрешении импорта `./math.js` и находит `math.d.ts`. В этом каталоге NodeNext выпускает `main.js` в формате CommonJS. При запуске `require("./math.js")` даёт `MODULE_NOT_FOUND`. С `verbatimModuleSyntax: true` показанный импорт вызвал бы диагностику уже при проверке TypeScript в CommonJS. [Подстановка расширений](https://www.typescriptlang.org/docs/handbook/modules/reference.html#file-extension-substitution), [verbatimModuleSyntax](https://www.typescriptlang.org/tsconfig/verbatimModuleSyntax.html).
+
+Файл деклараций сообщает компилятору типы экспортов. Реализацию должен поставлять сам пакет или проект. `declare module "name";` без описания экспортов даёт временную заглушку с `any`. [Declaration files](https://www.typescriptlang.org/docs/handbook/declaration-files/introduction.html)
 
 ## Q32. (!) Почему типы нельзя проверять в рантайме?
 
