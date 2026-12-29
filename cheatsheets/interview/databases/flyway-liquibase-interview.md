@@ -2063,7 +2063,7 @@ public FlywayConfigurationCustomizer flywayCustomizer() {
 }
 ```
 
-В A обработчик получит два `afterEachMigrate`, один `afterMigrateApplied` и один `afterMigrate`. В B из этих трёх событий будет только `afterMigrate`. В C ошибка SQL вызовет `afterEachMigrateError` для V3 и `afterMigrateError` для фазы. Если считать только ошибки файлов, можно пропустить сбой вне исполнения SQL.
+В A Flyway генерирует два события `afterEachMigrate`, одно `afterMigrateApplied` и одно `afterMigrate`. В B из этих трёх событий Flyway генерирует только `afterMigrate`. В C ошибка SQL вызовет `afterEachMigrateError` для V3 и `afterMigrateError` для фазы. Показанный `AuditCallback` поддерживает только `AFTER_MIGRATE`, поэтому пишет по одной строке в A и B, а в C записей от него нет. Если считать только ошибки файлов, можно пропустить сбой вне исполнения SQL.
 
 **Что именно измерено.** В Flyway 10.15.0 событие `afterEachMigrate` следует за выполнением SQL, но предшествует записи успеха в историю и коммиту. Например, если изменить условия и после `INSERT` в обработчике увеличить внешний счётчик и выбросить исключение, значение счётчика вырастет. В PostgreSQL транзакция откатится даже при `group=false`. В таблице не будет вставленной строки. Назовите такую метрику `migration_sql_completed_total`.
 
