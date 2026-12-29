@@ -1742,12 +1742,13 @@ spring:
 ```java
 // Hibernate ORM 7.4, штатный JTASessionContext, одна активная
 // JTA-транзакция и одна фабрика. После вызовов транзакция завершается.
+// hibernate.transaction.auto_close_session=false
 Session current = sf.getCurrentSession();
 Session second = sf.getCurrentSession();
 Session other = sf.openSession();
 ```
 
-Здесь `current == second`, поскольку обе ссылки получены в одной JTA-транзакции. При её завершении штатный контекст закрывает эту сессию. Вызов `openSession()` создаёт отдельный контекст. За закрытие `other` отвечает вызывающий код, даже если сессия участвует в той же транзакции. Для наглядности ниже показан отдельный случай с локальной транзакцией и `try` с ресурсами. [JTASessionContext в Hibernate 7.4](https://github.com/hibernate/hibernate-orm/blob/7.4/hibernate-core/src/main/java/org/hibernate/context/internal/JTASessionContext.java).
+Здесь `current == second`, поскольку обе ссылки получены в одной JTA-транзакции. При её завершении штатный контекст закрывает эту сессию. Вызов `openSession()` создаёт отдельный контекст. При `hibernate.transaction.auto_close_session=false` за закрытие `other` отвечает вызывающий код, даже если сессия участвует в той же транзакции. Для наглядности ниже показан отдельный случай с локальной транзакцией и `try` с ресурсами. [JTASessionContext в Hibernate 7.4](https://github.com/hibernate/hibernate-orm/blob/7.4/hibernate-core/src/main/java/org/hibernate/context/internal/JTASessionContext.java).
 
 ```java
 
