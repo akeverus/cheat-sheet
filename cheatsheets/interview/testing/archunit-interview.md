@@ -148,7 +148,16 @@ JavaClasses prodClasses = new ClassFileImporter()
 
 Можно написать **свою** опцию, реализовав интерфейс `ImportOption` с методом `boolean includes(Location location)` — например, исключать сгенерированные классы.
 
-В сценарии можно импортировать `target/classes` явно через `importPath(Paths.get("target/classes"))`. При импорте пакета из classpath обе опции `DO_NOT_INCLUDE_TESTS` и `DO_NOT_INCLUDE_JARS` отфильтруют показанные тестовую и JAR-локацию. `ImportOption` ограничивает первичный набор. При стандартном разрешении отсутствующие типы зависимостей всё ещё могут быть дочитаны из classpath. [ImportOption 1.3.0](https://github.com/TNG/ArchUnit/blob/v1.3.0/archunit/src/main/java/com/tngtech/archunit/core/importer/ImportOption.java), [разрешение зависимостей](https://www.archunit.org/userguide/html/000_Index.html#_configuring_the_resolution_behavior).
+В **ArchUnit 1.3.0** результат зависит от того, какие локации допускает импорт. Среди трёх классов из вводной получатся такие первичные наборы `JavaClasses`.
+
+- `importPackages("com.shop")` только с `DO_NOT_INCLUDE_TESTS` оставит `Order` и `Shared`. Фильтр исключит `target/test-classes`.
+- Тот же импорт только с `DO_NOT_INCLUDE_JARS` оставит `Order` и `OrderTest`. Фильтр исключит JAR.
+- Тот же импорт с обеими опциями оставит `Order`. Локация должна пройти оба фильтра. Если добавить на classpath обычный каталог с ещё одним классом `com.shop`, он тоже может войти в набор.
+- `new ClassFileImporter().importPath(Path.of("target/classes"))` из каталога модуля оставит среди перечисленных только `Order`. Первичный импорт охватывает дерево `target/classes`, включая другие классы внутри него, если они там есть.
+
+Разрешение типов происходит отдельно. Если поле `Order` имеет тип `Shared`, стандартный резолвер может дочитать байт-код `Shared` из JAR на classpath. Описание `Shared` тогда доступно через тип поля, а в первичной коллекции по-прежнему только `Order`. Если отключить резолвер и импортировать `com.shop` без фильтров, первичная коллекция всё равно включает все три показанных класса.
+
+[ImportOption 1.3.0](https://github.com/TNG/ArchUnit/blob/v1.3.0/archunit/src/main/java/com/tngtech/archunit/core/importer/ImportOption.java), [ClassFileImporter 1.3.0](https://github.com/TNG/ArchUnit/blob/v1.3.0/archunit/src/main/java/com/tngtech/archunit/core/importer/ClassFileImporter.java), [разрешение зависимостей](https://www.archunit.org/userguide/html/000_Index.html#_configuring_the_resolution_behavior).
 
 **Подвох:** так как импортируется байт-код, нельзя «сходить» в исходники за комментариями или форматированием. Зато видны реальные зависимости после компиляции, включая те, что не очевидны в исходнике (синтетические классы, мосты).
 
