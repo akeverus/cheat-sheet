@@ -224,12 +224,19 @@ kafka-topics.sh --bootstrap-server localhost:9092 \
 
 ## Q5. (!) Что такое `KRaft` и зачем он нужен?
 
+> [!quiz-input]
+> ```text
+> Kafka 4.3, режим KRaft. Есть 3 голосующих контроллера C1, C2 и C3.
+> C1 активен до сбоя. Контроллеры размещены отдельно от брокеров с данными.
+> Сравните потерю C1 и одновременную потерю C1 и C2.
+> ```
+
 `KRaft` (`Kafka Raft`) — встроенный в Kafka механизм консенсуса, который полностью заменяет `ZooKeeper`. Идея проста: вместо отдельного координатора метаданные кластера сами становятся обычным логом — они хранятся во внутреннем топике `__cluster_metadata` и реплицируются между контроллерами по протоколу `Raft`. Kafka использует свою же модель «лог + репликация» для управления собой.
 
 **Почему это лучше `ZooKeeper`:**
 - **Нет внешней зависимости** — не нужно поднимать и сопровождать отдельный кластер
 - **Быстрое восстановление** — новый контроллер не вычитывает всё состояние заново, а догоняет лог метаданных, как обычный consumer
-- **Масштабируемость** — поддержка миллионов партиций (раньше упирались в ZooKeeper)
+- **Масштабируемость** зависит от числа партиций, нагрузки и ёмкости выбранной топологии. Проверяйте её нагрузочным тестом.
 - **Единый механизм безопасности** на весь стек
 - **Меньше операционной сложности** — на один компонент для мониторинга и обновления меньше
 
@@ -253,6 +260,8 @@ graph LR
 
 [Миграция ZooKeeper → KRaft в Kafka 3.9](https://kafka.apache.org/39/operations/kraft/) · [Обновление Kafka до 4.3](https://kafka.apache.org/43/getting-started/upgrade/)
 
+При потере C1 два оставшихся контроллера образуют большинство из трёх и могут выбрать активного. При потере двух оставшийся узел не образует кворум для новых решений о метаданных. Это само по себе не определяет исход каждого запроса к уже работающей партиции.
+
 ## Q6. (!) Что такое `Partition` и как она устроена?
 
 `Partition` — основная единица параллелизма и хранения в Kafka. Физически это упорядоченный append-only лог на диске брокера: новые записи всегда дописываются в конец, а уже записанные не меняются. Именно деление топика на партиции позволяет одновременно писать и читать с разных брокеров — но платой за это становится то, что порядок гарантируется только внутри одной партиции, а не по топику целиком.
@@ -274,12 +283,12 @@ graph LR
 **Ключевые свойства:**
 - Порядок гарантируется **только внутри одной партиции**
 - Каждая партиция имеет одного `Leader` и 0+ `Follower`
-- Максимальный параллелизм `Consumer Group` = количество партиций
+- В обычной группе с назначением партиций активных участников для одного топика не больше числа его партиций. Share groups распределяют записи иначе (Q14).
 - Количество партиций можно увеличить, но **нельзя уменьшить**
 
 **Как выбрать число партиций?** Это компромисс: партиций должно хватать на нужный параллелизм, но избыток дорого обходится.
-- Формула: `max(T/P, T/C)`, где T — целевой throughput, P — throughput одного producer, C — throughput одного consumer
-- Типичный диапазон: 6–30 партиций для среднего топика
+- Для равномерного трафика начальная оценка: округлите вверх `max(T/P, T/C)`. Здесь `T` задаёт целевой поток, а `P` и `C` измерены на одну партицию при записи и обработке соответственно. Используйте одну единицу, например записи в секунду.
+- Замерьте пик по ключам. Если один ключ занимает большую долю потока, дополнительные партиции сами по себе его нагрузку не распределят.
 - Чем больше партиций, тем больше открытых файлов на брокере и дольше rebalance и leader election — поэтому «на всякий случай» завышать число не стоит
 
 ## Q7. Что такое `Offset`?
@@ -295,6 +304,15 @@ graph LR
 
 ## Q8. (!) Как обеспечить порядок сообщений в `Kafka`?
 
+> [!quiz-input]
+> ```text
+> Java producer, Kafka 4.3. В топике orders две партиции.
+> Число партиций не меняется, используется встроенная маршрутизация по ключу.
+> Два вызова send с одинаковыми байтами ключа order-7 успешно записаны.
+> Сравните два прогона. В первом partition не задана у обеих записей.
+> Во втором только у второй записи явно задана P1, первая получила P0.
+> ```
+
 Главное правило: порядок в Kafka гарантируется **только внутри одной партиции**, глобального порядка по всему топику нет. Поэтому задача сводится к тому, чтобы связанные между собой сообщения попадали в одну партицию.
 
 Способы обеспечить порядок там, где он нужен:
@@ -304,7 +322,6 @@ graph LR
 3. **`max.in.flight.requests.per.connection = 1`** — предотвращает перестановку сообщений при retry. Лучшая альтернатива — идемпотентный producer (Q12): он сохраняет порядок даже при нескольких параллельных запросах в полёте.
 
 ```java
-// При неизменных условиях маршрутизации события клиента идут в одну партицию.
 kafkaTemplate.send("orders", customerId, orderEvent);
 ```
 
@@ -312,7 +329,18 @@ kafkaTemplate.send("orders", customerId, orderEvent);
 
 Порядок в логе соответствует записи в партицию, поэтому параллельная обработка на стороне приложения может нарушить порядок завершения эффектов. Несколько producer-ов также не гарантируют бизнес-порядок событий одной сущности. [Настройки producer Kafka 4.3](https://kafka.apache.org/43/generated/producer_config.html).
 
+В первом прогоне обе записи попадут в одну партицию. Во втором они окажутся в разных логах, а их offsets нельзя использовать для сравнения общего порядка. На принимающей стороне порядок завершения эффектов зависит от способа обработки.
+
 ## Q9. Как выбирается `Partition` при отправке сообщения?
+
+> [!quiz-input]
+> ```text
+> Java producer Kafka 4.3, топик orders с тремя партициями.
+> partitioner.class не задан, partitioner.ignore.keys=false.
+> Сериализатор ключа одинаков в обоих вызовах.
+> Сравните отправку с явно заданной P1, отправку без partition с ключом
+> order-7 и отправку без partition с null-ключом.
+> ```
 
 Producer сам решает, в какую партицию положить запись, до отправки на брокер. Логика зависит от того, задан ли ключ и используется ли кастомный partitioner.
 
@@ -324,7 +352,13 @@ Producer сам решает, в какую партицию положить з
 | Custom Partitioner | Реализация интерфейса `Partitioner` |
 
 ```java
+// Отдельный пример. Включается через partitioner.class.
 public class OrderPartitioner implements Partitioner {
+    @Override
+    public void configure(Map<String, ?> configs) {}
+
+    @Override
+    public void close() {}
     @Override
     public int partition(String topic, Object key, byte[] keyBytes,
                          Object value, byte[] valueBytes, Cluster cluster) {
@@ -336,9 +370,17 @@ public class OrderPartitioner implements Partitioner {
 }
 ```
 
-Пример предполагает полученные метаданные и положительное число партиций. `floorMod` даёт индекс в диапазоне `[0, partitionCount)`, в том числе для минимального `int`. Для реального custom partitioner проверьте распределение null-ключей и совместимость с прежней схемой. Изменение хеширования или числа партиций может переназначить ключ. [Настройки producer Kafka 4.3](https://kafka.apache.org/43/generated/producer_config.html).
+В этом отдельном примере хеш отличается от встроенного Murmur2, а все записи с null-ключом идут в P0. Пример предполагает полученные метаданные и положительное число партиций. `floorMod` даёт индекс в диапазоне `[0, partitionCount)`, в том числе для минимального `int`. Для реального custom partitioner проверьте распределение null-ключей и совместимость с прежней схемой. Изменение хеширования или числа партиций может переназначить ключ. [Настройки producer Kafka 4.3](https://kafka.apache.org/43/generated/producer_config.html).
 
 ## Q10. (!) Что такое `Producer` и как он работает?
+
+> [!quiz-input]
+> ```text
+> Kafka 4.3, обычный Java producer с acks=all.
+> Приложение вызывает send для двух записей одной партиции, не вызывая Future.get().
+> Метаданные получены, в буфере есть место, запись и сериализация допустимы.
+> Сравните момент возврата Future и момент его завершения при успешной записи.
+> ```
 
 `Producer` — клиент, который отправляет сообщения в топики Kafka. Ключевая деталь: producer не шлёт каждое сообщение по сети сразу. Он сериализует запись, выбирает партицию, копит сообщения в батчи по партициям (`RecordAccumulator`), а отдельный `Sender Thread` отправляет готовые батчи на брокеры. Эта буферизация — главный источник высокой пропускной способности Kafka.
 
@@ -364,6 +406,8 @@ graph LR
 | `linger.ms` | Задержка перед отправкой | 5–100 |
 | `compression.type` | Сжатие | `lz4` или `zstd` |
 | `enable.idempotence` | Идемпотентность | `true` (по умолчанию c Kafka 3.0) |
+
+После сериализации и принятия в буфер `send()` может вернуть Future до сетевого подтверждения. Успешное завершение Future даёт метаданные записи. В другом прогоне отсутствие метаданных или места в буфере способно задержать сам вызов до `max.block.ms`.
 
 ## Q11. (!) Что означает параметр `acks` у `Producer`?
 
@@ -397,6 +441,8 @@ props.put(ProducerConfig.RETRIES_CONFIG, Integer.MAX_VALUE);
 3. Broker отклоняет дубликаты (одинаковые PID + sequence)
 4. Гарантируется порядок даже при `max.in.flight.requests.per.connection = 5`
 
+Сетевой повтор того же батча сохраняет его идентичность в протоколе. Два отдельных вызова `send()` с одинаковым payload получают разные sequence numbers и могут дать две записи. Для дублей бизнес-события используйте стабильный ID и отдельную политику.
+
 ## Q13. Как настроить батчинг и сжатие у `Producer`?
 
 Батчинг и сжатие — два главных рычага пропускной способности producer'а. Оба работают на снижение числа сетевых запросов и объёма передаваемых байт.
@@ -423,7 +469,15 @@ props.put(ProducerConfig.BUFFER_MEMORY_CONFIG, 67108864); // 64 MB буфер
 
 ## Q14. (!) Что такое `Consumer` и `Consumer Group`?
 
-`Consumer` читает сообщения из партиций топика. `Consumer Group` — группа потребителей с общим `group.id`, которые делят между собой работу: каждая партиция назначается **ровно одному** consumer внутри группы. Это и есть механизм масштабирования чтения в Kafka — добавляя consumer'ов в группу, мы распараллеливаем обработку, а Kafka сама раскидывает партиции между ними.
+> [!quiz-input]
+> ```text
+> В orders четыре партиции: P0, P1, P2, P3.
+> Обычная consumer group A состоит из A1 и A2, группа B состоит из B1.
+> Обе группы подписаны на orders. Назначения стабилизировались.
+> Сравните чтение между группами и внутри одной группы.
+> ```
+
+`Consumer` читает сообщения из партиций топика. `Consumer Group` – группа потребителей с общим `group.id`, которые делят между собой работу: каждая партиция назначается **ровно одному** consumer внутри группы. Это и есть механизм масштабирования чтения в Kafka – добавляя consumer'ов в группу, мы распараллеливаем обработку, а назначение распределяет партиции между участниками. В classic-группе его рассчитывает лидер группы, при Consumer protocol его рассчитывает брокер (Q15).
 
 Ключевая идея — два уровня:
 - **внутри группы** партиции делятся (масштабирование, конкурентное чтение);
@@ -488,9 +542,25 @@ graph TB
 - `StickyAssignor` — минимизация перемещений
 - `CooperativeStickyAssignor` — cooperative + sticky (рекомендуемый)
 
-Таблица и клиентские assignor-ы относятся к `group.protocol=classic`. В Kafka 4.3 можно выбрать `group.protocol=consumer` (KIP-848, GA с 4.0). Это инкрементальный протокол с назначением на стороне брокера: вместо `partition.assignment.strategy` используется серверный список assignor-ов и при необходимости `group.remote.assignor`. Интервалы heartbeat и session timeout задаются на брокере или в настройках группы. [Consumer Rebalance Protocol](https://kafka.apache.org/43/operations/consumer-rebalance-protocol/).
+Таблица и клиентские assignor-ы относятся к `group.protocol=classic`. Участник-лидер группы вычисляет assignment, а координатор раздаёт результат участникам. У статического участника после превышения `max.poll.interval.ms` прекращаются heartbeats, но перераспределение может ждать истечения session timeout (Q45). В Kafka 4.3 можно выбрать `group.protocol=consumer` (KIP-848, GA с 4.0). Это инкрементальный протокол с назначением на стороне брокера: вместо `partition.assignment.strategy` используется серверный список assignor-ов и при необходимости `group.remote.assignor`. Интервалы heartbeat и session timeout задаются на брокере или в настройках группы. [Consumer Rebalance Protocol](https://kafka.apache.org/43/operations/consumer-rebalance-protocol/).
 
 ## Q16. В чём разница между auto-commit и manual commit?
+
+> [!quiz-input]
+> ```text
+> Обычная consumer group, enable.auto.commit=false.
+>
+> Сценарий 1 (позиция для коммита). Один poll выдал из P0 offsets 40, 43, 44.
+> Сохранённая позиция 40, назначение не менялось, записи доступны для чтения.
+> Больше записей из P0 пока не выдавали. Воркеры завершили 40 и 44.
+> Запись 43 ещё в обработке. Следующая позиция после всей выдачи 45.
+>
+> Сценарий 2 (смена владельца). Для P0 последняя сохранённая позиция 91.
+> A обработал записи с 91 по 94. Rebalance завершился, P0 назначена B.
+> Вызов commitSync с позицией 95 у A получил CommitFailedException.
+> Других коммитов нет, B не делает seek, запись 91 доступна.
+> Определите, с какой позиции начнёт B и что означал бы повтор коммита у A.
+> ```
 
 Вопрос на самом деле о гарантиях доставки. Момент коммита offset определяет, что произойдёт при падении consumer'а: потеряется ли необработанное сообщение или обработается повторно. Auto-commit коммитит периодически; manual commit — там, где это решит код. **Режим сам по себе не задаёт гарантию:** auto-commit тоже может дать at-least-once, если полностью обработать все записи из каждого `poll()` до следующего `poll()` или закрытия consumer. Если коммит опередит обработку, возможна потеря записи.
 
@@ -502,7 +572,7 @@ graph TB
 | Контроль | Минимальный | Полный |
 
 ```java
-// Manual commit — at-least-once
+// Consumer создан с enable.auto.commit=false.
 while (true) {
     ConsumerRecords<String, String> records = consumer.poll(Duration.ofMillis(100));
     for (ConsumerRecord<String, String> record : records) {
@@ -520,7 +590,16 @@ while (true) {
 
 В Spring Kafka свойство контейнера `asyncAcks` (с 2.8) позволяет подтверждать записи одного `poll()` в произвольном порядке. Контейнер откладывает коммит за пропущенным подтверждением и приостанавливает выдачу новых записей до фиксации offsets предыдущей пачки. При сбое возможны повторы, а `nack()` в этом режиме недоступен. [Spring Kafka: Manually Committing Offsets](https://docs.spring.io/spring-kafka/reference/kafka/receiving-messages/ooo-commits.html).
 
+Во втором сценарии B начинает с 91, потому что попытка сохранить 95 старым участником отклонена. Новый владелец может повторить прикладные эффекты A. Это отличается от ошибки `RebalanceInProgressException`, после которой текущий участник ещё должен вызвать `poll()` и выяснить своё актуальное назначение.
+
 ## Q17. Что такое `Cooperative Sticky Assignor`?
+
+> [!quiz-input]
+> ```text
+> Протокол classic. До присоединения C2 участнику C1 назначены P0–P3.
+> По новому назначению P0 и P1 остаются у C1, P2 и P3 переходят к C2.
+> Сравните, какие партиции отзываются при eager и cooperative.
+> ```
 
 `CooperativeStickyAssignor` — стратегия назначения партиций, которая делает rebalance почти бесшовным. Обычный (eager) rebalance — это «stop-the-world»: все consumer'ы отпускают все партиции и ждут нового назначения. Cooperative-вариант устроен иначе:
 1. Минимизирует перемещения — за consumer'ом остаются те же партиции, что и были (sticky)
@@ -533,6 +612,7 @@ spring:
   kafka:
     consumer:
       properties:
+        group.protocol: classic
         partition.assignment.strategy: org.apache.kafka.clients.consumer.CooperativeStickyAssignor
 ```
 
@@ -556,7 +636,7 @@ graph LR
 ```
 
 **Правила:**
-- **Leader** обслуживает запись. Чтение с подходящей follower-реплики возможно при настроенном `replica.selector.class` и поддержке клиентом
+- **Leader** обслуживает запись. Чтение с подходящей follower-реплики возможно с Kafka 2.4 (KIP-392). Например, брокер использует `RackAwareReplicaSelector` через `replica.selector.class`, клиент передаёт `client.rack`, а брокеры имеют заданные rack ID. При отсутствии подходящей готовой replica клиент читает с лидера.
 - Followers постоянно fetch'ат данные у Leader
 - Если Follower отстаёт — он выпадает из ISR
 
@@ -582,6 +662,14 @@ Follower 2: [0] [1] [2] [3]                ← LEO = 4 (OSR — отстал)
 
 ## Q20. Что произойдёт при падении Leader-брокера?
 
+> [!quiz-input]
+> ```text
+> Kafka 4.3, KRaft. Лидер P0 потерян, кворум контроллеров доступен.
+> В ISR P0 есть живой брокер B2, его лог содержит весь префикс до HW=100
+> (исключающая граница). Unclean election выключен.
+> Что произойдёт с выбором лидера, доступностью и записями P0?
+> ```
+
 При падении брокера, который был Leader для каких-то партиций, контроллер пытается назначить безопасного преемника. Пока нового лидера нет, чтение и запись могут быть недоступны.
 
 Последовательность:
@@ -593,18 +681,19 @@ Follower 2: [0] [1] [2] [3]                ← LEO = 4 (OSR — отстал)
 
 Время восстановления зависит от обнаружения отказа, состояния контроллера, реплик и обновления клиентских метаданных. [Eligible Leader Replicas](https://kafka.apache.org/43/operations/eligible-leader-replicas/).
 
+При RF=1 и той же потере лидера живого преемника нет. Кворум контроллеров остаётся работоспособен, но не может создать отсутствующую копию. При RF>1 назначение безопасного лидера ещё не означает доступность записи с `acks=all`: проверьте действующий min ISR.
+
 ## Q21. Что такое `Unclean Leader Election`?
 
 `Unclean Leader Election` — выбор нового Leader из реплик, **не входящих в ISR** (т.е. отставших). Применяется, когда доступного безопасного преемника нет. ELR при включённой функции может дать безопасного кандидата вне ISR; это отдельный механизм. Это прямой выбор из CAP-теоремы — пожертвовать целостностью ради доступности или наоборот. Управляется параметром `unclean.leader.election.enable`.
 
-| Значение | Поведение |
-|----------|-----------|
-| `true` | Допускается выбор отставшей реплики → доступность выше, но **возможна потеря данных** |
-| `false` (по умолчанию) | Если безопасного кандидата нет, партиция остаётся недоступной. Запрет unclean election исключает потерю реплицированного префикса из-за выбора произвольной отставшей реплики. |
+При `Unclean Leader Election` контроллер выбирает реплику без гарантии сохранения реплицированного префикса. Это повышает доступность ценой возможной потери подтверждённых записей. Такой выбор регулируется `unclean.leader.election.enable`. Реплика вне ISR может оказаться безопасной по правилам ELR, поэтому принадлежности к ISR недостаточно для классификации всех кандидатов.
 
 **Рекомендация:** `false` для финансовых и критичных данных, `true` для систем, где доступность важнее целостности.
 
 Проверьте отдельно состояние ISR, наличие кандидатов ELR и действующую политику выбора лидера. [Kafka 4.3 ELR](https://kafka.apache.org/43/operations/eligible-leader-replicas/).
+
+ELR доступен с Kafka 4.0 и включён по умолчанию на новых кластерах с 4.1. При выборе контроллер проверяет доступную ISR, затем допустимые ELR, затем при применимых условиях last known leader. Для примера HW=100 и единственной отставшей копии с LEO=90, когда безопасные кандидаты отсутствуют, запрет unclean оставляет партицию недоступной. Выбор этой копии при разрешённом unclean может потерять диапазон [90, 100).
 
 ## Q22. (!) Какие семантики доставки поддерживает `Kafka`?
 
@@ -614,7 +703,7 @@ Follower 2: [0] [1] [2] [3]                ← LEO = 4 (OSR — отстал)
 |-----------|----------|------------|
 | **At-most-once** | Сообщение может потеряться, но не дублируется | Сохранить позицию до обработки и не повторять её после сбоя. `acks=0` на publisher означает отсутствие подтверждения, а не гарантию at-most-once. |
 | **At-least-once** | Запись может быть обработана повторно после сбоя | `acks=all` + commit после обработки |
-| **Exactly-once** | Сообщение доставлено и обработано ровно один раз | Kafka-транзакция для результата и входных offset, чтение через `read_committed` |
+| **Exactly-once** | Выход Kafka и прогресс группы фиксируются вместе. После сбоя обработчик может выполниться повторно. | Kafka-транзакция для результата и входных offsets, чтение через `read_committed` |
 
 **Выбор семантики** зависит от требований:
 - Метрики, логи → `at-most-once` (допустимы потери)
@@ -623,32 +712,33 @@ Follower 2: [0] [1] [2] [3]                ← LEO = 4 (OSR — отстал)
 
 ## Q23. (!) Как реализовать `Exactly-Once` семантику?
 
+> [!quiz-input]
+> ```text
+> Вход Kafka: P0, offset 42, сохранённая позиция группы 42.
+> Auto-commit выключен, отдельных коммитов позиции нет. Обработчик пишет в Kafka.
+> В одном прогоне исход транзакции подтверждён как abort.
+> В другом commitTransaction() вернул TimeoutException.
+> Для наблюдения за выходом используется read_committed.
+> ```
+
 `Exactly-once` достигается не одной настройкой, а связкой из трёх частей, каждая закрывает свой источник дублей или потерь:
 1. **Идемпотентный Producer** (`enable.idempotence=true`) — убирает дубликаты от retry на стороне producer (Q12)
 2. **Транзакционный Producer** (`transactional.id`) — делает связку «прочитал → обработал → записал и закоммитил offset» атомарной: либо всё фиксируется, либо ничего
 3. **Consumer с `isolation.level=read_committed`** — читает только сообщения завершённых транзакций, не видя промежуточных/откатанных записей
 
-```java
-// Транзакционный producer — exactly-once
-Properties props = new Properties();
-props.put(ProducerConfig.TRANSACTIONAL_ID_CONFIG, "order-processor-1");
-props.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, true);
-
-KafkaProducer<String, String> producer = new KafkaProducer<>(props);
-producer.initTransactions();
-
-try {
-    producer.beginTransaction();
-    producer.send(new ProducerRecord<>("output-topic", key, value));
-    // Коммит consumer offsets внутри транзакции
-    producer.sendOffsetsToTransaction(offsets, consumerGroupMetadata);
-    producer.commitTransaction();
-} catch (Exception e) {
-    producer.abortTransaction();
-}
+```text
+Практика: пакет содержит вход P0:42, следующая позиция 43.
+consumer: enable.auto.commit=false, isolation.level=read_committed
+producer: уникальный для активного экземпляра transactional.id, initTransactions()
+beginTransaction -> send(выход) -> sendOffsetsToTransaction({P0:43}, groupMetadata)
 ```
 
-**Ограничения:** Exactly-once работает только **внутри Kafka** (read-process-write). Для внешних систем нужна идемпотентность на стороне приёмника.
+- Если `commitTransaction()` подтверждён, позиция 43 сохранена в той же транзакции, что и выход. При чтении стабильного префикса выход доступен с `read_committed`.
+- При `TimeoutException` или `InterruptException` итог commit неизвестен. Повторите тот же commit, если можете; иначе закройте producer и остановите цикл обработки. Для нового цикла заново определите назначение consumer и сохранённую позицию после разрешения транзакции. Переходить к abort после таймаута commit нельзя.
+- При ошибке, допускающей abort до отправки commit, вызовите `abortTransaction()`. После **подтверждённого** abort выход попытки скрыт при `read_committed`, позиция группы осталась 42. Живой consumer мог уже продвинуться до 43. Восстановите чтение с сохранённых позиций по актуальному назначению или пересоздайте consumer и дождитесь назначения. Только потом продолжайте обработку. См. листинг и границы в Q48.
+- При fencing закрывают старый producer. Не запускайте с ним следующий пакет.
+
+**Граница гарантии.** Результат Kafka и входные offsets образуют единый итог транзакции. После подтверждённого abort обработчик может повторить вход 42, а успешный повтор даст один видимый результат. Внешняя БД и HTTP не входят в этот итог. Для них нужен собственный контракт дедупликации или идемпотентности. [KafkaProducer 4.3](https://kafka.apache.org/43/javadoc/org/apache/kafka/clients/producer/KafkaProducer.html#commitTransaction()), [Kafka Design](https://kafka.apache.org/43/design/design/).
 
 ## Q24. Что такое транзакции в `Kafka`?
 
@@ -667,6 +757,14 @@ try {
 5. `commitTransaction()` / `abortTransaction()` — завершение
 
 ## Q25. (!) Как интегрировать `Kafka` со `Spring Boot`?
+
+> [!quiz-input]
+> ```text
+> Spring Boot 3.5, Spring Kafka 3.3, Jackson 2.
+> Топик orders существует. Приложение передаёт строковый ключ и OrderEvent.
+> Продюсер и консьюмер используют класс com.myapp.events.OrderEvent.
+> Нужно отправить событие и принять его в обработчике группы my-service.
+> ```
 
 `spring-kafka` прячет низкоуровневый `KafkaProducer`/`KafkaConsumer` за привычными Spring-абстракциями: отправка — через `KafkaTemplate`, приём — через декларативный `@KafkaListener`, а конфигурация в основном задаётся в `application.yml`. Поэтому для базовой интеграции достаточно добавить зависимость и описать сериализаторы и group-id.
 
@@ -699,9 +797,19 @@ spring:
 - `ProducerFactory` / `ConsumerFactory` — фабрики для конфигурации
 - `KafkaListenerContainerFactory` — управление контейнером listener'ов
 
+В Spring Boot 4.1 со Spring Kafka 4.1 и Jackson 3 используйте `org.springframework.kafka.support.serializer.JacksonJsonSerializer` и `org.springframework.kafka.support.serializer.JacksonJsonDeserializer`. `StringSerializer` и `StringDeserializer` для ключа остаются. Для привычных `JsonSerializer` и `JsonDeserializer` нужен Jackson 2. Для автоконфигурации Kafka в Spring Boot 4.1 подключите `spring-boot-starter-kafka`. Свойства доверенных пакетов и тип объекта должны совпадать с контрактом отправителя. Чтобы увидеть несовместимость до вызова handler, сохраните ключ, но отправьте вместо JSON строку, которая не является JSON объекта. [Spring Kafka Serialization](https://docs.spring.io/spring-kafka/reference/kafka/serdes.html).
+
 ## Q26. Как настроить `Producer` в `Spring Kafka`?
 
-Producer в Spring Kafka собирается из двух бинов: `ProducerFactory` хранит конфигурацию и создаёт низкоуровневый клиент, а `KafkaTemplate` — тонкая обёртка для отправки. Прикладной код работает только с `KafkaTemplate`, а надёжность (`acks=all`, идемпотентность) задаётся один раз в фабрике.
+> [!quiz-input]
+> ```text
+> Spring Kafka 3.3, Kafka broker и топик orders доступны.
+> Отправляется OrderEvent с orderId=order-42, ключ и значение
+> сериализуются по-разному. Приложение должно наблюдать результат отправки
+> и при успехе получить партицию и offset записи.
+> ```
+
+В примере Spring Kafka 3.3 с Jackson 2. Для Jackson 3 в Spring Kafka 4.1 используйте `JacksonJsonSerializer.class` (Q25). Producer в Spring Kafka собирается из двух бинов: `ProducerFactory` хранит конфигурацию и создаёт низкоуровневый клиент, а `KafkaTemplate` – тонкая обёртка для отправки. Прикладной код работает только с `KafkaTemplate`, а надёжность (`acks=all`, идемпотентность) задаётся один раз в фабрике.
 
 ```java
 @Configuration
@@ -719,8 +827,9 @@ public class KafkaProducerConfig {
     }
 
     @Bean
-    public KafkaTemplate<String, OrderEvent> kafkaTemplate() {
-        return new KafkaTemplate<>(producerFactory());
+    public KafkaTemplate<String, OrderEvent> kafkaTemplate(
+            ProducerFactory<String, OrderEvent> producerFactory) {
+        return new KafkaTemplate<>(producerFactory);
     }
 }
 
@@ -735,7 +844,19 @@ public class OrderEventProducer {
 }
 ```
 
+`KafkaTemplate.send()` возвращает `CompletableFuture<SendResult<...>>`. После успешного завершения берите `getRecordMetadata().partition()` и `getRecordMetadata().offset()`. Само получение Future ещё не подтверждает запись.
+
 ## Q27. (!) Как настроить `Consumer` с `@KafkaListener`?
+
+> [!quiz-input]
+> ```text
+> Spring Kafka 3.3, контейнеры работают без транзакций.
+> orders обрабатывается по одной записи OrderEvent с Kafka metadata.
+> events обрабатывается пакетом строковых записей из одного poll.
+> У обоих контейнеров enable.auto.commit=false, AckMode.MANUAL_IMMEDIATE.
+> Каждый обработчик завершает всю полученную работу до acknowledge().
+> Сравните привязку методов к фабрикам и изменение только batch-режима.
+> ```
 
 `@KafkaListener` превращает обычный метод в consumer: Spring сам поднимает контейнер, ведёт poll-loop, десериализует сообщения и вызывает метод. Разработчику остаётся только бизнес-логика. Можно принимать одно сообщение или сразу батч (`List<ConsumerRecord>`), а через `@Header` доставать метаданные — партицию, offset и т.п.
 
@@ -777,17 +898,40 @@ public class OrderEventConsumer {
 ```java
 @Bean
 public ConcurrentKafkaListenerContainerFactory<String, OrderEvent>
-        kafkaListenerContainerFactory() {
+        kafkaListenerContainerFactory(
+                @Qualifier("orderConsumerFactory")
+                ConsumerFactory<String, OrderEvent> orderConsumerFactory) {
     ConcurrentKafkaListenerContainerFactory<String, OrderEvent> factory =
         new ConcurrentKafkaListenerContainerFactory<>();
-    factory.setConsumerFactory(consumerFactory());
+    factory.setConsumerFactory(orderConsumerFactory);
     factory.setConcurrency(3); // количество потоков
     factory.getContainerProperties().setAckMode(AckMode.MANUAL_IMMEDIATE);
     return factory;
 }
 ```
 
-Для примера batch listener объявите отдельную фабрику с совместимой десериализацией, `setBatchListener(true)` и ручным ack-режимом, указанным в примере. Подтверждение без индекса относится ко всему пакету. Для частичного подтверждения действуют дополнительные условия Spring Kafka. [Batch Listeners](https://docs.spring.io/spring-kafka/reference/kafka/receiving-messages/listener-annotation.html).
+Ниже вторая фабрика для Spring Kafka 3.3 и 4.1. Здесь `bootstrapServers` берётся из `spring.kafka.bootstrap-servers`. Для первой фабрики `orderConsumerFactory` используйте конфигурацию ключа и `OrderEvent` из Q25 с `enable.auto.commit=false`; имена групп задают аннотации. Вызовы `processOrder` и `processRecord` обозначают прикладную обработку, которая должна завершиться до ack.
+
+```java
+@Bean
+ConcurrentKafkaListenerContainerFactory<String, String> batchKafkaListenerContainerFactory(
+        @Value("${spring.kafka.bootstrap-servers}") String bootstrapServers) {
+    var props = Map.<String, Object>of(
+        ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers,
+        ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false,
+        ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest",
+        ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class,
+        ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class
+    );
+
+    var factory = new ConcurrentKafkaListenerContainerFactory<String, String>();
+    factory.setConsumerFactory(new DefaultKafkaConsumerFactory<>(props));
+    factory.setBatchListener(true);
+    factory.getContainerProperties().setAckMode(AckMode.MANUAL_IMMEDIATE);
+    return factory;
+}
+```
+ Подтверждение без индекса относится ко всему пакету. Для частичного подтверждения действуют дополнительные условия Spring Kafka. [Batch Listeners](https://docs.spring.io/spring-kafka/reference/kafka/receiving-messages/listener-annotation.html).
 
 ## Q28. Как обрабатывать ошибки в `Spring Kafka`?
 
@@ -796,7 +940,7 @@ public ConcurrentKafkaListenerContainerFactory<String, OrderEvent>
 ```java
 @Bean
 public DefaultErrorHandler errorHandler(KafkaTemplate<String, Object> kafkaTemplate) {
-    // Retry 3 раза с backoff 1 секунда
+    // Первая попытка и до трёх повторов с паузой 1 секунда.
     var backoff = new FixedBackOff(1000L, 3);
 
     // Dead Letter Topic для необрабатываемых сообщений
@@ -821,31 +965,39 @@ public DefaultErrorHandler errorHandler(KafkaTemplate<String, Object> kafkaTempl
 - **Skip** — пропуск проблемного сообщения
 - **Stop** — остановка consumer
 
-Ошибку десериализации до вызова record listener передают через `ErrorHandlingDeserializer`, оборачивающий фактический десериализатор. Для batch listener проверяйте заголовок ошибки и сообщайте индекс или запись через `BatchListenerFailedException`. Само значение `null` может быть tombstone. DLT должен существовать с нужным числом партиций, а producer должен сериализовать исходные `byte[]` при ошибках десериализации. Recovery считается успешным, только если требуемая публикация состоялась; настройте recoverer проверять результат отправки и выбрасывать ошибку при сбое. В транзакционном контейнере recovery после отката настраивается отдельно через `DefaultAfterRollbackProcessor`. [Spring Kafka Error Handling](https://docs.spring.io/spring-kafka/reference/kafka/annotation-error-handling.html).
+Ошибку десериализации до вызова record listener передают через `ErrorHandlingDeserializer`, оборачивающий фактический десериализатор. Для batch listener проверяйте заголовок ошибки и сообщайте индекс или запись через `BatchListenerFailedException`. Само значение `null` может быть tombstone. DLT должен существовать с нужным числом партиций, а producer должен сериализовать исходные `byte[]` при ошибках десериализации. В Spring Kafka 3.3.15 и 4.1.1 recoverer по умолчанию проверяет результат send и при ошибке выбрасывает исключение. После подтверждённой ошибки отправки входная запись не должна считаться восстановленной. При успешном DLT send и падении до входного commit тот же вход может прийти повторно и породить ещё одну DLT-запись. Для разбора и дедупликации сохраните исходные topic, partition и offset (Q40). В транзакционном контейнере recovery после отката настраивается отдельно через `DefaultAfterRollbackProcessor`. [Spring Kafka Error Handling](https://docs.spring.io/spring-kafka/reference/kafka/annotation-error-handling.html).
 
 ## Q29. Как тестировать `Kafka` в `Spring Boot`?
 
-Есть два подхода, и выбор между ними — компромисс «скорость против реалистичности».
+> [!quiz-input]
+> ```text
+> Тест Spring Boot 3.5 и Spring Kafka 3.3. Топик orders, одна партиция.
+> Тест отправляет ключ order-1 и JSON с id=order-1 и дожидается ack брокера.
+> Затем нужно наблюдать вызов OrderService.processOrder с этим ID.
+> Сравните брокер внутри JVM теста и брокер из указанного Docker-образа.
+> ```
+
+Оба подхода запускают брокер. Embedded тест ниже использует Spring Boot 3.5, Spring Kafka 3.3 и `spring-kafka-test` той же версии, что основной модуль. Тестовая конфигурация использует строковые сериализаторы и десериализаторы, обработчик разбирает JSON и вызывает `OrderService.processOrder(String orderId)`. Перед первым чтением тестовой группы задайте `auto-offset-reset=earliest`.
 
 **1. `EmbeddedKafka`** (spring-kafka-test) — запускает настоящий Kafka-брокер в процессе теста. Обычно это небольшая конфигурация; она не воспроизводит production-топологию, сетевые отказы и нагрузку:
 ```java
 @SpringBootTest
-@EmbeddedKafka(partitions = 1, topics = {"orders"})
+@EmbeddedKafka(partitions = 1, topics = "orders",
+               bootstrapServersProperty = "spring.kafka.bootstrap-servers")
 class OrderEventConsumerTest {
 
-    @Autowired
-    private EmbeddedKafkaBroker embeddedKafka;
+    @MockitoBean
+    private OrderService orderService;
 
     @Autowired
     private KafkaTemplate<String, String> kafkaTemplate;
 
     @Test
     void shouldConsumeOrderEvent() throws Exception {
-        kafkaTemplate.send("orders", "order-1", "{\"id\": \"order-1\"}");
+        kafkaTemplate.send("orders", "order-1", "{\"id\":\"order-1\"}")
+                     .get(10, TimeUnit.SECONDS);
 
-        // Verify consumer received the message
-        await().atMost(10, TimeUnit.SECONDS)
-               .untilAsserted(() -> verify(orderService).processOrder(any()));
+        verify(orderService, timeout(10_000)).processOrder("order-1");
     }
 }
 ```
@@ -857,7 +1009,7 @@ class OrderEventConsumerTest {
 class KafkaIntegrationTest {
 
     @Container
-    static KafkaContainer kafka = new KafkaContainer(
+    static ConfluentKafkaContainer kafka = new ConfluentKafkaContainer(
         DockerImageName.parse("confluentinc/cp-kafka:7.6.0")
     );
 
@@ -868,9 +1020,11 @@ class KafkaIntegrationTest {
 }
 ```
 
+Для `confluentinc/cp-kafka:7.6.0` показан `org.testcontainers.kafka.ConfluentKafkaContainer` из модуля Kafka Testcontainers, доступный, например, в 1.21.4. Старый `org.testcontainers.containers.KafkaContainer` относится к legacy API. Зависимость JUnit Jupiter Testcontainers нужна для `@Testcontainers` и `@Container`. Проверка трёхузлового failover требует отдельной топологии. [Spring Kafka Testing](https://docs.spring.io/spring-kafka/reference/testing.html) · [Testcontainers Kafka](https://java.testcontainers.org/modules/kafka/).
+
 ## Q30. (!) Что такое `Kafka Streams`?
 
-`Kafka Streams` — клиентская библиотека для потоковой обработки прямо поверх Kafka. Её главное отличие от `Apache Flink` или `Spark Streaming` в том, что это не отдельный кластер, а обычная зависимость в вашем Java-приложении: оно читает из топиков, обрабатывает и пишет обратно, а масштабируется простым запуском новых инстансов. Под капотом Kafka Streams использует те же consumer group и партиции, поэтому параллелизм и отказоустойчивость достаются «бесплатно» от самой Kafka.
+`Kafka Streams` – клиентская библиотека для потоковой обработки прямо поверх Kafka. Её главное отличие от `Apache Flink` или `Spark Streaming` в том, что это не отдельный кластер, а обычная зависимость в вашем Java-приложении: оно читает из топиков, обрабатывает и пишет обратно. Реплики одной топологии с общим `application.id` делят tasks. Предел параллелизма зависит от партиций, а восстановление состояния зависит от changelog и ёмкости оставшихся реплик.
 
 **Ключевые особенности:**
 - **Без внешней инфраструктуры** — только Kafka
@@ -882,7 +1036,7 @@ class KafkaIntegrationTest {
 | Kafka Consumer API | Kafka Streams |
 |-------------------|---------------|
 | Низкоуровневый poll-loop | Высокоуровневый DSL |
-| Stateless | Stateful (KTable, state stores) |
+| Состояние проектирует приложение | Stateful DSL (KTable, state stores) |
 | Ручное управление offset | Автоматическое |
 | Нет join/aggregate | Полноценные join, aggregate, windowing |
 
@@ -899,7 +1053,10 @@ class KafkaIntegrationTest {
 ```java
 StreamsBuilder builder = new StreamsBuilder();
 
-KStream<String, OrderEvent> orders = builder.stream("orders");
+// Spring Kafka 3.3, Jackson 2. Для 4.1 + Jackson 3 используйте JacksonJsonSerde.
+Serde<OrderEvent> orderSerde = new JsonSerde<>(OrderEvent.class);
+KStream<String, OrderEvent> orders =
+    builder.stream("orders", Consumed.with(Serdes.String(), orderSerde));
 
 // Фильтрация + трансформация
 KStream<String, OrderEvent> highValue = orders
@@ -908,15 +1065,30 @@ KStream<String, OrderEvent> highValue = orders
 
 // Агрегация — подсчёт заказов по клиенту
 KTable<String, Long> orderCounts = orders
-    .groupBy((key, order) -> order.getCustomerId())
-    .count(Materialized.as("order-counts-store"));
+    .groupBy((key, order) -> order.getCustomerId(),
+             Grouped.with(Serdes.String(), orderSerde))
+    .count(Materialized.<String, Long, KeyValueStore<Bytes, byte[]>>
+           as("order-counts-store").withKeySerde(Serdes.String()).withValueSerde(Serdes.Long()));
 
 // Запись результатов
-highValue.to("high-value-orders");
-orderCounts.toStream().to("order-statistics");
+highValue.to("high-value-orders", Produced.with(Serdes.String(), orderSerde));
+orderCounts.toStream().to("order-statistics", Produced.with(Serdes.String(), Serdes.Long()));
 ```
 
+В этом примере `orders` содержит JSON `OrderEvent` без tombstones, `customerId` задан. Для входа `c1, c2, c1` итог c1 равен 2. При включённом кэше число промежуточных обновлений в выходном топике может отличаться от числа входных событий.
+
 ## Q32. Как использовать `Kafka Streams` в `Spring Boot`?
+
+> [!quiz-input]
+> ```text
+> Spring Boot со Spring Kafka и Kafka Streams. Брокеры поддерживают EOS v2.
+> Топики input-topic и output-topic созданы, у входа две партиции.
+> Ключи и значения строковые. Топология фильтрует пустые значения
+> и переводит остальные в верхний регистр. На входе "ok" и "".
+> В первом прогоне у обеих одинаковых реплик application.id=order-stream-app.
+> Во втором ID одной реплики изменён на order-stream-shadow.
+> Чтение с earliest для новых приложений; выход наблюдаем с read_committed.
+> ```
 
 ```java
 @Configuration
@@ -931,6 +1103,7 @@ public class KafkaStreamsConfig {
         props.put(StreamsConfig.DEFAULT_KEY_SERDE_CLASS_CONFIG, Serdes.StringSerde.class);
         props.put(StreamsConfig.DEFAULT_VALUE_SERDE_CLASS_CONFIG, Serdes.StringSerde.class);
         props.put(StreamsConfig.PROCESSING_GUARANTEE_CONFIG, StreamsConfig.EXACTLY_ONCE_V2);
+        props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
         return new KafkaStreamsConfiguration(props);
     }
 
@@ -939,13 +1112,17 @@ public class KafkaStreamsConfig {
         KStream<String, String> stream = streamsBuilder.stream("input-topic");
 
         stream.filter((key, value) -> value != null && !value.isEmpty())
-              .mapValues(value -> value.toUpperCase())
+              .mapValues(value -> value.toUpperCase(Locale.ROOT))
               .to("output-topic");
 
         return stream;
     }
 }
 ```
+
+Добавьте `org.apache.kafka:kafka-streams` к `spring-kafka` и согласуйте версии клиента с BOM, например Spring Boot 3.5 со Spring Kafka 3.3. `@EnableKafkaStreams` регистрирует фабрику, которая запускает собранную топологию. Локальный `localhost:9092` должен указывать на кластер с готовыми input/output-топиками. В production пример рассчитан на три брокера с настройками внутренних топиков транзакций и offsets и с ACL для самой топологии и её внутренних топиков. Для изолированного одноузлового опыта задайте на брокере `transaction.state.log.replication.factor=1`, `transaction.state.log.min.isr=1` и `offsets.topic.replication.factor=1` до создания внутренних топиков. При появлении внутренних Streams-топиков потребуется также допустимый `replication.factor` приложения.
+
+Реплики одинаковой топологии с одним `application.id` делят tasks, дают один выход `OK` для указанного входа, а пустая строка фильтруется. `order-stream-shadow` запускает отдельное приложение со своими позициями и состоянием. В этом опыте оба приложения читают тот же сохранённый вход с начала и каждое даёт `OK` в общий выход. EOS действует внутри каждого приложения. [Streams Configs](https://kafka.apache.org/43/streams/developer-guide/config-streams/) · [Spring Streams](https://docs.spring.io/spring-kafka/reference/streams.html).
 
 ## Q33. Что такое `Kafka Connect`?
 
@@ -964,6 +1141,14 @@ public class KafkaStreamsConfig {
 
 ## Q34. В чём разница между `Source` и `Sink Connector`?
 
+> [!quiz-input]
+> ```text
+> Топология: PostgreSQL → Kafka (db.orders) → поисковый индекс.
+> Участок 1 переносит изменения строк из PostgreSQL в db.orders.
+> Участок 2 читает db.orders и обновляет индекс.
+> Сравните роли коннекторов в этих двух участках.
+> ```
+
 Разница только в направлении потока данных относительно Kafka. Source тянет данные *в* Kafka, Sink выгружает *из* Kafka наружу — мнемоника «источник наполняет, сток опустошает».
 
 | Тип | Направление | Пример |
@@ -981,11 +1166,19 @@ graph LR
 
 ## Q35. (!) Зачем нужен `Schema Registry`?
 
-`Schema Registry` — централизованное хранилище схем сообщений (`Avro`, `Protobuf`, `JSON Schema`). Проблема, которую он решает: в event-driven системе producer и consumer развиваются независимо, и стоит producer'у поменять формат сообщения — consumer'ы ломаются. Registry навязывает контракт: при публикации новой версии схемы он проверяет её совместимость по заданному правилу и отклоняет несовместимое изменение ещё до того, как «битые» данные попадут в топик.
+> [!quiz-input]
+> ```text
+> Confluent Schema Registry, Avro, совместимость BACKWARD.
+> Старая запись Order содержит id. В новой схеме добавляется обязательное
+> строковое поле region с default "unknown". В топике есть старые записи.
+> Сравните чтение их новым reader с default и без default.
+> ```
+
+`Schema Registry` – централизованное хранилище схем сообщений (`Avro`, `Protobuf`, `JSON Schema`). Проблема, которую он решает: в event-driven системе producer и consumer развиваются независимо, и стоит producer'у поменять формат сообщения – consumer'ы ломаются. Registry проверяет совместимость при регистрации схемы для subject. Так проверяется путь через настроенный serializer, который требует успешной регистрации или находит уже зарегистрированную схему. Обычный producer может отправить произвольные байты, если брокер отдельно не проверяет этот контракт.
 
 **Режимы совместимости** определяют, какие изменения схемы разрешены:
-- `BACKWARD` — новая схема может читать данные старой (можно удалять поля, добавлять с default); сначала обновляют consumer'ов
-- `FORWARD` — старая схема может читать данные новой (можно добавлять поля, удалять optional); сначала обновляют producer'ов
+- `BACKWARD` – новая схема может читать данные старой. В Avro новое поле с default восстанавливается из default при чтении старой записи; без default чтение такой записи завершится ошибкой. Сначала обновляют consumer-ов
+- `FORWARD` – старая схема может читать данные новой. Для Avro удалённое из writer поле должно быть допустимо для старого reader, например иметь default в старой схеме. Сначала обновляют producer-ов
 - `FULL` — совместимость в обе стороны (только самые безопасные изменения)
 - `NONE` — без проверок, любые изменения на свой риск
 
@@ -993,45 +1186,65 @@ graph LR
 
 ## Q36. (!) Что такое `Consumer Lag` и как его измерить?
 
+> [!quiz-input]
+> ```text
+> Одна партиция, одна группа. Выбранная граница чтения HW=150.
+> Сохранённая позиция группы 120, текущая позиция чтения клиента после poll 148.
+> Снимок учебный: значения относятся к одному моменту, изоляция read_uncommitted.
+> Определите оба отставания, их единицу и источник каждого значения.
+> ```
+
 `Consumer Lag` измеряется в единицах offset относительно выбранной границы. Для группы обычно считают end offset минус committed offset. Клиентский `records-lag` использует позицию получения записей, которая может опережать завершённую обработку. В зависимости от метрики end может означать локальный LEO, HW или LSO для `read_committed`. Из-за пропусков и невидимых записей разность не равна точному числу рабочих сообщений.
 
 ```
 Выбранная граница (end):     150
 Committed Offset:            120
-Разность:                     30 позиций
+Позиция клиента:               148
+Lag группы:                     30 позиций
+Клиентский lag:                   2 позиции
 ```
 
 **Способы измерения:**
 1. **CLI:** `kafka-consumer-groups.sh --describe --group my-group`
-2. **JMX-метрики:** `kafka.consumer:type=consumer-fetch-manager-metrics,client-id=*`
+2. **Клиентские JMX-метрики:** `kafka.consumer:type=consumer-fetch-manager-metrics,client-id=*`
 3. **Burrow** — LinkedIn tool для мониторинга lag
 4. **Prometheus + kafka-exporter** — экспорт метрик для [Grafana](../monitoring/metrics-tracing-interview.md)
 
 **Что делать при растущем lag:**
-- Увеличить количество consumer'ов (до числа партиций)
+- Если обработка является узким местом обычной группы, увеличьте число активных consumer-ов до числа назначаемых партиций
 - Оптимизировать обработку сообщений
-- Увеличить `max.poll.records`
+- Сопоставьте размер poll с временем обработки и `max.poll.interval.ms`
 - Проверить backpressure и GC-паузы
 
 ## Q37. Какие ключевые метрики `Kafka` нужно мониторить?
 
-Метрики делятся на две группы: со стороны приложения главное — consumer lag (успеваем ли читать), со стороны кластера — здоровье репликации и контроллера (не теряем ли данные). Несколько метрик ниже — это «красные флаги», ненулевое значение которых почти всегда означает инцидент.
+> [!quiz-input]
+> ```text
+> Kafka 4.3, KRaft: data brokers и контроллеры раздельны.
+> Один из трёх рядов ActiveControllerCount пропал из scrape.
+> На data broker растёт UnderReplicatedPartitions, а группа orders отстаёт.
+> Укажите источник сигнала о потерянных лидерах и данные, нужные для диагноза.
+> ```
+
+Разделите прогресс группы, репликацию на брокерах и состояние кворума контроллеров. Порог и время выдержки для каждого сигнала привязывайте к SLO записи, чтения и восстановления.
 
 | Метрика | Что показывает | Порог тревоги |
 |---------|---------------|---------------|
-| Consumer Lag | Отставание consumer'а | Растёт > 5 мин |
-| `UnderReplicatedPartitions` | Партиции с недостаточной репликацией | > 0 |
-| `ActiveControllerCount` | Количество активных контроллеров | ≠ 1 |
-| `OfflinePartitionsCount` | Недоступные партиции | > 0 |
-| Request latency (p99) | Задержка запросов | > 100 мс |
-| `BytesInPerSec` / `BytesOutPerSec` | Throughput брокера | Зависит от SLA |
-| `ISRShrinks` / `ISRExpands` | Изменения ISR | Частые shrink = проблема |
-| JVM Heap Usage | Память брокера | > 80% |
+| Lag группы | Экспортёр группового прогресса, по группе/топику/партиции | Устойчивое отставание, превышающее бюджет обработки, или пропавший снимок |
+| `UnderReplicatedPartitions` | Data broker, отстающие реплики | Устойчивое отклонение; при недоступности записи дополните сигналом UnderMinIsrPartitionCount |
+| `ActiveControllerCount` | Контроллеры, по одному ряду на узел | Сумма по всем контроллерам кластера должна быть 1 при полном наборе актуальных рядов |
+| `OfflinePartitionsCount` | Контроллер, наблюдаемые неслужебные партиции без лидера | Ненулевое значение означает недоступность этих партиций |
+| Request latency (p99) | Брокер, по операции и типу запроса | Отклонение от SLO |
+| `BytesInPerSec` / `BytesOutPerSec` | Брокер, входной и выходной трафик | Приближение к измеренной пропускной способности |
+| `ISRShrinksPerSec` / `ISRExpandsPerSec` | Брокер, изменение состава ISR | Повторяющееся сокращение проверяйте вместе с диском, сетью и нагрузкой |
+| JVM Heap Usage и GC | JVM брокера или контроллера | Сопоставьте давление памяти, паузы и задержки |
 
 **Инструменты мониторинга:**
 - `Prometheus` + `Grafana` + `kafka-exporter`
 - `Confluent Control Center`
 - `AKHQ` / `Kafka UI` / `Kafdrop`
+
+Если один ряд контроллера исчез, сумма по оставшимся рядам недостаточна для вывода о кворуме. Сверьте текущие ряды с ожидаемым набором узлов и проверьте scrape. Рост URP при работающем лидере может означать деградацию репликации без потери доступности. [Kafka 4.3 Monitoring](https://kafka.apache.org/43/operations/monitoring/).
 
 ## Q38. Как масштабировать `Kafka`-кластер?
 
@@ -1039,8 +1252,8 @@ Committed Offset:            120
 
 **Горизонтальное масштабирование:**
 1. **Добавление брокеров** — увеличивает суммарную ёмкость и throughput, но существующие партиции не переедут сами — нужен reassignment
-2. **Увеличение партиций** — поднимает потолок параллелизма чтения (consumer'ов в группе не может быть больше, чем партиций)
-3. **Добавление consumer'ов** — ускоряет обработку, но только до числа партиций; дальше новые consumer'ы простаивают
+2. **Увеличение партиций** повышает предел числа активных обработчиков обычной consumer group. Проверьте измеренную ёмкость и перекос ключей (Q6); для share groups модель другая (Q14).
+3. **Добавление consumer-ов** помогает, если обработка ограничивает скорость и есть работа для новых активных участников. В обычной группе лишние участники остаются без назначения.
 
 **Вертикальное масштабирование:**
 - Увеличение RAM (page cache)
@@ -1087,6 +1300,15 @@ spring:
 
 ## Q40. (!) Что такое `Dead Letter Queue` (DLQ) в `Kafka`?
 
+> [!quiz-input]
+> ```text
+> Spring Kafka 4.1.1. Listener группы billing получает orders/P0/18.
+> Обработка этой записи исчерпала разрешённые попытки. Требуется сохранить
+> её payload и координаты для отдельного разбора, остальные заказы продолжить.
+> Транзакционного контейнера нет. Сравните ошибку отправки записи для разбора
+> и успешную отправку с падением до сохранения позиции billing.
+> ```
+
 `Dead Letter Queue` (DLQ) или `Dead Letter Topic` (DLT) — отдельный топик, куда отправляются сообщения, которые не удалось обработать после всех попыток retry. Зачем это нужно: без DLT «ядовитое» сообщение (poison message) либо навсегда блокирует партицию бесконечными ретраями, либо просто молча теряется. DLT снимает дилемму — проблемная запись убирается из основного потока, обработка продолжается, а сообщение сохраняется для разбора и повторного запуска.
 
 ```mermaid
@@ -1101,7 +1323,8 @@ graph LR
 ```java
 @Bean
 public DefaultErrorHandler errorHandler(KafkaTemplate<String, Object> template) {
-    var recoverer = new DeadLetterPublishingRecoverer(template);
+    var recoverer = new DeadLetterPublishingRecoverer(template,
+        (record, ex) -> new TopicPartition(record.topic() + ".DLT", record.partition()));
     return new DefaultErrorHandler(recoverer, new FixedBackOff(1000L, 3));
 }
 ```
@@ -1111,19 +1334,27 @@ public DefaultErrorHandler errorHandler(KafkaTemplate<String, Object> template) 
 - Мониторить DLT — алерт при появлении сообщений (DLT не должен молча копиться)
 - Реализовать механизм replay из DLT — починили причину, переиграли накопившееся
 
-DLT — соглашение приложения и фреймворка. Для record listener recovery зависит от результата recoverer-а и настроек коммита. При сбое публикации не пропускайте исходную запись как успешно восстановленную: у `DeadLetterPublishingRecoverer` можно включить `setFailIfSendResultIsError(true)`. При `ErrorHandlingDeserializer` в DLT может уйти исходный `byte[]`; настройте подходящую сериализацию. Публикация в DLT и коммит исходной позиции атомарны только при специально настроенном транзакционном recovery. [Spring Kafka: Handling Exceptions](https://docs.spring.io/spring-kafka/reference/kafka/annotation-error-handling.html).
+DLT – соглашение приложения и фреймворка. Для record listener recovery зависит от результата recoverer-а и настроек коммита. Здесь resolver явно выбирает `orders.DLT`, топик должен существовать с подходящим числом партиций. В Spring Kafka 4.1.1 конструктор без resolver выбирает `orders-dlt`. В версиях 3.3.15 и 4.1.1 `failIfSendResultIsError` уже включён по умолчанию. При ошибке send recoverer бросает исключение, поэтому вход ещё не прошёл recovery. При успешном send и падении до commit восстановление позиции может повторно вызвать recovery. Запись в DLT могла уже появиться. [Recoverer 4.1.1](https://github.com/spring-projects/spring-kafka/blob/v4.1.1/spring-kafka/src/main/java/org/springframework/kafka/listener/DeadLetterPublishingRecoverer.java). При `ErrorHandlingDeserializer` в DLT может уйти исходный `byte[]`; настройте подходящую сериализацию. Публикация в DLT и коммит исходной позиции атомарны только при специально настроенном транзакционном recovery. [Spring Kafka: Handling Exceptions](https://docs.spring.io/spring-kafka/reference/kafka/annotation-error-handling.html).
 
 ## Q41. (!) Как спроектировать правильную топологию топиков?
+
+> [!quiz-input]
+> ```text
+> Заказ order-7 проходит CREATED и PAID. Обработчик должен читать
+> оба перехода по порядку, а восстановление должно повторить всю историю
+> за согласованный горизонт. Отдельному экрану достаточно текущего статуса.
+> Сравните хранение переходов и текущего состояния.
+> ```
 
 Хорошая топология топиков напрямую вытекает из свойств Kafka: порядок живёт в партиции, а партиция выбирается по ключу. Поэтому решения о топиках и ключах — это решения о масштабируемости, упорядоченности и эволюции контрактов.
 
 **Принципы проектирования:**
 
-1. **Один event-type — один топик** — не мешать разнородные события, иначе consumer'ы вынуждены фильтровать чужое и теряют чёткий контракт
-2. **Naming convention:** `<domain>.<entity>.<event>`, например `shop.order.created` — единый шаблон делает топики самодокументируемыми
+1. **Граница топика** следует из контракта, общих потребителей и требований порядка. Например, `CREATED` и `PAID` одного заказа идут в `shop.order.transitions` по `orderId`, с согласованной схемой событий. Если разнести их по независимым логам, одинаковый ключ не задаст общего порядка чтения.
+2. **Naming convention:** используйте понятное имя потока, например `shop.order.transitions` для переходов, `shop.order.current` для проекции.
 3. **Ключ сообщения = entity ID** — помогает сохранить порядок в партиции при стабильных условиях маршрутизации (Q8/Q9). Популярный идентификатор может перегрузить одну партицию, а увеличение числа партиций может переназначить часть ключей
-4. **Retention** — под SLA: 7 дней для обычных потоков, бесконечный (или compaction) для event-sourcing
-5. **Compacted topics** — для справочников и current state, где важно только последнее значение по ключу
+4. **История для replay.** Храните переходы без compaction по идентификатору заказа на всём требуемом горизонте. Если retention недостаточен, сохраняйте историю в архиве. Иначе после очистки прежний переход `CREATED` может исчезнуть.
+5. **Compacted topics** подходят для отдельной проекции текущего состояния, справочников или snapshot. Для `shop.order.current` обновляйте по `orderId` и определите восстановление и удаление ключа через tombstone (Q46).
 
 **Анти-паттерны:**
 - Один «mega-topic» для всех событий
@@ -1162,15 +1393,27 @@ public void consume(OrderEvent event) {
 }
 ```
 
-Например, маршрут может выглядеть как `orders → orders-retry-* → orders-dlt`. Число retry-топиков зависит от стратегии переиспользования. Более новые записи основной партиции могут быть обработаны раньше отложенной записи, так что первоначальный порядок эффектов теряется. Non-blocking retry Spring Kafka не поддерживается для batch listeners и не совмещается с транзакциями контейнера. [Retry Topic Pattern](https://docs.spring.io/spring-kafka/reference/retrytopic/how-the-pattern-works.html).
+Листинг использует Spring Kafka 3.3 и `org.springframework.retry.annotation.Backoff`. Например, маршрут может выглядеть как `orders → orders-retry-* → orders-dlt`. Число retry-топиков зависит от стратегии переиспользования. Более новые записи основной партиции могут быть обработаны раньше отложенной записи, так что первоначальный порядок эффектов теряется. Non-blocking retry Spring Kafka не поддерживается для batch listeners и не совмещается с транзакциями контейнера. [Retry Topic Pattern](https://docs.spring.io/spring-kafka/reference/retrytopic/how-the-pattern-works.html).
+
+В `attempts="3"` включён первый вызов: всего начальная попытка и два повтора. `FAIL_ON_ERROR` управляет исходом ошибки DLT-обработчика: запись не пересылается заново в DLT для его повторения. При двух событиях ключа `order-7` с offsets 18 и 19 отдельный retry-маршрут позволяет 19 закончить раньше отложенного 18. При блокирующем повторе той же записи и последовательной обработке партиции успешный повтор 18 завершится до начала 19.
 
 ## Q44. (!) Какие практические советы для production-использования `Kafka`?
 
-Сводный чек-лист по слоям. За каждой рекомендацией стоит уже разобранный механизм — связка `acks=all` + `min.insync.replicas=2` + `RF=3` для сохранности данных, manual commit для at-least-once, cooperative assignor против долгих rebalance, consumer lag как главный сигнал здоровья.
+> [!quiz-input]
+> ```text
+> Критичный топик, три брокера в разных зонах; до отказа все реплики в ISR.
+> Нужно сохранить уже подтверждённые записи и после потери одного брокера
+> продолжать запись после выбора лидера и обновления клиентских метаданных.
+> Условия: кворум контроллеров доступен, unclean election запрещён,
+> остальные брокеры здоровы. При потере необходимого числа копий допустим отказ.
+> Бюджет записи после переключения: p99 ≤ 200 мс на той же нагрузке.
+> ```
+
+При RF=3, min ISR=2 и `acks=all` запрос может успешно завершиться при ISR=3 и при ISR=2 после единичного отказа и смены лидера. При ISR=1 успешного подтверждения новой записи ожидать нельзя. После потери лидера безопасный преемник сохраняет реплицированный префикс. Задержку переключения и p99 записи измеряйте отдельно: настройки репликации сами по себе не дают гарантию 200 мс.
 
 **Конфигурация кластера:**
 - `replication.factor = 3`, `min.insync.replicas = 2`
-- Минимум 3 брокера (лучше нечётное число)
+- Три data broker нужны для размещения трёх разных копий. Число голосующих контроллеров планируют отдельно, исходя из требуемой устойчивости кворума.
 - Выделенные диски для Kafka log (не shared с OS)
 - Page cache — основной механизм производительности, выделяйте RAM
 
@@ -1181,12 +1424,12 @@ public void consume(OrderEvent event) {
 
 **Consumer:**
 - `enable.auto.commit=false` + manual commit после обработки
-- `CooperativeStickyAssignor` для минимизации rebalance
+- Для classic-группы оцените `CooperativeStickyAssignor` и согласуйте переход участников. Для `group.protocol=consumer` проверьте серверное назначение.
 - Настройте DLT для необрабатываемых сообщений
 - `max.poll.records` и `max.poll.interval.ms` под ваш SLA
 
 **Мониторинг:**
-- Consumer lag — главная метрика
+- Сопоставляйте lag группы с бюджетом обработки, отдельно наблюдайте состояние кластера и отсутствие метрик (Q37/Q50).
 - `UnderReplicatedPartitions` → алерт
 - Мониторьте JVM-метрики брокеров
 - Используйте [distributed tracing](../monitoring/observability-interview.md) с `spring-kafka` + `Micrometer`
@@ -1212,6 +1455,7 @@ sequenceDiagram
     participant C1 as Consumer 1
     participant C2 as Consumer 2
     participant GC as Group Coordinator
+    Note over C1,GC: group.protocol=classic, eager assignment
 
     C1->>GC: JoinGroup Request
     C2->>GC: JoinGroup Request
@@ -1239,6 +1483,7 @@ spring:
     consumer:
       group-id: my-group
       properties:
+        group.protocol: classic
         group.instance.id: "consumer-instance-1"  # уникальный статический ID
         session.timeout.ms: 60000   # даём больше времени на рестарт
 ```
@@ -1256,16 +1501,28 @@ spring:
 
 [Kafka 4.3 Consumer Rebalance Protocol](https://kafka.apache.org/43/operations/consumer-rebalance-protocol/), [Consumer Configs](https://kafka.apache.org/43/generated/consumer_config.html).
 
+Если статический участник превысил `max.poll.interval.ms`, он перестаёт отправлять heartbeats, а перераспределение ожидает истечения session timeout. Для сравнения проведите два рестарта с тем же ID одного участника при неизменной группе: раньше истечения session timeout и после него. Во втором случае назначение уже могло быть передано.
+
 ## Q46. (!) Что такое `Log Compaction` и как работает `__consumer_offsets`?
+
+> [!quiz-input]
+> ```text
+> Топик с cleanup.policy=compact. В одной партиции последовательно записаны:
+> offset 0: K1:v1
+> offset 1: K2:v1
+> offset 2: K1:v2
+> offset 3: K3:v1
+> offset 4: K2:v2
+> offset 5: K1:v3
+> Нет tombstones и других записей. Cleaner обработал все нужные сегменты.
+> Какие записи останутся и какие offsets будут у них при чтении?
+> ```
 
 **Log Compaction** — альтернативная политика очистки топика, при которой Kafka в фоне удаляет устаревшие версии ключей на подходящих сегментах. До прохода cleaner в логе может оставаться несколько версий. Это принципиально иной подход, чем `retention.ms`: обычное удаление выбрасывает старые сообщения по времени независимо от содержимого, а compaction смотрит на ключ. При политике `compact,delete` удаление сегментов по retention тоже действует, а tombstone может быть убран после `delete.retention.ms`. Благодаря этому compacted-топик превращается в «таблицу последних значений» — основа для current-state потоков и восстановления состояния.
 
 ```
-До compaction:
-[K1:v1] [K2:v1] [K1:v2] [K3:v1] [K2:v2] [K1:v3]
-
-После compaction:
-[K2:v2] [K3:v1] [K1:v3]
+До:    [0 K1:v1] [1 K2:v1] [2 K1:v2] [3 K3:v1] [4 K2:v2] [5 K1:v3]
+После:                                [3 K3:v1] [4 K2:v2] [5 K1:v3]
 ```
 
 **Настройка:**
@@ -1293,7 +1550,7 @@ kafka-console-producer.sh --bootstrap-server localhost:9092 --topic user-profile
 
 **`__consumer_offsets` топик:**
 
-Committed offsets хранятся не где-то отдельно, а в самой Kafka — во внутреннем топике `__consumer_offsets`. Это удачный пример того, как Kafka использует собственные механизмы: топик compacted, поэтому по каждой тройке `(group, topic, partition)` остаётся только актуальный offset, а нагрузку по группам распределяет хеширование `group_id` по 50 партициям.
+Committed offsets хранятся не где-то отдельно, а в самой Kafka – во внутреннем топике `__consumer_offsets`. Это удачный пример того, как Kafka использует собственные механизмы: топик compacted, поэтому по каждой тройке `(group, topic, partition)` остаётся только актуальный offset, а координаторы распределены по фактическому числу партиций внутреннего топика. `offsets.topic.num.partitions` по умолчанию равен 50.
 
 ```
 Topic: __consumer_offsets
@@ -1307,10 +1564,10 @@ Cleanup policy: compact
 **Как Kafka определяет партицию для группы:**
 
 ```
-partition = hash(group_id) % 50
+partition = Utils.abs(groupId.hashCode()) % numPartitions
 ```
 
-Coordinator брокер — тот, кто является лидером соответствующей партиции `__consumer_offsets`.
+Координатор группы работает на брокере-лидере соответствующей партиции `__consumer_offsets`. Здесь `Utils.abs` из Kafka 4.3 преобразует `Integer.MIN_VALUE` в 0. Обычный остаток от отрицательного Java-хеша мог бы дать отрицательный индекс. [GroupCoordinatorService 4.3.0](https://github.com/apache/kafka/blob/4.3.0/group-coordinator/src/main/java/org/apache/kafka/coordinator/group/GroupCoordinatorService.java#L399).
 
 ```bash
 # Просмотр committed offsets напрямую
@@ -1326,9 +1583,20 @@ kafka-consumer-groups.sh \
 
 **Compaction для `__consumer_offsets`:** новый commit добавляет запись. Cleaner позже может убрать старые версии ключа. Compaction сохраняет состояние, а история всех коммитов не гарантируется. [Log Compaction](https://kafka.apache.org/43/design/design/#log_compaction).
 
+Cleaner сохраняет порядок и не перенумеровывает позиции. Истечение сохранённой позиции группы по правилам `offsets.retention.minutes` представляет отдельное удаление. Если позиции больше нет, при обычном возобновлении используется `auto.offset.reset`. В повторе для исходного топика добавьте в offset 6 tombstone K2. После полной очистки прежних записей и истечения хранения tombstone состояние читается из K3 и K1 на прежних offsets 3 и 5.
+
 ## Q47. Как `Schema Registry` хранит схемы и обеспечивает совместимость?
 
-`Schema Registry` (Confluent) — централизованное хранилище схем сообщений, обеспечивающее контрактную совместимость между producer'ами и consumer'ами. Ключевая идея экономии: в сам топик пишется не полная схема, а лишь её короткий `schema_id`; полное определение лежит в Registry и подтягивается по id. Producer регистрирует схему и получает id, consumer по этому id запрашивает схему и десериализует данные.
+> [!quiz-input]
+> ```text
+> Confluent Schema Registry, Avro, формат с ID схемы в префиксе payload.
+> Первые пять байт значения: 00 00 00 00 11 (hex).
+> В subject orders-value версия 4 имеет schema ID 17, версия 5 имеет ID 24.
+> Consumer использует последнюю reader schema, если версии совместимы.
+> Определите writer schema для записи и что нужно для её чтения.
+> ```
+
+`Schema Registry` (Confluent) – централизованное хранилище схем сообщений, обеспечивающее контрактную совместимость между producer'ами и consumer'ами. В классическом формате сериализатор пишет в значение ID схемы, а определение схемы хранится в Registry. В Confluent Platform 8.1.1 также доступен формат с GUID схемы в заголовке сообщения; упражнение выше относится к payload prefix. Producer регистрирует схему и получает id, consumer по этому id запрашивает схему и десериализует данные.
 
 **Архитектура:**
 
@@ -1346,19 +1614,24 @@ graph LR
 **Формат сообщения с Avro:**
 
 ```
-Bytes: [0x00][schema_id 4 bytes][avro encoded payload]
+Bytes: [0x00][schema_id 4 bytes, big-endian][avro encoded payload]
 ```
 
 **Регистрация схемы:**
 
-```java
-// Maven: confluent avro-serializer
+Пример Confluent Platform 8.4.0: для Maven добавьте репозиторий `https://packages.confluent.io/maven/` и зависимость.
+
+```xml
 <dependency>
     <groupId>io.confluent</groupId>
     <artifactId>kafka-avro-serializer</artifactId>
+    <version>8.4.0</version>
 </dependency>
+```
 
-// application.yml
+Для `GenericRecord` настройте `application.yml`:
+
+```yaml
 spring:
   kafka:
     producer:
@@ -1368,7 +1641,7 @@ spring:
       value-deserializer: io.confluent.kafka.serializers.KafkaAvroDeserializer
     properties:
       schema.registry.url: http://schema-registry:8081
-      specific.avro.reader: true
+      specific.avro.reader: false
 ```
 
 **Уровни совместимости:**
@@ -1387,10 +1660,15 @@ curl -X PUT http://schema-registry:8081/config/orders-value \
   -H "Content-Type: application/json" \
   -d '{"compatibility": "BACKWARD"}'
 
+# Сначала поместить старую схему в пустой учебный subject orders-value.
+curl -f -X POST http://schema-registry:8081/subjects/orders-value/versions \
+  -H "Content-Type: application/json" \
+  -d '{"schema":"{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"string\"}]}"}'
+
 # Проверить совместимость перед деплоем
 curl -X POST http://schema-registry:8081/compatibility/subjects/orders-value/versions/latest \
   -H "Content-Type: application/json" \
-  -d '{"schema": "{\"type\":\"record\",\"name\":\"Order\",...}"}'
+  -d '{"schema":"{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"string\"},{\"name\":\"region\",\"type\":\"string\",\"default\":\"unknown\"}]}"}'
 ```
 
 **Именование субъектов:**
@@ -1398,7 +1676,18 @@ curl -X POST http://schema-registry:8081/compatibility/subjects/orders-value/ver
 - `RecordNameStrategy`: по имени Avro record
 - `TopicRecordNameStrategy`: `<topic>-<record_name>`
 
+Первые пять байт дают ID 17, поэтому writer schema берётся по этому ID и соответствует версии 4 в примере. Версия subject и schema ID обозначают разные вещи. Для приведённого REST-примера на новом subject ответ проверки содержит `is_compatible: true`. Удалите default у `region` и повторите запрос: новый Avro reader не сможет восстановить обязательное поле старого payload. [Confluent wire formats](https://docs.confluent.io/platform/8.1/schema-registry/fundamentals/serdes-develop/index.html) · [Schema evolution](https://docs.confluent.io/platform/8.4/schema-registry/fundamentals/schema-evolution.html).
+
 ## Q48. (!) Как реализовать `Exactly-Once` с помощью транзакций `Kafka` и `idempotent producer`?
+
+> [!quiz-input]
+> ```text
+> Обычная consumer group без auto-commit и отдельных коммитов.
+> Вход P0:42, сохранённая позиция 42. Одна попытка записывает результат
+> в выходной топик и добавляет в транзакцию позицию 43.
+> Сопоставьте подтверждённые commit и abort, а также таймаут при commit.
+> Наблюдения: выход с read_committed, сохранённая позиция, эффект во внешней БД.
+> ```
 
 Это практический разбор Q23. Exactly-once собирается слоями: идемпотентный producer убирает дубликаты внутри одной партиции, транзакции делают атомарной запись в несколько партиций вместе с коммитом offset, а `read_committed` на стороне consumer прячет неподтверждённые записи. Каждый слой добавляет небольшой overhead — это и есть плата за самую строгую гарантию.
 
@@ -1408,7 +1697,7 @@ curl -X POST http://schema-registry:8081/compatibility/subjects/orders-value/ver
 |---------|-------------|------|
 | At-most-once | Коммит позиции до обработки без повторной обработки | Потеря эффекта при сбое после коммита |
 | At-least-once | `acks=all`, manual commit | Дубликаты |
-| Exactly-once | Транзакции + `enable.idempotence` | Overhead |
+| Exactly-once для Kafka → Kafka | Транзакция с выходом и позицией плюс чтение выхода с `read_committed` | Прикладной обработчик может повториться. Внешний эффект защищается отдельно. |
 
 **Idempotent Producer:**
 
@@ -1421,34 +1710,51 @@ spring:
         max.in.flight.requests.per.connection: 5  # до 5 in-flight
 ```
 
-Брокер присваивает Producer `PID` (Producer ID) и `sequence number`. Дублированные записи с одинаковым PID+sequence отвергаются.
+Producer получает `PID` и использует последовательные номера в партиции; брокер распознаёт повтор того же батча в рамках producer ID и эпохи. Независимые вызовы `send` с теми же данными могут дать две записи.
 
 **Транзакционный Producer (Exactly-Once Semantics):**
 
 ```java
-// Конфигурация
-props.put(ProducerConfig.TRANSACTIONAL_ID_CONFIG, "my-transactional-id");
-props.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, true);
-
-KafkaProducer<String, String> producer = new KafkaProducer<>(props);
-producer.initTransactions();
-
-try {
+// Java Kafka client 4.3. Producer и consumer внутри try-with-resources.
+// Consumer: enable.auto.commit=false, isolation.level=read_committed.
+// Producer: transactional.id уникален среди живых экземпляров,
+// стабилен для логического экземпляра при замене; вызван initTransactions().
+static void writeResult(
+        Producer<String, String> producer, Consumer<?, ?> consumer,
+        ProducerRecord<String, String> output, TopicPartition input,
+        long nextOffset, boolean abortBeforeCommit) {
     producer.beginTransaction();
+    producer.send(output);
+    producer.sendOffsetsToTransaction(
+        Map.of(input, new OffsetAndMetadata(nextOffset)), consumer.groupMetadata());
 
-    // Читаем из одного топика, пишем в другой (consume-transform-produce)
-    producer.send(new ProducerRecord<>("output-topic", key, processedValue));
+    if (abortBeforeCommit) {
+        finish(producer::abortTransaction);
+        // Закрываем оба клиента на уровне вызывающего цикла.
+        // Новый consumer получит назначение и начнёт с сохранённых позиций.
+        return;
+    }
+    finish(producer::commitTransaction);
+}
 
-    // Commit offsets как часть транзакции
-    producer.sendOffsetsToTransaction(nextOffsets, consumerGroupMetadata); // позиции возобновления
-
-    producer.commitTransaction();
-} catch (ProducerFencedException | OutOfOrderSequenceException e) {
-    producer.close(); // non-recoverable
-} catch (KafkaException e) {
-    producer.abortTransaction();
+static void finish(Runnable operation) {
+    try {
+        operation.run();
+    } catch (org.apache.kafka.common.errors.TimeoutException firstTimeout) {
+        operation.run(); // одна повторная попытка той же операции
+    }
 }
 ```
+
+`abortBeforeCommit` задаёт учебный прогон с заранее выбранным abort. Вызывающий код запускает одну попытку для входа 42 и закрывает producer и consumer при возврате этого прогона или при исключении. При успешном commit живой consumer может продолжить со следующего пакета. При втором таймауте или прерывании итог всё ещё неизвестен, поэтому управление выходит из цикла. При fencing старый producer тоже закрывается. Для полного рабочего цикла отдельно классифицируйте сбои подготовки. Например, подтверждённый отказ присоединить позицию из-за потери владения требует разрешить транзакцию и обновить назначение. Обобщать это на исключения после попытки commit нельзя.
+
+После подтверждённого abort, если хотите оставить тот же consumer, сначала обработайте смену назначения. На всё ещё назначенных партициях восстановите сохранённую позицию (в примере `seek(P0, 42)` при действующем назначении P0). Для новых или ещё не коммитившихся партиций примените их штатную политику начальной позиции. Без этого следующий commit способен закрыть вход раньше повторной обработки. При неопределённом результате закрытие producer не доказывает abort. При замене логического экземпляра разрешите прежнюю транзакцию через `initTransactions()` с тем же `transactional.id` до запуска следующего цикла и получите заново сохранённые offsets под актуальным назначением.
+
+| Итог операции | Видимость этой попытки под read_committed | Позиция возобновления в сценарии |
+|---|---|---|
+| Commit подтверждён | Выход становится доступен после продвижения LSO | 43 |
+| Abort подтверждён | Выход попытки отфильтрован | 42, обработчик может выполнить запись повторно |
+| Timeout при commit | До разрешения возможны оба итога | Проверить сохранённое после разрешения. Сохранённая позиция и выход связаны одним итогом транзакции. |
 
 **Consumer-side: читать только committed:**
 
@@ -1467,12 +1773,24 @@ spring:
   kafka:
     streams:
       properties:
-        processing.guarantee: exactly_once_v2  # Kafka 2.5+
+        processing.guarantee: exactly_once_v2
 ```
 
 В режиме `exactly_once_v2` Kafka Streams использует транзакционного producer-а на stream thread. Одна транзакция может охватывать несколько tasks этого потока. Гарантия охватывает Kafka-offset, выходные записи и changelog состояния. Пользовательский callback после сбоя может выполниться повторно; внешние эффекты требуют отдельной защиты. [Kafka Streams Configs](https://kafka.apache.org/43/streams/developer-guide/config-streams/), [Spring Kafka EOS](https://docs.spring.io/spring-kafka/reference/kafka/exactly-once.html).
 
+Имя `exactly_once_v2` появилось в Kafka Streams 3.0. Streams 2.6–2.8 использовал имя `exactly_once_beta`. Исторический минимум брокера для EOS v2 был 2.5; при выборе современного клиента дополнительно проверяйте поддерживаемую матрицу версий. [Streams Upgrade Guide](https://kafka.apache.org/44/streams/upgrade-guide/) · [KafkaProducer 4.3](https://kafka.apache.org/43/javadoc/org/apache/kafka/clients/producer/KafkaProducer.html#commitTransaction()).
+
 ## Q49. Что такое `Kafka Streams State Store` и как реализовать `stateful`-обработку?
+
+> [!quiz-input]
+> ```text
+> Одна топология Kafka Streams, два экземпляра с общим application.id.
+> Store orders-by-category-store журналируется и хранит String → Long.
+> Ключ books принадлежал X со счётчиком 7; toys сейчас принадлежит Y.
+> После передачи task с books на Y запрос приходит до окончания восстановления,
+> затем после восстановления и обработки одного нового заказа books.
+> Сравните запросы к X и Y и значения, которые можно вернуть вызывающему.
+> ```
 
 **State Store** — локальное хранилище (RocksDB или in-memory) при экземпляре Kafka Streams, в котором живёт состояние между сообщениями. Оно нужно любой stateful-операции: чтобы посчитать агрегат, сделать join или окно, приложению надо где-то держать промежуточный результат. Главный вопрос — что будет с этим состоянием при падении инстанса; ответ Kafka Streams в том, что store с включённым журналированием восстанавливается из changelog. Некоторые топологии могут переиспользовать источник; если logging отключён, эта гарантия для store пропадает.
 
@@ -1489,50 +1807,78 @@ spring:
 **Пример: подсчёт заказов по категории (aggregation):**
 
 ```java
+// Spring Kafka 3.3 с Jackson 2, Kafka Streams 3.9.
+// Order содержит getCategory(), вход не содержит tombstones.
 @Bean
-public KStream<String, Order> orderStream(StreamsBuilder builder) {
-    // Читаем из топика
-    KStream<String, Order> orders = builder.stream("orders");
+KStream<String, Order> orderStream(StreamsBuilder builder) {
+    Serde<Order> orderSerde = new JsonSerde<>(Order.class);
+    KStream<String, Order> orders =
+        builder.stream("orders", Consumed.with(Serdes.String(), orderSerde));
 
-    // Группируем по категории и считаем
-    KTable<String, Long> ordersByCategory = orders
-        .groupBy((key, order) -> order.getCategory())
-        .count(Materialized.as("orders-by-category-store"));
-
-    // Интерактивный запрос к State Store (из другого потока/REST)
-    ordersByCategory.toStream().to("orders-count-output");
-
+    orders.filter((id, order) -> order.getCategory() != null)
+        .groupBy((id, order) -> order.getCategory(), Grouped.with(Serdes.String(), orderSerde))
+        .count(Materialized.<String, Long, KeyValueStore<Bytes, byte[]>>
+               as("orders-by-category-store")
+               .withKeySerde(Serdes.String())
+               .withValueSerde(Serdes.Long()))
+        .toStream()
+        .to("orders-count-output", Produced.with(Serdes.String(), Serdes.Long()));
     return orders;
 }
 
-// REST endpoint для interactive query
-@RestController
-public class StateQueryController {
-    @Autowired
-    private KafkaStreams kafkaStreams;
+// У каждого экземпляра задан spring.kafka.streams.properties.application.server.
+// localHost совпадает с его HostInfo в конфигурации Streams.
+// Единственная фабрика передаётся Spring через конструктор контроллера.
+ResponseEntity<Long> readCount(StreamsBuilderFactoryBean factory, HostInfo localHost,
+                               String category) {
+    KafkaStreams streams = factory.getKafkaStreams();
+    if (streams == null || streams.state() != KafkaStreams.State.RUNNING) {
+        return ResponseEntity.status(503).build();
+    }
 
-    @GetMapping("/count/{category}")
-    public Long getCategoryCount(@PathVariable String category) {
-        ReadOnlyKeyValueStore<String, Long> store =
-            kafkaStreams.store(
-                StoreQueryParameters.fromNameAndType(
-                    "orders-by-category-store",
-                    QueryableStoreTypes.keyValueStore()
-                )
-            );
-        return store.get(category);
+    String name = "orders-by-category-store";
+    try {
+        var metadata = streams.queryMetadataForKey(name, category, new StringSerializer());
+        if (metadata == null || metadata.equals(KeyQueryMetadata.NOT_AVAILABLE)) {
+            return ResponseEntity.status(503).build();
+        }
+        var owner = metadata.activeHost();
+        if (owner.port() < 0) {
+            return ResponseEntity.status(503).build();
+        }
+        if (!localHost.equals(owner)) {
+            // Учебная HTTP-маршрутизация между доверенными адресами экземпляров.
+            URI target = UriComponentsBuilder.newInstance()
+                .scheme("http").host(owner.host()).port(owner.port())
+                .pathSegment("count", "{category}").encode().buildAndExpand(category).toUri();
+            return ResponseEntity.status(307).location(target).build();
+        }
+        var store = streams.store(
+            StoreQueryParameters.fromNameAndType(
+                name, QueryableStoreTypes.<String, Long>keyValueStore())
+                .withPartition(metadata.partition()));
+        Long count = store.get(category);
+        return count == null ? ResponseEntity.notFound().build() : ResponseEntity.ok(count);
+    } catch (InvalidStateStoreException temporarilyUnavailable) {
+        return ResponseEntity.status(503).build();
     }
 }
 ```
 
-**Windowed Aggregation:**
+В показанном случае запрос локального ключа может вернуть 7 только после восстановления. Запрос к X за ключом, уже принадлежащим Y, направляется к Y по метаданным. Если метаданные или store ещё не готовы, ответ 503 сохраняет различие между недоступностью и отсутствующим ключом. При явно устаревшем назначении перечитайте метаданные и ограничьте число повторов. После восстановления из changelog и завершения обработки нового заказа счётчик `books` равен 8. `toys` проверяется по своему назначению на Y.
+
+Вызов использует `StreamsBuilderFactoryBean.getKafkaStreams()` из конфигурации Q32. Spring Kafka сам создаёт внутри фабрики объект `KafkaStreams`. Приложение должно привязать `readCount` к GET `/count/{category}` на каждом адресе из `application.server`. Для Spring Kafka 4.1 с Jackson 3 используйте `JacksonJsonSerde` вместо `JsonSerde`.
+
+**Windowed Aggregation.** Следующий фрагмент использует те же `orders` и `orderSerde` из метода выше.
 
 ```java
 // Неперекрывающиеся (tumbling) окна по 5 минут, без grace-периода
 KTable<Windowed<String>, Long> windowedCounts = orders
-    .groupBy((k, v) -> v.getCategory())
+    .filter((k, v) -> v.getCategory() != null)
+    .groupBy((k, v) -> v.getCategory(), Grouped.with(Serdes.String(), orderSerde))
     .windowedBy(TimeWindows.ofSizeWithNoGrace(Duration.ofMinutes(5)))
-    .count(Materialized.as("windowed-orders-store"));
+    .count(Materialized.<String, Long, WindowStore<Bytes, byte[]>>
+           as("windowed-orders-store").withKeySerde(Serdes.String()).withValueSerde(Serdes.Long()));
 ```
 
 **Standby Replicas:** для High Availability State Store реплицируется на другие экземпляры:
@@ -1549,83 +1895,111 @@ Interactive Queries обращаются к локально доступным 
 
 ## Q50. Как организовать мониторинг `__consumer_offsets` и `Consumer Lag` алертинг?
 
-**Lag группы** — разность между выбранным end offset и committed offset группы. Это расстояние в пространстве offset, а не точный размер очереди сообщений. Грамотный мониторинг строится в два шага: сначала надёжно вычислить lag (через CLI, `AdminClient` или Micrometer-метрики), затем повесить на него алерт с порогами и временем срабатывания (`for`), чтобы реагировать на устойчивое отставание, а не на разовые всплески.
+> [!quiz-input]
+> ```text
+> Группа my-group, обычное назначение партиций. Обе партиции orders
+> включены в ожидаемый набор, независимо от наличия коммита.
+> Изоляция read_uncommitted, end означает HW. Снимок относится к одному моменту.
+> P0: end=150, сохранено 120, позиция клиента после poll=148.
+> P1: end=150, у группы ещё нет коммита.
+> Как представить состояние каждой партиции и на чём строить алерт группы?
+> ```
 
-**Инструменты мониторинга:**
+Групповой lag равен разности между выбранной границей чтения и сохранённой позицией группы. Единица измерения: позиции offset в одной партиции. Пропуски после compaction, управляющие записи и видимость транзакций не позволяют трактовать разность как точное число сообщений.
 
 ```bash
-# 1. kafka-consumer-groups.sh (базовый)
-kafka-consumer-groups.sh \
-  --bootstrap-server kafka:9092 \
-  --group my-group \
-  --describe
-
-# 2. Программный мониторинг через AdminClient
-AdminClient admin = AdminClient.create(props);
-Map<TopicPartition, OffsetAndMetadata> offsets =
-    admin.listConsumerGroupOffsets("my-group")
-         .partitionsToOffsetAndMetadata().get();
-
-// Получить end offsets через ListOffsets; уровень изоляции влияет на границу
-Map<TopicPartition, Long> endOffsets =
-    admin.listOffsets(offsets.keySet().stream()
-        .collect(Collectors.toMap(tp -> tp, tp -> OffsetSpec.latest())))
-    .all().get()
-    .entrySet().stream()
-    .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().offset()));
-
-// Lag = end - committed
-offsets.forEach((tp, meta) -> {
-    long lag = endOffsets.get(tp) - meta.offset();
-    System.out.printf("Partition %s: lag=%d%n", tp, lag);
-});
+kafka-consumer-groups.sh --bootstrap-server kafka:9092 --group my-group --describe
 ```
 
-**Micrometer + Spring Kafka метрики:**
+Для регулярного сбора начните с ожидаемого инвентаря `group/topic/partition`. Постройте его из заявленных подписок и метаданных топиков. Он должен включать партиции, которым группа ещё не сохранила позицию. Источник метрик выбирает одну семантику границы. Ниже `READ_UNCOMMITTED` даёт HW, а при выборе `READ_COMMITTED` используется LSO. Локальный LEO отдельной реплики представляет другую границу.
 
-```yaml
-management:
-  metrics:
-    tags:
-      application: my-service
+```java
+record LagSample(String status, Long offsets, long observedAtSeconds) {}
+
+static Map<TopicPartition, LagSample> groupLag(
+        Admin admin, String group, Set<TopicPartition> expected)
+        throws InterruptedException {
+    if (expected.isEmpty()) {
+        return Map.of();
+    }
+
+    Map<TopicPartition, LagSample> samples = new LinkedHashMap<>();
+    long started = Instant.now().getEpochSecond();
+    try {
+        var spec = new ListConsumerGroupOffsetsSpec()
+            .topicPartitions(List.copyOf(expected));
+        var committedFuture = admin.listConsumerGroupOffsets(Map.of(group, spec))
+            .partitionsToOffsetAndMetadata(group);
+        Map<TopicPartition, OffsetSpec> requests = new LinkedHashMap<>();
+        expected.forEach(tp -> requests.put(tp, OffsetSpec.latest()));
+        var boundaries = admin.listOffsets(requests,
+            new ListOffsetsOptions(IsolationLevel.READ_UNCOMMITTED));
+
+        var committed = committedFuture.get(3, TimeUnit.SECONDS);
+        for (TopicPartition tp : expected) {
+            try {
+                long end = boundaries.partitionResult(tp).get(3, TimeUnit.SECONDS).offset();
+                OffsetAndMetadata saved = committed.get(tp);
+                samples.put(tp, classify(end, saved, started));
+            } catch (ExecutionException | java.util.concurrent.TimeoutException e) {
+                samples.put(tp, new LagSample("error", null, started));
+            }
+        }
+    } catch (ExecutionException | java.util.concurrent.TimeoutException e) {
+        expected.forEach(tp -> samples.put(tp, new LagSample("error", null, started)));
+    }
+    return samples;
+}
+
+static LagSample classify(long end, OffsetAndMetadata saved, long started) {
+    if (saved == null) {
+        return new LagSample("missing_commit", null, started);
+    }
+    if (end < 0 || end < saved.offset()) {
+        return new LagSample("inconsistent", null, started);
+    }
+    return new LagSample("ok", end - saved.offset(), started);
+}
 ```
 
-Метрики доступны автоматически:
-- `kafka.consumer.fetch.manager.records.lag` — текущий lag по позиции fetch, независимо от сохранённого коммита группы
-- `kafka.consumer.fetch.manager.records.lag.max` — максимальный клиентский lag; это отдельный сигнал, а не замена lag группы
-- `kafka.producer.record.send.rate` — скорость отправки
+В production снимок ограничивают общим дедлайном. Здесь время начала выборки метит примерный возраст раздельных запросов, а `get` ограничивает ожидание каждого результата. End и commit берутся разными запросами. Расхождение из-за нового commit, сброса позиции или усечения лога требует пересъёма и диагностики. Если нужен контроль отставания за пределами retention, дополнительно сравнивайте commit с текущим началом журнала.
 
-**Алертинг (пример для Victoria Metrics / Prometheus):**
+Для примера Q36 HW=150, commit=120 и позиция после poll=148 дают lag группы 30 и клиентский lag 2. При остановке клиента его `records-lag-max` может исчезнуть, хотя прогресс группы не изменился и HW растёт. Для партиции без commit публикуется `missing_commit`.
+
+**Контракт экспортёра для Prometheus.** Все метрики ниже используют один ряд на `group/topic/partition` в пределах одного кластера:
+- `kafka_group_partition_expected{group,topic,partition}=1` из независимого инвентаря. Инвентарь сохраняется и при поломке коллектора.
+- `kafka_group_partition_status{group,topic,partition,status}=1` для одного текущего статуса, `kafka_group_partition_observed_timestamp_seconds{group,topic,partition}` берётся из снимка. При каждом обновлении заменяйте прежний набор статусов.
+- `kafka_group_partition_lag_offsets{group,topic,partition}` публикуется только при `ok`. Для `missing_commit`, `error` и `inconsistent` не публикуйте значение lag. Ноль остаётся измерением при действительных равных позициях.
 
 ```yaml
-# PrometheusRule / alertmanager rule
 groups:
-  - name: kafka-consumer-lag
+  - name: kafka-group-lag
     rules:
-      - alert: KafkaConsumerHighLag
-        expr: kafka_consumer_fetch_manager_records_lag_max > 10000
+      - alert: KafkaGroupLagHigh
+        expr: |
+          (kafka_group_partition_lag_offsets > 10000)
+            and on (group, topic, partition)
+            (time() - kafka_group_partition_observed_timestamp_seconds < 120)
         for: 5m
-        labels:
-          severity: warning
         annotations:
-          summary: "Consumer lag высокий ({{ $value }} messages)"
-
-      - alert: KafkaConsumerCriticalLag
-        expr: kafka_consumer_fetch_manager_records_lag_max > 100000
+          summary: 'Группа {{ $labels.group }} отстаёт на {{ $value }} позиций'
+      - alert: KafkaGroupLagObservationMissingOrStale
+        expr: |
+          (kafka_group_partition_expected == 1)
+            unless on (group, topic, partition)
+            (time() - kafka_group_partition_observed_timestamp_seconds < 120)
         for: 2m
-        labels:
-          severity: critical
+      - alert: KafkaGroupLagUnavailable
+        expr: |
+          (kafka_group_partition_status{status=~"missing_commit|error|inconsistent"} == 1)
+            and on (group, topic, partition)
+            (time() - kafka_group_partition_observed_timestamp_seconds < 120)
+        for: 5m
 ```
 
-**AKHQ** — веб-интерфейс для просмотра лага в реальном времени: `http://akhq.<stand>.detmir-infra.ru`
+Порог 10000 позиций и времена здесь учебные. Выберите их под бюджет обработки. В многокластерном мониторинге добавьте метку `cluster` в идентичность всех рядов и во все `on`. Отдельно наблюдайте доступность самого инвентаря. Для диагностики используйте клиентский JMX `consumer-fetch-manager-metrics` или его экспорт через Micrometer при подключённом binder. Для просмотра позиций группы подходит интерфейс AKHQ. Сохранённую позицию группы берите из Admin API или экспортёра, который читает эти позиции.
 
-**Причины роста лага:**
-1. Consumer слишком медленно обрабатывает — увеличьте параллелизм (больше partition + consumer-инстансов)
-2. `max.poll.records` слишком велик — уменьшите или оптимизируйте обработку
-3. Downstream-зависимость (БД, внешний API) — circuit breaker, async processing
-4. GC паузы в JVM — настройка heap и GC-алгоритма
-
-Для сопоставления метрик проверьте, какая исключающая граница используется: LEO у реплики, HW для `read_uncommitted` или LSO для `read_committed`. В `ListOffsetsOptions` можно задать `IsolationLevel.READ_COMMITTED` для LSO. Если у группы нет committed offset, показывайте состояние отдельно. Пропуски после compaction и служебные или отменённые записи делают разницу offset приблизительной мерой прикладного отставания. [KafkaConsumer 4.3](https://kafka.apache.org/43/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html), [ListOffsetsOptions](https://kafka.apache.org/43/javadoc/org/apache/kafka/clients/admin/ListOffsetsOptions.html).
+[Kafka 4.3 Consumer](https://kafka.apache.org/43/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html) · [ListConsumerGroupOffsetsResult](https://kafka.apache.org/43/javadoc/org/apache/kafka/clients/admin/ListConsumerGroupOffsetsResult.html) · [ListOffsetsOptions](https://kafka.apache.org/43/javadoc/org/apache/kafka/clients/admin/ListOffsetsOptions.html) · [Kafka Monitoring](https://kafka.apache.org/43/operations/monitoring/).
 
 ---
 
