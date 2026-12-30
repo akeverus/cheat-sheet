@@ -62,7 +62,7 @@ public class AttemptRepository {
     }
 
     /**
-     * Была ли уже хоть одна попытка по вопросу (для {@code is_first_attempt}).
+     * Была ли уже хоть одна попытка по вопросу, включая самооценку.
      */
     public boolean existsByQuestionId(long questionId) {
         Long count = jdbcTemplate.queryForObject(
@@ -134,18 +134,18 @@ public class AttemptRepository {
         }
     }
 
-    /** Первый ответ после достаточной паузы по каждому вопросу за всю историю владельца. */
+    /** Самооценка прерывает паузу, но в точность входят только проверенные ответы. */
     public ReviewCounts firstDelayedReviews(long pauseSeconds) {
         return jdbcTemplate.queryForObject("""
                 WITH answers AS (
                     SELECT question_id, id, outcome, created_at,
                            LAG(created_at) OVER (PARTITION BY question_id ORDER BY created_at, id) AS previous_at
                     FROM attempt
-                    WHERE owner_key = ? AND outcome IN ('CORRECT', 'WRONG', 'UNKNOWN')
+                    WHERE owner_key = ? AND outcome IN ('CORRECT', 'WRONG', 'UNKNOWN', 'SELF_ASSESSED')
                 ), delayed AS (
                     SELECT outcome, ROW_NUMBER() OVER (PARTITION BY question_id ORDER BY created_at, id) AS position_in_question
                     FROM answers
-                    WHERE created_at - previous_at >= ?
+                    WHERE outcome <> 'SELF_ASSESSED' AND created_at - previous_at >= ?
                 )
                 SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE outcome = 'CORRECT') AS correct
                 FROM delayed
@@ -164,7 +164,8 @@ public class AttemptRepository {
                         + "is_first_attempt, response_time_ms, memory_grade, session_token, "
                         + "idempotency_key, opened_content_block_ids, created_at) "
                         + "VALUES (?, ?, ?, ?, ?, "
-                        + "(SELECT COUNT(*) = 0 FROM attempt WHERE question_id = ? AND owner_key = ?), "
+                        + "(? AND NOT EXISTS (SELECT 1 FROM attempt WHERE question_id = ? AND owner_key = ? "
+                        + "AND is_first_attempt)), "
                         + "?, ?, ?, ?, ?, ?) RETURNING id",
                 Long.class,
                 owner,
@@ -172,6 +173,7 @@ public class AttemptRepository {
                 attempt.questionRevisionId(),
                 attempt.selectedOptionId(),
                 attempt.outcome().name(),
+                attempt.outcome() != AttemptOutcome.SELF_ASSESSED && attempt.outcome() != AttemptOutcome.SKIP,
                 attempt.questionId(),
                 owner,
                 attempt.responseTimeMs(),
@@ -211,7 +213,7 @@ public class AttemptRepository {
                         "COUNT(*) AS attempts_total, " +
                         "COALESCE(SUM(CASE WHEN outcome = 'CORRECT' THEN 1 ELSE 0 END), 0) AS attempts_correct, " +
                         "COALESCE(SUM(CASE WHEN outcome IN ('WRONG', 'UNKNOWN') THEN 1 ELSE 0 END), 0) AS attempts_incorrect, " +
-                        "COALESCE(SUM(CASE WHEN is_first_attempt THEN 1 ELSE 0 END), 0) AS first_total, " +
+                        "COUNT(*) FILTER (WHERE is_first_attempt AND outcome IN ('CORRECT','WRONG','UNKNOWN')) AS first_total, " +
                         "COALESCE(SUM(CASE WHEN is_first_attempt AND outcome = 'CORRECT' THEN 1 ELSE 0 END), 0) AS first_correct, " +
                         "COALESCE(SUM(CASE WHEN NOT is_first_attempt AND outcome IN ('CORRECT','WRONG','UNKNOWN') AND created_at >= ? THEN 1 ELSE 0 END), 0) AS rev7_total, " +
                         "COALESCE(SUM(CASE WHEN NOT is_first_attempt AND outcome = 'CORRECT' AND created_at >= ? THEN 1 ELSE 0 END), 0) AS rev7_correct, " +

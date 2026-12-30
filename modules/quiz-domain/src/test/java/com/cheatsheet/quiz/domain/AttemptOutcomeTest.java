@@ -34,14 +34,14 @@ class AttemptOutcomeTest {
     }
 
     @Test
-    void enumHasExactlyTheFourPersistedValues() {
-        // Набор — контракт БД (TEXT). Изменение состава требует миграции старых строк.
+    void enumContainsAllPersistedValues() {
         assertThat(AttemptOutcome.values())
                 .containsExactly(
                         AttemptOutcome.CORRECT,
                         AttemptOutcome.WRONG,
                         AttemptOutcome.UNKNOWN,
-                        AttemptOutcome.SKIP);
+                        AttemptOutcome.SKIP,
+                        AttemptOutcome.SELF_ASSESSED);
     }
 
     @Test
@@ -55,6 +55,7 @@ class AttemptOutcomeTest {
         assertThat(AttemptOutcome.valueOf("WRONG")).isSameAs(AttemptOutcome.WRONG);
         assertThat(AttemptOutcome.valueOf("UNKNOWN")).isSameAs(AttemptOutcome.UNKNOWN);
         assertThat(AttemptOutcome.valueOf("SKIP")).isSameAs(AttemptOutcome.SKIP);
+        assertThat(AttemptOutcome.valueOf("SELF_ASSESSED")).isSameAs(AttemptOutcome.SELF_ASSESSED);
     }
 
     @Test

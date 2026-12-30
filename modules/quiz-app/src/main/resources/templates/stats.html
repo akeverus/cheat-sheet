@@ -75,16 +75,12 @@
 <section class="dashboard-grid" th:if="${metrics != null}"
          aria-label="Ключевые метрики обучения">
     <article class="card metric accent">
-        <span class="eyebrow">Точность всех попыток</span>
+        <span class="eyebrow">Точность всех проверенных ответов</span>
         <div class="metric-value"
              th:text="${metrics.hasOverallAccuracy()} ? ${#numbers.formatDecimal(metrics.overallAccuracy, 1, 1)} + '%' : '—'">—</div>
-        <!--/* Не «(без пропусков)»: в словаре пользователя «пропуск» — кнопка
-             «Не знаю», а она пишет UNKNOWN, который СЧИТАЕТСЯ ошибкой. Исключается
-             из знаменателя только outcome SKIP — мёртвая ветвь enum, её не пишет
-             ни один обработчик. Подпись называет живое правило, а не мёртвое. */-->
         <span class="muted tiny"
-              th:with="nonSkip=${metrics.attemptsCorrect + metrics.attemptsIncorrect}"
-              th:text="${metrics.attemptsCorrect} + ' верных попыток из ' + ${nonSkip} + ' · «не знаю» — ошибка'">0 верных попыток из 0</span>
+              th:with="checked=${metrics.attemptsCorrect + metrics.attemptsIncorrect}"
+              th:text="|${metrics.attemptsCorrect} из ${checked} верно. Считаем «не знаю» ошибкой. Самооценки исключены.|"></span>
     </article>
     <!--/* Тон плитки считается по ТОМУ ЖЕ округлённому числу, которое она печатает.
          Раньше класс `good` стоял безусловно, и на пустом прогрессе «0%» светилось
@@ -739,7 +735,7 @@
              aria-labelledby="learning-detail-title">
         <div class="learning-metrics-head">
             <h2 id="learning-detail-title">Охват и точность ответов</h2>
-            <p>Каждый вопрос входит в охват один раз. В общей точности учитываются все ответы, включая повторы.</p>
+            <p>Каждый вопрос входит в охват один раз. Самооценки входят в охват и число попыток. Точность считаем по проверенным ответам.</p>
         </div>
         <!--/* Проценты БЕЗ пробела перед «%» («36,6%»), а не «36,6 %». Единая конвенция
              процента по всей /stats: KPI-карточки (metric-value) и таблица «Динамики
@@ -762,16 +758,16 @@
             <article class="metric-group">
                 <h3 class="metric-group-title">Точность</h3>
                 <dl class="metric-list">
-                    <div class="metric-row"><dt>Первая попытка</dt>
+                    <div class="metric-row"><dt>Первая проверка</dt>
                         <dd th:text="${metrics.hasFirstAttemptAccuracy()} ? ${#numbers.formatDecimal(metrics.firstAttemptAccuracy, 1, 1)} + '%' : 'Нет данных'"></dd></div>
-                    <div class="metric-row"><dt>Все попытки</dt>
+                    <div class="metric-row"><dt>Все проверки</dt>
                         <dd th:text="${metrics.hasOverallAccuracy()} ? ${#numbers.formatDecimal(metrics.overallAccuracy, 1, 1)} + '%' : 'Нет данных'"></dd></div>
                     <div class="metric-row"><dt>Всего попыток</dt>
                         <dd th:text="${metrics.attemptsTotal}"></dd></div>
                     <div class="metric-row"><dt>Ошибок</dt>
                         <dd th:text="|${metrics.attemptsIncorrect} из ${metrics.attemptsCorrect + metrics.attemptsIncorrect}|"></dd></div>
                 </dl>
-                <p class="metric-note">Знаменатель общей точности включает все ответы, в том числе «не знаю».</p>
+                <p class="metric-note">Учитываем повторные проверки. Ответ «не знаю» считаем ошибкой.</p>
             </article>
             <article class="metric-group" th:if="${delayedReviews != null}">
                 <h3 class="metric-group-title">Первый ответ после паузы</h3>
@@ -782,7 +778,7 @@
                     <div class="metric-row"><dt>Точность</dt>
                         <dd th:text="${#numbers.formatDecimal(delayedReviews.accuracy, 1, 1)} + '%'"></dd></div>
                 </dl>
-                <p class="metric-note" th:text="|Пауза между ответами на один вопрос от ${delayedReviews.pauseHours} ч. Учитываем только первый такой повтор за всё время по каждому вопросу.|"></p>
+                <p class="metric-note" th:text="|Для каждого вопроса берём первый проверенный ответ после паузы от ${delayedReviews.pauseHours} ч. Самооценка начинает отсчёт паузы заново.|"></p>
             </article>
             <article class="metric-group">
                 <h3 class="metric-group-title">Точность повторных ответов</h3>
@@ -939,16 +935,14 @@
                 </tr>
                 </thead>
                 <tbody>
-                <tr th:each="s : ${sessionHistory}">
+                <tr th:each="s : ${sessionHistory}" th:with="selfRated=${s.mode().isRecallMode()}">
                     <th scope="row">
                         <time th:datetime="${s.finishedAt()}"
                               th:text="${#temporals.format(s.finishedAt().atZone(T(java.time.ZoneId).systemDefault()), 'd MMMM, HH:mm')}">1 января</time>
                     </th>
                     <td th:text="${@modeUtils.displayName(s.mode())}">Экзамен</td>
-                    <td class="num" th:text="${s.correctCount()} + ' из ' + ${s.answeredCount()}">0 из 0</td>
-                    <!--/* «—», а не «0%», когда отвечать было не на что: ноль процентов —
-                         это результат, а его не было. */-->
-                    <td class="num" th:text="${s.hasAccuracy()} ? ${#numbers.formatDecimal(s.accuracy(), 1, 0)} + '%' : '—'">—</td>
+                    <td class="num" th:text="|${s.correctCount()} из ${s.answeredCount()}${selfRated ? ' уверенно' : ''}|">0 из 0</td>
+                    <td class="num" th:text="${selfRated ? 'Самооценка' : (s.hasAccuracy() ? #numbers.formatDecimal(s.accuracy(), 1, 0) + '%' : 'Нет данных')}"></td>
                     <td class="num" th:text="${s.compactDuration()}">0:00</td>
                     <td class="num" th:text="'+' + ${s.sessionXp()}">+0</td>
                 </tr>

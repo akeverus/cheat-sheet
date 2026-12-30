@@ -81,6 +81,7 @@ public class SessionSummary implements Serializable {
     public Duration getDuration() { return duration; }
     public Instant getCompletedAt() { return completedAt; }
     public InterviewMode getMode() { return mode; }
+    public boolean usesSelfAssessment() { return mode != null && mode.isRecallMode(); }
     public List<TopicResult> getTopicResults() { return topicResults; }
     public List<MistakeDetail> getMistakes() { return mistakes; }
     public List<String> getRecommendations() { return recommendations; }

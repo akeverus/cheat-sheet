@@ -30,7 +30,10 @@ public enum ReviewResult {
     UNKNOWN("Не знаю"),
 
     /** Прогресс по вопросу был сброшен (например, при обновлении контента). */
-    RESET("Сброшен");
+    RESET("Сброшен"),
+
+    /** Оценку припоминания выбрал сам ученик. */
+    SELF_ASSESSED("Самооценка");
 
     private static final Logger log = LoggerFactory.getLogger(ReviewResult.class);
 
@@ -62,7 +65,7 @@ public enum ReviewResult {
             return valueOf(value.strip().toUpperCase());
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException(
-                    "Неизвестный ReviewResult: '" + value + "'. Допустимые: NEW, CORRECT, WRONG, UNKNOWN, RESET", e);
+                    "Неизвестный ReviewResult '" + value + "'. Допустимы " + java.util.Arrays.toString(values()), e);
         }
     }
 }

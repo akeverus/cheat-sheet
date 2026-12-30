@@ -140,17 +140,17 @@ class StatsSummaryContractTest {
         String markup = statsMarkup();
         assertThat(markup)
                 .as("общая точность должна явно отличаться от точности первых попыток")
-                .contains("Точность всех попыток");
+                .contains("Точность всех проверенных ответов");
         assertThat(markup)
                 .as("оговорка «без пропусков» описывает мёртвый outcome SKIP и отрицает "
                         + "живое правило: кнопка «Не знаю» пишет UNKNOWN, и он считается ошибкой")
                 .doesNotContain("без пропусков");
         assertThat(markup)
                 .as("подпись плитки «Точность попыток» обязана называть судьбу «не знаю»")
-                .containsPattern("nonSkip[^<]*не знаю");
+                .containsPattern("checked[^<]*не знаю[^<]*Самооценки исключены");
         assertThat(markup)
                 .as("примечание панели «Точность и удержание» обязано называть судьбу «не знаю»")
-                .containsPattern("Знаменатель общей[^<]*не знаю");
+                .containsPattern("Учитываем повторные проверки[^<]*не знаю");
     }
 
     /**

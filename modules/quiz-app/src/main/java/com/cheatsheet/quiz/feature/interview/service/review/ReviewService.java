@@ -1,6 +1,7 @@
 package com.cheatsheet.quiz.feature.interview.service.review;
 
 import com.cheatsheet.quiz.config.app.AppProperties;
+import com.cheatsheet.quiz.domain.AttemptOutcome;
 import com.cheatsheet.quiz.domain.FsrsRating;
 import com.cheatsheet.quiz.domain.FsrsState;
 import com.cheatsheet.quiz.domain.Question;
@@ -36,6 +37,7 @@ public class ReviewService {
     private final FsrsService fsrsService;
     private final UserTopicStatsRepository userTopicStatsRepository;
     private final QuestionRepository questionRepository;
+    private final AttemptRecorder attemptRecorder;
     private final ApplicationEventPublisher eventPublisher;
     private final AppProperties appProperties;
     private final Clock clock;
@@ -52,11 +54,10 @@ public class ReviewService {
     public ReviewState applyAnswer(Question question, boolean correct, Integer confidence) {
         if (appProperties.getScheduling().isFsrs()) {
             ReviewResult lastResult = correct ? ReviewResult.CORRECT : ReviewResult.WRONG;
-            return applyWithFsrs(question, mapRating(correct, confidence), correct, lastResult);
+            return applyWithFsrs(question, mapRating(correct, confidence), lastResult);
         }
         long questionId = question.id();
-        ReviewState current = reviewStateRepository.findByQuestionId(questionId)
-                .orElseGet(() -> ReviewDefaults.initialState(questionId, clock.instant().getEpochSecond()));
+        ReviewState current = loadState(questionId);
         ReviewState updated = confidence != null
                 ? spacedRepetitionService.applyAnswer(current, correct, confidence)
                 : spacedRepetitionService.applyAnswer(current, correct);
@@ -76,11 +77,10 @@ public class ReviewService {
     @Transactional
     public ReviewState applyUnknown(Question question) {
         if (appProperties.getScheduling().isFsrs()) {
-            return applyWithFsrs(question, FsrsRating.AGAIN, false, ReviewResult.UNKNOWN);
+            return applyWithFsrs(question, FsrsRating.AGAIN, ReviewResult.UNKNOWN);
         }
         long questionId = question.id();
-        ReviewState current = reviewStateRepository.findByQuestionId(questionId)
-                .orElseGet(() -> ReviewDefaults.initialState(questionId, clock.instant().getEpochSecond()));
+        ReviewState current = loadState(questionId);
         ReviewState updated = spacedRepetitionService.applyUnknown(current);
         reviewStateRepository.update(updated);
         userTopicStatsRepository.recordAnswer(question.topic(), false);
@@ -88,7 +88,7 @@ public class ReviewService {
     }
 
     /**
-     * Общий FSRS-путь для {@link #applyAnswer}/{@link #applyUnknown}. Читает SM-2
+     * Общий расчёт FSRS для проверяемых ответов и самооценок. Читает SM-2
      * и FSRS-состояние из одной строки; при первом FSRS-апдележе, если есть
      * накопленный SM-2-прогресс, сидирует память из него (не теряем историю).
      * Пишет FSRS-память + общие поля расписания через
@@ -96,7 +96,7 @@ public class ReviewService {
      *
      * @return display-состояние (общие поля обновлены, интервал — из FSRS)
      */
-    private ReviewState applyWithFsrs(Question question, FsrsRating rating, boolean correct, ReviewResult lastResult) {
+    private ReviewState applyWithFsrs(Question question, FsrsRating rating, ReviewResult lastResult) {
         long questionId = question.id();
         long now = clock.instant().getEpochSecond();
         ReviewState sm2 = reviewStateRepository.findByQuestionId(questionId)
@@ -108,12 +108,19 @@ public class ReviewService {
             fsrs = fsrs.toBuilder().stability(seed.stability()).difficulty(seed.difficulty()).build();
         }
         FsrsService.Result result = fsrsService.schedule(fsrs, rating, now);
-        int correctCount = sm2.correctCount() + (correct ? 1 : 0);
-        int wrongCount = sm2.wrongCount() + (correct ? 0 : 1);
+        int correctCount = sm2.correctCount();
+        int wrongCount = sm2.wrongCount();
+        if (lastResult == ReviewResult.CORRECT) {
+            correctCount++;
+        } else if (lastResult == ReviewResult.WRONG || lastResult == ReviewResult.UNKNOWN) {
+            wrongCount++;
+        }
         FsrsState updated = new FsrsState(questionId, result.stability(), result.difficulty(),
                 result.lapses(), FsrsService.ALGO_VERSION, result.lastReviewedAt());
         reviewStateRepository.updateFsrs(updated, result.nextReviewAt(), lastResult, correctCount, wrongCount);
-        userTopicStatsRepository.recordAnswer(question.topic(), correct);
+        if (lastResult != ReviewResult.SELF_ASSESSED) {
+            userTopicStatsRepository.recordAnswer(question.topic(), lastResult == ReviewResult.CORRECT);
+        }
         return sm2.toBuilder()
                 .nextReviewAt(result.nextReviewAt())
                 .intervalDays(result.intervalDays())
@@ -152,6 +159,10 @@ public class ReviewService {
      */
     @Transactional(readOnly = true)
     public ReviewState currentState(long questionId) {
+        return loadState(questionId);
+    }
+
+    private ReviewState loadState(long questionId) {
         return reviewStateRepository.findByQuestionId(questionId)
                 .orElseGet(() -> ReviewDefaults.initialState(questionId, clock.instant().getEpochSecond()));
     }
@@ -189,20 +200,36 @@ public class ReviewService {
      */
     @Transactional
     public void submitFlashcardGrade(long questionId, boolean correct, int sm2Grade) {
-        ReviewState current = reviewStateRepository.findByQuestionId(questionId)
-                .orElseGet(() -> ReviewDefaults.initialState(questionId, clock.instant().getEpochSecond()));
-        ReviewState updated = spacedRepetitionService.applyAnswer(current, correct, sm2Grade);
-        reviewStateRepository.update(updated);
+        Question question = questionRepository.findById(questionId)
+                .orElseThrow(() -> new QuestionNotFoundException("Вопрос не найден: id=" + questionId));
+        if (appProperties.getScheduling().isFsrs()) {
+            // После FlashcardGrade.toSm2Grade четыре кнопки имеют значения 1, 2, 4 и 5.
+            FsrsRating rating = switch (sm2Grade) {
+                case 1 -> FsrsRating.AGAIN;
+                case 2 -> FsrsRating.HARD;
+                case 4 -> FsrsRating.GOOD;
+                case 5 -> FsrsRating.EASY;
+                default -> throw new IllegalArgumentException("Неизвестная оценка карточки " + sm2Grade);
+            };
+            applyWithFsrs(question, rating, ReviewResult.SELF_ASSESSED);
+        } else {
+            ReviewState current = loadState(questionId);
+            ReviewState scheduled = spacedRepetitionService.applyAnswer(current, correct, sm2Grade);
+            // Самооценка меняет расписание. Счётчики питают точность темы и список ошибок.
+            reviewStateRepository.update(scheduled.toBuilder()
+                    .lastResult(ReviewResult.SELF_ASSESSED)
+                    .correctCount(current.correctCount())
+                    .wrongCount(current.wrongCount())
+                    .build());
+        }
+        attemptRecorder.record(questionId, AttemptOutcome.SELF_ASSESSED, sm2Grade, null, null, null, null);
 
         try {
-            Question question = questionRepository.findById(questionId).orElse(null);
-            if (question != null) {
-                eventPublisher.publishEvent(new AnswerEvent(
-                        this, questionId, 0, 0, correct,
-                        question.questionText(), "", "",
-                        question.answerMarkdown(), question.topic()
-                ));
-            }
+            eventPublisher.publishEvent(new AnswerEvent(
+                    this, questionId, 0, 0, correct,
+                    question.questionText(), "", "",
+                    question.answerMarkdown(), question.topic()
+            ));
         } catch (Exception e) {
             log.warn("Не удалось опубликовать AnswerEvent для flashcard вопроса id={}: {}", questionId, e.getMessage());
         }

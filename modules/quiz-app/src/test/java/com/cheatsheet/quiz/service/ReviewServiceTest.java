@@ -1,12 +1,15 @@
 package com.cheatsheet.quiz.service;
 
 import com.cheatsheet.quiz.config.app.AppProperties;
+import com.cheatsheet.quiz.domain.AttemptOutcome;
+import com.cheatsheet.quiz.domain.FlashcardGrade;
 import com.cheatsheet.quiz.domain.FsrsRating;
 import com.cheatsheet.quiz.domain.FsrsState;
 import com.cheatsheet.quiz.domain.Question;
 import com.cheatsheet.quiz.domain.QuestionType;
 import com.cheatsheet.quiz.domain.ReviewResult;
 import com.cheatsheet.quiz.domain.ReviewState;
+import com.cheatsheet.quiz.feature.interview.service.review.AttemptRecorder;
 import com.cheatsheet.quiz.feature.interview.service.review.FsrsService;
 import com.cheatsheet.quiz.feature.interview.service.review.ReviewService;
 import com.cheatsheet.quiz.feature.interview.service.review.SpacedRepetitionService;
@@ -17,6 +20,8 @@ import com.cheatsheet.quiz.service.event.AnswerEvent;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -35,6 +40,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -50,6 +56,8 @@ class ReviewServiceTest {
     private UserTopicStatsRepository userTopicStatsRepository;
     @Mock
     private QuestionRepository questionRepository;
+    @Mock
+    private AttemptRecorder attemptRecorder;
     @Mock
     private ApplicationEventPublisher eventPublisher;
     @Mock
@@ -69,6 +77,7 @@ class ReviewServiceTest {
                 fsrsService,
                 userTopicStatsRepository,
                 questionRepository,
+                attemptRecorder,
                 eventPublisher,
                 appProperties,
                 fixedClock
@@ -211,8 +220,39 @@ class ReviewServiceTest {
 
         reviewService.submitFlashcardGrade(12L, true, 5);
 
-        verify(reviewStateRepository).update(updated);
+        var saved = ArgumentCaptor.forClass(ReviewState.class);
+        verify(reviewStateRepository).update(saved.capture());
+        assertThat(saved.getValue().correctCount()).isZero();
+        assertThat(saved.getValue().wrongCount()).isZero();
+        assertThat(saved.getValue().lastResult()).isEqualTo(ReviewResult.SELF_ASSESSED);
+        verify(attemptRecorder).record(12L, AttemptOutcome.SELF_ASSESSED, 5, null, null, null, null);
+        assertThat(saved.getValue().nextReviewAt()).isEqualTo(updated.nextReviewAt());
+        verifyNoInteractions(userTopicStatsRepository, fsrsService);
         verify(eventPublisher).publishEvent(any(AnswerEvent.class));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"1, AGAIN", "2, HARD", "3, GOOD", "4, EASY"})
+    void flashcardUsesConfiguredFsrsWithoutChangingTestScores(int button, FsrsRating rating) {
+        useFsrsAlgorithm();
+        var previous = new ReviewState(22L, 3, 6, 2.5, 1_700_000_000L, ReviewResult.WRONG, 3, 1);
+        var memory = new FsrsState(22L, 4.0, 5.0, 0, FsrsService.ALGO_VERSION, 1_700_000_000L);
+        when(questionRepository.findById(22L)).thenReturn(Optional.of(sampleQuestion(22L)));
+        when(reviewStateRepository.findByQuestionId(22L)).thenReturn(Optional.of(previous));
+        when(reviewStateRepository.findFsrsState(22L)).thenReturn(Optional.of(memory));
+        when(fsrsService.schedule(eq(memory), eq(rating), anyLong())).thenReturn(FsrsService.Result.builder()
+                .stability(2.5).difficulty(6.0).lapses(1).intervalDays(2)
+                .nextReviewAt(1_800_172_800L).lastReviewedAt(1_800_000_000L).build());
+
+        int grade = FlashcardGrade.toSm2Grade(button);
+        reviewService.submitFlashcardGrade(22L, FlashcardGrade.isCorrect(button), grade);
+
+        verify(reviewStateRepository).updateFsrs(
+                eq(new FsrsState(22L, 2.5, 6.0, 1, FsrsService.ALGO_VERSION, 1_800_000_000L)),
+                eq(1_800_172_800L), eq(ReviewResult.SELF_ASSESSED), eq(3), eq(1));
+        verify(attemptRecorder).record(22L, AttemptOutcome.SELF_ASSESSED, grade, null, null, null, null);
+        verify(reviewStateRepository, never()).update(any());
+        verifyNoInteractions(userTopicStatsRepository, spacedRepetitionService);
     }
 
     private Question sampleQuestion(long id) {

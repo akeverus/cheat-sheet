@@ -55,7 +55,7 @@ class SessionLogContractTest {
         assertThat(markup).contains("#circle-x");
         assertThat(markup)
                 .as("скринридер обязан услышать исход, а не только увидеть кольцо")
-                .containsPattern("visually-hidden[^>]*— верно");
+                .containsPattern("visually-hidden[^>]*'уверенно'[^>]*'повторить'[^>]*'верно'[^>]*'ошибка'");
 
         String css = read("static/css/pages-focus.css");
         assertThat(css).contains(".session-log-entry.is-correct .session-log-mark");

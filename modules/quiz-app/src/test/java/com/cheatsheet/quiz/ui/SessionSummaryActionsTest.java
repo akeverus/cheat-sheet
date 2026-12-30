@@ -1,5 +1,7 @@
 package com.cheatsheet.quiz.ui;
 
+import com.cheatsheet.quiz.api.mapper.view.SessionLog;
+import com.cheatsheet.quiz.common.util.ModeUtils;
 import com.cheatsheet.quiz.common.util.TopicDisplayNames;
 import com.cheatsheet.quiz.common.util.TopicUtils;
 import com.cheatsheet.quiz.config.app.AppProperties;
@@ -12,6 +14,7 @@ import com.cheatsheet.quiz.domain.ReviewResult;
 import com.cheatsheet.quiz.domain.ReviewState;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.cheatsheet.quiz.domain.InterviewSession;
+import com.cheatsheet.quiz.domain.SessionRecord;
 import com.cheatsheet.quiz.domain.SessionSummary;
 import com.cheatsheet.quiz.feature.interview.controller.HttpSessionStateService;
 import com.cheatsheet.quiz.feature.interview.controller.InterviewSessionExpiryListener;
@@ -38,10 +41,12 @@ import org.thymeleaf.templateresolver.ClassLoaderTemplateResolver;
 import org.thymeleaf.web.servlet.JakartaServletWebApplication;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -195,6 +200,54 @@ class SessionSummaryActionsTest {
     }
 
     @Test
+    void historyAndActiveLogSeparateSelfAssessmentFromTestAccuracy() {
+        var flashcards = new SessionRecord(1L, Instant.EPOCH, InterviewMode.FLASHCARD,
+                2, 1, 1, 0, Duration.ofMinutes(1), 10);
+        var exam = new SessionRecord(2L, Instant.EPOCH, InterviewMode.EXAM,
+                2, 1, 1, 0, Duration.ofMinutes(1), 10);
+        var history = render("stats", Set.of("section[aria-labelledby='session-history-title']"),
+                Map.of("sessionHistory", List.of(flashcards, exam)));
+        var rows = history.select("tbody tr");
+        assertThat(rows).hasSize(2);
+        assertThat(rows.get(0).text()).contains("1 из 2 уверенно", "Самооценка").doesNotContain("%");
+        assertThat(rows.get(1).text()).contains("1 из 2", "50%").doesNotContain("Самооценка");
+
+        var log = new SessionLog(List.of(new SessionLog.Entry(3, false, "demo")), 1, 1);
+        for (boolean recall : List.of(true, false)) {
+            var page = render("focus-training", Set.of("section.session-log"),
+                    Map.of("sessionRecallMode", recall, "sessionLog", log));
+            assertThat(page.select(".visually-hidden").text()).isEqualTo(recall ? "повторить" : "ошибка");
+            assertThat(page.select(".session-log-tail").text()).isEqualTo(recall
+                    ? "Ранее уверенно 1, повторить 1" : "Ранее верно 1, с ошибкой 1");
+        }
+    }
+
+    @Test
+    void resumedFlashcardsShowConfidenceInsteadOfTestAccuracy() {
+        var session = new InterviewSession(InterviewMode.FLASHCARD, List.of(1L, 2L), "demo", false, false, false);
+        session.registerAnswer(false, "demo");
+        var repository = mock(PausedSessionRepository.class);
+        var pauses = new PauseService(repository, Clock.systemUTC());
+        doAnswer(call -> {
+            byte[] blob = call.getArgument(0);
+            when(repository.findBlob()).thenReturn(Optional.of(blob));
+            return null;
+        }).when(repository).save(any(), any(), any(), anyInt(), anyInt(), any());
+        pauses.pause(session);
+        var resumed = pauses.resume().orElseThrow();
+        assertThat(resumed.currentQuestionId()).isEqualTo(2L);
+        resumed.registerAnswer(true, "demo");
+        var page = render(service.buildSummary(resumed));
+        assertThat(page.select(".summary-hero").text()).contains("Самооценка", "1 из 2");
+        assertThat(page.select(".summary-score-value").attr("data-score-label"))
+                .isEqualTo("Доля уверенных ответов по самооценке");
+        assertThat(page.select(".next-btn").text()).isEqualTo("К вопросам для повтора (1)");
+        assertThat(page.select(".summary-table th").eachText()).contains("Уверенно", "Повторить");
+        assertThat(page.text()).doesNotContain("Верно", "Неверно", "Ошибки", "Точность",
+                "Варианты этой попытки не сохранены");
+    }
+
+    @Test
     void reviewOpensTheScheduledQuestionEvenWhenFreshQuestionsAreAvailable() {
         var session = new InterviewSession(InterviewMode.TRAINING, List.of(1L), "A", false, false, false);
         session.registerAnswer(true, "A");
@@ -214,6 +267,11 @@ class SessionSummaryActionsTest {
     }
 
     private Document render(SessionSummary summary) {
+        return render("session-summary", Set.of("section.summary-hero", "section.summary-progress",
+                "nav.summary-actions", "div.summary-breakdown"), Map.of("summary", summary));
+    }
+
+    private Document render(String template, Set<String> selectors, Map<String, Object> variables) {
         var resolver = new ClassLoaderTemplateResolver();
         resolver.setPrefix("templates/");
         resolver.setSuffix(".html");
@@ -223,14 +281,14 @@ class SessionSummaryActionsTest {
         var web = JakartaServletWebApplication.buildApplication(request.getServletContext());
         var context = new WebContext(web.buildExchange(request, new MockHttpServletResponse()));
         try (var beans = new StaticApplicationContext()) {
+            beans.getBeanFactory().registerSingleton("modeUtils", new ModeUtils());
             beans.getBeanFactory().registerSingleton("topicUtils", new TopicUtils(new TopicDisplayNames()));
             beans.getBeanFactory().registerSingleton("markdownRenderService", mock(MarkdownRenderService.class));
             beans.refresh();
             context.setVariable(ThymeleafEvaluationContext.THYMELEAF_EVALUATION_CONTEXT_CONTEXT_VARIABLE_NAME,
                     new ThymeleafEvaluationContext(beans, null));
-            context.setVariable("summary", summary);
-            return Jsoup.parse(engine.process("session-summary",
-                    Set.of("nav.summary-actions", "section#session-mistakes"), context));
+            context.setVariables(variables);
+            return Jsoup.parse(engine.process(template, selectors, context));
         }
     }
 }

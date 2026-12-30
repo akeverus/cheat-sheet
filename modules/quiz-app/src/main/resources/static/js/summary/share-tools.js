@@ -23,9 +23,9 @@ function buildShareText() {
   // молча исчезает из буфера, и «скопировано» перестаёт совпадать с экраном.
   const mode = textOf('.page-head .eyebrow');
   if (mode) lines.push(`Режим: ${mode}`);
-  const accuracy = textOf('.summary-score-value');
-  if (accuracy) lines.push(`Точность сессии: ${accuracy}`);
+  const score = document.querySelector('.summary-score-value');
   const count = textOf('.summary-hero-count');
+  if (score && count) lines.push(`${score.dataset.scoreLabel || 'Результат'} ${clean(score.textContent)}`);
   if (count) lines.push(count);
 
   document.querySelectorAll('.summary-metrics .metric').forEach((metric) => {

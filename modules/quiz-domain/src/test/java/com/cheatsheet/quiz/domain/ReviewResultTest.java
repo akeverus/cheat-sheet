@@ -26,6 +26,7 @@ class ReviewResultTest {
         assertThat(ReviewResult.fromString("correct")).isEqualTo(ReviewResult.CORRECT);
         assertThat(ReviewResult.fromString("Wrong")).isEqualTo(ReviewResult.WRONG);
         assertThat(ReviewResult.fromString("RESET")).isEqualTo(ReviewResult.RESET);
+        assertThat(ReviewResult.fromString("SELF_ASSESSED")).isEqualTo(ReviewResult.SELF_ASSESSED);
     }
 
     @Test

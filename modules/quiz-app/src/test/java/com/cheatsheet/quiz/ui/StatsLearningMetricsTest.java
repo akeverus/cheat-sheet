@@ -32,6 +32,15 @@ class StatsLearningMetricsTest {
     }
 
     @Test
+    void selfAssessmentAddsCoverageWithoutReportingAccuracy() {
+        var metrics = LearningMetrics.EMPTY.toBuilder().cardsTotal(10).cardsSeen(1).attemptsTotal(1).build();
+        var page = render(metrics, new DelayedReviews(24, 0, 0, LearningMetrics.NO_DATA));
+        assertThat(page.text()).contains("Самооценки входят в охват и число попыток", "1 из 10",
+                "Первая проверка Нет данных", "Все проверки Нет данных", "Всего попыток 1",
+                "Самооценка начинает отсчёт паузы заново").doesNotContain("%");
+    }
+
+    @Test
     void wrongDelayedAnswerShowsZeroAndItsDenominatorEvenOutsideRecentWindows() {
         var metrics = LearningMetrics.EMPTY.toBuilder().cardsTotal(10).cardsSeen(1)
                 .attemptsTotal(2).attemptsIncorrect(2).firstAttemptAccuracy(0).overallAccuracy(0).build();

@@ -81,6 +81,7 @@
                     th:attr="stroke-dasharray=${#numbers.formatDecimal(summary.accuracy * 3.26726, 1, 'NONE', 2, 'POINT') + ' 400'}"></circle>
         </svg>
         <strong class="summary-score-value"
+                th:attr="data-score-label=${summary.usesSelfAssessment() ? 'Доля уверенных ответов по самооценке' : 'Точность сессии'}"
                 th:classappend="${noAnswers} ? ' text-muted' : (${summary.accuracy >= 80} ? ' text-success' : (${summary.accuracy >= 50} ? ' text-warning' : ' text-danger'))"
                 th:text="${noAnswers} ? '—' : ${summary.accuracyRounded + '%'}">0%</strong>
     </div>
@@ -88,7 +89,8 @@
         <!--/* «0 из 0 верных ответов» — не факт, а форма без содержания: дробь
              сообщает долю, а доли нет. В пустой сессии строка снята целиком. */-->
         <p class="summary-hero-count" th:unless="${noAnswers}">
-            Верно <strong th:text="${summary.correctCount}">0</strong> из
+            <span th:text="${summary.usesSelfAssessment() ? 'Самооценка. Уверенно' : 'Верно'}">Верно</span>
+            <strong th:text="${summary.correctCount}">0</strong> из
             <strong th:text="${summary.totalQuestions}">0</strong>
         </p>
         <!--/* FLOW-SUMMARY-b: краткий actionable-итог. «Требуют разбора» = неверные +
@@ -96,7 +98,8 @@
         <p class="summary-headline"
            th:with="needs=${summary.wrongCount + summary.unknownCount},
                     w=${needs % 10 == 1 and needs % 100 != 11 ? 'вопрос требует' : ((needs % 10 >= 2 and needs % 10 <= 4) and (needs % 100 &lt; 12 or needs % 100 &gt; 14) ? 'вопроса требуют' : 'вопросов требуют')}"
-           th:text="${noAnswers ? 'Сессия завершена без ответов' : (needs > 0 ? needs + ' ' + w + ' разбора' : 'Все ответы верны')}">Итог</p>
+           th:text="${noAnswers ? 'Сессия завершена без ответов' : (needs > 0 ? needs + ' ' + w + ' разбора' : (summary.usesSelfAssessment() ? 'Все ответы дались уверенно' : 'Все ответы верны'))}">Итог</p>
+        <p class="muted tiny" th:if="${!noAnswers and summary.usesSelfAssessment()}">Уверенными считаем оценки «Хорошо» и «Легко». Самооценки не влияют на точность тестов.</p>
         <p class="summary-empty-note" th:if="${noAnswers}">Ответов пока нет. Можно начать новую сессию, когда будешь готов.</p>
     </div>
 </section>
@@ -107,7 +110,7 @@
 <section class="summary-progress" aria-label="Ответы и время сессии">
     <dl class="summary-facts">
         <div><dt>Отвечено</dt><dd><span th:text="${summary.totalQuestions}">0</span> из <span th:text="${summary.plannedQuestions}">0</span></dd></div>
-        <div><dt>Неверно</dt><dd th:text="${summary.wrongCount}">0</dd></div>
+        <div><dt th:text="${summary.usesSelfAssessment() ? 'Повторить' : 'Неверно'}">Неверно</dt><dd th:text="${summary.wrongCount}">0</dd></div>
         <div><dt>Не знаю</dt><dd th:text="${summary.unknownCount}">0</dd></div>
         <div><dt>Время сессии</dt><dd class="summary-duration" th:text="${summary.compactDuration}">—</dd></div>
     </dl>
@@ -123,16 +126,16 @@
 <nav class="summary-actions" aria-label="Что дальше"
      th:with="hasPlan=${summary.nextActions != null and !summary.nextActions.isEmpty()},
               dueLabel=${'К повторению на конец занятия: ' + summary.dueCount},
-              mistakesLabel=${'К списку ошибок (' + summary.mistakes.size() + ')'},
+              mistakesLabel=${(summary.usesSelfAssessment() ? 'К вопросам для повтора (' : 'К списку ошибок (') + summary.mistakes.size() + ')'},
               primaryDest=${hasPlan ? summary.nextActions[0].type().destination.name() : ''}">
-    <a th:if="${hasPlan}" th:with="na=${summary.nextActions[0]}, t=${na.type().name()}, d=${primaryDest}"
+    <a th:if="${hasPlan}" th:with="na=${summary.nextActions[0]}, d=${primaryDest}"
        class="btn next-btn"
        th:href="${d == 'TOPIC'} ? @{/practice(topic=${na.target()})}
                 : (${d == 'MISTAKES'} ? '#session-mistakes'
                 : (${na.target() != null} ? @{/practice(questionId=${na.target()})} : @{/practice}))">
         <svg class="ui-icon ui-icon-lead" aria-hidden="true">
-            <use th:attr="href=${t == 'REVIEW_MISTAKES' ? '#target' : (t == 'PRACTICE_WEAK_TOPIC' ? '#book-open' : (t == 'REVIEW_DUE' ? '#flag' : '#flame'))}"></use>
-        </svg><span class="summary-next-label" th:text="${t == 'REVIEW_DUE' ? dueLabel : (d == 'MISTAKES' ? mistakesLabel : na.label())}">Действие</span>
+            <use th:attr="href=${d == 'MISTAKES' ? '#target' : (d == 'TOPIC' ? '#book-open' : (na.type().dueReview ? '#flag' : '#flame'))}"></use>
+        </svg><span class="summary-next-label" th:text="${na.type().dueReview ? dueLabel : (d == 'MISTAKES' ? mistakesLabel : na.label())}">Действие</span>
     </a>
     <a th:if="${!hasPlan}" class="btn next-btn" th:href="@{/practice}">
         <svg class="ui-icon ui-icon-lead" aria-hidden="true"><use href="#flame"></use></svg>
@@ -152,7 +155,7 @@
                th:href="${d == 'TOPIC'} ? @{/practice(topic=${na.target()})}
                         : (${d == 'MISTAKES'} ? '#session-mistakes'
                         : (${na.target() != null} ? @{/practice(questionId=${na.target()})} : @{/practice}))"
-               th:text="${na.type().name() == 'REVIEW_DUE' ? dueLabel : (d == 'MISTAKES' ? mistakesLabel : na.label())}">Действие</a>
+               th:text="${na.type().dueReview ? dueLabel : (d == 'MISTAKES' ? mistakesLabel : na.label())}">Действие</a>
             <a class="summary-more-link" th:href="@{/topics(state=due)}">Темы для повторения сейчас</a>
             <a class="summary-more-link" th:href="@{/train}">Новая сессия</a>
             <a class="summary-more-link" th:href="@{/stats}">Аналитика</a>
@@ -184,16 +187,19 @@
          tabindex/role=region ставит table-scroll.js и только когда столбцы реально
          не помещаются. table-layout:fixed от переполнения не защищает — при
          увеличенном тексте фиксированные 27.5rem колонок шире полосы. */-->
-    <div class="table-scroll" data-scroll-label="Результаты по темам">
+    <div class="table-scroll" data-scroll-label="Результаты по темам"
+           th:with="positive=${summary.usesSelfAssessment() ? 'Уверенно' : 'Верно'},
+                    negative=${summary.usesSelfAssessment() ? 'Повторить' : 'Ошибки'},
+                    rate=${summary.usesSelfAssessment() ? 'Доля уверенных' : 'Точность'}">
     <table class="data-table summary-table" role="table">
         <caption class="visually-hidden">Результаты по темам</caption>
         <thead role="rowgroup">
         <tr role="row">
             <th scope="col" role="columnheader">Тема</th>
             <th scope="col" role="columnheader" class="summary-th-center">Всего</th>
-            <th scope="col" role="columnheader" class="summary-th-center">Верно</th>
-            <th scope="col" role="columnheader" class="summary-th-center">Ошибки</th>
-            <th scope="col" role="columnheader" class="summary-th-center">Точность</th>
+            <th scope="col" role="columnheader" class="summary-th-center" th:text="${positive}">Верно</th>
+            <th scope="col" role="columnheader" class="summary-th-center" th:text="${negative}">Ошибки</th>
+            <th scope="col" role="columnheader" class="summary-th-center" th:text="${rate}">Точность</th>
         </tr>
         </thead>
         <tbody role="rowgroup">
@@ -203,12 +209,12 @@
                    th:text="${@topicUtils.displayName(tr.topic())}" th:title="${tr.topic()}">topic</a>
             </td>
             <td class="summary-td-center" role="cell" data-label="Всего" th:text="${tr.total()}">0</td>
-            <td class="summary-td-center summary-td-correct" role="cell" data-label="Верно" th:text="${tr.correct()}">0</td>
-            <td class="summary-td-center summary-td-wrong" role="cell" data-label="Ошибки" th:text="${tr.wrong()}">0</td>
+            <td class="summary-td-center summary-td-correct" role="cell" th:attr="data-label=${positive}" th:text="${tr.correct()}">0</td>
+            <td class="summary-td-center summary-td-wrong" role="cell" th:attr="data-label=${negative}" th:text="${tr.wrong()}">0</td>
             <!--/* Этап 6: topic progress-bar. Ширина заливки задаётся data-progress +
                  гидрацией скриптом (SSR без инлайн-style), цвет-тир — классом на
                  сервере. Число сохранено рядом для точности и SR. */-->
-            <td class="summary-td-center summary-td-accuracy" role="cell" data-label="Точность"
+            <td class="summary-td-center summary-td-accuracy" role="cell" th:attr="data-label=${rate}"
                 th:classappend="${tr.accuracy() >= 80} ? 'text-success' : (${tr.accuracy() >= 50} ? 'text-warning' : 'text-danger')">
                 <span class="topic-bar" aria-hidden="true">
                     <span class="topic-bar-fill"
@@ -223,13 +229,13 @@
     <!--/* Единая конвенция продукта (REF-006, /stats): «не знаю» стоит в знаменателе
          как ошибка — с VIS-14 unknown-записи входят в историю сессии, и колонка
          «Ошибки» их тоже считает. Подпись называет правило при самих числах. */-->
-    <p class="muted tiny summary-topics-note">«Не знаю» считается ошибкой.</p>
+    <p class="muted tiny summary-topics-note" th:unless="${summary.usesSelfAssessment()}">«Не знаю» считается ошибкой.</p>
     </div>
 </section>
 
 <section id="session-mistakes" tabindex="-1" class="card" th:if="${!summary.mistakes.isEmpty()}">
-    <h2 class="summary-section-title">Ошибки этого занятия</h2>
-    <p id="mistakes-hint" class="summary-mistakes-hint">В новой попытке варианты ответа могут измениться.</p>
+    <h2 class="summary-section-title" th:text="${summary.usesSelfAssessment() ? 'Вопросы для повтора' : 'Ошибки этого занятия'}">Ошибки этого занятия</h2>
+    <p id="mistakes-hint" class="summary-mistakes-hint" th:text="${summary.usesSelfAssessment() ? 'Здесь собраны вопросы с оценкой «Не помню» или «Трудно».' : 'В новой попытке варианты ответа могут измениться.'}"></p>
     <ul class="summary-mistakes">
         <li th:each="m, row : ${summary.mistakes}" th:with="answers=${summary.answersForMistake(row.index)}">
             <div class="summary-mistake-card">
@@ -243,7 +249,7 @@
                     <p>Твой ответ: <span th:text="${m.unknown() ? 'Не знаю' : answers.selected()}"></span></p>
                     <p>Верный ответ: <span th:text="${answers.correct()}"></span></p>
                 </details>
-                <p th:if="${answers == null}" th:text="${m.unknown() ? 'Твой ответ: Не знаю. Верный вариант не сохранён.' : 'Варианты этой попытки не сохранены.'}"></p>
+                <p th:if="${answers == null and !summary.usesSelfAssessment()}" th:text="${m.unknown() ? 'Твой ответ: Не знаю. Верный вариант не сохранён.' : 'Варианты этой попытки не сохранены.'}"></p>
                 <a class="summary-mistake-item" aria-describedby="mistakes-hint"
                    th:attr="aria-label=${'Новая попытка. ' + m.questionText()}"
                    th:href="@{/practice(questionId=${m.questionId()},topic=${m.topic()})}">Новая попытка</a>

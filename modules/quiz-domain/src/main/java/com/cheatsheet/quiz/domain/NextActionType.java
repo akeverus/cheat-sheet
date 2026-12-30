@@ -52,4 +52,8 @@ public enum NextActionType {
     public Destination getDestination() {
         return destination;
     }
+
+    public boolean isDueReview() {
+        return this == REVIEW_DUE;
+    }
 }

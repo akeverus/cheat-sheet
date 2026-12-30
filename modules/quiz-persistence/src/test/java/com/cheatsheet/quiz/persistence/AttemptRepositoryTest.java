@@ -177,6 +177,36 @@ class AttemptRepositoryTest extends AbstractPostgresRepositoryTest {
     }
 
     @Test
+    void selfAssessmentCountsForCoverageAndRestartsThePauseWithoutScoringAnAnswer() {
+        repository.insert(attempt(AttemptOutcome.SELF_ASSESSED, false, 100L, null).toBuilder().memoryGrade(2).build());
+        var coverage = repository.aggregate(0, 0);
+        assertThat(coverage.cardsSeen()).isOne();
+        assertThat(coverage.attemptsTotal()).isOne();
+        assertThat(coverage.firstTotal()).isZero();
+        assertThat(coverage.attemptsCorrect()).isZero();
+        assertThat(coverage.attemptsIncorrect()).isZero();
+        var assessment = repository.findByQuestionId(1L).get(0);
+        assertThat(assessment.firstAttempt()).isFalse();
+        assertThat(assessment.memoryGrade()).isEqualTo(2);
+        assertThat(assessment.outcome()).isEqualTo(AttemptOutcome.SELF_ASSESSED);
+
+        repository.insert(attempt(AttemptOutcome.CORRECT, true, 101L, null));
+        repository.insert(attempt(AttemptOutcome.SELF_ASSESSED, false, 86_501L, null));
+        repository.insert(attempt(AttemptOutcome.WRONG, false, 86_502L, null));
+        assertThat(repository.firstDelayedReviews(86_400)).isEqualTo(new AttemptRepository.ReviewCounts(0, 0));
+        var scores = repository.aggregate(0, 0);
+        assertThat(scores.firstCorrect()).isOne();
+        assertThat(scores.firstTotal()).isOne();
+        assertThat(scores.attemptsCorrect()).isOne();
+        assertThat(scores.attemptsIncorrect()).isOne();
+        assertThat(scores.rev7Total()).isOne();
+        assertThat(scores.rev30Total()).isOne();
+
+        repository.insert(attempt(AttemptOutcome.CORRECT, false, 172_902L, null));
+        assertThat(repository.firstDelayedReviews(86_400)).isEqualTo(new AttemptRepository.ReviewCounts(1, 1));
+    }
+
+    @Test
     void aggregateSeparatesFirstAttemptFromOverallAndWindows() {
         // sevenCutoff=1000, thirtyCutoff=500 — задаём явно ради детерминизма.
         // 1: первая попытка, CORRECT, rt=100

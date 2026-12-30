@@ -985,7 +985,7 @@
                  порядке, в котором их показывает двухколоночная мета-строка. */-->
             <section class="session-log" th:if="${sessionLog != null and sessionLog.present()}"
                      aria-labelledby="session-log-title">
-                <h2 class="session-log-title" id="session-log-title">Ход сессии</h2>
+                <h2 class="session-log-title" id="session-log-title" th:text="${sessionRecallMode ? 'Мои самооценки' : 'Ход сессии'}">Ход сессии</h2>
                 <ol class="session-log-list">
                     <li th:each="entry : ${sessionLog.entries()}" class="session-log-entry"
                         th:classappend="${entry.correct()} ? ' is-correct' : ' is-wrong'">
@@ -994,12 +994,12 @@
                         </svg>
                         <span class="session-log-number" th:text="${entry.number()}">1</span>
                         <span class="session-log-topic" th:text="${@topicUtils.displayName(entry.topic())}">Тема</span>
-                        <span class="visually-hidden" th:text="${entry.correct()} ? '— верно' : '— ошибка'">— верно</span>
+                        <span class="visually-hidden" th:text="${sessionRecallMode ? (entry.correct() ? 'уверенно' : 'повторить') : (entry.correct() ? 'верно' : 'ошибка')}"></span>
                     </li>
                 </ol>
                 <p class="session-log-tail" th:if="${sessionLog.truncated()}"
-                   th:text="'раньше: ' + ${sessionLog.hiddenCorrect()} + ' верных, ' + ${sessionLog.hiddenWrong()} + ' с ошибкой'">
-                    раньше: 0 верных, 0 с ошибкой</p>
+                   th:text="${sessionRecallMode} ? |Ранее уверенно ${sessionLog.hiddenCorrect()}, повторить ${sessionLog.hiddenWrong()}|
+                           : |Ранее верно ${sessionLog.hiddenCorrect()}, с ошибкой ${sessionLog.hiddenWrong()}|"></p>
             </section>
 
             <!--/* Опора рабочего места (`.workspace-support`) стояла ЗДЕСЬ, в колонке
