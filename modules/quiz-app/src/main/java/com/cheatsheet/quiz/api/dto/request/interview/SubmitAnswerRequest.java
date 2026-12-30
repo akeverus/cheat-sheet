@@ -40,15 +40,14 @@ public class SubmitAnswerRequest {
     @Min(0) @Max(5)
     private Integer confidence;
 
-    /**
-     * Клиентский ключ идемпотентности (BE-003): UUID, сгенерированный один раз на
-     * вопрос и переотправляемый без изменений при retry после сетевой ошибки.
-     * Позволяет серверу дедуплицировать запись попытки. Может отсутствовать
-     * (no-JS-фоллбэк формы) — тогда дедупликация по ключу не применяется.
-     */
+    /** Ключ старых клиентов, которые ещё не получают идентификатор показа. */
     @Size(max = QuizConstants.CLIENT_ATTEMPT_ID_MAX_LENGTH,
             message = ValidationMessages.CLIENT_ATTEMPT_ID_MAX)
     private String clientAttemptId;
+
+    /** Общий идентификатор для ответа и пропуска с одного показа, включая соседние вкладки. */
+    @Size(max = QuizConstants.CLIENT_ATTEMPT_ID_MAX_LENGTH)
+    private String presentationId;
 
     /**
      * Comma-separated id блоков контента (код/схема/доп), которые пользователь

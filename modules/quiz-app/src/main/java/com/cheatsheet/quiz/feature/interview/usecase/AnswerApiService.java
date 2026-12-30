@@ -98,6 +98,7 @@ public class AnswerApiService {
                 command.ordered(),
                 command.confidence(),
                 command.clientAttemptId(),
+                command.presentationId(),
                 command.openedContentBlockIds(),
                 command.responseTimeMs(),
                 command.questionRevisionId()
@@ -144,6 +145,7 @@ public class AnswerApiService {
             Boolean ordered,
             Integer confidence,
             String clientAttemptId,
+            String presentationId,
             String openedContentBlockIds,
             Integer responseTimeMs,
             Long questionRevisionId

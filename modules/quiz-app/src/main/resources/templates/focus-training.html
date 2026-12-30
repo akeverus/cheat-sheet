@@ -518,6 +518,7 @@
                 <form th:if="${interviewSession != null and !interviewSession.finished and !studyLearnPhase}"
                       method="post" th:action="@{/skip}" class="flashcard-session-skip">
                     <input type="hidden" name="questionId" th:value="${current.question.id}">
+                    <input type="hidden" name="presentationId" th:value="${presentationId}">
                     <button type="submit" class="btn secondary-btn flashcard-session-next"
                             title="Флешкарту нельзя проверить автоматически: ответ засчитается как «не знаю», сессия продолжится">Не знаю — следующий вопрос<span aria-hidden="true"> →</span></button>
                 </form>
@@ -720,6 +721,7 @@
 
         <form method="post" th:action="@{/answer}" id="interview-form" th:if="${!flashcardMode and !studyLearnPhase}">
             <input type="hidden" name="questionId" th:value="${current.question.id}">
+            <input type="hidden" name="presentationId" th:value="${presentationId}">
             <input type="hidden" name="questionRevisionId" th:if="${questionRevisionId != null}" th:value="${questionRevisionId}">
             <input type="hidden" name="topic" th:value="${filter?.topic}">
             <input type="hidden" name="group" th:value="${selectedGroup}">

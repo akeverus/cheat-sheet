@@ -25,6 +25,7 @@ import java.util.Optional;
 import org.springframework.stereotype.Service;
 import org.springframework.ui.Model;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
+import org.springframework.web.util.WebUtils;
 
 /**
  * Use-case orchestration для MVC page endpoint-ов.
@@ -355,14 +356,18 @@ public class InterviewPageMvcService {
             Model model
     ) {
         boolean weakTopicsPriority = Boolean.TRUE.equals(weakTopics);
-        FocusTrainingPageService.FocusPageState pageState = focusTrainingPageService.buildFocusPageState(
-                interviewSession,
-                filter,
-                selectedMode,
-                weakTopicsPriority,
-                excludeQuestionId,
-                questionId
-        );
+        FocusTrainingPageService.FocusPageState pageState;
+        // Выбор блока и ключ позиции относятся к одному снимку очереди, даже
+        // если в другой вкладке в это время отвечают на такой же вопрос.
+        synchronized (WebUtils.getSessionMutex(session)) {
+            if (sessionSupport.getSession(session) != interviewSession) return navigationService.focusRedirect();
+            pageState = focusTrainingPageService.buildFocusPageState(
+                    interviewSession, filter, selectedMode, weakTopicsPriority, excludeQuestionId, questionId);
+            if (pageState.current() != null && pageState.current().isPresent()) {
+                model.addAttribute("presentationId", sessionSupport.issuePresentation(
+                        session, interviewSession, pageState.current().get(), pageState.questionRevisionId()));
+            }
+        }
         modelAttributeMapper.applyFocusPageState(model, pageState, reviewMode);
         model.addAttribute("recallAnswer", sessionSupport.recallAnswer(session, interviewSession));
         model.addAttribute("recallAnswerKey",
@@ -375,12 +380,6 @@ public class InterviewPageMvcService {
                 reviewMode && (pageState.current() == null || pageState.current().isEmpty())
                         ? focusTrainingPageService.topicsWithMistakes(REVIEW_HOT_TOPICS_LIMIT)
                         : java.util.List.of());
-        // Метка показа вопроса для измерения времени ответа (Фаза 4): только когда
-        // есть активная сессия и реальный вопрос на экране. Reload страницы
-        // переставляет метку — think-time считается от последнего показа.
-        if (interviewSession != null && pageState.current() != null && pageState.current().isPresent()) {
-            sessionSupport.markQuestionServed(session, interviewSession);
-        }
         model.addAttribute("aiEnabled", false);
         // FLOW-01b: приостановленная сессия для resume-баннера. Баннер показываем
         // только когда активной сессии нет (interviewSession == null) — гейт в шаблоне.

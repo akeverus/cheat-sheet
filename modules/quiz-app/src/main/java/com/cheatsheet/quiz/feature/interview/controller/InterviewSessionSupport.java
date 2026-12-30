@@ -6,6 +6,7 @@ import com.cheatsheet.quiz.domain.Attempt;
 import com.cheatsheet.quiz.domain.AttemptOutcome;
 import com.cheatsheet.quiz.domain.InterviewFilter;
 import com.cheatsheet.quiz.domain.InterviewMode;
+import com.cheatsheet.quiz.domain.InterviewQuestion;
 import com.cheatsheet.quiz.domain.InterviewSession;
 import com.cheatsheet.quiz.domain.Question;
 import com.cheatsheet.quiz.domain.QuestionRevision;
@@ -22,10 +23,13 @@ import jakarta.servlet.http.HttpSession;
 import org.springframework.stereotype.Component;
 import lombok.Builder;
 import lombok.experimental.FieldDefaults;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.util.WebUtils;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Clock;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * Общая логика работы с HTTP-сессией интервью, используемая обоими контроллерами
@@ -65,6 +69,18 @@ public class InterviewSessionSupport {
         return httpSessionStateService.getRecallAnswer(session, interviewSession);
     }
 
+    public String issuePresentation(HttpSession session, InterviewSession active, InterviewQuestion shown, Long revisionId) {
+        synchronized (WebUtils.getSessionMutex(session)) {
+            long questionId = shown.question().id();
+            if (getSession(session) != active
+                    || active != null && !Long.valueOf(questionId).equals(active.currentQuestionId())) {
+                throw stalePresentation();
+            }
+            markQuestionServed(session, active);
+            return httpSessionStateService.presentationId(session, active, questionId, revisionId);
+        }
+    }
+
     /**
      * Фиксирует момент показа текущего вопроса активной сессии (для измерения
      * времени ответа, Фаза 4). Вызывается при рендере страницы вопроса. Без
@@ -93,20 +109,59 @@ public class InterviewSessionSupport {
     public AnswerContext processAnswer(AnswerSubmission submission, HttpSession session) {
         // Пауза и смена занятия используют тот же mutex от чтения до сохранения прогресса.
         synchronized (WebUtils.getSessionMutex(session)) {
-            return submitAnswer(submission, session, getSession(session));
+            InterviewSession active = getSession(session);
+            String id = submission.presentationId();
+            if (id == null) {
+                requireLegacyClient(session, submission.clientAttemptId());
+            } else {
+                boolean current = active == null
+                        ? httpSessionStateService.isFreePresentation(session, submission.questionId(), id)
+                        : active.isCurrentPresentation(submission.questionId(), id);
+                if (!current) {
+                    duplicateSubmitCounter.increment();
+                    return recordedAnswer(submission, session, active).orElseThrow(InterviewSessionSupport::stalePresentation);
+                }
+                submission = submission.toBuilder().clientAttemptId(attemptKey(id)).build();
+            }
+            return submitAnswer(submission, session, active);
         }
     }
 
+    // Сохраняем ключ старых пропусков для пауз до обновления. Оба действия
+    // теперь конкурируют за одну запись, даже если HTTP-сеанс не успел сохраниться.
+    private static String attemptKey(String presentationId) {
+        return presentationId.startsWith("free-") ? presentationId : "skip-" + presentationId;
+    }
+
+    private void requireLegacyClient(HttpSession session, String clientAttemptId) {
+        if (httpSessionStateService.requiresPresentation(session)
+                || clientAttemptId != null && (clientAttemptId.startsWith("skip-") || clientAttemptId.startsWith("free-"))) {
+            throw stalePresentation();
+        }
+    }
+
+    private static ResponseStatusException stalePresentation() {
+        return new ResponseStatusException(HttpStatus.CONFLICT,
+                "Этот показ уже неактуален. Открой текущий вопрос тренировки.");
+    }
+
+    /** Обновление страницы после AJAX только читает журнал. Оно не резервирует новый ключ. */
+    public Optional<AnswerContext> recordedAnswer(AnswerSubmission submission, HttpSession session) {
+        synchronized (WebUtils.getSessionMutex(session)) {
+            return recordedAnswer(submission, session, getSession(session));
+        }
+    }
+
+    private Optional<AnswerContext> recordedAnswer(AnswerSubmission submission, HttpSession session, InterviewSession active) {
+        if (active != null && !active.ownsPresentation(submission.presentationId())) throw stalePresentation();
+        return attemptRecorder.findByClientAttemptId(attemptKey(submission.presentationId())).map(attempt -> {
+            AnswerResult replay = replayAnswer(submission, session.getId(), attempt);
+            return new AnswerContext(replay, resolveFilter(active, submission), active);
+        });
+    }
+
     private AnswerContext submitAnswer(AnswerSubmission submission, HttpSession session, InterviewSession interviewSession) {
-        InterviewFilter filter = resolveFilter(
-                interviewSession,
-                submission.topic(),
-                submission.group(),
-                submission.important(),
-                submission.onlyWrong(),
-                submission.shuffle(),
-                submission.ordered()
-        );
+        InterviewFilter filter = resolveFilter(interviewSession, submission);
         // Устаревший дубль сессии: только подтверждённый replay без claim/SM-2.
         if (isStaleDuplicate(interviewSession, submission)) {
             duplicateSubmitCounter.increment();
@@ -129,6 +184,10 @@ public class InterviewSessionSupport {
     private AnswerResult replayAnswer(AnswerSubmission submission, String sessionToken) {
         Attempt attempt = attemptRecorder.findByClientAttemptId(submission.clientAttemptId())
                 .orElseThrow(() -> new IllegalStateException("Recorded MCQ attempt is unavailable for replay"));
+        return replayAnswer(submission, sessionToken, attempt);
+    }
+
+    private AnswerResult replayAnswer(AnswerSubmission submission, String sessionToken, Attempt attempt) {
         // Ключ уникален в пределах владельца, но сам по себе не подтверждает
         // принадлежность HTTP-сессии и вопросу. Fallback на новый выбор создал бы
         // видимость сохранённого ответа при уже занятом ключе.
@@ -136,6 +195,7 @@ public class InterviewSessionSupport {
                 || attempt.questionId() != submission.questionId()
                 || attempt.selectedOptionId() == null
                 || (attempt.outcome() != AttemptOutcome.CORRECT && attempt.outcome() != AttemptOutcome.WRONG)) {
+            if (submission.presentationId() != null) throw stalePresentation();
             throw new IllegalStateException("Recorded MCQ attempt does not match the session, question or answer");
         }
         QuestionRevision revision = attemptRecorder.requireCurrentRevision(
@@ -185,21 +245,30 @@ public class InterviewSessionSupport {
      * При повторе уже принятого пропуска сохраняем текущую позицию занятия.
      *
      * @param questionId id пропускаемого вопроса
+     * @param presentationId ключ показа или null для старых клиентов
      * @param session HTTP-сессия
      * @return текущая {@link InterviewSession} (может быть {@code null} для TRAINING)
      */
-    public InterviewSession processSkip(long questionId, HttpSession session) {
+    public InterviewSession processSkip(long questionId, String presentationId, HttpSession session) {
         synchronized (WebUtils.getSessionMutex(session)) {
             InterviewSession active = getSession(session);
+            if (presentationId == null) {
+                requireLegacyClient(session, null);
+            } else if (active == null || !active.isCurrentPresentation(questionId, presentationId)) {
+                duplicateSubmitCounter.increment();
+                verifyRecordedSkip(session, active, questionId, presentationId);
+                return active;
+            }
             if (active == null || active.isFinished() || !Long.valueOf(questionId).equals(active.currentQuestionId())
                     || active.awaitsRepeatedQuestion()) {
                 return active;
             }
             Question question = submitAnswerCommand.submitUnknownOrNullIfDuplicate(
-                    questionId, session.getId(), "skip-" + active.currentQuestionKey(),
+                    questionId, session.getId(), attemptKey(active.currentQuestionKey()),
                     active.responseTimeMs(clock.millis()));
             if (question == null) {
                 duplicateSubmitCounter.increment();
+                if (presentationId != null) verifyRecordedSkip(session, active, questionId, presentationId);
                 return active;
             }
             active.registerUnknown(questionId, question.topic());
@@ -214,6 +283,15 @@ public class InterviewSessionSupport {
         }
     }
 
+    private void verifyRecordedSkip(HttpSession session, InterviewSession active, long questionId, String id) {
+        if (active == null || !active.ownsPresentation(id)) throw stalePresentation();
+        Attempt skip = attemptRecorder.findByClientAttemptId(attemptKey(id))
+                .filter(row -> session.getId().equals(row.sessionToken()) && row.questionId() == questionId
+                        && row.outcome() == AttemptOutcome.UNKNOWN)
+                .orElseThrow(InterviewSessionSupport::stalePresentation);
+        attemptRecorder.requireValidRevision(questionId, skip.questionRevisionId());
+    }
+
     /**
      * Фильтр активной сессии — для рендера разбора вне submit-пути (UX-15:
      * страница результата после «не знаю» строится теми же атрибутами модели,
@@ -221,6 +299,11 @@ public class InterviewSessionSupport {
      */
     public InterviewFilter sessionFilter(InterviewSession interviewSession) {
         return resolveFilter(interviewSession, null, null, null, null, null, null);
+    }
+
+    private InterviewFilter resolveFilter(InterviewSession active, AnswerSubmission submission) {
+        return resolveFilter(active, submission.topic(), submission.group(), submission.important(),
+                submission.onlyWrong(), submission.shuffle(), submission.ordered());
     }
 
     private InterviewFilter resolveFilter(
@@ -291,6 +374,7 @@ public class InterviewSessionSupport {
             Boolean ordered,
             Integer confidence,
             String clientAttemptId,
+            String presentationId,
             String openedContentBlockIds,
             Integer responseTimeMs,
             Long questionRevisionId

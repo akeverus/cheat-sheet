@@ -25,6 +25,7 @@ public class MvcAnswerRequestMapper {
                 request.getOrdered(),
                 request.getConfidence(),
                 request.getClientAttemptId(),
+                request.getPresentationId(),
                 request.getOpenedContentBlockIds(),
                 request.getResponseTimeMs(),
                 request.getQuestionRevisionId()

@@ -87,9 +87,8 @@ export async function apiFetch(url, options = {}) {
     headers['X-XSRF-TOKEN'] = token;
   }
 
-  // Заголовок Idempotency-Key отсюда убран намеренно: сервер его не читает.
-  // Ключ идемпотентности POST /api/answer — поле тела `clientAttemptId`. Ветка
-  // не имела ни одного вызывающего и обещала защиту, которой не было бы.
+  // POST /api/answer использует presentationId из тела запроса.
+  // Для клиентов без серверной формы сохранён clientAttemptId.
 
   const timeoutController = new AbortController();
   const timeoutId = setTimeout(() => timeoutController.abort(), timeoutMs);

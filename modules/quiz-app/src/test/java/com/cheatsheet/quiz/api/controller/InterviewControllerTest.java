@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.cheatsheet.quiz.domain.InterviewSession;
+import org.jsoup.Jsoup;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -92,6 +93,10 @@ class InterviewControllerTest {
                 .andReturn().getResponse().getContentAsString();
     }
 
+    private static String presentationId(String html) {
+        return Jsoup.parse(html).expectFirst("input[name=presentationId]").val();
+    }
+
     /**
      * Экран фокуса с закреплённой фикстурой на произвольном маршруте и в произвольном режиме.
      *
@@ -152,22 +157,20 @@ class InterviewControllerTest {
      * через {@code GET /practice} зеленела бы всегда, ничего не проверив.</p>
      */
     private String resultBody() throws Exception {
-        long optionId = extractLong(focusBody(), "name=\"optionId\"\\s+value=\"(\\d+)\"");
+        MockHttpSession session = new MockHttpSession();
+        String page = mockMvc.perform(focusRequest().session(session))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String optionId = Jsoup.parse(page).expectFirst("#interview-form input[name=optionId]").val();
         return mockMvc.perform(post("/answer")
                         .with(csrf())
+                        .session(session)
+                        .param("presentationId", presentationId(page))
                         .param("questionId", String.valueOf(fixtureQuestionId))
-                        .param("optionId", String.valueOf(optionId))
+                        .param("optionId", optionId)
                         .param("ordered", "true"))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
-    }
-
-    private long extractLong(String body, String regex) {
-        var matcher = java.util.regex.Pattern.compile(regex).matcher(body);
-        assertThat(matcher.find())
-                .as("в разметке нет совпадения с %s — фикстура отрендерилась не так, как ожидалось", regex)
-                .isTrue();
-        return Long.parseLong(matcher.group(1));
     }
 
     private int countOccurrences(String text, String fragment) {
@@ -249,27 +252,18 @@ class InterviewControllerTest {
         // фиксирует контракт: LEARN = учебная карточка «ответ + Проверить себя»
         // (форма вариантов скрыта), /study-confirm → QUIZ = форма вариантов.
         MockHttpSession session = new MockHttpSession();
-        // ordered=true → первый вопрос детерминирован и имеет seed-варианты.
         mockMvc.perform(post("/start")
                         .with(csrf())
                         .session(session)
                         .param("mode", "STUDY")
-                        .param("count", "5")
+                        .param("topic", "interview-controller-fixture")
+                        .param("count", "1")
                         .param("ordered", "true"))
                 .andExpect(status().is3xxRedirection());
-
-        InterviewSession interviewSession = (InterviewSession) session.getAttribute("interviewSession");
-        org.junit.jupiter.api.Assumptions.assumeTrue(
-                interviewSession != null, "STUDY-сессия не создана — нет вопросов в тестовой БД");
-
         String learn = mockMvc.perform(get("/practice").session(session))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
-        // Вырожденный случай: вопрос без вариантов → флешкарта, отдельной карточки
-        // изучения нет (её показывает flashcard-browse) — пропускаем.
-        org.junit.jupiter.api.Assumptions.assumeTrue(
-                learn.contains("study-learn-phase"),
-                "Первый STUDY-вопрос без вариантов — фаза изучения вырождена во флешкарту");
+        assertThat(learn).contains("study-learn-phase");
 
         // LEARN: карточка ответа + кнопка перехода к проверке; формы вариантов НЕТ.
         assertThat(learn).contains("action=\"/study-confirm\"");
@@ -873,6 +867,7 @@ class InterviewControllerTest {
         mockMvc.perform(post("/skip")
                         .with(csrf())
                         .session(session)
+                        .param("presentationId", presentationId(body))
                         .param("questionId", String.valueOf(questionId)))
                 .andExpect(status().is3xxRedirection());
 
@@ -978,6 +973,7 @@ class InterviewControllerTest {
         mockMvc.perform(post("/skip")
                         .with(csrf())
                         .session(session)
+                        .param("presentationId", presentationId(focusBody))
                         .param("questionId", current.group(1)))
                 .andExpect(status().is3xxRedirection());
 
@@ -1144,9 +1140,13 @@ class InterviewControllerTest {
                         .param("topic", "interview-controller-fixture"))
                 .andExpect(status().is3xxRedirection());
 
+        String shown = mockMvc.perform(get("/practice").session(session))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
         String body = mockMvc.perform(post("/skip")
                         .with(csrf())
                         .session(session)
+                        .param("presentationId", presentationId(shown))
                         .param("questionId", String.valueOf(fixtureQuestionId)))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();

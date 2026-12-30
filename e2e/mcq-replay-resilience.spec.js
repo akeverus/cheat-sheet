@@ -15,6 +15,41 @@ test.beforeEach(async ({ page }) => {
   }));
 });
 
+test('two tabs and reload after a dropped request preserve the server presentation', async ({ page, context }) => {
+  const requests = [];
+  const second = await context.newPage();
+  try {
+    await second.route('**/*', route => ['GET', 'HEAD', 'OPTIONS'].includes(route.request().method())
+      ? route.continue() : route.abort('failed'));
+    for (const tab of [page, second]) {
+      await tab.route('**/api/answer', route => {
+        requests.push(route.request().postDataJSON());
+        return route.abort('failed');
+      });
+    }
+    await page.goto('/practice');
+    const form = page.locator('#interview-form');
+    const question = await form.locator('[name="questionId"]').inputValue();
+    const shown = await form.locator('[name="presentationId"]').inputValue();
+    expect(shown).toBeTruthy();
+    await second.goto('/practice?questionId=' + encodeURIComponent(question));
+    for (const tab of [page, second]) {
+      await expect(tab.locator('#interview-form [name="presentationId"]')).toHaveValue(shown);
+      await expect(tab.locator('#interview-submit')).toHaveAttribute('title', /Клавиши/);
+      await tab.locator('#interview-options label').first().click();
+      await tab.locator('#interview-submit').click();
+      await expect(tab.locator('[data-notice-host="page"]')).toContainText('Сервер недоступен');
+      expect(new URL(tab.url()).searchParams.get('submitted')).toBe(shown);
+    }
+    // POST не дошёл до сервера. GET должен вернуть форму без повторной отправки.
+    await page.reload();
+    await expect(form.locator('[name="presentationId"]')).toHaveValue(shown);
+    expect(requests.map(payload => payload.presentationId)).toEqual([shown, shown]);
+  } finally {
+    await second.close();
+  }
+});
+
 for (const changeSelection of [false, true]) {
   test(`lost successful response replays the recorded choice: changed selection=${changeSelection}`, async ({ page }) => {
     const requests = [];

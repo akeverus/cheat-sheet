@@ -9,7 +9,9 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Component;
 
+import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * Адаптер доступа к HTTP-session атрибутам MVC-интерфейса.
@@ -28,6 +30,8 @@ public class HttpSessionStateService {
     private static final String LAST_SESSION_SUMMARY_KEY = "lastSessionSummary";
     private static final String OWNERSHIP_KEY = "sessionOwnershipKey";
     private static final String RECALL_ANSWER_KEY = "recallAnswer";
+    private static final String FREE_PRESENTATION = "freePresentation";
+    private static final String PRESENTATION_REQUIRED = "presentationRequired";
 
     private final CurrentUserAccessor currentUserAccessor;
     private final AppProperties appProperties;
@@ -61,9 +65,36 @@ public class HttpSessionStateService {
      * Записывает активную interview-сессию в HttpSession.
      */
     public void setInterviewSession(HttpSession session, InterviewSession interviewSession) {
+        session.removeAttribute(FREE_PRESENTATION);
         session.setAttribute(OWNERSHIP_KEY, currentUserAccessor.ownershipKey());
         session.setAttribute(INTERVIEW_SESSION_KEY, interviewSession);
     }
+
+    /** После выдачи новой формы отсутствие её ключа не должно открывать старый путь записи. */
+    boolean requiresPresentation(HttpSession session) {
+        return Boolean.TRUE.equals(session.getAttribute(PRESENTATION_REQUIRED));
+    }
+
+    String presentationId(HttpSession session, InterviewSession active, long questionId, Long revisionId) {
+        assertOwnership(session);
+        session.setAttribute(PRESENTATION_REQUIRED, true);
+        if (active != null) return active.currentQuestionKey();
+        if (session.getAttribute(FREE_PRESENTATION) instanceof FreePresentation shown
+                && shown.questionId() == questionId && Objects.equals(shown.revisionId(), revisionId)) {
+            return shown.id();
+        }
+        var shown = new FreePresentation(questionId, revisionId, "free-" + UUID.randomUUID());
+        session.setAttribute(OWNERSHIP_KEY, currentUserAccessor.ownershipKey());
+        session.setAttribute(FREE_PRESENTATION, shown);
+        return shown.id();
+    }
+
+    boolean isFreePresentation(HttpSession session, long questionId, String presentationId) {
+        return session.getAttribute(FREE_PRESENTATION) instanceof FreePresentation shown
+                && shown.questionId() == questionId && shown.id().equals(presentationId);
+    }
+
+    private record FreePresentation(long questionId, Long revisionId, String id) implements java.io.Serializable {}
 
     /** Ключ конкретного показа: одинаковый вопрос в новой сессии не получает старый ответ. */
     public static String recallAnswerKey(InterviewSession interviewSession) {
@@ -99,6 +130,7 @@ public class HttpSessionStateService {
      */
     public void clearInterviewSession(HttpSession session) {
         session.removeAttribute(INTERVIEW_SESSION_KEY);
+        session.removeAttribute(FREE_PRESENTATION);
         if (session.getAttribute(LAST_SESSION_SUMMARY_KEY) == null && session.getAttribute(RECALL_ANSWER_KEY) == null) {
             session.removeAttribute(OWNERSHIP_KEY);
         }
@@ -129,7 +161,8 @@ public class HttpSessionStateService {
      */
     public void clearLastSessionSummary(HttpSession session) {
         session.removeAttribute(LAST_SESSION_SUMMARY_KEY);
-        if (session.getAttribute(INTERVIEW_SESSION_KEY) == null && session.getAttribute(RECALL_ANSWER_KEY) == null) {
+        if (session.getAttribute(INTERVIEW_SESSION_KEY) == null && session.getAttribute(RECALL_ANSWER_KEY) == null
+                && session.getAttribute(FREE_PRESENTATION) == null) {
             session.removeAttribute(OWNERSHIP_KEY);
         }
     }
@@ -137,12 +170,14 @@ public class HttpSessionStateService {
     private void assertOwnership(HttpSession session) {
         Object stored = session.getAttribute(OWNERSHIP_KEY);
         boolean hasPayload = session.getAttribute(INTERVIEW_SESSION_KEY) != null
+                || session.getAttribute(FREE_PRESENTATION) != null
                 || session.getAttribute(LAST_SESSION_SUMMARY_KEY) != null
                 || session.getAttribute(RECALL_ANSWER_KEY) != null;
         if (stored == null) {
             // Multi: untagged payload is unsafe (e.g. after clear that dropped ownership early).
             if (isMultiMode() && hasPayload) {
                 session.removeAttribute(INTERVIEW_SESSION_KEY);
+                session.removeAttribute(FREE_PRESENTATION);
                 session.removeAttribute(LAST_SESSION_SUMMARY_KEY);
                 session.removeAttribute(RECALL_ANSWER_KEY);
                 throw new AccessDeniedException("HTTP session ownership missing");
@@ -157,6 +192,7 @@ public class HttpSessionStateService {
         }
         // Local mode: treat as empty rather than hard-fail.
         session.removeAttribute(INTERVIEW_SESSION_KEY);
+        session.removeAttribute(FREE_PRESENTATION);
         session.removeAttribute(LAST_SESSION_SUMMARY_KEY);
         session.removeAttribute(RECALL_ANSWER_KEY);
         session.removeAttribute(OWNERSHIP_KEY);

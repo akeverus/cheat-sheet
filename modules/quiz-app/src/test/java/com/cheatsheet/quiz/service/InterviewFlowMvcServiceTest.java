@@ -451,13 +451,13 @@ class InterviewFlowMvcServiceTest {
     /** Вне сессии processSkip — no-op (null): разбор не обещан, прежний redirect. */
     @Test
     void skipOutsideSessionRedirectsToFocus() {
-        when(sessionSupport.processSkip(42L, session)).thenReturn(null);
+        when(sessionSupport.processSkip(42L, null, session)).thenReturn(null);
         when(navigationService.focusRedirect()).thenReturn("redirect:/");
 
-        String view = service.skip(42L, session, model);
+        String view = service.skip(42L, null, session, model);
 
         assertThat(view).isEqualTo("redirect:/");
-        verify(sessionSupport).processSkip(42L, session);
+        verify(sessionSupport).processSkip(42L, null, session);
         verify(interviewService, never()).evaluateUnknown(anyLong());
     }
 
@@ -472,13 +472,13 @@ class InterviewFlowMvcServiceTest {
         com.cheatsheet.quiz.domain.AnswerResult unknownResult = mock(com.cheatsheet.quiz.domain.AnswerResult.class);
         InterviewFilter filter = new InterviewFilter(null, null, null, null, null, null);
         AnswerPageService.AnswerPageState state = mock(AnswerPageService.AnswerPageState.class);
-        when(sessionSupport.processSkip(42L, session)).thenReturn(interviewSession);
+        when(sessionSupport.processSkip(42L, null, session)).thenReturn(interviewSession);
         when(interviewService.evaluateUnknown(42L)).thenReturn(java.util.Optional.of(unknownResult));
         when(sessionSupport.sessionFilter(interviewSession)).thenReturn(filter);
         when(answerPageService.build(unknownResult, filter, interviewSession)).thenReturn(state);
         when(navigationService.resultView()).thenReturn("result");
 
-        String view = service.skip(42L, session, model);
+        String view = service.skip(42L, null, session, model);
 
         assertThat(view).isEqualTo("result");
         verify(modelAttributeMapper).applyAnswerPageState(model, state);
@@ -490,14 +490,14 @@ class InterviewFlowMvcServiceTest {
         com.cheatsheet.quiz.domain.AnswerResult unknownResult = mock(com.cheatsheet.quiz.domain.AnswerResult.class);
         InterviewFilter filter = new InterviewFilter(null, null, null, null, null, null);
         AnswerPageService.AnswerPageState state = mock(AnswerPageService.AnswerPageState.class);
-        when(sessionSupport.processSkip(42L, session)).thenReturn(interviewSession);
-        when(interviewSession.mcqBlockIdxForQuestion(42L)).thenReturn(1);
+        when(sessionSupport.processSkip(42L, "shown", session)).thenReturn(interviewSession);
+        when(interviewSession.mcqBlockIdxForPresentation("shown")).thenReturn(1);
         when(interviewService.evaluateUnknown(42L, 1)).thenReturn(java.util.Optional.of(unknownResult));
         when(sessionSupport.sessionFilter(interviewSession)).thenReturn(filter);
         when(answerPageService.build(unknownResult, filter, interviewSession)).thenReturn(state);
         when(navigationService.resultView()).thenReturn("result");
 
-        String view = service.skip(42L, session, model);
+        String view = service.skip(42L, "shown", session, model);
 
         assertThat(view).isEqualTo("result");
         verify(modelAttributeMapper).applyAnswerPageState(model, state);
@@ -509,11 +509,11 @@ class InterviewFlowMvcServiceTest {
     void skipOfOptionlessQuestionKeepsTheRedirect() {
         InterviewSession interviewSession = mock(InterviewSession.class);
         when(interviewSession.mcqBlockIdxForQuestion(42L)).thenReturn(null);
-        when(sessionSupport.processSkip(42L, session)).thenReturn(interviewSession);
+        when(sessionSupport.processSkip(42L, null, session)).thenReturn(interviewSession);
         when(interviewService.evaluateUnknown(42L)).thenReturn(java.util.Optional.empty());
         when(navigationService.focusRedirect()).thenReturn("redirect:/");
 
-        String view = service.skip(42L, session, model);
+        String view = service.skip(42L, null, session, model);
 
         assertThat(view).isEqualTo("redirect:/");
         verify(answerPageService, never()).build(any(), any(), any());

@@ -74,16 +74,14 @@ class InterviewControllerApiTest {
 
     @Test
     void apiAnswerReturnsCorrectStructure() throws Exception {
-        Question q = firstQuestionOrSkip();
-        List<AnswerOption> options = answerOptionRepository.findByQuestionId(q.id());
-        assumeTrue(!options.isEmpty(), "Нет вариантов ответа для вопроса " + q.id());
-
-        AnswerOption selected = options.get(0);
+        long questionId = questionRepository.findQuestionIdsForSession(
+                "programming/java-strings", null, null, 0L, 1).getFirst();
+        AnswerOption selected = answerOptionRepository.findByQuestionId(questionId).getFirst();
 
         MvcResult result = mockMvc.perform(post("/api/answer")
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(answerJson(q.id(), selected.id())))
+                        .content(answerJson(questionId, selected.id())))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.correct").isBoolean())
                 .andExpect(jsonPath("$.correctOptionId").isNumber())

@@ -34,6 +34,7 @@ const ANSWER_FIELD_TYPES = {
   topic: 'string',
   group: 'string',
   clientAttemptId: 'string',
+  presentationId: 'string',
   openedContentBlockIds: 'string'
 };
 
@@ -723,8 +724,22 @@ export function initInterviewForm() {
     setInteractionBusy(true);
     clearInlineAlert();
 
+    const presentationId = formData.get('presentationId');
     formData.set('clientAttemptId', currentClientAttemptId());
     formData.set('responseTimeMs', String(thinkTime.currentResponseTimeMs()));
+
+    // При потере ответа обновление страницы только читает журнал, даже если
+    // пользователь перезагрузил вкладку до завершения запроса.
+    if (presentationId) {
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set('submitted', presentationId);
+        url.searchParams.set('questionId', formData.get('questionId'));
+        window.history.replaceState(window.history.state, '', url);
+      } catch {
+        // Ограничения History API не должны блокировать отправку формы.
+      }
+    }
 
     try {
       const response = await apiPostJson(API.ANSWER, formDataToAnswerPayload(formData));

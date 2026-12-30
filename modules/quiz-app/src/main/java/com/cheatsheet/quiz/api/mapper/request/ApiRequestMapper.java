@@ -24,6 +24,7 @@ public class ApiRequestMapper {
                 .ordered(request.getOrdered())
                 .confidence(request.getConfidence())
                 .clientAttemptId(request.getClientAttemptId())
+                .presentationId(request.getPresentationId())
                 .openedContentBlockIds(request.getOpenedContentBlockIds())
                 .responseTimeMs(request.getResponseTimeMs())
                 .questionRevisionId(request.getQuestionRevisionId())

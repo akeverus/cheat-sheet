@@ -2,6 +2,7 @@ package com.cheatsheet.quiz.feature.interview.controller;
 
 import com.cheatsheet.quiz.api.dto.request.interview.StartSessionRequest;
 import com.cheatsheet.quiz.api.dto.request.interview.SubmitAnswerRequest;
+import com.cheatsheet.quiz.common.constants.QuizConstants;
 import com.cheatsheet.quiz.feature.admin.service.AdminMaintenanceService;
 import com.cheatsheet.quiz.feature.interview.usecase.mvc.InterviewFlowMvcService;
 import com.cheatsheet.quiz.feature.interview.usecase.mvc.InterviewPageMvcService;
@@ -9,6 +10,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import java.util.List;
@@ -287,10 +289,12 @@ public class InterviewMvcController {
     @PostMapping("/skip")
     public String skip(
             @RequestParam("questionId") @Positive long questionId,
+            @RequestParam(name = "presentationId", required = false)
+            @Size(max = QuizConstants.CLIENT_ATTEMPT_ID_MAX_LENGTH) String presentationId,
             HttpSession session,
             Model model
     ) {
-        return interviewFlowMvcService.skip(questionId, session, model);
+        return interviewFlowMvcService.skip(questionId, presentationId, session, model);
     }
 
     @PostMapping("/pause")
@@ -321,6 +325,14 @@ public class InterviewMvcController {
     @GetMapping("/session-summary")
     public String sessionSummary(HttpSession session, Model model) {
         return interviewFlowMvcService.sessionSummary(session, model);
+    }
+
+    @GetMapping(value = {"/practice", "/review"}, params = {"submitted", "questionId"})
+    public String recordedAnswer(
+            @RequestParam("submitted") @Size(min = 1, max = QuizConstants.CLIENT_ATTEMPT_ID_MAX_LENGTH) String id,
+            @ModelAttribute SubmitAnswerRequest request, HttpSession session, Model model
+    ) {
+        return interviewFlowMvcService.recordedAnswer(request.setPresentationId(id), session, model);
     }
 
     @PostMapping("/answer")

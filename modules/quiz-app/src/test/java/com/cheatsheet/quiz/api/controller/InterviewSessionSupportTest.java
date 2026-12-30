@@ -482,7 +482,7 @@ class InterviewSessionSupportTest {
         when(submitAnswerCommand.submitUnknownOrNullIfDuplicate(10L, "sess-test", "skip-exam-1", null))
                 .thenReturn(question);
 
-        InterviewSession result = support.processSkip(10L, session);
+        InterviewSession result = support.processSkip(10L, null, session);
 
         assertThat(result).isSameAs(interviewSession);
         verify(interviewSession).registerUnknown(10L, "java");
@@ -501,7 +501,7 @@ class InterviewSessionSupportTest {
         when(submitAnswerCommand.submitUnknownOrNullIfDuplicate(31L, "sess-test", "skip-exam-2", null))
                 .thenReturn(question);
 
-        support.processSkip(31L, session);
+        support.processSkip(31L, null, session);
 
         verify(interviewSession).registerUnknown(31L, "java");
         verify(interviewSession).switchToLearnPhase();
@@ -515,7 +515,7 @@ class InterviewSessionSupportTest {
         when(interviewSession.isFinished()).thenReturn(false);
         when(interviewSession.currentQuestionId()).thenReturn(99L);
 
-        InterviewSession result = support.processSkip(10L, session);
+        InterviewSession result = support.processSkip(10L, null, session);
 
         assertThat(result).isSameAs(interviewSession);
         verify(submitAnswerCommand, never()).submitUnknownOrNullIfDuplicate(anyLong(), any(), any(), any());
@@ -529,7 +529,7 @@ class InterviewSessionSupportTest {
         when(httpSessionStateService.getInterviewSession(session)).thenReturn(interviewSession);
         when(interviewSession.isFinished()).thenReturn(true);
 
-        support.processSkip(10L, session);
+        support.processSkip(10L, null, session);
 
         verify(submitAnswerCommand, never()).submitUnknownOrNullIfDuplicate(anyLong(), any(), any(), any());
         verify(interviewSession, never()).registerUnknown(anyLong(), anyString());

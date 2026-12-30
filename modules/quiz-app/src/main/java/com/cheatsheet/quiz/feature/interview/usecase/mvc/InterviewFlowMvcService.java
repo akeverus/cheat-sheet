@@ -235,12 +235,13 @@ public class InterviewFlowMvcService {
      * Запись попытки и прогресс контролирует {@link InterviewSessionSupport#processSkip}.
      * Без занятия или разбора возвращает пользователя к тренировке.
      */
-    public String skip(long questionId, HttpSession session, Model model) {
-        InterviewSession interviewSession = sessionSupport.processSkip(questionId, session);
+    public String skip(long questionId, String presentationId, HttpSession session, Model model) {
+        InterviewSession interviewSession = sessionSupport.processSkip(questionId, presentationId, session);
         if (interviewSession == null) {
             return navigationService.focusRedirect();
         }
-        Integer blockIdx = interviewSession.mcqBlockIdxForQuestion(questionId);
+        Integer blockIdx = presentationId == null ? interviewSession.mcqBlockIdxForQuestion(questionId)
+                : interviewSession.mcqBlockIdxForPresentation(presentationId);
         var breakdown = blockIdx == null ? interviewService.evaluateUnknown(questionId)
                 : interviewService.evaluateUnknown(questionId, blockIdx);
         return breakdown.map(result -> {
@@ -280,7 +281,17 @@ public class InterviewFlowMvcService {
     }
 
     public String answer(SubmitAnswerRequest request, HttpSession session, Model model) {
-        InterviewSessionSupport.AnswerContext ctx = processAnswer(request, session);
+        return renderAnswer(processAnswer(request, session), model);
+    }
+
+    public String recordedAnswer(SubmitAnswerRequest request, HttpSession session, Model model) {
+        return sessionSupport.recordedAnswer(answerRequestMapper.toSubmission(request), session)
+                .map(ctx -> renderAnswer(ctx, model))
+                .orElseGet(() -> sessionSupport.getSession(session) == null && request.getQuestionId() > 0
+                        ? navigationService.focusQuestionRedirect(request.getQuestionId()) : navigationService.focusRedirect());
+    }
+
+    private String renderAnswer(InterviewSessionSupport.AnswerContext ctx, Model model) {
         AnswerPageService.AnswerPageState state = toAnswerPageState(ctx);
         modelAttributeMapper.applyAnswerPageState(model, state);
 

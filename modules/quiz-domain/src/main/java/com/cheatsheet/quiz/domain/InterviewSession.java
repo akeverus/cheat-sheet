@@ -139,6 +139,15 @@ public class InterviewSession implements Serializable {
         return null;
     }
 
+    /** Один вопрос может встретиться несколько раз с разными наборами вариантов. */
+    public synchronized Integer mcqBlockIdxForPresentation(String presentationId) {
+        if (mcqBlockSelections == null) return null;
+        for (McqBlockSelection selection : mcqBlockSelections) {
+            if (questionKey(selection.questionIndex()).equals(presentationId)) return selection.blockIdx();
+        }
+        return null;
+    }
+
     // Позиция совпадает с номером ошибки в итогах. В старых паузах списка нет.
     @Getter(AccessLevel.NONE)
     List<MistakeAnswers> mistakeAnswers;
@@ -247,10 +256,23 @@ public class InterviewSession implements Serializable {
 
     /** Один показ сохраняет свой ключ при перезагрузке страницы и после паузы. */
     public synchronized String currentQuestionKey() {
+        return questionKey(index);
+    }
+
+    private String questionKey(int position) {
         if (interviewId == null) {
             interviewId = UUID.randomUUID().toString();
         }
-        return interviewId + "-" + index;
+        return interviewId + "-" + position;
+    }
+
+    public synchronized boolean isCurrentPresentation(long questionId, String presentationId) {
+        return questionServedAtMillis != null && Long.valueOf(questionId).equals(currentQuestionId())
+                && currentQuestionKey().equals(presentationId);
+    }
+
+    public synchronized boolean ownsPresentation(String presentationId) {
+        return interviewId != null && presentationId.startsWith(interviewId + "-");
     }
 
     /** Пока соседний повтор не показан, POST с тем же questionId относится к предыдущей позиции. */
