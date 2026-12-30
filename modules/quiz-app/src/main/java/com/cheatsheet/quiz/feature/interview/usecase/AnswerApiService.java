@@ -1,5 +1,6 @@
 package com.cheatsheet.quiz.feature.interview.usecase;
 
+import com.cheatsheet.quiz.feature.learning.LearningCatalog;
 import com.cheatsheet.quiz.feature.interview.controller.InterviewSessionSupport;
 import com.cheatsheet.quiz.feature.interview.dto.response.answer.AnswerResponse;
 import com.cheatsheet.quiz.feature.interview.dto.response.answer.OptionExplanationDto;
@@ -78,7 +79,8 @@ public class AnswerApiService {
                 xpAwarded,
                 experience.xp(),
                 experience.level(),
-                TransferExercises.forMistake(ctx.result())
+                TransferExercises.forMistake(ctx.result()),
+                LearningCatalog.practiceLink(ctx.result())
         );
     }
 

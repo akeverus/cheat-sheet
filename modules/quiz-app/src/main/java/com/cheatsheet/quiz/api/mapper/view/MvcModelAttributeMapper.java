@@ -1,5 +1,6 @@
 package com.cheatsheet.quiz.api.mapper.view;
 
+import com.cheatsheet.quiz.feature.learning.LearningCatalog;
 import com.cheatsheet.quiz.common.util.ModeUtils;
 import com.cheatsheet.quiz.config.app.AppProperties;
 import com.cheatsheet.quiz.domain.InterviewFilter;
@@ -415,6 +416,7 @@ public class MvcModelAttributeMapper {
             // AnswerCopy, а не два разных места.
             model.addAttribute("verdictText", AnswerCopy.verdict(state.result()));
             model.addAttribute("transferExercise", state.transferExercise());
+            model.addAttribute("practiceLink", LearningCatalog.practiceLink(state.result()));
         }
         model.addAttribute("answerDisplayMode", state.answerDisplayMode());
         model.addAttribute("stats", state.stats());

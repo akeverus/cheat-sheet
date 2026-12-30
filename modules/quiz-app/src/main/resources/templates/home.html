@@ -49,7 +49,10 @@
                        th:href="${homePrimary.href()}"
                        th:text="${homePrimary.session() == null and homePrimary.count() > 0
                                  ? homePrimary.label() + ' · ' + homePrimary.count() : homePrimary.label()}">Выбрать тему и режим</a>
-                    <ul class="home-secondary" th:unless="${#lists.isEmpty(homeSecondary)}">
+                    <ul class="home-secondary">
+                        <li><a class="home-secondary-link" href="/learning">Практика навыков
+                            <svg class="ui-icon home-arrow" aria-hidden="true"><use href="#arrow-up"></use></svg>
+                        </a></li>
                         <li th:each="action : ${homeSecondary}">
                             <a class="home-secondary-link" th:href="${action.href()}">
                                 <span th:text="${action.count() > 0 ? action.label() + ' · ' + action.count() : action.label()}">Действие</span>

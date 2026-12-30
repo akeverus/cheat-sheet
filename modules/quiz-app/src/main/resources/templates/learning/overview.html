@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="ru" xmlns:th="http://www.thymeleaf.org" th:replace="~{learning/layout :: page('Практика навыков', ~{::section})}">
+<section>
+    <span class="eyebrow">Самостоятельная работа</span>
+    <h1>Практика навыков</h1>
+    <p>Разбери правило, примени его при одном изменении и через неделю проверь себя на новой задаче.</p>
+    <article class="lesson-card" th:each="p : ${paths}">
+        <span class="eyebrow" th:text="${p.skill.name}"></span>
+        <h2><a th:href="@{/learning/{id}(id=${p.skill.id})}" th:text="${p.skill.goal}"></a></h2>
+        <p th:text="${p.c != null and p.c.finished() ? 'Все шаги пройдены' :
+                     (p.cAvailable() ? 'Пора решить новую задачу' : (p.dueDate() != null ? 'Следующая задача с ' + p.dueDate() :
+                     (p.bAvailable() ? 'Попробуй изменить условие' : 'Начни с вопроса из тренировки')))}"></p>
+    </article>
+    <a href="/topics">Все темы</a>
+</section>
+</html>

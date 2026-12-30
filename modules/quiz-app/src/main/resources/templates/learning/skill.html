@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="ru" xmlns:th="http://www.thymeleaf.org" th:replace="~{learning/layout :: page(${path.skill.name}, ~{::section})}">
+<section th:with="skill=${path.skill}">
+    <a href="/learning">Все навыки</a>
+    <header><span class="eyebrow" th:text="${skill.name}"></span><h1 th:text="${skill.goal}"></h1></header>
+    <article class="lesson-card">
+        <h2>1. Исходный вопрос</h2>
+        <a th:unless="${path.bAvailable()}" class="btn primary-btn" th:href="@{/practice(questionId=${path.source.questionId})}">Ответить в тренировке</a>
+        <p th:if="${path.bAvailable()}" th:text="${skill.prerequisite}"></p>
+        <a th:href="@{/theory(questionId=${path.source.questionId},from='feedback')}" target="_blank" rel="noopener">Открыть раздел теории в новой вкладке</a>
+    </article>
+    <article class="lesson-card">
+        <h2>2. Измени одно условие</h2>
+        <p>Реши задачу без дополнительных баллов и изменений в расписании повторений.</p>
+        <form th:if="${path.bAvailable()}" method="post" th:action="@{/learning/{id}/B(id=${skill.id})}">
+            <input type="hidden" name="version" th:value="${skill.version}">
+            <button class="btn" th:classappend="${path.dueDate() == null ? 'primary-btn' : 'secondary-btn'}" name="action" value="start"
+                    th:text="${path.b == null ? 'Решить сейчас' : (path.b.finished() ? 'Посмотреть разбор' : 'Продолжить')}"></button>
+        </form>
+        <p th:unless="${path.bAvailable()}">Откроется после выбора ответа на первом шаге.</p>
+    </article>
+    <article class="lesson-card">
+        <h2>3. Самостоятельная задача</h2>
+        <form th:if="${path.cAvailable()}" method="post" th:action="@{/learning/{id}/C(id=${skill.id})}">
+            <input type="hidden" name="version" th:value="${skill.version}">
+            <button class="btn primary-btn" name="action" value="start"
+                    th:text="${path.c == null ? 'Начать новую задачу' : (path.c.finished() ? 'Посмотреть разбор' : 'Продолжить')}"></button>
+        </form>
+        <p th:unless="${path.cAvailable()}" th:text="${path.dueDate() == null ? 'Откроется через 168 часов после решения второго задания.' : 'Доступна с ' + path.dueDate()}"></p>
+    </article>
+</section>
+</html>

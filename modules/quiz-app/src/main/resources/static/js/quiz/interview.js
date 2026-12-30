@@ -595,6 +595,13 @@ export function initInterviewForm() {
       : '';
     submitBtn.classList.add('hidden');
     renderFeedbackHtml(data, replayNote, questionId);
+    if (data.practiceLink?.startsWith('/learning/')) {
+      const practice = document.createElement('a');
+      practice.href = data.practiceLink;
+      practice.className = 'btn secondary-btn';
+      practice.textContent = 'Применить правило в другой ситуации';
+      feedbackDiv.appendChild(practice);
+    }
     appendTransferExercise(feedbackDiv, data.transferExercise);
     applyOptionStyles(data);
     if (answerFlowHint) answerFlowHint.classList.remove('hidden');

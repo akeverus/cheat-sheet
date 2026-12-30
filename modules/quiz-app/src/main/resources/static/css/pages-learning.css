@@ -1,0 +1,28 @@
+@layer pages {
+  .lesson {
+    max-width: 46rem;
+    min-width: 0;
+    margin: 0 auto;
+    padding-block: var(--space-4) 8rem;
+    overflow-wrap: anywhere;
+    line-height: 1.6;
+  }
+  .lesson :is(header, p, h2, fieldset, pre, .lesson-card, .lesson-callout) { margin-block: 1rem; }
+  .lesson :is(h1,h2,legend) { font-family: var(--font-family-display); line-height: 1.24; text-wrap: pretty; }
+  .lesson h1 { font-size: clamp(1.55rem, 4vw, 2.35rem); }
+  .lesson :is(h2,legend) { font-size: 1.25rem; font-weight: 600; }
+  .lesson a:not(.btn) { color: var(--color-accent-strong); text-decoration: underline; text-underline-offset: .2em; }
+  .lesson :is(.lesson-card, fieldset) { min-width: 0; border: none; border-top: 1px solid var(--color-border-primary); padding: 1rem 0 0; }
+  .lesson .lesson-callout { background: var(--color-accent-wash); border-inline-start: 3px solid var(--color-accent-primary); padding: .9rem; }
+  .lesson :is(.lesson-option,.lesson-prediction) { display: flex; gap: .7rem; padding: .9rem; align-items: baseline; }
+  .lesson .lesson-option { border: 1px solid var(--color-control-border); border-radius: var(--border-radius-md); margin-block: .7rem; cursor: pointer; }
+  .lesson .lesson-option:has(:checked) { border-color: var(--color-accent-primary); background: var(--color-accent-wash); }
+  .lesson .lesson-prediction { flex-wrap: wrap; padding-inline: 0; }
+  .lesson .lesson-prediction input { max-width: 100%; width: 9rem; min-height: 44px; font-size: 1rem; }
+  .lesson .lesson-option input { flex-shrink: 0; accent-color: var(--color-accent-primary); }
+  .lesson .lesson-actions { display: flex; flex-wrap: wrap; gap: .75rem; }
+  .lesson .btn { min-height: 44px; height: auto; white-space: normal; max-width: 100%; }
+  .lesson summary { min-height: 44px; cursor: pointer; font-weight: 600; }
+  .lesson pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 1rem; background: var(--color-bg-tertiary); }
+  .lesson :focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 3px; }
+}

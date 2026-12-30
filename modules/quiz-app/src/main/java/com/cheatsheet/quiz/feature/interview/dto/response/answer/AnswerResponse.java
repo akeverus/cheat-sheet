@@ -39,6 +39,7 @@ public record AnswerResponse(
         long xpAwarded,
         long xpTotal,
         int level,
-        @JsonInclude(JsonInclude.Include.NON_NULL) TransferExercise transferExercise
+        @JsonInclude(JsonInclude.Include.NON_NULL) TransferExercise transferExercise,
+        @JsonInclude(JsonInclude.Include.NON_NULL) String practiceLink
 ) {
 }

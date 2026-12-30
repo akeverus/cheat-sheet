@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="ru" xmlns:th="http://www.thymeleaf.org" th:replace="~{learning/layout :: page(${task.title}, ~{::section})}">
+<section th:with="skill=${path.skill}">
+    <a th:href="@{/learning/{id}(id=${skill.id})}" th:text="${skill.name}"></a>
+    <header>
+        <span class="eyebrow" th:text="${stage == 'B' ? 'Шаг 2 из 3 · Одно изменение' : 'Шаг 3 из 3 · Новая ситуация'}"></span>
+        <h1 th:text="${task.title}"></h1>
+    </header>
+    <div th:if="${attempt.finished()}" class="lesson-callout" id="verdict">
+        <h2 th:text="${attempt.correct ? 'Верно' : 'Разберём ошибку'}"></h2>
+        <p th:if="${task.expected != null}" th:text="|${attempt.prediction == task.expected ? 'Прогноз верный' : 'Ошибка в прогнозе'}. Твой прогноз ${attempt.prediction}, результат ${task.expected} (${task.unit}).|"></p>
+        <p th:text="|Твой вариант ${attempt.choice}. Верный ответ ${task.key}.|"></p>
+        <p th:text="${task.explanation}"></p>
+        <p th:if="${stage == 'B'}" th:text="|Новая задача доступна с ${path.dueDate()}.|"></p>
+    </div>
+    <p class="lesson-copy" th:text="${task.scenario}"></p>
+    <p class="lesson-callout" th:if="${task.change != null}" th:text="${task.change}"></p>
+    <form th:unless="${attempt.finished()}" th:action="@{/learning/{id}/{step}(id=${skill.id},step=${stage})}" method="post">
+        <input type="hidden" name="version" th:value="${skill.version}">
+        <label th:if="${task.expected != null}" class="lesson-prediction">
+            <span th:text="${task.predictionQuestion}"></span>
+            <input type="number" name="prediction" th:value="${attempt.prediction}" inputmode="numeric" required>
+            <span th:text="${task.unit}"></span>
+        </label>
+        <fieldset>
+            <legend th:text="${task.question}"></legend>
+            <label th:each="opt : ${task.choices}" class="lesson-option">
+                <input type="radio" name="choice" th:checked="${opt.letter == attempt.choice}" th:value="${opt.letter}" required>
+                <span th:text="|${opt.letter}. ${opt.text}|"></span>
+            </label>
+        </fieldset>
+        <p th:if="${attempt.hintedAt != null}" class="lesson-callout" th:text="${task.hint}"></p>
+        <div class="lesson-actions">
+            <button class="btn primary-btn" name="action" value="answer">Проверить решение</button>
+            <button th:if="${attempt.hintedAt == null}" class="btn secondary-btn" name="action" value="hint" formnovalidate>Подсказка</button>
+            <button class="btn secondary-btn" name="action" value="skip" formnovalidate>Отложить</button>
+        </div>
+        <p th:if="${attempt.hintedAt == null}" class="muted">С подсказкой решение будет учтено отдельно.</p>
+    </form>
+    <th:block th:if="${attempt.finished()}">
+        <h2 th:text="${task.question}"></h2>
+        <pre tabindex="0" th:text="${task.example}"></pre>
+        <details class="lesson-card" th:each="opt : ${task.choices}" th:open="${opt.letter == attempt.choice or opt.letter == task.key}">
+            <summary th:text="|${opt.letter}. ${opt.text}|"></summary>
+            <p th:text="${opt.reason}"></p>
+            <p><strong>Пример</strong> <span th:text="${opt.example}"></span></p>
+            <p><strong>Как применить</strong> <span th:text="${opt.application}"></span></p>
+            <p th:text="${opt.related}"></p>
+        </details>
+        <a class="btn primary-btn" th:href="@{/learning/{id}(id=${skill.id})}">К шагам занятия</a>
+        <a href="/learning">Все навыки</a>
+    </th:block>
+</section>
+</html>

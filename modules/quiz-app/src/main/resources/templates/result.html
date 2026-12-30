@@ -214,6 +214,7 @@
                 <div class="answer markdown-content" th:utext="${@markdownRenderService.withFeedbackLinks(answerRestHtml)}"></div>
             </details>
 
+            <a class="btn secondary-btn" th:if="${practiceLink != null}" th:href="${practiceLink}">Применить правило в другой ситуации</a>
             <th:block th:if="${transferExercise != null}">
                 <th:block th:replace="~{fragments/transfer-exercise :: exercise(${transferExercise})}"></th:block>
             </th:block>
