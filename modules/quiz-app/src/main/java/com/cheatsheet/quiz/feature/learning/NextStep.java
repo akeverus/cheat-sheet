@@ -35,20 +35,27 @@ public record NextStep(Path path, String action, String label, String reason, in
             if (p.c() == null || !p.c().finished()) {
                 if (p.c() != null && p.c().skippedAt() != null) return null;
                 return new NextStep(p, "C", p.c() == null ? "Решить новую задачу" : "Продолжить задачу",
-                        "Прошла неделя. Попробуй применить правило без подсказки.", 0);
+                        p.c() != null && p.c().hintedAt() != null
+                                ? "Подсказка уже открыта. Закончи решение, оно будет учтено отдельно."
+                                : "Прошла неделя. Попробуй применить правило без подсказки.", 0);
             }
             if (!p.c().correct()) {
                 return new NextStep(p, "theory", "Вернуться к основам",
-                        "В самостоятельной задаче возникла ошибка. Сопоставь решение с разделом теории.", 2);
+                        p.c().hintedAt() != null
+                                ? "Даже с подсказкой ответ не совпал. Сверь ход решения с теорией."
+                                : "В самостоятельной задаче возникла ошибка. Сопоставь решение с разделом теории.", 2);
             }
         }
         if (p.bAvailable() && (p.b() == null || !p.b().finished())) {
             if (p.b() != null && p.b().skippedAt() != null) return null;
+            if (p.b() != null) {
+                return new NextStep(p, "B", "Продолжить решение",
+                        p.b().prediction() == null ? "Ты уже открыл задачу. Вернись к прогнозу результата."
+                                : "Прогноз сохранён. Осталось выбрать объяснение.", 1);
+            }
             boolean practice = p.source().lastCorrect() != null;
-            Boolean confidence = practice ? p.source().lastConfidence()
-                    : p.diagnostic() == null ? null : p.diagnostic().confidence();
-            boolean wrong = Boolean.FALSE.equals(practice ? p.source().lastCorrect()
-                    : p.diagnostic() == null ? null : p.diagnostic().correct());
+            Boolean confidence = practice ? p.source().lastConfidence() : p.diagnostic().confidence();
+            boolean wrong = Boolean.FALSE.equals(practice ? p.source().lastCorrect() : p.diagnostic().correct());
             String reason;
             if (wrong) {
                 reason = Boolean.TRUE.equals(confidence)
@@ -59,8 +66,7 @@ public record NextStep(Path path, String action, String label, String reason, in
                         ? "Ты ответил верно с сомнением. Проверь, сохранится ли вывод при другом условии."
                         : "Первый шаг пройден. Попробуй применить правило при другом условии.";
             }
-            return new NextStep(p, "B", p.b() == null ? "Изменить условие" : "Продолжить решение", reason,
-                    p.b() != null ? 1 : wrong ? 2 : 4);
+            return new NextStep(p, "B", "Изменить условие", reason, wrong ? 2 : 4);
         }
         if (p.source().nextReview() != null && p.source().nextReview() <= p.now()) {
             return new NextStep(p, "review", "Повторить знакомый вопрос", "Наступил срок повторения по расписанию.", 3);

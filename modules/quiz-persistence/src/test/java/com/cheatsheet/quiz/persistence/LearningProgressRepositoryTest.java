@@ -68,6 +68,15 @@ class LearningProgressRepositoryTest extends AbstractPostgresRepositoryTest {
         jdbcTemplate.update("DELETE FROM answer_options WHERE id=?", option);
         assertThat(progress.shows(topics)).containsExactlyElementsOf(expected);
         assertThat(progress.shows(List.of())).isEmpty();
+
+        var learning = new LearningRepository(jdbcTemplate, new NamedParameterJdbcTemplate(jdbcTemplate));
+        var topic = List.of(new LearningRepository.Topic("a.md#Q1", 1));
+        assertThat(learning.sources(topic).get(0).lastCorrect()).isFalse();
+        revisions.append(1, "edited", 119);
+        var source = learning.sources(topic).get(0);
+        assertThat(source.firstCorrect()).isNull();
+        assertThat(source.lastCorrect()).isNull();
+        assertThat(source.lastConfidence()).isNull();
     }
 
     private void answer(String key, long revisionId, AttemptOutcome outcome, Long option) {

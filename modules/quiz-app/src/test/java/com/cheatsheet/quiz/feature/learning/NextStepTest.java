@@ -30,6 +30,19 @@ class NextStepTest {
     }
 
     @Test
+    void continuingAfterAHintDoesNotOfferAnIndependentAttempt() {
+        long now = LearningService.WEEK + 5;
+        var hinted = new Exercise("sql", 1, 1, "C", now, now, null, null, null, null, null, null);
+        var path = new Path(SqlCases.skill(), wrong, null, done, hinted, now);
+        var step = NextStep.choose(List.of(path), List.of()).orElseThrow();
+        assertThat(step.reason()).contains("Подсказка уже открыта").doesNotContain("без подсказки");
+        assertThat(step.url()).isEqualTo("/learning/sql/C");
+        var answered = new Exercise("sql", 1, 1, "C", now, now, null, now, null, "A", false, null);
+        path = new Path(SqlCases.skill(), wrong, null, done, answered, now);
+        assertThat(NextStep.choose(List.of(path), List.of()).orElseThrow().reason()).contains("с подсказкой");
+    }
+
+    @Test
     void independentTaskThenConfidentMistakeThenScheduledRepeat() {
         var sql = new Path(SqlCases.skill(), wrong, null, done, null, LearningService.WEEK + 3);
         var kafka = new Path(KafkaCases.skill(), wrong, null, null, null, 10);

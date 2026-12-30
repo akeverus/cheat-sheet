@@ -1,3 +1,9 @@
+@property --dock-touch-height {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 44px;
+}
+
 @layer components {
 /* При смене системной темы фон и подпись должны менять цвет в одном кадре. */
 html[data-design] :is(.sidebar, .mobile-header, .mobile-nav) :is(a, button) {
@@ -8,7 +14,7 @@ html[data-design] .mobile-nav a:focus-visible,
 html[data-design] .mobile-header :is(.brand, .icon-button):focus-visible {
   outline-offset: -2px;
 }
-@container dock (max-width: 19.5rem) {
+@container dock (max-width: 19.5rem) or (max-width: 17.5em) {
   html[data-design] .mobile-nav .ui-icon { display: none; }
 }
 @media (max-height: 480px) {
@@ -506,6 +512,10 @@ html[data-design] .mobile-nav { display: none; }
      а body резервирует ту же сумму — иначе border-box вычитает inset из трека
      ссылок и одновременно оставляет под страницей лишний мёртвый зазор. */
   html[data-design] body {
+    /* При увеличении одного текста rem остаётся прежним. Фиксируем высоту
+       рядов по шрифту страницы, чтобы кнопки занятия не попали под меню. */
+    --dock-touch-height: clamp(44px, 18.5em - 100vw + 44px, 88px);
+    --mobile-nav-height: max(64px, 4rem, var(--dock-touch-height));
     padding-bottom: calc(var(--mobile-nav-height) + env(safe-area-inset-bottom, 0px) + var(--space-4));
   }
   html[data-design] .app {
@@ -547,7 +557,7 @@ html[data-design] .mobile-nav { display: none; }
     display: flex;
     flex-wrap: wrap;
     container: dock / inline-size;
-    height: calc(var(--mobile-nav-height) + env(safe-area-inset-bottom, 0px));
+    min-height: calc(var(--mobile-nav-height) + env(safe-area-inset-bottom, 0px));
     position: fixed;
     bottom: 0;
     left: 0;
@@ -562,6 +572,7 @@ html[data-design] .mobile-nav { display: none; }
   }
   html[data-design] .mobile-nav a {
     flex: 1 0 max-content;
+    min-height: 44px;
     max-width: 100%;
     color: var(--color-text-tertiary);
     text-decoration: none;
@@ -599,6 +610,9 @@ html[data-design] .mobile-nav { display: none; }
   html[data-design] {
     --mobile-nav-height: 44px;
     scroll-padding-top: 0;
+  }
+  html[data-design] body {
+    --mobile-nav-height: var(--dock-touch-height);
   }
   html[data-design] .mobile-header {
     position: static;

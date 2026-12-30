@@ -59,8 +59,9 @@ public class LearningRepository {
                     LEFT JOIN learning_show h ON h.owner_key=a.owner_key AND h.attempt_key=a.idempotency_key
                         AND h.question_id=a.question_id AND h.revision_id=a.question_revision_id
                     WHERE a.question_id=q.id AND a.owner_key=:owner AND a.outcome IN ('CORRECT','WRONG')
+                        AND a.question_revision_id=r.id
                         AND (h.version=p.version OR
-                             (h.version IS NULL AND p.version=1 AND a.question_revision_id=r.id
+                             (h.version IS NULL AND p.version=1
                               AND EXISTS (SELECT 1 FROM answer_options o WHERE o.id=a.selected_option_id
                                           AND o.question_id=q.id AND o.mcq_block_idx=0)))
                 ) history ON true
