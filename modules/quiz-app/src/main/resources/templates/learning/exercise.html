@@ -51,7 +51,8 @@
             <p th:text="${opt.related}"></p>
         </details>
         <a class="btn primary-btn" th:href="@{/learning/{id}(id=${skill.id})}">К шагам занятия</a>
-        <a href="/learning">Все навыки</a>
+        <a href="/learning">Следующий навык</a>
+        <a href="/learning/progress">Мои результаты</a>
     </th:block>
 </section>
 </html>

@@ -125,13 +125,17 @@
 
 <!--/* Для повторения target содержит ID первого вопроса из той же выборки, что и счётчик.
      Разбор ведёт к ошибкам этой сессии. Общая история включает и прошлые занятия. */-->
+<p class="muted" th:if="${practiceStep != null}" th:text="${practiceStep.reason}"></p>
 <nav class="summary-actions" aria-label="Что дальше"
      th:with="hasPlan=${summary.nextActions != null and !summary.nextActions.isEmpty()},
               dueLabel=${'К повторению на конец занятия: ' + summary.dueCount},
               mistakesLabel=${(summary.usesSelfAssessment() ? 'К вопросам для повтора (' : 'К списку ошибок (') + summary.mistakes.size() + ')'},
               primaryDest=${hasPlan ? summary.nextActions[0].type().destination.name() : ''}">
+    <a th:if="${practiceStep != null}" class="btn next-btn" th:href="${practiceStep.href}">
+        <span class="summary-next-label" th:text="${practiceStep.title}"></span>
+    </a>
     <a th:if="${hasPlan}" th:with="na=${summary.nextActions[0]}, d=${primaryDest}"
-       class="btn next-btn"
+       class="btn" th:classappend="${practiceStep == null ? 'next-btn' : 'secondary-btn'}"
        th:href="${d == 'TOPIC'} ? @{/practice(topic=${na.target()})}
                 : (${d == 'MISTAKES'} ? '#session-mistakes'
                 : (${na.target() != null} ? @{/practice(questionId=${na.target()})} : @{/practice}))">
@@ -139,7 +143,7 @@
             <use th:attr="href=${d == 'MISTAKES' ? '#target' : (d == 'TOPIC' ? '#book-open' : (na.type().dueReview ? '#flag' : '#flame'))}"></use>
         </svg><span class="summary-next-label" th:text="${na.type().dueReview ? dueLabel : (d == 'MISTAKES' ? mistakesLabel : na.label())}">Действие</span>
     </a>
-    <a th:if="${!hasPlan}" class="btn next-btn" th:href="@{/practice}">
+    <a th:if="${!hasPlan and practiceStep == null}" class="btn next-btn" th:href="@{/practice}">
         <svg class="ui-icon ui-icon-lead" aria-hidden="true"><use href="#flame"></use></svg>
         <span class="summary-next-label">Продолжить тренировку</span>
     </a>
@@ -148,7 +152,7 @@
          ни в «Ещё». Понижение в меню не лечит дубль, а прячет его — подпись всё равно
          обещает второе место, которого нет. Ход в тренажёр при этом не теряется: его
          несёт сама primary-кнопка, но с числом и поводом. */-->
-    <a th:if="${hasPlan and primaryDest != 'TRAINING'}" class="btn secondary-btn" th:href="@{/practice}">Продолжить тренировку</a>
+    <a th:if="${hasPlan and primaryDest != 'TRAINING' and practiceStep == null}" class="btn secondary-btn" th:href="@{/practice}">Продолжить тренировку</a>
     <details class="summary-more">
         <summary class="summary-more-summary">Ещё</summary>
         <div class="summary-more-menu" role="group" aria-label="Дополнительные действия">
@@ -159,6 +163,8 @@
                         : (${na.target() != null} ? @{/practice(questionId=${na.target()})} : @{/practice}))"
                th:text="${na.type().dueReview ? dueLabel : (d == 'MISTAKES' ? mistakesLabel : na.label())}">Действие</a>
             <a class="summary-more-link" th:href="@{/topics(state=due)}">Темы для повторения сейчас</a>
+            <a class="summary-more-link" href="/learning">Практика навыков</a>
+            <a class="summary-more-link" th:if="${practiceStep != null and primaryDest != 'TRAINING'}" href="/practice">Продолжить тренировку</a>
             <a class="summary-more-link" th:href="@{/train}">Новая сессия</a>
             <a class="summary-more-link" th:href="@{/stats}">Аналитика</a>
         </div>

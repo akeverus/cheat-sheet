@@ -21,7 +21,12 @@
                               th:value="${streak.goalReached() ? streak.goal() : streak.today()}"></progress>
                 </div>
 
-                <section class="home-primary" aria-label="Главное действие">
+                <section class="home-primary" aria-label="Главное действие"
+                         th:with="suggest=${practiceStep != null and homePrimary.session() == null and !homePrimary.post()}">
+                    <th:block th:if="${suggest}">
+                        <p class="home-primary-label" th:text="${practiceStep.reason}"></p>
+                        <a class="btn next-btn home-primary-link" th:href="${practiceStep.href}" th:text="${practiceStep.title}"></a>
+                    </th:block>
                     <div class="home-session-context" th:if="${homePrimary.session() != null}"
                          th:with="training=${homePrimary.session()}">
                         <h2 class="home-section-title"
@@ -29,7 +34,7 @@
                         <p class="muted home-session-progress"
                            th:text="${(homePrimary.post() ? 'На паузе' : 'В процессе') + ' · отвечено ' + training.answered() + ' из ' + training.total()}">Прогресс сессии</p>
                     </div>
-                    <p class="home-primary-label" th:if="${!homePrimary.guidance().isBlank()}"
+                    <p class="home-primary-label" th:if="${!suggest and !homePrimary.guidance().isBlank()}"
                        th:text="${homePrimary.guidance()}">Следующее действие</p>
                     <th:block th:if="${homePrimary.post()}">
                         <form method="post" th:action="@{${homePrimary.href()}}" class="home-primary-form"
@@ -45,12 +50,13 @@
                                     data-confirm-title="Отбросить незавершённую сессию?">Отбросить сессию</button>
                         </form>
                     </th:block>
-                    <a th:unless="${homePrimary.post()}" class="btn next-btn home-primary-link"
+                    <a th:unless="${suggest or homePrimary.post()}" class="btn next-btn home-primary-link"
                        th:href="${homePrimary.href()}"
                        th:text="${homePrimary.session() == null and homePrimary.count() > 0
                                  ? homePrimary.label() + ' · ' + homePrimary.count() : homePrimary.label()}">Выбрать тему и режим</a>
                     <ul class="home-secondary">
-                        <li><a class="home-secondary-link" href="/learning">Практика навыков
+                        <li th:if="${suggest}"><a class="home-secondary-link" th:href="${homePrimary.href()}" th:text="${homePrimary.label()}"></a></li>
+                        <li><a class="home-secondary-link" href="/learning"><span th:text="${suggest ? 'Сменить рекомендацию' : 'Практика навыков'}"></span>
                             <svg class="ui-icon home-arrow" aria-hidden="true"><use href="#arrow-up"></use></svg>
                         </a></li>
                         <li th:each="action : ${homeSecondary}">

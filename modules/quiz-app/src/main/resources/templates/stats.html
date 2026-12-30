@@ -45,6 +45,10 @@
 </div>
 
 <div class="stats-summary">
+    <p th:if="${practiceStep != null}">
+        <span th:text="${practiceStep.reason}"></span>
+        <a class="btn secondary-btn" th:href="${practiceStep.href}" th:text="${practiceStep.title}"></a>
+    </p>
 <section class="stats-standing-disclosure" aria-labelledby="stats-standing-title">
     <h2 class="section-title" id="stats-standing-title">Состояние подготовки</h2>
 <div class="stats-standing">

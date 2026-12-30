@@ -214,7 +214,10 @@
                 <div class="answer markdown-content" th:utext="${@markdownRenderService.withFeedbackLinks(answerRestHtml)}"></div>
             </details>
 
-            <a class="btn secondary-btn" th:if="${practiceLink != null}" th:href="${practiceLink}">Применить правило в другой ситуации</a>
+            <div th:if="${practiceLink != null}">
+                <p class="muted" th:text="${result.correctAnswer ? 'Проверь, сохранится ли вывод, если изменить одно условие.' : 'Сверь правило с разбором и попробуй снова при другом условии.'}"></p>
+                <a class="btn secondary-btn" th:href="${practiceLink}">К практике навыка</a>
+            </div>
             <!--/* Правило интервальных повторений («верный ответ отодвигает карточку,
                  ошибка возвращает её раньше») переехало СЮДА из строки результата.
                  Оно объясняет механизм, а не этот ответ, и на телефоне занимало 46px

@@ -601,8 +601,13 @@ export function initInterviewForm() {
       const practice = document.createElement('a');
       practice.href = data.practiceLink;
       practice.className = 'btn secondary-btn';
-      practice.textContent = 'Применить правило в другой ситуации';
-      feedbackDiv.appendChild(practice);
+      practice.textContent = 'К практике навыка';
+      const reason = document.createElement('p');
+      reason.className = 'muted';
+      reason.textContent = data.correct
+        ? 'Проверь, сохранится ли вывод, если изменить одно условие.'
+        : 'Сверь правило с разбором и попробуй снова при другом условии.';
+      feedbackDiv.append(reason, practice);
     }
     applyOptionStyles(data);
     if (preAnswerConfidence) preAnswerConfidence.hidden = true;
