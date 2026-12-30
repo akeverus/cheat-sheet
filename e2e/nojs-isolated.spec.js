@@ -7,8 +7,18 @@ test.skip(process.env.E2E_ISOLATED_DATA !== '1'
 'Requires E2E_ISOLATED_DATA=1 and the isolated application on :8081');
 test.use({ javaScriptEnabled: false });
 
+// Идентификаторы БД зависят от порядка импорта. Выбираем номер в оглавлении темы.
+async function questionId(page, topic, number) {
+  await page.goto('/theory?topic=' + encodeURIComponent(topic));
+  const href = await page.locator('nav a[href^="/theory?questionId="]').nth(number - 1).getAttribute('href');
+  const id = new URL(href, page.url()).searchParams.get('questionId');
+  expect(id).toMatch(/^\d+$/);
+  return id;
+}
+
 test('native code view exposes the full listing without inert toolbar buttons', async ({ page }) => {
-  await page.goto('/practice?questionId=4063');
+  const id = await questionId(page, 'programming-languages/kotlin/kotlin-value-classes-interview', 15);
+  await page.goto('/practice?questionId=' + id);
   const viewport = page.locator('.code-viewport').first();
   await expect(viewport).toBeVisible();
   const buttons = page.locator('.code-toolbar-actions button, .diagram-toolbar-actions button');
@@ -27,7 +37,9 @@ test('native code view exposes the full listing without inert toolbar buttons', 
 });
 
 test('native Mermaid source disclosure remains readable without rendering', async ({ page }) => {
-  await page.goto('/practice?questionId=' + (process.env.E2E_MERMAID_QUESTION_ID || '8489'));
+  const id = process.env.E2E_MERMAID_QUESTION_ID
+    || await questionId(page, 'databases/database-transactions-interview', 1);
+  await page.goto('/practice?questionId=' + id);
   const diagram = page.locator('.question-diagram[data-content-type="MERMAID"]').first();
   await expect(diagram).toBeVisible();
   await expect(diagram.locator('.mermaid svg')).toHaveCount(0);
