@@ -41,15 +41,19 @@ test('mobile home resume → answer → save note → next → partial summary �
   await start(page);
   const question = page.locator('#interview-form input[name="questionId"]');
   const id = await question.inputValue();
-  await page.goto('/');
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
   await expect(page.locator('.home-session-context')).toContainText('Интенсив · Spring for GraphQL');
   await expect(page.locator('.home-session-progress')).toHaveText('В процессе · отвечено 0 из 3');
   await page.screenshot({ path: path.join(output, `home-active-${info.project.name}.png`) });
   await page.locator('.home-primary-link').click();
   await expect(question).toHaveValue(id);
   await openDetails(page.locator('.focus-session-more'));
-  await page.locator('.rail-pause button').click();
-  await page.goto('/');
+  // Переход на главную до редиректа может отменить отправку формы в WebKit.
+  await Promise.all([
+    page.waitForEvent('domcontentloaded'),
+    page.locator('.rail-pause button').click(),
+  ]);
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
   await expect(page.locator('.home-session-context')).toContainText('Интенсив · Spring for GraphQL');
   await expect(page.locator('.home-session-progress')).toHaveText('На паузе · отвечено 0 из 3');
   await page.screenshot({ path: path.join(output, `home-paused-${info.project.name}.png`) });

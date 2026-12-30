@@ -111,8 +111,12 @@ test('native builder, note, validation, answer, next and home resume preserve co
 
   const beforePause = await question.inputValue();
   await page.locator('.focus-session-more > summary').click();
-  await page.locator('.rail-pause button').click();
-  await page.goto('/');
+  // Сначала дожидаемся новой страницы после отправки формы паузы.
+  await Promise.all([
+    page.waitForEvent('domcontentloaded'),
+    page.locator('.rail-pause button').click(),
+  ]);
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
   await expect(page.locator('.home-primary-form')).toHaveAttribute('action', '/resume');
   await page.locator('.home-primary-form button').click();
   await expect(question).toHaveValue(beforePause);
