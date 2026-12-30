@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="ru" xmlns:th="http://www.thymeleaf.org" th:replace="~{learning/layout :: page(${scenario.title}, ~{::section})}">
+<section th:with="index=${round.notes.size()}, responding=${index < scenario.prompts.size()}">
+    <a th:href="@{/learning/interview}">Все сценарии интервью</a>
+    <header>
+        <span class="eyebrow" th:text="${'Интервью · ' + scenario.topic}"></span>
+        <h1 th:text="${scenario.title}"></h1>
+    </header>
+    <div id="interview-step" tabindex="-1">
+        <p class="lesson-callout" role="status" th:if="${param.containsKey('stale')}">Старая форма уже недействительна. Показан текущий шаг.</p>
+        <p class="lesson-callout" role="alert" th:if="${param.containsKey('invalid')}">Шаг не сохранён. Проверь отметки и длину заметки.</p>
+        <p class="lesson-callout" role="status" th:if="${param.containsKey('saved')}">Черновик сохранён до конца сессии.</p>
+        <span class="eyebrow" th:text="${'Шаг ' + (round.finished() ? 5 : index + 1) + ' из 5'}"></span>
+        <h2 th:switch="${round.finished() ? 4 : index}">
+            <span th:case="0">Твоё решение</span>
+            <span th:case="1">Уточняющий вопрос</span>
+            <span th:case="2">Что изменится в решении?</span>
+            <span th:case="3">Самооценка</span>
+            <span th:case="4">Пример рассуждения</span>
+        </h2>
+    </div>
+    <details th:if="${index > 0 and !round.finished()}">
+        <summary>Предыдущие вопросы и твои заметки</summary>
+        <article th:each="answer, pos : ${round.notes}" th:with="previous=${scenario.prompts[pos.index]}">
+            <p th:text="${previous.context}"></p>
+            <p><strong th:text="${previous.question}"></strong></p>
+            <pre th:unless="${answer.isEmpty()}" th:text="${answer}"></pre>
+        </article>
+    </details>
+    <form th:unless="${round.finished()}" method="post" th:action="@{/learning/interview/{id}(id=${scenario.id})}" autocomplete="off">
+        <input type="hidden" name="token" th:value="${round.token}">
+        <th:block th:if="${responding}" th:with="prompt=${scenario.prompts[index]}">
+            <p th:text="${prompt.context}"></p>
+            <p class="lesson-callout"><strong th:text="${prompt.question}"></strong></p>
+            <div class="field">
+                <label for="interview-note">Ответь вслух или запиши основные мысли</label>
+                <textarea name="note" id="interview-note" rows="4" th:maxlength="${maxNoteLength}" th:text="${round.draft}"
+                          aria-describedby="note-help" spellcheck="false"></textarea>
+            </div>
+            <p id="note-help">Голос не записывается. Заметка необязательна. При сохранении или переходе дальше она останется
+                на сервере до конца сессии. Не вводи личные данные.</p>
+            <div class="lesson-actions">
+                <button class="btn primary-btn" name="action" value="answer"
+                        th:text="${index == 0 ? 'К уточнению' : (index == 1 ? 'Изменить условие' : 'Оценить свой ответ')}"></button>
+                <button class="btn secondary-btn" name="action" value="save">Сохранить черновик</button>
+            </div>
+        </th:block>
+        <th:block th:unless="${responding}">
+            <fieldset>
+                <legend>Что удалось объяснить самостоятельно?</legend>
+                <label class="lesson-option" th:each="criterion, pos : ${scenario.criteria}">
+                    <input type="checkbox" name="covered" th:value="${pos.index}">
+                    <span th:text="${criterion.description}"></span>
+                </label>
+            </fieldset>
+            <p>Можно ничего не отмечать. Самооценка помогает выбрать следующий шаг и не влияет на статистику ответов.</p>
+            <button class="btn primary-btn" name="action" value="assess">Сравнить с примером</button>
+        </th:block>
+    </form>
+    <th:block th:if="${round.finished()}">
+        <article class="lesson-card" th:each="prompt, pos : ${scenario.prompts}">
+            <h2 th:text="${prompt.question}"></h2>
+            <details>
+                <summary>Условие и твой ответ</summary>
+                <p th:text="${prompt.context}"></p>
+                <pre th:unless="${round.notes[pos.index].isEmpty()}" th:text="${round.notes[pos.index]}"></pre>
+                <p th:if="${round.notes[pos.index].isEmpty()}">Без заметки</p>
+            </details>
+            <p th:text="${prompt.example}"></p>
+        </article>
+        <details>
+            <summary>Твоя самооценка</summary>
+            <ul>
+                <li th:each="criterion, pos : ${scenario.criteria}">
+                    <strong th:text="${round.covered.contains(pos.index) ? 'Отмечено. ' : 'Без отметки. '}"></strong>
+                    <span th:text="${criterion.description}"></span>
+                </li>
+            </ul>
+        </details>
+        <article class="lesson-callout">
+            <h2>Следующий шаг</h2>
+            <p th:text="${nextStep.reason}"></p>
+            <a class="btn primary-btn" th:href="@{${nextStep.url}}" th:text="${nextStep.label}"></a>
+        </article>
+    </th:block>
+    <details class="lesson-card">
+        <summary>Начать заново</summary>
+        <p>Все заметки и отметки этого сценария будут удалены.</p>
+        <form method="post" th:action="@{/learning/interview/{id}(id=${scenario.id})}">
+            <input type="hidden" name="token" th:value="${round.token}">
+            <button class="btn secondary-btn" name="action" value="restart">Очистить и начать заново</button>
+        </form>
+    </details>
+    <p><a th:href="@{/practice}">К тренировке</a></p>
+</section>
+</html>

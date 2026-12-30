@@ -121,6 +121,7 @@
         </article>
         <div class="lesson-actions lesson-card" id="incident-next">
             <a th:href="@{/learning/diagrams/{id}(id=${incident.id})}">Разобрать на схеме</a>
+            <a th:href="@{/learning/interview/{id}(id=${incident.id})}">Обсудить на собеседовании</a>
             <a th:href="@{/learning/{id}(id=${incident.id})}" th:text="|Практика · ${incident.topic}|"></a>
             <a th:href="${incident.reference}" rel="noreferrer">Документация</a>
         </div>
