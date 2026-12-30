@@ -731,7 +731,8 @@
             <input type="hidden" name="weakTopics" th:if="${weakTopics}" value="true">
             <input type="hidden" name="ordered" th:value="${filter == null or filter.ordered != false}">
 
-            <div class="prediction-mode" th:if="${codeBlock != null}" data-mode-key="quiz.predictResult" hidden>
+            <div class="prediction-mode" data-mode-key="quiz.predictResult" hidden
+                 th:attr="data-mode-key=${codeBlock != null ? 'quiz.predictResult' : 'quiz.recallFirst'}">
                 <!--/* До загрузки модулей не показываем подсказки к следующему вопросу.
                      Если инициализация не удалась, возвращаем обычную форму. */-->
                 <script th:attr="nonce=${cspNonce}">
@@ -739,15 +740,37 @@
                         const panel = document.currentScript.parentElement;
                         if (sessionStorage.getItem(panel.dataset.modeKey) === '1') {
                             panel.classList.add('prediction-pending');
-                            setTimeout(() => panel.classList.remove('prediction-pending'), 3000);
+                            // При медленной сети только ученик решает, когда можно увидеть варианты.
+                            setTimeout(() => {
+                                if (!panel.hidden) return;
+                                const fallback = document.createElement('button');
+                                fallback.type = 'button';
+                                fallback.className = 'btn prediction-fallback';
+                                fallback.textContent = 'Показать варианты без прогноза';
+                                fallback.addEventListener('click', () => {
+                                    panel.classList.remove('prediction-pending');
+                                    panel.dataset.revealed = 'true';
+                                    fallback.remove();
+                                    document.querySelector('#interview-options input')?.focus();
+                                });
+                                panel.after(fallback);
+                            }, 3000);
                         }
                     } catch { /* Хранилище недоступно. */ }
                 </script>
                 <label>
                     <input type="checkbox" id="prediction-mode" autocomplete="off" aria-describedby="prediction-hint">
-                    Сначала предскажи результат
+                    <span th:text="${codeBlock != null ? 'Сначала предскажи результат' : 'Сначала вспомни ответ'}">Сначала предскажи результат</span>
                 </label>
-                <p class="muted tiny" id="prediction-hint">Скрывать варианты в заданиях с кодом до нажатия кнопки. Только в этой вкладке.</p>
+                <p class="muted tiny" id="prediction-hint" th:text="${codeBlock != null
+                        ? 'Скрывать варианты в заданиях с кодом в этой вкладке.'
+                        : 'Скрывать варианты в вопросах без кода в этой вкладке.'}"></p>
+                <section class="prediction-draft" hidden>
+                    <label for="prediction-text" th:text="${codeBlock != null ? 'Что произойдёт и почему?' : 'Как бы ты ответил своими словами?'}">Что произойдёт и почему?</label>
+                    <textarea id="prediction-text" rows="3" maxlength="2000" autocomplete="off"
+                              aria-describedby="prediction-privacy"></textarea>
+                    <p class="muted tiny" id="prediction-privacy">Можно оставить пустым. Текст останется на этой странице до её обновления. После проверки сравни его с верным ответом.</p>
+                </section>
                 <button type="button" class="primary-btn" id="prediction-reveal"
                         aria-controls="interview-options" hidden>Показать варианты</button>
             </div>

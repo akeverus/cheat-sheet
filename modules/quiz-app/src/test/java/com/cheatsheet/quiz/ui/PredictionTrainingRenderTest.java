@@ -67,14 +67,16 @@ class PredictionTrainingRenderTest {
         assertThat(policy).contains("'nonce-" + nonce + "'").doesNotContain("'unsafe-inline'");
         var document = Jsoup.parse(html);
         var form = document.expectFirst("form#interview-form[action=/answer][method=post]");
-        assertThat(form.select("#prediction-mode")).hasSize(withCode ? 1 : 0);
+        assertThat(form.expectFirst(".prediction-mode").attr("data-mode-key"))
+                .isEqualTo(withCode ? "quiz.predictResult" : "quiz.recallFirst");
+        assertThat(form.expectFirst("#prediction-text").hasAttr("name")).isFalse();
         if (withCode) {
             assertThat(document.expectFirst(".question-code code").wholeText()).isEqualTo(code);
             assertThat(form.expectFirst(".prediction-mode[hidden] script").attr("nonce")).isEqualTo(nonce);
             assertThat(form.expectFirst("#prediction-reveal[hidden][type=button]").attr("aria-controls"))
                     .isEqualTo("interview-options");
         } else {
-            assertThat(document.select(".question-code, .prediction-mode")).isEmpty();
+            assertThat(document.select(".question-code")).isEmpty();
         }
         assertThat(form.select("#interview-options:not([hidden]) input[name=optionId][required]:not([disabled])")
                 .eachAttr("value")).containsExactly("1", "2");

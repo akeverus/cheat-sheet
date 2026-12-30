@@ -182,6 +182,10 @@ test('Пока загружается JS, варианты не мелькают
   } finally {
     release();
   }
+  const fallback = page.getByRole('button', { name: 'Показать варианты без прогноза' });
+  await expect(fallback).toBeVisible();
+  await expect(options).toBeHidden();
+  await fallback.click();
   await expect(options).toBeVisible();
   await expect(page.locator('#interview-submit')).toBeEnabled();
 });

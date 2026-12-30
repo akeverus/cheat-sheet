@@ -106,6 +106,32 @@ html[data-design] .focus-page .prediction-mode label {
   min-height: 44px;
   cursor: pointer;
 }
+html[data-design] .focus-page .prediction-draft {
+  width: 100%;
+  min-width: 0;
+}
+html[data-design] .focus-page .prediction-draft textarea {
+  box-sizing: border-box;
+  width: 100%;
+  resize: vertical;
+  font: inherit;
+  line-height: 1.5;
+  padding: var(--space-3);
+  background: var(--color-surface-soft);
+  color: inherit;
+  border: 1px solid currentColor;
+  border-radius: var(--border-radius-sm);
+}
+html[data-design] .focus-page .prediction-comparison summary {
+  padding-block: var(--space-3);
+  cursor: pointer;
+  color: var(--color-accent-primary);
+}
+html[data-design] .focus-page .prediction-comparison p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin-block: var(--space-1) var(--space-3);
+}
 html[data-design] .focus-page .prediction-mode input {
   flex: none;
   width: 1.125rem;

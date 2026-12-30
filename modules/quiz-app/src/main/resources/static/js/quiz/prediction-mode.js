@@ -1,5 +1,27 @@
 import { isSecondaryControl, isShortcutEventIgnored } from '../core/keyboard.js';
 
+// Свободный текст сравнивает сам ученик. В запрос уходит только выбранный вариант.
+export function comparePrediction(feedback, correctOptionId) {
+  const draft = document.querySelector('.prediction-draft:not([hidden])');
+  const prediction = draft?.querySelector('textarea')?.value.trim();
+  const answer = document.querySelector('#interview-options label[data-option-id="' + Number(correctOptionId) + '"] span');
+  if (!prediction || !answer) return;
+  const comparison = document.createElement('details');
+  comparison.className = 'prediction-comparison';
+  const summary = document.createElement('summary');
+  summary.textContent = 'Сравнить свой ответ с верным';
+  comparison.append(summary);
+  for (const [label, value] of [['До выбора', prediction], ['Верный ответ', answer.textContent]]) {
+    const heading = document.createElement('strong');
+    heading.textContent = label;
+    const content = document.createElement('p');
+    content.textContent = value;
+    comparison.append(heading, content);
+  }
+  feedback.querySelector('.feedback-controls').after(comparison);
+  draft.hidden = true;
+}
+
 export function initPredictionMode() {
   const form = document.getElementById('interview-form');
   const panel = form?.querySelector('.prediction-mode');
@@ -10,9 +32,15 @@ export function initPredictionMode() {
   const inputs = [...form.querySelectorAll('input[name="optionId"]')];
   if (!toggle || !reveal || !options || !inputs.length) return;
 
+  const draft = panel.querySelector('.prediction-draft');
+  const text = panel.querySelector('#prediction-text');
   const controls = form.querySelectorAll('#options-flow-hint, #interview-options, [data-ui-fragment="training-actions"], .skip-action');
 
   function setConcealed(concealed) {
+    if (draft) {
+      draft.hidden = !concealed && !text.value.trim();
+      text.readOnly = !concealed;
+    }
     if (options.hidden === concealed) return;
     reveal.hidden = !concealed;
     controls.forEach(control => { control.hidden = concealed; });
@@ -32,6 +60,7 @@ export function initPredictionMode() {
   catch { /* Без хранилища режим действует до перехода. */ }
 
   toggle.addEventListener('change', () => {
+    delete panel.dataset.revealed;
     try { sessionStorage.setItem(panel.dataset.modeKey, toggle.checked ? '1' : '0'); }
     catch { /* Настройка самого вопроса остаётся доступна. */ }
     applyMode();
@@ -56,6 +85,7 @@ export function initPredictionMode() {
     setConcealed(false);
     restored.dispatchEvent(new Event('change', { bubbles: true }));
   });
+  if (panel.nextElementSibling?.matches('.prediction-fallback')) panel.nextElementSibling.remove();
   panel.hidden = false;
-  applyMode();
+  if (!panel.dataset.revealed) applyMode();
 }

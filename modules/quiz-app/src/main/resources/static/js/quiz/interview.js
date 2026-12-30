@@ -9,6 +9,7 @@ import { clearInlineAlert, setInlineAlert } from '../ui/alerts.js';
 import { confirmModal } from '../ui/modals.js';
 import { setPending, clearPending } from '../ui/pending.js';
 import { initTablist } from '../ui/tablist.js';
+import { comparePrediction } from './prediction-mode.js';
 import { refreshTopicMap } from './topic-map.js';
 import { appendTransferExercise } from './transfer-exercise.js';
 import { refreshStatsFromServer, updateSessionProgress } from './session-stats.js';
@@ -414,6 +415,7 @@ export function initInterviewForm() {
         },
       });
     }
+    comparePrediction(feedbackDiv, data.correctOptionId);
     feedbackDiv.classList.remove('hidden');
     renderDynamicContent(feedbackDiv);
     // WCAG 4.1.3: лаконичный статус — только строка вердикта, а не весь разбор.
