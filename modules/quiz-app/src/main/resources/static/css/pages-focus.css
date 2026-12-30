@@ -783,10 +783,18 @@ html[data-design] #interview-options label::before {
   background: var(--color-surface-soft);
   grid-row: 1 / span 2;
 }
-html[data-design] #interview-options label:has(input:checked)::before {
+html[data-design] #interview-options label:has(input:checked):not(.option-wrong)::before,
+html[data-design] #interview-options label.option-correct::before {
   content: counter(opt, upper-latin) "  ✓";
   border-inline-end-color: var(--color-accent-primary);
   color: var(--color-text-inverse);
+}
+/* При проверке цвет буквы и фон должны смениться одновременно. */
+html[data-design] #interview-options label:is(.option-correct, .option-wrong) {
+  transition: none;
+}
+html[data-design] #interview-options label.option-wrong::before {
+  content: counter(opt, upper-latin) "  ×";
 }
 @media (max-width: 600px) {
   /* Узкий индекс оставляет больше места полному тексту без уменьшения кегля. */

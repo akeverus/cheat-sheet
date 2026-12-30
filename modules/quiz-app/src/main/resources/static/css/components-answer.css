@@ -52,11 +52,10 @@ html[data-design] .answer h4 { font-size: clamp(1.25rem, 1.15rem + 0.45vw, var(-
    .result-banner-flex/.explanation-panel-base (@shell — НИЖЕ components, наши правила
    остаются выше; pixel-декор снят — FOLIO), utilities-mobile padding
    (@utilities — выше). */
-/* Peak-end момент петли MCQ: вердикт раскрывается quiz/interview.js'ом (снимает .hidden). Один
-   сдержанный fade+сдвиг = «информация прибывает». reduced-motion покрыт глобально. */
+/* Фокус переходит на результат сразу. Текст должен читаться с первого кадра. */
 @keyframes verdictReveal {
-  from { opacity: 0; transform: translateY(-3px); }
-  to   { opacity: 1; transform: translateY(0); }
+  from { transform: translateY(-3px); }
+  to   { transform: translateY(0); }
 }
 html[data-design] .result-correct,
 html[data-design] .result-wrong,
