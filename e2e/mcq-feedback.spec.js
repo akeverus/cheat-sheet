@@ -150,17 +150,17 @@ for (const javaScriptEnabled of [true, false]) {
         if (url.pathname === '/answer') return route.fulfill({ contentType: 'text/html', body:
           `<meta charset="utf-8"><input name="optionId" type="radio" value="13" checked disabled>
           <p id="result-announce">Неверно</p><details class="additional-panel"><summary>Подробнее</summary>
-          <a href="/theory?topic=demo&amp;section=Q7" target="_blank" rel="noopener noreferrer">Правило</a></details>` });
+          <a href="/theory?from=feedback&amp;topic=demo&amp;section=Q7" target="_blank" rel="noopener noreferrer">Правило</a></details>` });
         if (url.pathname !== '/theory') return route.abort();
         return route.fulfill({ contentType: 'text/html', body:
           `<meta charset="utf-8"><button id="return-to-feedback" hidden>Вернуться к разбору</button>
-          <h1>${url.searchParams.get('section')}</h1><script type="module" src="/js/quiz/theory.js"></script>` });
+          <p id="feedback-fallback">Закройте эту вкладку.</p><h1>${url.searchParams.get('section')}</h1><script type="module" src="/js/quiz/theory.js"></script>` });
       });
       if (javaScriptEnabled) {
         await practice(page, 320, 2, undefined, true, { index: 1, total: 3, correct: 0, wrong: 1, finished: false });
         await page.keyboard.press('2');
         await page.keyboard.press('Enter');
-        await expect(page.locator('#feedback-panel-why .explanation-panel > a')).toHaveAttribute('href', '/theory?questionId=11');
+        await expect(page.locator('#feedback-panel-why .explanation-panel > a')).toHaveAttribute('href', '/theory?from=feedback&questionId=11');
       } else {
         await page.goto('https://trainer.test/practice');
         await page.getByRole('button', { name: 'B' }).press('Enter');
@@ -170,7 +170,7 @@ for (const javaScriptEnabled of [true, false]) {
       const popup = context.waitForEvent('page');
       await link.press('Enter');
       const reader = await popup;
-      await expect(reader).toHaveURL('https://trainer.test/theory?topic=demo&section=Q7');
+      await expect(reader).toHaveURL('https://trainer.test/theory?from=feedback&topic=demo&section=Q7');
       await expect(reader.locator('h1')).toHaveText('Q7');
       const closed = reader.waitForEvent('close');
       if (javaScriptEnabled) {

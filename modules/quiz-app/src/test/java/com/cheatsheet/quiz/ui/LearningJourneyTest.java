@@ -158,6 +158,9 @@ class LearningJourneyTest {
         var engine = new SpringTemplateEngine();
         engine.setTemplateResolver(resolver);
         var request = new MockHttpServletRequest();
+        if ("theory".equals(template)) {
+            request.setParameter("from", "feedback");
+        }
         var web = JakartaServletWebApplication.buildApplication(request.getServletContext());
         var context = new WebContext(web.buildExchange(request, new MockHttpServletResponse()));
         try (var beans = new StaticApplicationContext()) {

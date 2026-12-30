@@ -54,7 +54,7 @@ class FeedbackTemplateTest {
             engine.setTemplateResolver(resolver);
             var html = engine.process("result", Set.of("div.explanation-panel", "details.distractor-panel"), context);
             var document = Jsoup.parse(html);
-            assertThat(document.select("a[target=_blank][rel~=noopener]").attr("href")).isEqualTo("/theory?questionId=11");
+            assertThat(document.select("a[target=_blank][rel~=noopener]").attr("href")).isEqualTo("/theory?from=feedback&questionId=11");
             assertThat(document.select(".correct-reason pre code.language-kotlin").text())
                     .isEqualTo("val result = await()");
             assertThat(document.select(".correct-reason p").eachText())

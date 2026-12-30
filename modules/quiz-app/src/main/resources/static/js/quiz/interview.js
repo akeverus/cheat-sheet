@@ -405,6 +405,9 @@ export function initInterviewForm() {
       ${tablist}
       ${panelsHtml}
     `;
+    feedbackDiv.querySelectorAll('a[href^="/theory?"]').forEach(link => {
+      link.setAttribute('href', link.getAttribute('href').replace('/theory?', '/theory?from=feedback&'));
+    });
     if (panels.length > 1) {
       initTablist(document.getElementById('feedback-tablist'), {
         // До открытия вкладки у скрытых таблиц и листингов нулевая ширина.

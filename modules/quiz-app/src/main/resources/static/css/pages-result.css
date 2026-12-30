@@ -336,3 +336,79 @@ html[data-design] .result-page .distractor-panel[open] > summary {
 }
 
 }
+
+@layer pages {
+/* В статье текст образует одну колонку. Схемам, таблицам и коду нужна вся полоса. */
+html[data-design] .theory-reader {
+  max-width: calc(var(--max-width-options) + 2 * var(--page-gutter));
+  overflow-wrap: anywhere;
+}
+html[data-design] .theory-reader > :not(article),
+html[data-design] .theory-reader article > header {
+  max-width: var(--measure);
+  margin-inline: auto;
+}
+html[data-design] .theory-reader .markdown-content {
+  display: grid;
+  grid-template-columns: 1fr min(100%, var(--measure)) 1fr;
+}
+html[data-design] .theory-reader .markdown-content > * {
+  grid-column: 2;
+  min-width: 0;
+}
+html[data-design] .theory-reader .markdown-content > :is(pre, .code-copy-wrap, .table-scroll, .mermaid, .prose-diagram) {
+  grid-column: 1 / -1;
+}
+html[data-design] .theory-reader .theory-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  padding-bottom: var(--space-3);
+  border-bottom: var(--rule-weight) solid var(--color-border-primary);
+  margin-bottom: var(--space-5);
+  color: var(--color-text-secondary);
+}
+html[data-design] .theory-tools > :is(p, span, .theory-parent) {
+  margin: 0;
+  font-size: var(--font-size-base);
+}
+html[data-design] .theory-tools > .theory-parent {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+html[data-design] .theory-reader h1 {
+  font-size: var(--font-size-heading-card);
+  line-height: 1.35;
+  font-weight: var(--font-weight-semibold);
+  text-wrap: pretty;
+}
+html[data-design] .theory-reader h1 code {
+  padding: 0;
+  background: transparent;
+  font-size: 0.88em;
+}
+html[data-design] .theory-reader :is(h2, h3, h4) {
+  font-size: var(--font-size-heading-minor);
+  line-height: 1.35;
+  margin-top: var(--space-6);
+}
+html[data-design] .theory-reader nav li {
+  border-bottom: var(--rule-weight) solid var(--color-border-secondary);
+  margin: 0;
+}
+html[data-design] .theory-reader nav li::marker {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+html[data-design] .theory-reader nav a {
+  display: block;
+  padding-block: var(--space-3);
+}
+html[data-design] .theory-reader nav a[aria-current] {
+  color: var(--color-text-primary);
+  font-weight: var(--font-weight-semibold);
+}
+}

@@ -177,6 +177,19 @@ public class MarkdownRenderService {
         return postProcess(cleaned);
     }
 
+    /** Только для уже очищенного HTML разбора. Новая вкладка не получает ни opener, ни Referer. */
+    public String withFeedbackLinks(String html) {
+        if (html == null || !html.contains("/theory?")) {
+            return html;
+        }
+        Document doc = Jsoup.parseBodyFragment(html);
+        doc.outputSettings(NO_PRETTY_PRINT);
+        for (Element link : doc.select("a[href^=/theory?]")) {
+            link.attr("href", "/theory?from=feedback&" + link.attr("href").substring("/theory?".length()));
+        }
+        return doc.body().html();
+    }
+
     public String toOptionExplanationHtml(String markdown) {
         return toHtml(repairLegacyExampleFence(markdown));
     }

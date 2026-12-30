@@ -1,5 +1,7 @@
 package com.cheatsheet.quiz.ui;
 
+import com.cheatsheet.quiz.common.util.TopicDisplayNames;
+import com.cheatsheet.quiz.common.util.TopicUtils;
 import com.cheatsheet.quiz.config.app.AppProperties;
 import com.cheatsheet.quiz.domain.Question;
 import com.cheatsheet.quiz.feature.interview.controller.TheoryController;
@@ -16,10 +18,13 @@ import org.jsoup.nodes.Document;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.thymeleaf.context.AbstractContext;
 import org.thymeleaf.context.Context;
+import org.thymeleaf.context.WebContext;
 import org.thymeleaf.spring6.SpringTemplateEngine;
 import org.thymeleaf.spring6.expression.ThymeleafEvaluationContext;
 import org.thymeleaf.templateresolver.ClassLoaderTemplateResolver;
+import org.thymeleaf.web.servlet.JakartaServletWebApplication;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -34,7 +39,7 @@ class TheoryPageTest {
     private final TheoryController controller = new TheoryController(new TheoryPageService(questions));
     private final List<TheorySection> sections = List.of(new TheorySection(21, "demo.md#Q1", "Первый"),
             new TheorySection(37, "demo.md#Q7", "Седьмой"));
-    private final Question seventh = Question.builder().id(37).slug("demo.md#Q7").questionText("Седьмой")
+    private final Question seventh = Question.builder().id(37).slug("demo.md#Q7").topic("demo").questionText("Седьмой")
             .answerMarkdown("**Ответ Q7**").build();
 
     @Test
@@ -67,8 +72,27 @@ class TheoryPageTest {
         when(questions.findById(37)).thenReturn(Optional.of(seventh));
         var page = render("/theory?questionId=37");
         assertThat(page.select("article strong").text()).isEqualTo("Ответ Q7");
-        assertThat(page.select("form, input, [data-option-id]")).isEmpty();
+        assertThat(page.select("form, input, [data-option-id], #return-to-feedback, #feedback-fallback")).isEmpty();
+        assertThat(page.select("a[href^=/practice]").eachAttr("href")).containsExactly("/practice?questionId=37");
+        assertThat(page.select("a[href^=/theory]").eachAttr("href")).containsExactly("/theory?topic=demo");
+        assertThat(page.select("a[href^=/theory]").text()).contains("Demo");
         assertThat(render("/theory?questionId=38").text()).contains("больше недоступен");
+    }
+
+    @Test
+    void linksFromFeedbackKeepTheOriginalTabAndDoNotStartPractice() throws Exception {
+        when(questions.findTheorySections("demo")).thenReturn(sections);
+        when(questions.findById(37)).thenReturn(Optional.of(seventh));
+        var reader = render("/theory?topic=demo&section=Q7&from=feedback");
+        assertThat(reader.select("#return-to-feedback[hidden]")).hasSize(1);
+        assertThat(reader.select("#feedback-fallback").text()).contains("закройте");
+        assertThat(reader.select("a[href^=/practice], form, input")).isEmpty();
+        assertThat(reader.select("nav a").eachAttr("href")).containsExactly(
+                "/theory?questionId=21&from=feedback", "/theory?questionId=37&from=feedback");
+        assertThat(reader.select("nav a[aria-current=page]").text()).isEqualTo("Седьмой");
+        var missing = render("/theory?questionId=999&from=feedback");
+        assertThat(missing.select("#feedback-fallback")).hasSize(1);
+        assertThat(missing.select("a[href^=/practice]")).isEmpty();
     }
 
     @Test
@@ -103,8 +127,8 @@ class TheoryPageTest {
         assertThat(doc.select("div.correct-reason pre code").text()).isEqualTo("int result = 7;");
         assertThat(doc.select(".distractor-row-mine").text()).contains("Причина ошибки");
         var links = doc.select("a[href*=section]");
-        assertThat(links.eachAttr("href")).containsExactly("/theory?topic=demo&section=Q7",
-                "/theory?topic=demo&section=Q7");
+        assertThat(links.eachAttr("href")).containsExactly("/theory?from=feedback&topic=demo&section=Q7",
+                "/theory?from=feedback&topic=demo&section=Q7");
         assertThat(links).allMatch(link -> link.attr("target").equals("_blank")
                 && link.attr("rel").equals("noopener noreferrer"));
         assertThat(doc.select("form")).isEmpty();
@@ -115,13 +139,16 @@ class TheoryPageTest {
                 (model, request, response) -> {}).build();
         var result = mvc.perform(get(url)).andExpect(view().name("theory")).andReturn();
         assertThat(result.getRequest().getSession(false)).isNull();
-        return renderFragment("theory", Set.of("main"),
-                new Context(Locale.ROOT, result.getModelAndView().getModel()));
+        var web = JakartaServletWebApplication.buildApplication(result.getRequest().getServletContext());
+        var context = new WebContext(web.buildExchange(result.getRequest(), result.getResponse()));
+        context.setVariables(result.getModelAndView().getModel());
+        return renderFragment("theory", Set.of("main"), context);
     }
 
-    private Document renderFragment(String template, Set<String> selectors, Context context) {
+    private Document renderFragment(String template, Set<String> selectors, AbstractContext context) {
         try (var beans = new GenericApplicationContext()) {
             beans.getBeanFactory().registerSingleton("markdownRenderService", new MarkdownRenderService(new AppProperties()));
+            beans.getBeanFactory().registerSingleton("topicUtils", new TopicUtils(new TopicDisplayNames()));
             beans.refresh();
             context.setVariable(ThymeleafEvaluationContext.THYMELEAF_EVALUATION_CONTEXT_CONTEXT_VARIABLE_NAME,
                     new ThymeleafEvaluationContext(beans, null));

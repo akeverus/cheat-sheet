@@ -175,10 +175,10 @@
                 <div class="correct-reason answer markdown-content" th:each="opt,it : ${result.options}"
                      th:if="${opt.id == result.correct.id and !#strings.isEmpty(reason)}">
                     <strong th:text="${'Правильный ответ ' + 'ABCDEFGH'.substring(it.index, it.index + 1) + '.'}"></strong>
-                    <div th:utext="${@markdownRenderService.toOptionExplanationHtml(reason)}"></div>
+                    <div th:utext="${@markdownRenderService.withFeedbackLinks(@markdownRenderService.toOptionExplanationHtml(reason))}"></div>
                 </div>
-                <div class="result-lead answer markdown-content" th:if="${!#strings.isEmpty(theory)}" th:utext="${theory}"></div>
-                <a th:href="|/theory?questionId=${result.question.id}|" target="_blank" rel="noopener noreferrer">Читать теорию в новой вкладке</a>
+                <div class="result-lead answer markdown-content" th:if="${!#strings.isEmpty(theory)}" th:utext="${@markdownRenderService.withFeedbackLinks(theory)}"></div>
+                <a th:href="|/theory?from=feedback&amp;questionId=${result.question.id}|" target="_blank" rel="noopener noreferrer">Читать теорию в новой вкладке</a>
             </div>
 
             <!--/* Разбор неверных вариантов — ПОД РАСКРЫТИЕМ. Замер 390×844: панель
@@ -195,7 +195,7 @@
                          class="distractor-row" th:classappend="${mine ? 'distractor-row-mine' : ''}">
                         <strong class="distractor-letter"
                                 th:text="${(mine ? 'Твой выбор ' : '') + 'ABCDEFGH'.substring(it.index, it.index + 1) + '. Неверно.'}"></strong>
-                        <div class="distractor-reason markdown-content" th:utext="${@markdownRenderService.toOptionExplanationHtml(opt.explanation)}"></div>
+                        <div class="distractor-reason markdown-content" th:utext="${@markdownRenderService.withFeedbackLinks(@markdownRenderService.toOptionExplanationHtml(opt.explanation))}"></div>
                     </div>
                 </div>
             </details>
@@ -207,7 +207,7 @@
             <details th:if="${answerRestHtml != null and !answerRestHtml.isBlank() and answerLeadHtml != null and !answerLeadHtml.isBlank()}"
                      class="explanation-panel additional-panel">
                 <summary class="explanation-eyebrow">Подробнее</summary>
-                <div class="answer markdown-content" th:utext="${answerRestHtml}"></div>
+                <div class="answer markdown-content" th:utext="${@markdownRenderService.withFeedbackLinks(answerRestHtml)}"></div>
             </details>
 
             <th:block th:if="${transferExercise != null}">

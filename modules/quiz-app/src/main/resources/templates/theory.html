@@ -1,23 +1,40 @@
 <!DOCTYPE html>
 <html lang="ru" data-design="folio" xmlns:th="http://www.thymeleaf.org">
 <head th:replace="~{fragments/head :: head(title='Теория', includeMermaid=true, includeChart=false, includeHighlight=true, page='result')}"></head>
-<body class="result-page">
-<main id="main-content" class="ed-page result-layout" tabindex="-1">
-    <button id="return-to-feedback" type="button" class="btn secondary-btn" hidden>Вернуться к разбору</button>
-    <p>Чтобы вернуться к разбору, закройте эту вкладку. Если исходная вкладка закрыта, разбор недоступен.</p>
+<body class="theory-page">
+<main id="main-content" class="ed-page theory-reader" tabindex="-1"
+      th:with="q=${theory.question}, fromFeedback=${param.from != null and param.from[0] == 'feedback'}">
+    <header class="theory-tools">
+        <th:block th:if="${fromFeedback}">
+            <button id="return-to-feedback" type="button" class="btn btn-compact" hidden>Вернуться к разбору</button>
+            <p id="feedback-fallback" tabindex="-1">Чтобы вернуться к разбору, закройте эту вкладку.</p>
+            <span th:if="${q != null}" th:text="${@topicUtils.displayName(q.topic)}"></span>
+        </th:block>
+        <th:block th:unless="${fromFeedback}">
+            <a class="theory-parent" th:if="${q != null and !#strings.isEmpty(q.topic)}" th:href="@{/theory(topic=${q.topic})}"
+               th:text="${@topicUtils.displayName(q.topic)}"></a>
+            <a class="theory-parent" th:if="${q == null or #strings.isEmpty(q.topic)}" href="/topics">Все темы</a>
+            <a th:if="${q != null}" class="btn btn-compact" th:href="@{/practice(questionId=${q.id})}">К практике</a>
+        </th:block>
+    </header>
+    <h1 th:if="${q == null and theory.sections.isEmpty()}">Теория</h1>
     <p th:if="${theory.notice != null}" th:text="${theory.notice}"></p>
-    <article th:if="${theory.question != null}" th:with="q=${theory.question}">
-        <h1 th:utext="${@markdownRenderService.toInlineHtml(q.questionText)}"></h1>
-        <div class="answer markdown-content" th:utext="${@markdownRenderService.toHtml(q.answerMarkdown)}"></div>
+    <article th:if="${q != null}">
+        <header>
+            <h1 th:utext="${@markdownRenderService.toInlineHtml(q.questionText)}"></h1>
+        </header>
+        <div class="markdown-content" th:utext="${@markdownRenderService.toHtml(q.answerMarkdown)}"></div>
     </article>
     <nav th:unless="${theory.sections.isEmpty()}" aria-label="Обзор темы">
-        <h1 th:if="${theory.question == null}">Обзор темы</h1>
-        <h2 th:unless="${theory.question == null}">Обзор темы</h2>
-        <ul>
+        <h1 th:if="${q == null}" th:text="${@topicUtils.displayName(param.topic[0])}"></h1>
+        <h2 th:unless="${q == null}">Обзор темы</h2>
+        <ol>
             <li th:each="item : ${theory.sections}">
-                <a th:href="|/theory?questionId=${item.id}|" th:text="${item.title}"></a>
+                <a th:href="${fromFeedback} ? @{/theory(questionId=${item.id},from='feedback')} : @{/theory(questionId=${item.id})}"
+                   th:attr="aria-current=${q != null and q.id == item.id ? 'page' : null}"
+                   th:utext="${@markdownRenderService.toInlineHtml(item.title)}"></a>
             </li>
-        </ul>
+        </ol>
     </nav>
 </main>
 <script type="module" th:src="@{/js/quiz/theory.js}" th:attr="nonce=${cspNonce}"></script>
