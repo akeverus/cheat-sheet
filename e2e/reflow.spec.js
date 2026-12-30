@@ -128,6 +128,30 @@ test.describe('intermediate reflow widths', () => {
   }
 });
 
+test('При двойном размере текста панель проверки не закрывает выбранный ответ', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/practice');
+  const options = page.locator('#interview-options label');
+  await expect(options).toHaveCount(4);
+  await page.evaluate(async () => {
+    document.documentElement.style.fontSize = '200%';
+    document.querySelectorAll('#interview-options label > span:not([class])')
+      .forEach(el => { el.textContent = 'Ответ'; });
+    await document.fonts.ready;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  await page.keyboard.press('4');
+  const selected = options.filter({ has: page.locator('input:checked') });
+  await expect(selected).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('.back-to-top')).toHaveCSS('position', 'static');
+  const panel = page.locator('#interview-form > [data-ui-fragment="training-actions"]');
+  await expect.poll(async () => {
+    const answer = await selected.boundingBox();
+    return (await panel.boundingBox()).y - answer.y - answer.height;
+  }).toBeGreaterThanOrEqual(-1);
+});
+
 for (const width of [320, 1280, 1440]) {
   test(`double text size keeps question and working surface readable at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });

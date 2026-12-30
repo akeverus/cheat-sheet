@@ -119,15 +119,17 @@ class AnsweredOrderContractTest {
                         + "движка и высоты панели")
                 .contains("feedbackDiv.focus({ preventScroll: true })");
         assertThat(js)
-                .as("явной прокрутки к верху разбора нет")
-                .contains("feedbackDiv.scrollIntoView({ block: 'start' })");
+                .as("прокрутка к разбору должна завершиться до перехода по Tab")
+                .contains("feedbackDiv.scrollIntoView({ block: 'start', behavior: 'instant' })");
 
         String css = CSS_COMMENT.matcher(read("static/css/pages-focus.css")).replaceAll("");
+        assertThat(CSS_COMMENT.matcher(read("static/css/shell.css")).replaceAll(""))
+                .as("документ должен учитывать высоту мобильной шапки при прокрутке")
+                .contains("scroll-padding-top: max(44px, 2.12rem)");
         assertThat(css)
-                .as("mobile-header закрывает верх приземления — пользователь получает фокус, "
-                        + "но не видит вердикт")
+                .as("над вердиктом нужен отступ без повторного добавления высоты шапки")
                 .containsPattern("@media \\(max-width:\\s*900px\\)[\\s\\S]*?"
-                        + "\\.result-feedback\\s*\\{[^}]*scroll-margin-top:\\s*calc\\(44px");
+                        + "\\.result-feedback\\s*\\{[^}]*scroll-margin-top:\\s*var\\(--space-3\\)");
     }
 
     /** Селектор без носителя — правило, которое никогда не сработает. */

@@ -43,7 +43,8 @@ for (const [width, height] of [[375, 812], [1280, 800], [1728, 1117], [2056, 132
       let reference;
       const measurements = [];
       for (const route of routes) {
-        await page.goto(route);
+        await page.goto(route, { waitUntil: 'domcontentloaded' });
+        await expect(page.locator('.shell-main')).toBeVisible();
         await page.evaluate(() => document.fonts.ready);
         // Expose overflow instead of accepting clipping at the document root.
         await page.evaluate(() => {

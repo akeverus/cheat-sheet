@@ -34,6 +34,15 @@ html[data-design] .back-to-top:hover { color: var(--color-accent-primary); borde
     transform: none;
   }
 }
+/* При увеличении текста даже на ноутбуке у панели ответа нет свободного поля. */
+@container lesson (max-width: 56rem) {
+  html[data-design] .back-to-top {
+    position: static;
+    display: flex;
+    margin-inline: auto;
+    transform: none;
+  }
+}
 
 /* Кнопка идёт отдельной строкой, чтобы не перекрыть первую строку листинга. */
 html[data-design] .code-copy-wrap { display: grid; grid-template-columns: minmax(0, 1fr); }

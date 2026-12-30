@@ -127,6 +127,24 @@ test('Подсветка, копирование без перекрытия и 
   }
 });
 
+test('На телефоне схема возвращается на то же место при крупном тексте', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await openMaterial(page, 'question', 'light');
+  const expand = page.locator('[data-diagram-action=fullscreen]');
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '200%';
+    document.querySelector('main').style.paddingBlock = '200vh';
+  });
+  await expand.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  const before = await expand.boundingBox();
+  await expand.tap();
+  await page.getByRole('button', { name: 'Закрыть просмотр' }).tap();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(expand).toBeFocused();
+  await expect(expand).toBeInViewport({ ratio: 1 });
+  expect(Math.abs((await expand.boundingBox()).y - before.y)).toBeLessThanOrEqual(1);
+});
+
 test('Длинный листинг сохраняет позицию при возврате из просмотра', async ({ page }) => {
   await openMaterial(page, 'question', 'light');
   const viewport = page.locator('.code-viewport');

@@ -15,6 +15,7 @@ export function toggleMaterialViewer(panel, button, viewport, resize) {
   const text = button.textContent;
   const left = viewport.scrollLeft;
   const top = viewport.scrollTop;
+  const buttonTop = button.getBoundingClientRect().top;
   dialog.setAttribute('aria-label', label);
   panel.replaceWith(slot);
   slot.append(dialog);
@@ -28,6 +29,8 @@ export function toggleMaterialViewer(panel, button, viewport, resize) {
     resize();
     viewport.scrollTo(left, top);
     button.focus({ preventScroll: true });
+    // В WebKit при открытии диалога может прокрутиться и сама статья.
+    window.scrollBy({ top: button.getBoundingClientRect().top - buttonTop, behavior: 'instant' });
   }, { once: true });
   dialog.showModal();
   resize();

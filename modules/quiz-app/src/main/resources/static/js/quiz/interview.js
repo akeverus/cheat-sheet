@@ -136,6 +136,7 @@ export function initInterviewForm() {
 
   const optionInputs = Array.from(form.querySelectorAll('input[name="optionId"]'));
   const skipBtn = form.querySelector('.skip-btn');
+  const trainingActions = form.querySelector('[data-ui-fragment="training-actions"]');
   let answered = false;
   let clientAttemptId = null;
   let clientAttemptQuestionId = null;
@@ -194,7 +195,13 @@ export function initInterviewForm() {
        реальную тач-/визуальную цель с её scroll-margin. */
     target.focus({ preventScroll: true });
     const label = target.closest('label');
-    if (label) label.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (label) {
+      // При крупном тексте подсказки под кнопкой переносятся на несколько строк.
+      if (trainingActions) {
+        optionsContainer.style.setProperty('--actions-height', trainingActions.offsetHeight + 'px');
+      }
+      label.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
     target.dispatchEvent(new Event('change', { bubbles: true }));
     updateSubmitAvailability();
     return true;
@@ -333,7 +340,6 @@ export function initInterviewForm() {
         + (reason ? `<div id="reason-${letter}" class="correct-reason answer markdown-content">`
           + `<strong>Правильный ответ ${letter}.</strong>${reason}</div>` : '')
         + (theory.trim() ? `<div class="result-lead answer markdown-content">${theory}</div>` : '')
-        + `<a href="${theoryUrl}" target="_blank" rel="noopener noreferrer">Читать теорию в новой вкладке</a>`
         + `</div>`
       : '';
     const additionalPanel = (hasLead && restHtml.trim())
@@ -404,6 +410,7 @@ export function initInterviewForm() {
       <div class="feedback-controls" id="feedback-controls"></div>
       ${tablist}
       ${panelsHtml}
+      ${explanationPanel ? `<a href="${theoryUrl}" target="_blank" rel="noopener noreferrer">Читать теорию в новой вкладке</a>` : ''}
     `;
     feedbackDiv.querySelectorAll('a[href^="/theory?"]').forEach(link => {
       link.setAttribute('href', link.getAttribute('href').replace('/theory?', '/theory?from=feedback&'));
@@ -636,7 +643,6 @@ export function initInterviewForm() {
       postAnswerZone.appendChild(nextAction);
       const retry = document.getElementById('practice-retry');
       if (retry && !data.session) postAnswerZone.appendChild(retry.content.cloneNode(true));
-      const trainingActions = document.querySelector('[data-ui-fragment="training-actions"]');
       if (trainingActions) trainingActions.classList.add('is-answered');
     }
     setInteractionBusy(false);
@@ -648,7 +654,8 @@ export function initInterviewForm() {
     // прокрутку задаём явно: верх приёмника к верху экрана.
     feedbackDiv.setAttribute('tabindex', '-1');
     feedbackDiv.focus({ preventScroll: true });
-    feedbackDiv.scrollIntoView({ block: 'start' });
+    // Плавная прокрутка в WebKit может догнать следующий Tab и скрыть ссылку в разборе.
+    feedbackDiv.scrollIntoView({ block: 'start', behavior: 'instant' });
   }
 
   function isSkipSubmit(event) {

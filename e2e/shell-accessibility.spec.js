@@ -33,11 +33,14 @@ test('Шапка и нижнее меню доступны при увеличе
   await expect(nav.locator('[aria-current="page"]')).toHaveAttribute('href', '/');
   await page.evaluate(() => document.fonts.ready);
 
-  for (const [width, height] of [[320, 568], [320, 256], [568, 320], [768, 1024]]) {
+  for (const [width, height] of [[320, 568], [320, 256], [390, 256], [480, 320], [568, 320], [768, 1024]]) {
     await page.setViewportSize({ width, height });
-    for (const percent of [100, 140, 200]) {
+    for (const percent of [100, 120, 130, 140, 180, 200]) {
       // Увеличиваем только текст, сохраняя размер окна в CSS-пикселях.
-      await page.evaluate(value => { document.documentElement.style.fontSize = value + '%'; }, percent);
+      await page.evaluate(async value => {
+        document.documentElement.style.fontSize = value + '%';
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      }, percent);
       const issues = await page.evaluate(() => {
         const errors = [];
         for (const panel of document.querySelectorAll('.mobile-header, .mobile-nav')) {
@@ -45,8 +48,11 @@ test('Шапка и нижнее меню доступны при увеличе
           for (const el of panel.querySelectorAll('button, a, span')) {
             const rect = el.getBoundingClientRect();
             const label = el.getAttribute('aria-label') || el.textContent.trim();
-            if (rect.left < 0 || rect.right > innerWidth || rect.top < bounds.top || rect.bottom > bounds.bottom
-                || rect.bottom > innerHeight || el.scrollWidth > el.clientWidth + 1) {
+            // В WebKit граница flex-строки может отличаться на 1/64 CSS-пикселя.
+            const rounding = 1 / 32;
+            if (rect.left < -rounding || rect.right > innerWidth + rounding
+                || rect.top < bounds.top - rounding || rect.bottom > bounds.bottom + rounding
+                || rect.bottom > innerHeight + rounding || el.scrollWidth > el.clientWidth + 1) {
               errors.push(label + ' выходит за границу панели');
             }
             if (el.matches('button, a')) {

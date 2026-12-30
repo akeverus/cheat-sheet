@@ -898,7 +898,7 @@ html[data-design] .focus-page #interview-submit.is-disabled { cursor: not-allowe
      что уже применён к мобильной fixed-панели ниже по файлу. */
   html[data-design] .focus-page:has(#interview-form
       [data-ui-fragment="training-actions"]:not(.is-answered)) #interview-options > label {
-    scroll-margin-bottom: 6rem;
+    scroll-margin-bottom: calc(var(--actions-height, 6rem) + var(--space-2));
   }
 }
 /* После ответа quiz/interview.js (showResult) переносит #next-question вниз зоны разбора и

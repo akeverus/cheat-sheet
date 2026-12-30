@@ -114,6 +114,7 @@ for (const width of [320, 1279, 1280, 1440]) {
       await page.keyboard.press('Shift+' + tab);
       await expect(page.locator('#feedback-tab-others')).toBeFocused();
       await expect(page.locator('#feedback-panel-why')).toBeHidden();
+      await expect(page.getByRole('link', { name: 'Читать теорию в новой вкладке' })).toBeVisible();
       await checkTail(page);
     });
   }
@@ -127,6 +128,9 @@ for (const [width, height, choice] of [[320, 568, '2'], [375, 812, '1']]) {
     await page.keyboard.press('Enter');
     await expect(page.locator('#result-feedback')).toBeFocused();
     await page.evaluate(() => document.fonts.ready);
+    const header = await page.locator('.mobile-header').boundingBox();
+    const verdict = await page.locator('.result-verdict').boundingBox();
+    expect(verdict.y).toBeGreaterThanOrEqual(header.y + header.height);
     const reason = page.locator('.correct-reason p').first();
     await expect(reason).toBeInViewport({ ratio: 0.95 });
     const nav = await page.locator('.mobile-nav').boundingBox();
@@ -242,13 +246,16 @@ for (const javaScriptEnabled of [true, false]) {
         await practice(page, 320, 2, { session: { index: 1, total: 3, correct: 0, wrong: 1, finished: false } });
         await page.keyboard.press('2');
         await page.keyboard.press('Enter');
-        await expect(page.locator('#feedback-panel-why .explanation-panel > a')).toHaveAttribute('href', '/theory?from=feedback&questionId=11');
+        await expect(page.getByRole('link', { name: 'Читать теорию в новой вкладке' })).toHaveAttribute('href', '/theory?from=feedback&questionId=11');
       } else {
         await page.goto('https://trainer.test/practice');
         await page.getByRole('button', { name: 'B' }).press('Enter');
       }
       await page.locator('.additional-panel summary').press('Enter');
       const link = page.getByRole('link', { name: 'Правило' });
+      // Проверяем возврат к ссылке из видимой части разбора.
+      await link.focus();
+      await expect(link).toBeInViewport();
       const popup = context.waitForEvent('page');
       await link.press('Enter');
       const reader = await popup;
