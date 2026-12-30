@@ -87,7 +87,8 @@ for (const width of [320, 1440]) {
       if (pathname === '/practice/retry' && request.method() === 'POST') {
         const fields = new URLSearchParams(request.postData());
         expect(Object.fromEntries(fields)).toMatchObject({ questionId: '1', topic: 'demo', presentationId: 'fixture' });
-        return route.fulfill({ status: 303, headers: { Location: '/practice?questionId=1&topic=demo' } });
+        // WebKit не поддерживает редирект в route.fulfill. Имитируем переход так же, как для /finish.
+        return html('<meta http-equiv="refresh" content="0;url=/practice?questionId=1&amp;topic=demo">');
       }
       if (pathname === '/practice') {
         const id = Number(searchParams.get('questionId')) || Number(searchParams.get('excludeQuestionId')) + 1;
@@ -184,6 +185,7 @@ for (const width of [320, 1440]) {
     await expect(retry).toHaveAttribute('type', 'submit');
     await expect(page.locator('.summary-mistake-question')).toHaveText('Вопрос 1');
     await retry.press('Enter');
+    await expect(page).toHaveURL('https://trainer.test/practice?questionId=1&topic=demo');
     await expect(page.locator('h1')).toHaveText('Вопрос 1');
     await page.goBack();
     await expect(page.locator('.summary-score-value')).toHaveText('90%');

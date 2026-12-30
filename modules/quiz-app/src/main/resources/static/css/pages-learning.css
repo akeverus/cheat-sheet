@@ -13,7 +13,7 @@
   .lesson :is(h2,legend) { font-size: 1.25rem; font-weight: 600; }
   .lesson a:not(.btn) { color: var(--color-accent-strong); text-decoration: underline; text-underline-offset: .2em; }
   .lesson :is(.lesson-card, fieldset) { min-width: 0; border: none; border-top: 1px solid var(--color-border-primary); padding: 1rem 0 0; }
-  .lesson .lesson-callout { background: var(--color-accent-wash); border-inline-start: 3px solid var(--color-accent-primary); padding: .9rem; }
+  .lesson .lesson-callout { background: var(--color-accent-wash); border-inline-start: 3px solid var(--color-accent-primary); padding: min(.9rem, 4vw); }
   .lesson :is(.lesson-option,.lesson-prediction) { display: flex; gap: .7rem; padding: .9rem; align-items: baseline; }
   .lesson .lesson-option { border: 1px solid var(--color-control-border); border-radius: var(--border-radius-md); margin-block: .7rem; cursor: pointer; }
   .lesson .lesson-option:has(:checked) { border-color: var(--color-accent-primary); background: var(--color-accent-wash); }

@@ -25,7 +25,7 @@
                          th:with="suggest=${practiceStep != null and homePrimary.session() == null and !homePrimary.post()}">
                     <th:block th:if="${suggest}">
                         <p class="home-primary-label" th:text="${practiceStep.reason}"></p>
-                        <a class="btn next-btn home-primary-link" th:href="${practiceStep.href}" th:text="${practiceStep.title}"></a>
+                        <a class="btn next-btn btn-compact home-primary-link" th:href="${practiceStep.href}" th:text="${practiceStep.title}"></a>
                     </th:block>
                     <div class="home-session-context" th:if="${homePrimary.session() != null}"
                          th:with="training=${homePrimary.session()}">

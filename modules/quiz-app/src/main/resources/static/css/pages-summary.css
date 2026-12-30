@@ -226,6 +226,22 @@ html[data-design] .summary-page .summary-actions { display: flex; flex-wrap: wra
    iter-78 этот радиус до экрана не доезжал ни разу.
    Странице остаётся поведение кнопки в ряду. */
 html[data-design] .summary-page .summary-actions .btn { flex: 0 0 auto; }
+html[data-design] .summary-page .summary-more[open] {
+  flex-basis: 100%;
+  min-width: 0;
+}
+html[data-design] .summary-page .summary-more-menu {
+  display: grid;
+  margin-top: var(--space-2);
+  justify-items: start;
+}
+html[data-design] .summary-page .summary-more-link {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
 /* «Ещё» — раскрывающий контрол.
    Довод и история: docs/css-decisions/pages-summary.md#pages-summary-e03 */
 html[data-design] .summary-page .summary-more-summary {

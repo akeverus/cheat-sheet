@@ -101,7 +101,39 @@ function initBackToTop() {
   update();
 }
 
+// WebKit при переходе клавишей Tab может оставить конец ссылки под нижним меню.
+function initMobileLinkFocus() {
+  const nav = document.querySelector('.mobile-nav');
+  const main = document.querySelector('main');
+  if (!nav || !main) return;
+  main.addEventListener('focusin', ({ target }) => {
+    if (!target.matches('a') || !nav.offsetHeight) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const reveal = () => {
+      if (signal.aborted || target !== document.activeElement || !target.matches(':focus-visible')) return;
+      const bottom = nav.getBoundingClientRect().top;
+      if (bottom && target.getBoundingClientRect().bottom + 4 > bottom) {
+        target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+      }
+    };
+    // При увеличении текста WebKit может перенести строки уже после первого Tab.
+    // После следующего действия оставляем прокрутку пользователю.
+    const observer = new ResizeObserver(reveal);
+    const cancel = () => {
+      observer.disconnect();
+      controller.abort();
+    };
+    target.addEventListener('blur', cancel, { signal });
+    for (const event of ['pointerdown', 'wheel', 'keydown', 'touchstart']) {
+      window.addEventListener(event, cancel, { signal, passive: true, capture: true });
+    }
+    observer.observe(main);
+  });
+}
+
 export function initShell() {
+  initMobileLinkFocus();
   initThemeToggles();
   initBackToTop();
 }

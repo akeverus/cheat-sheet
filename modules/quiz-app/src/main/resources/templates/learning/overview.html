@@ -12,8 +12,8 @@
             <input type="hidden" name="skill" th:value="${skill.id}">
             <input type="hidden" name="version" th:value="${skill.version}">
             <input type="hidden" name="action" th:value="${step.action}">
-            <a class="btn primary-btn" th:href="${step.url()}" th:text="${step.label}"></a>
-            <button class="btn secondary-btn">Пропустить совет</button>
+            <a class="btn primary-btn btn-compact" th:href="${step.url()}" th:text="${step.label}"></a>
+            <button class="btn secondary-btn btn-compact">Пропустить совет</button>
             <a href="#skills">Сменить тему</a>
         </form>
     </article>
