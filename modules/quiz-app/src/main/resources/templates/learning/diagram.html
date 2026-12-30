@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="ru" xmlns:th="http://www.thymeleaf.org" th:replace="~{learning/layout :: page(${diagram.title}, ~{::section})}">
+<section class="incident-diagram" th:with="total=${diagram.steps.size()}, selected=${changed ? diagram.alternative : diagram.baseline}">
+    <a th:href="@{/learning/incidents/{id}(id=${id})}">К разбору инцидента</a>
+    <header>
+        <span class="eyebrow">Пошаговая схема</span>
+        <h1 th:text="${diagram.title}"></h1>
+        <p th:text="${diagram.question}"></p>
+    </header>
+    <article id="diagram-frame" tabindex="-1" aria-labelledby="diagram-step diagram-heading">
+        <div class="sequence-meta">
+            <strong id="diagram-step" th:text="|Шаг ${step} из ${total}|"></strong>
+            <span th:text="${selected}"></span>
+        </div>
+        <h2 id="diagram-heading" th:text="${current.title}"></h2>
+        <figure class="sequence">
+            <svg width="0" height="0" aria-hidden="true" class="icon-sprite" xmlns="http://www.w3.org/2000/svg">
+                <symbol id="seq-log" viewBox="0 0 48 36">
+                    <rect x="3" y="9" width="11" height="18" rx="2"/><rect x="18" y="9" width="11" height="18" rx="2"/>
+                    <path d="M7 14h3m-3 5h3m12-5h3m-3 5h3M34 9h10v18H34zM23 2v4m-3-3 3 3 3-3M3 32h41"/>
+                </symbol>
+                <symbol id="seq-worker" viewBox="0 0 48 36">
+                    <rect x="6" y="4" width="36" height="12" rx="3"/><rect x="6" y="20" width="36" height="12" rx="3"/>
+                    <path d="M12 10h10m-10 16h10m9-16h1m4 0h1m-6 16h1m4 0h1"/>
+                </symbol>
+                <symbol id="seq-tag" viewBox="0 0 48 36">
+                    <path d="M4 18 16 6h27v24H16zM23 13v10m4-10v10m4-10v10m6-10v10"/>
+                    <circle cx="14" cy="18" r="2.5"/>
+                </symbol>
+                <symbol id="seq-pool" viewBox="0 0 48 36">
+                    <path d="M4 11h8v14H4m40-14h-8v14h8M12 18h24M19 13v10m10-10v10M9 4h30M9 32h30"/>
+                </symbol>
+                <symbol id="seq-book" viewBox="0 0 48 36">
+                    <rect x="10" y="3" width="28" height="30" rx="3"/>
+                    <path d="M7 10h6m-6 8h6m-6 8h6m6-15h12m-12 7h12m-12 7h7"/>
+                </symbol>
+                <symbol id="seq-db" viewBox="0 0 48 36">
+                    <ellipse cx="24" cy="8" rx="16" ry="5"/>
+                    <path d="M8 8v20c0 7 32 7 32 0V8M8 18c0 7 32 7 32 0"/>
+                </symbol>
+                <symbol id="seq-client" viewBox="0 0 48 36">
+                    <rect x="5" y="4" width="38" height="22" rx="3"/>
+                    <path d="M24 26v6m-8 0h16M12 11l4 4-4 4m9 0h6"/>
+                </symbol>
+            </svg>
+            <div class="sequence-actors" aria-hidden="true">
+                <div th:each="actor : ${diagram.actors}">
+                    <svg width="48" height="36"><use th:attr="href=|#seq-${actor.icon}|"></use></svg>
+                    <strong th:text="${actor.name}"></strong>
+                </div>
+            </div>
+            <div class="sequence-trace" aria-hidden="true">
+                <div class="sequence-row" th:each="item, i : ${diagram.steps}" th:classappend="${i.count == step ? 'is-now' : ''}">
+                    <div class="sequence-signal" th:if="${i.count <= step}" th:attr="data-signal=${item.signal}">
+                        <span th:text="${item.event}"></span>
+                    </div>
+                </div>
+            </div>
+            <dl class="sequence-states">
+                <div th:each="actor, i : ${diagram.actors}">
+                    <dt class="visually-hidden" th:text="${actor.name}"></dt>
+                    <dd th:text="${current.states[i.index]}"></dd>
+                </div>
+            </dl>
+            <figcaption th:text="${current.explanation}"></figcaption>
+        </figure>
+        <nav class="lesson-actions" aria-label="Управление схемой">
+            <a class="btn primary-btn" th:if="${step < total}" rel="next"
+               th:href="@{/learning/diagrams/{id}#diagram-frame(id=${id},step=${step + 1},changed=${changed})}">Дальше</a>
+            <a class="btn secondary-btn" th:if="${step > 1}" rel="prev"
+               th:href="@{/learning/diagrams/{id}#diagram-frame(id=${id},step=${step - 1},changed=${changed})}">Назад</a>
+            <a class="sequence-reset" th:href="@{/learning/diagrams/{id}#diagram-frame(id=${id})}">Сбросить</a>
+        </nav>
+    </article>
+    <div class="lesson-card">
+        <h2>Измени одно условие</h2>
+        <p id="diagram-condition" th:text="${diagram.condition}"></p>
+        <nav class="lesson-actions" aria-labelledby="diagram-condition">
+            <a class="btn secondary-btn" th:each="alternative : ${ {false,true} }"
+               th:attr="aria-current=${alternative == changed ? 'true' : null}"
+               th:href="@{/learning/diagrams/{id}#diagram-frame(id=${id},step=${step},changed=${alternative})}">
+                <svg class="ui-icon" aria-hidden="true" th:if="${alternative == changed}"><use href="#check"></use></svg>
+                <span th:text="${alternative ? diagram.alternative : diagram.baseline}"></span>
+            </a>
+        </nav>
+    </div>
+    <details class="lesson-card sequence-transcript">
+        <summary>Все шаги текстом</summary>
+        <p th:text="|${diagram.condition} ${selected}.|"></p>
+        <ol>
+            <li th:each="item,i : ${diagram.steps}" th:attr="aria-current=${i.count == step ? 'step' : null}">
+                <strong th:text="${item.title}"></strong>
+                <p th:text="${item.explanation}"></p>
+            </li>
+        </ol>
+    </details>
+</section>
+</html>

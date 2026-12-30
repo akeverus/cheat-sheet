@@ -147,3 +147,4 @@ result /css/pages-result.css
 # Гейт совпадает с includeHighlight в head.html.
 focus,result /css/components-code-highlight.css
 learning /css/pages-learning.css
+learning /css/pages-diagrams.css
