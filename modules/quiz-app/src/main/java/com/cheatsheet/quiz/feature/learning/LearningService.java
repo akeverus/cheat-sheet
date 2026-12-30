@@ -86,10 +86,16 @@ public class LearningService {
         if (exercise.finished()) return true;
         Challenge task = path.task(stage);
         if (choice != null && task.choices().stream().noneMatch(c -> c.letter().equals(choice))) return false;
+        if ("predict".equals(action)) {
+            if (task.expected() == null || prediction == null) return false;
+            repository.predict(exercise, prediction);
+            return true;
+        }
         if (task.expected() == null) prediction = null;
         switch (action) {
             case "hint", "skip" -> repository.mark(exercise, action.equals("hint"), path.now(), prediction, choice);
             case "answer" -> {
+                prediction = exercise.prediction();
                 if (choice == null || (task.expected() != null && prediction == null)) return false;
                 repository.finish(exercise, path.now(), prediction,
                         choice, task.matches(prediction, choice), null);

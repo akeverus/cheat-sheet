@@ -22,12 +22,8 @@ public class DiagnosisService {
     private final LearningRepository repository;
     private final Clock clock;
 
-    record Topic(String id, String name, String slug, int version) {}
-
-    private static final List<Topic> TOPICS = List.of(
-            new Topic("kafka", "Kafka", "messaging/kafka-interview.md#Q22", 1),
-            new Topic("sql", "SQL", "databases/sql-interview.md#Q22", 1),
-            new Topic("jdbc", "JDBC", "databases/jdbc-connection-pool-interview.md#Q6", 1));
+    private static final List<Skill> TOPICS = LearningCatalog.SKILLS.stream()
+            .filter(skill -> List.of("kafka", "sql", "jdbc").contains(skill.id())).toList();
 
     public record Item(String id, String name, int version, Source source, Exercise attempt) {
         public boolean previousRevision() {
@@ -57,7 +53,7 @@ public class DiagnosisService {
     public record Prompt(Item item, Question question, List<AnswerOption> choices) {}
 
     public List<Item> items() {
-        var sources = repository.sources(TOPICS.stream().map(Topic::slug).toList());
+        var sources = repository.sources(TOPICS.stream().map(Skill::slug).toList());
         var exercises = repository.exercises();
         return TOPICS.stream().flatMap(topic -> sources.stream().filter(s -> s.slug().equals(topic.slug()))
                 .map(s -> new Item(topic.id(), topic.name(), topic.version(), s, exercises.stream()

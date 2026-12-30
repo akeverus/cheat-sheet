@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="ru" xmlns:th="http://www.thymeleaf.org" th:replace="~{learning/layout :: page(${task.title}, ~{::section})}">
-<section th:with="skill=${path.skill}">
+<section th:with="skill=${path.skill},predict=${task.expected != null and attempt.prediction == null}">
     <a th:href="@{/learning/{id}(id=${skill.id})}" th:text="${skill.name}"></a>
     <header>
         <span class="eyebrow" th:text="${stage == 'B' ? 'Шаг 2 из 3 · Одно изменение' : 'Шаг 3 из 3 · Новая ситуация'}"></span>
@@ -17,12 +17,14 @@
     <p class="lesson-callout" th:if="${task.change != null}" th:text="${task.change}"></p>
     <form th:unless="${attempt.finished()}" th:action="@{/learning/{id}/{step}(id=${skill.id},step=${stage})}" method="post">
         <input type="hidden" name="version" th:value="${skill.version}">
-        <label th:if="${task.expected != null}" class="lesson-prediction">
+        <label th:if="${predict}" class="lesson-prediction">
             <span th:text="${task.predictionQuestion}"></span>
             <input type="number" name="prediction" th:value="${attempt.prediction}" inputmode="numeric" required>
             <span th:text="${task.unit}"></span>
         </label>
-        <fieldset>
+        <p th:if="${predict}">После сохранения числа откроются варианты. Если ты уже ввёл число, подсказка и перенос тоже зафиксируют прогноз.</p>
+        <p th:if="${attempt.prediction != null}" th:text="|Твой прогноз: ${attempt.prediction} ${task.unit}|"></p>
+        <fieldset th:unless="${predict}">
             <legend th:text="${task.question}"></legend>
             <label th:each="opt : ${task.choices}" class="lesson-option">
                 <input type="radio" name="choice" th:checked="${opt.letter == attempt.choice}" th:value="${opt.letter}" required>
@@ -31,7 +33,8 @@
         </fieldset>
         <p th:if="${attempt.hintedAt != null}" class="lesson-callout" th:text="${task.hint}"></p>
         <div class="lesson-actions">
-            <button class="btn primary-btn" name="action" value="answer">Проверить решение</button>
+            <button th:if="${predict}" class="btn primary-btn" name="action" value="predict">Зафиксировать прогноз</button>
+            <button th:unless="${predict}" class="btn primary-btn" name="action" value="answer">Проверить решение</button>
             <button th:if="${attempt.hintedAt == null}" class="btn secondary-btn" name="action" value="hint" formnovalidate>Подсказка</button>
             <button class="btn secondary-btn" name="action" value="skip" formnovalidate>Отложить</button>
         </div>

@@ -81,7 +81,6 @@
 # Это не комментарий-обещание: то же самое проверяет scripts/css-leak-audit.py —
 # он читает гейты отсюда и ищет классы файла в разметке за их пределами.
 focus,result /css/components-answer.css
-focus,result /css/components-transfer-exercise.css
 
 # components-filter-bar: полоса отбора (/stats и /bookmarks). Тот же двухстраничный
 # приём, что у components-answer, и та же цена: гейт законен, пока классы файла не

@@ -50,8 +50,12 @@ class LearningServiceTest {
         assertThat(service.path("kafka").cAvailable()).isFalse();
         assertThat(service.act("kafka", 0, "B", "answer", 41, "B")).isFalse();
         assertThat(service.act("kafka", 1, "B", "answer", null, "A")).isFalse();
-        assertThat(service.act("kafka", 1, "B", "answer", 42, "B")).isTrue();
-        verify(repository).finish(skipped, 1_000_000, 42, "B", false, null);
+        assertThat(service.act("kafka", 1, "B", "predict", 42, null)).isTrue();
+        verify(repository).predict(skipped, 42);
+        var predicted = new Exercise("kafka", 1, 34, "B", 91, 92L, 93L, null, 42, null, null, null);
+        when(repository.exercises()).thenReturn(List.of(predicted));
+        assertThat(service.act("kafka", 1, "B", "answer", 41, "B")).isTrue();
+        verify(repository).finish(predicted, 1_000_000, 42, "B", false, null);
     }
 
     @Test

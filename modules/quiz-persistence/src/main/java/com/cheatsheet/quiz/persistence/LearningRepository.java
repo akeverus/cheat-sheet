@@ -65,9 +65,16 @@ public class LearningRepository {
                 """, OwnerContext.current(), skill, version, revision, stage, now);
     }
 
+    public void predict(Exercise exercise, int number) {
+        jdbc.update("""
+                UPDATE learning_exercise SET prediction=?
+                WHERE owner_key=? AND skill=? AND version=? AND stage=? AND completed_at IS NULL AND prediction IS NULL
+                """, number, OwnerContext.current(), exercise.skill(), exercise.version(), exercise.stage());
+    }
+
     public void mark(Exercise exercise, boolean hint, long now, Integer prediction, String choice) {
         jdbc.update("""
-                UPDATE learning_exercise SET prediction=?, choice=?,
+                UPDATE learning_exercise SET prediction=coalesce(prediction, ?), choice=?,
                     hinted_at=CASE WHEN ? THEN coalesce(hinted_at, ?) ELSE hinted_at END,
                     skipped_at=CASE WHEN ? THEN skipped_at ELSE coalesce(skipped_at, ?) END
                 WHERE owner_key=? AND skill=? AND version=? AND revision_id=? AND stage=? AND completed_at IS NULL

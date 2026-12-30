@@ -415,7 +415,6 @@ public class MvcModelAttributeMapper {
             // Слово в слово то же, что печатает JS-путь: строку собирает общий
             // AnswerCopy, а не два разных места.
             model.addAttribute("verdictText", AnswerCopy.verdict(state.result()));
-            model.addAttribute("transferExercise", state.transferExercise());
             model.addAttribute("practiceLink", LearningCatalog.practiceLink(state.result()));
         }
         model.addAttribute("answerDisplayMode", state.answerDisplayMode());

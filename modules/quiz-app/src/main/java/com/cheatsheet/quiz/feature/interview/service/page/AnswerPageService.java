@@ -9,8 +9,6 @@ import com.cheatsheet.quiz.domain.InterviewSession;
 import com.cheatsheet.quiz.domain.InterviewStats;
 import com.cheatsheet.quiz.domain.LearningMetrics;
 import com.cheatsheet.quiz.domain.ReviewState;
-import com.cheatsheet.quiz.feature.interview.dto.response.answer.TransferExercise;
-import com.cheatsheet.quiz.feature.interview.service.copy.TransferExercises;
 import com.cheatsheet.quiz.feature.interview.service.facade.InterviewFacade;
 import com.cheatsheet.quiz.feature.interview.service.progress.BookmarkService;
 import com.cheatsheet.quiz.feature.interview.service.progress.ExperienceService;
@@ -102,8 +100,5 @@ public class AnswerPageService {
             long xpAwarded,
             boolean bookmarked
     ) {
-        public TransferExercise transferExercise() {
-            return TransferExercises.forMistake(result);
-        }
     }
 }

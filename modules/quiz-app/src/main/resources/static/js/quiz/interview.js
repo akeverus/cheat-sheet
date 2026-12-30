@@ -10,7 +10,6 @@ import { setPending, clearPending } from '../ui/pending.js';
 import { initTablist } from '../ui/tablist.js';
 import { comparePrediction } from './prediction-mode.js';
 import { refreshTopicMap } from './topic-map.js';
-import { appendTransferExercise } from './transfer-exercise.js';
 import { updateSessionProgress } from './session-stats.js';
 
 let interviewBound = false;
@@ -605,7 +604,6 @@ export function initInterviewForm() {
       practice.textContent = 'Применить правило в другой ситуации';
       feedbackDiv.appendChild(practice);
     }
-    appendTransferExercise(feedbackDiv, data.transferExercise);
     applyOptionStyles(data);
     if (preAnswerConfidence) preAnswerConfidence.hidden = true;
     if (answerFlowHint) answerFlowHint.classList.remove('hidden');
