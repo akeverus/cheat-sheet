@@ -12,7 +12,6 @@ import com.cheatsheet.quiz.feature.interview.service.page.StatsPageService;
 import com.cheatsheet.quiz.feature.interview.usecase.stats.LearningMetricsService;
 import com.cheatsheet.quiz.feature.interview.service.topic.TopicCatalogService;
 import com.cheatsheet.quiz.infrastructure.search.SearchService;
-import com.cheatsheet.quiz.persistence.DailyActivityRepository;
 import com.cheatsheet.quiz.persistence.QuestionRepository;
 import com.cheatsheet.quiz.persistence.QuestionStatsRepository;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -25,6 +24,9 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneId;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -55,8 +57,7 @@ class StatsPageServiceTest {
     LearningMetricsService learningMetricsService;
     @Mock
     TopicUtils topicUtils;
-    @Mock
-    DailyActivityRepository dailyActivityRepository;
+    final Clock clock = Clock.fixed(Instant.parse("2026-02-15T08:00:00Z"), ZoneId.systemDefault());
     @Mock
     com.cheatsheet.quiz.feature.interview.service.progress.ExperienceService experienceService;
     @Mock
@@ -69,7 +70,7 @@ class StatsPageServiceTest {
     void setUp() {
         service = new StatsPageService(facade, questionRepository, topicCatalogService,
                 searchService, objectMapper, questionStatsRepository, learningMetricsService,
-                topicUtils, dailyActivityRepository, experienceService, sessionHistoryService, properties);
+                topicUtils, clock, experienceService, sessionHistoryService, properties);
         lenient().when(learningMetricsService.compute()).thenReturn(LearningMetrics.EMPTY);
         // Прогрессия собирается на каждом построении страницы: ступень не зависит от отбора,
         // но и не бывает пустой — «Ученик, уровень 1» это тоже ответ на «где я».
@@ -78,19 +79,18 @@ class StatsPageServiceTest {
         lenient().when(experienceService.currentStreak()).thenReturn(0);
         // Журнал занятий читается на каждом построении страницы; на чистой базе он пуст.
         lenient().when(sessionHistoryService.recent()).thenReturn(java.util.List.of());
-        lenient().when(dailyActivityRepository.findRecentDays(anyInt())).thenReturn(List.of());
         lenient().when(questionStatsRepository.findRecentWrongQuestions(anyList(), any(), anyInt()))
                 .thenReturn(List.of());
         lenient().when(questionStatsRepository.findDifficultyDistribution()).thenReturn(List.of());
         lenient().when(questionStatsRepository.findTopicCoverageGaps(anyList(), anyInt(), anyInt()))
                 .thenReturn(List.of());
-        lenient().when(questionStatsRepository.findReviewForecast(org.mockito.ArgumentMatchers.anyLong(), anyInt()))
+        lenient().when(questionStatsRepository.findReviewForecast(any(), anyInt()))
                 .thenReturn(List.of());
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"sm2", "fsrs"})
-    void onlySm2UsesMaturityForSortingAndShowsMasteryBadge(String algorithm) throws Exception {
+    void onlySm2UsesMaturityForSortingAndNeitherSchedulerAwardsImmediateMastery(String algorithm) throws Exception {
         properties.getScheduling().setAlgorithm(algorithm);
         var filter = InterviewFilter.builder().build();
         var old = new TopicStats("java", 1, 1, 0, 1, 3, 1, 15);
@@ -103,7 +103,28 @@ class StatsPageServiceTest {
         assertThat(state.topicTable().query().sort()).isEqualTo(fsrs ? "accuracy" : "maturity");
         assertThat(state.topicTable().rows().get(0)).isEqualTo(fsrs ? old : recent);
         assertThat(state.achievements().stream().anyMatch(b -> b.achievement().id().equals("badge-mastery")))
-                .isEqualTo(!fsrs);
+                .isFalse();
+    }
+
+    @Test
+    void summaryIncludesNewTopicsAndErrorsOutsideTheVisibleWindow() throws Exception {
+        var rows = new java.util.ArrayList<TopicStats>();
+        for (int i = 0; i < 12; i++) {
+            rows.add(new TopicStats("topic" + i, 10, 0, 0, 2, 4, i == 0 ? 1 : 0, 1));
+        }
+        rows.add(new TopicStats("new", 3, 3, 3, 0, 0, 0, 0));
+        rows.add(new TopicStats("wrong", 2, 1, 1, 0, 0, 3, 10));
+        var filter = InterviewFilter.builder().build();
+        when(facade.getTopicStats(filter)).thenReturn(rows);
+        when(topicUtils.displayName(any())).thenAnswer(call -> call.getArgument(0));
+        when(objectMapper.writeValueAsString(any())).thenReturn("[]");
+
+        var table = service.build(filter, "", 20).topicTable();
+
+        assertThat(table.rows()).hasSize(12);
+        assertThat(table.summary().newCount()).isOne();
+        assertThat(table.summary().firstNewTopic()).isEqualTo("new");
+        assertThat(table.summary().errorTopics()).extracting(TopicStats::topic).containsExactly("wrong", "topic0");
     }
 
     @Test
@@ -162,8 +183,10 @@ class StatsPageServiceTest {
         when(questionStatsRepository.findRecentWrongQuestions(anyList(), any(), anyInt())).thenReturn(List.of(
                 new QuestionStatsRepository.WrongQuestionRow(42L, "java", "What is Spring?", 2, 1, 1_800_000_000L, 1_700_000_000L)
         ));
-        when(dailyActivityRepository.findRecentDays(anyInt())).thenReturn(List.of(
-                new DailyActivityRepository.DayAccuracy(java.time.LocalDate.now().toString(), 4, 3)
+        var now = java.time.ZonedDateTime.now(clock);
+        when(questionStatsRepository.findDailyChecks(now, 14)).thenReturn(List.of(
+                new QuestionStatsRepository.DailyChecks(now.toLocalDate().minusDays(1), 1, 0),
+                new QuestionStatsRepository.DailyChecks(now.toLocalDate(), 4, 3)
         ));
 
         StatsPageService.StatsPageState state = service.build(filter, "", 20);
@@ -173,7 +196,9 @@ class StatsPageServiceTest {
         assertThat(state.recentWrongQuestions().get(0).topicDisplayName()).isEqualTo("Java");
         assertThat(state.recentWrongQuestions().get(0).questionPreview()).contains("Spring");
         assertThat(state.accuracyTrend()).hasSize(14);
-        assertThat(state.accuracyTrend().stream().anyMatch(d -> d.answered() == 4 && d.correct() == 3)).isTrue();
+        assertThat(state.accuracyTrend().get(11).accuracyPercent()).isNull();
+        assertThat(state.accuracyTrend().get(12).accuracyPercent()).isZero();
+        assertThat(state.accuracyTrend().get(13).accuracyPercent()).isEqualTo(75.0);
         assertThat(state.accuracyTrendJson()).isEqualTo("[]");
     }
 

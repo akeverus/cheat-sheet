@@ -188,6 +188,6 @@ test('the mobile compact chart table keeps the complete topic and named values',
   const table = disclosure.locator('table');
   await expect(table.locator('tbody th[scope="row"]')).toHaveText('Spring for GraphQL');
   expect((await table.locator('tbody th').boundingBox()).width).toBeGreaterThan(150);
-  await expect(table.locator('tbody td[data-label="Выучено"]')).toHaveCount(1);
+  await expect(table.locator('tbody td[data-label="Начато"]')).toHaveCount(1);
   expect(await table.evaluate(el => el.parentElement.scrollWidth - el.parentElement.clientWidth)).toBeLessThanOrEqual(1);
 });

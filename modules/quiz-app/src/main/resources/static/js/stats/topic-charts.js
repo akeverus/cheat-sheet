@@ -1,4 +1,4 @@
-import { escapeHtml, setProgressValue } from '../core/dom.js';
+import { escapeHtml } from '../core/dom.js';
 import { enhanceScrollableTables } from '../content/table-scroll.js';
 import { getTopicStats, displayTopicName } from './topic-data.js';
 import { chartPalette, chartAnimation, chartsAvailable, onChartThemeChange, chartBox, labelMeasurer, onChartResize } from './chart-theme.js';
@@ -171,53 +171,59 @@ function showFallback(canvas, fallback, message, tableId) {
 function renderCompactCards(topics, canvases, fallbacks) {
   // Числа доступны и в компактном представлении: раскрытие таблицы не должно быть пустым.
   renderChartTable('topicProgressChartTable', 'Табличное представление прогресса по темам',
-    ['Тема', 'Освоено %', 'Выучено', 'Осталось'], topics.map((t) => [
-      displayTopicName(t), Math.round(((t.learned || 0) / Math.max(1, t.total || 1)) * 100),
-      t.learned || 0, Math.max(0, (t.total || 0) - (t.learned || 0))]));
+    ['Тема', 'Охват %', 'Начато', 'Без попыток'], topics.map((t) => [
+      displayTopicName(t), Math.round(((t.seen || 0) / Math.max(1, t.total || 1)) * 100),
+      t.seen || 0, Math.max(0, (t.total || 0) - (t.seen || 0))]));
   renderChartTable('topicAccuracyChartTable', 'Табличное представление точности по темам',
     ['Тема', 'Точность %', 'Попыток'], topics.map((t) => {
       const attempts = (t.correct || 0) + (t.wrong || 0);
       return [displayTopicName(t), attempts ? Math.round(((t.correct || 0) * 100) / attempts) : '—', attempts];
     }));
   canvases.forEach((canvas) => canvas?.classList.add('hidden'));
-  const markup = '<div class="topic-compact-list">' + topics.map((t) => {
-    const learned = t.learned || 0;
-    const total = Math.max(1, t.total || 1);
-    const attempts = (t.correct || 0) + (t.wrong || 0);
-    const accuracy = attempts === 0 ? null : Math.round(((t.correct || 0) * 100) / attempts);
-    const href = `/practice?topic=${encodeURIComponent(t.topic || '')}&amp;ordered=true`;
-    return '<div class="topic-compact-card">'
-      + `<a class="topic-compact-name" href="${href}">${escapeHtml(displayTopicName(t))}</a>`
-      + `<div class="topic-compact-bar" aria-hidden="true"><span class="topic-compact-bar-fill" data-progress="${Math.round((learned / total) * 100)}"></span></div>`
-      + `<span class="muted tiny">Освоено ${learned} из ${total}`
-      + (accuracy == null ? '' : ` · точность ${accuracy}%`)
-      + '</span>'
-      + (t.topic ? `<a class="topic-compact-action" href="${href}">Тренировать</a>` : '')
-      + '</div>';
-  }).join('') + '</div>';
-
-  fallbacks.forEach((fallback) => {
+  fallbacks.forEach((fallback, index) => {
     if (!fallback) return;
     fallback.classList.remove('hidden');
-    // Заголовок секции уже дан H2 карточки — второй раз его не печатаем.
-    fallback.innerHTML = markup;
+    const cards = topics.map((topic) => {
+      const attempts = topic.correct + topic.wrong;
+      const count = index === 0 ? topic.seen : topic.correct;
+      const total = index === 0 ? topic.total : attempts;
+      const card = document.createElement('div');
+      card.className = 'topic-compact-card';
+      const name = document.createElement('span');
+      name.className = 'topic-compact-name';
+      name.textContent = displayTopicName(topic);
+      const detail = document.createElement('span');
+      detail.className = 'muted tiny';
+      card.append(name);
+      if (total > 0) {
+        const bar = document.createElement('progress');
+        bar.setAttribute('aria-hidden', 'true');
+        bar.max = total;
+        bar.value = count;
+        detail.textContent = `${index === 0 ? 'Начато' : 'Верно'} ${count} из ${total}`;
+        card.append(bar);
+      } else {
+        detail.textContent = 'Нет проверенных ответов';
+      }
+      card.append(detail);
+      return card;
+    });
+    fallback.replaceChildren(...cards);
   });
-  document.querySelectorAll('.topic-compact-bar-fill[data-progress]')
-    .forEach((el) => setProgressValue(el, el.getAttribute('data-progress')));
 }
 
 function enrich(topics) {
   return topics.map((t) => {
     const correct = t.correct || 0;
     const attempts = correct + (t.wrong || 0);
-    const learned = t.learned || 0;
+    const seen = t.seen || 0;
     return {
       name: displayTopicName(t),
-      learned,
+      seen,
       total: t.total || 1,
       attempts,
       accuracy: attempts === 0 ? 0 : Math.round((correct * 100) / attempts),
-      activity: learned + attempts
+      activity: seen + attempts
     };
   });
 }
@@ -324,22 +330,25 @@ export function initTopicCharts() {
     appliedKey = `${progressBudget.bars}:${progressBudget.labelPx}/${accuracyBudget.bars}:${accuracyBudget.labelPx}`;
     // Сколько баров рисуем — решает коробка, а не длина списка.
     const progressData = progressRanked.slice(0, progressBudget.bars);
+    if (!progressData.length && !chartsAvailable()) {
+      progressData.push(...enriched.slice(0, progressBudget.bars));
+    }
     const accuracyData = accuracyRanked.slice(0, accuracyBudget.bars);
     charts.forEach((c) => { try { c.destroy(); } catch { /* уже уничтожен */ } });
     charts = [];
 
     // Таблицам не нужна Chart.js: наполняем их до проверки загрузки библиотеки.
     renderChartTable('topicProgressChartTable', 'Табличное представление прогресса по темам',
-      ['Тема', 'Освоено %', 'Выучено', 'Осталось'],
-      progressData.map((t) => [t.name, Math.round((t.learned / Math.max(1, t.total)) * 100),
-        t.learned, Math.max(0, t.total - t.learned)]));
+      ['Тема', 'Охват %', 'Начато', 'Без попыток'],
+      progressData.map((t) => [t.name, Math.round((t.seen / Math.max(1, t.total)) * 100),
+        t.seen, Math.max(0, t.total - t.seen)]));
     renderChartTable('topicAccuracyChartTable', 'Табличное представление точности по темам',
       ['Тема', 'Точность %', 'Попыток'],
       accuracyData.map((t) => [t.name, t.accuracy, t.attempts]));
 
     if (!chartsAvailable()) {
       showFallback(progressCanvas, progressFallback,
-        'График прогресса недоступен в текущем окружении. Используй таблицу ниже.', 'topicProgressChartTable');
+        'График охвата недоступен в текущем окружении. Используй таблицу ниже.', 'topicProgressChartTable');
       showFallback(accuracyCanvas, accuracyFallback,
         'График точности недоступен в текущем окружении. Используй таблицу ниже.', 'topicAccuracyChartTable');
       return;
@@ -351,20 +360,13 @@ export function initTopicCharts() {
       try {
         const names = progressData.map((t) => t.name);
         const measure = labelMeasurer(progressCanvas, LABEL_FONT_PX);
-        // VIS-01 (REF-005): стек «Выучено + Осталось» не показывал прогресс.
-        // Замер на живых данных: learned 0–4 против total до 54 — сегмент
-        // прогресса занимал ≤7% высоты бара и на большинстве тем был
-        // невидим; график отвечал «сколько осталось», а не «как я иду».
-        // Одна серия «Освоено %» делает сравнимой именно долю освоения;
-        // абсолютные объёмы никуда не делись — тултип говорит «X из N»,
-        // таблица-дубль несёт и %, и оба числа.
-        const shares = progressData.map((t) => Math.round((t.learned / Math.max(1, t.total)) * 100));
+        const shares = progressData.map((t) => Math.round((t.seen / Math.max(1, t.total)) * 100));
         charts.push(new Chart(progressCanvas, {
           type: 'bar',
           data: {
             labels: names,
             datasets: [
-              { label: 'Освоено %', data: shares, backgroundColor: palette.learned, borderRadius: 3 }
+              { label: 'Охват %', data: shares, backgroundColor: palette.accent, borderRadius: 3 }
             ]
           },
           options: {
@@ -378,7 +380,7 @@ export function initTopicCharts() {
                   title: (items) => names[items[0]?.dataIndex] ?? '',
                   label: (item) => {
                     const t = progressData[item.dataIndex];
-                    return `Освоено ${t.learned} из ${t.total} (${shares[item.dataIndex]}%)`;
+                    return `Начато ${t.seen} из ${t.total} (${shares[item.dataIndex]}%)`;
                   }
                 }
               }
@@ -395,7 +397,7 @@ export function initTopicCharts() {
       }
     } else if (progressCanvas) {
       showFallback(progressCanvas, progressFallback,
-        'Пока нет активных тем. Начни отвечать — и здесь появится твой прогресс.');
+        'После первой попытки здесь появится охват темы.');
     }
 
     if (accuracyCanvas && accuracyData.length) {
@@ -432,7 +434,7 @@ export function initTopicCharts() {
       }
     } else if (accuracyCanvas) {
       showFallback(accuracyCanvas, accuracyFallback,
-        'Пока нет отвеченных вопросов. Ответь на несколько — и увидишь точность по темам.');
+        'После первого проверенного ответа здесь появится точность темы.');
     }
   };
 

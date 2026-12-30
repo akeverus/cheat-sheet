@@ -17,7 +17,6 @@ import com.cheatsheet.quiz.feature.interview.usecase.stats.LearningMetricsServic
 import com.cheatsheet.quiz.feature.interview.usecase.stats.MetricDefinitions;
 import com.cheatsheet.quiz.feature.interview.service.topic.TopicCatalogService;
 import com.cheatsheet.quiz.infrastructure.search.SearchService;
-import com.cheatsheet.quiz.persistence.DailyActivityRepository;
 import com.cheatsheet.quiz.persistence.QuestionRepository;
 import com.cheatsheet.quiz.persistence.QuestionStatsRepository;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -29,7 +28,11 @@ import lombok.Builder;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -72,7 +75,7 @@ public class StatsPageService {
     QuestionStatsRepository questionStatsRepository;
     LearningMetricsService learningMetricsService;
     TopicUtils topicUtils;
-    DailyActivityRepository dailyActivityRepository;
+    Clock clock;
     ExperienceService experienceService;
     com.cheatsheet.quiz.feature.interview.service.flow.SessionHistoryService sessionHistoryService;
     AppProperties appProperties;
@@ -109,9 +112,9 @@ public class StatsPageService {
                 filter.topic(), selectedGroup, query != null && !query.isBlank());
         List<QuestionStatsRepository.TopicCoverage> coverageGaps =
                 questionStatsRepository.findTopicCoverageGaps(selectedTopics, COVERAGE_GAP_THRESHOLD, COVERAGE_GAP_LIMIT);
-        long nowEpoch = System.currentTimeMillis() / 1000L;
+        ZonedDateTime now = clock.instant().atZone(ZoneId.systemDefault());
         List<QuestionStatsRepository.ForecastDay> forecast =
-                densifyForecast(questionStatsRepository.findReviewForecast(nowEpoch, FORECAST_DAYS));
+                densifyForecast(now.toLocalDate(), questionStatsRepository.findReviewForecast(now, FORECAST_DAYS));
         LearningMetrics metrics = learningMetricsService.compute();
         List<DifficultySlice> difficultyDistribution = buildDifficultyDistribution();
         String difficultyJson = writeJsonForHtml(difficultyDistribution, "stats_page_difficulty_json_failed");
@@ -123,14 +126,12 @@ public class StatsPageService {
         Progression progression = Progression.of(
                 experienceService.snapshot(), experienceService.currentStreak());
         List<AccuracyTrendDay> accuracyTrend = buildAccuracyTrend(
-                dailyActivityRepository.findRecentDays(ACCURACY_TREND_DAYS));
+                now.toLocalDate(), questionStatsRepository.findDailyChecks(now, ACCURACY_TREND_DAYS));
         String accuracyTrendJson = writeJsonForHtml(accuracyTrend, "stats_page_accuracy_trend_json_failed");
-        var achievements = Achievement.evaluate(metrics, progression);
-        if (appProperties.getScheduling().isFsrs()) {
-            achievements = achievements.stream()
-                    .filter(badge -> !"badge-mastery".equals(badge.achievement().id()))
-                    .toList();
-        }
+        // Порог SM-2 можно набрать самооценками и повторами подряд.
+        var achievements = Achievement.evaluate(metrics, progression).stream()
+                .filter(badge -> !"badge-mastery".equals(badge.achievement().id()))
+                .toList();
         return new StatsPageState(
                 stats,
                 topics,
@@ -228,7 +229,7 @@ public class StatsPageService {
                 ? sorted
                 : sorted.subList(0, TOPIC_TABLE_WINDOW);
         return new TopicTableView(List.copyOf(rows), request, total, total - rows.size(),
-                keepFilterQuery(filter, searchQuery));
+                keepFilterQuery(filter, searchQuery), TopicSummary.of(topicStats));
     }
 
     /**
@@ -388,7 +389,7 @@ public class StatsPageService {
      * скрывается через {@code th:if}, а не показывает 7 плоских строк ни о чём.
      */
     private List<QuestionStatsRepository.ForecastDay> densifyForecast(
-            List<QuestionStatsRepository.ForecastDay> sparse) {
+            LocalDate today, List<QuestionStatsRepository.ForecastDay> sparse) {
         if (sparse == null || sparse.isEmpty()) {
             return List.of();
         }
@@ -397,10 +398,9 @@ public class StatsPageService {
             byDay.merge(day.day(), day.count(), Long::sum);
         }
         List<QuestionStatsRepository.ForecastDay> dense = new ArrayList<>(FORECAST_DAYS);
-        LocalDate cursor = LocalDate.now();
         DateTimeFormatter fmt = DateTimeFormatter.ISO_LOCAL_DATE;
         for (int i = 0; i < FORECAST_DAYS; i++) {
-            String day = cursor.plusDays(i).format(fmt);
+            String day = today.plusDays(i).format(fmt);
             dense.add(new QuestionStatsRepository.ForecastDay(day, byDay.getOrDefault(day, 0L)));
         }
         return dense;
@@ -409,23 +409,17 @@ public class StatsPageService {
     /**
      * Заполняет непрерывный ряд дней (включая нули) для sparkline/bars на вкладке «Динамика».
      */
-    private List<AccuracyTrendDay> buildAccuracyTrend(List<DailyActivityRepository.DayAccuracy> rows) {
-        Map<String, DailyActivityRepository.DayAccuracy> byDay = new LinkedHashMap<>();
-        if (rows != null) {
-            for (DailyActivityRepository.DayAccuracy row : rows) {
-                byDay.put(row.day(), row);
-            }
-        }
+    private List<AccuracyTrendDay> buildAccuracyTrend(LocalDate today, List<QuestionStatsRepository.DailyChecks> rows) {
+        Map<LocalDate, QuestionStatsRepository.DailyChecks> byDay = new LinkedHashMap<>();
+        rows.forEach(row -> byDay.put(row.day(), row));
         List<AccuracyTrendDay> trend = new ArrayList<>(ACCURACY_TREND_DAYS);
-        LocalDate cursor = LocalDate.now().minusDays(ACCURACY_TREND_DAYS - 1L);
-        DateTimeFormatter fmt = DateTimeFormatter.ISO_LOCAL_DATE;
-        for (int i = 0; i < ACCURACY_TREND_DAYS; i++) {
-            String day = cursor.plusDays(i).format(fmt);
-            DailyActivityRepository.DayAccuracy row = byDay.get(day);
+        for (int i = ACCURACY_TREND_DAYS - 1; i >= 0; i--) {
+            LocalDate day = today.minusDays(i);
+            var row = byDay.get(day);
             int answered = row == null ? 0 : row.answered();
             int correct = row == null ? 0 : row.correct();
             Double accuracy = answered > 0 ? (correct * 100.0 / answered) : null;
-            trend.add(new AccuracyTrendDay(day, answered, correct, accuracy));
+            trend.add(new AccuracyTrendDay(day.toString(), answered, correct, accuracy));
         }
         return trend;
     }
@@ -436,7 +430,7 @@ public class StatsPageService {
                         ts.topic(),
                         topicUtils.displayName(ts.topic()),
                         ts.total(),
-                        ts.learned(),
+                        ts.total() - ts.fresh(),
                         ts.correct(),
                         ts.wrong()))
                 .toList();
@@ -619,6 +613,21 @@ public class StatsPageService {
         }
     }
 
+    /** Отбор страницы действует на все темы, даже если таблица показывает только первые 12. */
+    public record TopicSummary(int newCount, String firstNewTopic, List<TopicStats> errorTopics) {
+        static TopicSummary of(List<TopicStats> all) {
+            var fresh = all.stream().filter(t -> t.total() > 0 && t.total() == t.fresh()).toList();
+            var errors = all.stream().filter(t -> t.wrong() > 0)
+                    .sorted(Comparator.comparingLong(TopicStats::wrong).reversed().thenComparing(TopicStats::topic))
+                    .toList();
+            return new TopicSummary(fresh.size(), fresh.isEmpty() ? null : fresh.get(0).topic(), errors);
+        }
+
+        public int weakThreshold() {
+            return (int) QuizConstants.WEAK_TOPIC_THRESHOLD;
+        }
+    }
+
     /**
      * Таблица тем в том виде, в каком её отдаёт сервер: готовые строки, заголовки
      * колонок с состоянием сортировки и счётчики для копирайта под таблицей.
@@ -634,7 +643,8 @@ public class StatsPageService {
             TopicTableQuery query,
             int totalRows,
             int hiddenRows,
-            String keepQuery
+            String keepQuery,
+            TopicSummary summary
     ) {
         /** Якорь: переход по заголовку возвращает к таблице, а не к началу страницы. */
         private static final String ANCHOR = "#topic-table-section";
@@ -642,7 +652,7 @@ public class StatsPageService {
         /** Полная выдача в порядке источника — для вызовов без запроса таблицы. */
         public static TopicTableView of(List<TopicStats> rows) {
             List<TopicStats> safe = rows == null ? List.of() : List.copyOf(rows);
-            return new TopicTableView(safe, TopicTableQuery.empty(), safe.size(), 0, "");
+            return new TopicTableView(safe, TopicTableQuery.empty(), safe.size(), 0, "", TopicSummary.of(safe));
         }
 
         /** Есть ли что показывать по ссылке «показать все». */
@@ -695,7 +705,7 @@ public class StatsPageService {
             List<Column> columns = new ArrayList<>();
             columns.add(column(TopicTableQuery.SORT_NAME, "Тема", "topic-col-name", null));
             columns.add(column(TopicTableQuery.SORT_TOTAL, "Всего", "topic-col-total text-center", null));
-            columns.add(column(null, fsrs ? "Охват" : "Прогресс", "topic-col-progress", null));
+            columns.add(column(null, "Прогресс", "topic-col-progress", null));
             columns.add(column(TopicTableQuery.SORT_ACCURACY, "Точность", "topic-col-accuracy text-center",
                     "Доля верных ответов среди отвеченных (не из всех вопросов темы)"));
             if (!fsrs) {
@@ -753,7 +763,11 @@ public class StatsPageService {
             int correctCount,
             long nextReviewAt,
             Long lastWrongAt
-    ) {}
+    ) {
+        public ZonedDateTime nextReview() {
+            return Instant.ofEpochSecond(nextReviewAt).atZone(ZoneId.systemDefault());
+        }
+    }
 
     /**
      * День тренда точности: ISO-дата, ответов, верных, % или null если нет ответов.
@@ -771,7 +785,7 @@ public class StatsPageService {
             String topic,
             String displayName,
             long total,
-            long learned,
+            long seen,
             long correct,
             long wrong
     ) {}

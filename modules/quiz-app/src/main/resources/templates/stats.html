@@ -38,155 +38,48 @@
         <span class="eyebrow">Учебная аналитика</span>
         <h1>Прогресс</h1>
     </div>
-    <!--/* kpi-role здесь отвечает на «по чему это посчитано» (та же роль, что
-         «Только эта сессия» на /session-summary). До iter-73 надпись была
-         безусловной — и при активном отборе становилась неправдой: и сводка «Что
-         делать дальше», и все срезы по темам считаются по выборке, а не по банку. */-->
-    <!--/* Из лида ушли две строки инструкции по чтению («метрики с явными
-         знаменателями», «„—“ значит „нет данных“»). Это справочный текст: он
-         объясняет, КАК читать страницу, и стоял выше самой страницы, занимая
-         первый экран (§40). Он переехал в раскрытие «Как считаются метрики» —
-         туда же, где живут формулы, и по той же причине: у пояснения и у данных
-         разный вес, и разный вес выражается разным местом.
-
-         Осталась строка ИСТОЧНИКА. Она не инструкция, а состояние: меняется при
-         активном отборе и отвечает «по чему посчитано то, что ниже».
-
-         Пробовал вынести её к сетке метрик — по смыслу она относится к числам,
-         а не к названию страницы. Но там она занимает СОБСТВЕННЫЙ ряд сетки:
-         замер дал вкладки на 787px вместо 755, то есть хуже, чем до всей правки.
-         В колонке лида она не стоит ничего — шапка двухколоночная, и вторая
-         колонка существует независимо от того, что в ней. */-->
     <p class="muted page-head-lead">
-       <span class="kpi-role"
-             th:text="${topicFilterActive} ? 'Источник: выбранная часть банка' : 'Источник: весь банк вопросов'">Источник: весь банк вопросов</span></p>
+        <span class="kpi-role" th:text="${topicFilterActive} ? 'Сводка по всему банку. Отбор действует на темы и ошибки.' : 'По всему банку вопросов'"></span>
+    </p>
 </div>
 
-<!--/* СВОДКА — «ГДЕ Я» (IA Wave 3).
-
-     Блок «Что делать дальше» переехал на хаб «Сегодня» (/). Здесь остаётся
-     стойка метрик и ступень: страница отвечает на «где я», а не на «что дальше».
-     Обзор первого экрана — шапка + сводка «где я» + вкладки разделов. */-->
 <div class="stats-summary">
-
 <section class="stats-standing-disclosure" aria-labelledby="stats-standing-title">
     <h2 class="section-title" id="stats-standing-title">Состояние подготовки</h2>
 <div class="stats-standing">
-<section class="dashboard-grid" th:if="${metrics != null}"
-         aria-label="Ключевые метрики обучения">
-    <article class="card metric accent">
-        <span class="eyebrow">Точность всех проверенных ответов</span>
-        <div class="metric-value"
-             th:text="${metrics.hasOverallAccuracy()} ? ${#numbers.formatDecimal(metrics.overallAccuracy, 1, 1)} + '%' : '—'">—</div>
-        <span class="muted tiny"
-              th:with="checked=${metrics.attemptsCorrect + metrics.attemptsIncorrect}"
-              th:text="|${metrics.attemptsCorrect} из ${checked} верно. Считаем «не знаю» ошибкой. Самооценки исключены.|"></span>
-    </article>
-    <!--/* Тон плитки считается по ТОМУ ЖЕ округлённому числу, которое она печатает.
-         Раньше класс `good` стоял безусловно, и на пустом прогрессе «0%» светилось
-         зелёным: цвет говорил «всё хорошо» ровно там, где значение говорит «ты ещё
-         ничего не освоил». Зелёный — оценка, а не украшение, и давать её нечему.
-         Округление вынесено в th:with, чтобы печать и оценка не могли разойтись:
-         при 1 освоенной карточке из 9818 доля равна 0,01% — печаталось бы «0%»
-         с зелёным тоном, если бы тон брали от неокруглённой доли. */-->
-    <article class="card metric" th:if="${@appProperties.scheduling.fsrs}">
+<section class="dashboard-grid" th:if="${metrics != null}" aria-label="Ключевые метрики обучения">
+    <article class="card metric">
         <span class="eyebrow">Охват вопросов</span>
         <div class="metric-value" th:text="|${metrics.cardsSeen} из ${metrics.cardsTotal}|"></div>
-        <span class="muted tiny">В FSRS счётчики освоения и зрелости SM-2 не обновляются. Критерий освоения для FSRS пока не задан.</span>
+        <span class="muted tiny" th:text="|Без попыток ${metrics.cardsTotal - metrics.cardsSeen}|"></span>
     </article>
-    <article class="card metric" th:unless="${@appProperties.scheduling.fsrs}"
-             th:with="masteredPct=${metrics.cardsTotal > 0 ? (metrics.cardsMastered * 100.0 / metrics.cardsTotal) : -1},
-                      masteredShown=${masteredPct < 0 ? -1 : T(java.lang.Math).round(masteredPct)}"
-             th:classappend="${masteredShown > 0} ? ' good'">
-        <span class="eyebrow">Освоено</span>
-        <!--/* Ноль процентов при НЕнулевом освоении — не ответ, а артефакт округления
-             на банке в девять тысяч карточек: одна освоенная даёт 0,01%, и заголовок
-             метрики печатал «0%» там, где честный ответ — «одна из 9818». Доля
-             становится осмысленной только когда её есть чем измерить, и до этого
-             момента метрика обязана показывать СЧЁТ, а не долю (§26 брифа:
-             отдельное состояние для начала пути, а не обвиняющий ноль).
-
-             Три состояния, и каждое отвечает на свой вопрос:
-             банк пуст → «—»; освоено больше нуля, но доля округляется в ноль →
-             дробь «1 / 9818»; доля видна → проценты, как и было. */-->
-        <div class="metric-value"
-             th:text="${masteredShown < 0 ? '—'
-                        : (masteredShown == 0 and metrics.cardsMastered > 0
-                            ? metrics.cardsMastered + ' / ' + metrics.cardsTotal
-                            : masteredShown + '%')}">—</div>
-        <span class="muted tiny"
-              th:text="${masteredShown == 0 and metrics.cardsMastered > 0
-                          ? 'вопросов освоено из всего выбранного банка'
-                          : metrics.cardsMastered + ' из ' + metrics.cardsTotal + ' карточек'}">0 из 0 карточек</span>
+    <article class="card metric accent">
+        <span class="eyebrow">Точность<span class="visually-hidden"> всех проверенных ответов</span></span>
+        <div class="metric-value" th:text="${metrics.hasOverallAccuracy()} ? ${#numbers.formatDecimal(metrics.overallAccuracy, 1, 1)} + '%' : 'Нет данных'"></div>
+        <span class="muted tiny" th:with="checked=${metrics.attemptsCorrect + metrics.attemptsIncorrect}"
+              th:text="${checked > 0} ? |Ошибки ${metrics.attemptsIncorrect} из ${checked}| : 'Пока нет проверок'"></span>
     </article>
     <article class="card metric">
-        <span class="eyebrow">Среднее время ответа</span>
-        <!--/* Единица «с» отделена от числа УЗКИМ НЕРАЗРЫВНЫМ пробелом (U+202F), а не
-             обычным (U+0020): в моноширинном JetBrains Mono display-число + обычный
-             пробел = полная ячейка (~21px при 36px кегле) — «с» отрывалась от «33,3»
-             визуальным провалом. U+202F даёт плотный зазор (~11px, как и требует
-             ГОСТ 8.417 для пары «значение+единица») И неразрывность — «с» не уедет
-             переносом на новую строку в узкой KPI-карточке на мобильном. НЕ менять на
-             обычный пробел. У «%» пробела нет намеренно (36,6%). */-->
-        <div class="metric-value"
-             th:text="${metrics.hasAverageResponse()} ? ${#numbers.formatDecimal(metrics.averageResponseMs / 1000.0, 1, 1)} + ' с' : '—'">—</div>
-        <span class="muted tiny">на один ответ</span>
+        <span class="eyebrow">После паузы</span>
+        <div class="metric-value" th:text="${delayedReviews != null and delayedReviews.total > 0} ? ${#numbers.formatDecimal(delayedReviews.accuracy, 1, 1)} + '%' : 'Нет данных'"></div>
+        <span class="muted tiny" th:if="${delayedReviews != null}"
+              th:text="${delayedReviews.total > 0} ? |${delayedReviews.correct} из ${delayedReviews.total} верно после ${delayedReviews.pauseHours} ч| : |Нужен повтор через ${delayedReviews.pauseHours} ч или позже|"></span>
     </article>
-    <!--/* Заголовок «К повторению» над dueNow был неверен: очередь включает вопросы
-         без единого ответа, и на пустом прогрессе карточка объявляла весь банк
-         просроченным долгом. Число осталось прежним (это честный размер очереди),
-         но названо очередью и разложено на слагаемые.
-
-         Тревожный класс висел на всей плитке — а `.metric.bad` красит `.metric-value`,
-         то есть саму очередь. При 2 просроченных из 9802 красным горело 9802:
-         цвет обвинял банк, который человек просто ещё не открывал, а виновные две
-         карточки оставались серой мелочью. Теперь красное ровно там, где тревога:
-         на фрагменте «2 просрочено». Смысл несёт слово, а не только цвет. */-->
     <article class="card metric">
-        <span class="eyebrow">Очередь</span>
-        <div class="metric-value" th:text="${metrics.dueNow}">0</div>
-        <!--/* «N к повтору» отсюда снято (аудит 2026-09-02): это же число крупно
-             стоит в двери «Повторить сегодня» тремястами пикселями выше — оно
-             было главным дублем страницы. Слагаемые, которых в двери нет
-             (новые и просроченные), остаются. */-->
-        <span class="muted tiny">
-            <span th:text="${metrics.dueFresh} + ' новых'">0 новых</span><!--
-            --><th:block th:if="${metrics.overdue > 0}"> · <strong class="metric-alarm"
-                    th:text="${metrics.overdue} + ' просрочено'">0 просрочено</strong></th:block>
-        </span>
+        <span class="eyebrow">Пора повторить</span>
+        <div class="metric-value" th:text="${metrics.dueRepeats()}"></div>
+        <span class="muted tiny" th:if="${metrics.overdue == 0}">Нет просрочки от суток</span>
+        <strong class="metric-alarm tiny" th:if="${metrics.overdue > 0}" th:text="|Из них ${metrics.overdue} с просрочкой от суток|"></strong>
     </article>
-
-    </section>
-    <!--/* Формулы уехали из КАЖДОЙ карточки в одно раскрытие. Причина —
-         ИЕРАРХИЯ, и это надо сказать прямо: первая версия этого комментария
-         обещала выигрыш по высоте, которого замер не подтвердил.
-
-         Внутри карточки строка формулы занимала 61px из 237px — четверть высоты
-         на самый мелкий и самый справочный текст — и конкурировала со значением
-         за внимание. Это «слишком много конкурирующих уровней важности» из §19:
-         у значения и у пояснения к нему разный вес, и разный вес должен
-         выражаться разным МЕСТОМ, а не разным кеглем.
-
-         Что дал замер по высоте (1512×982 и 390×844): карточка 237 → 167px;
-         страница на десктопе 2677 → 2671 — шесть пикселей, потому что раскрытие
-         занимает почти столько же, сколько освободили четыре карточки в ОДНОМ
-         ряду; на мобильном 3538 → 3427, там карточки стоят стопкой и −70px
-         берутся четырежды. Вкладки на десктопе сдвинулись с 778 на 773px.
-
-         Первый экран этим НЕ починен: его занимают шапка (164), «Что делать
-         дальше» (282) и ряд метрик (263). Это следующая задача, и она про
-         композицию, а не про хвосты карточек.
-
-         Информация не потеряна и не спрятана «под ковёр»: метрики здесь
-         нетривиальные (знаменатели у всех разные), пояснение нужно — но по
-         требованию. `<details>` работает без JS и с клавиатуры, заголовки берутся
-         из того же каталога MetricDefinitions, что и сами метрики, поэтому второй
-         копии подписей не заводится. */-->
+</section>
+    <form method="post" th:action="@{/review/due}" class="stats-due" th:if="${metrics != null and metrics.dueRepeats() > 0}">
+        <button class="btn secondary-btn" type="submit">Повторить по расписанию</button>
+        <span class="muted tiny">Срок уже наступил. В подборку входят только начатые вопросы.</span>
+    </form>
     <details class="metrics-legend" th:if="${metrics != null and metricDefinitions != null}"
              th:with="periodLabels=${ {'lifetime':'всё время','now':'сейчас','7d':'7 дней','30d':'30 дней'} }">
         <summary class="chart-table-summary">Как считаются метрики</summary>
-        <p class="muted tiny metrics-legend-intro">Метрики с явными знаменателями: у каждой ниже
-           указано, из чего она считается. «—» значит «пока нет данных для этой доли», а не «ноль».</p>
+        <p class="muted tiny metrics-legend-intro">Точность всех проверенных ответов учитывает повторы. Считаем «не знаю» ошибкой. Самооценки исключены.</p>
         <dl class="metrics-legend-list">
             <!--/* Ключи литеральные, а не обход списка: `th:each` по инлайн-литералу
                  SpEL отработал четыре раза, но `metricDefinitions[key]` с
@@ -199,20 +92,18 @@
                 <dt th:text="${def.title}">Метрика</dt>
                 <dd th:text="${def.formula} + ' · период: ' + ${periodLabels.get(def.period) ?: def.period}">формула</dd>
             </div>
-            <div th:if="${metricDefinitions['cardsMastered'] != null and !@appProperties.scheduling.fsrs}"
-                      th:with="def=${metricDefinitions['cardsMastered']}">
-                <dt th:text="${def.title}">Метрика</dt>
-                <dd th:text="${def.formula} + ' · период: ' + ${periodLabels.get(def.period) ?: def.period}">формула</dd>
+            <div th:with="def=${metricDefinitions['cardsSeen']}">
+                <dt th:text="${def.title}"></dt>
+                <dd th:text="${def.formula}"></dd>
             </div>
             <div th:if="${metricDefinitions['averageResponseMs'] != null}"
                       th:with="def=${metricDefinitions['averageResponseMs']}">
                 <dt th:text="${def.title}">Метрика</dt>
                 <dd th:text="${def.formula} + ' · период: ' + ${periodLabels.get(def.period) ?: def.period}">формула</dd>
             </div>
-            <div th:if="${metricDefinitions['dueNow'] != null}"
-                      th:with="def=${metricDefinitions['dueNow']}">
-                <dt th:text="${def.title}">Метрика</dt>
-                <dd th:text="${def.formula} + ' · период: ' + ${periodLabels.get(def.period) ?: def.period}">формула</dd>
+            <div>
+                <dt>Пора повторить</dt>
+                <dd>Вопросы с наступившим сроком повторения. Новые вопросы считаем отдельно.</dd>
             </div>
         </dl>
     </details>
@@ -227,40 +118,6 @@
 </div><!--/* /.stats-summary */-->
 
 
-
-
-<!--/* Оговорка о границе отбора. Четыре плитки ниже считает LearningMetricsService
-     по всему счёту, и отбор их не сужает — в отличие от сводки выше и всех срезов
-     по темам. Пока /stats показывала весь банк везде, разницы не существовало; с
-     iter-73 она появилась, и молчать о ней значит выдавать общий счёт за результат
-     выбранной части банка. Строка показывается ТОЛЬКО при активном отборе: без
-     него оговаривать нечего, и постоянная надпись была бы шумом. */-->
-<p class="muted tiny kpi-role stats-scope-note" th:if="${metrics != null and topicFilterActive}">
-    Четыре метрики ниже — по всему счёту целиком: отбор их не сужает.</p>
-
-<!--/* Четыре ключевые метрики (docs 2.4/14: «четыре ключевые метрики вместо
-     повторяющихся карточек»). Источник — LearningMetricsService (глобально по
-     всей БД, лог попыток + review_state). У каждой доли явный знаменатель;
-     NO_DATA (нет знаменателя) показываем как «—», а не «0 %». Подробная
-     разбивка по первым и повторным ответам доступна во вкладке «Динамика». */-->
-<!--/* periodLabels: человекочитаемая подпись периода. Значения period ('lifetime'/
-     'now'/'7d'/'30d') — контрактные ключи (MetricDefinitionsTest, доменная логика),
-     их НЕ меняем; гуманизируем только ОТОБРАЖЕНИЕ, чтобы на карточке не было
-     англо-токена рядом с русской формулой. Фолбэк на сам ключ, если незнаком. */-->
-
-
-<!--/* Вкладки аналитики (docs 2.4 / UI-012): Темы | Динамика | Ошибки.
-     PE: полосу вкладок и лишние панели гасит CSS по отсутствию `data-js` на
-     <html> (components-tabs.css) — без JS все панели в стопке (весь контент
-     доступен). Утилита `.hidden` и класс `.js-tabs`, которые вешал stats/index.js
-     ПОСЛЕ инициализации графиков, сняты в iter-80: страница держала 21734px
-     стопки 149 мс после отрисовки. Полный ARIA tabs-паттерн (roving tabindex, ←→↑↓/Home/End) +
-     hash deep-link (#dynamics/#errors) — в stats.js.
-
-     Вкладки «Обзор» здесь больше нет (iter-61): она содержала ровно карточку
-     «Что делать дальше», и та поднята на уровень страницы — см. комментарий у
-     блока выше. Пустую вкладку не оставляем: пустая панель в tablist ломает
-     клавиатурный обход и обещает раздел, которого нет. */-->
 <div class="section-tabs" role="tablist" id="stats-tablist" aria-label="Разделы аналитики">
     <!--/* «По темам», не «Темы» (IA-13, REF-022): вкладка-срез не может зваться
          именем раздела /topics — два одинаковых слова с разным содержанием. */-->
@@ -451,7 +308,7 @@
             <li th:each="item : ${searchResults}" class="search-result-item">
                 <div class="search-question"><strong th:utext="${@markdownRenderService.toInlineHtml(item.questionText)}">Вопрос</strong></div>
                 <div class="muted" th:text="${@topicUtils.displayName(item.topic)}" th:title="${item.topic}">Тема</div>
-                <div class="search-answer-preview" th:text="${item.answerPreview}">Превью</div>
+                <div th:replace="~{:: questionLinks(${item})}"></div>
                 <a th:href="@{/practice(topic=${item.topic != null ? item.topic : ''}, group=${selectedGroup != null ? selectedGroup : ''}, ordered=${filter == null or filter.ordered != false}, important=${filter != null and filter.importantOnly == true}, onlyWrong=${filter != null and filter.onlyWrong == true})}">Перейти к теме<span aria-hidden="true"> →</span></a>
             </li>
         </ul>
@@ -485,18 +342,36 @@
     </section>
     </th:block>
 
+    <div class="topic-guide" th:if="${topicTable != null and topicTable.totalRows > 0}"
+         th:with="summary=${topicTable.summary}">
+        <div>
+            <h3>Слабые темы <span th:text="${weakTopicCount}"></span></h3>
+            <p th:text="|Точность ниже ${summary.weakThreshold()}% по проверенным ответам.|"></p>
+            <a th:if="${weakestTopic != null}"
+               th:href="@{/practice(topic=${weakestTopic.topic},important=${filter?.importantOnly},onlyWrong=${filter?.onlyWrong},ordered=true)}"
+               th:text="|Тренировать ${@topicUtils.displayName(weakestTopic.topic)}|"></a>
+        </div>
+        <div>
+            <h3>Новые темы <span th:text="${summary.newCount}"></span></h3>
+            <p>В этих темах все вопросы ещё без попыток.</p>
+            <a th:if="${summary.firstNewTopic != null}"
+               th:href="@{/practice(topic=${summary.firstNewTopic},important=${filter?.importantOnly},ordered=true)}"
+               th:text="|Начать ${@topicUtils.displayName(summary.firstNewTopic)}|"></a>
+        </div>
+    </div>
+
     <!--/* Графики */-->
     <div class="charts-row" th:if="${topicStats != null and !topicStats.isEmpty()}">
-        <section class="card chart-card" th:unless="${@appProperties.scheduling.fsrs}">
-            <h2 class="mt-0">Прогресс по темам</h2>
-            <p class="chart-subtitle">Доля освоенного — самые активные темы</p>
+        <section class="card chart-card">
+            <h2 class="mt-0">Охват по темам</h2>
+            <p class="chart-subtitle">Доля вопросов с попыткой. Каждый считаем один раз.</p>
             <div class="chart-wrapper">
                 <canvas id="topicProgressChart" role="img"
                         aria-describedby="topicProgressChartTable"
-                        aria-label="Гистограмма прогресса по самым активным темам: выучено и осталось. Полные данные — в таблице ниже."></canvas>
-                <p id="topicProgressChartFallback" class="chart-fallback hidden" role="status" aria-live="polite">
+                        aria-label="Охват в самых активных темах. Точные значения есть в таблице."></canvas>
+                <div id="topicProgressChartFallback" class="chart-fallback hidden" role="status" aria-live="polite">
                     График временно недоступен. Таблица ниже содержит те же данные.
-                </p>
+                </div>
             </div>
             <!--/* Видимое табличное представление графика — ВНЕ .chart-wrapper (у него
                  фикс. height:320px под Chart.js maintainAspectRatio:false). Внутри
@@ -533,9 +408,9 @@
                 <canvas id="topicAccuracyChart" role="img"
                         aria-describedby="topicAccuracyChartTable"
                         aria-label="Гистограмма точности по темам, от слабых к сильным, в процентах. Полные данные — в таблице ниже."></canvas>
-                <p id="topicAccuracyChartFallback" class="chart-fallback hidden" role="status" aria-live="polite">
+                <div id="topicAccuracyChartFallback" class="chart-fallback hidden" role="status" aria-live="polite">
                     График временно недоступен. Таблица ниже содержит те же данные.
-                </p>
+                </div>
             </div>
             <!--/* Табличное представление — ВНЕ .chart-wrapper (фикс. height:320px),
                  иначе переполняет и налезает на «Детализацию» (см. коммент выше). */-->
@@ -568,6 +443,9 @@
          в URL (`sort`/`dir`/`rows`), как отбор на /bookmarks (FRD-024). */-->
     <section class="card" id="topic-table-section" th:if="${topicStats != null and !topicStats.isEmpty()}">
         <h2 class="mt-0">Детализация по темам</h2>
+        <p class="chart-subtitle">Прогресс показывает охват, включая самооценки.
+            <span th:unless="${@appProperties.scheduling.fsrs}">Зрелость отражает интервалы SM-2. Устойчивость после паузы смотри в динамике.</span>
+        </p>
         <!--/* Скролл-контейнер — общий .table-scroll (components-table.css). Собственный
              overflow-x на секции снят: он делал ту же работу этажом выше, то есть был
              вторым ответом на ту же задачу в той же цепочке (§24).
@@ -615,24 +493,15 @@
             <tbody>
             <tr th:each="item : ${topicTable.rows()}">
                 <th scope="row" class="topic-name" data-label="Тема">
-                    <a th:href="@{/practice(topic=${item.topic}, group=${selectedGroup != null ? selectedGroup : ''}, ordered=${filter == null or filter.ordered != false})}"
+                    <a th:href="@{/practice(topic=${item.topic}, important=${filter?.importantOnly}, onlyWrong=${filter?.onlyWrong}, ordered=${filter == null or filter.ordered != false})}"
                        th:text="${@topicUtils.displayName(item.topic)}"
                        th:title="${item.topic}">topic</a>
                 </th>
                 <td th:text="${item.total}" class="text-center" data-label="Всего">0</td>
-                <td data-label="Прогресс" th:attr="data-label=${fsrs ? 'Охват' : 'Прогресс'}">
-                    <!--/* Бар = освоенность темы (learned/total): корректный 0–100% раздел
-                         освоено/не-освоено. Прежний стек learned+due был неверен: due
-                         (next_review_at<=now) и learned (repetitions>=порог) — НЕзависимые
-                         пересекающиеся множества, их ширины могли давать >100% и обрезались.
-                         Очередь вынесена в чипы-счётчики рядом, и их два: «к повтору»
-                         (срок наступил) и «новых» (ещё не открывали). Один чип на оба
-                         множества обещал бы повторить то, чего пользователь не видел.
-                         Бар несёт role=img+aria-label; визуальная подпись
-                         aria-hidden, чтобы SR не дублировал. */-->
-                    <div class="topic-progress" th:with="count=${fsrs ? item.total - item.fresh : item.learned}">
+                <td data-label="Прогресс">
+                    <div class="topic-progress" th:with="count=${item.total - item.fresh}">
                         <div class="topic-progress-bar" role="img"
-                             th:attr="aria-label=${fsrs ? 'Охват ' : 'Освоено '} + ${count} + ' из ' + ${item.total} + ' вопросов темы'">
+                             th:attr="aria-label=|Охват ${count} из ${item.total} вопросов темы|">
                             <div class="topic-progress-learned"
                                  th:attr="data-progress=${item.total != 0 ? (count * 100.0 / item.total) : 0}"></div>
                         </div>
@@ -644,7 +513,7 @@
                                   th:title="'Срок повторения наступил: ' + ${item.dueRepeats()}">3 к повтору</span>
                             <span class="topic-fresh-chip" th:if="${item.fresh > 0}"
                                   th:text="${item.fresh} + ' новых'"
-                                  th:title="'Ни разу не открывали: ' + ${item.fresh}">0 новых</span>
+                                  th:title="'Без расписания повторений: ' + ${item.fresh}">0 новых</span>
                         </span>
                     </div>
                 </td>
@@ -654,7 +523,7 @@
                         ((item.correct * 100.0 / (item.correct + item.wrong)) >= 80 ? 'accuracy-high' :
                          ((item.correct * 100.0 / (item.correct + item.wrong)) >= 50 ? 'accuracy-mid' : 'accuracy-low'))
                         : ''}"
-                    th:title="${(item.correct + item.wrong) == 0 ? 'Пока нет ответов по этой теме' : 'Верных ответов: ' + item.correct + ' · Отвечено: ' + (item.correct + item.wrong)}">
+                    th:title="${(item.correct + item.wrong) == 0 ? 'Пока нет проверенных ответов по этой теме' : 'Верных ответов: ' + item.correct + ' · Отвечено: ' + (item.correct + item.wrong)}">
                     <span th:text="${(item.correct + item.wrong) == 0 ? '—' : #numbers.formatDecimal((item.correct * 100.0) / (item.correct + item.wrong), 1, 1) + '%'}">0%</span>
                 </td>
                 <td class="text-center" data-label="Зрелость" th:unless="${fsrs}">
@@ -664,11 +533,11 @@
                 </td>
                 <td class="topic-actions" data-label="Действие">
                     <a class="topic-action-link"
-                       th:href="@{/practice(topic=${item.topic}, ordered=true)}"
-                       th:classappend="${(item.correct + item.wrong) > 0 and (item.correct * 100.0 / (item.correct + item.wrong)) < 50} ? ' is-weak'">Тренировать</a>
+                       th:href="@{/practice(topic=${item.topic}, important=${filter?.importantOnly}, onlyWrong=${filter?.onlyWrong}, ordered=true)}"
+                       th:classappend="${(item.correct + item.wrong) > 0 and (item.correct * 100.0 / (item.correct + item.wrong)) < topicTable.summary.weakThreshold()} ? ' is-weak'">Тренировать</a>
                     <a class="topic-action-link topic-action-wrong"
                        th:if="${item.wrong > 0}"
-                       th:href="@{/practice(topic=${item.topic}, onlyWrong=true, ordered=true)}">Ошибки</a>
+                       th:href="@{/practice(topic=${item.topic}, important=${filter?.importantOnly}, onlyWrong=true, ordered=true)}">Ошибки</a>
                 </td>
             </tr>
             </tbody>
@@ -696,8 +565,8 @@
     </section>
 
     <section class="card coverage-gaps" th:if="${coverageGaps != null and !coverageGaps.isEmpty()}">
-        <h2>Пробелы в банке вопросов</h2>
-        <p class="coverage-gaps-hint">Темы, где меньше 5 вопросов — сгенерируй ещё, чтобы банк был равномерным.</p>
+        <h2>Короткие темы</h2>
+        <p class="coverage-gaps-hint">В этих темах меньше пяти вопросов. По нескольким ответам трудно оценить знание всей темы.</p>
         <div class="table-scroll" data-scroll-label="Темы с неполным банком вопросов">
         <table class="data-table">
             <caption class="visually-hidden">Темы с неполным банком вопросов</caption>
@@ -706,7 +575,7 @@
             </thead>
             <tbody>
             <tr th:each="gap : ${coverageGaps}">
-                <td th:text="${@topicUtils.displayName(gap.topic())}">тема</td>
+                <td><a th:href="@{/practice(topic=${gap.topic()})}" th:text="${@topicUtils.displayName(gap.topic())}">тема</a></td>
                 <td class="text-center" th:text="${gap.total()}">0</td>
             </tr>
             </tbody>
@@ -731,6 +600,62 @@
         Динамика считается по всему счёту целиком: отбор её не сужает.</p>
 
     <!--/* Охват и точность ответов */-->
+    <!--/* Тренд точности 14 дней (Этап 6 / UI-012): SSR bars + JSON для Chart.js. */-->
+    <section class="card accuracy-trend-card"
+             th:if="${accuracyTrend != null and !accuracyTrend.isEmpty()}"
+             aria-labelledby="accuracy-trend-title">
+        <h2 id="accuracy-trend-title" class="mt-0">Динамика точности</h2>
+        <p class="chart-subtitle" th:if="${accuracyTrend.^[answered > 0] == null}">За 14 дней нет проверенных ответов. Ответьте на вопрос с вариантами, чтобы увидеть точность.</p>
+        <th:block th:if="${accuracyTrend.^[answered > 0] != null}">
+        <p class="chart-subtitle">Проверенные ответы за 14 дней. Пробел означает день без проверок. Самооценки не учитываем.</p>
+        <p class="trend-key"><span>Верно</span><span>Ошибки</span></p>
+        <div class="accuracy-trend-row">
+            <div class="accuracy-trend-chart-wrap">
+                <canvas id="accuracyTrendChart" role="img"
+                        aria-describedby="accuracyTrendTable"
+                        aria-label="Доли верных и неверных ответов по дням. Числа приведены в таблице."></canvas>
+            </div>
+            <ul class="accuracy-trend-bars" aria-hidden="true">
+                <li th:each="day : ${accuracyTrend}" class="accuracy-trend-bar-item"
+                    th:classappend="${day.answered == 0} ? ' is-empty'">
+                    <svg class="accuracy-trend-fill" viewBox="0 0 10 100" preserveAspectRatio="none" aria-hidden="true">
+                        <rect th:if="${day.answered > 0}" width="10" height="100" class="trend-errors"></rect>
+                        <rect th:if="${day.answered > 0}" width="10" class="trend-correct"
+                              th:attr="y=${100 - day.accuracyPercent},height=${day.accuracyPercent}"></rect>
+                    </svg>
+                    <span class="accuracy-trend-day" th:text="${#strings.substring(day.day, 8)}">01</span>
+                </li>
+            </ul>
+        </div>
+        <details class="chart-table-disclosure">
+            <summary class="chart-table-summary">Показать таблицей</summary>
+        <div class="table-scroll" data-scroll-label="Точность по дням за 14 дней">
+        <table id="accuracyTrendTable" class="data-table is-dense chart-adjacent-table" aria-label="Точность по дням">
+            <caption class="visually-hidden">Точность по дням за 14 дней</caption>
+            <thead>
+            <tr>
+                <th scope="col">День</th>
+                <th scope="col" class="text-center">Верно</th>
+                <th scope="col" class="text-center">Ошибки</th>
+                <th scope="col" class="text-center">Точность</th>
+            </tr>
+            </thead>
+            <tbody>
+            <tr th:each="day : ${accuracyTrend}"
+                th:classappend="${day.answered == 0} ? ' is-empty-row'">
+                <th scope="row"><time th:datetime="${day.day}" th:text="|${#strings.substring(day.day, 8)}.${#strings.substring(day.day, 5, 7)}|"></time></th>
+                <td class="text-center" th:text="${day.correct}">0</td>
+                <td class="text-center" th:text="${day.answered - day.correct}">0</td>
+                <td class="text-center"
+                    th:text="${day.accuracyPercent != null ? #numbers.formatDecimal(day.accuracyPercent, 1, 1) + '%' : 'Нет'}">Нет</td>
+            </tr>
+            </tbody>
+        </table>
+        </div>
+        </details>
+        </th:block>
+    </section>
+
     <section class="card learning-metrics" th:if="${metrics != null}"
              aria-labelledby="learning-detail-title">
         <div class="learning-metrics-head">
@@ -762,6 +687,8 @@
                         <dd th:text="${metrics.hasFirstAttemptAccuracy()} ? ${#numbers.formatDecimal(metrics.firstAttemptAccuracy, 1, 1)} + '%' : 'Нет данных'"></dd></div>
                     <div class="metric-row"><dt>Все проверки</dt>
                         <dd th:text="${metrics.hasOverallAccuracy()} ? ${#numbers.formatDecimal(metrics.overallAccuracy, 1, 1)} + '%' : 'Нет данных'"></dd></div>
+                    <div class="metric-row" th:if="${metrics.hasAverageResponse()}"><dt>Среднее время ответа</dt>
+                        <dd th:text="${#numbers.formatDecimal(metrics.averageResponseMs / 1000.0, 1, 1)} + ' с'"></dd></div>
                     <div class="metric-row"><dt>Всего попыток</dt>
                         <dd th:text="${metrics.attemptsTotal}"></dd></div>
                     <div class="metric-row"><dt>Ошибок</dt>
@@ -821,7 +748,7 @@
 
     <section class="card review-forecast" th:if="${reviewForecast != null and !reviewForecast.isEmpty()}">
         <h2>Прогноз повторений на 7 дней</h2>
-        <p class="review-forecast-hint">Сколько вопросов прилетит в каждый день. Помогает распределить нагрузку.</p>
+        <p class="review-forecast-hint">Будущие повторения по расписанию. Вопросы, срок которых уже наступил, указаны в сводке.</p>
         <ul class="forecast-list" th:with="maxCnt=${reviewForecastMax}">
             <li th:each="day : ${reviewForecast}" class="forecast-row">
                 <time class="forecast-day" th:datetime="${day.day()}" th:text="${day.day()}">2026-04-20</time>
@@ -840,61 +767,6 @@
         <svg class="ui-illus ui-illus-lg empty-state-illus" aria-hidden="true"><use href="#state-chronicle"></use></svg>
         <h2 class="empty-state-title">Пока нет динамики</h2>
         <p class="empty-state-text">После первых ответов здесь появятся точность и прогноз нагрузки.</p>
-    </section>
-
-    <!--/* Тренд точности 14 дней (Этап 6 / UI-012): SSR bars + JSON для Chart.js. */-->
-    <section class="card accuracy-trend-card"
-             th:if="${accuracyTrend != null and !accuracyTrend.isEmpty()}"
-             aria-labelledby="accuracy-trend-title">
-        <h2 id="accuracy-trend-title" class="mt-0">Динамика точности</h2>
-        <p class="chart-subtitle">Доля верных ответов по дням за последние 14 дней. Дни без ответов — пустые столбики.</p>
-        <div class="accuracy-trend-row">
-            <div class="accuracy-trend-chart-wrap">
-                <canvas id="accuracyTrendChart" role="img"
-                        aria-describedby="accuracyTrendTable"
-                        aria-label="Столбчатый график точности по дням. Полные данные — в таблице ниже."></canvas>
-            </div>
-            <ul class="accuracy-trend-bars" aria-hidden="true">
-                <li th:each="day : ${accuracyTrend}" class="accuracy-trend-bar-item"
-                    th:classappend="${day.answered == 0} ? ' is-empty'">
-                    <span class="accuracy-trend-fill"
-                          th:attr="data-progress=${day.accuracyPercent != null ? day.accuracyPercent : 0}"></span>
-                    <span class="accuracy-trend-day" th:text="${#strings.substring(day.day, 8)}">01</span>
-                </li>
-            </ul>
-        </div>
-        <!--/* Табличный дубль под РАСКРЫТИЕМ — тот же приём и тот же довод, что у
-             таблиц графиков «По темам» выше: график и SSR-столбики уже показывают
-             эти числа, третье развёрнутое представление конкурирует за внимание.
-             Замер 1440: таблица на 14 строк стояла раскрытой под графиком тех же
-             14 дней. Числа в одном нажатии, <details> работает без JS, canvas
-             по-прежнему ссылается на таблицу через aria-describedby. */-->
-        <details class="chart-table-disclosure">
-            <summary class="chart-table-summary">Показать таблицей</summary>
-        <div class="table-scroll" data-scroll-label="Точность по дням за 14 дней">
-        <table id="accuracyTrendTable" class="data-table is-dense chart-adjacent-table" aria-label="Точность по дням">
-            <caption class="visually-hidden">Точность по дням за 14 дней</caption>
-            <thead>
-            <tr>
-                <th scope="col">День</th>
-                <th scope="col" class="text-center">Ответов</th>
-                <th scope="col" class="text-center">Верных</th>
-                <th scope="col" class="text-center">Точность</th>
-            </tr>
-            </thead>
-            <tbody>
-            <tr th:each="day : ${accuracyTrend}"
-                th:classappend="${day.answered == 0} ? ' is-empty-row'">
-                <td><time th:datetime="${day.day}" th:text="${day.day}">2026-07-01</time></td>
-                <td class="text-center" th:text="${day.answered}">0</td>
-                <td class="text-center" th:text="${day.correct}">0</td>
-                <td class="text-center"
-                    th:text="${day.accuracyPercent != null ? #numbers.formatDecimal(day.accuracyPercent, 1, 0) + '%' : '—'}">—</td>
-            </tr>
-            </tbody>
-        </table>
-        </div>
-        </details>
     </section>
 
     <!--/* ЖУРНАЛ ЗАНЯТИЙ. До V29 сводка сессии жила только в HttpSession: экран итогов
@@ -958,40 +830,45 @@
          aria-labelledby="stats-tab-errors" tabindex="0">
     <h2 class="stats-panel-title tabpanel-title">Ошибки</h2>
 
-    <section class="card stats-errors-actions" aria-labelledby="stats-errors-cta-title">
-        <div class="stats-panel-intro">
-            <h2 id="stats-errors-cta-title" class="mt-0">Разбор ошибок</h2>
-            <p>Список вопросов, где уже были неверные ответы. Собери сессию только по ним
-               или открой конкретную тему.</p>
-        </div>
-        <p>
-            <a class="btn secondary-btn" th:href="@{/practice(onlyWrong=true, ordered=true)}"
-               th:if="${stats != null and stats.wrong > 0}">Разобрать все ошибки</a>
-            <a class="btn quiet-btn" th:href="@{/review}"
-               th:if="${stats != null and stats.wrong > 0}">Открыть режим «Ошибки»</a>
-            <span class="muted" th:if="${stats == null or stats.wrong == 0}">
-                Ошибок в истории нет — так держать!</span>
-        </p>
+    <section class="card stats-errors-actions" th:if="${topicTable != null and !topicTable.summary.errorTopics.isEmpty()}"
+             aria-labelledby="stats-errors-cta-title" th:with="errors=${topicTable.summary.errorTopics}">
+        <h2 id="stats-errors-cta-title" class="mt-0">Где больше ошибок</h2>
+        <p class="chart-subtitle">Считаем каждый неверный ответ, включая «не знаю». Длина полосы показывает число ошибок относительно первой темы.</p>
+        <ol class="topic-errors">
+            <li th:each="item, pos : ${errors}" th:if="${pos.index < 5}">
+                <th:block th:fragment="errorLinks(item)">
+                    <a th:href="@{/practice(topic=${item.topic}, important=${filter?.importantOnly}, onlyWrong=true, ordered=true)}"
+                   th:text="${@topicUtils.displayName(item.topic)}"></a>
+                    <span th:text="|${item.wrong} из ${item.wrong + item.correct}|"></span>
+                    <progress aria-hidden="true" th:value="${item.wrong}" th:max="${errors[0].wrong}"></progress>
+                </th:block>
+            </li>
+        </ol>
+        <details th:if="${errors.size() > 5}">
+            <summary class="chart-table-summary" th:text="|Остальные темы с ошибками (${errors.size() - 5})|"></summary>
+            <ol class="topic-errors" start="6">
+                <li th:each="item, pos : ${errors}" th:if="${pos.index >= 5}">
+                    <th:block th:replace="~{:: errorLinks(${item})}"></th:block>
+                </li>
+            </ol>
+        </details>
+        <a class="btn secondary-btn"
+           th:href="@{/practice(topic=${filter?.topic}, group=${selectedGroup}, important=${filter?.importantOnly}, onlyWrong=true, ordered=true)}">Тренировать ошибки</a>
     </section>
-
-    <section class="card" th:if="${recentWrongQuestions != null and !recentWrongQuestions.isEmpty()}"
+    <section class="card wrong-questions" th:if="${recentWrongQuestions != null and !recentWrongQuestions.isEmpty()}"
              aria-labelledby="wrong-questions-title">
         <h2 id="wrong-questions-title" class="mt-0">Последние ошибки</h2>
-        <p class="muted chart-subtitle">До 30 вопросов с ошибками в истории, свежие сверху.
-           Тема ведёт в сессию по её ошибкам.</p>
-        <!--/* Кнопки «Тренировать» в каждой строке сняты (UX-проход 2026-09-01):
-             действие ведёт в сессию ПО ТЕМЕ, а не по вопросу, и у соседних строк
-             одной темы тридцать кнопок несли один и тот же href — колонка
-             одинаковых CTA конкурировала с двумя главными кнопками панели выше.
-             Тот же переход теперь несёт имя темы в мета-строке — как в таблице
-             «Где чаще ошибаешься», где темы тоже ссылки. Видимый текст ссылки =
-             доступное имя (SC 2.5.3), поведение названо в подзаголовке. */-->
+        <p class="muted chart-subtitle">До 30 вопросов, сначала последние ошибки. Повторные ответы сохраняют историю.</p>
         <ul class="wrong-question-list">
             <li th:each="item : ${recentWrongQuestions}" class="wrong-question-item">
                 <div class="wrong-question-main">
                     <div class="wrong-question-text" th:text="${item.questionPreview}">Текст вопроса</div>
+                    <div class="question-links" th:fragment="questionLinks(item)">
+                        <a th:href="@{/practice(questionId=${item.questionId},topic=${item.topic})}">Открыть задание</a>
+                        <a th:href="@{/theory(questionId=${item.questionId})}">Теория</a>
+                    </div>
                     <div class="wrong-question-meta muted">
-                        <a th:href="@{/practice(topic=${item.topic}, onlyWrong=true, ordered=true)}"
+                        <a th:href="@{/practice(topic=${item.topic}, important=${filter?.importantOnly}, onlyWrong=true, ordered=true)}"
                            th:text="${item.topicDisplayName}" th:title="${item.topic}">Тема</a>
                         <span aria-hidden="true">·</span>
                         <span>
@@ -1003,6 +880,9 @@
                             <span th:text="${item.correctCount + ' верн.'}">0 верн.</span>
                         </th:block>
                     </div>
+                    <p class="wrong-deadline muted tiny" th:if="${item.nextReviewAt > 0}">
+                        Срок повторения <time th:datetime="${item.nextReview().toOffsetDateTime()}" th:text="${#temporals.format(item.nextReview(), 'dd.MM.yyyy, HH:mm z')}"></time>
+                    </p>
                 </div>
             </li>
         </ul>
@@ -1028,47 +908,7 @@
     </section>
     </th:block>
 
-    <section class="card">
-        <div class="stats-panel-intro">
-            <h2 class="mt-0">Где чаще ошибаешься</h2>
-            <p>Темы, где уже были неверные ответы. Собери короткую сессию по ним.</p>
-        </div>
 
-        <p class="muted" th:if="${(topicStats == null or topicStats.isEmpty()) and topicFilterActive}">
-            Под текущий отбор не попала ни одна тема — <a th:href="@{/stats}">сбрось отбор</a>, чтобы увидеть темы с ошибками.</p>
-        <p class="muted" th:if="${(topicStats == null or topicStats.isEmpty()) and !topicFilterActive}">
-            Пока нет отвеченных вопросов — ответь на несколько, и здесь появятся темы с ошибками.</p>
-
-        <!--/* th:if переехал с таблицы на обёртку: иначе при пустом отборе в разметке
-             осталась бы пустая скролл-обёртка. */-->
-        <div class="table-scroll" data-scroll-label="Темы с ошибками"
-             th:if="${topicStats != null and !topicStats.isEmpty()}">
-        <table class="data-table">
-            <caption class="visually-hidden">Темы с ошибками: количество ошибок и точность</caption>
-            <thead>
-            <tr>
-                <th scope="col">Тема</th>
-                <th scope="col" class="text-center">Ошибок</th>
-                <th scope="col" class="text-center">Точность</th>
-            </tr>
-            </thead>
-            <tbody>
-            <tr th:each="item : ${topicStats}" th:if="${item.wrong > 0}">
-                <td>
-                    <a th:href="@{/practice(topic=${item.topic}, onlyWrong=true, ordered=true)}"
-                       th:text="${@topicUtils.displayName(item.topic)}"
-                       th:title="${item.topic}">тема</a>
-                </td>
-                <td class="text-center" th:text="${item.wrong}">0</td>
-                <td class="text-center accuracy-cell"
-                    th:classappend="${(item.correct * 100.0 / (item.correct + item.wrong)) >= 80 ? ' accuracy-high' :
-                        ((item.correct * 100.0 / (item.correct + item.wrong)) >= 50 ? ' accuracy-mid' : ' accuracy-low')}"
-                    th:text="${#numbers.formatDecimal(item.correct * 100.0 / (item.correct + item.wrong), 1, 0) + '%'}">0%</td>
-            </tr>
-            </tbody>
-        </table>
-        </div>
-    </section>
 </section>
 
 <!--/* ЗНАКИ ОТЛИЧИЯ — ФАКТЫ, А НЕ НАГРАДЫ. Каждый знак вычисляется из тех же метрик,

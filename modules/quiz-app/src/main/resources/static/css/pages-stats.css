@@ -12,7 +12,20 @@ html[data-design] .stats-page .app-layout {
   display: block; grid-template-columns: none;
   max-width: none; margin: 0 auto; padding: 0; gap: 0;
 }
-html[data-design] .stats-page .main-content { width: auto; max-width: none; margin: 0; padding: 0; }
+html[data-design] .stats-page .main-content {
+  width: auto;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  overflow-wrap: anywhere;
+  container: stats-content / inline-size;
+}
+html[data-design] .stats-page .main-content .btn {
+  max-width: 100%;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 
 /* Секции-панели. Поверхность и поля — у общего `.card` (components-card.css);
    здесь только отличия страницы: карточка не участвует в центрирующей колонке
@@ -92,6 +105,7 @@ html[data-design] .stats-page .stats-panel-intro {
    ≈540px, вкладки входят в первый экран. */
 html[data-design] .stats-page .stats-summary {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   /* Зазор лент и низ сводки поджаты (P2 приёмки): на опорном 1440×900 вкладкам
      не хватало 30px до первого вьюпорта — их съедали этажи воздуха между
      рядами сводки, легендой метрик и полосой вкладок. Замер после: вкладки
@@ -139,15 +153,12 @@ html[data-design] .stats-page .dashboard-grid .metric:first-child {
     border-left: 0;
     border-top: var(--rule-weight) solid var(--color-border-secondary);
   }
-  html[data-design] .stats-page .dashboard-grid .metric:first-child {
-    padding-top: 0;
-    border-top: 0;
-  }
 }
 /* Ряд «где я»: ступень слева, метрики справа. Порог — та же ширина, на которой
    метрики ещё встают по две в ряд; ниже строка распадается в стопку. */
 html[data-design] .stats-page .stats-standing {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   /* Ярусы стойки (ранг → лента фактов) — один блок «где я», а не два соседних
      раздела: зазор между ними меньше межразделового (тихий интерфейс). */
   gap: var(--space-4);
@@ -192,15 +203,15 @@ html[data-design] .stats-page .learning-metrics-grid {
   gap: var(--space-4);
 }
 html[data-design] .stats-page .metric-group {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding: var(--space-4);
-  border: var(--rule-weight) solid var(--color-border-primary);
-  border-radius: var(--border-radius-md);
-  background: var(--color-bg-secondary);
+  padding-top: var(--space-4);
+  border-top: var(--rule-weight) solid var(--color-border-primary);
 }
 html[data-design] .stats-page .metric-group-title {
+  overflow-wrap: anywhere;
   margin: 0 0 var(--space-1);
   font-family: var(--font-family-body);
   font-size: var(--font-size-xs);
@@ -213,8 +224,9 @@ html[data-design] .stats-page .metric-list { margin: 0; }
 html[data-design] .stats-page .metric-row {
   display: flex;
   align-items: baseline;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: var(--space-3);
+  gap: var(--space-1) var(--space-3);
   padding: var(--space-1) 0;
 }
 html[data-design] .stats-page .metric-row dt {
@@ -223,6 +235,7 @@ html[data-design] .stats-page .metric-row dt {
 }
 html[data-design] .stats-page .metric-row dd {
   margin: 0;
+  min-width: 0;
   font-weight: var(--font-weight-semibold);
   font-variant-numeric: tabular-nums;
   color: var(--color-text-primary);
@@ -537,23 +550,17 @@ html[data-design] .stats-page .difficulty-dot {
 html[data-design] .stats-page .difficulty-easy .difficulty-dot { background: var(--color-accent-primary); }
 html[data-design] .stats-page .difficulty-medium .difficulty-dot { background: var(--color-status-warning); }
 html[data-design] .stats-page .difficulty-hard .difficulty-dot { background: var(--color-status-error); }
-html[data-design] .stats-page .topic-compact-list {
-  display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-2);
-}
 html[data-design] .stats-page .topic-compact-card {
-  padding: var(--space-3);
-  border: var(--rule-weight) solid var(--color-border-primary);
-  background: var(--color-bg-secondary);
+  display: grid;
+  gap: var(--space-2);
+  padding-block: var(--space-3);
+  overflow-wrap: anywhere;
 }
-html[data-design] .stats-page .topic-compact-name { display: block; margin-bottom: var(--space-2); }
-html[data-design] .stats-page .topic-compact-bar {
-  height: 10px; background: var(--color-bg-tertiary); margin-bottom: var(--space-1);
-  border-radius: var(--border-radius-full);
-  overflow: hidden;
-}
-html[data-design] .stats-page .topic-compact-bar > span,
-html[data-design] .stats-page .topic-compact-bar-fill {
-  display: block; height: 100%; width: calc(var(--progress, 0) * 1%); background: var(--color-accent-primary);
+html[data-design] .stats-page .topic-compact-card progress,
+html[data-design] .stats-page .topic-errors progress {
+  width: 100%;
+  height: .65rem;
+  accent-color: var(--color-accent-primary);
 }
 html[data-design] .stats-page .difficulty-legend-label { color: var(--color-text-primary); }
 html[data-design] .stats-page .difficulty-legend-value { margin-left: auto; color: var(--color-text-secondary); }
@@ -584,25 +591,6 @@ html[data-design] .stats-page .topic-action-link:focus-visible {
 html[data-design] .stats-page .topic-action-link.is-weak {
   color: var(--color-status-error, #B3261E);
   font-weight: var(--font-weight-semibold);
-}
-html[data-design] .stats-page .topic-compact-card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-html[data-design] .stats-page .topic-compact-name,
-html[data-design] .stats-page .topic-compact-action {
-  color: inherit;
-  text-decoration: none;
-}
-html[data-design] .stats-page .topic-compact-name:hover,
-html[data-design] .stats-page .topic-compact-action:hover {
-  text-decoration: underline;
-}
-html[data-design] .stats-page .topic-compact-action {
-  font-size: var(--font-size-xs);
-  color: var(--color-text-secondary);
-  align-self: flex-start;
 }
 /* topic-name — row-header (<th scope="row">, семантика: имя строки для SR). UA
    даёт th font-weight:bold — гасим, чтобы тема-ссылка осталась обычного веса
@@ -763,13 +751,14 @@ html[data-design] .stats-page .search-result-item a:hover { text-decoration: und
 /* UI-012: тренд точности + drill-down ошибок */
 html[data-design] .stats-page .accuracy-trend-row {
   display: grid;
-  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-5);
   align-items: end;
   margin-bottom: var(--space-4);
 }
 html[data-design] .stats-page .accuracy-trend-chart-wrap {
-  min-height: 180px;
+  min-width: 0;
+  height: 180px;
   position: relative;
 }
 html[data-design] .stats-page .accuracy-trend-chart-wrap canvas {
@@ -785,12 +774,13 @@ html[data-design] .stats-page .accuracy-trend-bars {
   gap: 3px;
   min-height: 120px;
 }
-/* Chart.js отрисовал canvas → JS вешает .is-chart-only: строка становится
-   одноколоночной (график во всю ширину), а SSR-fallback bars скрываются.
-   Без Chart.js класс не ставится — строка 2-колоночная, bars = визуальный fallback. */
-html[data-design] .stats-page .accuracy-trend-row.is-chart-only {
-  grid-template-columns: minmax(0, 1fr);
+html[data-design] .stats-page .accuracy-trend-row:not(.is-chart-only) .accuracy-trend-chart-wrap {
+  position: absolute;
+  visibility: hidden;
+  width: 100%;
+  inset-inline: 0;
 }
+html[data-design] .stats-page .accuracy-trend-row { position: relative; }
 html[data-design] .stats-page .accuracy-trend-row.is-chart-only .accuracy-trend-bars {
   display: none;
 }
@@ -805,17 +795,26 @@ html[data-design] .stats-page .accuracy-trend-bar-item {
 html[data-design] .stats-page .accuracy-trend-fill {
   display: block;
   width: 100%;
-  max-width: 14px;
-  height: calc(var(--progress, 0) * 1.2px);
-  min-height: 2px;
-  background: var(--color-accent-primary);
-  align-self: center;
+  max-width: 16px;
+  height: 120px;
 }
-html[data-design] .stats-page .accuracy-trend-bar-item.is-empty .accuracy-trend-fill {
-  background: var(--color-bg-tertiary);
-  min-height: 4px;
-  height: 4px;
+html[data-design] .stats-page .trend-key {
+  display: flex;
+  gap: var(--space-5);
+  flex-wrap: wrap;
+  font-size: var(--font-size-sm);
 }
+html[data-design] .stats-page .trend-key span::before {
+  content: "";
+  display: inline-block;
+  width: .8em;
+  height: .8em;
+  margin-right: var(--space-2);
+  background: var(--color-status-success);
+}
+html[data-design] .stats-page .trend-key span + span::before { background: var(--color-status-error); }
+html[data-design] .stats-page .trend-correct { fill: var(--color-status-success); }
+html[data-design] .stats-page .trend-errors { fill: var(--color-status-error); }
 html[data-design] .stats-page .accuracy-trend-day {
   font-family: var(--font-family-mono);
   font-size: 10px;
@@ -834,10 +833,9 @@ html[data-design] .stats-page .wrong-question-item {
   gap: var(--space-4);
   align-items: flex-start;
   justify-content: space-between;
-  padding: var(--space-4);
-  border: var(--rule-weight) solid var(--color-border-secondary);
-  border-radius: var(--border-radius-md);
-  background: var(--color-bg-secondary);
+  padding-block: var(--space-4);
+  border-top: var(--rule-weight) solid var(--color-border-primary);
+  overflow-wrap: anywhere;
 }
 html[data-design] .stats-page .wrong-question-main { min-width: 0; flex: 1 1 auto; }
 html[data-design] .stats-page .wrong-question-text {
@@ -852,8 +850,7 @@ html[data-design] .stats-page .wrong-question-meta {
   gap: var(--space-2);
   font-size: var(--font-size-xs);
 }
-/* Колонка .wrong-question-actions снята вместе с кнопками строк (UX-проход
-   2026-09-01): переход по теме несёт ссылка в мета-строке. */
+
 html[data-design] .stats-page .wrong-question-meta a {
   color: var(--color-text-secondary);
   text-decoration: underline;
@@ -862,7 +859,62 @@ html[data-design] .stats-page .wrong-question-meta a {
 html[data-design] .stats-page .wrong-question-meta a:hover {
   color: var(--color-accent-primary);
 }
-html[data-design] .stats-page .stats-errors-actions .btn + .btn { margin-left: var(--space-3); }
+html[data-design] .stats-page .topic-guide {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: var(--space-5);
+  margin-block: var(--space-5);
+}
+html[data-design] .stats-page .topic-guide h3 {
+  margin: 0;
+  font-size: var(--font-size-heading-minor);
+}
+html[data-design] .stats-page .topic-guide h3 span {
+  font-family: var(--font-family-mono);
+  margin-inline-start: var(--space-2);
+}
+html[data-design] .stats-page .topic-guide p,
+html[data-design] .stats-page .wrong-deadline {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+  margin: var(--space-1) 0 0;
+}
+html[data-design] .stats-page :is(.stats-due, .question-links) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-5);
+}
+html[data-design] .stats-page :is(.question-links, .topic-guide, .topic-errors) a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  text-decoration: underline;
+  text-underline-offset: .2em;
+  color: var(--color-text-link);
+}
+html[data-design] .stats-page .topic-errors {
+  margin: 0 0 var(--space-5);
+  padding: 0;
+}
+html[data-design] .stats-page .topic-errors li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--space-3);
+  padding-bottom: var(--space-3);
+}
+html[data-design] .stats-page .topic-errors span {
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-sm);
+}
+html[data-design] .stats-page .topic-errors progress {
+  grid-column: 1 / -1;
+  accent-color: var(--color-status-error);
+}
+html[data-design]:not([data-js]) .stats-page .charts-row { display: none; }
 
 /* Адаптив */
 @media (max-width: 760px) {
@@ -895,10 +947,6 @@ html[data-design] .stats-page .stats-errors-actions .btn + .btn { margin-left: v
   html[data-design] .stats-page .wrong-question-item {
     flex-direction: column;
     align-items: stretch;
-  }
-  html[data-design] .stats-page .stats-errors-actions .btn + .btn {
-    margin-left: 0;
-    margin-top: var(--space-2);
   }
   html[data-design] .stats-page .stats-errors-actions .btn {
     display: inline-flex;
@@ -1063,39 +1111,31 @@ html[data-design] .stats-page .metrics-legend-intro {
   max-width: var(--measure);
 }
 
-/* Поля карточки метрики — 24px вместо общих 32px КОМПОНЕНТА карточки, и только
-   в сетке метрик. Довод не «стало компактнее», а вес: метрика это одно число с
-   двумя подписями, а не панель с содержимым. Общая карточка рассчитана на блок
-   с заголовком и текстом; здесь её поля дают четверть высоты на воздух вокруг
-   сорока пикселей значения. Правило скоупнуто на .dashboard-grid, чтобы не
-   трогать карточки-панели той же страницы. */
 html[data-design] .stats-page .dashboard-grid .metric {
-  padding: var(--space-5);
+  margin: 0;
+  overflow-wrap: anywhere;
 }
-
-/* ЧЕТЫРЕ ЧИСЛА В РУКЕ — ДВА РЯДА, А НЕ СТОЛБИК ИЗ ЧЕТЫРЁХ ПЛИТ.
-   Довод и история: docs/css-decisions/pages-stats.md#pages-stats-e06 */
-@media (max-width: 767px) {
+html[data-design] .stats-page .dashboard-grid .metric-value {
+  font-size: clamp(1.15rem, 2.1vw, 1.85rem);
+  white-space: normal;
+}
+html[data-design] .stats-page .dashboard-grid .metric .tiny {
+  font-size: var(--font-size-sm);
+}
+@media (max-width: 900px) {
   html[data-design] .stats-page .dashboard-grid {
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
-    gap: var(--space-3);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-4);
   }
   html[data-design] .stats-page .dashboard-grid .metric {
-    padding: var(--space-3);
+    padding: var(--space-2) 0 0;
+    border-left: 0;
+    border-top: var(--rule-weight) solid var(--color-border-primary);
   }
-  /* Кегль значения — по самой длинной метрике, а не по вкусу: в колонке ~160px
-     дробь «1 / 9818» на десктопном кегле ломается на две строки («1 /» и «9818»),
-     и число перестаёт читаться как одно. */
-  html[data-design] .stats-page .dashboard-grid .metric-value {
-    font-size: var(--font-size-xl);
-    white-space: nowrap;
-  }
-  /* Counts and units remain visible alongside every mobile metric. */
-  html[data-design] .stats-page .dashboard-grid .metric .muted.tiny {
+  html[data-design] .stats-page #stats-tablist [role="tab"] {
+    padding-inline: var(--space-2);
     font-size: var(--font-size-sm);
-    overflow-wrap: anywhere;
   }
-
 }
 
 /* Легенда висела в пустоте между метриками и вкладками: ~77px сверху и ~90px
@@ -1159,12 +1199,26 @@ html[data-design] .stats-page .stats-rank-host { padding-top: var(--space-5); }
   }
 }
 
-/* На 360 колонка метрики — ~145px, и даже 28px кегля обрезают дробь (замер: одно
-   значение из четырёх уходило за кромку). Ступень кегля ровно там, где это
-   происходит, а не «на всякий случай» ниже 767. */
 @media (max-width: 380px) {
-  html[data-design] .stats-page .dashboard-grid .metric-value {
-    font-size: var(--font-size-lg);
+  html[data-design] .stats-page #stats-tablist [role="tab"] { padding-inline: var(--space-1); }
+  html[data-design] .stats-page .accuracy-trend-bar-item:nth-child(even) .accuracy-trend-day {
+    visibility: hidden;
   }
 }
+@container stats-content (max-width: 16rem) {
+  html[data-design] .stats-page .dashboard-grid,
+  html[data-design] .stats-page .topic-errors li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  html[data-design] .stats-page .stats-panel .card { padding-inline: 10px; }
+  html[data-design] .stats-page .forecast-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  html[data-design] .stats-page .forecast-bar {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  html[data-design] .stats-page #stats-tablist { position: static; }
+}
+
 }

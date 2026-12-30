@@ -12,6 +12,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 
+import java.time.LocalDate;
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -577,23 +579,35 @@ public class QuestionStatsRepository {
 
     public record TopicCoverage(String topic, long total) {}
 
-    /**
-     * Возвращает прогноз по дням на ближайшие N дней: сколько вопросов станет due в каждый день.
-     *
-     * @param nowEpoch epoch-секунды «сейчас»
-     * @param days     горизонт (обычно 7)
-     */
-    public List<ForecastDay> findReviewForecast(long nowEpoch, int days) {
-        long endEpoch = nowEpoch + (long) days * 86_400L;
-        // next_review_at хранится как BIGINT (unix-epoch секунды).
-        // to_timestamp(epoch)::date — конвертация epoch-секунд в дату для группировки по дням.
-        return jdbcTemplate.query(
-                "SELECT to_timestamp(next_review_at)::date AS day, COUNT(*) AS cnt " +
-                        "FROM review_state " +
-                        "WHERE owner_key = ? AND next_review_at >= ? AND next_review_at < ? " +
-                        "GROUP BY day ORDER BY day",
-                (rs, rowNum) -> new ForecastDay(rs.getString("day"), rs.getLong("cnt")),
-                OwnerContext.current(), nowEpoch, endEpoch);
+    /** В дневную цель входят самооценки, поэтому точность считаем отдельно по журналу проверок. */
+    public List<DailyChecks> findDailyChecks(ZonedDateTime now, int days) {
+        long from = now.toLocalDate().minusDays(days - 1L).atStartOfDay(now.getZone()).toEpochSecond();
+        return jdbcTemplate.query("""
+                SELECT (to_timestamp(created_at) AT TIME ZONE ?)::date AS day,
+                       COUNT(*) AS answered, COUNT(*) FILTER (WHERE outcome = 'CORRECT') AS correct
+                FROM attempt
+                WHERE owner_key = ? AND created_at BETWEEN ? AND ?
+                    AND outcome IN ('CORRECT', 'WRONG', 'UNKNOWN')
+                GROUP BY day ORDER BY day
+                """,
+                (rs, rowNum) -> new DailyChecks(rs.getObject("day", LocalDate.class),
+                        rs.getInt("answered"), rs.getInt("correct")),
+                now.getZone().getId(), OwnerContext.current(), from, now.toEpochSecond());
+    }
+
+    public record DailyChecks(LocalDate day, int answered, int correct) {}
+
+    /** Сегодня после текущего момента и следующие календарные дни в часовом поясе страницы. */
+    public List<ForecastDay> findReviewForecast(ZonedDateTime now, int days) {
+        long end = now.toLocalDate().plusDays(days).atStartOfDay(now.getZone()).toEpochSecond();
+        return jdbcTemplate.query("""
+                SELECT (to_timestamp(next_review_at) AT TIME ZONE ?)::date AS day, COUNT(*) AS cnt
+                FROM review_state
+                WHERE owner_key = ? AND next_review_at > ? AND next_review_at < ?
+                GROUP BY day ORDER BY day
+                """,
+                (rs, rowNum) -> new ForecastDay(rs.getObject("day", LocalDate.class).toString(), rs.getLong("cnt")),
+                now.getZone().getId(), OwnerContext.current(), now.toEpochSecond(), end);
     }
 
     public record ForecastDay(String day, long count) {}

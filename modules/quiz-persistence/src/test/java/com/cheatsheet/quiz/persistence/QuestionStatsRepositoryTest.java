@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 
 import com.cheatsheet.quiz.domain.TopicStats;
 
+import java.time.ZonedDateTime;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -24,6 +25,50 @@ class QuestionStatsRepositoryTest extends AbstractPostgresRepositoryTest {
     @BeforeEach
     void initRepository() {
         repository = new QuestionStatsRepository(jdbcTemplate);
+    }
+
+    @Test
+    void trendUsesOnlyCheckedAnswersInTheOwnersCalendarWindow() {
+        insertTopicQuestions(1);
+        var now = ZonedDateTime.parse("2026-03-30T12:00:00+02:00[Europe/Berlin]");
+        long start = now.minusDays(1).toLocalDate().atStartOfDay(now.getZone()).toEpochSecond();
+        String insert = """
+                INSERT INTO attempt (owner_key, question_id, outcome, is_first_attempt, created_at)
+                SELECT ?, id, ?, false, ? FROM questions WHERE slug = 'q0'
+                """;
+        jdbcTemplate.update(insert, "local", "CORRECT", start - 1);
+        jdbcTemplate.update(insert, "local", "UNKNOWN", start);
+        jdbcTemplate.update(insert, "local", "SELF_ASSESSED", start + 1);
+        jdbcTemplate.update(insert, "local", "SKIP", start + 2);
+        jdbcTemplate.update(insert, "other", "CORRECT", start);
+        jdbcTemplate.update(insert, "local", "WRONG", now.toEpochSecond() - 1);
+        jdbcTemplate.update(insert, "local", "CORRECT", now.toEpochSecond());
+        jdbcTemplate.update(insert, "local", "CORRECT", now.toEpochSecond() + 1);
+
+        assertThat(repository.findDailyChecks(now, 2)).containsExactly(
+                new QuestionStatsRepository.DailyChecks(now.toLocalDate().minusDays(1), 1, 0),
+                new QuestionStatsRepository.DailyChecks(now.toLocalDate(), 2, 1));
+    }
+
+    @Test
+    void forecastExcludesDueAndStopsAtMidnightAfterTheLastCalendarDay() {
+        insertTopicQuestions(4);
+        var now = ZonedDateTime.parse("2026-03-28T12:00:00+01:00[Europe/Berlin]");
+        long end = now.plusDays(2).toLocalDate().atStartOfDay(now.getZone()).toEpochSecond();
+        String insert = """
+                INSERT INTO review_state (owner_key, question_id, repetitions, interval_days, ease_factor,
+                                          next_review_at, last_result, correct_count, wrong_count)
+                SELECT ?, id, 1, 1, 2.5, ?, 'CORRECT', 1, 0 FROM questions WHERE slug = ?
+                """;
+        jdbcTemplate.update(insert, "local", now.toEpochSecond(), "q0");
+        jdbcTemplate.update(insert, "local", now.toEpochSecond() + 1, "q1");
+        jdbcTemplate.update(insert, "local", end - 1, "q2");
+        jdbcTemplate.update(insert, "local", end, "q3");
+        jdbcTemplate.update(insert, "other", end - 1, "q0");
+
+        assertThat(repository.findReviewForecast(now, 2)).containsExactly(
+                new QuestionStatsRepository.ForecastDay("2026-03-28", 1),
+                new QuestionStatsRepository.ForecastDay("2026-03-29", 1));
     }
 
     @ParameterizedTest

@@ -200,7 +200,7 @@ class MobileContextContractTest {
     void whatThePhoneDropsIsReadableInAnalytics() throws IOException {
         String stats = read("templates/stats.html");
 
-        assertThat(stats).as("освоенные карточки не читаются в аналитике").contains("Освоено");
+        assertThat(stats).as("охват не читается в аналитике").contains("Охват вопросов");
         assertThat(stats).as("точность первых попыток не читается в аналитике")
                 .contains("Точность");
         assertThat(stats).as("серия занятий не читается в аналитике")

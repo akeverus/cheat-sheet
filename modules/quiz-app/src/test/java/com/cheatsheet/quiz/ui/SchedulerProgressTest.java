@@ -8,6 +8,7 @@ import com.cheatsheet.quiz.domain.LearningMetrics;
 import com.cheatsheet.quiz.domain.TopicStats;
 import com.cheatsheet.quiz.feature.interview.service.facade.InterviewFacade;
 import com.cheatsheet.quiz.feature.interview.service.page.StatsPageService.TopicTableView;
+import com.cheatsheet.quiz.feature.interview.service.page.StatsPageService.WrongQuestionItem;
 import com.cheatsheet.quiz.feature.interview.service.page.TopicsPageService;
 import com.cheatsheet.quiz.feature.interview.service.page.TopicsPageService.TopicsQuery;
 import com.cheatsheet.quiz.feature.interview.service.topic.TopicCatalogService;
@@ -77,25 +78,32 @@ class SchedulerProgressTest {
                     .isEqualTo(fsrs ? 2 : 1);
 
             context.setVariable("metrics", LearningMetrics.EMPTY.toBuilder().cardsTotal(10).cardsSeen(2)
-                    .cardsMastered(1).build());
+                    .cardsMastered(1).dueNow(9).dueFresh(8).build());
             context.setVariable("metricDefinitions", MetricDefinitions.catalog());
             context.setVariable("topicStats", rows);
             context.setVariable("topicTable", TopicTableView.of(rows));
+            context.setVariable("recentWrongQuestions", List.of(
+                    new WrongQuestionItem(42, "java", "Java", "Как устроен список?", 1, 0, 1890000000L, null)));
             var stats = Jsoup.parse(engine.process("stats", Set.of("section.dashboard-grid", "details.metrics-legend",
-                    "div.charts-row", "table#topic-table"), context));
+                    "div.charts-row", "table#topic-table", "section.wrong-questions", "form.stats-due"), context));
+            assertThat(stats.select(".stats-due[method=post]").attr("action")).isEqualTo("/review/due");
+            assertThat(stats.select(".wrong-question-item .question-links a").eachAttr("href"))
+                    .containsExactly("/practice?questionId=42&topic=java", "/theory?questionId=42");
+            assertThat(stats.select(".wrong-deadline time").attr("datetime")).doesNotContain("[");
             assertThat(stats.select("#topicAccuracyChart")).hasSize(1);
-            assertThat(stats.select(".topic-progress-label").eachText()).containsExactly("1/1", fsrs ? "1/9" : "0/9");
+            assertThat(stats.select(".topic-progress-label").eachText()).containsExactly("1/1", "1/9");
             assertThat(stats.select(".topic-progress-bar").first().attr("aria-label"))
-                    .startsWith(fsrs ? "Охват" : "Освоено");
+                    .startsWith("Охват");
+            assertThat(stats.text()).contains("Охват вопросов", "2 из 10")
+                    .doesNotContain("Освоено", "Освоенные");
+            assertThat(stats.select("#topicProgressChart")).hasSize(1);
             if (fsrs) {
                 assertThat(catalog.text()).contains("С ответом", "SM-2").doesNotContain("Освоено", "% освоено");
-                assertThat(stats.text()).contains("Охват вопросов", "2 из 10", "SM-2")
-                        .doesNotContain("Освоено", "Освоенные", "Зрелость");
-                assertThat(stats.select("#topicProgressChart, .maturity-badge")).isEmpty();
+                assertThat(stats.text()).doesNotContain("Зрелость");
+                assertThat(stats.select(".maturity-badge")).isEmpty();
             } else {
                 assertThat(catalog.text()).contains("Освоено", "100% освоено");
-                assertThat(stats.text()).contains("Освоено", "10%", "Освоенные", "Зрелость");
-                assertThat(stats.select("#topicProgressChart")).hasSize(1);
+                assertThat(stats.text()).contains("Зрелость");
                 assertThat(stats.select(".maturity-badge")).hasSize(2);
             }
         }

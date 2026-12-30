@@ -64,9 +64,15 @@ export function initAccuracyTrend() {
       data: {
         labels,
         datasets: [{
-          label: 'Точность %',
+          label: 'Верно',
           data: days.map((d) => (d.accuracyPercent == null ? null : d.accuracyPercent)),
-          backgroundColor: palette.accent,
+          backgroundColor: palette.accHigh,
+          borderRadius: 2,
+          maxBarThickness: 18
+        }, {
+          label: 'Ошибки',
+          data: days.map((d) => d.accuracyPercent == null ? null : 100 - d.accuracyPercent),
+          backgroundColor: palette.accLow,
           borderRadius: 2,
           maxBarThickness: 18
         }]
@@ -77,12 +83,14 @@ export function initAccuracyTrend() {
         animation,
         scales: {
           y: {
+            stacked: true,
             beginAtZero: true,
             max: 100,
             ticks: { color: palette.text, callback: (v) => `${v}%` },
             grid: { color: palette.grid }
           },
           x: {
+            stacked: true,
             grid: { display: false },
             ticks: { color: palette.text, maxRotation: 0, autoSkip: true, maxTicksLimit: tickBudget(canvas, labels) }
           }
@@ -94,7 +102,8 @@ export function initAccuracyTrend() {
               label: (ctx) => {
                 const day = days[ctx.dataIndex];
                 if (!day || day.answered === 0) return 'нет ответов';
-                return `${Math.round(ctx.parsed.y)}% · ${day.correct}/${day.answered}`;
+                const count = ctx.datasetIndex === 0 ? day.correct : day.answered - day.correct;
+                return `${ctx.dataset.label} ${count} из ${day.answered} (${Math.round(ctx.parsed.y)}%)`;
               }
             }
           }
