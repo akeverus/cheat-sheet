@@ -6,7 +6,7 @@ export function appendTransferExercise(feedback, exercise) {
   root.innerHTML = `
     <summary>Проверить на другом примере</summary>
     <p class="transfer-note">Самопроверка без новой попытки. Оценка и срок повторения не изменятся.</p>
-    <h2 id="transfer-title"></h2>
+    <h2 id="transfer-title" tabindex="-1"></h2>
     <p class="transfer-scenario" id="transfer-scenario"></p>
     <p class="transfer-change" id="transfer-change"></p>
     <p id="transfer-question"></p>
@@ -68,7 +68,7 @@ export function appendTransferExercise(feedback, exercise) {
   function focusStep() {
     if (!result.hidden) reveal(find('h3'), 'start');
     else if (!choices.hidden) reveal(find('input:checked') || find('fieldset input'));
-    else reveal(input);
+    else reveal(find('h2'), 'start');
   }
 
   root.addEventListener('toggle', () => {
@@ -76,7 +76,7 @@ export function appendTransferExercise(feedback, exercise) {
   });
   find('.transfer-return').addEventListener('click', () => {
     root.open = false;
-    reveal(find('summary'));
+    reveal(feedback, 'start');
   });
   input.addEventListener('input', () => {
     input.removeAttribute('aria-invalid');

@@ -35,9 +35,9 @@ for (const [width, theme, prediction, letter] of [
           ${styles.map(name => `<link rel="stylesheet" href="/css/${name}.css">`).join('')}
           <body class="focus-page"><header class="mobile-header">Тренировка</header>
           <form id="interview-form" action="/answer"></form>
-          <div id="result-feedback" style="padding-inline: 24px">
+          <div id="result-feedback" tabindex="-1" style="padding-inline: 24px">
             <a href="/practice">Следующий вопрос</a>
-            <details open><summary>Подробнее</summary>Разбор</details>
+            <details open><summary>Подробнее</summary><p style="min-height: 200vh">Разбор</p></details>
           </div><nav class="mobile-nav">Навигация</nav></body></html>` });
       }
       if (url.pathname === '/js/quiz/transfer-exercise.js'
@@ -69,13 +69,15 @@ for (const [width, theme, prediction, letter] of [
       expect(bounds.top).toBeGreaterThanOrEqual(bounds.header);
       expect(bounds.bottom).toBeLessThanOrEqual(bounds.menu);
     };
+    const title = root.locator('h2');
+    const feedback = page.locator('#result-feedback');
     await open.click();
-    await expect(input).toBeFocused();
-    await expectAboveMenu(input);
+    await expect(title).toBeFocused();
+    await expectAboveMenu(title);
     await back.click();
-    await expect(open).toBeFocused();
+    await expect(feedback).toBeFocused();
     await open.press('Enter');
-    await expect(input).toBeFocused();
+    await expect(title).toBeFocused();
     for (const value of ['', '-1', '1.5', '2e3', '1 235', 'число']) {
       await input.fill(value);
       await input.press('Enter');
@@ -107,8 +109,8 @@ for (const [width, theme, prediction, letter] of [
     await expect(root.locator('input:checked')).toBeDisabled();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await back.click();
-    await expect(open).toBeFocused();
-    await expectAboveMenu(open);
+    await expect(feedback).toBeFocused();
+    await expectAboveMenu(feedback.locator('a').first());
     await open.click();
     await expect(input).toHaveValue(prediction);
     await expect(root.locator(`[value="${letter}"]`)).toBeChecked();
