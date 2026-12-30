@@ -4,6 +4,7 @@ import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import com.cheatsheet.quiz.common.constants.QuizConstants;
 import com.cheatsheet.quiz.config.app.AppProperties;
+import com.cheatsheet.quiz.domain.Bookmark;
 import com.cheatsheet.quiz.domain.InterviewFilter;
 import com.cheatsheet.quiz.domain.InterviewMode;
 import com.cheatsheet.quiz.domain.InterviewQuestion;
@@ -120,6 +121,7 @@ public class FocusTrainingPageService {
         boolean flashcardRevealed = sessionRecallMode
                 && interviewSession.getFlashcardPhase() == FlashcardPhase.REVEALED;
 
+        Optional<Bookmark> bookmark = current.flatMap(q -> bookmarkService.find(q.question().id()));
         String diagram = null;
         String studyAnswerHtml = null;
         QuestionDifficulty difficulty = null;
@@ -165,7 +167,7 @@ public class FocusTrainingPageService {
                         reviewStateRepository.findByQuestionId(questionId),
                         reviewStateRepository.findFsrsState(questionId),
                         questionStatsRepository.getTopicAccuracy(question.question().topic()),
-                        question.question().important()
+                        bookmark.isPresent()
                 ).orElse(null);
             }
         }
@@ -173,13 +175,6 @@ public class FocusTrainingPageService {
         TopicMap topicMap = current
                 .map(q -> facade.getTopicMap(q.question().topic()))
                 .orElse(TopicMap.EMPTY);
-
-        // Заметка к вопросу — ОДИН запрос и только когда вопрос есть. Читается всегда,
-        // а не по флагу «есть закладка»: поле на экране без уже написанного текста
-        // молча приглашало бы переписать собственную заметку заново.
-        String questionNote = current
-                .map(q -> bookmarkService.find(q.question().id()).map(b -> b.note()).orElse(null))
-                .orElse(null);
 
         return new FocusPageState(
                 current,
@@ -198,7 +193,7 @@ public class FocusTrainingPageService {
                 contentBlocks,
                 questionRevisionId,
                 topicMap,
-                questionNote
+                bookmark.map(Bookmark::note).orElse(null)
         );
     }
 

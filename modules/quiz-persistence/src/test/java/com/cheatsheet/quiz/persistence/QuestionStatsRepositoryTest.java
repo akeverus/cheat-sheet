@@ -352,7 +352,7 @@ class QuestionStatsRepositoryTest extends AbstractPostgresRepositoryTest {
     void topicStatsBySelectionHonourImportantAndOnlyWrongFlags() {
         long plain = insertWrongCard("plain", "java", "Q?", 0, 2);   // без ошибок, не избранный
         insertWrongCard("wrongOne", "java", "Q2?", 2, 0);            // с ошибками, не избранный
-        jdbcTemplate.update("UPDATE questions SET is_important = 1 WHERE id = ?", plain);
+        new BookmarkRepository(jdbcTemplate).upsert(plain, null, 1000L);
 
         List<String> selection = List.of("java");
 

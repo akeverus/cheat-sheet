@@ -222,27 +222,6 @@ public class QuestionRepository {
     }
 
     /**
-     * Переключает флаг «избранное» (is_important) для вопроса.
-     *
-     * @param questionId идентификатор вопроса
-     * @param important  новое значение флага
-     */
-    @Transactional
-    public void updateImportant(long questionId, boolean important) {
-        jdbcTemplate.update("UPDATE questions SET is_important = ? WHERE id = ?",
-                important ? 1 : 0, questionId);
-    }
-
-    /**
-     * ID вопросов с {@code is_important = 1} (синхронизация с таблицей bookmark, UI-014).
-     */
-    public List<Long> findImportantQuestionIds() {
-        return jdbcTemplate.query(
-                "SELECT id FROM questions WHERE is_important = 1 ORDER BY id",
-                (rs, rowNum) -> rs.getLong("id"));
-    }
-
-    /**
      * Обновляет существующий вопрос (при изменении контента markdown-файла).
      *
      * @param question обновлённый вопрос (id должен быть задан)

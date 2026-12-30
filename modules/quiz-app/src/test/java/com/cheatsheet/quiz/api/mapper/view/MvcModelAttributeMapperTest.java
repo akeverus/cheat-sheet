@@ -399,7 +399,7 @@ class MvcModelAttributeMapperTest {
         AnswerPageService.AnswerPageState answerState = new AnswerPageService.AnswerPageState(
                 null, "<p>ok</p>", "FULL", new InterviewStats(1, 1, 0, 0, 1, 0),
                 List.of("java"), List.of(), "backend", new InterviewFilter("java", "backend", false, false, false, true),
-                InterviewMode.EXAM, examSession, null, List.of(), null, 10L
+                InterviewMode.EXAM, examSession, null, List.of(), null, 10L, true
         );
         StatsPageService.StatsPageState statsState = new StatsPageService.StatsPageState(
                 new InterviewStats(2, 1, 0, 1, 1, 1), List.of("java"), List.of(), "backend",
@@ -420,6 +420,7 @@ class MvcModelAttributeMapperTest {
 
         assertThat(model.getAttribute("answerHtml")).isEqualTo("<p>ok</p>");
         assertThat(model.getAttribute("xpAwarded")).isEqualTo(10L);
+        assertThat(model.getAttribute("bookmarked")).isEqualTo(true);
         // После одного ответа из трёх: index=1 → ~33.3%
         assertThat(model.getAttribute("progressPercent")).isEqualTo(examSession.getIndex() * 100.0 / examSession.getTotal());
         assertThat(model.getAttribute("topicStatsJson")).isEqualTo("[]");

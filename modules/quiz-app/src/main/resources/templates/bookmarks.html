@@ -43,7 +43,7 @@
          вместо двух полупустых. */-->
     <p class="page-head-actions" th:if="${bookmarks != null and !bookmarks.isEmpty()}">
         <a class="btn next-btn primary-btn" th:href="@{/train(important=true, ordered=true)}">Настроить тренировку</a>
-        <span class="bookmarks-training-hint">Избранные и важные вопросы банка</span>
+        <span class="bookmarks-training-hint">Только вопросы из твоих закладок</span>
     </p>
 </div>
 

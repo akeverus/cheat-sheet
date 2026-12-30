@@ -13,6 +13,7 @@ import com.cheatsheet.quiz.domain.ReviewResult;
 import com.cheatsheet.quiz.domain.ReviewState;
 import com.cheatsheet.quiz.feature.interview.service.facade.InterviewFacade;
 import com.cheatsheet.quiz.feature.interview.service.page.AnswerPageService;
+import com.cheatsheet.quiz.feature.interview.service.progress.BookmarkService;
 import com.cheatsheet.quiz.feature.interview.service.progress.ExperienceService;
 import com.cheatsheet.quiz.feature.interview.service.topic.TopicCatalogService;
 import com.cheatsheet.quiz.persistence.QuestionRepository;
@@ -43,6 +44,9 @@ class AnswerPageServiceTest {
     @Mock
     com.cheatsheet.quiz.feature.interview.usecase.stats.LearningMetricsService learningMetricsService;
 
+    @Mock
+    BookmarkService bookmarkService;
+
     AnswerPageService service;
 
     @BeforeEach
@@ -50,7 +54,7 @@ class AnswerPageServiceTest {
         // ExperienceService — настоящий, а не мок: xpFor чистая и не трогает поля,
         // поэтому тест проверяет реальную формулу, а не заглушку.
         service = new AnswerPageService(facade, questionRepository, topicCatalogService, reviewStateRepository,
-                learningMetricsService, new ExperienceService(null, null, null, null));
+                learningMetricsService, new ExperienceService(null, null, null, null), bookmarkService);
     }
 
     @Test
@@ -89,8 +93,10 @@ class AnswerPageServiceTest {
         when(facade.renderMarkdown("answer-md")).thenReturn("<p>answer</p>");
         when(facade.findRelated(anyLong(), org.mockito.ArgumentMatchers.eq("java"))).thenReturn(List.of());
 
+        when(bookmarkService.isBookmarked(1L)).thenReturn(true);
         AnswerPageService.AnswerPageState state = service.build(result, filter, null);
 
+        assertThat(state.bookmarked()).isTrue();
         assertThat(state.mode()).isEqualTo(InterviewMode.TRAINING);
         assertThat(state.diagram()).isNull();
         assertThat(state.answerHtml()).isEqualTo("<p>answer</p>");

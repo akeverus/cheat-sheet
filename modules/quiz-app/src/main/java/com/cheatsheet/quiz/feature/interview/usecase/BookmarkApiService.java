@@ -14,10 +14,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Use-case orchestration для API закладок (UI-014).
- *
- * <p>Переключение закладки синхронизирует флаг избранного ({@code is_important}),
- * чтобы фильтр «Избранные» и страница `/bookmarks` не расходились.</p>
+ * Личные закладки и заметки пользователя.
  */
 @Service
 @RequiredArgsConstructor
@@ -31,7 +28,6 @@ public class BookmarkApiService {
     @Transactional
     public BookmarkResponse toggle(long questionId) {
         ensureQuestion(questionId);
-        // FavoriteService уже создаёт/удаляет bookmark — единый путь.
         FavoriteService.FavoriteResult result = favoriteService.toggleFavorite(questionId);
         String note = bookmarkService.find(questionId).map(Bookmark::note).orElse(null);
         return new BookmarkResponse(questionId, result.favorite(), note);
@@ -41,9 +37,6 @@ public class BookmarkApiService {
     public BookmarkResponse saveNote(long questionId, String note) {
         ensureQuestion(questionId);
         bookmarkService.saveNote(questionId, note);
-        if (!questionRepository.findById(questionId).map(q -> q.important()).orElse(false)) {
-            questionRepository.updateImportant(questionId, true);
-        }
         String saved = bookmarkService.find(questionId).map(Bookmark::note).orElse(null);
         return new BookmarkResponse(questionId, true, saved);
     }
@@ -52,7 +45,6 @@ public class BookmarkApiService {
     public BookmarkResponse remove(long questionId) {
         ensureQuestion(questionId);
         bookmarkService.remove(questionId);
-        questionRepository.updateImportant(questionId, false);
         return new BookmarkResponse(questionId, false, null);
     }
 

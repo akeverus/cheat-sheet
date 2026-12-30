@@ -1,6 +1,5 @@
 package com.cheatsheet.quiz.feature.interview.service.progress;
 
-import com.cheatsheet.quiz.domain.Question;
 import com.cheatsheet.quiz.domain.exception.QuestionNotFoundException;
 import com.cheatsheet.quiz.persistence.QuestionRepository;
 import lombok.AccessLevel;
@@ -11,11 +10,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Сервис переключения состояния «избранное» для вопроса.
- * Флаг {@code important} хранится только в БД — markdown-файлы с вопросами read-only.
- *
- * <p>UI-014: при добавлении в избранное создаётся запись в {@code bookmark}
- * (для страницы закладок и заметок); при снятии — закладка удаляется.</p>
+ * Избранное пользователя хранится в его закладках. Метка ВАЖНО принадлежит автору вопроса.
  */
 @Service
 @RequiredArgsConstructor
@@ -32,16 +27,9 @@ public class FavoriteService {
      */
     @Transactional
     public FavoriteResult toggleFavorite(long questionId) {
-        Question question = questionRepository.findById(questionId)
+        questionRepository.findById(questionId)
                 .orElseThrow(() -> new QuestionNotFoundException("Вопрос не найден: id=" + questionId));
-        boolean newFavorite = !question.important();
-        questionRepository.updateImportant(questionId, newFavorite);
-        if (newFavorite) {
-            bookmarkService.ensure(questionId);
-        } else {
-            bookmarkService.remove(questionId);
-        }
-        return new FavoriteResult(questionId, newFavorite);
+        return new FavoriteResult(questionId, bookmarkService.toggle(questionId));
     }
 
     /**

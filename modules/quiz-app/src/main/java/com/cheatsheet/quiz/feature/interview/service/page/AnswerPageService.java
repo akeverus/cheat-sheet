@@ -10,6 +10,7 @@ import com.cheatsheet.quiz.domain.InterviewStats;
 import com.cheatsheet.quiz.domain.LearningMetrics;
 import com.cheatsheet.quiz.domain.ReviewState;
 import com.cheatsheet.quiz.feature.interview.service.facade.InterviewFacade;
+import com.cheatsheet.quiz.feature.interview.service.progress.BookmarkService;
 import com.cheatsheet.quiz.feature.interview.service.progress.ExperienceService;
 import com.cheatsheet.quiz.feature.interview.service.topic.TopicCatalogService;
 import com.cheatsheet.quiz.feature.interview.usecase.stats.LearningMetricsService;
@@ -36,6 +37,7 @@ public class AnswerPageService {
     ReviewStateRepository reviewStateRepository;
     LearningMetricsService learningMetricsService;
     ExperienceService experienceService;
+    BookmarkService bookmarkService;
 
     /**
      * Строит state для отображения страницы результата ответа.
@@ -78,7 +80,8 @@ public class AnswerPageService {
                 // на AnswerEvent внутри processAnswer (один путь на MVC и REST), здесь
                 // лишь пересчитываем величину для показа «+N XP». Без этого no-JS
                 // молча забирал опыт: начисление шло, а экран о нём не говорил.
-                experienceService.xpFor(result.correctAnswer(), result.question().difficulty())
+                experienceService.xpFor(result.correctAnswer(), result.question().difficulty()),
+                bookmarkService.isBookmarked(result.question().id())
         );
     }
 
@@ -97,7 +100,8 @@ public class AnswerPageService {
             String diagram,
             List<com.cheatsheet.quiz.domain.RelatedQuestion> relatedQuestions,
             ReviewState reviewState,
-            long xpAwarded
+            long xpAwarded,
+            boolean bookmarked
     ) {
     }
 }

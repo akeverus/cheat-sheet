@@ -389,6 +389,7 @@ public class MvcModelAttributeMapper {
      */
     public void applyAnswerPageState(Model model, AnswerPageService.AnswerPageState state) {
         model.addAttribute("result", state.result());
+        model.addAttribute("bookmarked", state.bookmarked());
         model.addAttribute("answerHtml", state.answerHtml());
         // UX-13: краткий лид (первый абзац разбора) видим под вердиктом, остаток —
         // под «Подробнее». Деривация та же, что в API-пути (AnswerApiService) —

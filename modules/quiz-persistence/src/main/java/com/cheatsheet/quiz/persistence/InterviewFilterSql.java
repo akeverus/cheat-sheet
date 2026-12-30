@@ -62,7 +62,7 @@ public class InterviewFilterSql {
      * @param sql       StringBuilder с текущим запросом
      * @param params    список параметров (будут добавлены новые)
      * @param topic     фильтр по теме (null — не фильтровать)
-     * @param important только важные вопросы (null/false — не фильтровать)
+     * @param important только личные закладки (null/false — не фильтровать)
      * @param onlyWrong только вопросы с ошибками (null/false — не фильтровать)
      */
     public static void appendFilters(StringBuilder sql, List<Object> params,
@@ -72,7 +72,8 @@ public class InterviewFilterSql {
             params.add(topic);
         }
         if (important != null && important) {
-            sql.append(" AND q.is_important = 1 ");
+            sql.append(" AND EXISTS (SELECT 1 FROM bookmark b WHERE b.question_id = q.id AND b.owner_key = ?) ");
+            params.add(OwnerContext.current());
         }
         if (onlyWrong != null && onlyWrong) {
             // COALESCE, а не голое сравнение: у вопроса без прогресса ошибок

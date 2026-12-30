@@ -41,11 +41,11 @@
                 </h1>
                 <div class="question-meta">
                     <button type="button" class="btn-favorite" id="btn-favorite"
-                            th:classappend="${result.question.important} ? 'active'"
+                            th:classappend="${bookmarked} ? 'active'"
                             th:data-question-id="${result.question.id}"
-                            th:attr="aria-pressed=${result.question.important}"
-                            th:title="${result.question.important} ? 'Убрать из избранного' : 'Добавить в избранное'"
-                            th:aria-label="${result.question.important} ? 'Убрать из избранного' : 'Добавить в избранное'"><svg class="ui-icon" aria-hidden="true"><use href="#star"></use></svg></button>
+                            th:attr="aria-pressed=${bookmarked}"
+                            th:title="${bookmarked} ? 'Убрать из избранного' : 'Добавить в избранное'"
+                            th:aria-label="${bookmarked} ? 'Убрать из избранного' : 'Добавить в избранное'"><svg class="ui-icon" aria-hidden="true"><use href="#star"></use></svg></button>
                     <span class="topic-badge" th:if="${result.question.topic != null}"
                           th:attr="data-topic-slug=${@topicUtils.slug(result.question.topic)}"
                           th:text="${@topicUtils.displayName(result.question.topic)}">topic</span>

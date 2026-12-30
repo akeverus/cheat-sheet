@@ -50,6 +50,25 @@ class OwnerScopedProgressTest extends AbstractPostgresRepositoryTest {
     }
 
     @Test
+    void favoriteSessionSelectsOnlyTheOwnersBookmarksRegardlessOfEditorialFlags() {
+        QuestionRepository questions = new QuestionRepository(jdbcTemplate);
+        OwnerContext.set("alice");
+        bookmarkRepository.upsert(questionId, "alice note", 1000L);
+        assertThat(questions.findQuestionIdsForSession("java", true, null, 2000L, 10))
+                .containsExactly(questionId);
+
+        OwnerContext.set("bob");
+        jdbcTemplate.update("UPDATE questions SET is_important = 1 WHERE id = ?", questionId);
+        assertThat(questions.findQuestionIdsForSession("java", true, null, 2000L, 10)).isEmpty();
+        bookmarkRepository.upsert(questionId, null, 1100L);
+        bookmarkRepository.delete(questionId);
+
+        OwnerContext.set("alice");
+        assertThat(questions.findQuestionIdsForSession("java", true, null, 2000L, 10))
+                .containsExactly(questionId);
+    }
+
+    @Test
     void bookmarksAreIsolatedPerOwner() {
         OwnerContext.set("alice");
         bookmarkRepository.upsert(questionId, "alice note", 1000L);

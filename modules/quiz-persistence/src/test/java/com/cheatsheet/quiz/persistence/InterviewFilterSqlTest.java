@@ -39,9 +39,9 @@ class InterviewFilterSqlTest {
         assertThat(params).containsExactly("local");
     }
 
-    /** Фильтры не трогают владельца: его добавляет только JOIN. */
+    /** Без фильтра закладок дополнительный параметр владельца не нужен. */
     @Test
-    void filtersDoNotAppendOwnerScope() {
+    void emptyFiltersDoNotAppendOwnerScope() {
         StringBuilder sql = new StringBuilder("WHERE 1=1");
         List<Object> params = new ArrayList<>();
 
@@ -64,13 +64,14 @@ class InterviewFilterSqlTest {
 
     @Test
     void importantFilterAppendedCorrectly() {
+        OwnerContext.set("alice");
         StringBuilder sql = new StringBuilder("WHERE 1=1");
         List<Object> params = new ArrayList<>();
 
         InterviewFilterSql.appendFilters(sql, params, null, true, null);
 
-        assertThat(sql.toString()).contains("q.is_important = 1");
-        assertThat(params).isEmpty();
+        assertThat(sql.toString()).contains("FROM bookmark b WHERE b.question_id = q.id AND b.owner_key = ?");
+        assertThat(params).containsExactly("alice");
     }
 
     /**
@@ -100,9 +101,9 @@ class InterviewFilterSqlTest {
 
         assertThat(sql.toString())
                 .contains("q.topic = ?")
-                .contains("q.is_important = 1")
+                .contains("b.owner_key = ?")
                 .contains("COALESCE(rs.wrong_count, 0) > 0");
-        assertThat(params).containsExactly("Spring");
+        assertThat(params).containsExactly("Spring", "local");
     }
 
     @Test

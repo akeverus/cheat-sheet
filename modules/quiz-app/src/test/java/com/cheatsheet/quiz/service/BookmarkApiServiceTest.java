@@ -18,6 +18,7 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -51,7 +52,7 @@ class BookmarkApiServiceTest {
     }
 
     @Test
-    void saveNoteMarksImportantWhenNeeded() {
+    void saveNoteLeavesSharedQuestionUnchanged() {
         when(questionRepository.findById(8L)).thenReturn(Optional.of(question(8L, false)));
         when(bookmarkService.find(8L)).thenReturn(Optional.of(new Bookmark(2L, 8L, "n", 1L, 2L)));
 
@@ -60,11 +61,12 @@ class BookmarkApiServiceTest {
         assertThat(response.bookmarked()).isTrue();
         assertThat(response.note()).isEqualTo("n");
         verify(bookmarkService).saveNote(8L, "n");
-        verify(questionRepository).updateImportant(8L, true);
+        verify(questionRepository).findById(8L);
+        verifyNoMoreInteractions(questionRepository);
     }
 
     @Test
-    void removeClearsBookmarkAndImportant() {
+    void removeClearsOnlyTheOwnersBookmark() {
         when(questionRepository.findById(9L)).thenReturn(Optional.of(question(9L, true)));
 
         BookmarkResponse response = service.remove(9L);
@@ -72,7 +74,8 @@ class BookmarkApiServiceTest {
         assertThat(response.bookmarked()).isFalse();
         assertThat(response.note()).isNull();
         verify(bookmarkService).remove(9L);
-        verify(questionRepository).updateImportant(9L, false);
+        verify(questionRepository).findById(9L);
+        verifyNoMoreInteractions(questionRepository);
     }
 
     private static Question question(long id, boolean important) {

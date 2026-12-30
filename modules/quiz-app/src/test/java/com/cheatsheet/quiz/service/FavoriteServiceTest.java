@@ -16,8 +16,8 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.eq;
-import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -37,31 +37,34 @@ class FavoriteServiceTest {
     }
 
     @Test
-    void toggleFavoriteMarksQuestionAsImportantWhenCurrentlyNotFavorite() {
+    void addsPersonalBookmarkEvenWhenTheAuthorMarkedTheQuestionImportant() {
         long questionId = 301L;
-        Question question = question(questionId, false);
+        Question question = question(questionId, true);
+        when(bookmarkService.toggle(questionId)).thenReturn(true);
         when(questionRepository.findById(questionId)).thenReturn(Optional.of(question));
 
         FavoriteService.FavoriteResult result = service.toggleFavorite(questionId);
 
         assertThat(result.questionId()).isEqualTo(questionId);
         assertThat(result.favorite()).isTrue();
-        verify(questionRepository).updateImportant(eq(questionId), eq(true));
-        verify(bookmarkService).ensure(questionId);
+        verify(bookmarkService).toggle(questionId);
+        verify(questionRepository).findById(questionId);
+        verifyNoMoreInteractions(questionRepository);
     }
 
     @Test
-    void toggleFavoriteUnmarksQuestionWhenCurrentlyFavorite() {
+    void removesPersonalBookmarkEvenIfTheAuthorDidNotFlagTheQuestion() {
         long questionId = 302L;
-        Question question = question(questionId, true);
+        Question question = question(questionId, false);
         when(questionRepository.findById(questionId)).thenReturn(Optional.of(question));
 
         FavoriteService.FavoriteResult result = service.toggleFavorite(questionId);
 
         assertThat(result.questionId()).isEqualTo(questionId);
         assertThat(result.favorite()).isFalse();
-        verify(questionRepository).updateImportant(eq(questionId), eq(false));
-        verify(bookmarkService).remove(questionId);
+        verify(bookmarkService).toggle(questionId);
+        verify(questionRepository).findById(questionId);
+        verifyNoMoreInteractions(questionRepository);
     }
 
     @Test
@@ -71,7 +74,7 @@ class FavoriteServiceTest {
         assertThatThrownBy(() -> service.toggleFavorite(303L))
                 .isInstanceOf(QuestionNotFoundException.class)
                 .hasMessageContaining("id=303");
-        verify(questionRepository, never()).updateImportant(303L, true);
+        verifyNoInteractions(bookmarkService);
     }
 
     private Question question(long id, boolean important) {
