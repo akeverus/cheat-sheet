@@ -22,7 +22,7 @@ function fixture(id, topic, fsrs) {
         <input type="radio" name="optionId" value="1">Ответ
       </label></div>
       <button id="interview-submit">Проверить</button>
-      <a id="next-question" class="hidden"></a>
+      <a id="next-question" class="hidden">Следующий вопрос</a>
     </form>
     <div id="result-feedback" class="hidden"></div>
     ${map.replace('<section ', `<section data-map-topic="${topic}" data-map-metric="${metric}" `)}
@@ -47,6 +47,7 @@ for (const [width, fsrs] of [[320, false], [1440, false], [320, true], [1440, tr
     const size = width === 320 ? 10 : 120;
     const topics = [];
     const answers = [];
+    let statsRequests = 0;
     await page.context().addCookies([{ url: 'https://fixture.test', name: 'XSRF-TOKEN', value: 'fixture' }]);
     await page.route('**/*', route => {
       const url = new URL(route.request().url());
@@ -63,7 +64,10 @@ for (const [width, fsrs] of [[320, false], [1440, false], [320, true], [1440, tr
         return route.fulfill({ json: { correct: true, selectedOptionId: 1, correctOptionId: 1,
           verdictText: 'Верно.', answerLeadHtml: '<p>Объяснение</p>' } });
       }
-      if (url.pathname === '/api/stats') return route.fulfill({ json: {} });
+      if (url.pathname === '/api/stats') {
+        statsRequests++;
+        return route.fulfill({ json: {} });
+      }
       if (url.pathname !== '/api/topic-map') return route.abort();
       topics.push(url.searchParams.get('topic'));
       if (topics.length === 2) return route.fulfill({ status: 503, json: {} });
@@ -84,6 +88,7 @@ for (const [width, fsrs] of [[320, false], [1440, false], [320, true], [1440, tr
     await answer(page);
     const summary = page.locator('.topic-brief-summary-count');
     await expect(summary).toHaveText(fsrs ? 'Охват 3 из 121' : '120 из 121 освоено');
+    expect(statsRequests).toBe(0);
     await page.locator('.topic-brief-summary').click();
     await expect(page.locator('.topic-map-cell--learned')).toHaveCount(fsrs ? 0 : 120);
     await expect(page.locator('.topic-map-limit')).toContainText('первые 120 вопросов');

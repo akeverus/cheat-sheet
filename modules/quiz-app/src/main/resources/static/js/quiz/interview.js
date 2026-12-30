@@ -11,7 +11,7 @@ import { initTablist } from '../ui/tablist.js';
 import { comparePrediction } from './prediction-mode.js';
 import { refreshTopicMap } from './topic-map.js';
 import { appendTransferExercise } from './transfer-exercise.js';
-import { refreshStatsFromServer, updateSessionProgress } from './session-stats.js';
+import { updateSessionProgress } from './session-stats.js';
 
 let interviewBound = false;
 
@@ -600,7 +600,6 @@ export function initInterviewForm() {
     if (data.session && prevSessionTotal > 0 && data.session.total > prevSessionTotal) {
       appendPenaltyNotice(data.session.total - prevSessionTotal, data.session.total);
     }
-    refreshStatsFromServer(form);
     refreshTopicMap();
     attachConfidenceButtons(data);
     const nextLink = document.getElementById('next-question');

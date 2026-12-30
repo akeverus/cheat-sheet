@@ -19,13 +19,7 @@ html[data-design] input[type="radio"]:focus-visible {
    она обгоняла `padding` shorthand из @layer pages, а такого правила больше
    нет (`.settings-page select` в pages-settings.css задаёт только
    scroll-margin под mobile-nav). */
-/* Цифры stat-плиток — табличные фигуры: значения обновляются на лету
-   (data-stat-field, refreshStatsFromServer), а display-шрифт пропорциональный →
-   без tnum цифры «прыгают» по ширине при апдейте. Глобальный (settings/stats/
-   summary/result все несут .stat-value) → в @layer utilities, чтобы жить рядом с
-   прочими глоб. control-override и грузиться на всех страницах. Перенесён из
-   pages-settings при page-scope settings (Волна 2); только font-variant-numeric,
-   остальной вид плитки — в per-page `.{page}-page .stat-value`. */
+/* Табличные цифры сохраняют ширину позиций при сравнении значений. */
 html[data-design] .stat-value { font-variant-numeric: tabular-nums; }
 /* ===========================================================================
    UX REVIEW PASS — 2026-07-01.
