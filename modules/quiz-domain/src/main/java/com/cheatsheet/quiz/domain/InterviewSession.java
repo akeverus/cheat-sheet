@@ -154,6 +154,15 @@ public class InterviewSession implements Serializable {
     @Getter(AccessLevel.NONE)
     transient String shownCorrect;
 
+    // Индекс в истории, а не ID вопроса. Повтор может показать другой блок.
+    @Getter(AccessLevel.NONE)
+    List<String> correctChoices;
+
+    public synchronized String correctChoiceAt(int position) {
+        return correctChoices != null && position >= 0 && position < correctChoices.size()
+                ? correctChoices.get(position) : null;
+    }
+
     public record MistakeAnswers(String selected, String correct) implements Serializable {}
 
     public synchronized void rememberShownOptions(long questionId, List<AnswerOption> options) {
@@ -177,15 +186,25 @@ public class InterviewSession implements Serializable {
         var correctOption = result.correct();
         long id = result.question().id();
         Integer block = currentMcqBlockIdx();
-        if (!result.correctAnswer() && selected != null && !selected.correct() && correctOption.correct()
+        if (selected != null && selected.correct() == result.correctAnswer() && correctOption.correct()
                 && Long.valueOf(id).equals(currentQuestionId())
                 && selected.questionId() == id && correctOption.questionId() == id
                 && selected.mcqBlockIdx() == correctOption.mcqBlockIdx()
                 && (block == null || block == selected.mcqBlockIdx())
                 && (shownCorrect == null || shownCorrect.equals(correctOption.optionText()))) {
-            rememberMistake(selected.optionText(), correctOption.optionText());
+            if (!result.correctAnswer()) {
+                rememberMistake(selected.optionText(), correctOption.optionText());
+            } else if (selected.id() == correctOption.id() && selected.optionText().equals(correctOption.optionText())) {
+                rememberCorrectChoice(selected.optionText());
+            }
         }
         registerAnswer(result.correctAnswer(), result.question().topic());
+    }
+
+    private void rememberCorrectChoice(String text) {
+        if (correctChoices == null) correctChoices = new ArrayList<>();
+        while (correctChoices.size() < answerHistory.size()) correctChoices.add(null);
+        correctChoices.add(text);
     }
 
     private void rememberMistake(String selected, String expected) {
@@ -207,11 +226,14 @@ public class InterviewSession implements Serializable {
     /** Если тексты не помещаются в паузу, сохраняем прогресс без них. */
     public synchronized void writePauseWithoutAnswers(ObjectOutputStream out) throws IOException {
         var answers = mistakeAnswers;
+        var choices = correctChoices;
         try {
             mistakeAnswers = null;
+            correctChoices = null;
             out.writeObject(this);
         } finally {
             mistakeAnswers = answers;
+            correctChoices = choices;
         }
     }
 

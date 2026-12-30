@@ -16,6 +16,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import lombok.Builder;
 
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -110,12 +111,13 @@ public class SessionFlowService {
     /**
      * Собирает summary для завершения сессии, если это применимо.
      */
-    public Optional<SessionSummary> buildSummary(InterviewSession interviewSession) {
+    public Optional<SessionSummary> buildSummary(InterviewSession interviewSession,
+                                                  Map<Integer, String> recallAnswers) {
         if (interviewSession == null || interviewSession.getMode() == InterviewMode.TRAINING) {
             return Optional.empty();
         }
         try {
-            return Optional.of(sessionSummaryService.buildSummary(interviewSession));
+            return Optional.of(sessionSummaryService.buildSummary(interviewSession, recallAnswers));
         } catch (Exception e) {
             log.warn("session_summary_build_failed mode={} message={}",
                     interviewSession.getMode(), e.getMessage());

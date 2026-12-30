@@ -36,6 +36,10 @@ public class SessionSummary implements Serializable {
     @Getter(AccessLevel.NONE)
     Map<Integer, InterviewSession.MistakeAnswers> mistakeAnswers;
 
+    // Ответы доступны только при показе итогов. Личный текст не сериализуем.
+    @Getter(AccessLevel.NONE)
+    transient List<AnswerReview> answerReviews;
+
     List<String> recommendations;
     List<NextAction> nextActions;
     Gamification gamification;
@@ -62,6 +66,7 @@ public class SessionSummary implements Serializable {
         this.topicResults = List.copyOf(builder.topicResults);
         this.mistakes = List.copyOf(builder.mistakes);
         this.mistakeAnswers = Map.copyOf(builder.mistakeAnswers);
+        this.answerReviews = List.copyOf(builder.answerReviews);
         this.recommendations = List.copyOf(builder.recommendations);
         this.nextActions = List.copyOf(builder.nextActions);
         this.gamification = builder.gamification;
@@ -69,6 +74,22 @@ public class SessionSummary implements Serializable {
 
     public InterviewSession.MistakeAnswers answersForMistake(int index) {
         return mistakeAnswers.get(index);
+    }
+
+    public List<AnswerReview> answerReviews() {
+        return answerReviews == null ? List.of() : answerReviews;
+    }
+
+    /** У раскрытого ответа без самооценки ещё нет результата. */
+    public record AnswerReview(String questionText, Boolean correct, boolean unknown, String response) {
+        public boolean hasResponse() {
+            return response != null && !response.isBlank();
+        }
+
+        @Override
+        public String toString() {
+            return "AnswerReview[correct=" + correct + ", unknown=" + unknown + "]";
+        }
     }
 
     public int getTotalQuestions() { return totalQuestions; }
@@ -248,6 +269,7 @@ public class SessionSummary implements Serializable {
         private final List<TopicResult> topicResults = new ArrayList<>();
         private final List<MistakeDetail> mistakes = new ArrayList<>();
         private Map<Integer, InterviewSession.MistakeAnswers> mistakeAnswers = Map.of();
+        private final List<AnswerReview> answerReviews = new ArrayList<>();
         private final List<String> recommendations = new ArrayList<>();
         private final List<NextAction> nextActions = new ArrayList<>();
         private Gamification gamification;
@@ -269,6 +291,11 @@ public class SessionSummary implements Serializable {
 
         public Builder mistakeAnswers(Map<Integer, InterviewSession.MistakeAnswers> answers) {
             this.mistakeAnswers = answers;
+            return this;
+        }
+
+        public Builder addAnswerReview(AnswerReview review) {
+            this.answerReviews.add(review);
             return this;
         }
 

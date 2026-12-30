@@ -1,6 +1,13 @@
 package com.cheatsheet.quiz.ui;
 
 import com.cheatsheet.quiz.api.mapper.view.SessionLog;
+import com.cheatsheet.quiz.api.security.CurrentUserAccessor;
+import com.cheatsheet.quiz.feature.interview.controller.InterviewSessionSupport;
+import com.cheatsheet.quiz.feature.interview.controller.MvcNavigationService;
+import com.cheatsheet.quiz.feature.interview.service.facade.InterviewFacade;
+import com.cheatsheet.quiz.feature.interview.service.flow.SessionFlowService;
+import com.cheatsheet.quiz.feature.interview.service.flow.SessionHistoryService;
+import com.cheatsheet.quiz.feature.interview.usecase.mvc.InterviewFlowMvcService;
 import com.cheatsheet.quiz.common.util.ModeUtils;
 import com.cheatsheet.quiz.common.util.TopicDisplayNames;
 import com.cheatsheet.quiz.common.util.TopicUtils;
@@ -31,6 +38,8 @@ import org.springframework.mock.web.MockHttpSession;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.context.support.StaticApplicationContext;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -84,6 +93,104 @@ class SessionSummaryActionsTest {
         session.rememberShownOptions(1L, wrongAnswer(1).options());
         session.registerMcqAnswer(wrongAnswer(1));
         return session;
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = InterviewMode.class, names = {"CODE_CHALLENGE", "TYPED_RECALL", "INTERVIEW"})
+    void typedAnswersSurvivePauseAndFinishOnlyInTheirOwnHttpSession(InterviewMode mode) throws Exception {
+        var http = new MockHttpSession();
+        var state = new HttpSessionStateService(new CurrentUserAccessor(), new AppProperties());
+        var support = mock(InterviewSessionSupport.class);
+        when(support.getSession(http)).thenAnswer(call -> state.getInterviewSession(http));
+        var flow = new SessionFlowService(mock(InterviewFacade.class), service, new AppProperties(), null);
+        var repository = mock(PausedSessionRepository.class);
+        var pauses = new PauseService(repository, Clock.systemUTC());
+        doAnswer(call -> {
+            byte[] blob = call.getArgument(0);
+            assertThat(new String(blob, java.nio.charset.StandardCharsets.ISO_8859_1))
+                    .doesNotContain("private-value", "private-notes");
+            when(repository.findBlob()).thenReturn(Optional.of(blob));
+            return null;
+        }).when(repository).save(any(), any(), any(), anyInt(), anyInt(), any());
+        var mvc = new InterviewFlowMvcService(support, flow, state, mock(MvcNavigationService.class),
+                null, null, null, null, pauses, mock(SessionHistoryService.class), null);
+        var session = new InterviewSession(mode, List.of(1L, 1L, 2L), "demo", false, false, false);
+        state.setInterviewSession(http, session);
+        String text = "\n  private-value\n</div><script>throw 1</script>\t & <b>";
+        mvc.flashcardReveal(1L, text, http);
+        mvc.flashcardGrade(1L, 4, http);
+        mvc.flashcardReveal(1L, "private-notes", http);
+        mvc.flashcardReveal(1L, "duplicate", http);
+        mvc.pause(http);
+        mvc.resume(http);
+        assertThat(state.getRecallAnswer(http, state.getInterviewSession(http))).isEqualTo("private-notes");
+        mvc.flashcardGrade(1L, 1, http);
+        mvc.flashcardReveal(2L, "без оценки", http);
+        mvc.finish(http);
+
+        var summary = state.getLastSessionSummary(http).orElseThrow();
+        assertThat(summary.getTotalQuestions()).isEqualTo(2);
+        assertThat(summary.getCorrectCount()).isOne();
+        assertThat(summary.getMistakes()).hasSize(1);
+        assertThat(state.recallAnswers(http, session)).isEmpty();
+        var answers = render(summary).select(".summary-answers");
+        assertThat(answers.select("script, b")).isEmpty();
+        assertThat(answers.select(".summary-answer-code")).hasSize(mode.usesCodeEditor() ? 3 : 0);
+        assertThat(answers.select(".summary-answer-body")).extracting(org.jsoup.nodes.Element::wholeText)
+                .containsExactly(text, "private-notes", "без оценки");
+        assertThat(answers.select(".summary-answer-status").eachText())
+                .containsExactly("Уверенно", "Повторить", "Без самооценки");
+        assertThat(new ObjectMapper().findAndRegisterModules().writeValueAsString(summary))
+                .doesNotContain("private-value", "private-notes", "answerReviews");
+        assertThat(org.springframework.util.SerializationUtils.clone(summary).answerReviews()).isEmpty();
+    }
+
+    @Test
+    void finishingBeforeGradingNeverCountsAnAnswerAndDistinguishesAnEmptyFieldFromAnExpiredSession() {
+        var session = new InterviewSession(InterviewMode.INTERVIEW, List.of(1L), "demo", false, false, false);
+        session.revealFlashcard();
+        var summary = service.buildSummary(session, Map.of(0, "  "));
+        var page = render(summary);
+        assertThat(summary.getTotalQuestions()).isZero();
+        assertThat(page.select(".summary-hero").text()).contains("без самооценки").doesNotContain("без ответов");
+        assertThat(page.select(".summary-answers").text()).contains("Поле оставлено пустым.");
+        var resumed = render(service.buildSummary(session));
+        assertThat(resumed.select(".summary-answers").text()).contains("Ответ этой попытки не сохранился.");
+    }
+
+    @Test
+    void correctAndWrongChoicesStayWithTheirAttemptAfterPause() throws Exception {
+        var session = new InterviewSession(InterviewMode.EXAM, List.of(1L, 1L, 1L, 1L), "demo", false, false, false);
+        var first = wrongAnswer(0);
+        session.rememberShownOptions(1L, first.options());
+        session.registerMcqAnswer(first.toBuilder().selected(first.correct()).correctAnswer(true).build());
+        session.rememberShownOptions(1L, wrongAnswer(1).options());
+        session.registerMcqAnswer(wrongAnswer(1));
+        var repository = mock(PausedSessionRepository.class);
+        var pauses = new PauseService(repository, Clock.systemUTC());
+        doAnswer(call -> {
+            byte[] blob = call.getArgument(0);
+            when(repository.findBlob()).thenReturn(Optional.of(blob));
+            return null;
+        }).when(repository).save(any(), any(), any(), anyInt(), anyInt(), any());
+        pauses.pause(session);
+        var restored = pauses.resume().orElseThrow();
+        restored.registerUnknown(1L, "demo");
+        restored.rememberShownOptions(1L, wrongAnswer(1).options());
+        restored.registerMcqAnswer(first.toBuilder().selected(first.correct()).correctAnswer(true).build());
+
+        var summary = service.buildSummary(restored);
+        var answers = render(summary).select(".summary-answers");
+        assertThat(answers.select(".summary-answer-number").eachText())
+                .containsExactly("Вопрос 1", "Вопрос 2", "Вопрос 3", "Вопрос 4");
+        assertThat(answers.select(".summary-answer-status").eachText())
+                .containsExactly("Верно", "Неверно", "Не знаю", "Верно");
+        assertThat(answers.select(".summary-answer-body").eachText()).containsExactly("Вариант A", "Вариант D");
+        assertThat(answers.select(".summary-answer > .muted").eachText())
+                .containsExactly("Вариант не выбран.", "Ответ этой попытки не сохранился.");
+        var mapper = new ObjectMapper().findAndRegisterModules();
+        assertThat(mapper.writeValueAsString(restored)).doesNotContain("Вариант", "correctChoices");
+        assertThat(mapper.writeValueAsString(summary)).doesNotContain("Вариант", "answerReviews");
     }
 
     @Test
@@ -268,7 +375,7 @@ class SessionSummaryActionsTest {
 
     private Document render(SessionSummary summary) {
         return render("session-summary", Set.of("section.summary-hero", "section.summary-progress",
-                "nav.summary-actions", "div.summary-breakdown"), Map.of("summary", summary));
+                "nav.summary-actions", "details.summary-answers", "div.summary-breakdown"), Map.of("summary", summary));
     }
 
     private Document render(String template, Set<String> selectors, Map<String, Object> variables) {

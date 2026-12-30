@@ -23,6 +23,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.ui.Model;
 import org.springframework.web.util.WebUtils;
 
+import java.util.Map;
 import java.util.function.Function;
 
 /**
@@ -90,7 +91,7 @@ public class InterviewFlowMvcService {
         if (current == null || current.isFinished()) {
             return;
         }
-        sessionFlowService.buildSummary(current)
+        sessionFlowService.buildSummary(current, Map.of())
                 .ifPresent(sessionHistoryService::record);
     }
 
@@ -327,7 +328,8 @@ public class InterviewFlowMvcService {
     }
 
     private void persistSessionSummary(HttpSession session, InterviewSession interviewSession) {
-        sessionFlowService.buildSummary(interviewSession)
+        var recallAnswers = httpSessionStateService.recallAnswers(session, interviewSession);
+        sessionFlowService.buildSummary(interviewSession, recallAnswers)
                 .ifPresent(summary -> {
                     httpSessionStateService.setLastSessionSummary(session, summary);
                     // История переживает HttpSession: до неё сводка существовала ровно до

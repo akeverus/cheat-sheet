@@ -37,6 +37,7 @@ import java.net.URI;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -303,7 +304,7 @@ class InterviewFlowMvcServiceTest {
                 .wrongCount(1)
                 .build();
         when(sessionSupport.getSession(session)).thenReturn(interviewSession);
-        when(sessionFlowService.buildSummary(interviewSession)).thenReturn(Optional.of(summary));
+        when(sessionFlowService.buildSummary(interviewSession, Map.of())).thenReturn(Optional.of(summary));
         when(navigationService.sessionSummaryRedirect()).thenReturn("redirect:/session-summary");
 
         String view = service.finish(session);
@@ -410,7 +411,7 @@ class InterviewFlowMvcServiceTest {
         verify(repository, never()).clear();
 
         mvc.perform(post("/finish").session(http)).andExpect(redirectedUrl("/session-summary"));
-        verify(sessionFlowService).buildSummary(active);
+        verify(sessionFlowService).buildSummary(active, Map.of());
         mvc.perform(post("/resume").session(http)).andExpect(redirectedUrl("/practice"));
         var restored = state.getInterviewSession(http);
         assertThat(restored.currentQuestionId()).isEqualTo(2L);

@@ -63,6 +63,7 @@
 <div class="summary-top">
 <section class="card summary-hero"
          th:with="noAnswers=${summary.totalQuestions == 0},
+                  ungraded=${noAnswers and !summary.answerReviews().isEmpty()},
                   summaryTone=${noAnswers ? 'none' : (summary.accuracy >= 80 ? 'great' : (summary.accuracy >= 50 ? 'ok' : 'low'))}"
          th:attr="data-summary-tone=${summaryTone}">
     <!--/* Скрытого h1 «Результат сессии» здесь больше нет: единственный h1 страницы
@@ -98,9 +99,10 @@
         <p class="summary-headline"
            th:with="needs=${summary.wrongCount + summary.unknownCount},
                     w=${needs % 10 == 1 and needs % 100 != 11 ? 'вопрос требует' : ((needs % 10 >= 2 and needs % 10 <= 4) and (needs % 100 &lt; 12 or needs % 100 &gt; 14) ? 'вопроса требуют' : 'вопросов требуют')}"
-           th:text="${noAnswers ? 'Сессия завершена без ответов' : (needs > 0 ? needs + ' ' + w + ' разбора' : (summary.usesSelfAssessment() ? 'Все ответы дались уверенно' : 'Все ответы верны'))}">Итог</p>
+           th:text="${noAnswers ? (ungraded ? 'Вопрос без самооценки' : 'Сессия завершена без ответов') : (needs > 0 ? needs + ' ' + w + ' разбора' : (summary.usesSelfAssessment() ? 'Все ответы дались уверенно' : 'Все ответы верны'))}">Итог</p>
         <p class="muted tiny" th:if="${!noAnswers and summary.usesSelfAssessment()}">Уверенными считаем оценки «Хорошо» и «Легко». Самооценки не влияют на точность тестов.</p>
-        <p class="summary-empty-note" th:if="${noAnswers}">Ответов пока нет. Можно начать новую сессию, когда будешь готов.</p>
+        <p class="summary-empty-note" th:if="${ungraded}">Ответ без самооценки не влияет на итог.</p>
+        <p class="summary-empty-note" th:if="${noAnswers and !ungraded}">Ответов пока нет. Можно начать новую сессию, когда будешь готов.</p>
     </div>
 </section>
 
@@ -173,6 +175,27 @@
 <details class="summary-extras" th:if="${summary.gamification != null}">
     <summary class="disclosure-summary"><span>Опыт и серия занятий</span></summary>
     <div th:replace="~{fragments/progression :: rank(p=${progression}, sessionXp=${summary.gamification.sessionXp()})}"></div>
+</details>
+<details class="summary-answers" th:if="${!summary.answerReviews().isEmpty()}"
+         th:with="typed=${summary.mode.usesTypedInput()}, code=${summary.mode.usesCodeEditor()}">
+    <summary class="disclosure-summary"><span th:text="${'Мои ответы (' + summary.answerReviews().size() + ')'}">Мои ответы</span></summary>
+    <div th:if="${typed}" class="muted summary-answer-note">
+        <span th:if="${code}">Код не запускался.</span>
+        <span>Здесь видна твоя самооценка. Текст доступен в этом сеансе до начала следующего занятия. Если места не хватит, останутся последние ответы.</span>
+    </div>
+    <details th:each="review, row : ${summary.answerReviews()}" class="summary-answer">
+        <summary class="disclosure-summary">
+            <span class="summary-answer-number" th:text="${'Вопрос ' + row.count}">Вопрос</span>
+            <span class="summary-answer-status"
+                  th:text="${review.unknown() ? 'Не знаю' : (review.correct() == null ? 'Без самооценки' :
+                            (typed ? (review.correct() ? 'Уверенно' : 'Повторить') : (review.correct() ? 'Верно' : 'Неверно')))}"></span>
+            <span class="summary-answer-question" th:text="${review.questionText()}"></span>
+        </summary>
+        <div class="summary-answer-body" th:if="${review.hasResponse()}"
+             th:classappend="${code} ? 'summary-answer-code'" th:text="${review.response()}"></div>
+        <div class="muted" th:unless="${review.hasResponse()}"
+             th:text="${review.unknown() ? 'Вариант не выбран.' : (review.response() == null ? 'Ответ этой попытки не сохранился.' : 'Поле оставлено пустым.')}"></div>
+    </details>
 </details>
 <div class="summary-breakdown">
 <section class="card" th:if="${!summary.topicResults.isEmpty()}">

@@ -175,6 +175,26 @@ class HttpSessionStateServiceTest {
     }
 
     @Test
+    void longAnswersEvictOldestWholeTextsAndStayScopedToOneInterview() {
+        var http = new MockHttpSession();
+        var session = new InterviewSession(InterviewMode.CODE_CHALLENGE,
+                java.util.Collections.nCopies(7, 1L), "java", false, false, false);
+        for (int i = 0; i < 6; i++) {
+            localService.setRecallAnswer(http, session, i + "я".repeat(99_999));
+            session.registerAnswer(true);
+        }
+        var answers = localService.recallAnswers(http, session);
+        assertThat(answers).containsOnlyKeys(1, 2, 3, 4, 5);
+        assertThat(answers.get(5)).isEqualTo("5" + "я".repeat(99_999));
+        var other = new InterviewSession(session.getMode(), session.getQuestionIds(),
+                "java", false, false, false, session.getStartedAt());
+        assertThat(localService.recallAnswers(http, other)).isEmpty();
+        localService.setRecallAnswer(http, other, "новое занятие");
+        assertThat(localService.recallAnswers(http, session)).isEmpty();
+        assertThat(localService.getRecallAnswer(http, null)).isEmpty();
+    }
+
+    @Test
     void recallAnswerDoesNotCrossPrincipalAfterPause() {
         AppProperties multi = new AppProperties();
         multi.getSecurity().setMode("multi");

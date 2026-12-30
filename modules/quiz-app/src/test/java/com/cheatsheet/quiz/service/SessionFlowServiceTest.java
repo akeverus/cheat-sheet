@@ -18,6 +18,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -177,9 +178,9 @@ class SessionFlowServiceTest {
     @Test
     void buildSummaryReturnsOptionalWhenAvailable() {
         InterviewSession session = new InterviewSession(InterviewMode.EXAM, List.of(1L), "java", "backend", false, false, false, true);
-        when(sessionSummaryService.buildSummary(session)).thenReturn(sessionSummary);
+        when(sessionSummaryService.buildSummary(session, Map.of())).thenReturn(sessionSummary);
 
-        Optional<SessionSummary> summary = service.buildSummary(session);
+        Optional<SessionSummary> summary = service.buildSummary(session, Map.of());
 
         assertThat(summary).contains(sessionSummary);
     }

@@ -2,6 +2,8 @@ package com.cheatsheet.quiz.feature.interview.service.flow;
 
 import com.cheatsheet.quiz.common.constants.QuizConstants;
 import com.cheatsheet.quiz.domain.Difficulty;
+import com.cheatsheet.quiz.domain.FlashcardPhase;
+import com.cheatsheet.quiz.domain.InterviewMode;
 import com.cheatsheet.quiz.domain.InterviewSession;
 import com.cheatsheet.quiz.domain.NextActionType;
 import com.cheatsheet.quiz.domain.Question;
@@ -20,6 +22,7 @@ import org.springframework.stereotype.Service;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -49,12 +52,14 @@ public class SessionSummaryService {
      * @return объект сводки
      */
     public SessionSummary buildSummary(InterviewSession session) {
-        // Загружаем карту вопросов ОДИН раз и делим между обоими проходами:
-        // collectTopicResults и findMistakes прежде каждый звал loadQuestionMap →
-        // findByIds по одному и тому же набору id (дубль batch-SQL на каждый summary).
-        Map<Long, Question> questionMap = loadQuestionMap(session.getAnswerHistory());
+        return buildSummary(session, Map.of());
+    }
+
+    public SessionSummary buildSummary(InterviewSession session, Map<Integer, String> recallAnswers) {
+        Long ungradedId = session.getMode().usesTypedInput() && session.getFlashcardPhase() == FlashcardPhase.REVEALED
+                ? session.currentQuestionId() : null;
+        Map<Long, Question> questionMap = loadQuestionMap(session.getAnswerHistory(), ungradedId);
         List<SessionSummary.TopicResult> topicResults = collectTopicResults(session, questionMap);
-        List<SessionSummary.MistakeDetail> mistakes = findMistakes(session, questionMap);
 
         Instant completedAt = clock.instant();
         Duration duration = session.getStartedAt() != null
@@ -76,7 +81,9 @@ public class SessionSummaryService {
                 .mode(session.getMode());
 
         addTopicResultsAndWeakRecommendations(builder, topicResults);
-        addMistakes(builder, mistakes);
+        var mistakes = findMistakes(session, questionMap);
+        mistakes.forEach(builder::addMistake);
+        addAnswerReviews(builder, session, questionMap, recallAnswers, ungradedId);
         addFinalRecommendationIfAllGood(builder, topicResults);
         addNextActions(builder, topicResults, mistakes, due);
         builder.gamification(buildGamification(session));
@@ -181,8 +188,41 @@ public class SessionSummaryService {
         return shortTopic.replace("-interview", "");
     }
 
-    private Map<Long, Question> loadQuestionMap(List<InterviewSession.AnswerRecord> history) {
-        List<Long> questionIds = history.stream().map(InterviewSession.AnswerRecord::questionId).toList();
+    private void addAnswerReviews(SessionSummary.Builder builder, InterviewSession session,
+                                  Map<Long, Question> questions, Map<Integer, String> recallAnswers, Long ungradedId) {
+        if (session.getMode() == InterviewMode.FLASHCARD) return;
+        var history = session.getAnswerHistory();
+        var mistakes = session.mistakeAnswers();
+        int mistakeIndex = 0;
+        for (int position = 0; position < history.size(); position++) {
+            var record = history.get(position);
+            String response;
+            if (session.getMode().usesTypedInput()) {
+                response = recallAnswers.get(position);
+            } else if (record.correct()) {
+                response = session.correctChoiceAt(position);
+            } else {
+                var answers = mistakes.get(mistakeIndex++);
+                response = answers == null ? null : answers.selected();
+            }
+            builder.addAnswerReview(new SessionSummary.AnswerReview(
+                    questionText(questions.get(record.questionId()), record.questionId()),
+                    record.correct(), record.unknown(), response));
+        }
+        if (ungradedId != null) {
+            builder.addAnswerReview(new SessionSummary.AnswerReview(questionText(questions.get(ungradedId), ungradedId),
+                    null, false, recallAnswers.get(session.getIndex())));
+        }
+    }
+
+    private String questionText(Question question, long id) {
+        return question != null ? question.questionText() : "Вопрос #" + id;
+    }
+
+    private Map<Long, Question> loadQuestionMap(List<InterviewSession.AnswerRecord> history, Long ungradedId) {
+        List<Long> questionIds = new ArrayList<>(history.size() + 1);
+        history.forEach(answer -> questionIds.add(answer.questionId()));
+        if (ungradedId != null) questionIds.add(ungradedId);
         Map<Long, Question> questionMap = new HashMap<>();
         if (!questionIds.isEmpty()) {
             questionRepository.findByIds(questionIds).forEach(q -> questionMap.put(q.id(), q));
@@ -210,7 +250,7 @@ public class SessionSummaryService {
                 topicCounts.get(topic)[1]++;
             }
         }
-        List<SessionSummary.TopicResult> result = new java.util.ArrayList<>();
+        List<SessionSummary.TopicResult> result = new ArrayList<>();
         for (var entry : topicCounts.entrySet()) {
             String topic = entry.getKey();
             int correct = entry.getValue()[0];
@@ -228,11 +268,11 @@ public class SessionSummaryService {
     private List<SessionSummary.MistakeDetail> findMistakes(InterviewSession session,
                                                             Map<Long, Question> questionMap) {
         List<InterviewSession.AnswerRecord> history = session.getAnswerHistory();
-        List<SessionSummary.MistakeDetail> result = new java.util.ArrayList<>();
+        List<SessionSummary.MistakeDetail> result = new ArrayList<>();
         for (var record : history) {
             if (!record.correct()) {
                 Question q = questionMap.get(record.questionId());
-                String text = q != null ? q.questionText() : "Вопрос #" + record.questionId();
+                String text = questionText(q, record.questionId());
                 String topic = record.topic() != null ? record.topic() : (q != null ? q.topic() : "unknown");
                 result.add(new SessionSummary.MistakeDetail(record.questionId(), text, topic, record.unknown()));
             }
@@ -250,12 +290,6 @@ public class SessionSummaryService {
                                 + String.format("%.0f", tr.accuracy()) + "%, рекомендуется повторить"
                 );
             }
-        }
-    }
-
-    private void addMistakes(SessionSummary.Builder builder, List<SessionSummary.MistakeDetail> mistakes) {
-        for (SessionSummary.MistakeDetail m : mistakes) {
-            builder.addMistake(m);
         }
     }
 

@@ -102,10 +102,47 @@ html[data-design] .summary-page .summary-time-note {
   font-size: var(--font-size-sm);
   margin: var(--space-3) 0 0;
 }
+html[data-design] .summary-page .summary-answers,
 html[data-design] .summary-page .summary-extras {
   margin-bottom: var(--space-6);
   padding-block: var(--space-2);
   border-block: var(--rule-weight) solid var(--color-border-secondary);
+}
+html[data-design] .summary-page .summary-answers {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+html[data-design] .summary-page .summary-answers summary {
+  align-content: center;
+  min-height: 44px;
+  padding-block: var(--space-2);
+}
+html[data-design] .summary-page .summary-answer {
+  border-top: var(--rule-weight) solid var(--color-border-secondary);
+}
+html[data-design] .summary-page .summary-answer-number {
+  font-weight: var(--font-weight-semibold);
+}
+html[data-design] .summary-page .summary-answer-status,
+html[data-design] .summary-page .summary-answer-note {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+html[data-design] .summary-page .summary-answer-note,
+html[data-design] .summary-page .summary-answer[open] {
+  padding-bottom: var(--space-3);
+}
+html[data-design] .summary-page .summary-answer-body {
+  white-space: pre-wrap;
+  padding-inline-start: var(--space-3);
+  border-inline-start: var(--rule-weight-strong) solid var(--color-border-primary);
+}
+html[data-design] .summary-page .summary-answer-code {
+  font-family: var(--font-family-mono);
+  tab-size: 4;
+}
+@media print {
+  html[data-design] .summary-page .summary-answers { display: none; }
 }
 html[data-design] .summary-page .summary-extras .rank-block { max-width: var(--measure); }
 @media (max-width: 1099px) {

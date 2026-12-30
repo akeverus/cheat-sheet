@@ -9,8 +9,10 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Component;
 
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.TreeMap;
 import java.util.UUID;
 
 /**
@@ -30,6 +32,8 @@ public class HttpSessionStateService {
     private static final String LAST_SESSION_SUMMARY_KEY = "lastSessionSummary";
     private static final String OWNERSHIP_KEY = "sessionOwnershipKey";
     private static final String RECALL_ANSWER_KEY = "recallAnswer";
+    // До 1 МиБ UTF-16 на занятие. Последний ответ целиком помещается даже при максимуме формы.
+    private static final int MAX_RECALL_CHARS = 512 * 1024;
     private static final String FREE_PRESENTATION = "freePresentation";
     private static final String PRESENTATION_REQUIRED = "presentationRequired";
 
@@ -103,25 +107,42 @@ public class HttpSessionStateService {
                 + ":" + interviewSession.getIndex() + ":" + interviewSession.currentQuestionId();
     }
 
-    /** Эхо введённого ответа живёт в HTTP-сессии, не в учебной истории. */
+    /** Текст нужен при раскрытии и в итогах. В сериализуемую паузу занятия он не входит. */
     public void setRecallAnswer(HttpSession session, InterviewSession interviewSession, String text) {
-        assertOwnership(session);
+        var texts = new TreeMap<>(recallAnswers(session, interviewSession));
+        texts.put(interviewSession.getIndex(), text);
+        int chars = texts.values().stream().mapToInt(String::length).sum();
+        while (chars > MAX_RECALL_CHARS) {
+            chars -= texts.pollFirstEntry().getValue().length();
+        }
         session.setAttribute(OWNERSHIP_KEY, currentUserAccessor.ownershipKey());
-        session.setAttribute(RECALL_ANSWER_KEY, new RecallAnswer(recallAnswerKey(interviewSession), text));
+        session.setAttribute(RECALL_ANSWER_KEY, new RecallAnswers(interviewSession.currentQuestionKey(), Map.copyOf(texts)));
     }
 
     public String getRecallAnswer(HttpSession session, InterviewSession interviewSession) {
+        var texts = recallAnswers(session, interviewSession);
+        return interviewSession == null ? "" : texts.getOrDefault(interviewSession.getIndex(), "");
+    }
+
+    public Map<Integer, String> recallAnswers(HttpSession session, InterviewSession interviewSession) {
         assertOwnership(session);
         Object value = session.getAttribute(RECALL_ANSWER_KEY);
-        return value instanceof RecallAnswer answer && answer.key().equals(recallAnswerKey(interviewSession))
-                ? answer.text() : "";
+        if (interviewSession != null && value instanceof RecallAnswers answers
+                && answers.texts != null && interviewSession.ownsPresentation(answers.presentationId)) {
+            return answers.texts;
+        }
+        return Map.of();
     }
 
     public void clearRecallAnswer(HttpSession session) {
         session.removeAttribute(RECALL_ANSWER_KEY);
     }
 
-    private record RecallAnswer(String key, String text) implements java.io.Serializable { }
+    @RequiredArgsConstructor
+    private static final class RecallAnswers implements java.io.Serializable {
+        private final String presentationId;
+        private final transient Map<Integer, String> texts;
+    }
 
     /**
      * Удаляет активную interview-сессию из HttpSession.
