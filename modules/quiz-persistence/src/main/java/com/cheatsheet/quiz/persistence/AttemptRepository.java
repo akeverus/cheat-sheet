@@ -134,6 +134,28 @@ public class AttemptRepository {
         }
     }
 
+    /** Первый ответ после достаточной паузы по каждому вопросу за всю историю владельца. */
+    public ReviewCounts firstDelayedReviews(long pauseSeconds) {
+        return jdbcTemplate.queryForObject("""
+                WITH answers AS (
+                    SELECT question_id, id, outcome, created_at,
+                           LAG(created_at) OVER (PARTITION BY question_id ORDER BY created_at, id) AS previous_at
+                    FROM attempt
+                    WHERE owner_key = ? AND outcome IN ('CORRECT', 'WRONG', 'UNKNOWN')
+                ), delayed AS (
+                    SELECT outcome, ROW_NUMBER() OVER (PARTITION BY question_id ORDER BY created_at, id) AS position_in_question
+                    FROM answers
+                    WHERE created_at - previous_at >= ?
+                )
+                SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE outcome = 'CORRECT') AS correct
+                FROM delayed
+                WHERE position_in_question = 1
+                """, (rs, row) -> new ReviewCounts(rs.getLong("total"), rs.getLong("correct")),
+                OwnerContext.current(), pauseSeconds);
+    }
+
+    public record ReviewCounts(long total, long correct) {}
+
     private long executeInsert(Attempt attempt) {
         String owner = OwnerContext.current();
         Long id = jdbcTemplate.queryForObject(

@@ -1,15 +1,16 @@
 package com.cheatsheet.quiz.service;
 
-import com.cheatsheet.quiz.TestQuestionBuilder;
+import com.cheatsheet.quiz.config.app.AppProperties;
 import com.cheatsheet.quiz.domain.InterviewMode;
 import com.cheatsheet.quiz.domain.InterviewSession;
+import com.cheatsheet.quiz.domain.NextActionType;
 import com.cheatsheet.quiz.domain.Question;
 import com.cheatsheet.quiz.domain.SessionSummary;
-import com.cheatsheet.quiz.domain.NextActionType;
 import com.cheatsheet.quiz.domain.UserExperience;
 import com.cheatsheet.quiz.feature.interview.service.flow.SessionSummaryService;
+import com.cheatsheet.quiz.feature.interview.service.topic.TopicCatalogService;
+import com.cheatsheet.quiz.persistence.QuestionRepository.DueReview;
 import com.cheatsheet.quiz.persistence.QuestionRepository;
-import com.cheatsheet.quiz.persistence.QuestionStatsRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -20,12 +21,12 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Optional;
 
 import static com.cheatsheet.quiz.TestQuestionBuilder.aQuestion;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
@@ -36,9 +37,6 @@ class SessionSummaryServiceTest {
     QuestionRepository questionRepository;
 
     @Mock
-    QuestionStatsRepository questionStatsRepository;
-
-    @Mock
     com.cheatsheet.quiz.feature.interview.service.progress.ExperienceService experienceService;
 
     private final Clock clock = Clock.fixed(Instant.ofEpochSecond(1_700_000_000L), ZoneOffset.UTC);
@@ -46,7 +44,8 @@ class SessionSummaryServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new SessionSummaryService(questionRepository, questionStatsRepository, experienceService, clock);
+        service = new SessionSummaryService(questionRepository, new TopicCatalogService(new AppProperties()),
+                experienceService, clock);
     }
 
     @Test
@@ -200,12 +199,11 @@ class SessionSummaryServiceTest {
 
     @Test
     void buildSummaryPopulatesDueCountAndTypedNextActions() {
-        // FLOW-SUMMARY: dueCount из countDue + типизированный «короткий план»
-        // (разобрать ошибки → повторить слабую тему → пройти due).
         Question q1 = aQuestion().withId(1).withTopic("java").withQuestionText("Q1").build();
         Question q2 = aQuestion().withId(2).withTopic("spring").withQuestionText("Q2").build();
         when(questionRepository.findByIds(anyList())).thenReturn(List.of(q1, q2));
-        when(questionStatsRepository.countDue(any(), any(), any(), anyLong())).thenReturn(7L);
+        when(questionRepository.findDueReview(null, null, false, false, clock.instant().getEpochSecond()))
+                .thenReturn(Optional.of(new DueReview(7, 42L)));
 
         InterviewSession session = new InterviewSession(
                 InterviewMode.EXAM, List.of(1L, 2L), null, false, false, false);
@@ -215,6 +213,7 @@ class SessionSummaryServiceTest {
         SessionSummary summary = service.buildSummary(session);
 
         assertThat(summary.getDueCount()).isEqualTo(7);
+        assertThat(summary.getNextActions().get(2).target()).isEqualTo("42");
         assertThat(summary.getNextActions()).extracting(SessionSummary.NextAction::type)
                 .containsExactly(
                         NextActionType.REVIEW_MISTAKES,
@@ -227,13 +226,10 @@ class SessionSummaryServiceTest {
 
     @Test
     void cleanSessionWithDueBacklogPlansOnlyTheDueAction() {
-        // Чистая сессия + непустая очередь повторений: раньше план получал и REVIEW_DUE,
-        // и KEEP_GOING. Оба ведут в тренажёр, поэтому итоги рисовали рядом «Ждут
-        // повторения: 7» и «Продолжить тренировку» — две подписи, один адрес. Числовое
-        // действие вытесняет похвалу; сама похвала остаётся строкой рекомендаций.
         Question q1 = aQuestion().withId(1).withTopic("java").build();
         when(questionRepository.findByIds(anyList())).thenReturn(List.of(q1));
-        when(questionStatsRepository.countDue(any(), any(), any(), anyLong())).thenReturn(7L);
+        when(questionRepository.findDueReview("java", null, false, false, clock.instant().getEpochSecond()))
+                .thenReturn(Optional.of(new DueReview(7, 42L)));
 
         InterviewSession session = new InterviewSession(
                 InterviewMode.TRAINING, List.of(1L), "java", false, false, false);
@@ -257,7 +253,6 @@ class SessionSummaryServiceTest {
     void buildSummaryAllCorrectProducesKeepGoingNextAction() {
         Question q1 = aQuestion().withId(1).withTopic("java").build();
         when(questionRepository.findByIds(anyList())).thenReturn(List.of(q1));
-        // countDue не застабан → 0 → нет REVIEW_DUE
 
         InterviewSession session = new InterviewSession(
                 InterviewMode.TRAINING, List.of(1L), "java", false, false, false);
@@ -271,10 +266,27 @@ class SessionSummaryServiceTest {
     }
 
     @Test
+    void dueReviewKeepsGroupAndAnswerFilters() {
+        String java = "programming-languages/java/java-core-interview";
+        when(questionRepository.findTopics()).thenReturn(List.of(java, "frameworks/spring/spring-boot-interview"));
+        when(questionRepository.findDueReview(null, List.of(java), true, true, clock.instant().getEpochSecond()))
+                .thenReturn(Optional.of(new DueReview(1, 12L)));
+        var session = new InterviewSession(InterviewMode.TRAINING, List.of(1L), null, "languages",
+                true, true, false, true);
+        session.registerAnswer(true, java);
+
+        var summary = service.buildSummary(session);
+
+        assertThat(summary.getDueCount()).isOne();
+        assertThat(summary.getNextActions()).singleElement().extracting(SessionSummary.NextAction::target)
+                .isEqualTo("12");
+    }
+
+    @Test
     void buildSummaryDueCountFailureIsSwallowed() {
         Question q1 = aQuestion().withId(1).withTopic("java").build();
         when(questionRepository.findByIds(anyList())).thenReturn(List.of(q1));
-        when(questionStatsRepository.countDue(any(), any(), any(), anyLong()))
+        when(questionRepository.findDueReview("java", null, false, false, clock.instant().getEpochSecond()))
                 .thenThrow(new RuntimeException("db down"));
 
         InterviewSession session = new InterviewSession(

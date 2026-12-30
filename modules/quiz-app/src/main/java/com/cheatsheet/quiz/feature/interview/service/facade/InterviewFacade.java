@@ -42,6 +42,10 @@ public class InterviewFacade {
         return interviewService.questionById(questionId);
     }
 
+    public TopicMap getTopicMap(String topic) {
+        return interviewService.getTopicMap(topic);
+    }
+
     public InterviewStats getStats(InterviewFilter filter) {
         return interviewService.getStats(filter);
     }

@@ -22,6 +22,7 @@
 # печатного режима (план, редактор кода, секундомер интервью) и сворачивание плана
 # на телефоне.
 focus /js/quiz/flashcard.js
+focus /js/quiz/prediction-mode.js
 focus /js/quiz/interview.js
 focus /js/content/materials-tabs.js
 focus /js/quiz/workspace.js

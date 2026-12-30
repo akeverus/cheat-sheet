@@ -1,10 +1,10 @@
 package com.cheatsheet.quiz.service.imports;
 
-import org.jsoup.Jsoup;
-import com.cheatsheet.quiz.infrastructure.render.MarkdownRenderService;
 import com.cheatsheet.quiz.config.app.AppProperties;
 import com.cheatsheet.quiz.domain.QuestionType;
 import com.cheatsheet.quiz.service.diagram.DiagramPaletteNormalizer;
+import com.cheatsheet.quiz.infrastructure.render.MarkdownRenderService;
+import org.jsoup.Jsoup;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -104,6 +104,43 @@ class MarkdownQuestionParserTest {
         var html = Jsoup.parse(renderer.toHtml(parsed.answerMarkdown()));
         assertThat(html.expectFirst("pre code").wholeText()).isEqualTo(code + "\n");
         assertThat(html.text()).contains("Теория", "SOLUTION").doesNotContain("quiz-input");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"python", "python3", "c++ linenums"})
+    void preservesListingBeforeAndAfterAnswer(String info) throws IOException {
+        String code = "    if left < right and ready:\n\t\temit(\"A & B\", [[0]])\n\n    finish()  ";
+        Path file = tempDir.resolve("listing.md");
+        Files.writeString(file, "## Q1. Что выведет код?\n```" + info + "\n" + code + "\n```");
+
+        var question = parser().parse(file).get(0);
+        assertThat(question.codeSnippet()).isEqualTo(code);
+        var renderer = new MarkdownRenderService(new AppProperties());
+        var answer = Jsoup.parseBodyFragment(renderer.toHtml(question.answerMarkdown()));
+        assertThat(answer.expectFirst("pre > code").wholeText()).isEqualTo(code + "\n");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"````", "~~~"})
+    void keepsNestedMarkdownInOneQuestion(String fence) throws IOException {
+        String code = "```text\n## Q99. Заголовок внутри примера\n```";
+        Path file = tempDir.resolve("nested.md");
+        Files.writeString(file, "## Q1. Формат\n" + fence + "markdown\n" + code + "\n" + fence + "\n## Q2. Далее");
+
+        var questions = parser().parse(file);
+        assertThat(questions).hasSize(2);
+        assertThat(questions.get(0).codeSnippet()).isEqualTo(code);
+        assertThat(questions.get(1).questionNumber()).isEqualTo("2");
+    }
+
+    @Test
+    void ignoresPaddingWhenSelectingFirstLongEnoughListing() throws IOException {
+        Path file = tempDir.resolve("short.md");
+        String code = "    print('this is long enough')";
+        Files.writeString(file, "## Q1. Пример\n```python\n                    pass\n```\n\n```python\n"
+                + code + "\n```");
+
+        assertThat(parser().parse(file).get(0).codeSnippet()).isEqualTo(code);
     }
 
     @Test

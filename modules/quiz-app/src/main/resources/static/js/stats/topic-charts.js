@@ -288,7 +288,7 @@ export function initTopicCharts() {
     return;
   }
 
-  if (topics.length <= 3) {
+  if (progressCanvas && topics.length <= 3) {
     renderCompactCards(topics, [progressCanvas, accuracyCanvas], [progressFallback, accuracyFallback]);
     return;
   }

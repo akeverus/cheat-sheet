@@ -93,7 +93,12 @@
          Округление вынесено в th:with, чтобы печать и оценка не могли разойтись:
          при 1 освоенной карточке из 9818 доля равна 0,01% — печаталось бы «0%»
          с зелёным тоном, если бы тон брали от неокруглённой доли. */-->
-    <article class="card metric"
+    <article class="card metric" th:if="${@appProperties.scheduling.fsrs}">
+        <span class="eyebrow">Охват вопросов</span>
+        <div class="metric-value" th:text="|${metrics.cardsSeen} из ${metrics.cardsTotal}|"></div>
+        <span class="muted tiny">В FSRS счётчики освоения и зрелости SM-2 не обновляются. Критерий освоения для FSRS пока не задан.</span>
+    </article>
+    <article class="card metric" th:unless="${@appProperties.scheduling.fsrs}"
              th:with="masteredPct=${metrics.cardsTotal > 0 ? (metrics.cardsMastered * 100.0 / metrics.cardsTotal) : -1},
                       masteredShown=${masteredPct < 0 ? -1 : T(java.lang.Math).round(masteredPct)}"
              th:classappend="${masteredShown > 0} ? ' good'">
@@ -198,7 +203,7 @@
                 <dt th:text="${def.title}">Метрика</dt>
                 <dd th:text="${def.formula} + ' · период: ' + ${periodLabels.get(def.period) ?: def.period}">формула</dd>
             </div>
-            <div th:if="${metricDefinitions['cardsMastered'] != null}"
+            <div th:if="${metricDefinitions['cardsMastered'] != null and !@appProperties.scheduling.fsrs}"
                       th:with="def=${metricDefinitions['cardsMastered']}">
                 <dt th:text="${def.title}">Метрика</dt>
                 <dd th:text="${def.formula} + ' · период: ' + ${periodLabels.get(def.period) ?: def.period}">формула</dd>
@@ -241,7 +246,7 @@
      повторяющихся карточек»). Источник — LearningMetricsService (глобально по
      всей БД, лог попыток + review_state). У каждой доли явный знаменатель;
      NO_DATA (нет знаменателя) показываем как «—», а не «0 %». Подробная
-     разбивка (первая попытка/удержание) — во вкладке «Динамика» ниже. */-->
+     разбивка по первым и повторным ответам доступна во вкладке «Динамика». */-->
 <!--/* periodLabels: человекочитаемая подпись периода. Значения period ('lifetime'/
      'now'/'7d'/'30d') — контрактные ключи (MetricDefinitionsTest, доменная логика),
      их НЕ меняем; гуманизируем только ОТОБРАЖЕНИЕ, чтобы на карточке не было
@@ -486,7 +491,7 @@
 
     <!--/* Графики */-->
     <div class="charts-row" th:if="${topicStats != null and !topicStats.isEmpty()}">
-        <section class="card chart-card">
+        <section class="card chart-card" th:unless="${@appProperties.scheduling.fsrs}">
             <h2 class="mt-0">Прогресс по темам</h2>
             <p class="chart-subtitle">Доля освоенного — самые активные темы</p>
             <div class="chart-wrapper">
@@ -589,7 +594,7 @@
             <summary class="chart-table-summary">Таблица по темам</summary>
         <div class="table-scroll topic-table-wrap" id="topic-table-wrap"
              data-scroll-label="Детализация по темам">
-        <table class="data-table topic-table" id="topic-table">
+        <table class="data-table topic-table" id="topic-table" th:with="fsrs=${@appProperties.scheduling.fsrs}">
             <caption class="visually-hidden">Статистика по темам</caption>
             <thead>
             <tr>
@@ -602,7 +607,7 @@
                      без JS, копируется и переживает перезагрузку. Клавиатура и
                      Enter достаются ссылке даром — table-sort.js с его roving tabindex
                      и aria-keyshortcuts удалён целиком. */-->
-                <th th:each="col : ${topicTable.columns()}" scope="col"
+                <th th:each="col : ${topicTable.columns(fsrs)}" scope="col"
                     th:class="${col.cssClass}"
                     th:attr="aria-sort=${col.ariaSort}, title=${col.title}">
                     <a th:if="${col.key != null}" class="col-sort"
@@ -619,7 +624,7 @@
                        th:title="${item.topic}">topic</a>
                 </th>
                 <td th:text="${item.total}" class="text-center" data-label="Всего">0</td>
-                <td data-label="Прогресс">
+                <td data-label="Прогресс" th:attr="data-label=${fsrs ? 'Охват' : 'Прогресс'}">
                     <!--/* Бар = освоенность темы (learned/total): корректный 0–100% раздел
                          освоено/не-освоено. Прежний стек learned+due был неверен: due
                          (next_review_at<=now) и learned (repetitions>=порог) — НЕзависимые
@@ -629,15 +634,15 @@
                          множества обещал бы повторить то, чего пользователь не видел.
                          Бар несёт role=img+aria-label; визуальная подпись
                          aria-hidden, чтобы SR не дублировал. */-->
-                    <div class="topic-progress">
+                    <div class="topic-progress" th:with="count=${fsrs ? item.total - item.fresh : item.learned}">
                         <div class="topic-progress-bar" role="img"
-                             th:attr="aria-label='Освоено ' + ${item.learned} + ' из ' + ${item.total} + ' вопросов темы'">
+                             th:attr="aria-label=${fsrs ? 'Охват ' : 'Освоено '} + ${count} + ' из ' + ${item.total} + ' вопросов темы'">
                             <div class="topic-progress-learned"
-                                 th:attr="data-progress=${item.total != 0 ? (item.learned * 100.0 / item.total) : 0}"></div>
+                                 th:attr="data-progress=${item.total != 0 ? (count * 100.0 / item.total) : 0}"></div>
                         </div>
                         <span class="topic-progress-meta">
                             <span class="topic-progress-label" aria-hidden="true"
-                                  th:text="${item.learned} + '/' + ${item.total}">0/0</span>
+                                  th:text="${count} + '/' + ${item.total}">0/0</span>
                             <span class="topic-due-chip" th:if="${item.dueRepeats() > 0}"
                                   th:text="${item.dueRepeats()} + ' к повтору'"
                                   th:title="'Срок повторения наступил: ' + ${item.dueRepeats()}">3 к повтору</span>
@@ -656,7 +661,7 @@
                     th:title="${(item.correct + item.wrong) == 0 ? 'Пока нет ответов по этой теме' : 'Верных ответов: ' + item.correct + ' · Отвечено: ' + (item.correct + item.wrong)}">
                     <span th:text="${(item.correct + item.wrong) == 0 ? '—' : #numbers.formatDecimal((item.correct * 100.0) / (item.correct + item.wrong), 1, 1) + '%'}">0%</span>
                 </td>
-                <td class="text-center" data-label="Зрелость">
+                <td class="text-center" data-label="Зрелость" th:unless="${fsrs}">
                     <span th:with="m=${item.maturityScore}"
                           th:class="'maturity-badge ' + (${m} >= 10 ? 'maturity-high' : (${m} >= 3 ? 'maturity-mid' : 'maturity-low'))"
                           th:text="${m == 0 ? '—' : #numbers.formatDecimal(m, 1, 1)}">—</span>
@@ -722,20 +727,19 @@
     <!--/* Та же оговорка, что над плитками KPI, — потому что вкладка её не наследует:
          блок наверху страницы виден и на «Темах», а сюда человек попадает уже после
          переключения, и оговорка «отбор сюда не доходит» должна стоять там, где
-         показаны неотобранные числа. Все три карточки панели (точность/удержание,
+         показаны неотобранные числа. Все три карточки панели (точность и повторы,
          прогноз повторений, динамика точности) считаются по счёту целиком: прогноз
          и тренд разложены по дням, а не по вопросам, и вопросной выборкой не
          сужаются. Строка — только при активном отборе. */-->
     <p class="muted tiny kpi-role stats-scope-note" th:if="${topicFilterActive}">
         Динамика считается по всему счёту целиком: отбор её не сужает.</p>
 
-    <!--/* Подробная точность и удержание */-->
+    <!--/* Охват и точность ответов */-->
     <section class="card learning-metrics" th:if="${metrics != null}"
              aria-labelledby="learning-detail-title">
         <div class="learning-metrics-head">
-            <h2 id="learning-detail-title">Точность и удержание</h2>
-            <p>Точность первой попытки честнее отражает память, чем общая (все попытки,
-               включая повторные). Удержание — доля верных среди повторений в окне.</p>
+            <h2 id="learning-detail-title">Охват и точность ответов</h2>
+            <p>Каждый вопрос входит в охват один раз. В общей точности учитываются все ответы, включая повторы.</p>
         </div>
         <!--/* Проценты БЕЗ пробела перед «%» («36,6%»), а не «36,6 %». Единая конвенция
              процента по всей /stats: KPI-карточки (metric-value) и таблица «Динамики
@@ -746,37 +750,49 @@
              к «Среднее время»). НЕ возвращать пробел. */-->
         <div class="learning-metrics-grid">
             <article class="metric-group">
+                <h3 class="metric-group-title">Охват вопросов</h3>
+                <dl class="metric-list">
+                    <div class="metric-row"><dt>Начато</dt>
+                        <dd th:text="|${metrics.cardsSeen} из ${metrics.cardsTotal}|">1 из 10</dd></div>
+                    <div class="metric-row"><dt>Без попыток</dt>
+                        <dd th:text="${metrics.cardsTotal - metrics.cardsSeen}">9</dd></div>
+                </dl>
+                <p class="metric-note">Ошибки тоже входят в охват.</p>
+            </article>
+            <article class="metric-group">
                 <h3 class="metric-group-title">Точность</h3>
                 <dl class="metric-list">
                     <div class="metric-row"><dt>Первая попытка</dt>
-                        <dd th:text="${metrics.hasFirstAttemptAccuracy()} ? ${#numbers.formatDecimal(metrics.firstAttemptAccuracy, 1, 1)} + '%' : '—'">—</dd></div>
+                        <dd th:text="${metrics.hasFirstAttemptAccuracy()} ? ${#numbers.formatDecimal(metrics.firstAttemptAccuracy, 1, 1)} + '%' : 'Нет данных'"></dd></div>
                     <div class="metric-row"><dt>Все попытки</dt>
-                        <dd th:text="${metrics.hasOverallAccuracy()} ? ${#numbers.formatDecimal(metrics.overallAccuracy, 1, 1)} + '%' : '—'">—</dd></div>
+                        <dd th:text="${metrics.hasOverallAccuracy()} ? ${#numbers.formatDecimal(metrics.overallAccuracy, 1, 1)} + '%' : 'Нет данных'"></dd></div>
+                    <div class="metric-row"><dt>Всего попыток</dt>
+                        <dd th:text="${metrics.attemptsTotal}"></dd></div>
+                    <div class="metric-row"><dt>Ошибок</dt>
+                        <dd th:text="|${metrics.attemptsIncorrect} из ${metrics.attemptsCorrect + metrics.attemptsIncorrect}|"></dd></div>
                 </dl>
-                <p class="metric-note">Знаменатель общей — верных + ошибочных; «не знаю» считается ошибкой.</p>
+                <p class="metric-note">Знаменатель общей точности включает все ответы, в том числе «не знаю».</p>
+            </article>
+            <article class="metric-group" th:if="${delayedReviews != null}">
+                <h3 class="metric-group-title">Первый ответ после паузы</h3>
+                <p class="metric-note" th:if="${delayedReviews.total == 0}">Ещё не проверено</p>
+                <dl class="metric-list" th:if="${delayedReviews.total > 0}">
+                    <div class="metric-row"><dt>Верно</dt>
+                        <dd th:text="|${delayedReviews.correct} из ${delayedReviews.total}|"></dd></div>
+                    <div class="metric-row"><dt>Точность</dt>
+                        <dd th:text="${#numbers.formatDecimal(delayedReviews.accuracy, 1, 1)} + '%'"></dd></div>
+                </dl>
+                <p class="metric-note" th:text="|Пауза между ответами на один вопрос от ${delayedReviews.pauseHours} ч. Учитываем только первый такой повтор за всё время по каждому вопросу.|"></p>
             </article>
             <article class="metric-group">
-                <h3 class="metric-group-title">Удержание</h3>
+                <h3 class="metric-group-title">Точность повторных ответов</h3>
                 <dl class="metric-list">
                     <div class="metric-row"><dt>За 7 дней</dt>
-                        <dd th:text="${metrics.hasRetention7d()} ? ${#numbers.formatDecimal(metrics.retention7d, 1, 1)} + '%' : '—'">—</dd></div>
+                        <dd th:text="${metrics.hasRetention7d()} ? ${#numbers.formatDecimal(metrics.retention7d, 1, 1)} + '%' : 'Нет данных'"></dd></div>
                     <div class="metric-row"><dt>За 30 дней</dt>
-                        <dd th:text="${metrics.hasRetention30d()} ? ${#numbers.formatDecimal(metrics.retention30d, 1, 1)} + '%' : '—'">—</dd></div>
+                        <dd th:text="${metrics.hasRetention30d()} ? ${#numbers.formatDecimal(metrics.retention30d, 1, 1)} + '%' : 'Нет данных'"></dd></div>
                 </dl>
-                <p class="metric-note">Доля верных среди повторений в окне.</p>
-            </article>
-            <article class="metric-group">
-                <h3 class="metric-group-title">Карточки и попытки</h3>
-                <dl class="metric-list">
-                    <div class="metric-row"><dt>Начато</dt>
-                        <dd><span th:text="${metrics.cardsSeen}">0</span>
-                            <span class="metric-denom" th:text="'из ' + ${metrics.cardsTotal}">из 0</span></dd></div>
-                    <div class="metric-row"><dt>Всего попыток</dt>
-                        <dd th:text="${metrics.attemptsTotal}">0</dd></div>
-                    <div class="metric-row"><dt>Ошибочных</dt>
-                        <dd><span th:text="${metrics.attemptsIncorrect}">0</span>
-                            <span class="metric-denom" th:text="'из ' + ${metrics.attemptsTotal}">из 0</span></dd></div>
-                </dl>
+                <p class="metric-note">Сюда входят и повторы без паузы.</p>
             </article>
         </div>
     </section>
@@ -827,7 +843,7 @@
              th:if="${(metrics == null) and (reviewForecast == null or reviewForecast.isEmpty())}">
         <svg class="ui-illus ui-illus-lg empty-state-illus" aria-hidden="true"><use href="#state-chronicle"></use></svg>
         <h2 class="empty-state-title">Пока нет динамики</h2>
-        <p class="empty-state-text">Ответь на вопросы и вернись к повторениям — здесь появятся точность, удержание и прогноз нагрузки.</p>
+        <p class="empty-state-text">После первых ответов здесь появятся точность и прогноз нагрузки.</p>
     </section>
 
     <!--/* Тренд точности 14 дней (Этап 6 / UI-012): SSR bars + JSON для Chart.js. */-->

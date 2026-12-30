@@ -52,12 +52,14 @@ async function loadSettingsModules() {
 async function loadQuizModules() {
   const [
     { initFlashcardShortcuts, initBrowseFlashcardReveal, initRecallTypedEcho },
+    { initPredictionMode },
     { initInterviewForm },
     { initContentTabs },
     { initTypedWorkspace },
     { initMobileDisclosures }
   ] = await Promise.all([
     import('./quiz/flashcard.js'),
+    import('./quiz/prediction-mode.js'),
     import('./quiz/interview.js'),
     import('./content/materials-tabs.js'),
     import('./quiz/workspace.js'),
@@ -66,6 +68,7 @@ async function loadQuizModules() {
   initBrowseFlashcardReveal();
   initFlashcardShortcuts();
   initRecallTypedEcho();
+  initPredictionMode();
   initInterviewForm();
   initContentTabs();
   initTypedWorkspace();

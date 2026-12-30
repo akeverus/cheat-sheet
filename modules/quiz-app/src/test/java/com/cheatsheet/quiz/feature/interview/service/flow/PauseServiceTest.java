@@ -1,5 +1,6 @@
 package com.cheatsheet.quiz.feature.interview.service.flow;
 
+import com.cheatsheet.quiz.domain.AnswerOption;
 import com.cheatsheet.quiz.domain.InterviewMode;
 import com.cheatsheet.quiz.domain.InterviewSession;
 import com.cheatsheet.quiz.domain.PausedSessionInfo;
@@ -16,12 +17,14 @@ import java.io.ObjectOutputStream;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
@@ -143,8 +146,58 @@ class PauseServiceTest {
         assertThat(resumed.currentQuestionId()).isEqualTo(2L);
         assertThat(resumed.getCorrect()).isEqualTo(1);
         assertThat(resumed.currentMcqBlockIdx()).isNull();
+        assertThat(resumed.mistakeAnswers()).isEmpty();
         resumed.rememberMcqBlock(2L, 1);
         assertThat(resumed.currentMcqBlockIdx()).isEqualTo(1);
+        recordUnknown(resumed, "После обновления");
+        assertThat(resumed.mistakeAnswers()).containsOnlyKeys(0);
+    }
+
+    private void recordUnknown(InterviewSession session, String correct) {
+        long id = session.currentQuestionId();
+        session.rememberShownOptions(id, List.of(new AnswerOption(1, id, correct, true, 0, "MARKDOWN", null)));
+        session.registerUnknown(id, "java");
+    }
+
+    private InterviewSession roundTrip(InterviewSession original) {
+        service.pause(original);
+        var blob = ArgumentCaptor.forClass(byte[].class);
+        verify(repository).save(blob.capture(), any(), any(), anyInt(), anyInt(), any());
+        when(repository.findBlob()).thenReturn(Optional.of(blob.getValue()));
+        return service.resume().orElseThrow();
+    }
+
+    @Test
+    void oversizedAnswerDropsOnlyTextsAndPreservesPositionsForLaterMistakes() {
+        var session = sessionWithOneAnswered();
+        recordUnknown(session, "X".repeat(1 << 20));
+        var restored = roundTrip(session);
+        assertThat(session.mistakeAnswers()).hasSize(1);
+        assertThat(restored.mistakeAnswers()).isEmpty();
+        assertThat(restored.getAnswerHistory()).isEqualTo(session.getAnswerHistory());
+        assertThat(restored.currentQuestionId()).isEqualTo(3L);
+        recordUnknown(restored, "Последний");
+        assertThat(restored.mistakeAnswers()).containsExactlyEntriesOf(
+                Map.of(1, new InterviewSession.MistakeAnswers(null, "Последний")));
+    }
+
+    @Test
+    void referenceLimitDropsOnlyTexts() {
+        var session = InterviewSession.builder().mode(InterviewMode.EXAM)
+                .questionIds(Collections.nCopies(1801, 1L)).build();
+        for (int i = 0; i < 1800; i++) recordUnknown(session, "A" + i);
+        var restored = roundTrip(session);
+        assertThat(restored.mistakeAnswers()).isEmpty();
+        assertThat(restored.getUnknown()).isEqualTo(1800);
+        assertThat(restored.getAnswerHistory()).isEqualTo(session.getAnswerHistory());
+    }
+
+    @Test
+    void unreadableBaseSessionCannotOverwritePreviousPause() {
+        var session = InterviewSession.builder().mode(InterviewMode.EXAM)
+                .questionIds(List.of(1L)).topic("X".repeat(1 << 20)).build();
+        assertThatThrownBy(() -> service.pause(session)).isInstanceOf(IllegalStateException.class);
+        verify(repository, never()).save(any(), any(), any(), anyInt(), anyInt(), any());
     }
 
     @Test

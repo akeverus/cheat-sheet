@@ -118,32 +118,21 @@
 <!--/* Тулбар «поделиться/печать»: инжектится скриптом ниже (PE — без JS нет
      мёртвых кнопок). Сюда вставляется .summary-tools сразу после карточки счёта. */-->
 
-<!--/* Что дальше — типизированный «короткий план» (FLOW-SUMMARY): сервер отдаёт
-     summary.nextActions (NextActionType), шаблон рендерит кнопку по типу
-     (иконка + ссылка), фронт НЕ парсит текст. Заменяет прежний ad-hoc
-     mistakes-условный nav + свободные строки-рекомендации (тот же источник
-     данных). Первое действие — primary, остальные — secondary; ниже общая
-     навигация, чтобы не было тупика IA даже при пустом плане.
-
-     Адрес берётся из NextActionType.Destination, а НЕ из имени типа. Прежний
-     тернарник перечислял два типа из четырёх, остальные сваливались в «иначе»:
-     работало верно, но делало невидимым главное — сколько на экране разных мест
-     назначения. Из-за этого рядом с primary «Ждут повторения: N» (→ /) рисовалась
-     вторая кнопка «Продолжить тренировку» (тоже → /): выбор из одного варианта,
-     поданный как выбор из двух. Дедупликация теперь по назначению, не по имени
-     константы. Иконка, наоборот, осталась на типе — она и должна быть у каждого своя. */-->
+<!--/* Для повторения target содержит ID первого вопроса из той же выборки, что и счётчик.
+     Разбор ведёт к ошибкам этой сессии. Общая история включает и прошлые занятия. */-->
 <nav class="summary-actions" aria-label="Что дальше"
      th:with="hasPlan=${summary.nextActions != null and !summary.nextActions.isEmpty()},
+              dueLabel=${'К повторению на конец занятия: ' + summary.dueCount},
+              mistakesLabel=${'К списку ошибок (' + summary.mistakes.size() + ')'},
               primaryDest=${hasPlan ? summary.nextActions[0].type().destination.name() : ''}">
-    <!--/* Primary: первое nextAction (обычно «Разобрать ошибки»). Пустой план → продолжить. */-->
     <a th:if="${hasPlan}" th:with="na=${summary.nextActions[0]}, t=${na.type().name()}, d=${primaryDest}"
        class="btn next-btn"
        th:href="${d == 'TOPIC'} ? @{/practice(topic=${na.target()})}
-                : (${d == 'MISTAKES'} ? @{/review}
-                : @{/})">
+                : (${d == 'MISTAKES'} ? '#session-mistakes'
+                : (${na.target() != null} ? @{/practice(questionId=${na.target()})} : @{/practice}))">
         <svg class="ui-icon ui-icon-lead" aria-hidden="true">
             <use th:attr="href=${t == 'REVIEW_MISTAKES' ? '#target' : (t == 'PRACTICE_WEAK_TOPIC' ? '#book-open' : (t == 'REVIEW_DUE' ? '#flag' : '#flame'))}"></use>
-        </svg><span class="summary-next-label" th:text="${na.label()}">Действие</span>
+        </svg><span class="summary-next-label" th:text="${t == 'REVIEW_DUE' ? dueLabel : (d == 'MISTAKES' ? mistakesLabel : na.label())}">Действие</span>
     </a>
     <a th:if="${!hasPlan}" class="btn next-btn" th:href="@{/practice}">
         <svg class="ui-icon ui-icon-lead" aria-hidden="true"><use href="#flame"></use></svg>
@@ -161,9 +150,10 @@
             <a th:each="na,it : ${summary.nextActions}" th:unless="${it.first}" th:with="d=${na.type().destination.name()}"
                class="summary-more-link"
                th:href="${d == 'TOPIC'} ? @{/practice(topic=${na.target()})}
-                        : (${d == 'MISTAKES'} ? @{/review}
-                        : @{/})"
-               th:text="${na.label()}">Действие</a>
+                        : (${d == 'MISTAKES'} ? '#session-mistakes'
+                        : (${na.target() != null} ? @{/practice(questionId=${na.target()})} : @{/practice}))"
+               th:text="${na.type().name() == 'REVIEW_DUE' ? dueLabel : (d == 'MISTAKES' ? mistakesLabel : na.label())}">Действие</a>
+            <a class="summary-more-link" th:href="@{/topics(state=due)}">Темы для повторения сейчас</a>
             <a class="summary-more-link" th:href="@{/train}">Новая сессия</a>
             <a class="summary-more-link" th:href="@{/stats}">Аналитика</a>
         </div>
@@ -237,22 +227,27 @@
     </div>
 </section>
 
-<!--/* Ошибки: кликабельны — ведут на тренировку по теме вопроса.
-     VIS-14: список включает и честные «не знаю» (их различает бейдж) — до этого
-     unknown входил в headline-счётчики («Ошибки 2»), но был невидим в разборе,
-     и «Разобрать ошибки: 1» рядом с «Ошибки 2» читалось как противоречие. */-->
-<section class="card" th:if="${!summary.mistakes.isEmpty()}">
-    <h2 class="summary-section-title">Ошибки</h2>
-    <p class="summary-mistakes-hint">Открой вопрос для повторения или разбери все ошибки с помощью действия выше.</p>
+<section id="session-mistakes" tabindex="-1" class="card" th:if="${!summary.mistakes.isEmpty()}">
+    <h2 class="summary-section-title">Ошибки этого занятия</h2>
+    <p id="mistakes-hint" class="summary-mistakes-hint">В новой попытке варианты ответа могут измениться.</p>
     <ul class="summary-mistakes">
-        <li th:each="m : ${summary.mistakes}">
-            <a class="summary-mistake-item" th:href="@{/practice(questionId=${m.questionId()},topic=${m.topic()})}">
+        <li th:each="m, row : ${summary.mistakes}" th:with="answers=${summary.answersForMistake(row.index)}">
+            <div class="summary-mistake-card">
                 <span class="summary-mistake-question" th:utext="${@markdownRenderService.toInlineHtml(m.questionText())}">Вопрос</span>
                 <span class="summary-mistake-meta">
                     <span th:text="${@topicUtils.displayName(m.topic())}">topic</span><!--
                     --><span th:if="${m.unknown()}" class="summary-mistake-unknown"> · не знал</span>
                 </span>
-            </a>
+                <details th:if="${answers != null}">
+                    <summary th:attr="aria-label=${'Мой ответ. Ошибка ' + row.count + '. ' + m.questionText()}">Мой ответ</summary>
+                    <p>Твой ответ: <span th:text="${m.unknown() ? 'Не знаю' : answers.selected()}"></span></p>
+                    <p>Верный ответ: <span th:text="${answers.correct()}"></span></p>
+                </details>
+                <p th:if="${answers == null}" th:text="${m.unknown() ? 'Твой ответ: Не знаю. Верный вариант не сохранён.' : 'Варианты этой попытки не сохранены.'}"></p>
+                <a class="summary-mistake-item" aria-describedby="mistakes-hint"
+                   th:attr="aria-label=${'Новая попытка. ' + m.questionText()}"
+                   th:href="@{/practice(questionId=${m.questionId()},topic=${m.topic()})}">Новая попытка</a>
+            </div>
         </li>
     </ul>
 </section>

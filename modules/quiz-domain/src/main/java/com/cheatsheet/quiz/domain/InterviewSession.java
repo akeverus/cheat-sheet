@@ -5,11 +5,15 @@ import lombok.Builder;
 import lombok.Getter;
 import lombok.experimental.FieldDefaults;
 
+import java.io.IOException;
+import java.io.ObjectOutputStream;
 import java.io.Serial;
 import java.io.Serializable;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Сессия тестирования: хранит состояние текущей серии вопросов.
@@ -117,6 +121,7 @@ public class InterviewSession implements Serializable {
         if (blockIdx < 0) throw new IllegalArgumentException("blockIdx must be non-negative");
         if (!Long.valueOf(questionId).equals(currentQuestionId())) return;
         if (mcqBlockSelections == null) mcqBlockSelections = new ArrayList<>();
+        shownCorrect = null;
         mcqBlockSelections.removeIf(selection -> selection.questionIndex() == index);
         mcqBlockSelections.add(new McqBlockSelection(index, blockIdx));
     }
@@ -128,6 +133,73 @@ public class InterviewSession implements Serializable {
             if (questionIds.get(selection.questionIndex()) == questionId) return selection.blockIdx();
         }
         return null;
+    }
+
+    // Позиция совпадает с номером ошибки в итогах. В старых паузах списка нет.
+    @Getter(AccessLevel.NONE)
+    List<MistakeAnswers> mistakeAnswers;
+    @Getter(AccessLevel.NONE)
+    transient String shownCorrect;
+
+    public record MistakeAnswers(String selected, String correct) implements Serializable {}
+
+    public synchronized void rememberShownOptions(long questionId, List<AnswerOption> options) {
+        if (!Long.valueOf(questionId).equals(currentQuestionId())) return;
+        shownCorrect = null;
+        if (options.isEmpty()) return;
+        int block = options.get(0).mcqBlockIdx();
+        rememberMcqBlock(questionId, block);
+        for (var option : options) {
+            if (option.questionId() != questionId || option.mcqBlockIdx() != block
+                    || (option.correct() && shownCorrect != null)) {
+                shownCorrect = null;
+                return;
+            }
+            if (option.correct()) shownCorrect = option.optionText();
+        }
+    }
+
+    public synchronized void registerMcqAnswer(AnswerResult result) {
+        var selected = result.selected();
+        var correctOption = result.correct();
+        long id = result.question().id();
+        Integer block = currentMcqBlockIdx();
+        if (!result.correctAnswer() && selected != null && !selected.correct() && correctOption.correct()
+                && Long.valueOf(id).equals(currentQuestionId())
+                && selected.questionId() == id && correctOption.questionId() == id
+                && selected.mcqBlockIdx() == correctOption.mcqBlockIdx()
+                && (block == null || block == selected.mcqBlockIdx())
+                && (shownCorrect == null || shownCorrect.equals(correctOption.optionText()))) {
+            rememberMistake(selected.optionText(), correctOption.optionText());
+        }
+        registerAnswer(result.correctAnswer(), result.question().topic());
+    }
+
+    private void rememberMistake(String selected, String expected) {
+        if (mistakeAnswers == null) mistakeAnswers = new ArrayList<>();
+        while (mistakeAnswers.size() < wrong + unknown) mistakeAnswers.add(null);
+        mistakeAnswers.add(new MistakeAnswers(selected, expected));
+    }
+
+    public synchronized Map<Integer, MistakeAnswers> mistakeAnswers() {
+        if (mistakeAnswers == null) return Map.of();
+        Map<Integer, MistakeAnswers> answers = new HashMap<>();
+        for (int i = 0; i < mistakeAnswers.size(); i++) {
+            var answer = mistakeAnswers.get(i);
+            if (answer != null) answers.put(i, answer);
+        }
+        return Map.copyOf(answers);
+    }
+
+    /** Если тексты не помещаются в паузу, сохраняем прогресс без них. */
+    public synchronized void writePauseWithoutAnswers(ObjectOutputStream out) throws IOException {
+        var answers = mistakeAnswers;
+        try {
+            mistakeAnswers = null;
+            out.writeObject(this);
+        } finally {
+            mistakeAnswers = answers;
+        }
     }
 
     /** История ответов в сессии (для итогов). */
@@ -214,20 +286,12 @@ public class InterviewSession implements Serializable {
     }
 
     public synchronized void registerAnswer(boolean isCorrect) {
-        if (isCorrect) {
-            correct++;
-        } else {
-            wrong++;
-        }
-        Long qId = index < questionIds.size() ? questionIds.get(index) : null;
-        if (qId != null) {
-            answerHistory.add(new AnswerRecord(qId, isCorrect, null, false));
-        }
-        index++;
+        registerAnswer(isCorrect, null);
     }
 
     /** Регистрирует ответ с указанием темы (для итогов сессии). */
     public synchronized void registerAnswer(boolean isCorrect, String questionTopic) {
+        shownCorrect = null;
         if (isCorrect) {
             correct++;
         } else {
@@ -252,6 +316,10 @@ public class InterviewSession implements Serializable {
      * а блобов пауз на момент правки в БД не было.
      */
     public synchronized void registerUnknown(long questionId, String questionTopic) {
+        if (shownCorrect != null && Long.valueOf(questionId).equals(currentQuestionId())) {
+            rememberMistake(null, shownCorrect);
+        }
+        shownCorrect = null;
         unknown++;
         answerHistory.add(new AnswerRecord(questionId, false, questionTopic, true));
         index++;

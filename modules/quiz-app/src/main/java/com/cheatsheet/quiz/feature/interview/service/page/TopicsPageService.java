@@ -1,6 +1,7 @@
 package com.cheatsheet.quiz.feature.interview.service.page;
 
 import com.cheatsheet.quiz.common.util.TopicUtils;
+import com.cheatsheet.quiz.config.app.AppProperties;
 import com.cheatsheet.quiz.domain.TopicStats;
 import com.cheatsheet.quiz.feature.interview.service.facade.InterviewFacade;
 import com.cheatsheet.quiz.feature.interview.service.topic.TopicCatalogService;
@@ -42,6 +43,7 @@ public class TopicsPageService {
     TopicCatalogService topicCatalogService;
     QuestionRepository questionRepository;
     TopicUtils topicUtils;
+    AppProperties appProperties;
 
     /**
      * Строка каталога: тема и её состояние.
@@ -50,7 +52,7 @@ public class TopicsPageService {
      * @param total   всего вопросов в теме
      * @param learned освоено
      * @param repeats ждут повторения (уже отвечали, срок наступил)
-     * @param fresh   ни разу не открывали
+     * @param fresh   вопросы без единой попытки
      */
     public record TopicRow(String topic, long total, long learned, long repeats, long fresh) {
 
@@ -59,9 +61,13 @@ public class TopicsPageService {
             return total > 0 ? learned * 100.0 / total : 0.0;
         }
 
-        /** Тема, которую ещё не начинали: обещать «повторить» на ней нельзя. */
+        /** Повторные ответы на один вопрос не увеличивают охват. */
+        public long attempted() {
+            return total - fresh;
+        }
+
         public boolean untouched() {
-            return learned == 0 && repeats == 0;
+            return attempted() == 0;
         }
     }
 
@@ -85,6 +91,10 @@ public class TopicsPageService {
         /** Освоено в показанных темах раздела. */
         public long learnedCount() {
             return topics.stream().mapToLong(TopicRow::learned).sum();
+        }
+
+        public long attemptedCount() {
+            return topics.stream().mapToLong(TopicRow::attempted).sum();
         }
 
         /** Ждут повторения в показанных темах раздела. */
@@ -129,7 +139,7 @@ public class TopicsPageService {
         }
 
         /** Подходит ли строка каталога под текущий отбор. */
-        boolean matches(TopicRow row, String displayName) {
+        boolean matches(TopicRow row, String displayName, boolean fsrs) {
             if (!q.isEmpty()) {
                 String needle = q.toLowerCase(java.util.Locale.ROOT);
                 boolean byName = displayName.toLowerCase(java.util.Locale.ROOT).contains(needle);
@@ -141,7 +151,7 @@ public class TopicsPageService {
             return switch (state) {
                 case NEW -> row.untouched();
                 case DUE -> row.repeats() > 0;
-                case PROGRESS -> !row.untouched() && row.learned() < row.total();
+                case PROGRESS -> !row.untouched() && (fsrs || row.learned() < row.total());
                 default -> true;
             };
         }
@@ -200,7 +210,7 @@ public class TopicsPageService {
                 // «319 тем · 9818 вопросов» — свойство каталога, а не запроса.
                 topicCount++;
                 questionCount += total;
-                if (query.matches(row, topicUtils.displayName(topic))) {
+                if (query.matches(row, topicUtils.displayName(topic), appProperties.getScheduling().isFsrs())) {
                     rows.add(row);
                     matched++;
                 }

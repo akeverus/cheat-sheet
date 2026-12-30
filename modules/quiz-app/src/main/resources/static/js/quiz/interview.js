@@ -4,10 +4,12 @@ import { isSecondaryControl, isShortcutEventIgnored } from '../core/keyboard.js'
 import { icon, escapeHtml, pluralRu } from '../core/dom.js';
 import { sanitizeHtml } from '../content/sanitize.js';
 import { renderDynamicContent } from '../content/dynamic-content.js';
+import { enhanceScrollableTables } from '../content/table-scroll.js';
 import { clearInlineAlert, setInlineAlert } from '../ui/alerts.js';
 import { confirmModal } from '../ui/modals.js';
 import { setPending, clearPending } from '../ui/pending.js';
 import { initTablist } from '../ui/tablist.js';
+import { refreshTopicMap } from './topic-map.js';
 import { refreshStatsFromServer, updateSessionProgress } from './session-stats.js';
 
 let interviewBound = false;
@@ -290,19 +292,22 @@ export function initInterviewForm() {
       + `</p>`;
   }
 
+  function optionLetter(id) {
+    const index = optionInputs.findIndex(input => Number(input.value) === id);
+    return index >= 0 ? String.fromCharCode(65 + index) : '';
+  }
+
   function buildDistractorPanel(data) {
-    const opts = data.optionExplanations || [];
     let rows = '';
-    opts.forEach((oe, i) => {
-      if (oe.id === data.correctOptionId) return;
-      if (!oe.explanationHtml?.trim()?.length) return;
-      const letter = String.fromCharCode(65 + i);
-      const mine = oe.id === data.selectedOptionId ? ' distractor-row-mine' : '';
-      rows += `<div class="distractor-row${mine}">`
-        + `<strong class="distractor-letter">${letter} — неверно.</strong> `
+    for (const oe of data.optionExplanations || []) {
+      if (oe.id === data.correctOptionId || !oe.explanationHtml?.trim()) continue;
+      const mine = oe.id === data.selectedOptionId;
+      const letter = optionLetter(oe.id);
+      rows += `<div class="distractor-row${mine ? ' distractor-row-mine' : ''}" id="reason-${letter}">`
+        + `<strong class="distractor-letter">${mine ? 'Твой выбор ' : ''}${letter}. Неверно.</strong> `
         + `<div class="distractor-reason markdown-content">${sanitizeHtml(oe.explanationHtml)}</div>`
         + `</div>`;
-    });
+    }
     if (!rows) return '';
     return `<div class="explanation-panel distractor-panel">`
       + `<span class="explanation-eyebrow">Почему другие варианты не подходят</span>`
@@ -310,31 +315,25 @@ export function initInterviewForm() {
       + `</div>`;
   }
 
-  function renderFeedbackHtml(data, restoredSelection) {
+  function renderFeedbackHtml(data, replayNote, questionId) {
     const isCorrect = data.correct;
     const leadHtml = sanitizeHtml(data.answerLeadHtml || '');
     const restHtml = sanitizeHtml(data.answerRestHtml || '');
     const hasLead = leadHtml.trim().length > 0;
     const fullHtml = sanitizeHtml(data.answerHtml || '');
-    // Лид и «весь разбор» — одна и та же панель под одним заголовком: это первый
-    // абзац объяснения, а не сравнение с выбранным вариантом. Заголовок
-    // «Ключевое отличие» обещал сопоставление, которого в тексте нет, и вдобавок
-    // расходился с no-JS-страницей, где тот же лид всегда назывался «Почему это
-    // так?». Классы-носители `feedback-key-difference` / `feedback-explanation`
-    // ушли вместе с `order`-раскладкой: порядок задаёт сам DOM.
-    const explanationPanel = (hasLead || fullHtml.trim())
+    const correct = data.optionExplanations?.find(option => option.id === data.correctOptionId);
+    const reason = sanitizeHtml(correct?.explanationHtml || '').trim();
+    const letter = optionLetter(data.correctOptionId);
+    const theory = hasLead ? leadHtml : fullHtml;
+    const theoryUrl = '/theory?questionId=' + encodeURIComponent(questionId);
+    const explanationPanel = (reason || theory.trim())
       ? `<div class="explanation-panel">`
         + `<span class="explanation-eyebrow">Почему это так?</span>`
-        + `<div class="result-lead answer markdown-content">${hasLead ? leadHtml : fullHtml}</div>`
+        + (reason ? `<div id="reason-${letter}" class="correct-reason answer markdown-content">`
+          + `<strong>Правильный ответ ${letter}.</strong>${reason}</div>` : '')
+        + (theory.trim() ? `<div class="result-lead answer markdown-content">${theory}</div>` : '')
+        + `<a href="${theoryUrl}" target="_blank" rel="noopener noreferrer">Читать теорию в новой вкладке</a>`
         + `</div>`
-      : '';
-    const correctExplanation = (data.optionExplanations || []).find(option => option.id === data.correctOptionId);
-    const correctReason = sanitizeHtml(correctExplanation?.explanationHtml || '');
-    const correctReasonPanel = correctReason.trim()
-      ? `<details class="explanation-panel correct-reason">`
-        + `<summary class="explanation-eyebrow">Пояснение к правильному варианту</summary>`
-        + `<div class="answer markdown-content">${correctReason}</div>`
-        + `</details>`
       : '';
     const additionalPanel = (hasLead && restHtml.trim())
       ? `<details class="explanation-panel additional-panel">`
@@ -354,8 +353,8 @@ export function initInterviewForm() {
     // содержимого не создаётся, и если панель осталась одна, переключателя нет вовсе:
     // вкладка, у которой нет соседей, — это заголовок, притворяющийся управлением.
     const panels = [];
-    if (explanationPanel || correctReasonPanel || additionalPanel) {
-      panels.push({ id: 'why', label: 'Почему это так', html: explanationPanel + correctReasonPanel + additionalPanel });
+    if (explanationPanel || additionalPanel) {
+      panels.push({ id: 'why', label: 'Почему это так', html: explanationPanel + additionalPanel });
     }
     const distractors = buildDistractorPanel(data);
     if (distractors) {
@@ -375,7 +374,7 @@ export function initInterviewForm() {
       : '';
     const panelsHtml = panels.map((panel, i) => `<div class="feedback-panel${i === 0 ? ' is-active' : ''}"`
       + ` id="feedback-panel-${panel.id}"`
-      + (panels.length > 1 ? ` role="tabpanel" aria-labelledby="feedback-tab-${panel.id}"` : '') + '>'
+      + (panels.length > 1 ? ` role="tabpanel" tabindex="0" aria-labelledby="feedback-tab-${panel.id}"` : '') + '>'
       + panel.html + `</div>`).join('');
 
     // ПОРЯДОК ЧИТАЕТСЯ КАК РЕЗУЛЬТАТ: вердикт → что это дало → куда дальше →
@@ -395,7 +394,7 @@ export function initInterviewForm() {
     feedbackDiv.innerHTML = `
       <div class="feedback-verdict result-banner ${isCorrect ? 'result-correct' : 'result-wrong'}">
         <strong class="result-verdict">${buildVerdictLine(data)}</strong>
-        ${restoredSelection ? '<p class="result-replay-note">Повторная отправка: показан ранее сохранённый ответ.</p>' : ''}
+        ${replayNote ? `<p class="result-replay-note">${replayNote}</p>` : ''}
       </div>
       <div class="feedback-meta">
         ${buildXpBadge(data)}
@@ -406,13 +405,18 @@ export function initInterviewForm() {
       ${panelsHtml}
     `;
     if (panels.length > 1) {
-      initTablist(document.getElementById('feedback-tablist'));
+      initTablist(document.getElementById('feedback-tablist'), {
+        // До открытия вкладки у скрытых таблиц и листингов нулевая ширина.
+        onActivate() {
+          enhanceScrollableTables(feedbackDiv.querySelector('.feedback-panel.is-active'));
+        },
+      });
     }
     feedbackDiv.classList.remove('hidden');
     renderDynamicContent(feedbackDiv);
     // WCAG 4.1.3: лаконичный статус — только строка вердикта, а не весь разбор.
     if (announceEl) {
-      announceEl.textContent = feedbackDiv.querySelector('.result-verdict')?.textContent?.trim() || '';
+      announceEl.textContent = [replayNote, data.verdictText].filter(Boolean).join(' ');
     }
   }
 
@@ -425,13 +429,14 @@ export function initInterviewForm() {
     // «Выбери один вариант» над списком, в котором уже ничего не выбрать, —
     // инструкция к действию, которое кончилось. Снимаем вместе с блокировкой
     // радиокнопок: с этого момента список читается как разбор, а не как форма.
-    // aria-describedby на радиогруппе указывает на удалённый id — это валидно
-    // (ссылка на несуществующий элемент просто игнорируется), но и группа уже
-    // disabled, так что описание всё равно не озвучивается.
+    optionsContainer.removeAttribute('aria-describedby');
     document.getElementById('options-flow-hint')?.remove();
     labels.forEach((label) => {
       const optionId = parseInt(label.getAttribute('data-option-id'), 10);
-      const optionText = label.querySelector('span')?.textContent?.trim() || '';
+      const input = label.querySelector('input');
+      const letter = optionLetter(optionId);
+      const reasonId = 'reason-' + letter;
+      if (document.getElementById(reasonId)) input.setAttribute('aria-details', reasonId);
       let statusLabelText = '';
       if (optionId === data.correctOptionId) {
         label.classList.add('option-correct');
@@ -451,7 +456,8 @@ export function initInterviewForm() {
         label.classList.add('option-dimmed');
       }
       if (statusLabelText) {
-        label.setAttribute('aria-label', (statusLabelText + ': ' + optionText).trim());
+        const optionText = label.querySelector('span')?.textContent?.trim() || '';
+        input.setAttribute('aria-label', `${statusLabelText} ${letter}. ${optionText}`);
         const statusLabel = document.createElement('span');
         // Ветки ровно две: чип ставится только когда statusLabelText непуст, а он
         // непуст только для верного и для выбранного. Третьей марки («не выбран»)
@@ -570,16 +576,17 @@ export function initInterviewForm() {
     return query ? base + '?' + query : base;
   }
 
-  function showResult(data) {
+  function showResult(data, submittedId) {
     const questionId = (form.querySelector('input[name="questionId"]') || {}).value || '';
-    const selected = form.querySelector('input[name="optionId"]:checked');
-    const restoredSelection = selected && Number(selected.value) !== data.selectedOptionId;
-    applyOptionStyles(data);
+    const replayNote = submittedId !== data.selectedOptionId
+      ? `Восстановлен ответ ${optionLetter(data.selectedOptionId)}. Последний выбор ${optionLetter(submittedId)} не оценивался.`
+      : '';
     submitBtn.classList.add('hidden');
     nextLink.textContent = 'Следующий вопрос';
     nextLink.href = buildNextQuestionHref(questionId);
     delete nextLink.dataset.finishSession;
-    renderFeedbackHtml(data, restoredSelection);
+    renderFeedbackHtml(data, replayNote, questionId);
+    applyOptionStyles(data);
     if (answerFlowHint) answerFlowHint.classList.remove('hidden');
 
     const progressTrackEl = document.querySelector('.session-progress-track');
@@ -597,6 +604,7 @@ export function initInterviewForm() {
       }
     }
     refreshStatsFromServer(form);
+    refreshTopicMap();
     attachConfidenceButtons(data);
     nextLink.classList.remove('hidden');
 
@@ -665,6 +673,21 @@ export function initInterviewForm() {
     return /\/skip(?:\?|$)/.test(action);
   }
 
+  function showAnswerFailure(message) {
+    answered = false;
+    clearPending(submitBtn, '');
+    setInteractionBusy(false);
+    updateSubmitAvailability();
+    thinkTime.markQuestionShown();
+
+    if (document.activeElement === document.body) submitBtn.focus({ preventScroll: true });
+    const alert = setInlineAlert(message, 'error', { scroll: false });
+    if (alert?.id) submitBtn.setAttribute('aria-describedby', alert.id);
+    // За время запроса ученик мог перейти по Tab. Оставляем в поле зрения его действие.
+    const active = document.activeElement;
+    active.scrollIntoView({ block: active === submitBtn ? 'center' : 'nearest', inline: 'nearest' });
+  }
+
   async function handleSubmit(event) {
     // Ответ и «Не знаю» завершают один вопрос: пока один исход отправляется
     // или уже принят, другой submit не должен запускать конкурирующий POST.
@@ -692,6 +715,7 @@ export function initInterviewForm() {
     // are deliberately omitted by FormData.
     const formData = new FormData(form);
     answered = true;
+    submitBtn.removeAttribute('aria-describedby');
     setPending(submitBtn, 'Проверяю…');
     if (optionsContainer.contains(document.activeElement)) submitBtn.focus({ preventScroll: true });
     setInteractionBusy(true);
@@ -705,33 +729,19 @@ export function initInterviewForm() {
 
       if (!response.ok) {
         const conflict = response.status === 409 ? await parseApiError(response) : null;
-        answered = false;
-        // Голос отдаём тексту отказа ниже (setInlineAlert), поэтому регион
-        // ожидания гасим пустой строкой, а не объявляем «готово».
-        clearPending(submitBtn, '');
-        setInteractionBusy(false);
-        updateSubmitAvailability();
-        thinkTime.markQuestionShown();
-        setInlineAlert(conflict
+        showAnswerFailure(conflict
           ? conflict.detail || 'Не удалось восстановить попытку. Обнови страницу и повтори действие.'
-          : 'Не удалось проверить ответ. Выбранный вариант сохранён — повтори отправку.');
-        if (document.activeElement === document.body) submitBtn.focus({ preventScroll: true });
+          : 'Не удалось проверить ответ. Выбранный вариант сохранён. Повтори отправку.');
         return;
       }
 
       const data = await response.json();
       // Вердикт объявляет #result-announce — регион ожидания замолкает.
       clearPending(submitBtn, '');
-      showResult(data);
+      showResult(data, Number(formData.get('optionId')));
     } catch (err) {
       console.error('AJAX answer failed:', err);
-      answered = false;
-      clearPending(submitBtn, '');
-      setInteractionBusy(false);
-      updateSubmitAvailability();
-      thinkTime.markQuestionShown();
-      setInlineAlert('Сервер недоступен. Проверь соединение и повтори отправку.');
-      if (document.activeElement === document.body) submitBtn.focus({ preventScroll: true });
+      showAnswerFailure('Сервер недоступен. Проверь соединение и повтори отправку.');
     }
   }
 

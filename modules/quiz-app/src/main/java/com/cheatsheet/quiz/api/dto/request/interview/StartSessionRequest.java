@@ -34,6 +34,7 @@ public class StartSessionRequest {
     private Boolean important;
     private Boolean onlyWrong;
     private Boolean shuffle;
+    private Boolean weakTopics;
     private Boolean ordered;
 
     /**

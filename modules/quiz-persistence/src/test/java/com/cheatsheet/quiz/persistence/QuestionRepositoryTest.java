@@ -51,6 +51,28 @@ class QuestionRepositoryTest extends AbstractPostgresRepositoryTest {
     }
 
     @Test
+    void dueReviewExcludesFreshOtherTopicsAndOtherOwnersAtTheDeadline() {
+        long first = repository.insert(sampleQuestion("A#1", "A"));
+        long fresh = repository.insert(sampleQuestion("A#2", "A"));
+        repository.insert(sampleQuestion("A#3", "A"));
+        long other = repository.insert(sampleQuestion("B#1", "B"));
+        insertReviewState(first, 100);
+        jdbcTemplate.update("UPDATE review_state SET wrong_count = 1, last_result = 'WRONG' WHERE question_id = ?", first);
+        insertReviewState(fresh, 50);
+        jdbcTemplate.update("UPDATE review_state SET owner_key = 'other' WHERE question_id = ?", fresh);
+        insertReviewState(other, 50);
+
+        assertThat(repository.findDueReview("A", null, false, false, 99)).isEmpty();
+        assertThat(repository.findDueReview("A", null, false, false, 100))
+                .contains(new QuestionRepository.DueReview(1, first));
+        assertThat(repository.findDueReview(null, List.of("A"), false, true, 100))
+                .contains(new QuestionRepository.DueReview(1, first));
+        assertThat(repository.findDueReview(null, null, false, false, 100))
+                .contains(new QuestionRepository.DueReview(2, other));
+        assertThat(repository.findDueQuestions("A", false, false, 99, 10)).hasSize(2);
+    }
+
+    @Test
     void insertAndFindById() {
         Question q = sampleQuestion("java.md#Q1", "Java");
         long id = repository.insert(q);

@@ -1,7 +1,10 @@
 package com.cheatsheet.quiz.service.imports;
 
 import com.cheatsheet.quiz.common.util.QuizInput;
-
+import com.vladsch.flexmark.ast.FencedCodeBlock;
+import com.vladsch.flexmark.parser.Parser;
+import com.vladsch.flexmark.util.ast.Node;
+import com.vladsch.flexmark.util.misc.CharPredicate;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -51,13 +54,8 @@ public class MarkdownQuestionParser {
     /** Паттерн заголовка вопроса: {@code ## Q<число>[.] <текст>}. */
     private static final Pattern QUESTION_PATTERN = Pattern.compile("^##\\s+Q(\\d+)\\.?\\s*(.*)$");
 
-    /**
-     * Regex для извлечения fenced-блока: {@code ```lang ... ```}.
-     * group(1) — language-тег (может быть пустым), group(2) — тело блока.
-     * Тег больше НЕ отбрасывается: он нужен, чтобы отличить ```mermaid (диаграмма
-     * → diagram_mermaid) от обычного кода (```java/```sql/… → code_snippet).
-     */
-    private static final Pattern CODE_BLOCK_PATTERN = Pattern.compile("```([a-zA-Z]*)\\s*([\\s\\S]*?)```", Pattern.MULTILINE);
+    private static final Pattern FENCE_START = Pattern.compile("^`{3,}|^~{3,}");
+    private static final Parser MARKDOWN_PARSER = Parser.builder().build();
 
     /** Language-тег fenced-блока, обозначающий Mermaid-диаграмму. */
     private static final String MERMAID_LANG = "mermaid";
@@ -106,24 +104,22 @@ public class MarkdownQuestionParser {
 
         ParsedQuestionBuilder current = null;
         StringBuilder answer = new StringBuilder();
-        boolean insideFence = false;
+        String fence = null;
 
         for (String line : lines) {
             String trimmed = line.trim();
 
-            // Fenced-блок ``` — это контент ответа, а не структура файла: строка вида
-            // "## Q5 ..." внутри блока кода НЕ должна приниматься за новый заголовок
-            // вопроса (иначе ответ обрежется и появится спурьёзный вопрос). Сам тег
-            // открытия/закрытия остаётся частью ответа.
-            if (trimmed.startsWith("```")) {
-                insideFence = !insideFence;
-                if (current != null) {
-                    answer.append(line).append('\n');
+            // Вложенное короткое ограждение не завершает пример с исходником Markdown.
+            if (fence == null) {
+                Matcher opening = FENCE_START.matcher(trimmed);
+                if (opening.find()) {
+                    fence = opening.group();
                 }
-                continue;
+            } else if (trimmed.startsWith(fence) && StringUtils.containsOnly(trimmed, fence.charAt(0))) {
+                fence = null;
             }
 
-            if (!insideFence) {
+            if (fence == null) {
                 Matcher matcher = QUESTION_PATTERN.matcher(trimmed);
                 if (matcher.matches()) {
                     if (current != null) {
@@ -210,24 +206,29 @@ public class MarkdownQuestionParser {
             String code = input.get().code();
             return new CodeExtractionResult(code == null ? QuestionType.TEXT : QuestionType.CODE, code, null);
         }
-        if (answerMarkdown == null || answerMarkdown.isBlank()) {
+        if (answerMarkdown == null || (!answerMarkdown.contains("```") && !answerMarkdown.contains("~~~"))) {
             return new CodeExtractionResult(QuestionType.TEXT, null, null);
         }
         int minLen = appProperties.getImportSettings().getMinCodeBlockLength();
-        Matcher m = CODE_BLOCK_PATTERN.matcher(answerMarkdown);
         QuestionType type = QuestionType.TEXT;
         String codeSnippet = null;
         String diagramMermaid = null;
-        while ((codeSnippet == null || diagramMermaid == null) && m.find()) {
-            String lang = m.group(1) == null ? "" : m.group(1).trim().toLowerCase();
-            String body = m.group(2).trim();
-            if (MERMAID_LANG.equals(lang)) {
+        for (Node node : MARKDOWN_PARSER.parse(answerMarkdown).getDescendants()) {
+            if (!(node instanceof FencedCodeBlock block) || block.getClosingMarker().isEmpty()) {
+                continue;
+            }
+            String lang = block.getInfoDelimitedByAny(CharPredicate.SPACE_TAB).toString();
+            String body = StringUtils.chomp(block.getContentChars().toString());
+            if (MERMAID_LANG.equalsIgnoreCase(lang)) {
                 if (diagramMermaid == null && !body.isBlank()) {
-                    diagramMermaid = diagramPaletteNormalizer.normalize(body);
+                    diagramMermaid = diagramPaletteNormalizer.normalize(body.trim());
                 }
-            } else if (codeSnippet == null && body.length() >= minLen) {
+            } else if (codeSnippet == null && body.trim().length() >= minLen) {
                 codeSnippet = body;
                 type = QuestionType.CODE;
+            }
+            if (codeSnippet != null && diagramMermaid != null) {
+                break;
             }
         }
         return new CodeExtractionResult(type, codeSnippet, diagramMermaid);

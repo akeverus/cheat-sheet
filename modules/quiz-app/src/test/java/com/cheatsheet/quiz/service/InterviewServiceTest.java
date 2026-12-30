@@ -1,6 +1,7 @@
 package com.cheatsheet.quiz.service;
 
 import com.cheatsheet.quiz.config.app.AppProperties;
+import com.cheatsheet.quiz.domain.TopicMap;
 import com.cheatsheet.quiz.domain.AnswerOption;
 import com.cheatsheet.quiz.domain.AnswerResult;
 import com.cheatsheet.quiz.domain.InterviewFilter;
@@ -29,6 +30,8 @@ import com.cheatsheet.quiz.service.strategy.WeakTopicsSelectionStrategy;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
@@ -66,10 +69,15 @@ class InterviewServiceTest {
 
     @BeforeEach
     void setUp() {
+        interviewService = createService("sm2");
+    }
+
+    private InterviewService createService(String algorithm) {
         AppProperties props = new AppProperties();
+        props.getScheduling().setAlgorithm(algorithm);
         props.getInterview().setLearnedRepetitions(3);
         props.getInterview().setExamPenaltyQuestions(2);
-        interviewService = new InterviewService(
+        return new InterviewService(
                 questionRepository,
                 questionStatsRepository,
                 answerOptionRepository,
@@ -85,6 +93,19 @@ class InterviewServiceTest {
                 clock,
                 props
         );
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"sm2", "fsrs"})
+    void topicMapUsesOneQueryForCurrentTopicAndScheduler(String algorithm) {
+        boolean fsrs = algorithm.equals("fsrs");
+        interviewService = createService(algorithm);
+        var map = new TopicMap(List.of(TopicMap.QuestionProgress.FRESH));
+        when(questionStatsRepository.findTopicMap("java", 1_700_000_000L, 3, 120, fsrs)).thenReturn(map);
+
+        assertThat(interviewService.getTopicMap("java")).isSameAs(map);
+        verify(questionStatsRepository).findTopicMap("java", 1_700_000_000L, 3, 120, fsrs);
+        org.mockito.Mockito.verifyNoMoreInteractions(questionStatsRepository);
     }
 
     @Test
@@ -389,6 +410,9 @@ class InterviewServiceTest {
         assertThat(first.options()).allMatch(option -> option.mcqBlockIdx() == 1);
         assertThat(reloaded.options()).isEqualTo(first.options());
         assertThat(session.currentMcqBlockIdx()).isEqualTo(1);
+        session.registerUnknown(1L, "topic");
+        assertThat(session.mistakeAnswers().get(0))
+                .isEqualTo(new InterviewSession.MistakeAnswers(null, "Block 1 option 2"));
     }
 
     @Test

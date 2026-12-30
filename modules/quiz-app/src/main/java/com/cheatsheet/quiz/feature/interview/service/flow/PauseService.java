@@ -98,7 +98,14 @@ public class PauseService {
         if (session == null || session.isFinished()) {
             return;
         }
-        byte[] blob = serialize(session);
+        byte[] blob = serialize(session, true);
+        // Проверяем тем же фильтром до замены паузы и очистки HTTP-сессии.
+        if (deserialize(blob) == null) {
+            blob = serialize(session, false);
+            if (deserialize(blob) == null) {
+                throw new IllegalStateException("Не удалось сохранить прогресс в пределах лимитов паузы");
+            }
+        }
         pausedSessionRepository.save(
                 blob,
                 session.getMode(),
@@ -137,10 +144,14 @@ public class PauseService {
         pausedSessionRepository.clear();
     }
 
-    private byte[] serialize(InterviewSession session) {
+    private byte[] serialize(InterviewSession session, boolean includeAnswers) {
         try (ByteArrayOutputStream bos = new ByteArrayOutputStream();
              ObjectOutputStream oos = new ObjectOutputStream(bos)) {
-            oos.writeObject(session);
+            if (includeAnswers) {
+                oos.writeObject(session);
+            } else {
+                session.writePauseWithoutAnswers(oos);
+            }
             oos.flush();
             return bos.toByteArray();
         } catch (IOException e) {
@@ -149,6 +160,7 @@ public class PauseService {
     }
 
     private InterviewSession deserialize(byte[] blob) {
+        if (blob.length > MAX_STREAM_BYTES) return null;
         try (ObjectInputStream ois = new ObjectInputStream(new ByteArrayInputStream(blob))) {
             ois.setObjectInputFilter(SESSION_FILTER);
             Object read = ois.readObject();

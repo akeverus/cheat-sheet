@@ -1,5 +1,6 @@
 package com.cheatsheet.quiz.feature.interview.service.flow;
 
+import com.cheatsheet.quiz.common.constants.QuizConstants;
 import com.cheatsheet.quiz.domain.Difficulty;
 import com.cheatsheet.quiz.domain.InterviewSession;
 import com.cheatsheet.quiz.domain.NextActionType;
@@ -7,10 +8,10 @@ import com.cheatsheet.quiz.domain.Question;
 import com.cheatsheet.quiz.domain.SessionSummary;
 import com.cheatsheet.quiz.domain.UserExperience;
 import com.cheatsheet.quiz.feature.interview.service.progress.ExperienceService;
-import com.cheatsheet.quiz.common.constants.QuizConstants;
-import lombok.AccessLevel;
+import com.cheatsheet.quiz.feature.interview.service.topic.TopicCatalogService;
+import com.cheatsheet.quiz.persistence.QuestionRepository.DueReview;
 import com.cheatsheet.quiz.persistence.QuestionRepository;
-import com.cheatsheet.quiz.persistence.QuestionStatsRepository;
+import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
 import lombok.extern.slf4j.Slf4j;
@@ -22,6 +23,7 @@ import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * Строит {@link SessionSummary} из завершённой сессии (Builder pattern).
@@ -36,7 +38,7 @@ import java.util.Map;
 public class SessionSummaryService {
 
     private final QuestionRepository questionRepository;
-    private final QuestionStatsRepository questionStatsRepository;
+    private final TopicCatalogService topicCatalogService;
     private final ExperienceService experienceService;
     private final Clock clock;
 
@@ -59,15 +61,16 @@ public class SessionSummaryService {
                 ? Duration.between(session.getStartedAt(), completedAt)
                 : Duration.ZERO;
 
-        int dueCount = countDue(session);
+        var due = findDueReview(session, completedAt);
 
         SessionSummary.Builder builder = SessionSummary.builder()
                 .totalQuestions(session.getCorrect() + session.getWrong() + session.getUnknown())
                 .plannedQuestions(session.getTotal())
+                .mistakeAnswers(session.mistakeAnswers())
                 .correctCount(session.getCorrect())
                 .wrongCount(session.getWrong())
                 .unknownCount(session.getUnknown())
-                .dueCount(dueCount)
+                .dueCount(due.map(DueReview::count).orElse(0))
                 .duration(duration)
                 .completedAt(completedAt)
                 .mode(session.getMode());
@@ -75,7 +78,7 @@ public class SessionSummaryService {
         addTopicResultsAndWeakRecommendations(builder, topicResults);
         addMistakes(builder, mistakes);
         addFinalRecommendationIfAllGood(builder, topicResults);
-        addNextActions(builder, topicResults, mistakes, dueCount);
+        addNextActions(builder, topicResults, mistakes, due);
         builder.gamification(buildGamification(session));
 
         return builder.build();
@@ -110,20 +113,16 @@ public class SessionSummaryService {
         }
     }
 
-    /**
-     * Считает, сколько вопросов в скоупе сессии подошло к повторению по SM-2 (due).
-     * Служит headline-числом «N ждут повторения» в итогах. Ошибка запроса → 0
-     * (итоги не должны падать из-за счётчика).
-     */
-    private int countDue(InterviewSession session) {
+    private Optional<DueReview> findDueReview(InterviewSession session, Instant completedAt) {
         try {
-            long now = clock.instant().getEpochSecond();
-            long due = questionStatsRepository.countDue(
-                    session.getTopic(), session.getImportantOnly(), session.getOnlyWrong(), now);
-            return (int) Math.min(due, Integer.MAX_VALUE);
+            List<String> groupTopics = session.getTopic() == null && session.getGroup() != null
+                    ? topicCatalogService.filterAndSortTopics(questionRepository.findTopics(), session.getGroup(), false)
+                    : null;
+            return questionRepository.findDueReview(session.getTopic(), groupTopics,
+                    session.getImportantOnly(), session.getOnlyWrong(), completedAt.getEpochSecond());
         } catch (RuntimeException e) {
-            log.warn("Не удалось посчитать due для итогов сессии: {}", e.getMessage());
-            return 0;
+            log.warn("Не удалось получить повторы для итогов занятия", e);
+            return Optional.empty();
         }
     }
 
@@ -136,7 +135,7 @@ public class SessionSummaryService {
     private void addNextActions(SessionSummary.Builder builder,
                                 List<SessionSummary.TopicResult> topicResults,
                                 List<SessionSummary.MistakeDetail> mistakes,
-                                int dueCount) {
+                                Optional<DueReview> due) {
         boolean anyAnswered = topicResults.stream().anyMatch(tr -> tr.total() > 0);
 
         if (!mistakes.isEmpty()) {
@@ -157,22 +156,15 @@ public class SessionSummaryService {
             }
         }
 
-        if (dueCount > 0) {
-            builder.addNextAction(new SessionSummary.NextAction(
-                    NextActionType.REVIEW_DUE,
-                    "Ждут повторения: " + dueCount,
-                    null,
-                    dueCount));
-        }
+        due.ifPresent(review -> builder.addNextAction(new SessionSummary.NextAction(
+                NextActionType.REVIEW_DUE,
+                "Ждут повторения: " + review.count(),
+                Long.toString(review.questionId()),
+                review.count())));
 
-        // KEEP_GOING и REVIEW_DUE ведут в один и тот же тренажёр, поэтому в одном плане
-        // они не уживаются: «Ждут повторения: 42» — то же действие, но с числом и поводом,
-        // а «Отличный темп — продолжайте» рядом с ним превращается во второй пункт,
-        // который никуда больше не ведёт. Похвала при этом не теряется — её несёт строка
-        // рекомендаций «Отличный результат! Все темы выше порога».
         boolean allGood = topicResults.stream().allMatch(tr ->
                 tr.total() == 0 || tr.accuracy() >= QuizConstants.WEAK_TOPIC_THRESHOLD);
-        if (mistakes.isEmpty() && anyAnswered && allGood && dueCount == 0) {
+        if (mistakes.isEmpty() && anyAnswered && allGood && due.isEmpty()) {
             builder.addNextAction(new SessionSummary.NextAction(
                     NextActionType.KEEP_GOING,
                     "Отличный темп — продолжайте",

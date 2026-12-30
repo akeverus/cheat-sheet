@@ -1,0 +1,236 @@
+package com.cheatsheet.quiz.ui;
+
+import com.cheatsheet.quiz.common.util.TopicDisplayNames;
+import com.cheatsheet.quiz.common.util.TopicUtils;
+import com.cheatsheet.quiz.config.app.AppProperties;
+import com.cheatsheet.quiz.domain.AnswerDisplayMode;
+import com.cheatsheet.quiz.domain.AnswerOption;
+import com.cheatsheet.quiz.domain.AnswerResult;
+import com.cheatsheet.quiz.domain.InterviewMode;
+import com.cheatsheet.quiz.domain.Question;
+import com.cheatsheet.quiz.domain.ReviewResult;
+import com.cheatsheet.quiz.domain.ReviewState;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.cheatsheet.quiz.domain.InterviewSession;
+import com.cheatsheet.quiz.domain.SessionSummary;
+import com.cheatsheet.quiz.feature.interview.controller.HttpSessionStateService;
+import com.cheatsheet.quiz.feature.interview.controller.InterviewSessionExpiryListener;
+import com.cheatsheet.quiz.feature.interview.service.flow.PauseService;
+import com.cheatsheet.quiz.feature.interview.service.flow.SessionSummaryService;
+import com.cheatsheet.quiz.feature.interview.service.progress.ExperienceService;
+import com.cheatsheet.quiz.feature.interview.service.topic.TopicCatalogService;
+import com.cheatsheet.quiz.infrastructure.render.MarkdownRenderService;
+import com.cheatsheet.quiz.persistence.OwnerContext;
+import com.cheatsheet.quiz.persistence.PausedSessionRepository;
+import com.cheatsheet.quiz.persistence.QuestionRepository;
+import jakarta.servlet.http.HttpSessionEvent;
+import org.springframework.mock.web.MockHttpSession;
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
+import org.junit.jupiter.api.Test;
+import org.springframework.context.support.StaticApplicationContext;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.thymeleaf.context.WebContext;
+import org.thymeleaf.spring6.SpringTemplateEngine;
+import org.thymeleaf.spring6.expression.ThymeleafEvaluationContext;
+import org.thymeleaf.templateresolver.ClassLoaderTemplateResolver;
+import org.thymeleaf.web.servlet.JakartaServletWebApplication;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+class SessionSummaryActionsTest {
+
+    private final QuestionRepository questions = mock(QuestionRepository.class);
+    private final SessionSummaryService service = new SessionSummaryService(questions,
+            new TopicCatalogService(new AppProperties()), mock(ExperienceService.class),
+            Clock.fixed(Instant.ofEpochSecond(100), ZoneOffset.UTC));
+
+    static AnswerResult wrongAnswer(int block) {
+        var question = Question.builder().id(1L).slug("demo").topic("demo").questionText("Вопрос 1").build();
+        var selected = new AnswerOption(13 + block, 1, block == 0 ? "Вариант B" : "Вариант D",
+                false, 1, "MARKDOWN", null, 1, 1, block);
+        var correct = new AnswerOption(41 + block, 1, block == 0 ? "Вариант A" : "Вариант C",
+                true, 0, "MARKDOWN", null, 1, 1, block);
+        return new AnswerResult(question, List.of(selected, correct), selected, correct, false,
+                new ReviewState(1L, 0, 1, 2.5, 0L, ReviewResult.WRONG, 0, 1), AnswerDisplayMode.FULL);
+    }
+
+    static InterviewSession repeatedQuestion() {
+        var session = new InterviewSession(InterviewMode.EXAM, List.of(1L, 1L, 1L, 1L), "demo", false, false, false);
+        session.rememberShownOptions(1L, wrongAnswer(0).options());
+        session.registerMcqAnswer(wrongAnswer(0));
+        session.rememberShownOptions(1L, wrongAnswer(1).options());
+        session.registerUnknown(1L, "demo");
+        session.registerAnswer(true, "demo");
+        session.rememberShownOptions(1L, wrongAnswer(1).options());
+        session.registerMcqAnswer(wrongAnswer(1));
+        return session;
+    }
+
+    @Test
+    void repeatedQuestionKeepsEachBlockAfterSerializationWithoutExposingAnswersInJson() throws Exception {
+        var session = repeatedQuestion();
+        var summary = service.buildSummary(session);
+        var page = render(summary);
+        assertThat(page.select("details p").eachText()).containsExactly(
+                "Твой ответ: Вариант B", "Верный ответ: Вариант A",
+                "Твой ответ: Не знаю", "Верный ответ: Вариант C",
+                "Твой ответ: Вариант D", "Верный ответ: Вариант C");
+        assertThat(summary.getCorrectCount()).isOne();
+        assertThat(summary.getWrongCount()).isEqualTo(2);
+        assertThat(summary.getUnknownCount()).isOne();
+        var mapper = new ObjectMapper().findAndRegisterModules();
+        var restored = org.springframework.util.SerializationUtils.clone(session);
+        assertThat(restored.mistakeAnswers()).isEqualTo(session.mistakeAnswers());
+        assertThat(render(service.buildSummary(restored)).select("details p").eachText())
+                .isEqualTo(page.select("details p").eachText());
+        assertThat(mapper.valueToTree(session).toString()).isEqualTo(mapper.valueToTree(restored).toString())
+                .doesNotContain("mistakeAnswers", "Вариант");
+        assertThat(mapper.valueToTree(summary).toString())
+                .isEqualTo(mapper.valueToTree(service.buildSummary(restored)).toString())
+                .doesNotContain("mistakeAnswers", "Вариант");
+    }
+
+    @Test
+    void expiryAndSecondPauseKeepOnlyAnsweredBlocksForOriginalOwner() {
+        var blobs = new HashMap<String, byte[]>();
+        var repository = mock(PausedSessionRepository.class);
+        doAnswer(call -> blobs.put(OwnerContext.current(), call.getArgument(0)))
+                .when(repository).save(any(), any(), any(), anyInt(), anyInt(), any());
+        when(repository.findBlob()).thenAnswer(call -> Optional.ofNullable(blobs.get(OwnerContext.current())));
+        doAnswer(call -> blobs.remove(OwnerContext.current())).when(repository).clear();
+        var pauses = new PauseService(repository, Clock.systemUTC());
+        var state = mock(HttpSessionStateService.class);
+        var http = new MockHttpSession();
+        var session = new InterviewSession(InterviewMode.EXAM, List.of(1L, 1L, 1L), "demo", false, false, false);
+        session.rememberShownOptions(1L, wrongAnswer(0).options());
+        session.registerMcqAnswer(wrongAnswer(0));
+        session.rememberShownOptions(1L, wrongAnswer(1).options());
+        when(state.peekInterviewSession(http)).thenReturn(session);
+        when(state.peekOwnershipKey(http)).thenReturn("alice");
+        new InterviewSessionExpiryListener(pauses, state).sessionDestroyed(new HttpSessionEvent(http));
+
+        try {
+            assertThat(blobs).containsOnlyKeys("alice");
+            assertThat(new String(blobs.get("alice"), java.nio.charset.StandardCharsets.UTF_8))
+                    .doesNotContain("Вариант C");
+            assertThat(new ObjectMapper().findAndRegisterModules().valueToTree(session).toString())
+                    .doesNotContain("Вариант", "shownCorrect", "mistakeAnswers");
+            OwnerContext.set("bob");
+            assertThat(pauses.resume()).isEmpty();
+            OwnerContext.set("alice");
+            var resumed = pauses.resume().orElseThrow();
+            assertThat(resumed.currentMcqBlockIdx()).isOne();
+            resumed.rememberShownOptions(1L, wrongAnswer(1).options());
+            resumed.registerUnknown(1L, "demo");
+            pauses.pause(resumed);
+            var restored = pauses.resume().orElseThrow();
+            assertThat(restored.getAnswerHistory()).isEqualTo(resumed.getAnswerHistory());
+            assertThat(restored.getIndex()).isEqualTo(2);
+            assertThat(restored.getWrong()).isOne();
+            assertThat(restored.getUnknown()).isOne();
+            restored.registerAnswer(true, "demo");
+            assertThat(render(service.buildSummary(restored)).select("details p").eachText()).containsExactly(
+                    "Твой ответ: Вариант B", "Верный ответ: Вариант A",
+                    "Твой ответ: Не знаю", "Верный ответ: Вариант C");
+        } finally {
+            OwnerContext.clear();
+        }
+    }
+
+    @Test
+    void mismatchedBlockAndMissingPresentationHaveNoInventedAnswers() {
+        var session = new InterviewSession(InterviewMode.EXAM, List.of(1L, 1L), "demo", false, false, false);
+        session.rememberShownOptions(1L, wrongAnswer(0).options());
+        session.registerMcqAnswer(wrongAnswer(1));
+        session.registerUnknown(1L, "demo");
+        assertThat(session.mistakeAnswers()).isEmpty();
+        assertThat(render(service.buildSummary(session)).select("#session-mistakes details")).isEmpty();
+    }
+
+    @Test
+    void currentMistakesIncludeUnknownButExcludeAnEarlierCorrectedError() {
+        var previous = new InterviewSession(InterviewMode.TRAINING, List.of(4L, 5L), "B", false, false, false);
+        previous.registerAnswer(false, "B");
+        previous.registerAnswer(false, "B");
+        assertThat(service.buildSummary(previous).getMistakes()).hasSize(2);
+
+        var current = new InterviewSession(InterviewMode.TRAINING, List.of(5L, 6L, 7L), null, false, false, false);
+        current.registerAnswer(true, "B");
+        current.registerAnswer(false, "A");
+        current.registerUnknown(7L, "A");
+        when(questions.findDueReview(null, null, false, false, 100))
+                .thenReturn(Optional.of(new QuestionRepository.DueReview(1, 9L)));
+
+        var page = render(service.buildSummary(current));
+        var action = page.selectFirst(".next-btn");
+        assertThat(action.text()).isEqualTo("К списку ошибок (2)");
+        assertThat(action.attr("href")).isEqualTo("#session-mistakes");
+        var mistakes = page.selectFirst(action.attr("href"));
+        assertThat(mistakes.select("a").eachAttr("href")).containsExactly(
+                "/practice?questionId=6&topic=A", "/practice?questionId=7&topic=A");
+        assertThat(mistakes.select("a").eachAttr("aria-describedby")).containsExactly("mistakes-hint", "mistakes-hint");
+        assertThat(mistakes.select("#mistakes-hint").eachText())
+                .containsExactly("В новой попытке варианты ответа могут измениться.");
+        assertThat(mistakes.select("details")).isEmpty();
+        assertThat(mistakes.text()).contains("Варианты этой попытки не сохранены.", "Твой ответ: Не знаю.");
+        assertThat(mistakes.select(".summary-mistake-unknown")).hasSize(1);
+        assertThat(page.select("a[href=/practice?questionId=9]").text()).isEqualTo("К повторению на конец занятия: 1");
+        assertThat(page.select(".summary-more-link").eachAttr("href"))
+                .contains("/practice?topic=A", "/practice?questionId=9").doesNotContain("/review");
+    }
+
+    @Test
+    void reviewOpensTheScheduledQuestionEvenWhenFreshQuestionsAreAvailable() {
+        var session = new InterviewSession(InterviewMode.TRAINING, List.of(1L), "A", false, false, false);
+        session.registerAnswer(true, "A");
+        when(questions.findDueReview("A", null, false, false, 100))
+                .thenReturn(Optional.empty())
+                .thenReturn(Optional.of(new QuestionRepository.DueReview(1, 3L)));
+
+        var before = render(service.buildSummary(session));
+        assertThat(before.text()).doesNotContain("К повторению на конец занятия");
+        var after = render(service.buildSummary(session));
+        for (var page : List.of(before, after)) {
+            assertThat(page.select("a[href=/topics?state=due]").eachText()).containsExactly("Темы для повторения сейчас");
+        }
+        var action = after.selectFirst(".next-btn");
+        assertThat(action.text()).isEqualTo("К повторению на конец занятия: 1");
+        assertThat(action.attr("href")).isEqualTo("/practice?questionId=3");
+    }
+
+    private Document render(SessionSummary summary) {
+        var resolver = new ClassLoaderTemplateResolver();
+        resolver.setPrefix("templates/");
+        resolver.setSuffix(".html");
+        var engine = new SpringTemplateEngine();
+        engine.setTemplateResolver(resolver);
+        var request = new MockHttpServletRequest();
+        var web = JakartaServletWebApplication.buildApplication(request.getServletContext());
+        var context = new WebContext(web.buildExchange(request, new MockHttpServletResponse()));
+        try (var beans = new StaticApplicationContext()) {
+            beans.getBeanFactory().registerSingleton("topicUtils", new TopicUtils(new TopicDisplayNames()));
+            beans.getBeanFactory().registerSingleton("markdownRenderService", mock(MarkdownRenderService.class));
+            beans.refresh();
+            context.setVariable(ThymeleafEvaluationContext.THYMELEAF_EVALUATION_CONTEXT_CONTEXT_VARIABLE_NAME,
+                    new ThymeleafEvaluationContext(beans, null));
+            context.setVariable("summary", summary);
+            return Jsoup.parse(engine.process("session-summary",
+                    Set.of("nav.summary-actions", "section#session-mistakes"), context));
+        }
+    }
+}

@@ -44,7 +44,7 @@ class MarkdownRenderServiceTest {
         assertThat(body.select("pre code.language-kotlin")).extracting(Element::wholeText)
                 .containsExactly("val result = await()\n");
         assertThat(body.select("p").eachText()).contains("Итог примера.", "Когда применять. В обработчике.",
-                "Подводные камни. Отмена.");
+                "Подводные камни. Отмена.", "Связанные вопросы. coroutines");
         assertThat(html).isEqualTo(service.toHtml(canonical))
                 .isEqualTo(service.toOptionExplanationHtml(canonical))
                 .isEqualTo(service.toOptionExplanationHtml(stored));
@@ -73,6 +73,34 @@ class MarkdownRenderServiceTest {
     }
 
     @Test
+    void preservesNestedFencesAndWikiSyntaxInDifferentCodeSpans() {
+        String nested = "```mermaid\nA --> B[[x]]\n```\n";
+        String markdown = "````markdown\n" + nested + "````\n\n    [[indented]]\n\n``a ` [[b]]`` [[topic]]";
+
+        var body = Jsoup.parseBodyFragment(service.toHtml(markdown)).body();
+
+        assertThat(body.select("code")).extracting(Element::wholeText)
+                .containsExactly(nested, "[[indented]]\n", "a ` [[b]]");
+        assertThat(body.select(".mermaid")).isEmpty();
+        assertThat(body.expectFirst("a").attr("href")).isEqualTo("/theory?topic=topic");
+    }
+
+    @Test
+    void linksOnlyProseAndKeepsCodeAsEscapedText() {
+        String literal = "[[0]] List<T> & <script>alert(1)</script> &lt;";
+        String markdown = "См. [[topic|тема]] и `" + literal + "`.\n\n```html\n" + literal + "\n```";
+
+        var body = Jsoup.parseBodyFragment(service.toHtml(markdown)).body();
+
+        assertThat(body.select("a")).hasSize(1);
+        assertThat(body.expectFirst("a").attr("href")).isEqualTo("/theory?topic=topic");
+        assertThat(body.expectFirst("a").text()).isEqualTo("тема");
+        assertThat(body.expectFirst("p code").wholeText()).isEqualTo(literal);
+        assertThat(body.expectFirst("pre code").wholeText()).isEqualTo(literal + "\n");
+        assertThat(body.select("code *")).isEmpty();
+    }
+
+    @Test
     void rendersPlainMarkdownToHtml() {
         String html = service.toHtml("**bold** and *italic*");
 
@@ -84,7 +112,7 @@ class MarkdownRenderServiceTest {
     void rendersWikiLinkWithExplicitLabel() {
         String html = service.toHtml("Подробнее в [[java-string-interview|вопросах по Java String]].");
 
-        assertThat(html).contains("href=\"/?topic=java-string-interview\"");
+        assertThat(html).contains("href=\"/theory?topic=java-string-interview\"");
         assertThat(html).contains(">вопросах по Java String</a>");
     }
 
@@ -92,7 +120,7 @@ class MarkdownRenderServiceTest {
     void rendersBareWikiLinkWithSlugAsLabel() {
         String html = service.toHtml("См. [[java-collections-interview]].");
 
-        assertThat(html).contains("href=\"/?topic=java-collections-interview\"");
+        assertThat(html).contains("href=\"/theory?topic=java-collections-interview\"");
         assertThat(html).contains(">java-collections-interview</a>");
     }
 
@@ -503,22 +531,14 @@ class MarkdownRenderServiceTest {
     }
 
     @Test
-    void routesWikiLinksWithAnchorsToTheoryWithoutChangingCodeOrBareLinks() {
-        var body = Jsoup.parseBodyFragment(service.toHtml("""
-                [[sample/demo&tag#Q7|Правило]] [[demo]]
-                `[[demo#Q7]]`
-
-                ```java
-                [[demo#Q7]]
-                ```
-                """)).body();
-
-        assertThat(body.select("a").eachAttr("href")).containsExactly(
-                "/theory?topic=sample%2Fdemo%26tag&section=Q7", "/?topic=demo");
-        assertThat(body.select("a").first().text()).isEqualTo("Правило");
-        assertThat(body.select("a").first().attr("target")).isEqualTo("_blank");
-        assertThat(body.select("a").first().attr("rel")).isEqualTo("noopener noreferrer");
-        assertThat(body.select("code").eachText()).containsExactly("[[demo#Q7]]", "[[demo#Q7]]");
+    void routesWikiLinksToTheRequestedSection() {
+        var links = Jsoup.parseBodyFragment(service.toHtml(
+                "[[demo#Q7]] [[demo#Q7|Правило]] [[demo#Q999]] [[demo]] [[dir/name&extra#Q7]]")).select("a");
+        assertThat(links.eachAttr("href")).containsExactly("/theory?topic=demo&section=Q7",
+                "/theory?topic=demo&section=Q7", "/theory?topic=demo&section=Q999",
+                "/theory?topic=demo", "/theory?topic=dir%2Fname%26extra&section=Q7");
+        assertThat(links.eachText()).startsWith("demo#Q7", "Правило");
+        assertThat(links).allMatch(a -> a.attr("target").equals("_blank") && a.attr("rel").contains("noopener"));
     }
 
     @Test

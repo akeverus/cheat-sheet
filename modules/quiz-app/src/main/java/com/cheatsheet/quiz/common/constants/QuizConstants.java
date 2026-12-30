@@ -11,6 +11,8 @@ public class QuizConstants {
     /** Accuracy threshold (percent) below which a topic is considered weak. */
     public static final double WEAK_TOPIC_THRESHOLD = 70.0;
 
+    public static final int QUICK_REVIEW_SIZE = 5;
+
     /** Макс. длина clientAttemptId (BE-004, идемпотентность ответа). */
     public static final int CLIENT_ATTEMPT_ID_MAX_LENGTH = 64;
 

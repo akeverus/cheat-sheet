@@ -1,5 +1,6 @@
 package com.cheatsheet.quiz.service;
 
+import com.cheatsheet.quiz.domain.TopicMap;
 import com.cheatsheet.quiz.domain.Difficulty;
 import com.cheatsheet.quiz.domain.InterviewFilter;
 import com.cheatsheet.quiz.domain.InterviewMode;
@@ -149,6 +150,7 @@ class FocusTrainingPageServiceTest {
                 1L
         );
 
+        verify(facade, never()).getTopicMap(any());
         assertThat(state.current()).isEmpty();
         // KPI сайдбара — глобальные метрики, виджет «Сегодня» — границы фильтра.
         // Числитель и знаменатель у виджета обязаны быть из одной выборки, поэтому
@@ -192,6 +194,8 @@ class FocusTrainingPageServiceTest {
                 .commonMistake("common mistake")
                 .tags(List.of("java"))
                 .build());
+        var map = new TopicMap(java.util.Collections.nCopies(120, TopicMap.QuestionProgress.LEARNED), 120, 0, 1, 0);
+        when(facade.getTopicMap("java")).thenReturn(map);
         when(interviewQuestion.options()).thenReturn(List.of(
                 new AnswerOption(10L, 1L, "A", true, 0, "MARKDOWN", null),
                 new AnswerOption(11L, 1L, "B", false, 1, "MARKDOWN", null),
@@ -209,6 +213,8 @@ class FocusTrainingPageServiceTest {
         );
 
         assertThat(state.current()).contains(interviewQuestion);
+        assertThat(state.topicMap()).isSameAs(map);
+        verify(facade).getTopicMap("java");
         assertThat(state.flashcardMode()).isFalse();
         Long expected = revisionPresent ? 55L : null;
         assertThat(state.questionRevisionId()).isEqualTo(expected);

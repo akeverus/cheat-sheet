@@ -7,6 +7,7 @@ import com.cheatsheet.quiz.domain.InterviewMode;
 import com.cheatsheet.quiz.domain.InterviewSession;
 import com.cheatsheet.quiz.domain.SessionSummary;
 import com.cheatsheet.quiz.domain.StudyPhase;
+import com.cheatsheet.quiz.feature.interview.service.core.TrainingSessionService;
 import com.cheatsheet.quiz.feature.interview.service.facade.InterviewFacade;
 import com.cheatsheet.quiz.feature.interview.service.flow.SessionFlowService;
 import com.cheatsheet.quiz.feature.interview.service.flow.SessionSummaryService;
@@ -37,6 +38,8 @@ class SessionFlowServiceTest {
     SessionSummaryService sessionSummaryService;
     @Mock
     SessionSummary sessionSummary;
+    @Mock
+    TrainingSessionService trainingSessionService;
 
     SessionFlowService service;
 
@@ -46,7 +49,7 @@ class SessionFlowServiceTest {
         appProperties.getInterview().setDefaultExamCount(20);
         appProperties.getInterview().setDefaultMarathonCount(50);
         appProperties.getInterview().setMaxSessionCount(100);
-        service = new SessionFlowService(facade, sessionSummaryService, appProperties);
+        service = new SessionFlowService(facade, sessionSummaryService, appProperties, trainingSessionService);
     }
 
     @Test

@@ -80,7 +80,8 @@ class TheoryPageTest {
     }
 
     record Option(long id, String explanation) {}
-    record Result(Option correct, Option selected, List<Option> options) {}
+    record QuestionRef(long id) {}
+    record Result(Option correct, Option selected, List<Option> options, QuestionRef question) {}
 
     @Test
     void serverResultLinksOpenTheoryWithoutSubmittingTheAnswerAgain() {
@@ -94,14 +95,14 @@ class TheoryPageTest {
                 См. [[demo#Q7|Правило]].
                 """);
         var selected = new Option(37, "См. [[demo#Q7|Причина ошибки]].");
-        var doc = renderFragment("result", Set.of("details.correct-reason", "details.distractor-panel"),
+        var doc = renderFragment("result", Set.of("div.explanation-panel", "details.distractor-panel"),
                 new Context(Locale.ROOT, java.util.Map.of(
-                        "result", new Result(correct, selected, List.of(correct, selected)),
+                        "result", new Result(correct, selected, List.of(correct, selected), new QuestionRef(21)),
                         "hasDistractorAnalysis", true)));
 
-        assertThat(doc.select("details.correct-reason pre code").text()).isEqualTo("int result = 7;");
+        assertThat(doc.select("div.correct-reason pre code").text()).isEqualTo("int result = 7;");
         assertThat(doc.select(".distractor-row-mine").text()).contains("Причина ошибки");
-        var links = doc.select("details a");
+        var links = doc.select("a[href*=section]");
         assertThat(links.eachAttr("href")).containsExactly("/theory?topic=demo&section=Q7",
                 "/theory?topic=demo&section=Q7");
         assertThat(links).allMatch(link -> link.attr("target").equals("_blank")

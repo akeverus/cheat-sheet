@@ -10,6 +10,7 @@ import lombok.experimental.FieldDefaults;
 import org.springframework.stereotype.Service;
 
 import java.time.Clock;
+import java.time.Duration;
 
 /**
  * Собирает семантически разведённые {@link LearningMetrics} из двух источников:
@@ -24,11 +25,21 @@ import java.time.Clock;
 public class LearningMetricsService {
 
     private static final long SECONDS_PER_DAY = 86_400L;
+    private static final Duration REVIEW_PAUSE = Duration.ofDays(1);
 
     AttemptRepository attemptRepository;
     QuestionStatsRepository questionStatsRepository;
     AppProperties appProperties;
     Clock clock;
+
+    /** Этот срез нужен только на странице статистики. */
+    public DelayedReviews delayedReviews() {
+        var counts = attemptRepository.firstDelayedReviews(REVIEW_PAUSE.toSeconds());
+        return new DelayedReviews(REVIEW_PAUSE.toHours(), counts.total(), counts.correct(),
+                percentage(counts.correct(), counts.total()));
+    }
+
+    public record DelayedReviews(long pauseHours, long total, long correct, double accuracy) {}
 
     /**
      * Вычисляет актуальные метрики обучения (глобально по всей БД вопросов).

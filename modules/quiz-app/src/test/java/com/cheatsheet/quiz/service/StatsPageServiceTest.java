@@ -2,6 +2,7 @@ package com.cheatsheet.quiz.service;
 
 import com.cheatsheet.quiz.common.constants.QuizConstants;
 import com.cheatsheet.quiz.common.util.TopicUtils;
+import com.cheatsheet.quiz.config.app.AppProperties;
 import com.cheatsheet.quiz.domain.InterviewFilter;
 import com.cheatsheet.quiz.domain.InterviewStats;
 import com.cheatsheet.quiz.domain.TopicStats;
@@ -19,6 +20,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -60,12 +63,13 @@ class StatsPageServiceTest {
     com.cheatsheet.quiz.feature.interview.service.flow.SessionHistoryService sessionHistoryService;
 
     StatsPageService service;
+    final AppProperties properties = new AppProperties();
 
     @BeforeEach
     void setUp() {
         service = new StatsPageService(facade, questionRepository, topicCatalogService,
                 searchService, objectMapper, questionStatsRepository, learningMetricsService,
-                topicUtils, dailyActivityRepository, experienceService, sessionHistoryService);
+                topicUtils, dailyActivityRepository, experienceService, sessionHistoryService, properties);
         lenient().when(learningMetricsService.compute()).thenReturn(LearningMetrics.EMPTY);
         // Прогрессия собирается на каждом построении страницы: ступень не зависит от отбора,
         // но и не бывает пустой — «Ученик, уровень 1» это тоже ответ на «где я».
@@ -82,6 +86,24 @@ class StatsPageServiceTest {
                 .thenReturn(List.of());
         lenient().when(questionStatsRepository.findReviewForecast(org.mockito.ArgumentMatchers.anyLong(), anyInt()))
                 .thenReturn(List.of());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"sm2", "fsrs"})
+    void onlySm2UsesMaturityForSortingAndShowsMasteryBadge(String algorithm) throws Exception {
+        properties.getScheduling().setAlgorithm(algorithm);
+        var filter = InterviewFilter.builder().build();
+        var old = new TopicStats("java", 1, 1, 0, 1, 3, 1, 15);
+        var recent = new TopicStats("sql", 1, 0, 0, 0, 3, 0, 2.5);
+        when(facade.getTopicStats(filter)).thenReturn(List.of(old, recent));
+        when(objectMapper.writeValueAsString(any())).thenReturn("[]");
+
+        var state = service.build(filter, "", 20);
+        boolean fsrs = properties.getScheduling().isFsrs();
+        assertThat(state.topicTable().query().sort()).isEqualTo(fsrs ? "accuracy" : "maturity");
+        assertThat(state.topicTable().rows().get(0)).isEqualTo(fsrs ? old : recent);
+        assertThat(state.achievements().stream().anyMatch(b -> b.achievement().id().equals("badge-mastery")))
+                .isEqualTo(!fsrs);
     }
 
     @Test
@@ -108,7 +130,10 @@ class StatsPageServiceTest {
         when(questionStatsRepository.countWeakTopics(
                 List.of("java"), false, false, QuizConstants.WEAK_TOPIC_THRESHOLD)).thenReturn(3L);
 
+        var delayed = new LearningMetricsService.DelayedReviews(24, 2, 1, 50);
+        when(learningMetricsService.delayedReviews()).thenReturn(delayed);
         StatsPageService.StatsPageState state = service.build(filter, "hashmap", 20);
+        assertThat(state.delayedReviews()).isEqualTo(delayed);
 
         assertThat(state.topicStatsJson()).isEqualTo("[]");
         assertThat(state.searchQuery()).isEqualTo("hashmap");

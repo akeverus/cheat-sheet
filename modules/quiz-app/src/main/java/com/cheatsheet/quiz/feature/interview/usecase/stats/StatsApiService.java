@@ -1,6 +1,7 @@
 package com.cheatsheet.quiz.feature.interview.usecase.stats;
 
 import com.cheatsheet.quiz.feature.interview.dto.response.progress.InterviewStatsResponse;
+import com.cheatsheet.quiz.feature.interview.dto.response.progress.TopicMapResponse;
 import com.cheatsheet.quiz.feature.interview.dto.response.progress.TopicStatsResponse;
 import com.cheatsheet.quiz.api.mapper.response.StatsApiMapper;
 import com.cheatsheet.quiz.domain.InterviewFilter;
@@ -42,6 +43,10 @@ public class StatsApiService {
 
     public ResponseEntity<InterviewStatsResponse> toStatsHttpResponse(StatsCommand command) {
         return ResponseEntity.ok(buildStatsResponse(command));
+    }
+
+    public ResponseEntity<TopicMapResponse> toTopicMapHttpResponse(String topic) {
+        return ResponseEntity.ok(TopicMapResponse.from(facade.getTopicMap(topic)));
     }
 
     public ResponseEntity<List<TopicStatsResponse>> toTopicStatsHttpResponse() {

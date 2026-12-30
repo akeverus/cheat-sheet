@@ -97,10 +97,6 @@
                 </strong>
             </div>
 
-            <!--/* UX-13: опции = только марка состояния, БЕЗ inline-пояснений. «Почему»
-                 сказано один раз и ниже: лид в .explanation-panel и построчный разбор
-                 неверных в .distractor-panel. Пояснение у каждого варианта повторяло бы
-                 то же самое третий раз, рядом с текстом, который надо просто сверить. */-->
             <!--/* ИТОГ И ДЕЙСТВИЕ — СРАЗУ ПОД ВЕРДИКТОМ, А НЕ ПОД РАЗБОРОМ.
 
                  Замер страницы без JS (Chromium, экзамен, один вопрос): «Следующий
@@ -165,26 +161,20 @@
                 </div>
             </div>
 
-            <!--/* Хендофф-3, Этап 4: разбор НА ПОВЕРХНОСТИ (зеркалит JS-путь
-                 renderFeedbackHtml). «Почему это так?» — краткий лид (первый абзац);
-                 если сервер не выделил лид, как лид показываем весь answerHtml. */-->
-            <div th:if="${answerLeadHtml != null and !answerLeadHtml.isBlank()}" class="explanation-panel">
+            <div class="explanation-panel"
+                 th:with="theory=${answerLeadHtml != null and !answerLeadHtml.isBlank() ? answerLeadHtml : answerHtml},
+                          reason=${result.correct.explanation}"
+                 th:if="${!#strings.isEmpty(result.correct.explanation) or !#strings.isEmpty(answerLeadHtml) or !#strings.isEmpty(answerHtml)}">
                 <span class="explanation-eyebrow">Почему это так?</span>
-                <div class="result-lead answer markdown-content" th:utext="${answerLeadHtml}"></div>
-            </div>
-            <div th:if="${(answerLeadHtml == null or answerLeadHtml.isBlank()) and answerHtml != null and !answerHtml.isBlank()}" class="explanation-panel">
-                <span class="explanation-eyebrow">Почему это так?</span>
-                <div class="result-lead answer markdown-content" th:utext="${answerHtml}"></div>
+                <div class="correct-reason answer markdown-content" th:each="opt,it : ${result.options}"
+                     th:if="${opt.id == result.correct.id and !#strings.isEmpty(reason)}">
+                    <strong th:text="${'Правильный ответ ' + 'ABCDEFGH'.substring(it.index, it.index + 1) + '.'}"></strong>
+                    <div th:utext="${@markdownRenderService.toOptionExplanationHtml(reason)}"></div>
+                </div>
+                <div class="result-lead answer markdown-content" th:if="${!#strings.isEmpty(theory)}" th:utext="${theory}"></div>
+                <a th:href="|/theory?questionId=${result.question.id}|" target="_blank" rel="noopener noreferrer">Читать теорию в новой вкладке</a>
             </div>
 
-            <details class="explanation-panel correct-reason"
-                     th:if="${result.correct != null and result.correct.explanation != null and !result.correct.explanation.isBlank()}">
-                <summary class="explanation-eyebrow">Пояснение к правильному варианту</summary>
-                <div class="answer markdown-content" th:utext="${@markdownRenderService.toOptionExplanationHtml(result.correct.explanation)}"></div>
-            </details>
-
-            <!--/* Хендофф-3, Этап 4: distractor-анализ НА ПОВЕРХНОСТИ — компактные строки
-                 «B — неверно. <причина>» по каждому НЕверному варианту (не под «Подробнее»). */-->
             <!--/* Разбор неверных вариантов — ПОД РАСКРЫТИЕМ. Замер 390×844: панель
                  занимала 2660px из 7009 документа, то есть больше трети страницы
                  разворачивалось всегда, хотя читают её выборочно — «почему НЕ этот
@@ -195,8 +185,10 @@
                 <div class="distractor-list">
                     <div th:each="opt,it : ${result.options}"
                          th:if="${opt.explanation != null and !opt.explanation.isBlank() and opt.id != result.correct.id}"
-                         th:class="${result.selected != null and opt.id == result.selected.id ? 'distractor-row distractor-row-mine' : 'distractor-row'}">
-                        <strong class="distractor-letter" th:text="${'ABCDEFGH'.substring(it.index, it.index + 1)} + ' — неверно.'">B — неверно.</strong>
+                         th:with="mine=${result.selected != null and opt.id == result.selected.id}"
+                         class="distractor-row" th:classappend="${mine ? 'distractor-row-mine' : ''}">
+                        <strong class="distractor-letter"
+                                th:text="${(mine ? 'Твой выбор ' : '') + 'ABCDEFGH'.substring(it.index, it.index + 1) + '. Неверно.'}"></strong>
                         <div class="distractor-reason markdown-content" th:utext="${@markdownRenderService.toOptionExplanationHtml(opt.explanation)}"></div>
                     </div>
                 </div>

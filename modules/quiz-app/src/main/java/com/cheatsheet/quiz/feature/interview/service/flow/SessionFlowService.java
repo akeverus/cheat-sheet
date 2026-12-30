@@ -9,6 +9,7 @@ import com.cheatsheet.quiz.domain.InterviewMode;
 import com.cheatsheet.quiz.domain.InterviewSession;
 import com.cheatsheet.quiz.domain.SessionSummary;
 import com.cheatsheet.quiz.domain.StudyPhase;
+import com.cheatsheet.quiz.feature.interview.service.core.TrainingSessionService;
 import com.cheatsheet.quiz.feature.interview.service.facade.InterviewFacade;
 import lombok.experimental.FieldDefaults;
 import lombok.extern.slf4j.Slf4j;
@@ -30,6 +31,7 @@ public class SessionFlowService {
     InterviewFacade facade;
     SessionSummaryService sessionSummaryService;
     AppProperties appProperties;
+    TrainingSessionService trainingSessionService;
 
     /**
      * Вычисляет результат старта сессии.
@@ -43,6 +45,10 @@ public class SessionFlowService {
         log.info("session_started mode={} total={} topic={} group={}",
                 selected, total, filter.topic(), filter.group());
         return new StartFlowResult(false, session);
+    }
+
+    public StartFlowResult startDueReview() {
+        return new StartFlowResult(false, trainingSessionService.startDueReview());
     }
 
     /**

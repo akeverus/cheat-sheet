@@ -36,22 +36,24 @@ function noticeHost() {
       || document.querySelector('[data-notice-host="shell"]');
 }
 
-export function setInlineAlert(message, kind = 'error') {
+export function setInlineAlert(message, kind = 'error', { scroll = true } = {}) {
   const host = noticeHost();
   if (!host) return;
   const success = kind === 'success';
   host.setAttribute('role', success ? 'status' : 'alert');
   host.setAttribute('aria-live', success ? 'polite' : 'assertive');
-  host.textContent = message;
   host.classList.remove('hidden');
   host.classList.toggle('notice-success', success);
   // Слот приезжает и с классом, и с атрибутом `hidden`: без JS он не должен
   // занимать место даже до загрузки скинов. Снимать надо оба.
   host.removeAttribute('hidden');
+  host.textContent = message;
+  if (!scroll) return host;
   const r = host.getBoundingClientRect();
   if (r.top < 0 || r.bottom > window.innerHeight) {
     host.scrollIntoView({ behavior: motionReduced() ? 'auto' : 'smooth', block: 'center' });
   }
+  return host;
 }
 
 export function clearInlineAlert() {

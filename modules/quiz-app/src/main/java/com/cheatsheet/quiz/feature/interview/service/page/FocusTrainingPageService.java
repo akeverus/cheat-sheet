@@ -48,12 +48,6 @@ import java.util.Optional;
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
 public class FocusTrainingPageService {
 
-    /**
-     * Потолок клеток карты темы. Самая крупная тема банка — 60 вопросов, но потолок
-     * нужен не ради неё, а ради будущего: карта это ориентир, а не список, и сетка
-     * из сотен клеток перестаёт читаться раньше, чем становится полезной.
-     */
-    private static final int TOPIC_MAP_LIMIT = 120;
     InterviewFacade facade;
     QuestionRepository questionRepository;
     QuestionRevisionRepository questionRevisionRepository;
@@ -135,10 +129,10 @@ public class FocusTrainingPageService {
         if (current.isPresent()) {
             InterviewQuestion question = current.get();
             contentBlocks = contentBlockMapper.toContentBlocks(question.question());
-            var visibleQuestion = ContentBlockMapper.forDisplay(question.question());
-            if (visibleQuestion.diagramMermaid() != null && !visibleQuestion.diagramMermaid().isBlank()) {
-                diagram = visibleQuestion.diagramMermaid();
-            }
+            diagram = contentBlocks.stream()
+                    .filter(block -> block.type().rendersAsMermaid())
+                    .map(ContentBlock::body)
+                    .findFirst().orElse(null);
             // studyAnswerHtml нужен также для client-side reveal флешкарты вне
             // FLASHCARD-сессии (browse по /?topic=X или вопрос без вариантов):
             // там серверный POST /flashcard-reveal не сработает (нет сессии), и
@@ -176,14 +170,8 @@ public class FocusTrainingPageService {
             }
         }
 
-        // Карта темы — один запрос и только когда вопрос есть. На экране без вопроса
-        // (пустая выборка, конец сессии) карта не нужна: ей нечего описывать.
         TopicMap topicMap = current
-                .map(q -> new TopicMap(questionStatsRepository.findTopicQuestionStates(
-                        q.question().topic(),
-                        clock.instant().getEpochSecond(),
-                        appProperties.getInterview().getLearnedRepetitions(),
-                        TOPIC_MAP_LIMIT)))
+                .map(q -> facade.getTopicMap(q.question().topic()))
                 .orElse(TopicMap.EMPTY);
 
         // Заметка к вопросу — ОДИН запрос и только когда вопрос есть. Читается всегда,

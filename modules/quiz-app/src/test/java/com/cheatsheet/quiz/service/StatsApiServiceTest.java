@@ -1,12 +1,14 @@
 package com.cheatsheet.quiz.service;
 
 import com.cheatsheet.quiz.feature.interview.dto.response.progress.InterviewStatsResponse;
+import com.cheatsheet.quiz.feature.interview.dto.response.progress.TopicMapResponse;
 import com.cheatsheet.quiz.feature.interview.dto.response.progress.TopicStatsResponse;
 import com.cheatsheet.quiz.api.mapper.response.StatsApiMapper;
 import com.cheatsheet.quiz.feature.interview.service.facade.InterviewFacade;
 import com.cheatsheet.quiz.feature.interview.usecase.stats.StatsApiService;
 import com.cheatsheet.quiz.domain.InterviewFilter;
 import com.cheatsheet.quiz.domain.InterviewStats;
+import com.cheatsheet.quiz.domain.TopicMap;
 import com.cheatsheet.quiz.domain.TopicStats;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -36,6 +38,15 @@ class StatsApiServiceTest {
     @BeforeEach
     void setUp() {
         service = new StatsApiService(facade, statsApiMapper);
+    }
+
+    @Test
+    void topicMapResponseIncludesFullCountsAndOnlyVisibleCells() {
+        var map = new TopicMap(List.of(TopicMap.QuestionProgress.IN_PROGRESS), 1, 2, 3, 1);
+        when(facade.getTopicMap("java")).thenReturn(map);
+
+        var response = service.toTopicMapHttpResponse("java");
+        assertThat(response.getBody()).isEqualTo(new TopicMapResponse(map.cells(), 7, 1, 2, 3, 1, true));
     }
 
     @Test

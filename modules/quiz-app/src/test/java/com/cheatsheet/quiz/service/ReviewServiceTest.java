@@ -124,6 +124,24 @@ class ReviewServiceTest {
     }
 
     @Test
+    void fsrsErrorLeavesPreviouslyMasteredSm2CounterUnchanged() {
+        useFsrsAlgorithm();
+        var previous = new ReviewState(22L, 3, 6, 2.5, 1_700_000_000L, ReviewResult.CORRECT, 3, 0);
+        when(reviewStateRepository.findByQuestionId(22L)).thenReturn(Optional.of(previous));
+        when(reviewStateRepository.findFsrsState(22L)).thenReturn(Optional.of(
+                new FsrsState(22L, 4.0, 5.0, 0, FsrsService.ALGO_VERSION, 1_700_000_000L)));
+        when(fsrsService.schedule(any(), eq(FsrsRating.AGAIN), anyLong())).thenReturn(FsrsService.Result.builder()
+                .stability(0.5).difficulty(7.0).lapses(1).intervalDays(1)
+                .nextReviewAt(1_800_086_400L).lastReviewedAt(1_800_000_000L).build());
+
+        var result = reviewService.applyAnswer(sampleQuestion(22L), false, null);
+
+        assertThat(result.repetitions()).isEqualTo(3);
+        assertThat(result.wrongCount()).isEqualTo(1);
+        verify(reviewStateRepository, never()).update(any());
+    }
+
+    @Test
     void applyUnknownWithFsrsUsesAgainRatingAndUnknownResult() {
         useFsrsAlgorithm();
         Question question = sampleQuestion(21L);

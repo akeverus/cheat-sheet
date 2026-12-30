@@ -310,6 +310,11 @@ html[data-design] .diagram-source-summary {
 html[data-design] .diagram-source-summary::-webkit-details-marker { display: none; }
 html[data-design] .diagram-source-summary:hover { color: var(--color-text-secondary); }
 html[data-design] .diagram-source {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  white-space: pre;
+  overscroll-behavior-x: contain;
   margin: 0;
   padding: var(--space-3) var(--space-4);
   overflow-x: auto;

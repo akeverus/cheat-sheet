@@ -3,6 +3,7 @@ export const API = Object.freeze({
   ANSWER: '/api/answer',
   NEXT: '/api/next',
   STATS: '/api/stats',
+  TOPIC_MAP: '/api/topic-map',
   TOPIC_STATS: '/api/topic-stats',
   CONFIDENCE: '/api/confidence',
   FAVORITE: '/api/favorite',

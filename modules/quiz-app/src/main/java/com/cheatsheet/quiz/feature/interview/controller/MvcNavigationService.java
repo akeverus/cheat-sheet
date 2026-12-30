@@ -1,6 +1,11 @@
 package com.cheatsheet.quiz.feature.interview.controller;
 
+import com.cheatsheet.quiz.domain.InterviewFilter;
 import org.springframework.stereotype.Component;
+import org.springframework.web.util.UriComponentsBuilder;
+import org.springframework.web.util.UriUtils;
+
+import java.nio.charset.StandardCharsets;
 
 /**
  * Централизованный provider маршрутов и view-имен для MVC flow.
@@ -16,6 +21,33 @@ public class MvcNavigationService {
      */
     public String focusRedirect() {
         return "redirect:/practice";
+    }
+
+    /** В свободной тренировке фильтры хранятся в URL, поскольку сессии с очередью нет. */
+    public String trainingRedirect(InterviewFilter filter, Boolean weakTopics) {
+        var uri = UriComponentsBuilder.fromPath("/practice");
+        if (filter.topic() != null) {
+            uri.queryParam("topic", UriUtils.encode(filter.topic(), StandardCharsets.UTF_8));
+        }
+        if (filter.group() != null) {
+            uri.queryParam("group", UriUtils.encode(filter.group(), StandardCharsets.UTF_8));
+        }
+        if (Boolean.TRUE.equals(filter.importantOnly())) {
+            uri.queryParam("important", true);
+        }
+        if (Boolean.TRUE.equals(filter.onlyWrong())) {
+            uri.queryParam("onlyWrong", true);
+        }
+        if (filter.isShuffled()) {
+            uri.queryParam("shuffle", true);
+        }
+        if (Boolean.TRUE.equals(weakTopics)) {
+            uri.queryParam("weakTopics", true);
+        }
+        if (!filter.isOrdered()) {
+            uri.queryParam("ordered", false);
+        }
+        return "redirect:" + uri.build(true).toUriString();
     }
 
     /**

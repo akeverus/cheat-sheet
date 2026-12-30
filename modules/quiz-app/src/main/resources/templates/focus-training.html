@@ -17,7 +17,8 @@
      странице «Сейчас нет вопросов» — вкладка называла вопросом то, чего нет.
      Сессия без текущего вопроса и браузинг без вопроса говорят титулом то же,
      что их h1: «Сейчас нет вопросов». */-->
-<head th:replace="~{fragments/head :: head(title=${interviewSession != null and current != null and interviewSession.getTotal() > 0} ? ('Вопрос ' + (${interviewSession.getIndex() + 1}) + ' из ' + ${interviewSession.getTotal()} + ' — ' + (${focusModeChipText != null} ? ${focusModeChipText} : 'Тренировка') + ' — Подготовка к собеседованию') : (${reviewMode != null and reviewMode} ? 'Разбор ошибок — Подготовка к собеседованию' : (${current != null} ? (${#strings.abbreviate(#strings.replace(current.question.questionText,'`',''),80)} + ' — Подготовка к собеседованию') : (${interviewSession != null and interviewSession.finished} ? 'Сессия завершена — Подготовка к собеседованию' : 'Сейчас нет вопросов — Подготовка к собеседованию'))), includeMermaid=${needsMermaid == true}, includeChart=false, includeHighlight=true, page='focus')}"></head>
+<head th:replace="~{fragments/head :: head(title=${interviewSession != null and current != null and interviewSession.getTotal() > 0} ? ('Вопрос ' + (${interviewSession.getIndex() + 1}) + ' из ' + ${interviewSession.getTotal()} + ' — ' + (${focusModeChipText != null} ? ${focusModeChipText} : 'Тренировка') + ' — Подготовка к собеседованию') : (${reviewMode != null and reviewMode} ?
+        (${current != null} ? (${@markdownRenderService.toPlainText(current.question.questionText)} + ' · Разбор ошибок') : 'Разбор ошибок — Подготовка к собеседованию') : (${current != null} ? (${#strings.abbreviate(#strings.replace(current.question.questionText,'`',''),80)} + ' — Подготовка к собеседованию') : (${interviewSession != null and interviewSession.finished} ? 'Сессия завершена — Подготовка к собеседованию' : 'Сейчас нет вопросов — Подготовка к собеседованию'))), includeMermaid=${needsMermaid == true}, includeChart=false, includeHighlight=true, page='focus')}"></head>
 <!--/* data-session-mode стоит на <body>, а не на .app: у режима есть КОМПОЗИЦИЯ,
      а токены композиции (--focus-main-measure и сумма полосы --focus-measure)
      объявлены на .focus-page. Пока атрибут висел на потомке, переопределить
@@ -32,7 +33,8 @@
     <div class="shell-main">
         <th:block th:replace="~{fragments/shell-head :: shell-head}"></th:block>
 
-<main id="main-content" class="ed-page" tabindex="-1">
+<main id="main-content" class="ed-page" tabindex="-1"
+      th:attr="aria-labelledby=${reviewMode == true and current != null ? 'focus-question' : null}">
     <!--/* FLOW-01b: resume-баннер приостановленной сессии. Показывается только когда
          активной сессии нет (pausedInfo не-null задаётся сервером лишь при interviewSession==null).
          «Продолжить» → POST /resume восстанавливает сессию из БД в HTTP-сессию. */-->
@@ -320,7 +322,7 @@
              вопрос «почему следующий показ через N дней». Раньше на mobile её
              и так скрывали медиазапросом (pages-focus.css, BASE-01) — то же
              решение, доведённое до конца, а не спрятанное по ширине. */-->
-        <h1 class="focus-question" th:utext="${@markdownRenderService.toInlineHtml(current.question.questionText)}">Вопрос</h1>
+        <h1 class="focus-question" id="focus-question" th:utext="${@markdownRenderService.toInlineHtml(current.question.questionText)}">Вопрос</h1>
 
         <th:block th:unless="${studyLearnPhase}"
                   th:with="inputTable=${@markdownRenderService.quizInputTable(current.question.answerMarkdown)}">
@@ -727,6 +729,27 @@
             <input type="hidden" name="weakTopics" th:if="${weakTopics}" value="true">
             <input type="hidden" name="ordered" th:value="${filter == null or filter.ordered != false}">
 
+            <div class="prediction-mode" th:if="${codeBlock != null}" data-mode-key="quiz.predictResult" hidden>
+                <!--/* До загрузки модулей не показываем подсказки к следующему вопросу.
+                     Если инициализация не удалась, возвращаем обычную форму. */-->
+                <script th:attr="nonce=${cspNonce}">
+                    try {
+                        const panel = document.currentScript.parentElement;
+                        if (sessionStorage.getItem(panel.dataset.modeKey) === '1') {
+                            panel.classList.add('prediction-pending');
+                            setTimeout(() => panel.classList.remove('prediction-pending'), 3000);
+                        }
+                    } catch { /* Хранилище недоступно. */ }
+                </script>
+                <label>
+                    <input type="checkbox" id="prediction-mode" autocomplete="off" aria-describedby="prediction-hint">
+                    Сначала предскажи результат
+                </label>
+                <p class="muted tiny" id="prediction-hint">Скрывать варианты в заданиях с кодом до нажатия кнопки. Только в этой вкладке.</p>
+                <button type="button" class="primary-btn" id="prediction-reveal"
+                        aria-controls="interview-options" hidden>Показать варианты</button>
+            </div>
+
             <!--/* Подсказка потока стоит вплотную к тому, что объясняет. Раньше она
                  жила в шапке вопроса — за ~300px и целый заголовок до первого
                  варианта, то есть инструкция «выбери один вариант» читалась раньше,
@@ -747,10 +770,10 @@
             <p class="zone-hint visually-hidden" id="options-flow-hint"
                th:text="${focusModeHintText}">Выбери один вариант. Проверка и разбор идут по шагам.</p>
 
-            <div class="options workspace-surface" id="interview-options" role="radiogroup" aria-label="Варианты ответа" aria-describedby="options-flow-hint">
+            <div class="options workspace-surface" id="interview-options" role="radiogroup" aria-label="Варианты ответа"
+                 th:attr="aria-labelledby=${reviewMode == true ? 'focus-question' : null}" aria-describedby="options-flow-hint">
                 <label th:each="opt, iterStat : ${current.options}"
-                       th:data-option-id="${opt.id}"
-                       th:aria-label="${'Вариант ' + (iterStat.index + 1) + ': ' + @markdownRenderService.toPlainText(opt.optionText)}">
+                       th:data-option-id="${opt.id}">
                     <!--/* aria-invalid="false" ОБЯЗАТЕЛЕН: с `required` невыбранный
                          radio нативно матчит :invalid (valueMissing) сразу при загрузке,
                          и Chromium экспонирует это в a11y-дерево как invalid=true на ВСЕХ
@@ -763,6 +786,7 @@
                          :valid, так что статический false корректен на всех стадиях. */-->
                     <input type="radio"
                            name="optionId"
+                           th:aria-label="${'Вариант ' + (iterStat.index + 1) + ': ' + @markdownRenderService.toPlainText(opt.optionText)}"
                            th:value="${opt.id}"
                            aria-invalid="false"
                            required>
@@ -848,7 +872,10 @@
                  (.disclosure-summary). */-->
             <section class="topic-brief"
                      th:if="${current.question.topic != null and !current.question.topic.isBlank()
-                              and @topicUtils.description(current.question.topic) != null}"
+                              and (@topicUtils.description(current.question.topic) != null
+                                   or (topicMap != null and topicMap.total() > 0))}"
+                     th:with="fsrs=${@appProperties.scheduling.fsrs}"
+                     th:attr="data-map-topic=${current.question.topic},data-map-metric=${fsrs ? 'coverage' : 'mastery'}"
                      aria-labelledby="topic-brief-title">
                 <details class="topic-brief-disclosure stack-quiet">
                 <!--/* Заголовок называет РОЛЬ блока, а не тему: название темы уже стоит
@@ -859,40 +886,27 @@
                     <h2 class="topic-brief-title" id="topic-brief-title">О теме</h2>
                     <span class="muted tiny topic-brief-summary-count"
                           th:if="${topicMap != null and topicMap.total() > 0}"
-                          th:text="${topicMap.learned() + ' из ' + topicMap.total() + ' освоено'}">0 из 0 освоено</span>
+                          th:text="${fsrs ? 'Охват ' + (topicMap.total() - topicMap.fresh()) + ' из ' + topicMap.total()
+                                         : topicMap.learned() + ' из ' + topicMap.total() + ' освоено'}">0 из 0 освоено</span>
                 </summary>
-                <p class="topic-brief-text" th:text="${@topicUtils.description(current.question.topic)}">Описание темы</p>
-                <!--/* КАРТА ТЕМЫ. Замер нижней пустоты первого экрана (Chromium и WebKit):
-                     1440×900 — 68px (8%), 1512×982 — 150px (15%), 1920×1200 — 434px (36%),
-                     2560×1440 — 674px (47%). На больших экранах почти половина окна не занята
-                     ничем — §37 брифа.
-
-                     Карта отвечает на «где я внутри этой темы» формой: клетка на каждый вопрос
-                     темы, закрытые видно сразу. Подпись рядом говорит то же прозой — цвет не
-                     может быть единственным носителем смысла (WCAG 1.4.1), поэтому состояния
-                     названы словами и числами, а сама сетка помечена aria-hidden: скринридеру
-                     сто одинаковых «элементов списка» не сообщают ничего, что не сказано в
-                     подписи.
-
-                     Данные — ОДИН запрос по текущей теме (findTopicQuestionStates), а не полный
-                     обход банка: findTopicStats читает 321 тему, и звать его на каждом вопросе
-                     значило бы платить за весь банк ради одной строки.
-
-                     Клетки не кликабельны и не подписаны: это ориентир, а не оглавление —
-                     подписи вопросов рядом с вопросом подсказывали бы ответ. */-->
+                <p class="topic-brief-text" th:if="${@topicUtils.description(current.question.topic) != null}"
+                   th:text="${@topicUtils.description(current.question.topic)}">Описание темы</p>
+                <!--/* Только сетка ограничена по размеру. Числа относятся ко всей теме. */-->
                 <div class="topic-map" th:if="${topicMap != null and topicMap.total() > 0}">
+                    <p class="topic-map-limit muted tiny" th:hidden="${!topicMap.truncated()}">
+                        На карте показаны первые <span data-map-count="shown" th:text="${topicMap.cells().size()}">120</span> вопросов.
+                        Итоги по всей теме.
+                    </p>
                     <ul class="topic-map-grid" aria-hidden="true">
                         <li th:each="state : ${topicMap.cells()}"
                             th:class="'topic-map-cell topic-map-cell--' + ${#strings.toLowerCase(state.name())}"></li>
                     </ul>
                     <p class="topic-map-legend">
-                        <span th:text="${topicMap.learned()} + ' освоено'">0 освоено</span>
-                        <span class="topic-map-sep" aria-hidden="true">·</span>
-                        <span th:text="${topicMap.due()} + ' к повторению'">0 к повторению</span>
-                        <span class="topic-map-sep" aria-hidden="true">·</span>
-                        <span th:text="${topicMap.fresh()} + ' не начато'">0 не начато</span>
-                        <span class="topic-map-sep" aria-hidden="true">·</span>
-                        <span th:text="${'всего ' + topicMap.total()}">всего 0</span>
+                        <span th:unless="${fsrs}">Освоено <span data-map-count="learned" th:text="${topicMap.learned()}">0</span></span>
+                        <span>В работе <span data-map-count="inProgress" th:text="${topicMap.inProgress()}">0</span></span>
+                        <span>К повторению <span data-map-count="due" th:text="${topicMap.due()}">0</span></span>
+                        <span>Не начато <span data-map-count="fresh" th:text="${topicMap.fresh()}">0</span></span>
+                        <span>Всего <span data-map-count="total" th:text="${topicMap.total()}">0</span></span>
                     </p>
                 </div>
                 </details>

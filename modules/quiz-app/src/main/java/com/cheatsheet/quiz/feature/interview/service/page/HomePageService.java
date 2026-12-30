@@ -2,6 +2,7 @@ package com.cheatsheet.quiz.feature.interview.service.page;
 
 import com.cheatsheet.quiz.common.constants.QuizConstants;
 import com.cheatsheet.quiz.common.util.TopicUtils;
+import com.cheatsheet.quiz.config.app.AppProperties;
 import com.cheatsheet.quiz.domain.InterviewSession;
 import com.cheatsheet.quiz.domain.InterviewMode;
 import com.cheatsheet.quiz.domain.InterviewStats;
@@ -47,6 +48,7 @@ public class HomePageService {
     QuestionStatsRepository questionStatsRepository;
     BookmarkService bookmarkService;
     TopicUtils topicUtils;
+    AppProperties appProperties;
 
     /**
      * Собирает state хаба по активной HTTP-сессии и (опционально) паузе в БД.
@@ -132,8 +134,9 @@ public class HomePageService {
                     new HomeSession(pausedInfo.mode(), sessionTopic(pausedInfo.topic()),
                             pausedInfo.answered(), pausedInfo.total()));
         } else if (due > 0) {
-            primary = new HomeAction(HomeAction.Type.REVIEW_DUE,
-                    "Повторить", "/practice", (int) Math.min(due, Integer.MAX_VALUE));
+            int count = (int) Math.min(due, Math.min(QuizConstants.QUICK_REVIEW_SIZE,
+                    appProperties.getInterview().getMaxSessionCount()));
+            primary = new HomeAction(HomeAction.Type.REVIEW_DUE, "Повторить", "/review/due", count);
         } else if (wrong > 0) {
             primary = new HomeAction(HomeAction.Type.REVIEW_WRONG,
                     "Разобрать ошибки", "/practice?onlyWrong=true&ordered=true",
@@ -229,8 +232,7 @@ public class HomePageService {
     /**
      * CTA хаба: тип, подпись, адрес и счётчик (0 — без числа).
      *
-     * <p>{@link Type#RESUME_PAUSED} — POST {@code /resume}; шаблон рисует форму,
-     * а не ссылку. Остальные типы — обычный GET.</p>
+     * <p>Возобновление и короткое повторение отправляются формой. Остальные действия открывают ссылки.</p>
      */
     public record HomeAction(Type type, String label, String href, int count, HomeSession session) {
         public HomeAction(Type type, String label, String href, int count) {
@@ -239,7 +241,7 @@ public class HomePageService {
 
         public String guidance() {
             return switch (type) {
-                case REVIEW_DUE -> "Подошло время повторить знакомые вопросы. Иди в своём темпе.";
+                case REVIEW_DUE -> "Вспомни ответ, сверься со шпаргалкой и оцени себя.";
                 case START_BUILD -> "Выбери тему и способ проверки. Параметры можно настроить перед началом.";
                 default -> "";
             };
@@ -255,9 +257,8 @@ public class HomePageService {
             KEEP_GOING
         }
 
-        /** Нужно ли слать POST (пауза), а не GET. */
         public boolean post() {
-            return type == Type.RESUME_PAUSED;
+            return type == Type.RESUME_PAUSED || type == Type.REVIEW_DUE;
         }
     }
 }

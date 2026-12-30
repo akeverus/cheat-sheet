@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ru" data-design="true" data-js="true">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Сначала предскажи результат</title>
+<link rel="stylesheet" href="../../modules/quiz-app/src/main/resources/static/css/tokens.css">
+<link rel="stylesheet" href="../../modules/quiz-app/src/main/resources/static/css/base.css">
+<link rel="stylesheet" href="../../modules/quiz-app/src/main/resources/static/css/components-controls.css">
+<link rel="stylesheet" href="../../modules/quiz-app/src/main/resources/static/css/components-prose.css">
+<link rel="stylesheet" href="../../modules/quiz-app/src/main/resources/static/css/components-code-highlight.css">
+<link rel="stylesheet" href="../../modules/quiz-app/src/main/resources/static/css/components-icons.css">
+<link rel="stylesheet" href="prediction.css">
+<body class="focus-page">
+<svg hidden><symbol id="copy" viewBox="0 0 24 24"><path d="M9 9h11v12H9zM15 6V3H4v12h2" fill="none" stroke="currentColor" stroke-width="2"/></symbol></svg>
+<main>
+  <header>
+    <strong>Python · Потоки</strong>
+    <label><input id="ordinary" type="checkbox"> Обычный режим</label>
+  </header>
+  <h1 tabindex="-1">Сначала предскажи результат</h1>
+  <p id="progress"></p>
+  <p id="task"></p>
+  <div class="question-code-wrap is-code-wrap" data-content-type="CODE">
+    <div class="code-toolbar-actions">
+      <button class="secondary-btn" data-code-action="wrap" aria-pressed="true">Перенос</button>
+      <button class="secondary-btn" data-code-action="copy">Копировать</button>
+    </div>
+    <div class="code-viewport"><pre class="question-code"><code class="language-python"></code></pre></div>
+  </div>
+  <button id="reveal" class="primary-btn" aria-controls="choices">Показать варианты</button>
+  <form id="choices" hidden autocomplete="off">
+    <fieldset>
+      <legend>Что может появиться на экране при разных запусках?</legend>
+      <label><input type="radio" name="answer" value="before" required> Только <code>[[0]]</code></label>
+      <label><input type="radio" name="answer" value="after"> Только <code>&lt;A &amp; B&gt;</code></label>
+      <label><input type="radio" name="answer" value="both"> Любая из двух строк</label>
+    </fieldset>
+    <button class="primary-btn" disabled>Проверить ответ</button>
+  </form>
+  <section hidden>
+    <h2 tabindex="-1"></h2>
+    <p id="reason"></p>
+    <details class="markdown-content">
+      <summary>Сверить с кодом</summary>
+      <pre><code class="language-python"></code></pre>
+    </details>
+    <button id="next" class="primary-btn"></button>
+  </section>
+</main>
+<script src="../../modules/quiz-app/src/main/resources/static/vendor/hljs/highlight.min.js"></script>
+<script type="module" src="prediction.js"></script>
+</body>
+</html>

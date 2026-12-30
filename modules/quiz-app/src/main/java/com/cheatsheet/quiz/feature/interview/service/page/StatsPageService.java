@@ -4,6 +4,8 @@ import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import com.cheatsheet.quiz.common.constants.QuizConstants;
 import com.cheatsheet.quiz.common.util.TopicUtils;
+import com.cheatsheet.quiz.config.app.AppProperties;
+import com.cheatsheet.quiz.domain.Achievement;
 import com.cheatsheet.quiz.domain.InterviewFilter;
 import com.cheatsheet.quiz.domain.InterviewStats;
 import com.cheatsheet.quiz.domain.LearningMetrics;
@@ -73,6 +75,7 @@ public class StatsPageService {
     DailyActivityRepository dailyActivityRepository;
     ExperienceService experienceService;
     com.cheatsheet.quiz.feature.interview.service.flow.SessionHistoryService sessionHistoryService;
+    AppProperties appProperties;
 
     /**
      * Строит state страницы статистики по фильтру и поисковому запросу.
@@ -122,6 +125,12 @@ public class StatsPageService {
         List<AccuracyTrendDay> accuracyTrend = buildAccuracyTrend(
                 dailyActivityRepository.findRecentDays(ACCURACY_TREND_DAYS));
         String accuracyTrendJson = writeJsonForHtml(accuracyTrend, "stats_page_accuracy_trend_json_failed");
+        var achievements = Achievement.evaluate(metrics, progression);
+        if (appProperties.getScheduling().isFsrs()) {
+            achievements = achievements.stream()
+                    .filter(badge -> !"badge-mastery".equals(badge.achievement().id()))
+                    .toList();
+        }
         return new StatsPageState(
                 stats,
                 topics,
@@ -136,6 +145,7 @@ public class StatsPageService {
                 coverageGaps,
                 forecast,
                 metrics,
+                learningMetricsService.delayedReviews(),
                 difficultyDistribution,
                 difficultyJson,
                 MetricDefinitions.catalog(),
@@ -173,7 +183,7 @@ public class StatsPageService {
                 // банка. Фильтровать её значило бы прятать занятия, которые были.
                 sessionHistoryService.recent(),
                 // Ни одного нового запроса: и метрики, и прогрессия уже посчитаны выше.
-                com.cheatsheet.quiz.domain.Achievement.evaluate(metrics, progression)
+                achievements
         );
     }
 
@@ -208,6 +218,9 @@ public class StatsPageService {
     private TopicTableView buildTopicTable(List<TopicStats> topicStats, TopicTableQuery query,
                                            InterviewFilter filter, String searchQuery) {
         TopicTableQuery request = (query == null ? TopicTableQuery.empty() : query).normalized();
+        if (appProperties.getScheduling().isFsrs() && TopicTableQuery.SORT_MATURITY.equals(request.sort())) {
+            request = new TopicTableQuery(TopicTableQuery.SORT_ACCURACY, request.dir(), request.all());
+        }
         List<TopicStats> sorted = new ArrayList<>(topicStats);
         sorted.sort(comparator(request));
         int total = sorted.size();
@@ -479,6 +492,7 @@ public class StatsPageService {
             List<QuestionStatsRepository.TopicCoverage> coverageGaps,
             List<QuestionStatsRepository.ForecastDay> reviewForecast,
             LearningMetrics metrics,
+            LearningMetricsService.DelayedReviews delayedReviews,
             List<DifficultySlice> difficultyDistribution,
             String difficultyJson,
             Map<String, MetricDefinitions.Definition> metricDefinitions,
@@ -514,7 +528,7 @@ public class StatsPageService {
                               List<TopicStats> topicStats, String topicStatsJson) {
             this(stats, topics, groups, selectedGroup, filter, searchQuery, searchResults,
                     topicStats, TopicTableView.of(topicStats), topicStatsJson,
-                    List.of(), List.of(), LearningMetrics.EMPTY,
+                    List.of(), List.of(), LearningMetrics.EMPTY, null,
                     List.of(), "[]", MetricDefinitions.catalog(), null, 0L,
                     List.of(), List.of(), "[]", List.of(),
                     Progression.of(com.cheatsheet.quiz.domain.UserExperience.EMPTY, 0), List.of(),
@@ -674,15 +688,22 @@ public class StatsPageService {
          * а не про размер, и её носят ещё 16 узлов.</p>
          */
         public List<Column> columns() {
-            return List.of(
-                    column(TopicTableQuery.SORT_NAME, "Тема", "topic-col-name", null),
-                    column(TopicTableQuery.SORT_TOTAL, "Всего", "topic-col-total text-center", null),
-                    column(null, "Прогресс", "topic-col-progress", null),
-                    column(TopicTableQuery.SORT_ACCURACY, "Точность", "topic-col-accuracy text-center",
-                            "Доля верных ответов среди отвеченных (не из всех вопросов темы)"),
-                    column(TopicTableQuery.SORT_MATURITY, "Зрелость", "topic-col-maturity text-center",
-                            "Среднее ease×interval — показатель глубины запоминания"),
-                    column(null, "Действие", "topic-col-actions", null));
+            return columns(false);
+        }
+
+        public List<Column> columns(boolean fsrs) {
+            List<Column> columns = new ArrayList<>();
+            columns.add(column(TopicTableQuery.SORT_NAME, "Тема", "topic-col-name", null));
+            columns.add(column(TopicTableQuery.SORT_TOTAL, "Всего", "topic-col-total text-center", null));
+            columns.add(column(null, fsrs ? "Охват" : "Прогресс", "topic-col-progress", null));
+            columns.add(column(TopicTableQuery.SORT_ACCURACY, "Точность", "topic-col-accuracy text-center",
+                    "Доля верных ответов среди отвеченных (не из всех вопросов темы)"));
+            if (!fsrs) {
+                columns.add(column(TopicTableQuery.SORT_MATURITY, "Зрелость", "topic-col-maturity text-center",
+                        "Среднее произведение коэффициента лёгкости и интервала SM-2"));
+            }
+            columns.add(column(null, "Действие", "topic-col-actions", null));
+            return List.copyOf(columns);
         }
 
         private Column column(String key, String label, String cssClass, String title) {

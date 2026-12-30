@@ -33,11 +33,14 @@
                th:if="${homePrimary != null and !homePrimary.guidance().isBlank()}"
                th:text="${homePrimary.guidance()}">Контекст следующего действия</p>
             <th:block th:if="${homePrimary != null and homePrimary.post()}">
-	                <form method="post" th:action="@{/resume}" class="home-primary-form">
+	                <form method="post" th:action="@{${homePrimary.href()}}" class="home-primary-form"
+	                      th:with="count=${homePrimary.count()}">
 	                    <button type="submit" class="btn next-btn"
-	                            th:text="${homePrimary.label()}">Продолжить сессию</button>
+	                            th:text="${homePrimary.session() != null ? homePrimary.label()
+	                                : homePrimary.label() + ' ' + count + ' ' + @plural.pick(count, 'вопрос', 'вопроса', 'вопросов')}">Продолжить сессию</button>
 	                </form>
-                <form method="post" th:action="@{/pause/discard}" class="home-discard">
+                <form method="post" th:action="@{/pause/discard}" class="home-discard"
+                      th:if="${homePrimary.session() != null}">
                     <button type="submit" class="btn quiet-btn"
                             data-confirm="Незавершённая сессия будет удалена, её прогресс не попадёт в журнал."
                             data-confirm-title="Отбросить незавершённую сессию?">Отбросить сессию</button>

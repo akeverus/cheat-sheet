@@ -407,6 +407,7 @@ html[data-design] .stats-page .chart-adjacent-table th:first-child {
 }
 
 /* Графики */
+html[data-design] .stats-page .charts-row > :only-child { grid-column: 1 / -1; }
 html[data-design] .stats-page .charts-row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-6); margin-bottom: var(--space-6); }
 /* min-width:0 — grid-айтем по умолчанию имеет min-width:auto и не даёт 1fr-треку
    ужаться ниже min-content контента. Внутри лежит canvas Chart.js с фиксированной

@@ -9,6 +9,7 @@
  */
 
 import { setBlockPending, clearBlockPending } from '../ui/pending.js';
+import { enhanceScrollableTables } from './table-scroll.js';
 
 let mermaidReady = false;
 let themeRerenderTimer = null;
@@ -128,42 +129,26 @@ function stripScriptsFromSvg(svg) {
   }
 }
 
-function scopedCleanupMermaidArtifacts(root) {
-  const scope = root && root.querySelectorAll ? root : document;
-  scope.querySelectorAll('[id^="dmmd-"]').forEach((n) => n.remove());
-  scope.querySelectorAll('.error-icon').forEach((n) => {
-    const p = n.closest('div');
-    if (p) p.remove();
-  });
-}
-
 export function failDiagram(el) {
   const qd = el.closest('.question-diagram');
-  const details = qd ? qd.querySelector('.diagram-source-details') : null;
-  if (qd && details) {
-    qd.setAttribute('data-render-failed', 'true');
+  const details = qd?.querySelector('.diagram-source-details');
+  let source = details?.querySelector('.diagram-source');
+  if (qd) qd.setAttribute('data-render-failed', 'true');
+  if (source) {
     el.textContent = '';
     details.open = true;
-  } else if (qd) {
-    qd.remove();
   } else {
-    const fallback = document.createElement('details');
-    fallback.className = 'diagram-source-details';
-    fallback.open = true;
-
-    const summary = document.createElement('summary');
-    summary.className = 'diagram-source-summary';
-    summary.textContent = 'Исходник схемы (не удалось отобразить)';
-
-    const pre = document.createElement('pre');
-    pre.className = 'diagram-source';
-    pre.tabIndex = 0;
-    const code = document.createElement('code');
-    code.textContent = el.getAttribute('data-mermaid-source') ?? el.textContent;
-    pre.append(code);
-    fallback.append(summary, pre);
-    el.replaceWith(fallback);
+    // В разборе нет готового блока исходника. Текст схемы может содержать HTML.
+    const message = document.createElement('p');
+    message.textContent = 'Не удалось показать схему. Ниже приведён её исходный текст.';
+    source = document.createElement('pre');
+    source.className = 'diagram-source';
+    source.textContent = el.getAttribute('data-mermaid-source') ?? el.textContent;
+    el.replaceWith(message, source);
   }
+  source.dataset.scrollLabel = 'Исходный текст схемы';
+  if (source.hasAttribute('aria-label')) source.setAttribute('aria-label', source.dataset.scrollLabel);
+  enhanceScrollableTables(source);
 }
 
 /** Editorial Anki: материалы участвуют в work-split только после готовности схемы. */
@@ -383,6 +368,10 @@ function loadMermaid() {
     script.onload = () => resolve(typeof mermaid !== 'undefined');
     script.onerror = () => resolve(false);
     document.head.appendChild(script);
+  }).then(loaded => {
+    // Следующий вопрос может загрузить библиотеку после временной ошибки сети.
+    if (!loaded) mermaidLoad = null;
+    return loaded;
   });
   return mermaidLoad;
 }
@@ -490,8 +479,8 @@ export async function renderAllMermaid(force, root) {
       source = el.textContent;
       el.setAttribute('data-mermaid-source', source);
     }
+    const id = 'mmd-' + Math.random().toString(36).slice(2);
     try {
-      const id = 'mmd-' + Math.random().toString(36).slice(2);
       const res = await withInlineStylesRouted(() => mermaid.render(id, withSemanticClassDefs(source)));
       const safeSvg = stripScriptsFromSvg(res.svg);
       if (applySvgToElement(el, safeSvg)) {
@@ -510,7 +499,8 @@ export async function renderAllMermaid(force, root) {
         markMaterialsFailed(el);
       }
     } catch (_) {
-      scopedCleanupMermaidArtifacts(el.closest('.question-diagram') || el.parentElement || el);
+      // Временный контейнер ошибки Mermaid создаётся в body, вне блока вопроса.
+      document.getElementById('d' + id)?.remove();
       failDiagram(el);
       markMaterialsFailed(el);
     }
@@ -762,7 +752,7 @@ function zoomed(scale, factor) {
  */
 function handleDiagramKeys(e) {
   const host = e.target;
-  if (!host || !host.matches || !host.matches('[data-diagram-overflow], .diagram-viewport[tabindex], .mermaid[tabindex]')) return;
+  if (!host || !host.matches || !host.matches('[data-diagram-overflow], .diagram-viewport[tabindex], .mermaid[tabindex], .diagram-source[tabindex]')) return;
   const stepX = Math.max(48, Math.round(host.clientWidth * 0.2));
   const stepY = Math.max(48, Math.round(host.clientHeight * 0.2));
   const moves = {

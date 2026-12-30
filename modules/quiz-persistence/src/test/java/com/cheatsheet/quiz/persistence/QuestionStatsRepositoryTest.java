@@ -1,7 +1,10 @@
 package com.cheatsheet.quiz.persistence;
 
+import com.cheatsheet.quiz.domain.TopicMap;
 import com.cheatsheet.quiz.domain.InterviewStats;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.Test;
 
 import com.cheatsheet.quiz.domain.TopicStats;
@@ -21,6 +24,95 @@ class QuestionStatsRepositoryTest extends AbstractPostgresRepositoryTest {
     @BeforeEach
     void initRepository() {
         repository = new QuestionStatsRepository(jdbcTemplate);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {10, 120, 121})
+    void topicMapLimitsOnlyCells(int size) {
+        insertTopicQuestions(size);
+        jdbcTemplate.update("""
+                INSERT INTO review_state (question_id, repetitions, interval_days, ease_factor,
+                                          next_review_at, last_result, correct_count, wrong_count)
+                SELECT id, 3, 10, 2.5, 100, 'CORRECT', 3, 0
+                FROM questions WHERE topic = 'java' ORDER BY id LIMIT 120
+                """);
+
+        TopicMap map = repository.findTopicMap("java", 100, 3, 120);
+        int visible = Math.min(120, size);
+        assertThat(map.cells()).hasSize(visible).containsOnly(TopicMap.QuestionProgress.LEARNED);
+        assertThat(map.total()).isEqualTo(size);
+        assertThat(map.learned()).isEqualTo(visible);
+        assertThat(map.due()).isZero();
+        assertThat(map.inProgress()).isZero();
+        assertThat(map.fresh()).isEqualTo(size - visible);
+        assertThat(map.truncated()).isEqualTo(size > visible);
+        assertThat(repository.findTopicQuestionStates("java", 100, 3, 120)).isEqualTo(map.cells());
+    }
+
+    @Test
+    void topicMapTracksFirstAnswerAndDeadlineForEachOwner() {
+        assertThat(repository.findTopicMap("java", 100, 3, 120)).isEqualTo(TopicMap.EMPTY);
+        insertTopicQuestions(10);
+        assertThat(repository.findTopicMap("java", 100, 3, 120).fresh()).isEqualTo(10);
+        String insertState = """
+                INSERT INTO review_state (owner_key, question_id, repetitions, interval_days, ease_factor,
+                                          next_review_at, last_result, correct_count, wrong_count)
+                SELECT ?, id, ?, 1, 2.5, ?, 'CORRECT', ?, 0 FROM questions WHERE slug = 'q0'
+                """;
+        jdbcTemplate.update(insertState, "local", 1, 101, 1);
+        jdbcTemplate.update(insertState, "other", 3, 100, 3);
+
+        TopicMap before = repository.findTopicMap("java", 100, 3, 120);
+        assertThat(before.cells()).startsWith(TopicMap.QuestionProgress.IN_PROGRESS);
+        assertThat(before.inProgress()).isOne();
+        assertThat(before.fresh()).isEqualTo(9);
+        assertThat(before.total()).isEqualTo(10);
+        TopicMap atDeadline = repository.findTopicMap("java", 101, 3, 1);
+        assertThat(atDeadline).isEqualTo(new TopicMap(List.of(TopicMap.QuestionProgress.DUE), 0, 1, 9, 0));
+        try {
+            OwnerContext.set("other");
+            assertThat(repository.findTopicMap("java", 101, 3, 1))
+                    .isEqualTo(new TopicMap(List.of(TopicMap.QuestionProgress.LEARNED), 1, 0, 9, 0));
+        } finally {
+            OwnerContext.clear();
+        }
+    }
+
+    @Test
+    void fsrsMapIgnoresOldSm2RepetitionsAfterErrorAndCountsHiddenAnswers() {
+        insertTopicQuestions(121);
+        jdbcTemplate.update("""
+                INSERT INTO review_state (question_id, repetitions, interval_days, ease_factor,
+                                          next_review_at, last_result, correct_count, wrong_count)
+                SELECT id, 3, 1, 2.5, 101, 'WRONG', 3, 1 FROM questions WHERE slug IN ('q0', 'q120')
+                """);
+
+        TopicMap before = repository.findTopicMap("java", 100, 3, 120, true);
+        assertThat(before.learned()).isZero();
+        assertThat(before.cells()).hasSize(120)
+                .startsWith(TopicMap.QuestionProgress.IN_PROGRESS, TopicMap.QuestionProgress.FRESH);
+        assertThat(before.truncated()).isTrue();
+        assertThat(before.total()).isEqualTo(121);
+        assertThat(before.inProgress()).isEqualTo(2);
+        assertThat(before.fresh()).isEqualTo(119);
+        for (long now : new long[]{101, 102}) {
+            TopicMap due = repository.findTopicMap("java", now, 3, 120, true);
+            assertThat(due.cells()).startsWith(TopicMap.QuestionProgress.DUE);
+            assertThat(due.due()).isEqualTo(2);
+            assertThat(due.fresh()).isEqualTo(119);
+            assertThat(due.total()).isEqualTo(121);
+        }
+        assertThat(repository.findTopicMap("java", 102, 3, 120).learned()).isEqualTo(2);
+    }
+
+    private void insertTopicQuestions(int size) {
+        for (int i = 0; i <= size; i++) {
+            String slug = "q" + i;
+            jdbcTemplate.update("""
+                    INSERT INTO questions (slug, source_slug, file_path, topic, question_text, answer_markdown, source_hash)
+                    VALUES (?, ?, 'test.md', ?, 'Q?', 'A', ?)
+                    """, slug, slug, i == size ? "spring" : "java", slug);
+        }
     }
 
     /**

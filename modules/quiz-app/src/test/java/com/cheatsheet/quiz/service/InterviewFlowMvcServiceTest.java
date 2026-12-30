@@ -1,42 +1,58 @@
 package com.cheatsheet.quiz.service;
 
-import com.cheatsheet.quiz.feature.interview.controller.HttpSessionStateService;
-import com.cheatsheet.quiz.feature.interview.controller.InterviewSessionSupport;
-import com.cheatsheet.quiz.feature.interview.controller.MvcNavigationService;
 import com.cheatsheet.quiz.api.dto.request.interview.StartSessionRequest;
 import com.cheatsheet.quiz.api.dto.request.interview.SubmitAnswerRequest;
 import com.cheatsheet.quiz.api.mapper.request.MvcAnswerRequestMapper;
 import com.cheatsheet.quiz.api.mapper.request.MvcRequestMapper;
 import com.cheatsheet.quiz.api.mapper.view.MvcModelAttributeMapper;
+import com.cheatsheet.quiz.api.security.CurrentUserAccessor;
+import com.cheatsheet.quiz.config.app.AppProperties;
 import com.cheatsheet.quiz.domain.AnswerResult;
 import com.cheatsheet.quiz.domain.InterviewFilter;
 import com.cheatsheet.quiz.domain.InterviewMode;
 import com.cheatsheet.quiz.domain.InterviewSession;
 import com.cheatsheet.quiz.domain.SessionSummary;
+import com.cheatsheet.quiz.feature.interview.controller.HttpSessionStateService;
+import com.cheatsheet.quiz.feature.interview.controller.InterviewMvcController;
+import com.cheatsheet.quiz.feature.interview.controller.InterviewSessionSupport;
+import com.cheatsheet.quiz.feature.interview.controller.MvcNavigationService;
 import com.cheatsheet.quiz.feature.interview.service.flow.PauseService;
 import com.cheatsheet.quiz.feature.interview.service.flow.SessionFlowService;
 import com.cheatsheet.quiz.feature.interview.service.page.AnswerPageService;
 import com.cheatsheet.quiz.feature.interview.usecase.mvc.InterviewFlowMvcService;
+import com.cheatsheet.quiz.feature.interview.usecase.mvc.InterviewPageMvcService;
+import com.cheatsheet.quiz.persistence.PausedSessionRepository;
 import jakarta.servlet.http.HttpSession;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.mock.web.MockHttpSession;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.ui.Model;
 
+import java.net.URI;
+import java.time.Clock;
 import java.time.Duration;
-import java.util.Optional;
 import java.util.List;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @ExtendWith(MockitoExtension.class)
 class InterviewFlowMvcServiceTest {
@@ -90,6 +106,42 @@ class InterviewFlowMvcServiceTest {
     }
 
     @Test
+    void trainingStartPreservesPracticeFiltersWithoutCreatingSession() throws Exception {
+        var pages = mock(InterviewPageMvcService.class);
+        when(pages.index(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn("focus-training");
+        var flow = new InterviewFlowMvcService(sessionSupport, sessionFlowService, httpSessionStateService,
+                new MvcNavigationService(), answerRequestMapper, modelAttributeMapper, new MvcRequestMapper(),
+                answerPageService, pauseService, sessionHistoryService, interviewService);
+        var mvc = MockMvcBuilders.standaloneSetup(new InterviewMvcController(pages, flow, null)).build();
+        when(sessionFlowService.startSession(any(), any(), any())).thenCallRealMethod();
+
+        mvc.perform(get("/practice?shuffle=true")).andExpect(status().isOk());
+        var location = mvc.perform(post("/start").param("mode", "TRAINING")
+                        .param("shuffle", "true").param("topic", "").param("group", "")
+                        .param("ordered", "true").param("count", "10").param("questionId", "42"))
+                .andExpect(redirectedUrl("/practice?shuffle=true"))
+                .andReturn().getResponse().getRedirectedUrl();
+        mvc.perform(get(URI.create(location))).andExpect(status().isOk());
+        verify(pages, times(2)).index(isNull(), isNull(), isNull(), isNull(), eq(true),
+                isNull(), isNull(), isNull(), isNull(), isNull(), any(), any());
+
+        var filtered = mvc.perform(post("/start").param("mode", "training").param("topic", " C++ & JVM ", "ignored")
+                        .param("group", "backend").param("important", "true").param("onlyWrong", "true")
+                        .param("weakTopics", "true").param("ordered", "false").param("timerSeconds", "60"))
+                .andExpect(redirectedUrl("/practice?topic=C%2B%2B%20%26%20JVM&group=backend"
+                        + "&important=true&onlyWrong=true&weakTopics=true&ordered=false"))
+                .andReturn().getResponse().getRedirectedUrl();
+        mvc.perform(get(URI.create(filtered))).andExpect(status().isOk());
+        verify(pages).index(eq("C++ & JVM"), eq("backend"), eq(true), eq(true), isNull(),
+                eq(true), eq(false), isNull(), isNull(), isNull(), any(), any());
+
+        mvc.perform(post("/start").param("topic", " ").param("shuffle", "false"))
+                .andExpect(redirectedUrl("/practice"));
+        verify(httpSessionStateService, never()).setInterviewSession(any(), any());
+    }
+
+    @Test
     void startClearsSessionWhenFlowRequiresClear() {
         StartSessionRequest request = new StartSessionRequest();
         request.setMode("TRAINING");
@@ -99,7 +151,7 @@ class InterviewFlowMvcServiceTest {
         when(requestMapper.resolveStartFilter(request)).thenReturn(filter);
         when(sessionFlowService.startSession(InterviewMode.TRAINING, 10, filter))
                 .thenReturn(new SessionFlowService.StartFlowResult(true, null));
-        when(navigationService.focusRedirect()).thenReturn("redirect:/");
+        when(navigationService.trainingRedirect(filter, null)).thenReturn("redirect:/");
 
         String view = service.start(request, session);
 
@@ -318,6 +370,57 @@ class InterviewFlowMvcServiceTest {
 
         verify(pauseService, never()).pause(any());
         verify(httpSessionStateService, never()).clearInterviewSession(session);
+    }
+
+    @Test
+    void staleResumePreservesActiveSessionAndRestoresPauseOnceAfterFinish() throws Exception {
+        var http = new MockHttpSession();
+        var state = new HttpSessionStateService(new CurrentUserAccessor(), new AppProperties());
+        when(sessionSupport.getSession(http)).thenAnswer(call -> state.getInterviewSession(http));
+        var repository = mock(PausedSessionRepository.class);
+        var flow = new InterviewFlowMvcService(sessionSupport, sessionFlowService, state,
+                new MvcNavigationService(), answerRequestMapper, modelAttributeMapper, new MvcRequestMapper(),
+                answerPageService, new PauseService(repository, Clock.systemUTC()), sessionHistoryService, interviewService);
+        var mvc = MockMvcBuilders.standaloneSetup(new InterviewMvcController(null, flow, null)).build();
+
+        var paused = InterviewSession.builder().mode(InterviewMode.EXAM).topic("java")
+                .questionIds(List.of(1L, 2L, 3L)).build();
+        paused.registerAnswer(true, "java");
+        state.setInterviewSession(http, paused);
+        mvc.perform(post("/pause").session(http)).andExpect(redirectedUrl("/practice"));
+        var blob = ArgumentCaptor.forClass(byte[].class);
+        verify(repository).save(blob.capture(), eq(InterviewMode.EXAM), eq("java"), eq(3), eq(1), any());
+        when(repository.findBlob()).thenReturn(Optional.of(blob.getValue()));
+
+        var active = InterviewSession.builder().mode(InterviewMode.EXAM).topic("sql")
+                .questionIds(List.of(11L, 12L, 13L)).build();
+        when(sessionFlowService.startSession(eq(InterviewMode.EXAM), eq(3), any()))
+                .thenReturn(new SessionFlowService.StartFlowResult(false, active));
+        mvc.perform(post("/start").session(http).param("mode", "EXAM").param("count", "3").param("topic", "sql"))
+                .andExpect(redirectedUrl("/practice"));
+        active.registerAnswer(false, "sql");
+
+        for (int attempt = 0; attempt < 2; attempt++) {
+            mvc.perform(post("/resume").session(http)).andExpect(redirectedUrl("/practice"));
+            assertThat(state.getInterviewSession(http)).isSameAs(active);
+            assertThat(active.currentQuestionId()).isEqualTo(12L);
+            assertThat(active.getAnswerHistory()).hasSize(1);
+        }
+        verify(repository, never()).findBlob();
+        verify(repository, never()).clear();
+
+        mvc.perform(post("/finish").session(http)).andExpect(redirectedUrl("/session-summary"));
+        verify(sessionFlowService).buildSummary(active);
+        mvc.perform(post("/resume").session(http)).andExpect(redirectedUrl("/practice"));
+        var restored = state.getInterviewSession(http);
+        assertThat(restored.currentQuestionId()).isEqualTo(2L);
+        assertThat(restored.getAnswerHistory()).isEqualTo(paused.getAnswerHistory());
+        restored.registerAnswer(true, "java");
+        mvc.perform(post("/resume").session(http)).andExpect(redirectedUrl("/practice"));
+        assertThat(state.getInterviewSession(http)).isSameAs(restored);
+        assertThat(restored.currentQuestionId()).isEqualTo(3L);
+        verify(repository).findBlob();
+        verify(repository).clear();
     }
 
     @Test

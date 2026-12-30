@@ -143,6 +143,40 @@ class AttemptRepositoryTest extends AbstractPostgresRepositoryTest {
     }
 
     @Test
+    void firstDelayedReviewsUsePreviousAnswerAndCountEachQuestionOncePerOwner() {
+        jdbcTemplate.update("""
+                INSERT INTO questions (slug, source_slug, file_path, topic, question_text, answer_markdown, source_hash)
+                VALUES ('Q2', 'Q2', 'test.md', 'Java', 'Second?', 'Answer', 'hash2')
+                """);
+        jdbcTemplate.update("""
+                INSERT INTO attempt (owner_key, question_id, outcome, created_at, is_first_attempt) VALUES
+                    ('local', 1, 'WRONG',       0, true),
+                    ('local', 1, 'CORRECT',    60, false),
+                    ('local', 1, 'CORRECT', 86459, false),
+                    ('other', 1, 'CORRECT', 86460, true)
+                """);
+        assertThat(repository.firstDelayedReviews(86400)).isEqualTo(new AttemptRepository.ReviewCounts(0, 0));
+
+        jdbcTemplate.update("""
+                INSERT INTO attempt (owner_key, question_id, outcome, created_at, is_first_attempt) VALUES
+                    ('local', 1, 'SKIP',     172858, false),
+                    ('local', 1, 'UNKNOWN',  172859, false),
+                    ('local', 1, 'CORRECT',  172859, false),
+                    ('local', 1, 'CORRECT',  259259, false),
+                    ('local', 2, 'WRONG',         1, true),
+                    ('local', 2, 'CORRECT',   86402, false),
+                    ('other', 1, 'CORRECT',  172860, false)
+                """);
+        assertThat(repository.firstDelayedReviews(86400)).isEqualTo(new AttemptRepository.ReviewCounts(2, 1));
+        try {
+            OwnerContext.set("other");
+            assertThat(repository.firstDelayedReviews(86400)).isEqualTo(new AttemptRepository.ReviewCounts(1, 1));
+        } finally {
+            OwnerContext.clear();
+        }
+    }
+
+    @Test
     void aggregateSeparatesFirstAttemptFromOverallAndWindows() {
         // sevenCutoff=1000, thirtyCutoff=500 — задаём явно ради детерминизма.
         // 1: первая попытка, CORRECT, rt=100

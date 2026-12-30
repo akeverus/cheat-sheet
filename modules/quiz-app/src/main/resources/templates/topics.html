@@ -142,6 +142,13 @@
      При активном отборе разделы приходят РАСКРЫТЫМИ: человек искал строки, а не
      заголовки, и прятать найденное за вторым кликом нельзя. Атрибут ставит
      сервер, поэтому это верно и без JS. */-->
+<p class="muted catalog-guide" th:if="${!#lists.isEmpty(catalogSections)}">
+    Охват учитывает каждый вопрос один раз, даже если ты ошибся.
+    <span th:if="${@appProperties.scheduling.fsrs}">В FSRS показываем охват. Счётчик SM-2 больше не обновляется, а критерий освоения для FSRS пока не задан.</span>
+    <span th:unless="${@appProperties.scheduling.fsrs}"
+          th:with="threshold=${@appProperties.interview.learnedRepetitions}"
+          th:text="|Чтобы освоить вопрос, ответь на него правильно ${threshold} ${@plural.pick(threshold, 'раз', 'раза', 'раз')} подряд.|"></span>
+</p>
 <!--/* Шапка колонок каталога. Стоит НАД списком и повторяет его сетку, поэтому
      числа разделов читаются как таблица, оставаясь раскрытиями. Прячется вместе со
      списком: над пустым каталогом подписи колонок описывали бы ничего.
@@ -152,14 +159,15 @@
      подписывала пустоту в 615px левее самих чисел. */-->
 <div class="catalog-legend" th:if="${!#lists.isEmpty(catalogSections)}" aria-hidden="true">
     <span class="catalog-legend-name">Раздел</span>
-    <span class="catalog-legend-meter">Освоение</span>
+    <span class="catalog-legend-meter" th:text="${@appProperties.scheduling.fsrs} ? 'Охват' : 'Освоение'">Освоение</span>
     <span class="catalog-num">Тем</span>
     <span class="catalog-num">Вопросов</span>
-    <span class="catalog-num">Освоено</span>
+    <span class="catalog-num" th:text="${@appProperties.scheduling.fsrs} ? 'С ответом' : 'Освоено'">Освоено</span>
     <span class="catalog-num">К повторению</span>
 </div>
 
 <details class="catalog-group" th:each="section : ${catalogSections}"
+         th:with="fsrs=${@appProperties.scheduling.fsrs}, count=${fsrs ? section.attemptedCount() : section.learnedCount()}"
          th:attr="open=${catalogFilterActive} ? 'open' : null">
     <summary class="catalog-group-summary">
         <span class="catalog-group-headings">
@@ -213,7 +221,7 @@
              и «Освоено» в той же строке, и третья её огласовка — шум. Элемент не
              фокусируем, прятать его безопасно. */-->
         <progress class="catalog-meter" aria-hidden="true"
-                  th:value="${section.learnedCount()}"
+                  th:value="${count}"
                   th:max="${section.questionCount() > 0 ? section.questionCount() : 1}"></progress>
         <span class="catalog-group-kpi">
             <span class="catalog-num">
@@ -227,9 +235,9 @@
             <!--/* Ноль приглушается тем же правилом, что и в соседней колонке:
                  одинаковые по смыслу нули обязаны выглядеть одинаково
                  (low-бэклог второго ревью §104). */-->
-            <span class="catalog-num" th:classappend="${section.learnedCount() == 0} ? ' is-empty' : ''">
-                <span class="catalog-num-label">Освоено </span>
-                <span th:text="${section.learnedCount()}">0</span>
+            <span class="catalog-num" th:classappend="${count == 0} ? ' is-empty' : ''">
+                <span class="catalog-num-label" th:text="${fsrs} ? 'С ответом ' : 'Освоено '">Освоено </span>
+                <span th:text="${count}">0</span>
             </span>
             <span class="catalog-num" th:classappend="${section.repeatCount() == 0} ? ' is-empty' : ''">
                 <span class="catalog-num-label">К повторению </span>
@@ -262,7 +270,7 @@
                 <th scope="col">Тема</th>
                 <th scope="col">Состояние</th>
                 <th scope="col" class="num">Вопросов</th>
-                <th scope="col" class="num">Освоено</th>
+                <th scope="col" class="num" th:text="${fsrs} ? 'С ответом' : 'Освоено'">Освоено</th>
                 <th scope="col" class="num">К повторению</th>
             </tr>
             </thead>
@@ -272,17 +280,17 @@
                     <a th:href="@{/train(topic=${row.topic})}" th:title="${row.topic}"
                        th:text="${@topicUtils.displayName(row.topic)}">тема</a>
                 </th>
-                <!--/* Состояние словом, а не только полосой: цвет и длина не должны
-                     быть единственным носителем смысла. Отдельная колонка нужна и
-                     потому, что числа её не заменяют: «не начата» и «0% освоено» —
-                     это одинаковый ноль освоенного при разной истории. */-->
-                <td>
+                <td class="catalog-status">
                     <span th:if="${row.untouched()}" class="muted">не начата</span>
-                    <span th:unless="${row.untouched()}"
-                          th:text="${#numbers.formatDecimal(row.learnedPercent(), 1, 0)} + '% освоено'">0% освоено</span>
+                    <th:block th:unless="${row.untouched()}">
+                        <div th:text="|Охват ${row.attempted()} из ${row.total}|">Охват 1 из 10</div>
+                        <div th:text="|Без попыток ${row.fresh}|">Без попыток 9</div>
+                        <div class="muted" th:unless="${fsrs == true}"
+                             th:text="${#numbers.formatDecimal(row.learnedPercent(), 1, 0)} + '% освоено'">0% освоено</div>
+                    </th:block>
                 </td>
                 <td class="num" th:text="${row.total}">0</td>
-                <td class="num" th:text="${row.learned}">0</td>
+                <td class="num" th:text="${fsrs ? row.attempted() : row.learned}">0</td>
                 <td class="num" th:text="${row.repeats}">0</td>
             </tr>
             </tbody>

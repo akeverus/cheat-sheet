@@ -356,6 +356,41 @@ public class QuestionRepository {
     }
 
     /**
+     * Выбирает вопросы с наступившим сроком повторения для текущего пользователя.
+     */
+    public List<Long> findDueReviewQuestionIds(long nowEpoch, int limit) {
+        StringBuilder sql = new StringBuilder("SELECT q.id FROM questions q ");
+        var params = new ArrayList<Object>();
+        InterviewFilterSql.appendReviewStateJoin(sql, params);
+        sql.append(" WHERE rs.next_review_at <= ? ORDER BY ");
+        params.add(nowEpoch);
+        appendReviewPriorityOrder(sql, params, nowEpoch, limit);
+        return jdbcTemplate.queryForList(sql.toString(), Long.class, params.toArray());
+    }
+
+    /** Число наступивших повторений и первый вопрос из той же выборки. */
+    public record DueReview(int count, long questionId) {}
+
+    /** Вопросы без истории остаются доступными в обычной практике, но не входят в повторы. */
+    public Optional<DueReview> findDueReview(String topic, List<String> groupTopics, Boolean important,
+                                              Boolean onlyWrong, long nowEpoch) {
+        var sql = new StringBuilder("SELECT q.id, COUNT(*) OVER () AS due_count FROM questions q ");
+        var params = new ArrayList<Object>();
+        InterviewFilterSql.appendReviewStateJoin(sql, params);
+        sql.append(" WHERE rs.next_review_at <= ? ");
+        params.add(nowEpoch);
+        InterviewFilterSql.appendFilters(sql, params, topic, important, onlyWrong);
+        if (groupTopics != null) {
+            InterviewFilterSql.appendTopicsFilter(sql, params, groupTopics);
+        }
+        sql.append(" ORDER BY ");
+        appendReviewPriorityOrder(sql, params, nowEpoch, 1);
+        return jdbcTemplate.query(sql.toString(),
+                (rs, row) -> new DueReview(rs.getInt("due_count"), rs.getLong("id")), params.toArray())
+                .stream().findFirst();
+    }
+
+    /**
      * Находит ID вопросов для новой сессии.
      */
     public List<Long> findQuestionIdsForSession(String topic, Boolean important, Boolean onlyWrong, long nowEpoch, int limit) {

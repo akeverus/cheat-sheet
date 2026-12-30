@@ -1,0 +1,61 @@
+import { isSecondaryControl, isShortcutEventIgnored } from '../core/keyboard.js';
+
+export function initPredictionMode() {
+  const form = document.getElementById('interview-form');
+  const panel = form?.querySelector('.prediction-mode');
+  if (!panel || !panel.hidden) return;
+  const toggle = panel.querySelector('#prediction-mode');
+  const reveal = panel.querySelector('#prediction-reveal');
+  const options = form.querySelector('#interview-options');
+  const inputs = [...form.querySelectorAll('input[name="optionId"]')];
+  if (!toggle || !reveal || !options || !inputs.length) return;
+
+  const controls = form.querySelectorAll('#options-flow-hint, #interview-options, [data-ui-fragment="training-actions"], .skip-action');
+
+  function setConcealed(concealed) {
+    if (options.hidden === concealed) return;
+    reveal.hidden = !concealed;
+    controls.forEach(control => { control.hidden = concealed; });
+    // Цифры и стрелки в interview.js пропускают недоступные варианты.
+    inputs.forEach(input => { input.disabled = concealed; });
+  }
+
+  function applyMode() {
+    const hasAnswer = inputs.some(input => input.checked)
+      || document.querySelector('#result-feedback:not(.hidden)');
+    if (!options.hidden && inputs.some(input => input.disabled)) return;
+    setConcealed(toggle.checked && !hasAnswer);
+  }
+
+  toggle.checked = false;
+  try { toggle.checked = sessionStorage.getItem(panel.dataset.modeKey) === '1'; }
+  catch { /* Без хранилища режим действует до перехода. */ }
+
+  toggle.addEventListener('change', () => {
+    try { sessionStorage.setItem(panel.dataset.modeKey, toggle.checked ? '1' : '0'); }
+    catch { /* Настройка самого вопроса остаётся доступна. */ }
+    applyMode();
+  });
+  reveal.addEventListener('click', () => {
+    setConcealed(false);
+    inputs[0].focus({ preventScroll: true });
+    inputs[0].closest('label')?.scrollIntoView({ block: 'nearest' });
+  });
+
+  // Регистрируем до обработчика формы. Enter на самой кнопке остаётся нативным.
+  document.addEventListener('keydown', event => {
+    if (options.hidden && event.key === 'Enter' && !isShortcutEventIgnored(event)
+        && !isSecondaryControl(event.target, options)) event.preventDefault();
+  });
+
+  // При возврате браузер может восстановить выбор после инициализации формы.
+  window.addEventListener('pageshow', () => {
+    if (!options.hidden) return;
+    const restored = inputs.find(input => input.checked);
+    if (!restored) return;
+    setConcealed(false);
+    restored.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  panel.hidden = false;
+  applyMode();
+}

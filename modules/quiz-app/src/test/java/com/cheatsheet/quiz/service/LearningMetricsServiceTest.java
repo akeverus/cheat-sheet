@@ -74,6 +74,19 @@ class LearningMetricsServiceTest {
     }
 
     @Test
+    void distinguishesMissingDelayedReviewsFromAllWrongAndPartialSuccess() {
+        when(attemptRepository.firstDelayedReviews(DAY))
+                .thenReturn(new AttemptRepository.ReviewCounts(0, 0))
+                .thenReturn(new AttemptRepository.ReviewCounts(1, 0))
+                .thenReturn(new AttemptRepository.ReviewCounts(4, 3));
+
+        var service = service();
+        assertThat(service.delayedReviews().accuracy()).isEqualTo(LearningMetrics.NO_DATA);
+        assertThat(service.delayedReviews().accuracy()).isZero();
+        assertThat(service.delayedReviews()).isEqualTo(new LearningMetricsService.DelayedReviews(24, 4, 3, 75));
+    }
+
+    @Test
     void emptyDenominatorsYieldNoDataSentinels() {
         when(attemptRepository.aggregate(NOW - 7 * DAY, NOW - 30 * DAY))
                 .thenReturn(AttemptRepository.AttemptAggregate.EMPTY);

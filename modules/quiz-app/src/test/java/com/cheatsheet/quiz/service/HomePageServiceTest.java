@@ -1,6 +1,7 @@
 package com.cheatsheet.quiz.service;
 
 import com.cheatsheet.quiz.common.util.TopicUtils;
+import com.cheatsheet.quiz.config.app.AppProperties;
 import com.cheatsheet.quiz.domain.LearningMetrics;
 import com.cheatsheet.quiz.domain.InterviewMode;
 import com.cheatsheet.quiz.domain.InterviewSession;
@@ -60,7 +61,8 @@ class HomePageServiceTest {
                 sessionHistoryService,
                 questionStatsRepository,
                 bookmarkService,
-                topicUtils);
+                topicUtils,
+                new AppProperties());
     }
 
     @Test
@@ -118,7 +120,9 @@ class HomePageServiceTest {
         HomePageService.HomePageState state = service.build(Optional.empty(), Optional.empty());
 
         assertThat(state.primary().type()).isEqualTo(HomePageService.HomeAction.Type.REVIEW_DUE);
-        assertThat(state.primary().count()).isEqualTo(203);
+        assertThat(state.primary().count()).isEqualTo(5);
+        assertThat(state.primary().post()).isTrue();
+        assertThat(state.primary().href()).isEqualTo("/review/due");
         assertThat(state.secondary())
                 .anyMatch(a -> a.type() == HomePageService.HomeAction.Type.REVIEW_WRONG && a.count() == 225);
         assertThat(state.streakLead()).contains("закрыта");

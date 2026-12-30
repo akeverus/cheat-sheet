@@ -1,5 +1,6 @@
 package com.cheatsheet.quiz.feature.interview.service.core;
 
+import com.cheatsheet.quiz.common.constants.QuizConstants;
 import com.cheatsheet.quiz.config.app.AppProperties;
 import com.cheatsheet.quiz.domain.InterviewFilter;
 import com.cheatsheet.quiz.domain.InterviewMode;
@@ -64,6 +65,16 @@ public class TrainingSessionService {
                 mode, limit, ids.size(), filter.topic(), filter.group(), filter.onlyWrong());
         return new InterviewSession(mode, ids, filter.effectiveTopic(), filter.effectiveGroup(),
                 filter.importantOnly(), filter.onlyWrong(), filter.shuffle(), filter.isOrdered());
+    }
+
+    public InterviewSession startDueReview() {
+        int limit = Math.min(QuizConstants.QUICK_REVIEW_SIZE, appProperties.getInterview().getMaxSessionCount());
+        List<Long> ids = questionRepository.findDueReviewQuestionIds(clock.instant().getEpochSecond(), limit);
+        log.info("due_review_started loadedQuestions={}", ids.size());
+        return InterviewSession.builder()
+                .mode(InterviewMode.FLASHCARD)
+                .questionIds(ids)
+                .build();
     }
 
     /**

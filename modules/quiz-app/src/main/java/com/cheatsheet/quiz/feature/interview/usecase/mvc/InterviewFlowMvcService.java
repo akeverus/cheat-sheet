@@ -21,6 +21,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
 import org.springframework.stereotype.Service;
 import org.springframework.ui.Model;
+import org.springframework.web.util.WebUtils;
 
 import java.util.function.Function;
 
@@ -44,13 +45,36 @@ public class InterviewFlowMvcService {
     InterviewService interviewService;
 
     public String start(StartSessionRequest request, HttpSession session) {
-        archiveActiveSession(session);
-        var selected = requestMapper.resolveStartMode(request);
-        var filter = requestMapper.resolveStartFilter(request);
-        SessionFlowService.StartFlowResult flowResult =
-                sessionFlowService.startSession(selected, request.getCount(), filter);
-        applyStartSessionResult(session, flowResult);
-        return navigationService.focusRedirect();
+        synchronized (WebUtils.getSessionMutex(session)) {
+            archiveActiveSession(session);
+            var selected = requestMapper.resolveStartMode(request);
+            var filter = requestMapper.resolveStartFilter(request);
+            SessionFlowService.StartFlowResult flowResult =
+                    sessionFlowService.startSession(selected, request.getCount(), filter);
+            applyStartSessionResult(session, flowResult);
+            if (selected.isUnlimited()) {
+                return navigationService.trainingRedirect(filter, request.getWeakTopics());
+            }
+            return navigationService.focusRedirect();
+        }
+    }
+
+    public String startDueReview(HttpSession session) {
+        synchronized (WebUtils.getSessionMutex(session)) {
+            InterviewSession current = sessionSupport.getSession(session);
+            if (current != null && !current.isFinished()) {
+                return navigationService.focusRedirect();
+            }
+            if (pauseService.pausedInfo().isPresent()) {
+                return navigationService.homeRedirect();
+            }
+            SessionFlowService.StartFlowResult result = sessionFlowService.startDueReview();
+            if (result.interviewSession().isFinished()) {
+                return navigationService.homeRedirect();
+            }
+            applyStartSessionResult(session, result);
+            return navigationService.focusRedirect();
+        }
     }
 
     /**
@@ -112,11 +136,13 @@ public class InterviewFlowMvcService {
     }
 
     public String finish(HttpSession session) {
-        InterviewSession interviewSession = sessionSupport.getSession(session);
-        persistSessionSummary(session, interviewSession);
-        httpSessionStateService.clearRecallAnswer(session);
-        httpSessionStateService.clearInterviewSession(session);
-        return navigationService.sessionSummaryRedirect();
+        synchronized (WebUtils.getSessionMutex(session)) {
+            InterviewSession interviewSession = sessionSupport.getSession(session);
+            persistSessionSummary(session, interviewSession);
+            httpSessionStateService.clearRecallAnswer(session);
+            httpSessionStateService.clearInterviewSession(session);
+            return navigationService.sessionSummaryRedirect();
+        }
     }
 
     /**
@@ -134,10 +160,12 @@ public class InterviewFlowMvcService {
      * open-redirect невозможен. Без цели — прежний redirect на голый фокус.
      */
     public String pause(HttpSession session, BrowseTarget target) {
-        InterviewSession interviewSession = sessionSupport.getSession(session);
-        if (interviewSession != null && !interviewSession.isFinished()) {
-            pauseService.pause(interviewSession);
-            httpSessionStateService.clearInterviewSession(session);
+        synchronized (WebUtils.getSessionMutex(session)) {
+            InterviewSession interviewSession = sessionSupport.getSession(session);
+            if (interviewSession != null && !interviewSession.isFinished()) {
+                pauseService.pause(interviewSession);
+                httpSessionStateService.clearInterviewSession(session);
+            }
         }
         if (target == null || target.isEmpty()) {
             return navigationService.focusRedirect();
@@ -185,19 +213,21 @@ public class InterviewFlowMvcService {
     }
 
     /**
-     * Возобновляет приостановленную сессию (FLOW-01): восстанавливает её в
-     * HTTP-сессию и удаляет из БД. Если паузы нет — просто редирект на фокус.
+     * Старая форма из другой вкладки не должна заменить текущее занятие.
+     * Проверяем его до вызова {@link PauseService#resume()}, который удаляет паузу.
      */
     public String resume(HttpSession session) {
-        pauseService.resume()
-                .ifPresent(interviewSession -> {
-                    // Возобновление — тоже начало нового захода: итоги прошлой
-                    // сессии больше не актуальны. Чистим только при фактическом
-                    // восстановлении: если паузы не было, стирать нечего и незачем.
-                    httpSessionStateService.clearLastSessionSummary(session);
-                    httpSessionStateService.setInterviewSession(session, interviewSession);
-                });
-        return navigationService.focusRedirect();
+        synchronized (WebUtils.getSessionMutex(session)) {
+            InterviewSession current = sessionSupport.getSession(session);
+            if (current != null && !current.isFinished()) {
+                return navigationService.focusRedirect();
+            }
+            pauseService.resume().ifPresent(restored -> {
+                httpSessionStateService.clearLastSessionSummary(session);
+                httpSessionStateService.setInterviewSession(session, restored);
+            });
+            return navigationService.focusRedirect();
+        }
     }
 
     /**

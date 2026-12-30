@@ -12,6 +12,7 @@ import com.cheatsheet.quiz.feature.interview.dto.response.progress.FavoriteRespo
 import com.cheatsheet.quiz.feature.interview.dto.response.progress.ReportIssueResponse;
 import com.cheatsheet.quiz.feature.interview.dto.response.progress.InterviewStatsResponse;
 import com.cheatsheet.quiz.feature.interview.dto.response.progress.StreakResponse;
+import com.cheatsheet.quiz.feature.interview.dto.response.progress.TopicMapResponse;
 import com.cheatsheet.quiz.feature.interview.dto.response.progress.TopicStatsResponse;
 import com.cheatsheet.quiz.feature.interview.dto.response.NextQuestionResponse;
 import com.cheatsheet.quiz.api.mapper.request.ApiRequestMapper;
@@ -114,6 +115,11 @@ public class InterviewApiController {
         StatsApiService.StatsCommand command =
                 apiRequestMapper.toStatsCommand(topic, group, important, onlyWrong);
         return statsApiService.toStatsHttpResponse(command);
+    }
+
+    @GetMapping("/api/topic-map")
+    public ResponseEntity<TopicMapResponse> getTopicMap(@RequestParam("topic") String topic) {
+        return statsApiService.toTopicMapHttpResponse(topic);
     }
 
     @GetMapping("/api/topic-stats")

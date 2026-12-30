@@ -1,7 +1,6 @@
 package com.cheatsheet.quiz.infrastructure.render;
 
 import com.cheatsheet.quiz.common.util.QuizInput;
-
 import com.cheatsheet.quiz.config.app.AppProperties;
 import com.vladsch.flexmark.ast.Code;
 import com.vladsch.flexmark.ast.FencedCodeBlock;
@@ -77,8 +76,7 @@ public class MarkdownRenderService {
 
     /**
      * Obsidian-style wiki-link: {@code [[topic#anchor|label]]}.
-     * group 1 — slug темы (без префикса), group 2 — якорь раздела #Qn,
-     * group 3 — необязательный label.
+     * Группы содержат путь темы, раздел с символом # и подпись.
      */
     private static final java.util.regex.Pattern WIKI_LINK =
             java.util.regex.Pattern.compile("\\[\\[([^\\]|#\\s]+)(#[^\\]|]+)?(?:\\|([^\\]]+))?\\]\\]");
@@ -117,7 +115,7 @@ public class MarkdownRenderService {
             .addAttributes("line", "x1", "y1", "x2", "y2", "stroke", "class")
             .addAttributes("polyline", "points", "fill", "stroke", "class")
             .addAttributes("polygon", "points", "fill", "stroke", "class")
-            // wiki-link даёт relative href вида /?topic=foo — без preserveRelativeLinks
+            // Вики-ссылки используют путь /theory?topic=foo. Без preserveRelativeLinks
             // jsoup пытается «отабсолютить» его и убирает href; без removeProtocols
             // protocol-whitelist отбрасывает href, у которого нет схемы.
             .removeProtocols("a", "href", "ftp", "ftps", "http", "https", "mailto")
@@ -134,10 +132,6 @@ public class MarkdownRenderService {
      */
     private static final Safelist INLINE_SAFELIST = new Safelist()
             .addTags("code", "strong", "em", "b", "i", "sub", "sup", "del", "ins", "mark", "br");
-
-    /** Паттерн для mermaid code-блоков: ```mermaid ... ```. */
-    private static final java.util.regex.Pattern MERMAID_BLOCK =
-            java.util.regex.Pattern.compile("```mermaid\\s*\n([\\s\\S]*?)```", java.util.regex.Pattern.MULTILINE);
 
     /** {@code <br>} / {@code <br/>} / {@code <br />} внутри mermaid-подписей (любой регистр). */
     private static final java.util.regex.Pattern MERMAID_BR =
@@ -177,9 +171,7 @@ public class MarkdownRenderService {
         if (markdown == null || markdown.isBlank()) {
             return "";
         }
-        String processed = preprocessMermaid(QuizInput.parse(markdown).map(QuizInput::answer).orElse(markdown));
-        processed = preprocessWikiLinks(processed);
-        Node document = PARSER.parse(processed);
+        Node document = parseAnswer(QuizInput.parse(markdown).map(QuizInput::answer).orElse(markdown));
         String html = HTML_RENDERER.render(document);
         String cleaned = Jsoup.clean(html, "", HTML_SAFELIST, NO_PRETTY_PRINT);
         return postProcess(cleaned);
@@ -426,73 +418,62 @@ public class MarkdownRenderService {
         return Jsoup.clean(doc.body().html(), "", INLINE_SAFELIST, NO_PRETTY_PRINT).trim();
     }
 
-    /** Заменяет ```mermaid ... ``` блоки на &lt;div class="mermaid"&gt; для рендеринга mermaid.js. */
-    private String preprocessMermaid(String markdown) {
-        return MERMAID_BLOCK.matcher(markdown).replaceAll(mr -> {
-            // Источник mermaid кладётся в <div class="mermaid"> как ТЕКСТ, но <br/> в
-            // подписях узлов иначе распарсится flexmark/jsoup как реальный DOM-элемент
-            // <br>. Клиент (mermaid-renderer.js) читает источник через el.textContent,
-            // а <br>-элемент даёт пустую строку → «Atomicity<br/>Всё или ничего»
-            // рендерилось как «AtomicityВсё или ничего» (перенос строки терялся во всех
-            // диаграммах тела ответа: 2513 узлов в 181 файле). Эскейпим ТОЛЬКО <br> в
-            // сущность — он доезжает до mermaid литеральным текстом, и mermaid сам рисует
-            // перенос. Прочие теги (в т.ч. <script>) идут прежним путём: их вырезает
-            // jsoup-санитайзер в toHtml, security-инвариант сохранён. Аналогично —
-            // стереотипы class-диаграмм <<interface>>/<<abstract>>/…: без эскейпа jsoup
-            // разворачивает мнимый <interface> и <<interface>> схлопывается в <>. Эскейпим
-            // только угловые скобки самого стереотипа (внутренний текст цел).
-            String source = MERMAID_BR.matcher(mr.group(1).trim()).replaceAll("&lt;br/&gt;");
-            source = MERMAID_STEREOTYPE.matcher(source).replaceAll(
-                    sm -> java.util.regex.Matcher.quoteReplacement(
-                            sm.group().replace("<", "&lt;").replace(">", "&gt;")));
-            source = MERMAID_INLINE_FMT.matcher(source).replaceAll(
-                    fm -> java.util.regex.Matcher.quoteReplacement(
-                            fm.group().replace("<", "&lt;").replace(">", "&gt;")));
-            return "\n<div class=\"mermaid\">\n" + java.util.regex.Matcher.quoteReplacement(source) + "\n</div>\n\n";
-        });
+    public String quizInputTable(String markdown) {
+        return QuizInput.parse(markdown).map(QuizInput::tableMarkdown).map(this::toHtml).orElse("");
     }
 
-    /**
-     * Конвертирует Obsidian-style wiki-links в обычный markdown-link на роут темы.
-     * {@code [[topic]]} → {@code [topic](/?topic=topic)},
-     * {@code [[topic|label]]} → {@code [label](/?topic=topic)},
-     * {@code [[topic#Qn]]} открывает раздел теории в новой вкладке.
-     */
-    private String preprocessWikiLinks(String markdown) {
-        if (!markdown.contains("[[")) {
-            return markdown;
+    private Node parseAnswer(String markdown) {
+        Node document = PARSER.parse(markdown);
+        if (!markdown.contains("[[") && !markdown.contains("mermaid")) {
+            return document;
         }
-        // Ссылки в прозе не должны менять исходный текст листингов.
+        // Flexmark определяет границы кода, включая вложенные ограждения и двойные бэктики.
         StringBuilder result = new StringBuilder(markdown.length());
         int offset = 0;
-        for (Node node : PARSER.parse(markdown).getDescendants()) {
-            if (node instanceof Code || node instanceof FencedCodeBlock || node instanceof IndentedCodeBlock) {
-                result.append(renderWikiLinks(markdown.substring(offset, node.getStartOffset())));
-                result.append(markdown, node.getStartOffset(), node.getEndOffset());
-                offset = node.getEndOffset();
+        for (Node node : document.getDescendants()) {
+            if (!(node instanceof Code || node instanceof FencedCodeBlock || node instanceof IndentedCodeBlock)) {
+                continue;
             }
+            result.append(preprocessWikiLinks(markdown.substring(offset, node.getStartOffset())));
+            if (node instanceof FencedCodeBlock block && block.getInfo().matches("mermaid")
+                    && !block.getClosingMarker().isEmpty()) {
+                result.append(preprocessMermaid(block.getContentChars().toString()));
+            } else {
+                result.append(markdown, node.getStartOffset(), node.getEndOffset());
+            }
+            offset = node.getEndOffset();
         }
-        return result.append(renderWikiLinks(markdown.substring(offset))).toString();
+        result.append(preprocessWikiLinks(markdown.substring(offset)));
+        return markdown.contentEquals(result) ? document : PARSER.parse(result.toString());
     }
 
-    private String renderWikiLinks(String prose) {
-        return WIKI_LINK.matcher(prose).replaceAll(mr -> {
+    private String preprocessMermaid(String body) {
+        // Клиент читает textContent. Сохраняем разметку подписей и стереотипы как текст,
+        // остальные теги проходят общую очистку Jsoup в toHtml.
+        String source = MERMAID_BR.matcher(body.trim()).replaceAll("&lt;br/&gt;");
+        source = MERMAID_STEREOTYPE.matcher(source).replaceAll(
+                sm -> java.util.regex.Matcher.quoteReplacement(
+                        sm.group().replace("<", "&lt;").replace(">", "&gt;")));
+        source = MERMAID_INLINE_FMT.matcher(source).replaceAll(
+                fm -> java.util.regex.Matcher.quoteReplacement(
+                        fm.group().replace("<", "&lt;").replace(">", "&gt;")));
+        return "\n<div class=\"mermaid\">\n" + source + "\n</div>\n\n";
+    }
+
+    private String preprocessWikiLinks(String markdown) {
+        return WIKI_LINK.matcher(markdown).replaceAll(mr -> {
             String slug = mr.group(1).trim();
             String anchor = mr.group(2);
             String label = mr.group(3);
             if (label == null || label.isBlank()) {
                 label = anchor == null ? slug : slug + anchor;
             }
-            String url = anchor == null
-                    ? "/?topic=" + slug
-                    : "/theory?topic=" + URLEncoder.encode(slug, StandardCharsets.UTF_8)
-                        + "&section=" + URLEncoder.encode(anchor.substring(1), StandardCharsets.UTF_8);
+            String url = "/theory?topic=" + URLEncoder.encode(slug, StandardCharsets.UTF_8);
+            if (anchor != null) {
+                url += "&section=" + URLEncoder.encode(anchor.substring(1), StandardCharsets.UTF_8);
+            }
             return java.util.regex.Matcher.quoteReplacement("[" + label + "](" + url + ")");
         });
-    }
-
-    public String quizInputTable(String markdown) {
-        return QuizInput.parse(markdown).map(QuizInput::tableMarkdown).map(this::toHtml).orElse("");
     }
 
     /**

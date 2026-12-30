@@ -469,6 +469,7 @@ public class MvcModelAttributeMapper {
         model.addAttribute("coverageGaps", state.coverageGaps());
         model.addAttribute("reviewForecast", state.reviewForecast());
         model.addAttribute("metrics", state.metrics());
+        model.addAttribute("delayedReviews", state.delayedReviews());
         model.addAttribute("difficultyDistribution", state.difficultyDistribution());
         model.addAttribute("difficultyJson", state.difficultyJson());
         model.addAttribute("metricDefinitions", state.metricDefinitions());

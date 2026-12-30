@@ -6,6 +6,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.cheatsheet.quiz.api.dto.request.interview.QuestionIdRequest;
 import com.cheatsheet.quiz.api.dto.request.interview.SubmitAnswerRequest;
@@ -14,6 +17,9 @@ import com.cheatsheet.quiz.feature.interview.usecase.ConfidenceApiService;
 import com.cheatsheet.quiz.feature.interview.usecase.FavoriteApiService;
 import com.cheatsheet.quiz.feature.interview.usecase.stats.StreakApiService;
 import com.cheatsheet.quiz.domain.Question;
+import com.cheatsheet.quiz.domain.TopicMap;
+import com.cheatsheet.quiz.feature.interview.dto.response.progress.TopicMapResponse;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import com.cheatsheet.quiz.domain.QuestionType;
 import com.cheatsheet.quiz.domain.exception.QuestionNotFoundException;
 import com.cheatsheet.quiz.feature.interview.usecase.AnswerApiService;
@@ -58,6 +64,21 @@ class InterviewApiControllerUnitTest {
                 issueReportApiService,
                 new ApiRequestMapper()
         );
+    }
+
+    @Test
+    void topicMapRefreshRequiresActualQuestionTopicAndReturnsAllCounters() throws Exception {
+        var mvc = MockMvcBuilders.standaloneSetup(controller).build();
+        var map = new TopicMapResponse(List.of(TopicMap.QuestionProgress.IN_PROGRESS), 7, 1, 2, 3, 1, true);
+        when(statsApiService.toTopicMapHttpResponse("java/io")).thenReturn(ResponseEntity.ok(map));
+
+        mvc.perform(get("/api/topic-map")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/topic-map").param("topic", "java/io"))
+                .andExpect(status().isOk())
+                .andExpect(content().json("""
+                        {"cells":["IN_PROGRESS"],"total":7,"learned":1,"due":2,"fresh":3,"inProgress":1,"truncated":true}
+                        """, true));
+        verify(statsApiService).toTopicMapHttpResponse("java/io");
     }
 
     @Test

@@ -70,7 +70,7 @@ for (const changeSelection of [false, true]) {
     await expect(labels.first()).toContainText('Твой выбор');
     await expect(labels.nth(1)).toHaveClass(/option-correct/);
     if (changeSelection) {
-      await expect(page.locator('.result-replay-note')).toHaveText('Повторная отправка: показан ранее сохранённый ответ.');
+      await expect(page.locator('.result-replay-note')).toHaveText('Восстановлен ответ A. Последний выбор B не оценивался.');
     } else {
       await expect(page.locator('.result-replay-note')).toHaveCount(0);
     }

@@ -297,7 +297,7 @@ public class InterviewSessionSupport {
         if (interviewSession == null || interviewSession.isFinished()) {
             return;
         }
-        interviewSession.registerAnswer(result.correctAnswer(), result.question().topic());
+        interviewSession.registerMcqAnswer(result);
         if (interviewSession.getMode() == InterviewMode.EXAM && !result.correctAnswer()) {
             interviewService.addExamPenaltyQuestions(interviewSession);
         }

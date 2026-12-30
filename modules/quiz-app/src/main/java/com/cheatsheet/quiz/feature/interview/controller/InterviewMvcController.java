@@ -251,6 +251,11 @@ public class InterviewMvcController {
         return interviewFlowMvcService.start(request, session);
     }
 
+    @PostMapping("/review/due")
+    public String startDueReview(HttpSession session) {
+        return interviewFlowMvcService.startDueReview(session);
+    }
+
     @PostMapping("/study-confirm")
     public String studyConfirm(HttpSession session) {
         return interviewFlowMvcService.studyConfirm(session);

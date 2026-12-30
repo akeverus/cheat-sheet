@@ -8,6 +8,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -32,6 +33,9 @@ public class SessionSummary implements Serializable {
     InterviewMode mode;
     List<TopicResult> topicResults;
     List<MistakeDetail> mistakes;
+    @Getter(AccessLevel.NONE)
+    Map<Integer, InterviewSession.MistakeAnswers> mistakeAnswers;
+
     List<String> recommendations;
     List<NextAction> nextActions;
     Gamification gamification;
@@ -57,9 +61,14 @@ public class SessionSummary implements Serializable {
         this.mode = builder.mode;
         this.topicResults = List.copyOf(builder.topicResults);
         this.mistakes = List.copyOf(builder.mistakes);
+        this.mistakeAnswers = Map.copyOf(builder.mistakeAnswers);
         this.recommendations = List.copyOf(builder.recommendations);
         this.nextActions = List.copyOf(builder.nextActions);
         this.gamification = builder.gamification;
+    }
+
+    public InterviewSession.MistakeAnswers answersForMistake(int index) {
+        return mistakeAnswers.get(index);
     }
 
     public int getTotalQuestions() { return totalQuestions; }
@@ -237,6 +246,7 @@ public class SessionSummary implements Serializable {
         private InterviewMode mode;
         private final List<TopicResult> topicResults = new ArrayList<>();
         private final List<MistakeDetail> mistakes = new ArrayList<>();
+        private Map<Integer, InterviewSession.MistakeAnswers> mistakeAnswers = Map.of();
         private final List<String> recommendations = new ArrayList<>();
         private final List<NextAction> nextActions = new ArrayList<>();
         private Gamification gamification;
@@ -253,6 +263,11 @@ public class SessionSummary implements Serializable {
 
         public Builder addTopicResult(TopicResult result) {
             this.topicResults.add(result);
+            return this;
+        }
+
+        public Builder mistakeAnswers(Map<Integer, InterviewSession.MistakeAnswers> answers) {
+            this.mistakeAnswers = answers;
             return this;
         }
 

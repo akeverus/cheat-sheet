@@ -43,7 +43,6 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -110,7 +109,7 @@ class InterviewSessionSupportTest {
 
         assertThat(context.filter().topic()).isEqualTo("java");
         assertThat(context.filter().group()).isEqualTo("core");
-        verify(interviewSession).registerAnswer(false, "java");
+        verify(interviewSession).registerMcqAnswer(answerResult);
         verify(interviewService).addExamPenaltyQuestions(interviewSession);
         verify(httpSessionStateService).setInterviewSession(session, interviewSession);
         verify(submitAnswerCommand).executeOrNullIfDuplicate(any(), eq("sess-test"), isNull());
@@ -203,7 +202,7 @@ class InterviewSessionSupportTest {
 
         support.processAnswer(submission, session);
 
-        verify(interviewSession, never()).registerAnswer(anyBoolean(), anyString());
+        verify(interviewSession, never()).registerMcqAnswer(any());
         verify(interviewService, never()).addExamPenaltyQuestions(any());
         verify(httpSessionStateService, never()).setInterviewSession(any(), any());
     }
@@ -231,7 +230,7 @@ class InterviewSessionSupportTest {
 
         support.processAnswer(submission, session);
 
-        verify(interviewSession).registerAnswer(true, "java");
+        verify(interviewSession).registerMcqAnswer(answerResult);
         verify(interviewSession).switchToLearnPhase();
         verify(interviewService, never()).addExamPenaltyQuestions(any());
         verify(httpSessionStateService).setInterviewSession(session, interviewSession);
@@ -262,7 +261,7 @@ class InterviewSessionSupportTest {
 
         assertThat(context.result()).isSameAs(replay);
         verify(interviewService).evaluateAnswer(10L, 3L);
-        verify(interviewSession, never()).registerAnswer(anyBoolean(), anyString());
+        verify(interviewSession, never()).registerMcqAnswer(any());
     }
 
     @Test
@@ -290,7 +289,7 @@ class InterviewSessionSupportTest {
         assertThat(context.interviewSession()).isSameAs(interviewSession);
         verify(interviewService).evaluateAnswer(10L, 3L);
         verify(submitAnswerCommand, never()).executeOrNullIfDuplicate(any(), any(), any());
-        verify(interviewSession, never()).registerAnswer(anyBoolean(), anyString());
+        verify(interviewSession, never()).registerMcqAnswer(any());
         verify(interviewService, never()).addExamPenaltyQuestions(any());
         verify(httpSessionStateService, never()).setInterviewSession(any(), any());
     }
@@ -355,7 +354,7 @@ class InterviewSessionSupportTest {
         verify(interviewService, never()).submitAnswer(1L, 4L, 4);
         verify(interviewService).evaluateAnswer(1L, 3L);
         verify(interviewService, never()).evaluateAnswer(1L, 4L);
-        verify(interviewSession, times(sessionAdvanced ? 1 : 0)).registerAnswer(false, "java");
+        verify(interviewSession, times(sessionAdvanced ? 1 : 0)).registerMcqAnswer(wrongResult);
         verify(httpSessionStateService, times(sessionAdvanced ? 1 : 0)).setInterviewSession(session, interviewSession);
     }
 
@@ -379,7 +378,7 @@ class InterviewSessionSupportTest {
 
         verify(interviewService, never()).evaluateAnswer(anyLong(), anyLong());
         verify(interviewService, never()).submitAnswer(anyLong(), anyLong(), any());
-        verify(interviewSession, never()).registerAnswer(anyBoolean(), anyString());
+        verify(interviewSession, never()).registerMcqAnswer(any());
         verify(httpSessionStateService, never()).setInterviewSession(any(), any());
         verify(submitAnswerCommand, times(sessionAdvanced ? 0 : 1)).executeOrNullIfDuplicate(any(), any(), any());
     }
@@ -401,7 +400,7 @@ class InterviewSessionSupportTest {
                 .isInstanceOf(IllegalStateException.class);
 
         verify(interviewService, never()).evaluateAnswer(anyLong(), anyLong());
-        verify(interviewSession, never()).registerAnswer(anyBoolean(), anyString());
+        verify(interviewSession, never()).registerMcqAnswer(any());
         verify(httpSessionStateService, never()).setInterviewSession(any(), any());
     }
 
@@ -417,7 +416,7 @@ class InterviewSessionSupportTest {
 
         verify(interviewService, never()).evaluateAnswer(anyLong(), anyLong());
         verify(submitAnswerCommand, never()).executeOrNullIfDuplicate(any(), any(), any());
-        verify(interviewSession, never()).registerAnswer(anyBoolean(), anyString());
+        verify(interviewSession, never()).registerMcqAnswer(any());
     }
 
     @ParameterizedTest(name = "content drift={0}, recorded correct={1}")
@@ -467,7 +466,7 @@ class InterviewSessionSupportTest {
         verify(repository, never()).insert(any());
         verify(repository, never()).insertIgnoreDuplicate(any());
         verify(interviewService, never()).submitAnswer(anyLong(), anyLong(), any());
-        verify(interviewSession, never()).registerAnswer(anyBoolean(), anyString());
+        verify(interviewSession, never()).registerMcqAnswer(any());
         verify(httpSessionStateService, never()).setInterviewSession(any(), any());
     }
 

@@ -12,6 +12,7 @@ import com.cheatsheet.quiz.domain.InterviewSession;
 import com.cheatsheet.quiz.domain.InterviewStats;
 import com.cheatsheet.quiz.domain.ReviewDefaults;
 import com.cheatsheet.quiz.domain.ReviewState;
+import com.cheatsheet.quiz.domain.TopicMap;
 import com.cheatsheet.quiz.domain.TopicStats;
 import com.cheatsheet.quiz.domain.exception.OptionNotFoundException;
 import com.cheatsheet.quiz.domain.exception.QuestionNotFoundException;
@@ -52,6 +53,8 @@ import java.util.Optional;
 @Slf4j
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
 public class InterviewService {
+    private static final int TOPIC_MAP_LIMIT = 120;
+
     QuestionRepository questionRepository;
     QuestionStatsRepository questionStatsRepository;
     AnswerOptionRepository answerOptionRepository;
@@ -67,6 +70,7 @@ public class InterviewService {
     Clock clock;
 
     int learnedRepetitions;
+    boolean fsrs;
 
     public InterviewService(
             QuestionRepository questionRepository,
@@ -97,6 +101,7 @@ public class InterviewService {
         this.trainingSessionService = trainingSessionService;
         this.reviewService = reviewService;
         this.clock = clock;
+        this.fsrs = appProperties.getScheduling().isFsrs();
         this.learnedRepetitions = appProperties.getInterview().getLearnedRepetitions();
     }
 
@@ -175,9 +180,7 @@ public class InterviewService {
                 .flatMap(question -> buildInterviewQuestion(question, clock.instant().getEpochSecond(),
                         session.currentMcqBlockIdx()))
                 .map(shown -> {
-                    if (!shown.options().isEmpty()) {
-                        session.rememberMcqBlock(id, shown.options().get(0).mcqBlockIdx());
-                    }
+                    session.rememberShownOptions(id, shown.options());
                     return shown;
                 });
     }
@@ -470,6 +473,11 @@ public class InterviewService {
         }
         return questionStatsRepository.getAggregatedStats(
                 topic, filter.importantOnly(), filter.onlyWrong(), now, learnedRepetitions);
+    }
+
+    public TopicMap getTopicMap(String topic) {
+        return questionStatsRepository.findTopicMap(
+                topic, clock.instant().getEpochSecond(), learnedRepetitions, TOPIC_MAP_LIMIT, fsrs);
     }
 
     /**

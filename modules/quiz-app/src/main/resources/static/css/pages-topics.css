@@ -302,6 +302,7 @@ html[data-design] .topics-page .catalog-group .table-scroll {
    ~1100px вьюпорта на месте имени остаётся одно слово в строку. */
 @container topics (max-width: 56.249rem) {
   html[data-design] .topics-page .catalog-legend { display: none; }
+  html[data-design] .topics-page .catalog-status { white-space: nowrap; }
 
   html[data-design] .topics-page .catalog-group-summary {
     grid-template-columns: var(--catalog-marker-col) minmax(0, 1fr);
