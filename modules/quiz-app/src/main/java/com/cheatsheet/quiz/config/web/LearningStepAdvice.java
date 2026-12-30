@@ -24,7 +24,7 @@ public class LearningStepAdvice {
     public void suggest(HttpServletRequest request, Model model) {
         if (!"GET".equals(request.getMethod()) || !PAGES.contains(request.getServletPath())) return;
         var next = learning.next(learning.paths());
-        if (next == null || !("B".equals(next.action()) || "C".equals(next.action()))) return;
+        if (next == null || !Set.of("B", "C", "theory").contains(next.action())) return;
         model.addAttribute("practiceStep", new Suggestion(
                 next.path().skill().name() + " · " + next.label(), next.reason(), next.url()));
     }

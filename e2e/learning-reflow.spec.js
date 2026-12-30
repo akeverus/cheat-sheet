@@ -13,7 +13,14 @@ test.describe('Крупный текст на телефоне', () => {
     });
     const links = page.locator('.mobile-nav a');
     expect(await links.count()).toBeGreaterThan(0);
-    for (const link of await links.all()) await expect(link).toBeInViewport({ratio: 1});
+    for (const link of await links.all()) {
+      // WebKit округляет долю пересечения даже у целиком видимой кнопки.
+      await expect(link).toBeInViewport({ratio: 0.999});
+      const {x, y, width, height} = await link.boundingBox();
+      expect(Math.min(x, y)).toBeGreaterThanOrEqual(-0.5);
+      expect(x + width).toBeLessThanOrEqual(page.viewportSize().width + 0.5);
+      expect(y + height).toBeLessThanOrEqual(page.viewportSize().height + 0.5);
+    }
     const last = page.locator('main a').last();
     await last.focus();
     await last.evaluate(node => node.scrollIntoView({block: 'center'}));

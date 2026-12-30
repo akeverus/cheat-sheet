@@ -149,7 +149,7 @@ class VisualBaselineContractTest {
                 .contains("id=\"interview-form\"");
 
         long questionId = extractLong(focusBody, "name=\"questionId\" value=\"(\\d+)\"");
-        long optionId = extractLong(focusBody, "name=\"optionId\"\\s+value=\"(\\d+)\"");
+        long optionId = extractLong(focusBody, "<input(?=[^>]*\\bname=\"optionId\")[^>]*\\svalue=\"(\\d+)\"");
 
         String body = mockMvc.perform(post("/answer")
                         .with(csrf())

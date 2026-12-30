@@ -52,4 +52,13 @@ class NextStepTest {
         assertThat(step.reason()).contains("уверен");
         assertThat(NextStep.choose(List.of(repeat, kafka), List.of(step.dismissal())).orElseThrow().action()).isEqualTo("review");
     }
+
+    @Test
+    void theoryInSameTabKeepsTheLinkBackToPractice() {
+        long now = LearningService.WEEK + 5;
+        var failed = new Exercise("sql", 1, 1, "C", now, now, null, now, null, "B", false, null);
+        var path = new Path(SqlCases.skill(), wrong, null, done, failed, now);
+        var step = NextStep.choose(List.of(path), List.of()).orElseThrow();
+        assertThat(step.url()).isEqualTo("/theory?questionId=2");
+    }
 }

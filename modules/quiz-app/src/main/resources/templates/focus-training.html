@@ -775,9 +775,11 @@
                         ? 'Скрывать варианты в заданиях с кодом в этой вкладке.'
                         : 'Скрывать варианты в вопросах без кода в этой вкладке.'}"></p>
                 <section class="prediction-draft" hidden>
-                    <label for="prediction-text" th:text="${codeBlock != null ? 'Что произойдёт и почему?' : 'Как бы ты ответил своими словами?'}">Что произойдёт и почему?</label>
-                    <textarea id="prediction-text" rows="3" maxlength="2000" autocomplete="off"
-                              aria-describedby="prediction-privacy"></textarea>
+                    <div class="field">
+                        <label for="prediction-text" th:text="${codeBlock != null ? 'Что произойдёт и почему?' : 'Как бы ты ответил своими словами?'}">Что произойдёт и почему?</label>
+                        <textarea id="prediction-text" rows="3" maxlength="2000" autocomplete="off"
+                                  aria-describedby="prediction-privacy"></textarea>
+                    </div>
                     <p class="muted tiny" id="prediction-privacy">Можно оставить пустым. Текст останется на этой странице до её обновления. После проверки сравни его с верным ответом.</p>
                 </section>
                 <button type="button" class="primary-btn" id="prediction-reveal"

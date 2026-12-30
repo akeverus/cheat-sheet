@@ -15,7 +15,7 @@ public record NextStep(Path path, String action, String label, String reason, in
     public String url() {
         return switch (action) {
             case "review", "first" -> "/practice?questionId=" + path.source().questionId();
-            case "theory" -> "/theory?from=feedback&questionId=" + path.source().questionId();
+            case "theory" -> "/theory?questionId=" + path.source().questionId();
             default -> "/learning/" + path.skill().id() + (path.exercise(action) == null ? "" : "/" + action);
         };
     }

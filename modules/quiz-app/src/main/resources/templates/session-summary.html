@@ -147,12 +147,7 @@
         <svg class="ui-icon ui-icon-lead" aria-hidden="true"><use href="#flame"></use></svg>
         <span class="summary-next-label">Продолжить тренировку</span>
     </a>
-    <!--/* Secondary «Продолжить тренировку» — только если primary ведёт не туда же.
-         Когда primary и так ведёт в тренажёр, эта ссылка не появляется нигде: ни рядом,
-         ни в «Ещё». Понижение в меню не лечит дубль, а прячет его — подпись всё равно
-         обещает второе место, которого нет. Ход в тренажёр при этом не теряется: его
-         несёт сама primary-кнопка, но с числом и поводом. */-->
-    <a th:if="${hasPlan and primaryDest != 'TRAINING' and practiceStep == null}" class="btn secondary-btn" th:href="@{/practice}">Продолжить тренировку</a>
+    <a th:if="${(hasPlan or practiceStep != null) and primaryDest != 'TRAINING'}" class="btn secondary-btn" th:href="@{/practice}">Продолжить тренировку</a>
     <details class="summary-more">
         <summary class="summary-more-summary">Ещё</summary>
         <div class="summary-more-menu" role="group" aria-label="Дополнительные действия">
@@ -164,7 +159,6 @@
                th:text="${na.type().dueReview ? dueLabel : (d == 'MISTAKES' ? mistakesLabel : na.label())}">Действие</a>
             <a class="summary-more-link" th:href="@{/topics(state=due)}">Темы для повторения сейчас</a>
             <a class="summary-more-link" href="/learning">Практика навыков</a>
-            <a class="summary-more-link" th:if="${practiceStep != null and primaryDest != 'TRAINING'}" href="/practice">Продолжить тренировку</a>
             <a class="summary-more-link" th:href="@{/train}">Новая сессия</a>
             <a class="summary-more-link" th:href="@{/stats}">Аналитика</a>
         </div>
