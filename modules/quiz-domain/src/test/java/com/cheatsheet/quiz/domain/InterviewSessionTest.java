@@ -48,6 +48,26 @@ class InterviewSessionTest {
     }
 
     @Test
+    void presentationKeySurvivesReloadButChangesForAnotherPositionAndInterview() {
+        var first = new InterviewSession(InterviewMode.EXAM, List.of(42L), "java", false, false, false, Instant.EPOCH);
+        var second = new InterviewSession(InterviewMode.EXAM, List.of(42L), "java", false, false, false, Instant.EPOCH);
+        first.markQuestionServed(100);
+        String key = first.currentQuestionKey();
+        first.markQuestionServed(200);
+        assertThat(first.currentQuestionKey()).isEqualTo(key).isNotEqualTo(second.currentQuestionKey());
+        assertThat(first.responseTimeMs(250)).isEqualTo(50);
+        assertThat(first.responseTimeMs(270)).isEqualTo(70);
+
+        first.registerUnknown(42L, "java");
+        first.addPenaltyQuestions(List.of(42L));
+        assertThat(first.currentQuestionKey()).isNotEqualTo(key);
+        assertThat(first.responseTimeMs(280)).isNull();
+        assertThat(first.awaitsRepeatedQuestion()).isTrue();
+        first.markQuestionServed(300);
+        assertThat(first.awaitsRepeatedQuestion()).isFalse();
+    }
+
+    @Test
     void registerUnknownIncrementsUnknownAndIndexButNotCorrectWrong() {
         InterviewSession session = new InterviewSession(
                 InterviewMode.EXAM, List.of(1L, 2L),

@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * Сессия тестирования: хранит состояние текущей серии вопросов.
@@ -29,6 +30,10 @@ public class InterviewSession implements Serializable {
 
     @Serial
     private static final long serialVersionUID = 1L;
+
+    // String совместим с фильтром десериализации пауз. У старых снимков поле равно null.
+    @Getter(AccessLevel.NONE)
+    String interviewId = UUID.randomUUID().toString();
 
     /** Режим тестирования. */
     final InterviewMode mode;
@@ -92,8 +97,7 @@ public class InterviewSession implements Serializable {
      * Момент показа текущего вопроса (epoch-миллисекунды) — ставится при рендере
      * страницы вопроса, потребляется при сабмите для измерения времени ответа
      * (think-time). {@code null}, если вопрос ещё не показывался или метка уже
-     * потреблена. Не входит в конструкторы/builder — управляется только через
-     * {@link #markQuestionServed(long)} / {@link #takeResponseTimeMs(long)}.
+     * потреблена. При переходе к следующему вопросу метка сбрасывается.
      */
     @Getter(AccessLevel.NONE)
     Long questionServedAtMillis;
@@ -241,6 +245,20 @@ public class InterviewSession implements Serializable {
         this.flashcardPhase = mode.isRecallMode() ? FlashcardPhase.QUESTION : null;
     }
 
+    /** Один показ сохраняет свой ключ при перезагрузке страницы и после паузы. */
+    public synchronized String currentQuestionKey() {
+        if (interviewId == null) {
+            interviewId = UUID.randomUUID().toString();
+        }
+        return interviewId + "-" + index;
+    }
+
+    /** Пока соседний повтор не показан, POST с тем же questionId относится к предыдущей позиции. */
+    public synchronized boolean awaitsRepeatedQuestion() {
+        return index > 0 && !isFinished() && questionServedAtMillis == null
+                && questionIds.get(index - 1).equals(currentQuestionId());
+    }
+
     /**
      * Фиксирует момент показа текущего вопроса (для измерения времени ответа).
      *
@@ -259,11 +277,17 @@ public class InterviewSession implements Serializable {
      * @return время ответа в мс или {@code null}
      */
     public synchronized Integer takeResponseTimeMs(long nowMillis) {
+        Integer elapsed = responseTimeMs(nowMillis);
+        questionServedAtMillis = null;
+        return elapsed;
+    }
+
+    /** До подтверждения записи повтор запроса должен видеть ту же метку показа. */
+    public synchronized Integer responseTimeMs(long nowMillis) {
         if (questionServedAtMillis == null) {
             return null;
         }
         long elapsed = nowMillis - questionServedAtMillis;
-        questionServedAtMillis = null;
         if (elapsed < 0 || elapsed > MAX_RESPONSE_TIME_MS) {
             return null;
         }
@@ -301,6 +325,7 @@ public class InterviewSession implements Serializable {
         if (qId != null) {
             answerHistory.add(new AnswerRecord(qId, isCorrect, questionTopic, false));
         }
+        questionServedAtMillis = null;
         index++;
     }
 
@@ -322,6 +347,7 @@ public class InterviewSession implements Serializable {
         shownCorrect = null;
         unknown++;
         answerHistory.add(new AnswerRecord(questionId, false, questionTopic, true));
+        questionServedAtMillis = null;
         index++;
     }
 

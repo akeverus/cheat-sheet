@@ -22,7 +22,7 @@ import jakarta.servlet.http.HttpSession;
 import org.springframework.stereotype.Component;
 import lombok.Builder;
 import lombok.experimental.FieldDefaults;
-import lombok.extern.slf4j.Slf4j;
+import org.springframework.web.util.WebUtils;
 
 import java.time.Clock;
 import java.util.Objects;
@@ -32,7 +32,6 @@ import java.util.Objects;
  * (API и MVC) для устранения дублирования.
  */
 @Component
-@Slf4j
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
 public class InterviewSessionSupport {
     InterviewService interviewService;
@@ -40,7 +39,6 @@ public class InterviewSessionSupport {
     AttemptRecorder attemptRecorder;
     SubmitAnswerCommand submitAnswerCommand;
     Clock clock;
-    Counter attemptJournalFailureCounter;
     Counter duplicateSubmitCounter;
 
     public InterviewSessionSupport(InterviewService interviewService,
@@ -54,9 +52,6 @@ public class InterviewSessionSupport {
         this.attemptRecorder = attemptRecorder;
         this.submitAnswerCommand = submitAnswerCommand;
         this.clock = clock;
-        this.attemptJournalFailureCounter = Counter.builder("attempt.journal.write.failure")
-                .description("Attempt journal write failures after SM-2/session commit (BE-007/OBS-001)")
-                .register(meterRegistry);
         this.duplicateSubmitCounter = Counter.builder("attempt.submit.duplicate")
                 .description("Duplicate answer submits: failed idempotency claim or stale session question (OBS-002)")
                 .register(meterRegistry);
@@ -82,8 +77,13 @@ public class InterviewSessionSupport {
         if (interviewSession == null) {
             return;
         }
-        interviewSession.markQuestionServed(clock.millis());
-        httpSessionStateService.setInterviewSession(session, interviewSession);
+        synchronized (WebUtils.getSessionMutex(session)) {
+            if (getSession(session) != interviewSession) {
+                return;
+            }
+            interviewSession.markQuestionServed(clock.millis());
+            httpSessionStateService.setInterviewSession(session, interviewSession);
+        }
     }
 
     /**
@@ -91,7 +91,13 @@ public class InterviewSessionSupport {
      * отправляет ответ в сервис, обновляет сессию.
      */
     public AnswerContext processAnswer(AnswerSubmission submission, HttpSession session) {
-        InterviewSession interviewSession = getSession(session);
+        // Пауза и смена занятия используют тот же mutex от чтения до сохранения прогресса.
+        synchronized (WebUtils.getSessionMutex(session)) {
+            return submitAnswer(submission, session, getSession(session));
+        }
+    }
+
+    private AnswerContext submitAnswer(AnswerSubmission submission, HttpSession session, InterviewSession interviewSession) {
         InterviewFilter filter = resolveFilter(
                 interviewSession,
                 submission.topic(),
@@ -107,7 +113,6 @@ public class InterviewSessionSupport {
             AnswerResult replay = replayAnswer(submission, session.getId());
             return new AnswerContext(replay, filter, interviewSession);
         }
-        // Think-time до TX: consume server mark; HttpSession progress после commit.
         Integer responseTimeMs = resolveResponseTimeMs(submission.responseTimeMs(), interviewSession);
         // P0: claim + revision + SM-2 + journal в одной TX (SubmitAnswerCommand).
         AnswerResult result = submitAnswerCommand.executeOrNullIfDuplicate(
@@ -152,16 +157,12 @@ public class InterviewSessionSupport {
 
     /**
      * Клиентский think-time (0…30 мин) или серверный fallback; иначе {@code null}.
-     * Серверный замер всё равно сбрасываем, чтобы следующий вопрос не унаследовал метку.
      */
     private Integer resolveResponseTimeMs(Integer clientMs, InterviewSession interviewSession) {
-        Integer serverMs = interviewSession != null
-                ? interviewSession.takeResponseTimeMs(clock.millis())
-                : null;
         if (clientMs != null && clientMs >= 0 && clientMs <= 1_800_000) {
             return clientMs;
         }
-        return serverMs;
+        return interviewSession == null ? null : interviewSession.responseTimeMs(clock.millis());
     }
 
     /**
@@ -180,78 +181,36 @@ public class InterviewSessionSupport {
     }
 
     /**
-     * Обрабатывает исход «не знаю» (UNKNOWN, FLOW-03) для активной сессии: применяет
-     * SM-2-лапс (грейд 0) и продвигает сессию как незнание. Идемпотентен и безопасен:
-     * при отсутствующей/завершённой сессии или несовпадении текущего вопроса
-     * (устаревший/дублирующий skip) — БЕЗ побочных эффектов. Для EXAM незнание, как и
-     * неверный ответ, добавляет штрафные вопросы; для STUDY возвращает фазу LEARN.
+     * Пропуск меняет прогресс только после записи попытки и обновления расписания.
+     * При повторе уже принятого пропуска сохраняем текущую позицию занятия.
      *
      * @param questionId id пропускаемого вопроса
      * @param session HTTP-сессия
      * @return текущая {@link InterviewSession} (может быть {@code null} для TRAINING)
      */
     public InterviewSession processSkip(long questionId, HttpSession session) {
-        InterviewSession interviewSession = getSession(session);
-        if (interviewSession == null || interviewSession.isFinished()) {
-            return interviewSession;
-        }
-        Long current = interviewSession.currentQuestionId();
-        if (current == null || current != questionId) {
-            return interviewSession;
-        }
-        // Claim before SM-2 so double-skip / retry cannot lapse twice.
-        String skipKey = skipIdempotencyKey(session.getId(), questionId);
-        boolean claimed = attemptRecorder.tryClaimIdempotencyKey(skipKey);
-        String topic = interviewSession.getTopic();
-        if (claimed) {
-            Question question = interviewService.submitUnknown(questionId);
-            topic = question.topic();
-        }
-        interviewSession.registerUnknown(questionId, topic);
-        if (interviewSession.getMode() == InterviewMode.EXAM) {
-            interviewService.addExamPenaltyQuestions(interviewSession);
-        }
-        if (interviewSession.getMode() == InterviewMode.STUDY) {
-            interviewSession.switchToLearnPhase();
-        }
-        Integer responseTimeMs = interviewSession.takeResponseTimeMs(clock.millis());
-        httpSessionStateService.setInterviewSession(session, interviewSession);
-        if (claimed) {
-            recordAttempt(questionId, AttemptOutcome.UNKNOWN, 0, null, responseTimeMs, session,
-                    skipKey, null, null);
-        }
-        return interviewSession;
-    }
-
-    private static String skipIdempotencyKey(String sessionId, long questionId) {
-        String seed = (sessionId == null ? "" : sessionId) + ":" + questionId;
-        String key = "skip-" + questionId + "-" + Integer.toUnsignedString(seed.hashCode());
-        int max = com.cheatsheet.quiz.common.constants.QuizConstants.CLIENT_ATTEMPT_ID_MAX_LENGTH;
-        return key.length() <= max ? key : key.substring(0, max);
-    }
-
-    /**
-     * Пишет попытку в журнал, изолируя сбой записи от пользовательского флоу:
-     * ответ уже применён (SM-2 + сессия), поэтому исключение журнала лишь логируем.
-     */
-    private void recordAttempt(long questionId, AttemptOutcome outcome, Integer memoryGrade,
-                               Long selectedOptionId, Integer responseTimeMs, HttpSession session,
-                               String clientAttemptId, String openedContentBlockIds,
-                               Long questionRevisionId) {
-        try {
-            attemptRecorder.record(
-                    questionId,
-                    outcome,
-                    memoryGrade,
-                    selectedOptionId,
-                    responseTimeMs,
-                    session.getId(),
-                    clientAttemptId,
-                    openedContentBlockIds,
-                    questionRevisionId);
-        } catch (Exception e) {
-            attemptJournalFailureCounter.increment();
-            log.warn("Не удалось записать attempt для вопроса id={}: {}", questionId, e.getMessage());
+        synchronized (WebUtils.getSessionMutex(session)) {
+            InterviewSession active = getSession(session);
+            if (active == null || active.isFinished() || !Long.valueOf(questionId).equals(active.currentQuestionId())
+                    || active.awaitsRepeatedQuestion()) {
+                return active;
+            }
+            Question question = submitAnswerCommand.submitUnknownOrNullIfDuplicate(
+                    questionId, session.getId(), "skip-" + active.currentQuestionKey(),
+                    active.responseTimeMs(clock.millis()));
+            if (question == null) {
+                duplicateSubmitCounter.increment();
+                return active;
+            }
+            active.registerUnknown(questionId, question.topic());
+            if (active.getMode() == InterviewMode.EXAM) {
+                interviewService.addExamPenaltyQuestions(active);
+            }
+            if (active.getMode() == InterviewMode.STUDY) {
+                active.switchToLearnPhase();
+            }
+            httpSessionStateService.setInterviewSession(session, active);
+            return active;
         }
     }
 

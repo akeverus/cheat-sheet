@@ -79,7 +79,7 @@ class InterviewSessionSupportTest {
         support = new InterviewSessionSupport(
                 interviewService, httpSessionStateService, attemptRecorder, submitAnswerCommand,
                 CLOCK, new SimpleMeterRegistry());
-        lenient().when(interviewSession.takeResponseTimeMs(anyLong())).thenReturn(null);
+        lenient().when(interviewSession.responseTimeMs(anyLong())).thenReturn(null);
         lenient().when(session.getId()).thenReturn("sess-test");
     }
 
@@ -128,7 +128,7 @@ class InterviewSessionSupportTest {
         when(interviewSession.isFinished()).thenReturn(false);
         when(interviewSession.currentQuestionId()).thenReturn(10L);
         when(interviewSession.getMode()).thenReturn(InterviewMode.MARATHON);
-        when(interviewSession.takeResponseTimeMs(anyLong())).thenReturn(4200);
+        when(interviewSession.responseTimeMs(anyLong())).thenReturn(4200);
         when(submitAnswerCommand.executeOrNullIfDuplicate(any(), eq("sess-test"), eq(4200)))
                 .thenReturn(answerResult);
         InterviewSessionSupport.AnswerSubmission submission = InterviewSessionSupport.AnswerSubmission.builder()
@@ -143,6 +143,7 @@ class InterviewSessionSupportTest {
 
     @Test
     void markQuestionServedStampsClockAndPersists() {
+        when(httpSessionStateService.getInterviewSession(session)).thenReturn(interviewSession);
         support.markQuestionServed(session, interviewSession);
 
         verify(interviewSession).markQuestionServed(CLOCK.millis());
@@ -477,18 +478,16 @@ class InterviewSessionSupportTest {
         when(interviewSession.isFinished()).thenReturn(false);
         when(interviewSession.currentQuestionId()).thenReturn(10L);
         when(interviewSession.getMode()).thenReturn(InterviewMode.EXAM);
-        when(interviewService.submitUnknown(10L)).thenReturn(question);
-        when(attemptRecorder.tryClaimIdempotencyKey(anyString())).thenReturn(true);
-        when(session.getId()).thenReturn("sess-1");
+        when(interviewSession.currentQuestionKey()).thenReturn("exam-1");
+        when(submitAnswerCommand.submitUnknownOrNullIfDuplicate(10L, "sess-test", "skip-exam-1", null))
+                .thenReturn(question);
 
         InterviewSession result = support.processSkip(10L, session);
 
         assertThat(result).isSameAs(interviewSession);
-        verify(interviewService).submitUnknown(10L);
         verify(interviewSession).registerUnknown(10L, "java");
         verify(interviewService).addExamPenaltyQuestions(interviewSession);
         verify(httpSessionStateService).setInterviewSession(session, interviewSession);
-        verify(attemptRecorder).record(eq(10L), eq(AttemptOutcome.UNKNOWN), eq(0), isNull(), isNull(), any(), anyString(), isNull(), isNull());
     }
 
     @Test
@@ -498,9 +497,9 @@ class InterviewSessionSupportTest {
         when(interviewSession.isFinished()).thenReturn(false);
         when(interviewSession.currentQuestionId()).thenReturn(31L);
         when(interviewSession.getMode()).thenReturn(InterviewMode.STUDY);
-        when(interviewService.submitUnknown(31L)).thenReturn(question);
-        when(attemptRecorder.tryClaimIdempotencyKey(anyString())).thenReturn(true);
-        when(session.getId()).thenReturn("sess-2");
+        when(interviewSession.currentQuestionKey()).thenReturn("exam-2");
+        when(submitAnswerCommand.submitUnknownOrNullIfDuplicate(31L, "sess-test", "skip-exam-2", null))
+                .thenReturn(question);
 
         support.processSkip(31L, session);
 
@@ -519,11 +518,10 @@ class InterviewSessionSupportTest {
         InterviewSession result = support.processSkip(10L, session);
 
         assertThat(result).isSameAs(interviewSession);
-        verify(interviewService, never()).submitUnknown(anyLong());
+        verify(submitAnswerCommand, never()).submitUnknownOrNullIfDuplicate(anyLong(), any(), any(), any());
         verify(interviewSession, never()).registerUnknown(anyLong(), anyString());
         verify(interviewService, never()).addExamPenaltyQuestions(any());
         verify(httpSessionStateService, never()).setInterviewSession(any(), any());
-        verify(attemptRecorder, never()).record(anyLong(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -533,7 +531,7 @@ class InterviewSessionSupportTest {
 
         support.processSkip(10L, session);
 
-        verify(interviewService, never()).submitUnknown(anyLong());
+        verify(submitAnswerCommand, never()).submitUnknownOrNullIfDuplicate(anyLong(), any(), any(), any());
         verify(interviewSession, never()).registerUnknown(anyLong(), anyString());
         verify(httpSessionStateService, never()).setInterviewSession(any(), any());
     }

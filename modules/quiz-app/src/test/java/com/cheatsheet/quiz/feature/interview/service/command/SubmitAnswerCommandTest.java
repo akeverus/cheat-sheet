@@ -123,13 +123,7 @@ class SubmitAnswerCommandTest {
         TransactionStatus second = mock(TransactionStatus.class);
         TransactionStatus refreshed = mock(TransactionStatus.class);
         when(transactions.getTransaction(any())).thenReturn(first, second, refreshed);
-        TransactionInterceptor advice = new TransactionInterceptor();
-        advice.setTransactionManager(transactions);
-        advice.setTransactionAttributeSource(new AnnotationTransactionAttributeSource());
-        ProxyFactory factory = new ProxyFactory(command);
-        factory.setProxyTargetClass(true);
-        factory.addAdvice(advice);
-        SubmitAnswerCommand transactional = (SubmitAnswerCommand) factory.getProxy();
+        SubmitAnswerCommand transactional = transactionalCommand(transactions);
 
         assertThatThrownBy(() -> transactional.executeOrNullIfDuplicate(submission(55L), "session-1", null))
                 .isInstanceOf(RevisionMismatchException.class);
@@ -145,6 +139,45 @@ class SubmitAnswerCommandTest {
         ArgumentCaptor<Attempt> row = ArgumentCaptor.forClass(Attempt.class);
         verify(attemptRepository).insertIgnoreDuplicate(row.capture());
         assertThat(row.getValue().questionRevisionId()).isEqualTo(56L);
+    }
+
+    @Test
+    void skipRollsBackOnJournalFailureAndCommitsOnlyOneRetry() {
+        PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
+        TransactionStatus failed = mock(TransactionStatus.class);
+        TransactionStatus retry = mock(TransactionStatus.class);
+        TransactionStatus duplicate = mock(TransactionStatus.class);
+        when(transactions.getTransaction(any())).thenReturn(failed, retry, duplicate);
+        SubmitAnswerCommand transactional = transactionalCommand(transactions);
+        when(attemptRepository.tryClaimIdempotencyKey(eq("skip-1"), anyLong())).thenReturn(true, true, false);
+        var question = TestQuestionBuilder.aQuestion().withId(7L).build();
+        when(interviewService.submitUnknown(7L)).thenReturn(question);
+        when(attemptRepository.insertIgnoreDuplicate(any()))
+                .thenThrow(new IllegalStateException("journal")).thenReturn(Optional.of(13L));
+
+        assertThatThrownBy(() -> transactional.submitUnknownOrNullIfDuplicate(7L, "session", "skip-1", 100))
+                .hasMessage("journal");
+        assertThat(transactional.submitUnknownOrNullIfDuplicate(7L, "session", "skip-1", 120)).isSameAs(question);
+        assertThat(transactional.submitUnknownOrNullIfDuplicate(7L, "session", "skip-1", 150)).isNull();
+
+        verify(transactions).rollback(failed);
+        verify(transactions).commit(retry);
+        verify(transactions).commit(duplicate);
+        verify(interviewService, times(2)).submitUnknown(7L);
+        var rows = ArgumentCaptor.forClass(Attempt.class);
+        verify(attemptRepository, times(2)).insertIgnoreDuplicate(rows.capture());
+        assertThat(rows.getValue().responseTimeMs()).isEqualTo(120);
+        assertThat(rows.getValue().idempotencyKey()).isEqualTo("skip-1");
+    }
+
+    private SubmitAnswerCommand transactionalCommand(PlatformTransactionManager transactions) {
+        TransactionInterceptor advice = new TransactionInterceptor();
+        advice.setTransactionManager(transactions);
+        advice.setTransactionAttributeSource(new AnnotationTransactionAttributeSource());
+        ProxyFactory factory = new ProxyFactory(command);
+        factory.setProxyTargetClass(true);
+        factory.addAdvice(advice);
+        return (SubmitAnswerCommand) factory.getProxy();
     }
 
     private AnswerSubmission submission(Long revisionId) {

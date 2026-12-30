@@ -2,6 +2,7 @@ package com.cheatsheet.quiz.feature.interview.service.command;
 
 import com.cheatsheet.quiz.domain.AnswerResult;
 import com.cheatsheet.quiz.domain.AttemptOutcome;
+import com.cheatsheet.quiz.domain.Question;
 import com.cheatsheet.quiz.domain.exception.OptionNotFoundException;
 import com.cheatsheet.quiz.domain.exception.QuestionNotFoundException;
 import com.cheatsheet.quiz.feature.interview.controller.InterviewSessionSupport.AnswerSubmission;
@@ -17,8 +18,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Атомарный submit: claim → validate revision → SM-2 → journal в одной TX.
- * HttpSession progress остаётся снаружи (см. DECISIONS D-003).
+ * Сохраняет ответ или пропуск вместе с обновлением расписания в одной транзакции.
+ * Прогресс HTTP-сеанса меняется после её завершения.
  */
 @Service
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
@@ -30,12 +31,16 @@ public class SubmitAnswerCommand {
     Counter duplicateClaimCounter;
     Counter revisionMismatchCounter;
     Counter submitSuccessCounter;
+    Counter attemptJournalFailureCounter;
 
     public SubmitAnswerCommand(InterviewService interviewService,
                                AttemptRecorder attemptRecorder,
                                MeterRegistry meterRegistry) {
         this.interviewService = interviewService;
         this.attemptRecorder = attemptRecorder;
+        this.attemptJournalFailureCounter = Counter.builder("attempt.journal.write.failure")
+                .description("Failed writes of unknown answers to the attempt journal")
+                .register(meterRegistry);
         this.submitTimer = Timer.builder("attempt.submit.duration")
                 .description("Wall time of atomic submit command (claim+SM-2+journal)")
                 .register(meterRegistry);
@@ -60,6 +65,24 @@ public class SubmitAnswerCommand {
             Integer responseTimeMs
     ) {
         return submitTimer.record(() -> doExecute(submission, sessionToken, responseTimeMs));
+    }
+
+    /** Резерв ключа, изменение расписания и запись пропуска откатываются вместе. */
+    @Transactional
+    public Question submitUnknownOrNullIfDuplicate(long questionId, String sessionToken, String attemptKey,
+                                                   Integer responseTimeMs) {
+        if (!attemptRecorder.tryClaimIdempotencyKey(attemptKey)) {
+            duplicateClaimCounter.increment();
+            return null;
+        }
+        Question question = interviewService.submitUnknown(questionId);
+        try {
+            attemptRecorder.record(questionId, AttemptOutcome.UNKNOWN, 0, null, responseTimeMs, sessionToken, attemptKey);
+        } catch (RuntimeException ex) {
+            attemptJournalFailureCounter.increment();
+            throw ex;
+        }
+        return question;
     }
 
     private AnswerResult doExecute(

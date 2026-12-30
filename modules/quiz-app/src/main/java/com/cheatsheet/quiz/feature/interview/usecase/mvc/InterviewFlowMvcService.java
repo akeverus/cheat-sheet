@@ -113,9 +113,9 @@ public class InterviewFlowMvcService {
     }
 
     public String flashcardReveal(Long questionId, String typedAnswer, HttpSession session) {
-        InterviewSession interviewSession = sessionSupport.getSession(session);
-        if (interviewSession == null) return navigationService.focusRedirect();
-        synchronized (interviewSession) {
+        synchronized (WebUtils.getSessionMutex(session)) {
+            InterviewSession interviewSession = sessionSupport.getSession(session);
+            if (interviewSession == null) return navigationService.focusRedirect();
             if (questionId != null && !questionId.equals(interviewSession.currentQuestionId())) {
                 return navigationService.focusRedirect();
             }
@@ -231,16 +231,9 @@ public class InterviewFlowMvcService {
     }
 
     /**
-     * Отмечает текущий вопрос как «не знаю» (UNKNOWN, FLOW-03) и показывает
-     * разбор (UX-15): «не знаю» — момент максимальной потребности в объяснении,
-     * и уводить сразу к следующему вопросу значило терять его. Персистенцию и
-     * идемпотентность обеспечивает {@link InterviewSessionSupport#processSkip};
-     * повторный POST безопасен — SM-2 не дублируется, разбор просто рендерится
-     * снова (тот же replay-принцип, что у FLOW-02 на /answer).
-     *
-     * <p>Redirect остаётся в двух честных случаях: вне сессии (processSkip —
-     * no-op, разбор не обещан) и у optionless-вопроса (флешкарт-ветка: ответ
-     * уже на экране, {@code evaluateUnknown} пуст).</p>
+     * Показывает разбор после «Не знаю», в том числе при повторе запроса.
+     * Запись попытки и прогресс контролирует {@link InterviewSessionSupport#processSkip}.
+     * Без занятия или разбора возвращает пользователя к тренировке.
      */
     public String skip(long questionId, HttpSession session, Model model) {
         InterviewSession interviewSession = sessionSupport.processSkip(questionId, session);
@@ -314,9 +307,11 @@ public class InterviewFlowMvcService {
     }
 
     private String updateSessionAndFocusRedirect(HttpSession session, Function<InterviewSession, Boolean> sessionUpdater) {
-        InterviewSession interviewSession = sessionSupport.getSession(session);
-        boolean sessionChanged = sessionUpdater.apply(interviewSession);
-        persistSessionIfChanged(session, interviewSession, sessionChanged);
+        synchronized (WebUtils.getSessionMutex(session)) {
+            InterviewSession interviewSession = sessionSupport.getSession(session);
+            boolean sessionChanged = sessionUpdater.apply(interviewSession);
+            persistSessionIfChanged(session, interviewSession, sessionChanged);
+        }
         return navigationService.focusRedirect();
     }
 
