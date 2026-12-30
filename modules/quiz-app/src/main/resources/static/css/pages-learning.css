@@ -26,3 +26,8 @@
   .lesson pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 1rem; background: var(--color-bg-tertiary); }
   .lesson :focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 3px; }
 }
+@layer pages {
+  .lesson .lesson-actions label { display: flex; gap: .5rem; align-items: center; min-height: 44px; cursor: pointer; }
+  .lesson .lesson-actions { align-items: center; }
+  .lesson .lesson-card .markdown-content { min-width: 0; max-width: 100%; }
+}

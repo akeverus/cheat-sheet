@@ -26,6 +26,7 @@ const ANSWER_FIELD_TYPES = {
   optionId: 'number',
   questionRevisionId: 'number',
   confidence: 'number',
+  preAnswerConfidence: 'boolean',
   responseTimeMs: 'number',
   important: 'boolean',
   onlyWrong: 'boolean',
@@ -136,6 +137,7 @@ export function initInterviewForm() {
 
   const optionInputs = Array.from(form.querySelectorAll('input[name="optionId"]'));
   const skipBtn = form.querySelector('.skip-btn');
+  const preAnswerConfidence = form.querySelector('.pre-answer-confidence');
   const trainingActions = form.querySelector('[data-ui-fragment="training-actions"]');
   let answered = false;
   let clientAttemptId = null;
@@ -160,6 +162,7 @@ export function initInterviewForm() {
     optionsContainer.setAttribute('aria-disabled', disabled ? 'true' : 'false');
     optionInputs.forEach((input) => { input.disabled = disabled; });
     if (skipBtn) skipBtn.disabled = disabled;
+    if (preAnswerConfidence) preAnswerConfidence.disabled = disabled;
   }
 
   function currentClientAttemptId() {
@@ -604,6 +607,7 @@ export function initInterviewForm() {
     }
     appendTransferExercise(feedbackDiv, data.transferExercise);
     applyOptionStyles(data);
+    if (preAnswerConfidence) preAnswerConfidence.hidden = true;
     if (answerFlowHint) answerFlowHint.classList.remove('hidden');
 
     const progressTrackEl = document.querySelector('.session-progress-track');

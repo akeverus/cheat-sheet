@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="ru" xmlns:th="http://www.thymeleaf.org" th:replace="~{learning/layout :: page('Входная диагностика', ~{::section})}">
+<section th:with="item=${prompt.item},attempt=${item.attempt},question=${prompt.question}">
+    <a href="/learning/diagnosis">Все задания диагностики</a>
+    <header>
+        <span class="eyebrow" th:text="|Диагностика · ${item.name}|"></span>
+        <h1 th:utext="${@markdownRenderService.toInlineHtml(question.questionText)}"></h1>
+    </header>
+    <pre th:if="${!#strings.isEmpty(question.codeSnippet)}" tabindex="0" th:text="${question.codeSnippet}"></pre>
+    <form th:unless="${attempt.finished()}" th:action="@{/learning/diagnosis/{id}(id=${item.id})}" method="post">
+        <input type="hidden" name="version" th:value="${item.version}">
+        <input type="hidden" name="revision" th:value="${item.source.revisionId}">
+        <fieldset>
+            <legend>Выбери один ответ</legend>
+            <label class="lesson-option" th:each="opt : ${prompt.choices}">
+                <input type="radio" name="selected" th:value="${opt.id}" required>
+                <span th:utext="${@markdownRenderService.toInlineHtml(opt.optionText)}"></span>
+            </label>
+        </fieldset>
+        <fieldset>
+            <legend>Уверенность в ответе (необязательно)</legend>
+            <div class="lesson-actions">
+                <label><input type="radio" name="confidence" value="" checked> Без отметки</label>
+                <label><input type="radio" name="confidence" value="true"> Уверен</label>
+                <label><input type="radio" name="confidence" value="false"> Сомневаюсь</label>
+            </div>
+        </fieldset>
+        <div class="lesson-actions">
+            <button class="btn primary-btn" name="action" value="answer">Проверить ответ</button>
+            <button class="btn secondary-btn" name="action" value="skip" formnovalidate>Отложить</button>
+        </div>
+    </form>
+    <th:block th:if="${attempt.finished()}">
+        <p class="lesson-callout" th:text="${item.feedback()}"></p>
+        <div class="lesson-actions">
+            <a class="btn primary-btn" href="/learning/diagnosis">Продолжить диагностику</a>
+            <a th:href="@{/theory(questionId=${question.id},from='feedback')}" target="_blank" rel="noopener">Раздел теории в новой вкладке</a>
+        </div>
+        <details class="lesson-card" th:each="opt : ${prompt.choices}" th:with="chosen=${#strings.toString(opt.displayOrder) == attempt.choice}"
+                 th:open="${chosen or opt.correct}">
+            <summary>
+                <span th:if="${chosen}">Твой выбор. </span>
+                <span th:text="${opt.correct ? 'Верно. ' : 'Неверно. '}"></span>
+                <span th:utext="${@markdownRenderService.toInlineHtml(opt.optionText)}"></span>
+            </summary>
+            <div class="markdown-content" th:utext="${@markdownRenderService.toOptionExplanationHtml(opt.explanation)}"></div>
+        </details>
+    </th:block>
+</section>
+</html>

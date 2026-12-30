@@ -13,6 +13,7 @@ import com.cheatsheet.quiz.feature.interview.controller.InterviewSessionSupport.
 import com.cheatsheet.quiz.feature.interview.service.core.InterviewService;
 import com.cheatsheet.quiz.feature.interview.service.review.AttemptRecorder;
 import com.cheatsheet.quiz.feature.interview.service.review.RevisionMismatchException;
+import com.cheatsheet.quiz.feature.learning.LearningShowRecorder;
 import com.cheatsheet.quiz.persistence.AttemptRepository;
 import com.cheatsheet.quiz.persistence.QuestionRevisionRepository;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -54,6 +55,7 @@ class SubmitAnswerCommandTest {
     @Mock InterviewService interviewService;
     @Mock AttemptRepository attemptRepository;
     @Mock QuestionRevisionRepository revisions;
+    @Mock LearningShowRecorder learningShows;
 
     private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-11-08T12:00:00Z"), ZoneOffset.UTC);
     private SubmitAnswerCommand command;
@@ -61,7 +63,7 @@ class SubmitAnswerCommandTest {
     @BeforeEach
     void setUp() {
         AttemptRecorder recorder = new AttemptRecorder(attemptRepository, revisions, CLOCK);
-        command = new SubmitAnswerCommand(interviewService, recorder, new SimpleMeterRegistry());
+        command = new SubmitAnswerCommand(interviewService, recorder, learningShows, new SimpleMeterRegistry());
     }
 
     @ParameterizedTest
@@ -168,6 +170,27 @@ class SubmitAnswerCommandTest {
         verify(attemptRepository, times(2)).insertIgnoreDuplicate(rows.capture());
         assertThat(rows.getValue().responseTimeMs()).isEqualTo(120);
         assertThat(rows.getValue().idempotencyKey()).isEqualTo("skip-1");
+    }
+
+    @Test
+    void learningChoiceFailureRollsBackTheAnswerTransaction() {
+        PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
+        TransactionStatus failed = mock(TransactionStatus.class);
+        when(transactions.getTransaction(any())).thenReturn(failed);
+        when(attemptRepository.tryClaimIdempotencyKey(eq("free-1"), anyLong())).thenReturn(true);
+        when(revisions.findLatest(7L)).thenReturn(Optional.of(revision(55L, 7L)));
+        var accepted = currentResult(55L);
+        when(interviewService.submitAnswer(7L, 42L, null)).thenReturn(accepted);
+        org.mockito.Mockito.doThrow(new IllegalStateException("choice"))
+                .when(learningShows).recordChoice("free-1", accepted, false);
+        var answer = submission(null).toBuilder().clientAttemptId("free-1").presentationId("free-1")
+                .preAnswerConfidence(false).build();
+
+        assertThatThrownBy(() -> transactionalCommand(transactions).executeOrNullIfDuplicate(answer, "session", null))
+                .hasMessage("choice");
+        verify(attemptRepository).insertIgnoreDuplicate(any());
+        verify(transactions).rollback(failed);
+        verify(transactions, never()).commit(any());
     }
 
     private SubmitAnswerCommand transactionalCommand(PlatformTransactionManager transactions) {

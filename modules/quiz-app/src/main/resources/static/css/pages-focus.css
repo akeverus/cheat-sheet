@@ -92,8 +92,37 @@ html[data-design] .focus-page .ed-page:has(.empty-state) {
 
 html[data-design] .focus-page .focus-main:not(:has(#result-feedback:not(.hidden)))
     #interview-form:not(:has(input[name="optionId"]:checked))
-    > .prediction-pending[hidden] ~ :is(#interview-options, [data-ui-fragment="training-actions"], .skip-action) {
+    > .prediction-pending[hidden] ~ :is(#interview-options, .pre-answer-confidence,
+                                      [data-ui-fragment="training-actions"], .skip-action) {
   visibility: hidden;
+}
+html[data-design] .focus-page #interview-options[hidden] + .pre-answer-confidence {
+  display: none;
+}
+html[data-design] .focus-page .pre-answer-confidence:not([hidden]) {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-inline-size: 0;
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--space-4);
+}
+html[data-design] .focus-page .pre-answer-confidence legend {
+  padding: 0;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+html[data-design] .focus-page .pre-answer-confidence label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 44px;
+  cursor: pointer;
+}
+html[data-design] .focus-page .pre-answer-confidence input {
+  accent-color: var(--color-accent-primary);
+  scroll-margin-bottom: calc(var(--mobile-nav-height, 0px) + 7rem + env(safe-area-inset-bottom, 0px));
 }
 html[data-design] .focus-page .prediction-mode {
   display: grid;

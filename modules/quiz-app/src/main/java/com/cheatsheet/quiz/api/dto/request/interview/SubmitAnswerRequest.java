@@ -40,6 +40,9 @@ public class SubmitAnswerRequest {
     @Min(0) @Max(5)
     private Integer confidence;
 
+    /** Отметка до проверки ответа. Не задаёт оценку памяти для расписания повторений. */
+    private Boolean preAnswerConfidence;
+
     /** Ключ старых клиентов, которые ещё не получают идентификатор показа. */
     @Size(max = QuizConstants.CLIENT_ATTEMPT_ID_MAX_LENGTH,
             message = ValidationMessages.CLIENT_ATTEMPT_ID_MAX)

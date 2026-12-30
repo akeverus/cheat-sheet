@@ -23,9 +23,9 @@ public class LearningService {
     private final LearningRepository repository;
     private final Clock clock;
 
-    public record Path(Skill skill, Source source, Exercise b, Exercise c, long now) {
+    public record Path(Skill skill, Source source, Exercise diagnostic, Exercise b, Exercise c, long now) {
         public boolean bAvailable() {
-            return b != null || source.firstCorrect() != null;
+            return b != null || source.firstCorrect() != null || (diagnostic != null && diagnostic.finished() && diagnostic.revisionId() == source.revisionId());
         }
 
         public boolean cAvailable() {
@@ -60,7 +60,7 @@ public class LearningService {
         long now = clock.instant().getEpochSecond();
         return LearningCatalog.SKILLS.stream().flatMap(skill -> sources.stream()
                 .filter(source -> skill.slug().equals(source.slug()))
-                .map(source -> new Path(skill, source, find(exercises, skill, "B"),
+                .map(source -> new Path(skill, source, find(exercises, skill, "A"), find(exercises, skill, "B"),
                         find(exercises, skill, "C"), now))).toList();
     }
 
@@ -92,7 +92,7 @@ public class LearningService {
             case "answer" -> {
                 if (choice == null || (task.expected() != null && prediction == null)) return false;
                 repository.finish(exercise, path.now(), prediction,
-                        choice, task.matches(prediction, choice));
+                        choice, task.matches(prediction, choice), null);
             }
             default -> { return false; }
         }

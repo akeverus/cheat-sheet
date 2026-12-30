@@ -20,12 +20,15 @@ import com.cheatsheet.quiz.feature.interview.service.page.StatsPageService;
 import com.cheatsheet.quiz.feature.interview.service.page.TopicsPageService;
 import com.cheatsheet.quiz.feature.interview.service.progress.DailyStreakService;
 import com.cheatsheet.quiz.feature.interview.usecase.BookmarkApiService;
+import com.cheatsheet.quiz.feature.learning.LearningShowRecorder;
 import jakarta.servlet.http.HttpSession;
 import java.util.Optional;
 import org.springframework.stereotype.Service;
 import org.springframework.ui.Model;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 import org.springframework.web.util.WebUtils;
+
+import static com.cheatsheet.quiz.feature.interview.service.review.AttemptRecorder.attemptKey;
 
 /**
  * Use-case orchestration для MVC page endpoint-ов.
@@ -48,6 +51,7 @@ public class InterviewPageMvcService {
     MvcModelAttributeMapper modelAttributeMapper;
     MvcRequestMapper requestMapper;
     AppProperties appProperties;
+    LearningShowRecorder learningShows;
 
     /**
      * Хаб «Сегодня» — канонический {@code GET /}.
@@ -370,6 +374,10 @@ public class InterviewPageMvcService {
                     return navigationService.trainingRedirect(filter, weakTopics, shown.question().id(), id);
                 }
                 model.addAttribute("presentationId", id);
+                if (!pageState.flashcardMode() && !pageState.studyLearnPhase()
+                        && learningShows.recordShow(shown, pageState.questionRevisionId(), attemptKey(id))) {
+                    model.addAttribute("askPreAnswerConfidence", true);
+                }
             }
         }
         modelAttributeMapper.applyFocusPageState(model, pageState, reviewMode);

@@ -834,6 +834,12 @@
                     <span th:utext="${opt.optionText != null ? @markdownRenderService.toInlineHtml(opt.optionText.replaceFirst('^[A-Z][.] ', '')) : ''}">Вариант</span>
                 </label>
             </div>
+            <fieldset class="pre-answer-confidence" th:if="${askPreAnswerConfidence == true}">
+                <legend>Уверенность в ответе (необязательно)</legend>
+                <label><input type="radio" name="preAnswerConfidence" value="" autocomplete="off" checked>Без отметки</label>
+                <label><input type="radio" name="preAnswerConfidence" value="true" autocomplete="off">Уверен</label>
+                <label><input type="radio" name="preAnswerConfidence" value="false" autocomplete="off">Сомневаюсь</label>
+            </fieldset>
             <!--/* Диапазон «1–N» считаем server-side из реального числа вариантов
                  (капом 9 — столько цифровых горячих клавиш). Раньше был статический
                  «1–9», который при 4 вариантах вводил в заблуждение (клавиши 5–9

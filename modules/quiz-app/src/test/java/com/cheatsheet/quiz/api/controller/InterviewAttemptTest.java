@@ -40,13 +40,17 @@ import com.cheatsheet.quiz.feature.interview.service.review.AttemptRecorder;
 import com.cheatsheet.quiz.feature.interview.usecase.AnswerApiService;
 import com.cheatsheet.quiz.feature.interview.usecase.mvc.InterviewFlowMvcService;
 import com.cheatsheet.quiz.feature.interview.usecase.mvc.InterviewPageMvcService;
+import com.cheatsheet.quiz.feature.learning.LearningCatalog;
+import com.cheatsheet.quiz.feature.learning.LearningShowRecorder;
 import com.cheatsheet.quiz.persistence.AttemptRepository;
+import com.cheatsheet.quiz.persistence.LearningShowRepository;
 import com.cheatsheet.quiz.persistence.PausedSessionRepository;
 import com.cheatsheet.quiz.persistence.QuestionRevisionRepository;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.MediaType;
@@ -86,6 +90,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -97,6 +102,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class InterviewAttemptTest {
     private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-03-02T00:00:00Z"), ZoneOffset.UTC);
+    private final LearningShowRepository shows = mock(LearningShowRepository.class);
+    private final LearningShowRecorder learningShows = new LearningShowRecorder(shows, CLOCK);
+    private final FocusTrainingPageService focus = mock(FocusTrainingPageService.class);
     private final MockHttpSession http = new MockHttpSession();
     private final AppProperties properties = new AppProperties();
     private final HttpSessionStateService state = new HttpSessionStateService(new CurrentUserAccessor(), properties);
@@ -107,7 +115,7 @@ class InterviewAttemptTest {
     private final QuestionRevisionRepository revisions = mock(QuestionRevisionRepository.class);
     private final AttemptRecorder recorder = new AttemptRecorder(attempts, revisions, CLOCK);
     private final InterviewSessionSupport support = new InterviewSessionSupport(interview, state, recorder,
-            new SubmitAnswerCommand(interview, recorder, metrics), CLOCK, metrics);
+            new SubmitAnswerCommand(interview, recorder, learningShows, metrics), CLOCK, metrics);
     private MockMvc mvc;
 
     @BeforeEach
@@ -143,16 +151,77 @@ class InterviewAttemptTest {
         when(facade.renderMarkdown(anyString())).thenReturn("answer");
         var answers = new AnswerApiService(support, facade, xp);
         var api = new InterviewApiController(answers, null, null, null, null, null, null, null, new ApiRequestMapper());
-        var focus = mock(FocusTrainingPageService.class);
         var page = FocusTrainingPageService.FocusPageState.builder().questionRevisionId(55L)
                 .current(Optional.of(new InterviewQuestion(question, result.options(), review))).build();
         when(focus.buildFocusPageState(any(), any(), any(), anyBoolean(), any(), any())).thenReturn(page);
         var pages = new InterviewPageMvcService(support, focus, null, null, null, null, null,
                 mock(PauseService.class), null, null, new MvcNavigationService(), mock(MvcModelAttributeMapper.class),
-                new MvcRequestMapper(), new AppProperties());
+                new MvcRequestMapper(), new AppProperties(), learningShows);
         mvc = MockMvcBuilders.standaloneSetup(new InterviewMvcController(pages, flow, null), api)
                 .setViewResolvers(new InternalResourceViewResolver("/templates/", ".html"))
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
+    }
+
+    private void showKafka(int block, boolean flashcard, boolean learn) {
+        var question = TestQuestionBuilder.aQuestion().withSlug("messaging/kafka-interview.md#Q22").build();
+        var option = new AnswerOption(10L, 1L, "option", true, 2, "SEED", null, 1, 1, block);
+        var review = new ReviewState(1L, 1, 1, 2.5, 100L, ReviewResult.CORRECT, 1, 0);
+        var result = new AnswerResult(question, List.of(option), option, option, true, review, AnswerDisplayMode.FULL);
+        when(interview.submitAnswer(1L, 10L, null)).thenReturn(result);
+        when(interview.evaluateAnswer(1L, 10L)).thenReturn(result);
+        var page = FocusTrainingPageService.FocusPageState.builder().questionRevisionId(55L)
+                .flashcardMode(flashcard).studyLearnPhase(learn)
+                .current(Optional.of(new InterviewQuestion(question, result.options(), review))).build();
+        when(focus.buildFocusPageState(any(), any(), any(), anyBoolean(), any(), any())).thenReturn(page);
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(booleans = {true, false})
+    void apiKeepsFirstConfidenceAndLeavesMemoryGradeEmpty(Boolean confidence) throws Exception {
+        showKafka(0, false, false);
+        var view = mvc.perform(get("/practice").session(http))
+                .andExpect(model().attribute("askPreAnswerConfidence", true)).andReturn().getModelAndView();
+        String id = (String) view.getModel().get("presentationId");
+        var skill = LearningCatalog.bySlug("messaging/kafka-interview.md#Q22");
+        verify(shows).recordShow(id, 1L, 55L, skill.id(), skill.version(), CLOCK.instant().getEpochSecond());
+        mvc.perform(post("/api/answer").session(http).contentType(MediaType.APPLICATION_JSON).content("""
+                {"questionId":1,"optionId":10,"presentationId":"%s","preAnswerConfidence":%s}
+                """.formatted(id, confidence))).andExpect(status().isOk());
+        mvc.perform(post("/answer").session(http).param("questionId", "1").param("optionId", "10")
+                .param("presentationId", id).param("preAnswerConfidence", "true")).andExpect(status().isOk());
+        verify(shows).recordChoice(id, 10L, 2, confidence);
+        org.mockito.Mockito.verifyNoMoreInteractions(shows);
+        var row = ArgumentCaptor.forClass(Attempt.class);
+        verify(attempts).insertIgnoreDuplicate(row.capture());
+        assertThat(row.getValue().memoryGrade()).isNull();
+        verify(interview).submitAnswer(1L, 10L, null);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "false", "true"})
+    void htmlFormBindsOptionalConfidenceToQueuedAttempt(String mark) throws Exception {
+        start(1L);
+        showKafka(0, false, false);
+        String id = showQuestion();
+        mvc.perform(post("/answer").session(http).param("questionId", "1").param("optionId", "10")
+                        .param("presentationId", id).param("preAnswerConfidence", mark))
+                .andExpect(status().isOk());
+        verify(shows).recordChoice(AttemptRecorder.attemptKey(id), 10L, 2,
+                mark.isEmpty() ? null : Boolean.valueOf(mark));
+        verify(interview).submitAnswer(1L, 10L, null);
+    }
+
+    @Test
+    void otherSlugsBlocksAndNonMcqPhasesDoNotOfferOrRecordConfidence() throws Exception {
+        mvc.perform(get("/practice").session(http)).andExpect(model().attributeDoesNotExist("askPreAnswerConfidence"));
+        showKafka(0, false, true);
+        mvc.perform(get("/practice").session(http)).andExpect(model().attributeDoesNotExist("askPreAnswerConfidence"));
+        showKafka(0, true, false);
+        mvc.perform(get("/practice").session(http)).andExpect(model().attributeDoesNotExist("askPreAnswerConfidence"));
+        showKafka(1, false, false);
+        mvc.perform(answer(showQuestion(), 10L)).andExpect(status().isOk());
+        verifyNoInteractions(shows);
     }
 
     private InterviewSession start(Long... questions) {
@@ -284,6 +353,7 @@ class InterviewAttemptTest {
     @Test
     void presentationSurvivesPauseButCannotBeOmittedOrReusedFromAnotherHttpSession() throws Exception {
         var active = start(1L);
+        showKafka(0, false, false);
         String shown = showQuestion();
         mvc.perform(post("/pause").session(http).param("interviewId", active.interviewId()))
                 .andExpect(status().is3xxRedirection());
@@ -292,6 +362,9 @@ class InterviewAttemptTest {
         when(paused.takeBlob()).thenReturn(Optional.of(blob.getValue())).thenReturn(Optional.empty());
         mvc.perform(post("/resume").session(http)).andExpect(status().is3xxRedirection());
         assertThat(showQuestion()).isEqualTo(shown);
+        var skill = LearningCatalog.bySlug("messaging/kafka-interview.md#Q22");
+        verify(shows, times(2)).recordShow(AttemptRecorder.attemptKey(shown), 1L, 55L,
+                skill.id(), skill.version(), CLOCK.instant().getEpochSecond());
         mvc.perform(post("/answer").session(http).param("questionId", "1").param("optionId", "10"))
                 .andExpect(status().isConflict());
         mvc.perform(post("/skip").session(http).param("questionId", "1")).andExpect(status().isConflict());

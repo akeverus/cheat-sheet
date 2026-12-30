@@ -4,6 +4,7 @@
     <span class="eyebrow">Самостоятельная работа</span>
     <h1>Практика навыков</h1>
     <p>Разбери правило, примени его при одном изменении и через неделю проверь себя на новой задаче.</p>
+    <a class="btn secondary-btn" href="/learning/diagnosis">Входная диагностика · 3 вопроса</a>
     <article class="lesson-card" th:each="p : ${paths}">
         <span class="eyebrow" th:text="${p.skill.name}"></span>
         <h2><a th:href="@{/learning/{id}(id=${p.skill.id})}" th:text="${p.skill.goal}"></a></h2>

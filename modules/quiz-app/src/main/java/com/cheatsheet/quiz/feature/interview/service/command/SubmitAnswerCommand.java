@@ -9,6 +9,7 @@ import com.cheatsheet.quiz.feature.interview.controller.InterviewSessionSupport.
 import com.cheatsheet.quiz.feature.interview.service.core.InterviewService;
 import com.cheatsheet.quiz.feature.interview.service.review.AttemptRecorder;
 import com.cheatsheet.quiz.feature.interview.service.review.RevisionMismatchException;
+import com.cheatsheet.quiz.feature.learning.LearningShowRecorder;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
@@ -27,6 +28,7 @@ public class SubmitAnswerCommand {
 
     InterviewService interviewService;
     AttemptRecorder attemptRecorder;
+    LearningShowRecorder learningShows;
     Timer submitTimer;
     Counter duplicateClaimCounter;
     Counter revisionMismatchCounter;
@@ -35,9 +37,11 @@ public class SubmitAnswerCommand {
 
     public SubmitAnswerCommand(InterviewService interviewService,
                                AttemptRecorder attemptRecorder,
+                               LearningShowRecorder learningShows,
                                MeterRegistry meterRegistry) {
         this.interviewService = interviewService;
         this.attemptRecorder = attemptRecorder;
+        this.learningShows = learningShows;
         this.attemptJournalFailureCounter = Counter.builder("attempt.journal.write.failure")
                 .description("Failed writes of unknown answers to the attempt journal")
                 .register(meterRegistry);
@@ -128,6 +132,9 @@ public class SubmitAnswerCommand {
                 submission.openedContentBlockIds(),
                 submission.questionRevisionId()
         );
+        if (submission.presentationId() != null) {
+            learningShows.recordChoice(submission.clientAttemptId(), result, submission.preAnswerConfidence());
+        }
         submitSuccessCounter.increment();
         return result;
     }

@@ -24,6 +24,7 @@ public class MvcAnswerRequestMapper {
                 request.getShuffle(),
                 request.getOrdered(),
                 request.getConfidence(),
+                request.getPreAnswerConfidence(),
                 request.getClientAttemptId(),
                 request.getPresentationId(),
                 request.getOpenedContentBlockIds(),

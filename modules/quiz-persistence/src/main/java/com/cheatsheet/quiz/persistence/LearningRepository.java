@@ -19,7 +19,7 @@ public class LearningRepository {
                          Long nextReview) {}
 
     public record Exercise(String skill, int version, long revisionId, String stage, long startedAt, Long hintedAt,
-                           Long skippedAt, Long completedAt, Integer prediction, String choice, Boolean correct) {
+                           Long skippedAt, Long completedAt, Integer prediction, String choice, Boolean correct, Boolean confidence) {
         public boolean finished() {
             return completedAt != null;
         }
@@ -52,13 +52,16 @@ public class LearningRepository {
                         rs.getString("stage"), rs.getLong("started_at"), rs.getObject("hinted_at", Long.class),
                         rs.getObject("skipped_at", Long.class), rs.getObject("completed_at", Long.class),
                         rs.getObject("prediction", Integer.class), rs.getString("choice"),
-                        rs.getObject("correct", Boolean.class)), OwnerContext.current());
+                        rs.getObject("correct", Boolean.class), rs.getObject("confidence", Boolean.class)), OwnerContext.current());
     }
 
     public void start(String skill, int version, long revision, String stage, long now) {
         jdbc.update("""
                 INSERT INTO learning_exercise(owner_key,skill,version,revision_id,stage,started_at)
-                VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING
+                VALUES(?,?,?,?,?,?) ON CONFLICT (owner_key, skill, version, stage)
+                DO UPDATE SET revision_id=EXCLUDED.revision_id, started_at=EXCLUDED.started_at, skipped_at=NULL
+                WHERE learning_exercise.stage='A' AND learning_exercise.completed_at IS NULL
+                  AND learning_exercise.revision_id<>EXCLUDED.revision_id
                 """, OwnerContext.current(), skill, version, revision, stage, now);
     }
 
@@ -72,11 +75,11 @@ public class LearningRepository {
                 exercise.revisionId(), exercise.stage());
     }
 
-    public void finish(Exercise exercise, long now, Integer prediction, String choice, boolean correct) {
+    public void finish(Exercise exercise, long now, Integer prediction, String choice, boolean correct, Boolean confidence) {
         jdbc.update("""
-                UPDATE learning_exercise SET completed_at=?, prediction=?, choice=?, correct=?
+                UPDATE learning_exercise SET completed_at=?, prediction=?, choice=?, correct=?, confidence=?
                 WHERE owner_key=? AND skill=? AND version=? AND revision_id=? AND stage=? AND completed_at IS NULL
-                """, now, prediction, choice, correct, OwnerContext.current(), exercise.skill(), exercise.version(),
+                """, now, prediction, choice, correct, confidence, OwnerContext.current(), exercise.skill(), exercise.version(),
                 exercise.revisionId(), exercise.stage());
     }
 }

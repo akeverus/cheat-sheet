@@ -21,7 +21,7 @@ class LearningServiceTest {
     private final LearningRepository repository = mock(LearningRepository.class);
     private final Skill skill = KafkaCases.skill();
     private final Source wrong = new Source(skill.slug(), 12, 34, false, 90L, 101L);
-    private final Exercise completed = new Exercise(skill.id(), 1, 34, "B", 91, null, null, 100L, 42, "B", false);
+    private final Exercise completed = new Exercise(skill.id(), 1, 34, "B", 91, null, null, 100L, 42, "B", false, null);
 
     @Test
     void firstCompletionUnlocksAtExactly168HoursEvenAfterMistake() {
@@ -43,15 +43,15 @@ class LearningServiceTest {
     @Test
     void differentVersionOrSkipsDoNotStartCountdown() {
         when(repository.sources(anyCollection())).thenReturn(List.of(wrong));
-        var skipped = new Exercise("kafka", 1, 34, "B", 91, 92L, 93L, null, null, null, null);
-        var old = new Exercise("kafka", 0, 34, "B", 91, null, null, 100L, 41, "B", true);
+        var skipped = new Exercise("kafka", 1, 34, "B", 91, 92L, 93L, null, null, null, null, null);
+        var old = new Exercise("kafka", 0, 34, "B", 91, null, null, 100L, 41, "B", true, null);
         when(repository.exercises()).thenReturn(List.of(skipped, old));
         var service = service(1_000_000);
         assertThat(service.path("kafka").cAvailable()).isFalse();
         assertThat(service.act("kafka", 0, "B", "answer", 41, "B")).isFalse();
         assertThat(service.act("kafka", 1, "B", "answer", null, "A")).isFalse();
         assertThat(service.act("kafka", 1, "B", "answer", 42, "B")).isTrue();
-        verify(repository).finish(skipped, 1_000_000, 42, "B", false);
+        verify(repository).finish(skipped, 1_000_000, 42, "B", false, null);
     }
 
     @Test

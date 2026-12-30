@@ -381,6 +381,7 @@ public class InterviewSessionSupport {
             Boolean shuffle,
             Boolean ordered,
             Integer confidence,
+            Boolean preAnswerConfidence,
             String clientAttemptId,
             String presentationId,
             String openedContentBlockIds,

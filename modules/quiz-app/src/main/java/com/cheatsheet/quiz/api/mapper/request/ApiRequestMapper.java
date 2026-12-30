@@ -23,6 +23,7 @@ public class ApiRequestMapper {
                 .shuffle(request.getShuffle())
                 .ordered(request.getOrdered())
                 .confidence(request.getConfidence())
+                .preAnswerConfidence(request.getPreAnswerConfidence())
                 .clientAttemptId(request.getClientAttemptId())
                 .presentationId(request.getPresentationId())
                 .openedContentBlockIds(request.getOpenedContentBlockIds())

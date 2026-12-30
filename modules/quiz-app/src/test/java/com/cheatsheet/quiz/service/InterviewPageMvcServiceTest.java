@@ -12,6 +12,7 @@ import com.cheatsheet.quiz.feature.interview.service.flow.ReviewModeService;
 import com.cheatsheet.quiz.feature.interview.service.page.FocusTrainingPageService;
 import com.cheatsheet.quiz.feature.interview.service.page.StatsPageService;
 import com.cheatsheet.quiz.feature.interview.usecase.mvc.InterviewPageMvcService;
+import com.cheatsheet.quiz.feature.learning.LearningShowRecorder;
 import jakarta.servlet.http.HttpSession;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -66,6 +67,9 @@ class InterviewPageMvcServiceTest {
     @Mock
     private Model model;
 
+    @Mock
+    private LearningShowRecorder learningShows;
+
     private InterviewPageMvcService service;
 
     @BeforeEach
@@ -86,7 +90,8 @@ class InterviewPageMvcServiceTest {
                 navigationService,
                 modelAttributeMapper,
                 requestMapper,
-                properties
+                properties,
+                learningShows
         );
     }
 
@@ -120,6 +125,7 @@ class InterviewPageMvcServiceTest {
     @Test
     void reviewHotTopicsAreNotQueriedWhenAQuestionIsOnTheScreen() {
         var withQuestion = org.mockito.Mockito.mock(FocusTrainingPageService.FocusPageState.class);
+        when(sessionSupport.issuePresentation(eq(session), any(), any(), any())).thenReturn("free-test");
         when(withQuestion.current()).thenReturn(java.util.Optional.of(
                 org.mockito.Mockito.mock(com.cheatsheet.quiz.domain.InterviewQuestion.class)));
         when(focusTrainingPageService.buildFocusPageState(

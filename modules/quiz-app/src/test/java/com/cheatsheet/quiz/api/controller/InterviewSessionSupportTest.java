@@ -20,6 +20,7 @@ import com.cheatsheet.quiz.feature.interview.service.command.SubmitAnswerCommand
 import com.cheatsheet.quiz.feature.interview.service.core.InterviewService;
 import com.cheatsheet.quiz.feature.interview.service.review.AttemptRecorder;
 import com.cheatsheet.quiz.feature.interview.service.review.RevisionMismatchException;
+import com.cheatsheet.quiz.feature.learning.LearningShowRecorder;
 import com.cheatsheet.quiz.persistence.AttemptRepository;
 import com.cheatsheet.quiz.persistence.QuestionRevisionRepository;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -320,7 +321,7 @@ class InterviewSessionSupportTest {
                 new QuestionRevision(55L, 1L, 1, "hash", "PUBLISHED", 100L)));
         AttemptRecorder recorder = new AttemptRecorder(repository, revisions, CLOCK);
         SimpleMeterRegistry metrics = new SimpleMeterRegistry();
-        SubmitAnswerCommand command = new SubmitAnswerCommand(interviewService, recorder, metrics);
+        SubmitAnswerCommand command = new SubmitAnswerCommand(interviewService, recorder, mock(LearningShowRecorder.class), metrics);
         InterviewSessionSupport realSupport = new InterviewSessionSupport(
                 interviewService, httpSessionStateService, recorder, command, CLOCK, metrics);
         when(interviewService.submitAnswer(1L, 3L, 4)).thenReturn(wrongResult);

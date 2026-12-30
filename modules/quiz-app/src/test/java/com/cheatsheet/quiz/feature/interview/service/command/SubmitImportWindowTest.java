@@ -18,6 +18,7 @@ import com.cheatsheet.quiz.feature.interview.service.review.AttemptRecorder;
 import com.cheatsheet.quiz.feature.interview.service.review.ReviewService;
 import com.cheatsheet.quiz.feature.interview.service.review.RevisionMismatchException;
 import com.cheatsheet.quiz.feature.interview.service.topic.TopicCatalogService;
+import com.cheatsheet.quiz.feature.learning.LearningShowRecorder;
 import com.cheatsheet.quiz.persistence.AnswerOptionRepository;
 import com.cheatsheet.quiz.persistence.AttemptRepository;
 import com.cheatsheet.quiz.persistence.QuestionRepository;
@@ -80,7 +81,7 @@ class SubmitImportWindowTest {
                 mock(WeakTopicsSelectionStrategy.class), mock(TopicCatalogService.class),
                 mock(TrainingSessionService.class), reviews, CLOCK, new AppProperties());
         command = new SubmitAnswerCommand(grading, new AttemptRecorder(attempts, revisions, CLOCK),
-                new SimpleMeterRegistry());
+                mock(LearningShowRecorder.class), new SimpleMeterRegistry());
     }
 
     @ParameterizedTest
