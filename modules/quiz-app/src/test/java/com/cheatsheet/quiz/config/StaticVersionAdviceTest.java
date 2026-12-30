@@ -4,20 +4,25 @@ import com.cheatsheet.quiz.TestInterviewPath;
 import com.cheatsheet.quiz.config.web.CssBundleService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.jsoup.Jsoup;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpHeaders;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.util.DigestUtils;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -28,6 +33,7 @@ import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * Контракт версионирования статики, до которой не дотягивается шаблонизатор.
@@ -81,11 +87,41 @@ class StaticVersionAdviceTest {
     }
 
     @Nested
-    @TestPropertySource(properties = "spring.web.resources.chain.strategy.content.enabled=true")
+    @ActiveProfiles({"test", "prod"})
+    @TestPropertySource(properties = "app.admin-token=test-prod-token-do-not-use")
     class WithContentVersioning {
 
         @Autowired
         MockMvc mockMvc;
+
+        @Test
+        void practicePreloadsTheSameCacheableFontVersionsAsItsStylesheet() throws Exception {
+            String html = mockMvc.perform(get("/practice"))
+                    .andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString();
+            String stylesheet = Jsoup.parse(html).expectFirst("link[rel=stylesheet]").attr("href");
+            var css = mockMvc.perform(get(stylesheet))
+                    .andExpect(status().isOk())
+                    .andReturn().getResponse();
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(css.getContentAsByteArray());
+            assertThat(stylesheet).endsWith("." + HexFormat.of().formatHex(digest, 0, 4) + ".css");
+            assertThat(css.getHeader(HttpHeaders.CACHE_CONTROL)).contains("max-age=31536000", "immutable");
+
+            Matcher preload = Pattern.compile("var fonts\\s*=\\s*(\\[.*?])", Pattern.DOTALL).matcher(html);
+            assertThat(preload.find()).as("В шапке есть список предзагружаемых шрифтов").isTrue();
+            String[] fonts = JSON.readValue(preload.group(1), String[].class);
+            assertThat(fonts).hasSize(6).doesNotHaveDuplicates();
+            String rules = css.getContentAsString();
+            for (String path : fonts) {
+                assertThat(rules).contains("url(\"" + path + "\")");
+                var font = mockMvc.perform(get(path))
+                        .andExpect(status().isOk())
+                        .andReturn().getResponse();
+                assertThat(path).startsWith("/fonts/")
+                        .endsWith("-" + DigestUtils.md5DigestAsHex(font.getContentAsByteArray()) + ".woff2");
+                assertThat(font.getHeader(HttpHeaders.CACHE_CONTROL)).contains("max-age=31536000", "public");
+            }
+        }
 
         @Test
         void importMapCoversEveryJsModule() throws Exception {
