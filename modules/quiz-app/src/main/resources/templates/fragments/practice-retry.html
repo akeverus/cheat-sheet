@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="ru" xmlns:th="http://www.thymeleaf.org">
+<body>
+<form th:fragment="retry(questionId, id)" method="post" th:action="@{/practice/retry}">
+    <input type="hidden" name="questionId" th:value="${questionId}">
+    <input type="hidden" name="presentationId" th:value="${id}">
+    <input type="hidden" name="topic" th:value="${filter?.topic}">
+    <input type="hidden" name="group" th:value="${selectedGroup}">
+    <input type="hidden" name="important" th:if="${filter?.importantOnly}" value="true">
+    <input type="hidden" name="onlyWrong" th:if="${filter?.onlyWrong}" value="true">
+    <input type="hidden" name="shuffle" th:if="${filter?.shuffle}" value="true">
+    <input type="hidden" name="weakTopics" th:if="${weakTopics}" value="true">
+    <input type="hidden" name="ordered" th:value="${filter == null or filter.ordered != false}">
+    <button type="submit" class="btn secondary-btn">Новая попытка</button>
+</form>
+</body>
+</html>

@@ -55,10 +55,15 @@ function practice(id) {
     ${ids.map((value, i) => `<label data-option-id="${value}"><input type="radio" required name="optionId"
       value="${value}"><span>Вариант ${'ABCD'[i]}</span></label>`).join('')}
     </div><button id="interview-submit">Ответить</button></form>
+    <form id="finish-session" method="post" action="/finish" hidden>
+      <button type="submit" data-confirm="Перейти к итогам сессии?"></button>
+    </form>
     <a id="next-question" class="hidden">Дальше</a>
     <div data-ui-fragment="post-answer-controls"><p id="result-announce" role="status"></p>
     <div id="result-feedback" class="result-feedback workspace-surface hidden"></div></div></main>
-    <script type="module">import { initInterviewForm } from '/js/quiz/interview.js'; initInterviewForm(); document.body.dataset.ready = 'true';</script>`);
+    <script type="module">import { initInterviewForm } from '/js/quiz/interview.js';
+      import { initDangerousFormGuard } from '/js/ui/form-guards.js';
+      initDangerousFormGuard(); initInterviewForm(); document.body.dataset.ready = 'true';</script>`);
 }
 
 async function fits(page) {
@@ -79,6 +84,11 @@ for (const width of [320, 1440]) {
         headers: { 'Set-Cookie': 'XSRF-TOKEN=fixture' } });
       if (request.method() === 'POST') writes.push(pathname);
       if (/^\/(js|css)\/.+\.(js|css)$/.test(pathname)) return route.fulfill({ path: path.join(assets, pathname) });
+      if (pathname === '/practice/retry' && request.method() === 'POST') {
+        const fields = new URLSearchParams(request.postData());
+        expect(Object.fromEntries(fields)).toMatchObject({ questionId: '1', topic: 'demo', presentationId: 'fixture' });
+        return route.fulfill({ status: 303, headers: { Location: '/practice?questionId=1&topic=demo' } });
+      }
       if (pathname === '/practice') {
         const id = Number(searchParams.get('questionId')) || Number(searchParams.get('excludeQuestionId')) + 1;
         return html(practice(id));
@@ -144,6 +154,10 @@ for (const width of [320, 1440]) {
         await expect(page.locator('.next-review-when')).toHaveText('через день');
         expect(writes).toEqual(['/api/answer']);
       }
+      if (id === 10) {
+        await expect(page.locator('button#next-question[form="finish-session"]')).toHaveText('Итоги сессии');
+        await expect(page.locator('a#next-question')).toHaveCount(0);
+      }
       await page.locator('#next-question').press('Enter');
     }
     await expect(page.locator('[data-prompt-cancel]')).toBeFocused();
@@ -167,7 +181,7 @@ for (const width of [320, 1440]) {
     await expect(retry).toHaveCount(1);
     await expect(retry).toHaveAccessibleDescription('В новой попытке варианты ответа могут измениться.');
     await expect(page.locator('#mistakes-hint')).toBeVisible();
-    await expect(retry).toHaveAttribute('href', '/practice?questionId=1&topic=demo');
+    await expect(retry).toHaveAttribute('type', 'submit');
     await expect(page.locator('.summary-mistake-question')).toHaveText('Вопрос 1');
     await retry.press('Enter');
     await expect(page.locator('h1')).toHaveText('Вопрос 1');
@@ -205,6 +219,6 @@ for (const width of [320, 1440]) {
     await review.press('Enter');
     await expect(page.locator('h1')).toHaveText('Вопрос 1');
     expect(answers).toEqual(Array.from({ length: 10 }, (_, i) => [i + 1, i ? ids[0] : ids[1]]));
-    expect(writes).toEqual([...Array(10).fill('/api/answer'), '/finish']);
+    expect(writes).toEqual([...Array(10).fill('/api/answer'), '/finish', '/practice/retry']);
   });
 }

@@ -15,7 +15,9 @@ import com.cheatsheet.quiz.config.app.AppProperties;
 import com.cheatsheet.quiz.domain.AnswerDisplayMode;
 import com.cheatsheet.quiz.domain.AnswerOption;
 import com.cheatsheet.quiz.domain.AnswerResult;
+import com.cheatsheet.quiz.domain.InterviewFilter;
 import com.cheatsheet.quiz.domain.InterviewMode;
+import com.cheatsheet.quiz.domain.InterviewQuestion;
 import com.cheatsheet.quiz.domain.Question;
 import com.cheatsheet.quiz.domain.ReviewResult;
 import com.cheatsheet.quiz.domain.ReviewState;
@@ -293,9 +295,11 @@ class SessionSummaryActionsTest {
         assertThat(action.text()).isEqualTo("К списку ошибок (2)");
         assertThat(action.attr("href")).isEqualTo("#session-mistakes");
         var mistakes = page.selectFirst(action.attr("href"));
-        assertThat(mistakes.select("a").eachAttr("href")).containsExactly(
-                "/practice?questionId=6&topic=A", "/practice?questionId=7&topic=A");
-        assertThat(mistakes.select("a").eachAttr("aria-describedby")).containsExactly("mistakes-hint", "mistakes-hint");
+        var retries = mistakes.select("form[method=post][action=/practice/retry]");
+        assertThat(retries.select("input[name=questionId]").eachAttr("value")).containsExactly("6", "7");
+        assertThat(retries.select("input[name=topic]").eachAttr("value")).containsExactly("A", "A");
+        assertThat(retries.select("input[name=presentationId]").eachAttr("value")).containsExactly("token", "token");
+        assertThat(retries.select("button").eachAttr("aria-describedby")).containsExactly("mistakes-hint", "mistakes-hint");
         assertThat(mistakes.select("#mistakes-hint").eachText())
                 .containsExactly("В новой попытке варианты ответа могут измениться.");
         assertThat(mistakes.select("details")).isEmpty();
@@ -373,9 +377,31 @@ class SessionSummaryActionsTest {
         assertThat(action.attr("href")).isEqualTo("/practice?questionId=3");
     }
 
+    @Test
+    void practiceAndServerFeedbackUseTheSameRetryFormWithAllFilters() {
+        var filter = new InterviewFilter("C++", "core", true, true, true, false);
+        var result = wrongAnswer(0);
+        Map<String, Object> variables = Map.of("result", result, "filter", filter, "selectedGroup", "core",
+                "weakTopics", true, "retryId", "free-id", "presentationId", "free-id", "flashcardMode", false,
+                "current", new InterviewQuestion(result.question(), result.options(), result.updatedState()));
+        var page = render("result", Set.of("div.result-actions"), variables);
+        var focus = render("focus-training", Set.of("template#practice-retry"), variables);
+        for (var source : List.of(focus, page)) {
+            var retry = source.expectFirst("form[method=post][action=/practice/retry]");
+            assertThat(retry.select("input").eachAttr("name")).containsExactly("questionId", "presentationId",
+                    "topic", "group", "important", "onlyWrong", "shuffle", "weakTopics", "ordered");
+            assertThat(retry.select("input").eachAttr("value")).containsExactly("1", "free-id", "C++",
+                    "core", "true", "true", "true", "true", "false");
+            assertThat(retry.expectFirst("button[type=submit]").text()).isEqualTo("Новая попытка");
+        }
+        assertThat(page.expectFirst("a[data-cycle-next]").attr("href"))
+                .startsWith("/review?excludeQuestionId=1&").contains("weakTopics=true");
+    }
+
     private Document render(SessionSummary summary) {
         return render("session-summary", Set.of("section.summary-hero", "section.summary-progress",
-                "nav.summary-actions", "details.summary-answers", "div.summary-breakdown"), Map.of("summary", summary));
+                "nav.summary-actions", "details.summary-answers", "div.summary-breakdown"),
+                Map.of("summary", summary, "summaryRetryId", "token"));
     }
 
     private Document render(String template, Set<String> selectors, Map<String, Object> variables) {

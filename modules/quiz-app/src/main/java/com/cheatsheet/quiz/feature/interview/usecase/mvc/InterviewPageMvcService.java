@@ -364,8 +364,12 @@ public class InterviewPageMvcService {
             pageState = focusTrainingPageService.buildFocusPageState(
                     interviewSession, filter, selectedMode, weakTopicsPriority, excludeQuestionId, questionId);
             if (pageState.current() != null && pageState.current().isPresent()) {
-                model.addAttribute("presentationId", sessionSupport.issuePresentation(
-                        session, interviewSession, pageState.current().get(), pageState.questionRevisionId()));
+                var shown = pageState.current().get();
+                String id = sessionSupport.issuePresentation(session, interviewSession, shown, pageState.questionRevisionId());
+                if (interviewSession == null && sessionSupport.answeredFreePresentation(session, id)) {
+                    return navigationService.trainingRedirect(filter, weakTopics, shown.question().id(), id);
+                }
+                model.addAttribute("presentationId", id);
             }
         }
         modelAttributeMapper.applyFocusPageState(model, pageState, reviewMode);

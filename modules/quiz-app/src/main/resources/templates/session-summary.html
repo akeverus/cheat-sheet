@@ -273,9 +273,13 @@
                     <p>Верный ответ: <span th:text="${answers.correct()}"></span></p>
                 </details>
                 <p th:if="${answers == null and !summary.usesSelfAssessment()}" th:text="${m.unknown() ? 'Твой ответ: Не знаю. Верный вариант не сохранён.' : 'Варианты этой попытки не сохранены.'}"></p>
-                <a class="summary-mistake-item" aria-describedby="mistakes-hint"
-                   th:attr="aria-label=${'Новая попытка. ' + m.questionText()}"
-                   th:href="@{/practice(questionId=${m.questionId()},topic=${m.topic()})}">Новая попытка</a>
+                <form method="post" th:action="@{/practice/retry}">
+                    <input type="hidden" name="questionId" th:value="${m.questionId()}">
+                    <input type="hidden" name="topic" th:value="${m.topic()}">
+                    <input type="hidden" name="presentationId" th:value="${summaryRetryId}">
+                    <button type="submit" class="btn secondary-btn summary-mistake-item" aria-describedby="mistakes-hint"
+                            th:attr="aria-label=${'Новая попытка. ' + m.questionText()}">Новая попытка</button>
+                </form>
             </div>
         </li>
     </ul>

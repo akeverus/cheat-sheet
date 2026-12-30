@@ -273,26 +273,46 @@ public class InterviewFlowMvcService {
      * устарели, и показывать их было бы враньём.</p>
      */
     public String sessionSummary(HttpSession session, Model model) {
-        SessionSummary summary = httpSessionStateService.getLastSessionSummary(session).orElse(null);
-        if (summary == null) {
-            return navigationService.focusRedirect();
+        synchronized (WebUtils.getSessionMutex(session)) {
+            SessionSummary summary = httpSessionStateService.getLastSessionSummary(session).orElse(null);
+            if (summary == null) return navigationService.focusRedirect();
+            modelAttributeMapper.applySessionSummary(model, summary);
+            if (!summary.getMistakes().isEmpty()) {
+                model.addAttribute("summaryRetryId", httpSessionStateService.summaryRetryId(session));
+            }
         }
-        modelAttributeMapper.applySessionSummary(model, summary);
         return navigationService.sessionSummaryView();
     }
 
+    public String retryQuestion(long questionId, String presentationId, StartSessionRequest request, HttpSession session) {
+        var filter = requestMapper.resolveStartFilter(request);
+        sessionSupport.retryQuestion(session, questionId, presentationId);
+        return navigationService.trainingRedirect(filter, request.getWeakTopics(), questionId, null);
+    }
+
     public String answer(SubmitAnswerRequest request, HttpSession session, Model model) {
-        return renderAnswer(processAnswer(request, session), model);
+        return renderAnswer(processAnswer(request, session), request, session, model);
     }
 
-    public String recordedAnswer(SubmitAnswerRequest request, HttpSession session, Model model) {
-        return sessionSupport.recordedAnswer(answerRequestMapper.toSubmission(request), session)
-                .map(ctx -> renderAnswer(ctx, model))
-                .orElseGet(() -> sessionSupport.getSession(session) == null && request.getQuestionId() > 0
-                        ? navigationService.focusQuestionRedirect(request.getQuestionId()) : navigationService.focusRedirect());
+    public String recordedAnswer(SubmitAnswerRequest request, Boolean weakTopics, HttpSession session, Model model) {
+        var recorded = sessionSupport.recordedAnswer(answerRequestMapper.toSubmission(request), session);
+        if (recorded.isPresent()) {
+            model.addAttribute("weakTopics", Boolean.TRUE.equals(weakTopics));
+            return renderAnswer(recorded.get(), request, session, model);
+        }
+        if (sessionSupport.getSession(session) != null || request.getQuestionId() <= 0) {
+            return navigationService.focusRedirect();
+        }
+        var filter = requestMapper.resolveFilter(null, request.getTopic(), request.getGroup(), request.getImportant(),
+                request.getOnlyWrong(), request.getShuffle(), request.getOrdered());
+        return navigationService.trainingRedirect(filter, weakTopics, request.getQuestionId(), null);
     }
 
-    private String renderAnswer(InterviewSessionSupport.AnswerContext ctx, Model model) {
+    private String renderAnswer(InterviewSessionSupport.AnswerContext ctx, SubmitAnswerRequest request,
+                                HttpSession session, Model model) {
+        if (ctx.interviewSession() == null && sessionSupport.answeredFreePresentation(session, request.getPresentationId())) {
+            model.addAttribute("retryId", request.getPresentationId());
+        }
         AnswerPageService.AnswerPageState state = toAnswerPageState(ctx);
         modelAttributeMapper.applyAnswerPageState(model, state);
 

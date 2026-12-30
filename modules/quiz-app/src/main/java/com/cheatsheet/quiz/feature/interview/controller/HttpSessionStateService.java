@@ -35,6 +35,7 @@ public class HttpSessionStateService {
     // До 1 МиБ UTF-16 на занятие. Последний ответ целиком помещается даже при максимуме формы.
     private static final int MAX_RECALL_CHARS = 512 * 1024;
     private static final String FREE_PRESENTATION = "freePresentation";
+    private static final String SUMMARY_RETRY_ID = "summaryRetryId";
     private static final String PRESENTATION_REQUIRED = "presentationRequired";
 
     private final CurrentUserAccessor currentUserAccessor;
@@ -87,7 +88,7 @@ public class HttpSessionStateService {
                 && shown.questionId() == questionId && Objects.equals(shown.revisionId(), revisionId)) {
             return shown.id();
         }
-        var shown = new FreePresentation(questionId, revisionId, "free-" + UUID.randomUUID());
+        var shown = new FreePresentation(questionId, revisionId, "free-" + UUID.randomUUID(), false);
         session.setAttribute(OWNERSHIP_KEY, currentUserAccessor.ownershipKey());
         session.setAttribute(FREE_PRESENTATION, shown);
         return shown.id();
@@ -98,7 +99,45 @@ public class HttpSessionStateService {
                 && shown.questionId() == questionId && shown.id().equals(presentationId);
     }
 
-    private record FreePresentation(long questionId, Long revisionId, String id) implements java.io.Serializable {}
+    void markFreeAnswer(HttpSession session) {
+        if (session.getAttribute(FREE_PRESENTATION) instanceof FreePresentation shown && !shown.answered()) {
+            session.setAttribute(FREE_PRESENTATION,
+                    new FreePresentation(shown.questionId(), shown.revisionId(), shown.id(), true));
+        }
+    }
+
+    public boolean answeredFreePresentation(HttpSession session, String id) {
+        assertOwnership(session);
+        return session.getAttribute(FREE_PRESENTATION) instanceof FreePresentation shown
+                && shown.answered() && shown.id().equals(id);
+    }
+
+    public String summaryRetryId(HttpSession session) {
+        assertOwnership(session);
+        if (session.getAttribute(SUMMARY_RETRY_ID) == null) {
+            session.setAttribute(SUMMARY_RETRY_ID, UUID.randomUUID().toString());
+        }
+        return (String) session.getAttribute(SUMMARY_RETRY_ID);
+    }
+
+    /** Вызывается под mutex сеанса. Новый ключ выдаст GET после выбора актуальной ревизии. */
+    public boolean retryQuestion(HttpSession session, long questionId, String id) {
+        if (getInterviewSession(session) != null) return false;
+        if (id.equals(session.getAttribute(SUMMARY_RETRY_ID))) {
+            boolean mistake = getLastSessionSummary(session).stream()
+                    .flatMap(summary -> summary.getMistakes().stream())
+                    .anyMatch(item -> item.questionId() == questionId);
+            if (!mistake) return false;
+            session.removeAttribute(SUMMARY_RETRY_ID);
+        } else if (!isFreePresentation(session, questionId, id) || !answeredFreePresentation(session, id)) {
+            return false;
+        }
+        session.removeAttribute(FREE_PRESENTATION);
+        return true;
+    }
+
+    private record FreePresentation(long questionId, Long revisionId, String id, boolean answered)
+            implements java.io.Serializable {}
 
     /** Ключ конкретного показа: одинаковый вопрос в новой сессии не получает старый ответ. */
     public static String recallAnswerKey(InterviewSession interviewSession) {
@@ -174,6 +213,7 @@ public class HttpSessionStateService {
      */
     public void setLastSessionSummary(HttpSession session, SessionSummary summary) {
         session.setAttribute(OWNERSHIP_KEY, currentUserAccessor.ownershipKey());
+        session.removeAttribute(SUMMARY_RETRY_ID);
         session.setAttribute(LAST_SESSION_SUMMARY_KEY, summary);
     }
 
@@ -181,6 +221,7 @@ public class HttpSessionStateService {
      * Удаляет summary последней завершенной сессии.
      */
     public void clearLastSessionSummary(HttpSession session) {
+        session.removeAttribute(SUMMARY_RETRY_ID);
         session.removeAttribute(LAST_SESSION_SUMMARY_KEY);
         if (session.getAttribute(INTERVIEW_SESSION_KEY) == null && session.getAttribute(RECALL_ANSWER_KEY) == null
                 && session.getAttribute(FREE_PRESENTATION) == null) {

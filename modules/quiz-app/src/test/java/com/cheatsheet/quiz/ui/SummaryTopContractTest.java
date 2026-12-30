@@ -53,8 +53,11 @@ class SummaryTopContractTest {
     }
 
     @Test
-    void mistakeLinksLeadToTheNamedQuestion() throws IOException {
-        String href = document().selectFirst(".summary-mistake-item").attr("th:href");
-        assertThat(href).contains("questionId=${m.questionId()}", "topic=${m.topic()}");
+    void retryUsesTheNamedQuestionAndTheCurrentSummary() throws IOException {
+        var form = document().expectFirst("#session-mistakes form[method=post]");
+        assertThat(form.attr("th:action")).isEqualTo("@{/practice/retry}");
+        assertThat(form.expectFirst("input[name=questionId]").attr("th:value")).isEqualTo("${m.questionId()}");
+        assertThat(form.expectFirst("input[name=topic]").attr("th:value")).isEqualTo("${m.topic()}");
+        assertThat(form.expectFirst("input[name=presentationId]").attr("th:value")).isEqualTo("${summaryRetryId}");
     }
 }

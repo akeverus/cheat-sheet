@@ -25,7 +25,13 @@ public class MvcNavigationService {
 
     /** В свободной тренировке фильтры хранятся в URL, поскольку сессии с очередью нет. */
     public String trainingRedirect(InterviewFilter filter, Boolean weakTopics) {
-        var uri = UriComponentsBuilder.fromPath("/practice");
+        return trainingRedirect(filter, weakTopics, null, null);
+    }
+
+    public String trainingRedirect(InterviewFilter filter, Boolean weakTopics, Long questionId, String submitted) {
+        boolean review = questionId != null && Boolean.TRUE.equals(filter.onlyWrong());
+        var uri = UriComponentsBuilder.fromPath(review ? "/review" : "/practice");
+        if (questionId != null) uri.queryParam("questionId", questionId);
         if (filter.topic() != null) {
             uri.queryParam("topic", UriUtils.encode(filter.topic(), StandardCharsets.UTF_8));
         }
@@ -47,6 +53,7 @@ public class MvcNavigationService {
         if (!filter.isOrdered()) {
             uri.queryParam("ordered", false);
         }
+        if (submitted != null) uri.queryParam("submitted", submitted);
         return "redirect:" + uri.build(true).toUriString();
     }
 

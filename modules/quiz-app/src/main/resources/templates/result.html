@@ -127,13 +127,19 @@
             </div>
 
             <div class="result-actions">
-                <a class="btn next-btn" data-cycle-next
+                <a class="btn next-btn" data-cycle-next th:if="${interviewSession == null}"
                    th:with="nextBase=${filter != null and filter.onlyWrong == true}"
                    th:href="${nextBase}
-                       ? @{/review(topic=${filter?.topic},group=${filter?.group},ordered=${filter == null or filter.ordered != false},important=${filter?.importantOnly},onlyWrong=${filter?.onlyWrong},shuffle=${filter?.shuffle},weakTopics=${weakTopics})}
-                       : @{/practice(topic=${filter?.topic},group=${filter?.group},ordered=${filter == null or filter.ordered != false},important=${filter?.importantOnly},onlyWrong=${filter?.onlyWrong},shuffle=${filter?.shuffle},weakTopics=${weakTopics})}">
-                    <span th:text="${interviewSession != null and interviewSession.finished} ? 'К итогам сессии' : 'Следующий вопрос'">Следующий вопрос</span>
-                </a>
+                       ? @{/review(excludeQuestionId=${result.question.id},topic=${filter?.topic},group=${filter?.group},ordered=${filter == null or filter.ordered != false},important=${filter?.importantOnly},onlyWrong=${filter?.onlyWrong},shuffle=${filter?.shuffle},weakTopics=${weakTopics})}
+                       : @{/practice(excludeQuestionId=${result.question.id},topic=${filter?.topic},group=${filter?.group},ordered=${filter == null or filter.ordered != false},important=${filter?.importantOnly},onlyWrong=${filter?.onlyWrong},shuffle=${filter?.shuffle},weakTopics=${weakTopics})}">Следующий вопрос</a>
+                <th:block th:if="${retryId != null}">
+                    <div th:replace="~{fragments/practice-retry :: retry(${result.question.id}, ${retryId})}"></div>
+                </th:block>
+                <a class="btn next-btn" data-cycle-next th:if="${interviewSession != null and !interviewSession.finished}"
+                   th:href="@{/practice}">Следующий вопрос</a>
+                <form method="post" th:action="@{/finish}" th:if="${interviewSession != null and interviewSession.finished}">
+                    <button type="submit" class="btn next-btn">К итогам сессии</button>
+                </form>
                 <!--/* Завершение сессии — вторичное действие рядом с основным, а не
                      кнопка в шапке. Тот же контракт, что на экране вопроса (UX-003):
                      подтверждение перед finish, чтобы промах не обрывал сессию. */-->

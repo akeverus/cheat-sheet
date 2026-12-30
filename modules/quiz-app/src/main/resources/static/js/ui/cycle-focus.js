@@ -23,6 +23,7 @@ const FLAG = 'cycleFocusMain';
 const CYCLE_FORMS = [
   'form[action$="/skip"]',
   'form[action$="/finish"]',
+  'form[action$="/practice/retry"]',
   'form[action$="/resume"]',
   'form[action$="/pause"]',
   'form[action$="/pause/discard"]',

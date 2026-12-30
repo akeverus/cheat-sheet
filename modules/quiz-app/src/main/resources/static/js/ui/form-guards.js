@@ -44,6 +44,7 @@ export function initSubmitOnceGuard() {
     'form[action$="/flashcard-reveal"]',
     'form[action$="/pause"]',
     'form[action$="/finish"]',
+    'form[action$="/practice/retry"]',
     'form[action$="/empty"]',
     'form[action$="/settings/reset-options"]',
     'form[action$="/streak/goal"]',

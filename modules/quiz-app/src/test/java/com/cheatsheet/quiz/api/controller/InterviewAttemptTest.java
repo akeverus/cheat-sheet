@@ -20,6 +20,7 @@ import com.cheatsheet.quiz.domain.InterviewSession;
 import com.cheatsheet.quiz.domain.QuestionRevision;
 import com.cheatsheet.quiz.domain.ReviewResult;
 import com.cheatsheet.quiz.domain.ReviewState;
+import com.cheatsheet.quiz.domain.SessionSummary;
 import com.cheatsheet.quiz.domain.UserExperience;
 import com.cheatsheet.quiz.feature.interview.controller.HttpSessionStateService;
 import com.cheatsheet.quiz.feature.interview.controller.InterviewApiController;
@@ -54,15 +55,18 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.servlet.view.InternalResourceViewResolver;
 import org.springframework.web.util.WebUtils;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeoutException;
@@ -86,6 +90,8 @@ import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.model;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.view;
 
@@ -145,6 +151,7 @@ class InterviewAttemptTest {
                 mock(PauseService.class), null, null, new MvcNavigationService(), mock(MvcModelAttributeMapper.class),
                 new MvcRequestMapper(), new AppProperties());
         mvc = MockMvcBuilders.standaloneSetup(new InterviewMvcController(pages, flow, null), api)
+                .setViewResolvers(new InternalResourceViewResolver("/templates/", ".html"))
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
     }
 
@@ -190,8 +197,88 @@ class InterviewAttemptTest {
             assertThat(active.getIndex()).isOne();
             assertThat(showQuestion()).isNotEqualTo(first);
         } else {
-            assertThat(showQuestion()).isEqualTo(first);
+            mvc.perform(get("/practice").session(http).param("questionId", "1"))
+                    .andExpect(redirectedUrl("/practice?questionId=1&submitted=" + first));
         }
+    }
+
+    private MockHttpServletRequestBuilder retry(String id) {
+        return post("/practice/retry").session(http).param("questionId", "1").param("presentationId", id);
+    }
+
+    @Test
+    void explicitRetryIsSingleUseAndPreservesFiltersWithoutGradingAgain() throws Exception {
+        String first = showQuestion();
+        mvc.perform(retry(first)).andExpect(status().isConflict());
+        mvc.perform(post("/answer").session(http).param("questionId", "1").param("optionId", "10")
+                        .param("presentationId", first).param("weakTopics", "true"))
+                .andExpect(model().attribute("retryId", first)).andExpect(model().attribute("weakTopics", true));
+        mvc.perform(get("/practice").session(http).param("questionId", "1").param("submitted", first))
+                .andExpect(model().attribute("retryId", first));
+        mvc.perform(retry(first).session(new MockHttpSession())).andExpect(status().isConflict());
+        mvc.perform(retry(first).param("topic", "C++").param("group", "backend").param("important", "true")
+                        .param("weakTopics", "true").param("ordered", "false").param("shuffle", "true")
+                        .param("onlyWrong", "true"))
+                .andExpect(redirectedUrl("/review?questionId=1&topic=C%2B%2B&group=backend&important=true"
+                        + "&onlyWrong=true&shuffle=true&weakTopics=true&ordered=false"));
+        String second = showQuestion();
+        assertThat(second).isNotEqualTo(first);
+        mvc.perform(retry(first)).andExpect(status().isConflict());
+        mvc.perform(get("/practice").session(http).param("questionId", "1").param("submitted", first))
+                .andExpect(view().name("result")).andExpect(model().attributeDoesNotExist("retryId"));
+        assertThat(showQuestion()).isEqualTo(second);
+        verify(interview).submitAnswer(1L, 10L, null);
+        mvc.perform(answer(second, 10L)).andExpect(status().isOk());
+        verify(attempts, times(2)).insertIgnoreDuplicate(any());
+        verify(interview, times(2)).submitAnswer(1L, 10L, null);
+        var active = start(1L);
+        mvc.perform(retry(second)).andExpect(status().isConflict());
+        assertThat(state.getInterviewSession(http)).isSameAs(active);
+    }
+
+    @Test
+    void concurrentRetriesConsumeTheCompletedPresentationOnlyOnce() throws Exception {
+        String first = showQuestion();
+        mvc.perform(answer(first, 10L)).andExpect(status().isOk());
+        var gate = new CountDownLatch(1);
+        var workers = Executors.newFixedThreadPool(2);
+        try {
+            Callable<Integer> submit = () -> {
+                gate.await();
+                return mvc.perform(retry(first)).andReturn().getResponse().getStatus();
+            };
+            var firstTab = workers.submit(submit);
+            var secondTab = workers.submit(submit);
+            gate.countDown();
+            assertThat(List.of(firstTab.get(5, SECONDS), secondTab.get(5, SECONDS)))
+                    .containsExactlyInAnyOrder(302, 409);
+        } finally {
+            workers.shutdownNow();
+        }
+        assertThat(showQuestion()).isNotEqualTo(first);
+        verify(attempts).insertIgnoreDuplicate(any());
+    }
+
+    @Test
+    void summaryRetryRequiresAMistakeFromTheCurrentSummaryAndKeepsThatSummary() throws Exception {
+        var summary = SessionSummary.builder().mode(InterviewMode.EXAM).duration(Duration.ofMinutes(3))
+                .totalQuestions(1).wrongCount(1).addMistake(new SessionSummary.MistakeDetail(1, "Вопрос", "java", false))
+                .build();
+        state.setLastSessionSummary(http, summary);
+        String token = (String) mvc.perform(get("/session-summary").session(http)).andReturn()
+                .getModelAndView().getModel().get("summaryRetryId");
+        assertThat(token).isNotBlank();
+        mvc.perform(post("/practice/retry").session(http).param("questionId", "2").param("presentationId", token))
+                .andExpect(status().isConflict());
+        String old = showQuestion();
+        mvc.perform(answer(old, 10L)).andExpect(status().isOk());
+        mvc.perform(retry(token).param("topic", "java")).andExpect(redirectedUrl("/practice?questionId=1&topic=java"));
+        String renewed = showQuestion();
+        assertThat(renewed).isNotEqualTo(old);
+        mvc.perform(retry(token)).andExpect(status().isConflict());
+        assertThat(showQuestion()).isEqualTo(renewed);
+        assertThat(state.getLastSessionSummary(http)).contains(summary);
+        verify(attempts).insertIgnoreDuplicate(any());
     }
 
     @Test
@@ -222,6 +309,9 @@ class InterviewAttemptTest {
         String shown = showQuestion();
         mvc.perform(get("/practice").session(http).param("questionId", "1").param("submitted", shown))
                 .andExpect(view().name("redirect:/practice?questionId=1"));
+        mvc.perform(get("/review").session(http).param("questionId", "1").param("submitted", shown)
+                        .param("topic", "C++").param("weakTopics", "true").param("ordered", "false"))
+                .andExpect(redirectedUrl("/review?questionId=1&topic=C%2B%2B&onlyWrong=true&weakTopics=true&ordered=false"));
         http.setAttribute("sessionOwnershipKey", "someone-else");
         var submission = InterviewSessionSupport.AnswerSubmission.builder()
                 .questionId(1L).optionId(10L).presentationId(shown).build();

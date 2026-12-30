@@ -200,7 +200,7 @@
                             <button type="submit" class="focus-session-more-item btn secondary-btn rail-pause-btn"
                                     >Пауза</button>
                         </form>
-                        <form method="post" th:action="@{/finish}" class="rail-finish">
+                        <form id="finish-session" method="post" th:action="@{/finish}" class="rail-finish">
                             <button type="submit"
                                     class="focus-session-more-item btn secondary-btn rail-finish-btn"
                                     data-confirm-title="Завершить сессию?"
@@ -856,6 +856,9 @@
             </div>
         </form>
 
+        <template id="practice-retry" th:if="${interviewSession == null and presentationId != null and !flashcardMode}">
+            <div th:replace="~{fragments/practice-retry :: retry(${current.question.id}, ${presentationId})}"></div>
+        </template>
         <div th:replace="~{fragments/result-zone-head :: result-zone-head(
             id='answer-flow-hint',
             chipText='Пост-разбор',

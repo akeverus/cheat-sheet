@@ -110,6 +110,11 @@ for (const changeSelection of [false, true]) {
       await expect(page.locator('.result-replay-note')).toHaveCount(0);
     }
     await expect(page.locator('#next-question')).toBeVisible();
+    const retry = page.locator('#feedback-controls form[action="/practice/retry"][method="post"]');
+    await expect(retry.getByRole('button', { name: 'Новая попытка' })).toBeVisible();
+    await expect(retry.locator('[name=questionId]')).toHaveValue(String(requests[0].questionId));
+    await expect(retry.locator('[name=presentationId]')).toHaveValue(requests[0].presentationId);
+    await expect(retry.locator('[name=optionId]')).toHaveCount(0);
     expect(journal).toHaveLength(1);
     expect(journal[0].optionId).toBe(firstOptionId);
     expect(journal[0].correct).toBe(false);

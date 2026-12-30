@@ -114,7 +114,7 @@ class InterviewMvcControllerTest {
         SubmitAnswerRequest request = new SubmitAnswerRequest();
         when(interviewFlowMvcService.answer(request, session, model)).thenReturn("result");
 
-        String view = controller.answer(request, session, model);
+        String view = controller.answer(request, null, session, model);
 
         assertThat(view).isEqualTo("result");
         verify(interviewFlowMvcService).answer(request, session, model);

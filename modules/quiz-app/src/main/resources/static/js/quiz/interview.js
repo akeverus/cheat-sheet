@@ -6,7 +6,6 @@ import { sanitizeHtml } from '../content/sanitize.js';
 import { renderDynamicContent } from '../content/dynamic-content.js';
 import { enhanceScrollableTables } from '../content/table-scroll.js';
 import { clearInlineAlert, setInlineAlert } from '../ui/alerts.js';
-import { confirmModal } from '../ui/modals.js';
 import { setPending, clearPending } from '../ui/pending.js';
 import { initTablist } from '../ui/tablist.js';
 import { comparePrediction } from './prediction-mode.js';
@@ -128,7 +127,6 @@ export function initInterviewForm() {
   const optionsContainer = document.getElementById('interview-options');
   const submitBtn = document.getElementById('interview-submit');
   const feedbackDiv = document.getElementById('result-feedback');
-  const nextLink = document.getElementById('next-question');
   const answerFlowHint = document.getElementById('answer-flow-hint');
   if (!form || !optionsContainer) return;
   interviewBound = true;
@@ -586,9 +584,6 @@ export function initInterviewForm() {
       ? `Восстановлен ответ ${optionLetter(data.selectedOptionId)}. Последний выбор ${optionLetter(submittedId)} не оценивался.`
       : '';
     submitBtn.classList.add('hidden');
-    nextLink.textContent = 'Следующий вопрос';
-    nextLink.href = buildNextQuestionHref(questionId);
-    delete nextLink.dataset.finishSession;
     renderFeedbackHtml(data, replayNote, questionId);
     appendTransferExercise(feedbackDiv, data.transferExercise);
     applyOptionStyles(data);
@@ -599,19 +594,35 @@ export function initInterviewForm() {
       ? Number.parseInt(progressTrackEl.getAttribute('aria-valuemax') || '0', 10)
       : 0;
     updateSessionProgress(data);
-    if (data.session) {
-      if (prevSessionTotal > 0 && data.session.total > prevSessionTotal) {
-        appendPenaltyNotice(data.session.total - prevSessionTotal, data.session.total);
-      }
-      if (data.session.finished) {
-        nextLink.textContent = 'Итоги сессии';
-        nextLink.dataset.finishSession = 'true';
-      }
+    if (data.session && prevSessionTotal > 0 && data.session.total > prevSessionTotal) {
+      appendPenaltyNotice(data.session.total - prevSessionTotal, data.session.total);
     }
     refreshStatsFromServer(form);
     refreshTopicMap();
     attachConfidenceButtons(data);
-    nextLink.classList.remove('hidden');
+    const nextLink = document.getElementById('next-question');
+    let nextAction = nextLink;
+    if (data.session?.finished) {
+      // Завершение отправляет существующую форму с CSRF и подтверждением.
+      nextAction = document.createElement('button');
+      nextAction.type = 'submit';
+      nextAction.id = nextLink.id;
+      nextAction.className = nextLink.className;
+      nextAction.setAttribute('form', 'finish-session');
+      nextAction.textContent = 'Итоги сессии';
+      nextLink.replaceWith(nextAction);
+    } else {
+      nextLink.href = data.session
+        ? '/practice?excludeQuestionId=' + encodeURIComponent(questionId)
+        : buildNextQuestionHref(questionId);
+      nextLink.onkeydown = (event) => {
+        if (event.key === ' ') {
+          event.preventDefault();
+          nextLink.click();
+        }
+      };
+    }
+    nextAction.classList.remove('hidden');
 
     // «Следующий вопрос» переезжает в слот управления сразу под вердиктом и мета.
     // Прежде он дописывался в конец пост-ответной зоны, то есть ПОСЛЕ всего
@@ -619,8 +630,10 @@ export function initInterviewForm() {
     const controlsSlot = document.getElementById('feedback-controls');
     const postAnswerZone = controlsSlot
       || document.querySelector('[data-ui-fragment="post-answer-controls"]');
-    if (postAnswerZone && nextLink.parentElement !== postAnswerZone) {
-      postAnswerZone.appendChild(nextLink);
+    if (postAnswerZone && nextAction.parentElement !== postAnswerZone) {
+      postAnswerZone.appendChild(nextAction);
+      const retry = document.getElementById('practice-retry');
+      if (retry && !data.session) postAnswerZone.appendChild(retry.content.cloneNode(true));
       const trainingActions = document.querySelector('[data-ui-fragment="training-actions"]');
       if (trainingActions) trainingActions.classList.add('is-answered');
     }
@@ -634,41 +647,6 @@ export function initInterviewForm() {
     feedbackDiv.setAttribute('tabindex', '-1');
     feedbackDiv.focus({ preventScroll: true });
     feedbackDiv.scrollIntoView({ block: 'start' });
-
-    nextLink.onclick = (e) => {
-      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-      if (!nextLink.href) return;
-      e.preventDefault();
-      if (nextLink.dataset.finishSession === 'true') {
-        confirmModal({
-          title: 'Завершить сессию?',
-          message: 'Прогресс сохранится в итогах. Перейти к итогам сессии?'
-        }).then((ok) => {
-          if (!ok) return;
-          const csrfInput = form.querySelector('input[name="_csrf"]');
-          const finishForm = document.createElement('form');
-          finishForm.method = 'post';
-          finishForm.action = '/finish';
-          if (csrfInput) {
-            const csrf = document.createElement('input');
-            csrf.type = 'hidden';
-            csrf.name = csrfInput.name;
-            csrf.value = csrfInput.value;
-            finishForm.appendChild(csrf);
-          }
-          document.body.appendChild(finishForm);
-          finishForm.submit();
-        });
-        return;
-      }
-      window.location.href = nextLink.href;
-    };
-    nextLink.onkeydown = (e) => {
-      if (e.key === ' ') {
-        e.preventDefault();
-        nextLink.click();
-      }
-    };
   }
 
   function isSkipSubmit(event) {

@@ -330,17 +330,30 @@ public class InterviewMvcController {
     @GetMapping(value = {"/practice", "/review"}, params = {"submitted", "questionId"})
     public String recordedAnswer(
             @RequestParam("submitted") @Size(min = 1, max = QuizConstants.CLIENT_ATTEMPT_ID_MAX_LENGTH) String id,
-            @ModelAttribute SubmitAnswerRequest request, HttpSession session, Model model
+            @RequestParam(name = "weakTopics", required = false) Boolean weakTopics,
+            @ModelAttribute SubmitAnswerRequest request, HttpServletRequest httpRequest, HttpSession session, Model model
     ) {
-        return interviewFlowMvcService.recordedAnswer(request.setPresentationId(id), session, model);
+        if (httpRequest.getRequestURI().endsWith("/review")) request.setOnlyWrong(true);
+        return interviewFlowMvcService.recordedAnswer(request.setPresentationId(id), weakTopics, session, model);
+    }
+
+    @PostMapping("/practice/retry")
+    public String retryQuestion(
+            @RequestParam("questionId") @Positive long questionId,
+            @RequestParam("presentationId") @Size(min = 1, max = QuizConstants.CLIENT_ATTEMPT_ID_MAX_LENGTH) String id,
+            @Valid @ModelAttribute StartSessionRequest request, HttpSession session
+    ) {
+        return interviewFlowMvcService.retryQuestion(questionId, id, request, session);
     }
 
     @PostMapping("/answer")
     public String answer(
             @Valid @ModelAttribute SubmitAnswerRequest request,
+            @RequestParam(name = "weakTopics", required = false) Boolean weakTopics,
             HttpSession session,
             Model model
     ) {
+        model.addAttribute("weakTopics", Boolean.TRUE.equals(weakTopics));
         return interviewFlowMvcService.answer(request, session, model);
     }
 

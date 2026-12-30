@@ -128,7 +128,7 @@ class LearningJourneyTest {
                 assertThat(summary.getCorrectCount()).isEqualTo(9);
                 assertThat(summary.getWrongCount()).isOne();
                 var html = render("session-summary", Set.of("section.summary-hero", "nav.summary-actions",
-                        "section#session-mistakes"), Map.of("summary", summary));
+                        "section#session-mistakes"), Map.of("summary", summary, "summaryRetryId", "fixture"));
                 Files.writeString(output.resolve("summary-" + count + ".html"), html);
                 if (count == 0) {
                     var repeated = service.buildSummary(SessionSummaryActionsTest.repeatedQuestion());

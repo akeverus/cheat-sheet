@@ -123,7 +123,9 @@ public class InterviewSessionSupport {
                 }
                 submission = submission.toBuilder().clientAttemptId(attemptKey(id)).build();
             }
-            return submitAnswer(submission, session, active);
+            var context = submitAnswer(submission, session, active);
+            if (active == null && id != null) httpSessionStateService.markFreeAnswer(session);
+            return context;
         }
     }
 
@@ -137,6 +139,16 @@ public class InterviewSessionSupport {
         if (httpSessionStateService.requiresPresentation(session)
                 || clientAttemptId != null && (clientAttemptId.startsWith("skip-") || clientAttemptId.startsWith("free-"))) {
             throw stalePresentation();
+        }
+    }
+
+    public boolean answeredFreePresentation(HttpSession session, String id) {
+        return httpSessionStateService.answeredFreePresentation(session, id);
+    }
+
+    public void retryQuestion(HttpSession session, long questionId, String id) {
+        synchronized (WebUtils.getSessionMutex(session)) {
+            if (!httpSessionStateService.retryQuestion(session, questionId, id)) throw stalePresentation();
         }
     }
 
