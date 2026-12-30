@@ -19,9 +19,8 @@
      ссылок-дублей сайдбара. Полоса пережила обе чистки, ничем не наполнившись, —
      теперь удалён и сам контейнер.
 
-     Навигации здесь НЕТ намеренно: разделы живут в рельсе (десктоп) и в
-     mobile-nav (мобильный). Не добавлять сюда ссылки на разделы — это ровно
-     тот дубль, который отсюда убран. */-->
+     Разделы остаются в боковой панели и нижнем меню. В шапку телефона
+     попадают только действия из подвала боковой панели. */-->
 <th:block th:fragment="shell-head">
     <!--/* Pixel-art спрайт продуктовых состояний (GFX-008). Шапка есть на всех
          7 страницах — один include делает px-* глифы (offline/empty-chart/
@@ -64,13 +63,13 @@
             <span class="avatar" aria-hidden="true">
                 <svg class="brand-crest" aria-hidden="true"><use href="#crest"></use></svg>
             </span>
-            <span class="brand-label">Cheat&nbsp;Sheet</span>
+            <span class="brand-label">Cheat Sheet</span>
         </a>
-        <!--/* Icon-only форма тех же действий, что подписаны в футере рельса:
-             в 44px-шапке места на подписи нет. Развёрнутое имя («Включить
-             тёмную тему») ставит ui/shell.js — видимой подписи здесь нет,
-             и конфликта Label in Name не возникает. */-->
+        <!--/* Доступное имя переключателя темы обновляет ui/shell.js. */-->
         <div class="shell-actions">
+            <a class="icon-button" th:href="@{/settings}" aria-label="Настройки" title="Настройки">
+                <svg class="ui-icon" aria-hidden="true"><use href="#settings"></use></svg>
+            </a>
             <button type="button" class="icon-button hidden" data-theme-toggle
                     aria-label="Переключить тему" title="Переключить тему">
                 <svg class="ui-icon" aria-hidden="true"><use href="#theme"></use></svg>
