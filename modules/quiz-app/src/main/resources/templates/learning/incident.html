@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="ru" xmlns:th="http://www.thymeleaf.org" th:replace="~{learning/layout :: page(${incident.title}, ~{::section})}">
+<section th:with="step=${attempt.step()},url=@{/learning/incidents/{id}(id=${incident.id})}">
+    <a href="/learning/incidents">Все инциденты</a>
+    <header>
+        <span class="eyebrow" th:text="${incident.topic}"></span>
+        <h1 th:text="${incident.title}"></h1>
+        <p th:text="${incident.situation}"></p>
+    </header>
+
+    <h2 id="current-step" tabindex="-1" th:text="|Шаг ${step} из 5 · ${attempt.label()}|"></h2>
+    <form th:if="${step == 1}" method="post" th:action="${url}">
+        <input type="hidden" name="token" th:value="${attempt.token}">
+        <fieldset>
+            <legend>Какую версию проверишь первой?</legend>
+            <label class="lesson-option" th:each="option, i : ${incident.hypotheses}">
+                <input type="radio" name="choice" required th:value="${i.index}">
+                <span th:text="${option.text}"></span>
+            </label>
+        </fieldset>
+        <button class="btn primary-btn" name="action" value="hypothesis">Перейти к наблюдениям</button>
+    </form>
+
+    <div th:if="${step > 1}" class="lesson-callout" th:with="hypothesis=${incident.hypotheses[attempt.hypothesis]}">
+        <strong>Твоя гипотеза</strong>
+        <span th:text="${hypothesis.text}"></span>
+        <p th:if="${step == 5}" th:text="${hypothesis.finding}"></p>
+    </div>
+
+    <details class="lesson-card" th:each="index, i : ${attempt.observations}"
+             th:with="observation=${incident.observations[index]}" th:open="${i.first and step == 3}">
+        <summary th:text="${observation.title}"></summary>
+        <pre tabindex="0" th:text="${observation.excerpt}"></pre>
+        <p th:text="${observation.inference}"></p>
+    </details>
+    <form th:if="${(step == 2 or step == 3) and attempt.observations.size() < incident.observations.size()}"
+          th:action="${url}" method="post">
+        <input type="hidden" name="token" th:value="${attempt.token}">
+        <input type="hidden" name="action" value="observe">
+        <fieldset>
+            <legend th:text="${step == 2 ? 'Какие данные запросить?' : 'Можно запросить ещё данные'}"></legend>
+            <p th:if="${step == 2}">Выбери источник. После первого наблюдения можно открыть остальные или сразу перейти к прогнозу.</p>
+            <div class="lesson-actions">
+                <th:block th:each="observation, i : ${incident.observations}">
+                    <button class="btn secondary-btn" name="choice" th:value="${i.index}"
+                            th:unless="${attempt.observations.contains(i.index)}" th:text="${observation.title}"></button>
+                </th:block>
+            </div>
+        </fieldset>
+    </form>
+
+    <p th:if="${step == 4}">
+        <strong>Твой прогноз</strong>
+        <span th:text="${incident.forecast.options[attempt.forecast].text}"></span>
+    </p>
+    <th:block th:if="${step == 3 or step == 4}" th:with="question=${step == 3 ? incident.forecast : incident.decision}">
+        <p th:if="${step == 4}" th:text="${incident.forecast.facts}"></p>
+        <p class="lesson-copy" th:text="${question.facts}"></p>
+        <form method="post" th:action="${url}">
+            <input type="hidden" name="token" th:value="${attempt.token}">
+            <fieldset>
+                <legend th:text="${question.prompt}"></legend>
+                <label class="lesson-option" th:each="option, i : ${question.options}">
+                    <input type="radio" name="choice" required th:value="${i.index}">
+                    <span th:text="${option.text}"></span>
+                </label>
+            </fieldset>
+            <button class="btn primary-btn" name="action" th:value="${step == 3 ? 'forecast' : 'decide'}"
+                    th:text="${step == 3 ? 'Перейти к решению' : 'Разобрать решение'}"></button>
+        </form>
+    </th:block>
+
+    <th:block th:if="${step == 5}">
+        <p th:text="${incident.conclusion}"></p>
+        <details class="lesson-card">
+            <summary>Условия эксперимента</summary>
+            <p th:text="${incident.forecast.facts}"></p>
+            <p th:text="${incident.decision.facts}"></p>
+        </details>
+        <details class="lesson-card" th:if="${attempt.observations.size() < incident.observations.size()}">
+            <summary>Какие данные остались без проверки?</summary>
+            <th:block th:each="observation, i : ${incident.observations}">
+                <th:block th:unless="${attempt.observations.contains(i.index)}">
+                    <h3 th:text="${observation.title}"></h3>
+                    <pre tabindex="0" th:text="${observation.excerpt}"></pre>
+                    <p th:text="${observation.inference}"></p>
+                </th:block>
+            </th:block>
+        </details>
+        <article class="lesson-card" th:each="question, q : ${ {incident.forecast, incident.decision} }"
+                 th:with="selected=${q.first ? attempt.forecast : attempt.decision}">
+            <h2 th:text="${q.first ? 'Прогноз' : 'Техническое решение'}"></h2>
+            <p th:text="${question.prompt}"></p>
+            <details th:each="option, i : ${question.options}" th:open="${option.correct or i.index == selected}">
+                <summary>
+                    <span th:if="${i.index == selected}" th:text="${option.correct ? 'Твой выбор верен. ' : 'Твой выбор. ' }"></span>
+                    <span th:if="${option.correct and i.index != selected}">Верный ответ. </span>
+                    <span th:text="${option.text}"></span>
+                </summary>
+                <p th:text="${option.reasoning}"></p>
+            </details>
+        </article>
+        <div class="lesson-callout">
+            <strong>Чего мы пока не знаем</strong>
+            <p th:text="${incident.limitation}"></p>
+        </div>
+        <article id="experiment" class="lesson-card" tabindex="-1" th:with="experiment=${incident.experiment}">
+            <h2>Измени одно условие</h2>
+            <p>Исходный запуск</p>
+            <pre tabindex="0" th:text="${experiment.original}"></pre>
+            <th:block th:if="${attempt.changed}">
+                <p th:text="${experiment.change}"></p>
+                <pre tabindex="0" th:text="${experiment.result}"></pre>
+                <p th:text="${experiment.takeaway}"></p>
+            </th:block>
+            <form method="post" th:action="${url}">
+                <input type="hidden" name="token" th:value="${attempt.token}">
+                <button class="btn primary-btn" name="action" value="change"
+                        th:text="${attempt.changed ? 'Вернуть исходное условие' : experiment.change}"></button>
+            </form>
+        </article>
+        <div class="lesson-actions lesson-card" id="incident-next">
+            <a th:href="@{/learning/{id}(id=${incident.id})}" th:text="|Практика · ${incident.topic}|"></a>
+            <a th:href="${incident.reference}" rel="noreferrer">Документация</a>
+        </div>
+    </th:block>
+    <div class="lesson-actions lesson-card" th:if="${step > 1}">
+        <a href="/learning/incidents">Все инциденты</a>
+        <form th:action="${url}" method="post">
+            <input type="hidden" name="token" th:value="${attempt.token}">
+            <button class="btn secondary-btn" name="action" value="restart">Начать заново</button>
+        </form>
+    </div>
+</section>
+</html>
