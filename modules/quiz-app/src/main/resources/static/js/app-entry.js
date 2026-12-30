@@ -17,6 +17,7 @@ import { initCopyCode, initCodeToolbar } from './ui/code-toolbar.js';
 import { initCycleFocusHandoff } from './ui/cycle-focus.js';
 import { initReportTriggers } from './ui/modals.js';
 import { initShell } from './ui/shell.js';
+import { initRecallDraftCleanup } from './quiz/recall-drafts.js';
 
 let booted = false;
 
@@ -103,6 +104,7 @@ function boot() {
 
   registerLifecycle('app-core', {
     async init() {
+      initRecallDraftCleanup();
       initPersonalizationBootstrap();
       initShell();
       initOfflineBanner();

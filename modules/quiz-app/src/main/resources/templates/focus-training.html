@@ -604,7 +604,7 @@
 
                 <form method="post" th:action="@{/flashcard-reveal}" class="typed-answer-input"
                       th:data-question-id="${current.question.id}"
-                      th:data-recall-key="${recallAnswerKey}"
+                      th:data-recall-key="${presentationId}"
                       th:classappend="${codeChallengeMode} ? ' is-code' : ''">
                     <input type="hidden" name="questionId" th:value="${current.question.id}">
                     <!--/* Подпись отделена от поля (`for`), потому что между ними
@@ -641,14 +641,16 @@
                                  действующими. На 360×780 это уводило низ поля под
                                  закреплённый док действия (689 против 666). Четыре
                                  строки — честный минимум и без стилей вовсе. */-->
-                            <textarea id="typed-answer" name="typedAnswer" rows="4" maxlength="100000"
+                            <textarea id="typed-answer" name="typedAnswer" rows="4" maxlength="100000" autocomplete="off"
                                       th:text="${recallAnswer}"
                                       th:placeholder="${typedAnswerPlaceholder}"
                                       th:attr="spellcheck=${codeChallengeMode} ? 'false' : null,
                                                autocapitalize=${codeChallengeMode} ? 'off' : null,
-                                               autocorrect=${codeChallengeMode} ? 'off' : null,
-                                               autocomplete=${codeChallengeMode} ? 'off' : null"></textarea>
+                                               autocorrect=${codeChallengeMode} ? 'off' : null"></textarea>
                         </div>
+                        <p id="recall-draft-warning" class="notice notice-warning" role="status" hidden>
+                            Черновик в этой вкладке не сохраняется. Перед паузой или обновлением страницы скопируй ответ.
+                        </p>
                     </div>
                     <button type="submit" class="flashcard-reveal-btn primary-btn">Показать ответ</button>
                 </form>
@@ -675,7 +677,7 @@
                      Клиентский черновик дополнительно сохраняет ввод до отправки. */-->
                 <div th:if="${typedInputMode}" class="recall-your-answer"
                      th:hidden="${#strings.isEmpty(recallAnswer)}"
-                     th:data-recall-key="${recallAnswerKey}"
+                     th:data-recall-key="${presentationId}"
                      th:classappend="${codeChallengeMode} ? ' is-code' : ''"
                      th:data-question-id="${current.question.id}">
                     <div class="recall-answer-heading" th:text="${codeChallengeMode} ? 'Твой код' : 'Твой ответ'">Твой ответ</div>

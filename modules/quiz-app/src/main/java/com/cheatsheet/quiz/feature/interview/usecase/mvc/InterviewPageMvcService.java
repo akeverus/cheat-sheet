@@ -374,8 +374,6 @@ public class InterviewPageMvcService {
         }
         modelAttributeMapper.applyFocusPageState(model, pageState, reviewMode);
         model.addAttribute("recallAnswer", sessionSupport.recallAnswer(session, interviewSession));
-        model.addAttribute("recallAnswerKey",
-                com.cheatsheet.quiz.feature.interview.controller.HttpSessionStateService.recallAnswerKey(interviewSession));
         // ПУСТОЙ РАЗБОР ОТВЕЧАЕТ «А ГДЕ ОШИБКИ ЕСТЬ». Экран без вопроса — единственное
         // место, где этот вопрос вообще возникает, и единственное, где за него не
         // платит показ вопроса: страница ничем другим не занята. В остальных случаях

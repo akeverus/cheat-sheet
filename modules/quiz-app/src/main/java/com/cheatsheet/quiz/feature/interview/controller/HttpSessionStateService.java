@@ -139,13 +139,6 @@ public class HttpSessionStateService {
     private record FreePresentation(long questionId, Long revisionId, String id, boolean answered)
             implements java.io.Serializable {}
 
-    /** Ключ конкретного показа: одинаковый вопрос в новой сессии не получает старый ответ. */
-    public static String recallAnswerKey(InterviewSession interviewSession) {
-        if (interviewSession == null || interviewSession.currentQuestionId() == null) return "";
-        return interviewSession.getStartedAt() + ":" + interviewSession.getMode()
-                + ":" + interviewSession.getIndex() + ":" + interviewSession.currentQuestionId();
-    }
-
     /** Текст нужен при раскрытии и в итогах. В сериализуемую паузу занятия он не входит. */
     public void setRecallAnswer(HttpSession session, InterviewSession interviewSession, String text) {
         var texts = new TreeMap<>(recallAnswers(session, interviewSession));

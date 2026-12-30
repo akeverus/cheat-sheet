@@ -1,11 +1,10 @@
 import { renderDynamicContent } from '../content/dynamic-content.js';
 import { isSecondaryControl, isShortcutEventIgnored } from '../core/keyboard.js';
+import { readRecallDraft, saveRecallDraft } from './recall-drafts.js';
 
 let browseBound = false;
 let flashShortcutsBound = false;
 let recallEchoBound = false;
-
-const RECALL_ECHO_KEY = 'recall-typed-answer';
 
 export function initBrowseFlashcardReveal() {
   if (browseBound) return;
@@ -32,32 +31,27 @@ export function initRecallTypedEcho() {
   const surface = typedForm || echo;
   if (!surface) return;
   recallEchoBound = true;
-  const key = surface.dataset.recallKey || surface.dataset.questionId;
-  const readStore = () => {
-    try { return JSON.parse(sessionStorage.getItem(RECALL_ECHO_KEY) || 'null'); }
-    catch (_) { return null; }
-  };
-  const saved = readStore();
-  const matches = saved?.key === key;
+  const key = surface.dataset.recallKey;
+  const saved = readRecallDraft(key);
 
   if (typedForm) {
     const field = typedForm.querySelector('textarea[name="typedAnswer"]');
     if (!field) return;
-    if (matches) field.value = saved.text;
+    if (saved && !field.value) field.value = saved;
+    const warning = typedForm.querySelector('#recall-draft-warning');
+    if (warning) warning.hidden = saved !== null;
     const save = () => {
-      try { sessionStorage.setItem(RECALL_ECHO_KEY, JSON.stringify({ key, text: field.value })); }
-      catch (_) { /* The native field and server submission still work without storage. */ }
+      const stored = saveRecallDraft(key, field.value);
+      if (warning) warning.hidden = stored;
     };
     field.addEventListener('input', save);
     typedForm.addEventListener('submit', save);
-    // A different question invalidates the previous draft, including after successful grading.
-    save();
     return;
   }
 
   // SSR is authoritative after reveal. The local draft is only a recovery fallback.
   const body = echo.querySelector('.recall-your-answer-body');
-  if (body && !body.textContent && matches) body.textContent = saved.text;
+  if (body && !body.textContent && saved) body.textContent = saved;
   const hasAnswer = !!body?.textContent.trim();
   echo.hidden = !hasAnswer;
   const heading = document.querySelector('.recall-etalon-heading');
