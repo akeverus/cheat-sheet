@@ -491,6 +491,7 @@ html[data-design] .settings-page .mode-card-glyph {
   color: var(--color-text-tertiary);
 }
 html[data-design] .settings-page .mode-card-text {
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
@@ -791,6 +792,7 @@ html[data-design] .settings-page .settings-preview-stage {
   }
 }
 html[data-design] .settings-page .preview-pane {
+  overflow-wrap: anywhere;
   background: var(--color-bg-secondary);
   border: var(--rule-weight) solid var(--color-border-secondary);
   padding: var(--space-5);
@@ -804,6 +806,8 @@ html[data-design] .settings-page .preview-kicker {
 }
 html[data-design] .settings-page .preview-chip {
   display: inline-block;
+  max-width: calc(100% - var(--space-2));
+  overflow-wrap: anywhere;
   margin-left: var(--space-2);
   padding: 0 var(--space-2);
   border: var(--rule-weight) solid var(--color-border-primary);
@@ -850,7 +854,7 @@ html[data-design] .settings-page .preview-option.is-picked {
 /* Инлайн-код в варианте образца — неделимый токен, как в настоящих вариантах
    (#interview-options label code, pages-focus.css): «O(log n)» ломался посреди
    («O(log / n)») и читался как два обрывка. */
-html[data-design] .settings-page .preview-option code { white-space: nowrap; }
+html[data-design] .settings-page .preview-option code { display: inline-block; max-width: 100%; white-space: normal; }
 html[data-design] .settings-page .preview-option-text { min-width: 0; overflow-wrap: anywhere; }
 html[data-design] .settings-page .preview-key {
   flex: none;
@@ -885,5 +889,28 @@ html[data-design] .settings-page:not(.train-page) .settings-save-explanation {
   border-top: var(--rule-weight) solid var(--color-border-primary);
   color: var(--color-text-secondary);
   font-size: var(--font-size-sm);
+}
+/* Если в крупном тексте для формы остаётся несколько строк, запуск
+   прокручивается вместе с полями и не перекрывает выбор режима. */
+html[data-design] .train-page .session-builder { container: builder / inline-size; }
+@container builder (max-width: 14rem) {
+  html[data-design] .train-page .mode-card-body {
+    flex-direction: column;
+    padding: var(--space-2);
+  }
+  html[data-design] .train-page .mode-card-input {
+    top: var(--space-2);
+    inset-inline-start: var(--space-2);
+  }
+  html[data-design] .train-page .mode-card-glyph { align-self: flex-end; }
+  html[data-design] .train-page .mode-card-text { max-width: 100%; }
+  html[data-design] .train-page .builder-launch-bar {
+    position: static;
+    padding-inline: 0;
+  }
+  html[data-design] .train-page .builder-launch-bar .preview-metric {
+    flex-wrap: wrap;
+    overflow-wrap: anywhere;
+  }
 }
 }

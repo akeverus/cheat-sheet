@@ -345,4 +345,17 @@ html[data-design] .topics-page .catalog-group .table-scroll {
   }
 }
 
+@container topics (max-width: 20rem) {
+  html[data-design] .topics-page .catalog-group-action,
+  html[data-design] .topics-page .catalog-group-summary {
+    padding-inline: 0;
+  }
+  html[data-design] .topics-page .catalog-group-action .btn,
+  html[data-design] .topics-page .catalog-num {
+    max-width: 100%;
+    flex-wrap: wrap;
+    overflow-wrap: anywhere;
+  }
+  html[data-design] .topics-page .catalog-group-kpi { grid-column: 1 / -1; }
+}
 }

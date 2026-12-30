@@ -5,7 +5,9 @@
    задеть ещё не мигрированные страницы (классы .btn/.markdown-content/.session-*
    встречаются и там). Разметку общих фрагментов не меняем — только стилизуем.
    ========================================================================== */
-html[data-design] .focus-page main { /* контейнер задаём через .ed-page в шаблоне */ }
+/* При увеличении текста колонка ответа требует 32rem. Оставляем вопросу
+   не меньше 18rem и место для полей. Третья колонка требует ещё 34rem. */
+html[data-design] .focus-page .shell-main { container: lesson / inline-size; }
 
 /* Мера полосы.
    Довод и история: docs/css-decisions/pages-focus.md#pages-focus-e01 */
@@ -1745,6 +1747,7 @@ html[data-design] .focus-page:has(.workspace-surface:not(.hidden)):not(:has(.que
 /* ПОРОГ — 1280px.
    Довод и история: docs/css-decisions/pages-focus.md#pages-focus-e42 */
 @media (min-width: 1280px) {
+  @container lesson (min-width: 56rem) {
   /* ГЕЙТ — ПО СОДЕРЖИМОМУ, А НЕ ПО СПИСКУ РЕЖИМОВ.
      Довод и история: docs/css-decisions/pages-focus.md#pages-focus-e43 */
   html[data-design] .focus-page .focus-main:has(.workspace-surface:not(.hidden)):has(.question-materials.is-ready) {
@@ -1834,6 +1837,7 @@ html[data-design] .focus-page:has(.workspace-surface:not(.hidden)):not(:has(.que
     grid-template-columns: minmax(0, 1fr);
     max-width: none;
   }
+  }
 }
 
 /* СВЕРХШИРОКИЙ ЭКРАН: ТРЕТЬЯ ЗОНА ВМЕСТО ЖЁЛОБОВ (iter-135)
@@ -1862,6 +1866,7 @@ html[data-design] .focus-page:has(.workspace-surface:not(.hidden)):not(:has(.que
   html[data-design] .focus-page:has(.workspace-surface:not(.hidden)) .ed-page {
     max-width: min(100%, calc(var(--focus-main-measure) + var(--page-gutter) * 2));
   }
+  @container lesson (min-width: 90rem) {
   html[data-design] .focus-page .focus-main:has(.workspace-surface:not(.hidden)):has(.question-materials.is-ready) {
     grid-template-columns:
       minmax(0, var(--workspace-brief))
@@ -1910,6 +1915,7 @@ html[data-design] .focus-page:has(.workspace-surface:not(.hidden)):not(:has(.que
     padding-top: 0;
     border-top: 0;
   }
+  }
 }
 
 /* САМЫЙ ШИРОКИЙ ЖИЛЕЦ КОЛОНКИ ЗАДАНИЯ — СХЕМА, А НЕ ЛИСТИНГ (переоткрытие FRD-089).
@@ -1923,6 +1929,7 @@ html[data-design] .focus-page:has(.workspace-surface:not(.hidden)):not(:has(.que
 /* ЧТЕНИЕ ШИРЕ ЗАДАНИЯ — ПРОПОРЦИИ ЗАДАЁТ ФАЗА, А НЕ РЕЖИМ.
    Довод и история: docs/css-decisions/pages-focus.md#pages-focus-e47 */
 @media (min-width: 1280px) {
+  @container lesson (min-width: 56rem) {
   html[data-design] .focus-page .focus-main:has(.study-learn-phase) {
     --workspace-brief: 26rem;
   }
@@ -1938,6 +1945,7 @@ html[data-design] .focus-page:has(.workspace-surface:not(.hidden)):not(:has(.que
   }
   html[data-design] .focus-page .focus-main:has(.study-learn-phase.workspace-surface:not(.hidden)):has(.question-materials.is-ready) {
     grid-template-columns: minmax(26rem, 1fr) minmax(0, var(--reading-column));
+  }
   }
 }
 
@@ -1956,6 +1964,7 @@ html[data-design] .focus-page:has(.workspace-surface:not(.hidden)):not(:has(.que
     --focus-main-measure: calc(26rem + var(--reading-column) + var(--workspace-companions)
                           + var(--focus-rail-gap) * 2);
   }
+  @container lesson (min-width: 90rem) {
   html[data-design] .focus-page .focus-main:has(.study-learn-phase.workspace-surface:not(.hidden)) {
     grid-template-columns: minmax(18rem, 1fr) minmax(0, var(--reading-column))
                            minmax(0, var(--workspace-companions));
@@ -1963,6 +1972,7 @@ html[data-design] .focus-page:has(.workspace-surface:not(.hidden)):not(:has(.que
   html[data-design] .focus-page .focus-main:has(.study-learn-phase.workspace-surface:not(.hidden)):has(.question-materials.is-ready) {
     grid-template-columns: minmax(26rem, 1fr) minmax(0, var(--reading-column))
                            minmax(0, var(--workspace-companions));
+  }
   }
 }
 
@@ -1993,6 +2003,7 @@ html[data-design] .focus-page:has(.workspace-surface:not(.hidden)):not(:has(.que
   html[data-design] .focus-page:has(.flashcard-phase):not(:has(.workspace-surface:not(.hidden))):has(.focus-companions > *) {
     --focus-main-measure: calc(60rem + var(--focus-rail-gap) + var(--workspace-companions));
   }
+  @container lesson (min-width: 56rem) {
   html[data-design] .focus-page .focus-main:has(.flashcard-phase):not(:has(.workspace-surface:not(.hidden))):has(.focus-companions > *) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, var(--workspace-companions));
@@ -2054,6 +2065,7 @@ html[data-design] .focus-page:has(.workspace-surface:not(.hidden)):not(:has(.que
     grid-column: 1;
     grid-row: 2;
     min-width: 0;
+  }
   }
 }
 

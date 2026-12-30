@@ -8,6 +8,9 @@ html[data-design] .mobile-nav a:focus-visible,
 html[data-design] .mobile-header :is(.brand, .icon-button):focus-visible {
   outline-offset: -2px;
 }
+@container dock (max-width: 19.5rem) {
+  html[data-design] .mobile-nav .ui-icon { display: none; }
+}
 @media (max-width: 559px) and (max-height: 480px) {
   html[data-design] .mobile-nav .ui-icon { display: none; }
 }
@@ -533,16 +536,11 @@ html[data-design] .mobile-nav { display: none; }
      идёт РАНЬШЕ слоя `components`, поэтому размер компонента оно и не
      переопределяло — код был мёртвым (замер: кнопка шапки 44×44 на 360…430px).
      Габарит иконочной кнопки задаёт её ранг в components-controls.css. */
-  /* Колонок ровно столько, сколько пунктов, и число это НЕ записано здесь.
-     Стоял литерал `repeat(5, …)`, и он был третьим местом, где жил состав первого
-     уровня: рельс, полоса и эта строка. Пока литерал есть, добавленный в
-     NavSection раздел молча уезжает во второй ряд полосы (замер: шестой пункт
-     вставал под первым, высота полосы оставалась 64px, и он оказывался за
-     нижней кромкой экрана). `grid-auto-flow: column` раскладывает СКОЛЬКО ЕСТЬ. */
+  /* При крупном тексте переносим ссылки целиком. */
   html[data-design] .mobile-nav {
-    display: grid;
-    grid-auto-flow: column;
-    grid-auto-columns: auto;
+    display: flex;
+    flex-wrap: wrap;
+    container: dock / inline-size;
     height: calc(var(--mobile-nav-height) + env(safe-area-inset-bottom, 0px));
     position: fixed;
     bottom: 0;
@@ -556,9 +554,9 @@ html[data-design] .mobile-nav { display: none; }
     box-shadow: inset 0 1px var(--color-border-secondary);
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
-  /* Подписи масштабируются настройкой текста. На 320px длинное название
-     переносится внутри своей ячейки, вместо уменьшения или обрезания. */
   html[data-design] .mobile-nav a {
+    flex: 1 0 max-content;
+    max-width: 100%;
     color: var(--color-text-tertiary);
     text-decoration: none;
     display: grid;

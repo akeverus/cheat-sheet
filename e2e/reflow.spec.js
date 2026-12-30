@@ -127,3 +127,32 @@ test.describe('intermediate reflow widths', () => {
     }
   }
 });
+
+for (const width of [320, 1280, 1440]) {
+  test(`double text size keeps question and working surface readable at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto('/practice');
+    await expect(page.locator('#interview-options label').first()).toBeVisible();
+    // От наличия материалов зависит число колонок. Делаем ветку воспроизводимой
+    // независимо от того, какое задание выбрано планировщиком.
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = '200%';
+      const pane = document.querySelector('.focus-question-pane');
+      if (!pane.querySelector('.question-materials.is-ready')) {
+        const material = document.createElement('div');
+        material.className = 'question-materials is-ready';
+        material.textContent = 'select count(*) from orders';
+        pane.append(material);
+      }
+    });
+    const bounds = await page.evaluate(() => ({
+      heading: document.querySelector('h1.focus-question').getBoundingClientRect().width,
+      options: document.querySelector('#interview-options').getBoundingClientRect().right,
+      width: document.documentElement.clientWidth,
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    }));
+    expect(bounds.overflow).toBeLessThanOrEqual(1);
+    expect(bounds.heading).toBeGreaterThanOrEqual(Math.min(width / 2, 320));
+    expect(bounds.options).toBeLessThanOrEqual(bounds.width + 1);
+  });
+}

@@ -4,6 +4,8 @@
 
 html[data-design] .empty-state {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   justify-items: center;
   gap: var(--space-3);
   text-align: center;
@@ -115,6 +117,12 @@ html[data-design] .empty-state-text {
 /* Действия. Ряд, а не колонка: в пустом состоянии их не больше трёх, и рядом
    они читаются как выбор, а столбиком — как список шагов. Перенос по нехватке
    ширины, отступ сверху крупнее общего ритма — действия отделены от текста. */
+html[data-design] .empty-state-actions,
+html[data-design] .empty-state-actions .btn {
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 html[data-design] .empty-state-actions {
   display: flex;
   flex-wrap: wrap;
