@@ -33,7 +33,7 @@ class QuestionStatsRepositoryTest extends AbstractPostgresRepositoryTest {
         jdbcTemplate.update("""
                 INSERT INTO review_state (question_id, repetitions, interval_days, ease_factor,
                                           next_review_at, last_result, correct_count, wrong_count)
-                SELECT id, 3, 10, 2.5, 100, 'CORRECT', 3, 0
+                SELECT id, 3, 10, 2.5, 101, 'CORRECT', 3, 0
                 FROM questions WHERE topic = 'java' ORDER BY id LIMIT 120
                 """);
 
@@ -71,8 +71,12 @@ class QuestionStatsRepositoryTest extends AbstractPostgresRepositoryTest {
         assertThat(atDeadline).isEqualTo(new TopicMap(List.of(TopicMap.QuestionProgress.DUE), 0, 1, 9, 0));
         try {
             OwnerContext.set("other");
-            assertThat(repository.findTopicMap("java", 101, 3, 1))
+            assertThat(repository.findTopicMap("java", 99, 3, 1))
                     .isEqualTo(new TopicMap(List.of(TopicMap.QuestionProgress.LEARNED), 1, 0, 9, 0));
+            for (long now : new long[]{100, 101}) {
+                assertThat(repository.findTopicMap("java", now, 3, 1))
+                        .isEqualTo(new TopicMap(List.of(TopicMap.QuestionProgress.DUE), 0, 1, 9, 0));
+            }
         } finally {
             OwnerContext.clear();
         }
@@ -102,7 +106,7 @@ class QuestionStatsRepositoryTest extends AbstractPostgresRepositoryTest {
             assertThat(due.fresh()).isEqualTo(119);
             assertThat(due.total()).isEqualTo(121);
         }
-        assertThat(repository.findTopicMap("java", 102, 3, 120).learned()).isEqualTo(2);
+        assertThat(repository.findTopicMap("java", 102, 3, 120).due()).isEqualTo(2);
     }
 
     private void insertTopicQuestions(int size) {

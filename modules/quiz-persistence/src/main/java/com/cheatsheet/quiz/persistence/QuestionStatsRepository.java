@@ -352,7 +352,7 @@ public class QuestionStatsRepository {
 
     /**
      * Один снимок темы для сетки и легенды. Оконные функции считают все вопросы до LIMIT.
-     * В SM-2 освоение имеет приоритет над сроком. FSRS не обновляет repetitions.
+     * Наступивший срок виден и у освоенных вопросов. FSRS не обновляет repetitions.
      */
     public TopicMap findTopicMap(String topic, long nowEpoch, int learnedThreshold, int limit) {
         return findTopicMap(topic, nowEpoch, learnedThreshold, limit, false);
@@ -371,17 +371,17 @@ public class QuestionStatsRepository {
                 FROM (
                     SELECT q.id, CASE
                         WHEN rs.question_id IS NULL THEN 'FRESH'
-                        WHEN ? AND COALESCE(rs.repetitions, 0) >= ? THEN 'LEARNED'
                         WHEN COALESCE(rs.next_review_at, ?) <= ? THEN 'DUE'
+                        WHEN ? AND COALESCE(rs.repetitions, 0) >= ? THEN 'LEARNED'
                         ELSE 'IN_PROGRESS'
                     END AS state
                     FROM questions q
                 """);
         var params = new ArrayList<Object>();
+        params.add(nowEpoch);
+        params.add(nowEpoch);
         params.add(!fsrs);
         params.add(learnedThreshold);
-        params.add(nowEpoch);
-        params.add(nowEpoch);
         InterviewFilterSql.appendReviewStateJoin(sql, params);
         sql.append(" WHERE q.topic = ?) states ORDER BY id LIMIT ?");
         params.add(topic);

@@ -14,7 +14,7 @@ public record TopicMap(List<QuestionProgress> cells, int learned, int due, int f
         IN_PROGRESS,
         /** Срок повторения наступил. */
         DUE,
-        /** Повторений достаточно для освоения. */
+        /** Достигнут порог SM-2, срок следующего повторения ещё не наступил. */
         LEARNED
     }
 
