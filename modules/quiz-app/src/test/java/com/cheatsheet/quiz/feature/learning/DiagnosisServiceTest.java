@@ -37,7 +37,7 @@ class DiagnosisServiceTest {
     }
 
     private Source source(long revision) {
-        return new Source("sql", 10L, revision, null, null, null);
+        return new Source("sql", 10L, revision, null, null, null, null, null);
     }
 
     private String response(boolean correct, Boolean confidence) {

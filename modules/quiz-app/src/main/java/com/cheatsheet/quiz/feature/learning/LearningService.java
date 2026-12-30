@@ -55,7 +55,7 @@ public class LearningService {
 
     @Transactional(readOnly = true)
     public List<Path> paths() {
-        var sources = repository.sources(LearningCatalog.SKILLS.stream().map(Skill::slug).toList());
+        var sources = repository.sources(LearningCatalog.SKILLS.stream().map(skill -> new LearningRepository.Topic(skill.slug(), skill.version())).toList());
         var exercises = repository.exercises();
         long now = clock.instant().getEpochSecond();
         return LearningCatalog.SKILLS.stream().flatMap(skill -> sources.stream()
@@ -67,6 +67,18 @@ public class LearningService {
     private static Exercise find(List<Exercise> exercises, Skill skill, String stage) {
         return exercises.stream().filter(e -> skill.id().equals(e.skill()) && e.version() == skill.version()
                 && stage.equals(e.stage())).findFirst().orElse(null);
+    }
+
+    public NextStep next(List<Path> paths) {
+        return NextStep.choose(paths, repository.dismissals()).orElse(null);
+    }
+
+    @Transactional
+    public void dismiss(LearningRepository.Dismissal requested) {
+        var step = next(paths());
+        if (step != null && step.dismissal().equals(requested)) {
+            repository.dismiss(requested, step.path().source().questionId());
+        }
     }
 
     public Path path(String id) {

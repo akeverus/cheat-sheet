@@ -53,7 +53,7 @@ public class DiagnosisService {
     public record Prompt(Item item, Question question, List<AnswerOption> choices) {}
 
     public List<Item> items() {
-        var sources = repository.sources(TOPICS.stream().map(Skill::slug).toList());
+        var sources = repository.sources(TOPICS.stream().map(skill -> new LearningRepository.Topic(skill.slug(), skill.version())).toList());
         var exercises = repository.exercises();
         return TOPICS.stream().flatMap(topic -> sources.stream().filter(s -> s.slug().equals(topic.slug()))
                 .map(s -> new Item(topic.id(), topic.name(), topic.version(), s, exercises.stream()

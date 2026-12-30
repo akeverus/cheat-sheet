@@ -4,7 +4,22 @@
     <span class="eyebrow">Самостоятельная работа</span>
     <h1>Практика навыков</h1>
     <p>Разбери правило, примени его при одном изменении и через неделю проверь себя на новой задаче.</p>
+    <article class="lesson-callout" th:if="${step != null}" th:with="skill=${step.path.skill}">
+        <span class="eyebrow" th:text="|Следующий шаг · ${skill.name}|"></span>
+        <h2 th:text="${skill.goal}"></h2>
+        <p th:text="${step.reason}"></p>
+        <form class="lesson-actions" method="post" th:action="@{/learning/next/dismiss}">
+            <input type="hidden" name="skill" th:value="${skill.id}">
+            <input type="hidden" name="version" th:value="${skill.version}">
+            <input type="hidden" name="action" th:value="${step.action}">
+            <a class="btn primary-btn" th:href="${step.url()}" th:text="${step.label}"></a>
+            <button class="btn secondary-btn">Пропустить совет</button>
+            <a href="#skills">Сменить тему</a>
+        </form>
+    </article>
+    <p th:if="${step == null}">Новых рекомендаций пока нет. Любой навык можно открыть вручную.</p>
     <a class="btn secondary-btn" href="/learning/diagnosis">Входная диагностика · 3 вопроса</a>
+    <h2 id="skills" tabindex="-1">Выбрать навык</h2>
     <article class="lesson-card" th:each="p : ${paths}">
         <span class="eyebrow" th:text="${p.skill.name}"></span>
         <h2><a th:href="@{/learning/{id}(id=${p.skill.id})}" th:text="${p.skill.goal}"></a></h2>

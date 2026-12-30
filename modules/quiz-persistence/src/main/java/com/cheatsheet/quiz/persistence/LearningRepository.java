@@ -16,7 +16,23 @@ public class LearningRepository {
     private final NamedParameterJdbcTemplate named;
 
     public record Source(String slug, long questionId, long revisionId, Boolean firstCorrect, Long firstWrong,
-                         Long nextReview) {}
+                         Long nextReview, Boolean lastCorrect, Boolean lastConfidence) {}
+
+    public record Topic(String slug, int version) {}
+
+    public record Dismissal(String skill, int version, String action) {}
+
+    public List<Dismissal> dismissals() {
+        return jdbc.query("SELECT skill, version, action FROM learning_dismissal WHERE owner_key=?",
+                (rs, n) -> new Dismissal(rs.getString(1), rs.getInt(2), rs.getString(3)), OwnerContext.current());
+    }
+
+    public void dismiss(Dismissal dismissal, long questionId) {
+        jdbc.update("""
+                INSERT INTO learning_dismissal(owner_key, skill, version, action, question_id)
+                VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING
+                """, OwnerContext.current(), dismissal.skill(), dismissal.version(), dismissal.action(), questionId);
+    }
 
     public record Exercise(String skill, int version, long revisionId, String stage, long startedAt, Long hintedAt,
                            Long skippedAt, Long completedAt, Integer prediction, String choice, Boolean correct, Boolean confidence) {
@@ -25,25 +41,34 @@ public class LearningRepository {
         }
     }
 
-    public List<Source> sources(Collection<String> slugs) {
+    public List<Source> sources(Collection<Topic> topics) {
+        var rows = topics.stream().map(t -> new Object[]{t.slug(), t.version()}).toList();
         return named.query("""
-                SELECT q.slug, q.id, r.id AS revision_id, s.next_review_at,
-                       (array_agg(a.outcome ORDER BY a.created_at, a.id))[1] = 'CORRECT' AS first_correct,
-                       min(a.created_at) FILTER (WHERE a.outcome = 'WRONG') AS first_wrong
-                FROM questions q
+                WITH pilot(slug, version) AS (VALUES :rows)
+                SELECT q.slug, q.id, r.id AS revision_id, s.next_review_at, history.*
+                FROM pilot p JOIN questions q ON q.slug=p.slug
                 JOIN LATERAL (SELECT id FROM question_revision WHERE question_id=q.id
                               ORDER BY revision_number DESC LIMIT 1) r ON true
                 LEFT JOIN review_state s ON s.question_id=q.id AND s.owner_key=:owner
-                LEFT JOIN attempt a ON a.question_id=q.id AND a.owner_key=:owner AND a.question_revision_id=r.id
-                    AND a.outcome IN ('CORRECT','WRONG')
-                    AND EXISTS (SELECT 1 FROM answer_options o WHERE o.id=a.selected_option_id
-                                AND o.question_id=q.id AND o.mcq_block_idx=0)
-                WHERE q.slug IN (:slugs)
-                GROUP BY q.id, q.slug, r.id, s.next_review_at
-                """, Map.of("owner", OwnerContext.current(), "slugs", slugs),
+                LEFT JOIN LATERAL (
+                    SELECT (array_agg(a.outcome ORDER BY a.created_at, a.id))[1] = 'CORRECT' AS first_correct,
+                           min(a.created_at) FILTER (WHERE a.outcome = 'WRONG') AS first_wrong,
+                           (array_agg(a.outcome ORDER BY a.created_at DESC, a.id DESC))[1] = 'CORRECT' AS last_correct,
+                           (array_agg(h.confidence ORDER BY a.created_at DESC, a.id DESC))[1] AS last_confidence
+                    FROM attempt a
+                    LEFT JOIN learning_show h ON h.owner_key=a.owner_key AND h.attempt_key=a.idempotency_key
+                        AND h.question_id=a.question_id AND h.revision_id=a.question_revision_id
+                    WHERE a.question_id=q.id AND a.owner_key=:owner AND a.outcome IN ('CORRECT','WRONG')
+                        AND (h.version=p.version OR
+                             (h.version IS NULL AND p.version=1 AND a.question_revision_id=r.id
+                              AND EXISTS (SELECT 1 FROM answer_options o WHERE o.id=a.selected_option_id
+                                          AND o.question_id=q.id AND o.mcq_block_idx=0)))
+                ) history ON true
+                """, Map.of("owner", OwnerContext.current(), "rows", rows),
                 (rs, n) -> new Source(rs.getString("slug"), rs.getLong("id"), rs.getLong("revision_id"),
                         rs.getObject("first_correct", Boolean.class), rs.getObject("first_wrong", Long.class),
-                        rs.getObject("next_review_at", Long.class)));
+                        rs.getObject("next_review_at", Long.class), rs.getObject("last_correct", Boolean.class),
+                        rs.getObject("last_confidence", Boolean.class)));
     }
 
     public List<Exercise> exercises() {

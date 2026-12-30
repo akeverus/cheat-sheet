@@ -1,0 +1,42 @@
+package com.cheatsheet.quiz.feature.learning;
+
+import com.cheatsheet.quiz.feature.learning.LearningService.Path;
+import com.cheatsheet.quiz.persistence.LearningRepository.Dismissal;
+import com.cheatsheet.quiz.persistence.LearningRepository.Exercise;
+import com.cheatsheet.quiz.persistence.LearningRepository.Source;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+class NextStepTest {
+    private final Source fresh = new Source("test", 1, 1, null, null, null, null, null);
+    private final Source wrong = new Source("test", 2, 1, false, 1L, 2L, false, true);
+    private final Exercise done = new Exercise("sql", 1, 1, "B", 1, null, null, 3L, null, "A", true, null);
+
+    @Test
+    void noCyclesAfterDismissalsAndNoUnstudiedPrerequisites() {
+        var paths = LearningCatalog.SKILLS.stream().map(s -> new Path(s, fresh, null, null, null, 10)).toList();
+        var skipped = new ArrayList<Dismissal>();
+        for (int i = 0; i < 6; i++) {
+            var step = NextStep.choose(paths, skipped).orElseThrow();
+            assertThat(step.dismissal().skill()).isNotIn("replication", "transactions", "rabbitmq", "redis");
+            assertThat(skipped).doesNotContain(step.dismissal());
+            skipped.add(step.dismissal());
+        }
+        assertThat(NextStep.choose(paths, skipped)).isEmpty();
+    }
+
+    @Test
+    void independentTaskThenConfidentMistakeThenScheduledRepeat() {
+        var sql = new Path(SqlCases.skill(), wrong, null, done, null, LearningService.WEEK + 3);
+        var kafka = new Path(KafkaCases.skill(), wrong, null, null, null, 10);
+        assertThat(NextStep.choose(List.of(kafka, sql), List.of()).orElseThrow().action()).isEqualTo("C");
+        var repeat = new Path(SqlCases.skill(), wrong, null, done, null, 7);
+        var step = NextStep.choose(List.of(repeat, kafka), List.of()).orElseThrow();
+        assertThat(step.reason()).contains("уверен");
+        assertThat(NextStep.choose(List.of(repeat, kafka), List.of(step.dismissal())).orElseThrow().action()).isEqualTo("review");
+    }
+}

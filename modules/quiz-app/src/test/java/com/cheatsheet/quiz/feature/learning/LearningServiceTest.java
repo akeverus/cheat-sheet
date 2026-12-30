@@ -20,7 +20,7 @@ import static org.mockito.Mockito.when;
 class LearningServiceTest {
     private final LearningRepository repository = mock(LearningRepository.class);
     private final Skill skill = KafkaCases.skill();
-    private final Source wrong = new Source(skill.slug(), 12, 34, false, 90L, 101L);
+    private final Source wrong = new Source(skill.slug(), 12, 34, false, 90L, 101L, false, null);
     private final Exercise completed = new Exercise(skill.id(), 1, 34, "B", 91, null, null, 100L, 42, "B", false, null);
 
     @Test
@@ -60,7 +60,7 @@ class LearningServiceTest {
 
     @Test
     void noAnswerMeansNoFollowUp() {
-        when(repository.sources(anyCollection())).thenReturn(List.of(new Source(skill.slug(), 12, 34, null, null, null)));
+        when(repository.sources(anyCollection())).thenReturn(List.of(new Source(skill.slug(), 12, 34, null, null, null, null, null)));
         assertThat(service(200).act("kafka", 1, "B", "start", null, null)).isFalse();
     }
 

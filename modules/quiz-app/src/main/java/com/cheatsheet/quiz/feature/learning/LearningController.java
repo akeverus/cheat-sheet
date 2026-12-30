@@ -1,5 +1,6 @@
 package com.cheatsheet.quiz.feature.learning;
 
+import com.cheatsheet.quiz.persistence.LearningRepository.Dismissal;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
@@ -17,8 +18,16 @@ public class LearningController {
 
     @GetMapping
     public String overview(Model model) {
-        model.addAttribute("paths", learning.paths());
+        var paths = learning.paths();
+        model.addAttribute("paths", paths);
+        model.addAttribute("step", learning.next(paths));
         return "learning/overview";
+    }
+
+    @PostMapping("/next/dismiss")
+    public String dismiss(@RequestParam String skill, @RequestParam int version, @RequestParam String action) {
+        learning.dismiss(new Dismissal(skill, version, action));
+        return "redirect:/learning";
     }
 
     @GetMapping("/{id}")
