@@ -90,12 +90,31 @@ class HomePageServiceTest {
     }
 
     @Test
+    void newUserCanConfigureASessionOrOpenPracticeDirectly() {
+        when(learningMetricsService.compute()).thenReturn(LearningMetrics.EMPTY);
+        when(experienceService.snapshot()).thenReturn(UserExperience.EMPTY);
+        when(dailyStreakService.getTodayProgress()).thenReturn(
+                new StreakResponse(0, 10, 0, false, 0, "0 дней"));
+
+        var state = service.build(Optional.empty(), Optional.empty());
+
+        assertThat(state.streakLead()).isEqualTo("Дневная цель · 0 из 10 ответов");
+        assertThat(state.primary().href()).isEqualTo("/train");
+        assertThat(state.primary().post()).isFalse();
+        assertThat(state.primary().suggestedModes()).containsExactly(
+                InterviewMode.STUDY, InterviewMode.FLASHCARD, InterviewMode.INTERVIEW);
+        assertThat(state.secondary()).extracting(HomePageService.HomeAction::href).containsExactly("/practice");
+    }
+
+    @Test
     void streakLeadDoesNotShowTodayOverGoal() {
         assertThat(HomePageService.streakLead(new StreakResponse(40, 10, 5, true, 40, "5 дней")))
-                .isEqualTo("Цель на сегодня закрыта · серия 5 дней")
+                .isEqualTo("Цель выполнена · 40 ответов · серия 5 дней")
                 .doesNotContain("40 из 10");
         assertThat(HomePageService.streakLead(new StreakResponse(3, 10, 2, false, 3, "2 дня")))
-                .isEqualTo("3 из 10 сегодня · серия 2 дня");
+                .isEqualTo("Дневная цель · 3 из 10 ответов · серия 2 дня");
+        assertThat(HomePageService.streakLead(new StreakResponse(0, 1, 0, false, 0, "0 дней")))
+                .isEqualTo("Дневная цель · 0 из 1 ответа");
     }
 
     @Test
@@ -125,7 +144,8 @@ class HomePageServiceTest {
         assertThat(state.primary().href()).isEqualTo("/review/due");
         assertThat(state.secondary())
                 .anyMatch(a -> a.type() == HomePageService.HomeAction.Type.REVIEW_WRONG && a.count() == 225);
-        assertThat(state.streakLead()).contains("закрыта");
+        assertThat(state.primary().suggestedModes()).isEmpty();
+        assertThat(state.streakLead()).contains("выполнена");
     }
 
     @Test

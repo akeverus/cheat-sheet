@@ -1,8 +1,6 @@
 <!DOCTYPE html>
 <html lang="ru" data-design="folio" xmlns:th="http://www.thymeleaf.org">
-<!--/* Хаб «Сегодня» — Anki overview: одна сцена. KPI/XP/цель дня не здесь.
-     Honesty: wrong = вопросы (как сайдбар); lead не врёт «N из M» сверх цели. */-->
-<head th:replace="~{fragments/head :: head(title='Сегодня — Подготовка к собеседованию', includeMermaid=false, includeChart=false, includeHighlight=false, page='home')}"></head>
+<head th:replace="~{fragments/head :: head(title='Сегодня | Подготовка к собеседованию', includeMermaid=false, includeChart=false, includeHighlight=false, page='home')}"></head>
 <body class="home-page">
 <a class="skip-link" href="#main-content">Перейти к сегодняшнему плану</a>
 <svg th:replace="~{fragments/icons :: sprite}"></svg>
@@ -10,73 +8,103 @@
     <aside th:replace="~{fragments/sidebar :: sidebar(active='home')}"></aside>
     <div class="shell-main">
         <th:block th:replace="~{fragments/shell-head :: shell-head}"></th:block>
-<main id="main-content" class="ed-page page-canvas" tabindex="-1">
-	    <div class="home-stage">
-	        <div class="page-head">
-	            <div class="page-head-title">
-                <h1>Сегодня</h1>
-            </div>
-            <p class="muted page-head-lead"
-               th:text="${streakLead != null ? streakLead : 'Что сделать дальше.'}">
-                Что сделать дальше.
-            </p>
-        </div>
+        <main id="main-content" class="ed-page page-canvas" tabindex="-1">
+            <div class="home-stage">
+                <div class="page-head">
+                    <div class="page-head-title">
+                        <h1>Сегодня</h1>
+                    </div>
+                    <p class="page-head-lead" th:text="${streakLead}">Дневная цель</p>
+                    <progress class="rank-bar home-goal" aria-label="Дневная цель по числу ответов"
+                              th:if="${streak != null and streak.goal() > 0}"
+                              th:max="${streak.goal()}"
+                              th:value="${streak.goalReached() ? streak.goal() : streak.today()}"></progress>
+                </div>
 
-        <section class="home-primary" aria-label="Главное действие">
-            <div class="home-session-context" th:if="${homePrimary != null and homePrimary.session() != null}"
-                 th:with="training=${homePrimary.session()}">
-                <p class="home-primary-label" th:text="${@modeUtils.displayName(training.mode()) + ' · ' + training.topic()}">Режим и тема</p>
-                <p class="muted home-session-progress"
-                   th:text="${(homePrimary.post() ? 'На паузе' : 'В процессе') + ' · отвечено ' + training.answered() + ' из ' + training.total()}">Прогресс сессии</p>
-            </div>
-            <p class="home-primary-label muted"
-               th:if="${homePrimary != null and !homePrimary.guidance().isBlank()}"
-               th:text="${homePrimary.guidance()}">Контекст следующего действия</p>
-            <th:block th:if="${homePrimary != null and homePrimary.post()}">
-	                <form method="post" th:action="@{${homePrimary.href()}}" class="home-primary-form"
-	                      th:with="count=${homePrimary.count()}">
-	                    <button type="submit" class="btn next-btn"
-	                            th:text="${homePrimary.session() != null ? homePrimary.label()
-	                                : homePrimary.label() + ' ' + count + ' ' + @plural.pick(count, 'вопрос', 'вопроса', 'вопросов')}">Продолжить сессию</button>
-	                </form>
-                <form method="post" th:action="@{/pause/discard}" class="home-discard"
-                      th:if="${homePrimary.session() != null}">
-                    <button type="submit" class="btn quiet-btn"
-                            data-confirm="Незавершённая сессия будет удалена, её прогресс не попадёт в журнал."
-                            data-confirm-title="Отбросить незавершённую сессию?">Отбросить сессию</button>
-                </form>
-            </th:block>
-	            <th:block th:unless="${homePrimary != null and homePrimary.post()}">
-	                <a class="btn next-btn home-primary-link"
-	                   th:href="${homePrimary != null ? homePrimary.href() : '/train'}"
-	                   th:text="${homePrimary != null and homePrimary.session() == null and homePrimary.count() > 0
-	                             ? (homePrimary.label() + ' · ' + homePrimary.count())
-	                             : (homePrimary != null ? homePrimary.label() : 'Собрать сессию')}">Собрать сессию</a>
-            </th:block>
-            <ul class="home-secondary" th:if="${homeSecondary != null and !homeSecondary.isEmpty()}">
-                <li th:each="action : ${homeSecondary}">
-                    <a class="home-secondary-link"
-                       th:href="${action.href()}"
-                       th:text="${action.count() > 0 ? (action.label() + ' · ' + action.count()) : action.label()}">Действие</a>
-	                </li>
-	            </ul>
-	        </section>
+                <section class="home-primary" aria-label="Главное действие">
+                    <div class="home-session-context" th:if="${homePrimary.session() != null}"
+                         th:with="training=${homePrimary.session()}">
+                        <h2 class="home-section-title"
+                            th:text="${@modeUtils.displayName(training.mode()) + ' · ' + training.topic()}">Режим и тема</h2>
+                        <p class="muted home-session-progress"
+                           th:text="${(homePrimary.post() ? 'На паузе' : 'В процессе') + ' · отвечено ' + training.answered() + ' из ' + training.total()}">Прогресс сессии</p>
+                    </div>
+                    <p class="home-primary-label" th:if="${!homePrimary.guidance().isBlank()}"
+                       th:text="${homePrimary.guidance()}">Следующее действие</p>
+                    <th:block th:if="${homePrimary.post()}">
+                        <form method="post" th:action="@{${homePrimary.href()}}" class="home-primary-form"
+                              th:with="count=${homePrimary.count()}">
+                            <button type="submit" class="btn next-btn"
+                                    th:text="${homePrimary.session() != null ? homePrimary.label()
+                                        : homePrimary.label() + ' ' + count + ' ' + @plural.pick(count, 'вопрос', 'вопроса', 'вопросов')}">Продолжить сессию</button>
+                        </form>
+                        <form method="post" th:action="@{/pause/discard}" class="home-discard"
+                              th:if="${homePrimary.session() != null}">
+                            <button type="submit" class="btn quiet-btn"
+                                    data-confirm="Незавершённая сессия будет удалена, её прогресс не попадёт в журнал."
+                                    data-confirm-title="Отбросить незавершённую сессию?">Отбросить сессию</button>
+                        </form>
+                    </th:block>
+                    <a th:unless="${homePrimary.post()}" class="btn next-btn home-primary-link"
+                       th:href="${homePrimary.href()}"
+                       th:text="${homePrimary.session() == null and homePrimary.count() > 0
+                                 ? homePrimary.label() + ' · ' + homePrimary.count() : homePrimary.label()}">Выбрать тему и режим</a>
+                    <ul class="home-secondary" th:unless="${#lists.isEmpty(homeSecondary)}">
+                        <li th:each="action : ${homeSecondary}">
+                            <a class="home-secondary-link" th:href="${action.href()}">
+                                <span th:text="${action.count() > 0 ? action.label() + ' · ' + action.count() : action.label()}">Действие</span>
+                                <svg class="ui-icon home-arrow" aria-hidden="true"><use href="#arrow-up"></use></svg>
+                            </a>
+                        </li>
+                    </ul>
+                </section>
 
-	        <section class="home-recent stack-quiet"
-	                 th:if="${recentSessions != null and !recentSessions.isEmpty()}"
-	                 aria-label="Недавние сессии">
-	            <h2 class="home-section-title">Недавние сессии</h2>
-	            <ul class="home-recent-list">
-	                <li th:each="rec : ${recentSessions}" class="home-recent-row">
-	                    <span th:text="${@modeUtils.displayName(rec.mode())}">Тренировка</span>
-	                    <span class="muted"
-	                          th:text="${(rec.answeredCount() == 0 ? 'Без ответов' : rec.correctCount() + ' из ' + rec.answeredCount() + ' верно') + ' · ' + rec.compactDuration()}">Без ответов</span>
-	                </li>
-	            </ul>
-	            <a class="muted" th:href="@{/stats}">Весь прогресс</a>
-	        </section>
-	    </div><!--/* /.home-stage */-->
-	</main>
+                <section class="home-recent stack-quiet" aria-labelledby="home-side-title"
+                         th:with="hasHistory=${!#lists.isEmpty(recentSessions)},
+                                  showModes=${!hasHistory and !homePrimary.suggestedModes().isEmpty()}">
+                    <h2 class="home-section-title" id="home-side-title"
+                        th:text="${showModes ? 'С чего начать' : (hasHistory ? 'Недавние занятия' : 'Как считается прогресс')}">С чего начать</h2>
+                    <th:block th:if="${showModes}">
+                        <ul class="home-mode-list">
+                            <li th:each="mode : ${homePrimary.suggestedModes()}">
+                                <a class="home-mode" th:href="@{/train(mode=${mode.name()})}">
+                                    <svg class="ui-icon" aria-hidden="true"><use th:attr="href='#' + ${@modeUtils.glyph(mode)}"></use></svg>
+                                    <span>
+                                        <strong th:text="${@modeUtils.displayName(mode)}">Режим</strong>
+                                        <span class="muted" th:text="${@modeUtils.description(mode)}">Описание режима</span>
+                                    </span>
+                                    <svg class="ui-icon home-arrow" aria-hidden="true"><use href="#arrow-up"></use></svg>
+                                </a>
+                            </li>
+                        </ul>
+                    </th:block>
+                    <th:block th:unless="${showModes}">
+                        <ul class="home-recent-list" th:if="${hasHistory}">
+                            <li th:each="rec : ${recentSessions}" class="home-recent-row">
+                                <svg class="ui-icon" aria-hidden="true"><use th:attr="href='#' + ${@modeUtils.glyph(rec.mode())}"></use></svg>
+                                <span>
+                                    <strong th:text="${@modeUtils.displayName(rec.mode())}">Режим</strong>
+                                    <span class="muted" th:text="${rec.answeredCount() == 0 ? 'Без ответов'
+                                            : rec.mode().isRecallMode()
+                                                ? rec.correctCount() + ' из ' + rec.answeredCount() + ' уверенно по самооценке'
+                                                : rec.correctCount() + ' из ' + rec.answeredCount() + ' верно'}">Без ответов</span>
+                                </span>
+                                <span class="muted home-duration" th:if="${rec.duration() != null}"
+                                      th:text="${rec.compactDuration()}">Время</span>
+                            </li>
+                        </ul>
+                        <p class="muted home-progress-note" th:unless="${hasHistory}">
+                            В дневную цель входят все ответы, включая повторные.
+                            В прогрессе можно отдельно посмотреть точность ответов и охват тем.
+                        </p>
+                        <a class="home-secondary-link" th:href="@{/stats}">
+                            Весь прогресс
+                            <svg class="ui-icon home-arrow" aria-hidden="true"><use href="#arrow-up"></use></svg>
+                        </a>
+                    </th:block>
+                </section>
+            </div>
+        </main>
     </div>
 </div>
 <nav th:replace="~{fragments/mobile-nav :: mobile-nav(active='home')}"></nav>

@@ -8,6 +8,7 @@ import com.cheatsheet.quiz.domain.InterviewMode;
 import com.cheatsheet.quiz.domain.InterviewStats;
 import com.cheatsheet.quiz.domain.PausedSessionInfo;
 import com.cheatsheet.quiz.domain.Progression;
+import com.cheatsheet.quiz.domain.RussianPlural;
 import com.cheatsheet.quiz.domain.SessionRecord;
 import com.cheatsheet.quiz.feature.interview.dto.response.progress.StreakResponse;
 import com.cheatsheet.quiz.feature.interview.service.flow.SessionHistoryService;
@@ -104,10 +105,12 @@ public class HomePageService {
         if (streak == null) {
             return "Что сделать дальше.";
         }
-        if (streak.today() >= streak.goal()) {
-            return "Цель на сегодня закрыта · серия " + streak.streakLabel();
-        }
-        return streak.today() + " из " + streak.goal() + " сегодня · серия " + streak.streakLabel();
+        String progress = streak.goalReached()
+                ? "Цель выполнена · " + streak.today() + " "
+                    + RussianPlural.pluralize(streak.today(), "ответ", "ответа", "ответов")
+                : "Дневная цель · " + streak.today() + " из " + streak.goal() + " "
+                    + RussianPlural.pluralize(streak.goal(), "ответа", "ответов", "ответов");
+        return streak.streak() > 0 ? progress + " · серия " + streak.streakLabel() : progress;
     }
 
     private Actions resolveActions(InterviewSession live,
@@ -144,7 +147,7 @@ public class HomePageService {
         } else if (weakTopicCount > 0 && weakestTopicSlug != null) {
             primary = weakTopicAction(weakestTopicSlug, weakestTopicLabel);
         } else {
-            primary = new HomeAction(HomeAction.Type.START_BUILD, "Собрать сессию", "/train", 0);
+            primary = buildSessionAction();
         }
 
         List<HomeAction> secondary = new ArrayList<>(SECONDARY_LIMIT);
@@ -155,16 +158,20 @@ public class HomePageService {
         // Конструктор всегда достижим с главной: ошибки и слабая тема не должны
         // занимать оба запасных выхода и прятать выбор режима.
         maybeAddSecondary(secondary, primary, HomeAction.Type.START_BUILD, true,
-                () -> new HomeAction(HomeAction.Type.START_BUILD, "Собрать сессию", "/train", 0));
+                HomePageService::buildSessionAction);
         maybeAddSecondary(secondary, primary, HomeAction.Type.WEAK_TOPIC,
                 weakTopicCount > 0 && weakestTopicSlug != null,
                 () -> weakTopicAction(weakestTopicSlug, weakestTopicLabel));
         // Если primary уже «собрать», а secondary пуст — открытая тренировка как запасной путь.
         if (secondary.isEmpty() && primary.type() == HomeAction.Type.START_BUILD) {
-            secondary.add(new HomeAction(HomeAction.Type.KEEP_GOING, "Тренироваться", "/practice", 0));
+            secondary.add(new HomeAction(HomeAction.Type.KEEP_GOING, "Сразу к вопросам", "/practice", 0));
         }
 
         return new Actions(primary, List.copyOf(secondary));
+    }
+
+    private static HomeAction buildSessionAction() {
+        return new HomeAction(HomeAction.Type.START_BUILD, "Выбрать тему и режим", "/train", 0);
     }
 
     private static void maybeAddSecondary(List<HomeAction> secondary,
@@ -210,7 +217,7 @@ public class HomePageService {
      * @param paused           метаданные паузы (если нет живой сессии)
      * @param weakestTopic     отображаемое имя самой слабой темы или {@code null}
      * @param weakTopicCount   число слабых тем
-     * @param recentSessions   до трёх последних сессий
+     * @param recentSessions   до двух последних сессий
      * @param bookmarksCount   число закладок
      * @param primary          главное действие дня
      * @param secondary        до двух вторичных действий
@@ -241,10 +248,18 @@ public class HomePageService {
 
         public String guidance() {
             return switch (type) {
-                case REVIEW_DUE -> "Вспомни ответ, сверься со шпаргалкой и оцени себя.";
-                case START_BUILD -> "Выбери тему и способ проверки. Параметры можно настроить перед началом.";
+                case REVIEW_DUE -> "Пора повторить карточки по расписанию. Вспомни ответ, сверься со шпаргалкой и оцени себя.";
+                case REVIEW_WRONG -> "Попробуй ещё раз ответить на вопросы, в которых были ошибки.";
+                case WEAK_TOPIC -> "Потренируйся в теме с самой низкой точностью ответов.";
+                case START_BUILD -> "Занимайся по одной теме или отвечай на вопросы из разных тем.";
                 default -> "";
             };
+        }
+
+        public List<InterviewMode> suggestedModes() {
+            return type == Type.START_BUILD
+                    ? List.of(InterviewMode.STUDY, InterviewMode.FLASHCARD, InterviewMode.INTERVIEW)
+                    : List.of();
         }
 
         public enum Type {
