@@ -138,7 +138,10 @@ test('native settings goal overshoot keeps the actual answer count and names com
 
   try {
     await goal.fill('1');
-    await save.click();
+    await Promise.all([
+      page.waitForEvent('domcontentloaded'),
+      save.click(),
+    ]);
     await expect(page).toHaveURL(/\/settings(?:\?|$)/);
     await expect(goal).toHaveValue('1');
     expect(submissions).toHaveLength(1);
@@ -161,7 +164,10 @@ test('native settings goal overshoot keeps the actual answer count and names com
     });
   } finally {
     await goal.fill(originalGoal);
-    await save.click();
+    await Promise.all([
+      page.waitForEvent('domcontentloaded'),
+      save.click(),
+    ]);
     await expect(goal).toHaveValue(originalGoal);
   }
 });

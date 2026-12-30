@@ -126,18 +126,32 @@ test('ending an unanswered session explains zero answers without rewarding accur
 
 test('a real wrong answer exposes the explanation, next action and later review', async ({ page }, info) => {
   await page.setViewportSize({ width: 375, height: 812 });
-  await page.goto('/practice?questionId=' + (process.env.E2E_WRONG_QUESTION_ID || '3183'));
-  // IDs are supplied from the isolated database; the option must actually be incorrect.
-  const wrongOption = process.env.E2E_WRONG_OPTION_ID || '12729';
-  await page.locator('#interview-options label[data-option-id="' + wrongOption + '"]').click();
+  const practiceTopic = process.env.E2E_WRONG_TOPIC || 'data-engineering/data-lake-lakehouse-interview';
+  const params = new URLSearchParams({ topic: practiceTopic });
+  if (process.env.E2E_WRONG_QUESTION_ID) params.set('questionId', process.env.E2E_WRONG_QUESTION_ID);
+  await page.goto('/practice?' + params);
+  // Номер записи зависит от порядка импорта. Если первый выбор оказался
+  // верным, повторяем тот же вопрос и выбираем другой вариант по его ID.
+  const options = page.locator('#interview-options label[data-option-id]');
+  const first = process.env.E2E_WRONG_OPTION_ID || await options.first().getAttribute('data-option-id');
+  await page.locator(`#interview-options label[data-option-id="${first}"]`).click();
   await page.locator('#interview-submit').click();
+  await expect(page.locator('#result-feedback .result-verdict')).toBeVisible();
+  if (await page.locator('#result-feedback .result-correct').isVisible()) {
+    const question = page.locator('#interview-form input[name="questionId"]');
+    const original = await question.inputValue();
+    await page.locator('form[action="/practice/retry"] button').first().click();
+    await expect(question).toHaveValue(original);
+    await page.locator(`#interview-options label[data-option-id]:not([data-option-id="${first}"])`).first().click();
+    await page.locator('#interview-submit').click();
+  }
   await expect(page.locator('#result-feedback .result-wrong')).toBeVisible();
   await expect(page.locator('#result-feedback')).toContainText('правильн');
   await reachable(page.locator('#next-question'));
   await page.screenshot({ path: path.join(output, `wrong-answer-mobile-${info.project.name}.png`) });
   await page.locator('#next-question').click();
   await expect(page.locator('#interview-form')).toBeVisible();
-  await page.goto('/review?topic=' + encodeURIComponent(process.env.E2E_WRONG_TOPIC || 'data-engineering/data-lake-lakehouse-interview'));
+  await page.goto('/review?topic=' + encodeURIComponent(practiceTopic));
   await expect(page.locator('.focus-question')).toBeVisible();
   await expect(page.locator('body')).toHaveAttribute('class', /focus-page/);
 });
