@@ -10,6 +10,7 @@ import { confirmModal } from '../ui/modals.js';
 import { setPending, clearPending } from '../ui/pending.js';
 import { initTablist } from '../ui/tablist.js';
 import { refreshTopicMap } from './topic-map.js';
+import { appendTransferExercise } from './transfer-exercise.js';
 import { refreshStatsFromServer, updateSessionProgress } from './session-stats.js';
 
 let interviewBound = false;
@@ -586,6 +587,7 @@ export function initInterviewForm() {
     nextLink.href = buildNextQuestionHref(questionId);
     delete nextLink.dataset.finishSession;
     renderFeedbackHtml(data, replayNote, questionId);
+    appendTransferExercise(feedbackDiv, data.transferExercise);
     applyOptionStyles(data);
     if (answerFlowHint) answerFlowHint.classList.remove('hidden');
 

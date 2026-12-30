@@ -1,5 +1,6 @@
 package com.cheatsheet.quiz.feature.interview.dto.response.answer;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.Builder;
 
 import java.util.List;
@@ -37,6 +38,7 @@ public record AnswerResponse(
         int intervalDays,
         long xpAwarded,
         long xpTotal,
-        int level
+        int level,
+        @JsonInclude(JsonInclude.Include.NON_NULL) TransferExercise transferExercise
 ) {
 }

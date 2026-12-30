@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="ru" xmlns:th="http://www.thymeleaf.org">
+<body>
+<details th:fragment="exercise(task)" class="transfer-exercise" id="transfer-exercise">
+    <summary>Проверить на другом примере</summary>
+    <p class="transfer-note">Самопроверка без новой попытки. Оценка и срок повторения не изменятся.</p>
+    <h2 th:text="${task.title}"></h2>
+    <p class="transfer-scenario" th:text="${task.scenario}"></p>
+    <p class="transfer-change" th:text="${task.change}"></p>
+    <p th:text="${task.predictionQuestion}"></p>
+    <p class="transfer-note">Запишите прогноз перед просмотром вариантов. Страница не сохраняет ответ.</p>
+    <details>
+        <summary>Выбрать объяснение</summary>
+        <p th:text="${task.mechanismQuestion}"></p>
+        <p th:each="choice : ${task.choices}" th:text="|${choice.letter}. ${choice.text}|"></p>
+        <details>
+            <summary>Сверить прогноз и объяснение</summary>
+            <p th:text="|Верный прогноз ${task.expected} ${task.unit}|"></p>
+            <p th:text="|Правильный ответ ${task.correctLetter}.|"></p>
+            <p th:text="${task.explanation}"></p>
+            <p th:each="choice : ${task.choices}" th:text="|${choice.letter}. ${choice.reason}|"></p>
+            <pre tabindex="0" aria-label="Пример" th:text="${task.example}"></pre>
+        </details>
+    </details>
+    <a href="#interview-card">Вернуться к ошибке</a>
+</details>
+</body>
+</html>

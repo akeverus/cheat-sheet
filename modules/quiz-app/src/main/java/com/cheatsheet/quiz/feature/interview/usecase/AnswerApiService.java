@@ -8,6 +8,7 @@ import com.cheatsheet.quiz.feature.interview.dto.response.answer.SessionInfoDto;
 import com.cheatsheet.quiz.domain.RelatedQuestion;
 import com.cheatsheet.quiz.domain.UserExperience;
 import com.cheatsheet.quiz.feature.interview.service.copy.AnswerCopy;
+import com.cheatsheet.quiz.feature.interview.service.copy.TransferExercises;
 import com.cheatsheet.quiz.feature.interview.service.facade.InterviewFacade;
 import com.cheatsheet.quiz.feature.interview.service.progress.ExperienceService;
 import com.cheatsheet.quiz.infrastructure.render.AnswerHtmlSplitter;
@@ -76,7 +77,8 @@ public class AnswerApiService {
                 intervalDays,
                 xpAwarded,
                 experience.xp(),
-                experience.level()
+                experience.level(),
+                TransferExercises.forMistake(ctx.result())
         );
     }
 
