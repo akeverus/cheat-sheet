@@ -1,12 +1,6 @@
 ---
 name: verifier
-description: >
-  После любых изменений в репозитории — прогоняет верификации, которые
-  применимы к изменённым областям, и возвращает отчёт «что зелёное, что
-  красное». Знает локальные команды: gradle build/test, jacoco, ArchUnit,
-  graphify rebuild, app boot smoke. Используй
-  ПЕРЕД заявлением «готово / зафиксил / можно мержить» — не для отдельной
-  компиляции, а для комплексной проверки готовности.
+description: Независимая проверка готового пакета по явному запросу или существенному риску.
 tools: Bash, Read, Glob, Grep
 ---
 
@@ -32,8 +26,7 @@ tools: Bash, Read, Glob, Grep
 3. **Тесты затронутого модуля**: `./gradlew :<module>:test`. Полный `./gradlew test` — только если просили.
 4. **MCQ**. Готовый файл LLM принимается целиком без проверок по [процессу MCQ](../../docs/mcq-quality/workflow.md).
 5. **Markdown**. Для изменённых шпаргалок используй `python3 scripts/cheatsheet-lint.py cheatsheets`.
-6. **Граф**: если менялся `modules/` — `ls graphify-out/graph.json` и при необходимости инкрементальный rebuild (`$(cat graphify-out/.graphify_python) -c "from graphify.watch import _rebuild_code; from pathlib import Path; _rebuild_code(Path('.'))"`).
-7. **Smoke (опционально, по запросу)**: `./gradlew bootRun &` + `curl localhost:8080/actuator/health`.
+6. **Smoke (опционально, по запросу)**: `./gradlew bootRun &` + `curl localhost:8080/actuator/health`.
 
 ## Формат отчёта
 
