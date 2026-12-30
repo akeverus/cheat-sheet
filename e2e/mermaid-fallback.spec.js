@@ -69,7 +69,7 @@ async function checkLocalScroll(page, source) {
 for (const failure of ['загрузки', 'синтаксиса']) {
   test('Исходник схемы в вопросе и повторно открытом разборе, ошибка ' + failure, async ({ page }) => {
     const restoreNetwork = await openFixture(page, failure === 'загрузки');
-    const toggle = page.locator('#answer summary');
+    const toggle = page.locator('#answer > summary');
     await expect(page.locator('.question-diagram')).toHaveAttribute('data-render-failed', 'true');
     await toggle.click();
     await checkSource(page, '#answer');
@@ -83,7 +83,7 @@ for (const failure of ['загрузки', 'синтаксиса']) {
     await page.evaluate(source => window.showQuestion(source, false), valid);
     await toggle.click();
     await expect(page.locator('#answer .mermaid svg')).toBeVisible();
-    await expect(page.locator('#answer pre')).toHaveCount(0);
+    await expect(page.locator('#answer pre:visible')).toHaveCount(0);
     await checkLocalScroll(page, page.locator('#answer .mermaid'));
     await toggle.click();
     await toggle.click();

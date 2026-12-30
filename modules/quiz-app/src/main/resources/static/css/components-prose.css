@@ -50,7 +50,7 @@ html[data-design] .markdown-content .mermaid:not([data-rendered="true"]) { visib
    авто-полями у SVG, а не `text-align`: у схемы шире коробки текстовое
    центрирование увело бы её ЛЕВЫЙ край за границу прокрутки. */
 html[data-design] .markdown-content .mermaid {
-  display: block; margin: var(--space-4) 0; overflow: auto; overscroll-behavior: contain;
+  display: block; margin: var(--space-4) 0; overflow: auto; overscroll-behavior-x: contain;
 }
 html[data-design] .markdown-content .mermaid svg {
   max-width: none; height: auto; display: block; margin-inline: auto;
@@ -58,6 +58,54 @@ html[data-design] .markdown-content .mermaid svg {
 html[data-design] .markdown-content .mermaid:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
 html[data-design] .markdown-content .mermaid[data-diagram-overflow="x"] {
   box-shadow: inset -18px 0 16px -18px var(--color-border-strong);
+}
+
+html[data-design] .prose-diagram-actions { display: none; }
+html[data-design]:not([data-js]) .markdown-content .mermaid:not([data-rendered="true"]) {
+  visibility: visible;
+  font-family: var(--font-family-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media screen {
+  html[data-design] .prose-diagram {
+    margin-block: var(--space-4);
+    min-width: 0;
+    max-width: 100%;
+  }
+  html[data-design] .prose-diagram-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: center;
+    padding-block: var(--space-1);
+    background: var(--color-bg-secondary);
+    border-bottom: 1px solid var(--color-border-primary);
+  }
+  html[data-design] .prose-diagram .diagram-action {
+    padding-inline: var(--space-1);
+    color: var(--color-text-secondary);
+  }
+  html[data-design] .prose-diagram .mermaid {
+    max-height: 55dvh;
+    margin: 0;
+    padding-block: var(--space-2);
+    cursor: grab;
+  }
+  html[data-design] .prose-diagram .mermaid.is-panning { cursor: grabbing; user-select: none; }
+  html[data-design] .diagram-source-summary {
+    min-height: 44px;
+    color: var(--color-text-secondary);
+  }
+  html[data-design] .diagram-source-summary::after { content: '▸'; margin-inline-start: auto; }
+  html[data-design] .diagram-source-details[open] .diagram-source-summary::after { content: '▾'; }
+  html[data-design] .diagram-source { font-size: var(--font-size-sm); }
+  html[data-design][data-js] .diagram-source { max-height: 40dvh; }
+  html[data-design][data-js] .diagram-viewport .ascii-diagram {
+    width: max-content;
+    overflow: visible;
+  }
 }
 
 /* Инлайн-`code` в ТЕКСТЕ ВОПРОСА/ВАРИАНТА — гашение глобального beige-чипа
@@ -90,4 +138,49 @@ html[data-design] .options > [role="listitem"] > span code {
   color: inherit;
 }
 
+}
+
+/* Окно просмотра снимает ограничения высоты страниц только для открытой панели. */
+@layer utilities {
+@media screen {
+  html[data-design] :is(.mermaid, .diagram-viewport, .code-viewport):focus-visible {
+    outline: 2px solid var(--color-accent-primary);
+    outline-offset: -2px;
+  }
+  html[data-design]:has(dialog.material-viewer[open]) { overflow: hidden; }
+  html[data-design] dialog.material-viewer {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100dvh;
+    max-width: none;
+    max-height: none;
+    border: none;
+    background: var(--color-bg-primary);
+    color: var(--color-text-primary);
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  html[data-design] dialog.material-viewer > .content-box {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    height: 100%;
+  }
+  html[data-design] dialog.material-viewer :is(.content-toolbar, .diagram-source-details) { flex: none; }
+  html[data-design] dialog.material-viewer :is(.diagram-viewport, .code-viewport, .prose-diagram > .mermaid) {
+    flex: 1;
+    min-height: 0;
+    max-height: none;
+  }
+  html[data-design] dialog.material-viewer .diagram-source { max-height: 30dvh; }
+  html[data-design] dialog.material-viewer :is(.diagram-viewport, .prose-diagram > .mermaid) {
+    display: flex;
+    flex-direction: column;
+  }
+  html[data-design] dialog.material-viewer .diagram-viewport > .mermaid,
+  html[data-design] dialog.material-viewer .prose-diagram > .mermaid > svg {
+    flex: none;
+    margin-block: auto;
+  }
+}
 }

@@ -1,3 +1,4 @@
+import { toggleMaterialViewer } from './material-viewer.js';
 import { icon } from '../core/dom.js';
 
 let codeToolbarBound = false;
@@ -71,8 +72,7 @@ export function initCodeToolbar() {
             announceCopyStatus('Не удалось скопировать код');
           }
         } else if (action === 'fullscreen') {
-          if (!document.fullscreenElement && wrap.requestFullscreen) wrap.requestFullscreen();
-          else if (document.exitFullscreen) document.exitFullscreen();
+          toggleMaterialViewer(wrap, btn, viewport, () => syncCodeViewportFocusability(viewport));
         }
       });
     });
@@ -88,7 +88,7 @@ export function initCopyCode() {
   if (!blocks.length) return;
 
   blocks.forEach((pre) => {
-    if (pre.parentElement?.classList.contains('code-copy-wrap')) return;
+    if (pre.matches('.diagram-source, .mermaid') || pre.parentElement?.classList.contains('code-copy-wrap')) return;
     // У блока со своим тулбаром (.question-code-wrap → кнопка data-code-action="copy",
     // навешивается initCodeToolbar) copy уже есть — не дублируем плавающей кнопкой.
     const toolbarWrap = pre.closest('.question-code-wrap');

@@ -9,6 +9,7 @@
  */
 
 import { setBlockPending, clearBlockPending } from '../ui/pending.js';
+import { toggleMaterialViewer } from '../ui/material-viewer.js';
 import { enhanceScrollableTables } from './table-scroll.js';
 
 let mermaidReady = false;
@@ -144,7 +145,7 @@ export function failDiagram(el) {
     source = document.createElement('pre');
     source.className = 'diagram-source';
     source.textContent = el.getAttribute('data-mermaid-source') ?? el.textContent;
-    el.replaceWith(message, source);
+    (el.closest('.prose-diagram') || el).replaceWith(message, source);
   }
   source.dataset.scrollLabel = 'Исходный текст схемы';
   if (source.hasAttribute('aria-label')) source.setAttribute('aria-label', source.dataset.scrollLabel);
@@ -234,10 +235,18 @@ function applySvgToElement(el, svgString) {
   if (!svg) return false;
   const imported = document.importNode(svg, true);
   imported.removeAttribute('height');
+  if (!imported.hasAttribute('aria-labelledby') && !imported.hasAttribute('aria-label')) {
+    const labels = Array.from(imported.querySelectorAll('.nodeLabel, text'), node => node.textContent.trim());
+    const names = [...new Set(labels.filter(Boolean))].slice(0, 4).join(', ');
+    imported.setAttribute('aria-label', names ? 'Схема. ' + names : 'Схема');
+  }
   restoreCarriedStyles(imported);
   // Ширину ставит sizeDiagram — в пикселях, а не в процентах: масштаб схемы это
   // раскладка (окно тогда прокручивается нативно), а не `transform`, который
   // рисует крупно поверх коробки прежнего размера.
+  // Mermaid ограничивает SVG натуральной шириной прямо в style. Иначе после 100%
+  // растёт лишь значение масштаба, а подписи и узлы остаются прежнего размера.
+  imported.style.removeProperty('max-width');
   imported.style.width = '100%';
   imported.style.height = 'auto';
   el.replaceChildren(imported);
@@ -485,7 +494,7 @@ export async function renderAllMermaid(force, root) {
       const safeSvg = stripScriptsFromSvg(res.svg);
       if (applySvgToElement(el, safeSvg)) {
         el.setAttribute('data-rendered', 'true');
-        const qd = el.closest('.question-diagram');
+        const qd = el.closest('.question-diagram, .prose-diagram');
         if (qd) qd.removeAttribute('data-render-failed');
         markMaterialsReady(el);
         // Свежий <svg> приходит без наших размеров, а состояние зума в
@@ -493,6 +502,7 @@ export async function renderAllMermaid(force, root) {
         // sizeDiagram и назначает масштаб по умолчанию, и возвращает ручной:
         // при `auto: false` он берёт сохранённый `scale` как есть. Схемы в разборе
         // (проза) идут тем же путём — материал один и тот же.
+        if (!qd) addProseControls(el, source);
         sizeDiagram(el);
       } else {
         failDiagram(el);
@@ -508,6 +518,26 @@ export async function renderAllMermaid(force, root) {
   wireDiagramToolbar(scope);
 }
 
+// У вопроса панель уже есть в HTML. В теории и разборе Markdown даёт только саму схему.
+function addProseControls(el, source) {
+  const panel = document.createElement('div');
+  panel.className = 'prose-diagram content-box';
+  panel.innerHTML = `
+    <div class="prose-diagram-actions" role="group" aria-label="Управление диаграммой">
+      <button type="button" class="btn secondary-btn diagram-action" data-diagram-action="fit">Вписать</button>
+      <button type="button" class="btn secondary-btn diagram-action" data-diagram-action="zoom-in" aria-label="Увеличить">+</button>
+      <button type="button" class="btn secondary-btn diagram-action" data-diagram-action="zoom-out" aria-label="Уменьшить">−</button>
+      <button type="button" class="btn secondary-btn diagram-action" data-diagram-action="fullscreen" aria-label="Схема на весь экран">Экран</button>
+    </div>
+    <details class="diagram-source-details">
+      <summary class="diagram-source-summary">Исходник</summary>
+      <pre class="diagram-source"></pre>
+    </details>`;
+  panel.querySelector('.diagram-source').textContent = source;
+  el.replaceWith(panel);
+  panel.querySelector('details').before(el);
+}
+
 export function wireDiagramToolbar(root) {
   const scope = root && root.querySelectorAll ? root : document;
 
@@ -517,47 +547,51 @@ export function wireDiagramToolbar(root) {
     document.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-diagram-action]');
       if (!btn) return;
-      const qd = btn.closest('.question-diagram');
+      const qd = btn.closest('.question-diagram, .prose-diagram');
       if (!qd) return;
       const action = btn.getAttribute('data-diagram-action');
       const diagram = qd.querySelector('.mermaid');
-      if (!diagram) return;
+      if (!diagram?.querySelector('svg')) return;
       const state = ensureDiagramState(diagram);
-      if (action === 'zoom-in') {
+      const host = scrollHostOf(diagram);
+      if (action === 'zoom-in' || action === 'zoom-out') {
+        const scale = zoomed(state.scale, action === 'zoom-in' ? ZOOM_STEP : 1 / ZOOM_STEP);
+        // В центре остаётся тот же участок графа, в том числе после прокрутки вправо.
+        const ratio = scale / (state.scale || 1);
+        const x = (host.scrollLeft + host.clientWidth / 2) * ratio - host.clientWidth / 2;
+        const y = (host.scrollTop + host.clientHeight / 2) * ratio - host.clientHeight / 2;
         state.auto = false;
-        state.scale = zoomed(state.scale, ZOOM_STEP);
+        state.scale = scale;
         applyDiagramSize(diagram, state);
-      } else if (action === 'zoom-out') {
-        state.auto = false;
-        state.scale = zoomed(state.scale, 1 / ZOOM_STEP);
-        applyDiagramSize(diagram, state);
+        host.scrollTo(Math.max(0, x), Math.max(0, y));
       } else if (action === 'fit') {
         // «Вписать» — показать схему целиком. Это ручной выбор: он может дать
         // подпись мельче порога, и правило читаемости его не отменяет.
         state.auto = false;
         const svg = diagram.querySelector('svg');
         const natural = svg && naturalSize(svg);
-        state.scale = natural ? fitScaleOf(scrollHostOf(diagram), natural) : 1;
-        scrollHostOf(diagram).scrollTo({ left: 0, top: 0 });
+        if (!natural) return;
+        state.scale = Math.min(1, fitScaleOf(diagram, natural));
         applyDiagramSize(diagram, state);
+        // Измеряем после подгонки по ширине. В высоту окна входят поля и шапка,
+        // а в развёрнутом просмотре часть места может занять открытый исходник.
+        const excess = host.scrollHeight - host.clientHeight;
+        if (excess > 1) {
+          const height = svg.getBoundingClientRect().height - excess - 1;
+          state.scale = Math.max(1, Math.floor(height * natural.width / natural.height)) / natural.width;
+          applyDiagramSize(diagram, state);
+        }
+        host.scrollTo(0, 0);
       } else if (action === 'fullscreen') {
-        if (!document.fullscreenElement && qd.requestFullscreen) qd.requestFullscreen();
-        else if (document.exitFullscreen) document.exitFullscreen();
+        toggleMaterialViewer(qd, btn, host, () => sizeDiagram(diagram));
       }
-    });
-    document.addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter' && e.key !== ' ') return;
-      const btn = e.target.closest('[data-diagram-action]');
-      if (!btn) return;
-      e.preventDefault();
-      btn.click();
     });
   }
 
   // Только mermaid-блоки: зум и панорама двигают SVG, который рисует mermaid.js.
   // У текстовой схемы (ASCII_DIAGRAM) SVG нет — панорама там перехватывала бы
   // pointer-события и мешала выделять текст, ничего при этом не двигая.
-  scope.querySelectorAll('.question-diagram[data-content-type="MERMAID"]').forEach((qd) => {
+  scope.querySelectorAll('.question-diagram[data-content-type="MERMAID"], .prose-diagram').forEach((qd) => {
     qd.querySelectorAll('[data-diagram-action]').forEach((btn) => {
       if (!btn.hasAttribute('tabindex')) btn.setAttribute('tabindex', '0');
       const actionLabels = {
@@ -574,7 +608,8 @@ export function wireDiagramToolbar(root) {
 
     if (qd.getAttribute('data-pan-ready') === 'true') return;
     qd.setAttribute('data-pan-ready', 'true');
-    const viewport = qd.querySelector('.diagram-viewport') || qd;
+    const viewport = qd.querySelector('.diagram-viewport, .mermaid');
+    if (!viewport) return;
     let dragging = false;
     let startX = 0;
     let startY = 0;
@@ -586,8 +621,8 @@ export function wireDiagramToolbar(root) {
     // полосы прокрутки двигают одно и то же, и ни один из этих способов не
     // оказывается «вторым», который надо согласовывать с первым.
     viewport.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0) return;
-      if (e.target.closest('button, a, summary, details')) return;
+      if (e.button !== 0 || e.pointerType !== 'mouse') return;
+      if (e.target.closest('button, a, summary')) return;
       dragging = true;
       startX = e.clientX;
       startY = e.clientY;
@@ -637,9 +672,10 @@ function naturalSize(svg) {
 }
 
 /** Ширина, в которую схему можно вписать целиком (без полей окна). */
-function fitScaleOf(viewport, natural) {
-  const cs = getComputedStyle(viewport);
-  const inner = viewport.clientWidth - parseFloat(cs.paddingLeft || 0) - parseFloat(cs.paddingRight || 0);
+function fitScaleOf(el, natural) {
+  // В вопросе между окном и SVG есть ещё pre со своими полями и рамкой.
+  const cs = getComputedStyle(el);
+  const inner = el.clientWidth - parseFloat(cs.paddingLeft || 0) - parseFloat(cs.paddingRight || 0);
   return inner > 0 ? inner / natural.width : 1;
 }
 
@@ -662,7 +698,8 @@ function legibleScale(svg, natural) {
   // живут заголовок узла и подпись стрелки, и «читаемо» — про меньшую из них.
   let smallest = Infinity;
   for (const node of labels) {
-    const height = node.getBoundingClientRect().height;
+    // Высота многострочной подписи и line-height завышают реальный кегль.
+    const height = Math.min(node.getBoundingClientRect().height, parseFloat(getComputedStyle(node).fontSize));
     if (height > 0 && height < smallest) smallest = height;
   }
   svg.style.width = previous;
@@ -715,7 +752,7 @@ function applyDiagramSize(el, state) {
     host.setAttribute('tabindex', '0');
     host.setAttribute('role', 'group');
     if (!host.getAttribute('aria-label')) {
-      host.setAttribute('aria-label', 'Схема — прокручиваемая область');
+      host.setAttribute('aria-label', 'Схема, прокручиваемая область');
     }
   } else {
     host.removeAttribute('tabindex');
@@ -731,7 +768,7 @@ function sizeDiagram(el) {
   const natural = naturalSize(svg);
   if (!natural) return;
   const state = ensureDiagramState(el);
-  state.fit = fitScaleOf(scrollHostOf(el), natural);
+  state.fit = fitScaleOf(el, natural);
   if (state.auto || !state.scale) {
     state.scale = Math.min(1, Math.max(state.fit, legibleScale(svg, natural)));
   }
@@ -744,15 +781,16 @@ function zoomed(scale, factor) {
 }
 
 /**
- * Прокрутка окна схемы с клавиатуры.
+ * Прокрутка схем, исходников, листингов и таблиц с клавиатуры.
  *
  * Chromium прокручивает сфокусированную коробку стрелками сам, WebKit — нет: замер
  * на широкой схеме (2871×278) дал `scrollLeft` 0→74 в Chromium и 0→0 в WebKit при
  * фокусе на окне. Своя обработка выравнивает движки и делает шаг предсказуемым.
  */
-function handleDiagramKeys(e) {
+function handleMaterialKeys(e) {
   const host = e.target;
-  if (!host || !host.matches || !host.matches('[data-diagram-overflow], .diagram-viewport[tabindex], .mermaid[tabindex], .diagram-source[tabindex]')) return;
+  if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  if (!host?.matches?.('.diagram-viewport[tabindex], .mermaid[tabindex], .code-viewport[tabindex], [data-scroll-hint="on"]')) return;
   const stepX = Math.max(48, Math.round(host.clientWidth * 0.2));
   const stepY = Math.max(48, Math.round(host.clientHeight * 0.2));
   const moves = {
@@ -766,7 +804,7 @@ function handleDiagramKeys(e) {
     return;
   }
   const move = moves[e.key];
-  if (!move) return;
+  if (!move || (move[1] && host.scrollHeight <= host.clientHeight)) return;
   e.preventDefault();
   host.scrollBy({ left: move[0], top: move[1] });
 }
@@ -776,9 +814,7 @@ function scheduleDiagramResize() {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
     document.querySelectorAll('.mermaid[data-rendered="true"]').forEach((el) => {
-      const state = diagramUiState.get(el);
-      if (state && !state.auto) return;
-      sizeDiagram(el);
+      if (el.clientWidth) sizeDiagram(el);
     });
   }, 150);
 }
@@ -807,11 +843,14 @@ function bootMermaidModule() {
 
   document.addEventListener('DOMContentLoaded', () => observeDiagrams(document));
   window.addEventListener('resize', scheduleDiagramResize);
-  // Полный экран — та же смена доступной ширины, что и ресайз окна: замер показал
-  // окно 600 → 1463, а масштаб оставался прежним, пока никто не пересчитает.
-  document.addEventListener('fullscreenchange', scheduleDiagramResize);
-  document.addEventListener('webkitfullscreenchange', scheduleDiagramResize);
-  document.addEventListener('keydown', handleDiagramKeys);
+  document.addEventListener('toggle', e => {
+    if (e.target.matches('details[open]')) {
+      e.target.querySelectorAll('.mermaid[data-rendered="true"]').forEach(sizeDiagram);
+    }
+    const viewer = e.target.closest('dialog.material-viewer');
+    if (viewer) sizeDiagram(viewer.querySelector('.mermaid'));
+  }, true);
+  document.addEventListener('keydown', handleMaterialKeys);
   document.addEventListener('contenttabsready', (e) => observeDiagrams(e.detail && e.detail.root));
   document.addEventListener('themechange', scheduleThemeRerender);
 

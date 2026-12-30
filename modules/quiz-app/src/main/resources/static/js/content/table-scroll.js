@@ -36,6 +36,10 @@ const SCROLL_QUERY = '.table-scroll, pre:not(.mermaid)';
 
 function scrollLabel(box) {
   if (box.dataset.scrollLabel) return box.dataset.scrollLabel;
+  if (box.matches('.diagram-source')) return 'Исходный текст схемы';
+  if (box.matches('.diagram-viewport')) {
+    return box.querySelector('.ascii-diagram')?.getAttribute('aria-label') || 'Текстовая схема';
+  }
   if (box.tagName === 'PRE') return 'Код';
   const table = box.querySelector('table');
   if (!table) return null;
@@ -43,27 +47,46 @@ function scrollLabel(box) {
   if (aria) return aria;
   const caption = table.querySelector('caption');
   const text = caption && caption.textContent ? caption.textContent.trim() : '';
-  return text || null;
+  if (text) return text;
+  const headings = Array.from(table.querySelectorAll('thead th'), th => th.textContent.trim()).filter(Boolean);
+  return headings.length ? 'Таблица. ' + headings.slice(0, 3).join(', ') : 'Таблица';
 }
 
-function evaluateBox(box) {
-  const overflows = box.scrollWidth - box.clientWidth > 1;
+function evaluateBox(element) {
+  // Рамки ASCII сохраняют ширину. Оба направления прокрутки принадлежат одному окну.
+  const box = element.matches('.ascii-diagram') ? element.closest('.diagram-viewport') || element : element;
+  const overflows = box.scrollWidth - box.clientWidth > 1
+    || box.scrollHeight - box.clientHeight > 1;
   if (overflows && box.dataset.scrollHint !== 'on') {
     box.dataset.scrollHint = 'on';
     box.classList.add('is-scrollable');
-    if (!box.hasAttribute('tabindex')) box.setAttribute('tabindex', '0');
+    if (!box.hasAttribute('tabindex')) {
+      box.setAttribute('tabindex', '0');
+      box.dataset.scrollTabAdded = 'true';
+    }
     const label = scrollLabel(box);
     if (label && !box.hasAttribute('role')) {
       box.setAttribute('role', 'region');
-      box.setAttribute('aria-label', label);
+      box.dataset.scrollRoleAdded = 'true';
+      if (!box.hasAttribute('aria-label')) {
+        box.setAttribute('aria-label', label);
+        box.dataset.scrollLabelAdded = 'true';
+      }
     }
   } else if (!overflows && box.dataset.scrollHint === 'on') {
     delete box.dataset.scrollHint;
     box.classList.remove('is-scrollable');
-    box.removeAttribute('tabindex');
-    if (box.getAttribute('role') === 'region') {
+    if (box.dataset.scrollTabAdded) {
+      box.removeAttribute('tabindex');
+      delete box.dataset.scrollTabAdded;
+    }
+    if (box.dataset.scrollRoleAdded) {
       box.removeAttribute('role');
-      box.removeAttribute('aria-label');
+      delete box.dataset.scrollRoleAdded;
+      if (box.dataset.scrollLabelAdded) {
+        box.removeAttribute('aria-label');
+        delete box.dataset.scrollLabelAdded;
+      }
     }
   }
 }
