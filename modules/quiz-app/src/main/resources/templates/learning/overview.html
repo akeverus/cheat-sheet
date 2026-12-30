@@ -20,6 +20,7 @@
     <p th:if="${step == null}">Новых рекомендаций пока нет. Любой навык можно открыть вручную.</p>
     <a class="btn secondary-btn" href="/learning/diagnosis">Входная диагностика · 3 вопроса</a>
     <a class="btn secondary-btn" href="/learning/incidents">Разборы инцидентов</a>
+    <a class="btn secondary-btn" href="/learning/progress">Прогресс по навыкам</a>
     <h2 id="skills" tabindex="-1">Выбрать навык</h2>
     <article class="lesson-card" th:each="p : ${paths}">
         <span class="eyebrow" th:text="${p.skill.name}"></span>

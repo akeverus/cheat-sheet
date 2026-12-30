@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="ru" xmlns:th="http://www.thymeleaf.org" th:replace="~{learning/layout :: page('Прогресс по навыкам', ~{::section})}">
+<section>
+    <a href="/learning">Практика навыков</a>
+    <h1>Прогресс по навыкам</h1>
+    <p>В каждой дроби сначала указан результат, затем число наблюдений. Учитываем текущие версии заданий.
+        Для A берём зарегистрированные показы и диагностику. Пропуски и самооценка в точность не входят.</p>
+    <article class="lesson-callout">
+        <h2>Самостоятельные решения</h2>
+        <p>Первый ответ на исходный вопрос A · <strong th:text="${report.initial.label()}"></strong></p>
+        <p>Изменённое условие B после ошибки в A · <strong th:text="${report.afterMistake.label()}"></strong></p>
+        <p>Первый повтор знакомого A после паузы · <strong th:text="${report.repeat.label()}"></strong></p>
+        <p>Первая новая задача C по навыку · <strong th:text="${report.delayed.independent.label()}"></strong></p>
+        <p>Здесь показана доля верных ответов без подсказки. Для повтора A с предыдущего показа должно пройти
+            хотя бы 168 часов, даже если тогда ты не ответил.</p>
+    </article>
+    <a href="#skills">Перейти к своим навыкам</a>
+    <h2>Возврат через неделю</h2>
+    <p>Вовремя начаты C · <strong th:text="${report.returned.label()}"></strong>.
+        Пропущено окно возврата · <strong th:text="${report.missed.label()}"></strong>.</p>
+    <p>Считаем начало C спустя 168 часов или больше, но меньше 336 часов после первого решения B.
+        В знаменатель попадают только навыки, по которым прошло 336 часов.</p>
+    <details class="lesson-card">
+        <summary>Сроки и завершение C</summary>
+        <p>Открылись по сроку из всех завершённых B · <strong th:text="${report.available.label()}"></strong></p>
+        <p>Начаты из доступных · <strong th:text="${report.started.label()}"></strong></p>
+        <p>Завершены из начатых · <strong th:text="${report.completed.label()}"></strong></p>
+        <p>Начаты через 336 часов или позже из всех начатых · <strong th:text="${report.lateStarts.label()}"></strong></p>
+        <p>Ответ получен через 336 часов или позже из всех завершённых · <strong th:text="${report.lateAnswers.label()}"></strong></p>
+    </details>
+    <details class="lesson-card" th:with="c=${report.confidence}">
+        <summary>Уверенность и ошибки</summary>
+        <p>Берём первый проверенный ответ A и первый подходящий повтор. Сюда входит и входная диагностика.</p>
+        <p>Указана уверенность · <strong th:text="${c.marked.label()}"></strong>.
+            Без отметки · <strong th:text="${c.unmarked.label()}"></strong>.</p>
+        <p>Ответы с высокой уверенностью среди отмеченных · <strong th:text="${c.confident.label()}"></strong></p>
+        <p>Верно с высокой уверенностью · <strong th:text="${c.correctConfident.label()}"></strong>,
+            уверенные ошибки · <strong th:text="${c.wrongConfident.label()}"></strong>.</p>
+        <p>Верно с сомнением · <strong th:text="${c.correctUnsure.label()}"></strong>,
+            ошибки с сомнением · <strong th:text="${c.wrongUnsure.label()}"></strong>.</p>
+    </details>
+    <details class="lesson-card">
+        <summary>Подсказки и пропуски</summary>
+        <p>Все показы A без проверенного ответа · <strong th:text="${report.unansweredA.label()}"></strong>.
+            Пропуск или «не знаю» среди всех показов · <strong th:text="${report.skippedA.label()}"></strong>.</p>
+        <div th:each="stage : ${ {'B','C'} }" th:with="practice=${stage == 'B' ? report.immediate : report.delayed}">
+            <h2 th:text="${stage == 'B' ? 'B · Все изменённые условия' : 'C · Новые задачи'}"></h2>
+            <p>Верно без подсказки · <strong th:text="${practice.independent.label()}"></strong>.
+                Верно с подсказкой · <strong th:text="${practice.assisted.label()}"></strong>.</p>
+            <p>Среди начатых открыта подсказка · <strong th:text="${practice.hints.label()}"></strong>,
+                без ответа · <strong th:text="${practice.unfinished.label()}"></strong>,
+                отложены и пока не решены · <strong th:text="${practice.skipped.label()}"></strong>.</p>
+        </div>
+    </details>
+    <h2 id="skills" tabindex="-1">Как менялся результат</h2>
+    <p>Открой навык, чтобы сравнить первое решение, практику и проверку через неделю.</p>
+    <details class="lesson-card" th:each="skill : ${report.skills}">
+        <summary th:text="|${skill.name} · ${skill.goal}|"></summary>
+        <p th:text="|A · ${skill.initial}|"></p>
+        <p th:text="|B · ${skill.immediate}|"></p>
+        <p th:text="|Повтор A · ${skill.repeat}|"></p>
+        <p th:text="|C · ${skill.delayed}|"></p>
+        <p th:if="${skill.startDelay != null}" th:text="|От завершения B до начала C прошло ${skill.startDelay}.|"></p>
+        <p th:if="${skill.answerDelay != null}" th:text="|От завершения B до ответа на C прошло ${skill.answerDelay}.|"></p>
+        <p th:text="|Все показы A, версия ${skill.version}. Без ответа · ${skill.unanswered.label()}. Ошибки среди уверенных ответов · ${skill.confidentErrors.label()}.|"></p>
+        <p th:unless="${#lists.isEmpty(skill.alternatives)}">Выбор варианта среди всех ответов A
+            <span th:text="${#strings.listJoin(skill.alternatives, ', ')}"></span>.</p>
+        <a th:href="@{/learning/{id}(id=${skill.id})}">Открыть навык</a>
+    </details>
+    <p>Эффект пока не измерен. По личным результатам нельзя определить, насколько помогла практика.</p>
+</section>
+</html>
