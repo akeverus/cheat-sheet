@@ -123,6 +123,15 @@ class InterviewCaseControllerTest {
         assertThat(InterviewCase.find("kafka").nextStep(Set.of(0, 1, 2)).url()).isEqualTo("/learning/kafka");
     }
 
+    @Test
+    void onlyTheRelevantNoticeIsVisible() throws Exception {
+        var notices = "#interview-step [role=status], #interview-step [role=alert]";
+        assertThat(page(KAFKA).select(notices)).isEmpty();
+        assertThat(page(KAFKA + "?saved").select(notices).eachText()).singleElement().asString().contains("Черновик сохранён");
+        assertThat(page(KAFKA + "?invalid").select(notices).eachText()).singleElement().asString().contains("Шаг не сохранён");
+        assertThat(page(KAFKA + "?stale&saved").select(notices).eachText()).singleElement().asString().contains("Старая форма");
+    }
+
     private static void login(String name) {
         SecurityContextHolder.getContext().setAuthentication(new TestingAuthenticationToken(name, "", "ROLE_USER"));
     }

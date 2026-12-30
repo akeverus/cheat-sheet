@@ -7,9 +7,9 @@
         <h1 th:text="${scenario.title}"></h1>
     </header>
     <div id="interview-step" tabindex="-1">
-        <p class="lesson-callout" role="status" th:if="${param.containsKey('stale')}">Старая форма уже недействительна. Показан текущий шаг.</p>
-        <p class="lesson-callout" role="alert" th:if="${param.containsKey('invalid')}">Шаг не сохранён. Проверь отметки и длину заметки.</p>
-        <p class="lesson-callout" role="status" th:if="${param.containsKey('saved')}">Черновик сохранён до конца сессии.</p>
+        <p class="lesson-callout" role="status" th:if="${notice == 'stale'}">Старая форма уже недействительна. Показан текущий шаг.</p>
+        <p class="lesson-callout" role="alert" th:if="${notice == 'invalid'}">Шаг не сохранён. Проверь отметки и длину заметки.</p>
+        <p class="lesson-callout" role="status" th:if="${notice == 'saved'}">Черновик сохранён до конца сессии.</p>
         <span class="eyebrow" th:text="${'Шаг ' + (round.finished() ? 5 : index + 1) + ' из 5'}"></span>
         <h2 th:switch="${round.finished() ? 4 : index}">
             <span th:case="0">Твоё решение</span>

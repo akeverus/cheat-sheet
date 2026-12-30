@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.util.WebUtils;
 
+import java.util.Map;
 import java.util.Set;
 
 @Controller
@@ -38,7 +39,8 @@ public class InterviewCaseController {
     }
 
     @GetMapping("/{id}")
-    public String interview(@PathVariable String id, HttpSession session, Model model) {
+    public String interview(@PathVariable String id, @RequestParam Map<String, String> flags,
+                            HttpSession session, Model model) {
         var scenario = InterviewCase.find(id);
         if (scenario == null) return INDEX;
         InterviewRound round;
@@ -49,6 +51,9 @@ public class InterviewCaseController {
                 store(session, id, round);
             }
         }
+        if (flags.containsKey("stale")) model.addAttribute("notice", "stale");
+        else if (flags.containsKey("invalid")) model.addAttribute("notice", "invalid");
+        else if (flags.containsKey("saved")) model.addAttribute("notice", "saved");
         model.addAttribute("scenario", scenario);
         model.addAttribute("round", round);
         model.addAttribute("maxNoteLength", InterviewRound.MAX_NOTE_LENGTH);
