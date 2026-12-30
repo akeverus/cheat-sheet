@@ -6,16 +6,6 @@ import { setPending, clearPending } from './pending.js';
 let exportBound = false;
 let exportInFlight = false;
 
-function readStoredToken() {
-  try { return localStorage.getItem(ADMIN_TOKEN_KEY) || ''; } catch (_) { return ''; }
-}
-function storeToken(t) {
-  try { localStorage.setItem(ADMIN_TOKEN_KEY, t); } catch (_) {}
-}
-function clearStoredToken() {
-  try { localStorage.removeItem(ADMIN_TOKEN_KEY); } catch (_) {}
-}
-
 function parseContentDispositionFilename(header, fallback) {
   if (!header) return fallback;
   const star = /filename\*=UTF-8''([^;]+)/i.exec(header);
@@ -40,19 +30,14 @@ function tokenRequired(block) {
 }
 
 async function obtainAdminToken() {
-  let token = readStoredToken();
-  if (!token) {
-    const entered = await promptModal({
-      title: 'Admin-токен',
-      label: 'Введи admin-токен (APP_ADMIN_TOKEN) — нужен для экспорта прогресса:',
-      inputType: 'password',
-      okText: 'Продолжить',
-      cancelText: 'Отмена'
-    });
-    token = (entered || '').trim();
-    if (token) storeToken(token);
-  }
-  return token;
+  const entered = await promptModal({
+    title: 'Токен администратора',
+    label: 'Введи токен для этого экспорта. Он не сохранится в браузере.',
+    inputType: 'password',
+    okText: 'Продолжить',
+    cancelText: 'Отмена'
+  });
+  return (entered || '').trim();
 }
 
 /** Retry-After (секунды) → человеческая подсказка. Заголовка нет — общая фраза. */
@@ -89,7 +74,6 @@ async function runExport(format, btn, buttons, notify, block) {
     if (token) headers['X-Admin-Token'] = token;
     const resp = await apiFetch('/export?format=' + encodeURIComponent(format), { headers });
     if (resp.status === 401 || resp.status === 403) {
-      if (token) clearStoredToken();
       notify(needToken
         ? 'Недостаточно прав. Проверь admin-токен (APP_ADMIN_TOKEN) и попробуй снова.'
         : 'Недостаточно прав для экспорта (нужна роль администратора).', true);
@@ -132,6 +116,8 @@ async function runExport(format, btn, buttons, notify, block) {
 
 export function initExportButtons() {
   if (exportBound) return;
+  // Прежние версии запоминали токен даже после выхода из аккаунта.
+  try { localStorage.removeItem(ADMIN_TOKEN_KEY); } catch (_) { /* Хранилище недоступно. */ }
   const block = document.getElementById('data-export-block');
   if (!block) return;
   const buttons = Array.from(block.querySelectorAll('[data-export-format]'));
