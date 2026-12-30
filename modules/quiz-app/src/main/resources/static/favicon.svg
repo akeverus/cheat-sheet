@@ -1,12 +1,5 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<!-- Бренд-якорь FOLIO (миссия 2026-08-29): книга с закладкой (Lucide book-marked,
-     ISC) белым штрихом на кобальтовой плитке —- то же семейство, что знак #crest
-     в спрайте fragments/icons.html. Плитка самодостаточна: читается на светлой
-     и тёмной вкладке браузера. -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#2d61b0"/>
-  <g transform="translate(12,12) scale(1.6667)" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M10 2v8l3-3 3 3V2"/>
-    <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <rect width="32" height="32" rx="7" fill="#b35739"/>
+  <path fill="#fff" d="M4 8q6 0 11 3v14q-5-3-11-3zM17 11q3-4 7-6v14q-4 2-7 6z"/>
+  <path fill="#ffdcc6" d="M26 9l2-.5V22q-4 0-8 2 3-3 6-4z"/>
 </svg>

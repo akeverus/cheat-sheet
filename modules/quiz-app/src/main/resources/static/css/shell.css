@@ -76,42 +76,30 @@ html[data-design] .sidebar {
   background: var(--color-bg-secondary);
 }
 html[data-design] .sidebar > * { flex-shrink: 0; }
-html[data-design] .sidebar :is(.brand, .nav a, .side-action, .sidebar-status-row) > span {
+html[data-design] .sidebar :is(.nav a, .side-action, .sidebar-status-row) > span {
   min-width: 0;
   overflow-wrap: anywhere;
 }
 html[data-design] .sidebar .ui-icon { flex-shrink: 0; }
-html[data-design] .sidebar .brand {
+html[data-design] .brand {
   display: flex;
   align-items: center;
-  gap: 11px;
-  padding: 6px 8px 22px;
-  font-weight: 750;
+  gap: 10px;
   color: var(--color-text-primary);
   text-decoration: none;
+  font-family: var(--font-family-display);
+  font-weight: var(--font-weight-semibold);
+  font-size: var(--font-size-md);
+  line-height: 1.25;
 }
-html[data-design] .avatar {
-  flex-shrink: 0;
-  width: 34px;
-  height: 34px;
-  border: 0;
-  border-radius: var(--border-radius-md);
-  display: grid;
-  place-items: center;
-  /* Бренд-плитка — то же, что favicon.svg: кобальт + белый знак книги.
-     Единственное место, где акцент используется как заливка не-кнопки. */
-  background: var(--color-accent-primary);
-  color: var(--color-accent-on);
-  font-size: 18px;
+html[data-design] .brand-crest { flex: none; }
+html[data-design] .brand-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
-html[data-design] .avatar .brand-crest {
-  width: 20px;
-  height: 20px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+html[data-design] .sidebar .brand { padding: 6px 8px 22px; }
+html[data-design] :is(.sidebar .nav, .sidebar-footer, .mobile-nav, .shell-actions) .ui-icon {
+  font-size: 20px;
 }
 html[data-design] .nav {
   display: grid;
@@ -535,33 +523,9 @@ html[data-design] .mobile-nav { display: none; }
     background: var(--color-bg-secondary);
   }
   html[data-design] .mobile-header .brand {
-    display: flex;
-    align-items: center;
     min-height: 44px;
     gap: 8px;
-    padding: 0;
-    font-size: 0.92rem;
-    line-height: 1.15;
-    overflow-wrap: anywhere;
-    font-weight: 700;
-    color: var(--color-text-primary);
-    text-decoration: none;
-  }
-  html[data-design] .mobile-header .avatar {
-    /* Знак в мобильной шапке: коробка 32px под герб 16px (×1 от сетки). Прежние
-       26px под растр 22px давали дробный масштаб, а 7px радиуса — вторую форму. */
-    width: 32px;
-    height: 32px;
-    border-radius: var(--border-radius-sm);
-  }
-  html[data-design] .mobile-header .avatar .brand-crest {
-    width: 16px;
-    height: 16px;
-  }
-  html[data-design] .mobile-header .avatar img {
-    width: 22px;
-    height: 22px;
-    display: block;
+    font-size: var(--font-size-base);
   }
   /* Здесь шапка ужимала `.icon-button` до 32×32. Правило снято в iter-78 по двум
      причинам сразу: 32px ниже порога касания 44px (WCAG 2.5.5) — и именно на том
@@ -608,7 +572,6 @@ html[data-design] .mobile-nav { display: none; }
     overflow-wrap: anywhere;
     min-width: 44px;
   }
-  html[data-design] .mobile-nav .ui-icon { font-size: 20px; }
   html[data-design] .mobile-nav a.active {
     color: var(--color-accent-strong);
     background: var(--color-accent-wash);

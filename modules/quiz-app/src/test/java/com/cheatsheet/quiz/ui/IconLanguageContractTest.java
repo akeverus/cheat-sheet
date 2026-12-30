@@ -1,5 +1,6 @@
 package com.cheatsheet.quiz.ui;
 
+import org.jsoup.Jsoup;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -191,19 +192,28 @@ class IconLanguageContractTest {
                 .isEmpty();
     }
 
-    /**
-     * Знак продукта — символ спрайта {@code #crest} (книга с закладкой), и он один
-     * на сайдбар и мобильную шапку. Favicon рисует тот же знак теми же путями.
-     */
     @Test
-    void theBrandMarkIsASpriteSymbol() {
-        String sidebar = COMMENT.matcher(read(FRAGMENTS.resolve("sidebar.html"))).replaceAll("\n");
-        String header = COMMENT.matcher(read(FRAGMENTS.resolve("shell-head.html"))).replaceAll("\n");
-        for (String markup : List.of(sidebar, header)) {
-            assertThat(markup).as("знак бренда не берёт символ спрайта")
-                    .contains("<use href=\"#crest\">");
+    void theBrandUsesTheSameVectorAsTheBrowserTab() {
+        var head = Jsoup.parse(read(FRAGMENTS.resolve("head.html")));
+        var favicon = head.selectFirst("link[rel=icon]");
+        assertThat(favicon).isNotNull();
+        assertThat(favicon.attr("th:href")).isEqualTo("@{/favicon.svg}");
+        assertThat(RESOURCES.resolve("static/favicon.svg")).isRegularFile();
+
+        var brand = Jsoup.parse(read(FRAGMENTS.resolve("brand.html")));
+        var mark = brand.selectFirst("img.brand-crest");
+        assertThat(mark).isNotNull();
+        assertThat(mark.attr("th:src")).isEqualTo(favicon.attr("th:href"));
+        assertThat(mark.hasAttr("alt")).isTrue();
+        assertThat(mark.attr("alt")).isEmpty();
+        assertThat(brand.select(".brand-label").text()).isEqualTo("Cheat Sheet");
+
+        for (var template : List.of(FRAGMENTS.resolve("sidebar.html"), FRAGMENTS.resolve("shell-head.html"),
+                TEMPLATES.resolve("login.html"))) {
+            assertThat(COMMENT.matcher(read(template)).replaceAll(""))
+                    .as("Общий знак и название в %s", template)
+                    .contains("th:replace=\"~{fragments/brand :: brand}\"");
         }
-        assertThat(symbols(ICONS)).as("знак исчез из спрайта").contains("crest");
     }
 
     private static Set<String> symbols(Path sprite) {

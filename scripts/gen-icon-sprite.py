@@ -55,7 +55,7 @@ ICONS = {
     "diagram":      "workflow",
     "link":         "link",
     "book-open":    "book-open",
-    # бренд-знак
+    # Раздел «Сегодня» в NavSection
     "crest": "book-marked",
     # знаки отличия (id = Achievement.id())
     "badge-first-step":  "footprints",

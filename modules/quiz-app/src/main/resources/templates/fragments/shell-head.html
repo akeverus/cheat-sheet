@@ -60,10 +60,7 @@
     <div th:replace="~{fragments/notice :: notice-slot(id='shell-notice', scope='shell')}"></div>
     <header class="mobile-header">
         <a class="brand" th:href="@{/}">
-            <span class="avatar" aria-hidden="true">
-                <svg class="brand-crest" aria-hidden="true"><use href="#crest"></use></svg>
-            </span>
-            <span class="brand-label">Cheat Sheet</span>
+            <th:block th:replace="~{fragments/brand :: brand}"></th:block>
         </a>
         <!--/* Доступное имя переключателя темы обновляет ui/shell.js. */-->
         <div class="shell-actions">

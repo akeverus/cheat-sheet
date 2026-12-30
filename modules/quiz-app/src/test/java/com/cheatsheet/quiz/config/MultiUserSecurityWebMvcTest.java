@@ -1,15 +1,20 @@
 package com.cheatsheet.quiz.config;
 
+import org.jsoup.Jsoup;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 
+import java.util.List;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -19,6 +24,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties = {
         "app.admin-token=test-admin-token",
         "app.security.mode=multi",
+        "spring.web.resources.chain.strategy.content.enabled=true",
         "app.security.multi.username=trainer",
         "app.security.multi.password=trainer",
         "app.security.multi.extra-users[0].username=alice",
@@ -81,6 +87,25 @@ class MultiUserSecurityWebMvcTest {
                 .andExpect(status().isOk())
                 .andExpect(result -> assertThat(result.getResponse().getContentAsString())
                         .contains("login-form"));
+    }
+
+    @Test
+    void anonymousLoginUsesTheVersionedBrand() throws Exception {
+        var response = mockMvc.perform(MockMvcRequestBuilders.get("/login"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse();
+        var page = Jsoup.parse(response.getContentAsString());
+        String logo = page.expectFirst("img.brand-crest").attr("src");
+        assertThat(logo).matches("/favicon-[0-9a-f]{32}\\.svg");
+        assertThat(page.expectFirst("link[rel=icon]").attr("href")).isEqualTo(logo);
+
+        for (String path : List.of("/favicon.svg", logo)) {
+            mockMvc.perform(MockMvcRequestBuilders.get(path))
+                    .andExpect(status().isOk())
+                    .andExpect(content().contentTypeCompatibleWith("image/svg+xml"));
+        }
+        mockMvc.perform(MockMvcRequestBuilders.get("/favicon-invalid.svg").accept(MediaType.TEXT_HTML))
+                .andExpect(status().is3xxRedirection());
     }
 
     @Test

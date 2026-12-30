@@ -14,14 +14,13 @@
 <main id="main-content" class="ed-page login-main" tabindex="-1">
     <div class="page-head">
         <div class="page-head-title">
-            <span class="eyebrow">Подготовка к собеседованию</span>
+            <span class="brand">
+                <th:block th:replace="~{fragments/brand :: brand}"></th:block>
+            </span>
             <h1 id="login-heading">Вход</h1>
         </div>
-        <!--/* Раньше здесь стоял eyebrow «Multi-режим» — имя внутреннего значения
-             `app.security.mode`, ничего не говорящее человеку у формы. Пояснение
-             отвечает на настоящий вопрос: зачем вообще входить. */-->
-        <p class="muted page-head-lead">Прогресс, расписание повторений и закладки хранятся
-            за вашей учётной записью — отдельно от других, кто работает с этим же банком вопросов.</p>
+        <p class="muted page-head-lead">Войдите, чтобы продолжить подготовку к собеседованию.
+            В вашем профиле сохраняются прогресс, закладки и расписание повторений.</p>
     </div>
 
     <div class="login-split">

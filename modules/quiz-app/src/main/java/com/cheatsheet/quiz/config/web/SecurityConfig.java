@@ -100,7 +100,8 @@ public class SecurityConfig {
                             .access((authentication, context) -> hasSensitiveAccess(
                                     authentication.get(), context, sensitiveEndpointAccessService));
                     auth.requestMatchers(HttpMethod.GET, "/css/**", "/js/**", "/vendor/**", "/fonts/**",
-                                    "/images/**", "/img/**", "/webjars/**", "/favicon.ico", "/favicon.svg").permitAll();
+                                    "/images/**", "/img/**", "/webjars/**", "/favicon.ico", "/favicon.svg",
+                                    "/favicon-{hash:[0-9a-f]{32}}.svg").permitAll();
                     // Health only — metrics/prometheus/info follow mode (auth in multi).
                     auth.requestMatchers("/error", "/actuator/health", "/actuator/health/**").permitAll();
                     if (multi) {

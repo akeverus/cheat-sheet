@@ -16,8 +16,8 @@ async function geometry(page) {
       visible,
       mainX: document.querySelector('.shell-main').getBoundingClientRect().x,
       elements: [...document.querySelectorAll(visible
-        ? '.sidebar, .sidebar .brand, .sidebar .avatar, .sidebar .brand-crest, .sidebar .nav, .sidebar .nav a, .sidebar .nav .ui-icon, .sidebar-footer'
-        : '.mobile-header, .mobile-header .brand, .mobile-nav, .mobile-nav a')].map(box),
+        ? '.sidebar, .sidebar .brand, .sidebar .brand-crest, .sidebar .brand-label, .sidebar .nav, .sidebar .nav a, .sidebar .nav .ui-icon, .sidebar-footer'
+        : '.mobile-header, .mobile-header .brand, .mobile-header .brand-crest, .mobile-header .brand-label, .mobile-nav, .mobile-nav a')].map(box),
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     };
   });

@@ -2,6 +2,8 @@
    Довод и история: docs/css-decisions/pages-login.md#pages-login-e01 */
 @layer pages {
 html[data-design] .login-page .login-main {
+  /* При крупном тексте два уровня отступов не должны сужать поля до нескольких букв. */
+  padding-inline: min(var(--page-gutter), 5vw);
   max-width: 44rem;
   margin-inline: auto;
 }
@@ -22,7 +24,7 @@ html[data-design] .login-page .login-panel {
   /* min-width:0 обязателен обоим: иначе длинное имя раздела («Программирование
      и языки») распирает флекс-элемент и полоса перестаёт переноситься. */
   min-width: 0;
-  padding: var(--space-5) var(--space-6);
+  padding: var(--space-5) min(var(--space-6), 5vw);
   background: var(--color-bg-secondary);
   border: var(--rule-weight) solid var(--color-border-primary);
   border-radius: var(--border-radius-md);
