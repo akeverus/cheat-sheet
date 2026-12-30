@@ -1,5 +1,6 @@
 package com.cheatsheet.quiz.ui;
 
+import com.cheatsheet.quiz.TestQuestionBuilder;
 import com.cheatsheet.quiz.api.mapper.view.SessionLog;
 import com.cheatsheet.quiz.api.security.CurrentUserAccessor;
 import com.cheatsheet.quiz.feature.interview.controller.InterviewSessionSupport;
@@ -104,14 +105,15 @@ class SessionSummaryActionsTest {
         var state = new HttpSessionStateService(new CurrentUserAccessor(), new AppProperties());
         var support = mock(InterviewSessionSupport.class);
         when(support.getSession(http)).thenAnswer(call -> state.getInterviewSession(http));
-        var flow = new SessionFlowService(mock(InterviewFacade.class), service, new AppProperties(), null);
+        var facade = mock(InterviewFacade.class);
+        var flow = new SessionFlowService(facade, service, new AppProperties(), null);
         var repository = mock(PausedSessionRepository.class);
         var pauses = new PauseService(repository, Clock.systemUTC());
         doAnswer(call -> {
             byte[] blob = call.getArgument(0);
             assertThat(new String(blob, java.nio.charset.StandardCharsets.ISO_8859_1))
                     .doesNotContain("private-value", "private-notes");
-            when(repository.findBlob()).thenReturn(Optional.of(blob));
+            when(repository.takeBlob()).thenReturn(Optional.of(blob)).thenReturn(Optional.empty());
             return null;
         }).when(repository).save(any(), any(), any(), anyInt(), anyInt(), any());
         var mvc = new InterviewFlowMvcService(support, flow, state, mock(MvcNavigationService.class),
@@ -119,16 +121,26 @@ class SessionSummaryActionsTest {
         var session = new InterviewSession(mode, List.of(1L, 1L, 2L), "demo", false, false, false);
         state.setInterviewSession(http, session);
         String text = "\n  private-value\n</div><script>throw 1</script>\t & <b>";
-        mvc.flashcardReveal(1L, text, http);
-        mvc.flashcardGrade(1L, 4, http);
-        mvc.flashcardReveal(1L, "private-notes", http);
-        mvc.flashcardReveal(1L, "duplicate", http);
-        mvc.pause(http);
+        var question = Optional.of(TestQuestionBuilder.aQuestion().withId(1L).withTopic("demo").build());
+        session.markQuestionServed(100L);
+        String first = session.currentQuestionKey();
+        when(facade.submitFlashcardGrade(1L, true, 5, first)).thenReturn(question);
+        mvc.flashcardReveal(1L, first, text, http);
+        mvc.flashcardGrade(1L, first, 4, http);
+        session.markQuestionServed(200L);
+        String second = session.currentQuestionKey();
+        mvc.flashcardReveal(1L, second, "private-notes", http);
+        mvc.flashcardReveal(1L, second, "duplicate", http);
+        mvc.pause(session.interviewId(), http, null);
         mvc.resume(http);
-        assertThat(state.getRecallAnswer(http, state.getInterviewSession(http))).isEqualTo("private-notes");
-        mvc.flashcardGrade(1L, 1, http);
-        mvc.flashcardReveal(2L, "без оценки", http);
-        mvc.finish(http);
+        var resumed = state.getInterviewSession(http);
+        assertThat(resumed.currentQuestionKey()).isEqualTo(second);
+        assertThat(state.getRecallAnswer(http, resumed)).isEqualTo("private-notes");
+        when(facade.submitFlashcardGrade(1L, false, 1, second)).thenReturn(question);
+        mvc.flashcardGrade(1L, second, 1, http);
+        resumed.markQuestionServed(300L);
+        mvc.flashcardReveal(2L, resumed.currentQuestionKey(), "без оценки", http);
+        mvc.finish(resumed.interviewId(), http);
 
         var summary = state.getLastSessionSummary(http).orElseThrow();
         assertThat(summary.getTotalQuestions()).isEqualTo(2);
@@ -172,7 +184,7 @@ class SessionSummaryActionsTest {
         var pauses = new PauseService(repository, Clock.systemUTC());
         doAnswer(call -> {
             byte[] blob = call.getArgument(0);
-            when(repository.findBlob()).thenReturn(Optional.of(blob));
+            when(repository.takeBlob()).thenReturn(Optional.of(blob)).thenReturn(Optional.empty());
             return null;
         }).when(repository).save(any(), any(), any(), anyInt(), anyInt(), any());
         pauses.pause(session);
@@ -225,8 +237,7 @@ class SessionSummaryActionsTest {
         var repository = mock(PausedSessionRepository.class);
         doAnswer(call -> blobs.put(OwnerContext.current(), call.getArgument(0)))
                 .when(repository).save(any(), any(), any(), anyInt(), anyInt(), any());
-        when(repository.findBlob()).thenAnswer(call -> Optional.ofNullable(blobs.get(OwnerContext.current())));
-        doAnswer(call -> blobs.remove(OwnerContext.current())).when(repository).clear();
+        when(repository.takeBlob()).thenAnswer(call -> Optional.ofNullable(blobs.remove(OwnerContext.current())));
         var pauses = new PauseService(repository, Clock.systemUTC());
         var state = mock(HttpSessionStateService.class);
         var http = new MockHttpSession();
@@ -341,7 +352,7 @@ class SessionSummaryActionsTest {
         var pauses = new PauseService(repository, Clock.systemUTC());
         doAnswer(call -> {
             byte[] blob = call.getArgument(0);
-            when(repository.findBlob()).thenReturn(Optional.of(blob));
+            when(repository.takeBlob()).thenReturn(Optional.of(blob)).thenReturn(Optional.empty());
             return null;
         }).when(repository).save(any(), any(), any(), anyInt(), anyInt(), any());
         pauses.pause(session);

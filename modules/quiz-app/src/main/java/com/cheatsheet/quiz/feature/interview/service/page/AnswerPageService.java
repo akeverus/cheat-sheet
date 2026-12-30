@@ -17,7 +17,6 @@ import com.cheatsheet.quiz.feature.interview.service.progress.ExperienceService;
 import com.cheatsheet.quiz.feature.interview.service.topic.TopicCatalogService;
 import com.cheatsheet.quiz.feature.interview.usecase.stats.LearningMetricsService;
 import com.cheatsheet.quiz.persistence.QuestionRepository;
-import com.cheatsheet.quiz.persistence.ReviewStateRepository;
 import lombok.experimental.FieldDefaults;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -36,7 +35,6 @@ public class AnswerPageService {
     InterviewFacade facade;
     QuestionRepository questionRepository;
     TopicCatalogService topicCatalogService;
-    ReviewStateRepository reviewStateRepository;
     LearningMetricsService learningMetricsService;
     ExperienceService experienceService;
     BookmarkService bookmarkService;
@@ -58,7 +56,6 @@ public class AnswerPageService {
         if (diagram != null && diagram.isBlank()) {
             diagram = null;
         }
-        ReviewState reviewState = reviewStateRepository.findByQuestionId(result.question().id()).orElse(null);
         log.info("answer_page_state_built questionId={} mode={} topic={} group={}",
                 result.question().id(),
                 interviewSession != null ? interviewSession.getMode() : InterviewMode.TRAINING,
@@ -77,7 +74,7 @@ public class AnswerPageService {
                 interviewSession,
                 diagram,
                 facade.findRelated(result.question().id(), result.question().topic()),
-                reviewState,
+                result.updatedState(),
                 // Та же чистая формула, что и в API-пути: XP уже начислен листенером
                 // на AnswerEvent внутри processAnswer (один путь на MVC и REST), здесь
                 // лишь пересчитываем величину для показа «+N XP». Без этого no-JS

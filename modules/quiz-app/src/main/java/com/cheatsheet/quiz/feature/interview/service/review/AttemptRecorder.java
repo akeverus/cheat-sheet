@@ -32,6 +32,12 @@ public class AttemptRecorder {
     QuestionRevisionRepository questionRevisionRepository;
     Clock clock;
 
+    // После возобновления старой паузы ответ, пропуск и самооценка конкурируют
+    // за тот же ключ, который был закреплён за пропуском до обновления.
+    public static String attemptKey(String presentationId) {
+        return presentationId.startsWith("free-") ? presentationId : "skip-" + presentationId;
+    }
+
     @Transactional(readOnly = true)
     public Optional<Attempt> findByClientAttemptId(String clientAttemptId) {
         String key = normalizeKey(clientAttemptId);

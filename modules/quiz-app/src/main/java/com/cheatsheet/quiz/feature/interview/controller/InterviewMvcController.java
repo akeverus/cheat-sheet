@@ -266,24 +266,30 @@ public class InterviewMvcController {
     /** Раскрывает эталон, сохраняя собственный ответ для сравнения и без JavaScript. */
     @PostMapping("/flashcard-reveal")
     public String flashcardReveal(
-            @RequestParam(value = "questionId", required = false) Long questionId,
-            @RequestParam(value = "typedAnswer", required = false) @jakarta.validation.constraints.Size(max = 100000) String typedAnswer,
+            @RequestParam("questionId") @Positive long questionId,
+            @RequestParam(name = "presentationId", required = false)
+            @Size(max = QuizConstants.CLIENT_ATTEMPT_ID_MAX_LENGTH) String presentationId,
+            @RequestParam(value = "typedAnswer", required = false) @Size(max = 100000) String typedAnswer,
             HttpSession session) {
-        return interviewFlowMvcService.flashcardReveal(questionId, typedAnswer, session);
+        return interviewFlowMvcService.flashcardReveal(questionId, presentationId, typedAnswer, session);
     }
 
     @PostMapping("/flashcard-grade")
     public String flashcardGrade(
             @RequestParam("questionId") @Positive long questionId,
+            @RequestParam(name = "presentationId", required = false)
+            @Size(max = QuizConstants.CLIENT_ATTEMPT_ID_MAX_LENGTH) String presentationId,
             @RequestParam("grade") @Min(0) @Max(5) int grade,
             HttpSession session
     ) {
-        return interviewFlowMvcService.flashcardGrade(questionId, grade, session);
+        return interviewFlowMvcService.flashcardGrade(questionId, presentationId, grade, session);
     }
 
     @PostMapping("/finish")
-    public String finish(HttpSession session) {
-        return interviewFlowMvcService.finish(session);
+    public String finish(
+            @RequestParam(name = "interviewId", required = false) String interviewId,
+            HttpSession session) {
+        return interviewFlowMvcService.finish(interviewId, session);
     }
 
     @PostMapping("/skip")
@@ -299,6 +305,7 @@ public class InterviewMvcController {
 
     @PostMapping("/pause")
     public String pause(
+            @RequestParam(name = "interviewId", required = false) String interviewId,
             @RequestParam(value = "weakTopics", required = false) Boolean weakTopics,
             @RequestParam(value = "important", required = false) Boolean important,
             @RequestParam(value = "onlyWrong", required = false) Boolean onlyWrong,
@@ -308,7 +315,7 @@ public class InterviewMvcController {
             @RequestParam(value = "questionId", required = false) @Positive Long questionId,
             HttpSession session
     ) {
-        return interviewFlowMvcService.pause(session,
+        return interviewFlowMvcService.pause(interviewId, session,
                 new InterviewFlowMvcService.BrowseTarget(weakTopics, important, onlyWrong, topic, group, ordered, questionId));
     }
 

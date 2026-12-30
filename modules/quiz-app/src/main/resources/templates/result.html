@@ -138,6 +138,7 @@
                 <a class="btn next-btn" data-cycle-next th:if="${interviewSession != null and !interviewSession.finished}"
                    th:href="@{/practice}">Следующий вопрос</a>
                 <form method="post" th:action="@{/finish}" th:if="${interviewSession != null and interviewSession.finished}">
+                    <input type="hidden" name="interviewId" th:value="${interviewSession.interviewId()}">
                     <button type="submit" class="btn next-btn">К итогам сессии</button>
                 </form>
                 <!--/* Завершение сессии — вторичное действие рядом с основным, а не
@@ -145,6 +146,7 @@
                      подтверждение перед finish, чтобы промах не обрывал сессию. */-->
                 <form method="post" th:action="@{/finish}" class="result-finish-form"
                       th:if="${interviewSession != null and !interviewSession.finished}">
+                    <input type="hidden" name="interviewId" th:value="${interviewSession.interviewId()}">
                     <button type="submit" class="btn secondary-btn result-finish-btn"
                             data-confirm-title="Завершить сессию?"
                             data-confirm="Прогресс сохранится в итогах. Завершить сессию сейчас?">Завершить сессию</button>
@@ -226,9 +228,11 @@
                     Интервальные повторения: верный ответ отодвигает карточку, ошибка возвращает её раньше.
                 </p>
                 <dl class="sm2-grid">
-                    <dt>Повторений</dt><dd th:text="${reviewState.repetitions()}">0</dd>
                     <dt>Интервал</dt><dd><span th:text="${reviewState.intervalDays()}">0</span> дн.</dd>
-                    <dt>Коэффициент сложности</dt><dd th:text="${#numbers.formatDecimal(reviewState.easeFactor(), 1, 2)}">2.50</dd>
+                    <th:block th:if="${showSm2Details}">
+                        <dt>Повторений</dt><dd th:text="${reviewState.repetitions()}">0</dd>
+                        <dt>Коэффициент сложности</dt><dd th:text="${#numbers.formatDecimal(reviewState.easeFactor(), 1, 2)}">2.50</dd>
+                    </th:block>
                     <dt>Следующее повторение</dt><dd th:text="${#dates.format(new java.util.Date(reviewState.nextReviewAt() * 1000), 'yyyy-MM-dd HH:mm')}">—</dd>
                     <!--/* Подпись — свойство константы (ReviewResult.label), а не разметки.
                          Раньше здесь был th:switch по пяти литералам с th:case="*",

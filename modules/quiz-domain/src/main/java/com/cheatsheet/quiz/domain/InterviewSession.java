@@ -281,11 +281,16 @@ public class InterviewSession implements Serializable {
         return questionKey(index);
     }
 
-    private String questionKey(int position) {
+    /** Для старых пауз без идентификатора создаём его при первом показе формы. */
+    public synchronized String interviewId() {
         if (interviewId == null) {
             interviewId = UUID.randomUUID().toString();
         }
-        return interviewId + "-" + position;
+        return interviewId;
+    }
+
+    private String questionKey(int position) {
+        return interviewId() + "-" + position;
     }
 
     public synchronized boolean isCurrentPresentation(long questionId, String presentationId) {

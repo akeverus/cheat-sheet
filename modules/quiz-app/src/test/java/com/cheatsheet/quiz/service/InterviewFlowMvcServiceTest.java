@@ -1,5 +1,6 @@
 package com.cheatsheet.quiz.service;
 
+import com.cheatsheet.quiz.TestQuestionBuilder;
 import com.cheatsheet.quiz.api.dto.request.interview.StartSessionRequest;
 import com.cheatsheet.quiz.api.dto.request.interview.SubmitAnswerRequest;
 import com.cheatsheet.quiz.api.mapper.request.MvcAnswerRequestMapper;
@@ -8,6 +9,7 @@ import com.cheatsheet.quiz.api.mapper.view.MvcModelAttributeMapper;
 import com.cheatsheet.quiz.api.security.CurrentUserAccessor;
 import com.cheatsheet.quiz.config.app.AppProperties;
 import com.cheatsheet.quiz.domain.AnswerResult;
+import com.cheatsheet.quiz.domain.FlashcardPhase;
 import com.cheatsheet.quiz.domain.InterviewFilter;
 import com.cheatsheet.quiz.domain.InterviewMode;
 import com.cheatsheet.quiz.domain.InterviewSession;
@@ -16,6 +18,7 @@ import com.cheatsheet.quiz.feature.interview.controller.HttpSessionStateService;
 import com.cheatsheet.quiz.feature.interview.controller.InterviewMvcController;
 import com.cheatsheet.quiz.feature.interview.controller.InterviewSessionSupport;
 import com.cheatsheet.quiz.feature.interview.controller.MvcNavigationService;
+import com.cheatsheet.quiz.feature.interview.service.facade.InterviewFacade;
 import com.cheatsheet.quiz.feature.interview.service.flow.PauseService;
 import com.cheatsheet.quiz.feature.interview.service.flow.SessionFlowService;
 import com.cheatsheet.quiz.feature.interview.service.page.AnswerPageService;
@@ -49,6 +52,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -162,13 +166,60 @@ class InterviewFlowMvcServiceTest {
     }
 
     @Test
+    void oldTabCannotRevealOrGradeTheSameQuestionInANewSession() throws Exception {
+        var http = new MockHttpSession();
+        var old = new InterviewSession(InterviewMode.TYPED_RECALL, List.of(55L), "java", false, false, false);
+        var current = new InterviewSession(InterviewMode.TYPED_RECALL, List.of(55L), "java", false, false, false);
+        old.markQuestionServed(100L);
+        old.revealFlashcard();
+        current.markQuestionServed(200L);
+        when(sessionSupport.getSession(http)).thenReturn(current);
+        var facade = mock(InterviewFacade.class);
+        var flow = new SessionFlowService(facade, null, new AppProperties(), null);
+        var actions = new InterviewFlowMvcService(sessionSupport, flow, httpSessionStateService,
+                new MvcNavigationService(), answerRequestMapper, modelAttributeMapper, requestMapper,
+                answerPageService, pauseService, sessionHistoryService, interviewService);
+        var mvc = MockMvcBuilders.standaloneSetup(new InterviewMvcController(null, actions, null)).build();
+
+        mvc.perform(post("/flashcard-reveal").session(http).param("questionId", "55")
+                        .param("presentationId", old.currentQuestionKey()).param("typedAnswer", "старый ответ"))
+                .andExpect(redirectedUrl("/practice"));
+        mvc.perform(post("/flashcard-reveal").session(http).param("questionId", "55"))
+                .andExpect(redirectedUrl("/practice"));
+        assertThat(current.getFlashcardPhase()).isEqualTo(FlashcardPhase.QUESTION);
+        verifyNoInteractions(httpSessionStateService);
+
+        String id = current.currentQuestionKey();
+        mvc.perform(post("/flashcard-reveal").session(http).param("questionId", "55")
+                        .param("presentationId", id).param("typedAnswer", "новый ответ"))
+                .andExpect(redirectedUrl("/practice"));
+        verify(httpSessionStateService).setRecallAnswer(http, current, "новый ответ");
+        mvc.perform(post("/flashcard-grade").session(http).param("questionId", "55")
+                        .param("presentationId", old.currentQuestionKey()).param("grade", "1"))
+                .andExpect(redirectedUrl("/practice"));
+        mvc.perform(post("/flashcard-grade").session(http).param("questionId", "55").param("grade", "1"))
+                .andExpect(redirectedUrl("/practice"));
+        assertThat(current.getFlashcardPhase()).isEqualTo(FlashcardPhase.REVEALED);
+        assertThat(current.getAnswerHistory()).isEmpty();
+        verifyNoInteractions(facade);
+
+        when(facade.submitFlashcardGrade(55L, true, 4, id))
+                .thenReturn(Optional.of(TestQuestionBuilder.aQuestion().withId(55L).build()));
+        mvc.perform(post("/flashcard-grade").session(http).param("questionId", "55")
+                        .param("presentationId", id).param("grade", "3"))
+                .andExpect(redirectedUrl("/practice"));
+        verify(facade).submitFlashcardGrade(55L, true, 4, id);
+        assertThat(current.isFinished()).isTrue();
+    }
+
+    @Test
     void flashcardGradeDoesNotPersistSessionWhenFlowRejectsUpdate() {
         InterviewSession interviewSession = org.mockito.Mockito.mock(InterviewSession.class);
         when(sessionSupport.getSession(session)).thenReturn(interviewSession);
-        when(sessionFlowService.applyFlashcardGrade(interviewSession, 55L, 2)).thenReturn(false);
+        when(sessionFlowService.applyFlashcardGrade(interviewSession, 55L, "shown", 2)).thenReturn(false);
         when(navigationService.focusRedirect()).thenReturn("redirect:/");
 
-        String view = service.flashcardGrade(55L, 2, session);
+        String view = service.flashcardGrade(55L, "shown", 2, session);
 
         assertThat(view).isEqualTo("redirect:/");
         verify(httpSessionStateService, never()).setInterviewSession(any(), any());
@@ -233,10 +284,10 @@ class InterviewFlowMvcServiceTest {
     void flashcardRevealPersistsSessionWhenFlowChangesState() {
         InterviewSession interviewSession = org.mockito.Mockito.mock(InterviewSession.class);
         when(sessionSupport.getSession(session)).thenReturn(interviewSession);
-        when(sessionFlowService.applyFlashcardReveal(interviewSession)).thenReturn(true);
+        when(sessionFlowService.applyFlashcardReveal(interviewSession, 55L, "shown")).thenReturn(true);
         when(navigationService.focusRedirect()).thenReturn("redirect:/focus");
 
-        String view = service.flashcardReveal(session);
+        String view = service.flashcardReveal(55L, "shown", null, session);
 
         assertThat(view).isEqualTo("redirect:/focus");
         verify(httpSessionStateService).setInterviewSession(session, interviewSession);
@@ -247,11 +298,12 @@ class InterviewFlowMvcServiceTest {
         InterviewSession interview = new InterviewSession(InterviewMode.TYPED_RECALL,
                 List.of(55L, 56L), "java", false, false, false);
         when(sessionSupport.getSession(session)).thenReturn(interview);
-        when(sessionFlowService.applyFlashcardReveal(interview)).thenReturn(true, false);
-        service.flashcardReveal(56L, "stale tab", session);
-        verify(sessionFlowService, never()).applyFlashcardReveal(any());
-        service.flashcardReveal(55L, "my answer", session);
-        service.flashcardReveal(55L, "repeated request", session);
+        when(sessionFlowService.applyFlashcardReveal(interview, 56L, "shown")).thenReturn(false);
+        when(sessionFlowService.applyFlashcardReveal(interview, 55L, "shown")).thenReturn(true, false);
+        service.flashcardReveal(56L, "shown", "stale tab", session);
+        verify(httpSessionStateService, never()).setRecallAnswer(session, interview, "stale tab");
+        service.flashcardReveal(55L, "shown", "my answer", session);
+        service.flashcardReveal(55L, "shown", "repeated request", session);
         verify(httpSessionStateService).setRecallAnswer(session, interview, "my answer");
         verify(httpSessionStateService, never()).setRecallAnswer(session, interview, "repeated request");
     }
@@ -307,7 +359,8 @@ class InterviewFlowMvcServiceTest {
         when(sessionFlowService.buildSummary(interviewSession, Map.of())).thenReturn(Optional.of(summary));
         when(navigationService.sessionSummaryRedirect()).thenReturn("redirect:/session-summary");
 
-        String view = service.finish(session);
+        when(interviewSession.interviewId()).thenReturn("active");
+        String view = service.finish("active", session);
 
         assertThat(view).isEqualTo("redirect:/session-summary");
         verify(httpSessionStateService).setLastSessionSummary(session, summary);
@@ -355,7 +408,8 @@ class InterviewFlowMvcServiceTest {
         when(interviewSession.isFinished()).thenReturn(false);
         when(navigationService.focusRedirect()).thenReturn("redirect:/");
 
-        String view = service.pause(session);
+        when(interviewSession.interviewId()).thenReturn("active");
+        String view = service.pause("active", session, null);
 
         assertThat(view).isEqualTo("redirect:/");
         verify(pauseService).pause(interviewSession);
@@ -367,7 +421,7 @@ class InterviewFlowMvcServiceTest {
         when(sessionSupport.getSession(session)).thenReturn(null);
         when(navigationService.focusRedirect()).thenReturn("redirect:/");
 
-        service.pause(session);
+        service.pause("active", session, null);
 
         verify(pauseService, never()).pause(any());
         verify(httpSessionStateService, never()).clearInterviewSession(session);
@@ -388,10 +442,11 @@ class InterviewFlowMvcServiceTest {
                 .questionIds(List.of(1L, 2L, 3L)).build();
         paused.registerAnswer(true, "java");
         state.setInterviewSession(http, paused);
-        mvc.perform(post("/pause").session(http)).andExpect(redirectedUrl("/practice"));
+        mvc.perform(post("/pause").session(http).param("interviewId", paused.interviewId()))
+                .andExpect(redirectedUrl("/practice"));
         var blob = ArgumentCaptor.forClass(byte[].class);
         verify(repository).save(blob.capture(), eq(InterviewMode.EXAM), eq("java"), eq(3), eq(1), any());
-        when(repository.findBlob()).thenReturn(Optional.of(blob.getValue()));
+        when(repository.takeBlob()).thenReturn(Optional.of(blob.getValue())).thenReturn(Optional.empty());
 
         var active = InterviewSession.builder().mode(InterviewMode.EXAM).topic("sql")
                 .questionIds(List.of(11L, 12L, 13L)).build();
@@ -407,10 +462,18 @@ class InterviewFlowMvcServiceTest {
             assertThat(active.currentQuestionId()).isEqualTo(12L);
             assertThat(active.getAnswerHistory()).hasSize(1);
         }
-        verify(repository, never()).findBlob();
+        verify(repository, never()).takeBlob();
         verify(repository, never()).clear();
 
-        mvc.perform(post("/finish").session(http)).andExpect(redirectedUrl("/session-summary"));
+        for (String action : List.of("/pause", "/finish")) {
+            mvc.perform(post(action).session(http).param("interviewId", paused.interviewId()))
+                    .andExpect(redirectedUrl("/practice"));
+            mvc.perform(post(action).session(http)).andExpect(redirectedUrl("/practice"));
+            assertThat(state.getInterviewSession(http)).isSameAs(active);
+        }
+        verify(sessionFlowService, never()).buildSummary(active, Map.of());
+        mvc.perform(post("/finish").session(http).param("interviewId", active.interviewId()))
+                .andExpect(redirectedUrl("/session-summary"));
         verify(sessionFlowService).buildSummary(active, Map.of());
         mvc.perform(post("/resume").session(http)).andExpect(redirectedUrl("/practice"));
         var restored = state.getInterviewSession(http);
@@ -420,8 +483,8 @@ class InterviewFlowMvcServiceTest {
         mvc.perform(post("/resume").session(http)).andExpect(redirectedUrl("/practice"));
         assertThat(state.getInterviewSession(http)).isSameAs(restored);
         assertThat(restored.currentQuestionId()).isEqualTo(3L);
-        verify(repository).findBlob();
-        verify(repository).clear();
+        verify(repository).takeBlob();
+        verify(repository, never()).clear();
     }
 
     @Test

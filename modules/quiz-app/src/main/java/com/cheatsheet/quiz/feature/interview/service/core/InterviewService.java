@@ -415,10 +415,13 @@ public class InterviewService {
      * @param questionId ID вопроса
      * @param correct    считается ли ответ правильным (grade >= 3)
      * @param sm2Grade   оценка SM-2 (1-5)
+     * @param presentationId ключ текущего показа
+     * @return вопрос, по которому записана оценка, или пустой результат при повторе
      */
     @Transactional
-    public void submitFlashcardGrade(long questionId, boolean correct, int sm2Grade) {
-        reviewService.submitFlashcardGrade(questionId, correct, sm2Grade);
+    public Optional<Question> submitFlashcardGrade(long questionId, boolean correct, int sm2Grade,
+                                                   String presentationId) {
+        return reviewService.submitFlashcardGrade(questionId, correct, sm2Grade, presentationId);
     }
 
     private Optional<InterviewQuestion> buildInterviewQuestion(Question question, long nowEpoch) {

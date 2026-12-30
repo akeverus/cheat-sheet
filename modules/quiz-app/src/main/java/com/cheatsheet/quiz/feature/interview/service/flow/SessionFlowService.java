@@ -4,6 +4,7 @@ import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import com.cheatsheet.quiz.config.app.AppProperties;
 import com.cheatsheet.quiz.domain.FlashcardGrade;
+import com.cheatsheet.quiz.domain.FlashcardPhase;
 import com.cheatsheet.quiz.domain.InterviewFilter;
 import com.cheatsheet.quiz.domain.InterviewMode;
 import com.cheatsheet.quiz.domain.InterviewSession;
@@ -66,43 +67,29 @@ public class SessionFlowService {
     /**
      * Раскрывает ответ в FLASHCARD-сессии.
      */
-    public boolean applyFlashcardReveal(InterviewSession interviewSession) {
-        if (!canRevealFlashcard(interviewSession)) {
-            return false;
+    public boolean applyFlashcardReveal(InterviewSession interviewSession, long questionId, String presentationId) {
+        if (interviewSession == null) return false;
+        synchronized (interviewSession) {
+            if (!matchesFlashcard(interviewSession, questionId, presentationId, FlashcardPhase.QUESTION)) {
+                return false;
+            }
+            interviewSession.revealFlashcard();
+            return true;
         }
-        interviewSession.revealFlashcard();
-        return true;
     }
 
-    /**
-     * Применяет оценку flashcard-ответа и продвигает сессию.
-     *
-     * <p>Самооценка ЗАПИСЫВАЕТСЯ В СЕССИЮ, а не только уходит в планировщик. До
-     * iter-130 здесь стоял {@code advanceFlashcard()} — он двигал индекс и всё:
-     * ни {@code correct}/{@code wrong}, ни истории ответов. Замер на живом
-     * приложении (код-челлендж, три отвеченных вопроса, оценки «отлично» и «не
-     * помню»): рельс показывал «3/20» и ноль ошибок, а итог сессии — «Сессия
-     * завершена без ответов. Засчитывать нечего: ни опыта, ни ошибок для разбора,
-     * ни данных по темам». То есть у ЧЕТЫРЁХ режимов из восьми (флешкарта,
-     * печатный пересказ, интервью, код-челлендж) экран итогов был пуст всегда,
-     * сколько бы вопросов человек ни прошёл.
-     *
-     * <p>Верность берётся из той же таблицы, что и SM-2-оценка
-     * ({@link FlashcardGrade#isCorrect(int)}), — второй трактовки оценки в
-     * приложении не заводим. Тема нужна разбору по темам в итогах и журналу хода
-     * сессии; вопрос уже загружен планировщиком, поэтому запрос здесь один и
-     * только на действие пользователя.
-     */
-    public boolean applyFlashcardGrade(InterviewSession interviewSession, long questionId, int grade) {
+    /** Продвигаем очередь только после первой успешной записи оценки этого показа. */
+    public boolean applyFlashcardGrade(InterviewSession interviewSession, long questionId, String presentationId, int grade) {
         if (interviewSession == null) return false;
         // Два одновременно пришедших POST должны проверить фазу и изменить индекс атомарно.
         synchronized (interviewSession) {
-            if (!canApplyFlashcardGrade(interviewSession)
-                    || !Long.valueOf(questionId).equals(interviewSession.currentQuestionId())) {
+            if (!matchesFlashcard(interviewSession, questionId, presentationId, FlashcardPhase.REVEALED)) {
                 return false;
             }
-            submitFlashcardGrade(questionId, grade);
-            interviewSession.registerAnswer(FlashcardGrade.isCorrect(grade), topicOf(questionId));
+            boolean correct = FlashcardGrade.isCorrect(grade);
+            var question = facade.submitFlashcardGrade(questionId, correct, FlashcardGrade.toSm2Grade(grade), presentationId);
+            if (question.isEmpty()) return false;
+            interviewSession.registerAnswer(correct, question.get().topic());
             interviewSession.resetFlashcardPhase();
             return true;
         }
@@ -143,30 +130,8 @@ public class SessionFlowService {
                 && interviewSession.getStudyPhase() == StudyPhase.LEARN;
     }
 
-    private boolean canRevealFlashcard(InterviewSession interviewSession) {
-        return interviewSession != null
-                && interviewSession.isFlashcardMode()
-                && interviewSession.getFlashcardPhase() == com.cheatsheet.quiz.domain.FlashcardPhase.QUESTION;
-    }
-
-    private boolean canApplyFlashcardGrade(InterviewSession interviewSession) {
-        return interviewSession.isFlashcardMode()
-                && !interviewSession.isFinished()
-                && interviewSession.getFlashcardPhase() == com.cheatsheet.quiz.domain.FlashcardPhase.REVEALED;
-    }
-
-    private void submitFlashcardGrade(long questionId, int grade) {
-        facade.submitFlashcardGrade(questionId, FlashcardGrade.isCorrect(grade), FlashcardGrade.toSm2Grade(grade));
-    }
-
-    /**
-     * Тема вопроса для записи в сессию. Не нашли вопрос — пишем {@code null}: запись
-     * об ответе всё равно нужна счётчикам и журналу, а разбор по темам просто не
-     * увидит эту строку. Терять ответ из-за пропавшей темы нельзя.
-     */
-    private String topicOf(long questionId) {
-        return facade.questionById(questionId)
-                .map(question -> question.question().topic())
-                .orElse(null);
+    private boolean matchesFlashcard(InterviewSession session, long questionId, String presentationId, FlashcardPhase phase) {
+        return session.isFlashcardMode() && session.getFlashcardPhase() == phase
+                && session.isCurrentPresentation(questionId, presentationId);
     }
 }

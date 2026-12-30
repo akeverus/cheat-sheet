@@ -4,7 +4,7 @@ import com.cheatsheet.quiz.TestQuestionBuilder;
 import com.cheatsheet.quiz.api.mapper.view.SessionLog;
 import com.cheatsheet.quiz.config.app.AppProperties;
 import com.cheatsheet.quiz.domain.InterviewMode;
-import com.cheatsheet.quiz.domain.InterviewQuestion;
+import com.cheatsheet.quiz.domain.FlashcardGrade;
 import com.cheatsheet.quiz.domain.InterviewSession;
 import com.cheatsheet.quiz.feature.interview.service.facade.InterviewFacade;
 import org.junit.jupiter.api.Test;
@@ -44,7 +44,7 @@ import static org.mockito.Mockito.lenient;
  *   <li>оценка увеличивает счётчики сессии и пишет запись в историю;</li>
  *   <li>верность берётся из той же таблицы, что и SM-2-оценка;</li>
  *   <li>тема попадает в запись — на ней держится разбор по темам в итогах;</li>
- *   <li>пропавший вопрос не отменяет запись об ответе.</li>
+ *   <li>отсутствие темы не отменяет запись об ответе.</li>
  * </ol>
  */
 @ExtendWith(MockitoExtension.class)
@@ -67,11 +67,14 @@ class RecallSessionRecordingTest {
         return new InterviewSession(mode, List.of(10L, 11L, 12L), null, null, null, null, Instant.now());
     }
 
-    private void questionExists(long id, String topic) {
-        lenient().when(facade.questionById(id)).thenReturn(Optional.of(InterviewQuestion.builder()
-                .question(TestQuestionBuilder.aQuestion().withId(id).withTopic(topic).build())
-                .options(List.of())
-                .build()));
+    private void grade(InterviewSession session, long questionId, int button, String topic) {
+        session.markQuestionServed(100L);
+        String id = session.currentQuestionKey();
+        var question = TestQuestionBuilder.aQuestion().withId(questionId).withTopic(topic).build();
+        lenient().when(facade.submitFlashcardGrade(questionId, FlashcardGrade.isCorrect(button),
+                FlashcardGrade.toSm2Grade(button), id)).thenReturn(Optional.of(question));
+        assertThat(flow.applyFlashcardReveal(session, questionId, id)).isTrue();
+        assertThat(flow.applyFlashcardGrade(session, questionId, id, button)).isTrue();
     }
 
     @Test
@@ -81,13 +84,8 @@ class RecallSessionRecordingTest {
                 continue;
             }
             InterviewSession session = recallSession(mode);
-            questionExists(10L, "java/collections-interview.md");
-            questionExists(11L, "spring/di-interview.md");
-
-            assertThat(flow.applyFlashcardReveal(session)).isTrue();
-            assertThat(flow.applyFlashcardGrade(session, 10L, 4)).isTrue();
-            assertThat(flow.applyFlashcardReveal(session)).isTrue();
-            assertThat(flow.applyFlashcardGrade(session, 11L, 1)).isTrue();
+            grade(session, 10L, 4, "java/collections-interview.md");
+            grade(session, 11L, 1, "spring/di-interview.md");
 
             assertThat(session.getIndex()).as("сессия продвигается, как и раньше: " + mode).isEqualTo(2);
             assertThat(session.getCorrect()).as("оценка «отлично» — верный ответ: " + mode).isEqualTo(1);
@@ -103,12 +101,9 @@ class RecallSessionRecordingTest {
     }
 
     @Test
-    void aMissingQuestionDoesNotCancelTheAnswer() {
+    void aMissingTopicDoesNotCancelTheAnswer() {
         InterviewSession session = recallSession(InterviewMode.INTERVIEW);
-        lenient().when(facade.questionById(10L)).thenReturn(Optional.empty());
-
-        assertThat(flow.applyFlashcardReveal(session)).isTrue();
-        assertThat(flow.applyFlashcardGrade(session, 10L, 3)).isTrue();
+        grade(session, 10L, 3, null);
 
         assertThat(session.getAnswerHistory()).hasSize(1);
         assertThat(session.getAnswerHistory().get(0).topic())

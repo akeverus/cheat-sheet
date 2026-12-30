@@ -92,7 +92,7 @@ class PauseServiceTest {
     }
 
     @Test
-    void resumeDeserializesRoundTripsStateAndClears() {
+    void resumeRestoresStateWithoutClearingANewerPause() {
         // Сериализуем реальную сессию через pause и перехватываем блоб.
         InterviewSession original = sessionWithOneAnswered();
         service.pause(original);
@@ -100,7 +100,7 @@ class PauseServiceTest {
         verify(repository).save(blobCaptor.capture(), any(), any(), anyInt(), anyInt(), any());
         byte[] blob = blobCaptor.getValue();
 
-        when(repository.findBlob()).thenReturn(Optional.of(blob));
+        when(repository.takeBlob()).thenReturn(Optional.of(blob));
 
         Optional<InterviewSession> resumed = service.resume();
 
@@ -112,7 +112,8 @@ class PauseServiceTest {
         assertThat(session.getIndex()).isEqualTo(1);
         assertThat(session.getCorrect()).isEqualTo(1);
         assertThat(session.getAnswerHistory()).hasSize(1);
-        verify(repository).clear(); // одноразовое потребление
+        verify(repository).takeBlob();
+        verify(repository, never()).clear();
     }
 
     @Test
@@ -122,7 +123,7 @@ class PauseServiceTest {
         service.pause(original);
         ArgumentCaptor<byte[]> blob = ArgumentCaptor.forClass(byte[].class);
         verify(repository).save(blob.capture(), any(), any(), anyInt(), anyInt(), any());
-        when(repository.findBlob()).thenReturn(Optional.of(blob.getValue()));
+        when(repository.takeBlob()).thenReturn(Optional.of(blob.getValue()));
 
         InterviewSession resumed = service.resume().orElseThrow();
 
@@ -138,7 +139,7 @@ class PauseServiceTest {
         try (var input = getClass().getResourceAsStream("/legacy-interview-session.base64")) {
             encoded = input.readAllBytes();
         }
-        when(repository.findBlob()).thenReturn(Optional.of(
+        when(repository.takeBlob()).thenReturn(Optional.of(
                 java.util.Base64.getMimeDecoder().decode(encoded)));
 
         InterviewSession resumed = service.resume().orElseThrow();
@@ -163,7 +164,7 @@ class PauseServiceTest {
         service.pause(original);
         var blob = ArgumentCaptor.forClass(byte[].class);
         verify(repository).save(blob.capture(), any(), any(), anyInt(), anyInt(), any());
-        when(repository.findBlob()).thenReturn(Optional.of(blob.getValue()));
+        when(repository.takeBlob()).thenReturn(Optional.of(blob.getValue()));
         return service.resume().orElseThrow();
     }
 
@@ -202,7 +203,7 @@ class PauseServiceTest {
 
     @Test
     void resumeReturnsEmptyAndDoesNotClearWhenNoPause() {
-        when(repository.findBlob()).thenReturn(Optional.empty());
+        when(repository.takeBlob()).thenReturn(Optional.empty());
 
         assertThat(service.resume()).isEmpty();
 
@@ -211,11 +212,12 @@ class PauseServiceTest {
 
     @Test
     void resumeDiscardsCorruptBlob() {
-        when(repository.findBlob()).thenReturn(Optional.of(new byte[]{1, 2, 3, 4})); // не Java-объект
+        when(repository.takeBlob()).thenReturn(Optional.of(new byte[]{1, 2, 3, 4})); // не Java-объект
 
         assertThat(service.resume()).isEmpty();
 
-        verify(repository).clear(); // битый блоб отбрасывается
+        verify(repository).takeBlob();
+        verify(repository, never()).clear();
     }
 
     @Test
@@ -225,11 +227,12 @@ class PauseServiceTest {
         Map<String, String> notASession = new HashMap<>();
         notASession.put("gadget", "payload");
         byte[] hostileBlob = serializeRaw(notASession);
-        when(repository.findBlob()).thenReturn(Optional.of(hostileBlob));
+        when(repository.takeBlob()).thenReturn(Optional.of(hostileBlob));
 
         assertThat(service.resume()).isEmpty(); // класс отклонён → десериализация вернула null
 
-        verify(repository).clear(); // отклонённый блоб отбрасывается
+        verify(repository).takeBlob();
+        verify(repository, never()).clear();
     }
 
     private static byte[] serializeRaw(Object object) throws Exception {

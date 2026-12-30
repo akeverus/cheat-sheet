@@ -25,10 +25,15 @@ public class ReviewStateRepository {
     JdbcTemplate jdbcTemplate;
 
     public Optional<ReviewState> findByQuestionId(long questionId) {
-        List<ReviewState> items = jdbcTemplate.query(
+        return findScheduleByQuestionId(questionId).map(ReviewSchedule::state);
+    }
+
+    /** Срок и начало интервала должны относиться к одной версии строки даже при параллельном ответе. */
+    public Optional<ReviewSchedule> findScheduleByQuestionId(long questionId) {
+        List<ReviewSchedule> items = jdbcTemplate.query(
                 "SELECT question_id, repetitions, interval_days, ease_factor, next_review_at, last_result, " +
-                        "correct_count, wrong_count FROM review_state WHERE question_id = ? AND owner_key = ?",
-                (rs, rowNum) -> new ReviewState(
+                        "correct_count, wrong_count, last_reviewed_at FROM review_state WHERE question_id = ? AND owner_key = ?",
+                (rs, rowNum) -> new ReviewSchedule(new ReviewState(
                         rs.getLong("question_id"),
                         rs.getInt("repetitions"),
                         rs.getInt("interval_days"),
@@ -37,12 +42,14 @@ public class ReviewStateRepository {
                         ReviewResult.fromString(rs.getString("last_result")),
                         rs.getInt("correct_count"),
                         rs.getInt("wrong_count")
-                ),
+                ), getNullableLong(rs, "last_reviewed_at")),
                 questionId,
                 OwnerContext.current()
         );
         return items.stream().findFirst();
     }
+
+    public record ReviewSchedule(ReviewState state, Long lastReviewedAt) {}
 
     /**
      * Сохраняет состояние SM-2 — <b>upsert</b>, а не UPDATE.

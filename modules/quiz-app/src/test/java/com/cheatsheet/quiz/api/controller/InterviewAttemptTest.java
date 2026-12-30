@@ -283,12 +283,13 @@ class InterviewAttemptTest {
 
     @Test
     void presentationSurvivesPauseButCannotBeOmittedOrReusedFromAnotherHttpSession() throws Exception {
-        start(1L);
+        var active = start(1L);
         String shown = showQuestion();
-        mvc.perform(post("/pause").session(http)).andExpect(status().is3xxRedirection());
+        mvc.perform(post("/pause").session(http).param("interviewId", active.interviewId()))
+                .andExpect(status().is3xxRedirection());
         var blob = ArgumentCaptor.forClass(byte[].class);
         verify(paused).save(blob.capture(), eq(InterviewMode.MARATHON), eq("java"), eq(1), eq(0), any());
-        when(paused.findBlob()).thenReturn(Optional.of(blob.getValue()));
+        when(paused.takeBlob()).thenReturn(Optional.of(blob.getValue())).thenReturn(Optional.empty());
         mvc.perform(post("/resume").session(http)).andExpect(status().is3xxRedirection());
         assertThat(showQuestion()).isEqualTo(shown);
         mvc.perform(post("/answer").session(http).param("questionId", "1").param("optionId", "10"))
@@ -376,9 +377,10 @@ class InterviewAttemptTest {
 
     @Test
     void unconfirmedOldFormCannotAnswerTheSameQuestionInAnotherInterviewOrDuringPause() throws Exception {
-        start(1L);
+        var active = start(1L);
         String first = showQuestion();
-        mvc.perform(post("/pause").session(http)).andExpect(status().is3xxRedirection());
+        mvc.perform(post("/pause").session(http).param("interviewId", active.interviewId()))
+                .andExpect(status().is3xxRedirection());
         mvc.perform(answer(first, 10L)).andExpect(status().isConflict());
         var replacement = start(1L);
         assertThat(showQuestion()).isNotEqualTo(first);
@@ -426,7 +428,7 @@ class InterviewAttemptTest {
         pause.pause(original);
         var blob = ArgumentCaptor.forClass(byte[].class);
         verify(paused).save(blob.capture(), eq(InterviewMode.MARATHON), eq("java"), eq(2), eq(0), any());
-        when(paused.findBlob()).thenReturn(Optional.of(blob.getValue()));
+        when(paused.takeBlob()).thenReturn(Optional.of(blob.getValue())).thenReturn(Optional.empty());
 
         support.processSkip(1L, null, http);
         InterviewSession restored = pause.resume().orElseThrow();
@@ -490,10 +492,11 @@ class InterviewAttemptTest {
             assertThat(writing.await(5, SECONDS)).isTrue();
             var pause = executor.submit(() -> {
                 pausing.countDown();
-                mvc.perform(post("/pause").session(http)).andExpect(status().is3xxRedirection());
+                mvc.perform(post("/pause").session(http).param("interviewId", original.interviewId()))
+                        .andExpect(status().is3xxRedirection());
                 var blob = ArgumentCaptor.forClass(byte[].class);
                 verify(paused).save(blob.capture(), eq(InterviewMode.MARATHON), eq("java"), eq(2), eq(1), any());
-                when(paused.findBlob()).thenReturn(Optional.of(blob.getValue()));
+                when(paused.takeBlob()).thenReturn(Optional.of(blob.getValue())).thenReturn(Optional.empty());
                 mvc.perform(post("/resume").session(http)).andExpect(status().is3xxRedirection());
                 return support.getSession(http);
             });

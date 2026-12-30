@@ -93,6 +93,14 @@ class InterviewControllerTest {
                 .andReturn().getResponse().getContentAsString();
     }
 
+    private String sessionFormValue(MockHttpSession session, String action, String name) throws Exception {
+        String page = mockMvc.perform(get("/practice").session(session))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String value = Jsoup.parse(page).expectFirst("form[action='" + action + "'] input[name=" + name + "]").val();
+        assertThat(value).isNotBlank();
+        return value;
+    }
+
     private static String presentationId(String html) {
         return Jsoup.parse(html).expectFirst("input[name=presentationId]").val();
     }
@@ -902,7 +910,8 @@ class InterviewControllerTest {
                         .param("count", "1")
                         .param("topic", topic))
                 .andExpect(status().is3xxRedirection());
-        mockMvc.perform(post("/pause").with(csrf()).session(session))
+        mockMvc.perform(post("/pause").with(csrf()).session(session)
+                        .param("interviewId", sessionFormValue(session, "/pause", "interviewId")))
                 .andExpect(status().is3xxRedirection());
 
         String withBanner = mockMvc.perform(get("/practice").session(session))
@@ -1230,6 +1239,7 @@ class InterviewControllerTest {
                 .doesNotContain("Именно этот вопрос выбран для перехода после паузы");
 
         String location = mockMvc.perform(post("/pause").with(csrf()).session(session)
+                        .param("interviewId", Jsoup.parse(blocked).expectFirst(".intent-banner input[name=interviewId]").val())
                         .param("questionId", String.valueOf(targetId))
                         .param("redirect", "https://invalid.example/"))
                 .andExpect(status().is3xxRedirection())
@@ -1249,16 +1259,19 @@ class InterviewControllerTest {
                         .param("topic", "interview-controller-fixture"))
                 .andExpect(status().is3xxRedirection());
         mockMvc.perform(post("/flashcard-reveal").with(csrf()).session(session)
+                        .param("presentationId", sessionFormValue(session, "/flashcard-reveal", "presentationId"))
                         .param("questionId", String.valueOf(fixtureQuestionId)))
                 .andExpect(redirectedUrl("/practice"));
         mockMvc.perform(post("/flashcard-grade").with(csrf()).session(session)
+                        .param("presentationId", sessionFormValue(session, "/flashcard-grade", "presentationId"))
                         .param("questionId", String.valueOf(fixtureQuestionId)).param("grade", "3"))
                 .andExpect(redirectedUrl("/practice"));
         String completed = mockMvc.perform(get("/practice").session(session))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         assertThat(completed).contains("Сессия завершена", "empty-action-summary", "Посмотреть итоги")
                 .doesNotContain("Сейчас нет вопросов", "empty-action-retry", "Обновить флешкарты");
-        mockMvc.perform(post("/finish").with(csrf()).session(session))
+        mockMvc.perform(post("/finish").with(csrf()).session(session)
+                        .param("interviewId", Jsoup.parse(completed).expectFirst("form[action='/finish'] input[name=interviewId]").val()))
                 .andExpect(redirectedUrl("/session-summary"));
         mockMvc.perform(get("/session-summary").session(session)).andExpect(status().isOk());
     }
@@ -1276,6 +1289,7 @@ class InterviewControllerTest {
                 .andExpect(status().is3xxRedirection());
 
         String location = mockMvc.perform(post("/pause")
+                        .param("interviewId", sessionFormValue(session, "/pause", "interviewId"))
                         .with(csrf())
                         .session(session)
                         .param("weakTopics", "true")
@@ -1295,6 +1309,7 @@ class InterviewControllerTest {
                         .param("topic", "interview-controller-fixture"))
                 .andExpect(status().is3xxRedirection());
         String plainLocation = mockMvc.perform(post("/pause")
+                        .param("interviewId", sessionFormValue(session, "/pause", "interviewId"))
                         .with(csrf())
                         .session(session))
                 .andExpect(status().is3xxRedirection())

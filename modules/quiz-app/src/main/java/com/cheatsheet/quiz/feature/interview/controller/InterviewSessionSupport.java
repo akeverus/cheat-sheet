@@ -31,6 +31,8 @@ import java.time.Clock;
 import java.util.Objects;
 import java.util.Optional;
 
+import static com.cheatsheet.quiz.feature.interview.service.review.AttemptRecorder.attemptKey;
+
 /**
  * Общая логика работы с HTTP-сессией интервью, используемая обоими контроллерами
  * (API и MVC) для устранения дублирования.
@@ -127,12 +129,6 @@ public class InterviewSessionSupport {
             if (active == null && id != null) httpSessionStateService.markFreeAnswer(session);
             return context;
         }
-    }
-
-    // Сохраняем ключ старых пропусков для пауз до обновления. Оба действия
-    // теперь конкурируют за одну запись, даже если HTTP-сеанс не успел сохраниться.
-    private static String attemptKey(String presentationId) {
-        return presentationId.startsWith("free-") ? presentationId : "skip-" + presentationId;
     }
 
     private void requireLegacyClient(HttpSession session, String clientAttemptId) {

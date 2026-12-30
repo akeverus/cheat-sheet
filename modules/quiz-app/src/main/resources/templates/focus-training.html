@@ -91,6 +91,7 @@
             </div>
         </div>
         <form method="post" th:action="@{/pause}" class="resume-banner-action">
+            <input type="hidden" name="interviewId" th:value="${interviewSession.interviewId()}">
             <input type="hidden" name="weakTopics" th:if="${bi.weakTopics() != null}" th:value="${bi.weakTopics()}">
             <input type="hidden" name="important" th:if="${bi.important() != null}" th:value="${bi.important()}">
             <input type="hidden" name="onlyWrong" th:if="${bi.onlyWrong() != null}" th:value="${bi.onlyWrong()}">
@@ -197,10 +198,12 @@
                              aria-label="Сессия — действия">Сессия</summary>
                     <div class="focus-session-more-menu" role="group" aria-label="Действия сессии">
                         <form method="post" th:action="@{/pause}" class="rail-pause">
+                            <input type="hidden" name="interviewId" th:value="${interviewSession.interviewId()}">
                             <button type="submit" class="focus-session-more-item btn secondary-btn rail-pause-btn"
                                     >Пауза</button>
                         </form>
                         <form id="finish-session" method="post" th:action="@{/finish}" class="rail-finish">
+                            <input type="hidden" name="interviewId" th:value="${interviewSession.interviewId()}">
                             <button type="submit"
                                     class="focus-session-more-item btn secondary-btn rail-finish-btn"
                                     data-confirm-title="Завершить сессию?"
@@ -607,6 +610,7 @@
                       th:data-recall-key="${presentationId}"
                       th:classappend="${codeChallengeMode} ? ' is-code' : ''">
                     <input type="hidden" name="questionId" th:value="${current.question.id}">
+                    <input type="hidden" name="presentationId" th:value="${presentationId}">
                     <!--/* Подпись отделена от поля (`for`), потому что между ними
                          встала поверхность письма: `<label>` принимает только
                          фразовый контент, и обёртка внутри него была бы невалидной
@@ -663,6 +667,7 @@
             <form method="post" th:action="@{/flashcard-reveal}"
                   th:if="${sessionRecallMode and !flashcardRevealed and !typedInputMode}">
                 <input type="hidden" name="questionId" th:value="${current.question.id}">
+                <input type="hidden" name="presentationId" th:value="${presentationId}">
                 <button type="submit" class="flashcard-reveal-btn primary-btn">Показать ответ</button>
             </form>
             <!--/* Раскрытие — серверная навигация (POST /flashcard-reveal → новый
@@ -690,6 +695,7 @@
                     <span class="flashcard-grade-label" id="flashcard-grade-label">Насколько уверенно ты ответил?</span>
                     <form method="post" th:action="@{/flashcard-grade}" class="d-contents">
                         <input type="hidden" name="questionId" th:value="${current.question.id}">
+                        <input type="hidden" name="presentationId" th:value="${presentationId}">
                         <button type="submit" name="grade" value="1" class="flashcard-grade-btn grade-1" aria-label="Оценка 1: Не помню">Не помню</button>
                         <button type="submit" name="grade" value="2" class="flashcard-grade-btn grade-2" aria-label="Оценка 2: Трудно">Трудно</button>
                         <button type="submit" name="grade" value="3" class="flashcard-grade-btn grade-3" aria-label="Оценка 3: Хорошо">Хорошо</button>
@@ -1120,6 +1126,7 @@
                  без этого пользователь, доехавший до пустого «Сессия завершена»,
                  упирался в тупик. d-contents — форма не ломает flex .empty-state-actions. */-->
             <form th:if="${finished}" method="post" th:action="@{/finish}" class="d-contents">
+                <input type="hidden" name="interviewId" th:value="${interviewSession.interviewId()}">
                 <button type="submit" class="btn next-btn empty-action-summary">Посмотреть итоги</button>
             </form>
             <!--/* «Фильтры пусты» (нет сессии, не review, AI в порядке): описание прямо

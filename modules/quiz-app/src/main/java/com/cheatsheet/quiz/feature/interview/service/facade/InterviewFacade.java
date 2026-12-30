@@ -58,8 +58,9 @@ public class InterviewFacade {
         return interviewService.startSession(mode, total, filter);
     }
 
-    public void submitFlashcardGrade(long questionId, boolean correct, int sm2Grade) {
-        interviewService.submitFlashcardGrade(questionId, correct, sm2Grade);
+    public Optional<Question> submitFlashcardGrade(long questionId, boolean correct, int sm2Grade,
+                                                   String presentationId) {
+        return interviewService.submitFlashcardGrade(questionId, correct, sm2Grade, presentationId);
     }
 
     public void updateConfidence(long questionId, int grade) {

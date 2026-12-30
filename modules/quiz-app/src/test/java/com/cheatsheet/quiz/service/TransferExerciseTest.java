@@ -2,6 +2,7 @@ package com.cheatsheet.quiz.service;
 
 import com.cheatsheet.quiz.TestQuestionBuilder;
 import com.cheatsheet.quiz.api.mapper.view.MvcModelAttributeMapper;
+import com.cheatsheet.quiz.config.app.AppProperties;
 import com.cheatsheet.quiz.domain.AnswerDisplayMode;
 import com.cheatsheet.quiz.domain.AnswerOption;
 import com.cheatsheet.quiz.domain.AnswerResult;
@@ -22,7 +23,6 @@ import com.cheatsheet.quiz.feature.interview.service.topic.TopicCatalogService;
 import com.cheatsheet.quiz.feature.interview.usecase.AnswerApiService;
 import com.cheatsheet.quiz.feature.interview.usecase.stats.LearningMetricsService;
 import com.cheatsheet.quiz.persistence.QuestionRepository;
-import com.cheatsheet.quiz.persistence.ReviewStateRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.jsoup.Jsoup;
 import org.junit.jupiter.api.Test;
@@ -122,9 +122,10 @@ class TransferExerciseTest {
         var metrics = mock(LearningMetricsService.class);
         when(metrics.compute()).thenReturn(LearningMetrics.EMPTY);
         var service = new AnswerPageService(facade, mock(QuestionRepository.class), topics,
-                mock(ReviewStateRepository.class), metrics, xp, mock(BookmarkService.class));
+                metrics, xp, mock(BookmarkService.class));
         var model = new ExtendedModelMap();
-        new MvcModelAttributeMapper(null, null, topics).applyAnswerPageState(model, service.build(result, filter, null));
+        new MvcModelAttributeMapper(new AppProperties(), null, topics)
+                .applyAnswerPageState(model, service.build(result, filter, null));
         return model;
     }
 

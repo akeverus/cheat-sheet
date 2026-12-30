@@ -438,6 +438,7 @@ public class MvcModelAttributeMapper {
         model.addAttribute("relatedQuestions", state.relatedQuestions());
         model.addAttribute("aiEnabled", false);
         model.addAttribute("reviewState", state.reviewState());
+        model.addAttribute("showSm2Details", !appProperties.getScheduling().isFsrs());
         model.addAttribute("xpAwarded", state.xpAwarded());
         model.addAttribute("nextReviewText",
                 AnswerCopy.nextReview(state.reviewState() != null ? state.reviewState().intervalDays() : 0));

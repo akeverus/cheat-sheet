@@ -22,6 +22,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
+import java.time.Duration;
+import java.util.Optional;
 
 /**
  * Сервис обновления состояния повторений и сигналов мастерства.
@@ -148,18 +150,23 @@ public class ReviewService {
         };
     }
 
-    /**
-     * Текущее (персистентное) состояние повторений вопроса — БЕЗ изменений.
-     * Используется для идемпотентного повтора ответа (FLOW-02): при устаревшем
-     * дублирующем POST нужно вернуть уже сохранённое состояние, не применяя SM-2
-     * повторно. Если состояния ещё нет — дефолтное начальное (как в applyAnswer).
-     *
-     * @param questionId id вопроса
-     * @return сохранённое или начальное состояние повторений (не записывается)
-     */
+    /** Расписание для разбора пропуска или повтора запроса без повторного начисления. */
     @Transactional(readOnly = true)
     public ReviewState currentState(long questionId) {
-        return loadState(questionId);
+        if (!appProperties.getScheduling().isFsrs()) {
+            return loadState(questionId);
+        }
+        return reviewStateRepository.findScheduleByQuestionId(questionId)
+                .map(schedule -> {
+                    ReviewState state = schedule.state();
+                    if (schedule.lastReviewedAt() == null || state.lastResult() == ReviewResult.RESET) {
+                        return state;
+                    }
+                    // interval_days сохраняет прогресс SM-2. FSRS назначает целое число суток.
+                    long seconds = state.nextReviewAt() - schedule.lastReviewedAt();
+                    return state.withIntervalDays(Math.toIntExact(Duration.ofSeconds(seconds).toDays()));
+                })
+                .orElseGet(() -> ReviewDefaults.initialState(questionId, clock.instant().getEpochSecond()));
     }
 
     private ReviewState loadState(long questionId) {
@@ -197,9 +204,16 @@ public class ReviewService {
      * @param questionId id вопроса
      * @param correct корректность ответа
      * @param sm2Grade оценка для SM-2 (1..5)
+     * @param presentationId ключ текущего показа
+     * @return вопрос, по которому записана оценка, или пустой результат при повторе
      */
     @Transactional
-    public void submitFlashcardGrade(long questionId, boolean correct, int sm2Grade) {
+    public Optional<Question> submitFlashcardGrade(long questionId, boolean correct, int sm2Grade,
+                                                   String presentationId) {
+        String key = AttemptRecorder.attemptKey(presentationId);
+        if (!attemptRecorder.tryClaimIdempotencyKey(key)) {
+            return Optional.empty();
+        }
         Question question = questionRepository.findById(questionId)
                 .orElseThrow(() -> new QuestionNotFoundException("Вопрос не найден: id=" + questionId));
         if (appProperties.getScheduling().isFsrs()) {
@@ -222,7 +236,7 @@ public class ReviewService {
                     .wrongCount(current.wrongCount())
                     .build());
         }
-        attemptRecorder.record(questionId, AttemptOutcome.SELF_ASSESSED, sm2Grade, null, null, null, null);
+        attemptRecorder.record(questionId, AttemptOutcome.SELF_ASSESSED, sm2Grade, null, null, null, key);
 
         try {
             eventPublisher.publishEvent(new AnswerEvent(
@@ -233,5 +247,6 @@ public class ReviewService {
         } catch (Exception e) {
             log.warn("Не удалось опубликовать AnswerEvent для flashcard вопроса id={}: {}", questionId, e.getMessage());
         }
+        return Optional.of(question);
     }
 }

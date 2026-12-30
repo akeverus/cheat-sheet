@@ -27,8 +27,8 @@ import java.util.Set;
  * Java-сериализацией {@link InterviewSession} — тем же механизмом, которым объект
  * уже персистится в HTTP-сессию, поэтому доменная модель не меняется.</p>
  *
- * <p>Приложение single-user → одновременно не более одной паузы (см.
- * {@link PausedSessionRepository}). Повторная пауза перезаписывает предыдущую.</p>
+ * <p>У каждого владельца одна пауза на все HTTP-сессии.
+ * Повторная пауза перезаписывает предыдущую.</p>
  */
 @Service
 @Slf4j
@@ -116,18 +116,11 @@ public class PauseService {
     }
 
     /**
-     * Возобновляет приостановленную сессию: десериализует её и УДАЛЯЕТ из БД
-     * (одноразовое потребление). Возвращает пусто, если паузы нет или блоб
-     * несовместим (тогда битый блоб тоже удаляется).
+     * Забирает паузу однократно. Если паузы нет или данные несовместимы,
+     * возвращает пустой результат.
      */
     public Optional<InterviewSession> resume() {
-        Optional<byte[]> blob = pausedSessionRepository.findBlob();
-        if (blob.isEmpty()) {
-            return Optional.empty();
-        }
-        InterviewSession session = deserialize(blob.get());
-        pausedSessionRepository.clear();
-        return Optional.ofNullable(session);
+        return pausedSessionRepository.takeBlob().map(this::deserialize);
     }
 
     /**
@@ -166,8 +159,7 @@ public class PauseService {
             Object read = ois.readObject();
             return read instanceof InterviewSession session ? session : null;
         } catch (IOException | ClassNotFoundException e) {
-            // Сюда же попадает InvalidClassException от отклонённого фильтром класса —
-            // подменённый/несовместимый блоб безопасно отбрасывается (resume его удалит).
+            // Фильтр отклоняет недопустимые классы через InvalidClassException.
             log.warn("Не удалось десериализовать приостановленную сессию (несовместимый формат?): {}", e.getMessage());
             return null;
         }

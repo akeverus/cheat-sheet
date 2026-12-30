@@ -1,5 +1,6 @@
 package com.cheatsheet.quiz.service;
 
+import com.cheatsheet.quiz.TestQuestionBuilder;
 import com.cheatsheet.quiz.config.app.AppProperties;
 import com.cheatsheet.quiz.domain.FlashcardPhase;
 import com.cheatsheet.quiz.domain.InterviewFilter;
@@ -22,12 +23,8 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.anyBoolean;
-import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -112,67 +109,55 @@ class SessionFlowServiceTest {
 
     @Test
     void applyFlashcardGradeReturnsFalseForNonFlashcardSession() {
-        InterviewSession session = new InterviewSession(InterviewMode.STUDY, List.of(1L), "java", "backend", false, false, false, true);
-
-        boolean updated = service.applyFlashcardGrade(session, 1L, 5);
-
-        assertThat(updated).isFalse();
+        var session = new InterviewSession(InterviewMode.STUDY, List.of(1L), "java", false, false, false);
+        session.markQuestionServed(100L);
+        assertThat(service.applyFlashcardReveal(session, 1L, session.currentQuestionKey())).isFalse();
+        assertThat(service.applyFlashcardGrade(session, 1L, session.currentQuestionKey(), 5)).isFalse();
     }
 
     @Test
-    void applyFlashcardGradeUpdatesFlashcardSession() {
-        InterviewSession session = new InterviewSession(InterviewMode.FLASHCARD, List.of(1L), "java", "backend", false, false, false, true);
-        service.applyFlashcardReveal(session);
-
-        boolean updated = service.applyFlashcardGrade(session, 1L, 5);
-
-        assertThat(updated).isTrue();
-        verify(facade).submitFlashcardGrade(eq(1L), anyBoolean(), anyInt());
-        assertThat(session.getIndex()).isEqualTo(1);
-    }
-
-    @Test
-    void gradeRequiresRevealedCurrentQuestionAndDoesNotReplay() {
-        InterviewSession session = new InterviewSession(InterviewMode.CODE_CHALLENGE,
-                List.of(1L, 2L), "java", "backend", false, false, false, true);
-        assertThat(service.applyFlashcardGrade(session, 1L, 3)).isFalse();
-        service.applyFlashcardReveal(session);
-        assertThat(service.applyFlashcardGrade(session, 2L, 3)).isFalse();
+    void gradeRequiresRevealedCurrentPresentationAndDoesNotReplay() {
+        var session = new InterviewSession(InterviewMode.CODE_CHALLENGE, List.of(1L, 1L), "java", false, false, false);
+        String first = session.currentQuestionKey();
+        assertThat(service.applyFlashcardReveal(session, 1L, first)).isFalse();
+        session.markQuestionServed(100L);
+        assertThat(service.applyFlashcardGrade(session, 1L, first, 3)).isFalse();
+        assertThat(service.applyFlashcardReveal(session, 2L, first)).isFalse();
+        assertThat(service.applyFlashcardReveal(session, 1L, first)).isTrue();
+        assertThat(service.applyFlashcardReveal(session, 1L, first)).isFalse();
+        assertThat(service.applyFlashcardGrade(session, 2L, first, 3)).isFalse();
         assertThat(session.getIndex()).isZero();
-        assertThat(service.applyFlashcardGrade(session, 1L, 3)).isTrue();
-        assertThat(service.applyFlashcardGrade(session, 1L, 3)).isFalse();
-        service.applyFlashcardReveal(session);
-        assertThat(service.applyFlashcardGrade(session, 1L, 3)).isFalse();
-        assertThat(session.getIndex()).isEqualTo(1);
-        verify(facade, times(1)).submitFlashcardGrade(eq(1L), anyBoolean(), anyInt());
-        verify(facade, never()).submitFlashcardGrade(eq(2L), anyBoolean(), anyInt());
-    }
 
-    @Test
-    void applyFlashcardRevealAndGradeWorksForTypedRecall() {
-        InterviewSession session = new InterviewSession(
-                InterviewMode.TYPED_RECALL, List.of(1L, 2L), "java", "backend", false, false, false, true);
+        when(facade.submitFlashcardGrade(1L, true, 4, first)).thenReturn(Optional.of(
+                TestQuestionBuilder.aQuestion().withId(1L).withTopic("java").build()));
+        assertThat(service.applyFlashcardGrade(session, 1L, first, 3)).isTrue();
+        assertThat(service.applyFlashcardGrade(session, 1L, first, 3)).isFalse();
         assertThat(session.getFlashcardPhase()).isEqualTo(FlashcardPhase.QUESTION);
+        assertThat(session.getAnswerHistory().get(0).topic()).isEqualTo("java");
 
-        assertThat(service.applyFlashcardReveal(session)).isTrue();
+        session.markQuestionServed(200L);
+        String second = session.currentQuestionKey();
+        assertThat(service.applyFlashcardReveal(session, 1L, first)).isFalse();
+        assertThat(service.applyFlashcardReveal(session, 1L, second)).isTrue();
+        assertThat(service.applyFlashcardGrade(session, 1L, first, 3)).isFalse();
         assertThat(session.getFlashcardPhase()).isEqualTo(FlashcardPhase.REVEALED);
-
-        assertThat(service.applyFlashcardGrade(session, 1L, 3)).isTrue();
-        verify(facade).submitFlashcardGrade(eq(1L), anyBoolean(), anyInt());
-        assertThat(session.getIndex()).isEqualTo(1);
-        assertThat(session.getFlashcardPhase()).isEqualTo(FlashcardPhase.QUESTION);
+        assertThat(session.getIndex()).isOne();
+        verify(facade).submitFlashcardGrade(1L, true, 4, first);
+        verifyNoMoreInteractions(facade);
     }
 
     @Test
-    void applyFlashcardRevealReturnsFalseWhenPhaseAlreadyRevealed() {
-        InterviewSession session = new InterviewSession(InterviewMode.FLASHCARD, List.of(1L), "java", "backend", false, false, false, true);
-        assertThat(session.getFlashcardPhase()).isEqualTo(FlashcardPhase.QUESTION);
+    void alreadyRecordedGradeDoesNotAdvanceARestoredSnapshot() {
+        var session = new InterviewSession(InterviewMode.FLASHCARD, List.of(1L), "java", false, false, false);
+        session.markQuestionServed(100L);
+        String id = session.currentQuestionKey();
+        assertThat(service.applyFlashcardReveal(session, 1L, id)).isTrue();
+        when(facade.submitFlashcardGrade(1L, true, 5, id)).thenReturn(Optional.empty());
 
-        boolean firstReveal = service.applyFlashcardReveal(session);
-        boolean secondReveal = service.applyFlashcardReveal(session);
-
-        assertThat(firstReveal).isTrue();
-        assertThat(secondReveal).isFalse();
+        assertThat(service.applyFlashcardGrade(session, 1L, id, 4)).isFalse();
+        assertThat(session.getIndex()).isZero();
+        assertThat(session.getFlashcardPhase()).isEqualTo(FlashcardPhase.REVEALED);
+        assertThat(session.getAnswerHistory()).isEmpty();
     }
 
     @Test

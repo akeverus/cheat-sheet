@@ -269,6 +269,7 @@
                                  и переименовывает CTA в «Начать тренировку» при TRAINING. */-->
                         </form>
                         <form method="post" th:action="@{/finish}" class="d-inline" th:if="${interviewSession != null}">
+                            <input type="hidden" name="interviewId" th:value="${interviewSession.interviewId()}">
                             <button type="submit" class="btn-finish-small"
                                     data-confirm-title="Завершить сессию?"
                                     data-confirm="Прогресс сохранится в итогах. Завершить сессию сейчас?">Завершить сессию</button>

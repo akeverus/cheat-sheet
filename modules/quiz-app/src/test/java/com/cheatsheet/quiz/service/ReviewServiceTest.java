@@ -35,6 +35,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
@@ -132,6 +133,46 @@ class ReviewServiceTest {
         assertThat(display.intervalDays()).isEqualTo(4);
     }
 
+    @ParameterizedTest
+    @CsvSource({"CORRECT, GOOD, 0, 4", "UNKNOWN, AGAIN, 17, 1"})
+    void fsrsReplayAndUnknownUseScheduledDaysWithoutRescheduling(
+            ReviewResult outcome, FsrsRating rating, int sm2Days, int expectedDays) {
+        useFsrsAlgorithm();
+        var scheduled = new FsrsService().schedule(new FsrsState(22L, null, null, 0, null, null),
+                rating, 1_800_000_000L);
+        var stored = new ReviewState(22L, 0, sm2Days, 2.5, scheduled.nextReviewAt(), outcome, 1, 0);
+        when(reviewStateRepository.findScheduleByQuestionId(22L)).thenReturn(Optional.of(
+                new ReviewStateRepository.ReviewSchedule(stored, scheduled.lastReviewedAt())));
+
+        assertThat(reviewService.currentState(22L)).isEqualTo(stored.withIntervalDays(expectedDays));
+        verifyNoInteractions(fsrsService, spacedRepetitionService, userTopicStatsRepository, eventPublisher);
+        verify(reviewStateRepository, never()).updateFsrs(any(), anyLong(), any(), anyInt(), anyInt());
+        verify(reviewStateRepository, never()).update(any());
+    }
+
+    @Test
+    void fsrsKeepsTheExistingScheduleBeforeFirstGradeAndAfterReset() {
+        useFsrsAlgorithm();
+        var before = new ReviewState(22L, 2, 6, 2.5, 1_800_000_000L, ReviewResult.CORRECT, 2, 0);
+        var reset = new ReviewState(23L, 0, 0, 2.5, 1_800_000_000L, ReviewResult.RESET, 0, 0);
+        when(reviewStateRepository.findScheduleByQuestionId(22L)).thenReturn(Optional.of(
+                new ReviewStateRepository.ReviewSchedule(before, null)));
+        when(reviewStateRepository.findScheduleByQuestionId(23L)).thenReturn(Optional.of(
+                new ReviewStateRepository.ReviewSchedule(reset, 1_799_654_400L)));
+
+        assertThat(reviewService.currentState(22L)).isEqualTo(before);
+        assertThat(reviewService.currentState(23L)).isEqualTo(reset);
+    }
+
+    @Test
+    void sm2ReplayKeepsTheStoredInterval() {
+        var stored = new ReviewState(22L, 2, 6, 2.5, 1_800_000_000L, ReviewResult.CORRECT, 2, 0);
+        when(reviewStateRepository.findByQuestionId(22L)).thenReturn(Optional.of(stored));
+
+        assertThat(reviewService.currentState(22L)).isEqualTo(stored);
+        verify(reviewStateRepository, never()).findScheduleByQuestionId(anyLong());
+    }
+
     @Test
     void fsrsErrorLeavesPreviouslyMasteredSm2CounterUnchanged() {
         useFsrsAlgorithm();
@@ -218,14 +259,18 @@ class ReviewServiceTest {
         when(spacedRepetitionService.applyAnswer(any(ReviewState.class), eq(true), eq(5))).thenReturn(updated);
         when(questionRepository.findById(12L)).thenReturn(Optional.of(sampleQuestion(12L)));
 
-        reviewService.submitFlashcardGrade(12L, true, 5);
+        when(attemptRecorder.tryClaimIdempotencyKey("skip-card-1")).thenReturn(true, false);
+
+        assertThat(reviewService.submitFlashcardGrade(12L, true, 5, "card-1")).contains(sampleQuestion(12L));
+        assertThat(reviewService.submitFlashcardGrade(12L, false, 1, "card-1")).isEmpty();
+        verify(questionRepository).findById(12L);
 
         var saved = ArgumentCaptor.forClass(ReviewState.class);
         verify(reviewStateRepository).update(saved.capture());
         assertThat(saved.getValue().correctCount()).isZero();
         assertThat(saved.getValue().wrongCount()).isZero();
         assertThat(saved.getValue().lastResult()).isEqualTo(ReviewResult.SELF_ASSESSED);
-        verify(attemptRecorder).record(12L, AttemptOutcome.SELF_ASSESSED, 5, null, null, null, null);
+        verify(attemptRecorder).record(12L, AttemptOutcome.SELF_ASSESSED, 5, null, null, null, "skip-card-1");
         assertThat(saved.getValue().nextReviewAt()).isEqualTo(updated.nextReviewAt());
         verifyNoInteractions(userTopicStatsRepository, fsrsService);
         verify(eventPublisher).publishEvent(any(AnswerEvent.class));
@@ -245,12 +290,13 @@ class ReviewServiceTest {
                 .nextReviewAt(1_800_172_800L).lastReviewedAt(1_800_000_000L).build());
 
         int grade = FlashcardGrade.toSm2Grade(button);
-        reviewService.submitFlashcardGrade(22L, FlashcardGrade.isCorrect(button), grade);
+        when(attemptRecorder.tryClaimIdempotencyKey("skip-card-2")).thenReturn(true);
+        reviewService.submitFlashcardGrade(22L, FlashcardGrade.isCorrect(button), grade, "card-2");
 
         verify(reviewStateRepository).updateFsrs(
                 eq(new FsrsState(22L, 2.5, 6.0, 1, FsrsService.ALGO_VERSION, 1_800_000_000L)),
                 eq(1_800_172_800L), eq(ReviewResult.SELF_ASSESSED), eq(3), eq(1));
-        verify(attemptRecorder).record(22L, AttemptOutcome.SELF_ASSESSED, grade, null, null, null, null);
+        verify(attemptRecorder).record(22L, AttemptOutcome.SELF_ASSESSED, grade, null, null, null, "skip-card-2");
         verify(reviewStateRepository, never()).update(any());
         verifyNoInteractions(userTopicStatsRepository, spacedRepetitionService);
     }

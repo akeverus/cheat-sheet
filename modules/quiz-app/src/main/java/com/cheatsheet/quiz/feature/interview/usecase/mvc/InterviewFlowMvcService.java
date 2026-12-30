@@ -109,36 +109,29 @@ public class InterviewFlowMvcService {
         return updateSessionAndFocusRedirect(session, sessionFlowService::applyStudyConfirm);
     }
 
-    public String flashcardReveal(HttpSession session) {
-        return flashcardReveal(null, null, session);
-    }
-
-    public String flashcardReveal(Long questionId, String typedAnswer, HttpSession session) {
-        synchronized (WebUtils.getSessionMutex(session)) {
-            InterviewSession interviewSession = sessionSupport.getSession(session);
-            if (interviewSession == null) return navigationService.focusRedirect();
-            if (questionId != null && !questionId.equals(interviewSession.currentQuestionId())) {
-                return navigationService.focusRedirect();
-            }
-            boolean changed = sessionFlowService.applyFlashcardReveal(interviewSession);
+    public String flashcardReveal(long questionId, String presentationId, String typedAnswer, HttpSession session) {
+        return updateSessionAndFocusRedirect(session, interviewSession -> {
+            boolean changed = sessionFlowService.applyFlashcardReveal(interviewSession, questionId, presentationId);
             if (changed && typedAnswer != null && interviewSession.getMode().usesTypedInput()) {
                 httpSessionStateService.setRecallAnswer(session, interviewSession, typedAnswer);
             }
-            persistSessionIfChanged(session, interviewSession, changed);
-        }
-        return navigationService.focusRedirect();
+            return changed;
+        });
     }
 
-    public String flashcardGrade(long questionId, int grade, HttpSession session) {
+    public String flashcardGrade(long questionId, String presentationId, int grade, HttpSession session) {
         return updateSessionAndFocusRedirect(
                 session,
-                interviewSession -> sessionFlowService.applyFlashcardGrade(interviewSession, questionId, grade)
+                interviewSession -> sessionFlowService.applyFlashcardGrade(interviewSession, questionId, presentationId, grade)
         );
     }
 
-    public String finish(HttpSession session) {
+    public String finish(String interviewId, HttpSession session) {
         synchronized (WebUtils.getSessionMutex(session)) {
             InterviewSession interviewSession = sessionSupport.getSession(session);
+            if (interviewSession == null || !interviewSession.interviewId().equals(interviewId)) {
+                return navigationService.focusRedirect();
+            }
             persistSessionSummary(session, interviewSession);
             httpSessionStateService.clearRecallAnswer(session);
             httpSessionStateService.clearInterviewSession(session);
@@ -147,26 +140,20 @@ public class InterviewFlowMvcService {
     }
 
     /**
-     * Ставит активную сессию на паузу (FLOW-01): персистит её в БД и очищает
-     * HTTP-сессию. Пустую/завершённую сессию {@link PauseService} игнорирует.
-     */
-    public String pause(HttpSession session) {
-        return pause(session, null);
-    }
-
-    /**
      * Пауза с целью перехода (UXR-01, REF-024): развилка «отложить сессию и
      * тренировать фильтр» несёт параметры цели, и redirect ведёт на browse-URL
      * этой цели. Собирается из БЕЛОГО СПИСКА параметров — никаких raw-URL,
      * open-redirect невозможен. Без цели — прежний redirect на голый фокус.
      */
-    public String pause(HttpSession session, BrowseTarget target) {
+    public String pause(String interviewId, HttpSession session, BrowseTarget target) {
         synchronized (WebUtils.getSessionMutex(session)) {
             InterviewSession interviewSession = sessionSupport.getSession(session);
-            if (interviewSession != null && !interviewSession.isFinished()) {
-                pauseService.pause(interviewSession);
-                httpSessionStateService.clearInterviewSession(session);
+            if (interviewSession == null || interviewSession.isFinished()
+                    || !interviewSession.interviewId().equals(interviewId)) {
+                return navigationService.focusRedirect();
             }
+            pauseService.pause(interviewSession);
+            httpSessionStateService.clearInterviewSession(session);
         }
         if (target == null || target.isEmpty()) {
             return navigationService.focusRedirect();

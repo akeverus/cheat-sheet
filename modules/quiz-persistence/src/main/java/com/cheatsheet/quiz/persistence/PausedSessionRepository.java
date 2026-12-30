@@ -39,12 +39,15 @@ public class PausedSessionRepository {
                 owner, sessionBlob, mode.name(), topic, total, answered, ts);
     }
 
-    public Optional<byte[]> findBlob() {
-        List<byte[]> rows = jdbcTemplate.query(
-                "SELECT session_blob FROM paused_session WHERE owner_key = ?",
-                (rs, rowNum) -> rs.getBytes("session_blob"),
+    public Optional<byte[]> takeBlob() {
+        // После ожидания блокировки PostgreSQL повторно проверяет WHERE на обновлённой строке.
+        // В пределах одной команды ctid отличает исходную паузу от более позднего сохранения.
+        return jdbcTemplate.query("""
+                DELETE FROM paused_session
+                WHERE ctid = (SELECT ctid FROM paused_session WHERE owner_key = ?)
+                RETURNING session_blob
+                """, rs -> rs.next() ? Optional.of(rs.getBytes("session_blob")) : Optional.empty(),
                 OwnerContext.current());
-        return rows.isEmpty() ? Optional.empty() : Optional.ofNullable(rows.get(0));
     }
 
     public Optional<PausedSessionInfo> findInfo() {

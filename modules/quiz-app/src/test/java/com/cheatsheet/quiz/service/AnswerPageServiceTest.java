@@ -1,5 +1,8 @@
 package com.cheatsheet.quiz.service;
 
+import com.cheatsheet.quiz.api.mapper.view.MvcModelAttributeMapper;
+import com.cheatsheet.quiz.common.util.ModeUtils;
+import com.cheatsheet.quiz.config.app.AppProperties;
 import com.cheatsheet.quiz.domain.AnswerDisplayMode;
 import com.cheatsheet.quiz.domain.AnswerOption;
 import com.cheatsheet.quiz.domain.AnswerResult;
@@ -17,14 +20,21 @@ import com.cheatsheet.quiz.feature.interview.service.progress.BookmarkService;
 import com.cheatsheet.quiz.feature.interview.service.progress.ExperienceService;
 import com.cheatsheet.quiz.feature.interview.service.topic.TopicCatalogService;
 import com.cheatsheet.quiz.persistence.QuestionRepository;
-import com.cheatsheet.quiz.persistence.ReviewStateRepository;
+import org.jsoup.Jsoup;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.ui.ExtendedModelMap;
+import org.thymeleaf.context.Context;
+import org.thymeleaf.spring6.SpringTemplateEngine;
+import org.thymeleaf.templateresolver.ClassLoaderTemplateResolver;
 
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -40,8 +50,6 @@ class AnswerPageServiceTest {
     @Mock
     TopicCatalogService topicCatalogService;
     @Mock
-    ReviewStateRepository reviewStateRepository;
-    @Mock
     com.cheatsheet.quiz.feature.interview.usecase.stats.LearningMetricsService learningMetricsService;
 
     @Mock
@@ -53,12 +61,13 @@ class AnswerPageServiceTest {
     void setUp() {
         // ExperienceService — настоящий, а не мок: xpFor чистая и не трогает поля,
         // поэтому тест проверяет реальную формулу, а не заглушку.
-        service = new AnswerPageService(facade, questionRepository, topicCatalogService, reviewStateRepository,
+        service = new AnswerPageService(facade, questionRepository, topicCatalogService,
                 learningMetricsService, new ExperienceService(null, null, null, null), bookmarkService);
     }
 
-    @Test
-    void buildsAnswerStateWithTrainingModeWhenSessionMissing() {
+    @ParameterizedTest
+    @CsvSource({"fsrs, 4, через 4 дня", "sm2, 1, завтра"})
+    void buildsTrainingPageWithTheScheduleFromTheAnswer(String algorithm, int interval, String whenText) {
         Question question = Question.builder()
                 .id(1L)
                 .slug("slug")
@@ -80,7 +89,7 @@ class AnswerPageServiceTest {
         AnswerOption option = new AnswerOption(10L, 1L, "opt", true, 0, "OPENAI", null);
         AnswerResult result = new AnswerResult(
                 question, List.of(option), option, option, true,
-                new ReviewState(1L, 0, 1, 2.5, 0L, ReviewResult.NEW, 0, 0),
+                new ReviewState(1L, 1, interval, 2.5, 1_800_000_000L + interval * 86_400L, ReviewResult.CORRECT, 1, 0),
                 AnswerDisplayMode.FULL
         );
         InterviewFilter filter = new InterviewFilter("java", "backend", false, false, false, true);
@@ -104,5 +113,27 @@ class AnswerPageServiceTest {
         // Верный ответ на MEDIUM: 10 × 1.5. Страница обязана показать ровно ту же
         // величину, что листенер начислил на AnswerEvent.
         assertThat(state.xpAwarded()).isEqualTo(15L);
+        assertThat(state.reviewState()).isEqualTo(result.updatedState());
+
+        AppProperties properties = new AppProperties();
+        properties.getScheduling().setAlgorithm(algorithm);
+        var model = new ExtendedModelMap();
+        new MvcModelAttributeMapper(properties, new ModeUtils(), topicCatalogService).applyAnswerPageState(model, state);
+        var resolver = new ClassLoaderTemplateResolver();
+        resolver.setPrefix("templates/");
+        resolver.setSuffix(".html");
+        resolver.setCharacterEncoding("UTF-8");
+        var engine = new SpringTemplateEngine();
+        engine.setTemplateResolver(resolver);
+        var html = Jsoup.parse(engine.process("result",
+                Set.of("span[class='next-review-when']", "details[class='sm2-details']"),
+                new Context(Locale.ROOT, model.asMap())));
+        assertThat(html.select(".next-review-when").text()).isEqualTo(whenText);
+        assertThat(html.select(".sm2-grid").text()).contains("Интервал " + interval + " дн.", "Следующее повторение");
+        if (algorithm.equals("sm2")) {
+            assertThat(html.text()).contains("Повторений", "Коэффициент сложности");
+        } else {
+            assertThat(html.text()).doesNotContain("Повторений", "Коэффициент сложности");
+        }
     }
 }
