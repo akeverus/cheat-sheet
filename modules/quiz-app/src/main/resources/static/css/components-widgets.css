@@ -4,15 +4,12 @@
    Утилиты чтения и навигации (Bundle: back-to-top + копирование кода)
    =========================================================================== */
 
-/* Кнопка «наверх»: инжектит ui/shell.js на всех страницах. Круглая bordered-кнопка
-   в editorial-стиле (не material-FAB с заливкой). Скрыта по умолчанию, .is-visible
-   (JS, после ~1.5 экрана прокрутки) проявляет. z ниже модалок/оверлеев, выше
-   контента. Размер иконки внутри — в shell.css: спрайт тут пиксельный (.ui-icon),
-   а не монохромный Lucide (.ui-icon). */
+/* ui/shell.js показывает кнопку после полутора экранов прокрутки. */
 html[data-design] .back-to-top {
   position: fixed; right: var(--space-5); bottom: var(--space-5);
   z-index: var(--z-dropdown);
   width: 44px; height: 44px;
+  font-size: min(1.5rem, 32px); line-height: 1;
   display: inline-flex; align-items: center; justify-content: center;
   background: var(--color-bg-primary); color: var(--color-text-secondary);
   border: var(--rule-weight) solid var(--color-border-primary);
@@ -27,10 +24,14 @@ html[data-design] .back-to-top {
 }
 html[data-design] .back-to-top.is-visible { opacity: 1; visibility: visible; transform: translateY(0); }
 html[data-design] .back-to-top:hover { color: var(--color-accent-primary); border-color: var(--color-accent-primary); }
-/* Над fixed mobile-nav: иначе «наверх» попадает под таббар (live a11y: under-nav). */
+/* В узкой колонке нет свободного поля под плавающую кнопку.
+   Оставляем ей место в конце текста до прокрутки, чтобы страница не прыгала. */
 @media (max-width: 900px) {
   html[data-design] .back-to-top {
-    bottom: calc(var(--mobile-nav-height) + env(safe-area-inset-bottom, 0px) + var(--space-4));
+    position: static;
+    display: flex;
+    margin-inline: auto;
+    transform: none;
   }
 }
 

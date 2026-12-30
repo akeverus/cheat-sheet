@@ -1269,10 +1269,9 @@ html[data-design] .focus-page .empty-state { width: min(100%, var(--focus-measur
    Правило теперь одно: где висит навигация, там действие закреплено над ней. */
 @media (max-width: 900px) {
   html[data-design] .focus-page .flashcard-grade-buttons { grid-template-columns: 1fr 1fr; }
-  /* AJAX приземляет фокус на #result-feedback и явно скроллит его к start.
-     Без отступа sticky mobile-header закрывал первые 44px — ровно вердикт. */
+  /* Высоту шапки уже учитывает scroll-padding-top у документа. */
   html[data-design] .focus-page .result-feedback {
-    scroll-margin-top: calc(44px + var(--space-3));
+    scroll-margin-top: var(--space-3);
   }
   /* На мобиле главное действие — full-width (крупная цель тапа, явный primary).
      Спецификой добиваем #interview-submit (1,2,0) и .flashcard-reveal-btn (0,2,0):
@@ -1370,13 +1369,6 @@ html[data-design] .focus-page .empty-state { width: min(100%, var(--focus-measur
       [data-ui-fragment="training-actions"]:not(.is-answered)) .focus-training {
     padding-bottom: calc(var(--space-9) + var(--mobile-nav-height) + 5.5rem + env(safe-area-inset-bottom));
   }
-  /* Кнопка «наверх» (fixed, z-dropdown) не должна наезжать на панель — приподнимаем
-     её НАД панелью, пока фикс-сабмит активен. Панель теперь сидит над nav
-     (bottom = nav-height), поэтому клиренс кнопки считаем от высоты nav + панели. */
-  html[data-design] .focus-page:has(#interview-form
-      [data-ui-fragment="training-actions"]:not(.is-answered)) .back-to-top {
-    bottom: calc(var(--mobile-nav-height) + env(safe-area-inset-bottom, 0px) + var(--space-5) + 4.5rem);
-  }
 }
 
 /* На телефоне fixed-док перекрывал первый длинный вариант уже при начальной
@@ -1409,10 +1401,6 @@ html[data-design] .focus-page .empty-state { width: min(100%, var(--focus-measur
   html[data-design] .focus-page:has(#interview-form
       [data-ui-fragment="training-actions"]:not(.is-answered)) .focus-training {
     padding-bottom: calc(var(--space-8) + var(--mobile-nav-height) + env(safe-area-inset-bottom, 0px));
-  }
-  html[data-design] .focus-page:has(#interview-form
-      [data-ui-fragment="training-actions"]:not(.is-answered)) .back-to-top {
-    bottom: calc(var(--mobile-nav-height) + env(safe-area-inset-bottom, 0px) + var(--space-5));
   }
 }
 
@@ -2482,6 +2470,26 @@ html[data-design] .focus-page .feedback-tabs {
 }
 html[data-design] .focus-page .feedback-panel {
   margin-top: var(--space-4);
+}
+
+@media (max-width: 600px) {
+  html[data-design] .focus-page .result-feedback .feedback-meta :is(.next-review, .review-policy) {
+    margin-top: 0;
+  }
+  html[data-design] .focus-page .feedback-controls { gap: var(--space-2); align-items: stretch; }
+  html[data-design] .focus-page .feedback-tabs { margin-top: var(--space-2); }
+  html[data-design] .focus-page .feedback-tabs [role="tab"] {
+    flex: 1 1 5rem;
+    justify-content: center;
+    padding: var(--space-1);
+    font-size: var(--font-size-base);
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+  }
+  /* Заголовок панели повторяет подпись выбранной вкладки. */
+  html[data-design] .focus-page #feedback-panel-why[role="tabpanel"] > .explanation-panel > span.explanation-eyebrow {
+    display: none;
+  }
 }
 
 }

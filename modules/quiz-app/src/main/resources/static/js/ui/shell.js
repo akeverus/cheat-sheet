@@ -70,8 +70,9 @@ function initBackToTop() {
   btn.className = 'back-to-top';
   btn.setAttribute('aria-label', 'Наверх');
   btn.setAttribute('title', 'Наверх');
-  btn.innerHTML = '<svg class="ui-icon" aria-hidden="true"><use href="#arrow-up"></use></svg>';
-  document.body.appendChild(btn);
+  btn.textContent = '↑';
+  const main = document.getElementById('main-content');
+  (main || document.body).appendChild(btn);
 
   let shown = false;
   let ticking = false;
@@ -91,7 +92,7 @@ function initBackToTop() {
 
   btn.addEventListener('click', () => {
     window.scrollTo({ top: 0, behavior: motionReduced() ? 'auto' : 'smooth' });
-    const anchor = document.getElementById('main-content') || document.querySelector('h1, h2');
+    const anchor = main || document.querySelector('h1, h2');
     if (!anchor) return;
     anchor.setAttribute('tabindex', '-1');
     anchor.focus({ preventScroll: true });

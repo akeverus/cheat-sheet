@@ -127,6 +127,8 @@
             </div>
 
             <div class="result-actions">
+                <a class="result-reason-link" href="#answer-reason"
+                   th:if="${!#strings.isEmpty(result.correct.explanation) or !#strings.isEmpty(answerLeadHtml) or !#strings.isEmpty(answerHtml)}">К объяснению</a>
                 <a class="btn next-btn" data-cycle-next th:if="${interviewSession == null}"
                    th:with="nextBase=${filter != null and filter.onlyWrong == true}"
                    th:href="${nextBase}
@@ -169,7 +171,7 @@
                 </div>
             </div>
 
-            <div class="explanation-panel"
+            <div class="explanation-panel" id="answer-reason" tabindex="-1"
                  th:with="theory=${answerLeadHtml != null and !answerLeadHtml.isBlank() ? answerLeadHtml : answerHtml},
                           reason=${result.correct.explanation}"
                  th:if="${!#strings.isEmpty(result.correct.explanation) or !#strings.isEmpty(answerLeadHtml) or !#strings.isEmpty(answerHtml)}">

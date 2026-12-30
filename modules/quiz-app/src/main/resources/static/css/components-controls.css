@@ -138,6 +138,9 @@ html[data-design] .confidence-btn,
 html[data-design] .flashcard-grade-btn {
   min-height: 48px; padding: var(--space-2) var(--space-4);
 }
+@media (max-width: 600px) {
+  html[data-design] .confidence-btn { padding: var(--space-1); overflow-wrap: anywhere; }
+}
 /* Выбранный ответ не гасится и остаётся кликабельно-нейтральным: он единственный
    несёт итог самооценки. Правило было только у .confidence-btn — у оценки
    флешкарты выбранная кнопка тускнела вместе с остальными, хотя контрол тот же. */

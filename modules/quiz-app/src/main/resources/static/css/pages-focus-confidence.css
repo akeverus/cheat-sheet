@@ -22,6 +22,13 @@ html[data-design] .focus-page .confidence-label {
    противоречила соседнему файлу. Ранг «самооценка» теперь один, в
    components-controls.css; странице остаётся сетка виджета. */
 @media (max-width: 600px) {
-  html[data-design] .focus-page .confidence-buttons { grid-template-columns: 1fr; }
+  html[data-design] .focus-page .confidence-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    flex-basis: 100%;
+  }
+  html[data-design] .focus-page .confidence-label { flex-basis: 100%; }
+  html[data-design] .focus-page .confidence-btn { flex: 1 1 5rem; }
 }
 }

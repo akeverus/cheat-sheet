@@ -1,18 +1,25 @@
 const { test, expect } = require('@playwright/test');
+const fs = require('node:fs');
 const path = require('node:path');
 
 const assets = path.resolve(__dirname, '../modules/quiz-app/src/main/resources/static');
 const ids = [41, 13, 82, 9];
 const letters = 'ABCD';
 
-async function practice(page, width, key, saved, explain = true, session) {
-  await page.setViewportSize({ width, height: 720 });
-  const styles = ['tokens', 'base', 'shell', 'components-tabs', 'components-answer', 'components-controls', 'components-prose'];
+function pageStyles(name) {
+  return fs.readFileSync(path.resolve(assets, '../css-bundle-manifest.txt'), 'utf8')
+    .split('\n').filter(line => line.startsWith('* ') || line.split(' ')[0].split(',').includes(name))
+    .map(line => `<link rel="stylesheet" href="${line.split(' ')[1]}">`).join('');
+}
+
+async function practice(page, width, key, { saved, explain = true, session, height = 720, retry = false } = {}) {
+  await page.setViewportSize({ width, height });
   const options = ids.map((id, i) => `<label data-option-id="${id}">
     <input type="radio" name="optionId" value="${id}" required><span>Вариант ${letters[i]}</span></label>`);
   const html = `<!doctype html><html data-design="instrument" data-js lang="ru"><meta charset="utf-8">
-    ${styles.map(name => `<link rel="stylesheet" href="/css/${name}.css">`).join('')}
-    <body class="focus-page"><main class="focus-main">
+    ${pageStyles('focus')}
+    <body class="focus-page"><header class="mobile-header">Тренировка</header>
+    <main id="main-content" class="ed-page focus-main" tabindex="-1">
     <div class="focus-task"><div class="focus-question-pane">
     <h1 class="focus-question">${'Длинное условие вопроса '.repeat(28)}<span>Оговорка</span></h1>
     <div class="question-materials is-ready"><pre>Код</pre></div></div></div>
@@ -20,10 +27,13 @@ async function practice(page, width, key, saved, explain = true, session) {
     <p id="options-flow-hint">Выбери ответ</p>
     <div id="interview-options" role="radiogroup" class="options workspace-surface" aria-describedby="options-flow-hint">
     ${options.join('')}</div><button id="interview-submit">Ответить</button></form>
-    <a id="next-question" class="hidden">Дальше</a>
-    <div data-ui-fragment="post-answer-controls"><p id="result-announce" role="status"></p>
+    <a id="next-question" class="btn next-btn hidden">Следующий вопрос</a>
+    ${retry ? '<template id="practice-retry"><form><button class="btn secondary-btn">Новая попытка</button></form></template>' : ''}
+    <div data-ui-fragment="post-answer-controls"><p id="result-announce" class="visually-hidden" role="status"></p>
     <div id="result-feedback" class="result-feedback workspace-surface hidden"></div></div></main>
-    <script type="module">import { initInterviewForm } from '/js/quiz/interview.js'; initInterviewForm();</script>`;
+    <nav class="mobile-nav">Меню</nav>
+    <script type="module">import { initInterviewForm } from '/js/quiz/interview.js';
+      import { initShell } from '/js/ui/shell.js'; initShell(); initInterviewForm();</script>`;
   let recorded;
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
@@ -31,7 +41,7 @@ async function practice(page, width, key, saved, explain = true, session) {
       return route.fulfill({ contentType: 'text/html', body: '<h1>Q2</h1>' });
     }
     if (url.pathname === '/practice') return route.fulfill({ headers: { 'Set-Cookie': 'XSRF-TOKEN=fixture' }, contentType: 'text/html', body: html });
-    if (/^\/(js|css)\/.+\.(js|css)$/.test(url.pathname)) return route.fulfill({ path: path.join(assets, url.pathname) });
+    if (/^\/(js|css|fonts)\/.+\.(js|css|woff2)$/.test(url.pathname)) return route.fulfill({ path: path.join(assets, url.pathname) });
     if (url.pathname !== '/api/answer') return route.fulfill({ json: {} });
     const payload = route.request().postDataJSON();
     if (saved !== undefined && !recorded) {
@@ -46,7 +56,8 @@ async function practice(page, width, key, saved, explain = true, session) {
     return route.fulfill({ json: {
       session, nextReviewText: 'через 3 дня',
       correct: key === selected, correctOptionId: ids[key], selectedOptionId: ids[selected],
-      verdictText: key === selected ? 'Верно' : 'Неверно',
+      verdictText: key === selected ? 'Верно' : retry ? 'Ты выбрал B. Правильный ответ A' : 'Неверно',
+      xpAwarded: 2, relatedQuestions: [{ id: 7, text: 'Ещё вопрос', topic: 'demo' }],
       answerLeadHtml: '<p>LEAD</p>', answerRestHtml: '<p>REST</p><a href="/theory?topic=demo&amp;section=Q7">Правило</a>',
       optionExplanations: ids.map((id, i) => ({ id, explanationHtml: !explain && key === i ? '' :
         Array.from({ length: key === i ? 5 : 4 }, (_, n) => `<p>${letters[i]}_${n}</p>`).join('') })),
@@ -108,9 +119,80 @@ for (const width of [320, 1279, 1280, 1440]) {
   }
 }
 
+for (const [width, height, choice] of [[320, 568, '2'], [375, 812, '1']]) {
+  test(`mobile feedback shows the reason before scrolling at ${width}px`, async ({ page }) => {
+    await practice(page, width, 0, { height, retry: true });
+    await page.evaluate(() => document.fonts.ready);
+    await page.keyboard.press(choice);
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#result-feedback')).toBeFocused();
+    await page.evaluate(() => document.fonts.ready);
+    const reason = page.locator('.correct-reason p').first();
+    await expect(reason).toBeInViewport({ ratio: 0.95 });
+    const nav = await page.locator('.mobile-nav').boundingBox();
+    await expect.poll(() => reason.evaluate(el => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(nav.y);
+    const tabs = page.locator('#feedback-tablist [role="tab"]');
+    await expect(tabs).toHaveCount(3);
+    expect(await tabs.evaluateAll(items => new Set(items.map(item => item.offsetTop)).size)).toBe(1);
+    await page.locator('#feedback-tab-why').press('End');
+    await expect(page.locator('#feedback-tab-related')).toBeFocused();
+    await page.locator('#feedback-tab-related').press('Home');
+    await expect(reason).toBeVisible();
+    await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+    expect(await page.locator('#result-feedback').evaluate(el => [el, ...el.querySelectorAll('*')]
+      .filter(node => node.clientWidth && node.scrollWidth > node.clientWidth + 1)
+      .map(node => node.className))).toEqual([]);
+  });
+}
+
+test.describe('mobile result without JavaScript', () => {
+  test.use({ javaScriptEnabled: false, viewport: { width: 320, height: 568 } });
+
+  test('next and retry fit side by side, then wrap at double text size', async ({ page }) => {
+    await page.route('**/*', route => {
+      const { pathname } = new URL(route.request().url());
+      if (pathname !== '/answer') return route.fulfill({ path: path.join(assets, pathname) });
+      return route.fulfill({ contentType: 'text/html', body: `<!doctype html>
+        <html data-design="folio" lang="ru"><meta charset="utf-8">${pageStyles('result')}
+        <body class="result-page"><main class="ed-page"><div class="result-actions">
+        <a class="btn next-btn" href="/practice">Следующий вопрос</a>
+        <form><button class="btn secondary-btn">Новая попытка</button></form>
+        </div></main>` });
+    });
+    await page.goto('https://trainer.test/answer');
+    await page.evaluate(() => document.fonts.ready);
+    const next = page.getByRole('link', { name: 'Следующий вопрос' });
+    const retry = page.getByRole('button', { name: 'Новая попытка' });
+    expect((await next.boundingBox()).y).toBe((await retry.boundingBox()).y);
+    await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+    const top = await next.boundingBox();
+    expect((await retry.boundingBox()).y).toBeGreaterThanOrEqual(top.y + top.height);
+    expect(await page.locator('.result-actions').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  });
+});
+
+test('mobile back to top stays after the text and restores keyboard focus', async ({ page }) => {
+  await practice(page, 320, 0, { height: 568 });
+  await page.evaluate(() => document.fonts.ready);
+  const height = await page.evaluate(() => document.documentElement.scrollHeight);
+  await page.keyboard.press('End');
+  const button = page.getByRole('button', { name: 'Наверх' });
+  await expect(button).toBeInViewport({ ratio: 1 });
+  await expect(button).toHaveText('↑');
+  const box = await button.boundingBox();
+  const submit = await page.locator('#interview-submit').boundingBox();
+  const nav = await page.locator('.mobile-nav').boundingBox();
+  expect(box.y).toBeGreaterThanOrEqual(submit.y + submit.height);
+  expect(box.y + box.height).toBeLessThanOrEqual(nav.y);
+  expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(height);
+  await button.press('Enter');
+  await expect(page.locator('#main-content')).toBeFocused();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+});
+
 for (const saved of [0, 2]) {
   test(`restores ${letters[saved]} after B`, async ({ page }) => {
-    await practice(page, 320, 2, saved, saved === 2);
+    await practice(page, 320, 2, { saved, explain: saved === 2 });
     await page.keyboard.press(String(saved + 1));
     await page.keyboard.press('Enter');
     await expect(page.locator('#interview-submit')).toBeEnabled();
@@ -157,7 +239,7 @@ for (const javaScriptEnabled of [true, false]) {
           <p id="feedback-fallback">Закройте эту вкладку.</p><h1>${url.searchParams.get('section')}</h1><script type="module" src="/js/quiz/theory.js"></script>` });
       });
       if (javaScriptEnabled) {
-        await practice(page, 320, 2, undefined, true, { index: 1, total: 3, correct: 0, wrong: 1, finished: false });
+        await practice(page, 320, 2, { session: { index: 1, total: 3, correct: 0, wrong: 1, finished: false } });
         await page.keyboard.press('2');
         await page.keyboard.press('Enter');
         await expect(page.locator('#feedback-panel-why .explanation-panel > a')).toHaveAttribute('href', '/theory?from=feedback&questionId=11');

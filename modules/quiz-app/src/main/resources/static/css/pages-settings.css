@@ -572,9 +572,6 @@ html[data-design] .settings-page .mode-card-input:checked + .mode-card-body .mod
   html[data-design] .train-page .session-preview .preview-metric:last-child {
     display: none;
   }
-  html[data-design] .train-page .back-to-top {
-    bottom: calc(var(--mobile-nav-height) + env(safe-area-inset-bottom, 0px) + 8rem);
-  }
   html[data-design] .train-page .ed-page {
     padding-bottom: calc(var(--mobile-nav-height) + 9rem + env(safe-area-inset-bottom, 0px));
   }
