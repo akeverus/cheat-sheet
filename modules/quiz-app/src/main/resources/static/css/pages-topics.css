@@ -90,6 +90,10 @@ html[data-design] .topics-page .catalog-help {
     justify-content: start;
   }
   html[data-design] .topics-page .filter-bar-field { flex-basis: 100%; }
+  html[data-design] .topics-page .filter-bar-field select {
+    /* У стрелки фиксированная ширина. Оставляем место под неё и при крупном тексте. */
+    padding-inline: 8px 32px;
+  }
 }
 
 /* СРЕДНЯЯ ПОЛОСА ШИРИН (1100–1439). Колонки те же, но уже: на 1280 замер с

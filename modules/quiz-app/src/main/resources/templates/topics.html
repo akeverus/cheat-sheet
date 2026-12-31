@@ -31,7 +31,7 @@
                 <!--/* Ищем по названию темы и по её slug-у: в каталоге видно название
                      («Транзакции и уровни изоляции»), но помнят тему и по адресу файла
                      («transactions»), и оба запроса обязаны находить одно и то же. */-->
-                <input type="search" name="q" placeholder="Найти тему"
+                <input type="search" name="q" placeholder="Поиск"
                        th:value="${catalogQuery}"
                        class="search-input" enterkeyhint="search" spellcheck="false"
                        autocomplete="off" autocorrect="off" autocapitalize="off">
@@ -44,9 +44,9 @@
                      из них нельзя. */-->
                 <select name="state">
                     <option value="all" th:selected="${catalogState == 'all'}">Все темы</option>
-                    <option value="new" th:selected="${catalogState == 'new'}">Не начатые</option>
+                    <option value="new" th:selected="${catalogState == 'new'}">Новые</option>
                     <option value="progress" th:selected="${catalogState == 'progress'}">В работе</option>
-                    <option value="due" th:selected="${catalogState == 'due'}">Ждут повторения</option>
+                    <option value="due" th:selected="${catalogState == 'due'}">К повтору</option>
                 </select>
             </label>
             <div class="filter-bar-actions">
