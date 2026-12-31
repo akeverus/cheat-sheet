@@ -194,6 +194,20 @@ public class MarkdownRenderService {
         return toHtml(repairLegacyExampleFence(markdown));
     }
 
+    public String optionReason(String markdown) {
+        String lead = AnswerHtmlSplitter.split(toOptionExplanationHtml(markdown)).leadHtml();
+        if (lead.isEmpty()) {
+            return "";
+        }
+        String text = Jsoup.parseBodyFragment(lead).text();
+        for (String prefix : List.of("Развёрнутое объяснение.", "Что на самом деле.")) {
+            if (text.startsWith(prefix)) {
+                return text.substring(prefix.length()).stripLeading();
+            }
+        }
+        return text;
+    }
+
     // Старый формат MCQ приписывает открывающий fence к выделенному заголовку.
     // Восстанавливаем границу только при рендере: импорт сравнивает сырой Markdown.
     private String repairLegacyExampleFence(String markdown) {

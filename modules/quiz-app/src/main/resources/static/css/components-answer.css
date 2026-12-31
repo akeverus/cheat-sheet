@@ -2,8 +2,19 @@
    Довод и история: docs/css-decisions/components-answer.md#components-answer-e01 */
 @layer components {
 
-/* Пост-разбор ответа: вердикт → варианты → «Почему это так?» → разбор неверных → «Подробнее» → мета (XP, следующий повтор).
-   Довод и история: docs/css-decisions/components-answer.md#components-answer-e02 */
+html[data-design] .feedback-insight:has(p) {
+  max-width: 68ch;
+  margin-block: var(--space-3);
+  padding-inline-start: var(--space-3);
+  border-inline-start: 3px solid var(--color-accent-primary);
+  overflow-wrap: anywhere;
+}
+html[data-design] .feedback-insight strong {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+html[data-design] .feedback-insight p { margin: var(--space-1) 0 0; line-height: 1.5; }
+
 html[data-design] .feedback-meta {
   margin-top: var(--space-4);
   padding-top: var(--space-4);

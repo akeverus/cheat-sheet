@@ -131,7 +131,10 @@ for (const [width, height, choice] of [[320, 568, '2'], [375, 812, '1']]) {
     const header = await page.locator('.mobile-header').boundingBox();
     const verdict = await page.locator('.result-verdict').boundingBox();
     expect(verdict.y).toBeGreaterThanOrEqual(header.y + header.height);
-    const reason = page.locator('.correct-reason p').first();
+    const reason = page.locator('.feedback-insight p');
+    await expect(reason).toHaveText(choice === '2' ? 'B_0' : 'A_0');
+    await expect(page.locator('.correct-reason p')).toHaveText(['A_0','A_1','A_2','A_3','A_4']);
+    expect(await reason.evaluate(el => el.closest('.feedback-insight').nextElementSibling.matches('.feedback-meta'))).toBe(true);
     await expect(reason).toBeInViewport({ ratio: 0.95 });
     const nav = await page.locator('.mobile-nav').boundingBox();
     await expect.poll(() => reason.evaluate(el => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(nav.y);

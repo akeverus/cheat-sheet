@@ -1548,10 +1548,21 @@ html[data-design] .focus-page .focus-training .focus-aside .focus-session-more-s
   html[data-design] .focus-page .focus-training .focus-aside .session-progress-track {
     flex: 1 1 5rem;
   }
-  /* Действия — во всю ширину: тач-цель, а не хвост строки. */
-  html[data-design] .focus-page .focus-training .focus-aside .focus-review-entry,
-  html[data-design] .focus-page .focus-training .focus-aside .focus-session-more {
+  html[data-design] .focus-page .focus-training .focus-aside .focus-review-entry {
     flex: 1 1 100%;
+  }
+  html[data-design] .focus-page .focus-training .focus-aside .focus-session-more {
+    flex: 0 1 auto;
+    margin-inline-start: auto;
+  }
+  html[data-design] .focus-session-more-menu {
+    left: auto;
+    min-width: min(14rem, 80vw);
+    max-width: 80vw;
+  }
+  html[data-design] .focus-progress-line .kpi-role { display: none; }
+  html[data-design] .focus-page .focus-training:has(.session-progress-track) > .focus-aside {
+    column-gap: var(--space-3);
   }
 }
 

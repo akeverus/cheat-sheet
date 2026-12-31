@@ -325,6 +325,19 @@ export function initInterviewForm() {
       + `</div>`;
   }
 
+  function choiceReason(data) {
+    const option = data.optionExplanations?.find(item => item.id === data.selectedOptionId);
+    if (!option?.explanationHtml) return '';
+    const fragment = document.createElement('template');
+    fragment.innerHTML = sanitizeHtml(option.explanationHtml);
+    const first = fragment.content.firstElementChild;
+    if (first?.tagName !== 'P') return '';
+    const reason = first.textContent.trim().replace(/^(?:Развёрнутое объяснение|Что на самом деле)[.]\s*/, '');
+    if (!reason) return '';
+    const label = data.correct ? 'Почему верно' : 'Почему вариант ' + optionLetter(option.id) + ' не подходит';
+    return `<div class="feedback-insight"><strong>${label}</strong><p>${escapeHtml(reason)}</p></div>`;
+  }
+
   function renderFeedbackHtml(data, replayNote, questionId) {
     const isCorrect = data.correct;
     const leadHtml = sanitizeHtml(data.answerLeadHtml || '');
@@ -386,25 +399,14 @@ export function initInterviewForm() {
       + (panels.length > 1 ? ` role="tabpanel" tabindex="0" aria-labelledby="feedback-tab-${panel.id}"` : '') + '>'
       + panel.html + `</div>`).join('');
 
-    // ПОРЯДОК ЧИТАЕТСЯ КАК РЕЗУЛЬТАТ: вердикт → что это дало → куда дальше →
-    // и только потом разбор. Ровно этот порядок уже стоит на серверной странице
-    // ответа (`/answer`, iter-136), а здесь оставался прежний: вердикт → вкладки →
-    // панель → мета → уверенность → «Следующий вопрос».
-    //
-    // Замер до правки (Chromium и WebKit, тренировка, один ответ): «Следующий
-    // вопрос» оказывался на 1728…2682-м пикселе, и после автопрокрутки к вердикту
-    // в первый экран он НЕ попадал на 390×844, 1280×720 и 2560×1440 в Chromium и
-    // на четырёх из шести ширин в WebKit. Один и тот же момент продукта имел два
-    // разных порядка — с JS и без него.
-    //
-    // Слот `#feedback-controls` — место, куда уверенность и «дальше» встают ПО
-    // РАЗМЕТКЕ, а не по `order`: обе врезки содержат фокусируемое, и визуальная
-    // перестановка развела бы порядок обхода с порядком чтения (FRD-184).
+    // Короткая причина относится к сохранённому выбору. Полный разбор остаётся
+    // во вкладках, чтобы следующее действие было доступно без обхода всех ссылок.
     feedbackDiv.innerHTML = `
       <div class="feedback-verdict result-banner ${isCorrect ? 'result-correct' : 'result-wrong'}">
         <strong class="result-verdict">${buildVerdictLine(data)}</strong>
         ${replayNote ? `<p class="result-replay-note">${replayNote}</p>` : ''}
       </div>
+      ${choiceReason(data)}
       <div class="feedback-meta">
         ${buildXpBadge(data)}
         ${buildNextReviewLine(data)}

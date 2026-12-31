@@ -52,8 +52,9 @@ class FeedbackTemplateTest {
             resolver.setCharacterEncoding("UTF-8");
             var engine = new SpringTemplateEngine();
             engine.setTemplateResolver(resolver);
-            var html = engine.process("result", Set.of("div.explanation-panel", "details.distractor-panel", "a.result-reason-link"), context);
+            var html = engine.process("result", Set.of("div.feedback-insight", "div.explanation-panel", "details.distractor-panel", "a.result-reason-link"), context);
             var document = Jsoup.parse(html);
+            assertThat(document.select(".feedback-insight p").text()).isEqualTo(selected == 0 ? "wrong" : "First");
             assertThat(document.select("a.result-reason-link").attr("href")).isEqualTo("#answer-reason");
             assertThat(document.select("#answer-reason[tabindex=-1]")).hasSize(1);
             assertThat(document.select("a[target=_blank][rel~=noopener]").attr("href")).isEqualTo("/theory?from=feedback&questionId=11");
