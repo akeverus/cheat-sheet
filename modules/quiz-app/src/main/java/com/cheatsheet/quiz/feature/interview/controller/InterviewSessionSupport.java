@@ -161,8 +161,13 @@ public class InterviewSessionSupport {
     }
 
     private Optional<AnswerContext> recordedAnswer(AnswerSubmission submission, HttpSession session, InterviewSession active) {
-        if (active != null && !active.ownsPresentation(submission.presentationId())) throw stalePresentation();
-        return attemptRecorder.findByClientAttemptId(attemptKey(submission.presentationId())).map(attempt -> {
+        // На паузе занятие отсутствует в HTTP-сессии. Выдача его ответа как
+        // свободной тренировки раскрыла бы разбор экзамена до подведения итогов.
+        String id = submission.presentationId();
+        if (active == null ? !id.startsWith("free-") : !active.ownsPresentation(id)) {
+            throw stalePresentation();
+        }
+        return attemptRecorder.findByClientAttemptId(attemptKey(id)).map(attempt -> {
             AnswerResult replay = replayAnswer(submission, session.getId(), attempt);
             return new AnswerContext(replay, resolveFilter(active, submission), active);
         });

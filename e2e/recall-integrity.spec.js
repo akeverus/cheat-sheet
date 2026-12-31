@@ -31,7 +31,7 @@ for (const mode of ['TRAINING', 'EXAM', 'MARATHON', 'STUDY', 'FLASHCARD', 'TYPED
       route: page.url(), mode, browser: testInfo.project.name, phase,
       questionId: await page.locator('input[name="questionId"]').first().inputValue().catch(() => null),
       question: await page.locator('.focus-question').innerText(),
-      fixture: 'Isolated PostgreSQL interview_ui_verify; real imported bank; topic ' + topic,
+      fixture: 'Isolated PostgreSQL, real imported bank, topic ' + topic,
       screenshots: ['dark', 'light'].flatMap(theme => [375, 1728].map(width => `${phase}-${mode}-${theme}-${width}-${testInfo.project.name}.png`))
     }, null, 2));
     for (const theme of ['dark', 'light']) {
@@ -288,7 +288,10 @@ test('экзамен подтверждает выбор, разбор кажд�
   await page.locator('#interview-options label').first().click();
   const receipt = page.waitForResponse(r => r.url().endsWith('/api/answer') && r.request().method() === 'POST');
   await page.locator('#interview-submit').click();
-  expect(await (await receipt).json()).toEqual({selectedOptionId, finished: false});
+  const accepted = await receipt;
+  expect(await accepted.json()).toEqual({selectedOptionId, finished: false});
+  const previousAnswer = page.url();
+  expect(previousAnswer).toContain('submitted=');
   await expect(page.locator('#result-feedback')).toContainText('Ответ принят');
   await expect(page.locator('.option-correct, .option-wrong, .feedback-panel')).toHaveCount(0);
   await page.reload({waitUntil: 'domcontentloaded'});
@@ -301,6 +304,10 @@ test('экзамен подтверждает выбор, разбор кажд�
   await page.locator('.rail-pause-btn').click();
   await expect(page.locator('.resume-banner-meta')).toContainText('Отвечено 1');
   await expect(page.locator('.resume-banner-meta')).not.toContainText(' из ');
+  const pausedGet = await page.request.get(previousAnswer);
+  expect(pausedGet.status()).toBe(409);
+  const pausedPost = await page.request.fetch(accepted.request());
+  expect(pausedPost.status()).toBe(409);
   await page.goto('/');
   await expect(page.locator('.home-session-progress')).toContainText('отвечено 1');
   await expect(page.locator('.home-session-progress')).not.toContainText(' из ');
