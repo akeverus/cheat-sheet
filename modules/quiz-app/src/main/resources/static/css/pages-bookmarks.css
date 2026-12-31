@@ -25,7 +25,16 @@ html[data-design] .bookmarks-page .filter-bar {
 
 /* Главное действие в шапке: на широком экране — справа от заголовка и лида
    (шапка там пустовала), на узком — строкой под лидом. */
-html[data-design] .bookmarks-page .page-head-actions { margin: var(--space-3) 0 0; }
+html[data-design] .bookmarks-page .page-head-actions {
+  margin: var(--space-3) 0 0;
+  min-width: 0;
+  max-width: 100%;
+}
+html[data-design] .bookmarks-page .page-head-actions .btn {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
 html[data-design] .bookmarks-page .bookmarks-training-hint {
   display: block;
   margin-top: var(--space-2);
@@ -95,16 +104,14 @@ html[data-design] .bookmarks-page .bookmark-question:hover {
   color: var(--color-accent-strong);
   text-decoration: underline;
 }
-/* Постоянный признак ссылки (REF-026): affordance открывался только hover'ом —
-   на таче заголовок неотличим от текста, ключевое действие страницы (открыть
-   вопрос в тренировке) не читалось. Стрелка — тот же глиф, что у CTA продукта
-   («Тренировать избранные →»); пустая альтернатива прячет её от скринридера. */
-html[data-design] .bookmarks-page .bookmark-question::after {
-  content: "\00a0→" / "";
-  color: var(--color-text-tertiary);
+html[data-design] .bookmarks-page .bookmark-practice {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--color-text-link);
+  font-size: var(--font-size-sm);
 }
-html[data-design] .bookmarks-page .bookmark-question:hover::after {
-  color: var(--color-accent-strong);
+html[data-design] .bookmarks-page .bookmark-practice::after {
+  content: " →" / "";
 }
 html[data-design] .bookmarks-page .bookmark-question-detail > summary {
   font-size: var(--font-size-sm);

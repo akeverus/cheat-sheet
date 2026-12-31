@@ -9,31 +9,32 @@
     <div class="shell-main">
         <th:block th:replace="~{fragments/shell-head :: shell-head}"></th:block>
         <main id="main-content" class="ed-page page-canvas" tabindex="-1">
-            <div class="home-stage">
+            <div class="home-stage"
+                 th:with="training=${homePrimary.session()}, suggest=${practiceStep != null and training == null and !homePrimary.post()}">
                 <div class="page-head">
-                    <div class="page-head-title">
-                        <h1>Сегодня</h1>
+                    <div class="page-head-title" th:classappend="${training != null} ? 'home-session-context'">
+                        <span class="eyebrow">Сегодня</span>
+                        <h1 th:if="${training != null}"
+                            th:text="${@modeUtils.displayName(training.mode()) + ' · ' + training.topic()}">Режим и тема</h1>
+                        <p class="muted home-session-progress" th:if="${training != null}"
+                           th:text="${(homePrimary.post() ? 'На паузе' : 'В процессе') + ' · отвечено ' + training.answered() + ' из ' + training.total()}">Прогресс сессии</p>
+                        <h1 th:if="${suggest}" id="home-step" th:text="${practiceStep.title}">Следующий шаг</h1>
+                        <h1 th:if="${training == null and !suggest}" th:switch="${homePrimary.type().name()}">
+                            <span th:case="'START_BUILD'">Начни тренировку</span>
+                            <span th:case="'REVIEW_DUE'">Повтори карточки</span>
+                            <span th:case="'REVIEW_WRONG'">Вернись к ошибкам</span>
+                            <span th:case="*" th:text="${homePrimary.label()}"></span>
+                        </h1>
                     </div>
-                    <p class="page-head-lead" th:text="${streakLead}">Дневная цель</p>
-                    <progress class="rank-bar home-goal" aria-label="Дневная цель по числу ответов"
-                              th:if="${streak != null and streak.goal() > 0}"
-                              th:max="${streak.goal()}"
-                              th:value="${streak.goalReached() ? streak.goal() : streak.today()}"></progress>
                 </div>
 
-                <section class="home-primary" aria-label="Главное действие"
-                         th:with="suggest=${practiceStep != null and homePrimary.session() == null and !homePrimary.post()}">
+                <section class="home-primary" aria-label="Главное действие">
                     <th:block th:if="${suggest}">
                         <p class="home-primary-label" th:text="${practiceStep.reason}"></p>
-                        <a class="btn next-btn btn-compact home-primary-link" th:href="${practiceStep.href}" th:text="${practiceStep.title}"></a>
+                        <a class="btn next-btn home-primary-link" th:href="${practiceStep.href}"
+                           aria-describedby="home-step"
+                           th:text="${#strings.startsWith(practiceStep.href, '/theory') ? 'Открыть теорию' : 'Перейти к заданию'}">Перейти к заданию</a>
                     </th:block>
-                    <div class="home-session-context" th:if="${homePrimary.session() != null}"
-                         th:with="training=${homePrimary.session()}">
-                        <h2 class="home-section-title"
-                            th:text="${@modeUtils.displayName(training.mode()) + ' · ' + training.topic()}">Режим и тема</h2>
-                        <p class="muted home-session-progress"
-                           th:text="${(homePrimary.post() ? 'На паузе' : 'В процессе') + ' · отвечено ' + training.answered() + ' из ' + training.total()}">Прогресс сессии</p>
-                    </div>
                     <p class="home-primary-label" th:if="${!suggest and !homePrimary.guidance().isBlank()}"
                        th:text="${homePrimary.guidance()}">Следующее действие</p>
                     <th:block th:if="${homePrimary.post()}">
@@ -43,29 +44,39 @@
                                     th:text="${homePrimary.session() != null ? homePrimary.label()
                                         : homePrimary.label() + ' ' + count + ' ' + @plural.pick(count, 'вопрос', 'вопроса', 'вопросов')}">Продолжить сессию</button>
                         </form>
-                        <form method="post" th:action="@{/pause/discard}" class="home-discard"
-                              th:if="${homePrimary.session() != null}">
-                            <button type="submit" class="btn quiet-btn"
-                                    data-confirm="Незавершённая сессия будет удалена, её прогресс не попадёт в журнал."
-                                    data-confirm-title="Отбросить незавершённую сессию?">Отбросить сессию</button>
-                        </form>
                     </th:block>
                     <a th:unless="${suggest or homePrimary.post()}" class="btn next-btn home-primary-link"
                        th:href="${homePrimary.href()}"
                        th:text="${homePrimary.session() == null and homePrimary.count() > 0
                                  ? homePrimary.label() + ' · ' + homePrimary.count() : homePrimary.label()}">Выбрать тему и режим</a>
-                    <ul class="home-secondary">
-                        <li th:if="${suggest}"><a class="home-secondary-link" th:href="${homePrimary.href()}" th:text="${homePrimary.label()}"></a></li>
-                        <li><a class="home-secondary-link" href="/learning"><span th:text="${suggest ? 'Сменить рекомендацию' : 'Практика навыков'}"></span>
-                            <svg class="ui-icon home-arrow" aria-hidden="true"><use href="#arrow-up"></use></svg>
-                        </a></li>
-                        <li th:each="action : ${homeSecondary}">
-                            <a class="home-secondary-link" th:href="${action.href()}">
-                                <span th:text="${action.count() > 0 ? action.label() + ' · ' + action.count() : action.label()}">Действие</span>
+                    <div class="home-daily">
+                        <p class="page-head-lead" th:text="${streakLead}">Дневная цель</p>
+                        <progress class="rank-bar home-goal" aria-label="Дневная цель по числу ответов"
+                                  th:if="${streak != null and streak.goal() > 0}"
+                                  th:max="${streak.goal()}"
+                                  th:value="${streak.goalReached() ? streak.goal() : streak.today()}"></progress>
+                    </div>
+                    <details class="home-alternatives">
+                        <summary class="disclosure-summary"><span>Другие действия</span></summary>
+                        <ul class="home-secondary">
+                            <li th:if="${suggest}"><a class="home-secondary-link" th:href="${homePrimary.href()}" th:text="${homePrimary.label()}"></a></li>
+                            <li><a class="home-secondary-link" href="/learning"><span th:text="${suggest ? 'Другие навыки' : 'Практика навыков'}"></span>
                                 <svg class="ui-icon home-arrow" aria-hidden="true"><use href="#arrow-up"></use></svg>
-                            </a>
-                        </li>
-                    </ul>
+                            </a></li>
+                            <li th:each="action : ${homeSecondary}">
+                                <a class="home-secondary-link" th:href="${action.href()}">
+                                    <span th:text="${action.count() > 0 ? action.label() + ' · ' + action.count() : action.label()}">Действие</span>
+                                    <svg class="ui-icon home-arrow" aria-hidden="true"><use href="#arrow-up"></use></svg>
+                                </a>
+                            </li>
+                        </ul>
+                        <form method="post" th:action="@{/pause/discard}" class="home-discard"
+                              th:if="${training != null and homePrimary.post()}">
+                            <button type="submit" class="btn quiet-btn"
+                                    data-confirm="Незавершённая сессия будет удалена, её прогресс не попадёт в журнал."
+                                    data-confirm-title="Отбросить незавершённую сессию?">Отбросить сессию</button>
+                        </form>
+                    </details>
                 </section>
 
                 <section class="home-recent stack-quiet" aria-labelledby="home-side-title"

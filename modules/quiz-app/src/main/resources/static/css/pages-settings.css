@@ -63,24 +63,35 @@ html[data-design] .settings-page .settings-panel-title {
    их коробка — общая: components-tabs.css, одна на все три полосы приложения
    (iter-79), а панели материалов — в pages-focus.css, в своей странице. */
 
-/* Сетка персонализации: настройки в адаптивных колонках вместо стопки 1410px.
-   Эволюция (аудит viewport-first 2026-09-01): auto-fit по 300px давал на шелле
-   1125px три колонки, и четвёртый контрол падал рядом-сиротой — правые 2/3 ряда
-   пустовали в ЦЕНТРЕ первого вьюпорта (+166px вертикали). Контролов четыре —
-   сетка держит их парами: 2×2 на десктопе, 4 в ряд на очень широком, одна
-   колонка на телефоне. */
+html[data-design] .settings-page .settings-appearance {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+  padding-top: var(--space-5);
+  border-top: var(--rule-weight) solid var(--color-border-primary);
+}
 html[data-design] .settings-page .personalization-grid {
-  display: grid; grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-6) var(--space-7); align-items: start;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  gap: var(--space-4) var(--space-6);
+  align-items: start;
 }
-@media (min-width: 640px) {
-  html[data-design] .settings-page .personalization-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+html[data-design] .settings-page .settings-preview-jump {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+html[data-design] .settings-page .personalization-card.hidden + .settings-preview .settings-preview-jump {
+  display: none;
+}
+
+@media (min-width: 70rem) {
+  html[data-design] .settings-page .settings-appearance:has(> .personalization-card:not(.hidden)) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: var(--space-7);
   }
-}
-@media (min-width: 1900px) {
-  html[data-design] .settings-page .personalization-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+  html[data-design] .settings-page .settings-preview-jump {
+    display: none;
   }
 }
 html[data-design] .settings-page .personalization-grid .personalization-row {
@@ -741,24 +752,17 @@ html[data-design] .settings-page .outcome-filters-label {
    `position: sticky` дал бы 43 пикселя хода и читался бы как работающий механизм,
    которым он не является. Видимость ответа рядом с вопросом даёт композиция. */
 
-/* ============================ ОБРАЗЕЦ ОФОРМЛЕНИЯ ============================ */
-/* iter-185: панель «Оформление» занимала одну полосу контролов, ~75% экрана
-   1728 оставалось мёртвым фоном. Площадь получает функцию: живой образец
-   вопроса, кода и вариантов на тех же токенах, что и тренировка, — смена
-   экрана, темы, шрифта и плотности видна немедленно, без перехода в сессию.
-   Классы самодостаточны: CSS фокус-страницы сюда не приезжает (per-page
-   бандл), а типографика берётся из глобальных токенов — то есть образец
-   лжёт ровно настолько, насколько лгут сами токены (никак). */
-/* Преамбула образца — ОДНА служебная строка (аудит viewport-first 2026-09-01):
-   двойной зазор (margin-top 64 + padding-top 32 с линейкой) и заголовок с
-   подсказкой на двух этажах стоили 162px вертикали на три строки служебного
-   текста — из-за них низ образца резался сгибом 900. Ярлык и подсказка идут
-   в одну строку, зазор одинарный; линейка-разделитель остаётся — она и
-   отделяет настройки от их предпросмотра. */
-html[data-design] .settings-page .settings-preview {
-  margin-top: var(--space-6);
-  padding-top: var(--space-5);
-  border-top: var(--rule-weight) solid var(--color-border-secondary);
+html[data-design] .settings-page .settings-preview,
+html[data-design] .settings-page .personalization-card {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  scroll-margin-block-start: 4rem;
+}
+html[data-design] .settings-page .settings-preview-values {
+  margin: var(--space-2) 0 0;
+  color: var(--color-text-primary);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
 }
 html[data-design] .settings-page .settings-preview-title {
   display: inline;
@@ -774,19 +778,11 @@ html[data-design] .settings-page .settings-preview-hint {
   font-size: var(--font-size-sm);
   color: var(--color-text-secondary);
 }
-/* Сцена отбивается от однострочной преамбулы сама: инлайновым элементам
-   выше нижний зазор не принадлежит. */
-html[data-design] .settings-page .settings-preview-stage { margin-top: var(--space-4); }
 html[data-design] .settings-page .settings-preview-stage {
+  margin-top: var(--space-4);
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-5);
-}
-@media (min-width: 1100px) {
-  html[data-design] .settings-page .settings-preview-stage {
-    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
-    align-items: start;
-  }
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  gap: var(--space-3);
 }
 html[data-design] .settings-page .preview-pane {
   overflow-wrap: anywhere;
@@ -822,9 +818,11 @@ html[data-design] .settings-page .preview-code {
   padding: var(--space-4);
   background: var(--color-bg-primary);
   border: var(--rule-weight) solid var(--color-border-secondary);
-  overflow-x: auto;
+  white-space: pre-wrap;
 }
 html[data-design] .settings-page .preview-code code {
+  white-space: inherit;
+  overflow-wrap: anywhere;
   font-family: var(--font-family-mono);
   font-size: var(--font-size-sm);
   color: var(--color-text-primary);
@@ -881,9 +879,7 @@ html[data-design] .settings-page .settings-goal-form input[type="number"] {
 
 
 html[data-design] .settings-page:not(.train-page) .settings-save-explanation {
-  margin: 0 0 var(--space-5);
-  padding-top: var(--space-5);
-  border-top: var(--rule-weight) solid var(--color-border-primary);
+  margin: 0 0 var(--space-4);
   color: var(--color-text-secondary);
   font-size: var(--font-size-sm);
 }

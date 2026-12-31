@@ -42,8 +42,9 @@
          вертикали), при том что шапка справа от лида пустовала. Один этаж
          вместо двух полупустых. */-->
     <p class="page-head-actions" th:if="${bookmarks != null and !bookmarks.isEmpty()}">
-        <a class="btn next-btn primary-btn" th:href="@{/train(important=true, ordered=true)}">Настроить тренировку</a>
-        <span class="bookmarks-training-hint">Только вопросы из твоих закладок</span>
+        <a class="btn next-btn primary-btn" th:href="@{/train(important=true, ordered=true)}">Тренировка по закладкам</a>
+        <span class="bookmarks-training-hint"
+              th:text="${bookmarksFilterActive ? 'В подборку попадут и закладки вне фильтра' : 'Выбери режим и число вопросов'}"></span>
     </p>
 </div>
 
@@ -225,8 +226,9 @@
                 <!--/* Ссылка — сам вопрос. Кнопка «Открыть» рядом с текстом была
                      двадцать восьмой одинаковой кнопкой на странице и повторяла
                      цель, которую несёт сам текст. */-->
-                <a class="bookmark-question" th:href="@{/practice(questionId=${item.questionId})}"
-                   th:text="${item.questionPreview}">Текст вопроса</a>
+                <a class="bookmark-question" th:href="@{/practice(questionId=${item.questionId})}">
+                    <span th:text="${item.questionPreview}">Текст вопроса</span>
+                    <span class="bookmark-practice">Ответить на вопрос</span></a>
                 <details class="bookmark-question-detail"
                          th:if="${item.questionText != null and #strings.length(item.questionText) > #strings.length(item.questionPreview)}">
                     <summary class="disclosure-summary"><span>Читать вопрос целиком</span></summary>
@@ -305,11 +307,10 @@
              без него 160 символов без пробела давали странице горизонтальный
              скролл (замер iter-72 на той же строке /stats). */-->
         <p class="empty-state-text" th:if="${bookmarksQuery != null and !#strings.isEmpty(bookmarksQuery)}">
-            По запросу «<span class="query-echo" th:text="${bookmarksQuery}">…</span>» среди
-            <span th:text="${bookmarksTotal}">0</span> закладок совпадений нет.
+            По запросу «<span class="query-echo" th:text="${bookmarksQuery}">…</span>» с этими фильтрами совпадений нет. Попробуй часть названия темы или текст заметки.
         </p>
         <p class="empty-state-text" th:unless="${bookmarksQuery != null and !#strings.isEmpty(bookmarksQuery)}">
-            Ни одна из <span th:text="${bookmarksTotal}">0</span> закладок не попадает под этот отбор.
+            Смени раздел или убери фильтр по заметкам.
         </p>
         <!--/* ТИХАЯ кнопка. Замер iter-74 в этом самом состоянии: акцентных
              заливок на экране оказывалось ДВЕ — «Тренировать избранные» в шапке
@@ -340,7 +341,7 @@
          ниже остаётся с глифом — там событие мелкое и поправимое. */-->
     <svg class="empty-state-scene" aria-hidden="true"><use href="#scene-shelf"></use></svg>
     <h2 class="empty-state-title">Пока нет закладок</h2>
-    <p class="empty-state-text">Отметь вопрос звездой на экране ответа — он появится здесь, и к нему можно добавить заметку.</p>
+    <p class="empty-state-text">Сохрани заметку к вопросу или нажми звезду после ответа. Здесь можно будет снова решить этот вопрос.</p>
     <p class="empty-state-actions"><a class="btn next-btn" th:href="@{/practice}">Начать тренировку</a></p>
 </section>
 

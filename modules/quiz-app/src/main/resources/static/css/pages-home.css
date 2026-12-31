@@ -12,7 +12,7 @@ html[data-design] .home-page .home-stage {
     "head"
     "primary"
     "recent";
-  gap: var(--space-6);
+  gap: var(--space-4);
   max-width: 72rem;
   margin-inline: auto;
   overflow-wrap: anywhere;
@@ -26,13 +26,26 @@ html[data-design] .home-page .page-head {
 
 html[data-design] .home-page .page-head-title h1 {
   margin: 0;
-  font-size: clamp(2.5rem, 5vw, 4.25rem);
+  font-size: clamp(2rem, 3.5vw, 3.25rem);
+  text-wrap: balance;
   line-height: 1.1;
   letter-spacing: normal;
 }
 
+html[data-design] .home-page .home-daily,
+html[data-design] .home-page .home-alternatives {
+  width: 100%;
+}
+
+html[data-design] .home-page .home-alternatives > summary {
+  min-height: 44px;
+  align-items: center;
+  font-size: var(--font-size-base);
+  color: var(--color-text-secondary);
+}
+
 html[data-design] .home-page .page-head-lead {
-  margin-top: var(--space-5);
+  margin: 0;
   font-size: var(--font-size-base);
   font-variant-numeric: tabular-nums;
   text-wrap: balance;
@@ -227,7 +240,7 @@ html[data-design] .home-page .home-duration {
 
 @container home (max-width: 35rem) {
   html[data-design] .home-page .home-stage {
-    row-gap: var(--space-4);
+    row-gap: var(--space-3);
   }
 
   html[data-design] .home-page .home-primary-label {
@@ -240,16 +253,12 @@ html[data-design] .home-page .home-duration {
     font-size: var(--font-size-sm);
   }
 
-  html[data-design] .home-page .page-head-lead {
-    margin-top: var(--space-3);
-  }
-
   html[data-design] .home-page .home-primary {
-    gap: var(--space-3);
+    gap: var(--space-2);
   }
 
   html[data-design] .home-page .home-recent {
-    padding-top: var(--space-4);
+    padding-top: var(--space-3);
   }
 
   html[data-design] .home-page .home-primary-form,
@@ -259,14 +268,14 @@ html[data-design] .home-page .home-duration {
   }
 
   html[data-design] .home-page .home-recent .home-section-title {
-    margin-bottom: var(--space-2);
+    margin-bottom: var(--space-1);
   }
 
   html[data-design] .home-page .home-mode,
   html[data-design] .home-page .home-recent-row {
     gap: var(--space-3);
     font-size: var(--font-size-base);
-    padding-block: var(--space-2);
+    padding-block: var(--space-1);
   }
 }
 

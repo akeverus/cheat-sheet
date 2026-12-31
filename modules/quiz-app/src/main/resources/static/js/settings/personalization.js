@@ -3,8 +3,17 @@ let uiBound = false;
 function announceSaved(label, value) {
   const statusEl = document.getElementById('personalization-status');
   if (!statusEl) return;
-  statusEl.textContent = 'Сохранено на этом устройстве: ' + label + ' — ' + value + '.';
-  statusEl.classList.remove('hidden');
+  statusEl.textContent = 'Сохранено на этом устройстве: ' + label + ' · ' + value + '.';
+}
+
+function updatePreview() {
+  const values = document.getElementById('settings-preview-values');
+  if (!values) return;
+  const theme = window.__theme.resolved() === 'dark' ? 'Тёмная тема' : 'Светлая тема';
+  const scale = Math.round(window.__fontScale.get() * 100) + '%';
+  const preset = document.querySelector('#screen-preset-control [aria-checked="true"]');
+  const motion = window.__motion?.reduced() ? 'Без анимации' : 'С анимацией';
+  values.textContent = [theme, scale, preset?.textContent, motion].filter(Boolean).join(' · ');
 }
 
 function wireSegControl(controlId, attr, label, getCurrent, setValue, eventName) {
@@ -90,4 +99,9 @@ export function initPersonalization() {
   });
   document.addEventListener('fontscalechange', syncFont);
   syncFont();
+
+  for (const event of ['themechange', 'fontscalechange', 'motionchange', 'screenpresetchange']) {
+    document.addEventListener(event, updatePreview);
+  }
+  updatePreview();
 }

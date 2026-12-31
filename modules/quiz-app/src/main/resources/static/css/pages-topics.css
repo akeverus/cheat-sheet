@@ -23,6 +23,75 @@ html[data-design] .topics-page .page-canvas {
   container: topics / inline-size;
 }
 
+html[data-design] .topics-page .page-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+html[data-design] .topics-page .page-head h1 {
+  margin: 0;
+}
+html[data-design] .topics-page .page-head-lead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: end;
+  gap: 0 var(--space-3);
+  align-self: center;
+  font-size: var(--font-size-sm);
+}
+html[data-design] .topics-page .filter-bar-count {
+  font-size: inherit;
+  letter-spacing: normal;
+  white-space: normal;
+}
+html[data-design] .topics-page .filter-bar-reset {
+  margin: 0;
+  color: var(--color-text-link);
+}
+html[data-design] .topics-page .filter-bar {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+html[data-design] .topics-page .filter-bar-form {
+  align-items: center;
+  gap: var(--space-2);
+}
+html[data-design] .topics-page .filter-bar-field {
+  min-width: 0;
+}
+html[data-design] .topics-page .catalog-table a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+}
+html[data-design] .topics-page .catalog-group a[id] {
+  scroll-margin-block: 25vh;
+}
+html[data-design] .topics-page .catalog-group a:target {
+  text-decoration-thickness: 2px;
+  background-color: var(--color-bg-tertiary);
+}
+html[data-design] .topics-page .catalog-help {
+  margin-top: var(--space-4);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+@container topics (max-width: 18rem) {
+  html[data-design] .topics-page .page-head {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--space-1);
+  }
+  html[data-design] .topics-page .page-head-lead {
+    justify-content: start;
+  }
+  html[data-design] .topics-page .filter-bar-field { flex-basis: 100%; }
+}
+
 /* СРЕДНЯЯ ПОЛОСА ШИРИН (1100–1439). Колонки те же, но уже: на 1280 замер с
    «широкими» значениями оставил под имя раздела 220px, и заголовок ломался
    ПОСЕРЕДИНЕ СЛОВА — «производитель / ность». Фиксированные колонки в сетке
@@ -222,7 +291,7 @@ html[data-design] .topics-page .catalog-group[open] .catalog-group-summary {
    первым, что видно после раскрытия. */
 html[data-design] .topics-page .catalog-group-action {
   margin: 0;
-  padding: var(--space-4) var(--space-5) 0;
+  padding: 0 var(--space-5) var(--space-4);
 }
 html[data-design] .topics-page .catalog-group .table-scroll {
   padding: var(--space-4) var(--space-5) var(--space-5);
@@ -246,16 +315,17 @@ html[data-design] .topics-page .catalog-group .table-scroll {
     grid-template-columns: minmax(0, 1fr) minmax(24rem, 44rem);
     grid-template-areas:
       "title bar"
-      "lead lead";
+      "lead bar";
+    row-gap: var(--space-1);
     column-gap: var(--space-7);
     align-items: start;
   }
   html[data-design] .topics-page .page-head-title { grid-area: title; }
   html[data-design] .topics-page .page-head-lead {
     grid-area: lead;
-    max-width: var(--measure);
+    justify-content: start;
   }
-  html[data-design] .topics-page .page-head .filter-bar { grid-area: bar; align-self: end; }
+  html[data-design] .topics-page .page-head .filter-bar { grid-area: bar; align-self: center; }
 
   /* The name and its description remain complete, including on touch screens. */
   html[data-design] .topics-page .catalog-group-title {
@@ -302,7 +372,42 @@ html[data-design] .topics-page .catalog-group .table-scroll {
    ~1100px вьюпорта на месте имени остаётся одно слово в строку. */
 @container topics (max-width: 56.249rem) {
   html[data-design] .topics-page .catalog-legend { display: none; }
-  html[data-design] .topics-page .catalog-status { white-space: nowrap; }
+  html[data-design] .topics-page .catalog-status { white-space: normal; }
+  html[data-design] .topics-page .catalog-group .table-scroll {
+    padding: 0 var(--space-1) var(--space-3);
+  }
+  html[data-design] .topics-page .catalog-table,
+  html[data-design] .topics-page .catalog-table tbody {
+    display: block;
+  }
+  html[data-design] .topics-page .catalog-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+  html[data-design] .topics-page .catalog-table tbody tr {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-4);
+    border-bottom: var(--rule-weight) solid var(--color-border-secondary);
+    padding-block: var(--space-2) var(--space-3);
+  }
+  html[data-design] .topics-page .catalog-table tbody :is(th, td) {
+    padding: 0;
+    border: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  html[data-design] .topics-page .catalog-table tbody th {
+    flex-basis: 100%;
+    font-size: var(--font-size-base);
+  }
+  html[data-design] .topics-page .catalog-table .num::before {
+    content: attr(data-label) " " / "";
+    color: var(--color-text-secondary);
+  }
 
   html[data-design] .topics-page .catalog-group-summary {
     grid-template-columns: var(--catalog-marker-col) minmax(0, 1fr);

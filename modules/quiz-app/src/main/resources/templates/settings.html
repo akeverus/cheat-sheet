@@ -83,8 +83,8 @@
              не показываем. Панель присутствует всегда (под вкладками прячется как
              вкладка; без JS — секция «Оформление» в стопке). */-->
         <section class="settings-panel is-active" role="tabpanel" id="panel-appearance"
-                 aria-labelledby="tab-appearance" tabindex="0">
-            <h2 class="settings-panel-title tabpanel-title">Общие настройки</h2>
+                 aria-labelledby="tab-appearance" th:attr="aria-labelledby=${optionsBankResetAllowed or multiSecurityMode ? 'tab-appearance' : 'settings-general'}" tabindex="0">
+            <h2 class="settings-panel-title tabpanel-title" id="settings-general">Общие настройки</h2>
             <!--/* Пустая секция без объяснения (REF-045): карточка ниже рендерится
                  с классом `hidden`, который снимает только скрипт, — в no-JS
                  «Оформление» оставалось голым заголовком и читалось как баг
@@ -117,127 +117,88 @@
                        + ' · серия: ' + streak.streakLabel()}">
                     Сейчас 0 из 10
                 </p>
-                <p class="control-inline-hint" id="settings-goal-save-hint">Применяется после «Сохранить». Прогресс и расписание повторений сохраняются.</p>
+                <p class="control-inline-hint" id="settings-goal-save-hint">Новая цель не влияет на прогресс и расписание повторений.</p>
             </form>
 
-            <div class="personalization-card hidden" id="personalization-card" aria-labelledby="tab-appearance">
-                <p class="settings-save-explanation">Оформление применяется сразу и сохраняется в этом браузере.</p>
-                <div class="personalization-grid">
-                    <!--/* Ось «Дизайн» удалена (DEC-002 / FE-CMP-1): Instrument —
-                         ЕДИНСТВЕННЫЙ дизайн («полная замена»); выбор из 11 значений,
-                         где 10 коерсились обратно в instrument, вводил в заблуждение. */-->
-                    <!--/* Порядок: сначала один вопрос про экран, за ним — три оси
-                         доступности (тема, размер текста, движение). Раньше порядок был
-                         обратный, и первым, что видел человек, был выбор темы: самая
-                         частая настройка стояла за самой редкой. */-->
-                    <!--/* ОДИН ВОПРОС ВМЕСТО ТРЁХ. Здесь стояли три отдельные оси —
-                         «Ширина чтения», «Плотность» и «Пиксель-эффекты», — и все три
-                         про одно: на чём человек работает. По отдельности они давали
-                         сочетания, которые никто не проверял. Пресет спрашивает то,
-                         что человек про себя знает («у меня ноутбук»), и сам
-                         расставляет меру прозы и шкалу отступов (ось пиксель-эффектов
-                         снята вместе с pixel-слоем, FOLIO). Таблица сочетаний — в
-                         бутстрапе head.html, одна на приложение.
-
-                         Оси доступности НЕ сворачиваются в пресет: тема, размер текста и
-                         движение остаются отдельными переключателями — это инвариант, а
-                         не вкус. */-->
-                    <div class="personalization-row">
-                        <span class="field-label" id="screen-preset-label">Под экран</span>
-                        <div class="seg-control" role="radiogroup" aria-labelledby="screen-preset-label" aria-describedby="screen-preset-hint" id="screen-preset-control">
-                            <button type="button" class="seg-btn" role="radio" data-screen-preset="phone" aria-checked="false" tabindex="-1">Телефон</button>
-                            <button type="button" class="seg-btn" role="radio" data-screen-preset="laptop" aria-checked="false" tabindex="-1">Ноутбук</button>
-                            <button type="button" class="seg-btn" role="radio" data-screen-preset="wide" aria-checked="false" tabindex="-1">Монитор</button>
+            <div class="settings-appearance">
+                <div class="personalization-card hidden" id="personalization-card" tabindex="-1">
+                    <p class="settings-save-explanation">Оформление меняется сразу и сохраняется в этом браузере.
+                        <a class="settings-preview-jump" href="#settings-preview">К образцу</a>
+                    </p>
+                    <div class="personalization-grid">
+                        <div class="personalization-row">
+                            <span class="field-label" id="screen-preset-label">Под экран</span>
+                            <div class="seg-control" role="radiogroup" aria-labelledby="screen-preset-label" aria-describedby="screen-preset-hint" id="screen-preset-control">
+                                <button type="button" class="seg-btn" role="radio" data-screen-preset="phone" aria-checked="false" tabindex="-1">Телефон</button>
+                                <button type="button" class="seg-btn" role="radio" data-screen-preset="laptop" aria-checked="false" tabindex="-1">Ноутбук</button>
+                                <button type="button" class="seg-btn" role="radio" data-screen-preset="wide" aria-checked="false" tabindex="-1">Монитор</button>
+                            </div>
+                            <p class="control-inline-hint" id="screen-preset-hint">Меняет отступы и ширину строки.</p>
                         </div>
-                        <p class="control-inline-hint" id="screen-preset-hint">Плотность отступов и ширина строки текста. Размер текста и тема настраиваются отдельно.</p>
-                    </div>
 
-                    <div class="personalization-row">
-                        <span class="field-label" id="theme-pref-label">Тема оформления</span>
-                        <div class="seg-control" role="radiogroup" aria-labelledby="theme-pref-label" aria-describedby="theme-pref-hint" id="theme-pref-control">
-                            <button type="button" class="seg-btn" role="radio" data-theme-pref="auto" aria-checked="false" tabindex="-1">Авто</button>
-                            <button type="button" class="seg-btn" role="radio" data-theme-pref="light" aria-checked="false" tabindex="-1">Светлая</button>
-                            <button type="button" class="seg-btn" role="radio" data-theme-pref="dark" aria-checked="false" tabindex="-1">Тёмная</button>
+                        <div class="personalization-row">
+                            <span class="field-label" id="theme-pref-label">Тема оформления</span>
+                            <div class="seg-control" role="radiogroup" aria-labelledby="theme-pref-label" aria-describedby="theme-pref-hint" id="theme-pref-control">
+                                <button type="button" class="seg-btn" role="radio" data-theme-pref="auto" aria-checked="false" tabindex="-1">Авто</button>
+                                <button type="button" class="seg-btn" role="radio" data-theme-pref="light" aria-checked="false" tabindex="-1">Светлая</button>
+                                <button type="button" class="seg-btn" role="radio" data-theme-pref="dark" aria-checked="false" tabindex="-1">Тёмная</button>
+                            </div>
+                            <p class="control-inline-hint" id="theme-pref-hint">«Авто» подстраивается под системную тему устройства.</p>
                         </div>
-                        <p class="control-inline-hint" id="theme-pref-hint">«Авто» подстраивается под системную тему устройства.</p>
-                    </div>
 
-                    <div class="personalization-row">
-                        <span class="field-label" id="font-scale-label">Размер шрифта</span>
-                        <div class="font-stepper" role="group" aria-labelledby="font-scale-label" aria-describedby="font-scale-hint">
-                            <!--/* WCAG 2.5.3 Label in Name (Lighthouse label-content-name-mismatch, R0.58):
-                                 accessible name обязан содержать видимый текст «A−»/«A+» — иначе
-                                 голосовое управление («нажми A минус») не находит кнопку. */-->
-                            <button type="button" class="btn secondary-btn font-step-btn" id="font-decrease" aria-label="A−: уменьшить размер шрифта">A−</button>
-                            <span class="font-scale-value" id="font-scale-value" role="status" aria-live="polite">100%</span>
-                            <button type="button" class="btn secondary-btn font-step-btn" id="font-increase" aria-label="A+: увеличить размер шрифта">A+</button>
-                            <button type="button" class="btn secondary-btn font-reset-btn" id="font-reset">Сбросить</button>
+                        <div class="personalization-row">
+                            <span class="field-label" id="font-scale-label">Размер шрифта</span>
+                            <div class="font-stepper" role="group" aria-labelledby="font-scale-label" aria-describedby="font-scale-hint">
+                                <!--/* WCAG 2.5.3 Label in Name (Lighthouse label-content-name-mismatch, R0.58):
+                                     accessible name обязан содержать видимый текст «A−»/«A+», иначе
+                                     голосовое управление («нажми A минус») не находит кнопку. */-->
+                                <button type="button" class="btn secondary-btn font-step-btn" id="font-decrease" aria-label="A−: уменьшить размер шрифта">A−</button>
+                                <span class="font-scale-value" id="font-scale-value" role="status" aria-live="polite">100%</span>
+                                <button type="button" class="btn secondary-btn font-step-btn" id="font-increase" aria-label="A+: увеличить размер шрифта">A+</button>
+                                <button type="button" class="btn secondary-btn font-reset-btn" id="font-reset">Сбросить</button>
+                            </div>
+                            <p class="control-inline-hint" id="font-scale-hint">Меняет размер всего интерфейса.</p>
                         </div>
-                        <p class="control-inline-hint" id="font-scale-hint">Масштабирует весь интерфейс. Сохраняется на устройстве.</p>
-                    </div>
 
-                    <div class="personalization-row">
-                        <span class="field-label" id="motion-pref-label">Движение</span>
-                        <div class="seg-control" role="radiogroup" aria-labelledby="motion-pref-label" aria-describedby="motion-pref-hint" id="motion-pref-control">
-                            <button type="button" class="seg-btn" role="radio" data-motion-pref="auto" aria-checked="false" tabindex="-1">Авто</button>
-                            <button type="button" class="seg-btn" role="radio" data-motion-pref="on" aria-checked="false" tabindex="-1">Включено</button>
-                            <button type="button" class="seg-btn" role="radio" data-motion-pref="off" aria-checked="false" tabindex="-1">Выключено</button>
+                        <div class="personalization-row">
+                            <span class="field-label" id="motion-pref-label">Движение</span>
+                            <div class="seg-control" role="radiogroup" aria-labelledby="motion-pref-label" aria-describedby="motion-pref-hint" id="motion-pref-control">
+                                <button type="button" class="seg-btn" role="radio" data-motion-pref="auto" aria-checked="false" tabindex="-1">Авто</button>
+                                <button type="button" class="seg-btn" role="radio" data-motion-pref="on" aria-checked="false" tabindex="-1">Включено</button>
+                                <button type="button" class="seg-btn" role="radio" data-motion-pref="off" aria-checked="false" tabindex="-1">Выключено</button>
+                            </div>
+                            <p class="control-inline-hint" id="motion-pref-hint">«Авто» следует системной настройке «Уменьшить движение».</p>
                         </div>
-                        <p class="control-inline-hint" id="motion-pref-hint">«Авто» следует системной настройке «Уменьшить движение».</p>
-                    </div>
 
-                <p class="control-inline-hint hidden" id="personalization-status"
-                   role="status" aria-live="polite" aria-atomic="true"></p>
-            </div>
-            <!--/* Закрытие .personalization-card. До iter-185 его в разметке НЕ
-                 БЫЛО: браузер автозакрывал карточку у конца секции, и всё,
-                 что стояло после грида, «проваливалось» внутрь скрытой без JS
-                 карточки — образец ниже пропадал в no-JS. */-->
-            </div>
-
-            <!--/* ОБРАЗЕЦ ОФОРМЛЕНИЯ (iter-185). Замер 1728: панель «Оформление»
-                 занимала одну полосу контролов сверху, ~75% экрана оставалось
-                 мёртвым фоном — запрещённая «гигантская пустота под формой».
-                 Площадь получает функцию: живой образец вопроса, кода и
-                 вариантов НА ТЕХ ЖЕ токенах, что и тренировка, — смена экрана,
-                 темы, размера шрифта и плотности видна здесь немедленно, без
-                 перехода в сессию. Стили самодостаточны в pages-settings.css:
-                 CSS фокус-страницы сюда не приезжает (per-page бандл), классы
-                 тренировки тут были бы обещанием без исполнения.
-                 Сцена помечена aria-hidden: это иллюстрация настроек, читать её
-                 скринридеру не нужно — смысл несут заголовок и подпись. Образец
-                 работает и без JS: разметка серверная, токены глобальные. */-->
-            <section class="settings-preview" aria-labelledby="settings-preview-title">
-                <h3 class="settings-preview-title" id="settings-preview-title">Образец</h3>
-                <p class="settings-preview-hint">Так выглядят вопрос, код и варианты при текущих
-                    настройках. Образец не интерактивен.</p>
-                <div class="settings-preview-stage" aria-hidden="true">
-                    <div class="preview-pane preview-question">
-                        <p class="preview-kicker">Разделяй и властвуй <span class="preview-chip">Тренировка</span></p>
-                        <p class="preview-title">Как работает бинарный поиск?</p>
-                        <pre class="preview-code"><code>int lo = 0, hi = n - 1;
-while (lo &lt;= hi) {
-    int mid = lo + (hi - lo) / 2;
-    if (a[mid] == x) return mid;
-}</code></pre>
                     </div>
-                    <div class="preview-pane preview-options">
-                        <p class="preview-hint-line">Выбери один вариант. Проверка и разбор идут по шагам.</p>
-                        <!--/* Текст варианта — ОДИН спан, а не голые текстовые узлы:
-                             .preview-option — flex-строка, и голый текст с код-чипом
-                             распадался на анонимные флекс-элементы, чей суммарный
-                             min-content (слово + чип + слово) раздувал колонку сцены
-                             на 320px (+44 h-overflow, замер reflow-гейта). Со спаном
-                             текст — обычный инлайн-поток, как в настоящих вариантах. */-->
-                        <div class="preview-option"><span class="preview-key">A</span>
-                            <span class="preview-option-text">Ищет в отсортированном массиве, деля диапазон пополам.</span></div>
-                        <div class="preview-option is-picked"><span class="preview-key">B</span>
-                            <span class="preview-option-text">Сложность <code>O(log n)</code>: каждый шаг отбрасывает половину.</span></div>
-                        <div class="preview-option"><span class="preview-key">C</span>
-                            <span class="preview-option-text">Работает на любом массиве без предварительной сортировки.</span></div>
-                    </div>
+                    <p class="control-inline-hint" id="personalization-status"
+                       role="status" aria-live="polite" aria-atomic="true"></p>
                 </div>
-            </section>
+
+                <section class="settings-preview" id="settings-preview" tabindex="-1" aria-labelledby="settings-preview-title">
+                    <h3 class="settings-preview-title" id="settings-preview-title">Образец</h3>
+                    <p class="settings-preview-hint">Образец не интерактивен.</p>
+                    <p id="settings-preview-values" class="settings-preview-values"></p>
+                    <a class="settings-preview-jump" href="#personalization-card">К настройкам оформления</a>
+                    <div class="settings-preview-stage" aria-hidden="true">
+                        <div class="preview-pane preview-question">
+                            <p class="preview-kicker">Java <span class="preview-chip">Тренировка</span></p>
+                            <p class="preview-title">Какое значение получит total?</p>
+                            <pre class="preview-code"><code>int count = 3;
+int total = count * 2;</code></pre>
+                        </div>
+                        <div class="preview-pane preview-options">
+                            <p class="preview-hint-line">Выбран вариант B</p>
+                            <div class="preview-option"><span class="preview-key">A</span>
+                                <span class="preview-option-text">Сумму двух чисел, <code>5</code></span></div>
+                            <div class="preview-option is-picked"><span class="preview-key">B</span>
+                                <span class="preview-option-text">Произведение чисел, <code>6</code></span></div>
+                            <div class="preview-option"><span class="preview-key">C</span>
+                                <span class="preview-option-text">Значение счётчика, <code>3</code></span></div>
+                        </div>
+                    </div>
+                </section>
+            </div>
         </section>
 
         <!--/* ============================ ПАНЕЛЬ: ДАННЫЕ ============================ */-->

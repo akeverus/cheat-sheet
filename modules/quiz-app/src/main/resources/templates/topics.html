@@ -1,25 +1,6 @@
 <!DOCTYPE html>
 <html lang="ru" data-design="folio" xmlns:th="http://www.thymeleaf.org">
-<!--/* Каталог тем. Пункт «Темы» первого уровня вёл на /stats#topics — якорь ВНУТРИ
-     аналитики. Подделка была записана в самой разметке: у этого пункта,
-     единственного из шести, не было ни active-состояния, ни aria-current, а в
-     мобильной навигации его не было вовсе.
-
-     Каталог отвечает на другой вопрос, чем аналитика. Аналитика — «как я иду»,
-     каталог — «что вообще есть и куда пойти». Поэтому здесь нет ни графиков, ни
-     точности по попыткам: раздел, тема, объём, освоено, ждёт повторения.
-
-     Своего CSS страница не заводит: шапка, карточка, жёлоб таблицы и пустое
-     состояние — общие компоненты, все с гейтом `*` в css-bundle-manifest.txt.
-     Новая строка в манифесте поэтому не нужна.
-
-     ХВОСТ ДОКУМЕНТА СВЕРЕН С bookmarks.html ДОСЛОВНО. В первой попытке здесь
-     стояло `~{fragments/scripts :: scripts}` — фрагмента с таким именем нет
-     (в scripts.html он называется `app-script`). Ошибка вылетала на строке 83,
-     то есть ПОСЛЕ отправки заголовков: Spring уже не мог переключиться на
-     страницу ошибки, ответ обрывался посреди chunked-потока, и реальный браузер
-     висел до таймаута, хотя curl показывал 200. */-->
-<head th:replace="~{fragments/head :: head(title='Темы — Подготовка к собеседованию', includeMermaid=false, includeChart=false, includeHighlight=false, page='topics')}"></head>
+<head th:replace="~{fragments/head :: head(title='Темы | Подготовка к собеседованию', includeMermaid=false, includeChart=false, includeHighlight=false, page='topics')}"></head>
 <body class="topics-page">
 <a class="skip-link" href="#main-content">Перейти к каталогу</a>
 <svg th:replace="~{fragments/icons :: sprite}"></svg>
@@ -32,61 +13,47 @@
 
 <div class="page-head">
     <div class="page-head-title">
-        <span class="eyebrow">Каталог банка</span>
         <h1>Темы</h1>
     </div>
-    <p class="muted page-head-lead">
-        Выбери тему для занятия.
-        <span class="kpi-role" th:if="${catalogTopicCount != null}"
+    <p class="muted page-head-lead" th:if="${catalogTopicCount > 0}">
+        <span th:if="${catalogFilterActive}" class="filter-bar-count"
+              th:text="|Найдено ${catalogMatchedCount} из ${catalogTopicCount}|">Найдено 2 из 339</span>
+        <a class="filter-bar-reset" th:if="${catalogFilterActive}" th:href="@{/topics}">Сбросить</a>
+        <span class="kpi-role" th:unless="${catalogFilterActive}"
               th:text="${catalogTopicCount + ' ' + @plural.pick(catalogTopicCount, 'тема', 'темы', 'тем')
                         + ' · ' + catalogQuestionCount + ' ' + @plural.pick(catalogQuestionCount, 'вопрос', 'вопроса', 'вопросов')}">0 тем</span>
     </p>
-    <!--/* Полоса отбора живёт В ШАПКЕ (командная полоса, аудит viewport-first
-         2026-09-01): отдельным этажом она стоила ~110px вертикали над списком из
-         десяти строк — инструмент крупнее работы. На ≥1100 шапка становится
-         сеткой «заголовок+лид | отбор», ниже — обычный поток, как и раньше.
-         th:if тот же, что был у этажа: над пустым каталогом отбирать нечего. */-->
     <div class="filter-bar" th:if="${catalogTopicCount > 0}">
-    <p class="filter-bar-state" th:if="${catalogFilterActive}">
-        <span class="filter-bar-state-label">Отобрано:</span>
-        <span class="filter-bar-chip" th:if="${!#strings.isEmpty(catalogQuery)}">запрос «<span th:text="${catalogQuery}">…</span>»</span>
-        <span class="filter-bar-chip" th:if="${catalogState == 'new'}">не начатые</span>
-        <span class="filter-bar-chip" th:if="${catalogState == 'progress'}">в работе</span>
-        <span class="filter-bar-chip" th:if="${catalogState == 'due'}">ждут повторения</span>
-        <span class="filter-bar-count"
-              th:text="${catalogMatchedCount} + ' из ' + ${catalogTopicCount}">0 из 0</span>
-        <a class="filter-bar-reset" th:href="@{/topics}">Сбросить</a>
-    </p>
-    <form method="get" th:action="@{/topics}" class="filter-bar-form"
-          role="search" aria-label="Отбор тем">
-        <label class="field filter-bar-field filter-bar-query">
-            <span class="field-label">Поиск</span>
-            <!--/* Ищем по названию темы и по её slug-у: в каталоге видно название
-                 («Транзакции и уровни изоляции»), но помнят тему и по адресу файла
-                 («transactions»), и оба запроса обязаны находить одно и то же. */-->
-            <input type="search" name="q" placeholder="По названию темы"
-                   th:value="${catalogQuery}"
-                   class="search-input" enterkeyhint="search" spellcheck="false"
-                   autocomplete="off" autocorrect="off" autocapitalize="off">
-        </label>
-        <label class="field filter-bar-field">
-            <span class="field-label">Состояние</span>
-            <!--/* Три состояния темы, которые различает планировщик: не начата,
-                 начата и не доучена, ждёт повторения. Селект, а не флажки:
-                 состояния взаимоисключающие, и набрать заведомо пустой отбор
-                 из них нельзя. */-->
-            <select name="state">
-                <option value="all" th:selected="${catalogState == 'all'}">Все</option>
-                <option value="new" th:selected="${catalogState == 'new'}">Не начатые</option>
-                <option value="progress" th:selected="${catalogState == 'progress'}">В работе</option>
-                <option value="due" th:selected="${catalogState == 'due'}">Ждут повторения</option>
-            </select>
-        </label>
-        <div class="filter-bar-actions">
-            <button type="submit" class="btn secondary-btn">Показать</button>
-        </div>
-    </form>
-</div>
+        <form method="get" th:action="@{/topics}" class="filter-bar-form"
+              role="search" aria-label="Отбор тем">
+            <label class="field filter-bar-field filter-bar-query">
+                <span class="field-label visually-hidden">Поиск темы</span>
+                <!--/* Ищем по названию темы и по её slug-у: в каталоге видно название
+                     («Транзакции и уровни изоляции»), но помнят тему и по адресу файла
+                     («transactions»), и оба запроса обязаны находить одно и то же. */-->
+                <input type="search" name="q" placeholder="Найти тему"
+                       th:value="${catalogQuery}"
+                       class="search-input" enterkeyhint="search" spellcheck="false"
+                       autocomplete="off" autocorrect="off" autocapitalize="off">
+            </label>
+            <label class="field filter-bar-field">
+                <span class="field-label visually-hidden">Состояние темы</span>
+                <!--/* Три состояния темы, которые различает планировщик: не начата,
+                     начата и не доучена, ждёт повторения. Селект, а не флажки:
+                     состояния взаимоисключающие, и набрать заведомо пустой отбор
+                     из них нельзя. */-->
+                <select name="state">
+                    <option value="all" th:selected="${catalogState == 'all'}">Все темы</option>
+                    <option value="new" th:selected="${catalogState == 'new'}">Не начатые</option>
+                    <option value="progress" th:selected="${catalogState == 'progress'}">В работе</option>
+                    <option value="due" th:selected="${catalogState == 'due'}">Ждут повторения</option>
+                </select>
+            </label>
+            <div class="filter-bar-actions">
+                <button type="submit" class="btn secondary-btn">Найти</button>
+            </div>
+        </form>
+    </div>
 </div>
 
 <!--/* Пустое состояние банка — общий компонент (FRD-059…062), а не своя карточка.
@@ -109,22 +76,23 @@
 <div th:if="${catalogTopicCount == 0}" class="empty-state" data-empty-bg="card">
     <svg class="ui-illus ui-illus-lg empty-state-illus" aria-hidden="true"><use href="#state-shelf"></use></svg>
     <h2 class="empty-state-title">Каталог пуст</h2>
-    <p class="empty-state-text">Банк вопросов ещё не импортирован — как только он появится, разделы и темы будут здесь.</p>
+    <p class="empty-state-text">Банк вопросов ещё не загружен. После загрузки здесь появятся разделы и темы.</p>
+    <p class="empty-state-actions"><a class="btn secondary-btn" th:href="@{/}">На главную</a></p>
 </div>
 
 <th:block th:if="${catalogTopicCount > 0}">
-
-<!--/* Полоса отбора — ТОТ ЖЕ компонент, что на «Закладках» и в аналитике
-     (components-filter-bar.css): GET-форма с `role="search"`, чипы применённого
-     отбора, размер выборки прозой и «Сбросить». Второго поиска в продукте не
-     заводится, и отбор живёт в адресе — страницу с найденным набором можно
-     сохранить и переслать, а без JS форма работает обычной отправкой. */-->
 
 <!--/* Отбор не дал ничего — состояние с собственным выходом. */-->
 <div th:if="${#lists.isEmpty(catalogSections)}" class="empty-state" data-empty-bg="card">
     <svg class="ui-illus ui-illus-lg empty-state-illus" aria-hidden="true"><use href="#state-search"></use></svg>
     <h2 class="empty-state-title">Ничего не нашлось</h2>
-    <p class="empty-state-text">Под этот отбор не подходит ни одна тема. Смягчи запрос или посмотри весь каталог.</p>
+    <p class="empty-state-text" th:if="${!#strings.isEmpty(catalogQuery)}">
+        Попробуй часть названия. Например, по запросу «graph» можно найти GraphQL.
+    </p>
+    <p class="empty-state-text" th:if="${#strings.isEmpty(catalogQuery)}">Тем с таким состоянием пока нет. Выбери другое состояние или открой весь каталог.</p>
+    <p class="empty-state-actions" th:if="${catalogState != 'all' and !#strings.isEmpty(catalogQuery)}">
+        <a th:href="@{/topics(q=${catalogQuery})}">Искать во всех темах</a>
+    </p>
     <p class="empty-state-actions"><a class="btn secondary-btn" th:href="@{/topics}">Показать все темы</a></p>
 </div>
 
@@ -142,13 +110,6 @@
      При активном отборе разделы приходят РАСКРЫТЫМИ: человек искал строки, а не
      заголовки, и прятать найденное за вторым кликом нельзя. Атрибут ставит
      сервер, поэтому это верно и без JS. */-->
-<p class="muted catalog-guide" th:if="${!#lists.isEmpty(catalogSections)}">
-    Охват учитывает каждый вопрос один раз, даже если ты ошибся.
-    <span th:if="${@appProperties.scheduling.fsrs}">В FSRS показываем охват. Счётчик SM-2 больше не обновляется, а критерий освоения для FSRS пока не задан.</span>
-    <span th:unless="${@appProperties.scheduling.fsrs}"
-          th:with="threshold=${@appProperties.interview.learnedRepetitions}"
-          th:text="|Чтобы освоить вопрос, ответь на него правильно ${threshold} ${@plural.pick(threshold, 'раз', 'раза', 'раз')} подряд.|"></span>
-</p>
 <!--/* Шапка колонок каталога. Стоит НАД списком и повторяет его сетку, поэтому
      числа разделов читаются как таблица, оставаясь раскрытиями. Прячется вместе со
      списком: над пустым каталогом подписи колонок описывали бы ничего.
@@ -167,8 +128,10 @@
 </div>
 
 <details class="catalog-group" th:each="section : ${catalogSections}"
-         th:with="fsrs=${@appProperties.scheduling.fsrs}, count=${fsrs ? section.attemptedCount() : section.learnedCount()}"
-         th:attr="open=${catalogFilterActive} ? 'open' : null">
+         th:with="fsrs=${@appProperties.scheduling.fsrs}, count=${fsrs ? section.attemptedCount() : section.learnedCount()},
+                  selected=${param.section != null and param.section[0] == section.group.id}"
+         th:id="|catalog-section-${section.group.id}|"
+         th:attr="open=${catalogFilterActive or selected} ? 'open' : null">
     <summary class="catalog-group-summary">
         <span class="catalog-group-headings">
             <!--/* Знак раздела (REF-020): визуальный якорь сканирования каталога
@@ -246,15 +209,6 @@
         </span>
     </summary>
 
-    <!--/* Действие раздела — внутри раскрытия, а не в шапке: <summary> уже
-         кликабельна целиком, и ссылка внутри неё крала бы у раскрытия часть
-         площади и путала клавиатуру (две цели в одном элементе). Открыв раздел,
-         человек видит и список тем, и «взять весь раздел» — обе двери сразу. */-->
-    <p class="catalog-group-action">
-        <a class="btn secondary-btn" th:href="@{/train(group=${section.group.id})}"
-           th:text="'Собрать сессию по разделу «' + ${section.group.title} + '»'">Собрать сессию по разделу</a>
-    </p>
-
     <!--/* Таблица, а не карточки: у строк одинаковый набор чисел, и глаз сравнивает
          их по столбцу. Жёлоб прокрутки и узкий режим — общий компонент. */-->
     <div class="table-scroll">
@@ -277,7 +231,8 @@
             <tbody>
             <tr th:each="row : ${section.topics}">
                 <th scope="row">
-                    <a th:href="@{/train(topic=${row.topic})}" th:title="${row.topic}"
+                    <a th:id="|topic-${row.topic}|"
+                       th:href="@{/train(topic=${row.topic},section=${section.group.id},catalogState=${catalogState},catalogQuery=${catalogQuery})}" th:title="${row.topic}"
                        th:text="${@topicUtils.displayName(row.topic)}">тема</a>
                 </th>
                 <td class="catalog-status">
@@ -289,13 +244,29 @@
                              th:text="${#numbers.formatDecimal(row.learnedPercent(), 1, 0)} + '% освоено'">0% освоено</div>
                     </th:block>
                 </td>
-                <td class="num" th:text="${row.total}">0</td>
-                <td class="num" th:text="${fsrs ? row.attempted() : row.learned}">0</td>
-                <td class="num" th:text="${row.repeats}">0</td>
+                <td class="num" data-label="Вопросов" th:text="${row.total}">0</td>
+                <td class="num" th:attr="data-label=${fsrs ? 'С ответом' : 'Освоено'}" th:text="${fsrs ? row.attempted() : row.learned}">0</td>
+                <td class="num" data-label="К повторению" th:text="${row.repeats}">0</td>
             </tr>
             </tbody>
         </table>
     </div>
+    <p class="catalog-group-action">
+        <a class="btn secondary-btn" th:href="@{/train(group=${section.group.id},catalogState=${catalogState},catalogQuery=${catalogQuery})}"
+           th:id="|group-${section.group.id}|"
+           th:text="'Собрать сессию по разделу «' + ${section.group.title} + '»'">Собрать сессию по разделу</a>
+    </p>
+</details>
+
+<details class="catalog-help" th:if="${!#lists.isEmpty(catalogSections)}">
+    <summary class="disclosure-summary"><span>Как читать показатели</span></summary>
+    <p class="muted catalog-guide">
+        Охват учитывает каждый вопрос один раз, даже если ты ошибся.
+        <span th:if="${@appProperties.scheduling.fsrs}">В FSRS показываем охват. Счётчик SM-2 больше не обновляется, а критерий освоения для FSRS пока не задан.</span>
+        <span th:unless="${@appProperties.scheduling.fsrs}"
+              th:with="threshold=${@appProperties.interview.learnedRepetitions}"
+              th:text="|Чтобы освоить вопрос, ответь на него правильно ${threshold} ${@plural.pick(threshold, 'раз', 'раза', 'раз')} подряд.|"></span>
+    </p>
 </details>
 
 </th:block>
@@ -305,5 +276,6 @@
 </div>
 </div>
 <nav th:replace="~{fragments/mobile-nav :: mobile-nav(active='topics')}"></nav>
+<script type="module" th:src="@{/js/quiz/catalog.js}" th:attr="nonce=${cspNonce}"></script>
 </body>
 </html>

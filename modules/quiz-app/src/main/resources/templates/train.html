@@ -28,8 +28,13 @@
         <!--/* Лид переехал сюда вместе с конструктором: он описывает именно сборку.
              Хвост, пересказывавший раскладку («справа сразу видно…»), снят вторым
              ревью §104: заголовки секций самоописательны. */-->
-        <p class="muted page-head-lead">
-            Выбери материал и способ проверки. Сессию можно поставить на паузу.
+        <p class="muted page-head-lead" th:with="fromCatalog=${param.catalogState != null and (param.topic != null or param.group != null)}">
+            <a th:if="${fromCatalog}"
+               th:with="query=${param.catalogQuery != null ? param.catalogQuery[0] : ''}, state=${param.catalogState[0]},
+                        section=${param.section != null ? param.section[0] : (param.group != null ? param.group[0] : '')},
+                        target=${param.topic != null ? 'topic-' + param.topic[0] : 'group-' + param.group[0]}"
+               th:href="@{/topics(q=${query},state=${state},section=${section})} + '#' + ${#uris.escapeFragmentId(target)}">Вернуться к темам</a>
+            <span th:unless="${fromCatalog}">Выбери материал и способ проверки. Сессию можно поставить на паузу.</span>
         </p>
     </div>
 
