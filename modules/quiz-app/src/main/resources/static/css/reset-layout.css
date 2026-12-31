@@ -199,6 +199,8 @@ html[data-design][data-motion="off"] *::after {
     border-color: Highlight !important;
   }
   html[data-design] #interview-options label:has(input:checked)::before {
+    /* Повторная замена цветов в Chromium скрывает букву на системной заливке. */
+    forced-color-adjust: none;
     background: Highlight !important; border-color: Highlight !important;
     color: HighlightText !important;
   }
