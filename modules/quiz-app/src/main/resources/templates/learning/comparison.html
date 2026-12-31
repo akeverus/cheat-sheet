@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="ru" xmlns:th="http://www.thymeleaf.org" th:replace="~{learning/layout :: page(${prompt.title}, ~{::section})}">
+<section>
+    <a th:href="@{/learning/{id}(id=${id})}" th:text="${name}"></a>
+    <header>
+        <span class="eyebrow">Дополнительная практика · Два прогноза</span>
+        <h1 th:text="${prompt.title}"></h1>
+    </header>
+    <th:block th:if="${results == null}">
+        <p th:text="${prompt.context}"></p>
+        <h2 id="question" th:text="${prompt.question}"></h2>
+        <p>Оба раза начни с одних и тех же исходных данных. Результаты могут совпасть.</p>
+        <form th:action="@{/learning/{id}/comparison(id=${id})}" method="post" aria-labelledby="question">
+            <input type="hidden" name="version" th:value="${version}">
+            <p th:if="${error != null}" class="lesson-callout lesson-error" role="alert" th:text="${error}"></p>
+            <fieldset th:each="condition,step : ${prompt.conditions}">
+                <legend th:text="|${step.count}. ${condition}|"></legend>
+                <label th:each="option : ${prompt.options}" class="lesson-option">
+                    <input type="radio" required th:name="${step.first ? 'first' : 'second'}" th:value="${option}"
+                           th:checked="${option == (step.first ? first : second)}">
+                    <span th:text="${option}"></span>
+                </label>
+            </fieldset>
+            <p class="lesson-callout">Перед проверкой объясни своими словами, что изменилось и почему это повлияет на результат или оставит его прежним.</p>
+            <div class="lesson-actions">
+                <button class="btn primary-btn" type="submit">Проверить оба прогноза</button>
+                <a th:href="@{/learning/{id}(id=${id})}">К шагам занятия</a>
+            </div>
+            <p class="muted">Прогнозы не сохраняются и не меняют баллы, первые ответы или сроки повторения.</p>
+        </form>
+    </th:block>
+    <th:block th:if="${results != null}">
+        <h2 th:text="${results[0].actual == results[1].actual ? 'Итог в обоих случаях один' : 'Итоги различаются'}"></h2>
+        <p th:text="${rule}"></p>
+        <div th:each="result,step : ${results}" class="lesson-callout"
+             th:classappend="${result.correct() ? 'lesson-success' : 'lesson-error'}">
+            <h2 th:text="|${step.count}. ${result.condition}|"></h2>
+            <strong th:text="${result.correct() ? 'Прогноз верный' : 'Прогноз не совпал'}"></strong>
+            <p>Твой прогноз<br><span th:text="${result.prediction}"></span></p>
+            <p th:unless="${result.correct()}">Результат<br><strong th:text="${result.actual}"></strong></p>
+            <p th:text="${result.reason}"></p>
+        </div>
+        <details class="lesson-card">
+            <summary>Свериться с условием</summary>
+            <p th:text="${prompt.context}"></p>
+            <p th:text="${prompt.question}"></p>
+        </details>
+        <div class="lesson-actions">
+            <a class="btn primary-btn" th:href="@{/learning/{id}(id=${id})}">К шагам занятия</a>
+            <a th:href="@{/learning/{id}/comparison(id=${id})}">Сравнить ещё раз</a>
+        </div>
+    </th:block>
+</section>
+</html>

@@ -3,6 +3,11 @@
 <section th:with="skill=${path.skill}">
     <a href="/learning">Все навыки</a>
     <header><span class="eyebrow" th:text="${skill.name}"></span><h1 th:text="${skill.goal}"></h1></header>
+    <dl th:replace="~{learning/overview :: steps(${path})}"></dl>
+    <p class="lesson-callout" th:if="${path.cAvailable() and path.c != null and path.c.finished() and !path.c.correct()}">
+        Разбери, в каком условии изменился результат.
+        <a th:href="@{/learning/{id}/C(id=${skill.id})}">Сравнить свой ответ с правилом</a>
+    </p>
     <p class="lesson-callout" th:if="${path.bAvailable() and !path.cAvailable() and path.dueDate() == null}">Перед решением вспомни основное правило. Если оно пока неясно, открой раздел теории и вернись сюда.</p>
     <article class="lesson-card">
         <h2>1. Исходный вопрос</h2>
@@ -21,6 +26,10 @@
             <button class="btn" th:classappend="${path.dueDate() == null ? 'primary-btn' : 'secondary-btn'}" name="action" value="start"
                     th:text="${path.b == null ? 'Решить сейчас' : (path.b.finished() ? 'Посмотреть разбор' : 'Продолжить')}"></button>
         </form>
+        <p th:if="${path.b != null and path.b.finished()}">
+            <a th:href="@{/learning/{id}/comparison(id=${skill.id})}">Сравнить две ситуации</a>
+            · по желанию, без баллов и переноса сроков.
+        </p>
         <p th:unless="${path.bAvailable()}">Откроется после выбора ответа на первом шаге.</p>
     </article>
     <article class="lesson-card">

@@ -58,6 +58,10 @@
             <p><strong>Как применить</strong> <span th:text="${opt.application}"></span></p>
             <p th:text="${opt.related}"></p>
         </details>
+        <p th:if="${stage == 'B'}">
+            <a th:href="@{/learning/{id}/comparison(id=${skill.id})}">Сравнить две ситуации</a>
+            · по желанию, без баллов и переноса сроков.
+        </p>
         <a class="btn primary-btn" th:href="@{/learning/{id}(id=${skill.id})}">К шагам занятия</a>
         <a href="/learning">Следующий навык</a>
         <a href="/learning/progress">Мои результаты</a>

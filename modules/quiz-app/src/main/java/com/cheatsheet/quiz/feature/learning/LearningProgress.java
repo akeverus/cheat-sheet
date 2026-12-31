@@ -130,11 +130,9 @@ public record LearningProgress(Ratio initial, Ratio repeat, Confidence confidenc
                     .collect(Collectors.groupingBy(i -> i, TreeMap::new, Collectors.counting()));
             var alternatives = choices.entrySet().stream().map(e -> "№ " + (e.getKey() + 1) + " · "
                     + new Ratio(e.getValue(), answers.size()).label()).toList();
-            String pending = path.cAvailable() ? "Можно решать" : path.dueDate() != null
-                    ? "Откроется " + path.dueDate() : "Сначала заверши B";
             return new SkillProgress(skill.id(), skill.name(), skill.goal(), skill.version(), answer(first), answer(repeat),
-                    exercise(path.b(), path.bAvailable() ? "Можно решать" : "Сначала ответь на A"),
-                    exercise(delayed, pending), delayed == null ? null : elapsed(delayed.startedAt()),
+                    path.immediateStatus(),
+                    path.delayedStatus(), delayed == null ? null : elapsed(delayed.startedAt()),
                     delayed == null || !delayed.finished() ? null : elapsed(delayed.completedAt()),
                     share(answers.stream().filter(a -> Boolean.TRUE.equals(a.confidence())).toList(), a -> !a.correct()),
                     share(shows, a -> a.correct() == null), alternatives);
@@ -149,13 +147,6 @@ public record LearningProgress(Ratio initial, Ratio repeat, Confidence confidenc
             if (show == null) return "Пока нет данных";
             String confidence = show.confidence() == null ? "без отметки" : show.confidence() ? "уверенно" : "с сомнением";
             return (show.correct() ? "Верно" : "Ошибка") + ", " + confidence;
-        }
-
-        private static String exercise(Exercise e, String pending) {
-            if (e == null) return pending;
-            String state = e.finished() ? (e.correct() ? "Верно" : "Ошибка")
-                    : e.skippedAt() == null ? "Начато" : "Отложено";
-            return e.hintedAt() == null ? state : state + ", с подсказкой";
         }
     }
 }

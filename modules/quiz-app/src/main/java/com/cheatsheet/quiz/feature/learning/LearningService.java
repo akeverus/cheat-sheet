@@ -36,6 +36,30 @@ public class LearningService {
             return b == null || !b.finished() ? null : DATE.format(Instant.ofEpochSecond(b.completedAt() + WEEK));
         }
 
+        public String sourceStatus() {
+            if (source.lastCorrect() != null) return source.lastCorrect() ? "Верно" : "Ошибка";
+            if (diagnostic == null || diagnostic.revisionId() != source.revisionId()) return "Начни здесь";
+            if (diagnostic.finished()) return diagnostic.correct() ? "Верно в диагностике" : "Ошибка в диагностике";
+            return diagnostic.skippedAt() == null ? "Начато" : "Пропущено";
+        }
+
+        public String immediateStatus() {
+            return status(b, bAvailable() ? "Можно решать" : "Сначала ответь на A");
+        }
+
+        public String delayedStatus() {
+            if (cAvailable()) return status(c, "Можно решать");
+            return dueDate() == null ? "Сначала заверши B" : "Откроется " + dueDate();
+        }
+
+        private static String status(Exercise attempt, String pending) {
+            if (attempt == null) return pending;
+            String state = attempt.finished() ? (attempt.correct() ? "Верно" : "Ошибка")
+                    : attempt.skippedAt() == null ? "Начато" : "Пропущено";
+            if (attempt.hintedAt() != null) return state + ", с подсказкой";
+            return attempt.finished() ? state + ", самостоятельно" : state;
+        }
+
         boolean available(String stage) {
             return switch (stage) {
                 case "B" -> bAvailable();

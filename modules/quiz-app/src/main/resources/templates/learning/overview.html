@@ -35,9 +35,11 @@
     <article class="lesson-card" th:each="p : ${paths}">
         <span class="eyebrow" th:text="${p.skill.name}"></span>
         <h2><a th:href="@{/learning/{id}(id=${p.skill.id})}" th:text="${p.skill.goal}"></a></h2>
-        <p th:text="${p.c != null and p.c.finished() ? 'Все шаги пройдены' :
-                     (p.cAvailable() ? 'Пора решить новую задачу' : (p.dueDate() != null ? 'Следующая задача с ' + p.dueDate() :
-                     (p.bAvailable() ? 'Попробуй изменить условие' : 'Начни с вопроса из тренировки')))}"></p>
+        <dl class="lesson-steps" th:fragment="steps(p)">
+            <div><dt>A · Последний ответ</dt><dd th:text="${p.sourceStatus()}"></dd></div>
+            <div><dt>B · Изменение</dt><dd th:text="${p.immediateStatus()}"></dd></div>
+            <div><dt>C · Новая задача</dt><dd th:text="${p.delayedStatus()}"></dd></div>
+        </dl>
     </article>
     <a href="/topics">Все темы</a>
 </section>

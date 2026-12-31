@@ -34,3 +34,18 @@
   .lesson .lesson-actions { align-items: center; }
   .lesson .lesson-card .markdown-content { min-width: 0; max-width: 100%; }
 }
+
+@layer pages {
+  .lesson-steps {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+    gap: var(--space-3);
+    margin-block: var(--space-4);
+  }
+  .lesson-steps > div {
+    padding-inline-start: var(--space-3);
+    border-inline-start: 2px solid var(--color-accent-primary);
+  }
+  .lesson-steps dt { font-weight: var(--font-weight-semibold); }
+  .lesson-steps dd { margin: 0; font-variant-numeric: tabular-nums; }
+}
