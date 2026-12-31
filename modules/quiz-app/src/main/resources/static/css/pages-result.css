@@ -413,3 +413,44 @@ html[data-design] .theory-reader nav a[aria-current] {
   font-weight: var(--font-weight-semibold);
 }
 }
+
+@layer pages {
+  .theory-reader :is(.theory-example, .theory-end) {
+    max-width: var(--measure);
+    margin: var(--space-4) auto;
+    border-block: var(--rule-weight) solid var(--color-border-primary);
+  }
+  .theory-rule {
+    margin-block: var(--space-4);
+    padding: var(--space-3) var(--space-4);
+    border-inline-start: 3px solid var(--color-accent-primary);
+    background: var(--color-accent-wash);
+  }
+  .theory-rule p { margin: var(--space-1) 0 0; }
+  .theory-example summary, .theory-end a {
+    min-height: 44px;
+    padding-block: var(--space-3);
+    color: var(--color-accent-strong);
+    cursor: pointer;
+    font-weight: var(--font-weight-semibold);
+  }
+  .theory-end a { display: block; }
+  .theory-example li {
+    padding: var(--space-2);
+    text-align: start;
+    border-block-end: var(--rule-weight) solid var(--color-border-primary);
+  }
+  .theory-example caption { padding-block: var(--space-2); text-align: start; }
+  .theory-example .call-traces {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+    gap: var(--space-3);
+  }
+  .call-traces ol { padding-inline-start: var(--space-5); list-style: decimal; }
+  .call-traces .not-called { color: var(--color-text-secondary); border-block-end-style: dashed; }
+  .theory-example .trace-change {
+    background: var(--color-accent-wash);
+    border-inline-start: 3px solid var(--color-accent-primary);
+    font-weight: var(--font-weight-semibold);
+  }
+}

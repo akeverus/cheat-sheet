@@ -22,8 +22,21 @@
     <article th:if="${q != null}">
         <header>
             <h1 th:utext="${@markdownRenderService.toInlineHtml(q.questionText)}"></h1>
+            <div class="theory-rule" th:if="${rule != null}">
+                <strong>Ключевое правило</strong>
+                <p th:text="${rule}"></p>
+            </div>
         </header>
+        <th:block th:if="${skillId == 'sql'}">
+            <details th:replace="~{fragments/theory-examples :: sql}"></details>
+        </th:block>
+        <th:block th:if="${skillId == 'refactoring'}">
+            <details th:replace="~{fragments/theory-examples :: java}"></details>
+        </th:block>
         <div class="markdown-content" th:utext="${@markdownRenderService.toHtml(q.answerMarkdown)}"></div>
+        <footer class="theory-end" th:if="${fromFeedback}">
+            <a href="#main-content">К началу разбора и возврату в занятие</a>
+        </footer>
     </article>
     <nav th:unless="${theory.sections.isEmpty()}" aria-label="Обзор темы">
         <h1 th:if="${q == null}" th:text="${@topicUtils.displayName(param.topic[0])}"></h1>

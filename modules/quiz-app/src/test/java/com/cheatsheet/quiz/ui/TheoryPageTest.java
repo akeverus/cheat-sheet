@@ -43,6 +43,26 @@ class TheoryPageTest {
             .answerMarkdown("**Ответ Q7**").build();
 
     @Test
+    void examplesFollowTheSourceSlugAndKeepResultsOutsideCopiedCode() throws Exception {
+        var sql = Question.builder().id(41).slug("databases/sql-interview.md#Q22").topic("sql")
+                .questionText("Фильтр").answerMarkdown("Исходный ответ").build();
+        var java = Question.builder().id(42).slug("code-quality/refactoring-patterns-interview.md#Q8")
+                .topic("refactoring").questionText("Порядок").answerMarkdown("Исходный ответ").build();
+        when(questions.findById(41)).thenReturn(Optional.of(sql));
+        when(questions.findById(42)).thenReturn(Optional.of(java));
+        var join = render("/theory?questionId=41&from=feedback");
+        assertThat(join.select(".theory-rule").text()).contains("LEFT JOIN");
+        assertThat(join.select(".theory-example pre code").text()).contains("WHERE").doesNotContain("Итог");
+        assertThat(join.select(".theory-example tbody tr")).hasSize(2);
+        assertThat(join.select(".theory-end a").attr("href")).isEqualTo("#main-content");
+        var calls = render("/theory?questionId=42");
+        assertThat(calls.select(".theory-example pre code").text()).contains("send()").doesNotContain("Итог");
+        assertThat(calls.select(".theory-example ol")).hasSize(2);
+        assertThat(calls.select(".theory-end")).isEmpty();
+        assertThat(calls.select("article").text()).contains("Исходный ответ");
+    }
+
+    @Test
     void opensOnlyTheLinkedSection() throws Exception {
         when(questions.findTheorySections("demo")).thenReturn(sections);
         when(questions.findById(37)).thenReturn(Optional.of(seventh));

@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="ru" xmlns:th="http://www.thymeleaf.org">
+<body>
+<details class="theory-example" th:fragment="sql">
+    <summary>SQL на примере двух заказов. Какая строка исчезнет?</summary>
+    <p>У заказа 7 один успешный платёж. У заказа 8 платежей нет. Других строк нет.
+        Перенеси проверку оплаты из ON в WHERE. Предскажи оба результата.</p>
+    <div class="markdown-content">
+        <pre tabindex="0"><code class="language-sql">SELECT o.id FROM orders o
+LEFT JOIN payments p
+  ON p.order_id = o.id AND p.paid = TRUE;
+
+SELECT o.id FROM orders o
+LEFT JOIN payments p
+  ON p.order_id = o.id
+WHERE p.paid = TRUE;</code></pre>
+    </div>
+    <details>
+        <summary>Проследить путь строк</summary>
+        <div class="table-scroll"><table class="data-table">
+            <caption>Итог по каждому заказу</caption>
+            <thead><tr><th scope="col">Заказ</th><th scope="col">В ON</th><th scope="col">В WHERE</th></tr></thead>
+            <tbody>
+            <tr><th scope="row">7</th><td>Остался</td><td>Остался</td></tr>
+            <tr><th scope="row">8</th><td>Остался</td><td class="trace-change">Исключён</td></tr>
+            </tbody>
+        </table></div>
+        <p>При фильтре в ON левое соединение сохраняет заказ 8 без пары. В правых столбцах стоит NULL.
+            Во втором запросе сравнение NULL с TRUE даёт неизвестный результат.
+            Через WHERE проходят только строки, где условие истинно.</p>
+    </details>
+</details>
+<details class="theory-example" th:fragment="java">
+    <summary>Java. Сохранится ли порядок действий после замены стратегии?</summary>
+    <p>В первой реализации письмо отправляется после проверки. После выделения стратегии вызовы поменяли местами.
+        В обоих случаях проверка выбрасывает исключение, а отправка сразу доставляет письмо без возможности отмены.</p>
+    <div class="markdown-content">
+        <pre tabindex="0"><code class="language-java">void original() {
+    validate();
+    send();
+}
+
+void refactored() {
+    send();
+    validate();
+}</code></pre>
+    </div>
+    <details>
+        <summary>Сравнить два пути при ошибке</summary>
+        <div class="call-traces">
+            <div><strong>До замены</strong>
+                <ol><li>Проверка прервала вызов</li><li class="not-called">Отправка не вызвана</li></ol>
+            </div>
+            <div><strong>После замены</strong>
+                <ol><li class="trace-change">Письмо доставлено</li><li>Проверка прервала вызов</li></ol>
+            </div>
+        </div>
+        <p>Итог различается при одинаковом исключении. Сохрани проверку перед отправкой.
+            В тесте для некорректного адреса проверь и исключение, и отсутствие вызовов отправки.</p>
+    </details>
+</details>
+</body>
+</html>
