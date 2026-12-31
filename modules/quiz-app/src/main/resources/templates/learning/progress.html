@@ -6,14 +6,28 @@
     <p>В каждой дроби сначала указан результат, затем число наблюдений. Учитываем текущие версии заданий.
         Для A берём зарегистрированные показы и диагностику. Пропуски и самооценка в точность не входят.</p>
     <article class="lesson-callout">
-        <h2>Самостоятельные решения</h2>
-        <p>Первый ответ на исходный вопрос A · <strong th:text="${report.initial.label()}"></strong></p>
-        <p>Изменённое условие B после ошибки в A · <strong th:text="${report.afterMistake.label()}"></strong></p>
-        <p>Первый повтор знакомого A после паузы · <strong th:text="${report.repeat.label()}"></strong></p>
-        <p>Первая новая задача C по навыку · <strong th:text="${report.delayed.independent.label()}"></strong></p>
-        <p>Здесь показана доля верных ответов без подсказки. Для повтора A с предыдущего показа должно пройти
-            хотя бы 168 часов, даже если тогда ты не ответил.</p>
+        <h2>Охват · <span th:text="${report.coverage.label()}"></span></h2>
+        <p>Столько навыков из десяти получили хотя бы один проверенный ответ A. Здесь учитываются и ошибки.</p>
+        <ol class="skill-coverage" aria-label="Перейти к истории навыка">
+            <li th:each="item : ${report.skills}">
+                <a th:href="|#skill-${item.id}|" th:attr="aria-label=|${item.name}. ${item.initial}|"
+                   th:text="${item.name}"></a>
+            </li>
+        </ol>
+        <p th:if="${report.coverage.numerator == 0}"><a href="/learning/diagnosis">Начать с трёх вопросов диагностики</a></p>
     </article>
+    <h2>Самостоятельные решения</h2>
+    <p>Доли верных ответов без подсказки. У каждого задания свой набор наблюдений.</p>
+    <div class="skill-bars">
+        <th:block th:replace="~{learning/progress-bar :: bar('A · Первый ответ', ${report.initial})}"></th:block>
+        <th:block th:replace="~{learning/progress-bar :: bar('Повтор A · Знакомый вопрос после паузы', ${report.repeat})}"></th:block>
+        <th:block th:replace="~{learning/progress-bar :: bar('B · Одно изменение после ошибки в A', ${report.afterMistake})}"></th:block>
+        <th:block th:replace="~{learning/progress-bar :: bar('C · Незнакомая задача через неделю', ${report.delayed.independent})}"></th:block>
+    </div>
+    <p>Для повтора A с предыдущего показа должно пройти хотя бы 168 часов, даже если тогда ты не ответил.
+        В B после ошибки учитываем только задачи, начатые после неверного ответа A.</p>
+    <p th:if="${report.delayed.hints.numerator > 0}">С подсказкой в C верно
+        <strong th:text="${report.delayed.assisted.label()}"></strong>. Эти ответы учитываются отдельно.</p>
     <a href="#skills">Перейти к своим навыкам</a>
     <h2>Возврат через неделю</h2>
     <p>Вовремя начаты C · <strong th:text="${report.returned.label()}"></strong>.
@@ -55,7 +69,7 @@
     <h2 id="skills" tabindex="-1">Как менялся результат</h2>
     <p>Открой навык, чтобы сравнить первое решение, практику и проверку через неделю.</p>
     <details class="lesson-card" th:each="skill : ${report.skills}">
-        <summary th:text="|${skill.name} · ${skill.goal}|"></summary>
+        <summary th:id="|skill-${skill.id}|" th:text="|${skill.name} · ${skill.goal}|"></summary>
         <p th:text="|A · ${skill.initial}|"></p>
         <p th:text="|B · ${skill.immediate}|"></p>
         <p th:text="|Повтор A · ${skill.repeat}|"></p>
