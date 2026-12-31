@@ -14,6 +14,9 @@
   .lesson a:not(.btn) { color: var(--color-accent-strong); text-decoration: underline; text-underline-offset: .2em; }
   .lesson :is(.lesson-card, fieldset) { min-width: 0; border: none; border-top: 1px solid var(--color-border-primary); padding: 1rem 0 0; }
   .lesson .lesson-callout { background: var(--color-accent-wash); border-inline-start: 3px solid var(--color-accent-primary); padding: min(.9rem, 4vw); }
+  .lesson .lesson-hint { background: var(--color-status-info-wash); border-color: var(--color-status-info); }
+  .lesson .lesson-success { background: var(--color-status-success-wash); border-color: var(--color-status-success); }
+  .lesson .lesson-error { background: var(--color-status-error-wash); border-color: var(--color-status-error); }
   .lesson :is(.lesson-option,.lesson-prediction) { display: flex; gap: .7rem; padding: .9rem; align-items: baseline; }
   .lesson .lesson-option { border: 1px solid var(--color-control-border); border-radius: var(--border-radius-md); margin-block: .7rem; cursor: pointer; }
   .lesson .lesson-option:has(:checked) { border-color: var(--color-accent-primary); background: var(--color-accent-wash); }

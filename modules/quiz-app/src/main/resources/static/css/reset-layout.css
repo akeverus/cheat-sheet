@@ -171,6 +171,7 @@ html[data-design][data-motion="off"] *::after {
     --color-border-secondary: var(--color-text-secondary) !important;
   }
   /* Кольцо фокуса заметно толще (цвет --color-border-focus уже ≥3:1, не трогаем) */
+  html[data-design] #interview-options label:has(input:focus-visible),
   html[data-design] :focus-visible {
     outline-width: 3px !important;
     outline-offset: 3px !important;
@@ -193,10 +194,7 @@ html[data-design][data-motion="off"] *::after {
   html[data-design] .seg-btn.is-active {
     background: Highlight !important; color: HighlightText !important;
   }
-  /* (3) Выбранный MCQ-вариант: нативный radio спрятан (sr-only, L784), состояние
-     кодируется ТОЛЬКО цветом (border/wash/бейдж accent) → в HC все рамки одинаково
-     CanvasText, фоны — Canvas: выбранное неотличимо. Критично — это ДО-ответный
-     основной интеракшн. Бейдж-буква и рамка — системной парой (как seg-btn). */
+  /* Нативная радиокнопка скрыта. Системная подсветка дополняет точку выбора. */
   html[data-design] #interview-options label:has(input:checked) {
     border-color: Highlight !important;
   }
@@ -212,7 +210,7 @@ html[data-design][data-motion="off"] *::after {
   /* (5) Прогресс сессии: track и fill — чистые background'ы без рамок → в HC оба
      принудительно Canvas, полоса исчезает целиком (текст «N/M» рядом остаётся,
      но видимый индикатор терять незачем). Track очерчиваем, fill — системным. */
-  html[data-design] .session-progress-track { border: 1px solid CanvasText; }
+  html[data-design] .session-progress-track { outline: 1px solid CanvasText; }
   html[data-design] .session-progress-fill { background: Highlight !important; }
 }
 

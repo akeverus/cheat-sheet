@@ -6,8 +6,10 @@
         <span class="eyebrow" th:text="${stage == 'B' ? 'Шаг 2 из 3 · Одно изменение' : 'Шаг 3 из 3 · Новая ситуация'}"></span>
         <h1 th:text="${task.title}"></h1>
     </header>
-    <div th:if="${attempt.finished()}" class="lesson-callout" id="verdict">
+    <div th:if="${attempt.finished()}" class="lesson-callout" id="verdict"
+         th:classappend="${attempt.correct ? 'lesson-success' : 'lesson-error'}">
         <h2 th:text="${attempt.correct ? 'Верно' : 'Разберём ошибку'}"></h2>
+        <p th:if="${attempt.hintedAt != null}">Решение с подсказкой. Оно учитывается отдельно.</p>
         <p th:if="${task.expected != null}" th:text="|${attempt.prediction == task.expected ? 'Прогноз верный' : 'Ошибка в прогнозе'}. Твой прогноз ${attempt.prediction}, результат ${task.expected} (${task.unit}).|"></p>
         <p th:text="|Твой вариант ${attempt.choice}. Верный ответ ${task.key}.|"></p>
         <p th:text="${task.explanation}"></p>
@@ -31,7 +33,9 @@
                 <span th:text="|${opt.letter}. ${opt.text}|"></span>
             </label>
         </fieldset>
-        <p th:if="${attempt.hintedAt != null}" class="lesson-callout" th:text="${task.hint}"></p>
+        <p th:if="${attempt.hintedAt != null}" class="lesson-callout lesson-hint">
+            <strong>Подсказка.</strong> <span th:text="${task.hint}"></span>
+        </p>
         <div class="lesson-actions">
             <button th:if="${predict}" class="btn primary-btn" name="action" value="predict">Зафиксировать прогноз</button>
             <button th:unless="${predict}" class="btn primary-btn" name="action" value="answer">Проверить решение</button>
@@ -44,7 +48,11 @@
         <h2 th:text="${task.question}"></h2>
         <pre tabindex="0" th:text="${task.example}"></pre>
         <details class="lesson-card" th:each="opt : ${task.choices}" th:open="${opt.letter == attempt.choice or opt.letter == task.key}">
-            <summary th:text="|${opt.letter}. ${opt.text}|"></summary>
+            <summary>
+                <span th:if="${opt.letter == attempt.choice}">Твой выбор. </span>
+                <span th:if="${opt.letter == task.key}">Верный вариант. </span>
+                <span th:text="|${opt.letter}. ${opt.text}|"></span>
+            </summary>
             <p th:text="${opt.reason}"></p>
             <p><strong>Пример</strong> <span th:text="${opt.example}"></span></p>
             <p><strong>Как применить</strong> <span th:text="${opt.application}"></span></p>
