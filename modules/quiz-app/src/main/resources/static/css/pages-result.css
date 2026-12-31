@@ -440,6 +440,7 @@ html[data-design] .theory-reader nav a[aria-current] {
     text-align: start;
     border-block-end: var(--rule-weight) solid var(--color-border-primary);
   }
+  .theory-example .data-table :is(td, th) { white-space: nowrap; }
   .theory-example caption { padding-block: var(--space-2); text-align: start; }
   .theory-example .call-traces {
     display: grid;

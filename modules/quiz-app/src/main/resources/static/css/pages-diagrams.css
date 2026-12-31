@@ -176,6 +176,15 @@
     justify-content: space-between;
     gap: .5rem;
   }
+  .comparison-choice {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .25rem;
+    min-height: 44px;
+    font-weight: 600;
+  }
+  .comparison-choice[aria-current] { text-decoration-style: double; }
   .comparison-summary { font-size: .93rem; font-variant-numeric: tabular-nums; }
   .comparison-run.is-selected .comparison-summary { font-weight: 600; }
   .comparison-events {
