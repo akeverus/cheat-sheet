@@ -19,7 +19,8 @@ html[data-design] .kbd-help-overlay {
   padding: var(--space-4); background: var(--color-surface-overlay);
 }
 html[data-design] .kbd-help-modal {
-  position: relative; width: 100%; max-width: 420px;
+  position: relative; width: 100%; min-width: 0; max-width: 420px;
+  overflow-wrap: anywhere;
   /* overscroll-behavior:contain — список шорткатов скроллится внутри карточки, не
      цепляя страницу под диалогом (фон не залочен, open() ставит только inert/aria-hidden). */
   max-height: calc(100dvh - var(--space-7)); overflow-y: auto; overscroll-behavior: contain;
@@ -63,6 +64,7 @@ html[data-design] .kbd-help-close:hover { color: var(--color-text-primary); back
   html[data-design] .kbd-help-overlay {
     align-items: flex-start;
     justify-content: center;
+    padding-inline: min(var(--space-4), 4vw);
     padding-top: var(--space-4);
     padding-bottom: calc(var(--mobile-nav-height) + env(safe-area-inset-bottom, 0px) + var(--space-4));
     overflow-y: auto;
@@ -87,7 +89,8 @@ html[data-design] .prompt-overlay {
   padding: var(--space-4); background: var(--color-surface-overlay);
 }
 html[data-design] .prompt-modal {
-  position: relative; width: 100%; max-width: 420px;
+  position: relative; width: 100%; min-width: 0; max-width: 420px;
+  overflow-wrap: anywhere;
   /* overscroll-behavior:contain — тот же scroll-chaining-фикс, что у .kbd-help-modal. */
   max-height: calc(100dvh - var(--space-7)); overflow-y: auto; overscroll-behavior: contain;
   display: flex; flex-direction: column; gap: var(--space-3);
@@ -106,12 +109,14 @@ html[data-design] .prompt-modal {
   html[data-design] .prompt-overlay {
     align-items: flex-start;
     justify-content: center;
+    padding-inline: min(var(--space-4), 4vw);
     padding-top: var(--space-4);
     padding-bottom: calc(var(--mobile-nav-height) + env(safe-area-inset-bottom, 0px) + var(--space-4));
     overflow-y: auto;
     overscroll-behavior: contain;
   }
   html[data-design] .prompt-modal {
+    padding: min(var(--space-6), 5vw);
     max-height: calc(
       100dvh - var(--mobile-nav-height) - env(safe-area-inset-bottom, 0px)
       - var(--space-4) - var(--space-4)
@@ -157,7 +162,14 @@ html[data-design] .prompt-modal-input:-webkit-autofill:focus {
   caret-color: var(--color-text-primary);
   transition: background-color 600000s 0s, color 600000s 0s;
 }
+html[data-design] .prompt-modal-actions > button {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 html[data-design] .prompt-modal-actions {
+  flex-wrap: wrap;
   display: flex; gap: var(--space-3); justify-content: flex-end; margin-top: var(--space-2);
 }
 

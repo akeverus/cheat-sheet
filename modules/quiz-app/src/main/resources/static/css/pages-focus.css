@@ -222,6 +222,7 @@ html[data-design] .focus-session-more-summary {
 }
 html[data-design] .focus-session-more-summary::-webkit-details-marker { display: none; }
 html[data-design] .focus-session-more-menu {
+  grid-template-columns: minmax(0, 1fr);
   position: absolute;
   z-index: var(--z-dropdown, 30);
   top: calc(100% + var(--space-2));
@@ -238,6 +239,9 @@ html[data-design] .focus-session-more-menu {
 }
 html[data-design] .focus-session-more:not([open]) .focus-session-more-menu { display: none; }
 html[data-design] .focus-session-more-item {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
   width: 100%;
   justify-content: flex-start;
 }
