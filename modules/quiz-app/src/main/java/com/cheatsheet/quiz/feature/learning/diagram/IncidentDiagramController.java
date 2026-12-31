@@ -14,14 +14,17 @@ public class IncidentDiagramController {
                        @RequestParam(defaultValue = "1") int step,
                        @RequestParam(defaultValue = "false") boolean changed,
                        Model model) {
-        var diagram = IncidentDiagram.forIncident(id, changed);
+        var diagram = IncidentDiagram.forIncident(id, false);
         if (diagram == null) return "redirect:/learning/incidents";
         if (step < 1 || step > diagram.steps().size()) return "redirect:/learning/diagrams/" + id;
+        var alternative = IncidentDiagram.forIncident(id, true);
+        var selected = changed ? alternative : diagram;
+        model.addAttribute("comparison", DiagramComparison.at(id, step, diagram, alternative));
         model.addAttribute("id", id);
-        model.addAttribute("diagram", diagram);
+        model.addAttribute("diagram", selected);
         model.addAttribute("step", step);
         model.addAttribute("changed", changed);
-        model.addAttribute("current", diagram.steps().get(step - 1));
+        model.addAttribute("current", selected.steps().get(step - 1));
         return "learning/diagram";
     }
 }

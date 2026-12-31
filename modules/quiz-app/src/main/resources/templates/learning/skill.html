@@ -10,6 +10,9 @@
         <p th:if="${path.bAvailable()}" th:text="${skill.prerequisite}"></p>
         <a th:href="@{/theory(questionId=${path.source.questionId},from='feedback')}" target="_blank" rel="noopener">Открыть раздел теории в новой вкладке</a>
     </article>
+    <aside class="lesson-card" th:if="${#lists.contains({'kafka','jdbc','replication','redis','transactions'}, skill.id)}">
+        <a th:href="@{/learning/diagrams/{id}(id=${skill.id})}">Сравнить два сценария на схеме</a>
+    </aside>
     <article class="lesson-card">
         <h2>2. Измени одно условие</h2>
         <p>Реши задачу без дополнительных баллов и изменений в расписании повторений.</p>

@@ -1,7 +1,10 @@
 <!DOCTYPE html>
 <html lang="ru" xmlns:th="http://www.thymeleaf.org" th:replace="~{learning/layout :: page(${diagram.title}, ~{::section})}">
 <section class="incident-diagram" th:with="total=${diagram.steps.size()}, selected=${changed ? diagram.alternative : diagram.baseline}">
-    <a th:href="@{/learning/incidents/{id}(id=${id})}">К разбору инцидента</a>
+    <a class="diagram-return" th:if="${id == 'redis' or id == 'transactions'}"
+       th:href="@{/learning/{id}(id=${id})}">К навыку</a>
+    <a class="diagram-return" th:unless="${id == 'redis' or id == 'transactions'}"
+       th:href="@{/learning/incidents/{id}(id=${id})}">К разбору инцидента</a>
     <header>
         <span class="eyebrow">Пошаговая схема</span>
         <h1 th:text="${diagram.title}"></h1>
@@ -14,6 +17,76 @@
         </div>
         <h2 id="diagram-heading" th:text="${current.title}"></h2>
         <figure class="sequence">
+            <figcaption th:text="${current.explanation}"></figcaption>
+            <nav class="lesson-actions" aria-label="Управление схемой">
+                <a class="btn primary-btn" th:if="${step < total}" rel="next"
+                   th:href="@{/learning/diagrams/{id}#diagram-frame(id=${id},step=${step + 1},changed=${changed})}">Дальше</a>
+                <a class="btn secondary-btn" th:if="${step > 1}" rel="prev"
+                   th:href="@{/learning/diagrams/{id}#diagram-frame(id=${id},step=${step - 1},changed=${changed})}">Назад</a>
+                <a class="sequence-reset" th:href="@{/learning/diagrams/{id}#diagram-frame(id=${id})}">Сбросить</a>
+            </nav>
+            <div class="comparison">
+                <h3 id="diagram-condition" th:text="${diagram.condition}"></h3>
+                <p class="comparison-guide" th:text="${comparison.guide}"></p>
+                <nav aria-labelledby="diagram-condition">
+                    <div class="comparison-run" th:each="run, i : ${comparison.runs}"
+                         th:classappend="${i.last == changed ? 'is-selected' : ''}">
+                        <div class="comparison-head">
+                            <a class="btn secondary-btn" th:attr="aria-current=${i.last == changed ? 'true' : null}"
+                               th:href="@{/learning/diagrams/{id}#diagram-frame(id=${id},step=${step},changed=${i.last})}">
+                                <svg class="ui-icon" aria-hidden="true" th:if="${i.last == changed}"><use href="#check"></use></svg>
+                                <span th:text="${run.label}"></span>
+                            </a>
+                            <span class="comparison-summary" th:text="${run.summary}"></span>
+                        </div>
+                        <ol class="comparison-events" th:unless="${run.events.isEmpty()}" th:attr="aria-label=${run.label}">
+                            <li th:each="event, n : ${run.events}" th:attr="aria-current=${n.count == step ? 'step' : null}"
+                                th:classappend="${n.count > step ? 'is-future' : ''}">
+                                <span class="event-index" aria-hidden="true" th:text="${n.count}"></span>
+                                <th:block th:if="${n.count <= step}">
+                                    <span th:text="${event.action}"></span>
+                                    <strong th:classappend="${!event.equals(comparison.runs[1 - i.index].events[n.index]) ? 'differs' : ''}"
+                                            th:text="${event.value}"></strong>
+                                </th:block>
+                                <span class="visually-hidden" th:if="${n.count > step}">Впереди</span>
+                            </li>
+                        </ol>
+                        <div class="comparison-time" th:if="${!comparison.ticks.isEmpty()}" aria-hidden="true">
+                            <svg width="100%" th:attr="height=${id == 'jdbc' ? 46 : 28}" xmlns="http://www.w3.org/2000/svg">
+                                <defs th:if="${id == 'jdbc'}">
+                                    <pattern th:id="|wait-${i.index}|" width="6" height="6" patternUnits="userSpaceOnUse">
+                                        <path d="M-1 1L1-1M0 6L6 0M5 7L7 5" stroke="currentColor" stroke-width="2"/>
+                                    </pattern>
+                                </defs>
+                                <line class="time-axis" th:each="lane : ${id == 'jdbc' ? {7,23,39} : {14}}"
+                                      x1="0" x2="100%" th:attr="y1=${lane},y2=${lane}"/>
+                                <line class="time-tick" th:each="tick : ${comparison.ticks}"
+                                      th:attr="x1=${comparison.position(tick)},x2=${comparison.position(tick)}" y1="0" y2="100%"/>
+                                <th:block th:each="band : ${run.bands}">
+                                    <rect th:if="${comparison.elapsed > band.start}" class="time-band"
+                                          th:attr="data-kind=${band.kind},x=${comparison.position(band.start)},
+                                              y=${id == 'jdbc' ? 2 + band.lane * 16 : 10},height=${id == 'jdbc' ? 10 : 8},
+                                              width=${comparison.position(band.durationAt(comparison.elapsed))},
+                                              fill=${band.kind == 'wait' ? 'url(#wait-' + i.index + ')' : 'currentColor'}"/>
+                                </th:block>
+                                <line class="time-cursor" th:attr="x1=${comparison.position(comparison.elapsed)},x2=${comparison.position(comparison.elapsed)}"
+                                      y1="0" y2="100%"/>
+                                <th:block th:each="marker : ${run.markers}">
+                                    <th:block th:if="${comparison.elapsed >= marker.time}">
+                                        <circle th:if="${marker.kind == 'replay'}" class="time-replay"
+                                                th:attr="cx=${comparison.position(marker.time)}" cy="14" r="6"/>
+                                        <line th:unless="${marker.kind == 'replay'}" class="time-boundary"
+                                              th:attr="data-kind=${marker.kind},x1=${comparison.position(marker.time)},x2=${comparison.position(marker.time)}"
+                                              y1="0" y2="100%"/>
+                                    </th:block>
+                                </th:block>
+                            </svg>
+                            <div class="time-scale"><span th:each="tick : ${comparison.ticks}" th:text="|${tick} мс|"></span></div>
+                        </div>
+                    </div>
+                </nav>
+            </div>
+            <h3 class="sequence-title" th:text="|Ход событий · ${selected}|"></h3>
             <svg width="0" height="0" aria-hidden="true" class="icon-sprite" xmlns="http://www.w3.org/2000/svg">
                 <symbol id="seq-log" viewBox="0 0 48 36">
                     <rect x="3" y="9" width="11" height="18" rx="2"/><rect x="18" y="9" width="11" height="18" rx="2"/>
@@ -33,6 +106,9 @@
                 <symbol id="seq-book" viewBox="0 0 48 36">
                     <rect x="10" y="3" width="28" height="30" rx="3"/>
                     <path d="M7 10h6m-6 8h6m-6 8h6m6-15h12m-12 7h12m-12 7h7"/>
+                </symbol>
+                <symbol id="seq-cache" viewBox="0 0 48 36">
+                    <path d="M3 10 24 2l21 8-21 8zM3 18l21 8 21-8M3 26l21 8 21-8"/>
                 </symbol>
                 <symbol id="seq-db" viewBox="0 0 48 36">
                     <ellipse cx="24" cy="8" rx="16" ry="5"/>
@@ -62,28 +138,8 @@
                     <dd th:text="${current.states[i.index]}"></dd>
                 </div>
             </dl>
-            <figcaption th:text="${current.explanation}"></figcaption>
         </figure>
-        <nav class="lesson-actions" aria-label="Управление схемой">
-            <a class="btn primary-btn" th:if="${step < total}" rel="next"
-               th:href="@{/learning/diagrams/{id}#diagram-frame(id=${id},step=${step + 1},changed=${changed})}">Дальше</a>
-            <a class="btn secondary-btn" th:if="${step > 1}" rel="prev"
-               th:href="@{/learning/diagrams/{id}#diagram-frame(id=${id},step=${step - 1},changed=${changed})}">Назад</a>
-            <a class="sequence-reset" th:href="@{/learning/diagrams/{id}#diagram-frame(id=${id})}">Сбросить</a>
-        </nav>
     </article>
-    <div class="lesson-card">
-        <h2>Измени одно условие</h2>
-        <p id="diagram-condition" th:text="${diagram.condition}"></p>
-        <nav class="lesson-actions" aria-labelledby="diagram-condition">
-            <a class="btn secondary-btn" th:each="alternative : ${ {false,true} }"
-               th:attr="aria-current=${alternative == changed ? 'true' : null}"
-               th:href="@{/learning/diagrams/{id}#diagram-frame(id=${id},step=${step},changed=${alternative})}">
-                <svg class="ui-icon" aria-hidden="true" th:if="${alternative == changed}"><use href="#check"></use></svg>
-                <span th:text="${alternative ? diagram.alternative : diagram.baseline}"></span>
-            </a>
-        </nav>
-    </div>
     <details class="lesson-card sequence-transcript">
         <summary>Все шаги текстом</summary>
         <p th:text="|${diagram.condition} ${selected}.|"></p>
