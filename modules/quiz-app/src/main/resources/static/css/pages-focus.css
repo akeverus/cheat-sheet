@@ -856,6 +856,28 @@ html[data-design] #interview-options label.option-wrong::before {
   }
 }
 
+/* При крупном тексте на телефоне буква и отметка переходят над ответом.
+   Так длинные слова получают всю ширину строки без уменьшения шрифта. */
+@container lesson (max-width: 16rem) {
+  html[data-design] .focus-page .ed-page:has(#interview-options) { padding-inline: 16px; }
+  html[data-design] #interview-options label {
+    grid-template-columns: minmax(0, 1fr);
+    scroll-margin-block-start: 5rem;
+  }
+  html[data-design] #interview-options label::before {
+    grid-row: 1;
+    min-height: 0;
+    border-inline-end: 0;
+    padding: 0 8px;
+    justify-content: flex-start;
+  }
+  html[data-design] #interview-options label > span:not([class]),
+  html[data-design] #interview-options label .option-status-label {
+    grid-column: 1;
+    padding: 8px;
+  }
+}
+
 /* Здесь была ещё одна раскрывашка «Почему?» — `.option-explanation-disclosure`
    со своим ▸/▾-маркером, в которую JS на мобиле заворачивал пояснение каждого
    варианта. Компонент удалён целиком (см. components-answer.css): разбор
