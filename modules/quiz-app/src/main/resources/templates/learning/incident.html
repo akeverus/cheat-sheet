@@ -27,7 +27,7 @@
         <p th:if="${step == 5}" th:text="${hypothesis.finding}"></p>
     </div>
 
-    <details class="lesson-card" th:each="index, i : ${attempt.observations}"
+    <details class="lesson-card" th:if="${step != 5}" th:each="index, i : ${attempt.observations}"
              th:with="observation=${incident.observations[index]}" th:open="${i.first and step == 3}">
         <summary th:text="${observation.title}"></summary>
         <pre tabindex="0" th:text="${observation.excerpt}"></pre>
@@ -40,6 +40,11 @@
         <fieldset>
             <legend th:text="${step == 2 ? 'Какие данные запросить?' : 'Можно запросить ещё данные'}"></legend>
             <p th:if="${step == 2}">Выбери источник. После первого наблюдения можно открыть остальные или сразу перейти к прогнозу.</p>
+            <p th:if="${step == 2}" th:switch="${incident.id}">
+                <span th:case="'kafka'">Как отличить две публикации от двух чтений? Найди идентификатор позиции и проверь, совпадает ли он у обработчиков.</span>
+                <span th:case="'jdbc'">Где ушли 500 мс? Выбери источник, по которому можно отличить ожидание выдачи соединения от ожидания внутри INSERT.</span>
+                <span th:case="'replication'">Как отличить ответ кэша от чтения на реплике? Найди источник цены именно для этого запроса.</span>
+            </p>
             <div class="lesson-actions">
                 <th:block th:each="observation, i : ${incident.observations}">
                     <button class="btn secondary-btn" name="choice" th:value="${i.index}"
@@ -71,21 +76,20 @@
     </th:block>
 
     <th:block th:if="${step == 5}">
-        <p th:text="${incident.conclusion}"></p>
+        <h3>От гипотезы к выводу</h3>
+        <ol class="evidence-chain">
+            <li th:each="observation, i : ${incident.observations}">
+                <strong th:text="${observation.title}"></strong>
+                <span class="eyebrow" th:text="${attempt.observations.contains(i.index) ? 'Открыто до решения' : 'Стало известно в разборе'}"></span>
+                <span th:text="${observation.inference}"></span>
+                <details><summary>Показать данные</summary><pre tabindex="0" th:text="${observation.excerpt}"></pre></details>
+            </li>
+        </ol>
+        <p><strong>Вывод по всем источникам. </strong><span th:text="${incident.conclusion}"></span></p>
         <details class="lesson-card">
             <summary>Условия эксперимента</summary>
             <p th:text="${incident.forecast.facts}"></p>
             <p th:text="${incident.decision.facts}"></p>
-        </details>
-        <details class="lesson-card" th:if="${attempt.observations.size() < incident.observations.size()}">
-            <summary>Какие данные остались без проверки?</summary>
-            <th:block th:each="observation, i : ${incident.observations}">
-                <th:block th:unless="${attempt.observations.contains(i.index)}">
-                    <h3 th:text="${observation.title}"></h3>
-                    <pre tabindex="0" th:text="${observation.excerpt}"></pre>
-                    <p th:text="${observation.inference}"></p>
-                </th:block>
-            </th:block>
         </details>
         <article class="lesson-card" th:each="question, q : ${ {incident.forecast, incident.decision} }"
                  th:with="selected=${q.first ? attempt.forecast : attempt.decision}">

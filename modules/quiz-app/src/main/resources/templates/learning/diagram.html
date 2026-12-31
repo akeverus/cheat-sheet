@@ -15,16 +15,16 @@
             <strong id="diagram-step" th:text="|Шаг ${step} из ${total}|"></strong>
             <span th:text="${selected}"></span>
         </div>
+        <nav class="lesson-actions" aria-label="Управление схемой">
+            <a class="btn primary-btn btn-compact" th:if="${step < total}" rel="next"
+               th:href="@{/learning/diagrams/{id}#diagram-frame(id=${id},step=${step + 1},changed=${changed})}">Дальше</a>
+            <a class="btn secondary-btn btn-compact" th:if="${step > 1}" rel="prev"
+               th:href="@{/learning/diagrams/{id}#diagram-frame(id=${id},step=${step - 1},changed=${changed})}">Назад</a>
+            <a class="sequence-reset" th:href="@{/learning/diagrams/{id}#diagram-frame(id=${id})}">Сбросить</a>
+        </nav>
         <h2 id="diagram-heading" th:text="${current.title}"></h2>
         <figure class="sequence">
             <figcaption th:text="${current.explanation}"></figcaption>
-            <nav class="lesson-actions" aria-label="Управление схемой">
-                <a class="btn primary-btn" th:if="${step < total}" rel="next"
-                   th:href="@{/learning/diagrams/{id}#diagram-frame(id=${id},step=${step + 1},changed=${changed})}">Дальше</a>
-                <a class="btn secondary-btn" th:if="${step > 1}" rel="prev"
-                   th:href="@{/learning/diagrams/{id}#diagram-frame(id=${id},step=${step - 1},changed=${changed})}">Назад</a>
-                <a class="sequence-reset" th:href="@{/learning/diagrams/{id}#diagram-frame(id=${id})}">Сбросить</a>
-            </nav>
             <div class="comparison">
                 <h3 id="diagram-condition" th:text="${diagram.condition}"></h3>
                 <p class="comparison-guide" th:text="${comparison.guide}"></p>
@@ -150,5 +150,7 @@
             </li>
         </ol>
     </details>
+    <a th:unless="${id == 'redis' or id == 'transactions'}"
+       th:href="@{/learning/interview/{id}(id=${id})}">Объяснить решение на интервью</a>
 </section>
 </html>

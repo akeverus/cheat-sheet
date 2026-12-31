@@ -58,31 +58,35 @@
         </th:block>
     </form>
     <th:block th:if="${round.finished()}">
+        <h3>Что изменилось в твоём решении?</h3>
+        <p>Сравни исходную гипотезу с ответом после уточнения. Назови факт, который изменил вывод или позволил его сохранить.</p>
+        <ol class="evidence-chain">
+            <li th:each="prompt, pos : ${scenario.prompts}">
+                <strong th:text="${pos.first ? 'Первое решение' : (pos.last ? 'Пересмотр решения' : 'Что нужно выяснить')}"></strong>
+                <pre th:unless="${round.notes[pos.index].isEmpty()}" th:text="${round.notes[pos.index]}"></pre>
+                <span th:if="${round.notes[pos.index].isEmpty()}">Без заметки. Вспомни свой устный ответ.</span>
+                <span th:text="${scenario.criteria[pos.index].description}"></span>
+                <span class="eyebrow" th:text="${round.covered.contains(pos.index) ? 'Отмечено при самооценке' : 'Без отметки'}"></span>
+            </li>
+        </ol>
         <article class="lesson-card" th:each="prompt, pos : ${scenario.prompts}">
             <h2 th:text="${prompt.question}"></h2>
             <details>
-                <summary>Условие и твой ответ</summary>
+                <summary>Условие</summary>
                 <p th:text="${prompt.context}"></p>
-                <pre th:unless="${round.notes[pos.index].isEmpty()}" th:text="${round.notes[pos.index]}"></pre>
-                <p th:if="${round.notes[pos.index].isEmpty()}">Без заметки</p>
             </details>
             <p th:text="${prompt.example}"></p>
         </article>
-        <details>
-            <summary>Твоя самооценка</summary>
-            <ul>
-                <li th:each="criterion, pos : ${scenario.criteria}">
-                    <strong th:text="${round.covered.contains(pos.index) ? 'Отмечено. ' : 'Без отметки. '}"></strong>
-                    <span th:text="${criterion.description}"></span>
-                </li>
-            </ul>
-        </details>
         <article class="lesson-callout">
             <h2>Следующий шаг</h2>
             <p th:text="${nextStep.reason}"></p>
             <a class="btn primary-btn" th:href="@{${nextStep.url}}" th:text="${nextStep.label}"></a>
         </article>
     </th:block>
+    <nav class="lesson-actions" aria-label="Вернуться к данным">
+        <a th:href="@{/learning/incidents/{id}(id=${scenario.id})}">Проверить улики</a>
+        <a th:href="@{/learning/diagrams/{id}(id=${scenario.id})}">Сопоставить исходы</a>
+    </nav>
     <details class="lesson-card">
         <summary>Начать заново</summary>
         <p>Все заметки и отметки этого сценария будут удалены.</p>
