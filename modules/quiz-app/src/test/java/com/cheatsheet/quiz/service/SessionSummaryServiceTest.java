@@ -10,6 +10,7 @@ import com.cheatsheet.quiz.domain.UserExperience;
 import com.cheatsheet.quiz.feature.interview.service.flow.SessionSummaryService;
 import com.cheatsheet.quiz.feature.interview.service.topic.TopicCatalogService;
 import com.cheatsheet.quiz.persistence.QuestionRepository.DueReview;
+import com.cheatsheet.quiz.persistence.AnswerOptionRepository;
 import com.cheatsheet.quiz.persistence.QuestionRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -34,6 +35,8 @@ import static org.mockito.Mockito.when;
 class SessionSummaryServiceTest {
 
     @Mock
+    AnswerOptionRepository options;
+    @Mock
     QuestionRepository questionRepository;
 
     @Mock
@@ -45,7 +48,7 @@ class SessionSummaryServiceTest {
     @BeforeEach
     void setUp() {
         service = new SessionSummaryService(questionRepository, new TopicCatalogService(new AppProperties()),
-                experienceService, clock);
+                experienceService, clock, options);
     }
 
     @Test

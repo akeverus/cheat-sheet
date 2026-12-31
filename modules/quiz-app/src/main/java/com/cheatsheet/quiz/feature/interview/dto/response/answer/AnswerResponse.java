@@ -40,5 +40,5 @@ public record AnswerResponse(
         long xpTotal,
         int level,
         @JsonInclude(JsonInclude.Include.NON_NULL) String practiceLink
-) {
+) implements AnswerReply {
 }

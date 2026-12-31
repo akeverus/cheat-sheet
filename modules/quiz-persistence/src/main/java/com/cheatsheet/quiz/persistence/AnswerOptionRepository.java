@@ -9,6 +9,7 @@ import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 import lombok.Builder;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
@@ -31,9 +32,15 @@ public class AnswerOptionRepository {
      * @return список вариантов
      */
     public List<AnswerOption> findByQuestionId(long questionId) {
+        return findByQuestionIds(List.of(questionId));
+    }
+
+    public List<AnswerOption> findByQuestionIds(List<Long> questionIds) {
+        if (questionIds.isEmpty()) return List.of();
+        String placeholders = String.join(",", Collections.nCopies(questionIds.size(), "?"));
         return jdbcTemplate.query(
                 "SELECT id, question_id, option_text, is_correct, display_order, source, explanation, prompt_version, quality_profile_version, mcq_block_idx " +
-                        "FROM answer_options WHERE question_id = ? ORDER BY mcq_block_idx ASC, display_order ASC",
+                        "FROM answer_options WHERE question_id IN (" + placeholders + ") ORDER BY question_id, mcq_block_idx, display_order",
                 (rs, rowNum) -> new AnswerOption(
                         rs.getLong("id"),
                         rs.getLong("question_id"),
@@ -45,7 +52,7 @@ public class AnswerOptionRepository {
                         rs.getInt("prompt_version"),
                         rs.getInt("quality_profile_version"),
                         rs.getInt("mcq_block_idx")),
-                questionId);
+                questionIds.toArray());
     }
 
     /**

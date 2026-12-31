@@ -7,6 +7,7 @@ import java.io.Serializable;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -40,6 +41,9 @@ public class SessionSummary implements Serializable {
     @Getter(AccessLevel.NONE)
     transient List<AnswerReview> answerReviews;
 
+    @Getter(AccessLevel.NONE)
+    transient List<Integer> mistakeAttempts;
+
     List<String> recommendations;
     List<NextAction> nextActions;
     Gamification gamification;
@@ -67,21 +71,60 @@ public class SessionSummary implements Serializable {
         this.mistakes = List.copyOf(builder.mistakes);
         this.mistakeAnswers = Map.copyOf(builder.mistakeAnswers);
         this.answerReviews = List.copyOf(builder.answerReviews);
+        var attempts = new ArrayList<Integer>();
+        for (int i = 0; i < answerReviews.size(); i++) {
+            if (Boolean.FALSE.equals(answerReviews.get(i).correct())) attempts.add(i + 1);
+        }
+        this.mistakeAttempts = List.copyOf(attempts);
         this.recommendations = List.copyOf(builder.recommendations);
         this.nextActions = List.copyOf(builder.nextActions);
         this.gamification = builder.gamification;
     }
 
     public InterviewSession.MistakeAnswers answersForMistake(int index) {
-        return mistakeAnswers.get(index);
+        var saved = mistakeAnswers.get(index);
+        if (saved != null) return saved;
+        Integer attempt = mistakeAttempt(index);
+        if (attempt == null) return null;
+        var review = answerReviews.get(attempt - 1);
+        var rule = review.rule();
+        return rule == null ? null : new InterviewSession.MistakeAnswers(review.response(), rule.optionText());
     }
 
     public List<AnswerReview> answerReviews() {
         return answerReviews == null ? List.of() : answerReviews;
     }
 
+    public Integer mistakeAttempt(int index) {
+        return mistakeAttempts != null && index >= 0 && index < mistakeAttempts.size() ? mistakeAttempts.get(index) : null;
+    }
+
     /** У раскрытого ответа без самооценки ещё нет результата. */
-    public record AnswerReview(String questionText, Boolean correct, boolean unknown, String response) {
+    public record AnswerReview(String questionText, Boolean correct, boolean unknown, String response,
+                               List<AnswerOption> options, Long selectedId) {
+        public AnswerReview(String questionText, Boolean correct, boolean unknown, String response) {
+            this(questionText, correct, unknown, response, List.of(), null);
+        }
+
+        public AnswerReview {
+            options = List.copyOf(options);
+        }
+
+        public boolean selected(AnswerOption option) {
+            return selectedId != null && selectedId == option.id();
+        }
+
+        public List<AnswerOption> mainOptions() {
+            return options.stream()
+                    .filter(option -> selected(option) || option.correct())
+                    .sorted(Comparator.comparing(AnswerOption::correct))
+                    .toList();
+        }
+
+        public AnswerOption rule() {
+            return options.stream().filter(AnswerOption::correct).findFirst().orElse(null);
+        }
+
         public boolean hasResponse() {
             return response != null && !response.isBlank();
         }

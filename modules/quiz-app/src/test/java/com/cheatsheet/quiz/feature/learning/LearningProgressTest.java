@@ -40,8 +40,21 @@ class LearningProgressTest {
     }
 
     @Test
+    void coverageCountsSkillsOnceRegardlessOfCorrectnessOrRepeat() {
+        var show = new Show("kafka", 1, 2L, false, true, 1, false);
+        var repeat = new Show("kafka", WEEK + 2, WEEK + 3, true, null, 0, false);
+        var report = LearningProgress.calculate(List.of(path(KAFKA, null, null, null, END)),
+                List.of(show, repeat));
+        assertThat(report.coverage()).isEqualTo(new Ratio(1, 10));
+        assertThat(report.initial()).isEqualTo(new Ratio(0, 1));
+        assertThat(report.repeat()).isEqualTo(new Ratio(1, 1));
+        assertThat(report.delayed().independent().label()).isEqualTo("Пока нет данных");
+    }
+
+    @Test
     void noObservationIsNeitherSuccessNorError() {
         var empty = LearningProgress.calculate(List.of(), List.of());
+        assertThat(empty.coverage()).isEqualTo(new Ratio(0, 10));
         assertThat(empty.initial().label()).isEqualTo("Пока нет данных");
         assertThat(empty.returned().label()).isEqualTo("Пока нет данных");
         assertThat(empty.delayed().independent().label()).isEqualTo("Пока нет данных");
@@ -139,7 +152,7 @@ class LearningProgressTest {
     }
 
     private Path path(Skill skill, Exercise diagnostic, Exercise b, Exercise c, long now) {
-        var source = new Source(skill.slug(), 12, 34, null, null, null, null, null);
+        var source = new Source(skill.slug(), 12, 34, null, null, null, null, null, null);
         return new Path(skill, source, diagnostic, b, c, now);
     }
 

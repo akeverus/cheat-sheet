@@ -5,7 +5,7 @@ import com.cheatsheet.quiz.api.dto.request.interview.DailyGoalRequest;
 import com.cheatsheet.quiz.api.dto.request.interview.QuestionIdRequest;
 import com.cheatsheet.quiz.api.dto.request.interview.ReportIssueRequest;
 import com.cheatsheet.quiz.api.dto.request.interview.SubmitAnswerRequest;
-import com.cheatsheet.quiz.feature.interview.dto.response.answer.AnswerResponse;
+import com.cheatsheet.quiz.feature.interview.dto.response.answer.AnswerReply;
 import com.cheatsheet.quiz.feature.interview.dto.response.progress.BookmarkResponse;
 import com.cheatsheet.quiz.feature.interview.dto.response.progress.ConfidenceResponse;
 import com.cheatsheet.quiz.feature.interview.dto.response.progress.FavoriteResponse;
@@ -67,7 +67,7 @@ public class InterviewApiController {
     ApiRequestMapper apiRequestMapper;
 
     @PostMapping("/api/answer")
-    public ResponseEntity<AnswerResponse> answerApi(
+    public ResponseEntity<AnswerReply> answerApi(
             @Valid @RequestBody SubmitAnswerRequest request,
             HttpSession session
     ) {

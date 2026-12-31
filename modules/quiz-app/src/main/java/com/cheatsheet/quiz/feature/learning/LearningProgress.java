@@ -16,7 +16,7 @@ import java.util.stream.Stream;
 
 import static com.cheatsheet.quiz.feature.learning.LearningService.WEEK;
 
-public record LearningProgress(Ratio initial, Ratio repeat, Confidence confidence, Ratio afterMistake,
+public record LearningProgress(Ratio coverage, Ratio initial, Ratio repeat, Confidence confidence, Ratio afterMistake,
                                Practice immediate, Practice delayed, Ratio available, Ratio started,
                                Ratio completed, Ratio returned, Ratio missed, Ratio lateStarts,
                                Ratio lateAnswers, Ratio skippedA, Ratio unansweredA, List<SkillProgress> skills) {
@@ -67,7 +67,8 @@ public record LearningProgress(Ratio initial, Ratio repeat, Confidence confidenc
         var started = eligible.stream().filter(h -> h.delayed() != null).toList();
         var delayed = started.stream().map(History::delayed).toList();
         var completed = started.stream().filter(h -> h.delayed().finished()).toList();
-        return new LearningProgress(share(first, Show::correct), share(repeats, Show::correct),
+        return new LearningProgress(new Ratio(first.size(), LearningCatalog.SKILLS.size()),
+                share(first, Show::correct), share(repeats, Show::correct),
                 Confidence.of(Stream.concat(first.stream(), repeats.stream()).toList()),
                 share(afterMistake, Exercise::correct), Practice.of(immediate), Practice.of(delayed),
                 new Ratio(eligible.size(), immediate.stream().filter(Exercise::finished).count()),

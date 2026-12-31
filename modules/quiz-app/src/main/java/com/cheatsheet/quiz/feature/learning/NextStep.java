@@ -50,10 +50,11 @@ public record NextStep(Path path, String action, String label, String reason, in
             if (p.b() != null && p.b().skippedAt() != null) return null;
             if (p.b() != null) {
                 return new NextStep(p, "B", "Продолжить решение",
-                        p.b().prediction() == null ? "Ты уже открыл задачу. Вернись к прогнозу результата."
+                        p.b().hintedAt() != null ? "Подсказка уже открыта. Вернись к своему решению."
+                                : p.b().prediction() == null ? "Ты уже открыл задачу. Вернись к прогнозу результата."
                                 : "Прогноз сохранён. Осталось выбрать объяснение.", 1);
             }
-            boolean practice = p.source().lastCorrect() != null;
+            boolean practice = !p.latestIsDiagnostic();
             Boolean confidence = practice ? p.source().lastConfidence() : p.diagnostic().confidence();
             boolean wrong = Boolean.FALSE.equals(practice ? p.source().lastCorrect() : p.diagnostic().correct());
             String reason;

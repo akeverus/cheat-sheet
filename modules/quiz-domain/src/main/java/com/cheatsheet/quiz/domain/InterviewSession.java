@@ -9,6 +9,10 @@ import java.io.IOException;
 import java.io.ObjectOutputStream;
 import java.io.Serial;
 import java.io.Serializable;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -111,7 +115,61 @@ public class InterviewSession implements Serializable {
     @Getter(AccessLevel.NONE)
     List<McqBlockSelection> mcqBlockSelections = new ArrayList<>();
 
-    private record McqBlockSelection(int questionIndex, int blockIdx) implements Serializable {}
+    // Пауза хранит только привязку к показу. При смене текста или пояснений
+    // старую попытку нельзя объяснять на материале из новой редакции.
+    // Примитивы не расходуют лимит ссылок паузы. Нули соответствуют старому снимку.
+    public record McqBlockSelection(int questionIndex, int blockIdx, long revisionHigh, long revisionLow,
+                                    long selectedId) implements Serializable {
+        private boolean hasRevision() {
+            return revisionHigh != 0 || revisionLow != 0;
+        }
+
+        private McqBlockSelection withChoice(long choiceId) {
+            return new McqBlockSelection(questionIndex, blockIdx, revisionHigh, revisionLow, choiceId);
+        }
+
+        public boolean matches(Question question, List<AnswerOption> options) {
+            if (!hasRevision() || options.isEmpty()) return false;
+            var revision = fingerprint(question, options);
+            return revisionHigh == revision.getLong() && revisionLow == revision.getLong();
+        }
+
+        private static ByteBuffer fingerprint(Question question, List<AnswerOption> options) {
+            try {
+                var digest = MessageDigest.getInstance("SHA-256");
+                update(digest, question.slug(), question.sourceHash(), question.questionText());
+                for (var option : options) {
+                    update(digest, Long.toString(option.id()), Integer.toString(option.mcqBlockIdx()),
+                            Integer.toString(option.displayOrder()), Boolean.toString(option.correct()),
+                            option.optionText(), option.explanation());
+                }
+                return ByteBuffer.wrap(digest.digest());
+            } catch (NoSuchAlgorithmException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+
+        private static void update(MessageDigest digest, String... fields) {
+            for (String field : fields) {
+                // В текстовых полях PostgreSQL нет нулевого байта.
+                if (field != null) digest.update(field.getBytes(StandardCharsets.UTF_8));
+                digest.update((byte) 0);
+            }
+        }
+    }
+
+    public synchronized Map<Integer, McqBlockSelection> answeredMcqBlocks() {
+        if (mcqBlockSelections == null) return Map.of();
+        Map<Integer, McqBlockSelection> answered = new HashMap<>();
+        for (var selection : mcqBlockSelections) {
+            int position = selection.questionIndex();
+            if (selection.hasRevision() && position >= 0 && position < answerHistory.size()
+                    && (selection.selectedId() != 0 || answerHistory.get(position).unknown())) {
+                answered.put(position, selection);
+            }
+        }
+        return Map.copyOf(answered);
+    }
 
     public synchronized Integer currentMcqBlockIdx() {
         if (mcqBlockSelections == null) return null;
@@ -127,7 +185,7 @@ public class InterviewSession implements Serializable {
         if (mcqBlockSelections == null) mcqBlockSelections = new ArrayList<>();
         shownCorrect = null;
         mcqBlockSelections.removeIf(selection -> selection.questionIndex() == index);
-        mcqBlockSelections.add(new McqBlockSelection(index, blockIdx));
+        mcqBlockSelections.add(new McqBlockSelection(index, blockIdx, 0, 0, 0));
     }
 
     public synchronized Integer mcqBlockIdxForQuestion(long questionId) {
@@ -165,6 +223,16 @@ public class InterviewSession implements Serializable {
 
     public record MistakeAnswers(String selected, String correct) implements Serializable {}
 
+    public synchronized void rememberShownOptions(Question question, List<AnswerOption> options) {
+        if (!Long.valueOf(question.id()).equals(currentQuestionId())) return;
+        rememberShownOptions(question.id(), options);
+        if (shownCorrect != null && !mode.isRecallMode()) {
+            var revision = McqBlockSelection.fingerprint(question, options);
+            mcqBlockSelections.set(mcqBlockSelections.size() - 1, new McqBlockSelection(index,
+                    options.get(0).mcqBlockIdx(), revision.getLong(), revision.getLong(), 0));
+        }
+    }
+
     public synchronized void rememberShownOptions(long questionId, List<AnswerOption> options) {
         if (!Long.valueOf(questionId).equals(currentQuestionId())) return;
         shownCorrect = null;
@@ -192,6 +260,13 @@ public class InterviewSession implements Serializable {
                 && selected.mcqBlockIdx() == correctOption.mcqBlockIdx()
                 && (block == null || block == selected.mcqBlockIdx())
                 && (shownCorrect == null || shownCorrect.equals(correctOption.optionText()))) {
+            if (block != null) {
+                var shown = mcqBlockSelections.get(mcqBlockSelections.size() - 1);
+                if (shown.questionIndex() == index && shown.matches(result.question(), result.options())
+                        && result.options().contains(selected) && result.options().contains(correctOption)) {
+                    mcqBlockSelections.set(mcqBlockSelections.size() - 1, shown.withChoice(selected.id()));
+                }
+            }
             if (!result.correctAnswer()) {
                 rememberMistake(selected.optionText(), correctOption.optionText());
             } else if (selected.id() == correctOption.id() && selected.optionText().equals(correctOption.optionText())) {

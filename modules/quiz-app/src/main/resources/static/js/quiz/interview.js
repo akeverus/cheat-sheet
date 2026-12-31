@@ -1,7 +1,7 @@
 import { apiFetch, apiPostJson, parseApiError } from '../core/api-client.js';
 import { API } from '../core/constants.js';
 import { isSecondaryControl, isShortcutEventIgnored } from '../core/keyboard.js';
-import { icon, escapeHtml, pluralRu } from '../core/dom.js';
+import { icon, escapeHtml } from '../core/dom.js';
 import { sanitizeHtml } from '../content/sanitize.js';
 import { renderDynamicContent } from '../content/dynamic-content.js';
 import { enhanceScrollableTables } from '../content/table-scroll.js';
@@ -61,17 +61,6 @@ function formDataToAnswerPayload(formData) {
     }
   });
   return payload;
-}
-
-function appendPenaltyNotice(added, total) {
-  const feedback = document.getElementById('result-feedback');
-  if (!feedback) return;
-  const note = document.createElement('p');
-  note.className = 'result-penalty-note';
-  note.textContent = '+' + added + ' '
-    + pluralRu(added, 'штрафной вопрос', 'штрафных вопроса', 'штрафных вопросов')
-    + ' за ошибку — теперь в сессии ' + total + '.';
-  feedback.appendChild(note);
 }
 
 /** Think-time tracker: pauses while tab is hidden (Page Visibility). */
@@ -598,7 +587,21 @@ export function initInterviewForm() {
       ? `Восстановлен ответ ${optionLetter(data.selectedOptionId)}. Последний выбор ${optionLetter(submittedId)} не оценивался.`
       : '';
     submitBtn.classList.add('hidden');
-    renderFeedbackHtml(data, replayNote, questionId);
+    const deferred = typeof data.finished === 'boolean';
+    if (deferred) {
+      const receipt = 'Ответ принят. Разбор откроется в итогах экзамена.';
+      feedbackDiv.innerHTML = '<strong class="result-verdict"></strong><div id="feedback-controls" class="feedback-controls"></div>';
+      feedbackDiv.querySelector('strong').textContent = [replayNote, receipt].filter(Boolean).join(' ');
+      feedbackDiv.classList.remove('hidden');
+      if (announceEl) announceEl.textContent = feedbackDiv.textContent;
+      optionInputs.forEach(input => { input.checked = Number(input.value) === data.selectedOptionId; });
+    } else {
+      renderFeedbackHtml(data, replayNote, questionId);
+      applyOptionStyles(data);
+      updateSessionProgress(data);
+      refreshTopicMap();
+      attachConfidenceButtons(data);
+    }
     if (data.practiceLink?.startsWith('/learning/')) {
       const practice = document.createElement('a');
       practice.href = data.practiceLink;
@@ -611,23 +614,12 @@ export function initInterviewForm() {
         : 'Сверь правило с разбором и попробуй снова при другом условии.';
       feedbackDiv.append(reason, practice);
     }
-    applyOptionStyles(data);
     if (preAnswerConfidence) preAnswerConfidence.hidden = true;
     if (answerFlowHint) answerFlowHint.classList.remove('hidden');
 
-    const progressTrackEl = document.querySelector('.session-progress-track');
-    const prevSessionTotal = progressTrackEl
-      ? Number.parseInt(progressTrackEl.getAttribute('aria-valuemax') || '0', 10)
-      : 0;
-    updateSessionProgress(data);
-    if (data.session && prevSessionTotal > 0 && data.session.total > prevSessionTotal) {
-      appendPenaltyNotice(data.session.total - prevSessionTotal, data.session.total);
-    }
-    refreshTopicMap();
-    attachConfidenceButtons(data);
     const nextLink = document.getElementById('next-question');
     let nextAction = nextLink;
-    if (data.session?.finished) {
+    if (data.finished || data.session?.finished) {
       // Завершение отправляет существующую форму с CSRF и подтверждением.
       nextAction = document.createElement('button');
       nextAction.type = 'submit';
@@ -637,7 +629,7 @@ export function initInterviewForm() {
       nextAction.textContent = 'Итоги сессии';
       nextLink.replaceWith(nextAction);
     } else {
-      nextLink.href = data.session
+      nextLink.href = deferred || data.session
         ? '/practice?excludeQuestionId=' + encodeURIComponent(questionId)
         : buildNextQuestionHref(questionId);
       nextLink.onkeydown = (event) => {
@@ -658,7 +650,7 @@ export function initInterviewForm() {
     if (postAnswerZone && nextAction.parentElement !== postAnswerZone) {
       postAnswerZone.appendChild(nextAction);
       const retry = document.getElementById('practice-retry');
-      if (retry && !data.session) postAnswerZone.appendChild(retry.content.cloneNode(true));
+      if (retry && !deferred && !data.session) postAnswerZone.appendChild(retry.content.cloneNode(true));
       if (trainingActions) trainingActions.classList.add('is-answered');
     }
     setInteractionBusy(false);

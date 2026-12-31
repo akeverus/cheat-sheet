@@ -50,7 +50,7 @@ class SkillComparisonControllerTest {
     void setup() {
         var learning = new LearningService(repository, Clock.fixed(Instant.ofEpochSecond(100), ZoneOffset.UTC));
         when(repository.sources(anyCollection())).thenReturn(LearningCatalog.SKILLS.stream()
-                .map(skill -> new Source(skill.slug(), 12, 34, false, 90L, 101L, false, null)).toList());
+                .map(skill -> new Source(skill.slug(), 12, 34, false, 90L, 101L, false, null, 90L)).toList());
         when(repository.exercises()).thenReturn(LearningCatalog.SKILLS.stream()
                 .map(skill -> new Exercise(skill.id(), skill.version(), 34, "B", 91, 92L, null, 100L,
                         null, "A", false, null)).toList());

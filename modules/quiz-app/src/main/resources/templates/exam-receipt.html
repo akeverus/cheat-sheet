@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html lang="ru" xmlns:th="http://www.thymeleaf.org" th:replace="~{learning/layout :: page('Ответ принят', ~{::section})}">
+<section>
+    <span class="eyebrow">Экзамен</span>
+    <h1 class="result-verdict">Ответ принят</h1>
+    <p>Разбор откроется в итогах экзамена.</p>
+    <a class="btn primary-btn" th:unless="${finished}" th:href="@{/practice}">Следующий вопрос</a>
+    <form th:action="@{/finish}" method="post">
+        <input type="hidden" name="interviewId" th:value="${interviewId}">
+        <button class="btn" th:classappend="${finished ? 'primary-btn' : 'secondary-btn'}"
+                th:text="${finished ? 'К итогам сессии' : 'Завершить сессию'}"></button>
+    </form>
+</section>
+</html>

@@ -137,6 +137,39 @@ html[data-design] .summary-page .summary-answer-body {
   padding-inline-start: var(--space-3);
   border-inline-start: var(--rule-weight-strong) solid var(--color-border-primary);
 }
+html[data-design] .summary-page .summary-jump {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+html[data-design] .summary-page .summary-attempt,
+html[data-design] .summary-page #summary-attempts {
+  scroll-margin-block-start: var(--space-6);
+}
+html[data-design] .summary-page .summary-attempt,
+html[data-design] .summary-page .summary-rule {
+  max-width: var(--measure);
+  overflow-wrap: anywhere;
+}
+html[data-design] .summary-page .summary-option,
+html[data-design] .summary-page .summary-rule {
+  margin-block: var(--space-3);
+  padding-inline-start: var(--space-3);
+  border-inline-start: var(--rule-weight-strong) solid var(--color-border-primary);
+}
+html[data-design] .summary-page .summary-choice {
+  border-inline-start-style: dashed;
+}
+html[data-design] .summary-page .summary-alternative {
+  border-top: var(--rule-weight) solid var(--color-border-secondary);
+}
+html[data-design] .summary-page .summary-reason {
+  margin-top: var(--space-2);
+  max-width: 100%;
+  overflow-x: auto;
+}
 html[data-design] .summary-page .summary-answer-code {
   font-family: var(--font-family-mono);
   tab-size: 4;

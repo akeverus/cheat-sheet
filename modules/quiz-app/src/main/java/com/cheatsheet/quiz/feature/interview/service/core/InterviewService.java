@@ -180,7 +180,7 @@ public class InterviewService {
                 .flatMap(question -> buildInterviewQuestion(question, clock.instant().getEpochSecond(),
                         session.currentMcqBlockIdx()))
                 .map(shown -> {
-                    session.rememberShownOptions(id, shown.options());
+                    session.rememberShownOptions(shown.question(), shown.options());
                     return shown;
                 });
     }

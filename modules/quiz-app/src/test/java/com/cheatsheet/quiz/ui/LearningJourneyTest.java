@@ -17,6 +17,7 @@ import com.cheatsheet.quiz.feature.interview.service.review.SpacedRepetitionServ
 import com.cheatsheet.quiz.feature.interview.service.topic.TopicCatalogService;
 import com.cheatsheet.quiz.infrastructure.render.MarkdownRenderService;
 import com.cheatsheet.quiz.persistence.OwnerContext;
+import com.cheatsheet.quiz.persistence.AnswerOptionRepository;
 import com.cheatsheet.quiz.persistence.QuestionRepository;
 import com.cheatsheet.quiz.persistence.UserTopicStatsRepository;
 
@@ -122,7 +123,7 @@ class LearningJourneyTest {
                 if (count == 1) {
                     assertThat(review.currentQuestionId()).isEqualTo(1L);
                 }
-                var service = new SessionSummaryService(questions, catalog, experience, now);
+                var service = new SessionSummaryService(questions, catalog, experience, now, mock(AnswerOptionRepository.class));
                 var summary = service.buildSummary(session);
                 assertThat(summary.getDueCount()).isEqualTo(count);
                 assertThat(summary.getCorrectCount()).isEqualTo(9);

@@ -72,6 +72,22 @@ class AnswerOptionRepositoryTest extends AbstractPostgresRepositoryTest {
     }
 
     @Test
+    void readsRequestedQuestionsInBlockAndDisplayOrder() {
+        long first = insertSampleQuestion("batch.md#Q1");
+        long second = insertSampleQuestion("batch.md#Q2");
+        long excluded = insertSampleQuestion("batch.md#Q3");
+        repository.insertAll(first, List.of(option("C", true, 0).toBuilder().mcqBlockIdx(1).build(),
+                option("B", false, 1), option("A", true, 0)));
+        repository.insertAll(second, List.of(option("D", true, 0)));
+        repository.insertAll(excluded, List.of(option("E", true, 0)));
+
+        assertThat(repository.findByQuestionIds(List.of())).isEmpty();
+        assertThat(repository.findByQuestionIds(List.of(second, first, first)))
+                .extracting(AnswerOption::optionText)
+                .containsExactly("A. option text", "B. option text", "C. option text", "D. option text");
+    }
+
+    @Test
     void findByQuestionIdReturnsOrderedByDisplayOrder() {
         long qid = insertSampleQuestion("b.md#Q1");
         repository.insertAll(qid, List.of(

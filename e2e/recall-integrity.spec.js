@@ -280,3 +280,21 @@ test('pause honors a pinned question and resume restores the unsent recall draft
   await expect(page.locator('.focus-question')).toHaveText(originalText);
   await expect(page.locator('#typed-answer')).toHaveValue(draft);
 });
+
+test('экзамен подтверждает выбор, разбор каждого варианта появляется в итогах', async ({page}) => {
+  await start(page, 'EXAM');
+  const input = page.locator('#interview-options input').first();
+  const selectedOptionId = Number(await input.inputValue());
+  await page.locator('#interview-options label').first().click();
+  const receipt = page.waitForResponse(r => r.url().endsWith('/api/answer') && r.request().method() === 'POST');
+  await page.locator('#interview-submit').click();
+  expect(await (await receipt).json()).toEqual({selectedOptionId, finished: false});
+  await expect(page.locator('#result-feedback')).toContainText('Ответ принят');
+  await expect(page.locator('.option-correct, .option-wrong, .feedback-panel')).toHaveCount(0);
+  await page.reload({waitUntil: 'domcontentloaded'});
+  await expect(page.locator('.result-verdict')).toHaveText('Ответ принят');
+  await page.getByRole('button', {name: 'Завершить сессию', exact: true}).click();
+  await expect(page.locator('#summary-attempt-1')).toBeVisible();
+  await expect(page.locator('#summary-attempt-1 .summary-reason')).toHaveCount(4);
+  await expect(page.locator('#summary-attempt-1 .summary-rule')).toHaveCount(1);
+});

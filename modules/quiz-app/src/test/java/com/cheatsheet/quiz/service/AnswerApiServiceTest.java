@@ -23,7 +23,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.http.ResponseEntity;
+import com.cheatsheet.quiz.feature.interview.dto.response.answer.AnswerReply;
 
 import java.util.List;
 
@@ -119,7 +119,7 @@ class AnswerApiServiceTest {
         when(facade.renderOptionExplanation(any())).thenAnswer(inv ->
                 renderer.toOptionExplanationHtml(inv.getArgument(0)));
 
-        AnswerResponse body = service.buildAnswerResponse(command, session);
+        AnswerResponse body = (AnswerResponse) service.buildAnswerResponse(command, session);
 
         assertThat(body.correct()).isTrue();
         assertThat(body.correctOptionId()).isEqualTo(2L);
@@ -199,7 +199,7 @@ class AnswerApiServiceTest {
         when(facade.findRelated(questionId, "java")).thenReturn(List.of());
         when(facade.renderMarkdown(question.answerMarkdown())).thenReturn("<p>Ответ</p>");
 
-        AnswerResponse body = service.buildAnswerResponse(command, session);
+        AnswerResponse body = (AnswerResponse) service.buildAnswerResponse(command, session);
 
         assertThat(body.correct()).isFalse();
         assertThat(body.session()).isNull();
@@ -243,12 +243,27 @@ class AnswerApiServiceTest {
         when(facade.findRelated(questionId, "java")).thenReturn(List.of());
         when(facade.renderMarkdown(question.answerMarkdown())).thenReturn("<p>Ответ</p>");
 
-        ResponseEntity<AnswerResponse> response = service.toHttpResponse(command, session);
+        var response = service.toHttpResponse(command, session);
 
         assertThat(response.getStatusCode().value()).isEqualTo(200);
         assertThat(response.getBody()).isNotNull();
-        assertThat(response.getBody().correct()).isTrue();
-        assertThat(response.getBody().selectedOptionId()).isEqualTo(selectedOptionId);
+        assertThat(response.getBody()).isInstanceOfSatisfying(AnswerResponse.class, body -> {
+            assertThat(body.correct()).isTrue();
+            assertThat(body.selectedOptionId()).isEqualTo(selectedOptionId);
+        });
+    }
+
+    @Test
+    void examAcknowledgesTheStoredChoiceWithoutGradingFields() {
+        var exam = new InterviewSession(InterviewMode.EXAM, List.of(701L, 702L), "java", "core",
+                true, false, true, false);
+        var result = org.mockito.Mockito.mock(AnswerResult.class);
+        when(result.selected()).thenReturn(new AnswerOption(2L, 701L, "B", true, 1, "OPENAI", "Верно"));
+        when(sessionSupport.processAnswer(any(), eq(session)))
+                .thenReturn(new InterviewSessionSupport.AnswerContext(result, null, exam));
+        var command = AnswerApiService.AnswerCommand.builder().questionId(701L).optionId(3L).build();
+        assertThat(service.toHttpResponse(command, session).getBody()).isEqualTo(new AnswerReply.Receipt(2L, false));
+        org.mockito.Mockito.verifyNoInteractions(facade, experienceService);
     }
 
     private Question existingQuestion(long id) {

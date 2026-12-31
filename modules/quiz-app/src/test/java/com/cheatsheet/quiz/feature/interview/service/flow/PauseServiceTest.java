@@ -4,6 +4,7 @@ import com.cheatsheet.quiz.domain.AnswerOption;
 import com.cheatsheet.quiz.domain.InterviewMode;
 import com.cheatsheet.quiz.domain.InterviewSession;
 import com.cheatsheet.quiz.domain.PausedSessionInfo;
+import com.cheatsheet.quiz.domain.Question;
 import com.cheatsheet.quiz.persistence.PausedSessionRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -156,7 +157,8 @@ class PauseServiceTest {
 
     private void recordUnknown(InterviewSession session, String correct) {
         long id = session.currentQuestionId();
-        session.rememberShownOptions(id, List.of(new AnswerOption(1, id, correct, true, 0, "MARKDOWN", null)));
+        var question = Question.builder().id(id).slug("demo").questionText("Вопрос").build();
+        session.rememberShownOptions(question, List.of(new AnswerOption(1, id, correct, true, 0, "MARKDOWN", null)));
         session.registerUnknown(id, "java");
     }
 
@@ -190,6 +192,7 @@ class PauseServiceTest {
         var restored = roundTrip(session);
         assertThat(restored.mistakeAnswers()).isEmpty();
         assertThat(restored.getUnknown()).isEqualTo(1800);
+        assertThat(restored.answeredMcqBlocks()).hasSize(1800);
         assertThat(restored.getAnswerHistory()).isEqualTo(session.getAnswerHistory());
     }
 

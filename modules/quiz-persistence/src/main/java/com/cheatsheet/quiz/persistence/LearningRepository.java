@@ -16,7 +16,7 @@ public class LearningRepository {
     private final NamedParameterJdbcTemplate named;
 
     public record Source(String slug, long questionId, long revisionId, Boolean firstCorrect, Long firstWrong,
-                         Long nextReview, Boolean lastCorrect, Boolean lastConfidence) {}
+                         Long nextReview, Boolean lastCorrect, Boolean lastConfidence, Long lastAnsweredAt) {}
 
     public record Topic(String slug, int version) {}
 
@@ -52,6 +52,7 @@ public class LearningRepository {
                 LEFT JOIN review_state s ON s.question_id=q.id AND s.owner_key=:owner
                 LEFT JOIN LATERAL (
                     SELECT (array_agg(a.outcome ORDER BY a.created_at, a.id))[1] = 'CORRECT' AS first_correct,
+                           max(a.created_at) AS last_answered_at,
                            min(a.created_at) FILTER (WHERE a.outcome = 'WRONG') AS first_wrong,
                            (array_agg(a.outcome ORDER BY a.created_at DESC, a.id DESC))[1] = 'CORRECT' AS last_correct,
                            (array_agg(h.confidence ORDER BY a.created_at DESC, a.id DESC))[1] AS last_confidence
@@ -69,7 +70,7 @@ public class LearningRepository {
                 (rs, n) -> new Source(rs.getString("slug"), rs.getLong("id"), rs.getLong("revision_id"),
                         rs.getObject("first_correct", Boolean.class), rs.getObject("first_wrong", Long.class),
                         rs.getObject("next_review_at", Long.class), rs.getObject("last_correct", Boolean.class),
-                        rs.getObject("last_confidence", Boolean.class)));
+                        rs.getObject("last_confidence", Boolean.class), rs.getObject("last_answered_at", Long.class)));
     }
 
     public List<Exercise> exercises() {

@@ -17,7 +17,7 @@
      странице «Сейчас нет вопросов» — вкладка называла вопросом то, чего нет.
      Сессия без текущего вопроса и браузинг без вопроса говорят титулом то же,
      что их h1: «Сейчас нет вопросов». */-->
-<head th:replace="~{fragments/head :: head(title=${interviewSession != null and current != null and interviewSession.getTotal() > 0} ? ('Вопрос ' + (${interviewSession.getIndex() + 1}) + ' из ' + ${interviewSession.getTotal()} + ' — ' + (${focusModeChipText != null} ? ${focusModeChipText} : 'Тренировка') + ' — Подготовка к собеседованию') : (${reviewMode != null and reviewMode} ?
+<head th:replace="~{fragments/head :: head(title=${interviewSession != null and current != null and visibleTotal > 0} ? ('Вопрос ' + (${interviewSession.getIndex() + 1}) + ' из ' + ${visibleTotal} + ' — ' + (${focusModeChipText != null} ? ${focusModeChipText} : 'Тренировка') + ' — Подготовка к собеседованию') : (${reviewMode != null and reviewMode} ?
         (${current != null} ? (${@markdownRenderService.toPlainText(current.question.questionText)} + ' · Разбор ошибок') : 'Разбор ошибок — Подготовка к собеседованию') : (${current != null} ? (${#strings.abbreviate(#strings.replace(current.question.questionText,'`',''),80)} + ' — Подготовка к собеседованию') : (${interviewSession != null and interviewSession.finished} ? 'Сессия завершена — Подготовка к собеседованию' : 'Сейчас нет вопросов — Подготовка к собеседованию'))), includeMermaid=${needsMermaid == true}, includeChart=false, includeHighlight=true, page='focus')}"></head>
 <!--/* data-session-mode стоит на <body>, а не на .app: у режима есть КОМПОЗИЦИЯ,
      а токены композиции (--focus-main-measure и сумма полосы --focus-measure)
@@ -27,8 +27,7 @@
       th:attr="data-session-mode=${interviewSession != null ? interviewSession.getMode().name() : null}">
 <a class="skip-link" href="#main-content">Перейти к вопросу</a>
 <svg th:replace="~{fragments/icons :: sprite}"></svg>
-<div class="app"
-     th:attr="data-session-wrong=${interviewSession != null ? interviewSession.getWrong() : 0}">
+<div class="app">
     <aside th:replace="~{fragments/sidebar :: sidebar(active='focus')}"></aside>
     <div class="shell-main">
         <th:block th:replace="~{fragments/shell-head :: shell-head}"></th:block>
@@ -154,14 +153,14 @@
                 <div class="focus-progress-line" th:if="${interviewSession != null}">
                     <span class="muted tiny kpi-role">Прогресс сессии</span>
                     <span>
-                        <span class="session-progress" th:text="${interviewSession.getIndex() + 1}">1</span>/<span th:text="${interviewSession.getTotal()}">1</span>
+                        <span class="session-progress" th:text="${interviewSession.getIndex() + 1}">1</span>/<span th:text="${visibleTotal}">1</span>
                     </span>
                 </div>
                 <div class="session-progress-track"
                      role="progressbar"
                      aria-label="Прогресс сессии"
                      th:if="${interviewSession != null}"
-                     th:attr="aria-valuemin=0,aria-valuemax=${interviewSession.getTotal()},aria-valuenow=${interviewSession.getIndex() + 1}">
+                     th:attr="aria-valuemin=0,aria-valuemax=${visibleTotal},aria-valuenow=${interviewSession.getIndex() + 1}">
                     <div class="session-progress-fill"
                          th:attr="data-progress=${#numbers.formatDecimal(progressPercent, 1, 'NONE', 1, 'POINT')}"></div>
                 </div>

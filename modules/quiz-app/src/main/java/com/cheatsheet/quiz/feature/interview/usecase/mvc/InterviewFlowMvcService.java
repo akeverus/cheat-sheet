@@ -9,6 +9,7 @@ import com.cheatsheet.quiz.api.mapper.request.MvcAnswerRequestMapper;
 import com.cheatsheet.quiz.api.mapper.request.MvcRequestMapper;
 import com.cheatsheet.quiz.api.mapper.view.MvcModelAttributeMapper;
 import com.cheatsheet.quiz.domain.InterviewSession;
+import com.cheatsheet.quiz.domain.InterviewMode;
 import com.cheatsheet.quiz.domain.SessionSummary;
 import com.cheatsheet.quiz.feature.interview.service.core.InterviewService;
 import com.cheatsheet.quiz.feature.interview.service.page.AnswerPageService;
@@ -228,6 +229,9 @@ public class InterviewFlowMvcService {
         if (interviewSession == null) {
             return navigationService.focusRedirect();
         }
+        if (interviewSession.getMode() == InterviewMode.EXAM) {
+            return examReceipt(interviewSession, model);
+        }
         Integer blockIdx = presentationId == null ? interviewSession.mcqBlockIdxForQuestion(questionId)
                 : interviewSession.mcqBlockIdxForPresentation(presentationId);
         var breakdown = blockIdx == null ? interviewService.evaluateUnknown(questionId)
@@ -297,6 +301,9 @@ public class InterviewFlowMvcService {
 
     private String renderAnswer(InterviewSessionSupport.AnswerContext ctx, SubmitAnswerRequest request,
                                 HttpSession session, Model model) {
+        if (ctx.interviewSession() != null && ctx.interviewSession().getMode() == InterviewMode.EXAM) {
+            return examReceipt(ctx.interviewSession(), model);
+        }
         if (ctx.interviewSession() == null && sessionSupport.answeredFreePresentation(session, request.getPresentationId())) {
             model.addAttribute("retryId", request.getPresentationId());
         }
@@ -304,6 +311,12 @@ public class InterviewFlowMvcService {
         modelAttributeMapper.applyAnswerPageState(model, state);
 
         return navigationService.resultView();
+    }
+
+    private String examReceipt(InterviewSession exam, Model model) {
+        model.addAttribute("interviewId", exam.interviewId());
+        model.addAttribute("finished", exam.isFinished());
+        return "exam-receipt";
     }
 
     private void applyStartSessionResult(HttpSession session, SessionFlowService.StartFlowResult flowResult) {

@@ -1,6 +1,8 @@
 package com.cheatsheet.quiz.feature.interview.usecase;
 
 import com.cheatsheet.quiz.feature.learning.LearningCatalog;
+import com.cheatsheet.quiz.domain.InterviewMode;
+import com.cheatsheet.quiz.feature.interview.dto.response.answer.AnswerReply;
 import com.cheatsheet.quiz.feature.interview.controller.InterviewSessionSupport;
 import com.cheatsheet.quiz.feature.interview.dto.response.answer.AnswerResponse;
 import com.cheatsheet.quiz.feature.interview.dto.response.answer.OptionExplanationDto;
@@ -34,9 +36,13 @@ public class AnswerApiService {
     InterviewFacade facade;
     ExperienceService experienceService;
 
-    public AnswerResponse buildAnswerResponse(AnswerCommand command, HttpSession session) {
+    public AnswerReply buildAnswerResponse(AnswerCommand command, HttpSession session) {
         InterviewSessionSupport.AnswerSubmission submission = toSubmission(command);
         InterviewSessionSupport.AnswerContext ctx = sessionSupport.processAnswer(submission, session);
+        var active = ctx.interviewSession();
+        if (active != null && active.getMode() == InterviewMode.EXAM) {
+            return new AnswerReply.Receipt(ctx.result().selected().id(), active.isFinished());
+        }
         List<OptionExplanationDto> optionExplanations = toOptionExplanations(ctx);
         List<RelatedQuestionDto> relatedQuestions = toRelatedQuestions(command.questionId(), ctx);
         SessionInfoDto sessionInfo = toSessionInfo(ctx);
@@ -82,7 +88,7 @@ public class AnswerApiService {
         );
     }
 
-    public ResponseEntity<AnswerResponse> toHttpResponse(AnswerCommand command, HttpSession session) {
+    public ResponseEntity<AnswerReply> toHttpResponse(AnswerCommand command, HttpSession session) {
         return ResponseEntity.ok(buildAnswerResponse(command, session));
     }
 

@@ -12,9 +12,21 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class NextStepTest {
-    private final Source fresh = new Source("test", 1, 1, null, null, null, null, null);
-    private final Source wrong = new Source("test", 2, 1, false, 1L, 2L, false, true);
+    private final Source fresh = new Source("test", 1, 1, null, null, null, null, null, null);
+    private final Source wrong = new Source("test", 2, 1, false, 1L, 2L, false, true, 1L);
     private final Exercise done = new Exercise("sql", 1, 1, "B", 1, null, null, 3L, null, "A", true, null);
+
+    @Test
+    void routeAndCardUseTheSameLatestAnswerForTheCurrentRevision() {
+        var diagnostic = new Exercise("sql", 1, 1, "A", 2, null, null, 3L, null, "1", true, true);
+        var path = new Path(SqlCases.skill(), wrong, diagnostic, null, null, 5);
+        assertThat(path.sourceStatus()).isEqualTo("Верно в диагностике");
+        assertThat(NextStep.choose(List.of(path), List.of()).orElseThrow().reason()).contains("Первый шаг пройден");
+        var later = new Source("test", 2, 1, false, 1L, 2L, false, true, 4L);
+        var retry = new Path(SqlCases.skill(), later, diagnostic, null, null, 5);
+        assertThat(retry.sourceStatus()).isEqualTo("Ошибка");
+        assertThat(NextStep.choose(List.of(retry), List.of()).orElseThrow().reason()).contains("уверен");
+    }
 
     @Test
     void noCyclesAfterDismissalsAndNoUnstudiedPrerequisites() {

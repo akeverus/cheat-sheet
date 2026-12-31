@@ -35,6 +35,7 @@ import com.cheatsheet.quiz.feature.interview.service.topic.TopicCatalogService;
 import com.cheatsheet.quiz.infrastructure.render.MarkdownRenderService;
 import com.cheatsheet.quiz.persistence.OwnerContext;
 import com.cheatsheet.quiz.persistence.PausedSessionRepository;
+import com.cheatsheet.quiz.persistence.AnswerOptionRepository;
 import com.cheatsheet.quiz.persistence.QuestionRepository;
 import jakarta.servlet.http.HttpSessionEvent;
 import org.springframework.mock.web.MockHttpSession;
@@ -67,14 +68,17 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class SessionSummaryActionsTest {
 
+    private final AnswerOptionRepository options = mock(AnswerOptionRepository.class);
     private final QuestionRepository questions = mock(QuestionRepository.class);
     private final SessionSummaryService service = new SessionSummaryService(questions,
             new TopicCatalogService(new AppProperties()), mock(ExperienceService.class),
-            Clock.fixed(Instant.ofEpochSecond(100), ZoneOffset.UTC));
+            Clock.fixed(Instant.ofEpochSecond(100), ZoneOffset.UTC), options);
 
     static AnswerResult wrongAnswer(int block) {
         var question = Question.builder().id(1L).slug("demo").topic("demo").questionText("Вопрос 1").build();
@@ -172,6 +176,96 @@ class SessionSummaryActionsTest {
         assertThat(resumed.select(".summary-answers").text()).contains("Ответ этой попытки не сохранился.");
     }
 
+    private AnswerResult explainedBlock(int block) {
+        var answer = wrongAnswer(block);
+        var correct = answer.correct().toBuilder().explanation("**Правило " + block + "**\n\n<script>oops()</script>").build();
+        var selected = answer.selected().toBuilder().explanation("Причина " + block + "\n\n~~~java\nint n;\n~~~").build();
+        var other = selected.toBuilder().id(100 + block).displayOrder(2).optionText("Другая версия")
+                .explanation("Разбор альтернативы " + block).build();
+        var last = selected.toBuilder().id(200 + block).displayOrder(3).optionText("Ещё один вариант")
+                .explanation("Дополнение " + block).build();
+        return answer.toBuilder().options(List.of(correct, selected, other, last)).correct(correct).selected(selected).build();
+    }
+
+    @Test
+    void examRestoresExplanationsByAttemptAndEditionAfterPauseWithoutSerializingReasons() throws Exception {
+        var first = explainedBlock(0);
+        var second = explainedBlock(1);
+        var session = new InterviewSession(InterviewMode.EXAM, List.of(1L, 1L, 1L), "demo", false, false, false);
+        session.rememberShownOptions(first.question(), first.options());
+        session.registerMcqAnswer(first);
+        session.rememberShownOptions(second.question(), second.options());
+        session.registerMcqAnswer(second.toBuilder().selected(second.correct()).correctAnswer(true).build());
+        session.rememberShownOptions(second.question(), second.options());
+        var bytes = new java.io.ByteArrayOutputStream();
+        try (var out = new java.io.ObjectOutputStream(bytes)) {
+            session.writePauseWithoutAnswers(out);
+        }
+        assertThat(bytes.toString(java.nio.charset.StandardCharsets.UTF_8)).doesNotContain("Правило", "Причина", "Вариант");
+        var repository = mock(PausedSessionRepository.class);
+        when(repository.takeBlob()).thenReturn(Optional.of(bytes.toByteArray()));
+        var resumed = new PauseService(repository, Clock.systemUTC()).resume().orElseThrow();
+        resumed.registerUnknown(1L, "demo");
+        when(questions.findByIds(any())).thenReturn(List.of(first.question()));
+        when(options.findByQuestionIds(List.of(1L))).thenReturn(
+                java.util.stream.Stream.concat(first.options().stream(), second.options().stream()).toList());
+
+        var summary = service.buildSummary(resumed);
+        var page = render(summary);
+        assertThat(page.select(".summary-hero .summary-jump").attr("href")).isEqualTo("#summary-attempts");
+        assertThat(page.select(".summary-answers[open] .summary-attempt")).hasSize(3);
+        assertThat(page.select(".summary-answer .summary-reason")).hasSize(12);
+        assertThat(page.select("#summary-attempt-1 .summary-option > strong").eachText())
+                .containsExactly("Твой выбор", "Верный ответ");
+        assertThat(page.select("#summary-attempt-1 .summary-choice").text()).contains("Вариант B", "Причина 0");
+        assertThat(page.select("#summary-attempt-1 .summary-choice pre code").text()).contains("int n;");
+        assertThat(page.select("#summary-attempt-1 .summary-rule").text()).contains("Вариант A", "Правило 0");
+        assertThat(page.select("#summary-attempt-1 .summary-alternative").text()).contains("Разбор альтернативы 0", "Дополнение 0");
+        assertThat(page.select("#summary-attempt-2 .summary-rule").text()).contains("Твой выбор верен", "Правило 1");
+        assertThat(page.select("#summary-attempt-3").text()).contains("Вариант не выбран.", "Правило 1")
+                .doesNotContain("Твой выбор", "Правило 0");
+        assertThat(page.select(".summary-answers script")).isEmpty();
+        assertThat(page.select("#session-mistakes details p").eachText()).containsExactly(
+                "Твой ответ: Вариант B", "Верный ответ: Вариант A",
+                "Твой ответ: Не знаю", "Верный ответ: Вариант C");
+        assertThat(page.select("#session-mistakes .summary-jump").eachAttr("href"))
+                .containsExactly("#summary-attempt-1", "#summary-attempt-3");
+        assertThat(page.select("#summary-attempt-3 a").attr("href")).isEqualTo("/theory?from=feedback&questionId=1");
+        var mapper = new ObjectMapper().findAndRegisterModules();
+        assertThat(mapper.writeValueAsString(summary)).doesNotContain("Правило", "Причина", "Вариант", "selectedId");
+        assertThat(mapper.writeValueAsString(resumed)).doesNotContain("revision", "selectedId");
+        verify(options).findByQuestionIds(List.of(1L));
+        verify(questions, never()).findById(1L);
+    }
+
+    @Test
+    void singleAnswerHighlightsRuleButNeverBorrowsAnUpdatedExplanation() {
+        var first = explainedBlock(0);
+        var session = new InterviewSession(InterviewMode.EXAM, List.of(1L, 2L), "demo", false, false, false);
+        session.rememberShownOptions(first.question(), first.options());
+        session.registerMcqAnswer(first);
+        when(questions.findByIds(any())).thenReturn(List.of(first.question()));
+        when(options.findByQuestionIds(List.of(1L))).thenReturn(first.options());
+        var page = render(service.buildSummary(session));
+        assertThat(page.select(".summary-hero .summary-rule").text()).contains("Что запомнить", "Вариант A");
+        assertThat(page.select(".summary-hero .summary-jump").attr("href")).isEqualTo("#summary-attempt-1");
+        assertThat(page.select(".summary-answer[open] .summary-reason")).hasSize(4);
+
+        var changed = first.options().stream().map(o -> o.correct() ? o.toBuilder()
+                .explanation("Новая причина").build() : o).toList();
+        when(options.findByQuestionIds(List.of(1L))).thenReturn(changed);
+        var updated = render(service.buildSummary(session));
+        assertThat(updated.select(".summary-answers").text())
+                .contains("Вариант B", "Разбор этой редакции недоступен.").doesNotContain("Новая причина");
+        assertThat(updated.select(".summary-rule, .summary-reason")).isEmpty();
+
+        when(questions.findByIds(any())).thenReturn(List.of(first.question().toBuilder()
+                .sourceHash("second").questionText("Другое условие").build()));
+        when(options.findByQuestionIds(List.of(1L))).thenReturn(first.options());
+        var replaced = render(service.buildSummary(session));
+        assertThat(replaced.text()).contains("редакция изменилась").doesNotContain("Другое условие", "Правило 0");
+    }
+
     @Test
     void correctAndWrongChoicesStayWithTheirAttemptAfterPause() throws Exception {
         var session = new InterviewSession(InterviewMode.EXAM, List.of(1L, 1L, 1L, 1L), "demo", false, false, false);
@@ -200,7 +294,7 @@ class SessionSummaryActionsTest {
         assertThat(answers.select(".summary-answer-status").eachText())
                 .containsExactly("Верно", "Неверно", "Не знаю", "Верно");
         assertThat(answers.select(".summary-answer-body").eachText()).containsExactly("Вариант A", "Вариант D");
-        assertThat(answers.select(".summary-answer > .muted").eachText())
+        assertThat(answers.select(".summary-attempt > .muted").eachText())
                 .containsExactly("Вариант не выбран.", "Ответ этой попытки не сохранился.");
         var mapper = new ObjectMapper().findAndRegisterModules();
         assertThat(mapper.writeValueAsString(restored)).doesNotContain("Вариант", "correctChoices");
@@ -427,7 +521,7 @@ class SessionSummaryActionsTest {
         try (var beans = new StaticApplicationContext()) {
             beans.getBeanFactory().registerSingleton("modeUtils", new ModeUtils());
             beans.getBeanFactory().registerSingleton("topicUtils", new TopicUtils(new TopicDisplayNames()));
-            beans.getBeanFactory().registerSingleton("markdownRenderService", mock(MarkdownRenderService.class));
+            beans.getBeanFactory().registerSingleton("markdownRenderService", new MarkdownRenderService(new AppProperties()));
             beans.refresh();
             context.setVariable(ThymeleafEvaluationContext.THYMELEAF_EVALUATION_CONTEXT_CONTEXT_VARIABLE_NAME,
                     new ThymeleafEvaluationContext(beans, null));

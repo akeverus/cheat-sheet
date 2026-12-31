@@ -83,7 +83,7 @@ class TransferExerciseTest {
         // При повторе запроса последний выбор может не совпасть с уже сохранённым.
         var command = AnswerApiService.AnswerCommand.builder()
                 .questionId(result.question().id()).optionId(result.correct().id()).topic(filter.topic()).build();
-        return new AnswerApiService(support, facade, xp).buildAnswerResponse(command, session);
+        return (AnswerResponse) new AnswerApiService(support, facade, xp).buildAnswerResponse(command, session);
     }
 
     private ExtendedModelMap answerModel(AnswerResult result) {

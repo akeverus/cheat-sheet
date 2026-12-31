@@ -137,7 +137,16 @@ public class MvcModelAttributeMapper {
         model.addAttribute("codeBlock", pageState.codeBlock());
         model.addAttribute("diagramBlock", pageState.diagramBlock());
         model.addAttribute("questionRevisionId", pageState.questionRevisionId());
-        model.addAttribute("progressPercent", pageState.progressPercent());
+        var active = pageState.surface().interviewSession();
+        boolean exam = active != null && active.getMode() == InterviewMode.EXAM;
+        int total = active == null ? 0 : active.getTotal();
+        if (exam && active.getIndex() < active.getInitialQuestionCount()) {
+            // Рост очереди после ошибки выдаёт оценку следующему экрану.
+            total = active.getInitialQuestionCount();
+        }
+        model.addAttribute("visibleTotal", total);
+        model.addAttribute("progressPercent", exam && total > 0
+                ? (active.getIndex() + 1) * 100.0 / total : pageState.progressPercent());
         model.addAttribute("reviewMode", reviewMode);
         // Lazy Mermaid: load vendor only when the current question has a diagram.
         boolean needsMermaid = pageState.diagram() != null && !pageState.diagram().isBlank();
@@ -345,6 +354,9 @@ public class MvcModelAttributeMapper {
             return studyLearnPhase
                     ? "Изучение: разберись с материалом, затем переходи к проверке."
                     : "Проверь себя: выбери верный вариант — разбор появится после ответа.";
+        }
+        if (mode == InterviewMode.EXAM) {
+            return "Выбери один вариант. Разбор откроется в итогах экзамена.";
         }
         return "Выбери один вариант. Проверка и разбор идут по шагам.";
     }

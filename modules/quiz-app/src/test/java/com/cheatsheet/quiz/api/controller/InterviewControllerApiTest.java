@@ -281,13 +281,45 @@ class InterviewControllerApiTest {
     }
 
     @Test
-    void apiAnswerIncludesSessionCountersWhenSessionExists() throws Exception {
+    void examResponseDoesNotExposeEvaluationBeforeSummary() throws Exception {
         MockHttpSession session = new MockHttpSession();
 
         mockMvc.perform(post("/start")
                         .with(csrf())
                         .session(session)
                         .param("mode", "EXAM")
+                        .param("topic", "programming/java-strings")
+                        .param("count", "20"))
+                .andExpect(status().is3xxRedirection());
+
+        InterviewSession interviewSession = (InterviewSession) session.getAttribute("interviewSession");
+        assertThat(interviewSession).isNotNull();
+        Long questionId = interviewSession.currentQuestionId();
+        assertThat(questionId).isNotNull();
+        AnswerOption selected = answerOptionRepository.findByQuestionId(questionId).stream()
+                .filter(AnswerOption::correct)
+                .findFirst()
+                .orElseThrow();
+        int total = interviewSession.getTotal();
+
+        mockMvc.perform(post("/api/answer")
+                        .with(csrf())
+                        .session(session)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(answerJson(questionId, selected.id())))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content().json(
+                        "{\"selectedOptionId\":" + selected.id() + ",\"finished\":" + (total == 1) + "}", true));
+    }
+
+    @Test
+    void apiAnswerIncludesSessionCountersWhenSessionExists() throws Exception {
+        MockHttpSession session = new MockHttpSession();
+
+        mockMvc.perform(post("/start")
+                        .with(csrf())
+                        .session(session)
+                        .param("mode", "MARATHON")
                         .param("topic", "programming/java-strings")
                         .param("count", "20"))
                 .andExpect(status().is3xxRedirection());

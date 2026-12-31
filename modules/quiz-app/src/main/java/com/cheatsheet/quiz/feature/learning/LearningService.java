@@ -36,10 +36,15 @@ public class LearningService {
             return b == null || !b.finished() ? null : DATE.format(Instant.ofEpochSecond(b.completedAt() + WEEK));
         }
 
+        boolean latestIsDiagnostic() {
+            return diagnostic != null && diagnostic.finished() && diagnostic.revisionId() == source.revisionId()
+                    && (source.lastAnsweredAt() == null || diagnostic.completedAt() >= source.lastAnsweredAt());
+        }
+
         public String sourceStatus() {
+            if (latestIsDiagnostic()) return diagnostic.correct() ? "Верно в диагностике" : "Ошибка в диагностике";
             if (source.lastCorrect() != null) return source.lastCorrect() ? "Верно" : "Ошибка";
             if (diagnostic == null || diagnostic.revisionId() != source.revisionId()) return "Начни здесь";
-            if (diagnostic.finished()) return diagnostic.correct() ? "Верно в диагностике" : "Ошибка в диагностике";
             return diagnostic.skippedAt() == null ? "Начато" : "Пропущено";
         }
 
