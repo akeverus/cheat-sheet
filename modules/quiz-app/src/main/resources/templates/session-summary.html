@@ -134,7 +134,7 @@
 
 <!--/* Для повторения target содержит ID первого вопроса из той же выборки, что и счётчик.
      Разбор ведёт к ошибкам этой сессии. Общая история включает и прошлые занятия. */-->
-<p class="muted" th:if="${practiceStep != null}" th:text="${practiceStep.reason}"></p>
+<p class="muted" th:if="${practiceStep != null}" th:text="|По твоему маршруту навыков. ${practiceStep.reason}|"></p>
 <nav class="summary-actions" aria-label="Что дальше"
      th:with="hasPlan=${summary.nextActions != null and !summary.nextActions.isEmpty()},
               dueLabel=${'К повторению на конец занятия: ' + summary.dueCount},

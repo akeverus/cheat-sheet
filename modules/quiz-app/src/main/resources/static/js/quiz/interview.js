@@ -593,7 +593,7 @@ export function initInterviewForm() {
       feedbackDiv.innerHTML = '<strong class="result-verdict"></strong><div id="feedback-controls" class="feedback-controls"></div>';
       feedbackDiv.querySelector('strong').textContent = [replayNote, receipt].filter(Boolean).join(' ');
       feedbackDiv.classList.remove('hidden');
-      if (announceEl) announceEl.textContent = feedbackDiv.textContent;
+      if (announceEl) announceEl.textContent = '';
       optionInputs.forEach(input => { input.checked = Number(input.value) === data.selectedOptionId; });
     } else {
       renderFeedbackHtml(data, replayNote, questionId);
@@ -615,7 +615,7 @@ export function initInterviewForm() {
       feedbackDiv.append(reason, practice);
     }
     if (preAnswerConfidence) preAnswerConfidence.hidden = true;
-    if (answerFlowHint) answerFlowHint.classList.remove('hidden');
+    if (answerFlowHint && !deferred) answerFlowHint.classList.remove('hidden');
 
     const nextLink = document.getElementById('next-question');
     let nextAction = nextLink;

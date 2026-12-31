@@ -1,6 +1,6 @@
 @layer pages {
   .incident-diagram { container-type: inline-size; }
-  .incident-diagram article { scroll-margin-block-start: 5rem; }
+  .incident-diagram article { scroll-margin-block-start: .25rem; }
   .sequence-meta {
     display: flex;
     flex-wrap: wrap;
@@ -293,5 +293,11 @@
     .sequence-signal:not([data-signal*="_TO_"]) { max-width: 80%; }
     .sequence-signal[data-signal="LEFT"] { transform: translateX(-31%); }
     .sequence-signal[data-signal="RIGHT"] { transform: translateX(31%); }
+  }
+}
+
+@layer pages {
+  @media (scripting: none) and (max-width: 900px) {
+    html[data-design] .learning-page:has(.incident-diagram) .mobile-nav { position: static; }
   }
 }

@@ -140,7 +140,8 @@ public class MvcModelAttributeMapper {
         var active = pageState.surface().interviewSession();
         boolean exam = active != null && active.getMode() == InterviewMode.EXAM;
         int total = active == null ? 0 : active.getTotal();
-        if (exam && active.getIndex() < active.getInitialQuestionCount()) {
+        model.addAttribute("extraExamQuestion", exam && active.getIndex() >= active.getInitialQuestionCount());
+        if (exam) {
             // Рост очереди после ошибки выдаёт оценку следующему экрану.
             total = active.getInitialQuestionCount();
         }
@@ -193,8 +194,8 @@ public class MvcModelAttributeMapper {
         // Предел показа живёт здесь, а не в разметке: это правило представления, и в
         // шаблоне оно было бы вторым местом, где его можно поменять.
         model.addAttribute("sessionLog", SessionLog.of(
-                pageState.surface().interviewSession() != null
-                        ? pageState.surface().interviewSession().getAnswerHistory()
+                active != null && !exam
+                        ? active.getAnswerHistory()
                         : null,
                 SESSION_LOG_LIMIT));
         model.addAttribute("focusEmptyRetryHref", resolveFocusEmptyRetryHref(reviewMode, mode));

@@ -17,7 +17,7 @@
                         <h1 th:if="${training != null}"
                             th:text="${@modeUtils.displayName(training.mode()) + ' · ' + training.topic()}">Режим и тема</h1>
                         <p class="muted home-session-progress" th:if="${training != null}"
-                           th:text="${(homePrimary.post() ? 'На паузе' : 'В процессе') + ' · отвечено ' + training.answered() + ' из ' + training.total()}">Прогресс сессии</p>
+                           th:text="${(homePrimary.post() ? 'На паузе' : 'В процессе') + ' · отвечено ' + training.answered() + (training.mode().name() == 'EXAM' ? '' : ' из ' + training.total())}">Прогресс сессии</p>
                         <h1 th:if="${suggest}" id="home-step" th:text="${practiceStep.title}">Следующий шаг</h1>
                         <h1 th:if="${training == null and !suggest}" th:switch="${homePrimary.type().name()}">
                             <span th:case="'START_BUILD'">Начни тренировку</span>
