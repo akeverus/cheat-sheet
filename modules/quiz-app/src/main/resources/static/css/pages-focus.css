@@ -886,9 +886,11 @@ html[data-design] #interview-options label.option-wrong::before {
 }
 
 /* При переходе стрелкой WebKit прокручивает страницу только до переключателя.
-   Пока фокус внутри группы, навигация остаётся в конце документа. */
+   При выборе и отправке ответа навигация остаётся в конце документа. */
 @media (max-width: 900px) {
-  html[data-design] .focus-page:has(#interview-options:focus-within) .mobile-nav { position: static; }
+  html[data-design] .focus-page:has(#interview-options:focus-within, #interview-submit:focus-visible) .mobile-nav {
+    position: static;
+  }
 }
 
 /* Здесь была ещё одна раскрывашка «Почему?» — `.option-explanation-disclosure`
