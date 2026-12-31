@@ -191,7 +191,10 @@ export function initInterviewForm() {
       if (trainingActions) {
         optionsContainer.style.setProperty('--actions-height', trainingActions.offsetHeight + 'px');
       }
-      label.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      // При возврате вверх к длинному ответу nearest может показать только его конец.
+      const style = getComputedStyle(label);
+      const height = label.offsetHeight + parseFloat(style.scrollMarginTop) + parseFloat(style.scrollMarginBottom);
+      label.scrollIntoView({ block: height >= window.innerHeight ? 'start' : 'nearest', inline: 'nearest' });
     }
     target.dispatchEvent(new Event('change', { bubbles: true }));
     updateSubmitAvailability();

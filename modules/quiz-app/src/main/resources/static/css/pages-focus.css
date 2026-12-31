@@ -124,6 +124,13 @@ html[data-design] .focus-page .pre-answer-confidence input {
   accent-color: var(--color-accent-primary);
   scroll-margin-bottom: calc(var(--mobile-nav-height, 0px) + 7rem + env(safe-area-inset-bottom, 0px));
 }
+/* На телефоне кнопка ответа идёт в потоке. Резерв под неё сдвигал
+   переключатель уверенности под верхнюю панель при крупном тексте. */
+@media (max-width: 600px) {
+  html[data-design] .focus-page .pre-answer-confidence input {
+    scroll-margin-block: 1rem calc(var(--mobile-nav-height) + 1rem);
+  }
+}
 html[data-design] .focus-page .prediction-mode {
   display: grid;
   justify-items: start;
@@ -876,6 +883,12 @@ html[data-design] #interview-options label.option-wrong::before {
     grid-column: 1;
     padding: 8px;
   }
+}
+
+/* При переходе стрелкой WebKit прокручивает страницу только до переключателя.
+   Пока фокус внутри группы, навигация остаётся в конце документа. */
+@media (max-width: 900px) {
+  html[data-design] .focus-page:has(#interview-options:focus-within) .mobile-nav { position: static; }
 }
 
 /* Здесь была ещё одна раскрывашка «Почему?» — `.option-explanation-disclosure`
