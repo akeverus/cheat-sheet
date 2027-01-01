@@ -1,21 +1,24 @@
 <!DOCTYPE html>
 <html lang="ru" xmlns:th="http://www.thymeleaf.org" th:replace="~{learning/layout :: page('Инженерные инциденты', ~{::section})}">
-<section>
+<section class="practice-cases">
     <a href="/learning">Все навыки</a>
     <header>
         <span class="eyebrow">Практикум</span>
         <h1>Инженерные инциденты</h1>
         <p>Выбери гипотезу, запроси данные и предложи решение. Затем измени одно условие и сравни результаты.</p>
-        <p class="muted">К разбору можно вернуться в этом сеансе. Баллы и расписание повторений не изменятся.</p>
     </header>
-    <article class="lesson-card" th:each="item : ${items}" th:with="incident=${item.incident},attempt=${item.attempt}">
-        <span class="eyebrow" th:text="${incident.topic}"></span>
-        <h2 th:text="${incident.title}"></h2>
-        <p th:if="${attempt != null}" th:text="|Шаг ${attempt.step()} из 5 · ${attempt.label()}|"></p>
-        <a class="btn secondary-btn" th:with="label=${attempt == null ? 'Начать' : (attempt.decision == null ? 'Продолжить' : 'Открыть разбор')}"
-           th:href="@{/learning/incidents/{id}(id=${incident.id})}"
-           th:attr="aria-label=|${label} · ${incident.title}|"
-           th:text="${label}"></a>
+    <article class="practice-case" th:each="item : ${items}" th:with="incident=${item.incident},attempt=${item.attempt}">
+        <a class="practice-row" th:with="label=${attempt == null ? 'Начать' : (attempt.decision == null ? 'Продолжить' : 'Открыть разбор')}"
+           th:href="@{/learning/incidents/{id}(id=${incident.id})}">
+            <div>
+                <span class="eyebrow" th:text="${incident.topic}"></span>
+                <h2 class="practice-title" th:text="${incident.title}"></h2>
+                <span class="practice-stage" th:if="${attempt != null}" th:text="|Шаг ${attempt.step()} из 5 · ${attempt.label()}|"></span>
+                <span class="practice-action" th:text="${label}"></span>
+            </div>
+            <svg class="ui-icon" aria-hidden="true"><use href="#arrow-up"/></svg>
+        </a>
     </article>
+    <p class="muted">К разбору можно вернуться в этом сеансе. Баллы и расписание повторений не изменятся.</p>
 </section>
 </html>

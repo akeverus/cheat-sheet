@@ -102,7 +102,7 @@ class InterviewCaseControllerTest {
         submit(KAFKA, token(page(KAFKA)), "answer", "Личная заметка", "#interview-step");
         var firstToken = token(page(KAFKA));
         login("a_b");
-        assertThat(page(INDEX).select("article a").eachText()).containsOnly("Начать");
+        assertThat(page(INDEX).select("article a .practice-action").eachText()).containsExactly("Начать", "Начать", "Начать");
         submit(KAFKA, firstToken, "answer", "second", "?stale");
         var fresh = page(KAFKA);
         assertThat(fresh.text()).contains("Твоё решение").doesNotContain("Личная заметка");

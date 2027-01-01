@@ -1,18 +1,21 @@
 <!DOCTYPE html>
 <html lang="ru" xmlns:th="http://www.thymeleaf.org" th:replace="~{learning/layout :: page('Техническое интервью', ~{::section})}">
-<section>
+<section class="practice-cases">
     <a th:href="@{/practice}">К тренировке</a>
     <header>
         <span class="eyebrow">Техническое интервью</span>
         <h1>Объясни решение коллеге</h1>
-        <p>Выбери инцидент. Сначала предложи решение, затем ответь на уточнение и пересмотри решение при новом условии.
-            В конце сравни свой ход мысли с примером.</p>
+        <p>Предложи решение, ответь на уточнение и измени план при новом условии. В конце сравни ход мысли с примером.</p>
     </header>
-    <article class="lesson-card" th:each="card : ${cards}">
-        <span class="eyebrow" th:text="${card.scenario.topic}"></span>
-        <h2 th:text="${card.scenario.title}"></h2>
-        <a class="btn secondary-btn" th:href="@{/learning/interview/{id}(id=${card.scenario.id})}"
-           th:text="${card.action}" th:attr="aria-label=${card.action + ' · ' + card.scenario.title}"></a>
+    <article class="practice-case" th:each="card : ${cards}">
+        <a class="practice-row" th:href="@{/learning/interview/{id}(id=${card.scenario.id})}">
+            <div>
+                <span class="eyebrow" th:text="${card.scenario.topic}"></span>
+                <h2 class="practice-title" th:text="${card.scenario.title}"></h2>
+                <span class="practice-action" th:text="${card.action}"></span>
+            </div>
+            <svg class="ui-icon" aria-hidden="true"><use href="#arrow-up"/></svg>
+        </a>
     </article>
     <p>Голос не записывается. Самооценка не влияет на баллы и расписание повторений.
         Сохранённые заметки доступны до конца текущей сессии.</p>

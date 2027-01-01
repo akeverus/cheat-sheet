@@ -1,9 +1,9 @@
 <!DOCTYPE html>
 <html lang="ru" xmlns:th="http://www.thymeleaf.org" th:replace="~{learning/layout :: page('Практика навыков', ~{::section})}">
-<section>
+<section class="practice-index">
     <span class="eyebrow">Самостоятельная работа</span>
     <h1>Практика навыков</h1>
-    <p>Разбери правило, примени его при одном изменении и через неделю проверь себя на новой задаче.</p>
+    <p>Примени правило в изменённых условиях. Через неделю реши новую задачу.</p>
     <article class="lesson-callout" th:if="${step != null}" th:with="skill=${step.path.skill}">
         <span class="eyebrow" th:text="|Следующий шаг · ${skill.name}|"></span>
         <h2 th:text="${skill.goal}"></h2>
@@ -18,9 +18,12 @@
         </form>
     </article>
     <p th:if="${step == null}">Новых рекомендаций пока нет. Любой навык можно открыть вручную.</p>
-    <a class="btn secondary-btn" href="/learning/diagnosis">Входная диагностика · 3 вопроса</a>
-    <a class="btn secondary-btn" href="/learning/incidents">Разборы инцидентов</a>
-    <a class="btn secondary-btn" href="/learning/progress">Прогресс по навыкам</a>
+    <nav class="practice-links" aria-label="Форматы практики">
+        <a href="/learning/diagnosis"><svg class="ui-icon" aria-hidden="true"><use href="#target"/></svg>Диагностика · 3 вопроса</a>
+        <a href="/learning/progress"><svg class="ui-icon" aria-hidden="true"><use href="#analytics"/></svg>Прогресс по навыкам</a>
+        <a href="/learning/incidents"><svg class="ui-icon" aria-hidden="true"><use href="#section-engineering"/></svg>Разборы инцидентов</a>
+        <a href="/learning/interview"><svg class="ui-icon" aria-hidden="true"><use href="#mode-interview"/></svg>Техническое интервью</a>
+    </nav>
     <details class="lesson-card">
         <summary>Пошаговые схемы · пять механизмов</summary>
         <ul>
@@ -32,14 +35,23 @@
         </ul>
     </details>
     <h2 id="skills" tabindex="-1">Выбрать навык</h2>
-    <article class="lesson-card" th:each="p : ${paths}">
-        <span class="eyebrow" th:text="${p.skill.name}"></span>
-        <h2><a th:href="@{/learning/{id}(id=${p.skill.id})}" th:text="${p.skill.goal}"></a></h2>
-        <dl class="lesson-steps" th:fragment="steps(p)">
-            <div><dt>A · Последний ответ</dt><dd th:text="${p.sourceStatus()}"></dd></div>
-            <div><dt>B · Изменение</dt><dd th:text="${p.immediateStatus()}"></dd></div>
-            <div><dt>C · Новая задача</dt><dd th:text="${p.delayedStatus()}"></dd></div>
-        </dl>
+    <article class="practice-skill" th:each="p : ${paths}">
+        <h3>
+            <a class="practice-row" th:href="@{/learning/{id}(id=${p.skill.id})}">
+                <span>
+                    <span class="eyebrow" th:text="${p.skill.name}"></span>
+                    <span class="practice-title" th:text="${p.skill.goal}"></span>
+                </span>
+                <svg class="ui-icon" aria-hidden="true"><use href="#arrow-up"/></svg>
+            </a>
+        </h3>
+        <th:block th:if="${p.bAvailable() or p.diagnostic != null}">
+            <dl class="lesson-steps" th:fragment="steps(p)">
+                <div><dt>A · Последний ответ</dt><dd th:text="${p.sourceStatus()}"></dd></div>
+                <div><dt>B · Изменение</dt><dd th:text="${p.immediateStatus()}"></dd></div>
+                <div><dt>C · Новая задача</dt><dd th:text="${p.delayedStatus()}"></dd></div>
+            </dl>
+        </th:block>
     </article>
     <a href="/topics">Все темы</a>
 </section>

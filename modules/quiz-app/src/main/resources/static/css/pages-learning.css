@@ -175,3 +175,54 @@
   .evidence-chain li::marker { color: var(--color-accent-strong); font-family: var(--font-family-mono); }
   .evidence-chain li > :is(strong, span) { display: block; margin-block-end: var(--space-2); }
 }
+
+@layer pages {
+  .lesson :is(.practice-index, .practice-cases) p {
+    font-size: 1rem;
+    line-height: 1.5;
+  }
+  .lesson .practice-index .lesson-callout :is(h2, p) { margin-block: .625rem; }
+  .practice-links {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+    gap: .5rem 1rem;
+  }
+  .lesson .practice-links a, .lesson a.practice-row {
+    display: flex;
+    align-items: center;
+    gap: .75rem;
+    color: var(--color-text-primary);
+    text-decoration: none;
+    min-height: 44px;
+    border-radius: var(--border-radius-md);
+    line-height: 1.35;
+  }
+  .lesson .practice-links a {
+    font-size: 1rem;
+    padding: .625rem .75rem;
+    background: var(--color-bg-secondary);
+  }
+  .practice-links svg, .practice-row svg { color: var(--color-accent-strong); }
+  .practice-skill, .practice-case { border-block-start: 1px solid var(--color-border-primary); }
+  .practice-skill h3 { margin: 0; font-weight: inherit; }
+  .lesson a.practice-row { justify-content: space-between; padding-block: .875rem; font-size: 1rem; }
+  .practice-row > :first-child { min-width: 0; overflow-wrap: anywhere; }
+  .practice-row svg { transform: rotate(90deg); }
+  .lesson .practice-row .practice-title {
+    overflow-wrap: anywhere;
+    display: block;
+    margin: .25rem 0;
+    font: 600 1.25rem/1.25 var(--font-family-display);
+    text-wrap: pretty;
+  }
+  .practice-stage, .practice-action { font-size: .9375rem; }
+  .practice-stage { display: block; color: var(--color-text-secondary); }
+  .practice-action { color: var(--color-accent-strong); font-weight: var(--font-weight-semibold); }
+  .lesson .practice-row:is(:hover, :focus-visible) .practice-title,
+  .lesson .practice-links a:is(:hover, :focus-visible) {
+    color: var(--color-accent-strong);
+    text-decoration: underline;
+    text-underline-offset: .2em;
+  }
+  .practice-skill .lesson-steps { margin-block-start: 0; font-size: 1rem; }
+}

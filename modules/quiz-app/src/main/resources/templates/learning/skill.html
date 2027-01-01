@@ -11,9 +11,11 @@
     <p class="lesson-callout" th:if="${path.bAvailable() and !path.cAvailable() and path.dueDate() == null}">Перед решением вспомни основное правило. Если оно пока неясно, открой раздел теории и вернись сюда.</p>
     <article class="lesson-card">
         <h2>1. Исходный вопрос</h2>
-        <a th:unless="${path.bAvailable()}" class="btn primary-btn" th:href="@{/practice(questionId=${path.source.questionId})}">Ответить в тренировке</a>
         <p th:if="${path.bAvailable()}" th:text="${skill.prerequisite}"></p>
-        <a th:href="@{/theory(questionId=${path.source.questionId},from='feedback')}" target="_blank" rel="noopener">Открыть раздел теории в новой вкладке</a>
+        <div class="lesson-actions">
+            <a th:unless="${path.bAvailable()}" class="btn primary-btn" th:href="@{/practice(questionId=${path.source.questionId})}">Ответить в тренировке</a>
+            <a th:href="@{/theory(questionId=${path.source.questionId},from='feedback')}" target="_blank" rel="noopener">Открыть раздел теории в новой вкладке</a>
+        </div>
     </article>
     <aside class="lesson-card" th:if="${#lists.contains({'kafka','jdbc','replication','redis','transactions'}, skill.id)}">
         <a th:href="@{/learning/diagrams/{id}(id=${skill.id})}">Сравнить два сценария на схеме</a>
