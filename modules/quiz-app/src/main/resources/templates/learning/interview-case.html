@@ -86,6 +86,8 @@
     <nav class="lesson-actions" aria-label="Вернуться к данным">
         <a th:href="@{/learning/incidents/{id}(id=${scenario.id})}">Проверить улики</a>
         <a th:href="@{/learning/diagrams/{id}(id=${scenario.id})}">Сопоставить исходы</a>
+        <a th:if="${round.finished()}" th:href="@{/learning/{id}(id=${scenario.id})}"
+           th:text="|Повторить навык · ${scenario.topic}|"></a>
     </nav>
     <details class="lesson-card">
         <summary>Начать заново</summary>

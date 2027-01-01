@@ -141,6 +141,15 @@ class IncidentDiagramControllerTest {
                 assertThat(page.select(".comparison-run.is-selected a[aria-current=true]")).hasSize(1);
                 assertThat(page.select(".comparison-run.is-selected a").text()).isEqualTo(page.select(".sequence-meta span").text());
                 assertThat(page.select("#diagram-frame[tabindex=-1]")).hasSize(1);
+                var events = page.select(".event-track a");
+                assertThat(events).hasSize(total);
+                assertThat(page.select(".event-track a[aria-current=step]").eachText())
+                        .containsExactly(String.valueOf(step));
+                for (int target = 1; target <= total; target++) {
+                    var href = link(path, target, changed);
+                    assertThat(events.get(target - 1).attr("href")).isEqualTo(href);
+                    assertThat(page.select(".sequence-transcript li a").get(target - 1).attr("href")).isEqualTo(href);
+                }
                 assertThat(page.select(".sequence-signal")).hasSize(step);
                 assertThat(page.select(".is-now .sequence-signal")).hasSize(1);
                 assertThat(page.select(".sequence-states dd")).hasSize(3);

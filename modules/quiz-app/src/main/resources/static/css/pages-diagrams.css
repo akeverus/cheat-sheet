@@ -15,6 +15,40 @@
     font: 600 .9rem/1.5 var(--font-family-mono);
     color: var(--color-accent-strong);
   }
+  .event-track {
+    display: flex;
+    gap: .125rem;
+    max-width: 100%;
+    margin-block: .5rem 1rem;
+    flex-wrap: wrap;
+  }
+  .lesson .event-track a {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: 1 0 max(40px, 2.25rem);
+    min-height: max(44px, 2.5rem);
+    font: 600 1rem var(--font-family-mono);
+    text-decoration: none;
+    color: var(--color-text-secondary);
+    background: var(--color-bg-secondary);
+    border-block-end: .2rem dotted var(--color-control-border);
+  }
+  .lesson .event-track .past-event {
+    color: var(--color-accent-strong);
+    border-bottom: .2rem solid currentColor;
+  }
+  .lesson .event-track [aria-current="step"] {
+    background: var(--color-accent-primary);
+    color: var(--color-accent-on);
+    border-bottom: .2rem solid currentColor;
+    text-decoration: underline;
+    text-underline-offset: .15em;
+  }
+  .lesson .event-track a:is(:hover, :focus-visible) {
+    outline: 2px solid var(--color-focus-ring);
+    outline-offset: 0;
+  }
   .sequence { line-height: 1.35; }
   .sequence-actors, .sequence-states {
     display: grid;

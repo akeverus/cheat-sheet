@@ -123,6 +123,8 @@
                         th:text="${attempt.changed ? 'Вернуть исходное условие' : experiment.change}"></button>
             </form>
         </article>
+        <h2>Подготовь ответ для интервью</h2>
+        <p>Поставь события в том порядке, в котором их видел сервис. Сверь порядок со схемой и назови факт, без которого вывод остаётся гипотезой.</p>
         <div class="lesson-actions lesson-card" id="incident-next">
             <a th:href="@{/learning/diagrams/{id}(id=${incident.id})}">Разобрать на схеме</a>
             <a th:href="@{/learning/interview/{id}(id=${incident.id})}">Обсудить на собеседовании</a>

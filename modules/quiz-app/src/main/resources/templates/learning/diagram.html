@@ -15,6 +15,13 @@
             <strong id="diagram-step" th:text="|Шаг ${step} из ${total}|"></strong>
             <span th:text="${selected}"></span>
         </div>
+        <nav class="event-track" aria-label="Перейти к событию">
+            <a th:each="item, i : ${diagram.steps}" th:text="${i.count}"
+               th:classappend="${i.count < step} ? 'past-event'"
+               th:with="name=${i.count <= step ? i.count + '. ' + item.title : 'Шаг ' + i.count}"
+               th:attr="aria-current=${i.count == step ? 'step' : null},aria-label=${name},title=${name}"
+               th:href="@{/learning/diagrams/{id}#diagram-frame(id=${id},step=${i.count},changed=${changed})}"></a>
+        </nav>
         <nav class="lesson-actions" aria-label="Управление схемой">
             <a class="btn primary-btn btn-compact" th:if="${step < total}" rel="next"
                th:href="@{/learning/diagrams/{id}#diagram-frame(id=${id},step=${step + 1},changed=${changed})}">Дальше</a>
@@ -145,12 +152,19 @@
         <p th:text="|${diagram.condition} ${selected}.|"></p>
         <ol>
             <li th:each="item,i : ${diagram.steps}" th:attr="aria-current=${i.count == step ? 'step' : null}">
-                <strong th:text="${item.title}"></strong>
+                <a th:text="${item.title}"
+                   th:href="@{/learning/diagrams/{id}#diagram-frame(id=${id},step=${i.count},changed=${changed})}"></a>
                 <p th:text="${item.explanation}"></p>
             </li>
         </ol>
     </details>
-    <a th:unless="${id == 'redis' or id == 'transactions'}"
-       th:href="@{/learning/interview/{id}(id=${id})}">Объяснить решение на интервью</a>
+    <aside class="lesson-callout" th:unless="${id == 'redis' or id == 'transactions'}">
+        <strong>Попробуй объяснить без схемы</strong>
+        <p>Какое событие изменило исход? Назови одно наблюдение, которое подтвердит твою версию.</p>
+        <nav class="lesson-actions" aria-label="После схемы">
+            <a class="btn secondary-btn" th:href="@{/learning/interview/{id}(id=${id})}">Объяснить решение на интервью</a>
+            <a th:href="@{/learning/{id}(id=${id})}">Вернуться к навыку</a>
+        </nav>
+    </aside>
 </section>
 </html>
