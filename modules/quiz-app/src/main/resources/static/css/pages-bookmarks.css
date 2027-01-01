@@ -6,6 +6,21 @@
    utilities и pixel. Замером computed-стилей после переноса в слой на
    /bookmarks ничего не поехало — то есть выигрыш был не нужен, только опасен. */
 @layer pages {
+html[data-design] .bookmarks-page .filter-bar-form {
+  container: bookmark-filters / inline-size;
+}
+@container bookmark-filters (max-width: 14rem) {
+  html[data-design] .bookmarks-page .field select {
+    padding-inline: 8px 30px;
+  }
+  html[data-design] .bookmarks-page .filter-bar-actions .btn {
+    padding-inline: 12px;
+    max-inline-size: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
 
 /* Шапка целиком принадлежит общему .page-head (shell.css): собственные
    .bookmarks-intro/.bookmarks-intro-lead сняты в iter-61 (дублировали шапку

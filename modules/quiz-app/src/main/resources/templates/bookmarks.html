@@ -146,11 +146,11 @@
     <form method="get" th:action="@{/bookmarks}" class="filter-bar-form"
           role="search" aria-label="Отбор закладок">
         <label class="field filter-bar-field filter-bar-query">
-            <span class="field-label">Поиск</span>
+            <span class="field-label">Поиск по вопросу, заметке или теме</span>
             <!--/* Ищем по тексту вопроса, заметке и названию темы — то есть по
                  всему, что видно в строке списка. type=search даёт нативную
                  очистку; spellcheck/autocorrect off — ищут по техтерминам. */-->
-            <input type="search" name="q" placeholder="По вопросу, заметке или теме"
+            <input type="search" name="q"
                    th:value="${bookmarksQuery}"
                    class="search-input" enterkeyhint="search" spellcheck="false"
                    autocomplete="off" autocorrect="off" autocapitalize="off">
@@ -175,15 +175,15 @@
                  позволяли бы набрать заведомо пустой отбор. */-->
             <select name="note">
                 <option value="" th:selected="${bookmarksNote == null or bookmarksNote == ''}">Любая</option>
-                <option value="yes" th:selected="${bookmarksNote == 'yes'}">Есть заметка</option>
-                <option value="no" th:selected="${bookmarksNote == 'no'}">Без заметки</option>
+                <option value="yes" th:selected="${bookmarksNote == 'yes'}">Есть</option>
+                <option value="no" th:selected="${bookmarksNote == 'no'}">Нет</option>
             </select>
         </label>
         <label class="field filter-bar-field">
             <span class="field-label">Порядок</span>
             <select name="sort">
-                <option value="new" th:selected="${bookmarksSort == null or bookmarksSort == 'new'}">Сначала новые</option>
-                <option value="old" th:selected="${bookmarksSort == 'old'}">Сначала старые</option>
+                <option value="new" th:selected="${bookmarksSort == null or bookmarksSort == 'new'}">С новых</option>
+                <option value="old" th:selected="${bookmarksSort == 'old'}">Со старых</option>
                 <option value="topic" th:selected="${bookmarksSort == 'topic'}">По теме</option>
             </select>
         </label>
