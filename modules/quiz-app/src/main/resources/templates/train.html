@@ -41,6 +41,15 @@
         </p>
     </div>
 
+    <aside class="builder-current" th:if="${interviewSession != null and !interviewSession.finished}">
+        <div>
+            <strong th:text="${@modeUtils.displayName(interviewSession.mode) + (interviewSession.topic == null ? '' : ' · ' + @topicUtils.displayName(interviewSession.topic))}"></strong>
+            <p id="replace-session">Если начнёшь новое занятие, текущее завершится.</p>
+            <p th:if="${interviewSession.mode.usesTypedInput()}">Черновик доступен во вкладке, где ты его писал.</p>
+        </div>
+        <a href="/practice">Вернуться к вопросу</a>
+    </aside>
+
     <nav class="builder-jumps" aria-label="Быстрый переход к настройке">
         <a href="#builder-scope-title">Материал</a>
         <a href="#builder-mode-title">Режим</a>

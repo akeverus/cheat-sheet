@@ -366,6 +366,7 @@
                          главное действие приложения не показывало ожидание ничем. */-->
                     <button type="submit" form="session-form" id="session-start-btn"
                             class="btn next-btn primary-btn builder-start-cta"
+                            th:aria-describedby="${interviewSession != null and !interviewSession.finished} ? 'replace-session' : null"
                             th:disabled="${filteredStats != null ? filteredStats.total == 0 : (stats == null or stats.total == 0)}"
                             data-pending-label="Готовлю…">Начать занятие</button>
                 </div>

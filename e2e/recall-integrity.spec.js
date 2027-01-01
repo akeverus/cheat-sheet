@@ -329,3 +329,25 @@ test('экзамен подтверждает выбор, разбор кажд�
   await expect(page.locator('#summary-attempt-1 .summary-reason')).toHaveCount(4);
   await expect(page.locator('#summary-attempt-1 .summary-rule')).toHaveCount(1);
 });
+
+test('Выбор из каталога во второй вкладке сохраняет путь к текущему занятию до старта', async ({ page, context }) => {
+  await start(page, 'TYPED_RECALL');
+  const question = await page.locator('.focus-question').innerText();
+  await page.locator('#typed-answer').fill('Первый набросок');
+  const other = await context.newPage();
+  await other.goto('/train?topic=databases/sql-interview&mode=FLASHCARD');
+  await expect(other.locator('select[name="topic"]')).toHaveValue('databases/sql-interview');
+  await expect(other.locator('input[name="mode"]:checked')).toHaveValue('FLASHCARD');
+  await expect(other.locator('#session-start-btn')).toHaveAccessibleDescription(/текущее завершится/);
+  await other.locator('.builder-current a').click();
+  await expect(other.locator('.focus-question')).toHaveText(question);
+  await expect(page.locator('#typed-answer')).toHaveValue('Первый набросок');
+  await other.goto('/train?topic=databases/sql-interview&mode=FLASHCARD');
+  await other.locator('#session-start-btn').click();
+  await expect(other.locator('[data-topic-slug]').first()).toHaveText('SQL');
+  await page.locator('.focus-session-more summary').click();
+  await page.locator('.rail-pause button').click();
+  await expect(page.locator('[data-topic-slug]').first()).toHaveText('SQL');
+  await expect(page.locator('.focus-question')).toHaveText(await other.locator('.focus-question').innerText());
+  await other.close();
+});

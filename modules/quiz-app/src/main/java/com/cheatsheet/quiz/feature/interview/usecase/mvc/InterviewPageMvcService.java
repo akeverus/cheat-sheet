@@ -208,8 +208,11 @@ public class InterviewPageMvcService {
             Model model
     ) {
         InterviewSession interviewSession = sessionSupport.getSession(session);
+        // Явный выбор из каталога или формы относится к новому занятию.
+        boolean hasSelection = topic != null || group != null || important != null || onlyWrong != null
+                || shuffle != null || weakTopics != null || ordered != null || mode != null;
         MvcRequestMapper.SettingsRequestContext context = requestMapper.resolveSettingsContext(
-                interviewSession,
+                hasSelection ? null : interviewSession,
                 topic,
                 group,
                 important,

@@ -957,4 +957,19 @@ html[data-design] .train-page .session-builder { container: builder / inline-siz
     scroll-margin-block-start: 4rem;
     color: var(--color-accent-strong);
   }
+
+  .builder-current {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-1) var(--space-4);
+    padding-inline-start: var(--space-3);
+    margin-bottom: var(--space-4);
+    border-inline-start: 3px solid var(--color-accent-primary);
+    overflow-wrap: anywhere;
+    font-size: .9375rem;
+  }
+  .builder-current p { margin: 0; color: var(--color-text-secondary); }
+  .builder-current a { display: inline-flex; align-items: center; min-height: 44px; text-decoration: underline; }
 }
