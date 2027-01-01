@@ -14,10 +14,16 @@
                 <div class="page-head">
                     <div class="page-head-title" th:classappend="${training != null} ? 'home-session-context'">
                         <span class="eyebrow" th:text="${training != null ? 'Сегодня · продолжение' : (suggest ? 'Сегодня · следующий шаг' : 'Сегодня')}">Сегодня</span>
-                        <h1 th:if="${training != null}"
-                            th:text="${@modeUtils.displayName(training.mode()) + ' · ' + training.topic()}">Режим и тема</h1>
-                        <p class="muted home-session-progress" th:if="${training != null}"
-                           th:text="${(homePrimary.post() ? 'На паузе' : 'В процессе') + ' · отвечено ' + training.answered() + (training.mode().name() == 'EXAM' ? '' : ' из ' + training.total())}">Прогресс сессии</p>
+                        <h1 th:if="${training != null}">
+                            <span class="home-resume-mode" th:text="${@modeUtils.displayName(training.mode())}"></span>
+                            <span class="visually-hidden"> · </span>
+                            <span th:text="${training.topic()}"></span>
+                        </h1>
+                        <p class="muted home-session-progress" th:if="${training != null}">
+                            <span class="home-resume-state" th:classappend="${homePrimary.post()} ? 'is-paused'"
+                                  th:text="${homePrimary.post() ? 'На паузе' : 'В процессе'}"></span>
+                            <span th:text="${' · отвечено ' + training.answered() + (training.mode().name() == 'EXAM' ? '' : ' из ' + training.total())}"></span>
+                        </p>
                         <h1 th:if="${suggest}" id="home-step" th:text="${practiceStep.title}">Следующий шаг</h1>
                         <h1 th:if="${training == null and !suggest}" th:switch="${homePrimary.type().name()}">
                             <span th:case="'START_BUILD'">Начни тренировку</span>

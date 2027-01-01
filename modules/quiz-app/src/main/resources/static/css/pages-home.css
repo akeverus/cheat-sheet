@@ -342,3 +342,27 @@ html[data-design] .home-page .home-duration {
 }
 
 }
+
+@layer pages {
+  .home-resume-mode {
+    display: block;
+    margin-block: var(--space-2) var(--space-1);
+    font: var(--font-weight-semibold) 1rem/1.45 var(--font-family-body);
+    color: var(--color-text-secondary);
+  }
+  .home-resume-state { color: var(--color-text-primary); font-weight: var(--font-weight-semibold); }
+  .home-resume-state::before {
+    content: "";
+    display: inline-block;
+    margin-inline-end: .45em;
+    border: .37em solid transparent;
+    border-left: .6em solid var(--color-accent-strong);
+    border-right: 0;
+  }
+  .home-resume-state.is-paused::before {
+    width: .58em;
+    height: .72em;
+    border: 0;
+    border-inline: .2em solid var(--color-accent-strong);
+  }
+}
