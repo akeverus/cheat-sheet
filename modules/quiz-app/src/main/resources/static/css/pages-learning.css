@@ -367,3 +367,28 @@
     .skill-map li:has(.skill-empty) .skill-name { font-size: 1rem; line-height: 1.35; }
   }
 }
+
+@layer pages {
+  .diagnosis-list { container-type: inline-size; }
+  .lesson .diagnosis-list .lesson-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) fit-content(42%);
+    align-items: center;
+    gap: .75rem;
+    padding: 1rem 0;
+    margin: 0;
+  }
+  .lesson .diagnosis-list .lesson-card h2 { margin: 0; }
+  .lesson .diagnosis-list p { font-size: 1rem; line-height: 1.5; }
+  .lesson .diagnosis-list .lesson-card p {
+    margin: .25rem 0 0;
+    font-size: .9375rem;
+    color: var(--color-text-secondary);
+  }
+  .lesson .diagnosis-list .lesson-card .btn { padding-inline: .875rem; }
+  .diagnosis-list > a { display: inline-flex; min-height: 44px; align-items: center; font-size: 1rem; }
+  .diagnosis-list .diagnosis-return { border-top: 1px solid var(--color-border-primary); width: 100%; }
+  @container (max-width: 20rem) {
+    .lesson .diagnosis-list .lesson-card { grid-template-columns: minmax(0, 1fr); }
+  }
+}

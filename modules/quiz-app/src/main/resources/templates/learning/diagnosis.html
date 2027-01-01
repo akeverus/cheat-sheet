@@ -1,22 +1,25 @@
 <!DOCTYPE html>
 <html lang="ru" xmlns:th="http://www.thymeleaf.org" th:replace="~{learning/layout :: page('Входная диагностика', ~{::section})}">
-<section>
+<section class="diagnosis-list">
     <a href="/learning">Все навыки</a>
     <header><span class="eyebrow">По желанию</span>
         <h1 th:text="${pending == 0 ? 'Итоги диагностики' : 'С чего начать?'}"></h1>
-        <p>Три вопроса из тренировки. Можно выбрать любой порядок или отложить вопрос. Баллы и расписание не изменятся.</p>
+        <p>Выбери любой из трёх вопросов. Его можно отложить. Баллы и расписание не изменятся.</p>
     </header>
     <article class="lesson-card" th:each="item : ${items}">
-        <h2 th:text="${item.name}"></h2>
-        <p th:text="${item.feedback()}"></p>
+        <div>
+            <h2 th:id="|topic-${item.id}|" th:text="${item.name}"></h2>
+            <p th:text="${item.feedback()}"></p>
+        </div>
         <a th:if="${item.previousRevision() and item.attempt.finished()}" th:href="@{/practice(questionId=${item.source.questionId})}">Открыть обновлённый вопрос</a>
         <form th:unless="${item.previousRevision() and item.attempt.finished()}" th:action="@{/learning/diagnosis/{id}(id=${item.id})}" method="post">
             <input type="hidden" name="version" th:value="${item.version}">
             <input type="hidden" name="revision" th:value="${item.source.revisionId}">
-            <button class="btn secondary-btn" name="action" value="start"
+            <button class="btn secondary-btn" name="action" value="start" th:id="|start-${item.id}|"
+                    th:attr="aria-labelledby=|start-${item.id} topic-${item.id}|"
                     th:text="${item.attempt == null ? 'Ответить' : (item.attempt.finished() ? 'Разобрать ответ' : 'Продолжить')}"></button>
         </form>
     </article>
-    <a class="btn primary-btn" href="/learning">Перейти к практике</a>
+    <a th:class="${pending == 0 ? 'btn primary-btn' : 'diagnosis-return'}" href="/learning">Перейти к практике</a>
 </section>
 </html>
