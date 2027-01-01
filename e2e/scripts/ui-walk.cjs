@@ -28,7 +28,7 @@ function measure() {
 async function capture(engine, baseURL, dir, viewport, theme, names) {
   const browser = await engine.launch();
   try {
-    const page = await browser.newPage({ baseURL, viewport, reducedMotion: 'reduce', serviceWorkers: 'block' });
+    const page = await browser.newPage({ baseURL, viewport, colorScheme: theme, reducedMotion: 'reduce', serviceWorkers: 'block' });
     await page.route('**/*', route => {
       const request = route.request();
       return request.method() === 'GET' && new URL(request.url()).origin === baseURL
@@ -43,9 +43,11 @@ async function capture(engine, baseURL, dir, viewport, theme, names) {
       }
       await page.locator('main').waitFor();
       await page.evaluate(() => document.fonts.ready);
+      // WebKit применяет цвета темы к подписям и иконкам после загрузки шрифтов.
+      if (engine === webkit) await page.waitForTimeout(450);
       if (name === 'list') await page.locator('#skills').evaluate(node => node.scrollIntoView());
       const file = engine.name() + '-' + name + '.png';
-      await page.screenshot({ path: path.join(dir, file), animations: 'disabled' });
+      await page.screenshot({ path: path.join(dir, file) });
       results.push({ file, viewport, theme, ...await page.evaluate(measure) });
     }
     return results;
