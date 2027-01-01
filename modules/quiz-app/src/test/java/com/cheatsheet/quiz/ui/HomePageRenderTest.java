@@ -43,6 +43,9 @@ class HomePageRenderTest {
         assertThat(page.select(".home-mode").eachAttr("href"))
                 .containsExactly("/train?mode=STUDY", "/train?mode=FLASHCARD", "/train?mode=INTERVIEW");
         assertThat(page.select(".home-recent-row")).isEmpty();
+        assertThat(page.expectFirst(".home-diagnosis").attr("href")).isEqualTo("/learning/diagnosis");
+        assertThat(page.expectFirst(".daily-link").attr("href")).isEqualTo("/learning/progress");
+        assertThat(page.expectFirst(".daily-dial [stroke-dasharray]").attr("stroke-dasharray")).isEqualTo("0 10");
         assertThat(page.expectFirst("progress[aria-label]").attr("value")).isEqualTo("0");
     }
 
@@ -59,6 +62,8 @@ class HomePageRenderTest {
         assertThat(page.select(".home-recent-row").eachText()).containsExactly(
                 "Экзамен 2 из 3 верно 3:00", "Флешкарты 1 из 4 уверенно по самооценке 4:00");
         assertThat(page.expectFirst("progress").attr("value")).isEqualTo("10");
+        assertThat(page.expectFirst(".daily-dial [stroke-dasharray]").attr("stroke-dasharray")).isEqualTo("10 10");
+        assertThat(page.select(".home-diagnosis")).isEmpty();
         assertThat(page.expectFirst(".page-head-lead").text()).contains("17 ответов");
     }
 

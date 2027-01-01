@@ -13,7 +13,7 @@
                  th:with="training=${homePrimary.session()}, suggest=${practiceStep != null and training == null and !homePrimary.post()}">
                 <div class="page-head">
                     <div class="page-head-title" th:classappend="${training != null} ? 'home-session-context'">
-                        <span class="eyebrow">Сегодня</span>
+                        <span class="eyebrow" th:text="${training != null ? 'Сегодня · продолжение' : (suggest ? 'Сегодня · следующий шаг' : 'Сегодня')}">Сегодня</span>
                         <h1 th:if="${training != null}"
                             th:text="${@modeUtils.displayName(training.mode()) + ' · ' + training.topic()}">Режим и тема</h1>
                         <p class="muted home-session-progress" th:if="${training != null}"
@@ -49,12 +49,29 @@
                        th:href="${homePrimary.href()}"
                        th:text="${homePrimary.session() == null and homePrimary.count() > 0
                                  ? homePrimary.label() + ' · ' + homePrimary.count() : homePrimary.label()}">Выбрать тему и режим</a>
-                    <div class="home-daily">
-                        <p class="page-head-lead" th:text="${streakLead}">Дневная цель</p>
-                        <progress class="rank-bar home-goal" aria-label="Дневная цель по числу ответов"
-                                  th:if="${streak != null and streak.goal() > 0}"
-                                  th:max="${streak.goal()}"
-                                  th:value="${streak.goalReached() ? streak.goal() : streak.today()}"></progress>
+                    <a class="home-diagnosis" th:if="${homePrimary.type().name() == 'START_BUILD' and !suggest and #lists.isEmpty(recentSessions)}"
+                       href="/learning/diagnosis">Подобрать навык за 3 вопроса</a>
+                    <div class="home-daily" th:if="${streak != null and streak.goal() > 0}"
+                         th:with="done=${streak.goalReached() ? streak.goal() : streak.today()}">
+                        <svg class="daily-dial" viewBox="0 0 88 88" aria-hidden="true" fill="none" stroke="currentColor">
+                            <circle class="daily-track" cx="44" cy="44" r="38" stroke-width="6"/>
+                            <circle cx="44" cy="44" r="38" stroke-width="6" transform="rotate(-90 44 44)"
+                                    th:attr="pathLength=${streak.goal()},stroke-dasharray=|${done} ${streak.goal()}|"/>
+                            <g stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round">
+                                <path d="M24 36Q34 34 44 40Q54 34 64 36V58Q54 56 44 62Q34 56 24 58ZM44 40V62"/>
+                                <path d="M30 43L38 45M30 49L38 51M50 45L58 43M50 51L58 49"/>
+                                <path th:unless="${streak.goalReached()}" d="M44 29V23M35 30L32 26M53 30L56 26"/>
+                                <path th:if="${streak.goalReached()}" d="M37 26L42 31L52 21"/>
+                            </g>
+                        </svg>
+                        <div>
+                            <p class="page-head-lead" th:text="${streakLead}">Дневная цель</p>
+                            <progress class="visually-hidden home-goal" aria-label="Дневная цель по числу ответов"
+                                      th:max="${streak.goal()}" th:value="${done}"></progress>
+                            <a class="daily-link" href="/learning/progress">Карта навыков
+                                <svg class="ui-icon home-arrow" aria-hidden="true"><use href="#arrow-up"></use></svg>
+                            </a>
+                        </div>
                     </div>
                     <details class="home-alternatives">
                         <summary class="disclosure-summary"><span>Другие действия</span></summary>
