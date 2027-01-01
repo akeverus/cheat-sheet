@@ -6,6 +6,12 @@
    utilities и pixel. Замером computed-стилей после переноса в слой на
    /bookmarks ничего не поехало — то есть выигрыш был не нужен, только опасен. */
 @layer pages {
+html[data-design] .bookmarks-page .empty-state-scene {
+  width: min(100%, 7rem);
+  height: 6rem;
+  stroke-width: .5;
+  color: var(--color-accent-strong);
+}
 html[data-design] .bookmarks-page .filter-bar-form {
   container: bookmark-filters / inline-size;
 }

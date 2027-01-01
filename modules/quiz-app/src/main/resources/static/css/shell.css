@@ -150,7 +150,7 @@ html[data-design] .side-action.active {
   background: var(--color-accent-wash);
   box-shadow: inset 3px 0 0 var(--color-accent-primary);
 }
-html[data-design] :is(.nav, .mobile-nav) a[aria-current="page"] {
+html[data-design] .nav a[aria-current="page"] {
   font-weight: var(--font-weight-semibold);
 }
 html[data-design] :is(.nav, .mobile-nav) a:focus-visible span {
@@ -585,6 +585,7 @@ html[data-design] .mobile-nav { display: none; }
   }
   html[data-design] .mobile-nav a {
     flex: 1 0 max-content;
+    font-weight: var(--font-weight-medium);
     min-height: 44px;
     max-width: 100%;
     color: var(--color-text-tertiary);

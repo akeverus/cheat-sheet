@@ -113,6 +113,23 @@ html[data-design] .summary-actions .btn {
   min-height: 48px; padding: var(--space-3) var(--space-6);
 }
 
+html[data-design] :is(.summary-actions, .summary-tools) .btn {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding-inline: min(4vw, var(--space-5));
+}
+
+html[data-design] .topics-page.filtered .catalog-group-action .btn {
+  font-size: var(--font-size-sm);
+  font-weight: normal;
+  padding-inline: 0;
+  border-color: transparent;
+  color: var(--color-text-secondary);
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+
 /* Ранг «кнопка тесной строки»: действие однострочного баннера (сейчас — баннер
    незавершённой сессии на телефоне), где каждая колонка пикселей нужна тексту
    рядом (RSP-01: кнопка 181px оставляла телу 117px и заголовок ломался на

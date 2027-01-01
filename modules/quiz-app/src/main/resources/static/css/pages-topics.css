@@ -417,22 +417,32 @@ html[data-design] .topics-page .catalog-group .table-scroll {
   }
 
   html[data-design] .topics-page .catalog-group-summary {
-    grid-template-columns: var(--catalog-marker-col) minmax(0, 1fr);
-    row-gap: var(--space-3);
+    grid-template-columns: minmax(0, 1fr) var(--catalog-marker-col);
+    gap: var(--space-2) var(--space-3);
+    padding-inline: 0 var(--space-1);
   }
   /* Полоса не исчезает вместе с колонками: доля освоенного нужна и на телефоне.
      Она встаёт своей строкой под именем раздела и меряет ту же ширину. */
   html[data-design] .topics-page .catalog-meter {
-    grid-column: 2;
-    max-width: 18rem;
+    grid-column: 1 / -1;
+    height: 4px;
   }
   html[data-design] .topics-page .catalog-group-kpi {
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-2) var(--space-4);
-    grid-column: 2;
+    grid-column: 1 / -1;
   }
-  html[data-design] .topics-page .catalog-group-summary::before { align-self: start; margin-top: 0.45em; }
+  html[data-design] .topics-page .catalog-group-summary::before {
+    grid-area: 1 / 2;
+    align-self: start;
+    margin-top: .45em;
+  }
+  html[data-design] .topics-page .catalog-group-sign {
+    align-self: start;
+    color: var(--color-accent-strong);
+    background: var(--color-accent-wash);
+  }
   html[data-design] .topics-page .catalog-num {
     justify-self: start;
     text-align: left;
@@ -468,7 +478,10 @@ html[data-design] .topics-page .catalog-group .table-scroll {
     flex-wrap: wrap;
     overflow-wrap: anywhere;
   }
-  html[data-design] .topics-page .catalog-group-kpi { grid-column: 1 / -1; }
+  html[data-design] .topics-page .catalog-group-headings:has(> .catalog-group-sign) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  html[data-design] .topics-page .catalog-group-sign { display: none; }
 }
 
 .catalog-refine {
@@ -485,21 +498,34 @@ html[data-design] .topics-page .catalog-group .table-scroll {
   overflow-wrap: anywhere;
   text-underline-offset: .2em;
 }
-@container topics (max-width: 56.249rem) {
-  /* При поиске сразу показываем сами темы. Сводка по разделу остаётся у полного каталога. */
-  html[data-design] .topics-page.filtered .catalog-group-summary {
-    padding: var(--space-2) 0;
-    align-items: center;
-  }
-  html[data-design] .topics-page.filtered :is(.catalog-group-lead, .catalog-group-kpi, .catalog-meter) {
-    display: none;
-  }
-  html[data-design] .topics-page.filtered .catalog-group-action {
-    padding: var(--space-1) 0 var(--space-3);
-  }
-  html[data-design] .topics-page.filtered .catalog-group-action .btn {
-    font-size: var(--font-size-sm);
-  }
-  html[data-design] .topics-page .catalog-group-title { overflow-wrap: anywhere; }
+/* В выдаче важнее совпавшие темы. Сводные числа остаются в полном каталоге. */
+html[data-design] .topics-page.filtered :is(.catalog-legend, .catalog-group-lead, .catalog-group-kpi, .catalog-meter) {
+  display: none;
+}
+html[data-design] .topics-page.filtered .catalog-group-summary {
+  grid-template-columns: minmax(0, 1fr) var(--catalog-marker-col);
+  align-items: center;
+  padding: var(--space-3) var(--space-1) var(--space-2) 0;
+}
+html[data-design] .topics-page.filtered .catalog-group-summary::before {
+  grid-area: 1 / 2;
+  align-self: center;
+  margin: 0;
+}
+html[data-design] .topics-page.filtered .catalog-group-title {
+  font-family: var(--font-family-body);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-secondary);
+}
+html[data-design] .topics-page.filtered .catalog-group .table-scroll { padding: 0; }
+html[data-design] .topics-page.filtered .catalog-table tbody th {
+  padding-inline-start: 0;
+  font-family: var(--font-family-display);
+  font-size: var(--font-size-heading-card);
+}
+html[data-design] .topics-page.filtered .catalog-group-action { padding: var(--space-1) 0; }
+@container topics (min-width: 56.25rem) {
+  html[data-design] .topics-page.filtered .catalog-table thead th:first-child { padding-inline-start: 0; }
+  html[data-design] .topics-page.filtered .catalog-table :is(th, td) { padding-block: var(--space-2); }
 }
 }

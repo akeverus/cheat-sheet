@@ -45,6 +45,14 @@
 </div>
 
 <div class="stats-summary">
+    <section class="stats-start" aria-labelledby="stats-start-title"
+             th:if="${metrics != null and metrics.cardsTotal > 0 and metrics.cardsSeen == 0 and practiceStep == null and !topicFilterActive and #strings.isEmpty(searchQuery)}">
+        <div>
+            <h2 class="section-title" id="stats-start-title">С чего начать</h2>
+            <p>Ответь на первый вопрос в тренировке. Здесь появятся охват и точность, а позже и результат повторения.</p>
+        </div>
+        <a class="btn primary-btn" href="/train?mode=TRAINING">Выбрать тему</a>
+    </section>
     <p th:if="${practiceStep != null}">
         <span th:text="${practiceStep.reason}"></span>
         <a class="btn secondary-btn btn-compact" th:href="${practiceStep.href}" th:text="${practiceStep.title}"></a>
