@@ -148,7 +148,20 @@ html[data-design] .nav a.active,
 html[data-design] .side-action.active {
   color: var(--color-text-primary);
   background: var(--color-accent-wash);
-  box-shadow: inset 2px 0 0 var(--color-accent-primary);
+  box-shadow: inset 3px 0 0 var(--color-accent-primary);
+}
+html[data-design] :is(.nav, .mobile-nav) a[aria-current="page"] {
+  font-weight: var(--font-weight-semibold);
+}
+html[data-design] :is(.nav, .mobile-nav) a:focus-visible span {
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+@media (forced-colors: active) {
+  html[data-design] :is(.nav, .mobile-nav) a[aria-current="page"] span {
+    text-decoration: underline double;
+    text-underline-offset: .2em;
+  }
 }
 /* Правила .nav .is-disabled / .nav-soon удалены вместе с пунктами-заглушками
    «Вопросы» и «Достижения» (см. fragments/sidebar.html). В навигации нет

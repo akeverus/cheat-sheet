@@ -1,5 +1,6 @@
 package com.cheatsheet.quiz.feature.learning;
 
+import com.cheatsheet.quiz.config.web.NavSection;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
@@ -12,6 +13,7 @@ public class LearningProgressController {
 
     @GetMapping("/learning/progress")
     public String progress(Model model) {
+        model.addAttribute("learningSection", NavSection.ANALYTICS.id());
         model.addAttribute("report", progress.report());
         return "learning/progress";
     }

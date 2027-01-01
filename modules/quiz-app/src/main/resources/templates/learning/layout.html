@@ -1,11 +1,11 @@
 <!DOCTYPE html>
 <html lang="ru" data-design="folio" xmlns:th="http://www.thymeleaf.org" th:fragment="page(title,content)">
 <head th:replace="~{fragments/head :: head(title=${title}, includeMermaid=false, includeChart=false, includeHighlight=false, page='learning')}"></head>
-<body class="learning-page">
+<body class="learning-page" th:with="sectionId=${learningSection ?: 'focus'}">
 <a class="skip-link" href="#main-content">Перейти к занятию</a>
 <svg th:replace="~{fragments/icons :: sprite}"></svg>
 <div class="app">
-    <aside th:replace="~{fragments/sidebar :: sidebar(active='focus')}"></aside>
+    <aside th:replace="~{fragments/sidebar :: sidebar(active=${sectionId})}"></aside>
     <div class="shell-main">
         <th:block th:replace="~{fragments/shell-head :: shell-head}"></th:block>
         <main id="main-content" class="ed-page page-canvas" tabindex="-1">
@@ -14,6 +14,6 @@
         <script th:replace="~{fragments/scripts :: app-script}"></script>
     </div>
 </div>
-<nav th:replace="~{fragments/mobile-nav :: mobile-nav(active='focus')}"></nav>
+<nav th:replace="~{fragments/mobile-nav :: mobile-nav(active=${sectionId})}"></nav>
 </body>
 </html>
