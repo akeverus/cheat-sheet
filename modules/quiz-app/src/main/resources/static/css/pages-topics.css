@@ -579,3 +579,13 @@ html[data-design] .topics-page.filtered .catalog-group-action { padding: var(--s
     }
   }
 }
+
+@layer pages {
+  @container topics (max-width: 15rem) {
+    html[data-design] .topics-page .catalog-group-kpi { grid-template-columns: minmax(0, 1fr); }
+    html[data-design] .topics-page .catalog-group-kpi .catalog-num {
+      width: 100%;
+      justify-content: space-between;
+    }
+  }
+}
