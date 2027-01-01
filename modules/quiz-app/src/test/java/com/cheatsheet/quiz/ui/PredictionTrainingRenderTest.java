@@ -66,6 +66,8 @@ class PredictionTrainingRenderTest {
         assertThat(nonce).isNotBlank();
         assertThat(policy).contains("'nonce-" + nonce + "'").doesNotContain("'unsafe-inline'");
         var document = Jsoup.parse(html);
+        assertThat(document.select("progress.session-progress-track[value=1][max=2][aria-valuenow=1][aria-valuemax=2]"))
+                .hasSize(1);
         var form = document.expectFirst("form#interview-form[action=/answer][method=post]");
         assertThat(form.expectFirst(".prediction-mode").attr("data-mode-key"))
                 .isEqualTo(withCode ? "quiz.predictResult" : "quiz.recallFirst");
@@ -185,7 +187,8 @@ class PredictionTrainingRenderTest {
                         new AnswerOption(2, 42, "B. 7", true, 2, "demo", null));
         context.setVariable("current", new InterviewQuestion(question, options, null));
         context.setVariable("interviewSession", session);
-        context.setVariable("progressPercent", 50);
+        context.setVariable("visibleTotal", session.getTotal());
+        context.setVariable("extraExamQuestion", false);
         context.setVariable("focusModeHintText", "Выбери один вариант.");
         context.setVariable("focusModeChipText", "Тренировка");
         context.setVariable("flashcardMode", false);

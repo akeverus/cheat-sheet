@@ -293,3 +293,38 @@ html[data-design] .option-status-selected { color: var(--color-status-error); bo
    quiz/interview.js), а правило пережило свой чип. */
 
 }
+
+@layer pages {
+/* После оценки радиокнопки отключены. Сами варианты сохраняют буквы исходного списка. */
+html[data-design] .result-feedback #interview-options.answer-comparison,
+html[data-design] .result-page .options.answer-comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(16rem, 48%)), 1fr));
+  gap: var(--space-2);
+  margin-block: var(--space-4);
+}
+html[data-design] :is(#interview-options, .options).answer-comparison > :is(label, div) {
+  min-width: 0;
+  margin: 0;
+  border: var(--rule-weight) solid var(--color-border-secondary);
+  border-radius: var(--border-radius-md);
+  overflow-wrap: anywhere;
+}
+html[data-design] :is(#interview-options, .options).answer-comparison > .option-wrong {
+  order: -2;
+}
+html[data-design] :is(#interview-options, .options).answer-comparison > .option-correct {
+  order: -1;
+}
+html[data-design] :is(#interview-options, .options).answer-comparison > :is(label, div) .option-status-label {
+  display: block;
+  border: none;
+  letter-spacing: normal;
+  text-transform: none;
+  font-size: var(--font-size-sm);
+}
+html[data-design] #interview-options.answer-comparison > label::before {
+  border-start-start-radius: calc(var(--border-radius-md) - var(--rule-weight));
+  border-end-start-radius: calc(var(--border-radius-md) - var(--rule-weight));
+}
+}

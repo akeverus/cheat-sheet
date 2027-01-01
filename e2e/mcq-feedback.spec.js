@@ -20,6 +20,10 @@ async function practice(page, width, key, { saved, explain = true, session, heig
     ${pageStyles('focus')}
     <body class="focus-page"><header class="mobile-header">Тренировка</header>
     <main id="main-content" class="ed-page focus-main" tabindex="-1">
+    ${session ? `<aside class="focus-session-rail">
+      <span class="session-progress">1</span><span class="session-total">/3</span>
+      <progress class="session-progress-track" value="1" max="3" aria-valuenow="1" aria-valuemax="3"></progress>
+      </aside>` : ''}
     <div class="focus-task"><div class="focus-question-pane">
     <h1 class="focus-question">${'Длинное условие вопроса '.repeat(28)}<span>Оговорка</span></h1>
     <div class="question-materials is-ready"><pre>Код</pre></div></div></div>
@@ -66,6 +70,27 @@ async function practice(page, width, key, { saved, explain = true, session, heig
   await page.goto('https://trainer.test/practice');
 }
 
+test('a saved answer counts once and the comparison uses only original options', async ({ page }) => {
+  await practice(page, 1440, 3, { session: { index: 1, total: 4 } });
+  await page.keyboard.press('2');
+  await expect(page.locator('#interview-submit')).toContainText('B');
+  await page.keyboard.press('Enter');
+  const comparison = page.locator('#result-feedback .answer-comparison');
+  await expect(comparison).toBeVisible();
+  await expect(comparison.locator('.option-wrong')).toContainText('Вариант B');
+  await expect(comparison.locator('.option-correct')).toContainText('Вариант D');
+  await expect(page.getByText('Вариант B', { exact: true })).toHaveCount(1);
+  const rows = await comparison.locator('label').evaluateAll(labels =>
+    labels.map(el => el.getBoundingClientRect().top));
+  expect(rows[1]).toBe(rows[3]);
+  expect(rows[0]).toBeGreaterThan(rows[1]);
+  await expect(page.locator('.session-progress')).toHaveText('1');
+  await expect(page.locator('.session-total')).toHaveText('/4');
+  const track = page.locator('.session-progress-track');
+  await expect(track).toHaveAttribute('aria-valuenow', '1');
+  await expect(track).toHaveJSProperty('position', 0.25);
+});
+
 async function checkTail(page) {
   const tail = page.getByText('Оговорка', { exact: true });
   await tail.scrollIntoViewIfNeeded();
@@ -89,6 +114,7 @@ for (const width of [320, 1279, 1280, 1440]) {
       await expect(page.locator('#result-announce')).toHaveText(choice ? 'Неверно' : 'Верно');
       await expect(page.locator('.result-verdict')).toBeInViewport();
       await expect(page.locator('#interview-options')).not.toHaveAttribute('aria-describedby');
+      await expect(page.locator('.answer-comparison')).toHaveCount(choice);
       for (const button of await page.locator('.confidence-btn').all()) {
         await page.keyboard.press(tab);
         await expect(button).toBeFocused();
@@ -233,7 +259,9 @@ for (const javaScriptEnabled of [true, false]) {
       });
       await context.route('**/*', route => {
         const url = new URL(route.request().url());
-        if (url.pathname === '/js/quiz/theory.js') return route.fulfill({ path: path.join(assets, url.pathname) });
+        if (['/js/quiz/theory.js', '/js/content/table-scroll.js'].includes(url.pathname)) {
+          return route.fulfill({ path: path.join(assets, url.pathname) });
+        }
         if (url.pathname === '/practice') return route.fulfill({ contentType: 'text/html', body:
           '<form method="post" action="/answer"><button name="optionId" value="13">B</button></form>' });
         if (url.pathname === '/answer') return route.fulfill({ contentType: 'text/html', body:

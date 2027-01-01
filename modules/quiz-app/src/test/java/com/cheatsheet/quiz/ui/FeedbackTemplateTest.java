@@ -16,7 +16,7 @@ import org.thymeleaf.templateresolver.ClassLoaderTemplateResolver;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class FeedbackTemplateTest {
-    record Option(long id, String explanation) {}
+    record Option(long id, String optionText, String explanation) {}
     record Result(List<Option> options, Option selected, Option correct) {
         public Question question() { return new Question(11); }
     }
@@ -25,7 +25,7 @@ class FeedbackTemplateTest {
     @ParameterizedTest
     @ValueSource(ints = {-1, 0, 1})
     void explainsCorrectAnswerAndMarksOnlySelectedMistake(int selected) {
-        var options = List.of(new Option(8, "wrong"), new Option(3, """
+        var options = List.of(new Option(8, "A. Сохранить позицию до записи", "wrong"), new Option(3, "B. Повторить запись", """
                 **Развёрнутое объяснение.** First
 
                 **Пример.** ```kotlin
@@ -52,8 +52,12 @@ class FeedbackTemplateTest {
             resolver.setCharacterEncoding("UTF-8");
             var engine = new SpringTemplateEngine();
             engine.setTemplateResolver(resolver);
-            var html = engine.process("result", Set.of("div.feedback-insight", "div.explanation-panel", "details.distractor-panel", "a.result-reason-link"), context);
+            var html = engine.process("result", Set.of("div.feedback-insight", "div.options", "div.explanation-panel",
+                    "details.distractor-panel", "a.result-reason-link"), context);
             var document = Jsoup.parse(html);
+            assertThat(document.select(".answer-comparison")).hasSize(selected == 0 ? 1 : 0);
+            assertThat(document.select(".options [role=listitem] > span:first-child").eachText())
+                    .containsExactly("A. Сохранить позицию до записи", "B. Повторить запись");
             assertThat(document.select(".feedback-insight p").text()).isEqualTo(selected == 0 ? "wrong" : "First");
             assertThat(document.select("a.result-reason-link").attr("href")).isEqualTo("#answer-reason");
             assertThat(document.select("#answer-reason[tabindex=-1]")).hasSize(1);

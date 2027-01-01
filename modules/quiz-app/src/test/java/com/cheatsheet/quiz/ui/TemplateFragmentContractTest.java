@@ -237,9 +237,9 @@ class TemplateFragmentContractTest {
         assertThat(focusTraining).doesNotContain("extraButtonText");
         // Трек гейтится th:if="${interviewSession != null}" (вне сессии пустой
         // progressbar 0/0 не рендерится) → null-ветки тернарников не нужны.
-        assertThat(focusTraining).contains("aria-valuemax=${interviewSession.getTotal()}");
+        assertThat(focusTraining).contains("aria-valuemax=${visibleTotal}");
         assertThat(focusTraining).contains("aria-valuenow=${interviewSession.getIndex() + 1}");
-        assertThat(focusTraining).contains("data-progress=${#numbers.formatDecimal(progressPercent, 1, 'NONE', 1, 'POINT')}");
+        assertThat(focusTraining).contains("<progress class=\"session-progress-track", "value=${interviewSession.getIndex() + 1},max=${visibleTotal}");
         assertThat(focusTraining).contains("th:text=\"${focusModeChipText}\"");
         assertThat(focusTraining).contains("th:text=\"${focusModeHintText}\"");
         assertThat(focusTraining).doesNotContain("aria-valuemax=\"100\"");
@@ -272,7 +272,7 @@ class TemplateFragmentContractTest {
         // Тихий прогресс сессии на /result: index уже = answered после registerAnswer.
         assertThat(result).contains("result-session-progress");
         assertThat(result).contains("aria-valuenow=${interviewSession.getIndex()}");
-        assertThat(result).contains("data-progress=${#numbers.formatDecimal(progressPercent != null ? progressPercent : 0, 1, 'NONE', 1, 'POINT')}");
+        assertThat(result).contains("<progress class=\"session-progress-track", "value=${interviewSession.getIndex()},max=${interviewSession.getTotal()}");
         assertThat(result).doesNotContain("aria-valuenow=${interviewSession.getIndex() + 1}");
         // Кнопка «доп. анализ» (#extra-analysis-toggle-result) удалена вместе с
         // AI-провайдерами (AIR-1) — на result.html остаётся только серверный блок

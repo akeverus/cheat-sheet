@@ -173,8 +173,7 @@ html[data-design] .result-page .result-reason-link {
 html[data-design] .result-page #answer-reason { scroll-margin-block-start: var(--space-3); }
 html[data-design] .result-page .result-actions { display: flex; flex-direction: row; align-items: center; flex-wrap: wrap; gap: var(--space-3); margin-top: var(--space-6); }
 
-/* Тихий прогресс сессии на /result — те же примитивы, что на фокусе.
-   Ширину заливки ставит hydrateProgressBarsFromData (--progress из data-progress). */
+/* Нативный индикатор показывает число принятых ответов и без JavaScript. */
 html[data-design] .result-page .result-session-progress {
   display: flex;
   flex-direction: column;
@@ -195,14 +194,8 @@ html[data-design] .result-page .result-session-progress .session-progress {
   font-variant-numeric: tabular-nums;
 }
 html[data-design] .result-page .result-session-progress .session-progress-track {
-  height: 2px;
-  background: var(--color-bg-tertiary);
+  border-radius: var(--border-radius-full);
   overflow: hidden;
-}
-html[data-design] .result-page .result-session-progress .session-progress-fill {
-  height: 100%;
-  width: calc(var(--progress, 0) * 1%);
-  background: var(--color-accent-primary);
 }
 
 /* Похожие вопросы (#result-related-questions / .related-questions / -title /

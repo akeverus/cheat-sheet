@@ -31,6 +31,7 @@ for (const theme of ['dark', 'light']) {
         const labels = [...document.querySelectorAll('label')];
         // Сначала отрисовать ещё активные варианты, иначе браузер пропустит переход цветов.
         const initialMarker = getComputedStyle(labels[0], '::before').content;
+        document.getElementById('interview-options').classList.add('answer-comparison');
         labels.forEach((label, i) => {
           label.querySelector('input').disabled = true;
           label.className = i ? 'option-correct' : 'option-wrong';
@@ -61,7 +62,8 @@ for (const theme of ['dark', 'light']) {
         expect(banner.opacity).toBe('1');
         if (reducedMotion === 'reduce') expect(banner.duration).toBeLessThan(1);
       }
-      expect(result.initialMarker).toContain('✓');
+      expect(result.initialMarker).toContain('•');
+      expect(result.initialMarker).not.toContain('✓');
       expect(result.markers[0]).toContain('×');
       expect(result.markers[1]).toContain('✓');
       for (const [name, fg, bg] of result.samples) {

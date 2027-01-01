@@ -172,7 +172,7 @@ export function initInterviewForm() {
       submitBtn.disabled = !armed;
       submitBtn.classList.toggle('is-disabled', !armed);
       submitBtn.classList.toggle('is-armed', armed);
-      submitBtn.textContent = 'Проверить ответ';
+      submitBtn.textContent = armed ? 'Проверить ответ ' + optionLetter(Number(selected.value)) : 'Проверить ответ';
     }
   }
 
@@ -477,6 +477,11 @@ export function initInterviewForm() {
         label.appendChild(statusLabel);
       }
     });
+    if (optionsContainer.querySelector('.option-wrong') && optionsContainer.querySelector('.option-correct')) {
+      // Сохраняем исходные буквы и связи с пояснениями, не создавая второй список.
+      optionsContainer.classList.add('answer-comparison');
+      feedbackDiv.querySelector('.feedback-controls').after(optionsContainer);
+    }
   }
 
   /**

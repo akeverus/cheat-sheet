@@ -277,11 +277,8 @@ html[data-design] .focus-progress-line .session-progress { color: var(--color-te
    reset-layout forced-colors (@reset, ниже) без изменений; pages-layout :has() (0,5,0)
    специфичнее моего 0,2,0 после анкеринга → всё ещё выигрывает width. */
 html[data-design] .focus-page .session-progress-track {
-  height: 2px;
-  /* bg-tertiary (как у ВСЕХ прочих треков прогресса: streak/accuracy/topic/forecast).
-     Прежний border-secondary под hairline-дизайнами (notion/mintlify/linear) —
-     почти прозрачная rgba ~5% → пустой трек был невидим. */
-  background: var(--color-bg-tertiary);
+  min-width: 0;
+  border-radius: var(--border-radius-full);
   margin-bottom: var(--space-6);
   overflow: hidden;
 }
@@ -351,12 +348,6 @@ html[data-design] .focus-page .resume-banner-action { flex-shrink: 0; }
    место в раскладке — как у соседней формы. Вид кнопки несёт компонентный
    ранг .quiet-btn (components-controls.css). */
 html[data-design] .focus-page .resume-banner-discard { flex-shrink: 0; }
-html[data-design] .focus-page .session-progress-fill {
-  height: 100%;
-  width: calc(var(--progress, 0) * 1%);
-  background: var(--color-accent-primary);
-  transition: width var(--duration-slow) var(--easing-out);
-}
 
 /* Банда прогресса банка снята целиком (тихий фокус, аудит 2026-09-02):
    вне сессии рельс больше не рендерится — очередь и вход в ошибки живут в
@@ -842,6 +833,11 @@ html[data-design] #interview-options label::before {
 html[data-design] #interview-options label:has(input:checked):not(.option-wrong, .option-correct)::before {
   content: counter(opt, upper-latin) "  •";
 }
+html[data-design] #interview-options label:has(input:enabled:checked) {
+  position: relative;
+  border-color: var(--color-accent-strong);
+  background: var(--color-accent-wash);
+}
 html[data-design] #interview-options label.option-correct::before {
   content: counter(opt, upper-latin) "  ✓";
 }
@@ -1260,8 +1256,18 @@ html[data-design] .focus-page .question-diagram:fullscreen .diagram-viewport { m
    result-контекст=0): остаётся здесь, будет заанкорено под .focus-page в финале Волны 3. */
 html[data-design] .focus-page .result-feedback { margin-top: var(--space-4); }
 html[data-design] .focus-page .result-feedback .feedback-verdict { margin-top: 0; }
-html[data-design] .focus-page .result-feedback .feedback-meta .next-review { margin-top: var(--space-2); }
-html[data-design] .focus-page .result-feedback .feedback-meta .review-policy { margin-top: var(--space-1); }
+html[data-design] .focus-page .result-feedback .feedback-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  margin-bottom: var(--space-3);
+}
+html[data-design] .focus-page .result-feedback .feedback-meta > * { margin-block: 0; }
+html[data-design] .focus-page .result-feedback .feedback-meta .review-policy {
+  flex-basis: 100%;
+  max-width: none;
+}
 /* Заметка о штрафных вопросах EXAM (quiz/interview.js appendPenaltyNotice, round-01 B2):
    warning-тон, мелкий кегль — сообщение о росте сессии, не часть вердикта. */
 html[data-design] .focus-page .result-penalty-note {
@@ -1890,7 +1896,7 @@ html[data-design] .focus-page:has(.workspace-surface:not(.hidden)):not(:has(.que
   /* Варианты в рабочей поверхности — один столбец без капа. Кап равен 60rem и в
      поверхности 40rem всё равно no-op, но оставленный рядом читался бы как
      действующее ограничение. */
-  html[data-design] .focus-page .focus-main:has(.workspace-surface:not(.hidden)) #interview-options {
+  html[data-design] .focus-page .focus-main:has(.workspace-surface:not(.hidden)) #interview-options:not(.answer-comparison) {
     grid-template-columns: minmax(0, 1fr);
     max-width: none;
   }

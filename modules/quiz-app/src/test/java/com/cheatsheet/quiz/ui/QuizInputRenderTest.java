@@ -116,9 +116,11 @@ class QuizInputRenderTest {
         var options = List.of(new AnswerOption(1, 42, "A. 6", false, 1, "demo", null),
                 new AnswerOption(2, 42, "B. 7", true, 2, "demo", null));
         context.setVariable("current", new InterviewQuestion(question, options, null));
-        context.setVariable("interviewSession", new InterviewSession(InterviewMode.TRAINING,
-                List.of(42L, 43L), "demo", false, false, false));
-        context.setVariable("progressPercent", 50);
+        var session = new InterviewSession(InterviewMode.TRAINING,
+                List.of(42L, 43L), "demo", false, false, false);
+        context.setVariable("interviewSession", session);
+        context.setVariable("visibleTotal", session.getTotal());
+        context.setVariable("extraExamQuestion", false);
         context.setVariable("focusModeHintText", "Выбери один вариант.");
         context.setVariable("focusModeChipText", "Тренировка");
         context.setVariable("flashcardMode", false);

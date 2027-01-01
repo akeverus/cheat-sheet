@@ -152,19 +152,16 @@
                      и chip «Повтор ошибок», и zone-hint под ним (три подписи одного
                      режима подряд). Убран: chip = метка, hint = описание, этого хватает. */-->
                 <div class="focus-progress-line" th:if="${interviewSession != null}">
-                    <span class="muted tiny kpi-role">Прогресс сессии</span>
+                    <span class="muted tiny kpi-role">Вопрос</span>
                     <span>
-                        <span class="session-progress" th:text="${interviewSession.getIndex() + 1}">1</span><span th:unless="${extraExamQuestion}" th:text="|/${visibleTotal}|">/1</span>
+                        <span class="session-progress" th:text="${interviewSession.getIndex() + 1}">1</span><span class="session-total" th:unless="${extraExamQuestion}" th:text="|/${visibleTotal}|">/1</span>
                     </span>
                 </div>
-                <div class="session-progress-track"
-                     role="progressbar"
-                     aria-label="Прогресс сессии"
-                     th:if="${interviewSession != null and !extraExamQuestion}"
-                     th:attr="aria-valuemin=0,aria-valuemax=${visibleTotal},aria-valuenow=${interviewSession.getIndex() + 1}">
-                    <div class="session-progress-fill"
-                         th:attr="data-progress=${#numbers.formatDecimal(progressPercent, 1, 'NONE', 1, 'POINT')}"></div>
-                </div>
+                <progress class="session-progress-track rank-bar" aria-label="Прогресс сессии"
+                          th:if="${interviewSession != null and !extraExamQuestion}"
+                          th:attr="value=${interviewSession.getIndex() + 1},max=${visibleTotal},
+                                   aria-valuemin=0,aria-valuemax=${visibleTotal},aria-valuenow=${interviewSession.getIndex() + 1},
+                                   aria-valuetext=|Вопрос ${interviewSession.getIndex() + 1} из ${visibleTotal}|"></progress>
 
                 <!--/* Контекст режима повтора: экран открыт ради конкретного набора,
                      и его размер назван здесь. Число — из уже посчитанного
