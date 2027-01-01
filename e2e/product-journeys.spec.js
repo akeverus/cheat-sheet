@@ -37,6 +37,9 @@ async function reachable(locator) {
 }
 
 test('mobile home resume → answer → save note → next → partial summary → saved question and Back', async ({ page }, info) => {
+  // На повторном открытии главной WebKit зависал при съёмке после паузы.
+  // Маршрутизация отключает HTTP-кеш только в этой вкладке. Все ответы приходят с тестового сервера.
+  if (info.project.name === 'webkit') await page.route('**/*', route => route.continue());
   await page.setViewportSize({ width: 375, height: 812 });
   await start(page);
   const question = page.locator('#interview-form input[name="questionId"]');
