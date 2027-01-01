@@ -308,3 +308,22 @@
     .practice-plan li { display: flex; gap: .75rem; }
   }
 }
+
+@layer pages {
+  .practice-cases { container-type: inline-size; }
+  .practice-case .practice-row > div { flex: 1; min-width: 0; }
+  .practice-row .case-art {
+    transform: none;
+    flex: none;
+    width: clamp(3.25rem, 13cqi, 5.5rem);
+    color: var(--color-text-secondary);
+  }
+  .case-art .paper { fill: var(--color-accent-wash); stroke: var(--color-accent-strong); }
+  .case-art .ink { stroke: var(--color-accent-strong); stroke-width: 2.75; }
+  @container (18rem < width <= 24rem) {
+    .practice-case .practice-row > .ui-icon { display: none; }
+  }
+  @container (max-width: 18rem) {
+    .practice-case .case-art { display: none; }
+  }
+}

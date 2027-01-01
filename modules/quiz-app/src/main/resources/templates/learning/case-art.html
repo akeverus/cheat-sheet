@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="ru" xmlns:th="http://www.thymeleaf.org">
+<body>
+<svg th:fragment="art(id)" th:switch="${id}" class="case-art" aria-hidden="true" focusable="false"
+     viewBox="0 0 64 56" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+    <g th:case="'kafka'">
+        <path d="M13 19V6h36v32h-7"/>
+        <rect x="6" y="16" width="36" height="33" rx="3" class="paper"/>
+        <path d="M13 24h14m-14 6h21m-21 7v5m4-5v5m6-5v5m3-5v5m5-5v5"/>
+        <path class="ink" d="M53 40v11m-5.5-5.5h11M51 18l6-5m-5 11h8"/>
+    </g>
+    <g th:case="'jdbc'">
+        <path d="M28 15a18 18 0 1 1-8 34M34 9h10m-5 0v6m13 4 4-4"/>
+        <path class="ink" d="M39 21v13l9 5"/>
+        <path d="M5 24h19M9 32h10M3 40h19" stroke-dasharray="4 4"/>
+        <circle cx="39" cy="34" r="2" class="paper"/>
+    </g>
+    <g th:case="'replication'">
+        <ellipse cx="16" cy="14" rx="12" ry="5" class="paper"/>
+        <path d="M4 14v19c0 7 24 7 24 0V14M4 24c0 7 24 7 24 0"/>
+        <ellipse cx="48" cy="23" rx="12" ry="5" class="paper"/>
+        <path d="M36 23v19c0 7 24 7 24 0V23M36 33c0 7 24 7 24 0"/>
+        <path class="ink" d="M34 10h15m-4-4 4 4-4 4M29 46h-2m-4 0h-2m-4 0h-2"/>
+    </g>
+</svg>
+</body>
+</html>

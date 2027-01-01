@@ -9,6 +9,7 @@
     </header>
     <article class="practice-case" th:each="card : ${cards}">
         <a class="practice-row" th:href="@{/learning/interview/{id}(id=${card.scenario.id})}">
+            <svg th:replace="~{learning/case-art :: art(${card.scenario.id})}"></svg>
             <div>
                 <span class="eyebrow" th:text="${card.scenario.topic}"></span>
                 <h2 class="practice-title" th:text="${card.scenario.title}"></h2>

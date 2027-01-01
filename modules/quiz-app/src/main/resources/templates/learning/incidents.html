@@ -10,6 +10,7 @@
     <article class="practice-case" th:each="item : ${items}" th:with="incident=${item.incident},attempt=${item.attempt}">
         <a class="practice-row" th:with="label=${attempt == null ? 'Начать' : (attempt.decision == null ? 'Продолжить' : 'Открыть разбор')}"
            th:href="@{/learning/incidents/{id}(id=${incident.id})}">
+            <svg th:replace="~{learning/case-art :: art(${incident.id})}"></svg>
             <div>
                 <span class="eyebrow" th:text="${incident.topic}"></span>
                 <h2 class="practice-title" th:text="${incident.title}"></h2>
