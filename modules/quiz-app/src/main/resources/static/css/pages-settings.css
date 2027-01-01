@@ -907,3 +907,34 @@ html[data-design] .train-page .session-builder { container: builder / inline-siz
   }
 }
 }
+
+@layer pages {
+  .train-page .builder-jumps {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--space-4);
+    margin-block-end: var(--space-3);
+    counter-reset: jump;
+    border-bottom: var(--rule-weight) solid var(--color-border-primary);
+  }
+  .builder-jumps a {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: 44px;
+    color: var(--color-text-link);
+    text-underline-offset: .2em;
+    max-inline-size: 100%;
+    overflow-wrap: anywhere;
+  }
+  .builder-jumps a::before {
+    counter-increment: jump;
+    content: counter(jump, decimal-leading-zero) / "";
+    color: var(--color-text-secondary);
+    font: .8rem var(--font-family-mono);
+  }
+  .train-page .builder-section-title:target {
+    scroll-margin-block-start: 4rem;
+    color: var(--color-accent-strong);
+  }
+}

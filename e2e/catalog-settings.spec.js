@@ -59,3 +59,20 @@ test('при смене темы с клавиатуры образец и со�
   await page.getByRole('link', { name: 'К образцу' }).click();
   await expect(page.locator('#settings-preview')).toBeFocused();
 });
+
+test('можно убрать только запрос или только состояние и сразу перейти к режиму', async ({ page }) => {
+  await page.goto('/topics?q=GraphQL&state=due');
+  const refine = page.getByRole('navigation', { name: 'Изменить отбор' });
+  await refine.getByRole('link', { name: 'Убрать «GraphQL»' }).click();
+  await expect(page.locator('[name="state"]')).toHaveValue('due');
+  await expect(page.getByRole('searchbox')).toHaveValue('');
+  await page.goBack();
+  await refine.getByRole('link', { name: 'Искать во всех темах' }).click();
+  await expect(page.locator('[name="state"]')).toHaveValue('all');
+  await expect(page.getByRole('searchbox')).toHaveValue('GraphQL');
+  await page.locator('.catalog-table a').first().click();
+  const topic = await page.locator('select[name="topic"]').first().inputValue();
+  await page.getByRole('link', { name: 'Режим', exact: true }).press('Enter');
+  await expect(page.locator('#builder-mode-title')).toBeFocused();
+  await expect(page.locator('select[name="topic"]').first()).toHaveValue(topic);
+});

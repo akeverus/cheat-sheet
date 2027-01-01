@@ -34,9 +34,18 @@
                         section=${param.section != null ? param.section[0] : (param.group != null ? param.group[0] : '')},
                         target=${param.topic != null ? 'topic-' + param.topic[0] : 'group-' + param.group[0]}"
                th:href="@{/topics(q=${query},state=${state},section=${section})} + '#' + ${#uris.escapeFragmentId(target)}">Вернуться к темам</a>
-            <span th:unless="${fromCatalog}">Выбери материал и способ проверки. Сессию можно поставить на паузу.</span>
+            <th:block th:unless="${fromCatalog}">
+                <a th:if="${param.important != null and param.important[0] == 'true'}" href="/bookmarks">Вернуться к закладкам</a>
+                <span th:unless="${param.important != null and param.important[0] == 'true'}">Сессию можно поставить на паузу.</span>
+            </th:block>
         </p>
     </div>
+
+    <nav class="builder-jumps" aria-label="Быстрый переход к настройке">
+        <a href="#builder-scope-title">Материал</a>
+        <a href="#builder-mode-title">Режим</a>
+        <a href="#builder-volume-title">Объём</a>
+    </nav>
 
     <p th:if="${startError != null}" id="start-validation-error" class="notice"
        role="alert" tabindex="-1" autofocus th:text="${startError}"></p>

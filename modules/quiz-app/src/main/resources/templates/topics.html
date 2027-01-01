@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ru" data-design="folio" xmlns:th="http://www.thymeleaf.org">
 <head th:replace="~{fragments/head :: head(title='Темы | Подготовка к собеседованию', includeMermaid=false, includeChart=false, includeHighlight=false, page='topics')}"></head>
-<body class="topics-page">
+<body class="topics-page" th:classappend="${catalogFilterActive} ? 'filtered'">
 <a class="skip-link" href="#main-content">Перейти к каталогу</a>
 <svg th:replace="~{fragments/icons :: sprite}"></svg>
 <div class="app">
@@ -31,7 +31,7 @@
                 <!--/* Ищем по названию темы и по её slug-у: в каталоге видно название
                      («Транзакции и уровни изоляции»), но помнят тему и по адресу файла
                      («transactions»), и оба запроса обязаны находить одно и то же. */-->
-                <input type="search" name="q" placeholder="Поиск"
+                <input type="search" name="q" placeholder="Название темы или часть слова"
                        th:value="${catalogQuery}"
                        class="search-input" enterkeyhint="search" spellcheck="false"
                        autocomplete="off" autocorrect="off" autocapitalize="off">
@@ -54,6 +54,10 @@
             </div>
         </form>
     </div>
+    <nav class="catalog-refine" aria-label="Изменить отбор" th:if="${catalogState != 'all' and !#strings.isEmpty(catalogQuery)}">
+        <a th:href="@{/topics(state=${catalogState})}">Убрать «<span th:text="${catalogQuery}"></span>»</a>
+        <a th:href="@{/topics(q=${catalogQuery})}">Искать во всех темах</a>
+    </nav>
 </div>
 
 <!--/* Пустое состояние банка — общий компонент (FRD-059…062), а не своя карточка.
@@ -87,12 +91,10 @@
     <svg class="ui-illus ui-illus-lg empty-state-illus" aria-hidden="true"><use href="#state-search"></use></svg>
     <h2 class="empty-state-title">Ничего не нашлось</h2>
     <p class="empty-state-text" th:if="${!#strings.isEmpty(catalogQuery)}">
-        Попробуй часть названия. Например, по запросу «graph» можно найти GraphQL.
+        Попробуй часть названия. Например, <a th:href="@{/topics(q='graph')}">graph</a> найдёт GraphQL.
     </p>
     <p class="empty-state-text" th:if="${#strings.isEmpty(catalogQuery)}">Тем с таким состоянием пока нет. Выбери другое состояние или открой весь каталог.</p>
-    <p class="empty-state-actions" th:if="${catalogState != 'all' and !#strings.isEmpty(catalogQuery)}">
-        <a th:href="@{/topics(q=${catalogQuery})}">Искать во всех темах</a>
-    </p>
+
     <p class="empty-state-actions"><a class="btn secondary-btn" th:href="@{/topics}">Показать все темы</a></p>
 </div>
 
@@ -254,7 +256,7 @@
     <p class="catalog-group-action">
         <a class="btn secondary-btn" th:href="@{/train(group=${section.group.id},catalogState=${catalogState},catalogQuery=${catalogQuery})}"
            th:id="|group-${section.group.id}|"
-           th:text="'Собрать сессию по разделу «' + ${section.group.title} + '»'">Собрать сессию по разделу</a>
+           th:text="'Весь раздел «' + ${section.group.title} + '»'">Весь раздел</a>
     </p>
 </details>
 

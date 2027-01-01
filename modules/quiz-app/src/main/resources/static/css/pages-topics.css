@@ -215,6 +215,10 @@ html[data-design] .topics-page .catalog-group-sign {
   background: transparent;
   border-radius: var(--border-radius-sm);
 }
+html[data-design] .topics-page .catalog-group[open] .catalog-group-sign {
+  color: var(--color-accent-strong);
+  background-color: var(--color-accent-wash);
+}
 html[data-design] .topics-page .catalog-group-title {
   margin: 0;
   font-size: var(--font-size-heading-minor);
@@ -291,8 +295,7 @@ html[data-design] .topics-page .catalog-num-label {
 html[data-design] .topics-page .catalog-group[open] .catalog-group-summary {
   border-bottom: var(--rule-weight) solid var(--color-border-secondary);
 }
-/* Действие раздела: взять в сессию весь раздел целиком. Стоит над таблицей —
-   первым, что видно после раскрытия. */
+/* Под найденными темами можно выбрать целый раздел без фильтра. */
 html[data-design] .topics-page .catalog-group-action {
   margin: 0;
   padding: 0 var(--space-5) var(--space-4);
@@ -466,5 +469,37 @@ html[data-design] .topics-page .catalog-group .table-scroll {
     overflow-wrap: anywhere;
   }
   html[data-design] .topics-page .catalog-group-kpi { grid-column: 1 / -1; }
+}
+
+.catalog-refine {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-4);
+  font-size: var(--font-size-sm);
+}
+.catalog-refine a, html[data-design] .topics-page .filter-bar-reset {
+  display: inline-block;
+  min-block-size: 44px;
+  padding-block: .65rem;
+  overflow-wrap: anywhere;
+  text-underline-offset: .2em;
+}
+@container topics (max-width: 56.249rem) {
+  /* При поиске сразу показываем сами темы. Сводка по разделу остаётся у полного каталога. */
+  html[data-design] .topics-page.filtered .catalog-group-summary {
+    padding: var(--space-2) 0;
+    align-items: center;
+  }
+  html[data-design] .topics-page.filtered :is(.catalog-group-lead, .catalog-group-kpi, .catalog-meter) {
+    display: none;
+  }
+  html[data-design] .topics-page.filtered .catalog-group-action {
+    padding: var(--space-1) 0 var(--space-3);
+  }
+  html[data-design] .topics-page.filtered .catalog-group-action .btn {
+    font-size: var(--font-size-sm);
+  }
+  html[data-design] .topics-page .catalog-group-title { overflow-wrap: anywhere; }
 }
 }

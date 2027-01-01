@@ -15,7 +15,7 @@
                     <!--/* Параметр 1: охват выборки (GET /settings — перезагружает страницу
                          с применённым фильтром; результат виден в сводке справа). */-->
                     <section class="builder-section builder-scope" aria-labelledby="builder-scope-title">
-                        <h2 class="builder-section-title" id="builder-scope-title">Что тренируем</h2>
+                        <h2 class="builder-section-title" tabindex="-1" id="builder-scope-title">Что тренируем</h2>
                         <!--/* С JS фильтры применяются с debounce (initLiveFilters) —
                              кнопка «Применить» нужна только без JS. Режим зеркалим
                              скрытым полем, чтобы авто-GET не сбрасывал выбор. */-->
@@ -189,7 +189,7 @@
                          Предпросмотр объёма/времени обновляет settings/session-form.js
                          (initSessionModeForm) при смене режима/числа. */-->
                     <section class="builder-section builder-mode" aria-labelledby="builder-mode-title">
-                        <h2 class="builder-section-title" id="builder-mode-title">Как тренируем</h2>
+                        <h2 class="builder-section-title" tabindex="-1" id="builder-mode-title">Как тренируем</h2>
                         <form method="post" th:action="@{/start}" class="session-form" id="session-form" data-sidebar-form="session">
                             <input type="hidden" name="topic" th:value="${filter?.topic}">
                             <input type="hidden" name="group" th:value="${selectedGroup}">
@@ -288,7 +288,7 @@
                          игнорирует, а скрипт прячет весь шаг (data-unlimited). */-->
                     <section class="builder-section builder-volume" id="builder-volume"
                              aria-labelledby="builder-volume-title">
-                        <h2 class="builder-section-title" id="builder-volume-title">Сколько</h2>
+                        <h2 class="builder-section-title" tabindex="-1" id="builder-volume-title">Сколько</h2>
                         <div class="volume-row">
                             <label class="field field-inline" id="session-count-field">
                                 <span class="field-label">Вопросов</span>

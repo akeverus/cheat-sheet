@@ -42,7 +42,7 @@
          вертикали), при том что шапка справа от лида пустовала. Один этаж
          вместо двух полупустых. */-->
     <p class="page-head-actions" th:if="${bookmarks != null and !bookmarks.isEmpty()}">
-        <a class="btn next-btn primary-btn" th:href="@{/train(important=true, ordered=true)}">Тренировка по закладкам</a>
+        <a class="btn next-btn primary-btn" th:href="@{/train#builder-mode-title(important=true, ordered=true)}">Тренировка по закладкам</a>
         <span class="bookmarks-training-hint"
               th:text="${bookmarksFilterActive ? 'В подборку попадут и закладки вне фильтра' : 'Выбери режим и число вопросов'}"></span>
     </p>
@@ -342,7 +342,9 @@
     <svg class="empty-state-scene" aria-hidden="true"><use href="#scene-shelf"></use></svg>
     <h2 class="empty-state-title">Пока нет закладок</h2>
     <p class="empty-state-text">Сохрани заметку к вопросу или нажми звезду после ответа. Здесь можно будет снова решить этот вопрос.</p>
-    <p class="empty-state-actions"><a class="btn next-btn" th:href="@{/practice}">Начать тренировку</a></p>
+    <p class="empty-state-actions"><a class="btn next-btn" th:href="@{/practice}">Начать тренировку</a>
+        <a class="btn secondary-btn" th:href="@{/topics}">Выбрать тему</a>
+    </p>
 </section>
 
 </main>
