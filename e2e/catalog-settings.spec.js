@@ -76,3 +76,48 @@ test('можно убрать только запрос или только со
   await expect(page.locator('#builder-mode-title')).toBeFocused();
   await expect(page.locator('select[name="topic"]').first()).toHaveValue(topic);
 });
+
+for (const javaScriptEnabled of [true, false]) {
+  test.describe(`Навигация по шагам, JavaScript ${javaScriptEnabled}`, () => {
+    test.use({ javaScriptEnabled });
+
+    test('ссылка на объём появляется только при наличии настройки', async ({ page }) => {
+      await page.goto('/train?mode=TRAINING');
+      const jump = page.locator('.builder-jumps [href="#builder-volume-title"]');
+      await expect(page.locator('#builder-volume')).toBeHidden();
+      await expect(jump).toBeHidden();
+      await page.locator('.mode-card').filter({ has: page.locator('[value="STUDY"]') }).click();
+      await expect(jump).toBeVisible();
+      await jump.press('Enter');
+      await expect(page.locator('#builder-volume-title')).toBeFocused();
+    });
+
+    test('фильтры помещаются при ширине 320 px и двойном размере текста', async ({ page }) => {
+      await page.setViewportSize({ width: 320, height: 640 });
+      await page.goto('/train');
+      await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+      if (!javaScriptEnabled) await expect(page.locator('.filters-apply-btn')).toBeVisible();
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+      const fits = await page.locator('select[name="ordered"]').evaluate(async field => {
+        await document.fonts.ready;
+        const style = getComputedStyle(field);
+        const ctx = document.createElement('canvas').getContext('2d');
+        ctx.font = [style.fontWeight, style.fontSize, style.fontFamily].join(' ');
+        const width = field.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        return Array.from(field.options).every(option => ctx.measureText(option.text).width <= width);
+      });
+      expect(fits).toBe(true);
+    });
+
+    test('этапы открывают историю навыка с клавиатуры', async ({ page }) => {
+      await page.goto('/learning/progress');
+      await expect(page.locator('.skill-route')).toHaveCount(10);
+      await page.locator('.skill-route[href="#skill-kafka"]').press('Enter');
+      const history = page.locator('#skill-kafka');
+      await expect(history).toBeInViewport();
+      await expect(history).toBeFocused();
+      await history.locator('a[href="#map"]').press('Enter');
+      await expect(page.locator('#map')).toBeFocused();
+    });
+  });
+}

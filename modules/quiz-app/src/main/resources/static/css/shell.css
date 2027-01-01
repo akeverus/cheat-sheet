@@ -27,7 +27,7 @@ html[data-design] .mobile-header :is(.brand, .icon-button):focus-visible {
 @layer shell {
 /* При загрузке в WebKit ссылка успевала перекрыть действия шапки до
    завершения анимации. Показываем переход только при получении фокуса. */
-html[data-design] .skip-link:not(:focus) { transition: none; }
+html[data-design] .skip-link { transition: none; }
 
 /* shell.css — КАРКАС РЕДИЗАЙНА (ui-redesign-handoff).
    Довод и история: docs/css-decisions/shell.md#shell-e01 */
@@ -1173,8 +1173,17 @@ html[data-design] .builder-card .builder-card-value {
   margin: var(--space-1) 0 var(--space-2);
 }
 
-/* Ниже 901px — одна колонка.
-   Довод и история: docs/css-decisions/shell.md#shell-e15 */
+/* При увеличении текста ширина окна прежняя, но у полей уже нет места рядом со сводкой. */
+html[data-design] .train-page .ed-page { container: train / inline-size; }
+@container train (max-width: 42rem) {
+  html[data-design] .session-builder,
+  html[data-design] .session-builder:has(#builder-volume.hidden) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: none;
+  }
+  html[data-design] .session-builder > * { grid-area: auto; }
+}
+
 @media (max-width: 900px) {
   html[data-design] .session-builder {
     grid-template-columns: minmax(0, 1fr);

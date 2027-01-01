@@ -665,6 +665,7 @@ html[data-design] .settings-page .volume-hint {
    наборе должно оставаться на глазах (замер до переезда: чип «Ошибки» на 758,
    а число, которое он меняет, — на 1106). */
 html[data-design] .settings-page .builder-outcome {
+  overflow-wrap: anywhere;
   margin: 0;
 }
 html[data-design] .settings-page .builder-outcome-details > summary {
@@ -674,6 +675,7 @@ html[data-design] .settings-page .builder-outcome-details > summary {
 }
 html[data-design] .settings-page .outcome-total {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: var(--space-3);
   margin: 0 0 var(--space-3);
@@ -887,6 +889,14 @@ html[data-design] .settings-page:not(.train-page) .settings-save-explanation {
    прокручивается вместе с полями и не перекрывает выбор режима. */
 html[data-design] .train-page .session-builder { container: builder / inline-size; }
 @container builder (max-width: 14rem) {
+  html[data-design] .train-page .field select {
+    padding-inline: 8px 30px;
+  }
+  html[data-design] .train-page .filters-apply-btn {
+    max-inline-size: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
   html[data-design] .train-page .mode-card-body {
     flex-direction: column;
     padding: var(--space-2);
@@ -916,6 +926,9 @@ html[data-design] .train-page .session-builder { container: builder / inline-siz
     margin-block-end: var(--space-3);
     counter-reset: jump;
     border-bottom: var(--rule-weight) solid var(--color-border-primary);
+  }
+  .train-page:has(input[data-unlimited="true"]:checked) .builder-jumps a[href="#builder-volume-title"] {
+    display: none;
   }
   .builder-jumps a {
     display: flex;

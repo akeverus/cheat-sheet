@@ -154,7 +154,7 @@
   @media (forced-colors: active) {
     .skill-segments .covered { background: Highlight; forced-color-adjust: none; }
   }
-  .lesson summary:target { scroll-margin-block: 6rem; outline: 2px solid var(--color-focus-ring); }
+  .skill-history { scroll-margin-block-start: min(12rem, 40vh); }
   .skill-bars { display: grid; gap: var(--space-4); }
   .skill-bar { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem .75rem; }
   .skill-bar strong { font-variant-numeric: tabular-nums; }
