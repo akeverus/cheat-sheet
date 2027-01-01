@@ -333,15 +333,18 @@
      — единственное состояние, где карточка отбора не рендерится вовсе, поэтому
      она и осталась отдельной секцией. */-->
 <section class="card empty-state" th:if="${bookmarksTotal == null or bookmarksTotal == 0}">
-    <!--/* Сундук — «хранилище пустое, класть было нечего». Не подзорная труба:
-         там ищут среди имеющегося, здесь имеющегося нет вовсе. Собственной
-         коробки у состояния нет — её даёт `.card` (iter-83). */-->
-    <!--/* Пустая коллекция целиком — СЦЕНА, а не глиф: событие крупное («мне ещё нечего
-         смотреть»), и место действия объясняет его лучше одного предмета. Пустой отбор
-         ниже остаётся с глифом — там событие мелкое и поправимое. */-->
-    <svg class="empty-state-scene" aria-hidden="true"><use href="#scene-shelf"></use></svg>
+    <div class="bookmark-illustration" aria-hidden="true">
+        <svg class="empty-state-scene"><use href="#scene-shelf"></use></svg>
+        <svg class="ui-icon"><use href="#star"></use></svg>
+    </div>
     <h2 class="empty-state-title">Пока нет закладок</h2>
-    <p class="empty-state-text">Сохрани заметку к вопросу или нажми звезду после ответа. Здесь можно будет снова решить этот вопрос.</p>
+    <p class="empty-state-text">Сюда можно отложить вопрос для повторения.</p>
+    <ul class="bookmark-methods">
+        <li><svg class="ui-icon" aria-hidden="true"><use href="#mode-typed"></use></svg>
+            <span>Открой «Заметка» под вопросом и сохрани свою мысль.</span></li>
+        <li><svg class="ui-icon" aria-hidden="true"><use href="#star"></use></svg>
+            <span>Или нажми звезду «Добавить в избранное» после ответа.</span></li>
+    </ul>
     <p class="empty-state-actions"><a class="btn next-btn" th:href="@{/practice}">Начать тренировку</a>
         <a class="btn secondary-btn" th:href="@{/topics}">Выбрать тему</a>
     </p>
