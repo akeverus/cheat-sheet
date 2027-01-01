@@ -40,7 +40,8 @@
                          th:classappend="${i.last == changed ? 'is-selected' : ''}">
                         <div class="comparison-head">
                             <a class="comparison-choice" th:attr="aria-current=${i.last == changed ? 'true' : null}"
-                               th:href="@{/learning/diagrams/{id}#diagram-frame(id=${id},step=${step},changed=${i.last})}">
+                               th:id="${i.last == changed ? 'selected-branch' : null}"
+                               th:href="@{/learning/diagrams/{id}#selected-branch(id=${id},step=${step},changed=${i.last})}">
                                 <svg class="ui-icon" aria-hidden="true" th:if="${i.last == changed}"><use href="#check"></use></svg>
                                 <span th:text="${run.label}"></span>
                             </a>

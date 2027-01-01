@@ -161,9 +161,10 @@ class IncidentDiagramControllerTest {
                 assertThat(page.select("a[rel=prev]").attr("href"))
                         .isEqualTo(step == 1 ? "" : link(path, step - 1, changed));
                 assertThat(page.select(".sequence-reset").attr("href")).isEqualTo(path + "#diagram-frame");
-                assertThat(page.select("a[aria-current=true]").attr("href")).isEqualTo(link(path, step, changed));
+                assertThat(page.select("#selected-branch[aria-current=true]").attr("href"))
+                        .isEqualTo(branchLink(path, step, changed));
                 assertThat(page.select("nav[aria-labelledby] a:not([aria-current])").attr("href"))
-                        .isEqualTo(link(path, step, !changed));
+                        .isEqualTo(branchLink(path, step, !changed));
             }
         }
     }
@@ -185,6 +186,10 @@ class IncidentDiagramControllerTest {
         var context = new WebContext(app.buildExchange(request, new MockHttpServletResponse()));
         context.setVariables(model);
         return Jsoup.parse(engine.process(view, Set.of("section"), context));
+    }
+
+    private String branchLink(String path, int step, boolean changed) {
+        return path + "?step=" + step + "&changed=" + changed + "#selected-branch";
     }
 
     private String link(String path, int step, boolean changed) {

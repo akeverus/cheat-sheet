@@ -76,6 +76,39 @@ class InterviewCaseControllerTest {
     }
 
     @Test
+    void leavingForEvidenceKeepsLatestDraftOnSamePromptAndRejectsStaleOrInvalidActions() throws Exception {
+        for (var prompt : InterviewCase.find("kafka").prompts()) {
+            var before = page(KAFKA);
+            var buttons = before.select("form:has(#interview-note) fieldset button[name=action]");
+            assertThat(buttons.eachAttr("value")).containsExactly("save-incident", "save-diagram");
+            assertThat(before.select("a[href^=/learning/incidents/], a[href^=/learning/diagrams/]")).isEmpty();
+            submit(KAFKA, token(before), "save", "Черновик", "?saved#interview-step");
+            var saved = page(KAFKA);
+            submit(KAFKA, token(saved), "save-diagram", "x".repeat(2001), "?invalid");
+            submit(KAFKA, token(saved), "save-elsewhere", "Другая заметка", "?invalid");
+            assertThat(page(KAFKA).select("textarea").val()).isEqualTo("Черновик");
+            var current = saved;
+            for (var button : buttons) {
+                var action = button.val();
+                var target = action.equals("save-incident") ? "incidents" : "diagrams";
+                var note = prompt.question() + "\n" + button.text();
+                var original = token(current);
+                mvc.perform(post(KAFKA).session(session).param("token", original)
+                                .param("action", action).param("note", note))
+                        .andExpect(redirectedUrl("/learning/" + target + "/kafka"));
+                submit(KAFKA, original, action, "Просроченная форма", "?stale");
+                current = page(KAFKA);
+                assertThat(current.select(".lesson-callout").text()).contains(prompt.question());
+                assertThat(current.select("textarea").val()).isEqualTo(note);
+            }
+            submit(KAFKA, token(current), "answer", "", "#interview-step");
+        }
+        var assessment = page(KAFKA);
+        assertThat(assessment.select("button[value^=save-]")).isEmpty();
+        submit(KAFKA, token(assessment), "save-diagram", "", "?invalid");
+    }
+
+    @Test
     void draftIsEscapedAndLateSubmissionsCannotReplaceItOrSkipQuestions() throws Exception {
         var original = token(page(KAFKA));
         var note = "</textarea><script>test()</script>";

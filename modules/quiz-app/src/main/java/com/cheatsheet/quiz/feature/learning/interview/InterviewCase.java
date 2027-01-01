@@ -25,12 +25,16 @@ public record InterviewCase(String id, String topic, String title, List<Prompt> 
 
     public record NextStep(String reason, String url, String label) {}
 
+    String destinationUrl(Destination destination) {
+        return "/learning/" + destination.path + "/" + id;
+    }
+
     NextStep nextStep(Set<Integer> covered) {
         for (int i = 0; i < criteria.size(); i++) {
             if (!covered.contains(i)) {
                 var gap = criteria.get(i);
                 return new NextStep("В самооценке остался пункт без отметки. " + gap.practice(),
-                        "/learning/" + gap.destination().path + "/" + id, gap.destination().action);
+                        destinationUrl(gap.destination()), gap.destination().action);
             }
         }
         return new NextStep("Ты отметил все три пункта. " + practice, "/learning/" + id, "Перейти к навыку");

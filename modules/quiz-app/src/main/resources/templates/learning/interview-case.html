@@ -44,6 +44,13 @@
                         th:text="${index == 0 ? 'К уточнению' : (index == 1 ? 'Изменить условие' : 'Оценить свой ответ')}"></button>
                 <button class="btn secondary-btn" name="action" value="save">Сохранить черновик</button>
             </div>
+            <fieldset>
+                <legend>Сохранить черновик и перейти</legend>
+                <div class="lesson-actions">
+                    <button class="btn secondary-btn" name="action" value="save-incident">Проверить улики</button>
+                    <button class="btn secondary-btn" name="action" value="save-diagram">Сопоставить исходы</button>
+                </div>
+            </fieldset>
         </th:block>
         <th:block th:unless="${responding}">
             <fieldset>
@@ -83,7 +90,7 @@
             <a class="btn primary-btn" th:href="@{${nextStep.url}}" th:text="${nextStep.label}"></a>
         </article>
     </th:block>
-    <nav class="lesson-actions" aria-label="Вернуться к данным">
+    <nav th:unless="${responding}" class="lesson-actions" aria-label="Вернуться к данным">
         <a th:href="@{/learning/incidents/{id}(id=${scenario.id})}">Проверить улики</a>
         <a th:href="@{/learning/diagrams/{id}(id=${scenario.id})}">Сопоставить исходы</a>
         <a th:if="${round.finished()}" th:href="@{/learning/{id}(id=${scenario.id})}"

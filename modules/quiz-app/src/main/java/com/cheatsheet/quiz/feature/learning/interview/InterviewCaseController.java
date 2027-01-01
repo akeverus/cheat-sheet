@@ -68,13 +68,20 @@ public class InterviewCaseController {
         var scenario = InterviewCase.find(id);
         if (scenario == null) return INDEX;
         var redirect = INDEX + "/" + scenario.id();
+        var destination = switch (action) {
+            case "save-incident" -> InterviewCase.Destination.INCIDENT;
+            case "save-diagram" -> InterviewCase.Destination.DIAGRAM;
+            default -> null;
+        };
         synchronized (WebUtils.getSessionMutex(session)) {
             var round = read(session, id);
             if (round == null || !round.getToken().equals(token)) return redirect + "?stale";
-            var updated = round.submit(scenario, action, note, covered == null ? Set.of() : covered);
+            var updated = round.submit(scenario, destination == null ? action : "save", note,
+                    covered == null ? Set.of() : covered);
             if (updated == round) return redirect + "?invalid";
             store(session, id, updated);
         }
+        if (destination != null) return "redirect:" + scenario.destinationUrl(destination);
         return redirect + ("save".equals(action) ? "?saved" : "") + "#interview-step";
     }
 

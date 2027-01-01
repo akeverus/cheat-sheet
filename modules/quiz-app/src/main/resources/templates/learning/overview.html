@@ -46,10 +46,21 @@
             </a>
         </h3>
         <th:block th:if="${p.bAvailable() or p.diagnostic != null}">
-            <dl class="lesson-steps" th:fragment="steps(p)">
-                <div><dt>A · Последний ответ</dt><dd th:text="${p.sourceStatus()}"></dd></div>
-                <div><dt>B · Изменение</dt><dd th:text="${p.immediateStatus()}"></dd></div>
-                <div><dt>C · Новая задача</dt><dd th:text="${p.delayedStatus()}"></dd></div>
+            <dl class="lesson-steps" th:fragment="steps(p)"
+                th:with="start=${!p.bAvailable()}, immediate=${!start and p.dueDate() == null},
+                         delayed=${p.cAvailable() and (p.c == null or !p.c.finished())}">
+                <div th:attr="aria-current=${start ? 'step' : null}">
+                    <dt><b>A</b> <span th:text="${start ? 'Первый вопрос' : 'Последний ответ'}"></span></dt>
+                    <dd><strong th:if="${start}">Сейчас · </strong><span th:text="${p.sourceStatus()}"></span></dd>
+                </div>
+                <div th:attr="aria-current=${immediate ? 'step' : null}">
+                    <dt><b>B</b> Изменение условия</dt>
+                    <dd><strong th:if="${immediate}">Сейчас · </strong><span th:text="${p.immediateStatus()}"></span></dd>
+                </div>
+                <div th:attr="aria-current=${delayed ? 'step' : null}">
+                    <dt><b>C</b> Новая задача</dt>
+                    <dd><strong th:if="${delayed}">Сейчас · </strong><span th:text="${p.delayedStatus()}"></span></dd>
+                </div>
             </dl>
         </th:block>
     </article>

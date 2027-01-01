@@ -1,7 +1,10 @@
 <!DOCTYPE html>
 <html lang="ru" xmlns:th="http://www.thymeleaf.org" th:replace="~{learning/layout :: page(${incident.title}, ~{::section})}">
 <section th:with="step=${attempt.step()},url=@{/learning/incidents/{id}(id=${incident.id})}">
-    <a href="/learning/incidents">Все инциденты</a>
+    <nav class="lesson-actions" aria-label="Переходы из расследования">
+        <a href="/learning/incidents">Все инциденты</a>
+        <a th:if="${step < 5}" th:href="@{/learning/interview/{id}(id=${incident.id})}">К интервью</a>
+    </nav>
     <header>
         <span class="eyebrow" th:text="${incident.topic}"></span>
         <h1 th:text="${incident.title}"></h1>
