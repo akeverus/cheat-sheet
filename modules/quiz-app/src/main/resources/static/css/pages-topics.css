@@ -543,3 +543,39 @@ html[data-design] .topics-page.filtered .catalog-group-action { padding: var(--s
   html[data-design] .topics-page.filtered .catalog-table :is(th, td) { padding-block: var(--space-2); }
 }
 }
+
+@layer pages {
+  html[data-design] .topics-page .catalog-table th a {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    min-height: 44px;
+  }
+  .catalog-table th a .ui-icon { flex: none; transform: rotate(90deg); }
+  @container topics (min-width: 56.25rem) {
+    html[data-design] .topics-page .catalog-table th a { justify-content: flex-start; }
+    .catalog-table th a .ui-icon { font-size: 1rem; }
+  }
+  @container topics (max-width: 56.249rem) {
+    html[data-design] .topics-page .catalog-table .catalog-new .num:nth-last-child(-n+2) {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      clip-path: inset(50%);
+      overflow: hidden;
+    }
+    html[data-design] .topics-page .catalog-table .catalog-new .catalog-status {
+      display: inline-flex;
+      gap: var(--space-2);
+      align-items: center;
+    }
+    .catalog-new .catalog-status::before {
+      content: "";
+      width: .6rem;
+      height: .6rem;
+      border: 1px dashed currentColor;
+      border-radius: 50%;
+    }
+  }
+}

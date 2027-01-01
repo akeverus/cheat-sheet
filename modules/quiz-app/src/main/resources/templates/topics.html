@@ -231,11 +231,13 @@
             </tr>
             </thead>
             <tbody>
-            <tr th:each="row : ${section.topics}">
+            <tr th:each="row : ${section.topics}" th:classappend="${row.untouched() and row.repeats == 0} ? 'catalog-new'">
                 <th scope="row">
                     <a th:id="|topic-${row.topic}|"
-                       th:href="@{/train(topic=${row.topic},section=${section.group.id},catalogState=${catalogState},catalogQuery=${catalogQuery})}" th:title="${row.topic}"
-                       th:text="${@topicUtils.displayName(row.topic)}">тема</a>
+                       th:href="@{/train(topic=${row.topic},section=${section.group.id},catalogState=${catalogState},catalogQuery=${catalogQuery})}" th:title="${row.topic}">
+                        <span th:text="${@topicUtils.displayName(row.topic)}">Тема</span>
+                        <svg class="ui-icon" aria-hidden="true"><use href="#arrow-up"></use></svg>
+                    </a>
                 </th>
                 <td class="catalog-status">
                     <span th:if="${row.untouched()}" class="muted">не начата</span>
