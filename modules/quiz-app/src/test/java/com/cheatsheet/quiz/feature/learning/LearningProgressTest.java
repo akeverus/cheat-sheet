@@ -1,6 +1,8 @@
 package com.cheatsheet.quiz.feature.learning;
 
 import com.cheatsheet.quiz.feature.learning.LearningProgress.Ratio;
+import com.cheatsheet.quiz.feature.learning.LearningProgress.Step;
+import com.cheatsheet.quiz.feature.learning.LearningProgress.StepState;
 import com.cheatsheet.quiz.feature.learning.LearningService.Path;
 import com.cheatsheet.quiz.persistence.LearningProgressRepository.Show;
 import com.cheatsheet.quiz.persistence.LearningRepository.Exercise;
@@ -18,6 +20,41 @@ class LearningProgressTest {
     private static final long DUE = FINISHED + WEEK;
     private static final long END = FINISHED + 2 * WEEK;
     private static final Skill KAFKA = KafkaCases.skill();
+
+    @Test
+    void mapDistinguishesMissingSkippedAndWrongAnswers() {
+        var paths = List.of(path(KAFKA, null, null, null, END));
+        var empty = LearningProgress.calculate(paths, List.of()).skills().get(0);
+        assertThat(empty.withoutActivity()).isTrue();
+        var shown = new Show("kafka", 3, null, null, null, null, false);
+        var viewed = LearningProgress.calculate(paths, List.of(shown));
+        assertThat(viewed.skills().get(0).steps().get(0)).isEqualTo(new Step("A", "Показан без ответа", StepState.OPEN));
+        assertThat(viewed.coverage()).isEqualTo(new Ratio(0, 10));
+        assertThat(viewed.skills().get(0).withoutActivity()).isFalse();
+        var skip = new Show("kafka", 5, null, null, null, null, true);
+        var skipped = LearningProgress.calculate(paths, List.of(shown, skip));
+        assertThat(skipped.skills().get(0).steps().get(0)).isEqualTo(new Step("A", "Пропущено", StepState.OPEN));
+        assertThat(skipped.coverage()).isEqualTo(new Ratio(0, 10));
+
+        var wrong = exercise(KAFKA, "A", 4, 6L, false, null, true);
+        var graded = LearningProgress.calculate(List.of(path(KAFKA, wrong, null, null, END)), List.of(skip));
+        assertThat(graded.skills().get(0).steps()).extracting(Step::state)
+                .containsExactly(StepState.WRONG, StepState.OPEN, StepState.EMPTY);
+        assertThat(graded.coverage()).isEqualTo(new Ratio(1, 10));
+    }
+
+    @Test
+    void mapShowsHelpAndDeadlineWithoutRevealingFutureOutcome() {
+        var b = exercise(KAFKA, "B", 5, FINISHED, true, 8L, null);
+        var c = exercise(KAFKA, "C", DUE + 2, DUE + 3, false, null, null);
+        var pending = path(KAFKA, null, b, c, DUE - 1);
+        var waiting = LearningProgress.calculate(List.of(pending), List.of()).skills().get(0);
+        assertThat(waiting.steps().get(1)).isEqualTo(new Step("B", "Верно, с подсказкой", StepState.CORRECT));
+        assertThat(waiting.steps().get(2)).isEqualTo(new Step("C", "Откроется " + pending.dueDate(), StepState.WAITING));
+        assertThat(delayed(c, DUE).skills().get(0).steps().get(2)).isEqualTo(new Step("C", "Можно решать", StepState.OPEN));
+        assertThat(delayed(c, END).skills().get(0).steps().get(2))
+                .isEqualTo(new Step("C", "Ошибка, самостоятельно", StepState.WRONG));
+    }
 
     @Test
     void sixReturnsIncludeOneHintAndFourCorrectIndependentAnswers() {

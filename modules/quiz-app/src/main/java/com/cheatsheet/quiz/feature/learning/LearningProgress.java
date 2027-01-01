@@ -50,9 +50,26 @@ public record LearningProgress(Ratio coverage, Ratio initial, Ratio repeat, Conf
         }
     }
 
-    public record SkillProgress(String id, String name, String goal, int version, String initial, String repeat,
-                                String immediate, String delayed, String startDelay, String answerDelay,
-                                Ratio confidentErrors, Ratio unanswered, List<String> alternatives) {}
+    public record SkillProgress(String id, String name, String goal, int version, List<Step> steps, String repeat,
+                                String startDelay, String answerDelay,
+                                Ratio confidentErrors, Ratio unanswered, List<String> alternatives) {
+        public boolean withoutActivity() {
+            return steps.stream().allMatch(step -> step.state() == StepState.EMPTY);
+        }
+    }
+
+    public enum StepState { EMPTY, OPEN, WAITING, CORRECT, WRONG }
+
+    public record Step(String stage, String label, StepState state) {
+        static Step graded(String stage, String label, boolean correct) {
+            return new Step(stage, label, correct ? StepState.CORRECT : StepState.WRONG);
+        }
+
+        static Step practice(String stage, String label, Exercise exercise, StepState pending) {
+            if (exercise == null) return new Step(stage, label, pending);
+            return exercise.finished() ? graded(stage, label, exercise.correct()) : new Step(stage, label, StepState.OPEN);
+        }
+    }
 
     static LearningProgress calculate(List<Path> paths, List<Show> shows) {
         var bySkill = shows.stream().collect(Collectors.groupingBy(Show::skill));
@@ -131,12 +148,27 @@ public record LearningProgress(Ratio coverage, Ratio initial, Ratio repeat, Conf
                     .collect(Collectors.groupingBy(i -> i, TreeMap::new, Collectors.counting()));
             var alternatives = choices.entrySet().stream().map(e -> "№ " + (e.getKey() + 1) + " · "
                     + new Ratio(e.getValue(), answers.size()).label()).toList();
-            return new SkillProgress(skill.id(), skill.name(), skill.goal(), skill.version(), answer(first), answer(repeat),
-                    path.immediateStatus(),
-                    path.delayedStatus(), delayed == null ? null : elapsed(delayed.startedAt()),
+            return new SkillProgress(skill.id(), skill.name(), skill.goal(), skill.version(), steps(), answer(repeat),
+                    delayed == null ? null : elapsed(delayed.startedAt()),
                     delayed == null || !delayed.finished() ? null : elapsed(delayed.completedAt()),
                     share(answers.stream().filter(a -> Boolean.TRUE.equals(a.confidence())).toList(), a -> !a.correct()),
                     share(shows, a -> a.correct() == null), alternatives);
+        }
+
+        private List<Step> steps() {
+            var immediate = Step.practice("B", path.immediateStatus(), path.b(),
+                    path.bAvailable() ? StepState.OPEN : StepState.EMPTY);
+            var pending = path.cAvailable() ? StepState.OPEN
+                    : path.dueDate() == null ? StepState.EMPTY : StepState.WAITING;
+            String label = path.cAvailable() && delayed == null ? "Можно решать" : path.delayedStatus();
+            return List.of(initialStep(), immediate, Step.practice("C", label, delayed, pending));
+        }
+
+        private Step initialStep() {
+            if (first != null) return Step.graded("A", answer(first), first.correct());
+            if (shows.isEmpty()) return new Step("A", "Пока нет данных", StepState.EMPTY);
+            var last = shows.get(shows.size() - 1);
+            return new Step("A", last.skipped() ? "Пропущено" : "Показан без ответа", StepState.OPEN);
         }
 
         private String elapsed(long at) {

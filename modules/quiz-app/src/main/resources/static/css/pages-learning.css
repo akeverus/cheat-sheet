@@ -51,14 +51,109 @@
 }
 
 @layer pages {
-  .skill-coverage {
+  .skill-coverage, .skill-key {
     display: flex;
+    align-items: center;
     flex-wrap: wrap;
-    gap: 0 var(--space-4);
+    gap: .5rem 1.25rem;
+    margin-block: 1rem;
+  }
+  .lesson .skill-coverage h2 { margin: 0; font-variant-numeric: tabular-nums; }
+  .skill-segments { display: flex; gap: .25rem; flex: 1 1 10rem; }
+  .skill-segments span {
+    flex: 1;
+    height: .6rem;
+    border: 1px solid var(--color-control-border);
+    border-radius: .125rem;
+  }
+  .skill-segments .covered { background: var(--color-accent-primary); border-color: var(--color-accent-primary); }
+  .skill-key b, .skill-stop b { font-family: var(--font-family-mono); }
+  .skill-key b { color: var(--color-accent-strong); }
+  .lesson .skill-guide { color: var(--color-text-secondary); font-size: .9375rem; }
+  .skill-map {
+    container-type: inline-size;
     list-style: none;
     padding: 0;
+    margin-block-end: 2rem;
+    border-block-end: 1px solid var(--color-border-primary);
   }
-  .skill-coverage a { display: inline-block; min-height: 44px; padding-block: .55rem; }
+  .skill-map li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2.3fr);
+    gap: 0 1rem;
+    align-items: center;
+    border-block-start: 1px solid var(--color-border-primary);
+    padding-block: .375rem;
+  }
+  .skill-name {
+    display: flex;
+    align-items: center;
+    font-weight: var(--font-weight-semibold);
+    min-height: 44px;
+  }
+  .lesson .skill-route:not(.btn) {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding-block: .375rem;
+    color: var(--color-text-primary);
+    text-decoration: none;
+    border-radius: var(--border-radius-md);
+  }
+  .lesson .skill-route:is(:hover, :focus-visible) { background: var(--color-bg-secondary); }
+  .skill-stop {
+    display: grid;
+    justify-items: center;
+    align-content: start;
+    position: relative;
+    gap: .375rem;
+    font-size: .9375rem;
+    text-align: center;
+    line-height: 1.3;
+  }
+  .skill-stop > span:not(.visually-hidden) { padding-inline: .3rem; text-wrap: balance; }
+  .skill-stop b {
+    display: grid;
+    place-items: center;
+    width: 2rem;
+    height: 2rem;
+    color: var(--color-accent-strong);
+    border: 2px solid currentColor;
+    border-radius: 50%;
+  }
+  .skill-stop:not(:last-child)::after {
+    content: "";
+    position: absolute;
+    top: 1rem;
+    left: calc(50% + 1.25rem);
+    width: calc(100% - 2.5rem);
+    border-top: 1px solid var(--color-control-border);
+  }
+  .skill-stop[data-state="EMPTY"] b { color: var(--color-text-secondary); border: 1px dashed currentColor; }
+  .skill-stop[data-state="WAITING"] b { color: var(--color-status-info); }
+  .skill-stop[data-state="CORRECT"] b { color: var(--color-status-success); background: var(--color-status-success-wash); }
+  .skill-stop[data-state="WRONG"] b { color: var(--color-status-error); background: var(--color-status-error-wash); }
+  .lesson :is(#map, #accuracy, #skills, .skill-map a) { scroll-margin-block: 6rem; }
+  @container (max-width: 36rem) {
+    .skill-map li { grid-template-columns: minmax(0, 1fr); }
+  }
+  @container (max-width: 18rem) {
+    .lesson .skill-route:not(.btn) { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
+    .skill-stop { grid-template-columns: auto 1fr; align-items: center; text-align: start; justify-items: start; }
+    .skill-stop:not(:last-child)::after { display: none; }
+    .skill-stop[data-state="EMPTY"] span { color: var(--color-text-secondary); }
+    .lesson .skill-route.skill-empty {
+      display: flex;
+      justify-content: space-around;
+      gap: 0;
+    }
+  }
+  @container (max-width: 13rem) {
+    .skill-stop { grid-template-columns: minmax(0, 1fr); }
+    .skill-stop > span:not(.visually-hidden) { padding: 0; }
+  }
+  @media (forced-colors: active) {
+    .skill-segments .covered { background: Highlight; forced-color-adjust: none; }
+  }
   .lesson summary:target { scroll-margin-block: 6rem; outline: 2px solid var(--color-focus-ring); }
   .skill-bars { display: grid; gap: var(--space-4); }
   .skill-bar { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem .75rem; }
