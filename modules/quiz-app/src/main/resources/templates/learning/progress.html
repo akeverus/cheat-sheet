@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="ru" xmlns:th="http://www.thymeleaf.org" th:replace="~{learning/layout :: page('Прогресс по навыкам', ~{::section})}">
-<section>
+<section class="skill-report">
     <div class="lesson-actions">
         <a href="/learning">Практика навыков</a>
         <a href="#accuracy">К результатам</a>
@@ -13,14 +13,10 @@
                   th:classappend="${index <= report.coverage.numerator} ? 'covered'"></span>
         </div>
     </div>
-    <p>В охват входят верные и ошибочные ответы на A.</p>
-    <p th:if="${report.coverage.numerator == 0}"><a href="/learning/diagnosis">Пройти диагностику · 3 вопроса</a></p>
-    <div class="skill-key">
-        <span><b>A</b> Первый ответ</span>
-        <span><b>B</b> Другое условие</span>
-        <span><b>C</b> Через 168 ч после B</span>
-    </div>
-    <p class="skill-guide">Название открывает практику, этапы открывают историю. Пунктир означает отсутствие данных.</p>
+    <p class="skill-guide">Считаем навыки с ответом на A, включая ошибки.</p>
+    <p th:if="${report.coverage.numerator == 0}"><a class="btn primary-btn" href="/learning/diagnosis">Пройти диагностику · 3 вопроса</a></p>
+    <ol th:replace="~{learning/overview :: plan}"></ol>
+    <p class="skill-guide">Название открывает практику, этапы ведут к истории. Пунктирный круг означает, что данных пока нет.</p>
     <ol class="skill-map" aria-label="Карта навыков">
         <li th:each="item : ${report.skills}">
             <a class="skill-name" th:href="@{/learning/{id}(id=${item.id})}" th:text="${item.name}"></a>

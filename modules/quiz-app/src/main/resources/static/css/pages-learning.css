@@ -36,7 +36,7 @@
 }
 
 @layer pages {
-  .skill-coverage, .skill-key {
+  .skill-coverage {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
@@ -52,8 +52,7 @@
     border-radius: .125rem;
   }
   .skill-segments .covered { background: var(--color-accent-primary); border-color: var(--color-accent-primary); }
-  .skill-key b, .skill-stop b { font-family: var(--font-family-mono); }
-  .skill-key b { color: var(--color-accent-strong); }
+  .skill-stop b { font-family: var(--font-family-mono); }
   .lesson .skill-guide { color: var(--color-text-secondary); font-size: .9375rem; }
   .skill-map {
     container-type: inline-size;
@@ -262,7 +261,7 @@
 }
 
 @layer pages {
-  .practice-index { container-type: inline-size; }
+  .practice-index, .skill-report { container-type: inline-size; }
   .practice-plan {
     display: grid;
     grid-template-columns: 1fr 1fr 1.5fr;
@@ -354,4 +353,17 @@
   }
   .investigation .lesson-option input { width: 1rem; height: 1rem; outline: 1px solid var(--color-control-border); border-radius: 50%; }
   .investigation .lesson-option:focus-within { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; }
+}
+
+@layer pages {
+  .lesson .skill-report .lesson-actions a { display: inline-flex; align-items: center; min-height: 44px; font-size: 1rem; }
+  .lesson .skill-report .skill-guide { line-height: 1.45; margin-block: .625rem; }
+  .skill-report .skill-coverage { margin-block-end: 0; }
+  @container (21rem <= width <= 36rem) {
+    .skill-map li:has(.skill-empty) { grid-template-columns: minmax(0, 1fr) 10rem; gap: .5rem; }
+    .skill-map .skill-empty .skill-stop b { width: 1.625rem; height: 1.625rem; }
+    .skill-map .skill-empty .skill-stop::after { top: .8125rem; left: calc(50% + 1rem); width: calc(100% - 2rem); }
+    .lesson .skill-map .skill-empty { min-height: 44px; align-content: center; }
+    .skill-map li:has(.skill-empty) .skill-name { font-size: 1rem; line-height: 1.35; }
+  }
 }
