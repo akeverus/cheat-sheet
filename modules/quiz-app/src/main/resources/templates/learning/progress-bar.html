@@ -3,7 +3,7 @@
 <body>
 <div class="skill-bar" th:fragment="bar(title, ratio)">
     <span th:text="${title}"></span>
-    <strong th:text="${ratio.label()}"></strong>
+    <strong th:classappend="${ratio.denominator == 0} ? 'skill-no-data'" th:text="${ratio.label()}"></strong>
     <svg th:if="${ratio.denominator > 0}" width="100%" height="10" aria-hidden="true" focusable="false">
         <rect width="100%" height="10" class="skill-track"/>
         <rect th:attr="width=|${100.0 * ratio.numerator / ratio.denominator}%|" height="10"/>

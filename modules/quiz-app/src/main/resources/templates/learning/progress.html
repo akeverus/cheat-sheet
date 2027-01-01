@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="ru" xmlns:th="http://www.thymeleaf.org" th:replace="~{learning/layout :: page('Прогресс по навыкам', ~{::section})}">
-<section class="skill-report">
+<section class="skill-report" th:with="started=${report.skills.?[!withoutActivity()].size()}">
     <div class="lesson-actions">
         <a href="/learning">Практика навыков</a>
         <a href="#accuracy">К результатам</a>
@@ -17,7 +17,11 @@
     <p th:if="${report.coverage.numerator == 0}"><a class="btn primary-btn" href="/learning/diagnosis">Пройти диагностику · 3 вопроса</a></p>
     <ol th:replace="~{learning/overview :: plan}"></ol>
     <p class="skill-guide">Название открывает практику, этапы ведут к истории. Пунктирный круг означает, что данных пока нет.</p>
-    <ol class="skill-map" aria-label="Карта навыков">
+    <label class="skill-filter" th:if="${started > 0 and started < report.skills.size()}">
+        <input type="checkbox" aria-controls="skill-list">
+        <span th:text="|Только начатые навыки (${started})|"></span>
+    </label>
+    <ol id="skill-list" class="skill-map" aria-label="Карта навыков">
         <li th:each="item : ${report.skills}">
             <a class="skill-name" th:href="@{/learning/{id}(id=${item.id})}" th:text="${item.name}"></a>
             <a class="skill-route" th:href="|#skill-${item.id}|"
@@ -31,17 +35,20 @@
         </li>
     </ol>
     <h2 id="accuracy" tabindex="-1">Самостоятельные решения</h2>
-    <p>Доли верных ответов без подсказки. В каждой дроби сначала указан результат, затем число наблюдений.
-        Учитываем текущие версии заданий. Для A берём зарегистрированные показы и диагностику.
-        Пропуски и самооценка в точность не входят.</p>
+    <p class="skill-guide">Верные ответы из всех проверенных без подсказки. Пропуски и самооценка не влияют на точность.</p>
     <div class="skill-bars">
         <th:block th:replace="~{learning/progress-bar :: bar('A · Первый ответ', ${report.initial})}"></th:block>
-        <th:block th:replace="~{learning/progress-bar :: bar('Повтор A · Знакомый вопрос после паузы', ${report.repeat})}"></th:block>
-        <th:block th:replace="~{learning/progress-bar :: bar('B · Одно изменение после ошибки в A', ${report.afterMistake})}"></th:block>
-        <th:block th:replace="~{learning/progress-bar :: bar('C · Незнакомая задача через неделю', ${report.delayed.independent})}"></th:block>
+        <th:block th:replace="~{learning/progress-bar :: bar('Повтор A · После паузы', ${report.repeat})}"></th:block>
+        <th:block th:replace="~{learning/progress-bar :: bar('B · Новое условие', ${report.immediate.independent})}"></th:block>
+        <th:block th:replace="~{learning/progress-bar :: bar('Из них после ошибки в A', ${report.afterMistake})}"></th:block>
+        <th:block th:replace="~{learning/progress-bar :: bar('C · Новая задача через неделю', ${report.delayed.independent})}"></th:block>
     </div>
-    <p>Для повтора A с предыдущего показа должно пройти хотя бы 168 часов, даже если тогда ты не ответил.
-        В B после ошибки учитываем только задачи, начатые после неверного ответа A.</p>
+    <details class="lesson-card">
+        <summary>Как считаются ответы</summary>
+        <p>Учитываем текущие версии заданий. Для A берём зарегистрированные показы и диагностику.
+            Для повтора A с предыдущего показа должно пройти хотя бы 168 часов, даже если тогда ты не ответил.</p>
+        <p>Из всех решений B отдельно показываем те, где ты начал задачу после ошибки в A.</p>
+    </details>
     <p th:if="${report.delayed.hints.numerator > 0}">С подсказкой в C верно
         <strong th:text="${report.delayed.assisted.label()}"></strong>. Эти ответы учитываются отдельно.</p>
     <a href="#map">Вернуться к карте</a>
@@ -87,7 +94,12 @@
     <details class="lesson-card" th:each="skill : ${report.skills}">
         <summary th:id="|skill-title-${skill.id}|" th:text="|${skill.name} · ${skill.goal}|"></summary>
         <div class="skill-history" tabindex="-1" th:id="|skill-${skill.id}|" role="group" th:attr="aria-labelledby=|skill-title-${skill.id}|">
-            <p th:each="step : ${skill.steps}" th:text="|${step.stage} · ${step.label}|"></p>
+            <div class="history-step" th:each="step : ${skill.steps}" th:attr="data-state=${step.state}">
+                <span th:text="|${step.stage} · ${step.label}|"></span>
+                <a th:if="${step.stage != 'A' and (step.state.name() == 'WRONG' or step.state.name() == 'CORRECT')}"
+                   th:href="@{/learning/{id}/{stage}(id=${skill.id},stage=${step.stage})}"
+                   th:text="|Разбор ${step.stage}|" th:attr="aria-label=|Разбор ${step.stage} по навыку ${skill.name}|"></a>
+            </div>
             <p th:text="|Повтор A · ${skill.repeat}|"></p>
             <p th:if="${skill.startDelay != null}" th:text="|От завершения B до начала C прошло ${skill.startDelay}.|"></p>
             <p th:if="${skill.answerDelay != null}" th:text="|От завершения B до ответа на C прошло ${skill.answerDelay}.|"></p>

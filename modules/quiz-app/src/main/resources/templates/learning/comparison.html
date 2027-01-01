@@ -13,14 +13,16 @@
         <form th:action="@{/learning/{id}/comparison(id=${id})}" method="post" aria-labelledby="question">
             <input type="hidden" name="version" th:value="${version}">
             <p th:if="${error != null}" class="lesson-callout lesson-error" role="alert" th:text="${error}"></p>
-            <fieldset th:each="condition,step : ${prompt.conditions}">
-                <legend th:text="|${step.count}. ${condition}|"></legend>
-                <label th:each="option : ${prompt.options}" class="lesson-option">
-                    <input type="radio" required th:name="${step.first ? 'first' : 'second'}" th:value="${option}"
-                           th:checked="${option == (step.first ? first : second)}">
-                    <span th:text="${option}"></span>
-                </label>
-            </fieldset>
+            <div class="forecast-pair">
+                <fieldset th:each="condition,step : ${prompt.conditions}">
+                    <legend th:text="|${step.count}. ${condition}|"></legend>
+                    <label th:each="option : ${prompt.options}" class="lesson-option">
+                        <input type="radio" required th:name="${step.first ? 'first' : 'second'}" th:value="${option}"
+                               th:checked="${option == (step.first ? first : second)}">
+                        <span th:text="${option}"></span>
+                    </label>
+                </fieldset>
+            </div>
             <p class="lesson-callout">Перед проверкой объясни своими словами, что изменилось и почему это повлияет на результат или оставит его прежним.</p>
             <div class="lesson-actions">
                 <button class="btn primary-btn" type="submit">Проверить оба прогноза</button>

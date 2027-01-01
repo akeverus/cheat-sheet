@@ -122,11 +122,22 @@
   @container (max-width: 36rem) {
     .skill-map li { grid-template-columns: minmax(0, 1fr); }
   }
-  @container (max-width: 18rem) {
-    .lesson a.skill-route { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
-    .skill-stop { grid-template-columns: auto 1fr; align-items: center; text-align: start; justify-items: start; }
-    .skill-stop:not(:last-child)::after { display: none; }
+  @container (max-width: 28rem) {
+    .lesson a.skill-route:not(.skill-empty) { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
+    .skill-route:not(.skill-empty) .skill-stop { grid-template-columns: auto 1fr; align-items: center; text-align: start; justify-items: start; }
+    .skill-route:not(.skill-empty) .skill-stop:not(:last-child)::after {
+      inset: calc(50% + 1rem) auto auto 1rem;
+      width: 0;
+      height: calc(50% - .5rem);
+      border: 0;
+      border-inline-start: 1px solid var(--color-control-border);
+    }
+    .skill-route:not(.skill-empty) .skill-stop b { justify-self: center; }
+    .skill-route:not(.skill-empty) .skill-stop > span { text-wrap: pretty; }
     .skill-stop[data-state="EMPTY"] span { color: var(--color-text-secondary); }
+  }
+  @container (max-width: 18rem) {
+    .skill-empty .skill-stop::after { display: none; }
     .lesson .skill-route.skill-empty {
       display: flex;
       justify-content: space-around;
@@ -134,7 +145,9 @@
     }
   }
   @container (max-width: 13rem) {
-    .skill-stop { grid-template-columns: minmax(0, 1fr); }
+    .skill-route:not(.skill-empty) .skill-stop { grid-template-columns: minmax(0, 1fr); }
+    .skill-route:not(.skill-empty) .skill-stop b { justify-self: start; }
+    .skill-route:not(.skill-empty) .skill-stop:not(:last-child)::after { display: none; }
     .skill-stop > span:not(.visually-hidden) { padding: 0; }
   }
   @media (forced-colors: active) {
@@ -143,8 +156,9 @@
   .skill-history { scroll-margin-block-start: min(12rem, 40vh); }
   .skill-bars { display: grid; gap: var(--space-4); }
   .skill-bar { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem .75rem; }
-  .skill-bar strong { font-variant-numeric: tabular-nums; }
-  .skill-bar svg { fill: var(--color-accent-strong); flex-basis: 100%; }
+  .skill-bar strong { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
+  .skill-bar .skill-no-data { color: var(--color-text-secondary); font-weight: 400; font-size: .9375rem; }
+  .skill-bar svg { fill: var(--color-accent-strong); flex-basis: 100%; border-radius: var(--border-radius-sm); }
   .skill-track { fill: var(--color-border-secondary); }
 }
 
@@ -391,4 +405,88 @@
   @container (max-width: 20rem) {
     .lesson .diagnosis-list .lesson-card { grid-template-columns: minmax(0, 1fr); }
   }
+}
+
+@layer pages {
+  .skill-filter { display: none; }
+  @supports selector(:has(input)) {
+    .skill-filter {
+      display: flex;
+      align-items: center;
+      gap: .625rem;
+      min-height: 44px;
+      cursor: pointer;
+      width: fit-content;
+    }
+    .skill-filter input {
+      inline-size: 1.25rem;
+      block-size: 1.25rem;
+      flex: none;
+      accent-color: var(--color-accent-primary);
+    }
+    .skill-filter:has(:checked) + .skill-map li:has(.skill-empty) { display: none; }
+  }
+}
+
+@layer pages {
+  .history-step {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0 .75rem;
+    padding-inline: .75rem;
+    min-height: 44px;
+    border-inline-start: .2rem solid var(--color-border-primary);
+  }
+  .history-step[data-state="WRONG"] {
+    border-color: var(--color-status-error);
+    background: var(--color-status-error-wash);
+  }
+  .history-step[data-state="CORRECT"] { border-color: var(--color-status-success); }
+  .skill-history a { display: inline-flex; align-items: center; min-height: 44px; }
+}
+
+@layer pages {
+  .lesson #verdict h2 { margin-block-start: 0; }
+  .lesson #verdict .exercise-due { margin-block-end: 0; font-size: .9375rem; }
+  .prediction-result {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr));
+    gap: .5rem;
+    margin: .5rem 0;
+  }
+  .prediction-result > div {
+    padding: .5rem .75rem;
+    background: var(--color-bg-primary);
+    border-radius: var(--border-radius-md);
+  }
+  .prediction-result dt { font-size: .9375rem; color: var(--color-text-secondary); }
+  .prediction-result dd { font: 600 1.5rem/1.3 var(--font-family-mono); margin: 0; }
+  .lesson :is(#verdict, summary[id^="choice-"]) { scroll-margin-block: 5rem; }
+  .lesson :is(#verdict a, a[href="#verdict"]) { display: inline-flex; align-items: center; min-height: 44px; }
+}
+
+@layer pages {
+  .forecast-pair {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+    gap: 1rem;
+  }
+  .lesson .forecast-pair fieldset {
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    border: none;
+  }
+  .lesson .forecast-pair legend { width: 100%; max-width: 100%; padding: 0 0 .375rem; scroll-margin-block-start: 5rem; }
+  .lesson .forecast-pair .lesson-option {
+    margin: 0;
+    min-height: 44px;
+    padding: .625rem;
+    line-height: 1.4;
+    align-items: center;
+  }
+  .lesson .forecast-pair .lesson-option + .lesson-option { margin-block-start: .375rem; }
+  .lesson .lesson-option:focus-within { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; }
 }
