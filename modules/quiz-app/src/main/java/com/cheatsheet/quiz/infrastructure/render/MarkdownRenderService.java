@@ -171,10 +171,29 @@ public class MarkdownRenderService {
         if (markdown == null || markdown.isBlank()) {
             return "";
         }
+        return renderAnswer(markdown).body().html();
+    }
+
+    public TheoryArticle toTheoryArticle(String markdown, boolean fromFeedback) {
+        Document doc = renderAnswer(StringUtils.defaultString(markdown));
+        if (fromFeedback) {
+            preserveFeedbackContext(doc);
+        }
+        return TheoryArticle.from(doc);
+    }
+
+    /** Очистка и подготовка оглавления используют один DOM даже для длинных ответов. */
+    private Document renderAnswer(String markdown) {
         Node document = parseAnswer(QuizInput.parse(markdown).map(QuizInput::answer).orElse(markdown));
         String html = HTML_RENDERER.render(document);
         String cleaned = Jsoup.clean(html, "", HTML_SAFELIST, NO_PRETTY_PRINT);
-        return postProcess(cleaned);
+        Document doc = Jsoup.parseBodyFragment(cleaned);
+        doc.outputSettings(NO_PRETTY_PRINT);
+        sanitizeAnchorsAndSvg(doc);
+        normalizeHeadingLevels(doc);
+        labelTaskListCheckboxes(doc);
+        wrapDataTables(doc);
+        return doc;
     }
 
     /** Только для уже очищенного HTML разбора. Новая вкладка не получает ни opener, ни Referer. */
@@ -184,10 +203,14 @@ public class MarkdownRenderService {
         }
         Document doc = Jsoup.parseBodyFragment(html);
         doc.outputSettings(NO_PRETTY_PRINT);
+        preserveFeedbackContext(doc);
+        return doc.body().html();
+    }
+
+    private void preserveFeedbackContext(Document doc) {
         for (Element link : doc.select("a[href^=/theory?]")) {
             link.attr("href", "/theory?from=feedback&" + link.attr("href").substring("/theory?".length()));
         }
-        return doc.body().html();
     }
 
     public String toOptionExplanationHtml(String markdown) {
@@ -238,25 +261,6 @@ public class MarkdownRenderService {
             }
         }
         return markdown;
-    }
-
-    /**
-     * Пост-обработка отрендеренного фрагмента: санитайзинг + доступность.
-     * Один разбор Jsoup на все шаги — фрагмент ответа бывает большим, а
-     * повторный parse/serialize на каждый шаг стоил бы столько же, сколько
-     * сам рендер.
-     */
-    private String postProcess(String html) {
-        if (html == null || html.isBlank()) {
-            return html == null ? "" : html;
-        }
-        Document doc = Jsoup.parseBodyFragment(html);
-        doc.outputSettings(NO_PRETTY_PRINT);
-        sanitizeAnchorsAndSvg(doc);
-        normalizeHeadingLevels(doc);
-        labelTaskListCheckboxes(doc);
-        wrapDataTables(doc);
-        return doc.body().html();
     }
 
     /**

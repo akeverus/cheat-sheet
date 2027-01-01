@@ -43,6 +43,47 @@ class TheoryPageTest {
             .answerMarkdown("**Ответ Q7**").build();
 
     @Test
+    void longAnswerHasDistinctAnchorsAndAccessibleScrollAreasBeforeScriptsRun() throws Exception {
+        var lesson = Question.builder().id(39).slug("demo.md#Q8").topic("demo").questionText("Пример")
+                .answerMarkdown("""
+                        ### Сравнение
+
+                        ```java
+                        int result = 42;
+                        ```
+
+                        ### Сравнение
+
+                        | A | B |
+                        |---|---|
+                        | 1 | 2 |
+
+                        **Вывод.** [[demo#Q7|Другой случай]]
+                        """).build();
+        when(questions.findById(39)).thenReturn(Optional.of(lesson));
+
+        var page = render("/theory?questionId=39&from=feedback");
+        var entries = page.select(".reading-index a");
+        assertThat(entries.eachText()).containsExactly("Сравнение", "Листинг 1", "Сравнение", "Таблица 1", "Вывод.");
+        assertThat(entries.eachAttr("href")).doesNotHaveDuplicates();
+        for (var entry : entries) {
+            assertThat(page.select(".reading-text " + entry.attr("href"))).hasSize(1);
+        }
+        assertThat(page.select(".reading-text [role=region][tabindex=0]").eachAttr("aria-label"))
+                .containsExactly("Листинг 1", "Таблица 1");
+        assertThat(page.select(".reading-text pre code").text()).isEqualTo("int result = 42;");
+        assertThat(page.select(".reading-text table th")).hasSize(2);
+        assertThat(page.select("label input#wrap-listings[type=checkbox]")).hasSize(1);
+        assertThat(page.select(".reading-text a").attr("href")).isEqualTo("/theory?from=feedback&topic=demo&section=Q7");
+        assertThat(page.select(".theory-parent").attr("href")).isEqualTo("/theory?topic=demo&from=feedback");
+        assertThat(page.select("#return-after-reading[hidden]")).hasSize(1);
+
+        var direct = render("/theory?questionId=39");
+        assertThat(direct.select(".reading-text a").attr("href")).isEqualTo("/theory?topic=demo&section=Q7");
+        assertThat(direct.select("#return-after-reading")).isEmpty();
+    }
+
+    @Test
     void examplesFollowTheSourceSlugAndKeepResultsOutsideCopiedCode() throws Exception {
         var sql = Question.builder().id(41).slug("databases/sql-interview.md#Q22").topic("sql")
                 .questionText("Фильтр").answerMarkdown("Исходный ответ").build();
