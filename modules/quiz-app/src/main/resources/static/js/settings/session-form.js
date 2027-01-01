@@ -110,6 +110,12 @@ export function initSessionModeForm() {
     return parts.length ? parts.join(' · ') : 'все темы';
   };
 
+  const showDuration = (value) => {
+    if (!previewTime) return;
+    previewTime.textContent = value;
+    previewTime.closest('.preview-metric').hidden = !value;
+  };
+
   const updatePreview = () => {
     // Строка действующего отбора живёт в блоке «Что попадёт» рядом с самим
     // отбором, а не в полосе запуска: она описывает НАБОР, а полоса — сессию.
@@ -130,23 +136,18 @@ export function initSessionModeForm() {
     const pool = Number.parseInt(preview.getAttribute('data-pool-total') || '', 10);
     if (pool === 0) {
       if (previewCount) previewCount.textContent = 'нет вопросов по этим условиям';
-      if (previewTime) previewTime.textContent = '';
+      showDuration('');
       return;
     }
     if (selectedMode()?.dataset.unlimited === 'true') {
-      // Формулировки короткие сознательно: предпросмотр переехал в закреплённую
-      // строку запуска, и его высота теперь вычитается из видимой части
-      // конструктора. Прежние «Без ограничения по числу» и «сессия идёт, пока не
-      // остановишь» не вставали в один ряд с двумя другими метриками и кнопкой —
-      // строка ломалась на два ряда и накрывала собой чипы фильтров.
       if (previewCount) previewCount.textContent = 'без ограничения';
-      if (previewTime) previewTime.textContent = 'пока не остановишь';
+      showDuration('');
       return;
     }
-    const requested = countInput ? (Number.parseInt(countInput.value || '', 10) || 0) : 0;
-    if (!Number.isFinite(requested) || requested < 1 || requested > 200) {
-      if (previewCount) previewCount.textContent = 'укажи от 1 до 200 вопросов';
-      if (previewTime) previewTime.textContent = '';
+    const requested = countInput?.valueAsNumber;
+    if (!Number.isInteger(requested) || requested < 1 || requested > 200) {
+      if (previewCount) previewCount.textContent = 'укажи целое число от 1 до 200';
+      showDuration('');
       return;
     }
     const n = Number.isFinite(pool) ? Math.min(requested, pool) : requested;
@@ -157,9 +158,7 @@ export function initSessionModeForm() {
       if (n < requested) label += ' · весь доступный набор';
       previewCount.textContent = label;
     }
-    if (previewTime) {
-      previewTime.textContent = '≈ ' + mins + ' ' + pluralRu(mins, 'минута', 'минуты', 'минут');
-    }
+    showDuration('≈ ' + mins + ' ' + pluralRu(mins, 'минута', 'минуты', 'минут'));
   };
 
   const sync = () => {

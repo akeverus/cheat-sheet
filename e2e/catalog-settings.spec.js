@@ -121,3 +121,25 @@ for (const javaScriptEnabled of [true, false]) {
     });
   });
 }
+
+test('у запуска есть оценка времени только для допустимого количества вопросов', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/train?mode=TRAINING');
+  const preview = page.locator('#session-preview');
+  const duration = preview.locator('.preview-metric').filter({ has: page.locator('[data-preview-time]') });
+  await expect(preview).toContainText('без ограничения');
+  await expect(duration).toBeHidden();
+  await page.locator('.mode-card').filter({ has: page.locator('[value="STUDY"]') }).click();
+  const count = page.locator('#session-count-field input');
+  await count.fill('20');
+  await expect(duration).toBeVisible();
+  await expect(duration).toContainText('≈ 15 минут');
+  for (const value of ['0', '1.5', '201', '']) {
+    await count.fill(value);
+    await expect(duration).toBeHidden();
+    await expect(preview).toContainText('целое число');
+  }
+  await count.fill('4');
+  await expect(duration).toBeVisible();
+  await expect(duration).toContainText('≈ 3 минуты');
+});
