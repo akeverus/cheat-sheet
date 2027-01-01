@@ -6,6 +6,7 @@
   "scripts": {
     "test": "playwright test",
     "test:keyboard": "playwright test keyboard-quiz.spec.js",
+    "ui:walk": "node scripts/ui-walk.cjs",
     "test:visual": "playwright test visual-matrix.spec.js",
     "test:visual-golden": "VISUAL_GOLDEN=1 playwright test visual-matrix.spec.js",
     "test:visual-update": "VISUAL_GOLDEN=1 playwright test visual-matrix.spec.js --update-snapshots"
