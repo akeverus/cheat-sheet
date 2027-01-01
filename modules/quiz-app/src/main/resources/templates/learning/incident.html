@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="ru" xmlns:th="http://www.thymeleaf.org" th:replace="~{learning/layout :: page(${incident.title}, ~{::section})}">
-<section th:with="step=${attempt.step()},url=@{/learning/incidents/{id}(id=${incident.id})}">
+<section class="investigation" th:with="step=${attempt.step()},url=@{/learning/incidents/{id}(id=${incident.id})}">
     <nav class="lesson-actions" aria-label="Переходы из расследования">
         <a href="/learning/incidents">Все инциденты</a>
         <a th:if="${step < 5}" th:href="@{/learning/interview/{id}(id=${incident.id})}">К интервью</a>
@@ -11,7 +11,12 @@
         <p th:text="${incident.situation}"></p>
     </header>
 
-    <h2 id="current-step" tabindex="-1" th:text="|Шаг ${step} из 5 · ${attempt.label()}|"></h2>
+    <h2 id="current-step" tabindex="-1">
+        <span th:text="|Шаг ${step} из 5 · ${attempt.label()}|"></span>
+        <span class="case-track" aria-hidden="true">
+            <span th:each="i : ${#numbers.sequence(1,5)}" th:classappend="${i <= step} ? 'reached'"></span>
+        </span>
+    </h2>
     <form th:if="${step == 1}" method="post" th:action="${url}">
         <input type="hidden" name="token" th:value="${attempt.token}">
         <fieldset>
