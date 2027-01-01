@@ -75,6 +75,7 @@ html[data-design] .topics-page .catalog-group a:target {
   text-decoration-thickness: 2px;
   background-color: var(--color-bg-tertiary);
 }
+html[data-design] .topics-page .catalog-help summary { min-height: 44px; }
 html[data-design] .topics-page .catalog-help {
   margin-top: var(--space-4);
   color: var(--color-text-secondary);
@@ -232,6 +233,8 @@ html[data-design] .topics-page .catalog-group-lead {
 /* Полоса освоения. Нативный <progress> без системного вида: дальше его рисуют
    псевдоэлементы движков — `-webkit-` (Chromium и WebKit) и `-moz-`. Высота 8px =
    тот же целочисленный шаг, что у пиксельной графики и у шкалы уровня. */
+html[data-design] .topics-page .catalog-start { display: none; }
+
 html[data-design] .topics-page .catalog-meter {
   appearance: none;
   -webkit-appearance: none;
@@ -421,6 +424,22 @@ html[data-design] .topics-page .catalog-group .table-scroll {
     gap: var(--space-2) var(--space-3);
     padding-inline: 0 var(--space-1);
   }
+  /* В свёрнутом разделе без попыток достаточно объёма. При раскрытии
+     возвращаем шкалу и все четыре счётчика. */
+  html[data-design] .topics-page .catalog-group:not([open]) .catalog-start {
+    display: block;
+    grid-column: -2;
+    color: var(--color-text-primary);
+    font-size: var(--font-size-sm);
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+  html[data-design] .topics-page .catalog-group:not([open]) .catalog-group-summary:has(.catalog-start) {
+    padding-block: var(--space-3);
+  }
+  html[data-design] .topics-page .catalog-group:not([open]) .catalog-group-summary:has(.catalog-start)
+    :is(.catalog-meter, .catalog-group-kpi) { display: none; }
+
   /* Полоса не исчезает вместе с колонками: доля освоенного нужна и на телефоне.
      Она встаёт своей строкой под именем раздела и меряет ту же ширину. */
   html[data-design] .topics-page .catalog-meter {
@@ -505,7 +524,12 @@ html[data-design] .topics-page .catalog-group .table-scroll {
   gap: 0 var(--space-4);
   font-size: var(--font-size-sm);
 }
-.catalog-refine a, html[data-design] .topics-page .filter-bar-reset {
+.catalog-recovery {
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+.catalog-refine a:not(.btn), html[data-design] .topics-page .filter-bar-reset {
   display: inline-block;
   min-block-size: 44px;
   padding-block: .65rem;
@@ -537,7 +561,21 @@ html[data-design] .topics-page.filtered .catalog-table tbody th {
   font-family: var(--font-family-display);
   font-size: var(--font-size-heading-card);
 }
-html[data-design] .topics-page.filtered .catalog-group-action { padding: var(--space-1) 0; }
+html[data-design] .topics-page.filtered .catalog-group-action { padding: 0; }
+@container topics (max-width: 56.249rem) {
+  html[data-design] .topics-page.filtered .catalog-group-summary {
+    min-height: 44px;
+    padding-block: var(--space-2) var(--space-1);
+  }
+  html[data-design] .topics-page.filtered .catalog-table tbody tr {
+    padding-block: 0 var(--space-2);
+    row-gap: 0;
+  }
+  html[data-design] .topics-page.filtered .catalog-table tbody tr:last-child {
+    padding-bottom: 0;
+    border-bottom: 0;
+  }
+}
 @container topics (min-width: 56.25rem) {
   html[data-design] .topics-page.filtered .catalog-table thead th:first-child { padding-inline-start: 0; }
   html[data-design] .topics-page.filtered .catalog-table :is(th, td) { padding-block: var(--space-2); }

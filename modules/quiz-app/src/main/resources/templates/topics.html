@@ -9,7 +9,8 @@
     <div class="shell-main">
         <th:block th:replace="~{fragments/shell-head :: shell-head}"></th:block>
 
-<main id="main-content" class="ed-page page-canvas" tabindex="-1">
+<main id="main-content" class="ed-page page-canvas" tabindex="-1"
+      th:with="combined=${catalogState != 'all' and !#strings.isEmpty(catalogQuery)}">
 
 <div class="page-head">
     <div class="page-head-title">
@@ -54,10 +55,6 @@
             </div>
         </form>
     </div>
-    <nav class="catalog-refine" aria-label="Изменить отбор" th:if="${catalogState != 'all' and !#strings.isEmpty(catalogQuery)}">
-        <a th:href="@{/topics(state=${catalogState})}">Убрать «<span th:text="${catalogQuery}"></span>»</a>
-        <a th:href="@{/topics(q=${catalogQuery})}">Искать во всех темах</a>
-    </nav>
 </div>
 
 <!--/* Пустое состояние банка — общий компонент (FRD-059…062), а не своя карточка.
@@ -90,13 +87,22 @@
 <div th:if="${#lists.isEmpty(catalogSections)}" class="empty-state" data-empty-bg="card">
     <svg class="ui-illus ui-illus-lg empty-state-illus" aria-hidden="true"><use href="#state-search"></use></svg>
     <h2 class="empty-state-title">Ничего не нашлось</h2>
-    <p class="empty-state-text" th:if="${!#strings.isEmpty(catalogQuery)}">
-        Попробуй часть названия. Например, <a th:href="@{/topics(q='graph')}">graph</a> найдёт GraphQL.
+    <p class="empty-state-text" th:if="${combined}">
+        Оставь только запрос или только состояние темы.
+    </p>
+    <p class="empty-state-text" th:if="${!combined and !#strings.isEmpty(catalogQuery)}">
+        Введи часть названия темы. Например, <a th:href="@{/topics(q='graph')}">graph</a>.
     </p>
     <p class="empty-state-text" th:if="${#strings.isEmpty(catalogQuery)}">Тем с таким состоянием пока нет. Выбери другое состояние или открой весь каталог.</p>
-
-    <p class="empty-state-actions"><a class="btn secondary-btn" th:href="@{/topics}">Показать все темы</a></p>
+    <p class="empty-state-actions" th:unless="${combined}"><a class="btn secondary-btn" th:href="@{/topics}">Показать все темы</a></p>
 </div>
+
+<nav class="catalog-refine" aria-label="Изменить отбор" th:if="${combined}"
+     th:classappend="${#lists.isEmpty(catalogSections)} ? 'catalog-recovery'">
+    <a th:href="@{/topics(q=${catalogQuery})}"
+       th:class="${#lists.isEmpty(catalogSections)} ? 'btn secondary-btn'">Искать во всех темах</a>
+    <a th:href="@{/topics(state=${catalogState})}">Убрать «<span th:text="${catalogQuery}"></span>»</a>
+</nav>
 
 <!--/* РАЗДЕЛ — РАСКРЫТИЕ, А НЕ РАЗВЁРНУТАЯ ТАБЛИЦА. Каталог из 319 тем десятью
      полными таблицами занимал 18.8 экрана прокрутки на 1512×982: до нижних
@@ -147,6 +153,10 @@
             <h2 class="catalog-group-title" th:text="${section.group.title}">Раздел</h2>
             <span class="muted catalog-group-lead" th:text="${section.group.description}"
                   th:title="${section.group.description}">Описание раздела</span>
+            <span class="catalog-start" th:if="${!catalogFilterActive and section.attemptedCount() == 0 and count == 0 and section.repeatCount() == 0}"
+                  th:with="topics=${#lists.size(section.topics)}, questions=${section.questionCount()}"
+                  th:text="${topics + ' ' + @plural.pick(topics, 'тема', 'темы', 'тем')
+                          + ' · ' + questions + ' ' + @plural.pick(questions, 'вопрос', 'вопроса', 'вопросов')}"></span>
         </span>
         <!--/* ЧИСЛА РАЗДЕЛА — КОЛОНКАМИ, А НЕ СТРОКОЙ. Раньше здесь стояла одна
              бегущая строка «20 тем · 626 вопросов · 10 освоено · 107 к повторению»,
@@ -258,7 +268,9 @@
     <p class="catalog-group-action">
         <a class="btn secondary-btn" th:href="@{/train(group=${section.group.id},catalogState=${catalogState},catalogQuery=${catalogQuery})}"
            th:id="|group-${section.group.id}|"
-           th:text="'Весь раздел «' + ${section.group.title} + '»'">Весь раздел</a>
+           th:with="size=${section.group.topicCount}, label=${'Весь раздел · ' + size + ' ' + @plural.pick(size, 'тема', 'темы', 'тем')}"
+           th:attr="aria-label=${catalogFilterActive ? label + ' «' + section.group.title + '»' : null}"
+           th:text="${catalogFilterActive ? label : 'Весь раздел «' + section.group.title + '»'}">Весь раздел</a>
     </p>
 </details>
 
