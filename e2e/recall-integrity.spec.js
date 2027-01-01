@@ -182,6 +182,7 @@ test('code input keeps native Tab exit, line numbers and editor shortcuts', asyn
 
 test('help keeps report dialog focus and matches recall phase', async ({ page }) => {
   await start(page, 'FLASHCARD');
+  await expect(page.locator('.kbd-help-overlay')).toBeAttached();
   await page.keyboard.press('?');
   await expect(page.locator('.kbd-help-overlay')).toBeVisible();
   await expect(page.locator('.kbd-help-list')).toContainText('Раскрыть ответ');
@@ -279,6 +280,11 @@ test('pause honors a pinned question and resume restores the unsent recall draft
   await page.locator('form[action="/resume"] button[type="submit"]').click();
   await expect(page.locator('.focus-question')).toHaveText(originalText);
   await expect(page.locator('#typed-answer')).toHaveValue(draft);
+  const resumeDraft = page.getByRole('link', { name: 'Продолжить черновик' });
+  await resumeDraft.press('Enter');
+  await expect(page.locator('#typed-answer')).toBeFocused();
+  await page.locator('#typed-answer').clear();
+  await expect(resumeDraft).toBeHidden();
 });
 
 test('экзамен подтверждает выбор, разбор каждого варианта появляется в итогах', async ({page}) => {
@@ -317,6 +323,8 @@ test('экзамен подтверждает выбор, разбор кажд�
   await page.locator('.focus-session-more-summary').click();
   await page.locator('.rail-finish-btn').click();
   await page.locator('[data-prompt-ok]').click();
+  await expect(page.locator('main#main-content')).toBeFocused();
+  await expect(page.getByRole('heading', {name: 'Итоги сессии', exact: true})).toBeInViewport();
   await expect(page.locator('#summary-attempt-1')).toBeVisible();
   await expect(page.locator('#summary-attempt-1 .summary-reason')).toHaveCount(4);
   await expect(page.locator('#summary-attempt-1 .summary-rule')).toHaveCount(1);

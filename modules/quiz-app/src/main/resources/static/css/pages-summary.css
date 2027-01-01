@@ -222,6 +222,29 @@ html[data-design] .summary-page .summary-extras .rank-block { max-width: var(--m
   }
 }
 
+/* Кольцо остаётся рядом со счётом, длинный вывод занимает всю строку. */
+html[data-design] .summary-page .summary-hero:has(.summary-rule) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-2) var(--space-4);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+html[data-design] .summary-page .summary-hero-body:has(.summary-rule) { display: contents; }
+html[data-design] .summary-page .summary-hero:has(.summary-rule) .score-ring {
+  grid-row: 1 / 3;
+  --score-ring-size: clamp(88px, 24vw, 120px);
+}
+html[data-design] .summary-page .summary-hero:has(.summary-rule) .summary-score-value {
+  font-size: min(var(--font-size-xl), calc(var(--score-ring-clear) * .3));
+}
+html[data-design] .summary-page .summary-hero-body > .summary-rule,
+html[data-design] .summary-page .summary-hero-body > .summary-rule ~ * { grid-column: 1 / -1; }
+html[data-design] .summary-page .summary-hero-body > .summary-rule {
+  border-color: var(--color-accent-primary);
+  margin-bottom: 0;
+}
+
 /* Гасим градиент-текст из старого CSS, цвет даём через .text-* */
 html[data-design] .summary-page .summary-score-value {
   font-family: var(--font-family-display);
@@ -365,7 +388,7 @@ html[data-design] .summary-page .summary-mistake-meta { display: block; font-fam
    задаёт ранг (bold), а `--shadow-sm` спорила с pixel-контуром в том же
    `box-shadow` и проигрывала ему — до экрана эта тень не доезжала ни разу. */
 html[data-design] .summary-page .summary-actions .btn.next-btn:first-of-type {
-  min-width: 12rem;
+  min-width: min(100%, 12rem);
 }
 /* Отличие вторичной кнопки от главной — краска ранга, а не полупрозрачность.
    `opacity: 0.92` гасила и текст, и контур разом (контраст падал у обоих), а вес

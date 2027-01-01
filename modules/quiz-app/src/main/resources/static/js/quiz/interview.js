@@ -661,6 +661,13 @@ export function initInterviewForm() {
       if (retry && !deferred && !data.session) postAnswerZone.appendChild(retry.content.cloneNode(true));
       if (trainingActions) trainingActions.classList.add('is-answered');
     }
+    if (controlsSlot && feedbackDiv.querySelector('.feedback-panel')) {
+      const back = document.createElement('a');
+      back.href = '#next-question';
+      back.className = 'feedback-return';
+      back.textContent = '↑ К продолжению';
+      feedbackDiv.append(back);
+    }
     setInteractionBusy(false);
     // ПРОКРУТКА ЦЕЛИТСЯ В ВЕРХ РАЗБОРА, А НЕ «КУДА ПОЛУЧИТСЯ». Раньше её делал сам
     // `focus()`, и точка остановки зависела от движка и высоты панели: замер WebKit

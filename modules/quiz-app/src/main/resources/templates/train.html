@@ -36,7 +36,7 @@
                th:href="@{/topics(q=${query},state=${state},section=${section})} + '#' + ${#uris.escapeFragmentId(target)}">Вернуться к темам</a>
             <th:block th:unless="${fromCatalog}">
                 <a th:if="${param.important != null and param.important[0] == 'true'}" href="/bookmarks">Вернуться к закладкам</a>
-                <span th:unless="${param.important != null and param.important[0] == 'true'}">Сессию можно поставить на паузу.</span>
+                <span th:unless="${param.important != null and param.important[0] == 'true'}">Выбери материал и способ ответа.</span>
             </th:block>
         </p>
     </div>

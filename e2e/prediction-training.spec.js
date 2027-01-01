@@ -4,7 +4,7 @@ const path = require('node:path');
 
 const resources = path.resolve(__dirname, '../modules/quiz-app/src/main/resources');
 const template = fs.readFileSync(path.join(resources, 'templates/focus-training.html'), 'utf8');
-const panel = template.match(/<div class="prediction-mode"[\s\S]*?<\/div>/)[0];
+const panel = template.match(/<div class="prediction-mode"[\s\S]*?id="prediction-reveal"[\s\S]*?<\/button>\s*<\/div>/)[0];
 const css = ['tokens', 'base', 'shell', 'components-controls', 'components-answer', 'components-prose'];
 
 function question(kind) {

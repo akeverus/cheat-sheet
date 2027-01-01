@@ -89,6 +89,9 @@ test('a saved answer counts once and the comparison uses only original options',
   const track = page.locator('.session-progress-track');
   await expect(track).toHaveAttribute('aria-valuenow', '1');
   await expect(track).toHaveJSProperty('position', 0.25);
+  await page.getByRole('link', { name: 'К продолжению' }).press('Enter');
+  await expect(page.locator('#next-question')).toBeFocused();
+  await expect(page.locator('#next-question')).toBeInViewport();
 });
 
 async function checkTail(page) {

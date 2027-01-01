@@ -54,7 +54,8 @@ export function initCycleFocusHandoff() {
     const specific = document.querySelector('[autofocus]');
     if (!specific) {
       const main = document.getElementById('main-content');
-      if (main) main.focus();
+      // WebKit может прокрутить длинные итоги при фокусировке всего блока.
+      if (main) main.focus({ preventScroll: true });
     }
   }
 

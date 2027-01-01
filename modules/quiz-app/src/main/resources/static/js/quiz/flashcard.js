@@ -37,10 +37,13 @@ export function initRecallTypedEcho() {
   if (typedForm) {
     const field = typedForm.querySelector('textarea[name="typedAnswer"]');
     if (!field) return;
+    const resume = document.getElementById('resume-draft');
     if (saved && !field.value) field.value = saved;
+    if (resume) resume.hidden = !saved || field.value !== saved;
     const warning = typedForm.querySelector('#recall-draft-warning');
     if (warning) warning.hidden = saved !== null;
     const save = () => {
+      if (resume) resume.hidden = true;
       const stored = saveRecallDraft(key, field.value);
       if (warning) warning.hidden = stored;
     };

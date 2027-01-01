@@ -131,6 +131,37 @@ html[data-design] .focus-page .pre-answer-confidence input {
     scroll-margin-block: 1rem calc(var(--mobile-nav-height) + 1rem);
   }
 }
+html[data-design] .focus-page #resume-draft:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: fit-content;
+  max-width: 100%;
+  margin-bottom: var(--space-3);
+  min-height: 44px;
+  padding-inline: var(--space-3);
+  background: var(--color-accent-wash);
+  color: var(--color-accent-strong);
+  border-radius: var(--border-radius-sm);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+html[data-design] .focus-page #typed-answer:target {
+  scroll-margin-block-start: 4rem;
+}
+html[data-design] .focus-page .feedback-return {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 44px;
+  margin-block-start: var(--space-3);
+  font-weight: var(--font-weight-semibold);
+  overflow-wrap: anywhere;
+}
+html[data-design] .focus-page #next-question:target { scroll-margin-block-start: 6rem; }
 html[data-design] .focus-page .prediction-mode {
   display: grid;
   justify-items: start;
@@ -1439,6 +1470,17 @@ html[data-design] .focus-page .empty-state { width: min(100%, var(--focus-measur
    позиции страницы (live 375×812: пересечение 73px). Главное действие остаётся
    полноширинным и достижимым в естественном конце формы; нижний nav получает
    собственный клиренс, поэтому ни кнопка, ни вариант не живут под оверлеем. */
+@media (max-width: 900px) {
+  html[data-design] .focus-page form.typed-answer-input .flashcard-reveal-btn {
+    position: static;
+    width: 100%;
+    margin-top: var(--space-3);
+  }
+  html[data-design] .focus-page form.typed-answer-input { padding-bottom: 0; }
+  html[data-design] .focus-page:has(form.typed-answer-input) .focus-training {
+    padding-bottom: calc(var(--mobile-nav-height) + var(--space-5) + env(safe-area-inset-bottom, 0px));
+  }
+}
 @media (max-width: 600px) {
   html[data-design] .focus-page #interview-form
       [data-ui-fragment="training-actions"]:not(.is-answered) .action-footer {

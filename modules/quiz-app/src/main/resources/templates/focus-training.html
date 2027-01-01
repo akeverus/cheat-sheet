@@ -275,6 +275,11 @@
              Тема первой: в TRAINING/марафоне вопросы идут вперемешку по 320 темам,
              и «из какой области» — первое, что нужно знать, чтобы понять вопрос.
              Серверный рендер, работает без JS; скрыта, если topic пуст. */-->
+        <a th:if="${sessionRecallMode and !flashcardRevealed and typedInputMode}"
+           id="resume-draft" href="#typed-answer" hidden>
+            <svg class="ui-icon" aria-hidden="true"><use href="#mode-typed"/></svg>
+            Продолжить черновик
+        </a>
         <div class="focus-topbar">
             <div class="question-zone-head"
                  th:with="diff=${current.question.difficulty()}">
@@ -777,7 +782,7 @@
                         <textarea id="prediction-text" rows="3" maxlength="2000" autocomplete="off"
                                   aria-describedby="prediction-privacy"></textarea>
                     </div>
-                    <p class="muted tiny" id="prediction-privacy">Можно оставить пустым. Текст останется на этой странице до её обновления. После проверки сравни его с верным ответом.</p>
+                    <p class="muted tiny" id="prediction-privacy">Прогноз необязателен. После проверки сравни его с ответом. При паузе, уходе со страницы или обновлении текст исчезнет.</p>
                 </section>
                 <button type="button" class="primary-btn" id="prediction-reveal"
                         aria-controls="interview-options" hidden>Показать варианты</button>
