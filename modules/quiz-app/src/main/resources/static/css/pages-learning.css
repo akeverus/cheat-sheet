@@ -260,3 +260,51 @@
   }
   .practice-skill .lesson-steps { margin-block-start: 0; }
 }
+
+@layer pages {
+  .practice-index { container-type: inline-size; }
+  .practice-plan {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1.5fr;
+    list-style: none;
+    padding: 0;
+    gap: .75rem;
+    margin-block: 1rem;
+    font-size: .875rem;
+    line-height: 1.35;
+    color: var(--color-text-secondary);
+  }
+  .practice-plan b {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    font: 600 1rem var(--font-family-mono);
+    color: var(--color-accent-strong);
+    margin-bottom: .25rem;
+  }
+  .practice-plan b::after { content: ""; flex: 1; border-top: 1px solid var(--color-control-border); }
+  .practice-plan li:last-child b::after { border-top-style: dashed; }
+  .lesson .practice-index .lesson-actions { gap: .25rem 1rem; }
+  .lesson .practice-index .lesson-actions > a:not(.btn) {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    font-size: .9375rem;
+  }
+  .lesson .practice-index .lesson-actions button {
+    border: none;
+    background: transparent;
+    padding-inline: 0;
+    text-decoration: underline;
+    text-underline-offset: .2em;
+    color: var(--color-text-secondary);
+    font-size: .9375rem;
+  }
+  @container (max-width: 36rem) {
+    .lesson .practice-index .lesson-actions .primary-btn { width: 100%; font-size: 1rem; }
+  }
+  @container (max-width: 20rem) {
+    .practice-plan { grid-template-columns: minmax(0, 1fr); gap: .25rem; }
+    .practice-plan li { display: flex; gap: .75rem; }
+  }
+}

@@ -3,7 +3,11 @@
 <section class="practice-index">
     <span class="eyebrow">Самостоятельная работа</span>
     <h1>Практика навыков</h1>
-    <p>Примени правило в изменённых условиях. Через неделю реши новую задачу.</p>
+    <ol class="practice-plan" aria-label="Как устроена практика">
+        <li><b>A</b> Первый ответ</li>
+        <li><b>B</b> Новое условие</li>
+        <li><b>C</b> Задача через неделю после B</li>
+    </ol>
     <article class="lesson-callout" th:if="${step != null}" th:with="skill=${step.path.skill}">
         <span class="eyebrow" th:text="|Следующий шаг · ${skill.name}|"></span>
         <h2 th:text="${skill.goal}"></h2>
