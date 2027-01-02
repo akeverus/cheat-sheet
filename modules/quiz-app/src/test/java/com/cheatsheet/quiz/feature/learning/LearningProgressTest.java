@@ -49,6 +49,8 @@ class LearningProgressTest {
         var c = exercise(KAFKA, "C", DUE + 2, DUE + 3, false, null, null);
         var pending = path(KAFKA, null, b, c, DUE - 1);
         var waiting = LearningProgress.calculate(List.of(pending), List.of()).skills().get(0);
+        assertThat(waiting.steps()).extracting(Step::hasReview).containsExactly(false, true, false);
+        assertThat(delayed(c, END).skills().get(0).steps().get(2).hasReview()).isTrue();
         assertThat(waiting.steps().get(1)).isEqualTo(new Step("B", "Верно, с подсказкой", StepState.CORRECT));
         assertThat(waiting.steps().get(2)).isEqualTo(new Step("C", "Откроется " + pending.dueDate(), StepState.WAITING));
         assertThat(delayed(c, DUE).skills().get(0).steps().get(2)).isEqualTo(new Step("C", "Можно решать", StepState.OPEN));

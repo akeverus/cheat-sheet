@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="ru" xmlns:th="http://www.thymeleaf.org" th:replace="~{learning/layout :: page(${scenario.title}, ~{::section})}">
-<section th:with="index=${round.notes.size()}, responding=${index < scenario.prompts.size()}">
+<section class="oral-case" th:with="index=${round.notes.size()}, responding=${index < scenario.prompts.size()}">
     <a th:href="@{/learning/interview}">Все сценарии интервью</a>
     <header>
         <span class="eyebrow" th:text="${'Интервью · ' + scenario.topic}"></span>
@@ -10,7 +10,12 @@
         <p class="lesson-callout" role="status" th:if="${notice == 'stale'}">Старая форма уже недействительна. Показан текущий шаг.</p>
         <p class="lesson-callout" role="alert" th:if="${notice == 'invalid'}">Шаг не сохранён. Проверь отметки и длину заметки.</p>
         <p class="lesson-callout" role="status" th:if="${notice == 'saved'}">Черновик сохранён до конца сессии.</p>
-        <span class="eyebrow" th:text="${'Шаг ' + (round.finished() ? 5 : index + 1) + ' из 5'}"></span>
+        <div class="oral-position" th:with="step=${round.finished() ? 5 : index + 1}">
+            <span th:text="|Шаг ${step} из 5|"></span>
+            <span class="case-track" aria-hidden="true">
+                <span th:each="i : ${#numbers.sequence(1,5)}" th:classappend="${i <= step} ? 'reached'"></span>
+            </span>
+        </div>
         <h2 th:switch="${round.finished() ? 4 : index}">
             <span th:case="0">Твоё решение</span>
             <span th:case="1">Уточняющий вопрос</span>
@@ -30,8 +35,9 @@
     <form th:unless="${round.finished()}" method="post" th:action="@{/learning/interview/{id}(id=${scenario.id})}" autocomplete="off">
         <input type="hidden" name="token" th:value="${round.token}">
         <th:block th:if="${responding}" th:with="prompt=${scenario.prompts[index]}">
-            <p th:text="${prompt.context}"></p>
             <p class="lesson-callout"><strong th:text="${prompt.question}"></strong></p>
+            <a th:unless="${#strings.isEmpty(round.draft)}" href="#interview-note">К своему черновику</a>
+            <p class="interview-context" th:text="${prompt.context}"></p>
             <div class="field">
                 <label for="interview-note">Ответь вслух или запиши основные мысли</label>
                 <textarea name="note" id="interview-note" rows="4" th:maxlength="${maxNoteLength}" th:text="${round.draft}"

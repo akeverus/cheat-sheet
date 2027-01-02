@@ -61,6 +61,10 @@ public record LearningProgress(Ratio coverage, Ratio initial, Ratio repeat, Conf
     public enum StepState { EMPTY, OPEN, WAITING, CORRECT, WRONG }
 
     public record Step(String stage, String label, StepState state) {
+        public boolean hasReview() {
+            return ("B".equals(stage) || "C".equals(stage)) && (state == StepState.CORRECT || state == StepState.WRONG);
+        }
+
         static Step graded(String stage, String label, boolean correct) {
             return new Step(stage, label, correct ? StepState.CORRECT : StepState.WRONG);
         }

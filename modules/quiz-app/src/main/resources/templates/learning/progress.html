@@ -96,7 +96,7 @@
         <div class="skill-history" tabindex="-1" th:id="|skill-${skill.id}|" role="group" th:attr="aria-labelledby=|skill-title-${skill.id}|">
             <div class="history-step" th:each="step : ${skill.steps}" th:attr="data-state=${step.state}">
                 <span th:text="|${step.stage} · ${step.label}|"></span>
-                <a th:if="${step.stage != 'A' and (step.state.name() == 'WRONG' or step.state.name() == 'CORRECT')}"
+                <a th:if="${step.hasReview()}"
                    th:href="@{/learning/{id}/{stage}(id=${skill.id},stage=${step.stage})}"
                    th:text="|Разбор ${step.stage}|" th:attr="aria-label=|Разбор ${step.stage} по навыку ${skill.name}|"></a>
             </div>

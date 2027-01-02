@@ -1,6 +1,6 @@
 title=Собрать сессию — Подготовка к собеседованию
 bodyClass=settings-page train-page
-navLabels=Основная навигация|Мобильная навигация
+navLabels=Основная навигация|Быстрый переход к настройке|Мобильная навигация
 hasTablist=false
 hasSessionPanel=false
 hasSidebarToggle=false

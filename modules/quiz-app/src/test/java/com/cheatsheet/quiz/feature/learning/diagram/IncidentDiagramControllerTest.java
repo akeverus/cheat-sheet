@@ -158,6 +158,8 @@ class IncidentDiagramControllerTest {
                         .isNotBlank().isEqualTo(page.select("figcaption").text());
                 assertThat(page.select("a[rel=next]").attr("href"))
                         .isEqualTo(step == total ? "" : link(path, step + 1, changed));
+                assertThat(page.select(".sequence-continue a.btn").attr("href"))
+                        .isEqualTo(step == total ? "" : link(path, step + 1, changed));
                 assertThat(page.select("a[rel=prev]").attr("href"))
                         .isEqualTo(step == 1 ? "" : link(path, step - 1, changed));
                 assertThat(page.select(".sequence-reset").attr("href")).isEqualTo(path + "#diagram-frame");

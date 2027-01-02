@@ -49,7 +49,7 @@
     flex: 1;
     height: .6rem;
     border: 1px solid var(--color-control-border);
-    border-radius: .125rem;
+    border-radius: var(--border-radius-xs);
   }
   .skill-segments .covered { background: var(--color-accent-primary); border-color: var(--color-accent-primary); }
   .skill-stop b { font-family: var(--font-family-mono); }
@@ -298,7 +298,7 @@
   .practice-plan b::after { content: ""; flex: 1; border-top: 1px solid var(--color-control-border); }
   .practice-plan li:last-child b::after { border-top-style: dashed; }
   .lesson .practice-index .lesson-actions { gap: .25rem 1rem; }
-  .lesson .practice-index .lesson-actions > a:not(.btn) {
+  .lesson .practice-index .lesson-actions > a[href="#skills"] {
     display: flex;
     align-items: center;
     min-height: 44px;
@@ -314,7 +314,7 @@
     font-size: .9375rem;
   }
   @container (max-width: 36rem) {
-    .lesson .practice-index .lesson-actions .primary-btn { width: 100%; font-size: 1rem; }
+    .lesson .practice-index .lesson-actions .primary-btn { width: 100%; }
   }
   @container (max-width: 20rem) {
     .practice-plan { grid-template-columns: minmax(0, 1fr); gap: .25rem; }
@@ -346,7 +346,7 @@
   .lesson .investigation > header { margin-block: .5rem; }
   .lesson .investigation > header p { margin-block: .625rem; font-size: 1rem; line-height: 1.55; }
   .investigation > .lesson-actions a { display: inline-flex; min-height: 44px; align-items: center; font-size: 1rem; }
-  .lesson .investigation #current-step {
+  .lesson .investigation #current-step, .oral-position {
     display: flex;
     flex-wrap: wrap;
     gap: .625rem 1rem;
@@ -356,7 +356,7 @@
     scroll-margin-block-start: 5.5rem;
   }
   .case-track { display: flex; gap: .25rem; flex: 1 1 7rem; }
-  .case-track span { flex: 1; height: .375rem; border-radius: .125rem; border: 1px solid var(--color-control-border); }
+  .case-track span { flex: 1; height: .375rem; border-radius: var(--border-radius-xs); border: 1px solid var(--color-control-border); }
   .case-track .reached { border-color: currentColor; background: currentColor; }
   .lesson .investigation fieldset { margin-block: .625rem; padding-block-start: 0; border: none; }
   .lesson .investigation .lesson-option {
@@ -489,4 +489,18 @@
   }
   .lesson .forecast-pair .lesson-option + .lesson-option { margin-block-start: .375rem; }
   .lesson .lesson-option:focus-within { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; }
+}
+
+@layer pages {
+  .lesson:has(> .oral-case) { padding-block-start: 0; }
+  .oral-case > a, .oral-case a[href="#interview-note"] {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    font-size: 1rem;
+  }
+  .lesson .oral-case > header { margin-block: .5rem 1rem; }
+  .lesson .oral-case h2, .lesson .oral-case .lesson-callout { margin-block: .625rem; }
+  .lesson .oral-case .interview-context { font-size: 1rem; line-height: 1.55; }
+  .oral-case :is(#interview-step, #interview-note) { scroll-margin-block-start: 5.5rem; }
 }

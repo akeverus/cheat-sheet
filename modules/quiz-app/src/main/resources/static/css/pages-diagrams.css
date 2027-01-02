@@ -336,3 +336,48 @@
     html[data-design] .learning-page:has(.incident-diagram) .mobile-nav { position: static; }
   }
 }
+
+@layer pages {
+  .sequence-continue { margin-block-start: 1rem; }
+  .sequence-continue a { display: inline-flex; align-items: center; min-height: 44px; }
+  .time-key {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .375rem 1rem;
+    margin-block: .625rem;
+    font-size: .9375rem;
+  }
+  .time-key span { display: flex; align-items: center; gap: .5rem; }
+  .time-key span::before {
+    content: "";
+    flex: none;
+    width: 1.5rem;
+    height: .625rem;
+    color: var(--color-accent-strong);
+    background: currentColor;
+  }
+  .time-key .time-held::before { background: var(--color-text-secondary); }
+  .time-key .time-wait::before {
+    background: repeating-linear-gradient(135deg, currentColor 0 2px, transparent 2px 4px);
+  }
+  .time-key .time-limit::before { width: 3px; height: 1rem; background: currentColor; color: inherit; }
+  .time-lanes { display: none; }
+  @container (min-width: 19rem) {
+    .lane-order { display: none; }
+    .pool-time {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      align-items: center;
+      column-gap: .875rem;
+      margin-inline-start: 0;
+    }
+    .pool-time .time-scale { grid-column: 2; }
+    .pool-time .time-lanes {
+      display: grid;
+      color: var(--color-text-secondary);
+      font: 500 .8125rem/1rem var(--font-family-body);
+    }
+    .pool-time svg[height="46"] { height: 3rem; }
+  }
+}

@@ -51,6 +51,7 @@ class InterviewCaseControllerTest {
             for (var later : scenario.prompts().subList(step + 1, 3)) {
                 assertThat(html.text()).doesNotContain(later.question());
             }
+            assertThat(html.select(".case-track .reached")).hasSize(step + 1);
             assertThat(html.select("textarea")).hasSize(1);
             assertThat(html.select("input[name=covered]")).isEmpty();
             submit(url, token(html), "answer", "", "#interview-step");
@@ -84,6 +85,7 @@ class InterviewCaseControllerTest {
             assertThat(before.select("a[href^=/learning/incidents/], a[href^=/learning/diagrams/]")).isEmpty();
             submit(KAFKA, token(before), "save", "Черновик", "?saved#interview-step");
             var saved = page(KAFKA);
+            assertThat(saved.select("a[href=#interview-note]")).hasSize(1);
             submit(KAFKA, token(saved), "save-diagram", "x".repeat(2001), "?invalid");
             submit(KAFKA, token(saved), "save-elsewhere", "Другая заметка", "?invalid");
             assertThat(page(KAFKA).select("textarea").val()).isEqualTo("Черновик");
