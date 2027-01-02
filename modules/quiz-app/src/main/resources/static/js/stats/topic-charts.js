@@ -168,35 +168,25 @@ function showFallback(canvas, fallback, message, tableId) {
  * 1–3 темы: координатная плоскость на три бара — избыточная фигура. Показываем
  * карточки с progress bar, они читаются с одного взгляда.
  */
-function renderCompactCards(topics, canvases, fallbacks) {
-  // Числа доступны и в компактном представлении: раскрытие таблицы не должно быть пустым.
-  renderChartTable('topicProgressChartTable', 'Табличное представление прогресса по темам',
-    ['Тема', 'Охват %', 'Начато', 'Без попыток'], topics.map((t) => [
-      displayTopicName(t), Math.round(((t.seen || 0) / Math.max(1, t.total || 1)) * 100),
-      t.seen || 0, Math.max(0, (t.total || 0) - (t.seen || 0))]));
-  renderChartTable('topicAccuracyChartTable', 'Табличное представление точности по темам',
-    ['Тема', 'Точность %', 'Попыток'], topics.map((t) => {
-      const attempts = (t.correct || 0) + (t.wrong || 0);
-      return [displayTopicName(t), attempts ? Math.round(((t.correct || 0) * 100) / attempts) : '—', attempts];
-    }));
+function renderCompactCards(progressData, accuracyData, canvases, fallbacks) {
   canvases.forEach((canvas) => canvas?.classList.add('hidden'));
   fallbacks.forEach((fallback, index) => {
     if (!fallback) return;
     fallback.classList.remove('hidden');
-    const cards = topics.map((topic) => {
-      const attempts = topic.correct + topic.wrong;
+    const cards = (index === 0 ? progressData : accuracyData).map((topic) => {
       const count = index === 0 ? topic.seen : topic.correct;
-      const total = index === 0 ? topic.total : attempts;
+      const total = index === 0 ? topic.total : topic.attempts;
       const card = document.createElement('div');
       card.className = 'topic-compact-card';
       const name = document.createElement('span');
       name.className = 'topic-compact-name';
-      name.textContent = displayTopicName(topic);
+      name.textContent = topic.name;
       const detail = document.createElement('span');
-      detail.className = 'muted tiny';
+      detail.className = 'muted';
       card.append(name);
       if (total > 0) {
         const bar = document.createElement('progress');
+        bar.className = 'rank-bar';
         bar.setAttribute('aria-hidden', 'true');
         bar.max = total;
         bar.value = count;
@@ -219,6 +209,7 @@ function enrich(topics) {
     const seen = t.seen || 0;
     return {
       name: displayTopicName(t),
+      correct,
       seen,
       total: t.total || 1,
       attempts,
@@ -294,11 +285,6 @@ export function initTopicCharts() {
     return;
   }
 
-  if (progressCanvas && topics.length <= 3) {
-    renderCompactCards(topics, [progressCanvas, accuracyCanvas], [progressFallback, accuracyFallback]);
-    return;
-  }
-
   const enriched = enrich(topics);
   // Прогресс: только темы, с которыми работали, топ по активности. Нетронутые темы
   // и есть основной шум — в график их не тащим.
@@ -310,6 +296,10 @@ export function initTopicCharts() {
   const accuracyRanked = enriched
     .filter((t) => t.attempts > 0)
     .sort((a, b) => a.accuracy - b.accuracy || b.attempts - a.attempts);
+
+  // На телефоне важны целые названия и реальные числа, даже если в каталоге сотни пустых тем.
+  const narrow = window.matchMedia('(max-width: 767px)');
+  const fewActive = progressRanked.length > 0 && progressRanked.length <= 3;
 
   let charts = [];
   let appliedKey = '';
@@ -329,11 +319,13 @@ export function initTopicCharts() {
     // конструктора Chart.js коробка уже другая (см. onChartResize).
     appliedKey = `${progressBudget.bars}:${progressBudget.labelPx}/${accuracyBudget.bars}:${accuracyBudget.labelPx}`;
     // Сколько баров рисуем — решает коробка, а не длина списка.
-    const progressData = progressRanked.slice(0, progressBudget.bars);
+    const compact = topics.length <= 3 || (fewActive && narrow.matches && chartsAvailable());
+    const progressData = topics.length <= 3 ? enriched : progressRanked.slice(0, progressBudget.bars);
     if (!progressData.length && !chartsAvailable()) {
       progressData.push(...enriched.slice(0, progressBudget.bars));
     }
     const accuracyData = accuracyRanked.slice(0, accuracyBudget.bars);
+    if (compact) accuracyData.push(...progressData.filter((topic) => !topic.attempts));
     charts.forEach((c) => { try { c.destroy(); } catch { /* уже уничтожен */ } });
     charts = [];
 
@@ -344,7 +336,12 @@ export function initTopicCharts() {
         t.seen, Math.max(0, t.total - t.seen)]));
     renderChartTable('topicAccuracyChartTable', 'Табличное представление точности по темам',
       ['Тема', 'Точность %', 'Попыток'],
-      accuracyData.map((t) => [t.name, t.accuracy, t.attempts]));
+      accuracyData.map((t) => [t.name, t.attempts ? t.accuracy : 'Нет проверок', t.attempts]));
+
+    if (compact) {
+      renderCompactCards(progressData, accuracyData, [progressCanvas, accuracyCanvas], [progressFallback, accuracyFallback]);
+      return;
+    }
 
     if (!chartsAvailable()) {
       showFallback(progressCanvas, progressFallback,
@@ -440,6 +437,7 @@ export function initTopicCharts() {
 
   render();
   onChartThemeChange(render);
+  if (fewActive && topics.length > 3) narrow.addEventListener('change', render);
 
   // Бюджет выведен из коробки — значит, при смене коробки он протухает. Chart.js
   // сам подстроит масштаб, но число баров и длину обрезки решаем мы, и повороту

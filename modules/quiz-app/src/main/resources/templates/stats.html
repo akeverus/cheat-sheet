@@ -39,7 +39,7 @@
         <h1>Прогресс</h1>
     </div>
     <p class="muted page-head-lead">
-        <span class="kpi-role" th:text="${topicFilterActive} ? 'Сводка по всему банку. Отбор действует на темы и ошибки.' : 'По всему банку вопросов'"></span>
+        <span class="kpi-role" th:if="${topicFilterActive}">Сводка по всему банку. Отбор действует на темы и ошибки.</span>
         <a class="skill-progress-link" href="/learning/progress">Прогресс по навыкам</a>
     </p>
 </div>
@@ -47,9 +47,17 @@
 <div class="stats-summary">
     <section class="stats-start" aria-labelledby="stats-start-title"
              th:if="${metrics != null and metrics.cardsTotal > 0 and metrics.cardsSeen == 0 and practiceStep == null and !topicFilterActive and #strings.isEmpty(searchQuery)}">
+        <svg class="stats-start-sketch" viewBox="0 0 80 80" fill="none" stroke="currentColor"
+             stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M11 57 4 17a3 3 0 0 1 3-4l34-6"/>
+            <rect x="15" y="15" width="43" height="51" rx="4"/>
+            <path d="M24 27h24M24 35h15M24 48l4 4 9-10"/>
+            <circle cx="57" cy="55" r="18"/>
+            <path d="M57 44v11l7 4"/>
+        </svg>
         <div>
             <h2 class="section-title" id="stats-start-title">С чего начать</h2>
-            <p>Ответь на первый вопрос в тренировке. Здесь появятся охват и точность, а позже и результат повторения.</p>
+            <p>Ответь на вопрос в тренировке, чтобы увидеть охват и точность.</p>
         </div>
         <a class="btn primary-btn" href="/train?mode=TRAINING">Выбрать тему</a>
     </section>
@@ -58,7 +66,7 @@
         <a class="btn secondary-btn btn-compact" th:href="${practiceStep.href}" th:text="${practiceStep.title}"></a>
     </p>
 <section class="stats-standing-disclosure" aria-labelledby="stats-standing-title">
-    <h2 class="section-title" id="stats-standing-title">Состояние подготовки</h2>
+    <h2 class="section-title" id="stats-standing-title">По всем вопросам</h2>
 <div class="stats-standing">
 <section class="dashboard-grid" th:if="${metrics != null}" aria-label="Ключевые метрики обучения">
     <article class="card metric">
@@ -68,20 +76,22 @@
     </article>
     <article class="card metric accent">
         <span class="eyebrow">Точность<span class="visually-hidden"> всех проверенных ответов</span></span>
-        <div class="metric-value" th:text="${metrics.hasOverallAccuracy()} ? ${#numbers.formatDecimal(metrics.overallAccuracy, 1, 1)} + '%' : 'Нет данных'"></div>
+        <div class="metric-value" th:classappend="${!metrics.hasOverallAccuracy()} ? 'metric-pending'"
+             th:text="${metrics.hasOverallAccuracy()} ? ${#numbers.formatDecimal(metrics.overallAccuracy, 1, 1)} + '%' : 'Нет данных'"></div>
         <span class="muted tiny" th:with="checked=${metrics.attemptsCorrect + metrics.attemptsIncorrect}"
-              th:text="${checked > 0} ? |Ошибки ${metrics.attemptsIncorrect} из ${checked}| : 'Пока нет проверок'"></span>
+              th:text="${checked > 0} ? |Ошибки ${metrics.attemptsIncorrect} из ${checked}| : 'Ответь в тренировке'"></span>
     </article>
     <article class="card metric">
         <span class="eyebrow">После паузы</span>
-        <div class="metric-value" th:text="${delayedReviews != null and delayedReviews.total > 0} ? ${#numbers.formatDecimal(delayedReviews.accuracy, 1, 1)} + '%' : 'Нет данных'"></div>
+        <div class="metric-value" th:classappend="${delayedReviews == null or delayedReviews.total == 0} ? 'metric-pending'"
+             th:text="${delayedReviews != null and delayedReviews.total > 0} ? ${#numbers.formatDecimal(delayedReviews.accuracy, 1, 1)} + '%' : 'Нет данных'"></div>
         <span class="muted tiny" th:if="${delayedReviews != null}"
-              th:text="${delayedReviews.total > 0} ? |${delayedReviews.correct} из ${delayedReviews.total} верно после ${delayedReviews.pauseHours} ч| : |Нужен повтор через ${delayedReviews.pauseHours} ч или позже|"></span>
+              th:text="${delayedReviews.total > 0} ? |${delayedReviews.correct} из ${delayedReviews.total} верно после ${delayedReviews.pauseHours} ч| : |Пауза от ${delayedReviews.pauseHours} ч до повтора|"></span>
     </article>
     <article class="card metric">
         <span class="eyebrow">Пора повторить</span>
         <div class="metric-value" th:text="${metrics.dueRepeats()}"></div>
-        <span class="muted tiny" th:if="${metrics.overdue == 0}">Нет просрочки от суток</span>
+        <span class="muted tiny" th:if="${metrics.overdue == 0 and metrics.dueRepeats() > 0}">Нет просрочки от суток</span>
         <strong class="metric-alarm tiny" th:if="${metrics.overdue > 0}" th:text="|Из них ${metrics.overdue} с просрочкой от суток|"></strong>
     </article>
 </section>

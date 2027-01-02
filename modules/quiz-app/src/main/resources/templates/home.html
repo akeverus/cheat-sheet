@@ -22,7 +22,7 @@
                         <p class="muted home-session-progress" th:if="${training != null}">
                             <span class="home-resume-state" th:classappend="${homePrimary.post()} ? 'is-paused'"
                                   th:text="${homePrimary.post() ? 'На паузе' : 'В процессе'}"></span>
-                            <span th:text="${' · отвечено ' + training.answered() + (training.mode().name() == 'EXAM' ? '' : ' из ' + training.total())}"></span>
+                            <span th:text="${' · отвечено ' + training.answered() + (training.mode().isExam() ? '' : ' из ' + training.total())}"></span>
                         </p>
                         <h1 th:if="${suggest}" id="home-step" th:text="${practiceStep.title}">Следующий шаг</h1>
                         <h1 th:if="${training == null and !suggest}" th:switch="${homePrimary.type().name()}">
@@ -55,7 +55,7 @@
                        th:href="${homePrimary.href()}"
                        th:text="${homePrimary.session() == null and homePrimary.count() > 0
                                  ? homePrimary.label() + ' · ' + homePrimary.count() : homePrimary.label()}">Выбрать тему и режим</a>
-                    <a class="home-diagnosis" th:if="${homePrimary.type().name() == 'START_BUILD' and !suggest and #lists.isEmpty(recentSessions)}"
+                    <a class="home-diagnosis" th:if="${homePrimary.opensBuilder() and !suggest and #lists.isEmpty(recentSessions)}"
                        href="/learning/diagnosis">Подобрать навык за 3 вопроса</a>
                     <div class="home-daily" th:if="${streak != null and streak.goal() > 0}"
                          th:with="done=${streak.goalReached() ? streak.goal() : streak.today()}">
@@ -123,25 +123,35 @@
                     </th:block>
                     <th:block th:unless="${showModes}">
                         <ul class="home-recent-list" th:if="${hasHistory}">
-                            <li th:each="rec : ${recentSessions}" class="home-recent-row">
-                                <svg class="ui-icon" aria-hidden="true"><use th:attr="href='#' + ${@modeUtils.glyph(rec.mode())}"></use></svg>
-                                <span>
-                                    <strong th:text="${@modeUtils.displayName(rec.mode())}">Режим</strong>
-                                    <span class="muted" th:text="${rec.answeredCount() == 0 ? 'Без ответов'
-                                            : rec.mode().isRecallMode()
-                                                ? rec.correctCount() + ' из ' + rec.answeredCount() + ' уверенно по самооценке'
-                                                : rec.correctCount() + ' из ' + rec.answeredCount() + ' верно'}">Без ответов</span>
-                                </span>
-                                <span class="muted home-duration" th:if="${rec.duration() != null}"
-                                      th:text="${rec.compactDuration()}">Время</span>
+                            <li th:each="rec : ${recentSessions}">
+                                <time class="home-recent-date" th:if="${rec.finishedAt() != null}" th:datetime="${rec.finishedAt()}"
+                                      th:text="${#temporals.format(rec.finishedAt().atZone(T(java.time.ZoneId).systemDefault()), 'd MMMM, HH:mm')}"></time>
+                                <div class="home-recent-row">
+                                    <svg class="ui-icon" aria-hidden="true"><use th:attr="href='#' + ${@modeUtils.glyph(rec.mode())}"></use></svg>
+                                    <span>
+                                        <strong th:text="${@modeUtils.displayName(rec.mode())}">Режим</strong>
+                                        <progress th:if="${rec.hasAccuracy()}" class="rank-bar" aria-hidden="true"
+                                                  th:max="${rec.answeredCount()}" th:value="${rec.correctCount()}"></progress>
+                                        <span class="muted" th:text="${rec.answeredCount() == 0 ? 'Без ответов'
+                                                : rec.mode().isRecallMode()
+                                                    ? rec.correctCount() + ' из ' + rec.answeredCount() + ' уверенно по самооценке'
+                                                    : rec.correctCount() + ' из ' + rec.answeredCount() + ' верно'}">Без ответов</span>
+                                    </span>
+                                    <span class="muted home-duration" th:if="${rec.duration() != null}">
+                                        <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
+                                            <circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>
+                                        </svg>
+                                        <span th:text="${rec.compactDuration()}">Время</span>
+                                    </span>
+                                </div>
                             </li>
                         </ul>
                         <p class="muted home-progress-note" th:unless="${hasHistory}">
                             В дневную цель входят все ответы, включая повторные.
                             В прогрессе можно отдельно посмотреть точность ответов и охват тем.
                         </p>
-                        <a class="home-secondary-link" th:href="@{/stats}">
-                            Весь прогресс
+                        <a class="home-secondary-link" th:href="${hasHistory ? '/stats#dynamics' : '/stats'}">
+                            <span th:text="${hasHistory ? 'Динамика и журнал занятий' : 'Весь прогресс'}">Весь прогресс</span>
                             <svg class="ui-icon home-arrow" aria-hidden="true"><use href="#arrow-up"></use></svg>
                         </a>
                     </th:block>

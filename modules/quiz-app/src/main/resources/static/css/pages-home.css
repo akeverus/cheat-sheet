@@ -209,7 +209,7 @@ html[data-design] .home-page .home-recent .ui-icon {
   color: var(--color-accent-strong);
 }
 
-html[data-design] .home-page .home-recent .ui-icon:first-child {
+html[data-design] .home-page .home-recent :is(.home-mode, .home-recent-row) > .ui-icon:first-child {
   font-size: var(--font-size-lg);
   box-sizing: content-box;
   padding: var(--space-2);
@@ -227,8 +227,32 @@ html[data-design] .home-page .home-recent .muted {
   font-size: var(--font-size-base);
 }
 
-html[data-design] .home-page .home-duration {
+html[data-design] .home-page .home-recent .home-duration {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
   font-variant-numeric: tabular-nums;
+}
+html[data-design] .home-page .home-duration .ui-icon {
+  margin: 0;
+  color: currentColor;
+}
+.home-recent-row .rank-bar {
+  height: 6px;
+  margin-block: var(--space-2);
+  border-radius: var(--border-radius-sm);
+}
+.home-recent-date {
+  display: block;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+.home-recent-list > li {
+  padding-block: var(--space-3);
+}
+html[data-design] .home-page .home-recent-row {
+  padding-block: var(--space-2) 0;
 }
 
 /* Заголовок и основное действие всегда в одной колонке. */

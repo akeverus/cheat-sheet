@@ -34,6 +34,7 @@ html[data-design] .summary-page .summary-hero[data-summary-tone="low"].is-celebr
 /* ВЕРХ ИТОГОВ: СЧЁТ И ПРОГРЕСС (iter-142)
    Довод и история: docs/css-decisions/pages-summary.md#pages-summary-e02 */
 html[data-design] .summary-page .summary-top {
+  container: summary-top / inline-size;
   display: grid;
   gap: var(--space-5);
   margin-bottom: var(--space-5);
@@ -43,64 +44,64 @@ html[data-design] .summary-page .summary-top {
    столб), и ряд оказывался ВЫШЕ стопки. Ряд имеет смысл там, где колонке хватает
    ширины на кольцо рядом со счётом. */
 @media (min-width: 1100px) {
-  /* `stretch`, а не `start` (iter-155). Замер ряда: карточка счёта фиксированные
-     208px, карточка прогресса 278–363 в зависимости от ширины (внутри ранг и
-     плитки), и `start` оставлял под коротким счётом рваный край — 70px пустоты на
-     2560, 155px на 1512, которые читались как незаполненный layout, а не как
-     воздух. Стретч выравнивает НИЖНИЕ кромки ряда; содержимое счёта центрируется
-     по вертикали собственным флексом (ниже), так что кольцо и число не прилипают
-     к верху вытянутой карточки. */
   html[data-design] .summary-page .summary-top {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     align-items: stretch;
   }
-  html[data-design] .summary-page .summary-hero {
-    justify-content: flex-start;
-  }
-  /* Кольцо и счёт держат строку и в колонке. Замер 1280 первой сборки: колонка
-     465px, перенос срабатывал, и карточка счёта вырастала с 208 до 365 — выше,
-     чем была до всей правки. Кольцо 144 + счёт ~300 в 465 помещаются, если не
-     давать им переноситься. */
-  html[data-design] .summary-page .summary-hero {
-    flex-wrap: nowrap;
-    align-items: center;
-  }
 }
 
-/* ВНУТРИ КАРТОЧКИ ПРОГРЕССА — ТОЖЕ РЯД, КОГДА ЕСТЬ ШИРИНА. Ступень и четыре
-   плитки в столб дают 302px; рядом — 208 и меньше. Замер 1920 первой сборки:
-   документ вырос с 1433 до 1485 ровно на этой разнице.
-   Второй трек существует, только когда есть плитки (iter-182): у пустой
-   сессии KPI-блока нет (th:if по noAnswers/gamification), и безусловный
-   второй `1fr` оставался ПУСТОЙ ПОЛОВИНОЙ карточки, зажимая ступень до
-   289px (rank-body 226px — XP-строка ломалась). `:has(.summary-kpis)`
-   включает ряд по факту содержимого; без поддержки :has остаётся столб —
-   мягкая деградация, как у tab-restore в head. */
 html[data-design] .summary-page .summary-progress {
-  align-self: center;
-  padding-inline-start: var(--space-5);
-  border-inline-start: var(--rule-weight) solid var(--color-border-primary);
+  container: summary-facts / inline-size;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
-html[data-design] .summary-page .summary-facts { margin: 0; }
-html[data-design] .summary-page .summary-facts > div {
+html[data-design] .summary-page .summary-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+}
+.summary-facts .summary-plan {
+  grid-column: 1 / -1;
   display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: var(--space-4);
-  padding-block: var(--space-2);
-  border-bottom: var(--rule-weight) solid var(--color-border-secondary);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
 }
-html[data-design] .summary-page .summary-facts dt { color: var(--color-text-secondary); }
+.summary-plan-track {
+  display: flex;
+  align-items: center;
+  flex: 1 1 9rem;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.summary-plan-track progress { flex: 1 1 4rem; min-width: 0; width: 100%; }
+html[data-design] .summary-page .summary-facts dt {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
 html[data-design] .summary-page .summary-facts dd {
   margin: 0;
-  font-family: var(--font-family-mono);
-  font-size: var(--font-size-base);
+  font: var(--font-weight-semibold) var(--font-size-base)/1.5 var(--font-family-mono);
   color: var(--color-text-primary);
-  text-align: end;
 }
 html[data-design] .summary-page .summary-time-note {
   font-size: var(--font-size-sm);
-  margin: var(--space-3) 0 0;
+  margin: var(--space-2) 0 0;
+}
+@container summary-facts (width < 20rem) {
+  html[data-design] .summary-page .summary-facts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
+  }
+  .summary-facts > div {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: var(--space-2);
+  }
+  .summary-plan-track { flex-basis: 100%; }
 }
 html[data-design] .summary-page .summary-answers,
 html[data-design] .summary-page .summary-extras {
@@ -178,27 +179,6 @@ html[data-design] .summary-page .summary-answer-code {
   html[data-design] .summary-page .summary-answers { display: none; }
 }
 html[data-design] .summary-page .summary-extras .rank-block { max-width: var(--measure); }
-@media (max-width: 1099px) {
-  html[data-design] .summary-page .summary-progress { padding-inline-start: 0; border-inline-start: 0; }
-  html[data-design] .summary-page .ed-page {
-    display: flex;
-    flex-direction: column;
-  }
-
-  /* Зазор между блоками верха задаёт сама полоса: обёртки, которая держала его
-     `gap`, на этой ширине больше нет. */
-  html[data-design] .summary-page .summary-hero,
-  html[data-design] .summary-page .summary-progress {
-    margin-bottom: 0;
-  }
-  /* Кольцо и счёт — в строку: два блока по 144 и 173 в столб съедали пол-экрана,
-     а рядом занимают высоту большего. */
-  html[data-design] .summary-page .summary-hero {
-    flex-wrap: nowrap;
-    align-items: center;
-  }
-}
-
 /* ТЕЛЕФОН: КОЛЬЦО ОТДАЁТ ШИРИНУ СЧЁТУ. Замер 390 первой сборки строки: полоса
    карточки 279, кольцо 144 + жёлоб 32 — счёту оставалось 103px, и «0 из 1 верных
    ответов» ломалось на ТРИ строки антиквой в 28px. Кольцо здесь — иллюстрация
@@ -208,12 +188,6 @@ html[data-design] .summary-page .summary-extras .rank-block { max-width: var(--m
   html[data-design] .summary-page .score-ring {
     --score-ring-size: 96px;
   }
-  html[data-design] .summary-page .summary-hero {
-    gap: var(--space-4);
-  }
-  html[data-design] .summary-page .score-ring .summary-score-value {
-    font-size: var(--font-size-xl);
-  }
   html[data-design] .summary-page .summary-hero-count {
     font-size: var(--font-size-lg);
   }
@@ -222,29 +196,31 @@ html[data-design] .summary-page .summary-extras .rank-block { max-width: var(--m
   }
 }
 
-/* Кольцо остаётся рядом со счётом, длинный вывод занимает всю строку. */
-html[data-design] .summary-page .summary-hero:has(.summary-rule) {
+html[data-design] .summary-page .summary-hero {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
   gap: var(--space-2) var(--space-4);
   text-align: start;
   overflow-wrap: anywhere;
+  margin: 0;
 }
-html[data-design] .summary-page .summary-hero-body:has(.summary-rule) { display: contents; }
-html[data-design] .summary-page .summary-hero:has(.summary-rule) .score-ring {
-  grid-row: 1 / 3;
-  --score-ring-size: clamp(88px, 24vw, 120px);
+html[data-design] .summary-page .summary-hero-body {
+  align-items: flex-start;
+  gap: var(--space-1);
 }
-html[data-design] .summary-page .summary-hero:has(.summary-rule) .summary-score-value {
+html[data-design] .summary-page .summary-hero > .summary-rule {
+  grid-column: 1 / -1;
+  border-color: var(--color-accent-primary);
+  margin: 0;
+}
+html[data-design] .summary-page .score-ring .summary-score-value {
   font-size: min(var(--font-size-xl), calc(var(--score-ring-clear) * .3));
 }
-html[data-design] .summary-page .summary-hero-body > .summary-rule,
-html[data-design] .summary-page .summary-hero-body > .summary-rule ~ * { grid-column: 1 / -1; }
-html[data-design] .summary-page .summary-hero-body > .summary-rule {
-  border-color: var(--color-accent-primary);
-  margin-bottom: 0;
+@container summary-top (width < 18rem) {
+  html[data-design] .summary-page .summary-hero { grid-template-columns: minmax(0, 1fr); }
+  html[data-design] .summary-page .score-ring { --score-ring-size: min(6rem, 60cqi); }
 }
-
 /* Гасим градиент-текст из старого CSS, цвет даём через .text-* */
 html[data-design] .summary-page .summary-score-value {
   font-family: var(--font-family-display);
@@ -270,7 +246,7 @@ html[data-design] .summary-page .summary-headline {
    удалена: итоги показывают четыре KPI сессии (.summary-kpi — опыт, время, ошибки,
    серия), а не generic-плитки. Правила пережили разметку и держали адаптивные
    раскладки для классов, которых на странице нет. */
-html[data-design] .summary-page .summary-duration { font-family: var(--font-family-mono); font-size: var(--font-size-sm); color: var(--color-text-secondary); margin-top: var(--space-5); }
+
 
 /* Действия */
 html[data-design] .summary-page .summary-actions { display: flex; flex-wrap: wrap; gap: var(--space-3); margin: 0 0 var(--space-7); align-items: center; }
@@ -482,29 +458,17 @@ html[data-design] .summary-page .summary-mistake-card:hover {
     display: grid; grid-template-columns: minmax(90px, 0.42fr) minmax(0, 1fr);
     gap: var(--space-3); align-items: baseline; text-align: right;
   }
+  html[data-design] .summary-page .summary-table td[data-label] .topic-bar {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    margin: 0;
+  }
   html[data-design] .summary-page .summary-table td[data-label]::before {
     content: attr(data-label);
     font-family: var(--font-family-body); font-weight: var(--font-weight-semibold); font-size: var(--font-size-xs);
     letter-spacing: var(--letter-spacing-wide); text-transform: uppercase;
     color: var(--color-text-secondary); text-align: left;
   }
-}
-
-
-/* --- SUMMARY wide-layout (min-width 1200) — вынесено из pages-layout.css (Волна 5
-   под-шаг 3): таблица тем и ошибки в две колонки. @pages -> @pages (тот же слой),
-   append в конец @layer pages ПОСЛЕ базы — единственный same-property конкурент
-   (`.summary-duration` margin-top выше) перебивается порядком; база `.ed-page
-   { max-width }` дизъюнктна. */
-@media (min-width: 1200px) {
-  /* Здесь лежала grid-раскладка геро по именованным областям (mode/value/label/
-     headline/grid). Она адресовала контейнер `.summary-score` и плитки
-     `.stats-grid`, которых на странице нет: карточка — `.summary-hero` (кольцо +
-     тело), метрики — `.summary-kpi`. Пять областей раскладывали разметку, ушедшую
-     раньше. Геро на широком экране держит собственный flex-строй карточки. */
-  html[data-design] .summary-page .summary-duration { margin-top: 0; align-self: center; }
-  /* Двухстолбцовая раскладка страницы (`.ed-page:has(> section .summary-mistakes)` → 7fr/5fr, таблица слева, ошибки справа) удалена.
-     Довод и история: docs/css-decisions/pages-summary.md#pages-summary-e06 */
 }
 }
 
@@ -540,4 +504,24 @@ html[data-design] .summary-page .summary-breakdown {
    `margin-block: auto`, а не `justify-content: center` — при длинном итоге margin
    схлопывается в ноль и верх страницы не уезжает за кромку. */
 
+}
+
+@layer pages {
+  html[data-design] .summary-page .summary-answer > summary {
+    display: flex;
+    flex-wrap: wrap;
+    row-gap: var(--space-1);
+    column-gap: var(--space-3);
+    padding-block: var(--space-3);
+  }
+  .summary-answer-number {
+    color: var(--color-text-secondary);
+    font-size: var(--font-size-sm);
+  }
+  .summary-answer-question { flex-basis: 100%; }
+  html[data-design] .summary-page .summary-answer-status.is-correct { color: var(--color-status-success); }
+  html[data-design] .summary-page .summary-answer-status.needs-review { color: var(--color-status-error); }
+  html[data-design] .summary-page .summary-answers #summary-attempts {
+    scroll-margin-block-start: max(56px, 4rem);
+  }
 }

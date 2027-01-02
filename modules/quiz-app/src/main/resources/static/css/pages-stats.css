@@ -114,7 +114,10 @@ html[data-design] .stats-page .stats-start {
   overflow-wrap: anywhere;
 }
 html[data-design] .stats-page .stats-start > div { flex: 1 1 26rem; }
-html[data-design] .stats-page .stats-start .section-title { margin: 0 0 var(--space-1); }
+html[data-design] .stats-page .stats-start .section-title {
+  margin: 0 0 var(--space-1);
+  font-size: var(--font-size-heading-card);
+}
 html[data-design] .stats-page .stats-start p { font-size: var(--font-size-base); margin: 0; }
 html[data-design] .stats-page .stats-start .btn { max-width: 100%; white-space: normal; }
 
@@ -1210,8 +1213,8 @@ html[data-design] .stats-page #stats-standing-title {
 }
 html[data-design] .stats-page .stats-rank-disclosure {
   border-top: var(--rule-weight) solid var(--color-border-primary);
-  margin-top: var(--space-4);
-  padding-block: var(--space-3);
+  margin: 0;
+  padding: 0;
 }
 html[data-design] .stats-page .stats-rank-host { padding-top: var(--space-5); }
 @media (max-width: 767px) {
@@ -1225,8 +1228,16 @@ html[data-design] .stats-page .stats-rank-host { padding-top: var(--space-5); }
     clip-path: inset(50%);
     white-space: nowrap;
   }
-  /* Вкладки под рукой при листании: панель тем весит 1449px, и до переключателя
-     приходилось возвращаться наверх. */
+  /* Вместе две закреплённые полосы перекрывали вкладки. При прокрутке
+     оставляем только навигацию раздела. Без JS вкладок нет. */
+  html[data-design][data-js] .stats-page .mobile-header { position: static; }
+  html[data-design] .stats-page #stats-tablist [role="tab"] {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+  html[data-design] .stats-page #stats-tablist [role="tab"]:focus-visible {
+    outline-offset: -3px;
+  }
   html[data-design] .stats-page #stats-tablist {
     position: sticky;
     top: 0;
@@ -1254,7 +1265,82 @@ html[data-design] .stats-page .stats-rank-host { padding-top: var(--space-5); }
     grid-column: 1 / -1;
     grid-row: 2;
   }
+}
+@container stats-content (width < 17rem) {
   html[data-design] .stats-page #stats-tablist { position: static; }
 }
 
+}
+
+@layer pages {
+  html[data-design] .stats-page .page-head {
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    margin-block-end: var(--space-4);
+  }
+  html[data-design] .stats-page .page-head-lead {
+    flex: 0 1 auto;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+  }
+  html[data-design] .stats-page .skill-progress-link {
+    min-block-size: 44px;
+    align-content: center;
+  }
+  .stats-start-sketch {
+    width: 4.5rem;
+    color: var(--color-accent-strong);
+  }
+  .stats-start-sketch circle { fill: var(--color-accent-wash); }
+  html[data-design] .stats-page .dashboard-grid .metric .metric-pending {
+    color: var(--color-text-secondary);
+    font: var(--font-weight-semibold) var(--font-size-base)/1.3 var(--font-family-body);
+  }
+  .stats-rank-disclosure > summary, .metrics-legend > summary {
+    min-height: 44px;
+    align-content: center;
+  }
+  @container stats-content (width < 42rem) {
+    html[data-design] .stats-page .stats-start {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+    .stats-start-sketch {
+      grid-column: 2;
+      grid-row: 1 / span 2;
+    }
+    .stats-start .btn { justify-self: start; }
+    html[data-design] .stats-page .stats-summary { gap: var(--space-2); }
+    html[data-design] .stats-page .stats-standing { gap: var(--space-1); }
+  }
+  @container stats-content (width < 19rem) {
+    .stats-start-sketch { display: none; }
+    html[data-design] .stats-page .stats-start { grid-template-columns: minmax(0, 1fr); }
+  }
+}
+
+@layer pages {
+  html[data-design]:not([data-js]) .stats-page #stats-panel-topics .charts-row { display: none; }
+  html[data-design] .stats-page .chart-fallback:has(.topic-compact-card) { padding: 0; }
+  html[data-design] .stats-page .topic-compact-card {
+    gap: var(--space-1);
+    padding-block: var(--space-2);
+  }
+  .topic-compact-name {
+    color: var(--color-text-primary);
+    font-weight: var(--font-weight-semibold);
+    font-size: var(--font-size-base);
+  }
+  html[data-design] .stats-page .topic-compact-card progress {
+    min-width: 0;
+    border-radius: var(--border-radius-sm);
+  }
+  html[data-design] .stats-page .chart-table-summary {
+    min-height: 44px;
+    text-decoration: underline;
+    text-underline-offset: .2em;
+  }
 }

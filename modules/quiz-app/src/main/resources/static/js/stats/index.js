@@ -22,11 +22,21 @@ import { whenChartNeeded } from './chart-loader.js';
  * findIndex вернёт -1, и initTablist откатится на первую вкладку.
  */
 function initStatsTabs() {
-  initTablist(document.getElementById('stats-tablist'), {
+  const tablist = document.getElementById('stats-tablist');
+  let previous;
+  initTablist(tablist, {
     storageKey: 'statsTab',
     syncHash: true,
     defaultHash: 'topics',
-    onActivate() {
+    onActivate(index) {
+      // При переключении из глубины отчёта показываем начало нового среза.
+      if (previous !== undefined && previous !== index) {
+        const panel = document.getElementById(tablist.querySelector('[aria-selected="true"]').getAttribute('aria-controls'));
+        if (panel.getBoundingClientRect().top < tablist.getBoundingClientRect().bottom) {
+          panel.scrollIntoView({ block: 'start' });
+        }
+      }
+      previous = index;
       window.dispatchEvent(new Event('resize'));
     }
   });

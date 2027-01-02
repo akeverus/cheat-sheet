@@ -256,8 +256,12 @@ public class HomePageService {
             };
         }
 
+        public boolean opensBuilder() {
+            return type == Type.START_BUILD;
+        }
+
         public List<InterviewMode> suggestedModes() {
-            return type == Type.START_BUILD
+            return opensBuilder()
                     ? List.of(InterviewMode.STUDY, InterviewMode.FLASHCARD, InterviewMode.INTERVIEW)
                     : List.of();
         }

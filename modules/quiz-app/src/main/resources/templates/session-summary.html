@@ -28,14 +28,7 @@
         <span class="eyebrow" th:text="${@modeUtils.displayName(summary.mode)}">Режим</span>
         <h1>Итоги сессии</h1>
     </div>
-    <!--/* Пояснение отвечает на «что тут», а kpi-role — на «за какой период».
-         Второе не украшение: те же слова (точность, темы, ошибки) есть в
-         аналитике за всё время, и без явной пометки экран читается как общая
-         статистика, которая внезапно просела. */-->
-    <!--/* Копия сжата до одной строки (VIS-13): двухстрочный лид при align-self:
-         flex-end шапки снова поднимался выше линии заголовка. */-->
-    <p class="muted page-head-lead"><span th:text="${summary.partial} ? 'Завершена досрочно' : 'Сессия завершена'">Сессия завершена</span>.
-        <span class="kpi-role">Только эта сессия</span></p>
+    <p class="muted page-head-lead" th:text="${summary.partial} ? 'Завершена досрочно' : 'Сессия завершена'"></p>
 </div>
 
 <!--/* Этап 6: hero-карточка итогов. Слева — score-ring (SSR-дуга по accuracy,
@@ -100,12 +93,6 @@
            th:with="needs=${summary.wrongCount + summary.unknownCount},
                     w=${needs % 10 == 1 and needs % 100 != 11 ? 'вопрос требует' : ((needs % 10 >= 2 and needs % 10 <= 4) and (needs % 100 &lt; 12 or needs % 100 &gt; 14) ? 'вопроса требуют' : 'вопросов требуют')}"
            th:text="${noAnswers ? (ungraded ? 'Вопрос без самооценки' : 'Сессия завершена без ответов') : (needs > 0 ? needs + ' ' + w + ' разбора' : (summary.usesSelfAssessment() ? 'Все ответы дались уверенно' : 'Все ответы верны'))}">Итог</p>
-        <th:block th:if="${summary.answerReviews().size() == 1}">
-            <div class="summary-rule" th:with="rule=${summary.answerReviews()[0].rule()}" th:if="${summary.answerReviews()[0].rule() != null}">
-                <strong>Что запомнить</strong>
-                <div th:utext="${@markdownRenderService.toInlineHtml(rule.optionText())}"></div>
-            </div>
-        </th:block>
         <a class="summary-jump" th:if="${!summary.answerReviews().isEmpty()}"
            th:href="${summary.answerReviews().size() == 1 ? '#summary-attempt-1' : '#summary-attempts'}"
            th:text="${summary.answerReviews().size() == 1 ? 'Разобрать ответ' : 'К моим ответам (' + summary.answerReviews().size() + ')'}"></a>
@@ -113,6 +100,12 @@
         <p class="summary-empty-note" th:if="${ungraded}">Ответ без самооценки не влияет на итог.</p>
         <p class="summary-empty-note" th:if="${noAnswers and !ungraded}">Ответов пока нет. Можно начать новую сессию, когда будешь готов.</p>
     </div>
+    <th:block th:if="${summary.answerReviews().size() == 1}">
+        <div class="summary-rule" th:with="rule=${summary.answerReviews()[0].rule()}" th:if="${summary.answerReviews()[0].rule() != null}">
+            <strong>Что запомнить</strong>
+            <div th:utext="${@markdownRenderService.toInlineHtml(rule.optionText())}"></div>
+        </div>
+    </th:block>
 </section>
 
 <!--/* ПРОГРЕСС СЕССИИ — ВТОРАЯ КАРТОЧКА ВЕРХА: ступень и четыре показателя.
@@ -120,12 +113,19 @@
      раскладывала их в один ряд из четырёх, а на телефоне — в столб из четырёх. */-->
 <section class="summary-progress" aria-label="Ответы и время сессии">
     <dl class="summary-facts">
-        <div><dt>Отвечено</dt><dd><span th:text="${summary.totalQuestions}">0</span> из <span th:text="${summary.plannedQuestions}">0</span></dd></div>
+        <div class="summary-plan">
+            <dt>Отвечено</dt>
+            <dd class="summary-plan-track">
+                <span th:text="|${summary.totalQuestions} из ${summary.plannedQuestions}|">0 из 5</span>
+                <progress class="rank-bar" aria-hidden="true" th:if="${summary.plannedQuestions > 0}"
+                          th:value="${summary.totalQuestions}" th:max="${summary.plannedQuestions}"></progress>
+            </dd>
+        </div>
         <div><dt th:text="${summary.usesSelfAssessment() ? 'Повторить' : 'Неверно'}">Неверно</dt><dd th:text="${summary.wrongCount}">0</dd></div>
         <div><dt>Не знаю</dt><dd th:text="${summary.unknownCount}">0</dd></div>
-        <div><dt>Время сессии</dt><dd class="summary-duration" th:text="${summary.compactDuration}">—</dd></div>
+        <div><dt>Время</dt><dd class="summary-duration" th:text="${summary.compactDuration}"></dd></div>
     </dl>
-    <p class="muted summary-time-note">От старта до завершения, включая чтение и паузы.</p>
+    <p class="muted summary-time-note">Время включает чтение и паузы.</p>
 </section>
 </div><!--/* /.summary-top */-->
 
@@ -186,49 +186,52 @@
     <div th:replace="~{fragments/progression :: rank(p=${progression}, sessionXp=${summary.gamification.sessionXp()})}"></div>
 </details>
 <details class="summary-answers" th:if="${!summary.answerReviews().isEmpty()}"
-         th:attr="open=${summary.mode.name() == 'EXAM' or summary.answerReviews().size() == 1 ? 'open' : null}"
+         th:attr="open=${summary.mode.isExam() or summary.answerReviews().size() == 1 ? 'open' : null}"
          th:with="typed=${summary.mode.usesTypedInput()}, code=${summary.mode.usesCodeEditor()}">
-    <summary id="summary-attempts" class="disclosure-summary"><span th:text="${'Мои ответы (' + summary.answerReviews().size() + ')'}">Мои ответы</span></summary>
-    <div th:if="${typed}" class="muted summary-answer-note">
-        <span th:if="${code}">Код не запускался.</span>
-        <span>Здесь видна твоя самооценка. Текст доступен в этом сеансе до начала следующего занятия. Если места не хватит, останутся последние ответы.</span>
-    </div>
-    <details th:each="review, row : ${summary.answerReviews()}" class="summary-answer"
-             th:attr="open=${summary.answerReviews().size() == 1 ? 'open' : null}">
-        <summary class="disclosure-summary">
-            <span class="summary-answer-number" th:text="${'Вопрос ' + row.count}">Вопрос</span>
-            <span class="summary-answer-status"
-                  th:text="${review.unknown() ? 'Не знаю' : (review.correct() == null ? 'Без самооценки' :
-                            (typed ? (review.correct() ? 'Уверенно' : 'Повторить') : (review.correct() ? 'Верно' : 'Неверно')))}"></span>
-            <span class="summary-answer-question" th:text="${review.questionText()}"></span>
-        </summary>
-        <div class="summary-attempt" tabindex="-1" th:id="${'summary-attempt-' + row.count}"
-             th:attr="aria-label=${'Ответ на вопрос ' + row.count}" role="group">
-            <div class="summary-answer-body" th:if="${review.hasResponse() and review.options().isEmpty()}"
-                 th:classappend="${code} ? 'summary-answer-code'" th:text="${review.response()}"></div>
-            <div class="muted" th:unless="${review.hasResponse()}"
-                 th:text="${review.unknown() ? 'Вариант не выбран.' : (review.response() == null ? 'Ответ этой попытки не сохранился.' : 'Поле оставлено пустым.')}"></div>
-            <div class="summary-answer-note" th:if="${summary.mode.name() == 'EXAM' and review.options().isEmpty()}">Разбор этой редакции недоступен.</div>
-            <th:block th:if="${!review.options().isEmpty()}">
-                <section th:each="option : ${review.mainOptions()}"
-                         class="summary-option" th:classappend="${option.correct() ? 'summary-rule' : 'summary-choice'}">
-                    <strong th:text="${option.correct() ? (review.selected(option) ? 'Твой выбор верен' : 'Верный ответ') : 'Твой выбор'}"></strong>
-                    <div th:utext="${@markdownRenderService.toInlineHtml(option.optionText())}"></div>
-                    <div class="markdown-content summary-reason" th:if="${!#strings.isEmpty(option.explanation())}"
-                         th:utext="${@markdownRenderService.withFeedbackLinks(@markdownRenderService.toOptionExplanationHtml(option.explanation()))}"></div>
-                </section>
-                <details class="summary-alternative" th:each="option : ${review.options()}"
-                         th:if="${!option.correct() and !review.selected(option)}">
-                    <summary>Почему не подходит <span th:utext="${@markdownRenderService.toInlineHtml(option.optionText())}"></span></summary>
-                    <div class="markdown-content summary-reason" th:if="${!#strings.isEmpty(option.explanation())}"
-                         th:utext="${@markdownRenderService.withFeedbackLinks(@markdownRenderService.toOptionExplanationHtml(option.explanation()))}"></div>
-                    <div class="muted" th:if="${#strings.isEmpty(option.explanation())}">Отдельного пояснения нет.</div>
-                </details>
-                <a class="summary-jump" th:href="|/theory?from=feedback&amp;questionId=${review.rule().questionId()}|"
-                   target="_blank" rel="noopener noreferrer">Читать теорию в новой вкладке</a>
-            </th:block>
+    <summary class="disclosure-summary" id="summary-answer-heading"><span th:text="${'Мои ответы (' + summary.answerReviews().size() + ')'}">Мои ответы</span></summary>
+    <div id="summary-attempts" tabindex="-1" role="group" aria-labelledby="summary-answer-heading">
+        <div th:if="${typed}" class="muted summary-answer-note">
+            <span th:if="${code}">Код не запускался.</span>
+            <span>Здесь видна твоя самооценка. Текст доступен в этом сеансе до начала следующего занятия. Если места не хватит, останутся последние ответы.</span>
         </div>
-    </details>
+        <details th:each="review, row : ${summary.answerReviews()}" class="summary-answer"
+                 th:attr="open=${summary.answerReviews().size() == 1 ? 'open' : null}">
+            <summary class="disclosure-summary">
+                <span class="summary-answer-number" th:text="${'Вопрос ' + row.count}">Вопрос</span>
+                <span class="summary-answer-status"
+                      th:classappend="${review.unknown() or review.correct() == null ? '' : (review.correct() ? 'is-correct' : 'needs-review')}"
+                      th:text="${review.unknown() ? 'Не знаю' : (review.correct() == null ? 'Без самооценки' :
+                                (typed ? (review.correct() ? 'Уверенно' : 'Повторить') : (review.correct() ? 'Верно' : 'Неверно')))}"></span>
+                <span class="summary-answer-question" th:text="${review.questionText()}"></span>
+            </summary>
+            <div class="summary-attempt" tabindex="-1" th:id="${'summary-attempt-' + row.count}"
+                 th:attr="aria-label=${'Ответ на вопрос ' + row.count}" role="group">
+                <div class="summary-answer-body" th:if="${review.hasResponse() and review.options().isEmpty()}"
+                     th:classappend="${code} ? 'summary-answer-code'" th:text="${review.response()}"></div>
+                <div class="muted" th:unless="${review.hasResponse()}"
+                     th:text="${review.unknown() ? 'Вариант не выбран.' : (review.response() == null ? 'Ответ этой попытки не сохранился.' : 'Поле оставлено пустым.')}"></div>
+                <div class="summary-answer-note" th:if="${summary.mode.isExam() and review.options().isEmpty()}">Разбор этой редакции недоступен.</div>
+                <th:block th:if="${!review.options().isEmpty()}">
+                    <section th:each="option : ${review.mainOptions()}"
+                             class="summary-option" th:classappend="${option.correct() ? 'summary-rule' : 'summary-choice'}">
+                        <strong th:text="${option.correct() ? (review.selected(option) ? 'Твой выбор верен' : 'Верный ответ') : 'Твой выбор'}"></strong>
+                        <div th:utext="${@markdownRenderService.toInlineHtml(option.optionText())}"></div>
+                        <div class="markdown-content summary-reason" th:if="${!#strings.isEmpty(option.explanation())}"
+                             th:utext="${@markdownRenderService.withFeedbackLinks(@markdownRenderService.toOptionExplanationHtml(option.explanation()))}"></div>
+                    </section>
+                    <details class="summary-alternative" th:each="option : ${review.options()}"
+                             th:if="${!option.correct() and !review.selected(option)}">
+                        <summary>Почему не подходит <span th:utext="${@markdownRenderService.toInlineHtml(option.optionText())}"></span></summary>
+                        <div class="markdown-content summary-reason" th:if="${!#strings.isEmpty(option.explanation())}"
+                             th:utext="${@markdownRenderService.withFeedbackLinks(@markdownRenderService.toOptionExplanationHtml(option.explanation()))}"></div>
+                        <div class="muted" th:if="${#strings.isEmpty(option.explanation())}">Отдельного пояснения нет.</div>
+                    </details>
+                    <a class="summary-jump" th:href="|/theory?from=feedback&amp;questionId=${review.rule().questionId()}|"
+                       target="_blank" rel="noopener noreferrer">Читать теорию в новой вкладке</a>
+                </th:block>
+            </div>
+        </details>
+    </div>
 </details>
 <div class="summary-breakdown">
 <section class="card" th:if="${!summary.topicResults.isEmpty()}">
