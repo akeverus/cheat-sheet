@@ -9,9 +9,9 @@ export function comparePrediction(feedback, correctOptionId) {
   const comparison = document.createElement('details');
   comparison.className = 'prediction-comparison';
   const summary = document.createElement('summary');
-  summary.textContent = 'Сравнить свой ответ с верным';
+  summary.textContent = 'Сравнить прогноз с ответом';
   comparison.append(summary);
-  for (const [label, value] of [['До выбора', prediction], ['Верный ответ', answer.textContent]]) {
+  for (const [label, value] of [['Мой прогноз', prediction], ['Верный ответ', answer.textContent]]) {
     const heading = document.createElement('strong');
     heading.textContent = label;
     const content = document.createElement('p');
@@ -34,12 +34,19 @@ export function initPredictionMode() {
 
   const draft = panel.querySelector('.prediction-draft');
   const text = panel.querySelector('#prediction-text');
+  const preview = panel.querySelector('.prediction-preview');
   const controls = form.querySelectorAll('#options-flow-hint, #interview-options, [data-ui-fragment="training-actions"], .skip-action');
 
   function setConcealed(concealed) {
     if (draft) {
       draft.hidden = !concealed && !text.value.trim();
       text.readOnly = !concealed;
+      if (preview) {
+        text.closest('.field').hidden = !concealed;
+        preview.hidden = concealed;
+        preview.open = false;
+        preview.querySelector('p').textContent = text.value;
+      }
     }
     if (options.hidden === concealed) return;
     reveal.hidden = !concealed;

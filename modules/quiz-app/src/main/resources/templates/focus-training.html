@@ -44,7 +44,7 @@
             <div class="resume-banner-text">
                 <strong>Есть незавершённая сессия</strong>
                 <span class="resume-banner-meta">
-                    <span th:text="${pausedInfo.mode.name() == 'EXAM' ? 'Отвечено ' + pausedInfo.answered
+                    <span th:text="${pausedInfo.mode.isExam() ? 'Отвечено ' + pausedInfo.answered
                           : pausedInfo.answered + ' из ' + pausedInfo.total + ' отвечено'}">Отвечено 0</span><span
                         th:if="${pausedInfo.topic != null and !pausedInfo.topic.isBlank()}" th:text="' · ' + ${@topicUtils.displayName(pausedInfo.topic)}"></span>
                 </span>
@@ -275,7 +275,7 @@
              Тема первой: в TRAINING/марафоне вопросы идут вперемешку по 320 темам,
              и «из какой области» — первое, что нужно знать, чтобы понять вопрос.
              Серверный рендер, работает без JS; скрыта, если topic пуст. */-->
-        <a th:if="${sessionRecallMode and !flashcardRevealed and typedInputMode}"
+        <a th:if="${sessionRecallMode == true and typedInputMode == true and flashcardRevealed == false}"
            id="resume-draft" href="#typed-answer" hidden>
             <svg class="ui-icon" aria-hidden="true"><use href="#mode-typed"/></svg>
             Продолжить черновик
@@ -769,20 +769,25 @@
                         }
                     } catch { /* Хранилище недоступно. */ }
                 </script>
-                <label>
-                    <input type="checkbox" id="prediction-mode" autocomplete="off" aria-describedby="prediction-hint">
-                    <span th:text="${codeBlock != null ? 'Сначала предскажи результат' : 'Сначала вспомни ответ'}">Сначала предскажи результат</span>
+                <label class="prediction-switch">
+                    <input type="checkbox" id="prediction-mode" autocomplete="off"
+                           aria-labelledby="prediction-title" aria-describedby="prediction-hint">
+                    <span id="prediction-title" th:text="${codeBlock != null ? 'Сначала предскажи результат' : 'Сначала вспомни ответ'}">Сначала предскажи результат</span>
+                    <span class="muted tiny" id="prediction-hint" th:text="${codeBlock != null
+                            ? 'В этой вкладке скрывать варианты в заданиях с кодом.'
+                            : 'В этой вкладке скрывать варианты в вопросах без кода.'}"></span>
                 </label>
-                <p class="muted tiny" id="prediction-hint" th:text="${codeBlock != null
-                        ? 'Скрывать варианты в заданиях с кодом в этой вкладке.'
-                        : 'Скрывать варианты в вопросах без кода в этой вкладке.'}"></p>
                 <section class="prediction-draft" hidden>
                     <div class="field">
                         <label for="prediction-text" th:text="${codeBlock != null ? 'Что произойдёт и почему?' : 'Как бы ты ответил своими словами?'}">Что произойдёт и почему?</label>
                         <textarea id="prediction-text" rows="3" maxlength="2000" autocomplete="off"
                                   aria-describedby="prediction-privacy"></textarea>
+                        <p class="muted tiny" id="prediction-privacy">Прогноз необязателен. После проверки сравни его с ответом. При паузе, уходе со страницы или обновлении текст исчезнет.</p>
                     </div>
-                    <p class="muted tiny" id="prediction-privacy">Прогноз необязателен. После проверки сравни его с ответом. При паузе, уходе со страницы или обновлении текст исчезнет.</p>
+                    <details class="prediction-preview" hidden>
+                        <summary>Мой прогноз до выбора</summary>
+                        <p></p>
+                    </details>
                 </section>
                 <button type="button" class="primary-btn" id="prediction-reveal"
                         aria-controls="interview-options" hidden>Показать варианты</button>
@@ -976,14 +981,15 @@
                  при ответе её этаж (ярлык + проза + раскрытие формы) не должен
                  звучать. Строка говорит, есть ли запись; содержимое — в клике.
                  После серверного сохранения (questionNoteSaved) раскрытие приходит
-                 открытым — подтверждение обязано быть видно без JS. Внутренняя
-                 механика (текст прозой, форма за своим раскрытием, классы для
-                 bookmarks.js) не тронута. */-->
+                 открытым. Подтверждение видно и без JS. */-->
             <section class="question-note" th:if="${current != null}" aria-labelledby="question-note-title"
                      th:with="hasNote=${questionNote != null and !#strings.isEmpty(questionNote)}">
                 <details class="question-note-outer stack-quiet" th:attr="open=${questionNoteSaved} ? 'open' : null">
                 <summary class="disclosure-summary question-note-outer-summary">
-                    <h2 class="question-note-title" id="question-note-title">Заметка</h2>
+                    <svg class="ui-icon" aria-hidden="true"><use href="#mode-training"/></svg>
+                    <h2 class="question-note-title" id="question-note-title">Заметка
+                        <span class="question-note-draft" hidden>· не сохранена</span>
+                    </h2>
                     <span class="muted tiny question-note-outer-mark" th:if="${hasNote}">есть</span>
                 </summary>
                 <p class="question-note-saved notice notice-success" role="status" th:if="${questionNoteSaved}">Заметка сохранена.</p>
@@ -1007,7 +1013,7 @@
                         <!--/* Говорим прямо о следствии: сохранение помечает вопрос
                              избранным (BookmarkApiService.saveNote), и он появится в
                              «Закладках». Молча менять состояние вопроса нельзя. */-->
-                        <p class="question-note-hint">Вопрос попадёт в «Закладки» — заметка живёт там же.</p>
+                        <p class="question-note-hint">При сохранении вопрос вместе с заметкой попадёт в «Закладки».</p>
                     </form>
                 </details>
                 </details>

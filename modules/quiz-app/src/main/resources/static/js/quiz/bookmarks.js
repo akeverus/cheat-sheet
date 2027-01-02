@@ -33,6 +33,11 @@ function setStatus(form, message, isError) {
   status.classList.toggle('is-error', !!isError);
 }
 
+function updateDraftMark(form, textarea) {
+  const mark = form.closest('.question-note')?.querySelector('.question-note-draft');
+  if (mark) mark.hidden = textarea.value === savedNotes.get(form);
+}
+
 async function saveNote(form) {
   if (pendingNotes.has(form)) return;
   const questionId = form.getAttribute('data-question-id');
@@ -80,7 +85,10 @@ async function saveNote(form) {
         prose.remove();
       }
       const summary = questionNote.querySelector('.question-note-summary');
-      if (summary) summary.textContent = savedNote ? 'Изменить заметку' : 'Записать мысль';
+      if (summary) {
+        summary.hidden = !savedNote;
+        summary.textContent = savedNote ? 'Изменить заметку' : 'Записать мысль';
+      }
       const outerSummary = questionNote.querySelector('.question-note-outer-summary');
       let mark = outerSummary?.querySelector('.question-note-outer-mark');
       if (savedNote && outerSummary && !mark) {
@@ -136,6 +144,7 @@ async function saveNote(form) {
     setStatus(form, 'Не удалось сохранить. Текст остался в поле — проверь соединение и повтори.', true);
   } finally {
     pendingNotes.delete(form);
+    updateDraftMark(form, textarea);
     clearPending(submit, '');
   }
 }
@@ -205,6 +214,7 @@ export function initBookmarksPage() {
     if (textarea) {
       savedNotes.set(form, textarea.value);
       textarea.addEventListener('input', () => {
+        updateDraftMark(form, textarea);
         if (pendingNotes.has(form)) return;
         setStatus(form, textarea.value === savedNotes.get(form) ? '' : 'Есть несохранённые изменения', false);
       });
@@ -221,8 +231,19 @@ export function initBookmarksPage() {
   document.querySelectorAll('.bookmark-note-disclosure').forEach((disclosure) => {
     const textarea = disclosure.querySelector('textarea[name="note"]');
     if (!textarea) return;
+    const outer = disclosure.closest('.question-note-outer');
+    if (outer) {
+      // У пустой заметки нет отдельного режима чтения.
+      if (!outer.querySelector('.question-note-text')) {
+        disclosure.open = true;
+        disclosure.querySelector('summary').hidden = true;
+      }
+      outer.addEventListener('toggle', () => {
+        if (outer.open && disclosure.open) autosizeNote(textarea);
+      });
+    }
     disclosure.addEventListener('toggle', () => {
-      if (disclosure.open) autosizeNote(textarea);
+      if (disclosure.open && (!outer || outer.open)) autosizeNote(textarea);
     });
     textarea.addEventListener('input', () => autosizeNote(textarea));
   });

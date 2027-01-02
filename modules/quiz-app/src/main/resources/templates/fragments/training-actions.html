@@ -18,6 +18,11 @@
                 th:disabled="${submitDisabled}"
                 aria-keyshortcuts="Enter"
                 th:text="${submitText}">Ответить</button>
+        <button type="button" class="btn secondary-btn btn-compact" id="clear-selection"
+                aria-keyshortcuts="Escape" hidden>
+            <svg class="ui-icon" aria-hidden="true"><use href="#x"/></svg>
+            Снять выбор
+        </button>
         <a id="next-question" class="btn next-btn hidden" data-cycle-next th:href="@{/practice}" aria-keyshortcuts="Enter">Следующий вопрос</a>
     </div>
     <!--/* Без aria-live: подсказка статична, сервер рендерит её один раз и quiz/interview.js

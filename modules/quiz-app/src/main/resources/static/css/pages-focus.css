@@ -150,44 +150,89 @@ html[data-design] .focus-page #resume-draft:not([hidden]) {
 html[data-design] .focus-page #typed-answer:target {
   scroll-margin-block-start: 4rem;
 }
-html[data-design] .focus-page .feedback-return {
+html[data-design] .focus-page .feedback-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-5);
+  margin-block-start: var(--space-3);
+}
+html[data-design] .focus-page :is(.feedback-links a, .question-to-feedback) {
   display: flex;
   width: fit-content;
   max-width: 100%;
   align-items: center;
-  gap: var(--space-2);
   min-height: 44px;
-  margin-block-start: var(--space-3);
   font-weight: var(--font-weight-semibold);
   overflow-wrap: anywhere;
+}
+html[data-design] .focus-page #focus-question:target {
+  scroll-margin-block-start: var(--space-3);
+}
+html[data-design] .focus-page .question-to-feedback {
+  font-size: var(--font-size-sm);
+  margin-block-end: var(--space-2);
 }
 html[data-design] .focus-page #next-question:target { scroll-margin-block-start: 6rem; }
 html[data-design] .focus-page .prediction-mode {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: start;
   gap: var(--space-2);
   margin-bottom: var(--space-4);
 }
-html[data-design] .focus-page .prediction-mode label {
-  display: flex;
+html[data-design] .focus-page .prediction-switch {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1) var(--space-3);
   min-height: 44px;
   cursor: pointer;
+  font-size: var(--font-size-base);
+  overflow-wrap: anywhere;
+}
+html[data-design] .focus-page #prediction-hint {
+  grid-column: 2;
+  line-height: 1.4;
+  text-wrap: balance;
+}
+html[data-design] .focus-page .prediction-switch:has(:checked) #prediction-title {
+  color: var(--color-accent-strong);
+  font-weight: var(--font-weight-semibold);
 }
 html[data-design] .focus-page .prediction-draft {
   width: 100%;
   min-width: 0;
 }
-html[data-design] .focus-page .prediction-comparison summary {
+html[data-design] .focus-page .prediction-preview {
+  font-size: var(--font-size-sm);
+  border-block-start: var(--rule-weight) solid var(--color-border-secondary);
+}
+html[data-design] .focus-page :is(.prediction-preview, .prediction-comparison) summary {
+  min-height: 44px;
   padding-block: var(--space-3);
   cursor: pointer;
-  color: var(--color-accent-primary);
+  color: var(--color-accent-strong);
+  overflow-wrap: anywhere;
 }
-html[data-design] .focus-page .prediction-comparison p {
+html[data-design] .focus-page :is(.prediction-preview, .prediction-comparison) p {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   margin-block: var(--space-1) var(--space-3);
+}
+html[data-design] .focus-page .prediction-comparison {
+  margin-top: var(--space-2);
+  font-size: var(--font-size-base);
+  line-height: 1.5;
+}
+html[data-design] .focus-page .prediction-comparison strong {
+  display: block;
+  margin-block-start: var(--space-2);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+html[data-design] .focus-page .prediction-comparison p {
+  padding-inline-start: var(--space-3);
+  border-inline-start: var(--rule-weight-strong) solid var(--color-border-primary);
 }
 html[data-design] .focus-page .prediction-mode input {
   flex: none;
@@ -893,7 +938,7 @@ html[data-design] #interview-options label.option-wrong::before {
 /* При крупном тексте на телефоне буква и отметка переходят над ответом.
    Так длинные слова получают всю ширину строки без уменьшения шрифта. */
 @container lesson (max-width: 16rem) {
-  html[data-design] .focus-page .ed-page:has(#interview-options) { padding-inline: 16px; }
+  html[data-design] .focus-page .ed-page:has(.workspace-surface:not(.hidden)) { padding-inline: 16px; }
   html[data-design] #interview-options label {
     grid-template-columns: minmax(0, 1fr);
     scroll-margin-block-start: 5rem;
@@ -909,14 +954,6 @@ html[data-design] #interview-options label.option-wrong::before {
   html[data-design] #interview-options label .option-status-label {
     grid-column: 1;
     padding: 8px;
-  }
-}
-
-/* При переходе стрелкой WebKit прокручивает страницу только до переключателя.
-   При выборе и отправке ответа навигация остаётся в конце документа. */
-@media (max-width: 900px) {
-  html[data-design] .focus-page:has(#interview-options:focus-within, #interview-submit:focus-visible) .mobile-nav {
-    position: static;
   }
 }
 
@@ -946,6 +983,14 @@ html[data-design] .focus-page #interview-submit,
 html[data-design] .focus-page .flashcard-reveal-btn { margin: 0; letter-spacing: 0; }
 html[data-design] .focus-page #interview-submit:disabled,
 html[data-design] .focus-page #interview-submit.is-disabled { cursor: not-allowed; }
+html[data-design] .focus-page #clear-selection {
+  min-height: 44px;
+  gap: var(--space-1);
+  padding-inline: var(--space-2);
+  border-color: transparent;
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+}
 /* Вид отправки («идёт проверка») страница больше НЕ описывает: это состояние
    всего приложения, а не особенность одной кнопки. Ключ, руна, курсор и
    спокойный режим — components-pending.css (iter-84). */
@@ -1376,6 +1421,17 @@ html[data-design] .focus-page .empty-state { width: min(100%, var(--focus-measur
   html[data-design] .focus-page #interview-submit,
   html[data-design] .focus-page .flashcard-reveal-btn,
   html[data-design] .focus-page .action-footer button[type="submit"] { width: 100%; }
+  html[data-design] .focus-page .action-footer:has(#clear-selection:not([hidden])) #interview-submit {
+    flex: 1 1 12rem;
+    min-width: 0;
+    width: auto;
+    padding-inline: var(--space-2);
+  }
+  /* При переходе стрелкой WebKit прокручивает страницу только до переключателя.
+     При выборе и отправке ответа навигация остаётся в конце документа. */
+  html[data-design] .focus-page:has(#interview-options:focus-within, #interview-submit:focus-visible) .mobile-nav {
+    position: static;
+  }
 
   /* Flashcard / study / typed: нет sticky MCQ-панели, но заголовок вопроса
      и «Показать ответ» всё равно уезжали под mobile-nav (live 375px). */
@@ -1687,6 +1743,15 @@ html[data-design] .focus-page .focus-training .focus-aside .focus-session-more-s
   html[data-design] .focus-page .focus-companions:has(> .topic-brief) > .question-note {
     padding-inline-start: var(--space-4);
     border-inline-start: var(--rule-weight) solid var(--color-border-secondary);
+  }
+  @container lesson (max-width: 22rem) {
+    html[data-design] .focus-page .focus-main .focus-companions.stack-quiet {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    html[data-design] .focus-page .focus-companions:has(> .topic-brief) > .question-note {
+      padding-inline-start: 0;
+      border-inline-start: 0;
+    }
   }
   html[data-design] .focus-page .focus-companions:has(
       > .topic-brief > details[open], > .question-note > details[open]) > .topic-brief,
@@ -2259,15 +2324,42 @@ html[data-design] .focus-page .question-note {
   margin-top: 0;
   padding-top: 0;
   border-top: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+html[data-design] .focus-page .focus-main .focus-companions:has(.question-note-outer[open]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+html[data-design] .focus-page .focus-companions .disclosure-summary {
+  min-height: 44px;
+  align-items: center;
+}
+html[data-design] .focus-page .question-note-outer-summary {
+  column-gap: var(--space-2);
+  color: var(--color-accent-strong);
+}
+html[data-design] .focus-page .question-note-draft {
+  color: var(--color-status-warning);
+  font-weight: var(--font-weight-semibold);
+}
+html[data-design] .focus-page .focus-companions:has(.question-note-draft:not([hidden])) > .question-note {
+  grid-column: 1 / -1;
+  padding-inline-start: 0;
+  border-inline-start: 0;
+}
+html[data-design] .focus-page .question-note-outer-summary:has(.question-note-draft:not([hidden])) .question-note-outer-mark {
+  display: none;
 }
 html[data-design] .focus-page .question-note-title {
   margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-family: var(--font-family-body);
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
   letter-spacing: 0;
   text-transform: none;
-  color: var(--color-text-tertiary);
+  color: inherit;
 }
 /* Уже написанное — прозой, читаемым кеглем: это ЦЕННОСТЬ заметки, а не подпись
    к полю ввода. */
@@ -2278,6 +2370,8 @@ html[data-design] .focus-page .question-note-text {
   white-space: pre-wrap;
 }
 html[data-design] .focus-page .question-note-summary {
+  min-height: 44px;
+  padding-block: var(--space-2);
   cursor: pointer;
   list-style: none;
   font-size: var(--font-size-sm);
@@ -2291,10 +2385,14 @@ html[data-design] .focus-page .question-note-summary:focus-visible {
   outline-offset: 2px;
 }
 html[data-design] .focus-page .question-note-form {
-  margin-top: var(--space-3);
+  margin-top: 0;
+}
+html[data-design] .focus-page .question-note-form textarea {
+  min-height: 5rem;
 }
 html[data-design] .focus-page .question-note-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-3);
   margin-top: var(--space-3);

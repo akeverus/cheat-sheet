@@ -3,6 +3,8 @@ package com.cheatsheet.quiz.ui;
 import com.cheatsheet.quiz.config.app.AppProperties;
 import com.cheatsheet.quiz.config.web.CssBundleService;
 import com.cheatsheet.quiz.config.web.JsPreloadService;
+import com.cheatsheet.quiz.domain.InterviewMode;
+import com.cheatsheet.quiz.domain.PausedSessionInfo;
 import com.cheatsheet.quiz.infrastructure.render.MarkdownRenderService;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
@@ -16,6 +18,7 @@ import org.thymeleaf.spring6.expression.ThymeleafEvaluationContext;
 import org.thymeleaf.templateresolver.ClassLoaderTemplateResolver;
 import org.thymeleaf.web.servlet.JakartaServletWebApplication;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -65,7 +68,7 @@ class ReviewQuestionAccessibilityTest {
             context.setVariable("reviewMode", true);
             context.setVariable("focusModeHintText", "Выбери один вариант.");
             if (paused) {
-                context.setVariable("pausedInfo", Map.of("answered", 2, "total", 10, "topic", ""));
+                context.setVariable("pausedInfo", new PausedSessionInfo(InterviewMode.MARATHON, null, 10, 2, Instant.EPOCH));
             }
             context.setVariable("current", Map.of("question", Map.of("questionText", question),
                     "options", List.of(Map.of("id", 1, "optionText", "A. Да"), Map.of("id", 2, "optionText", "B. Нет"))));

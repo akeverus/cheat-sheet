@@ -115,6 +115,7 @@ export function initInterviewForm() {
   const form = document.getElementById('interview-form');
   const optionsContainer = document.getElementById('interview-options');
   const submitBtn = document.getElementById('interview-submit');
+  const clearBtn = form?.querySelector('#clear-selection');
   const feedbackDiv = document.getElementById('result-feedback');
   const answerFlowHint = document.getElementById('answer-flow-hint');
   if (!form || !optionsContainer) return;
@@ -150,6 +151,7 @@ export function initInterviewForm() {
     optionsContainer.setAttribute('aria-disabled', disabled ? 'true' : 'false');
     optionInputs.forEach((input) => { input.disabled = disabled; });
     if (skipBtn) skipBtn.disabled = disabled;
+    if (clearBtn) clearBtn.disabled = disabled;
     if (preAnswerConfidence) preAnswerConfidence.disabled = disabled;
   }
 
@@ -167,6 +169,7 @@ export function initInterviewForm() {
   function updateSubmitAvailability() {
     if (answered) return;
     const selected = form.querySelector('input[name="optionId"]:checked');
+    if (clearBtn) clearBtn.hidden = !selected;
     if (submitBtn) {
       const armed = !!selected;
       submitBtn.disabled = !armed;
@@ -175,6 +178,16 @@ export function initInterviewForm() {
       submitBtn.textContent = armed ? 'Проверить ответ ' + optionLetter(Number(selected.value)) : 'Проверить ответ';
     }
   }
+
+  function clearSelection() {
+    const selected = optionInputs.find(input => input.checked);
+    if (!selected || selected.disabled || answered) return;
+    selected.checked = false;
+    selected.dispatchEvent(new Event('change', { bubbles: true }));
+    selected.focus({ preventScroll: true });
+    selected.closest('label')?.scrollIntoView({ block: 'nearest' });
+  }
+  clearBtn?.addEventListener('click', clearSelection);
 
   function selectOptionByIndex(index) {
     const target = optionInputs[index];
@@ -240,12 +253,9 @@ export function initInterviewForm() {
       return;
     }
     if (key === 'Escape') {
-      const selected = form.querySelector('input[name="optionId"]:checked');
-      if (selected) {
+      if (optionInputs.some(input => input.checked)) {
         event.preventDefault();
-        selected.checked = false;
-        selected.dispatchEvent(new Event('change', { bubbles: true }));
-        selected.focus({ preventScroll: true });
+        clearSelection();
       }
       return;
     }
@@ -419,7 +429,6 @@ export function initInterviewForm() {
         },
       });
     }
-    comparePrediction(feedbackDiv, data.correctOptionId);
     feedbackDiv.classList.remove('hidden');
     renderDynamicContent(feedbackDiv);
     // WCAG 4.1.3: лаконичный статус — только строка вердикта, а не весь разбор.
@@ -606,6 +615,7 @@ export function initInterviewForm() {
     } else {
       renderFeedbackHtml(data, replayNote, questionId);
       applyOptionStyles(data);
+      comparePrediction(feedbackDiv, data.correctOptionId);
       updateSessionProgress(data);
       refreshTopicMap();
       attachConfidenceButtons(data);
@@ -662,11 +672,27 @@ export function initInterviewForm() {
       if (trainingActions) trainingActions.classList.add('is-answered');
     }
     if (controlsSlot && feedbackDiv.querySelector('.feedback-panel')) {
+      const links = document.createElement('div');
+      links.className = 'feedback-links';
       const back = document.createElement('a');
       back.href = '#next-question';
       back.className = 'feedback-return';
       back.textContent = '↑ К продолжению';
-      feedbackDiv.append(back);
+      links.append(back);
+      const question = document.getElementById('focus-question');
+      if (question) {
+        const reread = document.createElement('a');
+        reread.href = '#focus-question';
+        reread.textContent = '↑ К условию';
+        links.append(reread);
+        question.tabIndex = -1;
+        const review = document.createElement('a');
+        review.href = '#result-feedback';
+        review.className = 'question-to-feedback';
+        review.textContent = '↓ К разбору ответа';
+        question.after(review);
+      }
+      feedbackDiv.append(links);
     }
     setInteractionBusy(false);
     // ПРОКРУТКА ЦЕЛИТСЯ В ВЕРХ РАЗБОРА, А НЕ «КУДА ПОЛУЧИТСЯ». Раньше её делал сам

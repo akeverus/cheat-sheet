@@ -43,6 +43,10 @@ public enum InterviewMode {
     /** Код-челлендж: monospace-textarea → раскрытие → самооценка. */
     CODE_CHALLENGE;
 
+    public boolean isExam() {
+        return this == EXAM;
+    }
+
     /** Режимы семейства active recall (флешкарта + typed/interview/code). */
     public boolean isRecallMode() {
         return this == FLASHCARD || this == TYPED_RECALL || this == INTERVIEW || this == CODE_CHALLENGE;

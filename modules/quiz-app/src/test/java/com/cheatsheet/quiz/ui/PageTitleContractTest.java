@@ -45,8 +45,8 @@ class PageTitleContractTest {
         String head = read("templates/focus-training.html");
         assertThat(head)
                 .as("позиция сессии выпала из title: смена вопроса снова неслышна для SR")
-                .contains("'Вопрос ' + (${interviewSession.getIndex() + 1}) + ' из ' "
-                        + "+ ${interviewSession.getTotal()}");
+                .contains("'Вопрос ' + (${interviewSession.getIndex() + 1}) + "
+                        + "(${extraExamQuestion} ? '' : ' из ' + ${visibleTotal})");
         assertThat(head)
                 .as("режим в title — из той же модели, что chip; elvis защищает от 'null'")
                 .contains("${focusModeChipText != null} ? ${focusModeChipText}");
@@ -66,7 +66,7 @@ class PageTitleContractTest {
         assertThat(head)
                 .as("гейт счётной ветки пропал: пустая сессия снова зовётся «Вопрос 1 из 0»")
                 .contains("${interviewSession != null and current != null "
-                        + "and interviewSession.getTotal() > 0}");
+                        + "and visibleTotal > 0}");
         assertThat(head)
                 .as("титул пустого состояния обязан совпадать с его h1")
                 .contains("'Сейчас нет вопросов — Подготовка к собеседованию'");
