@@ -338,7 +338,9 @@
                      Предпросмотр — не поле формы, перенос его наружу ничего не
                      отправляет и ничего не отменяет.
                      Разметку читает settings/session-form.js через getElementById. */-->
-                <div class="builder-launch-bar">
+                <div class="builder-launch-bar"
+                     th:with="pool=${filteredStats != null ? filteredStats.total : (stats != null ? stats.total : 0)},
+                              canReset=${pool == 0 and stats != null and stats.total > 0}">
                     <!--/* В полосе запуска осталось то, что описывает САМУ СЕССИЮ и
                          меняется живьём: сколько вопросов возьмём и сколько это займёт.
                          Состав набора и действующий отбор уехали в блок «Что попадёт»
@@ -349,7 +351,7 @@
                          прежние заглушки «по числу вопросов» без JS не сообщали ничего,
                          кроме того, что тут что-то должно было быть. */-->
                     <div class="session-preview" id="session-preview" role="status" aria-live="polite" hidden
-                         th:attr="data-pool-total=${filteredStats != null ? filteredStats.total : (stats != null ? stats.total : 0)}">
+                         th:attr="data-pool-total=${pool}">
                         <span class="preview-metric">
                             <span class="preview-label">В сессии</span>
                             <span class="preview-value" data-preview-count>20 вопросов</span>
@@ -359,6 +361,8 @@
                             <span class="preview-value" data-preview-time>≈ 15 минут</span>
                         </span>
                     </div>
+                    <a th:if="${canReset}" id="builder-clear-filters" class="btn secondary-btn"
+                       th:href="@{/train(ordered=true,mode=${mode != null ? mode.name() : 'TRAINING'})}">Сбросить фильтры</a>
                     <!--/* data-pending-label — подпись на время ожидания. Кнопка живёт
                          ВНЕ формы и привязана атрибутом form=, из-за чего до iter-84
                          guard повторной отправки её не находил вовсе (замерено: гвард
@@ -367,7 +371,7 @@
                     <button type="submit" form="session-form" id="session-start-btn"
                             class="btn next-btn primary-btn builder-start-cta"
                             th:aria-describedby="${interviewSession != null and !interviewSession.finished} ? 'replace-session' : null"
-                            th:disabled="${filteredStats != null ? filteredStats.total == 0 : (stats == null or stats.total == 0)}"
+                            th:disabled="${pool == 0}" th:hidden="${canReset}"
                             data-pending-label="Готовлю…">Начать занятие</button>
                 </div>
             </div>

@@ -52,13 +52,37 @@ function wireSegControl(controlId, attr, label, getCurrent, setValue, eventName)
   sync();
 }
 
-/** Settings UI for theme-adjacent prefs (card on /settings). */
+function initDailyGoalEditor() {
+  const input = document.getElementById('settings-daily-goal');
+  if (!input) return;
+  const reset = input.form.querySelector('button[type="reset"]');
+  const status = document.getElementById('settings-goal-status');
+  const sync = () => {
+    const changed = input.valueAsNumber !== Number(input.defaultValue);
+    reset.hidden = !changed;
+    if (!input.validity.valid) {
+      status.textContent = `Введи целое число от ${input.min} до ${input.max}.`;
+    } else {
+      status.textContent = changed ? 'Новая цель ещё не сохранена.' : '';
+    }
+  };
+  input.addEventListener('input', sync);
+  input.form.addEventListener('reset', () => {
+    input.focus();
+    // Событие reset предшествует восстановлению исходного значения браузером.
+    requestAnimationFrame(sync);
+  });
+  window.addEventListener('pageshow', sync);
+  sync();
+}
+
 export function initPersonalization() {
   if (uiBound) return;
   const card = document.getElementById('personalization-card');
   if (!card || !window.__theme || !window.__fontScale) return;
   uiBound = true;
 
+  initDailyGoalEditor();
   card.classList.remove('hidden');
 
   wireSegControl('theme-pref-control', 'data-theme-pref', 'Тема оформления',

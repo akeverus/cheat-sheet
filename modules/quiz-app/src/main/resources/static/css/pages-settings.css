@@ -76,10 +76,20 @@ html[data-design] .settings-page .personalization-grid {
   gap: var(--space-4) var(--space-6);
   align-items: start;
 }
-html[data-design] .settings-page .settings-preview-jump {
+html[data-design] .settings-page :is(.settings-preview-jump, .settings-train-bridge),
+html[data-design] .train-page .page-head-lead a {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
+}
+@media (max-width: 767px) {
+  html[data-design] .settings-page .page-head:has(.page-head-lead a) {
+    margin-bottom: var(--space-3);
+  }
+  html[data-design] .settings-page .settings-train-bridge {
+    display: flex;
+    width: fit-content;
+  }
 }
 html[data-design] .settings-page .personalization-card.hidden + .settings-preview .settings-preview-jump {
   display: none;
@@ -98,6 +108,21 @@ html[data-design] .settings-page .personalization-grid .personalization-row {
   margin-bottom: 0;
   min-width: 0;
   container: personalization / inline-size;
+}
+/* Широкий сегмент забирает свободное место у короткого «Авто». */
+html[data-design] .settings-page .seg-control {
+  grid-auto-columns: minmax(min-content, 1fr);
+}
+html[data-design] .settings-page .seg-btn {
+  padding-inline: var(--space-1);
+}
+html[data-design] .settings-page .seg-btn[aria-checked="true"] {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: .3em;
+}
+@container personalization (min-width: 17.01rem) {
+  html[data-design] .settings-page .seg-btn { overflow-wrap: normal; }
 }
 /* Сегменты переходят в строки, когда увеличенный текст не помещается целиком. */
 @container personalization (max-width: 17rem) {
@@ -357,7 +382,7 @@ html[data-design] .settings-page .filter-chip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 36px;
+  min-height: 44px;
   padding: 0 12px;
   margin: 0;
   border: 1px solid var(--color-border-secondary);
@@ -375,6 +400,19 @@ html[data-design] .settings-page .filter-chip:has(input:checked) {
   background: color-mix(in srgb, var(--color-accent-primary) 16%, var(--color-bg-secondary));
   border-color: var(--color-accent-primary);
   color: var(--color-text-primary);
+}
+html[data-design] .settings-page .filter-chip:has(input:focus-visible) {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+html[data-design] .settings-page .filter-chip:has(input:checked)::before {
+  content: "";
+  width: .45em;
+  height: .8em;
+  flex: none;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: translateY(-.1em) rotate(45deg);
 }
 html[data-design] .settings-page .filter-chip input {
   position: absolute;
@@ -428,6 +466,7 @@ html[data-design] .settings-page .mode-more {
   margin-top: var(--space-4);
 }
 html[data-design] .settings-page .mode-more-summary {
+  min-height: 44px;
   cursor: pointer;
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-semibold);
@@ -669,6 +708,7 @@ html[data-design] .settings-page .builder-outcome {
   margin: 0;
 }
 html[data-design] .settings-page .builder-outcome-details > summary {
+  min-height: 44px;
   font-size: var(--font-size-sm);
   color: var(--color-text-secondary);
   margin-bottom: var(--space-2);
@@ -863,14 +903,35 @@ html[data-design] .settings-page .preview-key {
 
 /* Дневная цель (перенесена с / — Editorial Anki). */
 html[data-design] .settings-page .settings-goal-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  gap: var(--space-4) var(--space-7);
+  align-items: start;
   margin: 0 0 var(--space-5);
-  max-width: 42rem;
 }
+.settings-goal-today {
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-bg-secondary);
+  border-inline-start: 3px solid var(--color-accent-primary);
+}
+html[data-design] .settings-page #settings-daily-goal-hint {
+  margin: 0;
+  font-size: var(--font-size-base);
+  color: var(--color-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+#settings-goal-status {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-accent-strong);
+}
+#settings-goal-status:not(:empty) { margin-top: var(--space-2); }
 html[data-design] .settings-page .settings-goal-progress {
   display: block;
   width: 100%;
   height: .5rem;
-  margin-top: var(--space-4);
+  margin-top: var(--space-2);
   accent-color: var(--color-accent-primary);
 }
 html[data-design] .settings-page .settings-goal-row {
@@ -882,7 +943,7 @@ html[data-design] .settings-page .settings-goal-row {
   margin-top: var(--space-2);
 }
 html[data-design] .settings-page .settings-goal-form input[type="number"] {
-  width: 4.5rem;
+  width: 5rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -895,6 +956,11 @@ html[data-design] .settings-page:not(.train-page) .settings-save-explanation {
 /* Если в крупном тексте для формы остаётся несколько строк, запуск
    прокручивается вместе с полями и не перекрывает выбор режима. */
 html[data-design] .train-page .session-builder { container: builder / inline-size; }
+#builder-clear-filters {
+  overflow-wrap: anywhere;
+  max-inline-size: 100%;
+  white-space: normal;
+}
 @container builder (max-width: 14rem) {
   html[data-design] .train-page .field select {
     padding-inline: 8px 30px;

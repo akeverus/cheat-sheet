@@ -65,6 +65,7 @@ export function initSessionModeForm() {
   const selectedMode = () => modeChoice.querySelector('input[name="mode"]:checked');
   const countInput = countField.querySelector('input[name="count"]');
   const preview = document.getElementById('session-preview');
+  const clearFilters = document.getElementById('builder-clear-filters');
   const previewCount = preview?.querySelector('[data-preview-count]');
   const previewTime = preview?.querySelector('[data-preview-time]');
   const previewFilters = document.querySelector('[data-preview-filters]');
@@ -135,7 +136,7 @@ export function initSessionModeForm() {
     preview.hidden = false;
     const pool = Number.parseInt(preview.getAttribute('data-pool-total') || '', 10);
     if (pool === 0) {
-      if (previewCount) previewCount.textContent = 'нет вопросов по этим условиям';
+      if (previewCount) previewCount.textContent = 'нет подходящих вопросов';
       showDuration('');
       return;
     }
@@ -178,7 +179,12 @@ export function initSessionModeForm() {
     if (wasHidden && !unlimited) volumeStep.scrollIntoView({ block: 'nearest' });
     startBtn.textContent = opt?.dataset.cta || 'Начать сессию';
     const modeMirror = document.getElementById('filters-mode-mirror');
-    if (modeMirror) modeMirror.value = selectedMode()?.value || '';
+    if (modeMirror) modeMirror.value = opt?.value || '';
+    if (clearFilters && opt) {
+      const url = new URL(clearFilters.href);
+      url.searchParams.set('mode', opt.value);
+      clearFilters.href = url.href;
+    }
     updatePreview();
   };
 

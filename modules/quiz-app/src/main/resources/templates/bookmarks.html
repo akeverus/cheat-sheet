@@ -334,18 +334,18 @@
      она и осталась отдельной секцией. */-->
 <section class="card empty-state" th:if="${bookmarksTotal == null or bookmarksTotal == 0}">
     <div class="bookmark-illustration" aria-hidden="true">
+        <svg class="ui-icon bookmark-pencil"><use href="#mode-training"></use></svg>
+        <svg class="ui-icon bookmark-arrow"><use href="#arrow-up"></use></svg>
         <svg class="empty-state-scene"><use href="#scene-shelf"></use></svg>
-        <svg class="ui-icon"><use href="#star"></use></svg>
+        <svg class="ui-icon bookmark-star"><use href="#star"></use></svg>
     </div>
     <h2 class="empty-state-title">Пока нет закладок</h2>
-    <p class="empty-state-text">Сюда можно отложить вопрос для повторения.</p>
-    <ul class="bookmark-methods">
-        <li><svg class="ui-icon" aria-hidden="true"><use href="#mode-typed"></use></svg>
-            <span>Открой «Заметка» под вопросом и сохрани свою мысль.</span></li>
-        <li><svg class="ui-icon" aria-hidden="true"><use href="#star"></use></svg>
-            <span>Или нажми звезду «Добавить в избранное» после ответа.</span></li>
-    </ul>
-    <p class="empty-state-actions"><a class="btn next-btn" th:href="@{/practice}">Начать тренировку</a>
+    <p class="empty-state-text">Сохрани заметку, и вопрос появится здесь вместе с ней.</p>
+    <ol class="bookmark-steps">
+        <li>Под вопросом открой блок <strong>«Заметка»</strong>.<noscript> Выбери «Записать мысль».</noscript></li>
+        <li>Введи текст и нажми <strong>«Сохранить»</strong>.</li>
+    </ol>
+    <p class="empty-state-actions"><a class="btn next-btn" th:href="@{/practice}">Открыть тренировку</a>
         <a class="btn secondary-btn" th:href="@{/topics}">Выбрать тему</a>
     </p>
 </section>

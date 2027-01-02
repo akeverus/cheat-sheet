@@ -102,24 +102,31 @@
             <form class="settings-goal-form" th:if="${streak != null}"
                   th:action="@{/streak/goal}" method="post">
                 <input type="hidden" name="returnTo" value="settings">
-                <label class="field-label" for="settings-daily-goal">Дневная цель · ответов в день</label>
-                <div class="field settings-goal-row">
-                    <input id="settings-daily-goal" type="number"
-                           name="goal" min="1" max="100" required
-                           th:value="${streak.goal()}"
-                           aria-describedby="settings-daily-goal-hint settings-goal-save-hint">
-                    <button type="submit" class="btn secondary-btn">Сохранить</button>
+                <div class="settings-goal-today">
+                    <p class="control-inline-hint" id="settings-daily-goal-hint"
+                       th:text="${(streak.goalReached()
+                           ? 'Цель выполнена · ' + streak.today() + ' ' + @plural.pick(streak.today(), 'ответ', 'ответа', 'ответов')
+                           : 'Сегодня ' + streak.today() + ' из ' + streak.goal())
+                           + ' · серия: ' + streak.streakLabel()}">
+                        Сейчас 0 из 10
+                    </p>
+                    <progress class="settings-goal-progress" aria-label="Сегодня по сохранённой цели"
+                              th:value="${streak.goalReached() ? streak.goal() : streak.today()}" th:max="${streak.goal()}"></progress>
                 </div>
-                <progress class="settings-goal-progress" aria-label="Сегодня по сохранённой цели"
-                          th:value="${streak.goalReached() ? streak.goal() : streak.today()}" th:max="${streak.goal()}"></progress>
-                <p class="control-inline-hint" id="settings-daily-goal-hint"
-                   th:text="${(streak.goalReached()
-                       ? 'Цель выполнена · ' + streak.today() + ' ' + @plural.pick(streak.today(), 'ответ', 'ответа', 'ответов')
-                       : 'Сегодня ' + streak.today() + ' из ' + streak.goal())
-                       + ' · серия: ' + streak.streakLabel()}">
-                    Сейчас 0 из 10
-                </p>
-                <p class="control-inline-hint" id="settings-goal-save-hint">Новая цель не влияет на прогресс и расписание повторений.</p>
+                <div class="settings-goal-editor">
+                    <label class="field-label" for="settings-daily-goal">Дневная цель · ответов в день</label>
+                    <div class="field settings-goal-row">
+                        <input id="settings-daily-goal" type="number"
+                               name="goal" min="1" max="100" required
+                               th:value="${streak.goal()}"
+                               aria-describedby="settings-daily-goal-hint settings-goal-save-hint settings-goal-status">
+                        <button type="submit" class="btn primary-btn btn-compact">Сохранить</button>
+                        <button type="reset" class="btn secondary-btn btn-compact" hidden
+                                th:text="|Вернуть ${streak.goal()}|">Отменить</button>
+                    </div>
+                    <p id="settings-goal-status" role="status"></p>
+                    <p class="control-inline-hint" id="settings-goal-save-hint">От 1 до 100. Прогресс и расписание повторений сохранятся.</p>
+                </div>
             </form>
 
             <div class="settings-appearance">
