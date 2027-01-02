@@ -30,7 +30,8 @@ test.describe('без JavaScript', () => {
   test.use({ javaScriptEnabled: false });
 
   test('все отчёты доступны без пустых холстов по темам', async ({ page }) => {
-    await page.goto('/stats');
+    await page.goto('/stats#dynamics');
+    await expect(page.locator('#dynamics')).toBeInViewport();
     await expect(page.locator('#stats-tablist')).toBeHidden();
     for (const id of ['topics', 'dynamics', 'errors']) {
       await expect(page.locator('#stats-panel-' + id)).toBeVisible();

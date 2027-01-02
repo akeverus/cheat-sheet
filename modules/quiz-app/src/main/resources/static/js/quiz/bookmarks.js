@@ -33,9 +33,43 @@ function setStatus(form, message, isError) {
   status.classList.toggle('is-error', !!isError);
 }
 
+function focusNote(textarea) {
+  textarea.focus({ preventScroll: true });
+  textarea.scrollIntoView({ block: 'center', behavior: 'instant' });
+}
+
+function warnBeforeLeaving(event) {
+  event.preventDefault();
+  event.returnValue = true;
+}
+
+export function attachNoteReminder(controls) {
+  const form = document.querySelector('.question-note-form');
+  const textarea = form?.querySelector('textarea[name="note"]');
+  if (!textarea || !controls) return;
+  const reminder = document.createElement('button');
+  reminder.type = 'button';
+  reminder.className = 'btn secondary-btn';
+  reminder.id = 'note-reminder';
+  reminder.textContent = 'Заметка не сохранена. Вернуться к тексту';
+  reminder.addEventListener('click', () => {
+    form.closest('.question-note-outer').open = true;
+    form.closest('.question-note-disclosure').open = true;
+    focusNote(textarea);
+  });
+  controls.before(reminder);
+  updateDraftMark(form, textarea);
+}
+
 function updateDraftMark(form, textarea) {
   const mark = form.closest('.question-note')?.querySelector('.question-note-draft');
-  if (mark) mark.hidden = textarea.value === savedNotes.get(form);
+  if (!mark) return;
+  const dirty = textarea.value !== savedNotes.get(form);
+  mark.hidden = !dirty;
+  const reminder = document.getElementById('note-reminder');
+  if (reminder) reminder.hidden = !dirty;
+  if (dirty) window.addEventListener('beforeunload', warnBeforeLeaving);
+  else window.removeEventListener('beforeunload', warnBeforeLeaving);
 }
 
 async function saveNote(form) {
@@ -239,7 +273,10 @@ export function initBookmarksPage() {
         disclosure.querySelector('summary').hidden = true;
       }
       outer.addEventListener('toggle', () => {
-        if (outer.open && disclosure.open) autosizeNote(textarea);
+        if (!outer.open || !disclosure.open) return;
+        autosizeNote(textarea);
+        if (document.activeElement === outer.querySelector('summary')) focusNote(textarea);
+        else textarea.scrollIntoView({ block: 'nearest', behavior: 'instant' });
       });
     }
     disclosure.addEventListener('toggle', () => {

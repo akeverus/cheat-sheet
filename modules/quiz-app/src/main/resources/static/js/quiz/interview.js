@@ -8,6 +8,7 @@ import { enhanceScrollableTables } from '../content/table-scroll.js';
 import { clearInlineAlert, setInlineAlert } from '../ui/alerts.js';
 import { setPending, clearPending } from '../ui/pending.js';
 import { initTablist } from '../ui/tablist.js';
+import { attachNoteReminder } from './bookmarks.js';
 import { comparePrediction } from './prediction-mode.js';
 import { refreshTopicMap } from './topic-map.js';
 import { updateSessionProgress } from './session-stats.js';
@@ -663,6 +664,7 @@ export function initInterviewForm() {
     // Прежде он дописывался в конец пост-ответной зоны, то есть ПОСЛЕ всего
     // разбора; откат к прежнему месту — только если слота почему-то нет.
     const controlsSlot = document.getElementById('feedback-controls');
+    attachNoteReminder(controlsSlot);
     const postAnswerZone = controlsSlot
       || document.querySelector('[data-ui-fragment="post-answer-controls"]');
     if (postAnswerZone && nextAction.parentElement !== postAnswerZone) {

@@ -58,6 +58,9 @@ html[data-design] .bookmarks-page .page-head-actions .btn {
   overflow-wrap: anywhere;
   text-align: center;
 }
+@media (max-width: 390px) {
+  html[data-design] .bookmarks-page .page-head-actions .btn { padding-inline: var(--space-2); }
+}
 html[data-design] .bookmarks-page .bookmarks-training-hint {
   display: block;
   margin-top: var(--space-2);

@@ -77,6 +77,7 @@ test('Пустая заметка открывается за один шаг, �
   await outer.press('Enter');
   const field = page.locator('.question-note-form textarea');
   await expect(field).toBeVisible();
+  await expect(field).toBeFocused();
   await field.fill('Мысль');
   await outer.press('Enter');
   const mark = outer.locator('.question-note-draft');
@@ -91,4 +92,28 @@ test('Пустая заметка открывается за один шаг, �
   await expect(mark).toBeVisible();
   await field.fill('Мысль');
   await expect(mark).toBeHidden();
+});
+
+test('разбор возвращает к черновику и предупреждает об уходе только до сохранения', async ({ page }) => {
+  await page.route('**/api/answer', route => route.fulfill({ json: {
+    correct: true, selectedOptionId: 2, correctOptionId: 2, verdictText: 'Верно'
+  } }));
+  await page.route('**/api/bookmark/note', route => route.fulfill({ json: { note: 'Мысль' } }));
+  const summary = page.locator('.question-note-outer-summary');
+  const field = page.locator('.question-note-form textarea');
+  await summary.press('Enter');
+  await field.fill('Мысль');
+  await summary.press('Enter');
+  await page.locator('#interview-options input').last().check();
+  await page.locator('#interview-submit').click();
+  const reminder = page.locator('#note-reminder');
+  await expect(reminder).toBeVisible();
+  const canLeave = () => page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+  expect(await canLeave()).toBe(false);
+  await reminder.press('Enter');
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue('Мысль');
+  await page.locator('.question-note-form button').press('Enter');
+  await expect(reminder).toBeHidden();
+  expect(await canLeave()).toBe(true);
 });
